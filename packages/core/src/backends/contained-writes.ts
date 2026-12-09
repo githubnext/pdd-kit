@@ -29,15 +29,15 @@ export type ContainedWrites = {
 export async function containedWrites(start: string): Promise<ContainedWrites> {
   const native = await loadNativeBinding();
   const from = await repositoryTop(start) ?? dirname(resolve(start));
-  const folder = native.ContainedFolder.open(from);
+  const folder = native.containedOpen(from);
   const parts = (path: string) => relative(from, resolve(path)).split(sep).filter(Boolean);
   return {
-    writeNew: async (path, text) => folder.writeNew(parts(path), text),
+    writeNew: async (path, text) => native.containedWriteNew(folder, parts(path), text),
     edit: async (path, edit) => {
-      const done = folder.edit(parts(path), text => edit(text) ?? null);
+      const done = native.containedEdit(folder, parts(path), text => edit(text) ?? null);
       if (done.refused) throw Object.assign(new Error(done.refused.message), { code: done.refused.code });
       return done.text ?? undefined;
     },
-    close: () => folder.close(),
+    close: () => native.containedClose(folder),
   };
 }

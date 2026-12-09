@@ -1,7 +1,7 @@
 //! Files that pdd-kit writes in a repository, reached one name at a time through directory handles.
 //!
-//! A [`ContainedFolder`] binds the folder the walks start from, `from` (the repository's top, which may be the person's
-//! own link to their checkout), once: its path is opened, following such a link, when the folder is opened, and every
+//! [`contained_open`] binds the folder the walks start from, `from` (the repository's top, which may be the person's
+//! own link to their checkout), once: its path is opened, following such a link, when the folder is bound, and every
 //! later write walks from that handle, never from the path again. Each folder below it is opened by its name in the
 //! folder before it, through that folder's handle, without following a symbolic link: the name is opened as itself and
 //! refused when the system reports a symbolic link there, which on Windows is a reparse point whose tag is a name
@@ -12,8 +12,11 @@
 //! the folders are also held open without `FILE_SHARE_DELETE`, so they can't be renamed or deleted while the handles are
 //! open.
 
+use std::collections::BTreeMap;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::ambient_authority;
@@ -124,84 +127,95 @@ fn open_to_edit(walk: &Walk<'_>, file: &Path, target: &Path) -> Result<(File, Op
     }
 }
 
-/// A folder that pdd-kit writes files below, bound once by a handle. Every write walks from that handle, so the
-/// folder's path is never looked up again after [`ContainedFolder::open`].
-#[napi]
-pub struct ContainedFolder {
-    root: Option<Dir>,
+/// A folder that [`contained_open`] bound: the handle every write below it walks from, and its path, for messages.
+struct Bound {
+    root: Dir,
     path: PathBuf,
 }
 
-#[napi]
-impl ContainedFolder {
-    /// Binds the folder at `from`, following a link the person made to it, if any, this once.
-    #[napi(factory)]
-    pub fn open(from: String) -> Result<Self> {
-        let root = Dir::open_ambient_dir(&from, ambient_authority()).map_err(|error| failure(Path::new(&from), error))?;
-        Ok(ContainedFolder { root: Some(root), path: PathBuf::from(from) })
-    }
+/// The bound folders, by the number [`contained_open`] gave each, until [`contained_close`] lets it go.
+static BOUND: Mutex<BTreeMap<u32, Bound>> = Mutex::new(BTreeMap::new());
+static NEXT: AtomicU32 = AtomicU32::new(1);
 
-    /// Lets the folder's handle go; a write after this fails.
-    #[napi]
-    pub fn close(&mut self) {
-        self.root = None;
-    }
+/// A copy of bound folder `folder`'s handle, and its path: a write walks from the copy, so no lock is held while it runs.
+fn bound(folder: u32) -> Result<(Dir, PathBuf)> {
+    let bound = BOUND.lock().unwrap_or_else(PoisonError::into_inner);
+    let found = bound.get(&folder).ok_or_else(|| Error::from_reason("That folder is closed, so nothing was written below it."))?;
+    let root = found.root.try_clone().map_err(|error| failure(&found.path, error))?;
+    Ok((root, found.path.clone()))
+}
 
-    /// The folders of `parts` but the last, entered from the bound folder, and the file's name and full path.
-    fn walk_to<'p>(&self, parts: &'p [String], create: bool) -> Result<(Walk<'_>, &'p Path, PathBuf)> {
-        let root = self.root.as_ref().ok_or_else(|| Error::from_reason(format!("{} is closed, so nothing was written below it.", self.path.display())))?;
-        let (file, folders) = parts.split_last().ok_or_else(|| Error::from_reason("no file was named"))?;
-        let target = parts.iter().fold(self.path.clone(), |path, part| path.join(part));
-        let mut walk = Walk { root, folders: Vec::new(), at: self.path.clone() };
-        for part in folders {
-            walk.enter(part, create, &target)?;
-        }
-        let file = name(file).map_err(|error| Error::from_reason(error.to_string()))?;
-        Ok((walk, file, target))
+/// The folders of `parts` but the last, entered from `root`, at `path`, and the file's name and full path.
+fn walk_to<'r, 'p>(root: &'r Dir, path: &Path, parts: &'p [String], create: bool) -> Result<(Walk<'r>, &'p Path, PathBuf)> {
+    let (file, folders) = parts.split_last().ok_or_else(|| Error::from_reason("no file was named"))?;
+    let target = parts.iter().fold(path.to_path_buf(), |path, part| path.join(part));
+    let mut walk = Walk { root, folders: Vec::new(), at: path.to_path_buf() };
+    for part in folders {
+        walk.enter(part, create, &target)?;
     }
+    let file = name(file).map_err(|error| Error::from_reason(error.to_string()))?;
+    Ok((walk, file, target))
+}
 
-    /// Creates the file `parts` names below the folder, with every missing folder on the way, and writes `text` to it,
-    /// unless something is already there under its name, even a link: false then. A folder on the way that is a link is
-    /// refused.
-    #[napi]
-    pub fn write_new(&self, parts: Vec<String>, text: String) -> Result<bool> {
-        let (walk, file, target) = self.walk_to(&parts, true)?;
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true).follow(FollowSymlinks::No);
-        let mut created = match walk.last().open_with(file, &options) {
-            Ok(created) => created,
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(false),
-            Err(error) => return Err(walk.refusal(file, &target, error)),
-        };
-        created.write_all(text.as_bytes()).map_err(|error| failure(&target, error))?;
-        Ok(true)
+/// Binds the folder at `from`, following a link the person made to it, if any, this once, and returns the number the
+/// writes below it name it by.
+#[napi(js_name = "containedOpen")]
+pub fn contained_open(from: String) -> Result<u32> {
+    let root = Dir::open_ambient_dir(&from, ambient_authority()).map_err(|error| failure(Path::new(&from), error))?;
+    let folder = NEXT.fetch_add(1, Ordering::Relaxed);
+    BOUND.lock().unwrap_or_else(PoisonError::into_inner).insert(folder, Bound { root, path: PathBuf::from(from) });
+    Ok(folder)
+}
+
+/// Lets bound folder `folder` go; a write below it after this fails.
+#[napi(js_name = "containedClose")]
+pub fn contained_close(folder: u32) {
+    BOUND.lock().unwrap_or_else(PoisonError::into_inner).remove(&folder);
+}
+
+/// Creates the file `parts` names below bound folder `folder`, with every missing folder on the way, and writes `text`
+/// to it, unless something is already there under its name, even a link: false then. A folder on the way that is a link
+/// is refused.
+#[napi(js_name = "containedWriteNew")]
+pub fn contained_write_new(folder: u32, parts: Vec<String>, text: String) -> Result<bool> {
+    let (root, path) = bound(folder)?;
+    let (walk, file, target) = walk_to(&root, &path, &parts, true)?;
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true).follow(FollowSymlinks::No);
+    let mut created = match walk.last().open_with(file, &options) {
+        Ok(created) => created,
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(false),
+        Err(error) => return Err(walk.refusal(file, &target, error)),
+    };
+    created.write_all(text.as_bytes()).map_err(|error| failure(&target, error))?;
+    Ok(true)
+}
+
+/// Edits the regular file `parts` names below bound folder `folder` through one handle: `change` gets its text and
+/// returns the new text, or nothing to leave it. A file that can't be written still reads, and is refused only when the
+/// edit changes it.
+#[napi(js_name = "containedEdit")]
+pub fn contained_edit(folder: u32, parts: Vec<String>, change: Function<'_, String, Option<String>>) -> Result<ContainedEdit> {
+    let (root, path) = bound(folder)?;
+    let (walk, file, target) = walk_to(&root, &path, &parts, false)?;
+    let (mut opened, refused) = open_to_edit(&walk, file, &target)?;
+    if !opened.metadata().map_err(|error| failure(&target, error))?.is_file() {
+        return Err(Error::from_reason(format!("{} isn't a file, so nothing was written to it.", target.display())));
     }
-
-    /// Edits the regular file `parts` names below the folder through one handle: `change` gets its text and returns the
-    /// new text, or nothing to leave it. A file that can't be written still reads, and is refused only when the edit
-    /// changes it.
-    #[napi]
-    pub fn edit(&self, parts: Vec<String>, change: Function<'_, String, Option<String>>) -> Result<ContainedEdit> {
-        let (walk, file, target) = self.walk_to(&parts, false)?;
-        let (mut opened, refused) = open_to_edit(&walk, file, &target)?;
-        if !opened.metadata().map_err(|error| failure(&target, error))?.is_file() {
-            return Err(Error::from_reason(format!("{} isn't a file, so nothing was written to it.", target.display())));
-        }
-        let mut bytes = Vec::new();
-        opened.read_to_end(&mut bytes).map_err(|error| failure(&target, error))?;
-        let text = String::from_utf8(bytes).map_err(|_| Error::from_reason(format!("{} isn't UTF-8 text, so nothing was written to it.", target.display())))?;
-        let edited = change.call(text.clone())?;
-        match edited.as_deref() {
-            Some(changed) if changed != text => {
-                if refused.is_some() {
-                    return Ok(ContainedEdit { text: edited, refused });
-                }
-                opened.set_len(0).map_err(|error| failure(&target, error))?;
-                opened.seek(SeekFrom::Start(0)).map_err(|error| failure(&target, error))?;
-                opened.write_all(changed.as_bytes()).map_err(|error| failure(&target, error))?;
-                Ok(ContainedEdit { text: edited, refused: None })
+    let mut bytes = Vec::new();
+    opened.read_to_end(&mut bytes).map_err(|error| failure(&target, error))?;
+    let text = String::from_utf8(bytes).map_err(|_| Error::from_reason(format!("{} isn't UTF-8 text, so nothing was written to it.", target.display())))?;
+    let edited = change.call(text.clone())?;
+    match edited.as_deref() {
+        Some(changed) if changed != text => {
+            if refused.is_some() {
+                return Ok(ContainedEdit { text: edited, refused });
             }
-            _ => Ok(ContainedEdit { text: edited, refused: None }),
+            opened.set_len(0).map_err(|error| failure(&target, error))?;
+            opened.seek(SeekFrom::Start(0)).map_err(|error| failure(&target, error))?;
+            opened.write_all(changed.as_bytes()).map_err(|error| failure(&target, error))?;
+            Ok(ContainedEdit { text: edited, refused: None })
         }
+        _ => Ok(ContainedEdit { text: edited, refused: None }),
     }
 }

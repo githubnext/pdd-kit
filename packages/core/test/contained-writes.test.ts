@@ -185,7 +185,7 @@ test("after close, a write fails and writes nothing", native, async t => {
   const root = await folder(t);
   const files = await bind(t, root);
   files.close();
-  await assert.rejects(files.writeNew(join(root, "lib.rs"), "text\n"), /is closed, so nothing was written below it/);
+  await assert.rejects(files.writeNew(join(root, "lib.rs"), "text\n"), /That folder is closed, so nothing was written below it\./);
   assert.deepEqual(await readdir(root), []);
 });
 
