@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Smoke-tests the TLA+ family's archives (TOOLS-CONTRACT.md section 6, "Family script interface"):
+# Smoke-tests the TLA+ family's archives (scripts/tools/README.md, "Families"):
 #
 #   ZIPS=<folder holding the zips> PLATFORM=<the archives' platform> [HOST_PLATFORM=<this runner's>] scripts/tools/tla/smoke.sh
 #

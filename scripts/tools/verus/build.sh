@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stages the verus family for one platform, as TOOLS-CONTRACT.md sections 3, 5 and 6 lay it out:
+# Stages the verus family for one platform, as scripts/tools/README.md lays it out:
 #   $OUT/verus-<version>-<platform>/   Verus's own release bundle, unchanged, under .verus/verus-<bundle>/
 #   $OUT/rust-<version>-<platform>/    a RUSTUP_HOME (rustup/) with the toolchain Verus runs on, and bin/ with rustup
 #                                      and its proxies

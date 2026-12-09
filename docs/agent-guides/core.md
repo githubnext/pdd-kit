@@ -73,7 +73,7 @@ A relocatable tool can list one archive for each platform in its `artifacts` tab
 
 PDD Kit unpacks the archive in a new folder beside the tool's folder, never through a link, then moves it into place. On a platform with no row, the install stops before it runs anything and names the platforms the tool has. A Linux row can name the oldest glibc its programs need; on an older Linux, the install stops before it downloads anything.
 
-The `tools` workflow (`.github/workflows/tools.yml`, scripts in `scripts/tools/`) builds each pinned tool for each platform from these pins and publishes the set as one release. See `scripts/tools/README.md`.
+The `tools` workflow (`.github/workflows/tools.yml`, scripts in `scripts/tools/`) builds each pinned tool for each platform from these pins and publishes the set as one release. See [scripts/tools/README.md](../../scripts/tools/README.md).
 
 `pdd-kit tool BACKEND source` gets a tool's source at its pinned commit. Never read the source from `main` or a README.
 
@@ -98,7 +98,7 @@ To move a proof tool to a new release, follow these steps:
    Replace `URL` with the pin's new download URL. For the Verus Rust pins, run `node packages/core/scripts/rust-pins.ts`. It checks every Rust pin against the checksums that the Rust release publishes.
 1. Read the tool's source at the new pin, and check what the backend relies on: `node bin/pdd-kit.mjs tool BACKEND source`. Replace `BACKEND` with `verus`, `lemmascript`, `pulse-c`, `pulse-csharp` or `tla`.
 1. Run `npm test`. The core's tests run offline, so also run one of the backend's checks on a small example. The check installs the new pin when it is missing, then runs it. For TLA+, run `node bin/pdd-kit.mjs tool tla tlc Spec.tla` on a small spec.
-1. Open the pull request. A pin change runs the `tools` workflow on it, which builds the tool from the new pin on every platform and smoke-tests it there.
+1. Open the pull request. A pin change runs the `tools` workflow. It builds the tool from the new pin on every platform and smoke-tests it there.
 
 A skill never names the version, so no skill changes.
 

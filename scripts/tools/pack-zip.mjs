@@ -8,7 +8,7 @@ import { constants as zlibConstants, crc32, createDeflateRaw } from "node:zlib";
 import * as zlib from "node:zlib";
 
 /**
- * Packs a folder into one zip archive in the form pdd-kit's tools contract (TOOLS-CONTRACT.md section 4) asks for:
+ * Packs a folder into one zip archive in the form pdd-kit's installer reads (scripts/tools/README.md):
  *
  *   node pack-zip.mjs <folder> <out.zip> <platform>
  *
@@ -158,7 +158,7 @@ async function streamFile(path, fd, position, deflater) {
 
 /** Packs `folder` into `out` for `platform`; returns what it printed. */
 export async function pack(folder, out, platform) {
-  if (!platforms.has(platform)) throw new Error(`${platform} is not a platform key of the tools contract, or "any"`);
+  if (!platforms.has(platform)) throw new Error(`${platform} is not a platform pdd-kit builds for, or "any"`);
   const root = resolve(folder);
   const epoch = process.env.SOURCE_DATE_EPOCH === undefined ? 315532800 : Number(process.env.SOURCE_DATE_EPOCH);
   if (!Number.isInteger(epoch) || epoch < 0) throw new Error(`SOURCE_DATE_EPOCH=${process.env.SOURCE_DATE_EPOCH} is not a whole number of seconds`);

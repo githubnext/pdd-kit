@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stages pdd-kit's F* archives for one platform, as TOOLS-CONTRACT.md §6's family interface says: every row of the
+# Stages pdd-kit's F* archives for one platform, as scripts/tools/README.md's family interface says: every row of the
 # family in one call, each as $OUT/<asset>/ with pdd-kit-build.json and licenses/, plus $OUT/<asset>.inputs.json and
 # $OUT/<asset>.checks.json (the SHA-256 of the files an install checks, as this archive holds them). tools-family.yml
 # packs each staged folder.

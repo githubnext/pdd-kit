@@ -85,16 +85,17 @@ their own installers when your machine has none. Each tool stays under its own l
 | .NET SDK | [dotnet/sdk](https://github.com/dotnet/sdk) | MIT |
 | OCaml and opam | [ocaml/ocaml](https://github.com/ocaml/ocaml), [ocaml/opam](https://github.com/ocaml/opam) | LGPL-2.1 with the OCaml linking exception |
 
-TLC and Apalache run on the Java runtime that your system already has; PDD Kit doesn't install one.
+TLC and Apalache run on the Java runtime that your system already has; PDD Kit does not install one.
 
 ## Tool set releases
 
-The `tools` workflow (`.github/workflows/tools.yml`) builds the tools above for each platform and publishes them
-as a GitHub Release tagged `tools-YYYY.MM.DD`. Each archive in the release carries two things:
+The `tools` workflow (`.github/workflows/tools.yml`) builds the listed tools for each platform and publishes them as
+a GitHub Release tagged `tools-YYYY.MM.DD[.n]`. Each archive in the release carries two things:
+
 - `licenses/`, with the license and notice files of everything the archive holds.
 - `pdd-kit-build.json`, which names the archive's upstream sources by URL and SHA-256 or by commit.
 
-Beyond the tools in the table above, the archives hold these components:
+The archives also hold these components:
 
 | Component | Archive | Project | License |
 | --- | --- | --- | --- |

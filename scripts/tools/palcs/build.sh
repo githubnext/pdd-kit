@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stages every row of the palcs family for one platform (TOOLS-CONTRACT.md section 6, "Family script interface"):
+# Stages every row of the palcs family for one platform (scripts/tools/README.md, "Families"):
 #   dotnet-runtime-<version>-<platform>: Microsoft.NETCore.App from Microsoft's own archive, on all six platforms.
 #   pal-csharp-<commit>-<platform>: palcs, framework-dependent, and pal-csharp's Pulse library checked by
 #   fstar/<palcsFStar.commit>, on the platforms that F* row has: linux-x64, linux-arm64, darwin-arm64 and darwin-x64.

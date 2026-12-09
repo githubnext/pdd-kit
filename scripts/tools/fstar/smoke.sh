@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Smoke-tests pdd-kit's F* archives for one platform, as TOOLS-CONTRACT.md §6's family interface says. For each F* row
+# Smoke-tests pdd-kit's F* archives for one platform, as scripts/tools/README.md's family interface says. For each F* row
 # whose zip is in ZIPS, it installs the zip the way pdd-kit installs a tool (packages/core/scripts/artifact-install.mjs:
 # a file: URL, its SHA-256 checked, then unpacked with Node alone) into an empty tools folder under a temporary HOME,
 # checks the installed files against <asset>.checks.json, and runs the row's tiny proof:

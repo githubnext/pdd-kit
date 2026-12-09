@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Smoke-tests the palcs family's archives for one platform (TOOLS-CONTRACT.md section 6, "Family script interface").
+# Smoke-tests the palcs family's archives for one platform (scripts/tools/README.md, "Families").
 # Each zip is installed with the core's own installer into an empty PDD_KIT_TOOLS_HOME under a temporary HOME, and its
 # pdd-kit-build.json is checked against the pins. Then each row's tiny proof:
 #   dotnet-runtime: its dotnet lists Microsoft.NETCore.App at the pinned version from the tools folder, and nothing else.

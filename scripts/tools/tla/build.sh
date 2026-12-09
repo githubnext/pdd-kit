@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Stages the TLA+ family's tool folders, laid out as the tools contract's section 5 says, for pack-zip.mjs to pack
-# (TOOLS-CONTRACT.md section 6, "Family script interface"):
+# Stages the TLA+ family's tool folders, laid out as scripts/tools/README.md says, for pack-zip.mjs to pack
+# (scripts/tools/README.md, "Families"):
 #
 #   PLATFORM=<platform key> OUT=<folder> scripts/tools/tla/build.sh
 #     temurin-jre for that platform: $OUT/temurin-jre-<version>-<platform>/ and its .inputs.json. win32-arm64 has no row
