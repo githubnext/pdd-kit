@@ -66,7 +66,7 @@ function masks(text: string, language: MutantLanguage): { code: boolean[]; spec:
     const cLike = language === "c-like" || language === "typescript" || language === "csharp" || language === "c" || language === "rust";
     const blockOpen = language === "lean" ? "/-" : language === "tla" || language === "fstar" ? "(*" : cLike ? "/*" : undefined;
     const blockClose = language === "lean" ? "-/" : language === "tla" || language === "fstar" ? "*)" : "*/";
-    const nests = language === "lean" || language === "tla" || language === "fstar";
+    const nests = language === "lean" || language === "tla" || language === "fstar" || language === "rust";
     let at = 0;
     let specStringEnd = -1;
     while (at < text.length) {
@@ -83,7 +83,9 @@ function masks(text: string, language: MutantLanguage): { code: boolean[]; spec:
             continue;
         }
         if (text.startsWith(lineComment, at)) {
-            const end = text.indexOf("\n", at);
+            let end = text.indexOf("\n", at);
+            // C splices a line that ends in a backslash onto the next one, so the comment goes on there.
+            while (language === "c" && end !== -1 && /\\\r?$/.test(text.slice(at, end))) end = text.indexOf("\n", end + 1);
             const stop = end === -1 ? text.length : end;
             hide(at, stop);
             at = stop;
@@ -109,11 +111,21 @@ function masks(text: string, language: MutantLanguage): { code: boolean[]; spec:
             at = stop;
             continue;
         }
+        const raw = language === "rust" && !isWordChar(text[at - 1]) ? /^[bc]?r(#*)"/.exec(text.slice(at, at + 260)) : null;
+        if (raw) {
+            const end = text.indexOf(`"${raw[1]}`, at + raw[0].length);
+            const stop = end === -1 ? text.length : end + 1 + raw[1]!.length;
+            hide(at, stop);
+            at = stop;
+            continue;
+        }
         const char = text[at]!;
         const quoted = char === "\"" || (char === "`" && cLike) || (char === "'" && (language === "python" || isCharLiteral(text, at)));
         if (quoted) {
+            // A Rust string, like a template literal, may run over several lines.
+            const lines = char === "`" || (char === "\"" && language === "rust");
             let scan = at + 1;
-            while (scan < text.length && text[scan] !== char && !(char !== "`" && text[scan] === "\n")) scan += text[scan] === "\\" ? 2 : 1;
+            while (scan < text.length && text[scan] !== char && !(!lines && text[scan] === "\n")) scan += text[scan] === "\\" ? 2 : 1;
             if (char === "\"" && language === "csharp" && specAttribute.test(text.slice(Math.max(0, at - 60), at))) {
                 mark(at, scan + 1);
                 hide(at, at + 1);
@@ -289,7 +301,8 @@ function signatureParts(text: string, code: readonly boolean[], from: number, en
  * Whether the word at `at` follows a whole type, parameter list or bound, so that a clause can start there: a name that
  * isn't a word a type goes on after (`dyn`, `impl`, `mut` and the like), a generic's `>`, a closing bracket, or the
  * comma that ends a `where` clause. The word right after `->`, `::` or `:` is a type's name, even one spelled like a
- * clause, as in `-> ensures<7>`, and so is one inside a type's `<…>`, which the caller leaves out.
+ * clause, as in `-> ensures<7>`, and so is one inside a type's `<…>`, which the caller leaves out, and one after a
+ * reference's lifetime, as in `-> &'a ensures<7>`. A lifetime that ends a bound, as in `impl Fn() + 'a`, ends a type.
  */
 function endsType(text: string, code: readonly boolean[], at: number, from: number): boolean {
     let before = at - 1;
@@ -301,6 +314,11 @@ function endsType(text: string, code: readonly boolean[], at: number, from: numb
     if (!isWordChar(char)) return false;
     let start = before;
     while (start > from && isWordChar(text[start - 1])) start--;
+    if (text[start - 1] === "'") {
+        let reference = start - 2;
+        while (reference >= from && /\s/.test(text[reference]!)) reference--;
+        return text[reference] !== "&";
+    }
     return !["dyn", "impl", "mut", "where", "fn", "for", "as", "const", "unsafe", "extern", "in"].includes(text.slice(start, before + 1));
 }
 

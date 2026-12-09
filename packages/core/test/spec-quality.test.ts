@@ -205,6 +205,38 @@ test("inside verus!, an unsafe block is a condition, a for after return is a loo
     assert.deepEqual(sites(braced, "code"), ["3:!=->==", "3:3->4", "3:3->2"], "the braced block no comma follows is the body");
 });
 
+test("in Rust, a reference's lifetime keeps a type spelled like a clause in the type, and block comments nest", () => {
+    const sites = (text: string, kind?: "spec" | "code") => mutantsOf(text, mutantLanguage("lib.rs")!, kind).map(mutant => `${mutant.line}:${mutant.original}->${mutant.replacement}`);
+    const lifetime = "verus! {\nstruct ensures<const N: usize> {}\nfn pick<'a>(v: &'a ensures<7>, x: u32) -> &'a ensures<7> requires x < 9, { v }\n}\n";
+    assert.deepEqual(sites(lifetime, "spec"), ["3:<-><=", "3:9->10", "3:9->8"], "the requires expression");
+    assert.deepEqual(sites(lifetime, "code"), ["2:>->>=", "3:7->8", "3:7->6", "3:7->8", "3:7->6", "3:>->>="], "the type argument of the parameter and of the return type");
+    const forever = "verus! {\nstruct ensures<const N: usize> {}\nfn keep(x: u32) -> &'static ensures<5> requires x < 4, { unreachable!() }\n}\n";
+    assert.deepEqual(sites(forever, "spec"), ["3:<-><=", "3:4->5", "3:4->3"], "the requires after &'static ensures<5>");
+    assert.deepEqual(sites(forever, "code"), ["2:>->>=", "3:5->6", "3:5->4", "3:>->>="]);
+    const nested = "verus! {\n/* outer /* inner */ } outer */\nfn f(x: u32) -> bool requires x < 7, { x < 9 }\n}\n";
+    assert.deepEqual(sites(nested, "spec"), ["3:<-><=", "3:7->8", "3:7->6"], "the } in the nested comment ends nothing");
+    assert.deepEqual(sites(nested, "code"), ["3:<-><=", "3:9->10", "3:9->8"]);
+    const unclosed = "verus! {\nfn h(x: u32) -> bool requires x < 4, { x > 2 }\n}\n/* outer /* inner */ x < 8 stays in the outer comment\n";
+    assert.deepEqual(sites(unclosed, "spec"), ["2:<-><=", "2:4->5", "2:4->3"]);
+    assert.deepEqual(sites(unclosed, "code"), ["2:>->>=", "2:2->3", "2:2->1"], "an outer comment its inner */ doesn't close runs to the end");
+});
+
+test("spec written as an example in a comment or a string is no spec: nested Rust comments, Rust raw and multi-line strings, and spliced C line comments", () => {
+    const sites = (text: string, path: string, kind?: "spec" | "code") => mutantsOf(text, mutantLanguage(path)!, kind).map(mutant => `${mutant.line}:${mutant.original}->${mutant.replacement}`);
+    const files = {
+        "nested.rs": "/* An example: /* nested */ verus! { fn f(x: u32) requires x < 1 { } } */\nfn real(x: u32) -> bool { x > 2 }\n",
+        "raw.rs": "const EXAMPLE: &str = r#\"x \"verus! { fn f(x: u32) requires x < 1 { } }\" y\"#;\nfn real(x: u32) -> bool { x > 2 }\n",
+        "lines.rs": "const EXAMPLE: &str = \"first line\nverus! { fn f(x: u32) requires x < 1 { } }\";\nfn real(x: u32) -> bool { x > 2 }\n",
+        "spliced.c": "// An example of PAL's syntax: \\\nint f(int x) _requires(x < 1) { return x; }\nint real(int x) { return x > 2; }\n",
+    };
+    for (const [path, text] of Object.entries(files)) {
+        const line = text.split("\n").length - 1;
+        const real = [`${line}:>->>=`, `${line}:2->3`, `${line}:2->1`];
+        assert.deepEqual(sites(text, path), real, `${path}: only the real function has mutants`);
+        for (const kind of ["spec", "code"] as const) assert.deepEqual(sites(text, path, kind), real, `${path}: a ${kind} run takes the real function`);
+    }
+});
+
 test("C and Rust with no spec of their own are all code to every run", () => {
     const files = {
         "plain.c": "int my_requires(int x) { return x > 1 && x < 9; }\n",
