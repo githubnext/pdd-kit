@@ -1173,7 +1173,7 @@ test("LemmaScript: the refuted-SPOT check's copy changes only its //@ skip and /
     "// pdd_refute: another_label", "//@ skip", "//@ ensures \\result === \"x //@ lean-module\"", "export function refuteLabel(): string {", "  return \"//@ lean-module\";", "}", "",
   ].join("\n");
   const root = await project(t, { "src/label.test.ts": text });
-  const copy = refuteCopy(readSourceText(join(root, "src/label.test.ts"), text, "typescript"), new Set([10]));
+  const copy = refuteCopy(readSourceText(join(root, "src/label.test.ts"), text, "typescript"), new Set([10]), typescript!);
   assert.ok("text" in copy, JSON.stringify(copy));
   assert.deepEqual(copy.text.split("\n").filter((line, index) => line !== text.split("\n")[index]), ["//  lean-module labelspots", "//  skip"]);
   const lsc = join(toolsHome(), "lemmascript", lscPin.version, "node_modules", ".bin", "lsc");
@@ -1187,9 +1187,14 @@ test("LemmaScript: the refuted-SPOT check's copy changes only its //@ skip and /
   for (const [line, holder] of [[11, "//@ ensures \\result === \"//@ lean-module other\""], [13, "  return \"//@ lean-module other\";"], [1, "const note = 1; //@ lean-module labelspots"]] as const) {
     const lines = text.split("\n");
     lines[line - 1] = holder;
-    const refused = refuteCopy(readSourceText(join(root, "src/label.test.ts"), lines.join("\n"), "typescript"), new Set([10]));
+    const refused = refuteCopy(readSourceText(join(root, "src/label.test.ts"), lines.join("\n"), "typescript"), new Set([10]), typescript!);
     assert.deepEqual(refused, { problem: `line ${line} holds \`//@ lean-module <name>\` other than as a comment line of its own, which lsc reads as the name of the files it writes, so a copy can't be generated without writing over the test file's own generated files or changing what it states` }, holder);
   }
+  // A line of a template nested in another's ${} is the template's text, however a directive it starts looks.
+  const nested = (line: string) => [...text.split("\n").slice(0, 15), "export function nestedLabel(): string {", "  return `${`text", line, "tail`}`;", "}", ""].join("\n");
+  assert.deepEqual(refuteCopy(readSourceText(join(root, "src/label.test.ts"), nested("//@ lean-module target"), "typescript"), new Set([10]), typescript!), { problem: "line 18 holds `//@ lean-module <name>` other than as a comment line of its own, which lsc reads as the name of the files it writes, so a copy can't be generated without writing over the test file's own generated files or changing what it states" });
+  assert.deepEqual(refuteCopy(readSourceText(join(root, "src/label.test.ts"), nested("//@ skip"), "typescript"), new Set([10, 18]), typescript!), { problem: "line 18 holds a refuted SPOT's `//@ skip` that TypeScript doesn't read as a comment, so a copy with it off would change what the test file states" });
+  assert.deepEqual(refuteCopy(readSourceText(join(root, "src/label.test.ts"), text, "typescript"), new Set([10]), undefined), { problem: "TypeScript's compiler, which lsc carries, isn't on PATH, so which lines are comments can't be read" });
 });
 
 test("trust-gate's body is what TypeScript's compiler emits from the code `pdd-kit tool <backend> trust` runs (node scripts/trust-gate.ts writes it again)", async () => {

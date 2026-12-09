@@ -1353,7 +1353,7 @@ async function lemmascriptTrust(options) {
         }
         const refuted = refutes.get(file);
         if (refuted !== undefined)
-            for (const result of await refuteCheck({ file, source: sources.get(file), refutes: refuted, root, pkg, lean, run, env, show }))
+            for (const result of await refuteCheck({ file, source: sources.get(file), refutes: refuted, root, pkg, lean, run, env, show, typescript }))
                 if (result.ok)
                     lines.push(result.line);
                 else
@@ -1472,21 +1472,59 @@ const attemptTactic = [
     "    Core.setMessageLog log",
     "    throwError \"pdd-kit: the attempt failed\"",
 ];
+/** The comments of `text` as TypeScript's parser reads it, by their start and end offsets: the trivia before and after each token. */
+function commentRanges(ts, file, text) {
+    const tree = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, scriptKind(ts, file));
+    const found = new Map();
+    const visit = (node) => {
+        for (const range of [...ts.getLeadingCommentRanges(text, node.pos) ?? [], ...ts.getTrailingCommentRanges(text, node.end) ?? []])
+            found.set(range.pos, range.end);
+        for (const child of node.getChildren(tree))
+            visit(child);
+    };
+    visit(tree);
+    return [...found].map(([pos, end]) => ({ pos, end }));
+}
 /**
  * The text of the scratch copy the refuted-SPOT check generates, from the test file's `source`: the `//@ skip` lines of
  * its refuted SPOTs (`skips`, by line) turned off, and each `//@ lean-module` directive line turned off, since lsc names
- * the files it writes after it. Every other byte is the test file's, so lsc reads each clause as it is written. Or why no
- * such copy can be made: lsc takes `//@ lean-module <name>` anywhere in the text, inside a string or a clause too, so one
- * anywhere but at the start of a line that is all comment would either have the copy's files written over the test
- * file's own or, turned off, change what the test file states.
+ * the files it writes after it. Every other byte is the test file's, so lsc reads each clause as it is written. Each line
+ * it turns off must start with its directive, inside a comment as TypeScript, the compiler lsc reads with, parses the file
+ * (pdd-kit's own masking doesn't follow a template nested in another's `${}`). Or why no such copy can be made: lsc takes
+ * `//@ lean-module <name>` anywhere in the text, inside a string or a clause too, so one anywhere else would either have
+ * the copy's files written over the test file's own or, turned off, change what the test file states.
  */
-function refuteCopy(source, skips) {
+function refuteCopy(source, skips, typescript) {
+    const text = source.lines.join("\n");
+    const starts = [];
+    for (let at = 0, index = 0; index < source.lines.length; at += source.lines[index].length + 1, index++)
+        starts.push(at);
+    let comments;
+    /** Whether column `at` of line `index` starts the line's code and lies in a comment TypeScript reads. */
+    const directive = (index, at) => {
+        const line = source.lines[index];
+        if (at !== line.length - line.trimStart().length || typescript === undefined)
+            return false;
+        comments ??= commentRanges(typescript, source.path, text);
+        const offset = starts[index] + at;
+        return comments.some(range => range.pos <= offset && offset < range.end);
+    };
+    const needs = "TypeScript's compiler, which lsc carries, isn't on PATH, so which lines are comments can't be read";
     const lines = [];
     for (const [index, line] of source.lines.entries()) {
-        let copy = skips.has(index + 1) ? line.replace(/^([ \t]*)\/\/@ skip\b/, "$1//  skip") : line;
+        let copy = line;
+        if (skips.has(index + 1)) {
+            const at = line.length - line.trimStart().length;
+            if (typescript === undefined)
+                return { problem: needs };
+            if (!/^\/\/@ skip\b/.test(line.slice(at)) || !directive(index, at))
+                return { problem: `line ${index + 1} holds a refuted SPOT's \`//@ skip\` that TypeScript doesn't read as a comment, so a copy with it off would change what the test file states` };
+            copy = `${line.slice(0, at)}//  skip${line.slice(at + "//@ skip".length)}`;
+        }
         for (const match of line.matchAll(/\/\/@ lean-module [A-Za-z0-9_.-]+/g)) {
-            const directive = match.index === line.length - line.trimStart().length && (source.uncommented[index] ?? "").trim() === "";
-            if (!directive)
+            if (typescript === undefined)
+                return { problem: needs };
+            if (!directive(index, match.index))
                 return { problem: `line ${index + 1} holds \`//@ lean-module <name>\` other than as a comment line of its own, which lsc reads as the name of the files it writes, so a copy can't be generated without writing over the test file's own generated files or changing what it states` };
             copy = `${copy.slice(0, match.index)}//  lean-module${copy.slice(match.index + "//@ lean-module".length)}`;
         }
@@ -1529,7 +1567,7 @@ async function refuteCheck(options) {
     try {
         if (Object.values(paths).some(path => existsSync(path)))
             return whole(`${show(paths.ts)} or a file named after it is already there`);
-        const copy = refuteCopy(source, new Set(options.refutes.map(refute => refute.skip)));
+        const copy = refuteCopy(source, new Set(options.refutes.map(refute => refute.skip)), options.typescript);
         if ("problem" in copy)
             return whole(copy.problem);
         await writeFile(paths.ts, copy.text, { flag: "wx" });
