@@ -47,14 +47,14 @@ def allDigits (text : String) (i : Nat) (j : Nat) : Bool :=
       false
     else
       allDigits text i (j - 1)
-termination_by j - i
+termination_by j
 
 def digitsValue (text : String) (i : Nat) (j : Nat) : Int :=
   if j ≤ i then
     0
   else
     digitsValue text i (j - 1) * 10 + JSString.indexOf "0123456789" (JSString.slice text (j - 1) j)
-termination_by j - i
+termination_by j
 
 def statGroupOf (stat : String) : Int :=
   let close := parenEnd stat stat.length

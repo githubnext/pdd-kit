@@ -13,29 +13,22 @@ method isStatSpace (c : String) returns (res : Bool)
     return Pure.isStatSpace c
 
 method parenEnd (stat : String) (n : Nat) returns (res : Nat)
-  requires require_1: (n ≤ stat.length : Prop)
   do
     return Pure.parenEnd stat n
 
 method spaceEnd (text : String) (i : Nat) returns (res : Nat)
-  requires require_1: (i ≤ text.length : Prop)
   do
     return Pure.spaceEnd text i
 
 method wordEnd (text : String) (i : Nat) returns (res : Nat)
-  requires require_1: (i ≤ text.length : Prop)
   do
     return Pure.wordEnd text i
 
 method allDigits (text : String) (i : Nat) (j : Nat) returns (res : Bool)
-  requires require_1: (i ≤ j : Prop)
-  requires require_2: (j ≤ text.length : Prop)
   do
     return Pure.allDigits text i j
 
 method digitsValue (text : String) (i : Nat) (j : Nat) returns (res : Int)
-  requires require_1: (i ≤ j : Prop)
-  requires require_2: (j ≤ text.length : Prop)
   do
     return Pure.digitsValue text i j
 

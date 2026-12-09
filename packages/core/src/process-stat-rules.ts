@@ -47,7 +47,6 @@ export function isStatSpace(c: string): boolean {
 export function parenEnd(stat: string, n: number): number {
   //@ type \result nat
   //@ type n nat
-  //@ requires n <= stat.length
   //@ decreases n
   if (n === 0) return 0;
   if (stat.slice(n - 1, n) === ")") return n;
@@ -59,7 +58,6 @@ export function parenEnd(stat: string, n: number): number {
 export function spaceEnd(text: string, i: number): number {
   //@ type \result nat
   //@ type i nat
-  //@ requires i <= text.length
   //@ decreases text.length - i
   if (i >= text.length) return i;
   if (isStatSpace(text.slice(i, i + 1))) return spaceEnd(text, i + 1);
@@ -71,7 +69,6 @@ export function spaceEnd(text: string, i: number): number {
 export function wordEnd(text: string, i: number): number {
   //@ type \result nat
   //@ type i nat
-  //@ requires i <= text.length
   //@ decreases text.length - i
   if (i >= text.length) return i;
   if (isStatSpace(text.slice(i, i + 1))) return i;
@@ -83,8 +80,7 @@ export function wordEnd(text: string, i: number): number {
 export function allDigits(text: string, i: number, j: number): boolean {
   //@ type i nat
   //@ type j nat
-  //@ requires i <= j && j <= text.length
-  //@ decreases j - i
+  //@ decreases j
   if (j <= i) return true;
   if ("0123456789".indexOf(text.slice(j - 1, j)) < 0) return false;
   return allDigits(text, i, j - 1);
@@ -95,8 +91,7 @@ export function allDigits(text: string, i: number, j: number): boolean {
 export function digitsValue(text: string, i: number, j: number): number {
   //@ type i nat
   //@ type j nat
-  //@ requires i <= j && j <= text.length
-  //@ decreases j - i
+  //@ decreases j
   if (j <= i) return 0;
   return digitsValue(text, i, j - 1) * 10 + "0123456789".indexOf(text.slice(j - 1, j));
 }
