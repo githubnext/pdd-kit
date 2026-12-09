@@ -90,7 +90,7 @@ The marketplace plugins have a marketplace file at the repository root:
 ## Gemini CLI
 
 - `.plugin-root/` is the extension folder. It holds `gemini-extension.json`, `GEMINI.md`, `scripts/` and the skill copies.
-- `gemini-extension.json` names the extension, its context file and its MCP servers. It names `scripts/pdd-kit-mcp` by absolute path. Gemini CLI starts the server in the project folder, and on Windows its command search looks in the current folder first.
+- `gemini-extension.json` names the extension, its context file and its MCP servers. It names `scripts/pdd-kit-mcp` through `${extensionPath}`, which Gemini CLI fills in with the extension's absolute path. Gemini CLI starts the server in the project folder, and on Windows its command search looks in the current folder first.
 - `GEMINI.md` is the context file. Keep it short, because Gemini CLI loads it into every session.
 - Setup links the extension from the extension folder, because Gemini CLI records the folder that it runs in as trusted. A linked extension follows the folder, so a later run has nothing to do.
 
@@ -287,6 +287,7 @@ In short, a new integration changes these files:
 | `scripts/release-version.mjs` | The manifest has another file name |
 | `tests/plugins.test.ts` or `tests/config-agents.test.ts` | Always, by the kind of plugin |
 | `packages/setup/test/world.ts`, `setup.test.ts` and `uninstall.test.ts` | Always |
+| `packages/setup/test/setup-windows.test.ts` | The agent has Windows-only behavior, such as a `.cmd` program or a junction |
 | `README.md`, `docs/getting-started/installation.md`, `docs/reference/verifying-your-install.md` and this page | Always |
 
 ## Test an integration
