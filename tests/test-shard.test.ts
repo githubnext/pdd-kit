@@ -28,8 +28,10 @@ test("a file's top-level test and suite names are read from their string literal
     `});`,
     "test(`a ${name} from a template`, () => {});",
     `test.skip("skipped one", () => {});`,
+    `test("a tab\\there, caf\\u00e9 and a \\\\ backslash", () => {});`,
+    `test("an octal \\1 escape", () => {});`,
   ].join("\n");
-  assert.deepEqual(topLevelNames(text), [`installs (it "works") [x]`, `can't "move" aside`, "a suite", "skipped one"]);
+  assert.deepEqual(topLevelNames(text), [`installs (it "works") [x]`, `can't "move" aside`, "a suite", "skipped one", "a tab\there, café and a \\ backslash"]);
 });
 
 test("the last runner runs every test the others weren't given, so one with a name that isn't a literal still runs", () => {

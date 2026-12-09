@@ -8,16 +8,38 @@ export function part<T>(items: readonly T[], shard: number, total: number): T[] 
   return items.filter((_, index) => index % total === shard - 1);
 }
 
+const escapes: Record<string, string> = { n: "\n", t: "\t", r: "\r", b: "\b", f: "\f", v: "\v", "0": "\0" };
+
+/** A string literal's text with its escapes decoded, or undefined for an escape this doesn't decode. */
+function decoded(raw: string): string | undefined {
+  let text = "";
+  for (let index = 0; index < raw.length; index++) {
+    const character = raw[index]!;
+    if (character !== "\\") {
+      text += character;
+      continue;
+    }
+    const escaped = raw[++index];
+    if (escaped === undefined) return undefined;
+    const hex = escaped === "u" ? /^[0-9a-fA-F]{4}/.exec(raw.slice(index + 1)) : escaped === "x" ? /^[0-9a-fA-F]{2}/.exec(raw.slice(index + 1)) : null;
+    if (hex) {
+      text += String.fromCharCode(Number.parseInt(hex[0], 16));
+      index += hex[0].length;
+    } else if (escaped === "u" || escaped === "x" || /[1-9]/.test(escaped)) {
+      return undefined;
+    } else {
+      text += escapes[escaped] ?? escaped;
+    }
+  }
+  return text;
+}
+
 /** The names of a test file's top-level tests and suites, when each is written as a string literal. */
 export function topLevelNames(text: string): string[] {
   const names: string[] = [];
   for (const match of text.matchAll(/^(?:test|it|describe|suite)(?:\.(?:skip|todo|only))?\(\s*(["'])((?:\\.|(?!\1)[^\\\n])*)\1/gm)) {
-    const raw = match[1] === '"' ? match[2]! : match[2]!.replace(/\\'/g, "'").replace(/"/g, '\\"');
-    try {
-      names.push(JSON.parse(`"${raw}"`) as string);
-    } catch {
-      continue;
-    }
+    const name = decoded(match[2]!);
+    if (name !== undefined) names.push(name);
   }
   return names;
 }
