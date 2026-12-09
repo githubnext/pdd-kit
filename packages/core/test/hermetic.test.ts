@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -10,40 +10,52 @@ import { home, shortSocketFolder, temporary } from "./support/hermetic.ts";
 const hermetic = new URL("./support/hermetic.ts", import.meta.url).href;
 const windows = process.platform === "win32";
 
-test("a test file's process gets a temporary folder of its own behind a link, beside its runner's, and removes it when it exits", () => {
+test("a test file's process gets a temporary folder of its own behind a link, beside its runner's, and removes it and its short socket folders when it exits", () => {
   const script = [
-    'const { execFileSync } = require("node:child_process");',
-    'const { realpathSync } = require("node:fs");',
-    'const { tmpdir } = require("node:os");',
+    'import { execFileSync } from "node:child_process";',
+    'import { realpathSync } from "node:fs";',
+    'import { tmpdir } from "node:os";',
+    `import { shortSocketFolder, temporary } from ${JSON.stringify(hermetic)};`,
     `const child = execFileSync(process.execPath, ["--import", ${JSON.stringify(hermetic)}, "-p", "require('node:os').tmpdir()"], { encoding: "utf8" }).trim();`,
-    "console.log(JSON.stringify({ folder: tmpdir(), real: realpathSync(tmpdir()), child }));",
+    "console.log(JSON.stringify({ folder: tmpdir(), real: realpathSync(tmpdir()), child, made: [temporary(), shortSocketFolder()] }));",
   ].join("\n");
-  const { folder, real, child } = JSON.parse(execFileSync(process.execPath, ["--import", hermetic, "-e", script], { encoding: "utf8" })) as { folder: string; real: string; child: string };
+  const { folder, real, child, made } = JSON.parse(execFileSync(process.execPath, ["--import", hermetic, "--input-type=module", "-e", script], { encoding: "utf8" })) as { folder: string; real: string; child: string; made: string[] };
   assert.notEqual(real, folder, "the folder's real path differs from the path it's reached by");
   assert.ok(!child.startsWith(folder), `${child} is beside ${folder}, not inside it`);
   assert.equal(child.length, folder.length, "a path doesn't grow at each level");
-  assert.equal(existsSync(folder), false, "the process removed its folder when it exited");
-  assert.equal(existsSync(child), false, "and so did its child");
+  assert.deepEqual([folder, child, ...made].filter(path => existsSync(path)), [], "each process removed its folders when it exited");
 });
 
-test("temporary(t) makes a new, empty folder for each call, removed once the test and its after hooks are done", async t => {
-  const made: string[] = [];
-  const seenByHook: boolean[] = [];
-  await t.test("a test that makes two, and a hook that looks in one after the test", inner => {
-    made.push(temporary(inner), temporary(inner, "named-"));
-    for (const folder of made) assert.deepEqual(readdirSync(folder), []);
-    assert.notEqual(made[0], made[1]);
-    // A hook added after the folders are made, as a helper's would be: Node runs after hooks in the order they were added.
-    inner.after(() => { seenByHook.push(existsSync(made[0]!)); });
-  });
-  assert.deepEqual(seenByHook, [true], "the folder outlives the test's own after hooks");
-  assert.deepEqual(made.filter(folder => existsSync(folder)), []);
+test("temporary() makes a new, empty folder for each call", () => {
+  const made = [temporary(), temporary("named-")];
+  for (const folder of made) assert.deepEqual(readdirSync(folder), []);
+  assert.notEqual(made[0], made[1]);
 });
 
-test("home(t) is a home a git commit takes its author from, and bash started there runs no start-up file", t => {
-  const folder = home(t);
+test("a folder from temporary() or shortSocketFolder() is there for the test's after hooks, in a test that was cancelled too", () => {
+  const fixture = join(temporary(), "cancelled.test.mjs");
+  writeFileSync(fixture, [
+    'import { existsSync } from "node:fs";',
+    'import { test } from "node:test";',
+    `import { shortSocketFolder, temporary } from ${JSON.stringify(hermetic)};`,
+    "const stop = new AbortController();",
+    'test("a test cancelled while it runs", { signal: stop.signal }, t => {',
+    "  const folders = [temporary(), shortSocketFolder()];",
+    "  t.after(() => console.log(`after hook sees its folders: ${folders.every(folder => existsSync(folder))}`));",
+    "  stop.abort();",
+    "  return new Promise(() => {});",
+    "});",
+  ].join("\n"));
+  // A test runner of its own, not one inside this file's: Node skips a run whose environment says it's inside a test file.
+  const { NODE_TEST_CONTEXT: _, ...env } = process.env;
+  const run = spawnSync(process.execPath, ["--test", "--test-reporter=spec", fixture], { env, encoding: "utf8" });
+  assert.match(run.stdout, /after hook sees its folders: true/, run.stdout + run.stderr);
+});
+
+test("home() is a home a git commit takes its author from, and bash started there runs no start-up file", () => {
+  const folder = home();
   const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"))), HOME: folder, USERPROFILE: folder, XDG_CONFIG_HOME: join(folder, ".config") };
-  const repository = temporary(t);
+  const repository = temporary();
   const git = (...args: string[]) => execFileSync("git", ["-C", repository, ...args], { env, encoding: "utf8" }).trim();
   git("init", "-q");
   git("commit", "-q", "--allow-empty", "-m", "first");
@@ -54,8 +66,8 @@ test("home(t) is a home a git commit takes its author from, and bash started the
   assert.equal(shell.stdout, "/usr/bin:/bin");
 });
 
-test("shortSocketFolder(t) holds a Unix socket with an 80-byte name, however long the runner's temporary folder", { skip: windows && "Windows names its pipes, not folders" }, async t => {
-  const folder = shortSocketFolder(t);
+test("shortSocketFolder() holds a Unix socket with an 80-byte name, however long the runner's temporary folder", { skip: windows && "Windows names its pipes, not folders" }, async () => {
+  const folder = shortSocketFolder();
   assert.ok(statSync(folder).isDirectory());
   const server = createServer();
   await new Promise<void>((listening, failed) => server.once("error", failed).listen(join(folder, "s".repeat(80)), listening));

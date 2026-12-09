@@ -58,7 +58,7 @@ Replace `NAME` with part of a test's name.
 
 The tests use a temporary home folder and temporary agent configuration. They never install into your agents.
 
-`npm test` gives each test file's process a temporary folder of its own, through `packages/core/test/support/hermetic.ts`. `TMPDIR` points to a link to that folder, as on macOS, where `/var` is a link to `/private/var`. The folder is removed when the process exits. To run one file the same way, add `--import ./packages/core/test/support/hermetic.ts` to the `node --test` command. In a test, make a folder with `temporary(t)`, a `HOME` with `home(t)`, and a folder for a Unix socket with `shortSocketFolder(t)`. The hermetic-tests class guard fails a test that reads the runner's temporary folder or home directly.
+`npm test` gives each test file's process a temporary folder of its own, through `packages/core/test/support/hermetic.ts`. `TMPDIR` points to a link to that folder, as on macOS, where `/var` is a link to `/private/var`. The folder is removed when the process exits. To run one file the same way, add `--import ./packages/core/test/support/hermetic.ts` to the `node --test` command. In a test, make a folder with `temporary()`, a `HOME` with `home()`, and a folder for a Unix socket with `shortSocketFolder()`. The hermetic-tests class guard fails a test that reads the runner's temporary folder or home directly.
 
 ## Where things live
 

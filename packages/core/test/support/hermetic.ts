@@ -10,7 +10,6 @@
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import type { TestContext } from "node:test";
 
 const windows = process.platform === "win32";
 
@@ -24,52 +23,47 @@ mkdirSync(join(own, "real"));
 // A junction on Windows, which needs no privilege to make; elsewhere the type is ignored.
 symlinkSync(join(own, "real"), linked, "junction");
 for (const name of windows ? ["TEMP", "TMP"] : ["TMPDIR"]) process.env[name] = linked;
+// Folders made outside this process's temporary folder, removed with it when the process exits.
+const shortFolders: string[] = [];
 process.on("exit", () => {
-  try {
-    rmSync(own, { recursive: true, force: true });
-  } catch {
-    // A folder a test left unreadable stays behind, as it would have in the runner's temporary folder.
+  for (const folder of [own, ...shortFolders]) {
+    try {
+      rmSync(folder, { recursive: true, force: true });
+    } catch {
+      // A folder a test left unreadable stays behind, as it would have in the runner's temporary folder.
+    }
   }
 });
 
 /**
- * Removes `folder` once `t` is done, after every after hook it registered: Node runs those in the order they were added,
- * so a hook a helper adds after the folder is made (restoring a mode it changed there, say) still finds the folder.
- * Node aborts a test's signal last, as it cleans the test up.
+ * A new, empty folder in this process's temporary folder. It stays until the test file's process exits, so a test's
+ * after hooks can still use it, even in a test that was cancelled: Node runs a test's after hooks in the order they were
+ * added, and when it cancels a test it aborts the test's signal before running them, so the end of a test is no safe
+ * place to remove it.
  */
-function removedWith(t: TestContext, folder: string): string {
-  t.signal.addEventListener("abort", () => {
-    try {
-      rmSync(folder, { recursive: true, force: true, maxRetries: 10 });
-    } catch {
-      // A folder the test left unreadable stays behind, as it would have in the runner's temporary folder.
-    }
-  }, { once: true });
-  return folder;
-}
-
-/** A new, empty folder for `t`, in this process's temporary folder, removed once the test is done. */
-export function temporary(t: TestContext, prefix = "pdd-kit-test-"): string {
-  return removedWith(t, mkdtempSync(join(linked, prefix)));
+export function temporary(prefix = "pdd-kit-test-"): string {
+  return mkdtempSync(join(linked, prefix));
 }
 
 /**
- * A home for the processes `t` starts, to set as their HOME (and USERPROFILE on Windows), so nothing in the person's
+ * A home for the processes a test starts, to set as their HOME (and USERPROFILE on Windows), so nothing in the person's
  * home reaches them. It holds a git identity, so a test can commit, and empty shell start-up files: on Debian and
  * Ubuntu, `bash -c` reads ~/.bashrc when its stdin is a socket, as it is with Node's default stdio for a child.
  */
-export function home(t: TestContext): string {
-  const folder = temporary(t, "pdd-kit-home-");
+export function home(): string {
+  const folder = temporary("pdd-kit-home-");
   writeFileSync(join(folder, ".gitconfig"), "[user]\n\tname = pdd-kit tests\n\temail = tests@example.com\n");
   for (const file of [".bashrc", ".profile"]) writeFileSync(join(folder, file), "");
   return folder;
 }
 
 /**
- * A new folder for `t` with a short path, for a Unix socket, removed once the test is done. A socket's whole path must
- * fit in 104 bytes on macOS and 108 on Linux, which a folder in a long temporary folder can exceed; /tmp/pk-XXXXXX
+ * A new folder with a short path, for a Unix socket, removed when the test file's process exits. A socket's whole path
+ * must fit in 104 bytes on macOS and 108 on Linux, which a folder in a long temporary folder can exceed; /tmp/pk-XXXXXX
  * leaves 90 bytes for the rest. On Windows, whose named pipes have no such limit, it's in this process's temporary folder.
  */
-export function shortSocketFolder(t: TestContext): string {
-  return removedWith(t, mkdtempSync(windows ? join(linked, "pk-") : "/tmp/pk-"));
+export function shortSocketFolder(): string {
+  const folder = mkdtempSync(windows ? join(linked, "pk-") : "/tmp/pk-");
+  if (!windows) shortFolders.push(folder);
+  return folder;
 }
