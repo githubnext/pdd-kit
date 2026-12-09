@@ -3,9 +3,10 @@ import { relative, resolve, sep } from "node:path";
 import { shellQuote } from "../../workflows/lib/processes.ts";
 import { unitSource } from "../layout.ts";
 import { rustupInstall } from "../rustup.ts";
+import { buildGuardLine, systemLine } from "../system.ts";
 import type { Command, ProjectLayout, ProofBackend, ToolPin, Unit } from "../types.ts";
 import { verusBundle, verusBundleHere } from "./bundle.ts";
-import { verusToolsBundle } from "./account.ts";
+import { verusPlatforms, verusToolsBundle } from "./account.ts";
 import { verusRelease, verusRustPin } from "./release.ts";
 import { commandCrate, inProject, pinnedVerus, verusSupports } from "./support.ts";
 import { verusTerms } from "./terms.ts";
@@ -43,9 +44,21 @@ const inCrate = (command: Command, unit: Pick<Unit, "files">, project?: string):
 /**
  * The checker as a plan's stubs allow, run in the crate: `external_body` is accepted. `--fwd-verus-args-to roots` limits
  * Verus's arguments to the project's own packages, and `--tests` takes in the crate's test targets, where its SPOTs are,
- * which Verus proves from the contracts: so a contract too weak to give a SPOT its answer fails the check.
+ * which Verus proves from the contracts: so a contract too weak to give a SPOT its answer fails the check. When cargo or
+ * rustc refuses the crate (a failure of its own, 1 to 125) and no verification result counts an error, it exits 125, as a
+ * check does that can't test what it was given: no contract was checked. A dependency Verus verified first, such as vstd
+ * in a fresh target folder, prints its own result with no error, so only a result with an error is a contract judged.
  */
-export const verusCheck: Command = { argv: ["cargo", "verus", "verify", "--fwd-verus-args-to", "roots", "--tests"] };
+export const verusCheck: Command = {
+  argv: ["sh", "-c", [
+    'o="$(mktemp)"',
+    "trap 'rm -f \"$o\"' EXIT",
+    's=0; cargo verus verify --fwd-verus-args-to roots --tests > "$o" 2>&1 || s=$?',
+    'cat "$o"',
+    'if [ "$s" -ne 0 ] && [ "$s" -lt 126 ] && ! grep -Eq "verification results:: [0-9]+ verified, [1-9][0-9]* error" "$o"; then exit 125; fi',
+    'exit "$s"',
+  ].join("\n")],
+};
 
 /**
  * The plan's gate, run in the unit's crate: `pdd-kit tool verus trust` verifies the crate and checks its whole account every
@@ -194,7 +207,12 @@ const verusReady: Command = { argv: ["sh", "-c", [
   "[ \"$found\" = 1 ] || { echo \"no crate sets [package.metadata.verus] yet: run pdd-kit tool verus scaffold --crate <dir>\" >&2; exit 1; }",
 ].join("\n")] };
 
-const rustup: Command = rustupInstall("rustup", "none");
+/**
+ * rustup, for the Rust that Verus runs on, installed first of the Verus steps: on a machine the Verus release has no
+ * bundle for, such as a Linux whose C library is musl, it stops before it downloads anything, rather than install
+ * rustup and Rust for a Verus that can't be installed. The machines it stops on come from the release's pin alone.
+ */
+const rustup: Command = rustupInstall("rustup", "none", [systemLine, buildGuardLine(`Verus ${verusRelease.version}`, verusPlatforms(verusRelease))]);
 /**
  * The Rust channel the installed Verus runs on, installed with rustup (and made the default only where there is none),
  * with its rust-src, from which the trust account reads the traits rustc uses on its own: an install, so it keeps a

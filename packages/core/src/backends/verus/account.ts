@@ -28,6 +28,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { asciiStandIns, fromStandIns, toStandIns } from "./ascii.ts";
+import { hostPlatform, patternsOf, platformsText, systemLine } from "./system.ts";
 import { findUnzipLines, unzipLine } from "./unzip.ts";
 import { aroundIndex, deriveEntries, derivingExpansion, readHygiene, recordFreeTokens, unmarkedOffset, type DeriveEntry, type Expansion, type HygieneRecord } from "./derives.ts";
 import { buildScriptProblem, erasedPass, expandedItems, expansionDifferences, firstPass, functionCount, ghostNames, implSelfWritten, implsIn, implTrait, implTraitWritten, itemHeads, macroDefinitions, placesOf, withoutGenerics, type ExpandedItem, type GhostScope, type ImplHead } from "./expand.ts";
@@ -1954,27 +1955,21 @@ export const verusBundleName = (platform: string = process.platform, arch: strin
   `${arch === "x64" ? "x86" : arch}-${platform === "darwin" ? "macos" : platform === "win32" ? "win" : platform}`;
 
 /**
- * What `uname -s` and `uname -m` print, joined by a dash, on each platform, as `case` patterns, in the order they are
- * tried. On Windows they are Git for Windows' or MSYS2's, whose `uname -s` reads like `MINGW64_NT-10.0-26100`. On an
- * ARM64 Windows it runs as x86_64 and says so in `uname -m`, but `uname -s` ends in `-ARM64`, so ARM64 is tried first.
+ * The platforms `release` has a bundle for that pdd-kit knows the name of (see verusBundleName): Node's
+ * `<platform>-<arch>`. A digest under another name, such as a musl Linux's, installs nothing until pdd-kit knows what
+ * Verus names that bundle: it is never given the name of another platform's.
  */
-const unamePatterns: readonly (readonly [string, string])[] = [
-  ["linux-x64", "Linux-x86_64"],
-  ["linux-arm64", "Linux-aarch64 | Linux-arm64"],
-  ["darwin-arm64", "Darwin-arm64"],
-  ["darwin-x64", "Darwin-x86_64"],
-  ["win32-arm64", "MINGW*-ARM64-* | MSYS*-ARM64-* | MINGW*-aarch64 | MSYS*-aarch64"],
-  ["win32-x64", "MINGW*-x86_64 | MSYS*-x86_64"],
-];
+export const verusPlatforms = (release: VerusRelease) => Object.keys(release.sha256).filter(platform => /^[a-z0-9]+-[a-z0-9]+$/.test(platform));
 
 /**
- * The shell script that installs `release`'s Verus bundle for the machine it runs on, which it reads from `uname`, so
- * the same script serves a CI runner and a person's machine, whichever wrote it; or, given `platform` (as Node names it,
- * such as `win32-arm64`), that platform's bundle, as the account names the one it looks for: a Node that runs emulated,
- * x64 on an ARM64 machine, looks for another bundle than `uname` names. It is one command a line, so
- * `.join("; ")` is the same script on one line. A machine `release` has no bundle for stops it before anything is
- * downloaded. Nothing of the bundle lands where a program runs from before it is checked: it downloads the zip into a
- * folder mktemp makes, outside every folder the account trusts; stops unless the zip's SHA-256 is the one `release` pins
+ * The shell script that installs `release`'s Verus bundle for the machine it runs on, which it reads from `uname` and,
+ * on Linux, its C library (see system.ts), so the same script serves a CI runner and a person's machine, whichever
+ * wrote it; or, given `platform` (as Node names it, such as `win32-arm64`), that platform's bundle, as the account names
+ * the one it looks for: a Node that runs emulated, x64 on an ARM64 machine, looks for another bundle than `uname` names.
+ * It is one command a line, so `.join("; ")` is the same script on one line. A machine `release` has no bundle for, such
+ * as a Linux whose C library is musl, stops it before anything is downloaded, naming the platforms it has bundles for.
+ * Nothing of the bundle lands where a program runs from before it is checked: it downloads the zip into a folder mktemp
+ * makes, outside every folder the account trusts; stops unless the zip's SHA-256 is the one `release` pins
  * for that bundle; unpacks it there; and only then moves that `.verus` into pdd-kit's tools folder,
  * `${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/verus/<version>`, where the account finds and trusts it. The folder is PDD
  * Kit's when this script makes it (one `mkdir`, which fails when it is there) or when its mark is, byte for byte, the one
@@ -1987,11 +1982,11 @@ const unamePatterns: readonly (readonly [string, string])[] = [
  * never one PATH names. VERUS_RELEASES_URL names a mirror in GitHub's layout, which the checksum holds to as well.
  */
 export function verusInstallLines(release: VerusRelease, only?: string): string[] {
-  const rows = only === undefined ? unamePatterns : [[only, "*"] as const];
+  const platforms = verusPlatforms(release);
+  const rows = only === undefined ? patternsOf(platforms) : [[only, "*"] as const];
   const bundles = rows.flatMap(([platform, patterns]) => {
-    const sha256 = Object.hasOwn(release.sha256, platform) ? release.sha256[platform] : undefined;
     const [system, arch] = platform.split("-");
-    return sha256 === undefined ? [] : [`${patterns}) bundle=${verusBundleName(system, arch)} pinned=${sha256} ;;`];
+    return platforms.includes(platform) ? [`${patterns}) bundle=${verusBundleName(system, arch)} pinned=${release.sha256[platform]} ;;`] : [];
   });
   // The id of the mark an install leaves, `{"tool":"verus","version":"<version>","id":"<id>"}`, as sed reads it from that
   // one line; the mark is PDD Kit's only when that record under that id is the whole file, byte for byte.
@@ -1999,8 +1994,8 @@ export function verusInstallLines(release: VerusRelease, only?: string): string[
   return [
     "set -eu",
     `version=${release.version}`,
-    'system="$(command -p uname -s)-$(command -p uname -m)"',
-    `case "$system" in ${bundles.join(" ")} *) echo "pdd-kit pins no bundle of Verus $version for ${only ?? "this machine ($system)"}, so nothing was installed" >&2; exit 1 ;; esac`,
+    systemLine,
+    `case "$system" in ${bundles.join(" ")} *) echo "Verus $version has no build for ${only ?? "this machine ($system)"}, so nothing was installed: pdd-kit installs it on ${platformsText(platforms)}" >&2; exit 1 ;; esac`,
     'work="$(command -p mktemp -d)"',
     "trap 'command -p rm -rf \"$work\"' EXIT",
     'zip="$work/verus.zip"',
@@ -2038,7 +2033,10 @@ export function missingVerus(environment: Pick<ReturnType<typeof buildEnvironmen
     : `the verus on PATH, ${refused[1]}, is ${refused[3]}, where the account never runs a program`;
   // The account finds the release in pdd-kit's tools folder itself: PATH needs nothing, but a Verus it refuses has to leave it.
   const leave = refused === undefined ? "" : `Take ${dirname(refused[2] ?? refused[1]!)} off PATH, and i`;
-  return { why, fix: `${leave || "I"}nstall Verus ${release.version} in pdd-kit's tools folder, outside the checkout, with the command below, which checks the release's SHA-256 before it unpacks anything; the account finds it there itself. Then run this again:\n  ${verusInstallLines(release, `${platform}-${process.arch}`).join("; ")}` };
+  // A platform the release has no bundle for, such as a Linux whose C library is musl, has nothing to install.
+  const here = hostPlatform(platform);
+  if (!verusPlatforms(release).includes(here)) return { why, fix: `Verus ${release.version} has no build for this platform, ${here}, so pdd-kit can't install it here: pdd-kit installs it on ${platformsText(verusPlatforms(release))}. Check this crate on one of those platforms.` };
+  return { why, fix: `${leave || "I"}nstall Verus ${release.version} in pdd-kit's tools folder, outside the checkout, with the command below, which checks the release's SHA-256 before it unpacks anything; the account finds it there itself. Then run this again:\n  ${verusInstallLines(release, here).join("; ")}` };
 }
 
 /** The verus the account runs: the first on the PATH of `environment`, as Rust's Command finds it. */
@@ -2359,6 +2357,14 @@ function compilersItemsOf(items: readonly TrustItem[], implNames: ReadonlyMap<Vi
 }
 
 /**
+ * A trust account, and whether it fails only because cargo or rustc refused the crate: `refused` when some target's Verus
+ * run failed (1 to 125) with no verification result counting an error, and no target's verification failed. A
+ * dependency Verus verified first, such as vstd in a fresh target folder, prints its own result with no error.
+ * Then no contract was checked, and `pdd-kit tool verus trust` exits 125, as a check does that can't test what it was given.
+ */
+export type TrustAccount = { lines: string[]; matches: boolean; refused?: true };
+
+/**
  * Verus's own account of what it trusts in each library and binary target of the crate at `opened`, read from its VIR log
  * (from a renamed copy when its logger panics on a non-ASCII identifier), with every check that keeps that account whole:
  * the crate expanded as the build and as the verifier compiles it must hold the same items (expand.ts), a build script
@@ -2371,7 +2377,7 @@ function compilersItemsOf(items: readonly TrustItem[], implNames: ReadonlyMap<Vi
  * `// TRUSTED: <why>` comment (justify.ts), and `files` limits that to the files one plan owns. `matches` is true only
  * when every log was read and every check passed. Every command runs through accountRunner, with `spawner`.
  */
-export async function trustAccount(opened: string, expectFile: string | undefined, spawner: RunCommand, release: VerusRelease, files?: readonly string[]): Promise<{ lines: string[]; matches: boolean }> {
+export async function trustAccount(opened: string, expectFile: string | undefined, spawner: RunCommand, release: VerusRelease, files?: readonly string[]): Promise<TrustAccount> {
   const verusVersion = release.version;
   // The crate as cargo and rustc name it, with its links followed, so a place either reports is one of the sources read here.
   const crate = realPath(opened);
@@ -2410,6 +2416,9 @@ export async function trustAccount(opened: string, expectFile: string | undefine
   const buildScripts: string[] = [];
   const glue: string[] = [];
   let verifiedTargets = 0;
+  /** Targets whose Verus run failed (1 to 125) with no verification result counting an error, as when rustc refuses the code, and targets whose verification failed. */
+  let refusedTargets = 0;
+  let failedTargets = 0;
   const resolved: ResolvedPlaces & { drops: Set<VirPathText>; sites: ResolvedPlaces["sites"]; missing: string[] } = { sites: [], missing: [], drops: new Set() };
   let complete = true;
   for (const entry of packages) {
@@ -2435,6 +2444,8 @@ export async function trustAccount(opened: string, expectFile: string | undefine
       problems.push(...account.problems ?? []);
       // The crate must verify: a log Verus wrote before it failed is no account of verified code, and Verus writes none
       // for a crate it refuses before its solver runs.
+      if ((account.errors ?? 0) === 0 && account.exit !== null && account.exit > 0 && account.exit < 126) refusedTargets++;
+      if ((account.errors ?? 0) > 0) failedTargets++;
       if (account.exit !== 0 || (account.errors ?? 0) > 0) problems.push(`NOT VERIFIED ${entry.name} ${flags.join(" ")}: cargo verus verify exits ${account.exit ?? "with no code"}${account.errors === undefined ? "" : ` with ${account.errors} verification error(s)`}${account.items === undefined ? "" : ", so its log accounts for code Verus didn't verify"}: ${lastChars(account.output.trim(), 600)}`);
       if (account.items === undefined) complete = false;
       else own.push(...account.items);
@@ -2622,6 +2633,7 @@ export async function trustAccount(opened: string, expectFile: string | undefine
   if (problems.length) lines.push(`--- ${problems.length} place(s) that make the account fail whatever its comments or list say`, ...problems);
   const ignored = all.filter(item => item.ignored);
   if (ignored.length) lines.push(`--- ${ignored.length} item(s) Verus ignores, which verified code can't call without a contract and so need no TRUSTED comment`);
+  const refusal = refusedTargets > 0 && failedTargets === 0 ? { refused: true as const } : {};
   if (expectFile !== undefined) {
     const expected = await readFile(resolve(expectFile), "utf8").catch(() => undefined);
     if (expected === undefined) lines.push(`--- ${expectFile} can't be read, so nothing was compared`, `trust account: DIFFERS from ${expectFile}`);
@@ -2631,7 +2643,8 @@ export async function trustAccount(opened: string, expectFile: string | undefine
       if (problems.length && compared.at(-1) === trustMatches(expectFile)) compared[compared.length - 1] = `trust account: DIFFERS from ${expectFile}`;
       lines.push(...compared);
     }
-    return { lines, matches: lines.at(-1) === trustMatches(expectFile) };
+    const matches = lines.at(-1) === trustMatches(expectFile);
+    return { lines, matches, ...matches ? {} : refusal };
   }
   // A file Verus places an item in, under the project but outside the crate's folder (a #[path] module), is read too.
   const known = new Set(sources.map(source => source.path));
@@ -2656,7 +2669,7 @@ export async function trustAccount(opened: string, expectFile: string | undefine
   lines.push(`--- every assumption and where its reason is written${files === undefined ? "" : `, for the files ${files.join(", ")}`}`, ...justified.lines);
   const ok = complete && !problems.length && !unread.length && justified.missing === 0 && justified.stray === 0;
   lines.push(ok ? trustJustified : `trust account: NOT JUSTIFIED${complete ? "" : " (a VIR log couldn't be read)"}`);
-  return { lines, matches: ok };
+  return { lines, matches: ok, ...ok ? {} : refusal };
 }
 
 /** Runs a command the way the committed script does, with Node's own `spawn`. */

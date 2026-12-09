@@ -22,6 +22,7 @@ You need the following:
 - [Node.js](https://nodejs.org) 24.20 or later, with `npm` on your `PATH`. To check, run `node --version` and `npm --version`.
 - One or more supported agents: Atomic, Pi, Claude Code, Codex, Copilot CLI, Droid, Gemini CLI, Kiro CLI, OpenCode or Amp.
 - To prove Rust code on Linux: glibc 2.38 or later, for example Ubuntu 24.04 or later, or Debian 13 or later. This is a requirement of Verus, the Rust proof tool. Its Z3 solver does not run on Ubuntu 22.04 or Debian 12.
+- On Linux with musl, the C library of Alpine Linux, PDD Kit runs, and so do the TLA+ tools and `lsc`, LemmaScript's translator. The proof tools for Rust, C and C#, and Lean, which proves TypeScript, have no builds for musl. Their installs stop before they download anything, and name the platforms that each tool supports.
 - Optional: the [GitHub CLI](https://cli.github.com), signed in with `gh auth login`. The installer then downloads with your sign-in and verifies the build provenance: a signed record that this repository built the release.
 
 ## Run the installer
@@ -129,7 +130,7 @@ If `~/.local/bin` is not on your `PATH`, the installer prints the line to add to
 <details>
 <summary>When the installer builds PDD Kit from source</summary>
 
-The installer builds from source if the repository has no stable release, or no release is built for your machine. Linux with musl, the C library of Alpine Linux, is an example.
+The installer builds from source if the repository has no stable release, or no release is built for your machine. FreeBSD is an example.
 
 A source build needs `git`. To build the native module for `ast_grep` and `pdd-kit tool verus scaffold`, it also needs [Rust](https://rustup.rs) and a C compiler. Examples of a C compiler are the Xcode Command Line Tools on macOS, `gcc` on Linux, and the Visual Studio C++ Build Tools on Windows. Without them, PDD Kit installs without `ast_grep` and without `pdd-kit tool verus scaffold`, and the installer tells you how to add the native module later. PDD Kit works without `ast_grep`. Your agent can still use text search and its other tools.
 

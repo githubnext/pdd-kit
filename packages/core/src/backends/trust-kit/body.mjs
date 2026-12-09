@@ -462,6 +462,83 @@ const verdict = (problems) => problems ? `trust account: ${problems} problem(s):
 return { maskSource, readSourceText, isTrusted, blockTop, trustedBetween, matchTrusted, verdict };
 })();
 
+// backends/system.ts
+const module_backends_system = (() => {
+/**
+ * The machine a tool's install runs on, as pdd-kit names it to choose the tool's build: Node's `<platform>-<arch>`
+ * (`linux-x64`, `darwin-arm64`, `win32-x64`, ...), with `-musl` after it on a Linux whose C library is musl, such as
+ * Alpine Linux (`linux-x64-musl`). A Linux build named without `-musl` is a glibc one, which doesn't run on musl. Node
+ * and the sh lines of an install tell musl apart by asking the C library, never by `uname`, which names a musl Linux as
+ * it names a glibc one. A pin lists its builds by these names, so a build it gains for musl is installed with no other
+ * change. This module is verus/system.ts as it is, kept there because trust-gate.mjs's Verus body is built from that
+ * folder's modules alone; verus-environment.test.ts holds the two the same.
+ */
+let muslHost;
+/** Whether this process runs on a Linux whose C library is musl: Node's own report of the process names no glibc. */
+function onMusl() {
+    if (process.platform !== "linux")
+        return false;
+    muslHost ??= !process.report.getReport().header?.glibcVersionRuntime;
+    return muslHost;
+}
+/**
+ * A platform as pdd-kit names it (see the module), for `platform` and `arch` as Node names them; with `-musl` when this
+ * process runs on a musl Linux and `platform` is Linux.
+ */
+const hostPlatform = (platform = process.platform, arch = process.arch, musl = platform === "linux" && onMusl()) => `${platform}-${arch}${musl ? "-musl" : ""}`;
+/**
+ * The sh line that sets `$system` to what `uname -s` and `uname -m` print, joined by a dash, with `-musl` after it on a
+ * Linux whose C library is musl. musl's `ldd --version` prints its name on stderr and exits 1, so its words are read,
+ * never its exit status; glibc's names GNU libc or GLIBC. With no ldd that says either, the dynamic loaders decide: a
+ * musl one alone (`/lib/ld-musl-*.so.1`) is musl, glibc's alone (`ld-linux*.so.*` in /lib or /lib64) glibc, and both or
+ * neither `-unknown-libc`, which no build is for, so an install stops rather than guess. `run` comes before each
+ * program's name: `command -p `, the system's own, for {@link systemLine}, or nothing, for a script that runs every
+ * program from PATH.
+ */
+const systemLineOf = (run) => `system="$(${run}uname -s)-$(${run}uname -m)"; case "$system" in Linux-*) case "$(${run}ldd --version 2>&1 || :)" in *musl*) system="$system-musl" ;; *GLIBC* | *"GNU libc"*) ;; *) libc=; for loader in /lib/ld-musl-*.so.1 /lib/ld-linux*.so.* /lib64/ld-linux*.so.*; do [ -e "$loader" ] || continue; case "$loader" in */ld-musl-*) libc="$libc musl" ;; *) libc="$libc glibc" ;; esac; done; case "$libc" in " musl") system="$system-musl" ;; *musl* | "") system="$system-unknown-libc" ;; esac ;; esac ;; esac`;
+/** {@link systemLineOf} with the system's own uname and ldd (`command -p`), never one PATH names. */
+const systemLine = systemLineOf("command -p ");
+/**
+ * Each platform with the `case` patterns of `$system` (see systemLine) on its machines, in the order they are tried.
+ * On Windows they are Git for Windows' or MSYS2's, whose `uname -s` reads like `MINGW64_NT-10.0-26100`. On an ARM64
+ * Windows it runs as x86_64 and says so in `uname -m`, but `uname -s` ends in `-ARM64`, so ARM64 is tried first. Each
+ * Linux platform is there twice: for glibc, and with `-musl` for musl.
+ */
+const systemPatterns = [
+    ["linux-x64", "Linux-x86_64"],
+    ["linux-arm64", "Linux-aarch64 | Linux-arm64"],
+    ["darwin-arm64", "Darwin-arm64"],
+    ["darwin-x64", "Darwin-x86_64"],
+    ["win32-arm64", "MINGW*-ARM64-* | MSYS*-ARM64-* | MINGW*-aarch64 | MSYS*-aarch64"],
+    ["win32-x64", "MINGW*-x86_64 | MSYS*-x86_64"],
+].flatMap(([platform, patterns]) => platform.startsWith("linux-") ? [[platform, patterns], [`${platform}-musl`, patterns.split(" | ").map(pattern => `${pattern}-musl`).join(" | ")]] : [[platform, patterns]]);
+/** `platforms`, as a person reads them: a Linux one without `-musl` is named a glibc one. */
+const platformsText = (platforms) => platforms.map(platform => /^linux-[^-]+$/.test(platform) ? `${platform} with glibc` : platform).join(", ");
+/**
+ * The sh line, after systemLine, that stops an install before it downloads anything on a machine `what` has no build
+ * for: `builds` are the names its pin gives its builds (platforms, or target triples), in the pin's order, and `rows`
+ * the `case` patterns of `$system` each runs on, {@link patternsOf}'s for platforms. The message names every build.
+ */
+const buildGuardLine = (what, builds, rows = patternsOf(builds)) => `case "$system" in ${rows.length ? `${rows.map(([, patterns]) => patterns).join(" | ")}) ;; ` : ""}*) echo "${what} has no build for this machine ($system), so nothing was installed: pdd-kit installs it on ${platformsText(builds)}" >&2; exit 1 ;; esac`;
+/**
+ * {@link systemPatterns}, the rows of the platforms in `platforms` alone, such as those a pin has a build for. Windows on
+ * ARM64 runs an x64 build emulated, so where `platforms` has win32-x64 and not win32-arm64, the win32-x64 row takes an
+ * ARM64 Windows too, whether its shell reads the machine as ARM64 or as x86_64 (see buildHere).
+ */
+const patternsOf = (platforms) => systemPatterns.flatMap(([platform, patterns]) => {
+    if (!platforms.includes(platform))
+        return [];
+    const arm64 = systemPatterns.find(([other]) => other === "win32-arm64")[1];
+    return [[platform, platform === "win32-x64" && !platforms.includes("win32-arm64") ? `${arm64} | ${patterns}` : patterns]];
+});
+/**
+ * The one of `platforms`, such as those a pin has a build for, whose build runs on `here`: `here` itself, else on Windows
+ * on ARM64 win32-x64, whose build it runs emulated, as {@link patternsOf}'s rows take it; undefined when none does.
+ */
+const buildHere = (platforms, here = hostPlatform()) => platforms.includes(here) ? here : here === "win32-arm64" && platforms.includes("win32-x64") ? "win32-x64" : undefined;
+return { hostPlatform, systemLineOf, systemLine, systemPatterns, platformsText, buildGuardLine, patternsOf, buildHere };
+})();
+
 // backends/unzip.ts
 const module_backends_unzip = (() => {
 /**
@@ -537,38 +614,45 @@ return { leanToolchainPin, elanPin, elanCommands, elanToolchainFolder };
 
 // backends/lean-kit/elan.ts
 const module_backends_lean_kit_elan = (() => {
+const { buildGuardLine, systemLine } = module_backends_system;
 const { findUnzipLines, unzipLine } = module_backends_unzip;
 const { elanPin, elanToolchainFolder, leanToolchainPin } = module_backends_lean_kit_pins;
 /**
- * Each target elan and Lean publish an archive for, with what `uname -s` and `uname -m` print, joined by a dash, on the
- * machines it runs on, as `case` patterns. On Windows they are Git for Windows' or MSYS2's, whose `uname -s` reads like
- * `MINGW64_NT-10.0-26100`; elan and Lean ship one Windows build, for x86_64, which an ARM64 Windows runs emulated.
+ * Each target elan and Lean may publish an archive for, with what `$system` (system.ts's systemLine) reads on the
+ * machines it runs on, as `case` patterns: `uname -s` and `uname -m` joined by a dash, and `-musl` after them on a Linux
+ * whose C library is musl. On Windows they are Git for Windows' or MSYS2's, whose `uname -s` reads like
+ * `MINGW64_NT-10.0-26100`; elan and Lean ship one Windows build, for x86_64, which an ARM64 Windows runs emulated. A
+ * pin's archives are tried in this order, those it has alone, so a musl build a release adds is taken with no other change.
  */
 const targets = [
     ["x86_64-unknown-linux-gnu", "Linux-x86_64"],
+    ["x86_64-unknown-linux-musl", "Linux-x86_64-musl"],
     ["aarch64-unknown-linux-gnu", "Linux-aarch64 | Linux-arm64"],
+    ["aarch64-unknown-linux-musl", "Linux-aarch64-musl | Linux-arm64-musl"],
     ["aarch64-apple-darwin", "Darwin-arm64"],
     ["x86_64-apple-darwin", "Darwin-x86_64"],
     ["x86_64-pc-windows-msvc", "MINGW* | MSYS*"],
 ];
+/** The rows of {@link targets} `archives` has an archive for. */
+const targetsOf = (archives) => targets.filter(([target]) => Object.hasOwn(archives, target));
 /**
  * The lines that download `what`'s release archive for the machine into `$work/$archive` and stop unless its SHA-256 is
- * the pinned one: they pick the archive from `uname` (a machine with none stops before anything is downloaded), fetch it
+ * the pinned one: they pick the archive from `$system` (system.ts's systemLine: `uname`, and on Linux its C library), and
+ * a machine with none stops before anything is downloaded, naming the targets there are archives for; they fetch it
  * from `release` with the system's own curl (`command -p`, and Windows' own curl under Git for Windows), reading no
  * curl configuration file (`--disable`, which curl takes only as its first argument), over https, and
  * compare its SHA-256 with the pin before anything else reads it. They expect `$work`, a folder of the script's own.
  */
 function checkedDownload(what, release, archives) {
-    const rows = targets.map(([target, patterns]) => `${patterns}) archive=${archives[target].file} pinned=${archives[target].sha256} ;;`);
+    const rows = targetsOf(archives).map(([target, patterns]) => `${patterns}) archive=${archives[target].file} pinned=${archives[target].sha256} ;;`);
     return [
-        `case "$system" in ${rows.join(" ")} *) echo "pdd-kit pins no archive of ${what} for this machine ($system), so nothing was installed" >&2; exit 1 ;; esac`,
+        `case "$system" in ${rows.join(" ")} *) echo "${what} has no build for this machine ($system), so nothing was installed: pdd-kit installs it on ${Object.keys(archives).join(", ")}" >&2; exit 1 ;; esac`,
         `case "$system" in MINGW* | MSYS*) curl="$(command -p cygpath -u -S)/curl.exe" ;; *) curl="$(command -p -v curl)" || { echo "there is no curl in the system's folders, so nothing was installed" >&2; exit 1; } ;; esac`,
         `"$curl" --disable --proto '=https' --tlsv1.2 -sSfL -o "$work/$archive" "${release}/$archive"`,
         'sum="$(command -p sha256sum "$work/$archive" 2>/dev/null || command -p shasum -a 256 "$work/$archive")"',
         `[ "\${sum%% *}" = "$pinned" ] || { echo "$archive has SHA-256 \${sum%% *}, not the $pinned pdd-kit pins, so nothing was installed" >&2; exit 1; }`,
     ];
 }
-const system = 'system="$(command -p uname -s)-$(command -p uname -m)"';
 /**
  * The shell line that unsets every variable in the environment whose name is one of `names` in any case, as Windows reads
  * names. It lists and matches the names in the C locale, where case is ASCII's whatever locale the shell runs in: in a
@@ -634,11 +718,14 @@ const homeRefusals = {
  * `lake`. It is one command a line, so `.join("\n")` is the script.
  */
 function elanInstallLines() {
+    // elan is installed only to run the pinned Lean: on a machine Lean has no build for, such as a Linux whose C library
+    // is musl, it stops first, before it downloads anything.
     return [
         "set -eu",
+        systemLine,
+        buildGuardLine(`Lean ${leanToolchainPin.version}`, Object.keys(leanToolchainPin.archives), targetsOf(leanToolchainPin.archives)),
         "if command -v elan >/dev/null; then exit 0; fi",
         ...elanHomeLines(),
-        system,
         'work="$(command -p mktemp -d)"',
         "trap 'command -p rm -rf \"$work\"' EXIT",
         ...checkedDownload(`elan ${elanPin.version}`, `https://github.com/leanprover/elan/releases/download/v${elanPin.version}`, elanPin.archives),
@@ -673,7 +760,7 @@ function leanToolchainInstallLines() {
         'toolchains="$elan_dir/toolchains"',
         `dest="$toolchains/${elanToolchainFolder(leanToolchainPin.toolchain)}"`,
         'if [ -e "$dest" ]; then exit 0; fi',
-        system,
+        systemLine,
         'command -p mkdir -p "$toolchains"',
         'work="$(command -p mktemp -d "$toolchains/.pdd-kit-lean.XXXXXX")"',
         "trap 'command -p rm -rf \"$work\"' EXIT",
@@ -1400,6 +1487,228 @@ function fstarEnvironmentNotes(env) {
 return { escapeReport, tacticAdmit, readFStarMessages, describeFStarOutput, escapeNames, solverOverrides, scanFStarSource, fstarEnvironmentNotes };
 })();
 
+// readers/depfile.ts
+const module_readers_depfile = (() => {
+/** Where a line's targets end: the first colon no backslash escapes with a blank or the line's end after it, so a drive letter's (`C:\`) never ends them. */
+const separator = /(?<!\\):(?:\s|$)/;
+/** One name of a rule: each character a blank or backslash doesn't end, or a backslash and the character it escapes. */
+const word = /(?:\\.|[^\s\\])+/g;
+/**
+ * The files a compiler opened, from the dependency file `-MD -MF` had it write: every prerequisite of its rule, read
+ * from `cwd`, Make's escapes undone; and each line that isn't what GCC or clang write. A `#line` directive or line marker
+ * renames lines, never what the compiler opened.
+ *
+ * GCC and clang write one rule with prerequisites, the file they compiled first, and with -MP an empty rule for each
+ * header after it ("header.h:"), which names no prerequisite. A line that isn't a rule, a rule with no target, a first
+ * rule that names nothing, a second rule with prerequisites, a backslash that escapes nothing, a `$` that isn't Make's `$$` escape, and a file
+ * with no rule at all are unread, so what the compiler opened can't be told from it.
+ */
+function readDepfile(dependencies, cwd) {
+    const unread = [];
+    const lines = dependencies.replace(/\\\r?\n/g, " ").split(/\r?\n/).filter(line => line.trim());
+    const rules = lines.filter(line => separator.test(line));
+    unread.push(...lines.filter(line => !separator.test(line)).map(line => `"${line.trim()}" isn't a rule`));
+    unread.push(...rules.filter(line => !line.slice(0, line.search(separator)).trim()).map(line => `"${line.trim()}" names no target`));
+    const [first, ...rest] = rules.map(line => line.slice(line.search(separator) + 1));
+    if (first === undefined)
+        unread.push("it holds no rule");
+    unread.push(...rest.filter(rule => rule.trim()).map(rule => `a second rule names "${rule.trim()}"`));
+    const files = [];
+    // Make escapes a space as "\ " (GCC a tab too, as "\" and the tab), a # as "\#" (each backslash before them doubled)
+    // and $ as "$$", nothing else: the other backslashes of a Windows path are the path's own, and stay. The doubled backslashes that end a name before the space
+    // after it are halved too; a prerequisite is a file, whose name never ends in a folder's backslash.
+    const unescaped = (name) => name.replace(/\$\$/g, "$").replace(/(\\+)([ \t#])/g, (_, slashes, char) => "\\".repeat(slashes.length >> 1) + char)
+        .replace(/\\+$/, slashes => "\\".repeat(slashes.length >> 1));
+    const words = first?.match(word) ?? [];
+    // GCC and clang name the file they compiled first, so a first rule that names nothing isn't one they wrote.
+    if (first !== undefined && !words.length)
+        unread.push("its first rule names no prerequisite");
+    if (first?.replace(word, "").trim())
+        unread.push(`its first rule holds "${first.replace(word, "").trim()}", a backslash that escapes nothing`);
+    for (const name of words) {
+        if (/\$(?!\$)/.test(name.replace(/\$\$/g, "")))
+            unread.push(`"${name}" holds a $ that isn't Make's $$ escape`);
+        else
+            files.push(resolve(cwd, unescaped(name)));
+    }
+    return { records: files, unread };
+}
+return { readDepfile };
+})();
+
+// readers/nm.ts
+const module_readers_nm = (() => {
+/**
+ * Readers of what an object holds, as its own bytes and `nm` say: the object's format from its first bytes, and the
+ * symbols of an `nm -P` listing (ELF and COFF) or an `nm -m` listing (Mach-O). Each reads its input whole: every line is
+ * a symbol it recognizes, a symbol that names no C function, or a line it returns as unread, on which the caller refuses
+ * rather than guess what the object defines.
+ */
+const classes = new Map([
+    ..."TDBRGSA".split("").map(letter => [letter, "strong"]),
+    ..."WVCc".split("").map(letter => [letter, "weak"]),
+    ..."Uwv".split("").map(letter => [letter, "undefined"]),
+    ..."tdbrgsa".split("").map(letter => [letter, "local"]),
+]);
+/** The letters GNU and LLVM `nm -P` print, each with what binding it tells or doesn't. */
+const letters = new Set([...classes.keys(), ..."iINnpu-?".split("")]);
+/** What the link makes of a symbol with the ELF `nm -P` letter `type`: `unknown` for every letter that doesn't tell its binding, and for any other text. */
+function symbolClass(type) {
+    return classes.get(type) ?? "unknown";
+}
+/**
+ * The `ObjectFormat` of an object, from its first bytes: ELF, Mach-O (32 or 64-bit, one architecture) or COFF; or why
+ * it can't be told. LLVM bitcode, as `-flto` writes, is refused: what such an object's link binds is decided at link
+ * time, after every object's code is merged, which no listing of one object tells.
+ */
+function objectFormat(header) {
+    const bytes = (...expected) => expected.every((byte, at) => header[at] === byte);
+    if (bytes(0x7f, 0x45, 0x4c, 0x46))
+        return { machO: false, coff: false };
+    if (bytes(0x64, 0x86) || bytes(0x64, 0xaa) || bytes(0x4c, 0x01))
+        return { machO: false, coff: true };
+    if (bytes(0xcf, 0xfa, 0xed, 0xfe) || bytes(0xce, 0xfa, 0xed, 0xfe))
+        return { machO: true, coff: false };
+    if (bytes(0x42, 0x43, 0xc0, 0xde) || bytes(0xde, 0xc0, 0x17, 0x0b))
+        return "the object is LLVM bitcode, as -flto makes, whose link is decided only when every object's code is merged: build without -flto for the trust account";
+    return `the object is in a format pdd-kit doesn't read (it starts ${[...header.slice(0, 4)].map(byte => byte.toString(16).padStart(2, "0")).join(" ")}), so what it defines can't be told`;
+}
+/**
+ * The prefix the build puts on every C name, from a probe the build's own command compiles: one function of a name no
+ * header of the repository can know, read from the listing of its object. `-fleading-underscore` and the target both
+ * decide it, so it is read, never assumed from the format; a listing that shows no such function, or one with anything
+ * but underscores before its name, tells nothing.
+ */
+function probePrefix(listing, name) {
+    const found = listing.split("\n").flatMap(line => line.trim().split(/\s+/)).filter(word => word.endsWith(name));
+    if (found.length !== 1)
+        return undefined;
+    const prefix = found[0].slice(0, -name.length);
+    return /^_{0,2}$/.test(prefix) ? prefix : undefined;
+}
+/** A symbol's C name: the compiler's prefix taken off once; one without the prefix names no C function. */
+const cName = (symbol, prefix) => !prefix ? symbol : symbol.startsWith(prefix) ? symbol.slice(prefix.length) : undefined;
+/**
+ * Each line of an `nm -P` listing, as nm prints one symbol: its name, a letter nm documents, and for a defined symbol its
+ * value and size in hex; and each line that isn't one, a name with a space in it included, or a definition with no value.
+ */
+function posixLines(listing) {
+    const entries = [];
+    const unread = [];
+    for (const line of listing.split(/\r?\n/)) {
+        if (!line.trim())
+            continue;
+        const parsed = /^(\S+) (\S)(?: ([0-9a-fA-F]+)(?: ([0-9a-fA-F]+))?)? *$/.exec(line.trimStart());
+        // Only a symbol the object needs from another one is printed without a value; a definition always has its address.
+        if (parsed === null || !letters.has(parsed[2]) || (parsed[3] === undefined && symbolClass(parsed[2]) !== "undefined"))
+            unread.push(line.trim());
+        else
+            entries.push([parsed[1], parsed[2], parsed[3]]);
+    }
+    return { entries, unread };
+}
+/** The symbols `nm -P` lists of an ELF object, by C name, and each line that isn't a symbol with a letter nm documents. */
+function posixSymbols(listing, prefix) {
+    const { entries, unread } = posixLines(listing);
+    const records = [];
+    for (const [symbol, type] of entries) {
+        const name = cName(symbol, prefix);
+        if (name !== undefined)
+            records.push({ name, type });
+    }
+    return { records, unread };
+}
+/**
+ * The symbols `nm -P` lists of a COFF object, by C name and the `nm -P` class an ELF object's symbol of the same C has,
+ * and each line it can't read. COFF has no weak definition of its own: a weak function or variable is a weak external
+ * that defaults to its body, the definition `.weak.<symbol>.<suffix>` beside it, and a weak reference is one that defaults
+ * to the absolute 0. GNU nm letters every weak external `w`, and LLVM's `W`, whatever its default. So a weak external is
+ * read by its one default, as ELF letters each: code makes it `W`, data `V`, and the absolute 0 `w`. A weak external with
+ * no default listed, two defaults, a default of another class, or an absolute one other than 0 is unread, so the account
+ * refuses rather than guess what binds. A default's name holds the symbol as the object spells it, before the prefix
+ * comes off.
+ */
+function coffSymbols(listing, prefix) {
+    const { entries, unread } = posixLines(listing);
+    const records = [];
+    for (const [symbol, type] of entries) {
+        let read = type;
+        if (/^[wWvV]$/.test(type)) {
+            const defaults = entries.filter(([name]) => name.startsWith(`.weak.${symbol}.`));
+            const [, kind = "", value = ""] = defaults.length === 1 ? defaults[0] : [];
+            read = /^[Tt]$/.test(kind) ? "W" : /^[BbDdRr]$/.test(kind) ? "V" : kind === "A" && /^0+$/.test(value) ? "w" : "";
+            if (!read) {
+                unread.push(`${symbol} ${type}, a weak external whose default ${defaults.length ? `is ${defaults.map(([name, of, at]) => `${name} ${of}${at === undefined ? "" : ` ${at}`}`).join(" and ")}` : "nm doesn't list"}`);
+                continue;
+            }
+        }
+        const name = cName(symbol, prefix);
+        if (name !== undefined)
+            records.push({ name, type: read });
+    }
+    return { records, unread };
+}
+/**
+ * Each `nm -m` label of a Mach-O definition, as the `nm -P` class an ELF object's symbol of the same C has, in the code
+ * section (`__TEXT,__text`) and in any other: a private external is a hidden one, which ELF lists as `T` too; every
+ * weak one is weak whatever else it is; and data, constant data too, is never a function. `nm -P` can't be read on
+ * Mach-O, since it prints a weak definition, an alternate entry and a resolver all as `T`.
+ */
+const machOLabels = new Map([
+    ["external", ["T", "D"]],
+    ["private external", ["T", "D"]],
+    ["weak external", ["W", "V"]],
+    ["weak private external", ["W", "V"]],
+    ["weak external automatically hidden", ["W", "V"]],
+    ["non-external", ["t", "d"]],
+    ["(was a private external) non-external", ["t", "d"]],
+]);
+/** The labels of a symbol the object needs from another one. */
+const machOUndefined = new Map([["external", "U"], ["weak external", "w"]]);
+/** The `nm -m` notes that don't change what the link binds; any other note (`[alt entry]`, `[symbol resolver]`) does. */
+const machONotes = new Set(["[no dead strip]", "[referenced dynamically]"]);
+/**
+ * The symbols `nm -m` lists of a Mach-O object, by C name and `nm -P` class, and each line with a section, label or note
+ * the table above doesn't name, or an address where nm prints none, which the account refuses on rather than guess what
+ * binds.
+ */
+function machOSymbols(listing, prefix) {
+    const records = [];
+    const unread = [];
+    for (const line of listing.split(/\r?\n/).filter(entry => entry.trim())) {
+        const parsed = /^([0-9a-fA-F]+)?\s*\(([^)]*)\)\s+(?:\(alignment [^)]*\)\s+)?(.*?)\s*(\S+)$/.exec(line);
+        if (parsed === null) {
+            unread.push(line.trim());
+            continue;
+        }
+        const [, address, where, described, symbol] = parsed;
+        // A symbol the object needs from another one has no address, and every other one has its own.
+        if ((address === undefined) !== (where === "undefined")) {
+            unread.push(`${symbol} in (${where}) ${address === undefined ? "with no address" : `at ${address}, where a symbol the object needs has none`}`);
+            continue;
+        }
+        const notes = described.match(/\[[^\]]*\]/g) ?? [];
+        const label = described.replace(/\[[^\]]*\]/g, " ").trim().replace(/\s+/g, " ");
+        const unknown = notes.find(note => !machONotes.has(note));
+        const section = /^([^,\s]+),([^,\s]+)$/.exec(where);
+        const type = unknown !== undefined ? undefined
+            : where === "undefined" ? machOUndefined.get(label)
+                : where === "common" ? (label === "external" ? "C" : undefined)
+                    : section !== null ? machOLabels.get(label)?.[where === "__TEXT,__text" ? 0 : 1]
+                        : undefined;
+        if (type === undefined) {
+            unread.push(`${symbol} in (${where}) as "${described.trim()}"`);
+            continue;
+        }
+        const name = cName(symbol, prefix);
+        if (name !== undefined)
+            records.push({ name, type });
+    }
+    return { records, unread };
+}
+return { symbolClass, objectFormat, probePrefix, posixSymbols, coffSymbols, machOSymbols };
+})();
+
 // backends/pulse-c/build.ts
 const module_backends_pulse_c_build = (() => {
 /**
@@ -1411,12 +1720,13 @@ const module_backends_pulse_c_build = (() => {
  * the build is `$CC` (else `cc`) with `$CPPFLAGS`, `$CFLAGS` and PAL's own `-I` folders. It imports only Node's own
  * modules, since the committed trust gate carries it.
  */
+const { coffSymbols, machOSymbols, objectFormat, posixSymbols, probePrefix } = module_readers_nm;
 /** The file PAL's command line is kept in, beside the modules PAL wrote: one argument a line, PAL's own path first, then every argument before `--outdir`. */
 const palArgvFile = "pal.argv";
-/** Runs `argv` in `cwd`, giving back its exit code and output. */
-function runCommand(argv, cwd) {
+/** Runs `argv` in `cwd` with `env`, giving back its exit code and output. */
+function runCommand(argv, cwd, env = process.env) {
     return new Promise(done => {
-        const child = spawn(argv[0], argv.slice(1), { cwd, env: process.env, stdio: ["ignore", "pipe", "pipe"] });
+        const child = spawn(argv[0], argv.slice(1), { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
         const stdout = [];
         const stderr = [];
         child.stdout.on("data", chunk => stdout.push(chunk));
@@ -1553,145 +1863,10 @@ function buildCommand(database, includes, file, mode, cwd) {
         return { argv: [database.compiler ?? (process.env.CC || "cc"), ...database.flags, ...mode, file], cwd: database.directory };
     return { argv: [process.env.CC || "cc", ...envWords("CPPFLAGS"), ...envWords("CFLAGS"), ...includes.flatMap(dir => ["-I", dir]), ...mode, file], cwd };
 }
-/**
- * The files a compiler opened, from the dependency file `-MD -MF` had it write: every prerequisite of its rule, read
- * from `cwd`, Make's escapes undone. A `#line` directive or line marker renames lines, never what the compiler opened.
- */
-function openedFiles(dependencies, cwd) {
-    // The first rule alone: -MP adds an empty rule for each header after it ("header.h:"), which names no prerequisite.
-    const first = dependencies.replace(/\\\r?\n/g, " ").split(/\r?\n/).find(line => /(?<!\\):(?:\s|$)/.test(line)) ?? "";
-    const rule = first.slice(first.search(/(?<!\\):(?:\s|$)/) + 1);
-    const files = [];
-    // Make escapes a space as "\ " (GCC a tab too, as "\" and the tab), a # as "\#" (each backslash before them doubled)
-    // and $ as "$$", nothing else: the other backslashes of a Windows path are the path's own, and stay. The doubled backslashes that end a name before the space
-    // after it are halved too; a prerequisite is a file, whose name never ends in a folder's backslash.
-    const unescaped = (word) => word.replace(/\$\$/g, "$").replace(/(\\+)([ \t#])/g, (_, slashes, char) => "\\".repeat(slashes.length >> 1) + char)
-        .replace(/\\+$/, slashes => "\\".repeat(slashes.length >> 1));
-    for (const word of rule.match(/(?:\\.|[^\s\\])+/g) ?? [])
-        files.push(resolve(cwd, unescaped(word)));
-    return files;
-}
 /** `argv` as one line to print, each word quoted when it needs it. */
 const showCommand = (argv) => argv.map(word => /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, "'\\''")}'`).join(" ");
 /** The last lines of a command's error output, on one line. */
 const errorTail = (ran) => (ran.stderr || ran.stdout).trim().split("\n").slice(-3).join(" ");
-/**
- * The `ObjectFormat` of an object, from its first bytes: ELF, Mach-O (32 or 64-bit, one architecture) or COFF; or why
- * it can't be told. LLVM bitcode, as `-flto` writes, is refused: what such an object's link binds is decided at link
- * time, after every object's code is merged, which no listing of one object tells.
- */
-function objectFormat(header) {
-    const bytes = (...expected) => expected.every((byte, at) => header[at] === byte);
-    if (bytes(0x7f, 0x45, 0x4c, 0x46))
-        return { machO: false, coff: false };
-    if (bytes(0x64, 0x86) || bytes(0x64, 0xaa) || bytes(0x4c, 0x01))
-        return { machO: false, coff: true };
-    if (bytes(0xcf, 0xfa, 0xed, 0xfe) || bytes(0xce, 0xfa, 0xed, 0xfe))
-        return { machO: true, coff: false };
-    if (bytes(0x42, 0x43, 0xc0, 0xde) || bytes(0xde, 0xc0, 0x17, 0x0b))
-        return "the object is LLVM bitcode, as -flto makes, whose link is decided only when every object's code is merged: build without -flto for the trust account";
-    return `the object is in a format pdd-kit doesn't read (it starts ${[...header.slice(0, 4)].map(byte => byte.toString(16).padStart(2, "0")).join(" ")}), so what it defines can't be told`;
-}
-/**
- * The prefix the build puts on every C name, from a probe the build's own command compiles: one function of a name no
- * header of the repository can know, read from the listing of its object. `-fleading-underscore` and the target both
- * decide it, so it is read, never assumed from the format; a listing that shows no such function, or one with anything
- * but underscores before its name, tells nothing.
- */
-function probePrefix(listing, name) {
-    const found = listing.split("\n").flatMap(line => line.trim().split(/\s+/)).filter(word => word.endsWith(name));
-    if (found.length !== 1)
-        return undefined;
-    const prefix = found[0].slice(0, -name.length);
-    return /^_{0,2}$/.test(prefix) ? prefix : undefined;
-}
-/** A symbol's C name: the compiler's prefix taken off once; one without the prefix names no C function. */
-const cName = (symbol, prefix) => !prefix ? symbol : symbol.startsWith(prefix) ? symbol.slice(prefix.length) : undefined;
-/** The symbols `nm -P` lists of an ELF object, by C name. */
-function posixSymbols(listing, prefix) {
-    const symbols = [];
-    for (const [symbol, type] of listing.split("\n").map(line => line.trim().split(/\s+/)).filter(parts => parts.length >= 2 && parts[0])) {
-        const name = cName(symbol, prefix);
-        if (name !== undefined)
-            symbols.push({ name, type: type });
-    }
-    return symbols;
-}
-/**
- * The symbols `nm -P` lists of a COFF object, by C name and the `nm -P` class an ELF object's symbol of the same C has;
- * or why the object can't be read. COFF has no weak definition of its own: a weak function or variable is a weak
- * external that defaults to its body, the definition `.weak.<symbol>.<suffix>` beside it, and a weak reference is one
- * that defaults to the absolute 0. GNU nm letters every weak external `w`, and LLVM's `W`, whatever its default. So a
- * weak external is read by its one default, as ELF letters each: code makes it `W`, data `V`, and the absolute 0 `w`.
- * A weak external with no default listed, two defaults, a default of another class, or an absolute one other than 0
- * can't be read, so the account refuses rather than guess what binds. A default's name holds the symbol as the object
- * spells it, before the prefix comes off.
- */
-function coffSymbols(listing, prefix) {
-    const listed = listing.split("\n").map(line => line.trim().split(/\s+/)).filter((parts) => parts.length >= 2 && !!parts[0]);
-    const symbols = [];
-    for (const [symbol, type] of listed) {
-        let read = type;
-        if (/^[wWvV]$/.test(type)) {
-            const defaults = listed.filter(([name]) => name.startsWith(`.weak.${symbol}.`));
-            const [, kind = "", value = ""] = defaults.length === 1 ? defaults[0] : [];
-            read = /^[Tt]$/.test(kind) ? "W" : /^[BbDdRr]$/.test(kind) ? "V" : kind === "A" && /^0+$/.test(value) ? "w" : "";
-            if (!read)
-                return `nm -P lists ${symbol} as a weak external whose default ${defaults.length ? `is ${defaults.map(([name, of, at]) => `${name} ${of}${at === undefined ? "" : ` ${at}`}`).join(" and ")}` : "it doesn't list"}, which pdd-kit can't read as a symbol the link binds, so what it binds can't be told`;
-        }
-        const name = cName(symbol, prefix);
-        if (name !== undefined)
-            symbols.push({ name, type: read });
-    }
-    return symbols;
-}
-/**
- * Each `nm -m` label of a Mach-O definition, as the `nm -P` class an ELF object's symbol of the same C has, in the code
- * section (`__TEXT,__text`) and in any other: a private external is a hidden one, which ELF lists as `T` too; every
- * weak one is weak whatever else it is; and data, constant data too, is never a function. `nm -P` can't be read on
- * Mach-O, since it prints a weak definition, an alternate entry and a resolver all as `T`.
- */
-const machOLabels = new Map([
-    ["external", ["T", "D"]],
-    ["private external", ["T", "D"]],
-    ["weak external", ["W", "V"]],
-    ["weak private external", ["W", "V"]],
-    ["weak external automatically hidden", ["W", "V"]],
-    ["non-external", ["t", "d"]],
-    ["(was a private external) non-external", ["t", "d"]],
-]);
-/** The labels of a symbol the object needs from another one. */
-const machOUndefined = new Map([["external", "U"], ["weak external", "w"]]);
-/** The `nm -m` notes that don't change what the link binds; any other note (`[alt entry]`, `[symbol resolver]`) does. */
-const machONotes = new Set(["[no dead strip]", "[referenced dynamically]"]);
-/**
- * The symbols `nm -m` lists of a Mach-O object, by C name and `nm -P` class; or, when a line has a section, label or note
- * the table above doesn't name, why the object can't be read, so the account refuses rather than guess what binds.
- */
-function machOSymbols(listing, prefix) {
-    const symbols = [];
-    for (const line of listing.split("\n").filter(entry => entry.trim())) {
-        const parsed = /^(?:[0-9a-fA-F]+)?\s*\(([^)]*)\)\s+(?:\(alignment [^)]*\)\s+)?(.*?)\s*(\S+)$/.exec(line);
-        if (parsed === null)
-            return `nm -m prints "${line.trim()}", which pdd-kit can't read, so what the link binds can't be told`;
-        const [, where, described, symbol] = parsed;
-        const notes = described.match(/\[[^\]]*\]/g) ?? [];
-        const label = described.replace(/\[[^\]]*\]/g, " ").trim().replace(/\s+/g, " ");
-        const unknown = notes.find(note => !machONotes.has(note));
-        const section = /^([^,\s]+),([^,\s]+)$/.exec(where);
-        const type = unknown !== undefined ? undefined
-            : where === "undefined" ? machOUndefined.get(label)
-                : where === "common" ? (label === "external" ? "C" : undefined)
-                    : section !== null ? machOLabels.get(label)?.[where === "__TEXT,__text" ? 0 : 1]
-                        : undefined;
-        if (type === undefined)
-            return `nm -m lists ${symbol} in (${where}) as "${described.trim()}", which pdd-kit can't read as a symbol the link binds, so what it binds can't be told`;
-        const name = cName(symbol, prefix);
-        if (name !== undefined)
-            symbols.push({ name, type });
-    }
-    return symbols;
-}
 /**
  * The symbols of the object the build's compiler makes of `file`, by C name and `nm -P` class, compiled with the build's
  * own command into a temporary folder; or why they can't be read. The object's own format says how to list it (a
@@ -1713,6 +1888,8 @@ async function objectSymbols(file, command) {
         if (typeof format === "string")
             return { reason: format, compiled: true };
         const flag = format.machO ? "-m" : "-P";
+        // nm's listing is read as nm prints it with no locale of the user's, as every tool output pdd-kit reads is.
+        const listing = (path) => runCommand([nm, flag, path], dir, { ...process.env, LC_ALL: "C" });
         const name = `pdd_kit_probe_${randomBytes(8).toString("hex")}`;
         const source = join(dir, "probe.c");
         // Declared first, as a build that turns -Wmissing-prototypes into an error needs.
@@ -1720,15 +1897,17 @@ async function objectSymbols(file, command) {
         const probed = compile(source, join(dir, "probe.o"));
         const probe = await runCommand(probed.argv, probed.cwd);
         const probeFormat = probe.code === 0 ? await readFile(join(dir, "probe.o")).then(objectFormat, () => undefined) : undefined;
-        const probeListing = typeof probeFormat === "object" && probeFormat.machO === format.machO && probeFormat.coff === format.coff ? await runCommand([nm, flag, join(dir, "probe.o")], dir) : undefined;
+        const probeListing = typeof probeFormat === "object" && probeFormat.machO === format.machO && probeFormat.coff === format.coff ? await listing(join(dir, "probe.o")) : undefined;
         const prefix = probeListing?.code === 0 ? probePrefix(probeListing.stdout, name) : undefined;
         if (prefix === undefined)
             return { reason: `the build's command doesn't compile a probe function into an object nm ${flag} lists it in, so how it names a C function can't be told: ${showCommand(probed.argv)}${probe.code !== 0 ? ` exits ${probe.code ?? "without starting"}: ${errorTail(probe)}` : ""}`, compiled: true };
-        const listed = await runCommand([nm, flag, object], dir);
+        const listed = await listing(object);
         if (listed.code !== 0)
             return { reason: `nm ${flag} exits ${listed.code ?? "without starting"} on what ${showCommand(built.argv)} compiles: ${errorTail(listed)}`, compiled: true };
-        const symbols = format.machO ? machOSymbols(listed.stdout, prefix) : format.coff ? coffSymbols(listed.stdout, prefix) : posixSymbols(listed.stdout, prefix);
-        return typeof symbols === "string" ? { reason: symbols, compiled: true } : { prefix, symbols };
+        const read = format.machO ? machOSymbols(listed.stdout, prefix) : format.coff ? coffSymbols(listed.stdout, prefix) : posixSymbols(listed.stdout, prefix);
+        if (read.unread.length)
+            return { reason: `nm ${flag} lists ${read.unread.length === 1 ? "a line" : `${read.unread.length} lines`} pdd-kit can't read as a symbol the link binds (${read.unread.slice(0, 3).join("; ")}${read.unread.length > 3 ? "; …" : ""}), so what ${showCommand(built.argv)} compiles defines can't be told`, compiled: true };
+        return { prefix, symbols: read.records };
     }
     finally {
         await rm(dir, { recursive: true, force: true });
@@ -1748,7 +1927,7 @@ async function preprocessProbe(source, command) {
         await rm(dir, { recursive: true, force: true });
     }
 }
-return { palArgvFile, runCommand, readPalCommand, databaseCommand, palPreprocessor, buildCommand, openedFiles, showCommand, errorTail, objectFormat, probePrefix, posixSymbols, coffSymbols, machOSymbols, objectSymbols, preprocessProbe };
+return { palArgvFile, runCommand, readPalCommand, databaseCommand, palPreprocessor, buildCommand, showCommand, errorTail, objectSymbols, preprocessProbe };
 })();
 
 // backends/pulse-c/preprocessed.ts
@@ -2469,7 +2648,9 @@ const { realPathAsStored, shownPath } = module_workflows_lib_repository_paths;
 const { programOnPath } = module_backends_path_program;
 const { escapeReport, readFStarMessages, scanFStarSource, tacticAdmit } = module_backends_fstar_kit_report;
 const { matchTrusted, readSourceText, verdict } = module_backends_trust_kit_sites;
-const { buildCommand, databaseCommand, errorTail, objectSymbols, openedFiles, palArgvFile, palPreprocessor, preprocessProbe, readPalCommand, runCommand, showCommand, } = module_backends_pulse_c_build;
+const { readDepfile } = module_readers_depfile;
+const { symbolClass } = module_readers_nm;
+const { buildCommand, databaseCommand, errorTail, objectSymbols, palArgvFile, palPreprocessor, preprocessProbe, readPalCommand, runCommand, showCommand, } = module_backends_pulse_c_build;
 const { assertExpansion, assertProbeSource, differences, lineDirectives, palAnnotations, preprocessedTokens, shown, topLevelDeclarations, withBuildAssert, withLiteralKeys, withPalAssert, withoutPalAnnotations, } = module_backends_pulse_c_preprocessed;
 /** The file `pal --print-ir` is kept in, beside the modules PAL wrote. */
 const palIrFile = "pal.ir";
@@ -2609,7 +2790,7 @@ async function readBoth(file, command, cwd, expansions) {
         try {
             const ranPal = await runCommand(pal.argv, pal.cwd);
             const ranBuild = await runCommand(build.argv, build.cwd);
-            const read = (path, from) => readFile(path, "utf8").then(text => openedFiles(text, from), () => undefined);
+            const read = (path, from) => readFile(path, "utf8").then(text => readDepfile(text, from), () => undefined);
             return [ranPal, ranBuild, { pal: await read(palDependencies, pal.cwd), build: await read(buildDependencies, build.cwd) }];
         }
         finally {
@@ -2622,6 +2803,10 @@ async function readBoth(file, command, cwd, expansions) {
         return `the build's preprocessor fails on it: ${showCommand(build.argv)}: ${errorTail(buildOutput)}`;
     if (opened.pal === undefined || opened.build === undefined)
         return "a preprocessor wrote no dependency file, so the files it opened can't be read";
+    for (const [who, depfile] of [["PAL's", opened.pal], ["the build's", opened.build]]) {
+        if (depfile.unread.length)
+            return `${who} preprocessor wrote a dependency file pdd-kit can't read whole (${depfile.unread.slice(0, 3).join("; ")}), so the files it opened can't be told`;
+    }
     const key = JSON.stringify(buildCommand(database, includes, "", ["-E"], cwd));
     if (!expansions.has(key)) {
         const probe = await preprocessProbe(assertProbeSource, (probeFile, dependencies) => buildCommand(database, includes, probeFile, ["-E", "-MD", "-MF", dependencies], cwd));
@@ -2640,7 +2825,7 @@ async function readBoth(file, command, cwd, expansions) {
         read: withLiteralKeys(withPalAssert(withoutPalAnnotations(tokens))),
         build: withLiteralKeys(withBuildAssert(withoutPalAnnotations(located(preprocessedTokens(buildOutput.stdout), build.cwd)), expansions.get(key))),
         command: build,
-        opened: { pal: opened.pal, build: opened.build },
+        opened: { pal: opened.pal.records, build: opened.build.records },
     };
 }
 /** The tokens of a declaration outside every bracket: its specifiers, qualifiers and names. */
@@ -3063,10 +3248,14 @@ async function palTrust(options) {
             }
             prefixes.set(file, found.prefix);
             const types = found.symbols.filter(entry => entry.name === link.name).map(entry => entry.type);
+            // A letter that doesn't tell whether the symbol is a definition the link can bind (an indirect function, a
+            // unique global) can't be read as one or as none.
+            for (const type of types.filter(entry => symbolClass(entry) === "unknown"))
+                unread.push(`${object(file)} holds ${type} ${link.name}, which doesn't tell whether the link can bind it`);
             if (file === link.binder)
                 mine = types;
             else
-                for (const type of types.filter(entry => /^[A-TV-Z]$/.test(entry)))
+                for (const type of types.filter(entry => symbolClass(entry) === "strong" || symbolClass(entry) === "weak"))
                     definitions.push({ file, type });
         }
         if (new Set(prefixes.values()).size > 1) {
@@ -3148,13 +3337,18 @@ return { posixSh, shProgram, shArgv };
 const module_backends_pulse_csharp_setup = (() => {
 const { absolutePathLines } = module_backends_path_program;
 const { posixSh } = module_backends_sh;
+const { buildGuardLine, systemLine } = module_backends_system;
 /** pal-csharp at the commit the design pins; it has no tags. */
 const palcsPin = { tool: "pal-csharp", version: "b569258c78f65366a5591f75f82b558d6f3f52db", source: "https://github.com/FStarLang/pal-csharp" };
 /**
  * The F* pal-csharp builds from source by its own `tools/fstar-source.txt`: F* PR #4798 (native Pulse exceptions) at
  * `head`, with master's `merged` merged in by tools/install-fstar.sh under a fixed identity and date, the merge it
  * checks being `commit`, and Z3 5.3.0. `fstar.exe --version` names no nightly for it, which records the commit it built
- * in tools/fstar/version.txt.
+ * in tools/fstar/version.txt. `z3Builds` is the Z3 5.3.0 build for each platform, as system.ts names it, that F*'s
+ * `.scripts/get_fstar_z3.sh` at `head` downloads for that build, as pal-csharp's `make tools` runs it, with no `--kernel`
+ * or `--arch`. There is none for a Linux whose C library is musl (its Linux builds need glibc), and none for Windows:
+ * the script reads `uname -s` as Windows only under Cygwin, never under Git for Windows' sh, which pdd-kit runs, and has
+ * no ARM64 Windows build. So pal-csharp can't be installed there.
  */
 const palcsFStar = {
     version: "pal-csharp's source build of F* PR #4798",
@@ -3162,6 +3356,12 @@ const palcsFStar = {
     head: "dae442be92f59010232789ec9d4eb4ce6fce6a5e",
     merged: "b09d608ca5a580ceebbb3ffae3d8cad4bbbfaf69",
     z3: "5.3.0",
+    z3Builds: {
+        "linux-x64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3_solver-5.3.0.0-py3-none-manylinux_2_27_x86_64.whl",
+        "linux-arm64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-arm64-glibc-2.38.zip",
+        "darwin-x64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-x64-osx-13.3.zip",
+        "darwin-arm64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-arm64-osx-13.3.zip",
+    },
 };
 /**
  * The .NET SDK pdd-kit's own .NET projects build with (palcs, the trust account's TrustMarkers program, the il tool's stock
@@ -3171,6 +3371,11 @@ const palcsFStar = {
 const palcsSdkPin = { tool: "dotnet-sdk", version: "10.0.405", source: "https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json" };
 /** The global.json pdd-kit writes in each .NET project of its own: `palcsSdkPin`'s SDK, and no other. */
 const sdkGlobalJson = `${JSON.stringify({ sdk: { version: palcsSdkPin.version, rollForward: "disable" } })}\n`;
+/**
+ * The lines that stop pal-csharp's install first, before it downloads anything, on a machine its Z3 has no build for
+ * (see palcsFStar), such as a Linux whose C library is musl.
+ */
+const palcsGuard = [systemLine, buildGuardLine(`pal-csharp's Z3 ${palcsFStar.z3}`, Object.keys(palcsFStar.z3Builds))];
 /** Where pdd-setup checks pal-csharp out and builds it, under the project, git-ignored. */
 const palcsCheckout = ".pdd-kit/vendor/pal-csharp";
 /** The opam switch pal-csharp's F* source build runs in, with the packages its CI installs. */
@@ -3193,9 +3398,14 @@ const pins = [
     { tool: "fstar", version: palcsFStar.commit, source: "pal-csharp's tools/fstar-source.txt: FStarLang/FStar PR #4798 merged with master, built by make tools" },
     { tool: "z3", version: palcsFStar.z3, source: "pal-csharp's tools/fstar-source.txt" },
 ];
-/** The .NET SDK pdd-kit pins (`palcsSdkPin`), for setup and CI alike, through Microsoft's install script when that exact SDK isn't installed. */
+/**
+ * The .NET SDK pdd-kit pins (`palcsSdkPin`), for setup and CI alike, through Microsoft's install script when that exact
+ * SDK isn't installed: the first of pal-csharp's installs, so on a machine its Z3 has no build for it stops first (see
+ * palcsGuard).
+ */
 const dotnetInstall = {
     argv: [posixSh, "-c", [
+            ...palcsGuard,
             ...absolutePathLines,
             `command dotnet --list-sdks 2>/dev/null | grep -q '^${palcsSdkPin.version.replaceAll(".", "\\.")} ' && exit 0`,
             // Microsoft's script, in a file of this run's own, asked for the pinned SDK and no other.

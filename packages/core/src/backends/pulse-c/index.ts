@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { shellQuote } from "../../workflows/lib/processes.ts";
 import { fstarSkills, pulseLibraries } from "../fstar-kit/index.ts";
 import { unitSource } from "../layout.ts";
-import { isBuiltCheckout, pinnedCheckout, type PinnedTool } from "../install.ts";
+import { isBuiltCheckout, pinnedCheckout, requireBuild, type PinnedTool } from "../install.ts";
 import { filesOnDisk } from "../planned.ts";
 import { requirePinnedRustup, rustupInstall } from "../rustup.ts";
 import type { Command, ProjectLayout, ProofBackend, Support, ToolPin, Unit } from "../types.ts";
@@ -11,7 +11,7 @@ import { extractionFolder, extractionModule, extractorCommand, referenceCommand 
 import { cFiles, palCheckout, palHome, palPaths, palPin, survey } from "./pal.ts";
 import { pulseCTerms } from "./terms.ts";
 import { pulseCTools } from "./tools.ts";
-import { fstarInstallCommand, fstarPin, fstarArchive, fstarChecksums, karamelPin } from "./toolchain.ts";
+import { fstarBuilds, fstarInstallCommand, fstarPin, fstarArchive, fstarChecksums, karamelPin } from "./toolchain.ts";
 import { specQualityTools } from "../spec-quality-tools.ts";
 import { sourceTool } from "../source.ts";
 import { trustGateFile, trustGateFolder } from "../trust-kit/file.ts";
@@ -164,7 +164,7 @@ export const pulseCLayout = {
 } as const satisfies ProjectLayout;
 
 /** Installs the pinned F* from its release archive, which must have the sha256 pdd-kit pins for it (`fstarChecksums`), and holds the `fstar.exe`, `krml`, krmllib and Z3 it pins. */
-const fstarInstall = fstarInstallCommand(fstarChecksums);
+const fstarInstall = fstarInstallCommand();
 
 /**
  * Installs Clang 20 and the LLVM and libclang development packages PAL links ({@link palLlvmPackages}), unless they are
@@ -242,7 +242,8 @@ const fstarEachModule = (flags: string, indent = "", out = '"$w"/out') => [
  * PAL over a unit's C, then F* on every module it wrote, interfaces first, the way the pinned PAL's own test makefile
  * does. Each library's spec header, `pal_specs.h` beside its C, is preincluded with `--include`, so only verification
  * reads the annotated prototypes of the outside functions its files call. PAL exits 0 even when it reports errors, so a
- * diagnostics.json other than `{}` is printed and stops the run. `--report_assumes warn` has F* print each escape hatch
+ * diagnostics.json other than `{}` is printed and stops the run, with exit status 125: PAL refused to translate the files,
+ * so no contract was checked. `--report_assumes warn` has F* print each escape hatch
  * it sees. The check stops there; prove then runs the trust gate (`pdd-kit tool pulse-c trust`, see trust.ts) on what PAL
  * and F* wrote, and under CI (the CI variable set to anything but empty, 0 or false) fails unless the committed trust
  * gate is the one this pdd-kit writes, since the CI step decides with it. Every file reaches PAL, F* and the trust gate
@@ -259,7 +260,9 @@ function palAndFStar(unit: Pick<Unit, "files" | "spots">, strict: boolean): Comm
     const fstarIn = (out: string, indent: string) => strict
         ? fstarEachModule(fstarFlagsIn(`"${out}"`), indent, `"${out}"`)
         : [`${indent}for f in "${out}"/*.fsti "${out}"/*.fst; do [ -e "$f" ] || continue; fstar.exe ${fstarFlagsIn(`"${out}"`)} --report_assumes warn "$f"; done`];
-    const diagnostics = (out: string) => `  [ "$(cat "${out}/diagnostics.json")" = "{}" ] || { cat "${out}/diagnostics.json"; exit 1; }`;
+    // A diagnostic is PAL refusing to translate what it was given, so no contract was checked: exit 125, as a check that
+    // can't test what it was given does (mutate counts such a mutant unviable, never killed).
+    const diagnostics = (out: string) => `  [ "$(cat "${out}/diagnostics.json")" = "{}" ] || { cat "${out}/diagnostics.json"; exit 125; }`;
     return {
         argv: ["sh", "-c", [
             "set -eu",
@@ -399,6 +402,8 @@ export const palTool: PinnedTool = {
     version: palPin.version,
     installed: async dir => isBuiltCheckout(dir, palPin.version, palPaths(dir).pal),
     install: () => {
+        // PAL is built to run with the pinned F*: where F* has no build, it stops before it downloads anything.
+        requireBuild({ tool: "pal", version: palPin.version }, `F* ${fstarPin.version}`, Object.keys(fstarBuilds));
         requirePinnedRustup("pal", palPin.version, "cargo");
         return [fstarInstall, llvmInstall, rustup, palInstall];
     },
