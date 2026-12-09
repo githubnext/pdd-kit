@@ -293,13 +293,14 @@ export async function objectSymbols(file: string, command: (source: string, mode
     const flag = format.machO ? "-m" : "-P";
     const name = `pdd_kit_probe_${randomBytes(8).toString("hex")}`;
     const source = join(dir, "probe.c");
-    await writeFile(source, `int ${name}(void) { return 0; }\n`);
+    // Declared first, as a build that turns -Wmissing-prototypes into an error needs.
+    await writeFile(source, `int ${name}(void);\nint ${name}(void) { return 0; }\n`);
     const probed = compile(source, join(dir, "probe.o"));
     const probe = await runCommand(probed.argv, probed.cwd);
     const probeFormat = probe.code === 0 ? await readFile(join(dir, "probe.o")).then(objectFormat, () => undefined) : undefined;
     const probeListing = typeof probeFormat === "object" && probeFormat.machO === format.machO ? await runCommand([nm, flag, join(dir, "probe.o")], dir) : undefined;
     const prefix = probeListing?.code === 0 ? probePrefix(probeListing.stdout, name) : undefined;
-    if (prefix === undefined) return { reason: `the build's command doesn't compile a probe function into an object nm ${flag} lists it in, so how it names a C function can't be told: ${showCommand(probed.argv)}`, compiled: true };
+    if (prefix === undefined) return { reason: `the build's command doesn't compile a probe function into an object nm ${flag} lists it in, so how it names a C function can't be told: ${showCommand(probed.argv)}${probe.code !== 0 ? ` exits ${probe.code ?? "without starting"}: ${errorTail(probe)}` : ""}`, compiled: true };
     const listed = await runCommand([nm, flag, object], dir);
     if (listed.code !== 0) return { reason: `nm ${flag} exits ${listed.code ?? "without starting"} on what ${showCommand(built.argv)} compiles: ${errorTail(listed)}`, compiled: true };
     const symbols = format.machO ? machOSymbols(listed.stdout, prefix) : posixSymbols(listed.stdout, prefix);
