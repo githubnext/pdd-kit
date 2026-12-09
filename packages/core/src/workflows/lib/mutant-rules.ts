@@ -1,5 +1,5 @@
 // The decisions behind a mutation run that read no file and draw no random number: applying one mutant to a file's
-// text, the order a seed's keys put a file's mutants in, and the sample a --max takes from that order. mutants.ts finds
+// text, the order a seed's keys put a run's mutants in, and the sample a --max takes from that order. mutants.ts finds
 // the mutants and draws the keys; this file only decides, so LemmaScript proves it (mutant-rules.proof.lean).
 
 /** `text` with the span from `start` to `end` replaced by `replacement`. */
@@ -92,7 +92,7 @@ export function restByKey(firsts: number[], keys: number[]): number[] {
 }
 
 /**
- * The mutant order of a file's mutants, given each one's operator and key: one mutant of each operator, by
+ * The mutant order of a run's mutants, given each one's operator and key: one mutant of each operator, by
  * {@link operatorFirsts}, then the rest by key, by {@link restByKey}.
  */
 export function keyOrder(operators: string[], keys: number[]): number[] {
