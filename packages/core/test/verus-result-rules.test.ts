@@ -4,12 +4,10 @@ import { test } from "node:test";
 
 import { describeResults, jsonObjects } from "../src/backends/verus/tools.ts";
 import {
-  allSucceeded,
   bracketDepth,
   bracketsFrom,
   describeReports,
   functionLine,
-  functionNames,
   functionResults,
   innerAttributeLines,
   jsonLines,
@@ -70,10 +68,6 @@ test("the function verdicts keep their contracts in Node on names with astral ch
   const names = ["f", "g", "", ...unicode];
   for (let n = 0; n < 1500; n++) {
     const entries: FunctionEntry[] = Array.from({ length: next(9) }, () => ({ name: pick(names), success: next(3) > 0 }));
-    const found = functionNames(entries);
-    assert.ok(entries.every(entry => found.includes(entry.name)) && found.every(name => entries.some(entry => entry.name === name)), JSON.stringify(entries));
-    assert.equal(new Set(found).size, found.length, JSON.stringify(entries));
-    for (const name of names) assert.equal(allSucceeded(entries, name), entries.every(entry => entry.name !== name || entry.success), JSON.stringify([entries, name]));
     const results = functionResults(entries);
     assert.ok(entries.every(entry => results.some(result => result.name === entry.name)), JSON.stringify(entries));
     assert.ok(results.every(result => entries.some(entry => entry.name === result.name)), JSON.stringify(entries));

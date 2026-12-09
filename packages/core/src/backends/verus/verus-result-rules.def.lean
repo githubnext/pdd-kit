@@ -43,60 +43,48 @@ method jsonObjectTexts (text : String) returns (res : Array String)
       i := i + 1
     return found
 
-method allSucceeded (entries : Array FunctionEntry) (name : String) returns (res : Bool)
-  ensures ensures_1: (res ↔ (∀ k : Nat, k < entries.size → (entries[k]!).name = name → (entries[k]!).success) : Prop)
-  do
-    let mut i : Nat := 0
-    while i < entries.size && ((entries[i]!).name ≠ name || (entries[i]!).success)
-      invariant invariant_1: (i ≤ entries.size : Prop)
-      invariant invariant_2: (∀ k : Nat, k < i → (entries[k]!).name = name → (entries[k]!).success : Prop)
-      decreasing entries.size - i
-    do
-      i := i + 1
-    return i = entries.size
-
-method functionNames (entries : Array FunctionEntry) returns (res : Array String)
-  ensures ensures_1: (∀ k : Nat, k < entries.size → res.contains (entries[k]!).name : Prop)
-  ensures ensures_2: (∀ k : Nat, k < res.size → ∃ j : Nat, j < entries.size ∧ (entries[j]!).name = res[k]! : Prop)
-  ensures ensures_3: (∀ a : Nat, ∀ b : Nat, a < b → b < res.size → res[a]! ≠ res[b]! : Prop)
-  do
-    let mut names : Array String := #[]
-    let mut i : Nat := 0
-    while i < entries.size
-      invariant invariant_1: (i ≤ entries.size : Prop)
-      invariant invariant_2: (∀ k : Nat, k < i → names.contains (entries[k]!).name : Prop)
-      invariant invariant_3: (∀ k : Nat, k < names.size → ∃ j : Nat, j < i ∧ (entries[j]!).name = names[k]! : Prop)
-      invariant invariant_4: (∀ a : Nat, ∀ b : Nat, a < b → b < names.size → names[a]! ≠ names[b]! : Prop)
-      decreasing entries.size - i
-    do
-      if !(names.contains (entries[i]!).name) then
-        names := Array.push names (entries[i]!).name
-      i := i + 1
-    return names
-
 method functionResults (entries : Array FunctionEntry) returns (res : Array FunctionResult)
   ensures ensures_1: (∀ k : Nat, k < entries.size → ∃ m : Nat, m < res.size ∧ (res[m]!).name = (entries[k]!).name : Prop)
   ensures ensures_2: (∀ k : Nat, k < res.size → ∃ j : Nat, j < entries.size ∧ (entries[j]!).name = (res[k]!).name : Prop)
   ensures ensures_3: (∀ a : Nat, ∀ b : Nat, a < b → b < res.size → (res[a]!).name ≠ (res[b]!).name : Prop)
   ensures ensures_4: (∀ k : Nat, k < res.size → ((res[k]!).verified ↔ (∀ j : Nat, j < entries.size → (entries[j]!).name = (res[k]!).name → (entries[j]!).success)) : Prop)
   do
-    let _t0 ← functionNames entries
-    let mut names : Array String := _t0
-    let mut results : Array FunctionResult := #[]
+    let mut verdicts : Std.HashMap String Bool := ∅
+    let mut names : Array String := #[]
     let mut i : Nat := 0
-    while i < names.size
-      invariant invariant_1: (i ≤ names.size : Prop)
-      invariant invariant_2: (results.size = i : Prop)
-      invariant invariant_3: (∀ k : Nat, k < i → (results[k]!).name = names[k]! : Prop)
-      invariant invariant_4: (∀ k : Nat, k < entries.size → names.contains (entries[k]!).name : Prop)
-      invariant invariant_5: (∀ k : Nat, k < names.size → ∃ j : Nat, j < entries.size ∧ (entries[j]!).name = names[k]! : Prop)
-      invariant invariant_6: (∀ a : Nat, ∀ b : Nat, a < b → b < names.size → names[a]! ≠ names[b]! : Prop)
-      invariant invariant_7: (∀ k : Nat, k < i → ((results[k]!).verified ↔ (∀ j : Nat, j < entries.size → (entries[j]!).name = (results[k]!).name → (entries[j]!).success)) : Prop)
-      decreasing names.size - i
+    while i < entries.size
+      invariant invariant_1: (i ≤ entries.size : Prop)
+      invariant invariant_2: (∀ m : Nat, m < i → names.contains (entries[m]!).name : Prop)
+      invariant invariant_3: (∀ m : Nat, m < names.size → ∃ j : Nat, j < i ∧ (entries[j]!).name = names[m]! : Prop)
+      invariant invariant_4: (∀ a : Nat, ∀ b : Nat, a < b → b < names.size → names[a]! ≠ names[b]! : Prop)
+      invariant invariant_5: (∀ m : Nat, m < names.size → verdicts.contains names[m]! : Prop)
+      invariant invariant_6: (∀ s : String, verdicts.contains s → names.contains s : Prop)
+      invariant invariant_7: (∀ m : Nat, m < names.size → (verdicts.get! names[m]! ↔ (∀ j : Nat, j < i → (entries[j]!).name = names[m]! → (entries[j]!).success)) : Prop)
+      decreasing entries.size - i
     do
-      let _t1 ← allSucceeded entries names[i]!
-      results := Array.push results { name := names[i]!, verified := _t1 }
+      let entry := entries[i]!
+      if verdicts.contains entry.name then
+        verdicts := verdicts.insert entry.name (verdicts.get! entry.name && entry.success)
+      else
+        names := Array.push names entry.name
+        verdicts := verdicts.insert entry.name entry.success
       i := i + 1
+    let mut results : Array FunctionResult := #[]
+    let mut k : Nat := 0
+    while k < names.size
+      invariant invariant_8: (k ≤ names.size : Prop)
+      invariant invariant_9: (results.size = k : Prop)
+      invariant invariant_10: (∀ m : Nat, m < k → (results[m]!).name = names[m]! : Prop)
+      invariant invariant_11: (∀ m : Nat, m < entries.size → names.contains (entries[m]!).name : Prop)
+      invariant invariant_12: (∀ m : Nat, m < names.size → ∃ j : Nat, j < entries.size ∧ (entries[j]!).name = names[m]! : Prop)
+      invariant invariant_13: (∀ a : Nat, ∀ b : Nat, a < b → b < names.size → names[a]! ≠ names[b]! : Prop)
+      invariant invariant_14: (∀ m : Nat, m < names.size → verdicts.contains names[m]! : Prop)
+      invariant invariant_15: (∀ m : Nat, m < names.size → (verdicts.get! names[m]! ↔ (∀ j : Nat, j < entries.size → (entries[j]!).name = names[m]! → (entries[j]!).success)) : Prop)
+      invariant invariant_16: (∀ m : Nat, m < k → ((results[m]!).verified ↔ (∀ j : Nat, j < entries.size → (entries[j]!).name = (results[m]!).name → (entries[j]!).success)) : Prop)
+      decreasing names.size - k
+    do
+      results := Array.push results { name := names[k]!, verified := verdicts.get! names[k]! }
+      k := k + 1
     return results
 
 method numberText (value : Int) returns (res : String)
@@ -132,8 +120,8 @@ method describeReports (reports : Array ReportSummary) returns (res : Array Stri
       invariant invariant_4: (Pure.reportLinesFrom reports r lines = Pure.reportLinesFrom reports 0 #[] : Prop)
       decreasing reports.size - r
     do
-      let _t2 ← numberText (r + 1)
-      lines := Array.push lines ("result " ++ _t2 ++ ": " ++ (reports[r]!).header)
+      let _t0 ← numberText (r + 1)
+      lines := Array.push lines ("result " ++ _t0 ++ ": " ++ (reports[r]!).header)
       let mut functions : Array FunctionResult := (reports[r]!).functions
       let mut k : Nat := 0
       while k < functions.size
@@ -143,8 +131,8 @@ method describeReports (reports : Array ReportSummary) returns (res : Array Stri
         invariant invariant_8: (Pure.reportLinesFrom reports (r + 1) (Pure.functionLinesFrom functions k lines) = Pure.reportLinesFrom reports 0 #[] : Prop)
         decreasing functions.size - k
       do
-        let _t3 ← functionLine functions[k]!
-        lines := Array.push lines _t3
+        let _t1 ← functionLine functions[k]!
+        lines := Array.push lines _t1
         k := k + 1
       r := r + 1
     return lines
@@ -247,99 +235,99 @@ method innerAttributeLines (lines : Array String) returns (res : Array Bool)
 method spotTwoObjects  returns (res : Array String)
   ensures ensures_1: (res = #["{\"x\":1}", "{\"y\":{}}"] : Prop)
   do
-    let _t4 ← jsonObjectTexts "a{\"x\":1}b{\"y\":{}}"
-    return _t4
+    let _t2 ← jsonObjectTexts "a{\"x\":1}b{\"y\":{}}"
+    return _t2
 
 method spotBraceInString  returns (res : Array String)
   ensures ensures_1: (res = #["{\"x\":\"}\"}"] : Prop)
   do
-    let _t5 ← jsonObjectTexts "{\"x\":\"}\"}"
-    return _t5
+    let _t3 ← jsonObjectTexts "{\"x\":\"}\"}"
+    return _t3
 
 method spotEscapedQuote  returns (res : Array String)
   ensures ensures_1: (res = #["{\"x\":\"\\\"}\"}"] : Prop)
   do
-    let _t6 ← jsonObjectTexts "{\"x\":\"\\\"}\"}"
-    return _t6
+    let _t4 ← jsonObjectTexts "{\"x\":\"\\\"}\"}"
+    return _t4
 
 method spotUnclosed  returns (res : Array String)
   ensures ensures_1: (res.size = 0 : Prop)
   do
-    let _t7 ← jsonObjectTexts "{\"x\":1"
-    return _t7
+    let _t5 ← jsonObjectTexts "{\"x\":1"
+    return _t5
 
 method spotStrayClose  returns (res : Array String)
   ensures ensures_1: (res = #["{}"] : Prop)
   do
-    let _t8 ← jsonObjectTexts "}{}"
-    return _t8
+    let _t6 ← jsonObjectTexts "}{}"
+    return _t6
 
 method spotFailedOnceFails  returns (res : Array FunctionResult)
   ensures ensures_1: (res.size = 1 : Prop)
   ensures ensures_2: ((res[0]!).name = "f" : Prop)
   ensures ensures_3: ((res[0]!).verified = false : Prop)
   do
-    let _t9 ← functionResults #[{ name := "f", success := true }, { name := "f", success := false }]
-    return _t9
+    let _t7 ← functionResults #[{ name := "f", success := true }, { name := "f", success := false }]
+    return _t7
 
 method spotAllSucceeded  returns (res : Array FunctionResult)
   ensures ensures_1: (res.size = 1 : Prop)
   ensures ensures_2: ((res[0]!).name = "g" : Prop)
   ensures ensures_3: ((res[0]!).verified = true : Prop)
   do
-    let _t10 ← functionResults #[{ name := "g", success := true }, { name := "g", success := true }]
-    return _t10
+    let _t8 ← functionResults #[{ name := "g", success := true }, { name := "g", success := true }]
+    return _t8
 
 method spotNoFunctions  returns (res : Array FunctionResult)
   ensures ensures_1: (res.size = 0 : Prop)
   do
-    let _t11 ← functionResults #[]
-    return _t11
+    let _t9 ← functionResults #[]
+    return _t9
 
 method spotNothingChecked  returns (res : Array String)
   ensures ensures_1: (res = #["Verus printed no verification results: either it didn't run (cargo found the crate fresh), the package sets no `verify = true` under [package.metadata.verus], or the run failed before verifying. Read the output below."] : Prop)
   do
-    let _t12 ← describeReports #[]
-    return _t12
+    let _t10 ← describeReports #[]
+    return _t10
 
 method spotReportLines  returns (res : Array String)
   ensures ensures_1: (res = #["result 1: h", "  FAILED   f", "  verified g"] : Prop)
   do
-    let _t13 ← describeReports #[{ header := "h", functions := #[{ name := "f", verified := false }, { name := "g", verified := true }] }]
-    return _t13
+    let _t11 ← describeReports #[{ header := "h", functions := #[{ name := "f", verified := false }, { name := "g", verified := true }] }]
+    return _t11
 
 method spotJsonLines  returns (res : Array String)
   ensures ensures_1: (res = #["{x}", "{z}"] : Prop)
   do
-    let _t14 ← jsonLines "a\n{x}\n {y}\n{z}"
-    return _t14
+    let _t12 ← jsonLines "a\n{x}\n {y}\n{z}"
+    return _t12
 
 method spotNoJsonLines  returns (res : Array String)
   ensures ensures_1: (res.size = 0 : Prop)
   do
-    let _t15 ← jsonLines ""
-    return _t15
+    let _t13 ← jsonLines ""
+    return _t13
 
 method spotOpeningItems  returns (res : Array Bool)
   ensures ensures_1: (res = #[true, false, false, true, true] : Prop)
   do
-    let _t16 ← innerAttributeLines #["//! doc", "", "// plain", "#![allow(", "x)]", "fn f() {}", "//! late"]
-    return _t16
+    let _t14 ← innerAttributeLines #["//! doc", "", "// plain", "#![allow(", "x)]", "fn f() {}", "//! late"]
+    return _t14
 
 method spotBlockComment  returns (res : Array Bool)
   ensures ensures_1: (res = #[true, true] : Prop)
   do
-    let _t17 ← innerAttributeLines #["/*! a", "b */", "use x;"]
-    return _t17
+    let _t15 ← innerAttributeLines #["/*! a", "b */", "use x;"]
+    return _t15
 
 method spotOuterDocStops  returns (res : Array Bool)
   ensures ensures_1: (res.size = 0 : Prop)
   do
-    let _t18 ← innerAttributeLines #["/// outer", "//! inner"]
-    return _t18
+    let _t16 ← innerAttributeLines #["/// outer", "//! inner"]
+    return _t16
 
 method spotUnclosedAttribute  returns (res : Array Bool)
   ensures ensures_1: (res = #[true, true] : Prop)
   do
-    let _t19 ← innerAttributeLines #["#![a(", "b"]
-    return _t19
+    let _t17 ← innerAttributeLines #["#![a(", "b"]
+    return _t17

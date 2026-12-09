@@ -24,22 +24,58 @@ prove_correct jsonObjectTexts by
 prove_correct objectTextsFrom by
   velvet_vcgen [objectTextsFrom] with finish
 
-prove_correct allSucceeded by
-  velvet_vcgen [allSucceeded] with (expose_names; try finish)
-
-prove_correct functionNames by
-  velvet_vcgen [functionNames] with (expose_names; try finish)
-
 prove_correct functionResults by
   velvet_vcgen [functionResults] with (expose_names; try finish)
   case ensures_1 =>
-    intro k hk
-    have hc := invariant_4 k hk
+    intro j hj
+    have hc := invariant_11 j hj
     rw [Array.contains_iff_mem] at hc
     obtain ⟨m, hm, hmk⟩ := Array.mem_iff_getElem.mp hc
     refine ⟨m, by omega, ?_⟩
-    rw [invariant_3 m (by omega)]
+    rw [invariant_10 m (by omega)]
     simp [getElem!_pos, hm, hmk]
+  case invariant_7 =>
+    have hnew : ∀ m < names.size, ¬ names[m]! = entries[i]!.name := fun m hm he =>
+      if_cond (he ▸ invariant_5 m hm)
+    have hold : ∀ j < i, ¬ entries[j]!.name = entries[i]!.name := fun j hj he => by
+      have hc := invariant_2 j hj
+      rw [he, Array.contains_iff_mem] at hc
+      obtain ⟨m, hm, hmk⟩ := Array.mem_iff_getElem.mp hc
+      exact hnew m hm (by simp [getElem!_pos, hm, hmk])
+    intro m hm
+    simp only [Array.size_push] at hm
+    rcases Nat.lt_or_ge m names.size with hlt | hge
+    · have hpush : (names.push entries[i]!.name)[m]! = names[m]! := by
+        simp [getElem!_pos, hlt, Array.getElem_push_lt, show m < names.size + 1 by omega]
+      rw [hpush, Std.HashMap.get!_insert]
+      have hne : (entries[i]!.name == names[m]!) = false := by simpa using fun h => hnew m hlt h.symm
+      rw [hne]
+      simp only [Bool.false_eq_true, ite_false]
+      rw [invariant_7 m hlt]
+      constructor
+      · intro h j hj he
+        rcases Nat.lt_or_ge j i with hji | hji
+        · exact h j hji he
+        · have : j = i := by omega
+          subst this
+          exact absurd he.symm (hnew m hlt)
+      · intro h j hj he
+        exact h j (by omega) he
+    · have hm' : m = names.size := by omega
+      subst hm'
+      have hpush : (names.push entries[i]!.name)[names.size]! = entries[i]!.name := by
+        simp [getElem!_pos]
+      rw [hpush, Std.HashMap.get!_insert]
+      simp only [beq_self_eq_true, ite_true]
+      constructor
+      · intro h j hj he
+        rcases Nat.lt_or_ge j i with hji | hji
+        · exact absurd he (hold j hji)
+        · have : j = i := by omega
+          subst this
+          exact h
+      · intro h
+        exact h i (by omega) rfl
 
 prove_correct numberText by
   velvet_vcgen [numberText] with finish

@@ -69,43 +69,10 @@ export type FunctionEntry = { name: string; success: boolean };
 /** A function's verdict in a report: verified only when every result Verus lists for it is a success. */
 export type FunctionResult = { name: string; verified: boolean };
 
-/** Whether every entry for `name` in `entries` is a success. A loop, so a long list needs no stack. */
-export function allSucceeded(entries: FunctionEntry[], name: string): boolean {
-  // Note: the rule itself, which functionResults applies to each name.
-  //@ ensures \result <==> forall(k: nat, k < entries.length && entries[k].name === name ==> entries[k].success)
-  //@ type i nat
-  let i = 0;
-  while (i < entries.length && (entries[i]!.name !== name || entries[i]!.success)) {
-    //@ invariant i <= entries.length
-    //@ invariant forall(k: nat, k < i && entries[k].name === name ==> entries[k].success)
-    //@ decreases entries.length - i
-    i = i + 1;
-  }
-  return i === entries.length;
-}
-
-/** Each name in `entries` once, in the order it first appears. */
-export function functionNames(entries: FunctionEntry[]): string[] {
-  // Note: the names functionResults gives a verdict for.
-  //@ ensures forall(k: nat, k < entries.length ==> \result.includes(entries[k].name))
-  //@ ensures forall(k: nat, k < \result.length ==> exists(j: nat, j < entries.length && entries[j].name === \result[k]))
-  //@ ensures forall(a: nat, forall(b: nat, a < b && b < \result.length ==> \result[a] !== \result[b]))
-  //@ type i nat
-  const names: string[] = [];
-  let i = 0;
-  while (i < entries.length) {
-    //@ invariant i <= entries.length
-    //@ invariant forall(k: nat, k < i ==> names.includes(entries[k].name))
-    //@ invariant forall(k: nat, k < names.length ==> exists(j: nat, j < i && entries[j].name === names[k]))
-    //@ invariant forall(a: nat, forall(b: nat, a < b && b < names.length ==> names[a] !== names[b]))
-    //@ decreases entries.length - i
-    if (!names.includes(entries[i]!.name)) names.push(entries[i]!.name);
-    i = i + 1;
-  }
-  return names;
-}
-
-/** Each function `entries` names, once, in the order it first appears, with its verdict. */
+/**
+ * Each function `entries` names, once, in the order it first appears, with its verdict. One pass, which keeps each
+ * name's verdict so far by name, then one over the names.
+ */
 export function functionResults(entries: FunctionEntry[]): FunctionResult[] {
   // The Verus report reader lists each function Verus names once, and no function Verus doesn't name
   //@ ensures forall(k: nat, k < entries.length ==> exists(m: nat, m < \result.length && \result[m].name === entries[k].name))
@@ -114,20 +81,42 @@ export function functionResults(entries: FunctionEntry[]): FunctionResult[] {
   // The Verus report reader marks a function verified only when every result Verus lists for it is a success
   //@ ensures forall(k: nat, k < \result.length ==> (\result[k].verified <==> forall(j: nat, j < entries.length && entries[j].name === \result[k].name ==> entries[j].success)))
   //@ type i nat
-  const names = functionNames(entries);
-  const results: FunctionResult[] = [];
+  //@ type k nat
+  const verdicts = new Map<string, boolean>();
+  const names: string[] = [];
   let i = 0;
-  while (i < names.length) {
-    //@ invariant i <= names.length
-    //@ invariant results.length === i
-    //@ invariant forall(k: nat, k < i ==> results[k].name === names[k])
-    //@ invariant forall(k: nat, k < entries.length ==> names.includes(entries[k].name))
-    //@ invariant forall(k: nat, k < names.length ==> exists(j: nat, j < entries.length && entries[j].name === names[k]))
+  while (i < entries.length) {
+    //@ invariant i <= entries.length
+    //@ invariant forall(m: nat, m < i ==> names.includes(entries[m].name))
+    //@ invariant forall(m: nat, m < names.length ==> exists(j: nat, j < i && entries[j].name === names[m]))
     //@ invariant forall(a: nat, forall(b: nat, a < b && b < names.length ==> names[a] !== names[b]))
-    //@ invariant forall(k: nat, k < i ==> (results[k].verified <==> forall(j: nat, j < entries.length && entries[j].name === results[k].name ==> entries[j].success)))
-    //@ decreases names.length - i
-    results.push({ name: names[i]!, verified: allSucceeded(entries, names[i]!) });
+    //@ invariant forall(m: nat, m < names.length ==> verdicts.has(names[m]))
+    //@ invariant forall(s: string, verdicts.has(s) ==> names.includes(s))
+    //@ invariant forall(m: nat, m < names.length ==> (verdicts.get(names[m]) <==> forall(j: nat, j < i && entries[j].name === names[m] ==> entries[j].success)))
+    //@ decreases entries.length - i
+    const entry = entries[i]!;
+    if (verdicts.has(entry.name)) verdicts.set(entry.name, verdicts.get(entry.name)! && entry.success);
+    else {
+      names.push(entry.name);
+      verdicts.set(entry.name, entry.success);
+    }
     i = i + 1;
+  }
+  const results: FunctionResult[] = [];
+  let k = 0;
+  while (k < names.length) {
+    //@ invariant k <= names.length
+    //@ invariant results.length === k
+    //@ invariant forall(m: nat, m < k ==> results[m].name === names[m])
+    //@ invariant forall(m: nat, m < entries.length ==> names.includes(entries[m].name))
+    //@ invariant forall(m: nat, m < names.length ==> exists(j: nat, j < entries.length && entries[j].name === names[m]))
+    //@ invariant forall(a: nat, forall(b: nat, a < b && b < names.length ==> names[a] !== names[b]))
+    //@ invariant forall(m: nat, m < names.length ==> verdicts.has(names[m]))
+    //@ invariant forall(m: nat, m < names.length ==> (verdicts.get(names[m]) <==> forall(j: nat, j < entries.length && entries[j].name === names[m] ==> entries[j].success)))
+    //@ invariant forall(m: nat, m < k ==> (results[m].verified <==> forall(j: nat, j < entries.length && entries[j].name === results[m].name ==> entries[j].success)))
+    //@ decreases names.length - k
+    results.push({ name: names[k]!, verified: verdicts.get(names[k]!)! });
+    k = k + 1;
   }
   return results;
 }
