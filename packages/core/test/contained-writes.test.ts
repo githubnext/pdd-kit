@@ -193,7 +193,7 @@ test("after close, a write fails and writes nothing", native, async t => {
 
 test("a write is refused for a part that isn't one name before any folder on its way is made", native, async t => {
   const root = await folder(t);
-  // The native module itself, since a path's parts never hold .. once Node resolves it.
+  // The native module itself: contained-writes.ts resolves each path first, and `resolve` removes a .. inside it.
   const addon = await loadNativeBinding();
   const bound = addon.containedOpen(root);
   try {

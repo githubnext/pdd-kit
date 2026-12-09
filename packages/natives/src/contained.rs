@@ -137,7 +137,7 @@ fn bound(folder: u32) -> Result<(Dir, PathBuf)> {
 
 /// The folders of `parts` but the last, entered from `root`, at `path`, and the file's name and full path. Every part is
 /// one name in a folder, by [`first_not_one_name`] under the rules of the system this runs on, or the walk is refused
-/// before it makes or opens anything.
+/// before it makes or opens any part of the path below the folder it already holds.
 fn walk_to<'r, 'p>(root: &'r Dir, path: &Path, parts: &'p [String], create: bool) -> Result<(Walk<'r>, &'p Path, PathBuf)> {
     let (file, folders) = parts.split_last().ok_or_else(|| Error::from_reason("no file was named"))?;
     if let Some(at) = first_not_one_name(parts, cfg!(windows)) {
