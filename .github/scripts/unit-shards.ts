@@ -70,7 +70,14 @@ function main(argv: readonly string[]): number {
   console.log(`Runner ${place.shard} of ${place.total} proves ${mine.size} of the ${generated.length} units' generated files:`);
   for (const file of mine) console.log(`  ${file}`);
   const others = generated.filter(file => !mine.has(file));
-  if (others.length > 0) execFileSync("git", ["rm", "--cached", "--quiet", "--", ...others]);
+  if (others.length > 0) execFileSync("git", ["--literal-pathspecs", "rm", "--cached", "--quiet", "--", ...others]);
+  const kept = execFileSync("git", ["ls-files", "-z"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).split("\0").filter(file => file.endsWith(".def.lean"));
+  const missing = [...mine].filter(file => !kept.includes(file));
+  const extra = kept.filter(file => !mine.has(file));
+  if (missing.length > 0 || extra.length > 0) {
+    console.error(`The index doesn't hold exactly this runner's part: missing ${JSON.stringify(missing)}, extra ${JSON.stringify(extra)}`);
+    return 1;
+  }
   return 0;
 }
 
