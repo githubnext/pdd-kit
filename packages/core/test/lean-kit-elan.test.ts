@@ -410,18 +410,18 @@ test("in a Turkish locale too, a build hands the pinned lake only the pinned too
   }
 });
 
-test("a build stops before lake when the environment's variable names can't be listed or matched, rather than keep a spelling it couldn't see", { skip: skipWithoutShell }, async (t) => {
+test("a build stops before lake when the environment's variable names can't be listed or matched, even after part of the list, rather than keep a spelling it couldn't see", { skip: skipWithoutShell }, async (t) => {
   const root = await mkdtemp(join(tmpdir(), "pdd-kit-lean-names-"));
   try {
     const elanHome = join(root, "elan-home");
     await fakeToolchain(elanHome);
     const { pkg, bin, ran } = await guardedPackage(root, "leanprover/lean4:v4.34.0\n");
     // bash takes a function from its environment (BASH_FUNC_<name>%%), and this one stands in for the `command` builtin:
-    // `env`, `sed` or `grep` then fails as a broken system's would.
-    const failing = '() { if [ "$1" = -p ] && [ "$2" = "$FAILING_PROGRAM" ]; then return "$FAILING_STATUS"; fi; builtin command "$@"; }';
+    // awk or grep then fails as a broken system's would, after writing part of its output.
+    const failing = '() { if [ "$1" = -p ] && [ "$2" = "$FAILING_PROGRAM" ]; then printf \'%s\\n\' PATH pdd_kit_names_end; return "$FAILING_STATUS"; fi; builtin command "$@"; }';
     const taken = await run("bash", ["-c", "type -t command"], { env: { PATH: "/usr/bin:/bin", HOME: root, "BASH_FUNC_command%%": failing } }).then(({ stdout }) => stdout.trim(), () => "");
     if (taken !== "function") return t.skip("this bash takes no function from its environment");
-    for (const [program, status] of [["env", "1"], ["sed", "2"], ["grep", "2"]] as const) {
+    for (const [program, status] of [["awk", "2"], ["grep", "2"]] as const) {
       const stopped = await run("bash", ["-c", guardedBuild, "guard", pkg], { env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root, ELAN_HOME: elanHome, LAKE_RAN: ran, Elan_Toolchain: "leanprover/lean4:v4.29.0", "BASH_FUNC_command%%": failing, FAILING_PROGRAM: program, FAILING_STATUS: status } }).then(() => undefined, (error: { code?: number; stderr?: string }) => error);
       assert.equal(stopped?.code, 1, `${program} failing stops the build`);
       assert.match(stopped?.stderr ?? "", /^the environment's variable names can't be read, so elan didn't run and downloaded nothing$/m);

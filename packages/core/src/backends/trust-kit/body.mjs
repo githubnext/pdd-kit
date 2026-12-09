@@ -483,16 +483,15 @@ const system = 'system="$(command -p uname -s)-$(command -p uname -m)"';
 /**
  * The shell line that unsets every variable in the environment whose name is one of `names` in any case, as Windows reads
  * names. It lists and matches the names in the C locale, where case is ASCII's whatever locale the shell runs in: in a
- * Turkish one, `i` isn't `I` in another case. The commands after it keep the shell's locale. It holds only names, never a
- * value, so a trace of the script shows no secret the environment holds. It stops when `env`, `sed` or `grep` fails,
- * rather than go on with a spelling it couldn't see; only grep's "no match" goes on. `env` succeeded when the last name
- * sed lists is the one printed after it, `pdd_kit_names_end`.
+ * Turkish one, `i` isn't `I` in another case. The commands after it keep the shell's locale. awk lists the names from
+ * ENVIRON, so the script holds only names, never a value, and a trace of it shows no secret the environment holds. It
+ * stops when awk or grep fails, even after part of its output, rather than go on with a spelling it couldn't see; only
+ * grep's "no match" goes on.
  */
 const unsetEverySpelling = (names) => {
     const refuse = `{ command -p printf '%s\\n' "the environment's variable names can't be read, so elan didn't run and downloaded nothing" >&2; exit 1; }`;
     return [
-        `spelling_names="$({ command -p env && command -p printf '%s\\n' pdd_kit_names_end=; } | LC_ALL=C command -p sed -n 's/^\\([A-Za-z_][A-Za-z0-9_]*\\)=.*/\\1/p')" || ${refuse}`,
-        `case "$spelling_names" in *pdd_kit_names_end) ;; *) ${refuse} ;; esac`,
+        `spelling_names="$(LC_ALL=C command -p awk 'BEGIN { for (name in ENVIRON) print name }')" || ${refuse}`,
         `spelling_status=0; spelled="$(command -p printf '%s\\n' "$spelling_names" | LC_ALL=C command -p grep -ixE '${names.join("|")}')" || spelling_status=$?`,
         `[ "$spelling_status" -le 1 ] || ${refuse}`,
         'for name in $spelled; do unset "$name"; done',
