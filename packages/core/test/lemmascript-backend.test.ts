@@ -215,7 +215,9 @@ test("a union field is read only from a parameter or const bound once, in the tr
         "67 inClosure unnarrowed s.name",
         "70 loose unnarrowed s.name",
         "74 retagged mutated s",
+        "75 retagged after-call s.name",
         "81 written mutated s",
+        "82 written after-call s.name",
         "86 sameFlag unnarrowed f.flag",
         "86 sameFlag unnarrowed f.x",
         "89 noTag unnarrowed s.name",
@@ -254,7 +256,7 @@ test("a union field is read only from a parameter or const bound once, in the tr
     ], "each allowed read names its outermost function, the name it reads through, lsc's declaration of the union and the variant its test picks, so lsc's Lean can be tied to it");
 });
 
-test("a call lsc treats as changing nothing, or a write into what may hold a union, refuses every union read it can run before, whatever name it was handed; a pure call or a builtin's own callback does not", { skip: needsLsc }, () => {
+test("a call lsc treats as changing nothing, or a write into any object but a fresh local literal, refuses every union read it can run before, whatever name it went through; a pure call, a builtin's own callback or a fresh literal's write does not", { skip: needsLsc }, () => {
     assert.ok(lscTables.pure.includes("array.includes") && lscTables.pure.includes("map.has") && lscTables.pure.includes("set.has"), "a membership test keeps no reference to what it is handed");
     assert.ok(!lscTables.pure.includes("array.push") && !lscTables.pure.includes("array.concat") && !lscTables.pure.includes("array.with"), "push changes its array, and concat and with return one holding what they are handed");
     const corpus = lines(...shapeType,
@@ -282,6 +284,12 @@ test("a call lsc treats as changing nothing, or a write into what may hold a uni
         "export function maxed(s: Shape): number {", "  if (s.kind === \"square\") {", "    const m = Math.max(1, 2);", "    return s.side + m;", "  }", "  return 0;", "}",
         "export function filtered(xs: Shape[]): number {", "  return xs.filter(x => x.kind === \"circle\" && x.r > 0).length;", "}",
         "export function counted(xs: number[], s: Shape): number {", "  let t = 0;", "  for (const x of xs) {", "    t = t + x;", "  }", "  if (s.kind === \"square\") return s.side + t;", "  return 0;", "}",
+        "export function recordWrite(s: Shape, r: { name: string }): string {", "  if (s.kind === \"square\") {", "    r.name = \"changed\";", "    return s.name;", "  }", "  return \"\";", "}",
+        "export function localAlias(s: Shape): string {", "  const r = s;", "  if (s.kind === \"square\") {", "    r.name = \"y\";", "    return s.name;", "  }", "  return \"\";", "}",
+        "export function unrelatedWrite(s: Shape, counter: { n: number }): string {", "  if (s.kind === \"square\") {", "    counter.n += 1;", "    return s.name;", "  }", "  return \"\";", "}",
+        "export function arrayWrite(s: Shape, nums: number[]): string {", "  if (s.kind === \"square\") {", "    nums[0] = 1;", "    return s.name;", "  }", "  return \"\";", "}",
+        "export function freshWrite(s: Shape): string {", "  const acc = { n: 0 };", "  if (s.kind === \"square\") {", "    acc.n = 1;", "    return s.name + acc.n;", "  }", "  return \"\";", "}",
+        "export function freshShared(s: Shape): string {", "  const acc = { name: \"x\" };", "  const t: { name: string } = acc;", "  if (s.kind === \"square\") {", "    acc.name = \"y\";", "    return s.name + t.name;", "  }", "  return \"\";", "}",
     );
     const refusals = (tables: { pure: string[]; builtins: string[] }) => {
         const project = new lscMorph!.Project({ useInMemoryFileSystem: true, compilerOptions: { strict: true, target: 99 } });
@@ -311,7 +319,14 @@ test("a call lsc treats as changing nothing, or a write into what may hold a uni
         "93 ran after-call s.kind after `run(() => s.kind === \"square\" ? s.name : \"\")` on line 93",
         "93 ran after-call s.name after `run(() => s.kind === \"square\" ? s.name : \"\")` on line 93",
         "96 retagged mutated b.s",
-    ].sort(), "a read after a call whatever it is handed (another parameter, nothing, an unrelated object's method), through a member path, in a loop holding a call after it or in its condition, after a closure making one, or in a function handed to a call that isn't a builtin, and a read after a write into what may hold a union, are refused");
+        "136 recordWrite after-call s.name after `r.name = \"changed\"` on line 135",
+        "141 localAlias aliased s",
+        "143 localAlias mutated r",
+        "144 localAlias after-call s.name after `r.name = \"y\"` on line 143",
+        "151 unrelatedWrite after-call s.name after `counter.n += 1` on line 150",
+        "158 arrayWrite after-call s.name after `nums[0] = 1` on line 157",
+        "175 freshShared after-call s.name after `acc.name = \"y\"` on line 174",
+    ].sort(), "a read after a call whatever it is handed (another parameter, nothing, an unrelated object's method), through a member path, in a loop holding a call after it or in its condition, after a closure making one, or in a function handed to a call that isn't a builtin, is refused; so is a read after a write into any object but a fresh local literal no other name refers to: a record parameter with a field in common, an alias, an unrelated object, an array, a literal another name holds");
     assert.deepEqual(refusals({ pure: [], builtins: [] }).filter(problem => / (included|filtered) /.test(problem)), [
         "112 included after-call s.kind after `xs.includes(s)` on line 111",
         "112 included after-call s.name after `xs.includes(s)` on line 111",
@@ -1324,7 +1339,8 @@ test("real LemmaScript: a field two variants of a union carry, read without narr
         "export function called(s: Shape): string {", "  if (s.kind === \"square\") {", "    const n = area(s);", "    return s.name;", "  }", "  return \"\";", "}", "",
         "export function soleElse(s: Shape): number {", "  if (s.kind !== \"circle\") { return 0; } else { return s.r; }", "}", "",
         "export function paired(a: Shape, b: Shape): string {", "  if (a.kind === \"square\") {", "    const n = area(b);", "    return a.name;", "  }", "  return \"\";", "}", "",
-        "//@ ensures s.kind === \"square\" ==> s.name === \"ok\"", "export function ensured(s: Shape): number {", "  const n = area(s);", "  return 0;", "}", ""].join("\n");
+        "//@ ensures s.kind === \"square\" ==> s.name === \"ok\"", "export function ensured(s: Shape): number {", "  const n = area(s);", "  return 0;", "}", "",
+        "export function recordAlias(s: Shape, r: { name: string }): string {", "  if (s.kind === \"square\") {", "    r.name = \"changed\";", "    return s.name;", "  }", "  return \"\";", "}", ""].join("\n");
     const cwd = await fixture(["pddlabel.types", "pddlabel.def", "pddlabel.proof"], { "pddlabel.ts": labelSource, "pddradius.ts": radiusSource, "pddnarrowed.ts": narrowedSource, "pddbypass.ts": bypassSource, "pddforms.ts": formsSource });
     const labelUnit = unit({ name: "label", source: "src/pddlabel.ts::label", files: ["src/pddlabel.ts"] });
     try {
@@ -1355,6 +1371,7 @@ test("real LemmaScript: a field two variants of a union carry, read without narr
             assert.match(forms.reasons.join("\n"), /^src\/pddforms\.ts line 34: `called` reads name from s, a Shape, after `area\(s\)` on line 33, which can run first/m, "a call between the union's test and the read can change its tag, which lsc's Lean doesn't follow");
             assert.match(forms.reasons.join("\n"), /^src\/pddforms\.ts line 46: `paired` reads name from a, a Shape, after `area\(b\)` on line 45, which can run first/m, "a call handed another parameter can change this one's tag, since both may name one object");
             assert.match(forms.reasons.join("\n"), /`ensured`'s clause reads kind from s, a Shape, after the body has run `area\(s\)` on line 53/, "an ensures holds after the body's calls, which can change the union at runtime");
+            assert.match(forms.reasons.join("\n"), /^src\/pddforms\.ts line 60: `recordAlias` reads name from s, a Shape, after `r\.name = "changed"` on line 59, which can run first/m, "a write through a record parameter can change the union, since both may name one object");
             assert.match(forms.reasons.join("\n"), /`soleElse`'s Lean, as lsc generated it, reads r from circle through s, and no test pdd-kit checked on s picks circle/, "lsc's Lean reads a field one variant alone carries from that variant, and no checked test picks it there");
             const narrowed = await lemmascript.supports(unit({ name: "squareName", source: "src/pddnarrowed.ts::squareName", files: ["src/pddnarrowed.ts"] }), signal());
             assert.ok(narrowed.ok, "an if, a switch, an ==> and an && narrow each read to its variant");

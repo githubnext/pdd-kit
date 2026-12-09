@@ -50,8 +50,8 @@ const outerWrapper = (ts, node) => {
  * declaration, and the variant its test picks.
  *
  * Any call lsc doesn't lower to a pure expression can change a union's tag at runtime, through the union's name or any
- * other name for the same object, while lsc's Lean treats it as changing nothing; so can a write into an object that
- * may hold a union. So any union read, its tag included, through a name or a member path, that such an effect can run
+ * other name for the same object, while lsc's Lean treats it as changing nothing; so can a write into any object but a
+ * fresh local literal, since any other name, whatever its type, may refer to the union's own object. So any union read, its tag included, through a name or a member path, that such an effect can run
  * before in execution order is refused (`after-call`), naming the effect: a loop or a nested function that holds both
  * counts whole. `lsc.pure` holds the ids (`array.includes`, ...) of lsc's builtins it lowers to a pure expression whose
  * result can't hold the value; `Math.*`, `Array.isArray` and `String.fromCharCode` are pure as lsc's resolve has them.
@@ -217,28 +217,43 @@ export function codeProblems(ts, program, source, typeDecls = [], allowed = [], 
       }
       return pureIds.has(builtinId(call));
     };
-    /** Whether a value of `type` may be or hold a union's object: what a write into it can change a union through. */
-    const reachCache = new Map();
-    const mayHoldUnion = type => {
-      if (reachCache.has(type)) return reachCache.get(type);
-      reachCache.set(type, false);
-      let result = false;
-      if (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.NonPrimitive | ts.TypeFlags.TypeParameter)) result = true;
-      else if (isUnion(type)) result = true;
-      else if (type.flags & (ts.TypeFlags.Union | ts.TypeFlags.Intersection)) result = type.types.some(mayHoldUnion);
-      else if (type.flags & ts.TypeFlags.Object) {
-        const typeArguments = (type.objectFlags & ts.ObjectFlags.Reference) ? checker.getTypeArguments(type) : [];
-        result = typeArguments.some(mayHoldUnion)
-          || checker.getPropertiesOfType(type).some(property => !(property.flags & ts.SymbolFlags.Method) && mayHoldUnion(checker.getTypeOfSymbol(property)))
-          || (checker.getIndexInfosOfType?.(type) ?? []).some(info => mayHoldUnion(info.type));
-      }
-      reachCache.set(type, result);
-      return result;
+    /** Whether `node` is a loop statement. */
+    const isLoop = node => ts.isForStatement(node) || ts.isForInStatement(node) || ts.isForOfStatement(node) || ts.isWhileStatement(node) || ts.isDoStatement(node);
+    /** Whether `inner` is `outer` or inside it. */
+    const within = (inner, outer) => {
+      for (let at = inner; at; at = at.parent) if (at === outer) return true;
+      return false;
+    };
+    /**
+     * Whether `target`, the object a write goes into, is a fresh local literal: a name bound in this function to an object
+     * or array literal, used nowhere but as the object of a property or element access, so no other name can refer to it.
+     * A write into anything else may change the very object a union name holds, whatever its type says.
+     */
+    const freshLiteral = target => {
+      let root = skipWrappers(ts, target);
+      while (ts.isPropertyAccessExpression(root) || ts.isElementAccessExpression(root)) root = skipWrappers(ts, root.expression);
+      if (!ts.isIdentifier(root)) return false;
+      const symbol = checker.getSymbolAtLocation(root);
+      const declaration = symbol?.valueDeclaration;
+      if (!declaration || !ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name) || !within(declaration, top)) return false;
+      const initializer = declaration.initializer && skipWrappers(ts, declaration.initializer);
+      if (!initializer || !(ts.isObjectLiteralExpression(initializer) || ts.isArrayLiteralExpression(initializer))) return false;
+      let fresh = true;
+      const uses = node => {
+        if (!fresh) return;
+        if (ts.isIdentifier(node) && node !== declaration.name && checker.getSymbolAtLocation(node) === symbol) {
+          const outer = outerWrapper(ts, node);
+          if (!(outer.parent && (ts.isPropertyAccessExpression(outer.parent) || ts.isElementAccessExpression(outer.parent)) && outer.parent.expression === outer)) fresh = false;
+        }
+        ts.forEachChild(node, uses);
+      };
+      uses(top);
+      return fresh;
     };
     /**
      * Every effect in the outermost function, nested functions included: a call lsc doesn't lower to a pure expression,
      * which its Lean treats as changing nothing while at runtime it can change any object it can reach, a union's tag
-     * through any name for it among them; and a write into an object that may hold a union. Each is `{ node, builtin }`,
+     * through any name for it among them; and a write into any object but a fresh local literal. Each is `{ node, builtin }`,
      * `builtin` for a method in lsc's builtins table, whose own work writes no property of an element.
      */
     const effects = [];
@@ -250,7 +265,7 @@ export function codeProblems(ts, program, source, typeDecls = [], allowed = [], 
     const collect = node => {
       if ((ts.isCallExpression(node) && !isPure(node)) || ts.isNewExpression(node) || ts.isTaggedTemplateExpression(node)) {
         effects.push({ node, builtin: ts.isCallExpression(node) && builtinIds.has(builtinId(node)) });
-      } else if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && writes(node) && mayHoldUnion(checker.getTypeAtLocation(node.expression))) {
+      } else if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && writes(node) && !freshLiteral(node.expression)) {
         effects.push({ node: outerWrapper(ts, node).parent, builtin: false });
       }
       ts.forEachChild(node, collect);
@@ -261,13 +276,6 @@ export function codeProblems(ts, program, source, typeDecls = [], allowed = [], 
       const first = effects[0] && describeEffect(effects[0]);
       functionEffects.set(name, functionEffects.get(name) ?? first ?? null);
     }
-    /** Whether `node` is a loop statement. */
-    const isLoop = node => ts.isForStatement(node) || ts.isForInStatement(node) || ts.isForOfStatement(node) || ts.isWhileStatement(node) || ts.isDoStatement(node);
-    /** Whether `inner` is `outer` or inside it. */
-    const within = (inner, outer) => {
-      for (let at = inner; at; at = at.parent) if (at === outer) return true;
-      return false;
-    };
     /** Whether a loop, or a function nested in the outermost one, holds both `a` and `b`: it runs them again and again, in any order. */
     const repeated = (a, b) => {
       for (let at = a.parent; at && at !== top; at = at.parent) if ((isLoop(at) || (ts.isFunctionLike(at) && at.body)) && within(b, at)) return true;
