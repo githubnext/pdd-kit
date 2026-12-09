@@ -11,6 +11,10 @@ import { openingTag, type OpeningTag } from "../src/plans/plan-outline.ts";
 // surrogate pair, both readings cut the line at the same characters, and the proof's result holds in Node. Lean has no
 // character for an unpaired surrogate, so lines with lone surrogates are checked here directly: each loop gives what its
 // reader gives, as its contract states. The numbers are positions in a line, which no precision limit reaches.
+//
+// A numeric reference is read by String.fromCodePoint, trusted and opaque in the proofs. For a code point from D800 to
+// DFFF it gives a lone surrogate, even from ASCII text such as `&#xD800;`: no Lean string holds that, so the proof says
+// nothing about such a result, and the cases below pin it in Node. Above U+10FFFF it throws a RangeError.
 
 /**
  * The pieces the generated lines are made of: each character class the readers test, each kind of reference, spaces
@@ -124,6 +128,15 @@ test("a name Object.prototype holds is kept as written, where the old lookup rea
   for (const name of ["constructor", "toString", "valueOf", "hasOwnProperty", "isPrototypeOf"]) {
     assert.equal(decodeEntities(`&${name};`), `&${name};`);
     assert.equal(openingTag(`<a title="&${name};">`)?.attributes.get("title"), `&${name};`);
+  }
+});
+
+test("a numeric reference to a surrogate gives that lone surrogate, as decoding always has", () => {
+  const cases: [string, string][] = [["&#xD800;", "\uD800"], ["&#55296;", "\uD800"], ["&#xdfff;", "\uDFFF"], ["a&#57343;b", "a\uDFFFb"]];
+  for (const [text, decoded] of cases) {
+    assert.equal(decodeEntities(text), decoded, text);
+    assert.equal(regexDecode(text), decoded, text);
+    assert.equal(openingTag(`<a title="${text}">`)?.attributes.get("title"), decoded, text);
   }
 });
 

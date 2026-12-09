@@ -133,13 +133,13 @@ export function namedCharacter(name: string, whole: string): string {
   return whole;
 }
 
-// TRUSTED: JavaScript's own parseInt and String.fromCodePoint read hex digits as the one character of that code point. Above U+10FFFF String.fromCodePoint throws a RangeError, as decoding always has.
+// TRUSTED: JavaScript's own parseInt and String.fromCodePoint read hex digits as the character of that code point. For D800 to DFFF that is a lone surrogate, which no Lean string holds, so the proof covers references to the other code points; above U+10FFFF String.fromCodePoint throws a RangeError, as decoding always has.
 //@ extern hexCharacter
 export function hexCharacter(digits: string): string {
   return String.fromCodePoint(parseInt(digits, 16));
 }
 
-// TRUSTED: JavaScript's own Number and String.fromCodePoint read decimal digits as the one character of that code point. Above U+10FFFF String.fromCodePoint throws a RangeError, as decoding always has.
+// TRUSTED: JavaScript's own Number and String.fromCodePoint read decimal digits as the character of that code point. For 55296 to 57343 that is a lone surrogate, which no Lean string holds, so the proof covers references to the other code points; above 1114111 String.fromCodePoint throws a RangeError, as decoding always has.
 //@ extern decimalCharacter
 export function decimalCharacter(digits: string): string {
   return String.fromCodePoint(Number(digits));
@@ -172,7 +172,7 @@ export function decodedFrom(text: string, i: number): string {
 /** Text as the reader sees it, with each entity (`&quot;`, `&#38;`, `&#x22;`) read as the character it stands for. */
 export function decodeEntities(text: string): string {
   //@ type i nat
-  // Decoding a plan's text turns each named or numeric character reference into its one character and leaves every other character as written
+  // Decoding a plan's text replaces each numeric reference, and each of the six names it supports in any case, with its character in one pass, and keeps every other character as written
   //@ ensures \result === decodedFrom(text, 0)
   let out = "";
   let i = 0;
@@ -282,7 +282,7 @@ export function tagRead(ok: boolean, name: string, names: string[], values: stri
 export function readTag(line: string): TagReading {
   //@ type at nat
   //@ type restFrom nat
-  // A line's tag is read only when it closes on that line, and a quoted value keeps every character up to its closing quote
+  // A tag is read only when it closes within the one line it is given, and a quoted value is read up to its closing quote and then decoded
   //@ ensures \result === tagOf(line)
   const leading = runFrom(line, 0, 3);
   const s = leading.n;
