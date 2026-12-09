@@ -136,6 +136,11 @@ class ShellReader {
       if (i >= text.length) return;
       const c = text[i]!;
       const frame = this.current;
+      // The shell removes a backslash before a newline before it reads words, outside single quotes and comments, so
+      // `$` or `<` before one joins what follows it: sh doesn't build them.
+      if (c === "\\" && text[i + 1] === "\n" && frame.kind !== "single" && frame.kind !== "comment" && frame.kind !== "escape") {
+        throw new Error("sh doesn't build line continuations: the shell removes a backslash before a newline before it reads words, so what follows joins what came before. Write the line whole, or end it and start another.");
+      }
       switch (frame.kind) {
         case "escape":
           this.frames.pop();
@@ -200,8 +205,8 @@ class ShellReader {
       Object.assign(frame, { started: true, quoted: true });
       this.frames.push({ kind: c === "'" ? "single" : "double", owner: frame });
     } else if (c === "\\") {
-      // A backslash before a newline joins the lines; before any other character, it makes that character literal.
-      if (next !== "\n") Object.assign(frame, { started: true, word: `${frame.word}\\`, literal: frame.literal + 1 });
+      // A backslash makes the character after it literal.
+      Object.assign(frame, { started: true, word: `${frame.word}\\`, literal: frame.literal + 1 });
       this.frames.push({ kind: "escape" });
     } else if (c === "`") {
       Object.assign(frame, { started: true, literal: 0 });

@@ -80,6 +80,15 @@ test("a value goes only where the shell reads a word: never inside quotes, a com
   ]) assert.throws(build, /only where the shell reads a word|must close every/, build.toString());
   assert.throws(() => sh`cat <<EOF`, /here-documents/);
   assert.throws(() => sh`cat <${sh.raw("<EOF")}`, /here-documents/, "an operator split across two pieces is read as one");
+  assert.throws(() => sh`echo $\\
+${"a\\nb"}`, /line continuations/, "the shell would join $ and the quote into bash's $'…'");
+  assert.throws(() => sh`cat <\\
+<EOF`, /line continuations/, "the shell would join < and < into a here-document");
+  assert.throws(() => sh`echo "a\\
+b"`, /line continuations/);
+  assert.equal(sh`echo 'a\\
+b' # c\\
+`.text, "echo 'a\\\nb' # c\\\n", "inside single quotes or a comment a backslash before a newline is only text");
   assert.throws(() => sh`echo $${"x"}`, /right after a lone \$/, "bash reads $'…' as an escaped string");
   assert.throws(() => sh`echo ${sh.raw("$")}${sh.path("x")}`, /right after a lone \$/);
   assert.throws(() => sh`a${sh`-- ${"-x"}`}`, /starts with "-"/, "a word built earlier is checked again where it lands: a-- ends no options");
