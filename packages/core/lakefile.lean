@@ -41,6 +41,16 @@ lean_lib McpProtocolRules where
   srcDir := "src/mcp"
   roots := #[`«protocol-rules.types», `«protocol-rules.def», `«protocol-rules.spec», `«protocol-rules.proof», `«protocol-rules.test.types», `«protocol-rules.test.def», `«protocol-rules.test.proof»]
 
+-- src/null-file.ts and its tests
+lean_lib NullFile where
+  srcDir := "src"
+  roots := #[`«null-file.types», `«null-file.def», `«null-file.test.types», `«null-file.test.def»]
+
+-- src/backends/verus/platform-rules.ts and its tests
+lean_lib PlatformRules where
+  srcDir := "src/backends/verus"
+  roots := #[`«platform-rules.types», `«platform-rules.def», `«platform-rules.test.types», `«platform-rules.test.def»]
+
 -- src/tools/ast-grep-paging.ts and its tests
 lean_lib AstGrepPaging where
   srcDir := "src/tools"

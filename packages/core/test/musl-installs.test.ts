@@ -109,7 +109,8 @@ test("without an ldd that names its C library, a Linux is told apart by its dyna
 
 test("the Verus trust gate's copy of system.ts is the shared module as it is, below its first comment", () => {
   const body = (file: string) => readFileSync(new URL(`../src/backends/${file}`, import.meta.url), "utf8").replace(/^\/\*\*[\s\S]*?\*\/\n/, "");
-  assert.equal(body("verus/system.ts"), body("system.ts"));
+  // Each copy imports the platform rules from where it sits: the Verus body is built from verus/'s modules alone.
+  assert.equal(body("verus/system.ts"), body("system.ts").replace('from "./verus/platform-rules.ts";', 'from "./platform-rules.ts";'));
 });
 
 for (const { family, ci, setup, stop } of families) {
