@@ -278,9 +278,29 @@ export async function pinnedToolHome(tool: PinnedTool, signal: AbortSignal): Pro
     if (tool.relocatable && target !== undefined && lock?.quiet) await rm(target, { recursive: true, force: true, maxRetries: 5 }).catch(() => undefined);
     lock?.release();
     if (!installed) {
-      for (const folder of made) if (!await rmdir(folder).then(() => true, () => false)) break;
+      for (const folder of made) if (!await removeEmptyFolder(folder)) break;
     }
   }
+}
+
+/** The waits, in milliseconds, between tries at removing an empty folder on Windows: about three seconds in all. */
+const emptyFolderWaitsMs = [50, 100, 200, 400, 800, 1600];
+
+/**
+ * Removes `folder` if it is empty, and says whether it is gone. Windows keeps listing a file or folder that was removed
+ * while another process, such as a scanner reading what git just wrote, still holds it, until that process lets go; so on
+ * Windows a folder that reads as not empty, busy or locked is tried again for a while. Elsewhere a folder that isn't
+ * empty holds something, such as another install's tool, and stays. It never removes anything inside the folder.
+ */
+async function removeEmptyFolder(folder: string): Promise<boolean> {
+  const again = process.platform === "win32" ? ["ENOTEMPTY", "EBUSY", "EPERM"] : [];
+  for (const wait of [0, ...emptyFolderWaitsMs]) {
+    if (wait > 0) await sleep(wait);
+    const error = await rmdir(folder).then(() => undefined, (failure: NodeJS.ErrnoException) => failure);
+    if (error === undefined || error.code === "ENOENT") return true;
+    if (!again.includes(error.code ?? "")) return false;
+  }
+  return false;
 }
 
 /**
