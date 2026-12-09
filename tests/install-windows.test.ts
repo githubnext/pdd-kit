@@ -358,7 +358,9 @@ for (const shell of ["powershell.exe", "pwsh.exe"]) {
       assert.deepEqual(tree(old).map(line => line.replace(old, w.app)), before);
     } finally {
       closeSync(fd);
-      if (existsSync(holder)) process.kill(Number(readFileSync(holder, "utf8")));
+      // The process the stand-in npm left, by the id it wrote once it ran; none when it never ran, and the file is empty.
+      const pid = Number(readFileSync(holder, { encoding: "utf8", flag: "a+" }));
+      if (pid > 0) process.kill(pid);
     }
   });
 }
