@@ -40,8 +40,12 @@ function checkedDownload(what: string, release: string, archives: Readonly<Recor
 
 const system = 'system="$(command -p uname -s)-$(command -p uname -m)"';
 
-/** The shell command that lists the names of the variables in the environment, one a line. */
-const envNames = "command -p env | command -p sed -n 's/^\\([A-Za-z_][A-Za-z0-9_]*\\)=.*/\\1/p'";
+/**
+ * The shell line that unsets every variable in the environment whose name is one of `names` in any case, as Windows reads
+ * names. It lists and matches the names in the C locale, where case is ASCII's whatever locale the shell runs in: in a
+ * Turkish one, `i` isn't `I` in another case. The commands after it keep the shell's locale.
+ */
+const unsetEverySpelling = (names: readonly string[]) => `for name in $(command -p env | LC_ALL=C command -p sed -n 's/^\\([A-Za-z_][A-Za-z0-9_]*\\)=.*/\\1/p' | LC_ALL=C command -p grep -ixE '${names.join("|")}' || :); do unset "$name"; done`;
 
 /**
  * The lines that settle the elan home and export it as ELAN_HOME, so every later line and every elan and lake they run
@@ -67,7 +71,7 @@ function elanHomeLines(): string[] {
     'if [ "$named" = ELAN_HOME ]; then :; elif [ -n "$windows" ]; then elan_home="$elan_home\\.elan"; else elan_home="$elan_home/.elan"; fi',
     // Every other spelling of ELAN_HOME goes before the one checked is exported: a shell tells them apart, but Windows
     // reads names in any case, so elan there could read another.
-    `for name in $(${envNames} | command -p grep -ixE 'ELAN_HOME' || :); do unset "$name"; done`,
+    unsetEverySpelling(["ELAN_HOME"]),
     'ELAN_HOME="$elan_home"',
     "export ELAN_HOME",
     // The same folder as this shell's own tools spell it, for the lines after these: under Git for Windows, cygpath -u's
@@ -173,7 +177,7 @@ export function pinnedLeanLines(): string[] {
     `{ [ -f "$LAKE" ] && [ -x "$LAKE" ] && [ -f "$LEAN" ] && [ -x "$LEAN" ]; } || { command -p printf '%s\\n' "${missingLean("$lean_home")}" >&2; exit 1; }`,
     // Every spelling of ELAN_TOOLCHAIN and of each variable Lake reads to pick a toolchain or a program goes (Windows reads
     // names in any case), then the pinned toolchain's own, as pinnedLeanChildEnvironment gives them.
-    `for name in $(${envNames} | command -p grep -ixE '${["ELAN_TOOLCHAIN", ...leanOverrides].join("|")}' || :); do unset "$name"; done`,
+    unsetEverySpelling(["ELAN_TOOLCHAIN", ...leanOverrides]),
     'LAKE_OVERRIDE_LEAN=false',
     'LEAN="$lean_bin/lean$exe"',
     'LEAN_SYSROOT="$lean_home"',

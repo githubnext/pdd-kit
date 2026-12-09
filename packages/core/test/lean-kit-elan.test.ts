@@ -390,6 +390,26 @@ test("a build hands the pinned lake no spelling of an inherited Lake override, E
   }
 });
 
+test("in a Turkish locale too, a build hands the pinned lake only the pinned toolchain's own ELAN_HOME, ELAN_TOOLCHAIN and LAKE_OVERRIDE_LEAN", { skip: skipWithoutShell }, async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "pdd-kit-lean-locale-"));
+  try {
+    // In tr_TR, `i` and `I` aren't each other's other case, so a case-insensitive match in that locale misses
+    // Elan_Toolchain and Lake_Override_Lean. The locale is made in this test's own folder.
+    const locales = join(root, "locales");
+    await mkdir(locales);
+    const made = await run("localedef", ["-i", "tr_TR", "-f", "UTF-8", join(locales, "tr_TR.UTF-8")]).then(() => true, () => false);
+    if (!made) return t.skip("localedef can't make tr_TR.UTF-8 here");
+    const elanHome = join(root, "elan-home");
+    await fakeToolchain(elanHome, `#!/bin/sh\ncommand -p env | LC_ALL=C command -p grep -iE '^(ELAN_HOME|ELAN_TOOLCHAIN|LAKE_OVERRIDE_LEAN)=' | LC_ALL=C command -p sort > "$LAKE_RAN"\n`);
+    const { pkg, bin, ran } = await guardedPackage(root, "leanprover/lean4:v4.34.0\n");
+    const inherited = { Elan_Home: "/other/elan-home", Elan_Toolchain: "leanprover/lean4:v4.29.0", elan_toolchain: "leanprover/lean4:v4.29.0", Lake_Override_Lean: "true", lake_override_lean: "true" };
+    await run("sh", ["-c", guardedBuild, "guard", pkg], { env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root, ELAN_HOME: elanHome, LAKE_RAN: ran, LOCPATH: locales, LC_ALL: "tr_TR.UTF-8", ...inherited } });
+    assert.equal(await readFile(ran, "utf8"), [`ELAN_HOME=${elanHome}`, "ELAN_TOOLCHAIN=leanprover/lean4:v4.34.0", "LAKE_OVERRIDE_LEAN=false", ""].join("\n"));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("pdd-kit's own Lean runs get the same answer: ELAN_HOME and ELAN_TOOLCHAIN naming the home checked and the pinned toolchain, or why not", async () => {
   const root = await mkdtemp(join(tmpdir(), "pdd-kit-lean-guard-"));
   try {
