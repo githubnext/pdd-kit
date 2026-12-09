@@ -4,11 +4,12 @@ import { test } from "node:test";
 import { type Found, planRemoval, recordEntries, removable } from "../src/copy-plan.ts";
 
 // The proofs of copy-plan.ts read strings as Unicode characters, and Node reads them as UTF-16 code units. The rules only
-// compare strings for equality and put the ASCII prefix "sha256:" or "link:" before one, so the two readings agree on
-// every string. These tests check each contract, run as JavaScript, on texts where the readings could part: astral
-// characters, lone surrogates on either side, surrogates out of order, and two spellings of one accented letter.
+// compare strings for equality and put the ASCII prefix "sha256:" or "link:" before one. So the two readings agree on
+// every string both can hold, astral characters included. A lone surrogate is not a Lean string at all: there these
+// tests pin the contract as Node runs it, with two different code units never equal. Each contract is run as
+// JavaScript on astral characters, lone surrogates on either side, surrogates out of order, and two spellings of é.
 
-const texts = ["", "a", "😀", "\uD83D", "\uDE00", "a\uD800", "\uDC00b", "😀\uD800", "\uDE00\uD83D", "é", "e\u0301"];
+const texts = ["", "a", "😀", "\uD83D", "\uDE00", "\uD800", "\uD801", "a\uD800", "\uDC00b", "😀\uD800", "\uDE00\uD83D", "é", "e\u0301"];
 
 const kinds = ["file", "unread", "link", "git", "other"];
 
@@ -105,6 +106,20 @@ test("planRemoval keeps its contract on astral characters and lone surrogates", 
     assert.equal(remove.length + keep.length, found.length);
     assert.ok(remove.length > 0 && keep.length > 0);
   }
+});
+
+test("two different lone surrogates stay different names and different texts", () => {
+  const found = [
+    { name: "\uD800", kind: "file", digestOrTarget: "x" },
+    { name: "\uD801", kind: "file", digestOrTarget: "x" },
+  ];
+  assert.equal(removable(new Map([["\uD800", "sha256:x"]]), found[1]!), false);
+  assert.equal(removable(new Map([["\uD800", "sha256:\uD800"]]), { name: "\uD800", kind: "file", digestOrTarget: "\uD801" }), false);
+  assert.deepEqual(recordEntries(found), [
+    { name: "\uD800", holds: "sha256:x" },
+    { name: "\uD801", holds: "sha256:x" },
+  ]);
+  assert.deepEqual(planRemoval(new Map([["\uD800", "sha256:x"]]), found), { remove: ["\uD800"], keep: ["\uD801"] });
 });
 
 test("a lone surrogate and the character it would pair into stay different names and different texts", () => {
