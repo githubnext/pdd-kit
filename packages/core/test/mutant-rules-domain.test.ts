@@ -120,10 +120,10 @@ test("sampledIndices keeps its contract for whole-number max, and a fraction, Na
     const count = next(8);
     const order = run % 2 === 0 ? keyOrder(Array.from({ length: count }, () => "op"), Array.from({ length: count }, () => next(5))) : Array.from({ length: count }, () => next(count + 3) - 1);
     const at = JSON.stringify(order);
-    for (const max of [-3, -1, 0, 1, 2, 3, count - 1, count, count + 1, 2 ** 53 + 2]) {
+    for (const max of [-3, -1, 0, 1, 2, 3, count - 1, count, count + 1, 2 ** 53 - 1, 2 ** 53, 2 ** 53 + 1, 2 ** 53 + 2, -(2 ** 53) - 1]) {
       assert.ok(holdsContract(order, max, sampledIndices(order, max)), `${at} ${max}`);
     }
-    for (const max of [0.5, 1.5, count - 0.5, count + 0.5, -0.5]) {
+    for (const max of [0.5, 1.5, count - 0.5, count + 0.5, -0.5, Number.MIN_VALUE, 1 - Number.EPSILON]) {
       assert.deepEqual(sampledIndices(order, max), sampledIndices(order, Math.floor(max)), `${at} ${max}`);
     }
     assert.deepEqual(sampledIndices(order, Number.NaN), [], at);
