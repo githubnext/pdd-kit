@@ -45,6 +45,8 @@ Proof-Driven Development Kit (PDD Kit) adds formal verification to OpenCode. You
    irm https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.ps1 | iex
    ```
 
+   If the download fails with a `404` error, use the command in [Install with your GitHub sign-in](../../docs/getting-started/installation.md#install-with-your-github-sign-in). It takes the same options.
+
    The installer runs [setup](../../docs/reference/glossary.md#setup), which adds PDD Kit to each agent that it finds. Its table has a row for OpenCode, with the command that checks it:
 
    ```text
@@ -94,9 +96,10 @@ To install from a Git clone of PDD Kit instead, see [Install from a checkout](..
 
 ## Check that it works
 
-Start OpenCode in your project, and ask: "Use ast_grep to list every function in src/." OpenCode has no `ast_grep` of its own, so a list of functions shows that the plugin loaded.
+In your project folder, run the check for your OpenCode:
 
-With OpenCode 2, you can also run `opencode api GET /api/skill`. The list includes `pdd-kit-manual`, `pdd-plan`, `pdd-prove`, `pdd-ship`, `pdd-setup` and the other PDD Kit skills. The command starts OpenCode's background service if needed. If the first call returns an empty list, run it again a few seconds later. Stop the service with `opencode service stop`.
+- **OpenCode 1:** run `opencode debug agent build`. Its `tools` list includes `"ast_grep": true`.
+- **OpenCode 2:** run `opencode api GET /api/skill`. The list includes `pdd-kit-manual`, `pdd-plan`, `pdd-prove`, `pdd-ship`, `pdd-setup` and the other PDD Kit skills. The command starts OpenCode's background service if needed. If the first call returns an empty list, run it again a few seconds later. Then stop the service with `opencode service stop`.
 
 ## Try it
 
@@ -139,7 +142,7 @@ The report starts with the outcome. A **pass** means that each part is proved, a
 
 The plugin reads PDD Kit's folder. Run the installer again, then start a new session.
 
-Then ask "Use ast_grep to list every function in src/." again. OpenCode answers with the functions.
+Then the check for your OpenCode in [Check that it works](#check-that-it-works) still passes.
 
 To keep a removed OpenCode out, see [Remove PDD Kit from OpenCode](#remove-pdd-kit-from-opencode).
 
@@ -147,7 +150,7 @@ To keep a removed OpenCode out, see [Remove PDD Kit from OpenCode](#remove-pdd-k
 
 To remove the plugin, open `~/.config/opencode/opencode.json`, and remove the `plugin` entry that ends in `/apps/opencode-plugin`. Then restart OpenCode.
 
-Then OpenCode has no `ast_grep`, so the same request gets no list of functions.
+Then the check for your OpenCode in [Check that it works](#check-that-it-works) no longer shows `ast_grep` or the PDD Kit skills.
 
 PDD Kit stays for your other agents. The next installer or `pdd-kit setup` run adds it to OpenCode again, unless you name the agents that you want. `pdd-kit setup --help` lists them.
 

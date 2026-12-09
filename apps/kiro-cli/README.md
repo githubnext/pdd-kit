@@ -38,6 +38,8 @@ Proof-Driven Development Kit (PDD Kit) adds formal verification to Kiro CLI. You
    curl -fsSL https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.sh | bash
    ```
 
+   If the download fails with a `404` error, use the command in [Install with your GitHub sign-in](../../docs/getting-started/installation.md#install-with-your-github-sign-in). It takes the same options.
+
    The installer runs [setup](../../docs/reference/glossary.md#setup), which adds PDD Kit to each agent that it finds. Its table has a row for Kiro CLI, with the command that checks it:
 
    ```text
