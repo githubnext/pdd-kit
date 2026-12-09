@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Builds PAL at its pinned commit for win32-x64, plus the one patch pdd-kit carries for Windows
-# (0001-windows-relocatable-resource-dir.patch: PAL finds Clang's resource directory beside pal.exe). PAL is statically
+# Builds PAL at its pinned commit for win32-x64, plus the patches pdd-kit carries for Windows, in the order palBuild pins
+# them (0001: PAL finds Clang's resource directory beside pal.exe; 0002: PAL's C++ makes zngur's rust::Unit with
+# braces, which MSVC's C++ library needs). PAL is statically
 # linked with LLVM and Clang 20.1.8, built from LLVM's release source with MSVC, plus clang++ from LLVM 20.1.8's own Windows
 # release, against MSVC's static C runtime. The C++ compiler PAL's build.rs asks for (clang++ 20) is that release's,
 # which compiles PAL's C++ against the runner's newer MSVC library with that library's documented version override.
@@ -16,9 +17,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 eval "$(node "$here/pins.mjs" "$(cygpath -m "$(cd "$here/../../.." && pwd)")" "$PLATFORM")"
 LLVM_SRC="${LLVM_URL##*/}"
 LLVM_WIN="${LLVM_WIN_URL##*/}"
-PATCH="${PATCHES%%:*}"
-PATCH_SHA256="${PATCHES#*:}"
-[ -n "$PATCH" ] && [ "$PATCHES" = "$PATCH:$PATCH_SHA256" ] || { echo "build-win32.sh applies exactly one patch; the code pins: $PATCHES" >&2; exit 1; }
+[ -n "$PATCHES" ] || { echo "the code pins no patches for $PLATFORM" >&2; exit 1; }
 RUST_TOOLCHAIN="$RUST_VERSION-x86_64-pc-windows-msvc"
 
 : "${OUT:?}" "${FSTAR_HOME:?}"
@@ -43,14 +42,16 @@ echo "MSVC: $VCToolsInstallDir"
 # --- Fetch: the only phase with network. ---
 curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$W/$LLVM_SRC" "$LLVM_URL"; check "$W/$LLVM_SRC" "$LLVM_SHA256"
 curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$W/$LLVM_WIN" "$LLVM_WIN_URL"; check "$W/$LLVM_WIN" "$LLVM_WIN_SHA256"
-check "$here/$PATCH" "$PATCH_SHA256"
+for p in $PATCHES; do check "$here/${p%%:*}" "${p#*:}"; done
 git init -q "$W/pal"
 git -C "$W/pal" -c core.symlinks=false fetch -q --depth 1 "$PAL_SOURCE" "$PAL_COMMIT"
 git -C "$W/pal" -c core.symlinks=false -c core.autocrlf=false -c advice.detachedHead=false checkout -q FETCH_HEAD
 [ "$(git -C "$W/pal" rev-parse HEAD)" = "$PAL_COMMIT" ] || { echo "PAL checkout isn't $PAL_COMMIT" >&2; exit 1; }
 [ -z "$(git -C "$W/pal" submodule status)" ] || { echo "PAL now has submodules; check them before building" >&2; exit 1; }
-git -C "$W/pal" apply --check "$here/$PATCH"
-git -C "$W/pal" apply "$here/$PATCH"
+for p in $PATCHES; do
+  git -C "$W/pal" apply --check "$here/${p%%:*}"
+  git -C "$W/pal" apply "$here/${p%%:*}"
+done
 (cd "$W/pal" && cargo +"$RUST_TOOLCHAIN" fetch --locked)
 [ "$("$FSTAR_HOME/bin/fstar.exe" --version | head -1 | tr -d '\r')" = "F* $FSTAR_VERSION" ] || { echo "$FSTAR_HOME isn't F* $FSTAR_VERSION" >&2; exit 1; }
 
@@ -134,7 +135,12 @@ cp -R "$L/lib/clang/20/include" "$D/lib/clang/20/"
 cp "$W/pal/examples/pal.h" "$D/test/pal.h"
 cp "$W/pal/pulse/"*.fst "$W/pal/pulse/"*.fsti "$D/pulse/" 2>/dev/null || true
 cp "$W/pal/pulse/_cache/"*.checked "$D/pulse/_cache/"
-cp "$here/$PATCH" "$D/patches/$PATCH"
+patch_inputs=""
+for p in $PATCHES; do
+  cp "$here/${p%%:*}" "$D/patches/${p%%:*}"
+  patch_inputs="$patch_inputs
+    { \"name\": \"${p%%:*}\", \"url\": \"patches/${p%%:*}\", \"sha256\": \"${p#*:}\" },"
+done
 cp "$W/pal/LICENSE" "$D/licenses/pal-LICENSE"
 cp "$S/llvm/LICENSE.TXT" "$D/licenses/llvm-LICENSE.TXT"
 cp "$S/clang/LICENSE.TXT" "$D/licenses/clang-LICENSE.TXT"
@@ -145,8 +151,7 @@ cat > "$D/pdd-kit-build.json" <<EOF
   "version": "$PAL_COMMIT",
   "platform": "$PLATFORM",
   "inputs": [
-    { "name": "FStarLang/pal", "url": "$PAL_SOURCE", "commit": "$PAL_COMMIT" },
-    { "name": "$PATCH", "url": "patches/$PATCH", "sha256": "$PATCH_SHA256" },
+    { "name": "FStarLang/pal", "url": "$PAL_SOURCE", "commit": "$PAL_COMMIT" },$patch_inputs
     { "name": "llvm-project", "url": "$LLVM_URL", "sha256": "$LLVM_SHA256" },
     { "name": "llvm-windows-release", "url": "$LLVM_WIN_URL", "sha256": "$LLVM_WIN_SHA256" }
   ],

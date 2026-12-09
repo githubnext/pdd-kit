@@ -117,12 +117,14 @@ jobs:
           start=$(date +%s)
           bash "scripts/tools/$FAMILY/build.sh"
           echo "build took $(( $(date +%s) - start )) s"
-      - name: Whether the build left anything to cache
+      # Each family's script marks a finished intermediate build with a .complete stamp, and rebuilds anything unmarked.
+      # A build that fails after a long step, with nothing restored, still keeps that step's finished work.
+      - name: Whether the build left finished work to cache
         id: cached
-        if: github.ref_type != 'tag' && steps.cache.outputs.cache-hit != 'true'
-        run: if [ -n "$(ls -A "$RUNNER_TEMP/family-cache" 2>/dev/null)" ]; then echo "save=yes" >> "$GITHUB_OUTPUT"; fi
+        if: ${{ !cancelled() && github.ref_type != 'tag' && steps.cache.outputs.cache-hit != 'true' && (success() || steps.cache.outputs.cache-matched-key == '') }}
+        run: if [ -n "$(find "$RUNNER_TEMP/family-cache" -name .complete 2>/dev/null | head -1)" ]; then echo "save=yes" >> "$GITHUB_OUTPUT"; fi
       - name: Save the family's build cache
-        if: steps.cached.outputs.save == 'yes'
+        if: ${{ !cancelled() && steps.cached.outputs.save == 'yes' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/family-cache
