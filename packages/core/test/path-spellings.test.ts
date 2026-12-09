@@ -46,9 +46,6 @@ const knownDifferences: Record<string, string> = {
   "the pulse-c trust account / as created, with its files named through a link": "palTrust keys the files a compiler opened by their paths as given, so lib/quad.c is two files and its function is defined twice, and the spec header's TRUSTED comment is left on nothing.",
   "the pulse-c trust account / with its files named through alias, a link inside it to lib": "palTrust keys the files a compiler opened by their paths as given, so lib/quad.c is two files and its function is defined twice, and the spec header's TRUSTED comment is left on nothing.",
   "mutate / with its files named through alias, a link inside it to lib": "mutate records an --input by its path as written, so an input named through a link inside the project is recorded under the link's name, and a gate that names the file as created doesn't find it.",
-  "the spec-quality gate / through a link, with its files named as created": "judgeSpecQuality keys the spec files by their paths as written, so a --spec named another way than --root isn't a file the run read, and the gate refuses the run.",
-  "the spec-quality gate / as created, with its files named through a link": "judgeSpecQuality keys the spec files by their paths as written, so a --spec named another way than --root isn't a file the run read, and the gate refuses the run.",
-  "the spec-quality gate / with its files named through alias, a link inside it to lib": "judgeSpecQuality keys the spec files by their paths as written, so a --spec named through a link inside the project isn't a file the run read, and the gate refuses the run.",
 };
 
 /** A scratch project of `files`, and the ways to name it, with `alias` a link inside it to its folder `lib`. */
