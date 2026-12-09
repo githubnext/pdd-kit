@@ -112,7 +112,7 @@ function unreadReachesLedger(binding: Node, viaProperty: boolean, ledgerUnread: 
   });
 }
 
-/** The calls in `file` to functions a readers/ module exports, by named import. */
+/** The calls in `file` to functions a readers/ module exports, by named import, that give back records and unread. */
 function readerCalls(file: SourceFile): CallExpression[] {
   const local = new Set<string>();
   for (const declaration of file.getImportDeclarations()) {
@@ -120,7 +120,8 @@ function readerCalls(file: SourceFile): CallExpression[] {
     if (target === undefined || !isReader(target)) continue;
     for (const named of declaration.getNamedImports()) local.add(named.getAliasNode()?.getText() ?? named.getName());
   }
-  return file.getDescendants().filter((node): node is CallExpression => Node.isCallExpression(node) && Node.isIdentifier(node.getExpression()) && local.has(node.getExpression().getText()));
+  return file.getDescendants().filter((node): node is CallExpression => Node.isCallExpression(node) && Node.isIdentifier(node.getExpression()) && local.has(node.getExpression().getText())
+    && node.getReturnType().getProperty("unread") !== undefined);
 }
 
 /** TV-3: every record a tool-output reader couldn't read reaches the ledger as unread. */
@@ -211,13 +212,13 @@ test("TV-2 finds a verdict of an account's own, a call to one, and a ledger buil
   assert.deepEqual(hits.map(found => found.detail), ["a verdict of its own", "a verdict other than the ledger's", "a ledger's field outside the door", "a ledger's field outside the door", "a ledger built outside the door", "a ledger's field outside the door"]);
 });
 
-test("TV-3 finds a reader's result whose unread is dropped, counted or folded into a reason, and passes one looped into the ledger", () => {
+test("TV-3 finds a reader's result whose unread is dropped, counted or folded into a reason, and passes one looped into the ledger or a reader that gives back no unread", () => {
   plantedViolation(readerUnread, {
     ...ledger,
-    "src/readers/depfile.ts": "export function readDepfile(text: string): { records: string[]; unread: string[] } {\n  return { records: text.split(\" \"), unread: [] };\n}\n",
+    "src/readers/depfile.ts": "export function readDepfile(text: string): { records: string[]; unread: string[] } {\n  return { records: text.split(\" \"), unread: [] };\n}\nexport const isRule = (line: string): boolean => line.endsWith(\":\");\n",
     "src/backends/x/trust.ts": [
       "import { newLedger, refusal, unread } from \"../trust-kit/ledger.ts\";",
-      "import { readDepfile } from \"../../readers/depfile.ts\";",
+      "import { isRule, readDepfile } from \"../../readers/depfile.ts\";",
       "export function account(text: string): string[] {",
       "  const ledger = newLedger();",
       "  const lines: string[] = [];",
@@ -229,6 +230,7 @@ test("TV-3 finds a reader's result whose unread is dropped, counted or folded in
       "  const folded = readDepfile(text);",
       "  if (folded.unread.length) lines.push(refusal(ledger, `DRIFT ${folded.unread.length} unread`));",
       "  lines.push(...readDepfile(text).records, ...records);",
+      "  if (isRule(text)) lines.push(text);",
       "  return lines;",
       "}",
     ].join("\n"),
