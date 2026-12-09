@@ -421,8 +421,8 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         // `..` followed: a folder outside it would check files mutate never changed.
         if (own?.cwd !== undefined) {
             const folder = resolve(snapshot, own.cwd);
-            const real = await realpath(folder).catch(() => folder);
-            if (isAbsolute(own.cwd) || !inside(snapshot, folder) || !inside(await realpath(snapshot), real)) {
+            const real = await realpath(folder).catch(() => undefined);
+            if (isAbsolute(own.cwd) || !inside(snapshot, folder) || real === undefined || !inside(await realpath(snapshot), real)) {
                 throw new Error(outsideCopy(own.cwd));
             }
         }

@@ -299,14 +299,14 @@ const mutateWith = (check: { line: string; cwd?: string }, ...args: string[]) =>
 
 // The backend's check enters its folder in the copy mutate changed; a folder outside the copy would check the project as
 // it is, and every mutant would pass.
-test("mutate refuses the backend's own check when its folder leaves the project's copy, by .., an absolute path or a link", async t => {
+test("mutate refuses the backend's own check when its folder leaves the project's copy, by .., an absolute path or a link, or isn't there", async t => {
   const dir = await folder(t);
   const project = join(dir, "project");
   await mkdir(join(project, "src"), { recursive: true });
   await writeFile(join(project, "src", "lib.rs"), "pub fn f(x: u32) -> u32 { x + 1 }\n");
   await mkdir(join(dir, "elsewhere"));
   await symlink(join(dir, "elsewhere"), join(project, "linked"));
-  for (const cwd of ["../elsewhere", join(dir, "elsewhere"), "linked"]) {
+  for (const cwd of ["../elsewhere", join(dir, "elsewhere"), "linked", "missing"]) {
     await assert.rejects(mutateWith({ line: `cd ./${cwd} && true`, cwd }, "--kind", "code", "--root", project, "--work", join(dir, "work"), "--out", join(dir, "out.json"), "src/lib.rs"),
       /isn't a folder inside the project's copy, so it would check files mutate never changed/, cwd);
   }
