@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, cpSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, cpSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
@@ -345,11 +345,13 @@ for (const shell of ["powershell.exe", "pwsh.exe"]) {
     const holder = join(w.root, "holder.pid");
     // The process the stand-in npm leaves keeps the pipes it inherits open, so the installer writes to a file here: through
     // a pipe, the run would last until that process ends.
-    const log = join(w.root, "rollback.log");
-    const fd = openSync(log, "w");
+    const fd = openSync(join(w.root, "rollback.log"), "w+");
     try {
       const { status } = spawnSync(onPath(shell), ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(w.root, "install.ps1"), "-Minimal"], { cwd: w.root, env: w.env({ HOLD_AND_FAIL: holder }), stdio: ["ignore", fd, fd], timeout: 300_000 });
-      const out = readFileSync(log, "utf8");
+      // Read back through the same open file, from its start.
+      const written = Buffer.alloc(fstatSync(fd).size);
+      readSync(fd, written, 0, written.length, 0);
+      const out = written.toString("utf8");
       assert.equal(status, 1, out);
       const aside = readdirSync(dirname(w.app)).filter(name => name.startsWith("app.old-"));
       assert.equal(aside.length, 1, out);
