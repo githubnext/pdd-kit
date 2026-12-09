@@ -7,6 +7,8 @@ require LemmaScript from "../../.pdd-kit/vendor/LemmaScript"
 
 package «pdd-kit-setup» where
   packagesDir := "../../.pdd-kit/vendor/LemmaScript/.lake/packages"
+  -- A name a theorem's statement doesn't declare is an error, never a silent variable that weakens the statement.
+  leanOptions := #[⟨`autoImplicit, false⟩, ⟨`relaxedAutoImplicit, false⟩]
 
 -- src/copy-plan.ts and its tests
 lean_lib CopyPlan where
