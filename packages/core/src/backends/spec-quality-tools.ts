@@ -379,9 +379,9 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         const seed = optionValue(args, "--seed") ?? "pdd-kit";
         const max = wholeNumber(maxArgument) ?? specQualityThresholds.mutants[kind] * 3;
         const limit = seconds(optionValue(args, "--timeout"));
-        // Each as written from the project, with / between names as the gate and the plan name files on every system, and
-        // no link followed: a file reached through one is refused below, never taken for the file it leads to.
-        const relativeFiles = files.map(file => pathFrom(root, resolve(root, file)));
+        // Each as written from the project, `..` and all, with / between names as the gate and the plan name files on every
+        // system, and no link followed: a file reached through one is refused below, never taken for the file it leads to.
+        const relativeFiles = files.map(file => relative(root, resolve(root, file)).split(sep).join("/"));
         const outside = relativeFiles.filter(leavesFolder);
         // What the check reads besides the mutated files, hashed as the run starts: inside the project relative to it, else absolute.
         const inputs: MutationReport["inputs"] = [];
