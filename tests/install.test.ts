@@ -38,11 +38,13 @@ esac`;
 
 /**
  * gh, signed in unless $GH_SIGNED_OUT: the latest release is $LATEST, release files come from $RELEASES/<tag>, a clone
- * copies $CHECKOUT. With $GH_OLD it has no gh attestation, as a gh before 2.49.
+ * copies $CHECKOUT. With $GH_OLD it has no gh attestation, as a gh before 2.49. With $GH_STATUS_FAILS it holds a sign-in
+ * that gh auth status can't confirm, as when GitHub can't be reached.
  */
 const fakeGh = `
 case "$1 $2" in
-  "auth status") [ -z "$GH_SIGNED_OUT" ] || exit 1 ;;
+  "auth status") [ -z "$GH_SIGNED_OUT" ] && [ -z "$GH_STATUS_FAILS" ] || exit 1 ;;
+  "auth token") [ -z "$GH_SIGNED_OUT" ] || exit 1; echo fake-token ;;
   "api repos/githubnext/pdd-kit/releases/latest")
     [ -n "$LATEST" ] || { echo '{"message":"Not Found","documentation_url":"https://docs.github.com/rest","status":"404"}'; exit 1; }
     echo "$LATEST" ;;
@@ -279,6 +281,19 @@ test("without a gh that can check build provenance it installs the release, and 
     assert.ok(!w.calls().some(call => /^gh attestation verify .*\.tar\.gz /.test(call)), `${name}: ${w.calls().join("\n")}`);
     assert.equal(pddKit(w, "--version"), "pdd-kit 0.3.0 --version");
   }
+});
+
+test("a gh that holds a sign-in gh auth status can't confirm still checks build provenance, and refuses a file it can't verify", { skip }, () => {
+  const checked = world();
+  const ok = checked.inOrder([], { GH_STATUS_FAILS: "1" });
+  assert.equal(ok.status, 0, ok.out);
+  assert.doesNotMatch(ok.out, /build provenance wasn't checked/);
+  assert.ok(checked.calls().some(call => /^gh attestation verify .*\/pdd-kit-0\.3\.0-linux-x64\.tar\.gz -R githubnext\/pdd-kit$/.test(call)), checked.calls().join("\n"));
+  const refused = world();
+  const { status, out } = refused.inOrder([], { GH_STATUS_FAILS: "1", ATTESTATION_FAILS: "1" });
+  assert.equal(status, 1);
+  assert.match(out, /has no build provenance from githubnext\/pdd-kit that gh can verify/);
+  assert.ok(!existsSync(refused.app));
 });
 
 test("refuses a release file gh can't verify the build provenance of", { skip }, () => {

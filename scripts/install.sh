@@ -215,11 +215,11 @@ release_tag() {
 }
 
 # Downloads release $1's file $2 and SHA256SUMS into folder $3, checks the file against its sum, and checks its build
-# provenance with gh when gh is signed in and can. When it can't, it says so, why, and how to check by hand.
+# provenance with gh when gh holds a sign-in for github.com and can check it. When it can't, it says so, why, and how to
+# check by hand.
 download_release() {
-  local tag="$1" file="$2" into="$3" signed_in=0
+  local tag="$1" file="$2" into="$3"
   if gh_signed_in; then
-    signed_in=1
     "$GH" release download "$tag" -R "$REPO" -p "$file" -p SHA256SUMS -D "$into" --clobber </dev/null ||
       die "Could not download $file from release $tag of $REPO."
   else
@@ -234,11 +234,15 @@ download_release() {
   [ -n "$expected" ] || die "Release $tag's SHA256SUMS lists no $file."
   [ "$expected" = "$actual" ] || die "$file does not match its SHA-256 in release $tag's SHA256SUMS. Nothing was installed."
   local why
-  if [ "$signed_in" = 0 ]; then
-    # gh attestation verify asks GitHub's API for the attestations, which it does only signed in.
-    if [ -z "$GH" ]; then why="gh, the GitHub CLI, isn't on PATH"; else why="gh isn't signed in"; fi
+  if [ -z "$GH" ]; then
+    why="gh, the GitHub CLI, isn't on PATH"
   elif ! "$GH" attestation verify --help >/dev/null 2>&1 </dev/null; then
     why="this gh can't check it (gh attestation needs gh 2.49 or later)"
+  elif ! "$GH" auth token --hostname github.com >/dev/null 2>&1 </dev/null; then
+    # gh attestation verify asks GitHub's API for the attestations, which it does only with a sign-in. gh auth token looks
+    # the sign-in up where gh keeps it, and asks GitHub nothing: a sign-in that gh auth status can't confirm now, as when
+    # GitHub can't be reached, still has the provenance checked, and a failed check refuses the file.
+    why="gh isn't signed in"
   else
     "$GH" attestation verify "$into/$file" -R "$REPO" >/dev/null </dev/null ||
       die "$file has no build provenance from $REPO that gh can verify. Nothing was installed."

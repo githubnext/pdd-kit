@@ -222,7 +222,8 @@ function Get-Sha256([string] $Path) {
 }
 
 # Downloads release $Tag's file $File and SHA256SUMS into $Into, checks the file against its sum, and checks its build
-# provenance with gh when gh is signed in and can. When it can't, it says so, why, and how to check by hand.
+# provenance with gh when gh holds a sign-in for github.com and can check it. When it can't, it says so, why, and how to
+# check by hand.
 function Get-Release([string] $Tag, [string] $File, [string] $Into) {
   $ErrorActionPreference = 'Continue'
   $signedIn = Test-GhSignedIn
@@ -246,18 +247,25 @@ function Get-Release([string] $Tag, [string] $File, [string] $Into) {
   if (-not $expected) { Fail "Release $Tag's SHA256SUMS lists no $File." }
   $actual = Get-Sha256 (Join-Path $Into $File)
   if ($expected -ne $actual) { Fail "$File does not match its SHA-256 in release $Tag's SHA256SUMS. Nothing was installed." }
-  if (-not $signedIn) {
-    # gh attestation verify asks GitHub's API for the attestations, which it does only signed in.
-    $why = if ($Programs.Gh) { "gh isn't signed in" } else { "gh, the GitHub CLI, isn't on PATH" }
+  $why = $null
+  if (-not $Programs.Gh) {
+    $why = "gh, the GitHub CLI, isn't on PATH"
   } else {
     $null | & $Programs.Gh attestation verify --help *> $null
     if ($LASTEXITCODE -ne 0) {
       $why = "this gh can't check it (gh attestation needs gh 2.49 or later)"
     } else {
-      $null | & $Programs.Gh attestation verify (Join-Path $Into $File) -R $Repo *> $null
-      if ($LASTEXITCODE -ne 0) { Fail "$File has no build provenance from $Repo that gh can verify. Nothing was installed." }
-      return
+      # gh attestation verify asks GitHub's API for the attestations, which it does only with a sign-in. gh auth token
+      # looks the sign-in up where gh keeps it, and asks GitHub nothing: a sign-in that gh auth status can't confirm now,
+      # as when GitHub can't be reached, still has the provenance checked, and a failed check refuses the file.
+      $null | & $Programs.Gh auth token --hostname github.com *> $null
+      if ($LASTEXITCODE -ne 0) { $why = "gh isn't signed in" }
     }
+  }
+  if (-not $why) {
+    $null | & $Programs.Gh attestation verify (Join-Path $Into $File) -R $Repo *> $null
+    if ($LASTEXITCODE -ne 0) { Fail "$File has no build provenance from $Repo that gh can verify. Nothing was installed." }
+    return
   }
   $Programs.ProvenanceUnchecked = "$File's build provenance wasn't checked, because $why; it was checked only against its SHA-256 in release $Tag's SHA256SUMS. To check its build provenance with gh 2.49 or later, signed in, run gh release download $Tag -R $Repo -p $File, then gh attestation verify $File -R $Repo"
   Warn $Programs.ProvenanceUnchecked
