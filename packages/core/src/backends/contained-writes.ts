@@ -1,0 +1,69 @@
+import { lstat } from "node:fs/promises";
+import { dirname, relative, resolve, sep } from "node:path";
+
+import { loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
+
+import { repositoryTop } from "./contained.ts";
+
+/** Writes for the files pdd-kit makes or edits in one folder the user named. */
+export type ContainedWrites = {
+  /** Creates `path` with `text`, with any missing folder on the way, unless something is already there, even a link: false then. */
+  writeNew(path: string, text: string): Promise<boolean>;
+  /**
+   * Edits the regular file `path` through one handle: `edit` gets its text and returns the new text, or undefined to
+   * leave it. Returns what `edit` returned. A file that can't be written fails only when the edit changes it, with the
+   * system's code (`EACCES`, `EPERM` or `EROFS`) on the error.
+   */
+  edit(path: string, edit: (text: string) => string | undefined): Promise<string | undefined>;
+  /** Lets the bound folder's handle go; a write after this fails. */
+  close(): void;
+};
+
+/** PDD Kit's native module didn't load; the message says how to get it. */
+export class NativeModuleMissing extends Error {}
+
+/**
+ * `folder`, or when it doesn't exist yet, the nearest folder above it that does. Only a missing folder moves the search
+ * up: any other error, such as one that can't be read, is thrown as it is.
+ */
+async function nearestExisting(folder: string): Promise<string> {
+  for (let at = folder; ; at = dirname(at)) {
+    try {
+      await lstat(at);
+      return at;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT" || dirname(at) === at) throw error;
+    }
+  }
+}
+
+/**
+ * The writes for files in the folder the user named, `start`, which go through PDD Kit's native module. The folder the
+ * walks start from is the repository's top, bound as found and never a folder above it. With no repository, it is
+ * `start`'s parent, or the nearest folder above it that exists when that parent isn't made yet. That folder is bound by
+ * a handle here, once, following the person's own link to it, if any. Every write then reaches its file from that
+ * handle, one name at a time through directory handles, making a missing folder there and never going through a
+ * symbolic link. A repository's committed files are untrusted, so neither a link it commits nor a folder another
+ * process swaps for a link, before or while pdd-kit writes, can redirect a write. Rejects with {@link
+ * NativeModuleMissing}, before anything is written, when the native module doesn't load.
+ */
+export async function containedWrites(start: string): Promise<ContainedWrites> {
+  let native: Awaited<ReturnType<typeof loadNativeBinding>>;
+  try {
+    native = await loadNativeBinding();
+  } catch (error) {
+    throw new NativeModuleMissing((error as Error).message);
+  }
+  const from = await repositoryTop(start) ?? await nearestExisting(dirname(resolve(start)));
+  const folder = native.containedOpen(from);
+  const parts = (path: string) => relative(from, resolve(path)).split(sep).filter(Boolean);
+  return {
+    writeNew: async (path, text) => native.containedWriteNew(folder, parts(path), text),
+    edit: async (path, edit) => {
+      const done = native.containedEdit(folder, parts(path), text => edit(text) ?? null);
+      if (done.refused) throw Object.assign(new Error(done.refused.message), { code: done.refused.code });
+      return done.text ?? undefined;
+    },
+    close: () => native.containedClose(folder),
+  };
+}

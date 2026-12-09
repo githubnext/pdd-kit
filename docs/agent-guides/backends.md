@@ -78,6 +78,11 @@ Each backend is tried at most one time, so resolution always ends. The tests are
 - For PAL and `pal-csharp`, `pinnedCheckout()` first looks for a checkout. It takes the one that `PDD_KIT_PAL_HOME` or `PDD_KIT_PALCS_HOME` names, or else the one that the `pdd-setup` skill makes in `.pdd-kit/vendor/` in the project. It uses that checkout only when it is built at the pinned commit. Otherwise, it installs one into the tools folder, and sets the variable to it for the rest of the process.
 - When `ATOMIC_OFFLINE` or `PI_OFFLINE` is set to a value other than empty, `0`, `false`, `no`, or `off`, `pinnedToolHome()` downloads nothing. It throws `ToolInstallStop` when a pin is missing.
 - `pdd-kit tool BACKEND source` (`source.ts`) clones the tool's upstream repository at its exact pinned commit.
+- A relative or empty `PATH` entry names the folder that a command runs in, where a project could put a program of its own. These parts take a program that is not pinned, such as `git`, only from an absolute folder on `PATH`:
+  - LemmaScript's ready check, check, prove, checkouts and CI steps name their shell as `posixSh` (`/bin/sh`, in `sh.ts`). They start with `absolutePathLines` (in `path-program.ts`), which keeps only the absolute folders of `PATH` and stops when none is left. The elan and Lean installs also name `posixSh`, and run their tools with `command -p`.
+  - `mutate` runs the backend's own check in `posixSh`, or on Windows in Git for Windows' `sh.exe` by its full path (`shProgram` in `sh.ts`). It runs a `--check` that you give in `posixSh`, or on Windows in the `cmd.exe` that `programOnPath` finds.
+  - The trust gate, the LemmaScript report and Pulse for C call `programOnPath(name)` and start the path that it returns.
+  - The other backends' commands still name `sh`. The printed `npm install` and `pdd-kit` lines name their program, and the agent's shell finds it.
 
 ## Trust gates
 
@@ -195,7 +200,7 @@ Each backend's own checks, beside routing and the trust gate:
 
 LemmaScript translates TypeScript `//@` contracts to Lean with `lsc` (Velvet), inside the Lake project of the TypeScript package. It has three checks:
 
-- **Soundness checks (`support.ts`):** Catches three things that `lsc` accepts but cannot prove soundly: mutable closure captures, default parameters that are not literals, and module-scope state.
+- **Soundness checks (`support.ts`):** Catches four things that `lsc` accepts unsoundly: mutable closure captures, non-literal default parameters, module-scope state, and union reads outside an allowlist (`union-fields.ts`).
 - **Axiom audit (`report --axioms`):** Replays the file's compiled `.olean` modules through the Lean kernel. It runs no project command.
 - **Trust gate:** Each function that `lsc extract` reads needs a `<f>.spec` theorem. That theorem states its generated `<f>.spec_triple`, proved by `prove_correct <f>`. `PddKitAudit.lean` checks it. The gate resolves imports with the TypeScript compiler of `lsc`.
 
@@ -237,7 +242,7 @@ TLA+ checks protocols between several actors, and state machines that no in-plac
 ## Spec-quality internals
 
 - `mutate` (`workflows/lib/mutants.ts`) copies the project into `--work`, and runs the check on the unchanged copy. By default it runs the backend's own check line in sh (`ToolContext`, from `knowledge.ts`'s `checkCommand`), or else the command that `--check` names. Then it runs each one-place mutant in a clean copy with its own `TMPDIR` and `CARGO_TARGET_DIR`. The worker count follows the baseline's CPU and memory. A mutant that times out or ends abnormally runs again alone.
-- It skips comments and strings, except LemmaScript `//@` annotations and pal-csharp `[Requires]` and `[Ensures]` strings. It refuses symlinks, files with more than one hard link, and files in linked dependency folders such as `node_modules`, `.venv`, `.lake/packages`, and `.pdd-kit/vendor`.
+- It skips comments and strings, except LemmaScript `//@` annotations in TypeScript files and pal-csharp `[Requires]` and `[Ensures]` strings in C# files. It refuses symlinks, files with more than one hard link, and files in linked dependency folders such as `node_modules`, `.venv`, `.lake/packages`, and `.pdd-kit/vendor`.
 - `--sample` and `--budget` reuse the cache in `--work`. Its key covers the project copy, the changed text, the `--input` files, the command, the environment, the pins, and `--jobs`. A full run never reads the cache.
 - `spec-quality` (`workflows/lib/spec-quality.ts`) holds the bars in `specQualityThresholds`. It refuses partial, stopped, cached, or errored runs, and stale reports: each report records the SHA-256 of every changed, `--input`, manifest, and `--source` file.
 - A claimed equivalent mutant passes only when a `--review` entry, keyed by mutant ID and file hash, confirms it as `equivalent` with a cited command.

@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { constants, existsSync, realpathSync } from "node:fs";
-import { access, lstat, mkdir, mkdtemp, open, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { createHash, randomBytes } from "node:crypto";
+import { accessSync, constants, existsSync, realpathSync, statSync } from "node:fs";
+import { access, lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, extname, join, posix, relative, resolve, sep, win32 } from "node:path";
@@ -401,6 +401,33 @@ const verdict = (problems) => problems ? `trust account: ${problems} problem(s):
 return { maskSource, readSourceText, isTrusted, blockTop, trustedBetween, matchTrusted, verdict };
 })();
 
+// backends/unzip.ts
+const module_backends_unzip = (() => {
+/**
+ * The sh lines that find what unpacks a zip on this machine, for `unzipLine`: the system's own unzip where there is
+ * one; else, under Git for Windows or MSYS2 (`MINGW*`, `MSYS*`), Windows' own tar.exe, a bsdtar that reads zips from
+ * Windows 10 1803 on, named by its full path in System32 (`cygpath -u -S`) as curl.exe is. Git for Windows ships no
+ * unzip since 2.56.1(2). They read `$system`, `uname -s` and `uname -m` joined by a dash, and set `unzip_program`, the
+ * system's unzip by its absolute path or nothing (never a function or alias of that name, which `command -v` names
+ * first), and `unzip_tar`. lean-kit's elan and Lean installs unpack their zips this way, and the Verus install with
+ * verus/unzip.ts, this module's copy (see there).
+ */
+const findUnzipLines = [
+    'unzip_program="$(unset -f unzip 2>/dev/null || :; unalias unzip 2>/dev/null || :; command -p -v unzip)" || unzip_program=',
+    'case "$unzip_program" in /*) ;; *) unzip_program= ;; esac',
+    'unzip_tar=; if [ -z "$unzip_program" ]; then case "$system" in MINGW* | MSYS*) unzip_tar="$(command -p cygpath -u -S)/tar.exe"; [ -x "$unzip_tar" ] || unzip_tar= ;; esac; fi',
+];
+/**
+ * The one sh command, after `findUnzipLines`, that unpacks the zip `zip` into the folder `into`, which it makes; each
+ * is a shell word, such as `"$work/verus.zip"`. It runs `command -p unzip`, which no function of that name replaces, or
+ * Windows' tar.exe by its full path. With neither it stops before unpacking anything: under Git for Windows saying
+ * where each comes from, elsewhere to install unzip. No entry lands outside `into`: unzip drops a path's `..` and
+ * bsdtar refuses an entry with one, and both take an absolute path as one inside `into`.
+ */
+const unzipLine = (zip, into) => `if [ -n "$unzip_program" ]; then command -p unzip -oq ${zip} -d ${into}; elif [ -n "$unzip_tar" ]; then command -p mkdir -p ${into}; "$unzip_tar" -xf "$(command -p cygpath -w ${zip})" -C "$(command -p cygpath -w ${into})"; else case "$system" in MINGW* | MSYS*) echo "there is no unzip in the system's folders, so nothing was installed: on Windows, Git for Windows 2.56.1(2) and later ship no unzip, and Windows 10 1803 and later have their own tar.exe in System32, which unpacks a zip" ;; *) echo "there is no unzip in the system's folders, so nothing was installed: install unzip with the system's package manager" ;; esac >&2; exit 1; fi`;
+return { findUnzipLines, unzipLine };
+})();
+
 // backends/lean-kit/pins.ts
 const module_backends_lean_kit_pins = (() => {
 /**
@@ -449,6 +476,7 @@ return { leanToolchainPin, elanPin, elanCommands, elanToolchainFolder };
 
 // backends/lean-kit/elan.ts
 const module_backends_lean_kit_elan = (() => {
+const { findUnzipLines, unzipLine } = module_backends_unzip;
 const { elanPin, elanToolchainFolder, leanToolchainPin } = module_backends_lean_kit_pins;
 /**
  * Each target elan and Lean publish an archive for, with what `uname -s` and `uname -m` print, joined by a dash, on the
@@ -481,6 +509,23 @@ function checkedDownload(what, release, archives) {
 }
 const system = 'system="$(command -p uname -s)-$(command -p uname -m)"';
 /**
+ * The shell line that unsets every variable in the environment whose name is one of `names` in any case, as Windows reads
+ * names. It lists and matches the names in the C locale, where case is ASCII's whatever locale the shell runs in: in a
+ * Turkish one, `i` isn't `I` in another case. The commands after it keep the shell's locale. awk lists the names from
+ * ENVIRON, so the script holds only names, never a value, and a trace of it shows no secret the environment holds. It
+ * stops when awk or grep fails, even after part of its output, rather than go on with a spelling it couldn't see; only
+ * grep's "no match" goes on.
+ */
+const unsetEverySpelling = (names) => {
+    const refuse = `{ command -p printf '%s\\n' "the environment's variable names can't be read, so elan didn't run and downloaded nothing" >&2; exit 1; }`;
+    return [
+        `spelling_names="$(LC_ALL=C command -p awk 'BEGIN { for (name in ENVIRON) print name }')" || ${refuse}`,
+        `spelling_status=0; spelled="$(command -p printf '%s\\n' "$spelling_names" | LC_ALL=C command -p grep -ixE '${names.join("|")}')" || spelling_status=$?`,
+        `[ "$spelling_status" -le 1 ] || ${refuse}`,
+        'for name in $spelled; do unset "$name"; done',
+    ].join("; ");
+};
+/**
  * The lines that settle the elan home and export it as ELAN_HOME, so every later line and every elan and lake they run
  * use the one folder these lines checked, and nothing derives it again after a `cd`. elan 4.4.0 joins a present
  * ELAN_HOME, an empty one included, to the folder each of its commands runs in (`elan_home`, src/elan-utils/src/utils.rs),
@@ -489,8 +534,9 @@ const system = 'system="$(command -p uname -s)-$(command -p uname -m)"';
  * Git for Windows, `cygpath -w` gives it as Windows names it, and it starts with a drive letter and a separator, or is a
  * UNC path with both a server and a share. They stop on an empty one, a relative one, one with a control character, which a GITHUB_PATH line can't
  * carry, and one with PATH's separator (`:`, or `;` on Windows), which would split the toolchain's folder on PATH, naming
- * the variable. `pinnedLeanInstalled` applies the same rules. They set `elan_dir` to the same folder as the shell's own
- * tools spell it, for the lines after them.
+ * the variable. `pinnedLeanInstalled` applies the same rules. Before they export ELAN_HOME, they remove every other
+ * spelling of it, such as `Elan_Home`, which Windows reads as the same name. They set `elan_dir` to the same folder as the
+ * shell's own tools spell it, for the lines after them.
  */
 function elanHomeLines() {
     const refuse = (what) => `{ command -p printf '%s\\n' "${what}, so elan didn't run and downloaded nothing: set ELAN_HOME to an absolute path" >&2; exit 1; }`;
@@ -501,6 +547,9 @@ function elanHomeLines() {
         '[ -z "$windows" ] || elan_home="$(command -p cygpath -w "$elan_home")"',
         `case "$windows:$elan_home" in :/*:*) ${refuse(`$named ${homeRefusals.separator}`)} ;; :/*) ;; 1:*";"*) ${refuse(`$named ${homeRefusals.separator}`)} ;; 1:[A-Za-z]:[/\\\\]* | 1:\\\\\\\\[!/\\\\]*[/\\\\][!/\\\\]*) ;; *) ${refuse(`$named ${homeRefusals.relative}`)} ;; esac`,
         'if [ "$named" = ELAN_HOME ]; then :; elif [ -n "$windows" ]; then elan_home="$elan_home\\.elan"; else elan_home="$elan_home/.elan"; fi',
+        // Every other spelling of ELAN_HOME goes before the one checked is exported: a shell tells them apart, but Windows
+        // reads names in any case, so elan there could read another.
+        unsetEverySpelling(["ELAN_HOME"]),
         'ELAN_HOME="$elan_home"',
         "export ELAN_HOME",
         // The same folder as this shell's own tools spell it, for the lines after these: under Git for Windows, cygpath -u's
@@ -533,7 +582,8 @@ function elanInstallLines() {
         "trap 'command -p rm -rf \"$work\"' EXIT",
         ...checkedDownload(`elan ${elanPin.version}`, `https://github.com/leanprover/elan/releases/download/v${elanPin.version}`, elanPin.archives),
         'command -p mkdir "$work/elan"',
-        'case "$archive" in *.zip) command -p unzip -oq "$work/$archive" -d "$work/elan" ;; *) command -p tar -xzf "$work/$archive" -C "$work/elan" ;; esac',
+        ...findUnzipLines,
+        `case "$archive" in *.zip) ${unzipLine('"$work/$archive"', '"$work/elan"')} ;; *) command -p tar -xzf "$work/$archive" -C "$work/elan" ;; esac`,
         'init="$work/elan/elan-init"',
         '[ -f "$init" ] || init="$init.exe"',
         '"$init" -y --default-toolchain none',
@@ -548,10 +598,12 @@ function elanInstallLines() {
  * `toolchains` (`Toolchain::from`, src/elan/toolchain.rs at elan 4.4.0), and runs a toolchain whose folder is there
  * without installing it (`exists`, `install_from_dist_if_not_installed`). The script downloads the release's zip for the
  * machine, checked as `checkedDownload` checks it, into a folder it makes beside that one, unzips it there, and moves its
- * one toolchain folder, which must hold `bin/lean`, into place. A toolchain folder already there is left as it is, and so
- * is everything in it. When another process makes it in the moment between the run's look and its `mv`, the run's folder
- * lands inside it, and the run takes out only that folder: the one whose device and inode it recorded before the `mv`.
- * It runs no elan, so it needs none on PATH. It is one command a line, so `.join("\n")` is the script.
+ * one toolchain folder, which must hold `bin/lean`, into place: it gives the folder elan's name inside its own folder,
+ * then moves it into `toolchains`. That move fails when a folder of the name is there and holds anything, on Linux, macOS
+ * and Windows alike, so the run never writes into a folder another install made. A toolchain folder already there is
+ * left as it is, and so is everything in it. When another install puts one there between the run's look and its move,
+ * the run uses it if it holds `bin/lean`, and stops otherwise. It runs no elan, so it needs none on PATH. It is one
+ * command a line, so `.join("\n")` is the script.
  */
 function leanToolchainInstallLines() {
     return [
@@ -565,14 +617,13 @@ function leanToolchainInstallLines() {
         'work="$(command -p mktemp -d "$toolchains/.pdd-kit-lean.XXXXXX")"',
         "trap 'command -p rm -rf \"$work\"' EXIT",
         ...checkedDownload(`Lean ${leanToolchainPin.version}`, `https://github.com/leanprover/lean4/releases/download/v${leanToolchainPin.version}`, leanToolchainPin.archives),
-        'command -p unzip -oq "$work/$archive" -d "$work/lean"',
+        ...findUnzipLines,
+        unzipLine('"$work/$archive"', '"$work/lean"'),
         'set -- "$work/lean"/*',
         '[ "$#" = 1 ] && { [ -f "$1/bin/lean" ] || [ -f "$1/bin/lean.exe" ]; } || { echo "$archive holds no one toolchain folder with bin/lean, so nothing was installed" >&2; exit 1; }',
-        'identity() { command -p stat -c %d:%i "$1" 2>/dev/null || command -p stat -f %d:%i "$1" 2>/dev/null || :; }',
-        'unpacked="$(identity "$1")"',
-        `[ -n "$unpacked" ] || { command -p printf '%s\\n' "the unpacked toolchain folder's device and inode can't be read, so nothing was installed" >&2; exit 1; }`,
-        '[ -e "$dest" ] || command -p mv "$1" "$dest"',
-        '[ "$(identity "$dest/${1##*/}")" != "$unpacked" ] || command -p rm -rf "$dest/${1##*/}"',
+        'command -p mkdir "$work/place"',
+        'command -p mv "$1" "$work/place/${dest##*/}"',
+        `command -p mv "$work/place/\${dest##*/}" "$toolchains/" 2>/dev/null || { [ -f "$dest/bin/lean" ] || [ -f "$dest/bin/lean.exe" ]; } || { command -p printf '%s\\n' "the toolchain couldn't be moved to $dest, and no toolchain with bin/lean is there, so nothing was installed" >&2; exit 1; }`,
     ];
 }
 /**
@@ -583,8 +634,8 @@ function leanToolchainInstallLines() {
  * pinned toolchain's `bin` there holds an executable `lean` and `lake` under this system's names (`lean.exe` and
  * `lake.exe` under Git for Windows). They set LAKE and LEAN to those programs' absolute paths: the commands after them
  * run `"$LAKE"` (and `"$LAKE" env "$LEAN"` where they need Lake's environment), never a `lake` or `lean` PATH names, so
- * an unusable pinned program can't fall through to another. They remove every spelling of each of `leanOverrides`, the
- * variables Lake reads to pick a toolchain or a program, then set the pinned toolchain's own, as
+ * an unusable pinned program can't fall through to another. They remove every spelling of ELAN_TOOLCHAIN and of each of
+ * `leanOverrides`, the variables Lake reads to pick a toolchain or a program, then set the pinned toolchain's own, as
  * `pinnedLeanChildEnvironment` does: LAKE_OVERRIDE_LEAN false, so Lake uses the Lean beside it, LEAN and LEAN_SYSROOT the
  * pinned lean and toolchain folder, and ELAN empty, so Lake starts no elan. They put that `bin` first on PATH, for the tools the pinned lake starts itself, and export `ELAN_TOOLCHAIN` naming the
  * toolchain, which elan takes before any directory override or lean-toolchain file (`Cfg::find_override`) should anything
@@ -599,9 +650,9 @@ function pinnedLeanLines() {
         'LAKE="$lean_bin/lake$exe"',
         'LEAN="$lean_bin/lean$exe"',
         `{ [ -f "$LAKE" ] && [ -x "$LAKE" ] && [ -f "$LEAN" ] && [ -x "$LEAN" ]; } || { command -p printf '%s\\n' "${missingLean("$lean_home")}" >&2; exit 1; }`,
-        // Every spelling of each variable Lake reads to pick a toolchain or a program goes (Windows reads names in any case),
-        // then the pinned toolchain's own, as pinnedLeanChildEnvironment gives them.
-        `for name in $(command -p env | command -p sed -n 's/^\\([A-Za-z_][A-Za-z0-9_]*\\)=.*/\\1/p' | command -p grep -ixE '${leanOverrides.join("|")}' || :); do unset "$name"; done`,
+        // Every spelling of ELAN_TOOLCHAIN and of each variable Lake reads to pick a toolchain or a program goes (Windows reads
+        // names in any case), then the pinned toolchain's own, as pinnedLeanChildEnvironment gives them.
+        unsetEverySpelling(["ELAN_TOOLCHAIN", ...leanOverrides]),
         'LAKE_OVERRIDE_LEAN=false',
         'LEAN="$lean_bin/lean$exe"',
         'LEAN_SYSROOT="$lean_home"',
@@ -636,21 +687,18 @@ function pinnedLeanPackageLines() {
  */
 const leanOverrides = ["LAKE_OVERRIDE_LEAN", "LEAN", "LEAN_SYSROOT", "LAKE_HOME", "ELAN", "LEAN_CC", "LEAN_AR", "CURL"];
 /**
- * The environment for every Lean, Lake and lean-lsp process pdd-kit starts: `env` without any spelling of PATH, ELAN_HOME,
+ * The environment for every Lean and Lake process pdd-kit starts: `env` without any spelling of PATH, ELAN_HOME,
  * ELAN_TOOLCHAIN or `leanOverrides` (Windows reads names in any case), then the pinned toolchain's own: its `bin` first
  * on PATH, ELAN_HOME the home checked, ELAN_TOOLCHAIN naming it, LAKE_OVERRIDE_LEAN false, so Lake uses the Lean beside
- * it, LEAN and LEAN_SYSROOT that lean and the toolchain's folder, and ELAN empty, so Lake starts no elan. With
- * `inheriting`, for a process that gets its parent's environment as well, as lean-lsp's does through Atomic, which can
- * only set variables, the rest of `leanOverrides` are set empty, so no parent value reaches Lake.
+ * it, LEAN and LEAN_SYSROOT that lean and the toolchain's folder, and ELAN empty, so Lake starts no elan.
  */
-function pinnedLeanChildEnvironment(env, pinned, platform = process.platform, inheriting = false) {
+function pinnedLeanChildEnvironment(env, pinned, platform = process.platform) {
     const replaced = new Set(["PATH", "ELAN_HOME", "ELAN_TOOLCHAIN", ...leanOverrides]);
     const pathKey = Object.keys(env).find(key => key.toUpperCase() === "PATH") ?? "PATH";
     const path = [pinned.bin, ...env[pathKey] ? [env[pathKey]] : []].join(platform === "win32" ? ";" : ":");
     const kept = Object.fromEntries(Object.entries(env).filter(([key]) => !replaced.has(key.toUpperCase())));
-    const blank = inheriting ? Object.fromEntries(leanOverrides.map(name => [name, ""])) : {};
     return {
-        ...kept, ...blank,
+        ...kept,
         [pathKey]: path, ELAN_HOME: pinned.home, ELAN_TOOLCHAIN: leanToolchainPin.toolchain,
         LAKE_OVERRIDE_LEAN: "false", LEAN: pinned.lean, LEAN_SYSROOT: pinned.folder, ELAN: "",
     };
@@ -666,7 +714,7 @@ const missingLean = (folder) => `Lean ${leanToolchainPin.version} isn't where el
  * toolchain's `bin` doesn't hold an executable `lean` and `lake` there under this system's names. It never falls back to a
  * lake on PATH.
  */
-async function pinnedLeanInstalled(env = process.env, platform = process.platform, options = {}) {
+async function pinnedLeanInstalled(env = process.env, platform = process.platform) {
     const windows = platform === "win32";
     const paths = windows ? win32 : posix;
     const named = env.ELAN_HOME !== undefined ? "ELAN_HOME" : "HOME";
@@ -689,7 +737,7 @@ async function pinnedLeanInstalled(env = process.env, platform = process.platfor
     const runnable = async (path) => (await stat(path).catch(() => undefined))?.isFile() === true && (windows || await access(path, constants.X_OK).then(() => true, () => false));
     if (!await runnable(program("lean")) || !await runnable(program("lake")))
         return { problem: missingLean(folder) };
-    return { lake: program("lake"), lean: program("lean"), env: pinnedLeanChildEnvironment(env, { home, folder, bin, lean: program("lean") }, platform, options.inheriting) };
+    return { lake: program("lake"), lean: program("lean"), env: pinnedLeanChildEnvironment(env, { home, folder, bin, lean: program("lean") }, platform) };
 }
 /**
  * The environment to run lake or lean with in the Lake package at `dir`, as `pinnedLeanLines` and
@@ -697,7 +745,7 @@ async function pinnedLeanInstalled(env = process.env, platform = process.platfor
  * toolchain. Or why elan mustn't run there. Like the shell lines, it prints what the file names only when it is a
  * toolchain name, and the path with its control characters taken out.
  */
-async function pinnedLeanEnvironment(dir, env = process.env, options = {}) {
+async function pinnedLeanEnvironment(dir, env = process.env) {
     const file = (process.platform === "win32" ? win32 : posix).join(dir, "lean-toolchain");
     const named = (await readFile(file, "utf8").catch(() => "")).split("\n")[0].trimEnd();
     if (named !== leanToolchainPin.toolchain) {
@@ -705,9 +753,88 @@ async function pinnedLeanEnvironment(dir, env = process.env, options = {}) {
         const says = toolchainName.test(named) ? `names ${named}, not ${leanToolchainPin.toolchain}` : `doesn't name ${leanToolchainPin.toolchain}`;
         return { problem: `${shown} ${says}, the toolchain PDD Kit pins and checks, so elan didn't run and downloaded nothing: name ${leanToolchainPin.toolchain} there` };
     }
-    return pinnedLeanInstalled(env, process.platform, options);
+    return pinnedLeanInstalled(env, process.platform);
 }
 return { elanInstallLines, leanToolchainInstallLines, pinnedLeanLines, pinnedLeanPackageLines, leanOverrides, pinnedLeanChildEnvironment, pinnedLeanInstalled, pinnedLeanEnvironment };
+})();
+
+// backends/path-program.ts
+const module_backends_path_program = (() => {
+/** PATH's folders as Windows reads them: `;` ends one, except inside double quotes, which are no part of a folder. */
+function windowsPathFolders(path) {
+    const folders = [];
+    let folder = "";
+    let quoted = false;
+    for (const character of path) {
+        if (character === "\"")
+            quoted = !quoted;
+        else if (character === ";" && !quoted) {
+            folders.push(folder);
+            folder = "";
+        }
+        else
+            folder += character;
+    }
+    folders.push(folder);
+    return folders.map(entry => entry.trim()).filter(Boolean);
+}
+/** Whether a Windows path names its drive (`C:\`) or its server and share (`\\server\share`), so no folder resolves it again. */
+const qualified = (path) => /^[A-Za-z]:[\\/]/.test(path) || /^[\\/]{2}[^\\/]+[\\/][^\\/]+/.test(path);
+/**
+ * The folders of `env`'s PATH that a program may come from, in their order: on Windows those that name their drive or
+ * share (see `qualified`; `\folder` names neither), with PATH's name in any case, elsewhere those that start with `/`.
+ * Never a relative or empty entry, which names a folder the command runs in.
+ */
+function absolutePathFolders(env = process.env, platform = process.platform) {
+    if (platform !== "win32")
+        return (env.PATH ?? "").split(":").filter(folder => folder.startsWith("/"));
+    const key = Object.keys(env).find(name => name.toUpperCase() === "PATH");
+    return windowsPathFolders(key === undefined ? "" : env[key] ?? "").filter(qualified);
+}
+/**
+ * Where the program `name` is in `env`'s PATH, as a command run anywhere finds it, reading only `absolutePathFolders`,
+ * so a folder the command runs in can't put a program of its own in its place: the first executable file `name`, or
+ * `name.exe` on Windows. Undefined when there is none. Run it by the path this gives, never by its name: Windows looks
+ * in the current folder first for a name.
+ */
+function programOnPath(name, env = process.env, platform = process.platform) {
+    const paths = platform === "win32" ? win32 : posix;
+    const file = platform === "win32" ? `${name}.exe` : name;
+    for (const folder of absolutePathFolders(env, platform)) {
+        const path = paths.join(folder, file);
+        try {
+            if (!statSync(path).isFile())
+                continue;
+            if (platform !== "win32")
+                accessSync(path, constants.X_OK);
+            return path;
+        }
+        catch {
+            continue;
+        }
+    }
+    return undefined;
+}
+/**
+ * Shell lines that keep only PATH's absolute folders, in their order, and export it, so every program the lines after
+ * them name, such as `git` or `lsc`, comes from one of those folders, never from a relative or empty entry that names a
+ * folder the command runs in. They use only the shell's own commands while PATH changes. With no absolute folder they
+ * stop: an empty PATH would search the current folder. Git for Windows' shell writes PATH with `/` folders too.
+ */
+const absolutePathLines = [
+    'path_left="${PATH:-}:"',
+    "path_kept=",
+    'while [ -n "$path_left" ]; do',
+    '  path_folder="${path_left%%:*}"',
+    '  path_left="${path_left#*:}"',
+    '  case "$path_folder" in /*) path_kept="${path_kept:+$path_kept:}$path_folder" ;; esac',
+    "done",
+    `[ -n "$path_kept" ] || { printf '%s\\n' "PATH names no absolute folder, so no program can be found outside the folder this runs in: nothing ran" >&2; exit 1; }`,
+    'PATH="$path_kept"',
+    "export PATH",
+    "unset path_left path_kept path_folder",
+];
+return { windowsPathFolders, qualified, absolutePathFolders, programOnPath, absolutePathLines };
 })();
 
 // backends/lemmascript/trust.ts
@@ -736,6 +863,7 @@ const { nativeAxioms, parseLeanAudit, standardAxioms } = module_backends_lean_ki
 const { legacyRoot } = module_backends_layout;
 const { blockTop, matchTrusted, readSourceText, verdict } = module_backends_trust_kit_sites;
 const { pinnedLeanEnvironment } = module_backends_lean_kit_elan;
+const { programOnPath } = module_backends_path_program;
 /** Node's own process runner, as the committed trust gate has it. */
 const spawnRun = (argv, cwd, env) => new Promise(done => {
     const child = spawn(argv[0], argv.slice(1), { cwd, env: env ?? process.env, stdio: ["ignore", "pipe", "pipe"] });
@@ -1011,7 +1139,8 @@ async function lemmascriptTrust(options) {
     if (refutedFiles.size) {
         const ts = needTypeScript("which files import a refuted SPOT");
         if (ts !== undefined) {
-            const listed = await run(["git", "ls-files", "-z", "--", "*.ts", "*.tsx", "*.mts", "*.cts", "*.js", "*.jsx", "*.mjs", "*.cjs"], root);
+            const git = programOnPath("git");
+            const listed = git === undefined ? { code: null, stdout: "", stderr: "no git in an absolute folder of PATH" } : await run([git, "ls-files", "-z", "--", "*.ts", "*.tsx", "*.mts", "*.cts", "*.js", "*.jsx", "*.mjs", "*.cjs"], root);
             if (listed.code !== 0)
                 fail(`PROBLEM    git ls-files failed, so which files import a refuted SPOT can't be read: ${listed.stderr.trim().slice(0, 200)}`);
             for (const importer of listed.stdout.split("\0").filter(Boolean).map(path => resolve(root, path)).filter(path => !isTestFile(path) && !path.split(sep).includes("node_modules"))) {
@@ -1152,7 +1281,8 @@ async function repositoryTop(path) {
  * The first symbolic link on the way to `path`, which pdd-kit writes for a folder the user named, `start`: from the
  * repository's top down, or with no repository from `start` itself down, every folder and `path` itself. A repository's
  * committed files are untrusted, and a link it commits can point anywhere, so nothing pdd-kit writes into a repository
- * is read or written through one.
+ * is read or written through one. It reads the folders as they are when it runs; pdd-kit's own writes go through
+ * directory handles instead (contained-writes.ts), which a later swap of a folder for a link can't redirect.
  */
 async function linkOnTheWay(start, path) {
     const from = await repositoryTop(start) ?? dirname(resolve(start));
@@ -1168,91 +1298,7 @@ async function linkOnTheWay(start, path) {
     }
     return undefined;
 }
-/**
- * `handle`, opened at `path`, once `path` names that same regular file through no symbolic link from the repository's
- * top (or from `start`) down; otherwise it closes the handle and throws. The check comes after the open, and the caller
- * then reads and writes only through the handle, so a link already in place when it checks, at the file or at a folder
- * above it, can't redirect a write. It can't pin those folders: Node has no openat, so the walk and the file's identity
- * are read through the folders as they are at each moment, and another process that swaps a folder of the crate for a
- * link and back at the right moments while pdd-kit runs isn't caught. Creating the file, and the folders above it, also
- * happens before the check, so a refused file may be left empty where such a link pointed.
- */
-async function containedHandle(start, path, handle) {
-    const opened = await handle.stat({ bigint: true });
-    const linked = await linkOnTheWay(start, path);
-    const named = await lstat(path, { bigint: true }).catch(() => undefined);
-    if (opened.isFile() && linked === undefined && named?.isFile() === true && named.dev === opened.dev && named.ino === opened.ino)
-        return handle;
-    await handle.close();
-    throw new Error(`${path} ${linked === undefined ? "changed while pdd-kit opened it" : `is reached through the symbolic link ${linked.link}`}, so nothing was written to it.`);
-}
-/**
- * Creates `path`, which pdd-kit writes for the folder the user named, `start`, with `text`, unless something is already
- * there, even a link: false then. It writes only through the new file's handle, once that file is known to be inside.
- */
-async function writeNewContained(start, path, text) {
-    await mkdir(dirname(path), { recursive: true });
-    let created;
-    try {
-        created = await open(path, "wx");
-    }
-    catch (error) {
-        if (error.code === "EEXIST")
-            return false;
-        throw error;
-    }
-    const handle = await containedHandle(start, path, created);
-    try {
-        await handle.writeFile(text);
-    }
-    finally {
-        await handle.close();
-    }
-    return true;
-}
-/** Opens `path` to edit it, or only to read it when it can't be written, with `refused` saying why, so a file that needs no change still reads. */
-async function openToEdit(path) {
-    const noFollow = constants.O_NOFOLLOW ?? 0;
-    try {
-        return { handle: await open(path, constants.O_RDWR | noFollow) };
-    }
-    catch (error) {
-        if (!["EACCES", "EPERM", "EROFS"].includes(error.code ?? ""))
-            throw error;
-        return { handle: await open(path, constants.O_RDONLY | noFollow), refused: error };
-    }
-}
-/** Writes all of `bytes` from the file's start, however many writes that takes. */
-async function writeAll(handle, bytes) {
-    for (let offset = 0; offset < bytes.length;) {
-        const { bytesWritten } = await handle.write(bytes, offset, bytes.length - offset, offset);
-        offset += bytesWritten;
-    }
-}
-/**
- * Edits the regular file `path`, inside the folder the user named, `start`, through one handle: `edit` gets its text and
- * returns the new text, or undefined to leave it. Returns what `edit` returned. A file that can't be written fails only
- * when the edit changes it.
- */
-async function editContained(start, path, edit) {
-    const opened = await openToEdit(path);
-    const handle = await containedHandle(start, path, opened.handle);
-    try {
-        const text = await handle.readFile("utf8");
-        const changed = edit(text);
-        if (changed !== undefined && changed !== text) {
-            if (opened.refused !== undefined)
-                throw opened.refused;
-            await handle.truncate(0);
-            await writeAll(handle, Buffer.from(changed, "utf8"));
-        }
-        return changed;
-    }
-    finally {
-        await handle.close();
-    }
-}
-return { realPathAsStored, linkOnTheWay, writeNewContained, editContained };
+return { realPathAsStored, repositoryTop, linkOnTheWay };
 })();
 
 // backends/fstar-kit/report.ts
@@ -1523,8 +1569,9 @@ function buildCommand(database, includes, file, mode, cwd) {
  * from `cwd`, Make's escapes undone. A `#line` directive or line marker renames lines, never what the compiler opened.
  */
 function openedFiles(dependencies, cwd) {
-    const joined = dependencies.replace(/\\\r?\n/g, " ");
-    const rule = joined.slice(joined.search(/(?<!\\):(?:\s|$)/) + 1);
+    // The first rule alone: -MP adds an empty rule for each header after it ("header.h:"), which names no prerequisite.
+    const first = dependencies.replace(/\\\r?\n/g, " ").split(/\r?\n/).find(line => /(?<!\\):(?:\s|$)/.test(line)) ?? "";
+    const rule = first.slice(first.search(/(?<!\\):(?:\s|$)/) + 1);
     const files = [];
     for (const word of rule.match(/(?:\\.|[^\s\\])+/g) ?? [])
         files.push(resolve(cwd, word.replace(/\$\$/g, "$").replace(/\\(.)/g, "$1")));
@@ -1535,40 +1582,149 @@ const showCommand = (argv) => argv.map(word => /^[\w@%+=:,./-]+$/.test(word) ? w
 /** The last lines of a command's error output, on one line. */
 const errorTail = (ran) => (ran.stderr || ran.stdout).trim().split("\n").slice(-3).join(" ");
 /**
- * The symbols of the object the build's compiler makes of `file`, as `nm -P` lists them, compiled with the build's own
- * command into a temporary folder; or why they can't be read.
+ * The `ObjectFormat` of an object, from its first bytes: ELF, Mach-O (32 or 64-bit, one architecture) or COFF; or why
+ * it can't be told. LLVM bitcode, as `-flto` writes, is refused: what such an object's link binds is decided at link
+ * time, after every object's code is merged, which no listing of one object tells.
  */
-async function objectSymbols(command) {
+function objectFormat(header) {
+    const bytes = (...expected) => expected.every((byte, at) => header[at] === byte);
+    if (bytes(0x7f, 0x45, 0x4c, 0x46) || bytes(0x64, 0x86) || bytes(0x64, 0xaa) || bytes(0x4c, 0x01))
+        return { machO: false };
+    if (bytes(0xcf, 0xfa, 0xed, 0xfe) || bytes(0xce, 0xfa, 0xed, 0xfe))
+        return { machO: true };
+    if (bytes(0x42, 0x43, 0xc0, 0xde) || bytes(0xde, 0xc0, 0x17, 0x0b))
+        return "the object is LLVM bitcode, as -flto makes, whose link is decided only when every object's code is merged: build without -flto for the trust account";
+    return `the object is in a format pdd-kit doesn't read (it starts ${[...header.slice(0, 4)].map(byte => byte.toString(16).padStart(2, "0")).join(" ")}), so what it defines can't be told`;
+}
+/**
+ * The prefix the build puts on every C name, from a probe the build's own command compiles: one function of a name no
+ * header of the repository can know, read from the listing of its object. `-fleading-underscore` and the target both
+ * decide it, so it is read, never assumed from the format; a listing that shows no such function, or one with anything
+ * but underscores before its name, tells nothing.
+ */
+function probePrefix(listing, name) {
+    const found = listing.split("\n").flatMap(line => line.trim().split(/\s+/)).filter(word => word.endsWith(name));
+    if (found.length !== 1)
+        return undefined;
+    const prefix = found[0].slice(0, -name.length);
+    return /^_{0,2}$/.test(prefix) ? prefix : undefined;
+}
+/** A symbol's C name: the compiler's prefix taken off once; one without the prefix names no C function. */
+const cName = (symbol, prefix) => !prefix ? symbol : symbol.startsWith(prefix) ? symbol.slice(prefix.length) : undefined;
+/** The symbols `nm -P` lists of an ELF (or other non-Mach-O) object, by C name. */
+function posixSymbols(listing, prefix) {
+    const symbols = [];
+    for (const [symbol, type] of listing.split("\n").map(line => line.trim().split(/\s+/)).filter(parts => parts.length >= 2 && parts[0])) {
+        const name = cName(symbol, prefix);
+        if (name !== undefined)
+            symbols.push({ name, type: type });
+    }
+    return symbols;
+}
+/**
+ * Each `nm -m` label of a Mach-O definition, as the `nm -P` class an ELF object's symbol of the same C has, in the code
+ * section (`__TEXT,__text`) and in any other: a private external is a hidden one, which ELF lists as `T` too; every
+ * weak one is weak whatever else it is; and data, constant data too, is never a function. `nm -P` can't be read on
+ * Mach-O, since it prints a weak definition, an alternate entry and a resolver all as `T`.
+ */
+const machOLabels = new Map([
+    ["external", ["T", "D"]],
+    ["private external", ["T", "D"]],
+    ["weak external", ["W", "V"]],
+    ["weak private external", ["W", "V"]],
+    ["weak external automatically hidden", ["W", "V"]],
+    ["non-external", ["t", "d"]],
+    ["(was a private external) non-external", ["t", "d"]],
+]);
+/** The labels of a symbol the object needs from another one. */
+const machOUndefined = new Map([["external", "U"], ["weak external", "w"]]);
+/** The `nm -m` notes that don't change what the link binds; any other note (`[alt entry]`, `[symbol resolver]`) does. */
+const machONotes = new Set(["[no dead strip]", "[referenced dynamically]"]);
+/**
+ * The symbols `nm -m` lists of a Mach-O object, by C name and `nm -P` class; or, when a line has a section, label or note
+ * the table above doesn't name, why the object can't be read, so the account refuses rather than guess what binds.
+ */
+function machOSymbols(listing, prefix) {
+    const symbols = [];
+    for (const line of listing.split("\n").filter(entry => entry.trim())) {
+        const parsed = /^(?:[0-9a-fA-F]+)?\s*\(([^)]*)\)\s+(?:\(alignment [^)]*\)\s+)?(.*?)\s*(\S+)$/.exec(line);
+        if (parsed === null)
+            return `nm -m prints "${line.trim()}", which pdd-kit can't read, so what the link binds can't be told`;
+        const [, where, described, symbol] = parsed;
+        const notes = described.match(/\[[^\]]*\]/g) ?? [];
+        const label = described.replace(/\[[^\]]*\]/g, " ").trim().replace(/\s+/g, " ");
+        const unknown = notes.find(note => !machONotes.has(note));
+        const section = /^([^,\s]+),([^,\s]+)$/.exec(where);
+        const type = unknown !== undefined ? undefined
+            : where === "undefined" ? machOUndefined.get(label)
+                : where === "common" ? (label === "external" ? "C" : undefined)
+                    : section !== null ? machOLabels.get(label)?.[where === "__TEXT,__text" ? 0 : 1]
+                        : undefined;
+        if (type === undefined)
+            return `nm -m lists ${symbol} in (${where}) as "${described.trim()}", which pdd-kit can't read as a symbol the link binds, so what it binds can't be told`;
+        const name = cName(symbol, prefix);
+        if (name !== undefined)
+            symbols.push({ name, type });
+    }
+    return symbols;
+}
+/**
+ * The symbols of the object the build's compiler makes of `file`, by C name and `nm -P` class, compiled with the build's
+ * own command into a temporary folder; or why they can't be read. The object's own format says how to list it (a
+ * Mach-O object with `nm -m`, any other with `nm -P`), and a probe the same command compiles says the prefix the build
+ * puts on a C name.
+ */
+async function objectSymbols(file, command) {
     const dir = await mkdtemp(join(tmpdir(), "pdd-kit-object-"));
     try {
+        // The dependency file a -MD or -MF of the build's own would write goes here too, never into the repository.
+        const compile = (source, object) => command(source, ["-MD", "-MF", `${object}.d`, "-c", "-o", object]);
+        const nm = process.env.NM || "nm";
         const object = join(dir, "object.o");
-        const compile = command(["-c", "-o", object]);
-        const compiled = await runCommand(compile.argv, compile.cwd);
+        const built = compile(file, object);
+        const compiled = await runCommand(built.argv, built.cwd);
         if (compiled.code !== 0)
-            return `${showCommand(compile.argv)} exits ${compiled.code ?? "without starting"}: ${errorTail(compiled)}`;
-        const listed = await runCommand([process.env.NM || "nm", "-P", object], dir);
+            return { reason: `${showCommand(built.argv)} exits ${compiled.code ?? "without starting"}: ${errorTail(compiled)}`, compiled: false };
+        const format = await readFile(object).then(objectFormat, (error) => `${showCommand(built.argv)} wrote no object pdd-kit can read: ${error.message}`);
+        if (typeof format === "string")
+            return { reason: format, compiled: true };
+        const flag = format.machO ? "-m" : "-P";
+        const name = `pdd_kit_probe_${randomBytes(8).toString("hex")}`;
+        const source = join(dir, "probe.c");
+        // Declared first, as a build that turns -Wmissing-prototypes into an error needs.
+        await writeFile(source, `int ${name}(void);\nint ${name}(void) { return 0; }\n`);
+        const probed = compile(source, join(dir, "probe.o"));
+        const probe = await runCommand(probed.argv, probed.cwd);
+        const probeFormat = probe.code === 0 ? await readFile(join(dir, "probe.o")).then(objectFormat, () => undefined) : undefined;
+        const probeListing = typeof probeFormat === "object" && probeFormat.machO === format.machO ? await runCommand([nm, flag, join(dir, "probe.o")], dir) : undefined;
+        const prefix = probeListing?.code === 0 ? probePrefix(probeListing.stdout, name) : undefined;
+        if (prefix === undefined)
+            return { reason: `the build's command doesn't compile a probe function into an object nm ${flag} lists it in, so how it names a C function can't be told: ${showCommand(probed.argv)}${probe.code !== 0 ? ` exits ${probe.code ?? "without starting"}: ${errorTail(probe)}` : ""}`, compiled: true };
+        const listed = await runCommand([nm, flag, object], dir);
         if (listed.code !== 0)
-            return `nm -P exits ${listed.code ?? "without starting"} on what ${showCommand(compile.argv)} compiles: ${errorTail(listed)}`;
-        return listed.stdout.split("\n").map(line => line.trim().split(/\s+/)).filter(parts => parts.length >= 2 && parts[0]).map(([name, type]) => ({ name: name, type: type }));
+            return { reason: `nm ${flag} exits ${listed.code ?? "without starting"} on what ${showCommand(built.argv)} compiles: ${errorTail(listed)}`, compiled: true };
+        const symbols = format.machO ? machOSymbols(listed.stdout, prefix) : posixSymbols(listed.stdout, prefix);
+        return typeof symbols === "string" ? { reason: symbols, compiled: true } : { prefix, symbols };
     }
     finally {
         await rm(dir, { recursive: true, force: true });
     }
 }
-/** A preprocessor's `-E` output of a probe, `source` in a temporary folder, run by the command `command` makes for it. */
+/** A preprocessor's `-E` output of a probe, `source` in a temporary folder, run by the command `command` makes for it and the dependency file it may write. */
 async function preprocessProbe(source, command) {
     const dir = await mkdtemp(join(tmpdir(), "pdd-kit-probe-"));
     try {
         const probe = join(dir, "pdd_kit_probe.c");
         await writeFile(probe, source);
-        const run = command(probe);
+        // A dependency file the command's flags ask for (-MD, -MF) goes here, never where the build's own -MF names.
+        const run = command(probe, join(dir, "pdd_kit_probe.d"));
         return await runCommand(run.argv, run.cwd);
     }
     finally {
         await rm(dir, { recursive: true, force: true });
     }
 }
-return { palArgvFile, runCommand, readPalCommand, databaseCommand, palPreprocessor, buildCommand, openedFiles, showCommand, errorTail, objectSymbols, preprocessProbe };
+return { palArgvFile, runCommand, readPalCommand, databaseCommand, palPreprocessor, buildCommand, openedFiles, showCommand, errorTail, objectFormat, probePrefix, posixSymbols, machOSymbols, objectSymbols, preprocessProbe };
 })();
 
 // backends/pulse-c/preprocessed.ts
@@ -2272,6 +2428,7 @@ const module_backends_pulse_c_trust = (() => {
  * It imports only Node's own modules and pdd-kit modules that do, since the committed trust gate carries it.
  */
 const { realPathAsStored } = module_backends_contained;
+const { programOnPath } = module_backends_path_program;
 const { escapeReport, readFStarMessages, scanFStarSource, tacticAdmit } = module_backends_fstar_kit_report;
 const { matchTrusted, readSourceText, verdict } = module_backends_trust_kit_sites;
 const { buildCommand, databaseCommand, errorTail, objectSymbols, openedFiles, palArgvFile, palPreprocessor, preprocessProbe, readPalCommand, runCommand, showCommand, } = module_backends_pulse_c_build;
@@ -2368,10 +2525,11 @@ async function standard(command) {
 const located = (tokens, cwd) => tokens.map(token => token.file.startsWith("<") ? token : { ...token, file: resolve(cwd, token.file) });
 /** The `-I` folders PAL had that the build has too: all but the PAL checkout's own `test`, which holds its pal.h. */
 const buildIncludes = (command) => command.options.flatMap((option, index) => option === "-I" && command.options[index + 1] !== join(command.home, "test") ? [command.options[index + 1]] : []);
-/** Every tracked C file of the repository at `root`, else every C file under it outside hidden folders. */
+/** Every C file the git PATH's absolute folders name tracks in the repository at `root`, else every C file under it outside hidden folders. */
 async function repositoryCFiles(root) {
-    const listed = spawnSync("git", ["ls-files", "-z", "--", "*.c"], { cwd: root, encoding: "utf8" });
-    if (listed.status === 0)
+    const git = programOnPath("git");
+    const listed = git === undefined ? undefined : spawnSync(git, ["ls-files", "-z", "--", "*.c"], { cwd: root, encoding: "utf8" });
+    if (listed?.status === 0)
         return listed.stdout.split("\0").filter(Boolean).map(file => resolve(root, file));
     const found = [];
     const walk = async (dir) => {
@@ -2419,13 +2577,13 @@ async function readBoth(file, command, cwd, expansions) {
         return "a preprocessor wrote no dependency file, so the files it opened can't be read";
     const key = JSON.stringify(buildCommand(database, includes, "", ["-E"], cwd));
     if (!expansions.has(key)) {
-        const probe = await preprocessProbe(assertProbeSource, probeFile => buildCommand(database, includes, probeFile, ["-E"], cwd));
+        const probe = await preprocessProbe(assertProbeSource, (probeFile, dependencies) => buildCommand(database, includes, probeFile, ["-E", "-MD", "-MF", dependencies], cwd));
         expansions.set(key, probe.code === 0 ? assertExpansion(probe.stdout) : undefined);
     }
     const tokens = located(preprocessedTokens(palOutput.stdout), pal.cwd);
     const standards = {
-        pal: await standard(probeFile => palPreprocessor(command, database, probeFile, cwd)),
-        build: await standard(probeFile => buildCommand(database, includes, probeFile, ["-E"], cwd)),
+        pal: await standard((probeFile, dependencies) => palPreprocessor(command, database, probeFile, cwd, ["-MD", "-MF", dependencies])),
+        build: await standard((probeFile, dependencies) => buildCommand(database, includes, probeFile, ["-E", "-MD", "-MF", dependencies], cwd)),
     };
     return {
         standards,
@@ -2502,22 +2660,35 @@ async function palTrust(options) {
     const links = [];
     const cwd = process.cwd();
     const realRoot = realPathAsStored(root);
-    /** Whether `file` is one of the repository's, its real path inside the repository's, however a compiler spells it. */
+    /**
+     * Whether `file` is one of the repository's, its real path inside the repository's, however a compiler spells it;
+     * undefined when its real path can't be read, which tells nothing either way.
+     */
     const ours = (file) => {
+        let real;
         try {
-            const real = realPathAsStored(file);
-            return real === realRoot || real.startsWith(`${realRoot}${sep}`);
+            real = realPathAsStored(file);
         }
         catch {
-            return false;
+            return undefined;
         }
+        return real === realRoot || real.startsWith(`${realRoot}${sep}`);
     };
     const directives = new Map();
-    /** The lines of `file` that hold a #line directive or a line marker, read once each. */
+    /** The lines of `file` that hold a #line directive or a line marker, read once each; undefined when it can't be read. */
     const directivesIn = (file) => {
         if (!directives.has(file))
-            directives.set(file, readFile(file, "utf8").then(lineDirectives, () => []));
+            directives.set(file, readFile(file, "utf8").then(lineDirectives, () => undefined));
         return directives.get(file);
+    };
+    /** Fails each #line directive or line marker in the repository's `file`, and the file when it can't be read to tell. */
+    const refuseDirectives = async (file) => {
+        const found = await directivesIn(file);
+        if (found === undefined)
+            fail(`DRIFT      ${show(file)}  can't be read, so whether a #line directive or line marker in it renames the lines after it can't be told`);
+        else
+            for (const line of found)
+                fail(`DRIFT      ${show(file)}:${line}  a #line directive or line marker renames the lines after it, so what PAL proved in them can't be told from what the build compiles: remove it`);
     };
     const palHeaders = new Map();
     /** Whether `file` is a pal.h that is the PAL checkout's own, byte for byte. */
@@ -2527,15 +2698,25 @@ async function palTrust(options) {
         return palHeaders.get(file);
     };
     const databases = new Map();
+    /** The build's preprocessor on `file`, its dependency file, if its flags ask for one, kept out of the repository. */
+    const preprocessed = async (database, file) => {
+        const dir = await mkdtemp(join(tmpdir(), "pdd-kit-preprocessed-"));
+        try {
+            return await runCommand(buildCommand(database, [...includes], file, ["-E", "-MD", "-MF", join(dir, "deps.d")], cwd).argv, cwd);
+        }
+        finally {
+            await rm(dir, { recursive: true, force: true });
+        }
+    };
     const symbols = new Map();
-    /** The symbols of the object the build compiles of `file`, once each. */
+    /** The symbols of the object the build compiles of `file`, once each; a file with no build command is one it can't compile. */
     const symbolsOf = (file) => {
         if (!symbols.has(file)) {
             symbols.set(file, (async () => {
                 if (!databases.has(file))
                     databases.set(file, databaseCommand(file));
                 const database = await databases.get(file);
-                return typeof database === "string" ? database : objectSymbols(mode => buildCommand(database, [...includes], file, mode, cwd));
+                return typeof database === "string" ? { reason: database, compiled: false } : objectSymbols(file, (source, mode) => buildCommand(database, [...includes], source, mode, cwd));
             })());
         }
         return symbols.get(file);
@@ -2664,6 +2845,8 @@ async function palTrust(options) {
             const reading = await readBoth(file, command, cwd, expansions);
             if (typeof reading === "string") {
                 fail(`DRIFT      ${show(file)}  ${reading}, so what PAL proved can't be compared with what the build compiles`);
+                // Directives are lexical: the file holds them whether or not a preprocessor read it, and one may be why it didn't.
+                await refuseDirectives(file);
                 continue;
             }
             here.push(reading);
@@ -2686,10 +2869,16 @@ async function palTrust(options) {
         const specs = new Set(command.includes);
         for (const reading of here) {
             const opened = { pal: new Set(reading.opened.pal), build: new Set(reading.opened.build) };
-            const files = [...new Set([...opened.pal, ...opened.build])].filter(ours);
+            const files = [];
+            for (const file of new Set([...opened.pal, ...opened.build])) {
+                const mine = ours(file);
+                if (mine === undefined)
+                    fail(`DRIFT      ${show(file)}  a compiler opened it, but its real path can't be read, so whether it is one of the repository's files can't be told`);
+                else if (mine)
+                    files.push(file);
+            }
             for (const file of files)
-                for (const line of await directivesIn(file))
-                    fail(`DRIFT      ${show(file)}:${line}  a #line directive or line marker renames the lines after it, so what PAL proved in them can't be told from what the build compiles: remove it`);
+                await refuseDirectives(file);
             for (const [view, tokens, files_] of [["PAL's preprocessor", reading.tokens, opened.pal], ["the build's preprocessor", reading.build, opened.build]]) {
                 const named = new Set(tokens.map(token => token.file).filter(file => !file.startsWith("<")));
                 for (const file of named) {
@@ -2808,26 +2997,34 @@ async function palTrust(options) {
         const definitions = [];
         const unread = [];
         let mine = [];
+        /** The prefix each object's build puts on a C name: objects whose builds disagree can name one linker symbol with two C names. */
+        const prefixes = new Map();
         for (const file of [...new Set([...repository, link.binder].filter(entry => entry.endsWith(".c")))]) {
             const found = await symbolsOf(file);
-            if (typeof found === "string") {
-                if (file === link.binder) {
-                    unread.push(`${object(file)} can't be read (${found})`);
+            if ("reason" in found) {
+                // An object the build made but whose symbols can't be read may define anything, an asm label naming any symbol.
+                if (file === link.binder || found.compiled) {
+                    unread.push(`${object(file)} can't be read (${found.reason})${file === link.binder ? "" : `, so whether it defines ${link.name} can't be told`}`);
                     continue;
                 }
                 // A file that doesn't compile can't define the function if its preprocessed C never names it.
                 const database = await (databases.get(file) ?? databaseCommand(file));
-                const named = typeof database === "string" ? undefined : await runCommand(buildCommand(database, [...includes], file, ["-E"], cwd).argv, cwd);
+                const named = typeof database === "string" ? undefined : await preprocessed(database, file);
                 if (named?.code !== 0 || preprocessedTokens(named.stdout).some(token => token.text === link.name))
-                    unread.push(`${show(file)} doesn't compile with the build's command, so whether it defines ${link.name} can't be read (${found})`);
+                    unread.push(`${show(file)} doesn't compile with the build's command, so whether it defines ${link.name} can't be read (${found.reason})`);
                 continue;
             }
-            const types = found.filter(entry => entry.name === link.name).map(entry => entry.type);
+            prefixes.set(file, found.prefix);
+            const types = found.symbols.filter(entry => entry.name === link.name).map(entry => entry.type);
             if (file === link.binder)
                 mine = types;
             else
                 for (const type of types.filter(entry => /^[A-TV-Z]$/.test(entry)))
                     definitions.push({ file, type });
+        }
+        if (new Set(prefixes.values()).size > 1) {
+            const named = [...prefixes].map(([file, prefix]) => `${object(file)} ${prefix ? `puts ${prefix} before each C name` : "names each C function as written"}`);
+            unread.push(`the build names C functions differently from object to object (${named.join(", ")}), so which definitions the link takes as one symbol can't be told`);
         }
         if (!unread.length && !definitions.length && mine.length === 1 && mine[0] === "T") {
             lines.push(`linked     ${link.name}  ${object(link.binder)} holds T ${link.name}, the one definition of it in the repository's C`);
@@ -3339,6 +3536,7 @@ const module_backends_trust_kit_main = (() => {
  * backend, prints how to call it, for that backend or for every one, and returns 0; anywhere else it is a mistake.
  */
 const { lemmascriptTrust } = module_backends_lemmascript_trust;
+const { programOnPath } = module_backends_path_program;
 const { palTrust } = module_backends_pulse_c_trust;
 const { csharpProjectFiles, palcsTrust } = module_backends_pulse_csharp_trust;
 /** How the gate is called for each backend it runs; each also takes --root <dir>, the repository, by default git's top level. */
@@ -3355,10 +3553,11 @@ const usageOf = (backend) => {
 };
 /** A call the gate can't read: what is wrong with it, said first, then how to call the gate for `backend`; exit 2. */
 const refused = (backend, why) => ({ text: `${why}\n${usageOf(backend)}`, exitCode: 2 });
-/** The repository the current folder is in: git's top level, else the current folder. */
+/** The repository the current folder is in: git's top level, asked of the git PATH's absolute folders name, else the current folder. */
 function repositoryRoot() {
-    const top = spawnSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" });
-    return top.status === 0 && top.stdout.trim() ? top.stdout.trim() : process.cwd();
+    const git = programOnPath("git");
+    const top = git === undefined ? undefined : spawnSync(git, ["rev-parse", "--show-toplevel"], { encoding: "utf8" });
+    return top?.status === 0 && top.stdout.trim() ? top.stdout.trim() : process.cwd();
 }
 /** Runs the gate `args` name, `auditProgram` being PddKitAudit.lean unless `--audit` names another, and gives back what to print and the exit code. */
 async function trustGate(args, auditProgram) {

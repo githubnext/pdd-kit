@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { link, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { test } from "node:test";
 
 import { mutantJobs, specQualityTools } from "../src/backends/spec-quality-tools.ts";
@@ -130,6 +130,23 @@ test("mutate --kind spec mutates only a file's //@ lines and --kind code only th
     await runTool("lemmascript", "spec-quality", ["--unit", "Abs", "--spec", "abs.ts", "--spot", "spots.ts", "--report", join(scratch, "spec.json"), "--root", root], { out: text => { printed += text; }, err: text => { printed += text; } }, signal);
     assert.doesNotMatch(printed, /which pdd-kit's mutate doesn't make/, "the gate reads the spec run's sites as the spec's own");
     assert.match(printed, new RegExp(`spec mutants: 0 of ${reports.get("spec")!.generated} killed`));
+});
+
+test("in a Rust file, mutate and the gate read a //@ line as a comment: a spec run mutates the code, never the comment", posix, async () => {
+    const root = await mkdtemp(join(tmpdir(), "mutate-runs-project-"));
+    const scratch = await mkdtemp(join(tmpdir(), "mutate-runs-scratch-"));
+    const rust = "pub fn inc(x: u32) -> u32 {\n    //@ ensures x > 10\n    if x < 3 { x + 1 } else { x }\n}\n";
+    await writeFile(join(root, "lib.rs"), rust);
+    await writeFile(join(root, "spots.rs"), "// the SPOTs a spec run's check reads\n");
+    const out = join(scratch, "spec.json");
+    await mutate.run(["--kind", "spec", "--check", "true", "--work", join(scratch, "spec"), "--out", out, "--root", root, "--max", "100", "--input", "spots.rs", "lib.rs"], signal);
+    const report = JSON.parse(await readFile(out, "utf8")) as MutationReport;
+    assert.ok(report.mutants.length > 0 && report.mutants.every(mutant => !mutant.before.includes("//@")), "a spec run mutates the code, never the comment");
+    assert.equal(report.available, mutantsOf(rust, mutantLanguage("lib.rs")!).length, "a spec run takes the whole file");
+    let printed = "";
+    await runTool("verus", "spec-quality", ["--unit", "Inc", "--spec", "lib.rs", "--spot", "spots.rs", "--report", out, "--root", root], { out: text => { printed += text; }, err: text => { printed += text; } }, signal);
+    assert.doesNotMatch(printed, /which pdd-kit's mutate doesn't make/, "the gate reads the same sites as the run");
+    assert.match(printed, new RegExp(`spec mutants: 0 of ${report.generated} killed`));
 });
 
 test("a budget binds the reruns too: a mutant it leaves no time to rerun alone has no outcome, so the run is partial", posix, async () => {
@@ -283,6 +300,26 @@ test("mutate writes mutants only to a regular file with one link, so a symbolic 
     assert.match(await refused("node_modules/..dep.js"), /^node_modules\/\.\.dep\.js is in node_modules/);
     await assert.rejects(mutate.run(["--kind", "code", "--check", `${node} check.mjs`, "--work", join(root, "..work"), "--out", join(scratch, "r.json"), "--root", root, "inc.js"], signal), (error: Error) => error instanceof UsageError && /^--work \S+ is inside the project/.test(error.message));
     assert.equal(await readFile(join(root, "node_modules", "..dep.js"), "utf8"), increment);
+});
+
+test("mutate takes a file and an --input in a folder whose name starts with `..` as inside the project, and refuses a file that leaves it through `..`", posix, async () => {
+    const { root, scratch } = await project(strongCheck);
+    await mkdir(join(root, "..cache"));
+    await writeFile(join(root, "..cache", "inc.js"), increment);
+    await writeFile(join(root, "..cache", "held.txt"), "the held-out cases\n");
+    const out = join(scratch, "dots.json");
+    await mutate.run(["--kind", "code", "--check", `${node} check.mjs`, "--work", join(scratch, "work"), "--out", out, "--root", root, "--input", "..cache/held.txt", "..cache/inc.js"], signal);
+    const report = JSON.parse(await readFile(out, "utf8")) as MutationReport;
+    assert.deepEqual(report.files.map(file => file.path), ["..cache/inc.js"]);
+    assert.deepEqual(report.inputs.map(file => file.path), ["..cache/held.txt"], "an --input inside the project is named relative to it");
+    const outside = join(root, "..", `${basename(root)}-x.js`);
+    await writeFile(outside, increment);
+    try {
+        await assert.rejects(
+            mutate.run(["--kind", "code", "--check", `${node} check.mjs`, "--work", join(scratch, "work"), "--out", out, "--root", root, `../${basename(outside)}`], signal),
+            (error: Error) => error instanceof UsageError && error.message.startsWith(`../${basename(outside)} is outside the project ${root}`),
+        );
+    } finally { await rm(outside, { force: true }); }
 });
 
 test("a mutated script keeps its mode, so a check that runs it directly can still run it", posix, async () => {

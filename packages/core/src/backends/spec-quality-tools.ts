@@ -6,6 +6,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 
 import { Check } from "typebox/value";
 
+import { leavesFolder } from "../leaves-folder.ts";
 import { mutantLanguage, mutantOrder, mutantsOf, applyMutant, type Mutant } from "../workflows/lib/mutants.ts";
 import { runProcess, tail, type ProcessResult } from "../workflows/lib/processes.ts";
 import {
@@ -13,7 +14,8 @@ import {
     type DifferentialReport, type MutationKind, type MutationReport, type ReportedMutant, type SpecQualityJudgement, type UnitRuns,
 } from "../workflows/lib/spec-quality.ts";
 import { equivalenceReviewSchema, type EquivalenceReview } from "../workflows/lib/verdicts.ts";
-import { shArgv } from "./sh.ts";
+import { programOnPath } from "./path-program.ts";
+import { posixSh, shArgv } from "./sh.ts";
 import { UsageError, type ToolHelp } from "./tool-help.ts";
 import type { ArtifactRelation, BackendGate, BackendTool, ToolContext, ToolPin } from "./types.ts";
 
@@ -36,7 +38,16 @@ const positionals = (args: readonly string[], options: readonly string[]) =>
     args.filter((argument, index) => !options.includes(argument) && !options.includes(args[index - 1] ?? ""));
 
 const sha256 = (text: string | Buffer) => createHash("sha256").update(text).digest("hex");
-const shell = (command: string) => process.platform === "win32" ? ["cmd", "/d", "/s", "/c", command] : ["sh", "-c", command];
+/**
+ * A --check command line in this system's shell, which the argv names by its absolute path, so the folder the check
+ * runs in can't hold one in its place: `posixSh`, or on Windows the cmd.exe of PATH's absolute folders.
+ */
+const shell = (command: string) => {
+    if (process.platform !== "win32") return [posixSh, "-c", command];
+    const cmd = programOnPath("cmd");
+    if (cmd === undefined) throw new Error("--check runs in cmd.exe, and no folder that PATH names by its drive or share holds one.");
+    return [cmd, "/d", "/s", "/c", command];
+};
 /** `--timeout <seconds>` in milliseconds; undefined when absent or not a positive number, for a run with no wall-clock limit. */
 const seconds = (value: string | undefined) => {
     const parsed = value === undefined ? Number.NaN : Number(value);
@@ -294,7 +305,7 @@ const mutateHelp = (backend: string): ToolHelp => {
             { term: "<file>…", description: "One or more project-relative regular files to mutate." },
         ],
         options: [
-            { term: "--kind {spec|model|code}", description: "Required. What is mutated: spec (the contracts, which the SPOTs pin), model (which the differential harness pins), or code. In a file that holds its own spec (LemmaScript's //@ lines, pal-csharp's spec attributes), spec mutates only that spec and code only the rest." },
+            { term: "--kind {spec|model|code}", description: "Required. What is mutated: spec (the contracts, which the SPOTs pin), model (which the differential harness pins), or code. In a file that holds its own spec, spec mutates only that spec and code only the rest: LemmaScript's //@ lines in TypeScript, pal-csharp's spec attributes in C#, PAL's annotation macros in C, and in Rust, Verus's clauses, spec and proof functions and ghost code." },
             { term: "--check <command>", description: `A shell command to run against each mutant instead of ${backend}'s own check. Must exit 0 on pass and 1 to 127 on failure.` },
             { term: "--work <dir>", description: "Required. Scratch directory outside --root where isolated project copies and cache entries are created." },
             { term: "--out <report.json>", description: "Required. Output path for the JSON mutation report read by spec-quality." },
@@ -368,14 +379,14 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         const max = wholeNumber(maxArgument) ?? specQualityThresholds.mutants[kind] * 3;
         const limit = seconds(optionValue(args, "--timeout"));
         const relativeFiles = files.map(file => relative(root, resolve(root, file)));
-        const outside = relativeFiles.filter(file => file.startsWith("..") || isAbsolute(file));
+        const outside = relativeFiles.filter(leavesFolder);
         // What the check reads besides the mutated files, hashed as the run starts: inside the project relative to it, else absolute.
         const inputs: MutationReport["inputs"] = [];
         for (const input of new Set(optionValues(args, "--input").map(file => resolve(root, file)))) {
             const text = await readFile(input).catch(() => undefined);
             if (text === undefined) throw new Error(`--input ${input} can't be read.`);
             const inProject = relative(root, input);
-            inputs.push({ path: inProject.startsWith("..") || isAbsolute(inProject) ? input : inProject, sha256: sha256(text) });
+            inputs.push({ path: leavesFolder(inProject) ? input : inProject, sha256: sha256(text) });
         }
         if (outside.length) throw new UsageError(`${outside.join(", ")} ${outside.length === 1 ? "is" : "are"} outside the project ${root}: name files inside it, or set --root.`);
         // Without --check, the backend's own check for the files, which reads the contracts as no plain build or test run
