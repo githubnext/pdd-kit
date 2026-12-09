@@ -740,7 +740,8 @@ jobs:
             runs=$((runs + 1))
             out="$meta/out-$runs"
             echo "== TLC on $spec with $cfg"
-            (cd "$(dirname "$cfg")" && java -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers auto -cleanup -metadir "$meta/states-$runs" -config "$(basename "$cfg")" "$(basename "$spec")") > "$out" 2>&1
+            mkdir "$meta/tmp-$runs"
+            (cd "$(dirname "$cfg")" && java -XX:+UseParallelGC -Djava.io.tmpdir="$meta/tmp-$runs" -cp "$jar" tlc2.TLC -workers auto -cleanup -metadir "$meta/states-$runs" -config "$(basename "$cfg")" "$(basename "$spec")") > "$out" 2>&1
             code=$?
             cat "$out"
             if [ "$code" -eq 150 ] || [ "$code" -eq 151 ]; then unread=1; continue; fi

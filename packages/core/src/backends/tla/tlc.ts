@@ -9,6 +9,13 @@ import { tlaJar, tlaJarInShell, tlaToolsPin, verifiedDownload } from "./pins.ts"
 
 const javaOptions = ["-XX:+UseParallelGC"];
 
+/*
+ * Each TLC run gets a temporary folder of its own as Java's java.io.tmpdir. TLC copies each standard module it reads
+ * from its jar (Naturals, Sequences, …) into that folder, and deletes it when it exits. Two runs that share a folder,
+ * such as mutate's checks running side by side, can read a module the other is rewriting or has just deleted. That run
+ * then fails with a parse error, exit 150, which says nothing about the spec.
+ */
+
 export interface TlcRun {
   command: string;
   output: string;
@@ -23,7 +30,7 @@ export interface TlcRun {
  */
 export async function runTlc(spec: string, options: { cwd: string; signal: AbortSignal; config?: string; args?: readonly string[]; timeoutMs?: number; jar?: string }): Promise<TlcRun> {
   const meta = await mkdtemp(join(tmpdir(), "pdd-kit-tlc-"));
-  const argv = ["java", ...javaOptions, "-cp", options.jar ?? tlaJar(), "tlc2.TLC", "-cleanup", "-metadir", meta, ...options.config === undefined ? [] : ["-config", options.config], ...options.args ?? [], spec];
+  const argv = ["java", ...javaOptions, `-Djava.io.tmpdir=${meta}`, "-cp", options.jar ?? tlaJar(), "tlc2.TLC", "-cleanup", "-metadir", join(meta, "states"), ...options.config === undefined ? [] : ["-config", options.config], ...options.args ?? [], spec];
   try {
     const result = await runProcess(argv, { cwd: options.cwd, signal: options.signal, ...options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs } });
     return {
@@ -83,7 +90,8 @@ export function tlcOverConfigs(configs: string, strict: boolean): Command {
       "  runs=$((runs + 1))",
       '  out="$meta/out-$runs"',
       '  echo "== TLC on $spec with $cfg"',
-      `  (cd "$(dirname "$cfg")" && java ${javaOptions.join(" ")} -cp "$jar" tlc2.TLC -workers auto -cleanup -metadir "$meta/states-$runs" -config "$(basename "$cfg")" "$(basename "$spec")") > "$out" 2>&1`,
+      '  mkdir "$meta/tmp-$runs"',
+      `  (cd "$(dirname "$cfg")" && java ${javaOptions.join(" ")} -Djava.io.tmpdir="$meta/tmp-$runs" -cp "$jar" tlc2.TLC -workers auto -cleanup -metadir "$meta/states-$runs" -config "$(basename "$cfg")" "$(basename "$spec")") > "$out" 2>&1`,
       "  code=$?",
       '  cat "$out"',
       '  if [ "$code" -eq 150 ] || [ "$code" -eq 151 ]; then unread=1; continue; fi',
@@ -122,7 +130,7 @@ export const tlaReady: Command = {
     'trap \'rm -rf "$d"\' EXIT',
     `printf '%s' ${shellQuote(smokeSpec)} > "$d/Smoke.tla"`,
     `printf '%s' ${shellQuote(smokeConfig)} > "$d/Smoke.cfg"`,
-    `(cd "$d" && java ${javaOptions.join(" ")} -cp "$jar" tlc2.TLC -cleanup -metadir "$d/states" -config Smoke.cfg Smoke.tla) | tee "$d/out"`,
+    `(cd "$d" && java ${javaOptions.join(" ")} -Djava.io.tmpdir="$d" -cp "$jar" tlc2.TLC -cleanup -metadir "$d/states" -config Smoke.cfg Smoke.tla) | tee "$d/out"`,
     `grep -qx 'Model checking completed. No error has been found.' "$d/out"`,
   ].join("\n")],
 };
