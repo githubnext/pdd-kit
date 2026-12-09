@@ -20,6 +20,9 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
 
+# A path as the platform's own programs take it: Windows form under Git Bash, unchanged elsewhere.
+native() { if command -v cygpath >/dev/null; then cygpath -w "$1"; else printf '%s' "$1"; fi; }
+
 # Reads a value from the pins: `pin <expression over m, the pins module>`, printed as text (objects as JSON).
 pin() {
   node --input-type=module -e '
@@ -88,7 +91,8 @@ stage_jre() {
   file="$1/${url##*/}"
   work=$(mktemp -d)
   case "$file" in
-    *.zip) unzip -q "$file" -d "$work" ;;
+    # Windows' JRE is a zip, and a Windows runner may have no unzip: the core's own Node unzip reads it everywhere.
+    *.zip) node "$root/packages/core/scripts/image-unpack.mjs" unzip "$(native "$file")" "$(native "$work")" ;;
     *) tar --no-same-owner -xzf "$file" -C "$work" ;;
   esac
   home=$(find "$work" -mindepth 1 -maxdepth 1 -type d)
