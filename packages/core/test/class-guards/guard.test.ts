@@ -37,6 +37,17 @@ test("an allowlist holds exactly the hits it counts: one more is NEW, one fewer 
   assert.deepEqual(checkAllowlist("R-1", [at("fresh", 1, "src/b.ts")], await allowlist(t, [])).problems, ["NEW    R-1  src/b.ts:1 in fresh: spawn(\"git\")"]);
 });
 
+test("one allowlist serves a rule over both the shipped code and the tests: each run counts only its own kind of file", async t => {
+  const list = await allowlist(t, [
+    { rule: "R-1", file: "src/a.ts", symbol: "runGit", count: 1, reason: "moves to the door" },
+    { rule: "R-1", file: "tests/a.test.ts", symbol: "<module>", count: 2, reason: "the test plants it" },
+  ]);
+  assert.deepEqual(checkAllowlist("R-1", [at("runGit", 3)], list, sourceProject), { problems: [], allowed: 1 });
+  assert.deepEqual(checkAllowlist("R-1", [at("<module>", 4, "tests/a.test.ts"), at("<module>", 8, "tests/a.test.ts")], list, testProject), { problems: [], allowed: 2 });
+  assert.deepEqual(checkAllowlist("R-1", [], list, sourceProject).problems, ["STALE  R-1  src/a.ts in runGit: no hit remains, so remove its entry"]);
+  assert.deepEqual(checkAllowlist("R-1", [], list, testProject).problems, ["STALE  R-1  tests/a.test.ts in <module>: no hit remains, so remove its entry"]);
+});
+
 test("an allowlist entry names its rule, file and symbol, allows a whole number of hits from 1, and says why", async t => {
   for (const entry of [
     { rule: "R-1", file: "src/a.ts", symbol: "f", count: 0, reason: "zero" },

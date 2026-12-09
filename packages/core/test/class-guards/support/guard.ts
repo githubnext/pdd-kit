@@ -260,9 +260,11 @@ export function readAllowlist(rule: string, allowlist: URL): AllowEntry[] {
 /**
  * Compares a rule's hits with its allowlist entries. It reports each hit in a file and symbol with no entry, or more hits
  * there than its entry allows (NEW), and each entry that allows more hits than remain (STALE), so the list only shrinks.
+ * With `read`, only the entries for the kind of file it reads count: tests for `testProject`, the rest for
+ * `sourceProject`. So a rule registered over both keeps one allowlist, and neither run reports the other's entries.
  */
-export function checkAllowlist(rule: string, hits: readonly Hit[], allowlist: URL): { problems: string[]; allowed: number } {
-  const entries = readAllowlist(rule, allowlist);
+export function checkAllowlist(rule: string, hits: readonly Hit[], allowlist: URL, read?: () => Project): { problems: string[]; allowed: number } {
+  const entries = readAllowlist(rule, allowlist).filter(entry => read === undefined || testFile(entry.file) === (read === testProject));
   const key = (file: string, symbol: string) => `${file}\u0000${symbol}`;
   const allowed = new Map<string, AllowEntry>();
   for (const entry of entries) {
@@ -310,7 +312,7 @@ export function guardRule(rule: GuardRule, allowlist: URL, read: () => Project =
   const sources = read === testProject ? "test sources" : "shipped sources";
   test(`class guard ${rule.id} (${sources}): ${rule.why}`, t => {
     const hits = rule.find(read());
-    const { problems, allowed } = checkAllowlist(rule.id, hits, allowlist);
+    const { problems, allowed } = checkAllowlist(rule.id, hits, allowlist, read);
     t.diagnostic(`${rule.id}: ${hits.length} hit(s) in the ${sources}, ${allowed} allowed`);
     assert.equal(problems.length, 0, guardMessage(rule, problems, allowlist));
   });
