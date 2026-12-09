@@ -92,9 +92,11 @@ export function runProcess(command: readonly string[], options: ProcessOptions):
       timedOut = true;
       kill();
     }, options.timeoutMs);
+    // The command's group is signalled only while the command, its leader, runs: once it has exited, its group's id
+    // may be another's.
     const onAbort = () => {
+      if (exitCode !== undefined) return finish();
       kill();
-      if (exitCode !== undefined) finish();
     };
     options.signal.addEventListener("abort", onAbort, { once: true });
     stdoutStream.on("data", (chunk: Buffer) => {
@@ -153,7 +155,8 @@ export function runProcess(command: readonly string[], options: ProcessOptions):
     else {
       gate(child.pid).then(() => stdin.end(`\n${options.input ?? ""}`), (error: unknown) => {
         gateFailure = { error };
-        kill();
+        if (exitCode === undefined) kill();
+        else finish();
       });
     }
   });

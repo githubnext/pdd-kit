@@ -1,18 +1,21 @@
 //! The lock of installing one tool at one version, which the system holds, never pdd-kit's own records of who runs.
 //!
-//! [`install_lock_try`] takes an exclusive lock on the lock file Node opened, by Node's own file descriptor: `flock` on
-//! Linux and macOS, `LockFileEx` on Windows (Rust's `File::try_lock`). On Linux and macOS a lock taken with `flock`
-//! belongs to the open file, and stays held for as long as any process holds a descriptor of it: the installer passes
-//! its descriptor to each command it runs, so the lock outlives a killed installer for as long as anything the
-//! commands started still runs. On Windows the system releases a `LockFileEx` lock when the process that took it ends,
-//! inherited handles or not; there, every command is put in a job object before it starts anything
-//! ([`install_job_assign`]), which lets no process break away. The job is named for the lock file, and every install of
-//! that tool and version opens it ([`install_job_open`]) before it tries the lock, and holds it while it waits: the
-//! system kills every process in the job once no install holds it, and the install that takes the lock next ends
-//! what a killed holder's commands started ([`install_job_terminate`]) and waits until none of it runs
-//! ([`install_job_active`]) before it starts anything. A job's name is the session's own, so the lock file names the
-//! session ([`install_session`]) of a holder whose commands may still run, and an install in another session goes on
-//! only once that session is gone ([`install_session_live`]).
+//! [`install_lock_try`] takes an exclusive lock on a file Node opened, by Node's own file descriptor: `flock` on Linux
+//! and macOS, `LockFileEx` on Windows (Rust's `File::try_lock`). On Linux and macOS a lock taken with `flock` belongs to
+//! the open file, and stays held for as long as any process holds a descriptor of it: the installer passes a descriptor
+//! of a second lock file to each command it runs, so that lock is held for as long as anything the commands started
+//! keeps it, also after the installer is killed. On Windows the system releases a `LockFileEx` lock when the process
+//! that took it ends, inherited handles or not; there, every command is put in a job object of the install's own before
+//! it starts anything ([`install_job_assign`]), which lets no process break away.
+//!
+//! Each install that holds the lock on Windows makes a job of its own, with a name of its own ([`install_job_open`]),
+//! which the installs waiting for the lock find by that name and hold ([`install_job_find`]): the system kills every
+//! process in a job once no process holds it, and the install that takes the lock next ends what a killed holder's
+//! commands started ([`install_job_terminate`]) and waits until none of it runs ([`install_job_active`]). A job is never
+//! used for another install's commands: once the install that put a process in it was killed, Windows refuses every
+//! process put in it after (ERROR_INVALID_PARAMETER or ERROR_ACCESS_DENIED). An install only ever finds a holder's job,
+//! and never makes one of its name, so a job it finds is that holder's. A job's name is its session's own
+//! ([`install_session`], [`install_session_live`]).
 
 use napi::{Error, Result};
 use napi_derive::napi;
@@ -72,9 +75,9 @@ mod job {
 
     use napi::{Error, Result};
     use windows_sys::core::BOOL;
-    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_MORE_DATA, HANDLE};
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, HANDLE};
     use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob, JobObjectBasicAccountingInformation, JobObjectBasicProcessIdList,
+        AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob, OpenJobObjectW, JobObjectBasicAccountingInformation, JobObjectBasicProcessIdList,
         JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
         JOBOBJECT_BASIC_PROCESS_ID_LIST, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
@@ -84,12 +87,15 @@ mod job {
     static JOBS: Mutex<Option<HashMap<u32, usize>>> = Mutex::new(None);
     static NEXT: AtomicU32 = AtomicU32::new(1);
 
-    /// Opens the job named `name`, making it when no process holds it.
-    pub fn open(name: &str) -> Result<u32> {
+    /// Opens the job named `name`, making it when no process holds it: its id, and whether it was there.
+    pub fn open(name: &str) -> Result<(u32, bool)> {
         let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
         // SAFETY: a named job with the default security, or the one of that name already there; the handle is not
-        // inheritable.
-        let job: HANDLE = unsafe { CreateJobObjectW(std::ptr::null(), wide.as_ptr()) };
+        // inheritable. GetLastError is read right after the call.
+        let (job, existed): (HANDLE, bool) = unsafe {
+            let job = CreateJobObjectW(std::ptr::null(), wide.as_ptr());
+            (job, GetLastError() == ERROR_ALREADY_EXISTS)
+        };
         if job.is_null() {
             return Err(Error::from_reason(format!("can't open the job object {name}: {}", std::io::Error::last_os_error())));
         }
@@ -107,7 +113,29 @@ mod job {
         }
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         JOBS.lock().unwrap_or_else(PoisonError::into_inner).get_or_insert_with(HashMap::new).insert(id, job as usize);
-        Ok(id)
+        Ok((id, existed))
+    }
+
+    /// The right to read a job's processes (winnt.h's JOB_OBJECT_QUERY): all a found job is used for.
+    const JOB_OBJECT_QUERY: u32 = 0x0004;
+
+    /// Opens the job named `name` when a process holds it, without ever making one: its id; None when there is none.
+    pub fn find(name: &str) -> Result<Option<u32>> {
+        let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+        // SAFETY: an open of an existing named job; the handle is not inheritable. GetLastError is read right after.
+        let (job, missing): (HANDLE, bool) = unsafe {
+            let job = OpenJobObjectW(JOB_OBJECT_QUERY, 0, wide.as_ptr());
+            (job, job.is_null() && GetLastError() == ERROR_FILE_NOT_FOUND)
+        };
+        if missing {
+            return Ok(None);
+        }
+        if job.is_null() {
+            return Err(Error::from_reason(format!("can't open the job object {name}: {}", std::io::Error::last_os_error())));
+        }
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        JOBS.lock().unwrap_or_else(PoisonError::into_inner).get_or_insert_with(HashMap::new).insert(id, job as usize);
+        Ok(Some(id))
     }
 
     fn handle(id: u32) -> Result<HANDLE> {
@@ -262,17 +290,39 @@ pub fn install_session_live(id: u32) -> bool {
     }
 }
 
-/// Opens the job object named `name` that the commands of an install run in, on Windows, making it when no process
-/// holds it: it lets no process break away, and kills every process in it once no install holds it. 0 elsewhere,
-/// where none is needed.
+/// A job [`install_job_open`] opened: its id, and whether it was there already, held by another process.
+#[napi(object)]
+pub struct InstallJob {
+    pub id: u32,
+    pub existed: bool,
+}
+
+/// Opens the job object named `name`, on Windows, making it when no process holds it: it lets no process break away,
+/// and kills every process in it once no process holds it. Elsewhere, where none is needed, id 0.
 #[napi]
-pub fn install_job_open(name: String) -> Result<u32> {
+pub fn install_job_open(name: String) -> Result<InstallJob> {
     #[cfg(windows)]
-    return job::open(&name);
+    {
+        let (id, existed) = job::open(&name)?;
+        Ok(InstallJob { id, existed })
+    }
     #[cfg(not(windows))]
     {
         let _ = name;
-        Ok(0)
+        Ok(InstallJob { id: 0, existed: false })
+    }
+}
+
+/// Opens the job object named `name` on Windows when a process holds it, never making one: its id, or null when there
+/// is none, as when every process that held it has closed it. Null elsewhere.
+#[napi]
+pub fn install_job_find(name: String) -> Result<Option<u32>> {
+    #[cfg(windows)]
+    return job::find(&name);
+    #[cfg(not(windows))]
+    {
+        let _ = name;
+        Ok(None)
     }
 }
 

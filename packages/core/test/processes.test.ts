@@ -19,6 +19,23 @@ test("a command run with no timeout runs until it ends, and an abort still stops
     await assert.rejects(running, /stopped by the test/);
 });
 
+test("an abort once a command has exited, while its output is still read, signals no process group: the group's id may be another's by then", { skip: process.platform === "win32" ? "process groups are POSIX's" : false }, async t => {
+    const signalled: number[] = [];
+    const kill = process.kill;
+    t.after(() => { process.kill = kill; });
+    process.kill = ((pid: number, signal?: string | number) => {
+        if (pid < 0) signalled.push(pid);
+        return kill.call(process, pid, signal);
+    }) as typeof process.kill;
+    // The command exits at once; what it left behind keeps its stdout open, so its output is read a while longer.
+    const stop = new AbortController();
+    const running = runProcess(["sh", "-c", "(sleep 2) & exit 0"], { cwd: process.cwd(), signal: stop.signal });
+    await new Promise(done => setTimeout(done, 300));
+    stop.abort(new Error("stopped by the test"));
+    await assert.rejects(running, /stopped by the test/);
+    assert.deepEqual(signalled, []);
+});
+
 test("a command held at its start runs only once its gate opens, with its input after the gate's line; a gate that fails kills it before it runs anything", { skip: shProgram() === undefined ? "there is no sh" : false }, async () => {
     const folder = await mkdtemp(join(tmpdir(), "pdd-kit-gate-"));
     try {

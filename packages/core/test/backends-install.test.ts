@@ -425,7 +425,7 @@ test("eight installs of one tool at once, each in a process of its own, install 
         const mark = JSON.parse(await readFile(join(dir, ".pdd-kit-tool.json"), "utf8")) as { tool: string; version: string };
         assert.deepEqual([mark.tool, mark.version], ["widget", "1.2.3"]);
         assert.deepEqual((await readdir(join(tools, "widget"))).sort(), ["1.2.3", "1.2.3.lock-backup", "1.2.3.lock.old"], "nothing is left beside it, and the folders someone else made stay");
-        assert.deepEqual((await readdir(join(tools, ".pdd-kit", "widget"))).sort(), ["1.2.3.lock", ...process.platform === "win32" ? [] : ["1.2.3.running"], ...relocatable ? [] : ["1.2.3.install.json"]].sort(), "its lock files, and the install record of a tool that builds in place, are in PDD Kit's own folder of the tools folder");
+        assert.deepEqual((await readdir(join(tools, ".pdd-kit", "widget"))).sort(), ["1.2.3.lock", process.platform === "win32" ? "1.2.3.job" : "1.2.3.running", ...relocatable ? [] : ["1.2.3.install.json"]].sort(), "its lock files, and the install record of a tool that builds in place, are in PDD Kit's own folder of the tools folder");
     }
 });
 
@@ -548,18 +548,22 @@ test("an install that can't open the file its commands' processes hold again sto
     assert.match(await pinnedToolHome(widget(tools, join(tools, "installs"), true), signal()), /1\.2\.3$/, "and the next install installs");
 });
 
-test("on Linux and macOS, a process a command started that closed its descriptor of the lock, and stayed in the command's process group, is ended before the install goes on", { skip: process.platform === "win32" ? "on Windows the job holds every process a command starts" : false }, async t => {
+test("on Linux and macOS, an install signals no process group once a command has exited, while it waits for what that command left running, or after", { skip: process.platform === "win32" ? "process groups are POSIX's" : false }, async t => {
     const tools = await online(t);
-    const log = join(tools, "log");
-    // It closes descriptor 3, ignores SIGTERM, and adds a line to the log ($1) every 50 ms for 10 s.
+    const signalled: number[] = [];
+    const kill = process.kill;
+    t.after(() => { process.kill = kill; });
+    process.kill = ((pid: number, signal?: string | number) => {
+        if (pid < 0) signalled.push(pid);
+        return kill.call(process, pid, signal);
+    }) as typeof process.kill;
+    // One process the command leaves keeps descriptor 3 for a moment, the install's wait; another closes it.
     const leaving: PinnedTool = {
         ...widget(tools, join(tools, "installs"), false),
-        install: () => [{ argv: ["sh", "-c", 'mkdir -p bin && echo 1.2.3 > bin/tool; (exec 3>&-; trap "" TERM; i=0; while [ $i -lt 200 ]; do echo a >> "$1"; sleep 0.05; i=$((i+1)); done) > /dev/null 2>&1 & exit 0', "sh", log] }],
+        install: () => [{ argv: ["sh", "-c", 'mkdir -p bin && echo 1.2.3 > bin/tool; (sleep 0.5) & (exec 3>&-; sleep 1) > /dev/null 2>&1 & exit 0'] }],
     };
-    await pinnedToolHome(leaving, signal());
-    const written = await readFile(log, "utf8").catch(() => "");
-    await new Promise(done => setTimeout(done, 500));
-    assert.equal(await readFile(log, "utf8").catch(() => ""), written, "nothing it started writes once the install has returned");
+    assert.match(await pinnedToolHome(leaving, signal()), /1\.2\.3$/);
+    assert.deepEqual(signalled, [], "once its leader has exited, a group's id may be another's");
 });
 
 test("on Windows, once a killed install has exited, while no other install held its job, nothing its command started writes: a grandchild that writes all the time has stopped", { skip: process.platform === "win32" ? false : "job objects are Windows'" }, async t => {
@@ -582,16 +586,16 @@ test("on Windows, once a killed install has exited, while no other install held 
     }
 });
 
-test("on Windows, an install that finds the lock file naming another session that is still there, whose install's commands may still run, stops; one naming a session that is gone, or its own, goes on, and leaves it naming none", { skip: process.platform === "win32" ? false : "sessions are Windows'" }, async t => {
+test("on Windows, an install that finds a job recorded by an install in another session that is still there stops; one recorded in a session that is gone goes on, and a finished install leaves no job recorded", { skip: process.platform === "win32" ? false : "sessions are Windows'" }, async t => {
     const tools = await online(t);
     const native = await loadNativeBinding();
-    const lock = join(tools, ".pdd-kit", "widget", "1.2.3.lock");
-    await mkdir(dirname(lock), { recursive: true });
+    const record = join(tools, ".pdd-kit", "widget", "1.2.3.job");
+    await mkdir(dirname(record), { recursive: true });
     const own = native.installSession();
     const counter = join(tools, "installs");
     const other = [0, 1, 2, 3].find(id => id !== own && native.installSessionLive(id));
     if (other !== undefined) {
-        await writeFile(lock, `${other}\n`);
+        await writeFile(record, `${other} Local\\pdd-kit-install-elsewhere\n`);
         await assert.rejects(pinnedToolHome(widget(tools, counter, false, "now"), signal()), (error: unknown) => {
             assert.ok(error instanceof ToolInstallStop);
             assert.equal(error.message, `widget 1.2.3 isn't installed: an earlier install of it, in Windows session ${other}, stopped while processes it started could still run there, and an install in this session can't see them. Run this again in that session, or once that session has ended.`);
@@ -601,12 +605,39 @@ test("on Windows, an install that finds the lock file naming another session tha
     } else {
         t.diagnostic(`no other Windows session is there besides ${own}`);
     }
-    for (const named of [4_000_000, own]) {
-        await rm(join(tools, "widget"), { recursive: true, force: true });
-        await writeFile(lock, `${named}\n`);
-        assert.match(await pinnedToolHome(widget(tools, counter, false, "now"), signal()), /1\.2\.3$/, `session ${named}`);
-        assert.equal(await readFile(lock, "utf8"), "", "an install that ended with nothing of it running leaves the lock file naming no session");
-    }
+    await writeFile(record, `4000000 Local\\pdd-kit-install-gone\n`);
+    assert.match(await pinnedToolHome(widget(tools, counter, false, "now"), signal()), /1\.2\.3$/);
+    assert.equal(await readFile(record, "utf8"), "", "an install that ended with nothing of it running leaves no job recorded");
+});
+
+test("on Windows, an install that finds a job recorded that some process still holds ends each process in it and waits until none runs; one that finds the recorded job gone, which Windows ended when its last handle closed, goes on; each says which", { skip: process.platform === "win32" ? false : "job objects are Windows'" }, async t => {
+    const tools = await online(t);
+    const native = await loadNativeBinding();
+    const record = join(tools, ".pdd-kit", "widget", "1.2.3.job");
+    await mkdir(dirname(record), { recursive: true });
+    const said: string[] = [];
+    const write = process.stderr.write;
+    t.after(() => { process.stderr.write = write; });
+    process.stderr.write = ((text: string) => { said.push(String(text)); return true; }) as typeof process.stderr.write;
+    const counter = join(tools, "installs");
+    // A killed install's job, which this process holds as a waiting install would, with a process still in it.
+    const name = `Local\\pdd-kit-test-left-${process.pid}-${Date.now()}`;
+    const left = native.installJobOpen(name);
+    const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60_000)"]);
+    const exited = new Promise(done => child.on("exit", done));
+    t.after(() => { child.kill(); native.installJobClose(left.id); });
+    native.installJobAssign(left.id, child.pid!);
+    await writeFile(record, `${native.installSession()} ${name}\n`);
+    assert.match(await pinnedToolHome(widget(tools, counter, false, "now"), signal()), /1\.2\.3$/);
+    await exited;
+    assert.equal(native.installJobActive(left.id), 0, "the process the killed install left is gone");
+    assert.match(said.join(""), /^widget 1\.2\.3: an earlier install of it stopped while processes it started could still run; this install ended them, and waited until none ran\.$/m);
+    said.length = 0;
+    await rm(join(tools, "widget"), { recursive: true, force: true });
+    await writeFile(record, `${native.installSession()} Local\\pdd-kit-test-gone-${process.pid}-${Date.now()}\n`);
+    assert.match(await pinnedToolHome(widget(tools, counter, false, "now"), signal()), /1\.2\.3$/);
+    assert.match(said.join(""), /^widget 1\.2\.3: an earlier install of it stopped while processes it started could still run; no install had their job open any more, so Windows ended them when its last handle closed\.$/m);
+    assert.equal(await readFile(record, "utf8"), "");
 });
 
 test("of eight installs that find a killed install's lock, one installs the tool once that install's command ends, and the others wait for it and use that copy", async t => {
@@ -681,8 +712,10 @@ test("a dotnet build run as pal-csharp's install runs it leaves no process holdi
 test("on Windows, an install's job is the one every install of the tool opens by its name: a process in it runs on while another install holds it, and ends when one ends it; a process that can't be put in it is refused", { skip: process.platform === "win32" ? false : "job objects are Windows'" }, async () => {
     const native = await loadNativeBinding();
     const name = `Local\\pdd-kit-test-${process.pid}-${Date.now()}`;
-    const job = native.installJobOpen(name);
-    const other = native.installJobOpen(name);
+    const made = native.installJobOpen(name);
+    const opened = native.installJobOpen(name);
+    assert.deepEqual([made.existed, opened.existed], [false, true], "the first opening makes the job, and the second finds it there");
+    const [job, other] = [made.id, opened.id];
     const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60_000)"]);
     try {
         const exited = spawnSync(process.execPath, ["-e", ""]);
@@ -705,6 +738,9 @@ test("on Windows, an install's job is the one every install of the tool opens by
         } finally {
             next.kill();
         }
+        const found = native.installJobFind(name);
+        assert.notEqual(found, null, "a job some process holds is found by its name");
+        native.installJobClose(found!);
         assert.equal(native.installSessionLive(native.installSession()), true, "this session is there");
         assert.equal(native.installSessionLive(4_000_000), false, "and one no Windows has is not");
     } finally {
@@ -712,6 +748,7 @@ test("on Windows, an install's job is the one every install of the tool opens by
         native.installJobClose(job);
         native.installJobClose(other);
     }
+    assert.equal(native.installJobFind(name), null, "and none once no process holds it");
 });
 
 test("an install that fails gives its lock back even when its staging folder can't be removed", { skip: process.platform === "win32" || process.getuid?.() === 0 ? "a folder its owner can't write to is POSIX's, for a user other than root" : false }, async t => {

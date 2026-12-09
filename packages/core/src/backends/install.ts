@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { closeSync, constants, existsSync, fstatSync, ftruncateSync, lstatSync, openSync, readSync, writeSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, writeFileSync } from "node:fs";
 import { access, lstat, mkdir, readFile, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
@@ -9,7 +9,6 @@ import { fileURLToPath } from "node:url";
 
 import { BUILD_COMMAND, loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
 
-import { signalProcessGroup } from "../process-group.ts";
 import { processFailure, runProcess, shellQuote, type ProcessOptions, type ProcessResult } from "../workflows/lib/processes.ts";
 import { shProgram } from "./sh.ts";
 import { isMarkFor, isPlainName, markLine } from "./tool-mark.ts";
@@ -416,11 +415,12 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
   if (windows && sh === undefined) {
     throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed: its install runs its commands through Git for Windows' sh, and there is none here. Install Git for Windows, then run this again.`);
   }
-  // Windows: this process's session, which the lock file names while the processes of its commands may run.
+  // Windows: this process's session, which a job's name belongs to.
   const session = windows ? native.installSession() : 0;
   const folder = recordsFolder(tool);
   const path = join(folder, `${tool.version}.lock`);
   const running = join(folder, `${tool.version}.running`);
+  const jobRecord = join(folder, `${tool.version}.job`);
   const open = async (file: string) => {
     await mkdir(folder, { recursive: true, mode: 0o700 });
     return openSync(file, constants.O_RDWR | constants.O_CREAT | (constants.O_NOFOLLOW ?? 0), 0o600);
@@ -431,7 +431,25 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
     const [opened, named] = [fstatSync(fd, { bigint: true }), lstatSync(file, { bigint: true, throwIfNoEntry: false })];
     return named !== undefined && named.isFile() && opened.dev === named.dev && opened.ino === named.ino;
   };
+  /**
+   * Windows: the job of the install that holds the lock, or last held it while what its commands started could still
+   * run, and that install's session, from `<version>.job` in `recordsFolder`: `<session> <job name>`. Undefined when
+   * there is none.
+   */
+  const recordedJob = async () => {
+    const [, number, name] = /^(\d+) (\S+)$/.exec((await readFile(jobRecord, "utf8").catch(() => "")).trim()) ?? [];
+    return number === undefined || name === undefined ? undefined : { session: Number(number), name };
+  };
+  // Windows: the recorded job, which an install holds open while it waits, so that it isn't ended if its install is
+  // killed meanwhile: the install that takes the lock next ends its processes and waits until none runs. It is only
+  // ever found, never made, so a job held is that install's. And the job this install makes for its own commands once
+  // it holds the lock.
+  let held: { name: string; id: number } | undefined;
   let job: { name: string; id: number } | undefined;
+  const closeHeld = () => {
+    if (held !== undefined) native.installJobClose(held.id);
+    held = undefined;
+  };
   const closeJob = () => {
     if (job !== undefined) native.installJobClose(job.id);
     job = undefined;
@@ -439,20 +457,20 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
   let fd = -1;
   try {
     for (;;) {
-      fd = await open(path);
       if (windows) {
-        const { dev, ino } = fstatSync(fd, { bigint: true });
-        const name = `Local\\pdd-kit-install-${dev.toString(16)}-${ino.toString(16)}`;
-        if (job?.name !== name) {
-          closeJob();
-          job = { name, id: native.installJobOpen(name) };
+        const recorded = await recordedJob();
+        if (recorded !== undefined && recorded.session === session && held?.name !== recorded.name) {
+          closeHeld();
+          const found = native.installJobFind(recorded.name);
+          if (found !== null) held = { name: recorded.name, id: found };
         }
       }
+      fd = await open(path);
       if (native.installLockTry(fd) && atPath(fd, path)) break;
       closeSync(fd);
       fd = -1;
       if (await installed()) {
-        closeJob();
+        closeHeld();
         return "installed";
       }
       if (signal.aborted) {
@@ -462,14 +480,13 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
     }
   } catch (error) {
     if (fd >= 0) closeSync(fd);
-    closeJob();
+    closeHeld();
     throw error;
   }
 
   // Linux and macOS: the descriptor of `running` this install holds the lock of, and gives each command; -1 while a
-  // process a command started may hold it. And the process group the command runs as.
+  // process a command started may hold it.
   let writers = -1;
-  let group: number | undefined;
   const none = windows ? async () => native.installJobActive(job!.id) === 0 : async () => {
     if (writers >= 0) {
       const held = writers;
@@ -486,15 +503,17 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
     if (taken) writers = next;
     return taken;
   };
-  /** Ends what a command started: on Windows, every process in the job; elsewhere, its process group, by `kill`. */
-  const end = (kill: "SIGTERM" | "SIGKILL") => {
-    if (windows) native.installJobTerminate(job!.id);
-    else if (group !== undefined) groupSignal(group, kill);
+  /**
+   * Ends what a command started, on Windows: every process in the job. Elsewhere nothing: what a command started is
+   * known only by the descriptor it keeps, and a process group, once its leader has exited, may be another's.
+   */
+  const end = () => {
+    if (job !== undefined) native.installJobTerminate(job.id);
   };
   /**
    * Waits until no process a command started runs: `"ended"`; or, once `deadline` passes or `waitSignal` ends the
-   * wait, ends what it can each time it looks (SIGTERM, then SIGKILL from halfway through `grace`), so a process
-   * started meanwhile ends too, and waits `grace` more: `"stopped"` when all of it is gone then, and `"running"` when not.
+   * wait, ends what it can each time it looks, so a process started meanwhile ends too, and waits `grace` more:
+   * `"stopped"` when all of it is gone then, and `"running"` when not.
    */
   const settle = async (deadline: number, waitSignal: AbortSignal, grace = stopGraceMs): Promise<"ended" | "stopped" | "running"> => {
     for (let stopped: number | undefined; ;) {
@@ -503,43 +522,26 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
       if (stopped === undefined && (waitSignal.aborted || now >= deadline)) stopped = now;
       if (stopped !== undefined) {
         if (now - stopped >= grace) return "running";
-        end(now - stopped >= grace / 2 ? "SIGKILL" : "SIGTERM");
+        end();
       }
       await sleep(settleRetryMs);
     }
   };
-  /**
-   * Linux and macOS: ends what is left in the process group the command ran as, the processes that closed their
-   * descriptor of `running` (SIGTERM, then SIGKILL), and says whether the group is gone.
-   */
-  const sweep = async () => {
-    if (windows || group === undefined) return true;
-    for (const kill of ["SIGTERM", "SIGKILL"] as const) {
-      if (!groupSignal(group, 0)) return true;
-      groupSignal(group, kill);
-      for (const until = Date.now() + stopGraceMs / 2; Date.now() < until; await sleep(settleRetryMs)) {
-        if (!groupSignal(group, 0)) return true;
-      }
+  /** Windows: ends each process of the job `held`, again each time it looks, and says whether none was left within jobEndWaitMs. */
+  const endHeld = async () => {
+    for (const until = Date.now() + jobEndWaitMs; ; await sleep(settleRetryMs)) {
+      native.installJobTerminate(held!.id);
+      if (native.installJobActive(held!.id) === 0) return true;
+      if (Date.now() >= until) return false;
     }
-    return !groupSignal(group, 0);
   };
-  // Windows: the lock file holds the session of an install that holds it, from when it took it until its commands'
-  // processes all ended. A job's name is its session's own, so an install in another session can't see that job.
-  const recorded = () => {
-    const text = Buffer.alloc(16);
-    const read = readSync(fd, text, 0, text.length, 0);
-    const name = text.subarray(0, read).toString("utf8").trim();
-    return /^\d+$/.test(name) ? Number(name) : undefined;
-  };
-  const record = (text: string) => {
-    ftruncateSync(fd, 0);
-    if (text !== "") writeSync(fd, text, 0);
-  };
+  /** Says, on stderr, what this install found of an earlier one. */
+  const note = (text: string) => process.stderr.write(`${tool.tool} ${tool.version}: ${text}\n`);
   let quiet = false;
   // Every step runs, so the lock file is closed whatever failed before it; the first failure is thrown then.
   const release = () => {
     let failure: { error: unknown } | undefined;
-    for (const step of [() => quiet || end("SIGKILL"), () => windows && quiet && record(""), closeJob, () => writers >= 0 && closeSync(writers), () => closeSync(fd)]) {
+    for (const step of [() => quiet || end(), () => job !== undefined && quiet && writeFileSync(jobRecord, ""), closeJob, closeHeld, () => writers >= 0 && closeSync(writers), () => closeSync(fd)]) {
       try {
         step();
       } catch (error) {
@@ -551,15 +553,46 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
   };
   let elsewhere: number | undefined;
   try {
-    const before = windows ? recorded() : undefined;
-    if (before !== undefined && before !== session && native.installSessionLive(before)) {
-      elsewhere = before;
+    if (!windows) {
+      // What a killed install that held the lock started and still runs, holding `running`: waited for until it ends,
+      // or `signal` stops the wait.
+      quiet = await settle(Number.POSITIVE_INFINITY, signal, 0) !== "running";
     } else {
-      // What a killed install that held the lock started: on Windows, ended now, as its job would have been had no
-      // install held it, and waited for at most jobEndWaitMs; elsewhere, waited for until it ends or `signal` stops it.
-      end("SIGKILL");
-      quiet = await (windows ? settle(Date.now(), signal, jobEndWaitMs) : settle(Number.POSITIVE_INFINITY, signal, 0)) !== "running";
-      if (quiet && windows) record(`${session}\n`);
+      // The job an install that held the lock recorded, with what its commands started that may still run.
+      const recorded = await recordedJob();
+      if (recorded !== undefined && recorded.session !== session && native.installSessionLive(recorded.session)) {
+        elsewhere = recorded.session;
+      } else {
+        quiet = true;
+        if (recorded !== undefined && recorded.session === session) {
+          // A job this install held open while it waited, or that another waiting install holds, is that install's own:
+          // its processes are ended, and waited for, at most jobEndWaitMs. A job no process held any more ended when its
+          // last handle closed, and the system ended its processes then.
+          let there = held?.name === recorded.name;
+          if (!there) {
+            closeHeld();
+            const found = native.installJobFind(recorded.name);
+            if (found !== null) held = { name: recorded.name, id: found };
+            there = found !== null;
+          }
+          if (there) {
+            quiet = await endHeld();
+            if (quiet) note("an earlier install of it stopped while processes it started could still run; this install ended them, and waited until none ran.");
+          } else {
+            note("an earlier install of it stopped while processes it started could still run; no install had their job open any more, so Windows ended them when its last handle closed.");
+          }
+          closeHeld();
+        }
+        if (quiet) {
+          // The job of this install's own commands: a new one, of a name no other has.
+          const { dev, ino } = fstatSync(fd, { bigint: true });
+          const name = `Local\\pdd-kit-install-${dev.toString(16)}-${ino.toString(16)}-${randomBytes(8).toString("hex")}`;
+          job = { name, id: native.installJobOpen(name).id };
+          const next = `${jobRecord}.${randomUUID()}`;
+          await writeFile(next, `${session} ${name}\n`);
+          await rename(next, jobRecord);
+        }
+      }
     }
   } catch (error) {
     release();
@@ -591,16 +624,14 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
     async run(argv, options) {
       check();
       const start = Date.now();
-      let settled: Awaited<ReturnType<typeof settle>> = "running";
+      let settled: Awaited<ReturnType<typeof settle>>;
       let result: ProcessResult;
       // Until the wait after it says otherwise, what the command starts may write the folder.
       quiet = false;
-      group = undefined;
       try {
-        result = await runProcess(windows ? [sh!, "-c", jobGate, "sh", ...argv] : argv, { ...options, onSpawn: pid => { group = pid; }, ...windows ? { gate } : { inherit: [writers] } });
+        result = await runProcess(windows ? [sh!, "-c", jobGate, "sh", ...argv] : argv, { ...options, ...windows ? { gate } : { inherit: [writers] } });
       } finally {
         settled = await settle(options.timeoutMs === undefined ? Number.POSITIVE_INFINITY : start + options.timeoutMs, options.signal);
-        if (settled !== "running" && !await sweep()) settled = "running";
         quiet = settled !== "running";
       }
       return { result, ended: settled === "ended" };
@@ -611,20 +642,6 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
     check,
     release,
   };
-}
-
-/**
- * Sends `kill` to the POSIX process group `group`, a command's that ran as its leader: whether any process was in it.
- */
-function groupSignal(group: number, kill: NodeJS.Signals | 0): boolean {
-  try {
-    signalProcessGroup(group, kill);
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
-    if ((error as NodeJS.ErrnoException).code === "EPERM") return true;
-    throw error;
-  }
 }
 
 /**

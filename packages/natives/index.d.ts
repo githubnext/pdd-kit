@@ -120,6 +120,12 @@ export declare function containedRead(folder: number, parts: Array<string>): str
  */
 export declare function containedWriteNew(folder: number, parts: Array<string>, text: string): boolean
 
+/** A job [`install_job_open`] opened: its id, and whether it was there already, held by another process. */
+export interface InstallJob {
+  id: number
+  existed: boolean
+}
+
 /**
  * How many processes are in the install's job `id`, on Windows: one leaves it once it has exited and no process holds
  * it any more. 0 elsewhere.
@@ -139,11 +145,16 @@ export declare function installJobAssign(id: number, pid: number): void
 export declare function installJobClose(id: number): void
 
 /**
- * Opens the job object named `name` that the commands of an install run in, on Windows, making it when no process
- * holds it: it lets no process break away, and kills every process in it once no install holds it. 0 elsewhere,
- * where none is needed.
+ * Opens the job object named `name` on Windows when a process holds it, never making one: its id, or null when there
+ * is none, as when every process that held it has closed it. Null elsewhere.
  */
-export declare function installJobOpen(name: string): number
+export declare function installJobFind(name: string): number | null
+
+/**
+ * Opens the job object named `name`, on Windows, making it when no process holds it: it lets no process break away,
+ * and kills every process in it once no process holds it. Elsewhere, where none is needed, id 0.
+ */
+export declare function installJobOpen(name: string): InstallJob
 
 /**
  * Ends every process in the install's job `id`, on Windows, one by one, without waiting for them to end, so the job
