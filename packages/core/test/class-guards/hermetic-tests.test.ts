@@ -43,10 +43,21 @@ const sleepWaits: GuardRule = {
     .map(call => hit(call))),
 };
 
-/** Whether `node` subtracts from, or from, a reading of the clock: Date.now(), performance.now() or process.hrtime. */
-const clockDifference = (node: Node) =>
+/** Whether `node` reads the clock: Date.now(), performance.now() or process.hrtime. */
+const clockReading = (node: Node) => Node.isCallExpression(node) && clockCalls.has(node.getExpression().getText());
+
+/** The names in `scope` that hold a clock reading, and those that hold a difference involving one. */
+function clockNames(scope: Node): { readings: Set<string>; differences: Set<string> } {
+  const variables = scope.getDescendantsOfKind(SyntaxKind.VariableDeclaration);
+  const readings = new Set(variables.filter(variable => { const value = variable.getInitializer(); return !!value && [value, ...value.getDescendants()].some(clockReading); }).map(variable => variable.getName()));
+  const differences = new Set(variables.filter(variable => { const value = variable.getInitializer(); return !!value && [value, ...value.getDescendants()].some(part => clockDifference(part, readings)); }).map(variable => variable.getName()));
+  return { readings, differences };
+}
+
+/** Whether `node` subtracts with a clock reading on either side, read there or saved earlier in `readings`. */
+const clockDifference = (node: Node, readings: ReadonlySet<string>) =>
   Node.isBinaryExpression(node) && node.getOperatorToken().getKind() === SyntaxKind.MinusToken
-  && [node.getLeft(), node.getRight()].some(side => [side, ...side.getDescendants()].some(part => Node.isCallExpression(part) && clockCalls.has(part.getExpression().getText())));
+  && [node.getLeft(), node.getRight()].some(side => [side, ...side.getDescendants()].some(part => clockReading(part) || (Node.isIdentifier(part) && readings.has(part.getText()))));
 
 /** HT-2: an assertion on how much wall-clock time passed. */
 const elapsedAsserted: GuardRule = {
@@ -57,11 +68,20 @@ const elapsedAsserted: GuardRule = {
     const callee = call.getExpression().getText();
     if (callee !== "assert" && !callee.startsWith("assert.")) return false;
     const scope = call.getFirstAncestor(node => Node.isFunctionLikeDeclaration(node)) ?? file;
-    const differences = new Set(scope.getDescendantsOfKind(SyntaxKind.VariableDeclaration)
-      .filter(variable => { const value = variable.getInitializer(); return !!value && [value, ...value.getDescendants()].some(clockDifference); })
-      .map(variable => variable.getName()));
-    return call.getArguments().some(argument => [argument, ...argument.getDescendants()].some(part => clockDifference(part) || (Node.isIdentifier(part) && differences.has(part.getText()))));
+    const { readings, differences } = clockNames(scope);
+    return call.getArguments().some(argument => [argument, ...argument.getDescendants()].some(part => clockDifference(part, readings) || (Node.isIdentifier(part) && differences.has(part.getText()))));
   }).map(call => hit(call))),
+};
+
+/** Whether `call` is `<child>.stdin.on|once|addListener("error", …)` on the child named `child`. */
+const stdinErrorListener = (call: Node, child: string) => {
+  if (!Node.isCallExpression(call)) return false;
+  const callee = call.getExpression();
+  if (!Node.isPropertyAccessExpression(callee) || !["on", "once", "addListener"].includes(callee.getName())) return false;
+  const stdin = callee.getExpression();
+  const [event] = call.getArguments();
+  return Node.isPropertyAccessExpression(stdin) && stdin.getName() === "stdin" && stdin.getExpression().getText() === child
+    && !!event && (Node.isStringLiteral(event) || Node.isNoSubstitutionTemplateLiteral(event)) && event.getLiteralValue() === "error";
 };
 
 /** HT-4: a write to a child's stdin with no 'error' listener on it, which throws EPIPE once the child has gone. */
@@ -75,9 +95,9 @@ const unguardedStdin: GuardRule = {
     if (callee.getName() === "end" && call.getArguments().length === 0) return false;
     const stdin = callee.getExpression();
     if (!Node.isPropertyAccessExpression(stdin) || stdin.getName() !== "stdin") return false;
-    const child = stdin.getExpression().getText().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const child = stdin.getExpression().getText();
     const scope = call.getFirstAncestor(node => Node.isFunctionLikeDeclaration(node)) ?? file;
-    return !new RegExp(`${child}\\.stdin\\??\\.(on|once|addListener)\\(\\s*["'\`]error["'\`]`).test(scope.getText());
+    return !scope.getDescendantsOfKind(SyntaxKind.CallExpression).some(listener => listener.getStart() < call.getStart() && stdinErrorListener(listener, child));
   }).map(call => hit(call))),
 };
 
@@ -97,7 +117,7 @@ test("HT-1 finds a promise a timer settles and timers/promises' setTimeout, and 
   }, 4);
 });
 
-test("HT-2 finds an assertion on a wall-clock difference, inline or through a variable, and not one on a count", () => {
+test("HT-2 finds an assertion on a wall-clock difference, inline, through a variable or between two saved readings, and not one on a count", () => {
   plantedViolation(elapsedAsserted, {
     "tests/elapsed.test.ts": [
       'import assert from "node:assert/strict";',
@@ -105,17 +125,21 @@ test("HT-2 finds an assertion on a wall-clock difference, inline or through a va
       "assert.ok(Date.now() - started < 500);",
       "function measure() { const begin = performance.now(); const took = performance.now() - begin; assert(took < 100); }",
       "assert.equal([1, 2].length - 1, 1);",
+      "function saved() { const before = Date.now(); const after = Date.now(); assert.ok(after - before < 500); }",
     ].join("\n"),
-  }, 2);
+  }, 3);
 });
 
-test("HT-4 finds a stdin write with no 'error' listener on that child, and not one with a listener or a bare end()", () => {
+test("HT-4 finds a stdin write with no 'error' listener added before it on that child, a late, commented or other child's listener included, and not one with a listener or a bare end()", () => {
   plantedViolation(unguardedStdin, {
     "tests/stdin.test.ts": [
       'import { spawn } from "node:child_process";',
       'function bare() { const child = spawn("cat"); child.stdin.write("x"); child.stdin.end("y"); }',
       'function guarded() { const child = spawn("cat"); child.stdin.on("error", () => {}); child.stdin.write("x"); }',
       'function closed() { const child = spawn("cat"); child.stdin?.end(); }',
+      'function late() { const child = spawn("cat"); child.stdin.write("x"); child.stdin.on("error", () => {}); }',
+      'function commented() { const child = spawn("cat"); // child.stdin.on("error", () => {})\n child.stdin.write("x"); }',
+      'function another() { const child = spawn("cat"); const other = spawn("cat"); other.stdin.on("error", () => {}); child.stdin.write("x"); }',
     ].join("\n"),
-  }, 2);
+  }, 5);
 });
