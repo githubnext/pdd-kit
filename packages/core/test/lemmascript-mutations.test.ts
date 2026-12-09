@@ -449,7 +449,7 @@ test("lsc gen and the check both take lsc from PATH's absolute folders only, and
         const pkg = join(root, "tools", "node_modules", "lemmascript");
         await mkdir(join(pkg, "tools", "dist"), { recursive: true });
         await writeFile(join(pkg, "package.json"), JSON.stringify({ name: "lemmascript", version: lscPin.version, bin: { lsc: "tools/dist/lsc.js" } }));
-        await writeFile(join(pkg, "tools", "dist", "lsc.js"), `#!/usr/bin/env node\nconsole.log(process.argv[2] === "path" ? process.env.PATH : ${JSON.stringify(lscPin.version)});\n`, { mode: 0o755 });
+        await writeFile(join(pkg, "tools", "dist", "lsc.js"), `#!/usr/bin/env node\nconsole.log(process.argv[2] === "path" ? JSON.stringify({ PATH: process.env.PATH, others: Object.keys(process.env).filter(name => name !== "PATH" && name.toUpperCase() === "PATH") }) : ${JSON.stringify(lscPin.version)});\n`, { mode: 0o755 });
         await mkdir(join(root, "tools", "node_modules", "ts-morph"), { recursive: true });
         await writeFile(join(root, "tools", "node_modules", "ts-morph", "index.js"), `module.exports = require(${JSON.stringify(createRequire(import.meta.url).resolve("ts-morph"))});\n`);
         await mkdir(join(root, "tools", "bin"));
@@ -467,14 +467,21 @@ test("lsc gen and the check both take lsc from PATH's absolute folders only, and
         process.env.PATH = ["decoy", "", join(root, "tools", "bin"), dirname(process.execPath), "/usr/bin", "/bin"].join(delimiter);
         const version = await runLsc(["version"], project, AbortSignal.timeout(60_000));
         assert.equal(version.stdout.trim(), lscPin.version, version.why);
-        // The lsc runs with PATH's absolute folders alone, so the node its `#!/usr/bin/env node` finds is no decoy either.
-        const path = await runLsc(["path"], project, AbortSignal.timeout(60_000));
-        assert.deepEqual(path.stdout.trim().split(delimiter), [join(root, "tools", "bin"), dirname(process.execPath), "/usr/bin", "/bin"]);
+        // The lsc runs with PATH's absolute folders alone, so the node its `#!/usr/bin/env node` finds is no decoy either,
+        // and a Path beside PATH, another variable here, which the sanitizing mustn't take for PATH, isn't handed on.
+        // Path comes first, so a lookup in any case would find it and leave PATH as it was.
+        const searched = process.env.PATH;
+        delete process.env.PATH;
+        process.env.Path = "decoy";
+        process.env.PATH = searched;
+        const path = JSON.parse((await runLsc(["path"], project, AbortSignal.timeout(60_000))).stdout) as { PATH: string; others: string[] };
+        assert.deepEqual(path, { PATH: [join(root, "tools", "bin"), dirname(process.execPath), "/usr/bin", "/bin"].join(delimiter), others: [] });
         assert.match(changeProblems(file, new Map([[file, undefined]]), new Set()).map(problem => problem.detail).join("\n"), /^`add` changes xs, a parameter/);
         for (const folder of [caller, project]) assert.equal(existsSync(join(folder, "ran")), false, `the decoy in ${folder} never ran`);
     } finally {
         process.chdir(before.cwd);
         process.env.PATH = before.path;
+        delete process.env.Path;
         await rm(root, { recursive: true, force: true });
     }
 });

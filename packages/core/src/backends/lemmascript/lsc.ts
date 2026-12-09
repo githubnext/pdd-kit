@@ -34,7 +34,12 @@ export const lscTsMorph = "25.0.1";
  */
 const lscEnv = (): NodeJS.ProcessEnv => {
   const env: NodeJS.ProcessEnv = { ...process.env, LSC_RUN_LOG: "false" };
-  env[Object.keys(env).find(name => name.toUpperCase() === "PATH") ?? "PATH"] = absolutePathFolders(env).join(delimiter);
+  const folders = absolutePathFolders(env).join(delimiter);
+  // Windows reads PATH in any case, so it keeps the spelling it has; elsewhere PATH is the one by that exact name. Either
+  // way, every other spelling goes, so the child sees one PATH alone.
+  const key = process.platform === "win32" ? Object.keys(env).find(name => name.toUpperCase() === "PATH") ?? "PATH" : "PATH";
+  for (const name of Object.keys(env)) if (name !== key && name.toUpperCase() === "PATH") delete env[name];
+  env[key] = folders;
   return env;
 };
 
