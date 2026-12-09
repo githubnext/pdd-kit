@@ -8,6 +8,7 @@ import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
+import { palDefinedIn } from "../src/backends/pulse-csharp/il.ts";
 import { csharpMarkers, lemmaConditionalAwk } from "../src/backends/pulse-csharp/markers.ts";
 import { palcsFStar, palcsTool, pulseCsharp } from "../src/backends/pulse-csharp/index.ts";
 import { ToolInstallStop } from "../src/backends/install.ts";
@@ -357,4 +358,20 @@ test("real palcs and F*: prove ends with the trust gate, which finds pal-csharp'
         assert.equal(result.code, probe.passes ? 0 : 1, `${probe.name}:\n${account}`);
         for (const expected of probe.expect) assert.match(account, expected, probe.name);
     }
+});
+
+test("the build check reads each .csproj between a unit and its project, in a folder whose name starts with `..` too, and none outside the project", async () => {
+    const scratch = await mkdtemp(join(tmpdir(), "pdd-kit-csproj-"));
+    try {
+        const project = join(scratch, "project");
+        await mkdir(join(project, "..cache"), { recursive: true });
+        await writeFile(join(project, "..cache", "App.csproj"), "<Project />\n");
+        await writeFile(join(project, "..cache", "a.cs"), "class A {}\n");
+        await mkdir(join(scratch, "x"));
+        await writeFile(join(scratch, "x", "Out.csproj"), "<Project />\n");
+        await writeFile(join(scratch, "x", "b.cs"), "class B {}\n");
+        const read = await palDefinedIn(project, [join(project, "..cache", "a.cs")], signal());
+        assert.deepEqual(read.map(line => line.slice(0, line.indexOf(" ("))), [join("..cache", "App.csproj"), join("..cache", "App.csproj")], read.join("\n"));
+        assert.deepEqual(await palDefinedIn(project, [join(scratch, "x", "b.cs")], signal()), ["No .csproj around the unit."], "../x is outside the project");
+    } finally { await rm(scratch, { recursive: true, force: true }); }
 });

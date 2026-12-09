@@ -6,7 +6,9 @@
  * nothing, and the caller refuses what it can't read.
  */
 import { readFile, stat } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
+
+import { leavesFolder } from "../../leaves-folder.ts";
 
 const typeScript = [".ts", ".mts", ".cts"];
 
@@ -94,7 +96,7 @@ async function typeScriptFile(path: string): Promise<string | undefined> {
 
 const inside = (root: string, path: string) => {
   const within = relative(root, path);
-  return within !== "" && !within.startsWith("..") && !isAbsolute(within) && !within.split(sep).includes("node_modules");
+  return within !== "" && !leavesFolder(within) && !within.split(sep).includes("node_modules");
 };
 
 /** The TypeScript file in `root` that `specifier`, imported by `from`, names, or nothing when no relative path or tsconfig alias leads to one. */

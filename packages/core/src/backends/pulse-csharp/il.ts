@@ -1,8 +1,9 @@
 import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { leavesFolder } from "../../leaves-folder.ts";
 import { processFailure, runProcess } from "../../workflows/lib/processes.ts";
 
 /** The symbol pal-csharp's intrinsics are conditional on: defined, every `Pal.*` call compiles into what ships. */
@@ -59,10 +60,7 @@ export async function ilCallees(files: readonly string[], annotations: string, s
  * Debug configuration: a production build that compiles every annotation in. Returns what it read, as lines.
  */
 export async function palDefinedIn(project: string, files: readonly string[], signal: AbortSignal): Promise<string[]> {
-    const inside = (dir: string) => {
-        const path = relative(project, dir);
-        return path === "" || (!path.startsWith("..") && !isAbsolute(path));
-    };
+    const inside = (dir: string) => !leavesFolder(relative(project, dir));
     const directories = new Set<string>();
     for (const file of files) {
         for (let dir = dirname(file); inside(dir); dir = dirname(dir)) {
