@@ -288,18 +288,21 @@ test("mutate's own Verus check runs in the unit's crate under --root, run from a
   assert.notEqual(process.cwd(), project);
   const own = await tool("verus", "mutate", "--kind", "spec", "--root", project, "--work", join(dir, "work"), "--out", join(dir, "out.json"), "backend/src/lib.rs");
   assert.equal(own.code, 1, own.err);
-  assert.ok(own.err.includes("\n$ cd backend && cargo verus verify --fwd-verus-args-to roots --tests\n"), own.err);
+  assert.ok(own.err.includes("\n$ cd ./backend && cargo verus verify --fwd-verus-args-to roots --tests\n"), own.err);
 });
 
 // The backend's own check is an sh script on every system, so Windows runs it in Git for Windows' sh, never in cmd.
 test("on Windows the backend's own check runs in Git for Windows' sh.exe, found from the git on PATH or Git's folders, and nowhere else", () => {
-  const line = "cd backend && cargo verus verify";
+  const line = "cd ./backend && cargo verus verify";
   const git = "C:\\Program Files\\Git";
   const has = (...paths: string[]) => (path: string) => paths.includes(path);
   assert.deepEqual(shArgv(line, "win32", { Path: `C:\\Windows\\System32;${git}\\cmd` }, has(`${git}\\cmd\\git.exe`, `${git}\\bin\\sh.exe`)), [`${git}\\bin\\sh.exe`, "-c", line]);
   assert.deepEqual(shArgv(line, "win32", { Path: `D:\\tools\\Git\\mingw64\\bin` }, has("D:\\tools\\Git\\mingw64\\bin\\git.exe", "D:\\tools\\Git\\usr\\bin\\sh.exe")), ["D:\\tools\\Git\\usr\\bin\\sh.exe", "-c", line]);
   assert.deepEqual(shArgv(line, "win32", { Path: "C:\\Windows\\System32", ProgramFiles: "C:\\Program Files" }, has(`${git}\\bin\\sh.exe`)), [`${git}\\bin\\sh.exe`, "-c", line]);
   assert.equal(shArgv(line, "win32", { Path: "C:\\Windows\\System32", ComSpec: "C:\\Windows\\System32\\cmd.exe" }, has("C:\\Windows\\System32\\cmd.exe")), undefined, "no sh: never cmd");
+  // Only a path that names its drive or share: a relative Git folder on PATH, or a relative Program Files, finds nothing.
+  assert.equal(shArgv(line, "win32", { Path: "Git\\cmd", ProgramFiles: "Programs" }, has("Git\\cmd\\git.exe", "Git\\bin\\sh.exe", "Programs\\Git\\bin\\sh.exe")), undefined);
+  assert.deepEqual(shArgv(line, "win32", { Path: "\\\\server\\tools\\Git\\cmd" }, has("\\\\server\\tools\\Git\\cmd\\git.exe", "\\\\server\\tools\\Git\\bin\\sh.exe")), ["\\\\server\\tools\\Git\\bin\\sh.exe", "-c", line]);
   assert.deepEqual(shArgv(line, "linux", {}), ["sh", "-c", line]);
 });
 

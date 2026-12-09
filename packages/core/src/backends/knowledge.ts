@@ -5,8 +5,14 @@ import type { Ci, Command, ProofBackend } from "./types.ts";
 
 const quote = (word: string) => /^[A-Za-z0-9_@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
 
+/**
+ * A folder as `cd` reads it literally: a relative one starts with `./` (unless its first part is already `.` or `..`), so
+ * neither CDPATH nor `-` can take `cd` somewhere else.
+ */
+const literalFolder = (folder: string) => folder.startsWith("/") || /^\.\.?(?:\/|$)/.test(folder) ? folder : `./${folder}`;
+
 /** A command as one line to paste into a shell: its working directory, then its argv. */
-export const shellLine = (command: Command) => `${command.cwd === undefined ? "" : `cd ${quote(command.cwd)} && `}${command.argv.map(quote).join(" ")}`;
+export const shellLine = (command: Command) => `${command.cwd === undefined ? "" : `cd ${quote(literalFolder(command.cwd))} && `}${command.argv.map(quote).join(" ")}`;
 
 /**
  * A unit of `files` in the backend's language, named by the placeholder `<Unit>`, as the runner commands are shown for.
