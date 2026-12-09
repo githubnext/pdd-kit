@@ -555,7 +555,9 @@ test("pulse-c: a Mach-O object's symbols are read through nm -m's labels as the 
   // i386's prefix comes off the symbol, and its default spells the symbol with it.
   assert.deepEqual(coff("_pay w\n.weak._pay.default._strong T 0\n", "_"), [{ name: "pay", type: "W" }]);
   // A weak external whose default is missing, of another class, or two can't be read: the object is refused.
-  for (const listing of ["f w\n", "f w\n.weak.f.default.g U\n", "f w\n.weak.f.default.g C 0\n", "f w\n.weak.f.a.g T 0\n.weak.f.b.g D 0\n"]) {
+  // An absolute default other than 0, or two defaults even of one class, can't be read either.
+  for (const listing of ["f w\n", "f w\n.weak.f.default.g U\n", "f w\n.weak.f.default.g C 0\n", "f w\n.weak.f.a.g T 0\n.weak.f.b.g D 0\n",
+    "f w\n.weak.f.default.g A 7\n", "f W 0 0\n.weak.f.default.g A 7 0\n", "f w\n.weak.f.a.g T 0\n.weak.f.b.g T 8\n"]) {
     assert.match(String(coff(listing)), /a weak external whose default .*pdd-kit can't read/, listing);
   }
   assert.match(String(objectFormat(header(0x42, 0x43, 0xc0, 0xde))), /LLVM bitcode, as -flto makes/);
