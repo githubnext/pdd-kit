@@ -87,6 +87,25 @@ test("a Linux whose C library is musl is told apart by asking it, never by uname
   assert.equal(platformOf().endsWith("-musl"), ran.stdout.endsWith("-musl"));
 });
 
+test("without an ldd that names its C library, a Linux is told apart by its dynamic loaders, and an install stops when they don't settle it", { skip: linux ? false : "a Linux test" }, () => {
+  const root = mkdtempSync(join(tmpdir(), "pdd-kit-musl-ldd-"));
+  try {
+    // ldd as a minimal image may lack it, or one that says nothing of its C library.
+    for (const ldd of ["exit 127", "echo 'ldd: a C library of its own'"]) {
+      writeFileSync(join(root, "ldd"), `#!/bin/sh\n${ldd}\n`);
+      chmodSync(join(root, "ldd"), 0o755);
+      const ran = spawnSync("sh", ["-c", `${systemLineOf("")}; printf '%s' "$system"`], { encoding: "utf8", env: { PATH: `${root}:/usr/bin:/bin` } });
+      const loaders = (spawnSync("sh", ["-c", "ls /lib/ld-musl-*.so.1 /lib/ld-linux*.so.* /lib64/ld-linux*.so.* 2>/dev/null"], { encoding: "utf8" }).stdout).split("\n").filter(Boolean);
+      const musl = loaders.filter(loader => loader.includes("ld-musl-")).length;
+      const expected = musl === 1 && loaders.length === 1 ? "-musl" : musl === 0 && loaders.length > 0 ? "" : "-unknown-libc";
+      assert.ok(ran.stdout.endsWith(`${spawnSync("uname", ["-m"], { encoding: "utf8" }).stdout.trim()}${expected}`), `${ldd}: ${ran.stdout}`);
+      assert.equal(ran.stdout.endsWith("-musl"), onMusl, "the loaders say what Node says");
+    }
+  } finally {
+    removeTestFolder(root);
+  }
+});
+
 test("the Verus trust gate's copy of system.ts is the shared module as it is, below its first comment", () => {
   const body = (file: string) => readFileSync(new URL(`../src/backends/${file}`, import.meta.url), "utf8").replace(/^\/\*\*[\s\S]*?\*\/\n/, "");
   assert.equal(body("verus/system.ts"), body("system.ts"));
@@ -108,13 +127,16 @@ for (const { family, ci, setup, stop } of families) {
   });
 }
 
-test("a pin that gains a musl build installs it with no other change: the bundle, the archive and rustup-init are chosen from the pin", { skip: posix ? false : "an sh test" }, () => {
+test("a pin that gains a musl build installs it with no other change where the pin names its file: F*'s archive and rustup-init; a Verus digest alone names no bundle, so none is guessed", { skip: posix ? false : "an sh test" }, () => {
   const musl = "a".repeat(64);
-  // Verus's bundle, from its release's digests.
+  // Verus names a bundle by its platform, and pdd-kit doesn't know what it would name a musl one: the glibc one's name is
+  // never used for it.
   const verusLines = verusInstallLines({ version: verusRelease.version, sha256: { ...verusRelease.sha256, "linux-x64-musl": musl } });
   const at = verusLines.indexOf(systemLine);
   const picked = spawnSync("sh", ["-c", [...verusLines.slice(0, at), "system='Linux-x86_64-musl'", verusLines[at + 1]!, 'printf "%s" "$pinned"'].join("\n")], { encoding: "utf8" });
-  assert.equal(picked.stdout, musl, picked.stderr);
+  assert.equal(picked.status, 1);
+  assert.match(picked.stderr, /has no build for this machine \(Linux-x86_64-musl\)/);
+  assert.doesNotMatch(verusLines.join("\n"), new RegExp(musl));
   // F*'s archive, from its builds.
   const fstar = fstarInstallCommand({ ...fstarBuilds, "linux-x64-musl": { archive: "https://example.test/fstar-musl.tar.gz", checksums: fstarChecksums } });
   assert.match(runAs(fstar, "Linux-x86_64-musl").fetched, /fstar-musl\.tar\.gz/);

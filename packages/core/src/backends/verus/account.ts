@@ -1955,6 +1955,13 @@ export const verusBundleName = (platform: string = process.platform, arch: strin
   `${arch === "x64" ? "x86" : arch}-${platform === "darwin" ? "macos" : platform === "win32" ? "win" : platform}`;
 
 /**
+ * The platforms `release` has a bundle for that pdd-kit knows the name of (see verusBundleName): Node's
+ * `<platform>-<arch>`. A digest under another name, such as a musl Linux's, installs nothing until pdd-kit knows what
+ * Verus names that bundle: it is never given the name of another platform's.
+ */
+export const verusPlatforms = (release: VerusRelease) => Object.keys(release.sha256).filter(platform => /^[a-z0-9]+-[a-z0-9]+$/.test(platform));
+
+/**
  * The shell script that installs `release`'s Verus bundle for the machine it runs on, which it reads from `uname` and,
  * on Linux, its C library (see system.ts), so the same script serves a CI runner and a person's machine, whichever
  * wrote it; or, given `platform` (as Node names it, such as `win32-arm64`), that platform's bundle, as the account names
@@ -1975,11 +1982,11 @@ export const verusBundleName = (platform: string = process.platform, arch: strin
  * never one PATH names. VERUS_RELEASES_URL names a mirror in GitHub's layout, which the checksum holds to as well.
  */
 export function verusInstallLines(release: VerusRelease, only?: string): string[] {
-  const rows = only === undefined ? patternsOf(Object.keys(release.sha256)) : [[only, "*"] as const];
+  const platforms = verusPlatforms(release);
+  const rows = only === undefined ? patternsOf(platforms) : [[only, "*"] as const];
   const bundles = rows.flatMap(([platform, patterns]) => {
-    const sha256 = Object.hasOwn(release.sha256, platform) ? release.sha256[platform] : undefined;
     const [system, arch] = platform.split("-");
-    return sha256 === undefined ? [] : [`${patterns}) bundle=${verusBundleName(system, arch)} pinned=${sha256} ;;`];
+    return platforms.includes(platform) ? [`${patterns}) bundle=${verusBundleName(system, arch)} pinned=${release.sha256[platform]} ;;`] : [];
   });
   // The id of the mark an install leaves, `{"tool":"verus","version":"<version>","id":"<id>"}`, as sed reads it from that
   // one line; the mark is PDD Kit's only when that record under that id is the whole file, byte for byte.
@@ -1988,7 +1995,7 @@ export function verusInstallLines(release: VerusRelease, only?: string): string[
     "set -eu",
     `version=${release.version}`,
     systemLine,
-    `case "$system" in ${bundles.join(" ")} *) echo "Verus $version has no build for ${only ?? "this machine ($system)"}, so nothing was installed: pdd-kit installs it on ${platformsText(Object.keys(release.sha256))}" >&2; exit 1 ;; esac`,
+    `case "$system" in ${bundles.join(" ")} *) echo "Verus $version has no build for ${only ?? "this machine ($system)"}, so nothing was installed: pdd-kit installs it on ${platformsText(platforms)}" >&2; exit 1 ;; esac`,
     'work="$(command -p mktemp -d)"',
     "trap 'command -p rm -rf \"$work\"' EXIT",
     'zip="$work/verus.zip"',
@@ -2028,7 +2035,7 @@ export function missingVerus(environment: Pick<ReturnType<typeof buildEnvironmen
   const leave = refused === undefined ? "" : `Take ${dirname(refused[2] ?? refused[1]!)} off PATH, and i`;
   // A platform the release has no bundle for, such as a Linux whose C library is musl, has nothing to install.
   const here = hostPlatform(platform);
-  if (!Object.hasOwn(release.sha256, here)) return { why, fix: `Verus ${release.version} has no build for this platform, ${here}, so pdd-kit can't install it here: pdd-kit installs it on ${platformsText(Object.keys(release.sha256))}. Check this crate on one of those platforms.` };
+  if (!verusPlatforms(release).includes(here)) return { why, fix: `Verus ${release.version} has no build for this platform, ${here}, so pdd-kit can't install it here: pdd-kit installs it on ${platformsText(verusPlatforms(release))}. Check this crate on one of those platforms.` };
   return { why, fix: `${leave || "I"}nstall Verus ${release.version} in pdd-kit's tools folder, outside the checkout, with the command below, which checks the release's SHA-256 before it unpacks anything; the account finds it there itself. Then run this again:\n  ${verusInstallLines(release, here).join("; ")}` };
 }
 

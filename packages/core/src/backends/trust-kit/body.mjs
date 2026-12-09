@@ -489,10 +489,13 @@ const hostPlatform = (platform = process.platform, arch = process.arch, musl = p
 /**
  * The sh line that sets `$system` to what `uname -s` and `uname -m` print, joined by a dash, with `-musl` after it on a
  * Linux whose C library is musl. musl's `ldd --version` prints its name on stderr and exits 1, so its words are read,
- * never its exit status; glibc's names GNU libc. `run` comes before each program's name: `command -p `, the system's
- * own, for {@link systemLine}, or nothing, for a script that runs every program from PATH.
+ * never its exit status; glibc's names GNU libc or GLIBC. With no ldd that says either, the dynamic loaders decide: a
+ * musl one alone (`/lib/ld-musl-*.so.1`) is musl, glibc's alone (`ld-linux*.so.*` in /lib or /lib64) glibc, and both or
+ * neither `-unknown-libc`, which no build is for, so an install stops rather than guess. `run` comes before each
+ * program's name: `command -p `, the system's own, for {@link systemLine}, or nothing, for a script that runs every
+ * program from PATH.
  */
-const systemLineOf = (run) => `system="$(${run}uname -s)-$(${run}uname -m)"; case "$system" in Linux-*) case "$(${run}ldd --version 2>&1 || :)" in *musl*) system="$system-musl" ;; esac ;; esac`;
+const systemLineOf = (run) => `system="$(${run}uname -s)-$(${run}uname -m)"; case "$system" in Linux-*) case "$(${run}ldd --version 2>&1 || :)" in *musl*) system="$system-musl" ;; *GLIBC* | *"GNU libc"*) ;; *) libc=; for loader in /lib/ld-musl-*.so.1 /lib/ld-linux*.so.* /lib64/ld-linux*.so.*; do [ -e "$loader" ] || continue; case "$loader" in */ld-musl-*) libc="$libc musl" ;; *) libc="$libc glibc" ;; esac; done; case "$libc" in " musl") system="$system-musl" ;; *musl* | "") system="$system-unknown-libc" ;; esac ;; esac ;; esac`;
 /** {@link systemLineOf} with the system's own uname and ldd (`command -p`), never one PATH names. */
 const systemLine = systemLineOf("command -p ");
 /**

@@ -6,7 +6,7 @@ import { rustupInstall } from "../rustup.ts";
 import { buildGuardLine, systemLine } from "../system.ts";
 import type { Command, ProjectLayout, ProofBackend, ToolPin, Unit } from "../types.ts";
 import { verusBundle, verusBundleHere } from "./bundle.ts";
-import { verusToolsBundle } from "./account.ts";
+import { verusPlatforms, verusToolsBundle } from "./account.ts";
 import { verusRelease, verusRustPin } from "./release.ts";
 import { commandCrate, inProject, pinnedVerus, verusSupports } from "./support.ts";
 import { verusTerms } from "./terms.ts";
@@ -200,7 +200,7 @@ const verusReady: Command = { argv: ["sh", "-c", [
  * bundle for, such as a Linux whose C library is musl, it stops before it downloads anything, rather than install
  * rustup and Rust for a Verus that can't be installed. The machines it stops on come from the release's pin alone.
  */
-const rustup: Command = rustupInstall("rustup", "none", [systemLine, buildGuardLine(`Verus ${verusRelease.version}`, Object.keys(verusRelease.sha256))]);
+const rustup: Command = rustupInstall("rustup", "none", [systemLine, buildGuardLine(`Verus ${verusRelease.version}`, verusPlatforms(verusRelease))]);
 /**
  * The Rust channel the installed Verus runs on, installed with rustup (and made the default only where there is none),
  * with its rust-src, from which the trust account reads the traits rustc uses on its own: an install, so it keeps a
