@@ -1,7 +1,7 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { execFile, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { access, lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -323,16 +323,22 @@ const widget = (tools: string, counter: string, relocatable: boolean, mode = "pa
     relocatable,
 });
 
-/** What a Node process of its own runs: `pinnedToolHome` for the widget, printing the folder and whether its install had finished then, or the error. */
+/**
+ * What a Node process of its own runs: `pinnedToolHome` for the widget, printing the folder and whether its install had
+ * finished then, or the error. With WIDGET_CHECKS set, each check of the widget adds a line to that file.
+ */
 const installScript = `
     const { pinnedToolHome } = await import(process.env.WIDGET_INSTALL_TS);
-    const { existsSync } = await import("node:fs");
+    const { appendFileSync, existsSync } = await import("node:fs");
     const { readFile } = await import("node:fs/promises");
     const { join } = await import("node:path");
     const e = process.env;
     const tool = {
         tool: "widget", version: "1.2.3", hosts: ["widgets.example.org"], relocatable: e.WIDGET_RELOCATABLE === "true",
-        installed: async dir => (await readFile(join(dir, "bin", "tool"), "utf8").catch(() => "")).trim() === "1.2.3",
+        installed: async dir => {
+            if (e.WIDGET_CHECKS) appendFileSync(e.WIDGET_CHECKS, "checked\\n");
+            return (await readFile(join(dir, "bin", "tool"), "utf8").catch(() => "")).trim() === "1.2.3";
+        },
         install: () => [{ argv: ["sh", "-c", e.WIDGET_SCRIPT, "sh", e.WIDGET_COUNTER, e.WIDGET_OVERLAP, e.WIDGET_MODE, e.WIDGET_KEEP] }],
     };
     try {
@@ -340,12 +346,12 @@ const installScript = `
         process.stdout.write(dir + (existsSync(join(dir, "done")) ? " finished" : " unfinished"));
     } catch (error) { process.stdout.write("FAILED " + error.message); }`;
 
-/** Runs `pinnedToolHome` for the widget in a Node process of its own (see `installScript`). */
-function installInProcess(tools: string, counter: string, relocatable: boolean, mode = "pause", keep = "") {
+/** Runs `pinnedToolHome` for the widget in a Node process of its own (see `installScript`), installing it with `script`. */
+function installInProcess(tools: string, counter: string, relocatable: boolean, mode = "pause", keep = "", script = widgetInstall, checks = "") {
     const env: NodeJS.ProcessEnv = {
         ...process.env, PDD_KIT_TOOLS_HOME: tools,
         WIDGET_INSTALL_TS: pathToFileURL(fileURLToPath(new URL("../src/backends/install.ts", import.meta.url))).href,
-        WIDGET_SCRIPT: widgetInstall, WIDGET_COUNTER: counter, WIDGET_OVERLAP: join(tools, "overlap"), WIDGET_MODE: mode, WIDGET_KEEP: keep, WIDGET_RELOCATABLE: String(relocatable),
+        WIDGET_SCRIPT: script, WIDGET_COUNTER: counter, WIDGET_OVERLAP: join(tools, "overlap"), WIDGET_MODE: mode, WIDGET_KEEP: keep, WIDGET_RELOCATABLE: String(relocatable), WIDGET_CHECKS: checks,
     };
     delete env.ATOMIC_OFFLINE;
     return execFile(process.execPath, ["--input-type=module", "-e", installScript], { env, timeout: 180_000 });
@@ -403,7 +409,7 @@ test("eight installs of one tool at once, each in a process of its own, install 
         const mark = JSON.parse(await readFile(join(dir, ".pdd-kit-tool.json"), "utf8")) as { tool: string; version: string };
         assert.deepEqual([mark.tool, mark.version], ["widget", "1.2.3"]);
         assert.deepEqual((await readdir(join(tools, "widget"))).sort(), ["1.2.3", "1.2.3.lock-backup", "1.2.3.lock.old"], "nothing is left beside it, and the folders someone else made stay");
-        assert.deepEqual((await readdir(join(tools, ".pdd-kit", "widget"))).sort(), ["1.2.3.lock", ...relocatable ? [] : ["1.2.3.install.json"]].sort(), "its lock file, and the install record of a tool that builds in place, are in PDD Kit's own folder of the tools folder");
+        assert.deepEqual((await readdir(join(tools, ".pdd-kit", "widget"))).sort(), ["1.2.3.lock", ...process.platform === "win32" ? [] : ["1.2.3.running"], ...relocatable ? [] : ["1.2.3.install.json"]].sort(), "its lock files, and the install record of a tool that builds in place, are in PDD Kit's own folder of the tools folder");
     }
 });
 
@@ -416,7 +422,7 @@ test("an install waits while another holds the lock, and stops with what to do w
     const before = await stat(lock);
     await assert.rejects(pinnedToolHome(widget(tools, counter, false), AbortSignal.timeout(2_000)), (error: unknown) => {
         assert.ok(error instanceof ToolInstallStop);
-        assert.match(error.message, /^widget 1\.2\.3 isn't installed: another install of it holds its lock .*\.pdd-kit.widget.1\.2\.3\.lock, a PDD Kit install or a process its install started that still runs, and this one stopped waiting for it\. Run this again once that install has finished\.$/);
+        assert.match(error.message, /^widget 1\.2\.3 isn't installed: another install of it holds its lock .*\.pdd-kit.widget.1\.2\.3\.lock, and this one stopped waiting for it\. Run this again once that install has finished\.$/);
         return true;
     });
     assert.equal((await stat(lock)).ino, before.ino, "the lock file is the same file");
@@ -455,12 +461,48 @@ test("a killed install's lock is held while a process its command started still 
         assert.equal(await writes(), written, "nothing the killed install started writes its folder");
     } else {
         assert.ok(runs(building), "the process the command started runs on");
-        await assert.rejects(pinnedToolHome(widget(tools, counter, false), AbortSignal.timeout(2_000)), /another install of it holds its lock/, "and the lock is held while it does");
+        await assert.rejects(pinnedToolHome(widget(tools, counter, false), AbortSignal.timeout(2_000)), /widget 1\.2\.3 isn't installed: a process an earlier install of it started still runs and holds .*\.pdd-kit.widget.1\.2\.3\.running, and this one stopped waiting for it to end\. Run this again once it has ended; `lsof .*1\.2\.3\.running` names it\.$/, "and the next install waits for it");
         await rm(keep);
         await until(() => !runs(building));
     }
     assert.match(await pinnedToolHome(widget(tools, counter, false), signal()), /1\.2\.3$/, "then the next install takes the lock and installs the tool");
     assert.equal(await lines(counter), 2);
+});
+
+test("an install is done only once every process its commands started has ended: a command that leaves a process behind to finish the tool ends with the tool finished, for the install that ran it and the installs that waited for it", async t => {
+    const tools = await online(t);
+    // The command makes the folder pass the widget's check and exits; the process it leaves behind writes `done` later.
+    const script = 'echo x >> "$1"; mkdir bin && echo 1.2.3 > bin/tool && { (sleep 1; echo > done) > /dev/null 2>&1 & }; exit 0';
+    for (const relocatable of [true, false]) {
+        await rm(join(tools, "widget"), { recursive: true, force: true });
+        const counter = join(tools, `installs-${relocatable}`);
+        const results = await Promise.all(Array.from({ length: 4 }, () => printed(installInProcess(tools, counter, relocatable, "now", "", script))));
+        assert.deepEqual(results, Array(4).fill(`${join(tools, "widget", "1.2.3")} finished`), `relocatable: ${relocatable}`);
+        assert.equal(await lines(counter), 1);
+    }
+});
+
+test("an install that waited while another was killed starts only once nothing the killed one started runs: elsewhere than Windows it waits for that to end, and on Windows it ends it", async t => {
+    const tools = await online(t);
+    const counter = join(tools, "installs");
+    const log = join(tools, "log");
+    const checks = join(tools, "checks");
+    // The killed install's command leaves a process behind that writes `a` lines to the log ($4) for three seconds, and
+    // waits for it. The waiting install's command writes `b`, then installs the widget.
+    const writing = 'echo x >> "$1"; (i=0; while [ $i -lt 60 ]; do echo a >> "$4"; sleep 0.05; i=$((i+1)); done) > /dev/null 2>&1 & wait';
+    const holder = installInProcess(tools, counter, false, "now", log, writing);
+    const ended = new Promise(done => holder.on("close", done));
+    t.after(() => holder.kill("SIGKILL"));
+    await until(async () => (await readFile(log, "utf8").catch(() => "")).includes("a\n"));
+    const waiting = printed(installInProcess(tools, counter, false, "now", log, 'echo x >> "$1"; echo b >> "$4"; mkdir bin && echo 1.2.3 > bin/tool && echo > done', checks));
+    // It checked the widget once before it tried the lock, and again while it waits for it.
+    await until(async () => await lines(checks) >= 2);
+    holder.kill("SIGKILL");
+    await ended;
+    assert.equal(await waiting, `${join(tools, "widget", "1.2.3")} finished`);
+    await new Promise(done => setTimeout(done, 500));
+    const written = await readFile(log, "utf8");
+    assert.match(written, /^a\n(a\n)*b\n$/, "nothing the killed install started wrote once the waiting install's command began");
 });
 
 test("of eight installs that find a killed install's lock, one installs the tool once that install's command ends, and the others wait for it and use that copy", async t => {
@@ -472,6 +514,25 @@ test("of eight installs that find a killed install's lock, one installs the tool
     const results = await Promise.all(Array.from({ length: 8 }, () => printed(installInProcess(tools, counter, false))));
     assert.deepEqual(results, Array(8).fill(`${join(tools, "widget", "1.2.3")} finished`), "none ran an install while another did");
     assert.equal(await lines(counter), 2, "the killed install's and one more, from an emptied folder");
+});
+
+test("an install whose lock file is removed while it runs stops before its next step, since another install could then take a new lock beside it", async t => {
+    const tools = await online(t);
+    const counter = join(tools, "installs");
+    const lock = join(tools, ".pdd-kit", "widget", "1.2.3.lock");
+    const removed: PinnedTool = {
+        ...widget(tools, counter, false),
+        install: () => [
+            { argv: ["sh", "-c", 'echo x >> "$1"; rm "$2"', "sh", counter, lock] },
+            { argv: ["sh", "-c", 'echo y >> "$1"', "sh", counter] },
+        ],
+    };
+    await assert.rejects(pinnedToolHome(removed, signal()), (error: unknown) => {
+        assert.ok(error instanceof ToolInstallStop);
+        assert.match(error.message, /^widget 1\.2\.3 isn't installed: its lock file .*1\.2\.3\.lock was removed or replaced while this install ran, so another install may run beside it, and this one stopped\. Run this again\.$/);
+        return true;
+    });
+    assert.equal(await readFile(counter, "utf8"), "x\n", "its next command never ran");
 });
 
 test("installs that take turns many times over never run at once", async t => {
@@ -502,26 +563,38 @@ test("a dotnet build run as pal-csharp's install runs it leaves no process holdi
         install: () => [{ argv: ["sh", "-c", build, "sh", join(project, "app.csproj")] }],
     };
     await pinnedToolHome(built, AbortSignal.timeout(540_000));
-    const lock = join(tools, ".pdd-kit", "built", "1.lock");
+    const locks = [join(tools, ".pdd-kit", "built", "1.lock"), join(tools, ".pdd-kit", "built", "1.running")];
     const holders: string[] = [];
     for (const pid of await readdir("/proc")) {
         if (!/^\d+$/.test(pid)) continue;
         for (const fd of await readdir(join("/proc", pid, "fd")).catch(() => [] as string[])) {
-            if (await readlink(join("/proc", pid, "fd", fd)).catch(() => "") === lock) holders.push(`${pid}: ${(await readFile(join("/proc", pid, "cmdline"), "utf8").catch(() => "")).replaceAll("\0", " ")}`);
+            if (locks.includes(await readlink(join("/proc", pid, "fd", fd)).catch(() => ""))) holders.push(`${pid}: ${(await readFile(join("/proc", pid, "cmdline"), "utf8").catch(() => "")).replaceAll("\0", " ")}`);
         }
     }
     assert.deepEqual(holders, [], "no MSBuild node or compiler server keeps the lock");
 });
 
-test("on Windows, a process that can't be put in an install's job is refused, so the install's gate never lets it start", { skip: process.platform === "win32" ? false : "job objects are Windows'" }, async () => {
+test("on Windows, an install's job is the one every install of the tool opens by its name: a process in it runs on while another install holds it, and ends when one ends it; a process that can't be put in it is refused", { skip: process.platform === "win32" ? false : "job objects are Windows'" }, async () => {
     const native = await loadNativeBinding();
-    const job = native.installJobCreate();
+    const name = `Local\\pdd-kit-test-${process.pid}-${Date.now()}`;
+    const job = native.installJobOpen(name);
+    const other = native.installJobOpen(name);
+    const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60_000)"]);
     try {
         const exited = spawnSync(process.execPath, ["-e", ""]);
         assert.throws(() => native.installJobAssign(job, exited.pid!), /can't (open|put) process/);
         assert.throws(() => native.installJobAssign(job + 1_000_000, process.pid), /there is no install job/);
-    } finally {
+        native.installJobAssign(job, child.pid!);
+        assert.equal(native.installJobActive(other), 1, "the other install sees the process in the job");
         native.installJobClose(job);
+        await new Promise(done => setTimeout(done, 500));
+        assert.equal(native.installJobActive(other), 1, "and holds the job, so it runs on");
+        native.installJobTerminate(other);
+        await until(() => native.installJobActive(other) === 0);
+    } finally {
+        child.kill();
+        native.installJobClose(job);
+        native.installJobClose(other);
     }
 });
 

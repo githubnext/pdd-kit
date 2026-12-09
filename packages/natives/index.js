@@ -773,7 +773,7 @@ if (
   }
 }
 
-const { astGrep, containedClose, containedEdit, containedKind, containedOpen, containedRead, containedWriteNew, installJobAssign, installJobClose, installJobCreate, installLockTry } = nativeBinding
+const { astGrep, containedClose, containedEdit, containedKind, containedOpen, containedRead, containedWriteNew, installJobActive, installJobAssign, installJobClose, installJobOpen, installJobTerminate, installLockTry } = nativeBinding
 export { astGrep }
 export { containedClose }
 export { containedEdit }
@@ -781,8 +781,10 @@ export { containedKind }
 export { containedOpen }
 export { containedRead }
 export { containedWriteNew }
+export { installJobActive }
 export { installJobAssign }
 export { installJobClose }
-export { installJobCreate }
+export { installJobOpen }
+export { installJobTerminate }
 export { installLockTry }
 export const __napiBindingTarget = __napiLoadedBindingTarget

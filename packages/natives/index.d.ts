@@ -121,16 +121,32 @@ export declare function containedRead(folder: number, parts: Array<string>): str
 export declare function containedWriteNew(folder: number, parts: Array<string>, text: string): boolean
 
 /**
+ * How many processes are in the install's job `id`, on Windows: one leaves it once it has exited and no process holds
+ * it any more. 0 elsewhere.
+ */
+export declare function installJobActive(id: number): number
+
+/**
  * Puts process `pid`, a command an install started and holds at its start, in the install's job `id`, on Windows;
  * nothing elsewhere. Throws when it can't, so the command is never let start outside it.
  */
 export declare function installJobAssign(id: number, pid: number): void
 
-/** Closes the install's job `id` on Windows, killing every process still in it; nothing elsewhere. */
+/**
+ * Closes this install's handle of the job `id` on Windows: when no other install holds the job, the system kills
+ * every process still in it. Nothing elsewhere.
+ */
 export declare function installJobClose(id: number): void
 
-/** Makes the job object an install's commands run in, on Windows; 0 elsewhere, where none is needed. */
-export declare function installJobCreate(): number
+/**
+ * Opens the job object named `name` that the commands of an install run in, on Windows, making it when no process
+ * holds it: it lets no process break away, and kills every process in it once no install holds it. 0 elsewhere,
+ * where none is needed.
+ */
+export declare function installJobOpen(name: string): number
+
+/** Ends every process in the install's job `id`, on Windows, without waiting for them to end; nothing elsewhere. */
+export declare function installJobTerminate(id: number): void
 
 /**
  * Takes the exclusive lock on the file Node's descriptor `fd` names, without waiting: whether it took it. False when

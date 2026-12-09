@@ -5,10 +5,12 @@
 //! belongs to the open file, and stays held for as long as any process holds a descriptor of it: the installer passes
 //! its descriptor to each command it runs, so the lock outlives a killed installer for as long as anything the
 //! commands started still runs. On Windows the system releases a `LockFileEx` lock when the process that took it ends,
-//! inherited handles or not; there, [`install_job_create`] makes a job object that every command is put in before it
-//! starts anything ([`install_job_assign`]), which lets no process break away, and kills every process in it when its
-//! one handle closes: when the installer ends, killed or not, so does everything its commands started, as the lock is
-//! released.
+//! inherited handles or not; there, every command is put in a job object before it starts anything
+//! ([`install_job_assign`]), which lets no process break away. The job is named for the lock file, and every install of
+//! that tool and version opens it ([`install_job_open`]) before it tries the lock, and holds it while it waits: the
+//! system kills every process in the job once no install holds it, and the install that takes the lock next ends
+//! what a killed holder's commands started ([`install_job_terminate`]) and waits until none of it runs
+//! ([`install_job_active`]) before it starts anything.
 
 use napi::{Error, Result};
 use napi_derive::napi;
@@ -69,7 +71,8 @@ mod job {
     use napi::{Error, Result};
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
     use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
+        QueryInformationJobObject, SetInformationJobObject, TerminateJobObject, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
     use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SET_QUOTA, PROCESS_TERMINATE};
@@ -78,11 +81,14 @@ mod job {
     static JOBS: Mutex<Option<HashMap<u32, usize>>> = Mutex::new(None);
     static NEXT: AtomicU32 = AtomicU32::new(1);
 
-    pub fn create() -> Result<u32> {
-        // SAFETY: an unnamed job with the default security; its handle is not inheritable.
-        let job: HANDLE = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+    /// Opens the job named `name`, making it when no process holds it.
+    pub fn open(name: &str) -> Result<u32> {
+        let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+        // SAFETY: a named job with the default security, or the one of that name already there; the handle is not
+        // inheritable.
+        let job: HANDLE = unsafe { CreateJobObjectW(std::ptr::null(), wide.as_ptr()) };
         if job.is_null() {
-            return Err(Error::from_reason(format!("can't make a job object: {}", std::io::Error::last_os_error())));
+            return Err(Error::from_reason(format!("can't open the job object {name}: {}", std::io::Error::last_os_error())));
         }
         // SAFETY: a zeroed limit structure is a valid one; only KILL_ON_JOB_CLOSE is set, so no process breaks away.
         let set = unsafe {
@@ -101,18 +107,23 @@ mod job {
         Ok(id)
     }
 
-    pub fn assign(id: u32, pid: u32) -> Result<()> {
+    fn handle(id: u32) -> Result<HANDLE> {
         let jobs = JOBS.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(&job) = jobs.as_ref().and_then(|jobs| jobs.get(&id)) else {
-            return Err(Error::from_reason(format!("there is no install job {id}")));
-        };
+        match jobs.as_ref().and_then(|jobs| jobs.get(&id)) {
+            Some(&job) => Ok(job as HANDLE),
+            None => Err(Error::from_reason(format!("there is no install job {id}"))),
+        }
+    }
+
+    pub fn assign(id: u32, pid: u32) -> Result<()> {
+        let job = handle(id)?;
         // SAFETY: the rights AssignProcessToJobObject needs; the handle is closed below.
         let process = unsafe { OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid) };
         if process.is_null() {
             return Err(Error::from_reason(format!("can't open process {pid} to put it in the install's job: {}", std::io::Error::last_os_error())));
         }
         // SAFETY: both handles are open.
-        let assigned = unsafe { AssignProcessToJobObject(job as HANDLE, process) };
+        let assigned = unsafe { AssignProcessToJobObject(job, process) };
         let error = std::io::Error::last_os_error();
         // SAFETY: the handle opened above.
         unsafe { CloseHandle(process) };
@@ -122,22 +133,65 @@ mod job {
         Ok(())
     }
 
+    /// How many processes are in job `id`: one leaves it once it has exited and no process holds it any more.
+    pub fn active(id: u32) -> Result<u32> {
+        let job = handle(id)?;
+        // SAFETY: a zeroed accounting structure is a valid one to fill, and its size is given.
+        let (read, info) = unsafe {
+            let mut info: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = std::mem::zeroed();
+            let read = QueryInformationJobObject(job, JobObjectBasicAccountingInformation, (&mut info as *mut JOBOBJECT_BASIC_ACCOUNTING_INFORMATION).cast(), std::mem::size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32, std::ptr::null_mut());
+            (read, info)
+        };
+        if read == 0 {
+            return Err(Error::from_reason(format!("can't read the install's job: {}", std::io::Error::last_os_error())));
+        }
+        Ok(info.ActiveProcesses)
+    }
+
+    pub fn terminate(id: u32) -> Result<()> {
+        let job = handle(id)?;
+        // SAFETY: an open job handle.
+        if unsafe { TerminateJobObject(job, 1) } == 0 {
+            return Err(Error::from_reason(format!("can't end the processes of the install's job: {}", std::io::Error::last_os_error())));
+        }
+        Ok(())
+    }
+
     pub fn close(id: u32) {
         let job = JOBS.lock().unwrap_or_else(PoisonError::into_inner).as_mut().and_then(|jobs| jobs.remove(&id));
         if let Some(job) = job {
-            // SAFETY: the job's one handle, closed once: every process still in it is killed.
+            // SAFETY: this install's handle of the job, closed once: when no other install holds the job, every process
+            // still in it is killed.
             unsafe { CloseHandle(job as HANDLE) };
         }
     }
 }
 
-/// Makes the job object an install's commands run in, on Windows; 0 elsewhere, where none is needed.
+/// Opens the job object named `name` that the commands of an install run in, on Windows, making it when no process
+/// holds it: it lets no process break away, and kills every process in it once no install holds it. 0 elsewhere,
+/// where none is needed.
 #[napi]
-pub fn install_job_create() -> Result<u32> {
+pub fn install_job_open(name: String) -> Result<u32> {
     #[cfg(windows)]
-    return job::create();
+    return job::open(&name);
     #[cfg(not(windows))]
-    Ok(0)
+    {
+        let _ = name;
+        Ok(0)
+    }
+}
+
+/// How many processes are in the install's job `id`, on Windows: one leaves it once it has exited and no process holds
+/// it any more. 0 elsewhere.
+#[napi]
+pub fn install_job_active(id: u32) -> Result<u32> {
+    #[cfg(windows)]
+    return job::active(id);
+    #[cfg(not(windows))]
+    {
+        let _ = id;
+        Ok(0)
+    }
 }
 
 /// Puts process `pid`, a command an install started and holds at its start, in the install's job `id`, on Windows;
@@ -153,7 +207,20 @@ pub fn install_job_assign(id: u32, pid: u32) -> Result<()> {
     }
 }
 
-/// Closes the install's job `id` on Windows, killing every process still in it; nothing elsewhere.
+/// Ends every process in the install's job `id`, on Windows, without waiting for them to end; nothing elsewhere.
+#[napi]
+pub fn install_job_terminate(id: u32) -> Result<()> {
+    #[cfg(windows)]
+    return job::terminate(id);
+    #[cfg(not(windows))]
+    {
+        let _ = id;
+        Ok(())
+    }
+}
+
+/// Closes this install's handle of the job `id` on Windows: when no other install holds the job, the system kills
+/// every process still in it. Nothing elsewhere.
 #[napi]
 pub fn install_job_close(id: u32) {
     #[cfg(windows)]
