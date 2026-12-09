@@ -1,9 +1,8 @@
-import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { Node, Project, SyntaxKind, type SourceFile } from "ts-morph";
+import { Node, SyntaxKind, type SourceFile } from "ts-morph";
 
-import { callsTo, checkAllowlist, guardMessage, hit, plantedViolation, repositoryRoot, type GuardRule, type Hit } from "./support/guard.ts";
+import { callsTo, guardRule, hit, plantedViolation, testProject, type GuardRule, type Hit } from "./support/guard.ts";
 
 /**
  * The hermetic-tests class: a test waits for what it expects by the event or state that shows it happened, never for a
@@ -82,25 +81,8 @@ const unguardedStdin: GuardRule = {
   }).map(call => hit(call))),
 };
 
-/** The test sources the rules read: every test file and test helper, without fixtures. */
-let tests: Project | undefined;
-function testSources(): Project {
-  if (tests) return tests;
-  const project = new Project({ tsConfigFilePath: `${repositoryRoot}/tsconfig.json`, skipAddingFilesFromTsConfig: true, compilerOptions: { allowJs: true, checkJs: false, noEmit: true } });
-  for (const pattern of ["tests/**/*.ts", "src/**/*.test.ts", "packages/*/test/**/*.ts", "packages/*/src/**/*.test.ts", "apps/*/test/**/*.ts"]) project.addSourceFilesAtPaths(`${repositoryRoot}/${pattern}`);
-  for (const file of project.getSourceFiles()) if (/\/fixtures\/|\/node_modules\//.test(file.getFilePath())) project.removeSourceFile(file);
-  return (tests = project);
-}
-
 const allowlist = new URL("./hermetic-tests.allow.json", import.meta.url);
-for (const rule of [sleepWaits, elapsedAsserted, unguardedStdin]) {
-  test(`class guard ${rule.id}: ${rule.why}`, t => {
-    const hits = rule.find(testSources());
-    const { problems, allowed } = checkAllowlist(rule.id, hits, allowlist);
-    t.diagnostic(`${rule.id}: ${hits.length} hit(s) in the test sources, ${allowed} allowed`);
-    assert.equal(problems.length, 0, guardMessage(rule, problems, allowlist));
-  });
-}
+for (const rule of [sleepWaits, elapsedAsserted, unguardedStdin]) guardRule(rule, allowlist, testProject);
 
 test("HT-1 finds a promise a timer settles and timers/promises' setTimeout, and not eventually.ts or a timer that settles nothing", () => {
   plantedViolation(sleepWaits, {

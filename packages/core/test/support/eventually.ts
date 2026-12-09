@@ -10,14 +10,26 @@ import { setTimeout as pause } from "node:timers/promises";
  */
 type Waiting = { signal: AbortSignal };
 
-/** `check()`'s first result that holds, checked again after pauses that grow from 1 ms to 50 ms. */
+/**
+ * `check()`'s first result that holds, checked again after pauses that grow from 1 ms to 50 ms. The signal ends the wait
+ * in a check as well as between checks: a check that never settles can't outlast it.
+ */
 export async function eventually<T>(check: () => T | Promise<T>, { signal }: Waiting): Promise<NonNullable<T>> {
   for (let wait = 1; ; wait = Math.min(wait * 2, 50)) {
     signal.throwIfAborted();
-    const result = await check();
+    const result = await untilSettledOrAborted(check(), signal);
     if (result) return result;
     await pause(wait, undefined, { signal });
   }
+}
+
+/** What `work` settles to, or the signal's reason once it aborts first. */
+function untilSettledOrAborted<T>(work: T | Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+    Promise.resolve(work).then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+  });
 }
 
 /** The arguments of the next `name` event `emitter` emits. */

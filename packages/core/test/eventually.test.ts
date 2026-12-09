@@ -33,6 +33,13 @@ test("eventually stops checking once its signal aborts, and rejects with the abo
   assert.equal(checks, after, "no check runs after the abort");
 });
 
+test("eventually ends a check that never settles once its signal aborts", async () => {
+  const stop = new AbortController();
+  const waiting = eventually(() => new Promise<boolean>(() => {}), { signal: stop.signal });
+  setImmediate(() => stop.abort());
+  await assert.rejects(waiting, { name: "AbortError" });
+});
+
 test("untilEvent resolves with the event's arguments, and rejects when its signal aborts first", async t => {
   const emitter = new EventEmitter();
   setImmediate(() => emitter.emit("ready", 1, "two"));
