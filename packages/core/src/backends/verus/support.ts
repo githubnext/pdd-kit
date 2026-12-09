@@ -88,12 +88,16 @@ const physicallyInProject = (project: string, file: string) => {
 /**
  * `crateFolder` for a command that runs in the crate, such as the runner commands `pdd-kit tool verus knowledge` prints:
  * a unit whose Rust is outside the project, by name or through a link to a folder elsewhere, stops with
- * `outsideProject`'s reason, since no crate of the project holds it, and the project root isn't its crate.
+ * `outsideProject`'s reason, since no crate of the project holds it, and the project root isn't its crate. So does one
+ * whose crate folder is elsewhere through a link, though the file itself leads back into the project: a command runs
+ * only in a folder of the project.
  */
 export function commandCrate(unit: Pick<Unit, "files">, project = process.cwd()): string {
   const file = unit.files.find(entry => entry.endsWith(".rs"));
   if (file !== undefined && (inProject(project, file) === undefined || !physicallyInProject(project, file))) throw new Error(outsideProject(file, resolve(project)));
-  return crateFolder(unit, project);
+  const folder = crateFolder(unit, project);
+  if (file !== undefined && !physicallyInProject(project, folder)) throw new Error(`${file} is in the crate ${folder}, which leads outside the project at ${resolve(project)} through a link, so its commands don't run there: run this in the project's folder, or name a file of a crate inside it`);
+  return folder;
 }
 
 /** Plain `cargo build` erases ghost code, so the crate's own build is the code with its annotations erased. */

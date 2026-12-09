@@ -730,6 +730,17 @@ test("a unit's crate is the nearest folder above its first .rs file with a [pack
         assert.equal(crateFolder({ files: ["vendor/src/lib.rs"] }, dir), "vendor");
         assert.throws(() => commandCrate({ files: ["vendor/src/lib.rs"] }, dir), { message: `vendor/src/lib.rs is outside the project at ${dir}, so the crate it's in can't be named: run this in the project's folder, or name a file inside it` });
         assert.throws(() => commandCrate({ files: ["vendor/src/planned/new.rs"] }, dir), /is outside the project/, "a file a plan will create there too");
+        // The crate elsewhere through the link, and its source folder a link back into the project: the file is the
+        // project's, and its crate isn't, so a command doesn't run there.
+        const linked = await mkdtemp(join(tmpdir(), "pdd-kit-crate-linked-"));
+        t.after(() => rm(linked, { recursive: true, force: true }));
+        await mkdir(join(dir, "kept-source"), { recursive: true });
+        await writeFile(join(dir, "kept-source", "lib.rs"), "fn f() {}\n");
+        await writeFile(join(linked, "Cargo.toml"), "[package]\nname = \"linked\"\n");
+        await symlink(join(dir, "kept-source"), join(linked, "src"));
+        await symlink(linked, join(dir, "linked"));
+        assert.equal(crateFolder({ files: ["linked/src/lib.rs"] }, dir), "linked");
+        assert.throws(() => commandCrate({ files: ["linked/src/lib.rs"] }, dir), { message: `linked/src/lib.rs is in the crate linked, which leads outside the project at ${dir} through a link, so its commands don't run there: run this in the project's folder, or name a file of a crate inside it` });
     }
     if (process.platform === "win32") {
         // A drive Windows doesn't have can't be resolved at all: the file is outside, and nothing throws but the reason.
