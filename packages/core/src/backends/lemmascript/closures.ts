@@ -108,14 +108,21 @@ type Scope = { ts: unknown; root: string; aliases: Awaited<ReturnType<typeof tsc
  * Why the TypeScript in `file` has a closure that captures what it may not, or a function that uses module-scope
  * state, one plain sentence for each closure or function and name, or nothing when it has none. Its imports are read
  * inside `root` (the file's folder when none is given), and `unit` names the files the unit itself verifies. The
- * TypeScript is read with the compiler of the lsc on PATH, the pinned one, which parses it as lsc does.
+ * TypeScript is read with the compiler of the lsc on PATH, the pinned one, which parses it as lsc does. When that
+ * compiler can't be loaded, or fails on a file, the file is refused as unreadable.
  */
 export async function closureProblems(file: string, signal: AbortSignal, where: { root?: string; unit?: readonly string[] } = {}): Promise<ClosureProblem[]> {
   const morph = lscMorph(process.env);
   if (typeof morph === "string") return [{ kind: "unreadable", line: 1, detail: `can't be read for what its closures capture and its functions use, since the TypeScript compiler of the pinned lsc can't be loaded: ${morph}` }];
-  const root = resolve(where.root ?? dirname(file));
-  const scope: Scope = { ts: morph.ts, root, aliases: await tsconfigAliases(root), unit: new Set((where.unit ?? []).map(path => resolve(root, path))), signal, read: new Map(), reading: new Set() };
-  const analysis = await analyze(resolve(file), scope);
+  let analysis: Analysis | Unreadable;
+  try {
+    const root = resolve(where.root ?? dirname(file));
+    const scope: Scope = { ts: morph.ts, root, aliases: await tsconfigAliases(root), unit: new Set((where.unit ?? []).map(path => resolve(root, path))), signal, read: new Map(), reading: new Set() };
+    analysis = await analyze(resolve(file), scope);
+  } catch (error) {
+    if (signal.aborted) throw error;
+    return [{ kind: "unreadable", line: 1, detail: `can't be read for what its closures capture and its functions use, since the TypeScript compiler of the pinned lsc failed on it: ${error instanceof Error ? error.message : String(error)}` }];
+  }
   if (analysis instanceof Unreadable) {
     const what = analysis.parse ? `can't be read whole by the TypeScript grammar (${analysis.reason}, from line ${analysis.line})` : `holds ${analysis.reason}, on line ${analysis.line}`;
     return [{ kind: "unreadable", line: analysis.line, detail: `${what}, so what its closures capture and its functions use can't be checked` }];

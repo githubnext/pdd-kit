@@ -670,6 +670,34 @@ test("an import is allowed when a file of the repository exports it as a statele
     assert.deepEqual(await problems(importsRefused["a helper whose contract the unit doesn't prove"]![0], ["src/lib/helpers.ts"]), [], "the unit proves the contract of a helper in one of its own files");
 });
 
+test("the closure check refuses the file, and throws nothing, when the pinned lsc's TypeScript compiler doesn't load or fails on the file", { skip: process.platform === "win32" ? "npm installs a shim, not a link, on Windows, so no lsc is tied to its package there" : false }, async t => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "pdd-kit-closures-compiler-")));
+    const path = process.env.PATH;
+    t.after(async () => {
+        process.env.PATH = path;
+        await rm(root, { recursive: true, force: true });
+    });
+    const file = join(root, "unit.ts");
+    await writeFile(file, refused["a let nothing reassigns"]!);
+    /** The lsc at the pin installed as npm installs it, in `folder`, with `morph` as the ts-morph beside it. */
+    const install = async (folder: string, morph: string) => {
+        const pkg = join(root, folder, "node_modules", "lemmascript");
+        await mkdir(join(pkg, "tools", "dist"), { recursive: true });
+        await writeFile(join(pkg, "package.json"), JSON.stringify({ name: "lemmascript", version: lscPin.version, bin: { lsc: "tools/dist/lsc.js" } }));
+        await writeFile(join(pkg, "tools", "dist", "lsc.js"), "#!/usr/bin/env node\n", { mode: 0o755 });
+        await mkdir(join(root, folder, "node_modules", "ts-morph"), { recursive: true });
+        await writeFile(join(root, folder, "node_modules", "ts-morph", "index.js"), morph);
+        await mkdir(join(root, folder, "bin"));
+        await symlink(join(pkg, "tools", "dist", "lsc.js"), join(root, folder, "bin", "lsc"));
+        process.env.PATH = join(root, folder, "bin");
+    };
+    await install("broken", "throw new Error(\"compiler could not load\");\n");
+    assert.deepEqual(await closureProblems(file, signal()), [{ kind: "unreadable", line: 1, detail: `can't be read for what its closures capture and its functions use, since the TypeScript compiler of the pinned lsc can't be loaded: the ts-morph of the lsc on PATH, ${join(root, "broken", "node_modules", "ts-morph", "index.js")}, doesn't load: compiler could not load` }], "a compiler that throws as it loads");
+    const checkout = createRequire(import.meta.url).resolve("ts-morph");
+    await install("failing", `const morph = require(${JSON.stringify(checkout)});\nmodule.exports = { ...morph, ts: { ...morph.ts, createSourceFile() { throw new Error("the parser broke"); } } };\n`);
+    assert.deepEqual(await closureProblems(file, signal()), [{ kind: "unreadable", line: 1, detail: "can't be read for what its closures capture and its functions use, since the TypeScript compiler of the pinned lsc failed on it: the parser broke" }], "a compiler that throws on the file");
+});
+
 test("an import from a package is taken when the file states its contract beside it, an //@ extern on a function declaration, which lsc turns into an axiom; a mention no contract names is still refused", async t => {
     // The check reads TypeScript with the compiler of the lsc on PATH: the fake one carries this checkout's ts-morph.
     t.after(await fakeTools());

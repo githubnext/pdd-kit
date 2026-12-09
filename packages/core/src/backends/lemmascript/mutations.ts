@@ -77,7 +77,11 @@ export function lscMorph(env: NodeJS.ProcessEnv): Morph | string {
   }
   const inside = relative(install, found);
   if (inside === "" || inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside)) return `the lsc on PATH would load ts-morph from ${found}, outside its own install, ${install}`;
-  return load("ts-morph") as Morph;
+  try {
+    return load("ts-morph") as Morph;
+  } catch (error) {
+    return `the ts-morph of the lsc on PATH, ${found}, doesn't load: ${error instanceof Error ? error.message : String(error)}`;
+  }
 }
 
 /** Why one problem is refused, beginning with its function. */
