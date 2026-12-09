@@ -301,7 +301,7 @@ export function refutePurgeRejectsOtherLayout(): boolean {
   return isMarkFor("{\"tool\":\"verus\", \"version\":\"0.9\",\"id\":\"4e5f\"}\n", "verus", "0.9");
 }
 
-// pdd_spot: a tool folder named with a tab has no mark --purge accepts, even its own line.
+// pdd_spot: isMarkFor accepts no mark for a tool folder named with a tab, even its own line.
 //@ ensures \result === false
 export function spotPurgeRejectsTabName(): boolean {
   return isMarkFor("{\"tool\":\"ve\trus\",\"version\":\"0.9\",\"id\":\"4e5f\"}\n", "ve\trus", "0.9");
@@ -314,7 +314,7 @@ export function refutePurgeRejectsTabName(): boolean {
   return isMarkFor("{\"tool\":\"ve\trus\",\"version\":\"0.9\",\"id\":\"4e5f\"}\n", "ve\trus", "0.9");
 }
 
-// pdd_spot: a version that starts with a quote has no mark --purge accepts, even its own line.
+// pdd_spot: isMarkFor accepts no mark for a version that starts with a quote, even its own line.
 //@ ensures \result === false
 export function spotPurgeRejectsQuotedVersion(): boolean {
   return isMarkFor("{\"tool\":\"verus\",\"version\":\"\"1\",\"id\":\"4e5f\"}\n", "verus", "\"1");
@@ -327,7 +327,7 @@ export function refutePurgeRejectsQuotedVersion(): boolean {
   return isMarkFor("{\"tool\":\"verus\",\"version\":\"\"1\",\"id\":\"4e5f\"}\n", "verus", "\"1");
 }
 
-// pdd_spot: a tool name that starts with a quote has no mark --purge accepts, even its own line.
+// pdd_spot: isMarkFor accepts no mark for a tool name that starts with a quote, even its own line.
 //@ ensures \result === false
 export function spotPurgeRejectsQuotedTool(): boolean {
   return isMarkFor("{\"tool\":\"\"v\",\"version\":\"0.9\",\"id\":\"4e5f\"}\n", "\"v", "0.9");
