@@ -59,5 +59,5 @@ The copies follow these rules:
 
 - Node.js 24.20 or later runs the TypeScript files directly, with type stripping. There is no TypeScript build.
 - npm workspaces hold `apps/*` and `packages/*`. `npm ci` installs them all.
-- In a checkout, `npm run build:native` builds the native module, with Rust and a C compiler. `npm run ensure --workspace @githubnext/pdd-kit-natives` prints nothing and exits `0` when the module loads. Release archives include the built module.
+- In a checkout, `npm run build:native` builds the native module, with Rust and a C compiler. `npm run ensure --workspace @githubnext/pdd-kit-natives` checks that the module loads (see [Build it from source](../../packages/natives/README.md#build-it-from-source)). Release archives include the built module.
 - A backend is its folder under `packages/core/src/backends/`, an import and an entry in `registry.ts`. To add one, see [Add a backend](backends.md#add-a-backend).

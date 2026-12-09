@@ -24,7 +24,7 @@ To check that the module loads, and build it only when none loads on this host, 
 npm run ensure --workspace @githubnext/pdd-kit-natives
 ```
 
-It prints nothing and exits `0` when a module loads. If the build fails, it exits `1` with the build error. To skip the build, set `PDD_KIT_SKIP_NATIVE_BUILD=1`.
+It prints `PDD Kit's native module loads.` and exits `0` when a module loads. When the module is older than its Rust sources, it says so and names the rebuild command. When it builds the module, it prints `PDD Kit's native module is built.` If the build fails, it exits `1` with the build error. To skip the build, set `PDD_KIT_SKIP_NATIVE_BUILD=1`.
 
 ## Test the module
 

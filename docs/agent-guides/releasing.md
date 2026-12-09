@@ -34,13 +34,16 @@ This guide is for maintainers who publish a release: one archive per platform, S
 
 1. Commit the change, push the branch, and merge it into `main` through a pull request, such as `chore(release): VERSION`.
 
-1. Tag the merged commit on `main`, and push the tag:
+1. Tag the version pull request's merge commit, and push the tag:
 
    ```bash
-   git switch main && git pull
-   git tag vVERSION
+   git fetch origin
+   git show MERGE_SHA:package.json | grep '"version"'   # must show VERSION
+   git tag vVERSION MERGE_SHA
    git push origin vVERSION
    ```
+
+   Replace `MERGE_SHA` with the merge commit that the pull request shows, or that `gh pr view NUMBER -R githubnext/pdd-kit --json mergeCommit -q .mergeCommit.oid` prints. Tag that commit, not the tip of `main`: another pull request can merge first, and a pushed tag cannot move.
 
 1. Follow the run under **Actions** > **release**. When it passes, the release page, `https://github.com/githubnext/pdd-kit/releases/tag/vVERSION`, lists the five archives and `SHA256SUMS`. `gh release view vVERSION -R githubnext/pdd-kit` shows the same.
 

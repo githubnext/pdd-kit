@@ -26,7 +26,7 @@ git clone https://github.com/githubnext/pdd-kit.git
 cd pdd-kit
 npm ci                                                 # the dependencies of every workspace in apps/ and packages/
 npm run build:native                                   # builds the native module; it takes a few minutes
-npm run ensure --workspace @githubnext/pdd-kit-natives # prints nothing and exits 0 when the module loads
+npm run ensure --workspace @githubnext/pdd-kit-natives # prints "PDD Kit's native module loads."
 ```
 
 `npm ci` does not build the native module. Run `npm run build:native` again after you pull a change to `packages/natives/`. Node.js runs the TypeScript files directly, so nothing else needs a build.
@@ -117,14 +117,21 @@ A pull request runs these checks:
 | Check | What it runs | Run it locally |
 | --- | --- | --- |
 | `test (ubuntu-latest)` | `npm ci`, the native build, the type check, ShellCheck and `npm test`, then an install of the newest release | The commands in [Run the tests](#run-the-tests) |
-| `install (macos-latest)` | The tests of `scripts/install.sh` under macOS's bash 3.2, an install of the newest release, and the tests of the Atomic and Pi integrations | On macOS: `node --test --test-force-exit tests/install.test.ts apps/atomic-extension/test/extension.test.ts apps/pi-extension/test/extension.test.ts` |
-| `install (windows-latest)` | The Windows tests of `scripts/install.ps1`, `scripts/install.cmd`, `pdd-kit setup` and the plugins' start scripts, an install of the newest release, and the tests of the Atomic and Pi integrations | On Windows, in Git Bash or PowerShell, after `npm ci`: `node --test --test-force-exit tests/install-windows.test.ts packages/setup/test/setup-windows.test.ts tests/plugins.test.ts apps/atomic-extension/test/extension.test.ts apps/pi-extension/test/extension.test.ts` |
+| `install (macos-latest)` | The tests of `scripts/install.sh` under macOS's bash 3.2, an install of the newest release, and the tests of the Atomic and Pi integrations | On macOS: `node --test --test-force-exit tests/install.test.ts`, then the Atomic and Pi tests as the next paragraph shows |
+| `install (windows-latest)` | The Windows tests of `scripts/install.ps1`, `scripts/install.cmd`, `pdd-kit setup` and the plugins' start scripts, an install of the newest release, and the tests of the Atomic and Pi integrations | The installer and setup tests run only in CI, because `install.ps1` changes the user's `PATH` in the registry. Read their output in the job's log. On Windows: `node --test --test-force-exit tests/plugins.test.ts`, then the Atomic and Pi tests as the next paragraph shows |
 | `Analyze (LANGUAGE)` | CodeQL code scanning of `actions`, `csharp`, `javascript-typescript` or `rust` code | Open the alert on the pull request, or under **Security** > **Code scanning**, and fix the code it names |
 | `dependency review` | Fails when the pull request adds a dependency with a known vulnerability of moderate severity or higher | Read the summary comment on the pull request, then update or remove that dependency |
 | `build PLATFORM`, `install OS` and the other `release` jobs | The release build, on a pull request that changes release files | See [Test a release without publishing](docs/agent-guides/releasing.md#test-a-release-without-publishing) |
 | `source install (…)` | An install from source with this checkout's installer, on a pull request that changes the installers or the native module | `PDD_KIT_SOURCE_TEST=sh node --test --test-force-exit tests/source-install.test.ts`, with `gh` signed in (it takes minutes) |
 
 The install of the newest release downloads the latest published release, and installs it with this checkout's installer.
+
+The install jobs do not build the native module, so they skip the Atomic and Pi tests' `ast_grep` search. To run those tests as CI does, run:
+
+```bash
+npm ci
+node --test --test-force-exit --test-skip-pattern="^ast_grep finds" apps/atomic-extension/test/extension.test.ts apps/pi-extension/test/extension.test.ts
+```
 
 </details>
 
