@@ -446,14 +446,15 @@ test("the pinned F* release checksums are the ones the release's files have", ()
 });
 
 test("F*'s JSON output reads as lines: verified modules, errors, the escape hatches it reports, and what it can't see", () => {
-    const message = (level: string, number: number, text: string, line: number) => JSON.stringify({ msg: [text], level, number, range: { use: { file_name: "out/M.fst", start_pos: { line, col: 0 } } } });
+    const place = (line: number) => ({ file_name: "out/M.fst", start_pos: { line, col: 0 }, end_pos: { line, col: 0 } });
+    const message = (level: string, number: number, text: string, line: number) => JSON.stringify({ msg: [text], level, range: { def: place(line), use: place(line) }, number, ctx: [] });
     const output = ["Verified module: M", message("Warning", 335, "Admitting a top-level assumption M.Fact", 57), message("Warning", 296, "Tactics admitted goal", 70), message("Error", 19, "Assertion failed", 66), "{not json"].join("\n");
     assert.deepEqual(describeFStarOutput(output), [
         "F* says: Verified module: M",
         "ASSUMPTION reported (335) out/M.fst:57: Admitting a top-level assumption M.Fact",
         "ADMITTED GOAL reported (296) out/M.fst:70: Tactics admitted goal",
         "ERROR 19 out/M.fst:66: Assertion failed",
-        "1 line(s) F* printed that start like a JSON message and aren't one; read the raw output",
+        "1 line(s) F* printed that pdd-kit can't read; read the raw output",
     ]);
     assert.equal(readFStarMessages(output).messages.length, 3);
     assert.deepEqual(fstarEnvironmentNotes({ OTHERFLAGS: "--admit_smt_queries true", PATH: "/bin", Z3_TPTP_DUMP_SMT2: "x", LD_PRELOAD: "evil.so", HOME: "/h" }), ["OTHERFLAGS=--admit_smt_queries true", "Z3_TPTP_DUMP_SMT2=x", "LD_PRELOAD=evil.so"]);
@@ -842,5 +843,55 @@ test("real PAL and F*: prove and the CI step end with the trust gate, which fail
         assert.equal(result.code, probe.passes ? 0 : 1, `${probe.name}:\n${account}`);
         for (const expected of probe.expect) assert.match(account, expected, probe.name);
         assert.doesNotMatch(account, /^ESCAPE .*Palow_/m, `${probe.name}: PAL's own target facts are never a finding`);
+    }
+});
+
+test("real PAL and F*: a compilation database whose command names a C file relative to its folder, of which PAL keeps nothing, fails prove and the CI step whether the body is right or wrong; named by its absolute path, a wrong body fails and a right one passes", { skip: realPal, timeout: 1_800_000 }, async t => {
+    const root = await mkdtemp(join(tmpdir(), "pdd-kit-real-pal-database-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const env = { ...process.env, PATH: `${await pddKitShim()}${delimiter}${process.env.PATH ?? ""}` };
+    const pal = await readFile(join(process.env.PDD_KIT_PAL_HOME!, "test", "pal.h"), "utf8");
+    // "file" relative to "directory" is the format's own; what PAL goes by is how the command's arguments name the source.
+    const spellings = { relative: ["../", "../"], "relative file, absolute argument": ["../", "/"], absolute: ["/", "/"] } as const;
+    const run = async (name: string, spelled: keyof typeof spellings, body: string, ci = false) => {
+        const project = join(root, name);
+        const files: Record<string, string> = {
+            "include/pal.h": pal,
+            "include/ring.h": "#include \"pal.h\"\n#include <stdint.h>\nint32_t inc(int32_t x)\n  _requires(x < 100)\n  _ensures(return > x && return <= x + 1);\n",
+            "src/ring.c": `#include "ring.h"\nint32_t inc(int32_t x) { return ${body}; }\n`,
+            "tests/ring_spots.c": "#include <assert.h>\n#include \"ring.h\"\n\n// pdd_spot: incrementing 3 gives 4.\nvoid spot_inc_three(void) {\n    int32_t r = inc(3);\n    assert(r == 4);\n}\n",
+        };
+        for (const [path, text] of Object.entries(files)) {
+            await mkdir(join(project, path, ".."), { recursive: true });
+            await writeFile(join(project, path), text);
+        }
+        await mkdir(join(project, "build"));
+        const [file, argument] = spellings[spelled];
+        const at = (prefix: string, path: string) => prefix === "/" ? join(project, path) : `${prefix}${path}`;
+        await writeFile(join(project, "compile_commands.json"), JSON.stringify(["src/ring.c", "tests/ring_spots.c"].map(source => ({
+            directory: join(project, "build"), file: at(file, source), arguments: ["cc", "-I../include", "-std=c17", "-c", at(argument, source), "-o", "x.o"],
+        }))));
+        await writeTrustGate(join(project, ".github", "pdd-kit"), "pulse-c");
+        execFileSync("git", ["init", "-q", project]);
+        execFileSync("git", ["add", "-A"], { cwd: project });
+        const command = ci ? pulse.ci.steps[0]!.run : pulse.commands.prove(unit("Ring", "src/ring.c"));
+        const result = await execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd: project, env, maxBuffer: 1 << 26 }).then(ran => ({ code: 0, out: `${ran.stdout}${ran.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
+        return { code: result.code, out: result.out.split("\n").filter(line => !line.startsWith("{")).join("\n") };
+    };
+    const refused = /^PAL {8}src\/ring\.c {2}compile_commands\.json's command for it names it \.\.\/src\/ring\.c, and PAL translates none of a file its command names any other way than as the absolute path PAL is given/m;
+    for (const [name, body, ci] of [["relative-wrong", "x + 5", false], ["relative-right", "x + 1", false], ["relative-ci", "x + 1", true]] as const) {
+        const result = await run(name, "relative", body, ci);
+        assert.equal(result.code, 1, `${name}:\n${result.out}`);
+        assert.match(result.out, refused, name);
+        assert.doesNotMatch(result.out, /^trust account: justified$/m, name);
+    }
+    for (const spelled of ["relative file, absolute argument", "absolute"] as const) {
+        const wrong = await run(`${spelled}-wrong`.replace(/\W+/g, "-"), spelled, "x + 5");
+        assert.equal(wrong.code, 1, `${spelled}, x + 5:\n${wrong.out}`);
+        assert.match(wrong.out, /Func_inc/, "F* fails the body PAL translated");
+        const right = await run(`${spelled}-right`.replace(/\W+/g, "-"), spelled, "x + 1");
+        assert.equal(right.code, 0, `${spelled}, x + 1:\n${right.out}`);
+        assert.match(right.out, /^trust account: justified$/m);
+        assert.doesNotMatch(right.out, /^PAL /m);
     }
 });

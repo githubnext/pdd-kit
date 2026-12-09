@@ -50,3 +50,8 @@ lean_lib AstGrepPaging where
 lean_lib PathRules where
   srcDir := "src"
   roots := #[`«path-rules.types», `«path-rules.def», `«path-rules.spec», `«path-rules.proof», `«path-rules.test.def»]
+
+-- src/process-stat-rules.ts and its tests
+lean_lib ProcessStatRules where
+  srcDir := "src"
+  roots := #[`«process-stat-rules.types», `«process-stat-rules.def», `«process-stat-rules.spec», `«process-stat-rules.proof», `«process-stat-rules.test.def»]
