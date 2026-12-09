@@ -42,6 +42,29 @@ export const palcsSdkPin = { tool: "dotnet-sdk", version: "10.0.405", source: "h
 /** The global.json pdd-kit writes in each .NET project of its own: `palcsSdkPin`'s SDK, and no other. */
 export const sdkGlobalJson = `${JSON.stringify({ sdk: { version: palcsSdkPin.version, rollForward: "disable" } })}\n`;
 
+/** Where pdd-setup and CI install the pinned SDK, as a shell word: its own folder in pdd-kit's tools folder, one per tool and version. */
+export const dotnetSdkFolder = `"\${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/${palcsSdkPin.tool}/${palcsSdkPin.version}"`;
+
+/** A line `dotnet --list-sdks` prints for the pinned SDK, as a grep pattern. */
+const pinnedSdkListed = `'^${palcsSdkPin.version.replaceAll(".", "\\.")} '`;
+
+/**
+ * Shell lines that set `dotnet` to the program pdd-kit's own .NET builds run: the pinned folder's, when it lists the
+ * pinned SDK, with DOTNET_ROOT on that folder and no telemetry or first-run setup, so no other installation's SDKs or
+ * workloads mix in; else `dotnet` from PATH, whose SDK the build's global.json then checks.
+ */
+const pinnedDotnetLines = [
+    `sdk=${dotnetSdkFolder}`,
+    'case "$sdk" in (/*) ;; (*) sdk="$PWD/$sdk";; esac',
+    `if "$sdk/dotnet" --list-sdks 2>/dev/null | grep -q ${pinnedSdkListed}; then`,
+    '    dotnet="$sdk/dotnet"',
+    '    DOTNET_ROOT="$sdk" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1',
+    "    export DOTNET_ROOT DOTNET_CLI_TELEMETRY_OPTOUT DOTNET_SKIP_FIRST_TIME_EXPERIENCE",
+    "else",
+    "    dotnet=dotnet",
+    "fi",
+];
+
 /**
  * The lines that stop pal-csharp's install first, before it downloads anything, on a machine its Z3 has no build for
  * (see palcsFStar), such as a Linux whose C library is musl.
@@ -77,17 +100,21 @@ export const pins: readonly ToolPin[] = [
 /**
  * The .NET SDK pdd-kit pins (`palcsSdkPin`), for setup and CI alike, through Microsoft's install script when that exact
  * SDK isn't installed: the first of pal-csharp's installs, so on a machine its Z3 has no build for it stops first (see
- * palcsGuard).
+ * palcsGuard). It goes into its own folder in pdd-kit's tools folder (`dotnetSdkFolder`), where palcs's build and
+ * pdd-kit's own .NET projects take it from, never onto PATH: a system dotnet without it can stay first there.
  */
 export const dotnetInstall: Command = {
     argv: [posixSh, "-c", [
         ...palcsGuard,
         ...absolutePathLines,
-        `command dotnet --list-sdks 2>/dev/null | grep -q '^${palcsSdkPin.version.replaceAll(".", "\\.")} ' && exit 0`,
+        `sdk=${dotnetSdkFolder}`,
+        'case "$sdk" in (/*) ;; (*) sdk="$PWD/$sdk";; esac',
+        `"$sdk/dotnet" --list-sdks 2>/dev/null | grep -q ${pinnedSdkListed} && exit 0`,
+        `command dotnet --list-sdks 2>/dev/null | grep -q ${pinnedSdkListed} && exit 0`,
         // Microsoft's script, in a file of this run's own, asked for the pinned SDK and no other.
         'script="$(mktemp)"',
         `trap 'rm -f "$script"' EXIT`,
-        `curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$script" && bash "$script" --version ${palcsSdkPin.version}`,
+        `curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$script" && bash "$script" --version ${palcsSdkPin.version} --install-dir "$sdk" --no-path`,
     ].join("\n")],
 };
 
@@ -123,10 +150,12 @@ export const palcsInstall: Command = {
         // change its hash.
         // FSTAR_OPAM_DEPS=1 has pal-csharp's script install F*'s own opam dependencies (memtrace and the rest) first.
         'FSTAR_OPAM_DEPS=1 OPAMCONFIRMLEVEL=unsafe-yes GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 make -C "$d" tools',
-        // palcs builds with the pinned SDK alone: its global.json in the checkout, read from there.
+        // palcs builds with the pinned SDK alone: its global.json in the checkout, read from there, by the pinned folder's
+        // dotnet when it has that SDK.
         `printf '%s\\n' '${sdkGlobalJson.trim()}' > "$d/global.json"`,
+        ...pinnedDotnetLines,
         // `command` runs the dotnet program itself, never a shell function of that name.
-        '(cd "$d" && command dotnet build Pal.slnx)',
+        '(cd "$d" && command "$dotnet" build Pal.slnx)',
         'make -C "$d" lib',
     ].join("\n")],
 };

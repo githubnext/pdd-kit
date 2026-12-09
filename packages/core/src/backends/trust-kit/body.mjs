@@ -3724,6 +3724,16 @@ async function palTrust(options) {
 return { palIrFile, irDeclarations, palTrust };
 })();
 
+// backends/tools-home.ts
+const module_backends_tools_home = (() => {
+/**
+ * Where pdd-kit keeps the backends' tools it installs, one folder per tool and version, shared by every project and run
+ * on the machine: PDD_KIT_TOOLS_HOME, else ~/.pdd-kit/tools.
+ */
+const toolsHome = (env = process.env) => env.PDD_KIT_TOOLS_HOME?.trim() || join(homedir(), ".pdd-kit", "tools");
+return { toolsHome };
+})();
+
 // backends/sh.ts
 const module_backends_sh = (() => {
 const { qualified, windowsPathFolders } = module_backends_path_program;
@@ -3811,6 +3821,26 @@ const palcsFStar = {
 const palcsSdkPin = { tool: "dotnet-sdk", version: "10.0.405", source: "https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json" };
 /** The global.json pdd-kit writes in each .NET project of its own: `palcsSdkPin`'s SDK, and no other. */
 const sdkGlobalJson = `${JSON.stringify({ sdk: { version: palcsSdkPin.version, rollForward: "disable" } })}\n`;
+/** Where pdd-setup and CI install the pinned SDK, as a shell word: its own folder in pdd-kit's tools folder, one per tool and version. */
+const dotnetSdkFolder = `"\${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/${palcsSdkPin.tool}/${palcsSdkPin.version}"`;
+/** A line `dotnet --list-sdks` prints for the pinned SDK, as a grep pattern. */
+const pinnedSdkListed = `'^${palcsSdkPin.version.replaceAll(".", "\\.")} '`;
+/**
+ * Shell lines that set `dotnet` to the program pdd-kit's own .NET builds run: the pinned folder's, when it lists the
+ * pinned SDK, with DOTNET_ROOT on that folder and no telemetry or first-run setup, so no other installation's SDKs or
+ * workloads mix in; else `dotnet` from PATH, whose SDK the build's global.json then checks.
+ */
+const pinnedDotnetLines = [
+    `sdk=${dotnetSdkFolder}`,
+    'case "$sdk" in (/*) ;; (*) sdk="$PWD/$sdk";; esac',
+    `if "$sdk/dotnet" --list-sdks 2>/dev/null | grep -q ${pinnedSdkListed}; then`,
+    '    dotnet="$sdk/dotnet"',
+    '    DOTNET_ROOT="$sdk" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1',
+    "    export DOTNET_ROOT DOTNET_CLI_TELEMETRY_OPTOUT DOTNET_SKIP_FIRST_TIME_EXPERIENCE",
+    "else",
+    "    dotnet=dotnet",
+    "fi",
+];
 /**
  * The lines that stop pal-csharp's install first, before it downloads anything, on a machine its Z3 has no build for
  * (see palcsFStar), such as a Linux whose C library is musl.
@@ -3841,17 +3871,21 @@ const pins = [
 /**
  * The .NET SDK pdd-kit pins (`palcsSdkPin`), for setup and CI alike, through Microsoft's install script when that exact
  * SDK isn't installed: the first of pal-csharp's installs, so on a machine its Z3 has no build for it stops first (see
- * palcsGuard).
+ * palcsGuard). It goes into its own folder in pdd-kit's tools folder (`dotnetSdkFolder`), where palcs's build and
+ * pdd-kit's own .NET projects take it from, never onto PATH: a system dotnet without it can stay first there.
  */
 const dotnetInstall = {
     argv: [posixSh, "-c", [
             ...palcsGuard,
             ...absolutePathLines,
-            `command dotnet --list-sdks 2>/dev/null | grep -q '^${palcsSdkPin.version.replaceAll(".", "\\.")} ' && exit 0`,
+            `sdk=${dotnetSdkFolder}`,
+            'case "$sdk" in (/*) ;; (*) sdk="$PWD/$sdk";; esac',
+            `"$sdk/dotnet" --list-sdks 2>/dev/null | grep -q ${pinnedSdkListed} && exit 0`,
+            `command dotnet --list-sdks 2>/dev/null | grep -q ${pinnedSdkListed} && exit 0`,
             // Microsoft's script, in a file of this run's own, asked for the pinned SDK and no other.
             'script="$(mktemp)"',
             `trap 'rm -f "$script"' EXIT`,
-            `curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$script" && bash "$script" --version ${palcsSdkPin.version}`,
+            `curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$script" && bash "$script" --version ${palcsSdkPin.version} --install-dir "$sdk" --no-path`,
         ].join("\n")],
 };
 /** opam, a switch with OCaml 5.3.0, and the packages pal-csharp's CI installs before its F* source build. */
@@ -3885,10 +3919,12 @@ const palcsInstall = {
             // change its hash.
             // FSTAR_OPAM_DEPS=1 has pal-csharp's script install F*'s own opam dependencies (memtrace and the rest) first.
             'FSTAR_OPAM_DEPS=1 OPAMCONFIRMLEVEL=unsafe-yes GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 make -C "$d" tools',
-            // palcs builds with the pinned SDK alone: its global.json in the checkout, read from there.
+            // palcs builds with the pinned SDK alone: its global.json in the checkout, read from there, by the pinned folder's
+            // dotnet when it has that SDK.
             `printf '%s\\n' '${sdkGlobalJson.trim()}' > "$d/global.json"`,
+            ...pinnedDotnetLines,
             // `command` runs the dotnet program itself, never a shell function of that name.
-            '(cd "$d" && command dotnet build Pal.slnx)',
+            '(cd "$d" && command "$dotnet" build Pal.slnx)',
             'make -C "$d" lib',
         ].join("\n")],
 };
@@ -3904,16 +3940,27 @@ const palcsSmoke = {
             `for f in "$w"/out/*.fsti "$w"/out/*.fst; do [ -e "$f" ] || continue; "$d/tools/fstar/bin/fstar.exe" --cache_checked_modules --cache_dir "$w/cache" --already_cached Prims,FStar,Pulse,Pulse.Main,Pulse.Nolib,Pulse.Class,Pulse.Lib,PulseCore --include "$d/pulse" --include "$d/pulse/_cache" --include "$w/out" "$f"; done`,
         ].join("\n")],
 };
-return { palcsPin, palcsFStar, palcsSdkPin, sdkGlobalJson, palcsCheckout, opamSwitch, palcsPaths, pins, dotnetInstall, ocamlInstall, palcsInstall, palcsSmoke };
+return { palcsPin, palcsFStar, palcsSdkPin, sdkGlobalJson, dotnetSdkFolder, palcsCheckout, opamSwitch, palcsPaths, pins, dotnetInstall, ocamlInstall, palcsInstall, palcsSmoke };
 })();
 
 // backends/pulse-csharp/dotnet.ts
 const module_backends_pulse_csharp_dotnet = (() => {
 const { childEnv, launchFile, notOnPath } = module_program_launch;
 const { programOnPath } = module_backends_path_program;
-const { palcsSdkPin, sdkGlobalJson } = module_backends_pulse_csharp_setup;
+const { toolsHome } = module_backends_tools_home;
+const { dotnetSdkFolder, palcsSdkPin, sdkGlobalJson } = module_backends_pulse_csharp_setup;
 /** How to get the pinned SDK, for a refusal. */
-const sdkInstallHint = `install .NET SDK ${palcsSdkPin.version} exactly (pdd-setup does: https://dot.net/v1/dotnet-install.sh --version ${palcsSdkPin.version}) and put its dotnet on PATH`;
+const sdkInstallHint = `install .NET SDK ${palcsSdkPin.version} exactly (pdd-setup does: https://dot.net/v1/dotnet-install.sh --version ${palcsSdkPin.version} --install-dir ${dotnetSdkFolder}, the folder pdd-kit takes it from), or put a dotnet that has it on PATH`;
+/** The folder pdd-setup installs the pinned SDK in (setup.ts's `dotnetSdkFolder`): its own in pdd-kit's tools folder. */
+const dotnetSdkHome = (env = process.env) => resolve(toolsHome(env), palcsSdkPin.tool, palcsSdkPin.version);
+/**
+ * What `program` runs with besides `env`: for the pinned folder's dotnet, DOTNET_ROOT on that folder and no telemetry or
+ * first-run setup, so no other installation's SDKs or workloads mix in; nothing for any other dotnet.
+ */
+function dotnetEnv(program, env = process.env) {
+    const home = dotnetSdkHome(env);
+    return dirname(program) === home ? { DOTNET_ROOT: home, DOTNET_CLI_TELEMETRY_OPTOUT: "1", DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1" } : {};
+}
 const run = (argv, cwd, env) => new Promise(done => {
     const childEnvironment = childEnv(env);
     const file = launchFile(argv[0], childEnvironment);
@@ -3939,29 +3986,28 @@ function dotnetProgram(env = process.env) {
 }
 const checked = new Map();
 /**
- * The dotnet on PATH (see `dotnetProgram`), checked to run exactly the pinned SDK in a project of pdd-kit's own: in a
- * folder holding only `sdkGlobalJson`, `dotnet --version` must print the pinned version. Every .NET project pdd-kit
- * builds itself (palcs's, the trust account's TrustMarkers, the il tool's stock build) builds with this dotnet and that
- * global.json. Throws, saying how to install the pinned SDK, otherwise. A dotnet checked once isn't checked again.
+ * The dotnet pdd-kit's own projects build with, checked to run exactly the pinned SDK in a project of pdd-kit's own: the
+ * pinned folder's (`dotnetSdkHome`) when `dotnet --list-sdks` there lists that SDK, else the dotnet on PATH (see
+ * `dotnetProgram`). In a folder holding only `sdkGlobalJson`, its `dotnet --version`, run with `dotnetEnv`, must print
+ * the pinned version. Every .NET project pdd-kit builds itself (palcs's, the trust account's TrustMarkers, the il tool's
+ * stock build) builds with this dotnet, `dotnetEnv` and that global.json. Throws, saying how to install the pinned SDK,
+ * otherwise. A dotnet checked once isn't checked again.
  */
 function dotnetSdk(env = process.env) {
-    let program;
-    try {
-        program = dotnetProgram(env);
-    }
-    catch (error) {
-        return Promise.reject(error);
-    }
+    const pinned = join(dotnetSdkHome(env), process.platform === "win32" ? "dotnet.exe" : "dotnet");
+    const onPath = programOnPath("dotnet", env);
     // What else picks the SDK a dotnet runs: a check under other values of these says nothing of this one.
-    const key = JSON.stringify([program, ...["DOTNET_ROOT", "DOTNET_ROOT_X64", "DOTNET_ROOT_ARM64", "DOTNET_ROOT_X86", "DOTNET_MULTILEVEL_LOOKUP"].map(name => env[name] ?? null)]);
+    const key = JSON.stringify([pinned, onPath ?? null, ...["DOTNET_ROOT", "DOTNET_ROOT_X64", "DOTNET_ROOT_ARM64", "DOTNET_ROOT_X86", "DOTNET_MULTILEVEL_LOOKUP"].map(name => env[name] ?? null)]);
     const known = checked.get(key);
     if (known !== undefined)
         return known;
     const check = (async () => {
         const scratch = await mkdtemp(join(tmpdir(), "pdd-kit-dotnet-sdk-"));
         try {
+            const listed = existsSync(pinned) ? await run([pinned, "--list-sdks"], scratch, { ...env, ...dotnetEnv(pinned, env) }) : undefined;
+            const program = listed?.code === 0 && listed.stdout.split("\n").some(line => line.startsWith(`${palcsSdkPin.version} `)) ? pinned : dotnetProgram(env);
             await writeFile(join(scratch, "global.json"), sdkGlobalJson);
-            const version = await run([program, "--version"], scratch, env);
+            const version = await run([program, "--version"], scratch, { ...env, ...dotnetEnv(program, env) });
             const reported = version.stdout.trim();
             if (version.code === 0 && reported === palcsSdkPin.version)
                 return program;
@@ -3981,7 +4027,7 @@ async function projectSdk(program, folder, env = process.env) {
     const version = await run([program, "--version"], folder, env);
     return version.code === 0 && version.stdout.trim() ? version.stdout.trim() : `unknown (dotnet --version exited ${version.code ?? "without starting"})`;
 }
-return { sdkInstallHint, dotnetProgram, dotnetSdk, projectSdk };
+return { sdkInstallHint, dotnetSdkHome, dotnetEnv, dotnetProgram, dotnetSdk, projectSdk };
 })();
 
 // backends/pulse-csharp/trust.ts
@@ -4019,7 +4065,7 @@ const { pathFrom, repositoryPath, shownPath } = module_workflows_lib_repository_
 const { escapeReport, readFStarMessages, scanFStarSource, tacticAdmit } = module_backends_fstar_kit_report;
 const { childEnv, launchFile, notOnPath } = module_program_launch;
 const { matchTrusted, readSourceText, verdict } = module_backends_trust_kit_sites;
-const { dotnetProgram, dotnetSdk, projectSdk } = module_backends_pulse_csharp_dotnet;
+const { dotnetEnv, dotnetProgram, dotnetSdk, projectSdk } = module_backends_pulse_csharp_dotnet;
 const { sdkGlobalJson } = module_backends_pulse_csharp_setup;
 /** The attributes whose every use is trust pal-csharp takes, each of which needs its TRUSTED comment. */
 const trustedAttributes = ["PulseBody", "IncludePulse", "IncludePulseFile", "PulseType", "SpecBinding", "SpecType", "SpecOp", "SpecCtor", "SpecCase", "RegionOp", "NonNull"];
@@ -4320,11 +4366,12 @@ async function boundMarkers(home, files, cwd, build) {
         await writeFile(join(project, "TrustMarkers.csproj"), csproj);
         await writeFile(join(project, "Program.cs"), markersProgram);
         await writeFile(join(project, "global.json"), globalJson);
-        const built = await runIn([dotnet, "build", join(project, "TrustMarkers.csproj"), "-o", join(project, "bin"), ...options], project);
+        const built = await runIn([dotnet, "build", join(project, "TrustMarkers.csproj"), "-o", join(project, "bin"), ...options], project, dotnetEnv(dotnet));
         if (built.code !== 0)
             return `the program that reads palcs's compilation doesn't build against ${bin}: ${(built.stdout + built.stderr).trim().split("\n").slice(-5).join(" ")}`;
     }
-    const read = await runIn([dotnet, program, ...files], cwd, build === undefined ? {} : {
+    const read = await runIn([dotnet, program, ...files], cwd, build === undefined ? dotnetEnv(dotnet) : {
+        ...dotnetEnv(dotnet),
         PDD_KIT_BUILD_DEFINES: build.defines, PDD_KIT_BUILD_FILES: build.files.join("\n"), PDD_KIT_BUILD_LANGVERSION: build.langVersion, PDD_KIT_BUILD_USINGS: build.usings, PDD_KIT_BUILD_NAME: build.name,
     });
     if (read.code !== 0)

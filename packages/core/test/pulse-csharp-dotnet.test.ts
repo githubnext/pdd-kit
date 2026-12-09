@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { absolutePathLines } from "../src/backends/path-program.ts";
-import { dotnetProgram, dotnetSdk, projectSdk } from "../src/backends/pulse-csharp/dotnet.ts";
+import { dotnetEnv, dotnetProgram, dotnetSdk, dotnetSdkHome, projectSdk } from "../src/backends/pulse-csharp/dotnet.ts";
 import { dotnetInstall, ocamlInstall, palcsInstall, palcsSdkPin, palcsSmoke, sdkGlobalJson } from "../src/backends/pulse-csharp/setup.ts";
 import { posixSh } from "../src/backends/sh.ts";
 import { csharpProjectFiles, releaseBuild } from "../src/backends/pulse-csharp/trust.ts";
@@ -84,7 +84,7 @@ test("pdd-kit's own installs find dotnet and every other program in PATH's absol
     assert.doesNotMatch(command.argv[2]!, /(?<=^|[\s(&|;])(?<!command )dotnet /m, "dotnet runs through `command`, never a shell function of that name");
     const script = command.argv[2]!;
     const guard = script.indexOf(absolutePathLines.join("\n"));
-    assert.ok(guard >= 0 && guard < script.indexOf("dotnet "), "PATH keeps only its absolute folders before any dotnet runs");
+    assert.ok(guard >= 0 && guard < script.search(/dotnet["\s]/), "PATH keeps only its absolute folders before any dotnet runs");
   }
   const script = palcsInstall.argv[2]!;
   assert.ok(script.indexOf("unset CDPATH") >= 0 && script.indexOf("unset CDPATH") < script.indexOf('cd "$d"'), "the cd into the checkout reads no CDPATH");
@@ -105,13 +105,13 @@ test("palcs's build runs PATH's absolute dotnet in the checkout itself, whatever
   const script = palcsInstall.argv[2]!.split("\n").map(line =>
     /^git |^\[ -d "\$d\/\.git" \]|make -C "\$d"/.test(line) ? ":"
       : line.startsWith('eval "$(opam env') ? `PATH="${checkout}:$PATH"`
-        : line.replace("dotnet build Pal.slnx", 'dotnet --version > "$OLDPWD/../ran-in"; pwd >> "$OLDPWD/../ran-in"')).join("\n");
+        : line.replace('"$dotnet" build Pal.slnx', '"$dotnet" --version > "$OLDPWD/../ran-in"; pwd >> "$OLDPWD/../ran-in"')).join("\n");
   const { spawn } = await import("node:child_process");
   const shells: [string, string][] = [[posixSh, script], ...existsSync("/bin/bash") ? [["/bin/bash", `dotnet() { echo "a shell function ran" > "${join(root, "wrong")}"; }\n${script}`] as [string, string]] : []];
   for (const [shell, text] of shells) {
     await rm(join(root, "ran-in"), { force: true });
     // stdin from /dev/null: on a socket, as a pipe from Node is, bash takes itself to be run by a remote shell and reads ~/.bashrc.
-    const child = spawn(shell, ["-c", text], { cwd: project, env: { PATH: `${checkout}:${bin}`, CDPATH: elsewhere, FAKE_SDK: "10.0.405" }, stdio: ["ignore", "ignore", "pipe"] });
+    const child = spawn(shell, ["-c", text], { cwd: project, env: { PATH: `${checkout}:${bin}`, CDPATH: elsewhere, FAKE_SDK: "10.0.405", PDD_KIT_TOOLS_HOME: join(root, "no-tools") }, stdio: ["ignore", "ignore", "pipe"] });
     let stderr = "";
     child.stderr.on("data", chunk => { stderr += String(chunk); });
     assert.equal(await new Promise(done => child.on("close", done)), 0, `${shell}: ${stderr}`);
@@ -154,4 +154,109 @@ test("CI's file list evaluates a nested project from its own folder, where its o
   const files = await withStandIn(bin, { Items: { Compile: [{ Identity: "Unit.cs" }], Reference: [{ Identity: "Pal.Annotations" }] } }, () => csharpProjectFiles("src/Unit/Unit.csproj", root));
   assert.deepEqual(files, [join(project, "Unit.cs")], "an item without a full path is read from the project's folder");
   assert.equal((await readFile(join(root, "msbuild-cwd"), "utf8")).trim(), await realpath(project));
+});
+
+/**
+ * A stand-in dotnet at `program` that lists `listed` as its SDK and prints it for `--version`, and appends each run's
+ * arguments, folder, DOTNET_ROOT, DOTNET_CLI_TELEMETRY_OPTOUT and DOTNET_SKIP_FIRST_TIME_EXPERIENCE to `log`.
+ */
+async function sdkStandIn(program: string, listed: string, log: string) {
+  await mkdir(join(program, ".."), { recursive: true });
+  await writeFile(program, [
+    "#!/bin/sh",
+    `printf '%s|%s|%s|%s|%s\\n' "$*" "$(pwd)" "\${DOTNET_ROOT:-}" "\${DOTNET_CLI_TELEMETRY_OPTOUT:-}" "\${DOTNET_SKIP_FIRST_TIME_EXPERIENCE:-}" >> "${log}"`,
+    `[ "$1" = --list-sdks ] && { echo "${listed} [${join(program, "..", "sdk")}]"; exit 0; }`,
+    `[ "$1" = --version ] && { echo "${listed}"; exit 0; }`,
+    "exit 0",
+    "",
+  ].join("\n"));
+  await chmod(program, 0o755);
+}
+
+test("pdd-setup installs the pinned SDK into its own folder in pdd-kit's tools folder, never onto PATH", () => {
+  const script = dotnetInstall.argv[2]!;
+  assert.match(script, /^sdk="\$\{PDD_KIT_TOOLS_HOME:-\$HOME\/\.pdd-kit\/tools\}\/dotnet-sdk\/10\.0\.405"$/m);
+  assert.match(script, /bash "\$script" --version 10\.0\.405 --install-dir "\$sdk" --no-path$/m);
+  assert.ok(script.indexOf('"$sdk/dotnet" --list-sdks') < script.indexOf("command dotnet --list-sdks"), "the pinned folder is asked first");
+});
+
+test("with a system dotnet that lacks the pinned SDK, setup installs it into the tools folder, palcs's build and dotnetSdk take it from there, and the next setup installs nothing", { skip: skipOnWindows }, async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "pdd-kit-dotnet-folder-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const tools = join(root, "tools");
+  const pinned = join(tools, "dotnet-sdk", "10.0.405", "dotnet");
+  const log = join(root, "log");
+  // The system's dotnet, first on PATH, has 10.0.404 only, as ubuntu-latest's does.
+  const bin = join(root, "bin");
+  await sdkStandIn(join(bin, "dotnet"), "10.0.404", log);
+  // curl writes Microsoft's script; the script records its arguments and puts a dotnet with the pinned SDK in --install-dir.
+  await writeFile(join(bin, "curl"), [
+    "#!/bin/sh",
+    'while [ "$#" -gt 0 ]; do [ "$1" = -o ] && out="$2"; shift; done',
+    `cat > "$out" <<'SCRIPT'`,
+    `echo "$*" > "${join(root, "installed-with")}"`,
+    'while [ "$#" -gt 0 ]; do [ "$1" = --install-dir ] && dir="$2"; shift; done',
+    'mkdir -p "$dir"',
+    `cp "${join(root, "pinned-dotnet")}" "$dir/dotnet"`,
+    "SCRIPT",
+    "",
+  ].join("\n"));
+  await chmod(join(bin, "curl"), 0o755);
+  await sdkStandIn(join(root, "pinned-dotnet"), "10.0.405", log);
+  const env = { PATH: `${bin}:/usr/bin:/bin`, HOME: root, PDD_KIT_TOOLS_HOME: tools };
+  const install = async () => {
+    const { spawnSync } = await import("node:child_process");
+    const ran = spawnSync(dotnetInstall.argv[0]!, dotnetInstall.argv.slice(1), { cwd: root, env, encoding: "utf8" });
+    assert.equal(ran.status, 0, ran.stderr);
+  };
+  await install();
+  assert.equal((await readFile(join(root, "installed-with"), "utf8")).trim(), `--version 10.0.405 --install-dir ${join(tools, "dotnet-sdk", "10.0.405")} --no-path`);
+  assert.ok(existsSync(pinned));
+  // A second setup finds it there and downloads nothing.
+  await rm(join(root, "installed-with"));
+  await install();
+  assert.ok(!existsSync(join(root, "installed-with")), "nothing is installed twice");
+
+  // palcs's build runs the pinned folder's dotnet, with DOTNET_ROOT on that folder, never the system's.
+  const project = join(root, "project");
+  const checkout = join(project, ".pdd-kit", "vendor", "pal-csharp");
+  await mkdir(join(checkout, ".git"), { recursive: true });
+  const script = palcsInstall.argv[2]!.split("\n").map(line =>
+    /^git |^\[ -d "\$d\/\.git" \]|make -C "\$d"|^eval "\$\(opam env/.test(line) ? ":" : line).join("\n");
+  await writeFile(log, "");
+  const { spawnSync } = await import("node:child_process");
+  const built = spawnSync(posixSh, ["-c", script], { cwd: project, env, encoding: "utf8" });
+  assert.equal(built.status, 0, built.stderr);
+  const runs = (await readFile(log, "utf8")).trim().split("\n");
+  const home = join(tools, "dotnet-sdk", "10.0.405");
+  assert.deepEqual(runs.filter(line => line.startsWith("build ")), [`build Pal.slnx|${checkout}|${home}|1|1`], runs.join("\n"));
+  assert.ok(!runs.some(line => line.startsWith("build ") && !line.includes(home)), "the system's dotnet builds nothing");
+
+  // pdd-kit's own projects take the same dotnet, with the same environment.
+  assert.equal(dotnetSdkHome(env), home);
+  assert.equal(await dotnetSdk(env), pinned);
+  assert.deepEqual(dotnetEnv(pinned, env), { DOTNET_ROOT: home, DOTNET_CLI_TELEMETRY_OPTOUT: "1", DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1" });
+  assert.deepEqual(dotnetEnv(join(bin, "dotnet"), env), {}, "a dotnet from PATH runs with the environment as it is");
+  assert.ok((await readFile(log, "utf8")).includes(`--version|`), "dotnetSdk checked the pinned folder's dotnet under pdd-kit's global.json");
+});
+
+test("a tools folder whose dotnet lacks the pinned SDK is passed over for PATH's, which global.json then checks", { skip: skipOnWindows }, async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "pdd-kit-dotnet-folder-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const tools = join(root, "tools");
+  const log = join(root, "log");
+  await sdkStandIn(join(tools, "dotnet-sdk", "10.0.405", "dotnet"), "10.0.404", log);
+  await sdkStandIn(join(root, "bin", "dotnet"), "10.0.405", log);
+  const env = { PATH: `${join(root, "bin")}:/usr/bin:/bin`, HOME: root, PDD_KIT_TOOLS_HOME: tools };
+  assert.equal(await dotnetSdk(env), join(root, "bin", "dotnet"));
+  const project = join(root, "project");
+  const checkout = join(project, ".pdd-kit", "vendor", "pal-csharp");
+  await mkdir(join(checkout, ".git"), { recursive: true });
+  const script = palcsInstall.argv[2]!.split("\n").map(line =>
+    /^git |^\[ -d "\$d\/\.git" \]|make -C "\$d"|^eval "\$\(opam env/.test(line) ? ":" : line).join("\n");
+  await writeFile(log, "");
+  const { spawnSync } = await import("node:child_process");
+  const built = spawnSync(posixSh, ["-c", script], { cwd: project, env, encoding: "utf8" });
+  assert.equal(built.status, 0, built.stderr);
+  assert.deepEqual((await readFile(log, "utf8")).trim().split("\n").filter(line => line.startsWith("build ")), [`build Pal.slnx|${checkout}|||`]);
 });
