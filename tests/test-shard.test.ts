@@ -30,50 +30,56 @@ test("a file's top-level test and suite names are read from their string literal
     `test.skip("skipped one", () => {});`,
     `test("a tab\\there, caf\\u00e9 and a \\\\ backslash", () => {});`,
     `test("an octal \\1 escape", () => {});`,
+    `test("", () => {});`,
   ].join("\n");
   assert.deepEqual(topLevelNames(text), [`installs (it "works") [x]`, `can't "move" aside`, "a suite", "skipped one", "a tab\there, café and a \\ backslash"]);
 });
 
-test("the last runner runs every test the others weren't given, so one with a name that isn't a literal still runs", () => {
+test("each file runs on its own, its names spread over the runners, and the last runner runs all but the names given to the others", () => {
   const files = new Map([["a.test.ts", ["one", "two", "three"]], ["b.test.ts", ["four"]]]);
-  assert.deepEqual(byName(files, 1, 3), ["--test-name-pattern=^(?:one|four)$", "a.test.ts", "b.test.ts"]);
-  assert.deepEqual(byName(files, 2, 3), ["--test-name-pattern=^(?:two)$", "a.test.ts"]);
-  assert.deepEqual(byName(files, 3, 3), ["--test-skip-pattern=^(?:one|two|four)$", "a.test.ts", "b.test.ts"]);
-  assert.deepEqual(byName(files, 1, 1), ["a.test.ts", "b.test.ts"]);
+  assert.deepEqual(byName(files, 1, 3), [["--test-name-pattern=^(?:one)$", "a.test.ts"], ["--test-name-pattern=^(?:four)$", "b.test.ts"]]);
+  assert.deepEqual(byName(files, 2, 3), [["--test-name-pattern=^(?:two)$", "a.test.ts"]]);
+  assert.deepEqual(byName(files, 3, 3), [["--test-name-pattern=^(?!(?:one|two)$)(?!<root>$)(?!$)", "a.test.ts"], ["--test-name-pattern=^(?!(?:four)$)(?!<root>$)(?!$)", "b.test.ts"]]);
+  assert.deepEqual(byName(files, 1, 1), [["a.test.ts"], ["b.test.ts"]]);
 });
 
-test("run by name over three runners, every top-level test of a file runs exactly once, a template-named one included", () => {
+test("run by name over three runners, every test of two files runs exactly once, also one named like another file's test or like a top-level test given to another runner", () => {
   const dir = mkdtempSync(join(tmpdir(), "test-shard-"));
   try {
     const marks = join(dir, "marks");
-    const file = join(dir, "fixture.test.mjs");
+    const first = join(dir, "first.test.mjs");
+    const second = join(dir, "second.test.mjs");
     writeFileSync(marks, "");
-    writeFileSync(file, [
+    const header = [
       `import { appendFileSync } from "node:fs";`,
       `import { describe, test } from "node:test";`,
       `const mark = name => appendFileSync(process.env.MARKS, name + "\\n");`,
+    ];
+    writeFileSync(first, [
+      ...header,
       `const which = "dynamic";`,
-      `test("one (a) [b]", () => mark("one"));`,
       `test('two', async t => { mark("two"); await t.test("two child", () => mark("two child")); });`,
+      `test("one (a) [b]", () => mark("one"));`,
       `describe("three", () => { test("three inner", () => mark("three inner")); });`,
       "test(`four ${which}`, () => mark(\"four\"));",
       `test("five", () => mark("five"));`,
+      `test("seven", () => mark("seven"));`,
+      `test("eight", async t => { mark("eight"); await t.test("two", () => mark("eight's two")); });`,
+    ].join("\n"));
+    writeFileSync(second, [
+      ...header,
+      `const computed = ["one (a)", "[b]"].join(" ");`,
+      `test(computed, () => mark("second's one"));`,
+      `test("six", () => mark("six"));`,
     ].join("\n"));
     for (const shard of [1, 2, 3]) {
-      const run = spawnSync(process.execPath, [script, "--by-name", `${shard}/3`, file], { encoding: "utf8", env: { ...outside, MARKS: marks } });
+      const run = spawnSync(process.execPath, [script, "--by-name", `${shard}/3`, first, second], { encoding: "utf8", env: { ...outside, MARKS: marks } });
       assert.equal(run.status, 0, run.stdout + run.stderr);
     }
-    assert.deepEqual(readFileSync(marks, "utf8").split("\n").filter(Boolean).sort(), ["five", "four", "one", "three inner", "two", "two child"]);
+    assert.deepEqual(readFileSync(marks, "utf8").split("\n").filter(Boolean).sort(), ["eight", "eight's two", "five", "four", "one", "second's one", "seven", "six", "three inner", "two", "two child"]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-});
-
-test("a name two files share goes to one runner with both files, so neither file's test runs twice", () => {
-  const files = new Map([["a.test.ts", ["shared", "one"]], ["b.test.ts", ["shared", "two"]]]);
-  assert.deepEqual(byName(files, 1, 3), ["--test-name-pattern=^(?:shared)$", "a.test.ts", "b.test.ts"]);
-  assert.deepEqual(byName(files, 2, 3), ["--test-name-pattern=^(?:one)$", "a.test.ts"]);
-  assert.deepEqual(byName(files, 3, 3), ["--test-skip-pattern=^(?:shared|one)$", "a.test.ts", "b.test.ts"]);
 });
 
 test("run by file, a runner whose part is empty passes without running anything", () => {

@@ -106,6 +106,15 @@ test("a runner runs node with the test script's own options, such as an --import
   });
 });
 
+test("a test script with no quoted test glob, or a test file without quotes, is refused rather than planned as no tests", () => {
+  for (const script of ["node --test tests/**/*.test.ts", `node --test "tests/**/*.test.ts" packages/a.test.ts`]) {
+    assert.throws(() => testCommand(JSON.stringify({ scripts: { test: script } })), /without quotes/, script);
+  }
+  for (const script of ["node --test", `node --test "tests/**/*.spec.ts"`]) {
+    assert.throws(() => testCommand(JSON.stringify({ scripts: { test: script } })), /names no quoted \*\.test\.ts glob/, script);
+  }
+});
+
 test("the plan reads every glob of package.json's test script", () => {
   assert.deepEqual(testGlobs(readFileSync(join(import.meta.dirname, "..", "package.json"), "utf8")), [
     "tests/**/*.test.ts",

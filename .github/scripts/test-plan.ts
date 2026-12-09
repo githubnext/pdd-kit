@@ -32,12 +32,18 @@ export function quotedMentions(text: string): Set<string> {
   return words;
 }
 
-/** package.json's test script, split into node's options and the quoted globs that name every test file. */
+/**
+ * package.json's test script, split into node's options and the quoted globs that name every test file. Throws when the
+ * script names no quoted glob, or names a test file without quotes, which the plan would take for one of node's options.
+ */
 export function testCommand(packageJson: string): { flags: string[]; globs: string[] } {
   const script = (JSON.parse(packageJson) as { scripts?: { test?: string } }).scripts?.test ?? "";
   const words = [...script.matchAll(/"([^"]*)"|(\S+)/g)].map(match => ({ quoted: match[1] !== undefined, text: match[1] ?? match[2]! }));
   if (words[0]?.text !== "node") throw new Error(`package.json's test script doesn't start with node: ${script}`);
+  const unquoted = words.find(word => !word.quoted && word.text.endsWith(".test.ts"));
+  if (unquoted) throw new Error(`package.json's test script names ${unquoted.text} without quotes, so the plan can't tell it from node's options: quote it`);
   const globs = words.filter(word => word.quoted && word.text.endsWith(".test.ts")).map(word => word.text);
+  if (globs.length === 0) throw new Error(`package.json's test script names no quoted *.test.ts glob, so the plan can't find the tests: ${script}`);
   const flags = words.slice(1).filter(word => !(word.quoted && word.text.endsWith(".test.ts"))).map(word => word.text);
   return { flags, globs };
 }
@@ -188,6 +194,7 @@ function main(): void {
   const files = paths(git("ls-files", "-z"));
   const repository: Repository = { files, read: path => readFileSync(path, "utf8") };
   const tests = [...new Set(testGlobs(readFileSync("package.json", "utf8")).flatMap(pattern => globSync(pattern)))].sort();
+  if (tests.length === 0) throw new Error("package.json's test globs match no file, so there is nothing to test");
   const selection: Selection = event === "pull_request"
     ? affectedTests(repository, tests, paths(git("diff", "--name-only", "--no-renames", "-z", "HEAD^1", "HEAD")))
     : { full: true, reason: `a ${event || "local"} run tests everything` };
