@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 // Prints the source files of PAL's Pulse library, one per line, in an order that checks each after the library's own
 // modules it depends on. It reads the dependency rules that F*'s `--dep full` writes, the .depend that pulse/Makefile
-// includes, so the order is the one make would follow.
+// includes, so the order is the one make would follow. It stops unless the order holds every .fst and .fsti file in
+// the .depend's folder and no other, so no module ships without its .checked file.
 //
 //   node check-order.mjs <.depend>
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 
 const rules = readFileSync(process.argv[2], "utf8").replace(/\\\r?\n/g, " ").split(/\r?\n/);
 const checked = /^_cache[\\/](\S+)\.checked:(.*)$/;
@@ -24,5 +26,10 @@ const visit = name => {
   order.push(name);
 };
 for (const name of [...dependsOn.keys()].sort()) visit(name);
-if (order.length === 0) throw new Error(`${process.argv[2]} names none of the library's modules`);
+const sources = readdirSync(dirname(resolve(process.argv[2]))).filter(name => /\.fsti?$/.test(name));
+const missing = sources.filter(name => !order.includes(name));
+const unknown = order.filter(name => !sources.includes(name));
+if (order.length === 0 || missing.length > 0 || unknown.length > 0) {
+  throw new Error(`F*'s rules in ${process.argv[2]} don't order exactly the library's ${sources.length} source files: missing ${missing.join(", ") || "none"}; not in the folder ${unknown.join(", ") || "none"}`);
+}
 process.stdout.write(`${order.join("\n")}\n`);
