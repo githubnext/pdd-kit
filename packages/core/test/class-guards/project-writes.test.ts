@@ -32,14 +32,38 @@ function exportedName(call: Node): string {
   return callee.getText();
 }
 
-/** Whether an `open` writes: any flags but a plain read, as a string or as `constants` bits. */
-function opensToWrite(call: Node): boolean {
-  const flags = (call as Node & { getArguments(): Node[] }).getArguments()[1];
-  if (!flags) return false;
+/** The `open` flags that only read, or change how a read happens. Any other flag, or a value not known here, writes. */
+const readFlags = new Set(["O_RDONLY", "O_NONBLOCK", "O_NOCTTY", "O_NOFOLLOW", "O_DIRECTORY", "O_CLOEXEC", "O_NOATIME", "O_SYNC", "O_DSYNC", "O_RSYNC"]);
+
+/** Whether `node` is node:fs's `constants`: imported by that name, or read from a namespace or default import of node:fs. */
+function isFsConstants(node: Node): boolean {
+  if (Node.isPropertyAccessExpression(node)) return node.getName() === "constants" && importOf(node.getExpression(), declaration => Node.isNamespaceImport(declaration) || Node.isImportClause(declaration));
+  return importOf(node, declaration => Node.isImportSpecifier(declaration) && declaration.getName() === "constants");
+}
+
+/** Whether `node` is a name imported from node:fs as `matches` says. */
+function importOf(node: Node, matches: (declaration: Node) => boolean): boolean {
+  if (!Node.isIdentifier(node)) return false;
+  const declaration = node.getSymbol()?.getDeclarations()[0];
+  const statement = declaration?.getFirstAncestorByKind(ts.SyntaxKind.ImportDeclaration);
+  return !!declaration && !!statement && fsModules.includes(statement.getModuleSpecifierValue()) && matches(declaration);
+}
+
+/**
+ * Whether `open` flags only read: "r", "rs" or "sr", or node:fs's `constants` read flags joined with `|` (each maybe
+ * `?? 0`, for a flag a system lacks), through `const`s. A flag of any other kind, or a value only known when pdd-kit
+ * runs, writes.
+ */
+function readsOnly(flags: Node, depth = 0): boolean {
   const value = valueOf(flags);
-  if (Node.isStringLiteral(value) || Node.isNoSubstitutionTemplateLiteral(value)) return !/^(r|rs|sr)$/.test(value.getLiteralValue());
-  const text = value.getText();
-  return /O_(WRONLY|RDWR|CREAT|TRUNC|APPEND)/.test(text) || !/O_RDONLY/.test(text);
+  if (depth > 8) return false;
+  if (Node.isStringLiteral(value) || Node.isNoSubstitutionTemplateLiteral(value)) return /^(r|rs|sr)$/.test(value.getLiteralValue());
+  if (Node.isNumericLiteral(value)) return value.getLiteralValue() === 0;
+  if (Node.isParenthesizedExpression(value)) return readsOnly(value.getExpression(), depth + 1);
+  if (Node.isBinaryExpression(value) && [ts.SyntaxKind.BarToken, ts.SyntaxKind.QuestionQuestionToken].includes(value.getOperatorToken().getKind())) {
+    return readsOnly(value.getLeft(), depth + 1) && readsOnly(value.getRight(), depth + 1);
+  }
+  return Node.isPropertyAccessExpression(value) && readFlags.has(value.getName()) && isFsConstants(value.getExpression());
 }
 
 /** What an identifier names when a `const` declared it with an initializer; the expression itself otherwise. */
@@ -57,6 +81,7 @@ function valueOf(expression: Node): Node {
  * the folder on the way keeps the path inside it (see addedText), and `named` whether one names something in it.
  */
 function pathRoot(expression: Node, depth = 0): { root: Node; below: boolean; named: boolean } {
+  const node = nodeCalls(expression.getProject());
   let below = true;
   let named = false;
   const add = (text: string | undefined) => {
@@ -69,14 +94,13 @@ function pathRoot(expression: Node, depth = 0): { root: Node; below: boolean; na
       continue;
     }
     if (Node.isCallExpression(at)) {
-      const callee = at.getExpression().getText();
       const [first, ...rest] = at.getArguments();
-      if (first && /(^|\.)join$/.test(callee)) {
+      if (first && node.joins.has(at)) {
         for (const part of rest) add(addedText(part));
         at = first;
         continue;
       }
-      if (first && /(^|\.)(resolve|normalize|realpath|realpathSync)$/.test(callee) && rest.length === 0) {
+      if (first && node.keeps.has(at) && rest.length === 0) {
         at = first;
         continue;
       }
@@ -125,9 +149,40 @@ function addedText(part: Node): string | undefined {
   return textOf([value.getHead().getLiteralText(), ...value.getTemplateSpans().flatMap(span => [span.getExpression(), span.getLiteral().getLiteralText()])]);
 }
 
-const isMkdtemp = (node: Node) => Node.isCallExpression(node) && /(^|\.)mkdtemp(Disposable)?(Sync)?$/.test(node.getExpression().getText());
+/** The calls in a project that are Node's own, by what they do with a path. A local function that only shares a name is none of them. */
+type NodeCalls = { joins: Set<Node>; keeps: Set<Node>; allocators: Set<Node>; tmpdirs: Set<Node> };
+const nodeCallsOf = new WeakMap<Project, NodeCalls>();
+function nodeCalls(project: Project): NodeCalls {
+  let calls = nodeCallsOf.get(project);
+  if (!calls) {
+    const pathModules = ["path", "node:path"];
+    calls = {
+      joins: new Set(callsTo(project, pathModules, ["join"])),
+      // A call that names the same place as its one argument: path's resolve and normalize, and fs's realpath.
+      keeps: new Set([...callsTo(project, pathModules, ["resolve", "normalize"]), ...callsTo(project, fsModules, ["realpath", "realpathSync"])]),
+      allocators: new Set(callsTo(project, fsModules, ["mkdtemp", "mkdtempSync", "mkdtempDisposable", "mkdtempDisposableSync"])),
+      tmpdirs: new Set(callsTo(project, ["os", "node:os"], ["tmpdir"])),
+    };
+    nodeCallsOf.set(project, calls);
+  }
+  return calls;
+}
 
-const isTmpdir = (node: Node) => Node.isCallExpression(node) && node.getArguments().length === 0 && /(^|\.)tmpdir$/.test(node.getExpression().getText());
+const isMkdtemp = (node: Node) => nodeCalls(node.getProject()).allocators.has(node);
+
+const isTmpdir = (node: Node) => nodeCalls(node.getProject()).tmpdirs.has(node) && (node as Node & { getArguments(): Node[] }).getArguments().length === 0;
+
+/** Whether `node` reads TMPDIR, TMP or TEMP, the variables os.tmpdir() reads, from an environment, trimmed or not; or several of them, each `||` the next. */
+function readsTemporaryVariable(node: Node): boolean {
+  let at = node;
+  if (Node.isParenthesizedExpression(at)) at = at.getExpression();
+  if (Node.isBinaryExpression(at) && at.getOperatorToken().getKind() === ts.SyntaxKind.BarBarToken) return readsTemporaryVariable(at.getLeft()) && readsTemporaryVariable(at.getRight());
+  if (Node.isCallExpression(at) && at.getArguments().length === 0) {
+    const callee = at.getExpression();
+    if (Node.isPropertyAccessExpression(callee) && callee.getName() === "trim") at = callee.getExpression();
+  }
+  return Node.isPropertyAccessExpression(at) && /^(TMPDIR|TMP|TEMP)$/.test(at.getName());
+}
 
 /**
  * Whether a path is inside a private folder `mkdtemp` made: that folder, or one a const holding it names, with every part
@@ -143,7 +198,7 @@ function underPrivateFolder(expression: Node, depth = 0): boolean {
 }
 
 /**
- * Whether a `mkdtemp` prefix names a folder in the shared temporary folder, `tmpdir()` or `$TMPDIR || tmpdir()`. mkdtemp
+ * Whether a `mkdtemp` prefix names a folder in the shared temporary folder, os.tmpdir() or `$TMPDIR || tmpdir()`. mkdtemp
  * adds its random characters to the prefix itself, so `mkdtemp(tmpdir())` would make a sibling of the temporary folder:
  * the prefix must name something in it, as `join(tmpdir(), "pdd-kit-")` does.
  */
@@ -151,7 +206,8 @@ function inTemporaryFolder(prefix: Node): boolean {
   const { root, below, named } = pathRoot(prefix);
   if (!below || !named) return false;
   if (isTmpdir(root)) return true;
-  if (!Node.isBinaryExpression(root) || root.getOperatorToken().getKind() !== ts.SyntaxKind.BarBarToken) return false;
+  // `$TMPDIR || tmpdir()`: a variable os.tmpdir() reads itself, then os.tmpdir(), never another folder first.
+  if (!Node.isBinaryExpression(root) || root.getOperatorToken().getKind() !== ts.SyntaxKind.BarBarToken || !readsTemporaryVariable(root.getLeft())) return false;
   const fallback = pathRoot(root.getRight());
   return fallback.below && isTmpdir(fallback.root);
 }
@@ -164,7 +220,8 @@ const rawWrites: GuardRule = {
   find: project => callsTo(project, fsModules, Object.keys(changes)).filter(call => {
     const name = exportedName(call);
     const args = (call as Node & { getArguments(): Node[] }).getArguments();
-    if (/^open(Sync)?$/.test(name) && !opensToWrite(call)) return false;
+    const flags = args[1];
+    if (/^open(Sync)?$/.test(name) && (flags === undefined || readsOnly(flags))) return false;
     if (/^mkdtemp(Disposable)?(Sync)?$/.test(name)) return !args[0] || !inTemporaryFolder(args[0]);
     const paths = changes[name]!.map(index => args[index]).filter(path => path !== undefined);
     return paths.length === 0 || !paths.every(path => underPrivateFolder(path));
@@ -253,7 +310,7 @@ test("each project-writes allowlist entry says which kind of folder it changes, 
   t.diagnostic(`to migrate: ${backlog.reduce((sum, entry) => sum + entry.count, 0)} hit(s) in ${backlog.length} place(s)`);
 });
 
-test("PW-1 finds changes by a path into folders pdd-kit doesn't own, however fs was reached, and not those inside a mkdtemp folder", () => {
+test("PW-1 finds changes by a path into folders pdd-kit doesn't own, however fs was reached, and not those inside a mkdtemp folder, which only Node's own calls make and name", () => {
   const hits = plantedViolation(rawWrites, {
     "src/project.ts": [
       'import { mkdir, mkdtemp, open, rename, writeFile as write } from "node:fs/promises";',
@@ -318,8 +375,30 @@ test("PW-1 finds changes by a path into folders pdd-kit doesn't own, however fs 
       '  await mkdtemp(join(tmpdir(), "..", "pdd-kit-w-"));',
       "}",
     ].join("\n"),
-  }, 24);
+    "src/lookalikes.ts": [
+      'import { constants } from "node:fs";',
+      'import { mkdtemp as made, open, writeFile } from "node:fs/promises";',
+      'import { tmpdir } from "node:os";',
+      "function mkdtemp(prefix: string) { return Promise.resolve(prefix); }",
+      "function join(...parts: string[]) { return parts[parts.length - 1]!; }",
+      "export async function lookalikes(project: string, folder: string, flags: number) {",
+      "  const fake = await mkdtemp(`${project}/x-`);",
+      '  await writeFile(`${fake}/f`, "x");',
+      "  const real = await made(`${tmpdir()}/pdd-kit-x-`);",
+      '  await writeFile(join(real, "f"), "x");',
+      "  await made(`${folder || tmpdir()}/pdd-kit-y-`);",
+      "  await made(`${process.env.TMPDIR?.trim() || tmpdir()}/pdd-kit-z-`);",
+      "  await open(project, constants.O_RDONLY | flags);",
+      "  await open(project, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));",
+      "  await open(project, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_DIRECTORY ?? 0));",
+      "}",
+    ].join("\n"),
+  }, 28);
   assert.deepEqual(hits.map(found => `${found.file}:${found.line} ${found.text}`), [
+    'src/lookalikes.ts:8 writeFile(`${fake}/f`, "x")',
+    'src/lookalikes.ts:10 writeFile(join(real, "f"), "x")',
+    "src/lookalikes.ts:11 made(`${folder || tmpdir()}/pdd-kit-y-`)",
+    "src/lookalikes.ts:13 open(project, constants.O_RDONLY | flags)",
     'src/project.ts:6 write(join(project, "plan.md"), "text")',
     "src/project.ts:7 mkdir(project, { recursive: true })",
     'src/project.ts:8 open(join(project, "x"), "w")',
