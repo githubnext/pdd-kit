@@ -4,40 +4,41 @@ import { test } from "node:test";
 import { blankBytes, textOfBytes, type ByteOffset } from "../src/tools/ast-grep.ts";
 import { blankedBytes, byteWindow, type ByteRange } from "../src/tools/byte-rules.ts";
 
-// The proofs of byte-rules.ts read every number as an integer, and Node reads it as a double. ast-grep.ts passes the
-// rules only integers: a buffer's length, its bytes (0 to 255), and `Number` of a bigint offset, which is an integer
-// even past 2 ** 53, where it is rounded. These tests run each contract, restated in JavaScript, on such integers in
-// Node, and check that `byteWindow` takes the bytes `Buffer.subarray` takes, since `textOfBytes` reads through it.
+// The proofs of byte-rules.ts read every number and bigint as an integer. byteWindow and compareBytes take bigints,
+// which Node reads exactly as Lean does. blankedBytes takes numbers: ast-grep.ts hands it a buffer's bytes (0 to 255)
+// and `Number` of each range's bigint offsets, an integer even past 2 ** 53, where it is rounded. These tests run each
+// contract, restated in JavaScript, in Node on such values, and check that the window textOfBytes reads is the one
+// `Buffer.subarray` took from the same offsets before byteWindow.
 
 const implies = (premise: boolean, conclusion: boolean) => !premise || conclusion;
-const huge = Number(2n ** 60n);
-const offsets = [0, -0, 1, 2, 3, 5, 9, 10, 11, 12, 255, -1, -2, -5, -10, -11, -255, huge, -huge, Number.MAX_SAFE_INTEGER + 2];
+const huge = 2n ** 60n;
+const offsets = [0n, 1n, 2n, 3n, 5n, 9n, 10n, 11n, 12n, 255n, -1n, -2n, -5n, -10n, -11n, -255n, huge, -huge, 2n ** 53n + 1n];
 
 /** byteWindow's contract, clause by clause, as its //@ ensures state it. */
-function windowClauses(length: number, start: number, end: number, from: number, to: number): boolean[] {
+function windowClauses(length: bigint, start: bigint, end: bigint, from: bigint, to: bigint): boolean[] {
   return [
-    0 <= from && from <= to && to <= length,
-    implies(0 <= start && start <= length, from === start),
+    0n <= from && from <= to && to <= length,
+    implies(0n <= start && start <= length, from === start),
     implies(start > length, from === length),
-    implies(start < 0 && length + start >= 0, from === length + start),
-    implies(start < 0 && length + start < 0, from === 0),
-    implies(0 <= end && end <= length && end >= from, to === end),
+    implies(start < 0n && length + start >= 0n, from === length + start),
+    implies(start < 0n && length + start < 0n, from === 0n),
+    implies(0n <= end && end <= length && end >= from, to === end),
     implies(end > length, to === length),
-    implies(end < 0 && length + end >= from, to === length + end),
-    implies(0 <= end && end < from, to === from),
-    implies(end < 0 && length + end < from, to === from),
+    implies(end < 0n && length + end >= from, to === length + end),
+    implies(0n <= end && end < from, to === from),
+    implies(end < 0n && length + end < from, to === from),
   ];
 }
 
-test("byteWindow keeps its contract in Node and takes the bytes Buffer.subarray takes", () => {
+test("byteWindow keeps its contract and takes the bytes Buffer.subarray took from the same offsets", () => {
   for (const length of [0, 1, 5, 10, 255]) {
     const buffer = Buffer.from(Array.from({ length }, (_, at) => at));
     for (const start of offsets) {
       for (const end of offsets) {
-        const { from, to } = byteWindow(length, start, end);
+        const { from, to } = byteWindow(BigInt(length), start, end);
         const inputs = `length ${length}, start ${start}, end ${end}`;
-        windowClauses(length, start, end, from, to).forEach((holds, clause) => assert.ok(holds, `clause ${clause + 1}: ${inputs}`));
-        assert.deepEqual([...buffer.subarray(from, to)], [...buffer.subarray(start, end)], inputs);
+        windowClauses(BigInt(length), start, end, from, to).forEach((holds, clause) => assert.ok(holds, `clause ${clause + 1}: ${inputs}`));
+        assert.deepEqual([...buffer.subarray(Number(from), Number(to))], [...buffer.subarray(Number(start), Number(end))], inputs);
       }
     }
   }
@@ -52,7 +53,8 @@ function blankedHolds(bytes: number[], ranges: ByteRange[], result: number[]): b
 
 test("blankedBytes keeps its contract in Node on a file's UTF-8 bytes", () => {
   const bytes = [...Buffer.from("a\r\n/* é 𝔘 */\n\tb", "utf8")];
-  const ends = [-huge, -3, -1, 0, 1, 4, 7, bytes.length - 1, bytes.length, bytes.length + 1, huge];
+  const ends = [-huge, -3n, -1n, 0n, 1n, 4n, 7n, 2n ** 53n + 1n, huge, -(2n ** 53n) - 1n].map(Number)
+    .concat([bytes.length - 1, bytes.length, bytes.length + 1]);
   for (const start of ends) {
     for (const end of ends) {
       for (const ranges of [[{ start, end }], [{ start, end }, { start: 2, end: 6 }], [{ start: 5, end: 9 }, { start, end }]]) {

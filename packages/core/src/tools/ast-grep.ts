@@ -111,8 +111,9 @@ export function textOfBytes(text: string | Uint8Array, start: ByteOffset, end?: 
   const bytes = typeof text === "string"
     ? Buffer.from(text, "utf8")
     : Buffer.from(text.buffer, text.byteOffset, text.byteLength);
-  const window = byteWindow(bytes.length, Number(start), end === undefined ? bytes.length : Number(end));
-  return bytes.subarray(window.from, window.to).toString("utf8");
+  const length = BigInt(bytes.length);
+  const window = byteWindow(length, start, end ?? length);
+  return bytes.subarray(Number(window.from), Number(window.to)).toString("utf8");
 }
 
 /** The offset `count` bytes after `offset`. */

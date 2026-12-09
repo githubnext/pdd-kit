@@ -1,8 +1,8 @@
 /**
  * The rules `ast-grep.ts` applies to a file's UTF-8 bytes, which the native search counts its offsets in: which bytes an
  * offset pair names, which bytes blanking turns into spaces, and how two offsets order. Byte values are the integers 0 to
- * 255 a `Uint8Array` holds, and offsets are the integers the native search reports; turning text into bytes and back is
- * `Buffer`'s, in the caller.
+ * 255 a `Uint8Array` holds, and offsets are bigints, as a `ByteOffset` is; turning text into bytes and back is `Buffer`'s,
+ * in the caller.
  */
 
 /** A run of a file's bytes, from byte `start` up to but not including byte `end`. */
@@ -13,13 +13,13 @@ export interface ByteRange {
 
 /** The bytes `subarray(start, end)` of a buffer `length` bytes long takes: from byte `from` up to byte `to`. */
 export interface ByteWindow {
-  from: number;
-  to: number;
+  from: bigint;
+  to: bigint;
 }
 
 //@ pure
-function windowIndex(offset: number, length: number): number {
-  if (offset < 0) return length + offset < 0 ? 0 : length + offset;
+function windowIndex(offset: bigint, length: bigint): bigint {
+  if (offset < 0n) return length + offset < 0n ? 0n : length + offset;
   return offset > length ? length : offset;
 }
 
@@ -27,7 +27,7 @@ function windowIndex(offset: number, length: number): number {
  * The bytes a buffer `length` bytes long gives for `subarray(start, end)`: an offset counts from the start, or from the
  * end when it is negative, and is cut to the buffer, and a window that would end before it starts is empty.
  */
-export function byteWindow(length: number, start: number, end: number): ByteWindow {
+export function byteWindow(length: bigint, start: bigint, end: bigint): ByteWindow {
   //@ requires length >= 0
   // The byte window takes the bytes from the start offset up to the end offset, cut to the file, and no bytes when the end comes before the start
   //@ ensures 0 <= \result.from && \result.from <= \result.to && \result.to <= length

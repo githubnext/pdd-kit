@@ -5,30 +5,30 @@ import { blankedBytes, byteWindow, compareBytes, type ByteWindow } from "./byte-
 // pdd_spot: a window inside the file takes exactly the bytes it names.
 //@ ensures \result.from === 2 && \result.to === 7
 export function spotWindowInsideFile(): ByteWindow {
-  return byteWindow(10, 2, 7);
+  return byteWindow(10n, 2n, 7n);
 }
-test("spotWindowInsideFile", () => assert.deepEqual(spotWindowInsideFile(), { from: 2, to: 7 }));
+test("spotWindowInsideFile", () => assert.deepEqual(spotWindowInsideFile(), { from: 2n, to: 7n }));
 
 // pdd_spot: a window that runs past the file, as 200 bytes after a match near its end does, stops at the file's end.
 //@ ensures \result.from === 3 && \result.to === 10
 export function spotWindowStopsAtFileEnd(): ByteWindow {
-  return byteWindow(10, 3, 203);
+  return byteWindow(10n, 3n, 203n);
 }
-test("spotWindowStopsAtFileEnd", () => assert.deepEqual(spotWindowStopsAtFileEnd(), { from: 3, to: 10 }));
+test("spotWindowStopsAtFileEnd", () => assert.deepEqual(spotWindowStopsAtFileEnd(), { from: 3n, to: 10n }));
 
 // pdd_spot: a window whose end comes before its start takes no bytes.
 //@ ensures \result.from === 7 && \result.to === 7
 export function spotReversedWindowIsEmpty(): ByteWindow {
-  return byteWindow(10, 7, 3);
+  return byteWindow(10n, 7n, 3n);
 }
-test("spotReversedWindowIsEmpty", () => assert.deepEqual(spotReversedWindowIsEmpty(), { from: 7, to: 7 }));
+test("spotReversedWindowIsEmpty", () => assert.deepEqual(spotReversedWindowIsEmpty(), { from: 7n, to: 7n }));
 
 // pdd_spot: a window that starts past the file takes no bytes, at the file's end.
 //@ ensures \result.from === 10 && \result.to === 10
 export function spotWindowPastFileIsEmpty(): ByteWindow {
-  return byteWindow(10, 12, 20);
+  return byteWindow(10n, 12n, 20n);
 }
-test("spotWindowPastFileIsEmpty", () => assert.deepEqual(spotWindowPastFileIsEmpty(), { from: 10, to: 10 }));
+test("spotWindowPastFileIsEmpty", () => assert.deepEqual(spotWindowPastFileIsEmpty(), { from: 10n, to: 10n }));
 
 // pdd_spot: blanking a range makes its bytes spaces, keeps its line feed, and leaves the bytes after it.
 //@ ensures \result.length === 4 && \result[0] === 32 && \result[1] === 10 && \result[2] === 32 && \result[3] === 99
@@ -83,14 +83,14 @@ test("spotLaterOffsetLast", () => assert.equal(spotLaterOffsetLast(), 1));
 //@ skip
 //@ ensures \result.to === 203
 export function refuteWindowRunsPastFileEnd(): ByteWindow {
-  return byteWindow(10, 3, 203);
+  return byteWindow(10n, 3n, 203n);
 }
 
 // pdd_refute: reversed_window_is_swapped
 //@ skip
 //@ ensures \result.from === 3 && \result.to === 7
 export function refuteReversedWindowIsSwapped(): ByteWindow {
-  return byteWindow(10, 7, 3);
+  return byteWindow(10n, 7n, 3n);
 }
 
 // pdd_refute: blanking_drops_line_feed
