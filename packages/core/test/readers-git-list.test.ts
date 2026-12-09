@@ -19,6 +19,15 @@ test("readers: a -z listing cut short, or with an empty entry, is unread, never 
   assert.deepEqual(readNulList("\0"), { records: [], unread: ["entry 1 is empty, which git never lists"] });
 });
 
+test("readers: a -z listing given as git's bytes reads only when it is UTF-8, never with a name changed by decoding", () => {
+  const bytes = (...values: number[]) => Uint8Array.from(values);
+  assert.deepEqual(readNulList(bytes(0x61, 0x2e, 0x63, 0, 0xc3, 0xa9, 0x2e, 0x63, 0)), { records: ["a.c", "é.c"], unread: [] });
+  assert.deepEqual(readNulList(bytes(0xef, 0xbb, 0xbf, 0x61, 0)), { records: ["\ufeffa"], unread: [] }, "a byte order mark is part of the name");
+  for (const name of [bytes(0xff, 0x2e, 0x63, 0), bytes(0x61, 0xc3, 0), bytes(0xed, 0xa0, 0x80, 0)]) {
+    assert.deepEqual(readNulList(name), { records: [], unread: ["the listing isn't UTF-8, so a name in it can't be read as git wrote it"] });
+  }
+});
+
 test("readers: what git ls-files -z prints for a repository reads whole, a name with a space, a newline and a non-ASCII character included", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pdd-kit-git-list-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -31,4 +40,6 @@ test("readers: what git ls-files -z prints for a repository reads whole, a name 
   const listed = git("ls-files", "-z", "--", "*.c");
   assert.equal(listed.status, 0, listed.stderr);
   assert.deepEqual(readNulList(listed.stdout), { records: [...names].sort(), unread: [] });
+  const raw = spawnSync("git", ["ls-files", "-z", "--", "*.c"], { cwd: dir, env });
+  assert.deepEqual(readNulList(raw.stdout), { records: [...names].sort(), unread: [] }, "the same listing, read from git's bytes");
 });

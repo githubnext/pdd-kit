@@ -196,13 +196,18 @@ const located = (tokens: CToken[], cwd: string) => tokens.map(token => token.fil
 /** The `-I` folders PAL had that the build has too: all but the PAL checkout's own `test`, which holds its pal.h. */
 const buildIncludes = (command: PalCommand) => command.options.flatMap((option, index) => option === "-I" && command.options[index + 1] !== join(command.home, "test") ? [command.options[index + 1]!] : []);
 
-/** Every C file the git PATH's absolute folders name tracks in the repository at `root`, else every C file under it outside hidden folders. */
-async function repositoryCFiles(root: string): Promise<string[]> {
+/**
+ * Every C file the git PATH's absolute folders name tracks in the repository at `root`, else every C file under it outside
+ * hidden folders; or why git's listing of them can't be read, which tells nothing of which files the repository holds.
+ */
+async function repositoryCFiles(root: string): Promise<string[] | string> {
   const git = programOnPath("git");
-  const listed = git === undefined ? undefined : spawnSync(git, ["ls-files", "-z", "--", "*.c"], { cwd: root, encoding: "utf8", env: { ...process.env, LC_ALL: "C" } });
-  // A listing git cut short or garbled names fewer files than the repository holds: the walk below names them all.
-  const read = listed?.status === 0 ? readNulList(listed.stdout) : undefined;
-  if (read !== undefined && !read.unread.length) return read.records.map(file => resolve(root, file));
+  // Read as the bytes git printed, so a name that isn't UTF-8 is refused rather than changed in the decoding.
+  const listed = git === undefined ? undefined : spawnSync(git, ["ls-files", "-z", "--", "*.c"], { cwd: root, env: { ...process.env, LC_ALL: "C" } });
+  if (listed?.status === 0) {
+    const read = readNulList(listed.stdout);
+    return read.unread.length ? `git ls-files -z lists them in a way pdd-kit can't read (${read.unread.slice(0, 3).join("; ")})` : read.records.map(file => resolve(root, file));
+  }
   const found: string[] = [];
   const walk = async (dir: string) => {
     for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
@@ -676,7 +681,8 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
   // definition (nm's T), and no other object of the repository's C defines it. What the object holds is what the link
   // can bind, whatever the C says.
   const checked = new Set<string>();
-  const repository = links.length ? await repositoryCFiles(root) : [];
+  const listing = links.length ? await repositoryCFiles(root) : [];
+  const repository = typeof listing === "string" ? [] : listing;
   const object = (file: string) => show(file).replace(/\.c$/, ".o");
   const holds = (name: string, types: readonly string[]) => !types.length ? `no symbol ${name}`
     : types.map(type => type === "U" ? `only U ${name}, a call it leaves to another object`
@@ -686,7 +692,7 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
     if (checked.has(`${link.name}\0${link.binder}`)) continue;
     checked.add(`${link.name}\0${link.binder}`);
     const definitions: { file: string; type: string }[] = [];
-    const unread: string[] = [];
+    const unread: string[] = typeof listing === "string" ? [`the repository's C files can't be told, since ${listing}, so whether another of them defines ${link.name} can't be told`] : [];
     let mine: string[] = [];
     /** The prefix each object's build puts on a C name: objects whose builds disagree can name one linker symbol with two C names. */
     const prefixes = new Map<string, string>();
