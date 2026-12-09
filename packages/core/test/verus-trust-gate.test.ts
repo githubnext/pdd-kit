@@ -122,6 +122,13 @@ async function fakeProject(t: TestContext, packages: readonly FakePackage[], ver
         "  if (!target?.log) { console.error('verification results:: 2357 verified, 0 errors'); console.error(`error: could not compile \\`${name}\\``); process.exit(101); }",
         "  copyFileSync(target.log, require('node:path').join(args[args.indexOf('--log-dir') + 1], 'crate.vir'));",
         "  console.error('verification results:: 1 verified, 0 errors');",
+        // A refuted test's run answers as refutes.json beside the crate says for its name, when it says: what it prints, and
+        // its exit status, or a signal.
+        "} else if (args[0] === 'verus' && args.includes('--cfg') && require('node:fs').existsSync(require('node:path').join(process.cwd(), 'refutes.json'))) {",
+        "  const answer = JSON.parse(readFileSync(require('node:path').join(process.cwd(), 'refutes.json'), 'utf8'))[/pdd_refute=\"(.*)\"/.exec(args[args.indexOf('--cfg') + 1])[1]];",
+        "  console.error(answer.out);",
+        "  if (answer.signal) process.kill(process.pid, 'SIGKILL');",
+        "  process.exit(answer.exit);",
         "} else if (args[0] === 'verus') console.error('verification results:: 1 verified, 0 errors');",
     ].join("\n"));
     writeStandIn(join(bin, "cargo"), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(join(bin, "cargo.cjs"))} "$@"\n`);
@@ -788,6 +795,30 @@ test("a refuted test whose name isn't a Rust identifier fails the account, and V
     assert.match(run.out, /REFUTE NAME "two words": a refuted test's name in #\[cfg\(pdd_refute = "<name>"\)\] must be a Rust identifier/);
     assert.match(run.out, /REFUTE NAME "": /);
     assert.deepEqual((await calls()).filter(line => line.includes("pdd_refute")).map(line => line.replace(/^.* -- /, "")), ["--cfg pdd_refute=\"raw_name\""], "only the identifier is enabled");
+});
+
+// Verus rejects a refuted test only by failing with a result that counts an error: an error count beside a success, or
+// before a signal, rejects nothing. A `let pdd_refute` is a variable, never a refuted test.
+test("a refuted test is refuted only by a failing run whose result counts an error, and only a cfg predicate names one", async t => {
+    const { crate, env } = await fakeProject(t, [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }] }]);
+    await writeFile(join(crate, "src", "lib.rs"), [
+        "#[cfg(pdd_refute = \"rejected\")]", "fn a() {}",
+        "#[cfg_attr(pdd_refute = \"attributed\", allow(dead_code))]", "fn b() {}",
+        "#[cfg(pdd_refute = \"passes_with_errors\")]", "fn c() {}",
+        "#[cfg(pdd_refute = \"interrupted\")]", "fn d() {}",
+        "fn e() { let pdd_refute = true; let _ = pdd_refute; }", "",
+    ].join("\n"));
+    const errors = "verification results:: 0 verified, 1 errors";
+    await writeFile(join(crate, "refutes.json"), JSON.stringify({
+        rejected: { out: errors, exit: 1 }, attributed: { out: errors, exit: 1 }, passes_with_errors: { out: errors, exit: 0 }, interrupted: { out: errors, exit: 0, signal: true },
+    }));
+    const run = await tool(env, "trust", ["--crate", crate]);
+    assert.equal(run.code, 1, run.out);
+    assert.match(run.out, /^refuted {4}rejected {2}/m);
+    assert.match(run.out, /^refuted {4}attributed {2}/m);
+    assert.match(run.out, /^NOT REFUTED passes_with_errors: [^\n]*1 error\(s\), yet it exits 0/m);
+    assert.match(run.out, /^NOT REFUTED interrupted: [^\n]*1 error\(s\), yet it ended with a signal/m);
+    assert.doesNotMatch(run.out, /REFUTE NAME/, "the variable names no refuted test");
 });
 
 test("with no VIR log read, a TRUSTED comment can't be judged: it is UNJUDGED, never STRAY, and the account fails for the missing log", async t => {

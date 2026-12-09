@@ -4487,16 +4487,23 @@ async function langTraits(run, cwd) {
     return rustcTraits.get(toolchain);
 }
 /**
- * The names of the refuted proof-oriented tests in `text`: each `pdd_refute = <literal>` in its code, never in a comment or
- * a string, read as rustc reads it, with comments allowed between `=` and the literal. A plain string gives what is
- * between its quotes, and a raw string (`r"…"`, `r#"…"#`) what is between its delimiters. Anything else after the `=`
- * (an escape, another kind of literal, no literal at all) is given as written, so refuteNameProblem refuses it and nothing
- * is left out.
+ * The names of the refuted proof-oriented tests in `text`: each `pdd_refute = <literal>` in a cfg predicate, that is in a
+ * `#[cfg(…)]`, `#![cfg(…)]` or `#[cfg_attr(…)]` attribute or a `cfg!(…)` invocation, never in a comment, a string or
+ * other code (a `let pdd_refute = …` is a variable). It reads the literal as rustc does, with comments allowed between
+ * `=` and the literal. A plain string gives what is between its quotes, and a raw string (`r"…"`, `r#"…"#`) what is
+ * between its delimiters. Anything else after the `=` (an escape, another kind of literal, no literal at all) is given as
+ * written, so refuteNameProblem refuses it and nothing is left out.
  */
 function refutedTests(text) {
     const { code, literals } = maskRust(text);
+    const predicates = [
+        ...attributes(code).filter(attribute => /^\s*cfg(?:_attr)?\s*\(/.test(attribute.inner)),
+        ...[...code.matchAll(/\bcfg\s*!\s*\(/g)].map(match => ({ start: match.index, end: closingBracket(code, match.index + match[0].length - 1) })),
+    ];
     const names = [];
     for (const match of code.matchAll(/\bpdd_refute\s*=/g)) {
+        if (!predicates.some(predicate => predicate.start <= match.index && match.index < predicate.end))
+            continue;
         const after = match.index + match[0].length;
         const literal = literals.find(entry => entry.start >= after);
         const written = literal === undefined || code.slice(after, literal.start).trim() ? undefined : text.slice(literal.start, literal.end);
@@ -4558,11 +4565,14 @@ async function proofTests(crate, entry, sources, run, verusVersion, metadata) {
             await run(["cargo", "clean", "-p", packageName, "--target-dir", accountTarget(crate, metadata)], { cwd: crate });
             const result = await run(["cargo", "verus", "verify", "--target-dir", accountTarget(crate, metadata), "--fwd-verus-args-to", "roots", "-p", packageName, ...flags, "--", "--cfg", `pdd_refute="${name}"`], { cwd: crate });
             const errors = verificationErrors(`${result.stdout}${result.stderr}`);
-            if (errors !== undefined && errors > 0) {
+            // Verus rejects it only by failing (1 to 125) with a result that counts an error. A run that couldn't run, or that a
+            // signal ended, judged nothing, whatever it printed first, and an error count beside a success contradicts itself.
+            const failed = result.exit_code !== null && result.exit_code > 0 && result.exit_code < 126;
+            if (failed && errors !== undefined && errors > 0) {
                 rejected = true;
                 break;
             }
-            reported.push(`${flags.join(" ")}: ${errors === undefined ? `no verification result (exit ${result.exit_code ?? "none"})` : `${errors} error(s)`}`);
+            reported.push(`${flags.join(" ")}: ${errors !== undefined && errors > 0 ? `${errors} error(s), yet ${result.exit_code === 0 ? "it exits 0" : `it ended with ${result.exit_code ?? "a signal"}`}` : errors === undefined ? `no verification result (exit ${result.exit_code ?? "none"})` : `${errors} error(s)`}`);
         }
         if (rejected)
             lines.push(`refuted    ${name}  (Verus rejects it, as it must)`);

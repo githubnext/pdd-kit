@@ -136,8 +136,11 @@ function verusCheckFor(unit: Pick<Unit, "files">, project?: string): Command {
         `s=0; cargo verus verify --fwd-verus-args-to roots --tests -- --cfg ${shellQuote(`pdd_refute="${name}"`)} > "$o" 2>&1 || s=$?`,
         'cat "$o"',
         // A run that couldn't run (126, 127) or ended by a signal (128 and up) judged nothing, whatever it printed first.
+        // Verus rejects the test only by failing with a result that counts an error; an error count beside a success
+        // contradicts itself, so it is a problem of the check, never a refutation.
         'if [ "$s" -ge 126 ]; then exit "$s"',
-        `elif ${judged}; then echo ${shellQuote(`refuted    ${name}  (Verus rejects it, as it must)`)}`,
+        `elif [ "$s" -ne 0 ] && ${judged}; then echo ${shellQuote(`refuted    ${name}  (Verus rejects it, as it must)`)}`,
+        `elif [ "$s" -eq 0 ] && ${judged}; then echo ${shellQuote(`PROBLEM    ${name}: with --cfg pdd_refute="${name}" cargo exits 0 but prints a verification error, so what Verus decided can't be read`)} >&2; exit 125`,
         `elif [ "$s" -eq 0 ]; then echo ${shellQuote(`NOT REFUTED ${name}: with --cfg pdd_refute="${name}" Verus verifies it, so the contract allows the answer this test was written to rule out`)} >&2; exit 1`,
         'else exit 125; fi',
       ]),

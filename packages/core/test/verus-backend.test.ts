@@ -169,6 +169,11 @@ test("Verus's check runs each refuted test the crate's code names, alone, and fa
         assert.equal((await check()).status, 134);
         await answer("verifies", rejected, 126);
         assert.equal((await check()).status, 126);
+        // An error count beside a success contradicts itself: a problem of the check, never a refutation.
+        await answer("verifies", rejected, 0);
+        const contradicted = await check();
+        assert.equal(contradicted.status, 125);
+        assert.match(contradicted.err, /^PROBLEM {4}verifies: with --cfg pdd_refute="verifies" cargo exits 0 but prints a verification error/m);
         // The plain check failing ends it, before any refuted test runs.
         await answer("plain", rejected, 1);
         const failed = await check();
@@ -183,13 +188,16 @@ test("Verus's check runs each refuted test the crate's code names, alone, and fa
         await writeFile(join(dir, "src", "lib.rs"), [
             "#[cfg(pdd_refute = r\"raw_name\")]", "fn a() {}",
             "#[cfg(pdd_refute = r#\"hashed_name\"#)]", "fn b() {}",
-            "#[cfg(pdd_refute = /* why */ \"after_comment\")]", "fn c() {}", "",
+            "#[cfg(pdd_refute = /* why */ \"after_comment\")]", "fn c() {}",
+            // A cfg_attr and a cfg! name one too; a variable named pdd_refute is no refuted test.
+            "#[cfg_attr(pdd_refute = \"in_cfg_attr\", allow(dead_code))]", "fn d() {}",
+            "fn e() -> bool { let pdd_refute = cfg!(pdd_refute = \"in_cfg_macro\"); pdd_refute }", "",
         ].join("\n"));
         await answer("plain", verified, 0);
-        for (const name of ["raw_name", "hashed_name", "after_comment"]) await answer(name, rejected, 1);
+        for (const name of ["raw_name", "hashed_name", "after_comment", "in_cfg_attr", "in_cfg_macro"]) await answer(name, rejected, 1);
         const forms = await check();
         assert.equal(forms.status, 0, forms.err);
-        assert.deepEqual(forms.calls.slice(1), ["after_comment", "hashed_name", "raw_name"].map(name => `verus verify --fwd-verus-args-to roots --tests -- --cfg pdd_refute="${name}"`));
+        assert.deepEqual(forms.calls.slice(1), ["after_comment", "hashed_name", "in_cfg_attr", "in_cfg_macro", "raw_name"].map(name => `verus verify --fwd-verus-args-to roots --tests -- --cfg pdd_refute="${name}"`));
         // An empty name, an escape, a byte string and no string at all are refused, never left out.
         await writeFile(join(dir, "src", "odd.rs"), ["#[cfg(pdd_refute = \"\")]", "#[cfg(pdd_refute = \"a\\x62\")]", "#[cfg(pdd_refute = b\"bytes\")]", "#[cfg(pdd_refute = ident)]", "fn odd() {}", ""].join("\n"));
         const refused = await check();
