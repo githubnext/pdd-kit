@@ -172,6 +172,16 @@ test("inside verus!, a struct literal in parentheses stays in its clause, and a 
     assert.deepEqual(sites(text, "code"), ["7:+->-", "7:1->2", "7:1->0", "8:>->>=", "8:0->1", "8:2->3", "8:2->1"], "the variable named returns, and the methods named invariant and assert");
 });
 
+test("inside verus!, a block in a loop's condition is the condition, and a type named like a clause keyword is the return type", () => {
+    const sites = (text: string, kind?: "spec" | "code") => mutantsOf(text, mutantLanguage("lib.rs")!, kind).map(mutant => `${mutant.line}:${mutant.original}->${mutant.replacement}`);
+    const block = "verus! {\nfn w(x: u32) {\n    let mut x = x;\n    while { x < 3 } invariant x <= 7, { x = x + 1; }\n}\n}\n";
+    assert.deepEqual(sites(block, "spec"), ["4:<=-><", "4:7->8", "4:7->6"], "the invariant after a block condition");
+    assert.deepEqual(sites(block, "code"), ["4:<-><=", "4:3->4", "4:3->2", "4:+->-", "4:1->2", "4:1->0"], "the block condition and the body");
+    const named = "verus! {\nstruct ensures<const N: usize> {}\nfn r(x: u32) -> ensures<7>\n    requires x < 2,\n{\n    ensures::<7> {}\n}\n}\n";
+    assert.deepEqual(sites(named, "spec"), ["4:<-><=", "4:2->3", "4:2->1"], "the requires after the return type");
+    assert.deepEqual(sites(named, "code"), ["2:>->>=", "3:7->8", "3:7->6", "3:>->>=", "6:7->8", "6:7->6", "6:>->>="], "the return type ensures<7>, and the struct literal in the body");
+});
+
 test("C and Rust with no spec of their own are all code to every run", () => {
     const files = {
         "plain.c": "int my_requires(int x) { return x > 1 && x < 9; }\n",

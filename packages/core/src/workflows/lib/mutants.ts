@@ -211,7 +211,7 @@ function markVerusItems(text: string, code: readonly boolean[], mark: (from: num
             at = signatureSpec(text, code, mark, after, end);
             continue;
         }
-        if (word === "while" || word === "for" || word === "loop") {
+        if (word === "while" || word === "loop" || (word === "for" && opensLoop(text, code, at, from))) {
             at = headSpec(text, code, mark, word, after, end);
             continue;
         }
@@ -243,13 +243,16 @@ function signatureSpec(text: string, code: readonly boolean[], mark: (from: numb
     if (text[at] === "<") at = nextCode(text, code, angleEnd(text, code, at));
     if (text[at] !== "(") return at;
     let depth = 0;
+    let angles = 0;
     for (at = closeOf(text, code, at); at < end; at++) {
         if (!code[at]) continue;
         const char = text[at]!;
+        if (char === "<") angles++;
+        else if (char === ">" && angles > 0 && text[at - 1] !== "-" && text[at - 1] !== "=") angles--;
         if (depth === 0) {
             const word = wordAt(text, code, at);
             if (word !== undefined) {
-                if (signatureClauses.has(word)) {
+                if (signatureClauses.has(word) && angles === 0 && endsType(text, code, at, from)) {
                     const stop = clauseEnd(text, code, at, end);
                     mark(at, stop);
                     return stop;
@@ -269,50 +272,72 @@ function signatureSpec(text: string, code: readonly boolean[], mark: (from: numb
 }
 
 /**
+ * Whether the word at `at` follows a whole type, parameter list or bound, so that a clause can start there: a name that
+ * isn't a word a type goes on after (`dyn`, `impl`, `mut` and the like), a generic's `>`, a closing bracket, or the
+ * comma that ends a `where` clause. The word right after `->`, `::` or `:` is a type's name, even one spelled like a
+ * clause, as in `-> ensures<7>`, and so is one inside a type's `<…>`, which the caller leaves out.
+ */
+function endsType(text: string, code: readonly boolean[], at: number, from: number): boolean {
+    let before = at - 1;
+    while (before >= from && (!code[before] || /\s/.test(text[before]!))) before--;
+    if (before < from) return false;
+    const char = text[before]!;
+    if (char === ")" || char === "]" || char === ",") return true;
+    if (char === ">") return text[before - 1] !== "-" && text[before - 1] !== "=";
+    if (!isWordChar(char)) return false;
+    let start = before;
+    while (start > from && isWordChar(text[start - 1])) start--;
+    return !["dyn", "impl", "mut", "where", "fn", "for", "as", "const", "unsafe", "extern", "in"].includes(text.slice(start, before + 1));
+}
+
+/**
  * Marks the clauses of the loop whose `while`, `for` or `loop` ends at `from`: from the first of {@link loopClauses}
  * that ends its head to the body's `{`. A `while` takes its condition first and a `for` its pattern and iterator, so a
- * word there, or one after an operator, is a name. Returns where scanning goes on: the body.
+ * clause starts only after a whole operand there, and a `{` where an operand is due is a block in the condition, not the
+ * body, as in `while { x < 3 } invariant x <= 7, { … }`. Returns where scanning goes on: the body.
  */
 function headSpec(text: string, code: readonly boolean[], mark: (from: number, to: number) => void, loop: string, from: number, end: number): number {
     let depth = 0;
-    let head = loop === "loop";
+    let blocks = 0;
     let seenIn = loop !== "for";
+    let operand = loop === "loop";
     for (let at = from; at < end; at++) {
-        if (!code[at] || /\s/.test(text[at]!)) continue;
         const char = text[at]!;
+        if (!code[at]) {
+            if (depth === 0 && (char === "\"" || char === "'")) operand = true;
+            continue;
+        }
+        if (/\s/.test(char)) continue;
         if (depth === 0) {
             const word = wordAt(text, code, at);
             if (word !== undefined) {
-                if (head && seenIn && loopClauses.has(word) && endsOperand(text, code, at, from)) {
-                    const stop = clauseEnd(text, code, at + word.length, end);
+                if (seenIn && operand && loopClauses.has(word)) {
+                    const stop = clauseEnd(text, code, at, end);
                     mark(at, stop);
                     return stop;
                 }
+                if (word === "if" || word === "match" || (word === "else" && wordAt(text, code, nextCode(text, code, at + word.length)) !== "if")) blocks++;
                 seenIn ||= word === "in";
-                head = seenIn && (loop === "loop" || word !== "in");
+                operand = !["in", "as", "if", "match", "else", "move", "return"].includes(word);
                 at += word.length - 1;
                 continue;
             }
+            if (char === "{" && (blocks > 0 || !operand)) {
+                if (blocks > 0) blocks--;
+                at = closeOf(text, code, at) - 1;
+                operand = true;
+                continue;
+            }
             if (char === "{" || char === ";") return at;
-            head = seenIn;
+            if (char !== "(" && char !== "[" && char !== ")" && char !== "]" && char !== "?") operand = false;
         }
         if (char === "(" || char === "[" || char === "{") depth++;
         else if (char === ")" || char === "]" || char === "}") {
             if (depth === 0) return at;
-            depth--;
+            if (--depth === 0) operand = true;
         }
     }
     return end;
-}
-
-/**
- * Whether the word at `at` follows a whole operand: a `loop`'s keyword, or a name, a literal or a closing bracket, not an
- * operator, so that a clause can start there.
- */
-function endsOperand(text: string, code: readonly boolean[], at: number, from: number): boolean {
-    let before = at - 1;
-    while (before >= from && (!code[before] || /\s/.test(text[before]!))) before--;
-    return before < from || /[A-Za-z0-9_)\]}"']/.test(text[before]!);
 }
 
 /** Whether the code before `at`, past white space and comments back to `from`, ends with `token`: a `.` or `::` makes the word at `at` a field, a method or a path's part, never a keyword. */
@@ -320,6 +345,20 @@ function follows(text: string, code: readonly boolean[], at: number, from: numbe
     let before = at - 1;
     while (before >= from && (!code[before] || /\s/.test(text[before]!))) before--;
     return before - token.length + 1 >= from && text.startsWith(token, before - token.length + 1);
+}
+
+/**
+ * Whether the `for` at `at` opens a loop: it starts a statement or an expression, not the trait's `for` in
+ * `impl View for TreeMap<K, V>` (after a type) or a bound's `for<'a>`.
+ */
+function opensLoop(text: string, code: readonly boolean[], at: number, from: number): boolean {
+    if (text[nextCode(text, code, at + 3)] === "<") return false;
+    let before = at - 1;
+    while (before >= from && (!code[before] || /\s/.test(text[before]!))) before--;
+    if (before < from) return true;
+    const char = text[before]!;
+    if (char === ">") return text[before - 1] === "=";
+    return !isWordChar(char) && char !== ")" && char !== "]";
 }
 
 /** Whether the `|` at `at` opens a closure's parameters: it starts an expression, not an `|` or `||` between two. */
