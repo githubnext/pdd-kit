@@ -101,3 +101,18 @@ test("on Windows, a shell started by its path with no PATH folder that names its
         rmSync(folder, { recursive: true, force: true });
     }
 });
+
+// Node on Windows hands a child the parent's own PATH when the child's environment has none, relative entries and all.
+test("on Windows, a program started with no PATH of its own gets only folders that name their drive or share, never pdd-kit's relative ones", { skip: process.platform === "win32" ? false : "Node hands a child the parent's PATH on Windows only" }, async () => {
+    const pathName = Object.keys(process.env).find(name => name.toUpperCase() === "PATH") ?? "Path";
+    const kept = process.env[pathName];
+    process.env[pathName] = `tools;.;${kept ?? ""}`;
+    try {
+        const ran = await runProcess([process.execPath, "-e", "process.stdout.write(process.env.PATH ?? process.env.Path ?? '')"], { cwd: tmpdir(), env: { SystemRoot: process.env.SystemRoot ?? "C:\\Windows" }, signal: AbortSignal.timeout(60_000) });
+        const entries = ran.stdout.split(";").filter(Boolean);
+        assert.ok(entries.length > 0, ran.stderr);
+        for (const entry of entries) assert.match(entry, /^([A-Za-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)/, `the child's PATH ${ran.stdout}`);
+    } finally {
+        process.env[pathName] = kept;
+    }
+});
