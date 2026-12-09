@@ -96,6 +96,12 @@ method spotNegativeEndBeforeStartIsEmpty  returns (res : ByteWindow)
   do
     return Pure.spotNegativeEndBeforeStartIsEmpty 
 
+method spotEmptyFile  returns (res : ByteWindow)
+  ensures ensures_1: (res.«from» = 0 : Prop)
+  ensures ensures_2: (res.«to» = 0 : Prop)
+  do
+    return Pure.spotEmptyFile 
+
 method spotBlankingKeepsLineFeed  returns (res : Array Int)
   ensures ensures_1: (res.size = 4 : Prop)
   ensures ensures_2: (res[0]! = 32 : Prop)

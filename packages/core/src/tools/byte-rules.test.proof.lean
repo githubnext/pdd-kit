@@ -122,6 +122,14 @@ prove_correct spotNegativeEndBeforeStartIsEmpty by
     simp at h
     grind
 
+prove_correct spotEmptyFile by
+  velvet_vcgen [spotEmptyFile] with (expose_names; try finish)
+  all_goals
+    have h := byteWindow_spec 0 0 5 (by decide)
+    simp only [Pure.spotEmptyFile]
+    simp at h
+    grind
+
 prove_correct spotBlankingKeepsLineFeed by
   velvet_vcgen [spotBlankingKeepsLineFeed] with (expose_names; try finish)
   all_goals

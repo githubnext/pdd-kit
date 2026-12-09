@@ -69,6 +69,9 @@ def spotNegativeEndAtStartIsEmpty  : ByteWindow :=
 def spotNegativeEndBeforeStartIsEmpty  : ByteWindow :=
   byteWindow 10 8 (0 - 5)
 
+def spotEmptyFile  : ByteWindow :=
+  byteWindow 0 0 5
+
 def spotBlankingKeepsLineFeed  : Array Int :=
   blankedBytes #[97, 10, 98, 99] #[{ start := 0, «end» := 3 }]
 

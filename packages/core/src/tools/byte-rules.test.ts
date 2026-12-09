@@ -107,6 +107,13 @@ export function spotNegativeEndBeforeStartIsEmpty(): ByteWindow {
 }
 test("spotNegativeEndBeforeStartIsEmpty", () => assert.deepEqual(spotNegativeEndBeforeStartIsEmpty(), { from: 8n, to: 8n }));
 
+// pdd_spot: in an empty file, every window is empty.
+//@ ensures \result.from === 0 && \result.to === 0
+export function spotEmptyFile(): ByteWindow {
+  return byteWindow(0n, 0n, 5n);
+}
+test("spotEmptyFile", () => assert.deepEqual(spotEmptyFile(), { from: 0n, to: 0n }));
+
 // pdd_spot: blanking a range makes its bytes spaces, keeps its line feed, and leaves the bytes after it.
 //@ ensures \result.length === 4 && \result[0] === 32 && \result[1] === 10 && \result[2] === 32 && \result[3] === 99
 export function spotBlankingKeepsLineFeed(): number[] {
@@ -175,6 +182,118 @@ export function refuteReversedWindowIsSwapped(): ByteWindow {
 //@ ensures \result.from === 0
 export function refuteNegativeStartClampedToZero(): ByteWindow {
   return byteWindow(10n, 0n - 3n, 10n);
+}
+
+// pdd_refute: window_inside_file_includes_end
+//@ skip
+//@ ensures \result.to === 8
+export function refuteWindowInsideFileIncludesEnd(): ByteWindow {
+  return byteWindow(10n, 2n, 7n);
+}
+
+// pdd_refute: window_past_file_keeps_start
+//@ skip
+//@ ensures \result.from === 12
+export function refuteWindowPastFileKeepsStart(): ByteWindow {
+  return byteWindow(10n, 12n, 20n);
+}
+
+// pdd_refute: whole_file_drops_last_byte
+//@ skip
+//@ ensures \result.to === 9
+export function refuteWholeFileDropsLastByte(): ByteWindow {
+  return byteWindow(10n, 0n, 10n);
+}
+
+// pdd_refute: empty_window_takes_first_byte
+//@ skip
+//@ ensures \result.to === 1
+export function refuteEmptyWindowTakesFirstByte(): ByteWindow {
+  return byteWindow(10n, 0n, 0n);
+}
+
+// pdd_refute: window_starting_at_file_end_runs_on
+//@ skip
+//@ ensures \result.to === 12
+export function refuteWindowStartingAtFileEndRunsOn(): ByteWindow {
+  return byteWindow(10n, 10n, 12n);
+}
+
+// pdd_refute: window_ending_where_it_starts_takes_one
+//@ skip
+//@ ensures \result.to === 5
+export function refuteWindowEndingWhereItStartsTakesOne(): ByteWindow {
+  return byteWindow(10n, 4n, 4n);
+}
+
+// pdd_refute: zero_end_read_as_file_end
+//@ skip
+//@ ensures \result.to === 10
+export function refuteZeroEndReadAsFileEnd(): ByteWindow {
+  return byteWindow(10n, 5n, 0n);
+}
+
+// pdd_refute: start_one_file_back_is_file_end
+//@ skip
+//@ ensures \result.from === 10
+export function refuteStartOneFileBackIsFileEnd(): ByteWindow {
+  return byteWindow(10n, 0n - 10n, 5n);
+}
+
+// pdd_refute: start_before_file_wraps
+//@ skip
+//@ ensures \result.from === 8
+export function refuteStartBeforeFileWraps(): ByteWindow {
+  return byteWindow(10n, 0n - 12n, 5n);
+}
+
+// pdd_refute: negative_end_clamped_to_zero
+//@ skip
+//@ ensures \result.to === 2
+export function refuteNegativeEndClampedToZero(): ByteWindow {
+  return byteWindow(10n, 2n, 0n - 3n);
+}
+
+// pdd_refute: negative_end_at_start_takes_one
+//@ skip
+//@ ensures \result.to === 8
+export function refuteNegativeEndAtStartTakesOne(): ByteWindow {
+  return byteWindow(10n, 7n, 0n - 3n);
+}
+
+// pdd_refute: negative_end_before_start_swapped
+//@ skip
+//@ ensures \result.from === 5
+export function refuteNegativeEndBeforeStartSwapped(): ByteWindow {
+  return byteWindow(10n, 8n, 0n - 5n);
+}
+
+// pdd_refute: empty_file_runs_to_end
+//@ skip
+//@ ensures \result.to === 5
+export function refuteEmptyFileRunsToEnd(): ByteWindow {
+  return byteWindow(0n, 0n, 5n);
+}
+
+// pdd_refute: blanking_drops_carriage_return
+//@ skip
+//@ ensures \result[0] === 32
+export function refuteBlankingDropsCarriageReturn(): number[] {
+  return blankedBytes([13, 10, 120], [{ start: 0, end: 3 }]);
+}
+
+// pdd_refute: no_ranges_blank_everything
+//@ skip
+//@ ensures \result[0] === 32
+export function refuteNoRangesBlankEverything(): number[] {
+  return blankedBytes([97, 98], []);
+}
+
+// pdd_refute: earlier_offset_last
+//@ skip
+//@ ensures \result === 1
+export function refuteEarlierOffsetLast(): number {
+  return compareBytes(4n, 9n);
 }
 
 // pdd_refute: blanking_drops_line_feed
