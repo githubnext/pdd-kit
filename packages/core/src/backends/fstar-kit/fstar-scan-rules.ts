@@ -1,7 +1,29 @@
+/*
+ * Adapted from F* (https://github.com/FStarLang/FStar), src/parser/FStarC.Parser.Lexer.fst at the commits
+ * `auditedFStarCommits` names: its rules, matchers and token choice, translated to TypeScript and changed to blank
+ * comments and strings and to mark escapes instead of producing tokens.
+ *
+ * Copyright 2008-2025 Microsoft Research
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * pdd-kit's source holds a copy of the License in LICENSE-FStar.txt, beside this file there.
+ */
+
 /**
  * The F* source scan's rules: which text of an F* or Pulse file F* reads as code, and the escape hatches, solver
  * overrides, admitting options and hidden characters the scan marks in it. The lexer is a port of F*'s own lexer at
- * the pinned release (FStarC.Parser.Lexer, which Pulse's grammar lexes fenced blocks and `#lang-` sections with too):
+ * the pinned commits (FStarC.Parser.Lexer, which Pulse's grammar lexes fenced blocks and `#lang-` sections with too):
  * at each token it takes the longest match among F*'s rules, a tie going to the earlier rule, so every token ends where
  * F*'s ends. A comment or a string starts only where F* starts one: never inside a longer token (`.(*` is `.(` and `*`,
  * `\//` is `\/` and `/`, `'a''"'` is the name `'a''` and a string), and always after one (`#check'"'` is a pragma and
@@ -10,6 +32,14 @@
  */
 
 import { lowercaseLetters, mathSymbols, modifierLetters, otherLetters, spaceSeparators, titlecaseLetters, uppercaseLetters } from "./fstar-unicode.ts";
+
+/**
+ * The F* commits whose lexer (src/parser/FStarC.Parser.Lexer.fst), Unicode tables (src/parser/FStarC.Parser.Unicode.fst)
+ * and code point reading (src/basic/FStarC.String-ocaml.fst) this scan follows: the release pulse-c pins and the source
+ * build pal-csharp pins. The three files are the same at both. fstar-scan-rules.test.ts fails when either pin moves
+ * to a commit not named here: compare those files there, and port what changed.
+ */
+export const auditedFStarCommits: readonly string[] = ["362e792b3aa882f1766b95c7450e3fe63081163d", "b6b10e72d9cd42a56e5b09c25208de61119bf484"];
 
 /** One mark: the line it is on, counted from 1, and what it marks. */
 export interface ScanMark {

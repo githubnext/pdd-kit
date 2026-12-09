@@ -5,10 +5,11 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { blankFStar, isEscapeName, isHarmlessOption, isHiddenChar, isSolverOverride, isSpace, optionNames, scanMarks } from "./fstar-scan-rules.ts";
-import { fstarUnicodeCommit, lowercaseLetters, mathSymbols, modifierLetters, otherLetters, spaceSeparators, titlecaseLetters, uppercaseLetters } from "./fstar-unicode.ts";
+import { auditedFStarCommits, blankFStar, isEscapeName, isHarmlessOption, isHiddenChar, isSolverOverride, isSpace, optionNames, scanMarks } from "./fstar-scan-rules.ts";
+import { lowercaseLetters, mathSymbols, modifierLetters, otherLetters, spaceSeparators, titlecaseLetters, uppercaseLetters } from "./fstar-unicode.ts";
 import { escapeNames, scanFStarSource, solverOverrides } from "./report.ts";
 import { fstarPin } from "../pulse-c/toolchain.ts";
+import { palcsFStar } from "../pulse-csharp/setup.ts";
 
 test("code F* reads after a string holding (* or //, a character literal holding a quote, // IN F*: or a carriage return is scanned", () => {
   const marked = (source: string) => scanMarks(source).map(mark => [mark.line, mark.marker]);
@@ -56,8 +57,10 @@ test("a mark comes from the token F* reads: a name right after a character liter
   assert.deepEqual(marked("let x = 1\r```pulse\nfn f () { admit () }\n```"), [[1, "fenced block F* checks as Pulse"], [2, "admit"], [3, "fenced block F* checks as Pulse"]]);
 });
 
-test("the scan sorts characters outside ASCII by the Unicode tables of the pinned F*, whatever Unicode Node has", t => {
-  assert.equal(fstarUnicodeCommit, fstarPin.commit, "the F* pin moved: copy the tables in fstar-unicode.ts again from src/parser/FStarC.Parser.Unicode.fst at the new commit");
+test("the scan follows the F* both pins name, and sorts characters outside ASCII by its Unicode tables, whatever Unicode Node has", t => {
+  for (const [pin, commit] of [["pulse-c's F* release", fstarPin.commit], ["pal-csharp's F* build", palcsFStar.commit]]) {
+    assert.ok(auditedFStarCommits.includes(commit!), `${pin} moved to ${commit}: compare F*'s lexer, Unicode tables and code point reading there with the audited commits, port what changed, and name the commit in auditedFStarCommits`);
+  }
   const tables = { Ll: lowercaseLetters, Lu: uppercaseLetters, Lt: titlecaseLetters, Lo: otherLetters, Lm: modifierLetters, Zs: spaceSeparators, Sm: mathSymbols };
   for (const [category, table] of Object.entries(tables)) {
     const bounds = table.split(",").map(range => range.split("-").map(hex => parseInt(hex, 16)));
@@ -223,6 +226,8 @@ test("every admit and admitting option the pinned F* reads as code is marked by 
     "",
   ].join("\n");
   writeFileSync(join(folder, "Hide.fst"), source);
+  const version = spawnSync("fstar.exe", ["--version"], { encoding: "utf8" });
+  assert.match(version.stdout, new RegExp(`^F\\* ${fstarPin.version.replace(/\./g, "\\.")}$`, "m"), "the fstar.exe on PATH is the release pulse-c pins");
   const run = spawnSync("fstar.exe", ["--report_assumes", "warn", "--message_format", "json", "Hide.fst"], { cwd: folder, encoding: "utf8" });
   assert.equal(run.status, 0, run.stdout + run.stderr);
   const admits = new Set<number>();
