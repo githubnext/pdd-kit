@@ -9,7 +9,7 @@ import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
-import { itemMarkPlaces, refutedTests, spawnCommand, trustAccount, trustJustified, type RunCommand } from "../src/backends/verus/account.ts";
+import { itemMarkPlaces, refutedItems, spawnCommand, trustAccount, trustJustified, type RunCommand } from "../src/backends/verus/account.ts";
 import { erasedPass, expandedItems, expansionDifferences, firstPass, ghostNames, implsIn, implTrait, implTraitWritten, itemHeads, placesOf, withoutGenerics } from "../src/backends/verus/expand.ts";
 import { buildOnlyAttributes, buildOnlyModules, justify, linkingAttributes, listedBuildOnlyAttributes, listedBuildOnlyModules, readSource, resolveFile, traitImpls, unmatchedLinking } from "../src/backends/verus/justify.ts";
 import { verusRelease } from "../src/backends/verus/release.ts";
@@ -743,7 +743,7 @@ test("a refuted test is named in code, never in a comment or a string elsewhere"
     t.after(() => rm(dir, { recursive: true, force: true }));
     const file = join(dir, "lib.rs");
     await writeFile(file, '//! Note: refuted tests use #[cfg(pdd_refute = "demo")].\nconst DOC: &str = "pdd_refute = \\"also_not\\"";\n#[cfg(pdd_refute = "inc_is_five")]\n#[test]\nfn refute() {}\n');
-    assert.deepEqual(refutedTests((await readSource(file)).text), ["inc_is_five"]);
+    assert.deepEqual(refutedItems((await readSource(file)).text).items.map(item => item.name), ["inc_is_five"]);
 });
 
 test("an assume, an admit or an assume_termination fails whatever TRUSTED comment sits on it, and a place Verus reports outside the sources read fails too", async t => {

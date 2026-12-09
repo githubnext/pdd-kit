@@ -10440,31 +10440,84 @@ async function langTraits(run, cwd) {
     return rustcTraits.get(toolchain);
 }
 /**
- * The names of the refuted proof-oriented tests in `text`: each `pdd_refute = <literal>` in a cfg predicate, that is in a
- * `#[cfg(…)]`, `#![cfg(…)]` or `#[cfg_attr(…)]` attribute or a `cfg!(…)` invocation, never in a comment, a string or
- * other code (a `let pdd_refute = …` is a variable). It reads the literal as rustc does, with comments allowed between
- * `=` and the literal. A plain string gives what is between its quotes, and a raw string (`r"…"`, `r#"…"#`) what is
- * between its delimiters. Anything else after the `=` (an escape, another kind of literal, no literal at all) is given as
- * written, so refuteNameProblem refuses it and nothing is left out.
+ * The refuted proof-oriented tests in `text`, and each spelling of one the checks can't read. A refuted test is an item
+ * an outer `#[cfg(…)]` (or `#[r#cfg(…)]`) attribute gates, with `pdd_refute = <literal>` in its predicate: under
+ * `--cfg pdd_refute="<name>"` only the items so gated change, so a verification error inside one is that test's. Its
+ * lines run from the attribute to the end of the item, its body's closing brace or its `;`, past any other attributes.
+ * The literal is read as rustc reads it, with comments allowed between `=` and it: a plain string gives what is between
+ * its quotes, and a raw string (`r"…"`, `r#"…"#`) what is between its delimiters. Anything else after the `=` (an
+ * escape, another kind of literal, no literal at all) is given as written, so refuteNameProblem refuses it. Elsewhere in
+ * the code, `pdd_refute = <string>` (in a `#[cfg_attr]`, an inner `#![cfg]`, a `cfg!` or another macro) is a spelling the
+ * checks don't read, given back so it is refused rather than left out; a `pdd_refute` set to anything else (a
+ * `let pdd_refute = …`) is code.
  */
-function refutedTests(text) {
+function refutedItems(text) {
     const { code, literals } = maskRust(text);
-    const predicates = [
-        ...attributes(code).filter(attribute => /^\s*cfg(?:_attr)?\s*\(/.test(attribute.inner)),
-        ...[...code.matchAll(/\bcfg\s*!\s*\(/g)].map(match => ({ start: match.index, end: closingBracket(code, match.index + match[0].length - 1) })),
-    ];
-    const names = [];
+    const all = attributes(code);
+    const gates = all.filter(attribute => !/^#\s*!/.test(code.slice(attribute.start, attribute.end)) && /^\s*(?:r#)?cfg\s*\(/.test(attribute.inner));
+    /** Where the item after the attribute ending at `from` ends: past further attributes, its body's brace or its `;`. */
+    const itemEnd = (from) => {
+        let at = from;
+        for (;;) {
+            while (at < code.length && /\s/.test(code[at]))
+                at++;
+            const next = all.find(attribute => attribute.start === at);
+            if (next === undefined)
+                break;
+            at = next.end;
+        }
+        for (let depth = 0; at < code.length; at++) {
+            const char = code[at];
+            if (char === "(" || char === "[")
+                depth++;
+            else if (char === ")" || char === "]")
+                depth--;
+            else if (depth === 0 && char === "{")
+                return closingBracket(code, at);
+            else if (depth === 0 && char === ";")
+                return at + 1;
+        }
+        return code.length;
+    };
+    const items = [];
+    const unsupported = [];
     for (const match of code.matchAll(/\bpdd_refute\s*=/g)) {
-        if (!predicates.some(predicate => predicate.start <= match.index && match.index < predicate.end))
-            continue;
         const after = match.index + match[0].length;
         const literal = literals.find(entry => entry.start >= after);
         const written = literal === undefined || code.slice(after, literal.start).trim() ? undefined : text.slice(literal.start, literal.end);
+        const gate = gates.find(attribute => attribute.start <= match.index && match.index < attribute.end);
+        if (gate === undefined) {
+            if (written !== undefined && /^r?#*"/.test(written))
+                unsupported.push(`line ${lineOf(text, match.index)}: pdd_refute = ${written} outside an outer #[cfg(…)] attribute on the refuted test, where the checks don't read it: put #[cfg(pdd_refute = "<name>")] on the test itself`);
+            continue;
+        }
         const raw = written === undefined ? undefined : /^r(#*)"([^]*)"\1$/.exec(written);
         const plain = written === undefined ? undefined : /^"([^"\\]*)"$/.exec(written);
-        names.push(raw?.[2] ?? plain?.[1] ?? (written ?? text.slice(match.index, text.indexOf("\n", after) < 0 ? text.length : text.indexOf("\n", after)).trim()));
+        const name = raw?.[2] ?? plain?.[1] ?? (written ?? text.slice(match.index, text.indexOf("\n", after) < 0 ? text.length : text.indexOf("\n", after)).trim());
+        items.push({ name, start: lineOf(text, gate.start), end: lineOf(text, itemEnd(gate.end) - 1) });
     }
-    return names;
+    return { items, unsupported };
+}
+/**
+ * Where each error Verus or rustc printed in `output` points: the path and line of its `-->` line, its primary span, in
+ * the pinned Verus's rendering (`error: precondition not satisfied` then `  --> src/lib.rs:34:9`), the path as printed.
+ */
+function errorLocations(output) {
+    const found = [];
+    let open = false;
+    for (const line of output.split(/\r?\n/)) {
+        if (/^error(?:\[[A-Z0-9]+\])?: /.test(line))
+            open = true;
+        else if (/^(?:warning|note|help)(?:\[[^\]]*\])?: /.test(line))
+            open = false;
+        else if (open && /^\s*--> /.test(line)) {
+            open = false;
+            const at = /^\s*--> (.*):(\d+):\d+$/.exec(line);
+            if (at)
+                found.push({ path: at[1], line: Number(at[2]) });
+        }
+    }
+    return found;
 }
 /**
  * Why Verus can't be run with the refuted test `name` (a `pdd_refute = "<name>"`), or undefined when it can: the name is
@@ -10482,8 +10535,11 @@ const refuteNameProblem = (name) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? unde
  */
 async function proofTests(crate, entry, sources, run, verusVersion, metadata) {
     const packageName = entry.name;
-    const refutes = [...new Set(sources.flatMap(source => refutedTests(source.text)))].sort();
-    if (!refutes.length && !sources.some(source => /\bpdd_spot\b/.test(source.text)))
+    const refuted = sources.map(source => ({ source, ...refutedItems(source.text) }));
+    const unsupported = refuted.flatMap(({ source, unsupported: lines }) => lines.map(line => `REFUTE FORM ${source.path} ${line}`));
+    const gated = refuted.flatMap(({ source, items: found }) => found.map(item => ({ ...item, file: source.path })));
+    const refutes = [...new Set(gated.map(item => item.name))].sort();
+    if (!refutes.length && !unsupported.length && !sources.some(source => /\bpdd_spot\b/.test(source.text)))
         return { lines: [], problems: [], items: [], complete: true };
     const isLib = (target) => target.kind.some(kind => kind !== "bin" && builtKinds.includes(kind));
     const testTargets = [...entry.targets ?? []]
@@ -10492,7 +10548,7 @@ async function proofTests(crate, entry, sources, run, verusVersion, metadata) {
         : target.kind.includes("bin") ? [{ name: crateNameOf(target.name), flags: ["--bin", target.name, "--profile", "test"] }]
             : target.kind.includes("test") ? [{ name: crateNameOf(target.name), flags: ["--test", target.name] }] : []);
     const lines = [];
-    const problems = [];
+    const problems = [...unsupported];
     const items = [];
     let complete = true;
     for (const { name, flags } of testTargets) {
@@ -10517,15 +10573,20 @@ async function proofTests(crate, entry, sources, run, verusVersion, metadata) {
         for (const { flags } of testTargets) {
             await run(["cargo", "clean", "-p", packageName, "--target-dir", accountTarget(crate, metadata)], { cwd: crate });
             const result = await run(["cargo", "verus", "verify", "--target-dir", accountTarget(crate, metadata), "--fwd-verus-args-to", "roots", "-p", packageName, ...flags, "--", "--cfg", `pdd_refute="${name}"`], { cwd: crate });
-            const errors = verificationErrors(`${result.stdout}${result.stderr}`);
-            // Verus rejects it only by failing (1 to 125) with a result that counts an error. A run that couldn't run, or that a
-            // signal ended, judged nothing, whatever it printed first, and an error count beside a success contradicts itself.
+            const output = `${result.stdout}${result.stderr}`;
+            const errors = verificationErrors(output);
+            // Verus rejects it only by failing (1 to 125) with a result that counts an error and an error inside an item the
+            // name gates, the only code the cfg changes. A run that couldn't run, or that a signal ended, judged nothing,
+            // whatever it printed first; an error count beside a success contradicts itself; an error elsewhere isn't the test's.
             const failed = result.exit_code !== null && result.exit_code > 0 && result.exit_code < 126;
-            if (failed && errors !== undefined && errors > 0) {
+            // cargo prints a path from the workspace's root, as rustc was given it.
+            const workspace = metadata.workspace_root ?? crate;
+            const attributed = errorLocations(output).some(location => gated.some(item => item.name === name && resolve(workspace, location.path) === item.file && location.line >= item.start && location.line <= item.end));
+            if (failed && errors !== undefined && errors > 0 && attributed) {
                 rejected = true;
                 break;
             }
-            reported.push(`${flags.join(" ")}: ${errors !== undefined && errors > 0 ? `${errors} error(s), yet ${result.exit_code === 0 ? "it exits 0" : `it ended with ${result.exit_code ?? "a signal"}`}` : errors === undefined ? `no verification result (exit ${result.exit_code ?? "none"})` : `${errors} error(s)`}`);
+            reported.push(`${flags.join(" ")}: ${errors !== undefined && errors > 0 ? `${errors} error(s), ${!failed ? `yet ${result.exit_code === 0 ? "it exits 0" : `it ended with ${result.exit_code ?? "a signal"}`}` : "none inside the refuted test"}` : errors === undefined ? `no verification result (exit ${result.exit_code ?? "none"})` : `${errors} error(s)`}`);
         }
         if (rejected)
             lines.push(`refuted    ${name}  (Verus rejects it, as it must)`);

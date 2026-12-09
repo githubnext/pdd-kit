@@ -799,26 +799,32 @@ test("a refuted test whose name isn't a Rust identifier fails the account, and V
 
 // Verus rejects a refuted test only by failing with a result that counts an error: an error count beside a success, or
 // before a signal, rejects nothing. A `let pdd_refute` is a variable, never a refuted test.
-test("a refuted test is refuted only by a failing run whose result counts an error, and only a cfg predicate names one", async t => {
+test("a refuted test is refuted only by a failing run with an error inside it, and only its own #[cfg] names one", async t => {
     const { crate, env } = await fakeProject(t, [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }] }]);
     await writeFile(join(crate, "src", "lib.rs"), [
         "#[cfg(pdd_refute = \"rejected\")]", "fn a() {}",
-        "#[cfg_attr(pdd_refute = \"attributed\", allow(dead_code))]", "fn b() {}",
         "#[cfg(pdd_refute = \"passes_with_errors\")]", "fn c() {}",
         "#[cfg(pdd_refute = \"interrupted\")]", "fn d() {}",
+        "#[cfg(pdd_refute = \"elsewhere\")]", "fn f() {}",
         "fn e() { let pdd_refute = true; let _ = pdd_refute; }", "",
     ].join("\n"));
-    const errors = "verification results:: 0 verified, 1 errors";
+    // Verus's error, pointing at a line of src/lib.rs as the pinned Verus prints it, and its count.
+    const errorAt = (line: number) => `error: assertion failed\n  --> src/lib.rs:${line}:1\nverification results:: 0 verified, 1 errors`;
     await writeFile(join(crate, "refutes.json"), JSON.stringify({
-        rejected: { out: errors, exit: 1 }, attributed: { out: errors, exit: 1 }, passes_with_errors: { out: errors, exit: 0 }, interrupted: { out: errors, exit: 0, signal: true },
+        rejected: { out: errorAt(2), exit: 1 }, passes_with_errors: { out: errorAt(4), exit: 0 }, interrupted: { out: errorAt(6), exit: 0, signal: true },
+        elsewhere: { out: errorAt(9), exit: 1 },
     }));
     const run = await tool(env, "trust", ["--crate", crate]);
     assert.equal(run.code, 1, run.out);
     assert.match(run.out, /^refuted {4}rejected {2}/m);
-    assert.match(run.out, /^refuted {4}attributed {2}/m);
     assert.match(run.out, /^NOT REFUTED passes_with_errors: [^\n]*1 error\(s\), yet it exits 0/m);
     assert.match(run.out, /^NOT REFUTED interrupted: [^\n]*1 error\(s\), yet it ended with a signal/m);
-    assert.doesNotMatch(run.out, /REFUTE NAME/, "the variable names no refuted test");
+    assert.match(run.out, /^NOT REFUTED elsewhere: [^\n]*1 error\(s\), none inside the refuted test/m);
+    assert.doesNotMatch(run.out, /REFUTE NAME|REFUTE FORM/, "the variable names no refuted test");
+    // A spelling the account doesn't read, here a cfg_attr, is refused rather than left out.
+    await writeFile(join(crate, "src", "forms.rs"), "#[cfg_attr(pdd_refute = \"attributed\", allow(dead_code))]\nfn b() {}\n");
+    const forms = await tool(env, "trust", ["--crate", crate]);
+    assert.match(forms.out, /^REFUTE FORM \S+forms\.rs line 1: pdd_refute = "attributed" outside an outer #\[cfg\(…\)\] attribute/m);
 });
 
 test("with no VIR log read, a TRUSTED comment can't be judged: it is UNJUDGED, never STRAY, and the account fails for the missing log", async t => {

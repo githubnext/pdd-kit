@@ -141,7 +141,9 @@ test("Verus's check runs each refuted test the crate's code names, alone, and fa
             return { status: ran.status, out: ran.stdout, err: ran.stderr, calls };
         };
         const verified = "verification results:: 1 verified, 0 errors\n";
-        const rejected = "error: postcondition not satisfied\nverification results:: 0 verified, 1 errors\n";
+        // Verus rejecting a test: its error, pointing into the test as the pinned Verus prints it, and the count.
+        const rejectedAt = (line: number, path = "src/lib.rs") => `error: postcondition not satisfied\n  --> ${path}:${line}:5\n   |\nverification results:: 0 verified, 1 errors\n`;
+        const rejected = rejectedAt(5);
         await answer("plain", verified, 0);
         await answer("rejects", rejected, 1);
         // The first refuted test is rejected, as it must be; the second verifies, so the contract allows its answer.
@@ -155,22 +157,30 @@ test("Verus's check runs each refuted test the crate's code names, alone, and fa
         ], "each name the code holds, once, sorted, and never one in a comment or a string");
         assert.match(notRefuted.out, /^refuted {4}rejects {2}\(Verus rejects it, as it must\)$/m);
         assert.match(notRefuted.err, /^NOT REFUTED verifies: with --cfg pdd_refute="verifies" Verus verifies it, so the contract allows the answer this test was written to rule out$/m);
+        // An error inside another refuted test isn't this one's: no error inside it says it ran and failed.
         await answer("verifies", rejected, 1);
-        const refuted = await check();
-        assert.equal(refuted.status, 0, refuted.err);
-        assert.match(refuted.out, /^refuted {4}verifies /m);
+        const elsewhere = await check();
+        assert.equal(elsewhere.status, 125, elsewhere.err);
+        assert.match(elsewhere.err, /^PROBLEM {4}verifies: with --cfg pdd_refute="verifies" Verus reports no error inside the refuted test/m);
+        // Inside it, as Windows prints the path, or from a workspace's root, it is.
+        for (const path of ["src\\lib.rs", "counter/src/lib.rs"]) {
+            await answer("verifies", rejectedAt(3, path), 1);
+            const refuted = await check();
+            assert.equal(refuted.status, 0, refuted.err);
+            assert.match(refuted.out, /^refuted {4}verifies /m);
+        }
         // rustc refuses the crate with the refuted test compiled in, after vstd's clean result: no contract was judged.
-        await answer("verifies", "verification results:: 2357 verified, 0 errors\nerror[E0425]: cannot find value `y` in this scope\n", 101);
+        await answer("verifies", "verification results:: 2357 verified, 0 errors\nerror[E0425]: cannot find value `y` in this scope\n  --> src/lib.rs:3:5\n", 101);
         assert.equal((await check()).status, 125);
         await answer("verifies", "", 127);
         assert.equal((await check()).status, 127, "a cargo that can't run is no refusal of the code");
         // A run that couldn't run, or that a signal ended, judged nothing, whatever error count it printed first.
-        await answer("verifies", rejected, 134);
+        await answer("verifies", rejectedAt(3), 134);
         assert.equal((await check()).status, 134);
-        await answer("verifies", rejected, 126);
+        await answer("verifies", rejectedAt(3), 126);
         assert.equal((await check()).status, 126);
         // An error count beside a success contradicts itself: a problem of the check, never a refutation.
-        await answer("verifies", rejected, 0);
+        await answer("verifies", rejectedAt(3), 0);
         const contradicted = await check();
         assert.equal(contradicted.status, 125);
         assert.match(contradicted.err, /^PROBLEM {4}verifies: with --cfg pdd_refute="verifies" cargo exits 0 but prints a verification error/m);
@@ -189,15 +199,28 @@ test("Verus's check runs each refuted test the crate's code names, alone, and fa
             "#[cfg(pdd_refute = r\"raw_name\")]", "fn a() {}",
             "#[cfg(pdd_refute = r#\"hashed_name\"#)]", "fn b() {}",
             "#[cfg(pdd_refute = /* why */ \"after_comment\")]", "fn c() {}",
-            // A cfg_attr and a cfg! name one too; a variable named pdd_refute is no refuted test.
-            "#[cfg_attr(pdd_refute = \"in_cfg_attr\", allow(dead_code))]", "fn d() {}",
-            "fn e() -> bool { let pdd_refute = cfg!(pdd_refute = \"in_cfg_macro\"); pdd_refute }", "",
+            // A raw identifier's cfg, and a predicate inside all(), name one too; a variable named pdd_refute is code.
+            "#[r#cfg(pdd_refute = \"raw_cfg\")]", "fn d() {}",
+            "#[cfg(all(test, pdd_refute = \"nested\"))]", "#[test]", "fn e() {", "    let pdd_refute = true;", "}",
+            "",
         ].join("\n"));
         await answer("plain", verified, 0);
-        for (const name of ["raw_name", "hashed_name", "after_comment", "in_cfg_attr", "in_cfg_macro"]) await answer(name, rejected, 1);
+        // Each rejected inside its own item: the item runs from its cfg to its body's end, past other attributes.
+        for (const [name, line] of [["raw_name", 2], ["hashed_name", 4], ["after_comment", 6], ["raw_cfg", 8], ["nested", 12]] as const) await answer(name, rejectedAt(line), 1);
         const forms = await check();
         assert.equal(forms.status, 0, forms.err);
-        assert.deepEqual(forms.calls.slice(1), ["after_comment", "hashed_name", "in_cfg_attr", "in_cfg_macro", "raw_name"].map(name => `verus verify --fwd-verus-args-to roots --tests -- --cfg pdd_refute="${name}"`));
+        assert.deepEqual(forms.calls.slice(1), ["after_comment", "hashed_name", "nested", "raw_cfg", "raw_name"].map(name => `verus verify --fwd-verus-args-to roots --tests -- --cfg pdd_refute="${name}"`));
+        // Any other spelling of one, which the check doesn't read, is refused, never left out: a cfg_attr, an inner cfg,
+        // and cfg! with parentheses, braces or brackets.
+        await writeFile(join(dir, "src", "forms.rs"), [
+            "#[cfg_attr(pdd_refute = \"in_cfg_attr\", allow(dead_code))]", "fn f() {}",
+            "mod g { #![cfg(pdd_refute = \"inner\")] }",
+            "fn h() -> bool { cfg!(pdd_refute = \"parens\") || cfg!{pdd_refute = \"braces\"} || cfg![pdd_refute = \"brackets\"] }", "",
+        ].join("\n"));
+        const unread = await check();
+        assert.deepEqual([unread.status, unread.calls], [1, []]);
+        for (const value of ["in_cfg_attr", "inner", "parens", "braces", "brackets"]) assert.match(unread.err, new RegExp(`^REFUTE FORM src/forms\\.rs line \\d+: pdd_refute = "${value}" outside an outer #\\[cfg\\(…\\)\\] attribute`, "m"), unread.err);
+        await rm(join(dir, "src", "forms.rs"));
         // An empty name, an escape, a byte string and no string at all are refused, never left out.
         await writeFile(join(dir, "src", "odd.rs"), ["#[cfg(pdd_refute = \"\")]", "#[cfg(pdd_refute = \"a\\x62\")]", "#[cfg(pdd_refute = b\"bytes\")]", "#[cfg(pdd_refute = ident)]", "fn odd() {}", ""].join("\n"));
         const refused = await check();

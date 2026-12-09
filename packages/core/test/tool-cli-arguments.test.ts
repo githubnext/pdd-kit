@@ -427,12 +427,12 @@ test("mutate's own Verus check kills a spec mutant that lets a refuted test veri
     "} // verus!",
     "",
   ].join("\n"));
-  // A cargo verus that verifies the crate, and rejects the refuted test only while the ensures reads r == x + 1.
+  // A cargo verus that verifies the crate, and rejects the refuted test, at its assertion, only while the ensures reads r == x + 1.
   const bin = join(dir, "bin");
   await mkdir(bin);
   await writeFile(join(bin, "cargo"), [
     "#!/bin/sh",
-    'case " $* " in *pdd_refute=*) if grep -qF "r == x + 1," src/lib.rs; then echo "verification results:: 0 verified, 1 errors"; exit 1; fi;; esac',
+    'case " $* " in *pdd_refute=*) if grep -qF "r == x + 1," src/lib.rs; then printf "error: assertion failed\\n  --> src/lib.rs:15:26\\nverification results:: 0 verified, 1 errors\\n"; exit 1; fi;; esac',
     'echo "verification results:: 1 verified, 0 errors"',
     "",
   ].join("\n"), { mode: 0o755 });
