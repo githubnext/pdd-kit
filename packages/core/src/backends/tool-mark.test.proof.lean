@@ -45,6 +45,56 @@ prove_correct spotIdCharUppercase by
   intro h
   exact absurd ((isIdChar_spec _).mp h) (by decide)
 
+prove_correct spotNameCharSpace by
+  velvet_vcgen [spotNameCharSpace]
+  unfold Pure.spotNameCharSpace
+  exact (isNameChar_spec _).mpr (by decide)
+
+prove_correct spotIdCharZero by
+  velvet_vcgen [spotIdCharZero]
+  unfold Pure.spotIdCharZero
+  exact (isIdChar_spec _).mpr (by decide)
+
+prove_correct spotIdCharNine by
+  velvet_vcgen [spotIdCharNine]
+  unfold Pure.spotIdCharNine
+  exact (isIdChar_spec _).mpr (by decide)
+
+prove_correct spotPlainName by
+  velvet_vcgen [spotPlainName]
+  unfold Pure.spotPlainName
+  refine (isPlainName_spec _).mpr ?_
+  simp only [isNameChar_spec]
+  decide +revert
+
+prove_correct spotPlainNameQuoteFirst by
+  velvet_vcgen [spotPlainNameQuoteFirst]
+  unfold Pure.spotPlainNameQuoteFirst
+  rw [Bool.eq_false_iff]
+  intro h
+  exact absurd ((isNameChar_spec _).mp ((isPlainName_spec _).mp h 0 (by decide))) (by decide)
+
+prove_correct spotMarkIdEmpty by
+  velvet_vcgen [spotMarkIdEmpty]
+  unfold Pure.spotMarkIdEmpty
+  rw [Bool.eq_false_iff]
+  intro h
+  exact absurd ((isMarkId_spec _).mp h).1 (by decide)
+
+prove_correct spotMarkIdOneChar by
+  velvet_vcgen [spotMarkIdOneChar]
+  unfold Pure.spotMarkIdOneChar
+  refine (isMarkId_spec _).mpr ⟨by decide, ?_⟩
+  simp only [isIdChar_spec]
+  decide +revert
+
+prove_correct spotMarkIdHexAndDashes by
+  velvet_vcgen [spotMarkIdHexAndDashes]
+  unfold Pure.spotMarkIdHexAndDashes
+  refine (isMarkId_spec _).mpr ⟨by decide, ?_⟩
+  simp only [isIdChar_spec]
+  decide +revert
+
 prove_correct spotMarkLine by
   velvet_vcgen [spotMarkLine]
   unfold Pure.spotMarkLine

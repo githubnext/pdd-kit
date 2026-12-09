@@ -27,10 +27,50 @@ method spotIdCharUppercase  returns (res : Bool)
   do
     return Pure.spotIdCharUppercase 
 
+method spotNameCharSpace  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotNameCharSpace 
+
+method spotIdCharZero  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotIdCharZero 
+
+method spotIdCharNine  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotIdCharNine 
+
 method spotMarkLine  returns (res : String)
   ensures ensures_1: (res = "{\"tool\":\"tla\",\"version\":\"1.8\",\"id\":\"4e5f\"}\n" : Prop)
   do
     return Pure.spotMarkLine 
+
+method spotPlainName  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotPlainName 
+
+method spotPlainNameQuoteFirst  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    return Pure.spotPlainNameQuoteFirst 
+
+method spotMarkIdEmpty  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    return Pure.spotMarkIdEmpty 
+
+method spotMarkIdOneChar  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotMarkIdOneChar 
+
+method spotMarkIdHexAndDashes  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotMarkIdHexAndDashes 
 
 method writtenMarkPasses (tool : String) (version : String) (id : String) returns (res : Bool)
   requires require_1: (∀ k : Nat, k < tool.length → isNameChar (JSString.slice tool k (k + 1)) : Prop)

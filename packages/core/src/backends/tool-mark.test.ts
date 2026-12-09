@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isIdChar, isMarkFor, isNameChar, markLine } from "./tool-mark.ts";
+import { isIdChar, isMarkFor, isMarkId, isNameChar, isPlainName, markLine } from "./tool-mark.ts";
 
 // pdd_spot: a tilde may stand in a tool's name or version.
 //@ ensures \result === true
@@ -54,6 +54,45 @@ export function refuteIdCharUppercase(): boolean {
   return isIdChar("A");
 }
 
+// pdd_spot: a space may stand in a tool's name or version.
+//@ ensures \result === true
+export function spotNameCharSpace(): boolean {
+  return isNameChar(" ");
+}
+
+// pdd_refute: space_not_a_name_char
+//@ skip
+//@ ensures \result === false
+export function refuteNameCharSpace(): boolean {
+  return isNameChar(" ");
+}
+
+// pdd_spot: 0 is an install id's character.
+//@ ensures \result === true
+export function spotIdCharZero(): boolean {
+  return isIdChar("0");
+}
+
+// pdd_refute: zero_not_an_id_char
+//@ skip
+//@ ensures \result === false
+export function refuteIdCharZero(): boolean {
+  return isIdChar("0");
+}
+
+// pdd_spot: 9 is one too.
+//@ ensures \result === true
+export function spotIdCharNine(): boolean {
+  return isIdChar("9");
+}
+
+// pdd_refute: nine_not_an_id_char
+//@ skip
+//@ ensures \result === false
+export function refuteIdCharNine(): boolean {
+  return isIdChar("9");
+}
+
 // pdd_spot: the line an install of tla 1.8 writes under id 4e5f.
 //@ ensures \result === "{\"tool\":\"tla\",\"version\":\"1.8\",\"id\":\"4e5f\"}\n"
 export function spotMarkLine(): string {
@@ -65,6 +104,71 @@ export function spotMarkLine(): string {
 //@ ensures \result === "{\"tool\":\"tla\",\"version\":\"1.8\",\"id\":\"4e5f\"}"
 export function refuteMarkLine(): string {
   return markLine("tla", "1.8", "4e5f");
+}
+
+// pdd_spot: verus is a plain name.
+//@ ensures \result === true
+export function spotPlainName(): boolean {
+  return isPlainName("verus");
+}
+
+// pdd_refute: verus_not_plain
+//@ skip
+//@ ensures \result === false
+export function refutePlainName(): boolean {
+  return isPlainName("verus");
+}
+
+// pdd_spot: a name that starts with a double quote is not.
+//@ ensures \result === false
+export function spotPlainNameQuoteFirst(): boolean {
+  return isPlainName("\"verus");
+}
+
+// pdd_refute: quote_first_plain
+//@ skip
+//@ ensures \result === true
+export function refutePlainNameQuoteFirst(): boolean {
+  return isPlainName("\"verus");
+}
+
+// pdd_spot: an empty id is no install id.
+//@ ensures \result === false
+export function spotMarkIdEmpty(): boolean {
+  return isMarkId("");
+}
+
+// pdd_refute: empty_id_an_id
+//@ skip
+//@ ensures \result === true
+export function refuteMarkIdEmpty(): boolean {
+  return isMarkId("");
+}
+
+// pdd_spot: one lowercase hex digit is an install id.
+//@ ensures \result === true
+export function spotMarkIdOneChar(): boolean {
+  return isMarkId("a");
+}
+
+// pdd_refute: one_char_id_not_an_id
+//@ skip
+//@ ensures \result === false
+export function refuteMarkIdOneChar(): boolean {
+  return isMarkId("a");
+}
+
+// pdd_spot: lowercase hex and dashes make an install id.
+//@ ensures \result === true
+export function spotMarkIdHexAndDashes(): boolean {
+  return isMarkId("4e5f-6a");
+}
+
+// pdd_refute: hex_and_dashes_not_an_id
+//@ skip
+//@ ensures \result === false
+export function refuteMarkIdHexAndDashes(): boolean {
+  return isMarkId("4e5f-6a");
 }
 
 //@ requires forall(k: nat, k < tool.length ==> isNameChar(tool.slice(k, k + 1)))
@@ -198,6 +302,14 @@ test("spotNameCharQuote", () => assert.equal(spotNameCharQuote(), false));
 test("spotIdCharDash", () => assert.equal(spotIdCharDash(), true));
 test("spotIdCharUppercase", () => assert.equal(spotIdCharUppercase(), false));
 test("spotMarkLine", () => assert.equal(spotMarkLine(), "{\"tool\":\"tla\",\"version\":\"1.8\",\"id\":\"4e5f\"}\n"));
+test("spotNameCharSpace", () => assert.equal(spotNameCharSpace(), true));
+test("spotIdCharZero", () => assert.equal(spotIdCharZero(), true));
+test("spotIdCharNine", () => assert.equal(spotIdCharNine(), true));
+test("spotPlainName", () => assert.equal(spotPlainName(), true));
+test("spotPlainNameQuoteFirst", () => assert.equal(spotPlainNameQuoteFirst(), false));
+test("spotMarkIdEmpty", () => assert.equal(spotMarkIdEmpty(), false));
+test("spotMarkIdOneChar", () => assert.equal(spotMarkIdOneChar(), true));
+test("spotMarkIdHexAndDashes", () => assert.equal(spotMarkIdHexAndDashes(), true));
 test("writtenMarkPasses", () => assert.equal(writtenMarkPasses("verus", "0.2026.11.29.f823b28", "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"), true));
 test("spotAcceptsInstalledLine", () => assert.equal(spotAcceptsInstalledLine(), true));
 test("spotAcceptsDashId", () => assert.equal(spotAcceptsDashId(), true));

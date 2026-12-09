@@ -13,6 +13,12 @@ opaque isIdChar (c : String) : Bool
 opaque markLine (tool : String) (version : String) (id : String) : String
 @[grind] axiom markLine_spec (tool : String) (version : String) (id : String) : (markLine tool version id = "{\"tool\":\"" ++ tool ++ "\",\"version\":\"" ++ version ++ "\",\"id\":\"" ++ id ++ "\"}\n")
 
+opaque isPlainName (s : String) : Bool
+@[grind] axiom isPlainName_spec (s : String) : (isPlainName s ↔ (∀ k : Nat, k < s.length → isNameChar (JSString.slice s k (k + 1))))
+
+opaque isMarkId (id : String) : Bool
+@[grind] axiom isMarkId_spec (id : String) : (isMarkId id ↔ id.length > 0 ∧ (∀ k : Nat, k < id.length → isIdChar (JSString.slice id k (k + 1))))
+
 opaque isMarkFor (text : String) (tool : String) (version : String) : Bool
 @[grind] axiom isMarkFor_spec (text : String) (tool : String) (version : String) : (isMarkFor text tool version ↔ (∀ k : Nat, k < tool.length → isNameChar (JSString.slice tool k (k + 1))) ∧ (∀ k : Nat, k < version.length → isNameChar (JSString.slice version k (k + 1))) ∧ (∃ id : String, id.length > 0 ∧ (∀ k : Nat, k < id.length → isIdChar (JSString.slice id k (k + 1))) ∧ text = markLine tool version id))
 
@@ -30,8 +36,32 @@ def spotIdCharDash  : Bool :=
 def spotIdCharUppercase  : Bool :=
   isIdChar "A"
 
+def spotNameCharSpace  : Bool :=
+  isNameChar " "
+
+def spotIdCharZero  : Bool :=
+  isIdChar "0"
+
+def spotIdCharNine  : Bool :=
+  isIdChar "9"
+
 def spotMarkLine  : String :=
   markLine "tla" "1.8" "4e5f"
+
+def spotPlainName  : Bool :=
+  isPlainName "verus"
+
+def spotPlainNameQuoteFirst  : Bool :=
+  isPlainName "\"verus"
+
+def spotMarkIdEmpty  : Bool :=
+  isMarkId ""
+
+def spotMarkIdOneChar  : Bool :=
+  isMarkId "a"
+
+def spotMarkIdHexAndDashes  : Bool :=
+  isMarkId "4e5f-6a"
 
 def writtenMarkPasses (tool : String) (version : String) (id : String) : Bool :=
   isMarkFor (markLine tool version id) tool version
