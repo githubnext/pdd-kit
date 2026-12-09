@@ -42,6 +42,8 @@ process.on("exit", () => {
  * place to remove it.
  */
 export function temporary(prefix = "pdd-kit-test-"): string {
+  // A prefix is the start of one name: one holding a separator would make the folder elsewhere, where exit never looks.
+  if (/[\\/]/.test(prefix)) throw new Error(`temporary() takes the start of a folder's name, not a path: ${prefix}`);
   return mkdtempSync(join(linked, prefix));
 }
 

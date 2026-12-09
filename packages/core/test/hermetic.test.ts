@@ -26,10 +26,11 @@ test("a test file's process gets a temporary folder of its own behind a link, be
   assert.deepEqual([folder, child, ...made].filter(path => existsSync(path)), [], "each process removed its folders when it exited");
 });
 
-test("temporary() makes a new, empty folder for each call", () => {
+test("temporary() makes a new, empty folder for each call, and refuses a prefix that is a path", () => {
   const made = [temporary(), temporary("named-")];
   for (const folder of made) assert.deepEqual(readdirSync(folder), []);
   assert.notEqual(made[0], made[1]);
+  for (const path of ["../outside-", "nested/inside-", "..\\outside-"]) assert.throws(() => temporary(path), /takes the start of a folder's name, not a path/);
 });
 
 test("a folder from temporary() or shortSocketFolder() is there for the test's after hooks, in a test that was cancelled too", () => {
