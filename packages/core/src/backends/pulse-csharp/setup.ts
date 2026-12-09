@@ -1,5 +1,6 @@
 import { join } from "node:path";
 
+import { absolutePathLines } from "../path-program.ts";
 import type { Command, ToolPin } from "../types.ts";
 
 /** pal-csharp at the commit the design pins; it has no tags. */
@@ -56,7 +57,12 @@ export const pins: readonly ToolPin[] = [
 ];
 
 /** The .NET SDK pdd-kit pins (`palcsSdkPin`), for setup and CI alike, through Microsoft's install script when that exact SDK isn't installed. */
-export const dotnetInstall: Command = { argv: ["sh", "-c", `dotnet --list-sdks 2>/dev/null | grep -q '^${palcsSdkPin.version.replaceAll(".", "\\.")} ' || { curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh && bash /tmp/dotnet-install.sh --version ${palcsSdkPin.version}; }`] };
+export const dotnetInstall: Command = {
+    argv: ["sh", "-c", [
+        ...absolutePathLines,
+        `dotnet --list-sdks 2>/dev/null | grep -q '^${palcsSdkPin.version.replaceAll(".", "\\.")} ' || { curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh && bash /tmp/dotnet-install.sh --version ${palcsSdkPin.version}; }`,
+    ].join("\n")],
+};
 
 /** opam, a switch with OCaml 5.3.0, and the packages pal-csharp's CI installs before its F* source build. */
 export const ocamlInstall: Command = {
@@ -74,6 +80,10 @@ export const ocamlInstall: Command = {
 export const palcsInstall: Command = {
     argv: ["sh", "-c", [
         "set -eu",
+        // Every program below comes from PATH's absolute folders, so after the cd into the checkout a `dotnet` there never
+        // runs; and with no CDPATH, that cd enters the checkout and no folder of the same name elsewhere.
+        ...absolutePathLines,
+        "unset CDPATH",
         `d=${palcsCheckout}`,
         `[ -d "$d/.git" ] || git clone https://github.com/FStarLang/pal-csharp "$d"`,
         `git -C "$d" fetch --quiet origin ${palcsPin.version}`,

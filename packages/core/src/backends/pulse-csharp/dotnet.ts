@@ -45,7 +45,9 @@ export function dotnetSdk(env: NodeJS.ProcessEnv = process.env): Promise<string>
     } catch (error) {
         return Promise.reject(error);
     }
-    const known = checked.get(program);
+    // What else picks the SDK a dotnet runs: a check under other values of these says nothing of this one.
+    const key = JSON.stringify([program, ...["DOTNET_ROOT", "DOTNET_ROOT_X64", "DOTNET_ROOT_ARM64", "DOTNET_ROOT_X86", "DOTNET_MULTILEVEL_LOOKUP"].map(name => env[name] ?? null)]);
+    const known = checked.get(key);
     if (known !== undefined) return known;
     const check = (async () => {
         const scratch = await mkdtemp(join(tmpdir(), "pdd-kit-dotnet-sdk-"));
@@ -60,8 +62,8 @@ export function dotnetSdk(env: NodeJS.ProcessEnv = process.env): Promise<string>
             await rm(scratch, { recursive: true, force: true });
         }
     })();
-    checked.set(program, check);
-    check.catch(() => checked.delete(program));
+    checked.set(key, check);
+    check.catch(() => checked.delete(key));
     return check;
 }
 

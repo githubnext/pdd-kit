@@ -3074,6 +3074,7 @@ return { palIrFile, irDeclarations, palTrust };
 
 // backends/pulse-csharp/setup.ts
 const module_backends_pulse_csharp_setup = (() => {
+const { absolutePathLines } = module_backends_path_program;
 /** pal-csharp at the commit the design pins; it has no tags. */
 const palcsPin = { tool: "pal-csharp", version: "b569258c78f65366a5591f75f82b558d6f3f52db", source: "https://github.com/FStarLang/pal-csharp" };
 /**
@@ -3120,7 +3121,12 @@ const pins = [
     { tool: "z3", version: palcsFStar.z3, source: "pal-csharp's tools/fstar-source.txt" },
 ];
 /** The .NET SDK pdd-kit pins (`palcsSdkPin`), for setup and CI alike, through Microsoft's install script when that exact SDK isn't installed. */
-const dotnetInstall = { argv: ["sh", "-c", `dotnet --list-sdks 2>/dev/null | grep -q '^${palcsSdkPin.version.replaceAll(".", "\\.")} ' || { curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh && bash /tmp/dotnet-install.sh --version ${palcsSdkPin.version}; }`] };
+const dotnetInstall = {
+    argv: ["sh", "-c", [
+            ...absolutePathLines,
+            `dotnet --list-sdks 2>/dev/null | grep -q '^${palcsSdkPin.version.replaceAll(".", "\\.")} ' || { curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh && bash /tmp/dotnet-install.sh --version ${palcsSdkPin.version}; }`,
+        ].join("\n")],
+};
 /** opam, a switch with OCaml 5.3.0, and the packages pal-csharp's CI installs before its F* source build. */
 const ocamlInstall = {
     argv: ["sh", "-c", [
@@ -3136,6 +3142,10 @@ const ocamlInstall = {
 const palcsInstall = {
     argv: ["sh", "-c", [
             "set -eu",
+            // Every program below comes from PATH's absolute folders, so after the cd into the checkout a `dotnet` there never
+            // runs; and with no CDPATH, that cd enters the checkout and no folder of the same name elsewhere.
+            ...absolutePathLines,
+            "unset CDPATH",
             `d=${palcsCheckout}`,
             `[ -d "$d/.git" ] || git clone https://github.com/FStarLang/pal-csharp "$d"`,
             `git -C "$d" fetch --quiet origin ${palcsPin.version}`,
@@ -3207,7 +3217,9 @@ function dotnetSdk(env = process.env) {
     catch (error) {
         return Promise.reject(error);
     }
-    const known = checked.get(program);
+    // What else picks the SDK a dotnet runs: a check under other values of these says nothing of this one.
+    const key = JSON.stringify([program, ...["DOTNET_ROOT", "DOTNET_ROOT_X64", "DOTNET_ROOT_ARM64", "DOTNET_ROOT_X86", "DOTNET_MULTILEVEL_LOOKUP"].map(name => env[name] ?? null)]);
+    const known = checked.get(key);
     if (known !== undefined)
         return known;
     const check = (async () => {
@@ -3225,8 +3237,8 @@ function dotnetSdk(env = process.env) {
             await rm(scratch, { recursive: true, force: true });
         }
     })();
-    checked.set(program, check);
-    check.catch(() => checked.delete(program));
+    checked.set(key, check);
+    check.catch(() => checked.delete(key));
     return check;
 }
 /** The SDK `dotnet --version` reports in `folder`, as the project there selects it by its own global.json; for the record. */
@@ -3502,15 +3514,16 @@ async function releaseBuild(files, root, project) {
     try {
         const value = JSON.parse(evaluated.stdout);
         const usings = (value.Items?.Using ?? []).map(item => `global using ${item.Static === "true" ? "static " : ""}${item.Alias ? `${item.Alias} = ` : ""}global::${item.Identity};`);
-        if (!(value.Items?.Compile ?? []).length)
-            return `dotnet msbuild evaluates the Release build of ${csproj} with no Compile item (.NET SDK ${sdk})`;
+        const compiled = (value.Items?.Compile ?? []).map(item => item.FullPath ?? resolve(dirname(csproj), item.Identity ?? "")).filter(file => !file.split(sep).some(part => part === "obj" || part === "bin"));
+        if (!compiled.length)
+            return `dotnet msbuild evaluates the Release build of ${csproj} with no Compile item outside obj and bin (.NET SDK ${sdk})`;
         return {
             project: csproj,
             name: `the Release build of ${relative(resolve(root), csproj).split(sep).join("/")}`,
             defines: value.Properties?.DefineConstants ?? "",
             langVersion: value.Properties?.LangVersion ?? "",
             checksOverflow: (value.Properties?.CheckForOverflowUnderflow ?? "").toLowerCase() === "true",
-            files: (value.Items?.Compile ?? []).map(item => item.FullPath ?? resolve(dirname(csproj), item.Identity ?? "")).filter(file => !file.split(sep).some(part => part === "obj" || part === "bin")),
+            files: compiled,
             usings: usings.join("\n"),
             sdk,
         };
@@ -3717,7 +3730,9 @@ async function csharpProjectFiles(csproj, cwd) {
     catch (error) {
         return error instanceof Error ? error.message : String(error);
     }
-    const evaluated = await runIn([dotnet, "msbuild", resolve(cwd, csproj), "-getItem:Compile", "-getItem:Reference", "-getItem:ProjectReference", "-getItem:PackageReference", "-p:DefineConstants=PAL", "-nologo"], cwd);
+    const project = resolve(cwd, csproj);
+    // From the project's own folder, as releaseBuild evaluates it: the SDK its own global.json selects.
+    const evaluated = await runIn([dotnet, "msbuild", project, "-getItem:Compile", "-getItem:Reference", "-getItem:ProjectReference", "-getItem:PackageReference", "-p:DefineConstants=PAL", "-nologo"], dirname(project));
     if (evaluated.code !== 0)
         return `dotnet msbuild can't evaluate ${csproj}: ${(evaluated.stdout + evaluated.stderr).trim().split("\n").slice(-3).join(" ")}`;
     try {
@@ -3725,9 +3740,10 @@ async function csharpProjectFiles(csproj, cwd) {
         const references = [...items.Reference ?? [], ...items.ProjectReference ?? [], ...items.PackageReference ?? []];
         if (!references.some(item => /Pal\.Annotations/i.test(`${item.Identity ?? ""} ${item.HintPath ?? ""}`)))
             return [];
-        if (!(items.Compile ?? []).length)
-            return `dotnet msbuild evaluates ${csproj}, which references pal-csharp's annotations, with no Compile item`;
-        return (items.Compile ?? []).map(item => item.FullPath ?? resolve(cwd, item.Identity ?? "")).filter(file => !file.split(sep).some(part => part === "obj" || part === "bin"));
+        const compiled = (items.Compile ?? []).map(item => item.FullPath ?? resolve(dirname(project), item.Identity ?? "")).filter(file => !file.split(sep).some(part => part === "obj" || part === "bin"));
+        if (!compiled.length)
+            return `dotnet msbuild evaluates ${csproj}, which references pal-csharp's annotations, with no Compile item outside obj and bin`;
+        return compiled;
     }
     catch (error) {
         return `dotnet msbuild printed no items for ${csproj}: ${error instanceof Error ? error.message : String(error)}`;

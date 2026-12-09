@@ -281,14 +281,15 @@ export async function releaseBuild(files: readonly string[], root: string, proje
   try {
     const value = JSON.parse(evaluated.stdout) as { Properties?: Record<string, string>; Items?: Record<string, { Identity?: string; FullPath?: string; Alias?: string; Static?: string }[]> };
     const usings = (value.Items?.Using ?? []).map(item => `global using ${item.Static === "true" ? "static " : ""}${item.Alias ? `${item.Alias} = ` : ""}global::${item.Identity};`);
-    if (!(value.Items?.Compile ?? []).length) return `dotnet msbuild evaluates the Release build of ${csproj} with no Compile item (.NET SDK ${sdk})`;
+    const compiled = (value.Items?.Compile ?? []).map(item => item.FullPath ?? resolve(dirname(csproj), item.Identity ?? "")).filter(file => !file.split(sep).some(part => part === "obj" || part === "bin"));
+    if (!compiled.length) return `dotnet msbuild evaluates the Release build of ${csproj} with no Compile item outside obj and bin (.NET SDK ${sdk})`;
     return {
       project: csproj,
       name: `the Release build of ${relative(resolve(root), csproj).split(sep).join("/")}`,
       defines: value.Properties?.DefineConstants ?? "",
       langVersion: value.Properties?.LangVersion ?? "",
       checksOverflow: (value.Properties?.CheckForOverflowUnderflow ?? "").toLowerCase() === "true",
-      files: (value.Items?.Compile ?? []).map(item => item.FullPath ?? resolve(dirname(csproj), item.Identity ?? "")).filter(file => !file.split(sep).some(part => part === "obj" || part === "bin")),
+      files: compiled,
       usings: usings.join("\n"),
       sdk,
     };
@@ -486,14 +487,17 @@ export async function csharpProjectFiles(csproj: string, cwd: string): Promise<s
   } catch (error) {
     return error instanceof Error ? error.message : String(error);
   }
-  const evaluated = await runIn([dotnet, "msbuild", resolve(cwd, csproj), "-getItem:Compile", "-getItem:Reference", "-getItem:ProjectReference", "-getItem:PackageReference", "-p:DefineConstants=PAL", "-nologo"], cwd);
+  const project = resolve(cwd, csproj);
+  // From the project's own folder, as releaseBuild evaluates it: the SDK its own global.json selects.
+  const evaluated = await runIn([dotnet, "msbuild", project, "-getItem:Compile", "-getItem:Reference", "-getItem:ProjectReference", "-getItem:PackageReference", "-p:DefineConstants=PAL", "-nologo"], dirname(project));
   if (evaluated.code !== 0) return `dotnet msbuild can't evaluate ${csproj}: ${(evaluated.stdout + evaluated.stderr).trim().split("\n").slice(-3).join(" ")}`;
   try {
     const items = (JSON.parse(evaluated.stdout) as { Items?: Record<string, { Identity?: string; FullPath?: string; HintPath?: string }[]> }).Items ?? {};
     const references = [...items.Reference ?? [], ...items.ProjectReference ?? [], ...items.PackageReference ?? []];
     if (!references.some(item => /Pal\.Annotations/i.test(`${item.Identity ?? ""} ${item.HintPath ?? ""}`))) return [];
-    if (!(items.Compile ?? []).length) return `dotnet msbuild evaluates ${csproj}, which references pal-csharp's annotations, with no Compile item`;
-    return (items.Compile ?? []).map(item => item.FullPath ?? resolve(cwd, item.Identity ?? "")).filter(file => !file.split(sep).some(part => part === "obj" || part === "bin"));
+    const compiled = (items.Compile ?? []).map(item => item.FullPath ?? resolve(dirname(project), item.Identity ?? "")).filter(file => !file.split(sep).some(part => part === "obj" || part === "bin"));
+    if (!compiled.length) return `dotnet msbuild evaluates ${csproj}, which references pal-csharp's annotations, with no Compile item outside obj and bin`;
+    return compiled;
   } catch (error) {
     return `dotnet msbuild printed no items for ${csproj}: ${error instanceof Error ? error.message : String(error)}`;
   }

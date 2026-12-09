@@ -5,8 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { absolutePathLines } from "../src/backends/path-program.ts";
 import { dotnetProgram, dotnetSdk, projectSdk } from "../src/backends/pulse-csharp/dotnet.ts";
-import { palcsSdkPin, sdkGlobalJson } from "../src/backends/pulse-csharp/setup.ts";
+import { dotnetInstall, palcsInstall, palcsSdkPin, sdkGlobalJson } from "../src/backends/pulse-csharp/setup.ts";
+import { csharpProjectFiles, releaseBuild } from "../src/backends/pulse-csharp/trust.ts";
 
 const skipOnWindows = process.platform === "win32" ? "the stand-in dotnet is a shell script" : false;
 
@@ -23,6 +25,7 @@ async function standIn(t: { after(fn: () => Promise<void>): void }) {
     "#!/bin/sh",
     "PATH=/usr/bin:/bin",
     `cat global.json > "${join(root, "seen")}" 2>/dev/null || : > "${join(root, "seen")}"`,
+    `[ "$1" = msbuild ] && { pwd > "${join(root, "msbuild-cwd")}"; printf '%s' "$FAKE_MSBUILD"; exit 0; }`,
     '[ "$1" = --version ] || exit 2',
     '[ -n "${FAKE_SDK:-}" ] || { echo "A compatible .NET SDK was not found." >&2; exit 155; }',
     'echo "$FAKE_SDK"',
@@ -65,4 +68,74 @@ test("projectSdk records what the project's own folder selects, and says so when
   assert.equal(await projectSdk(join(bin, "dotnet"), project, { ...process.env, FAKE_SDK: "9.0.100" }), "9.0.100");
   assert.deepEqual(JSON.parse(await readFile(join(root, "seen"), "utf8")), { sdk: { version: "9.0.100" } }, "the project's own global.json, not pdd-kit's");
   assert.match(await projectSdk(join(bin, "dotnet"), project, { ...process.env, FAKE_SDK: "" }), /^unknown \(dotnet --version exited 155\)$/);
+});
+
+test("a dotnet checked under one DOTNET_ROOT isn't taken as checked under another", { skip: skipOnWindows }, async t => {
+  const { bin } = await standIn(t);
+  assert.equal(await dotnetSdk({ ...process.env, PATH: bin, DOTNET_ROOT: "/a", FAKE_SDK: "10.0.405" }), join(bin, "dotnet"));
+  await assert.rejects(dotnetSdk({ ...process.env, PATH: bin, DOTNET_ROOT: "/b", FAKE_SDK: "10.0.300" }), /runs SDK 10\.0\.300/);
+});
+
+test("pdd-kit's own installs find dotnet and every other program in PATH's absolute folders, before the cd into the checkout", () => {
+  for (const command of [dotnetInstall, palcsInstall]) {
+    const script = command.argv[2]!;
+    const guard = script.indexOf(absolutePathLines.join("\n"));
+    assert.ok(guard >= 0 && guard < script.indexOf("dotnet "), "PATH keeps only its absolute folders before any dotnet runs");
+  }
+  const script = palcsInstall.argv[2]!;
+  assert.ok(script.indexOf("unset CDPATH") >= 0 && script.indexOf("unset CDPATH") < script.indexOf('cd "$d"'), "the cd into the checkout reads no CDPATH");
+});
+
+test("palcs's build runs PATH's absolute dotnet in the checkout itself, whatever CDPATH and a relative PATH entry say", { skip: skipOnWindows }, async t => {
+  const { root, bin } = await standIn(t);
+  const project = join(root, "project");
+  const elsewhere = join(root, "elsewhere");
+  const checkout = ".pdd-kit/vendor/pal-csharp";
+  for (const folder of [join(project, checkout), join(elsewhere, checkout)]) {
+    await mkdir(folder, { recursive: true });
+    await writeFile(join(folder, "dotnet"), `#!/bin/sh\necho "the checkout's own dotnet ran" > "${join(root, "wrong")}"\n`);
+    await chmod(join(folder, "dotnet"), 0o755);
+  }
+  const lines = palcsInstall.argv[2]!.split("\n");
+  const build = lines.findIndex(line => line.includes("dotnet build Pal.slnx"));
+  const script = [...lines.slice(0, lines.indexOf("unset CDPATH") + 1), `d=${checkout}`, lines[build - 1]!, lines[build]!.replace("dotnet build Pal.slnx", 'dotnet --version > "$OLDPWD/../ran-in"; pwd >> "$OLDPWD/../ran-in"')].join("\n");
+  const { execFile } = await import("node:child_process");
+  await new Promise<void>((done, fail) => execFile("/bin/sh", ["-c", script], { cwd: project, env: { PATH: `.pdd-kit/vendor/pal-csharp:${bin}`, CDPATH: elsewhere, FAKE_SDK: "10.0.405" } }, error => error ? fail(error) : done()));
+  assert.deepEqual((await readFile(join(root, "ran-in"), "utf8")).trim().split("\n"), ["10.0.405", join(project, checkout)]);
+  await assert.rejects(readFile(join(root, "wrong")));
+  assert.deepEqual(JSON.parse(await readFile(join(project, checkout, "global.json"), "utf8")), { sdk: { version: "10.0.405", rollForward: "disable" } });
+});
+
+/** Runs `run` with PATH holding only `bin`, and FAKE_MSBUILD set to `msbuild`'s JSON. */
+async function withStandIn<T>(bin: string, msbuild: object, run: () => Promise<T>): Promise<T> {
+  const saved = { PATH: process.env.PATH, FAKE_MSBUILD: process.env.FAKE_MSBUILD, FAKE_SDK: process.env.FAKE_SDK };
+  Object.assign(process.env, { PATH: bin, FAKE_MSBUILD: JSON.stringify(msbuild), FAKE_SDK: "9.0.100" });
+  try {
+    return await run();
+  } finally {
+    for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+  }
+}
+
+test("an evaluation that compiles nothing outside obj and bin fails, for the Release build and for CI's file list", { skip: skipOnWindows }, async t => {
+  const { root, bin } = await standIn(t);
+  const project = join(root, "src", "Unit");
+  await mkdir(project, { recursive: true });
+  await writeFile(join(project, "Unit.csproj"), "<Project />");
+  await writeFile(join(project, "Unit.cs"), "");
+  const generated = [{ Identity: "obj/Generated.cs", FullPath: join(project, "obj", "Generated.cs") }];
+  const build = await withStandIn(bin, { Properties: { DefineConstants: "TRACE" }, Items: { Compile: generated } }, () => releaseBuild([join(project, "Unit.cs")], root));
+  assert.match(String(build), /no Compile item outside obj and bin \(\.NET SDK 9\.0\.100\)$/);
+  const files = await withStandIn(bin, { Items: { Compile: generated, Reference: [{ Identity: "Pal.Annotations" }] } }, () => csharpProjectFiles("src/Unit/Unit.csproj", root));
+  assert.match(String(files), /references pal-csharp's annotations, with no Compile item outside obj and bin$/);
+});
+
+test("CI's file list evaluates a nested project from its own folder, where its own global.json applies", { skip: skipOnWindows }, async t => {
+  const { root, bin } = await standIn(t);
+  const project = join(root, "src", "Unit");
+  await mkdir(project, { recursive: true });
+  await writeFile(join(project, "Unit.csproj"), "<Project />");
+  const files = await withStandIn(bin, { Items: { Compile: [{ Identity: "Unit.cs" }], Reference: [{ Identity: "Pal.Annotations" }] } }, () => csharpProjectFiles("src/Unit/Unit.csproj", root));
+  assert.deepEqual(files, [join(project, "Unit.cs")], "an item without a full path is read from the project's folder");
+  assert.equal((await readFile(join(root, "msbuild-cwd"), "utf8")).trim(), project);
 });
