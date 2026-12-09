@@ -1310,21 +1310,24 @@ async function lemmascriptTrust(options) {
     const root = resolve(options.root);
     /** A file as the gate shows it: its path from the project's real top, the same for every way of naming it. */
     const show = (path) => shownPath(root, path);
-    // Each file once, however it is named (through a link, in another case, by an 8.3 name): by the first name it was given,
-    // which the tools run on and a scratch copy is written beside, so nothing is written where a link leads.
-    const named = new Map();
-    for (const file of options.files.map(file => resolve(file)).sort()) {
-        let real;
+    /** Which file `path` names: its real path as the system names it, or the path itself where that can't be read. */
+    const identity = (path) => {
         try {
-            real = realPathAsStored(file);
+            return realPathAsStored(path);
         }
         catch {
-            real = file;
+            return resolve(path);
         }
-        if (!named.has(real))
-            named.set(real, file);
-    }
+    };
+    // Each file once, however it is named (through a link, in another case, by an 8.3 name): by the first name it was given,
+    // which the tools run on and its scratch copy is written beside, as for a file named once.
+    const named = new Map();
+    for (const file of options.files.map(file => resolve(file)))
+        if (!named.has(identity(file)))
+            named.set(identity(file), file);
     const files = [...named.values()].sort((a, b) => show(a) < show(b) ? -1 : show(a) > show(b) ? 1 : 0);
+    /** The name this gate reads the file at `path` by, when it is one of the files it checks, however `path` names it. */
+    const checked = (path) => named.get(identity(path));
     const lines = [];
     let problems = 0;
     const fail = (line) => { problems++; lines.push(line); };
@@ -1416,9 +1419,10 @@ async function lemmascriptTrust(options) {
             const binding = importBindings(ts, file, source.lines.join("\n")).find(entry => entry.local === head);
             const from = binding === undefined ? undefined : resolveWith(ts, resolutions, binding.specifier, file);
             const name = binding?.imported === "*" ? extern.qualified.split(".").slice(1).join(".") : binding?.imported;
-            const proved = from !== undefined && files.includes(from) && name !== undefined && name !== "default" && (extracted.get(from)?.functions.includes(name) || extracted.get(from)?.externs.some(other => other.qualified === name));
+            const input = from === undefined ? undefined : checked(from);
+            const proved = input !== undefined && name !== undefined && name !== "default" && (extracted.get(input)?.functions.includes(name) || extracted.get(input)?.externs.some(other => other.qualified === name));
             if (proved)
-                lines.push(`proved     ${extern.qualified}  imported from ${show(from)}, which this gate checks too`);
+                lines.push(`proved     ${extern.qualified}  imported from ${show(input)}, which this gate checks too`);
             else
                 sites.push({ label: `imported ${extern.qualified}, which no file this gate checks proves (lsc's opaque ${extern.flat}, assumed deterministic and pure, ${contract})`, ...binding === undefined ? {} : { source }, anchors: binding === undefined ? [] : [binding.line] });
         }
@@ -1438,7 +1442,8 @@ async function lemmascriptTrust(options) {
                     continue;
                 for (const specifier of new Set(moduleSpecifiers(ts, importer, text))) {
                     const target = resolveWith(ts, resolutions, specifier, importer);
-                    if (target !== undefined && refutes.has(target))
+                    const refuted = target === undefined ? undefined : checked(target);
+                    if (target !== undefined && refuted !== undefined && refutes.has(refuted))
                         fail(`SKIP       ${show(importer)} imports ${show(target)}, which holds a refuted SPOT: a refuted SPOT is never code anything outside the tests uses`);
                 }
             }

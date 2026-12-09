@@ -826,9 +826,10 @@ test("LemmaScript: //@ skip, a //@ verify that leaves a function out, and sorry,
   assert.deepEqual((await readFile(join(root, "src/a.ts"), "utf8")).split("\n")[6], "//@ verify", "the scratch copy it asks lsc about is gone and the file untouched");
 });
 
-test("LemmaScript: a file named through a link in the project has its //@ verify copy written beside the link, never in the folder the link leads to", { skip: process.platform === "win32" && "a link to a file needs privileges on Windows" }, async t => {
+test("LemmaScript: a file named through a link in the project, then by where it leads, has its //@ verify copy written beside the first name, the link", { skip: process.platform === "win32" && "a link to a file needs privileges on Windows" }, async t => {
   const root = await project(t, { "package.json": "{}\n", "lakefile.lean": "", "src/a.def.lean": "", "src/a.proof.lean": "" });
-  const outside = await mkdtemp(join(tmpdir(), "pdd-kit-trust-gate-outside-"));
+  // The folder the link leads to sorts before the project's, so the first name given, not the first in order, decides.
+  const outside = await mkdtemp(join(tmpdir(), "a-pdd-kit-trust-gate-outside-"));
   t.after(() => rm(outside, { recursive: true, force: true }));
   await writeFile(join(outside, "a.ts"), "//@ verify\n//@ ensures \\result >= x\nexport function checked(x: number): number {\n  return x + 1;\n}\n");
   await symlink(join(outside, "a.ts"), join(root, "src", "a.ts"), "file");
@@ -838,10 +839,10 @@ test("LemmaScript: a file named through a link in the project has its //@ verify
     if (argv[0] === "lsc" && /\.pdd-kit-noverify-\d+\.ts$/.test(argv[2] ?? "")) copies.push({ copy: argv[2]!, outside: await readdir(outside) });
     return fake(argv, cwd, env);
   };
-  await lemmascriptTrust({ files: [join(root, "src", "a.ts")], root, auditProgram: "PddKitAudit.lean", run });
-  assert.equal(copies.length, 1, "lsc is asked about one copy without //@ verify");
-  assert.equal(dirname(copies[0]!.copy), join(root, "src"), "the copy sits beside the name the file was given");
-  assert.deepEqual(copies[0]!.outside, ["a.ts"], "nothing is written in the folder the link leads to");
+  await lemmascriptTrust({ files: [join(root, "src", "a.ts"), join(outside, "a.ts")], root, auditProgram: "PddKitAudit.lean", run });
+  assert.equal(copies.length, 1, "one file, named twice, is asked about once without //@ verify");
+  assert.equal(dirname(copies[0]!.copy), join(root, "src"), "the copy sits beside the first name the file was given");
+  assert.deepEqual(copies[0]!.outside, ["a.ts"], "and not beside the second, in the folder the link leads to");
 });
 
 test("LemmaScript: Lean's audit doesn't run in a Lake package whose lean-toolchain names another toolchain, or without the pinned one installed, so elan downloads nothing", async t => {
@@ -895,6 +896,13 @@ test("LemmaScript: a refuted SPOT may carry //@ skip on its whole function in a 
   await writeFile(join(root, "src/lazy.mjs"), "export const later = () => import(\"./clamp.test.ts\");\n");
   const leaked = await run(["src/app.tsx", "src/barrel.ts", "src/legacy.cjs", "src/lazy.mjs"]);
   for (const importer of ["app\\.tsx", "barrel\\.ts", "legacy\\.cjs", "lazy\\.mjs"]) assert.match(leaked.text, new RegExp(`^SKIP {7}src/${importer} imports src/clamp\\.test\\.ts, which holds a refuted SPOT`, "m"));
+  // With the project named through a link and its files as created, the importer git lists is read through the link,
+  // and the refuted file it imports is still the one the gate was given.
+  const links = await mkdtemp(join(tmpdir(), "pdd-kit-trust-gate-refuted-link-"));
+  t.after(() => rm(links, { recursive: true, force: true }));
+  await symlink(root, join(links, "project"), process.platform === "win32" ? "junction" : "dir");
+  const linked = await lemmascriptTrust({ files: files.map(file => join(root, file)), root: join(links, "project"), auditProgram: "PddKitAudit.lean", run: fakeRun({ ...answers, files: [...files, "src/app.tsx"] }), typescript: typescript! });
+  assert.match(linked.text, /^SKIP {7}src\/app\.tsx imports src\/clamp\.test\.ts, which holds a refuted SPOT/m, linked.text);
   await writeFile(join(root, "src/clamp.test.ts"), (await readFile(join(root, "src/clamp.test.ts"), "utf8")).replace("// pdd_refute: inside\n", ""));
   assert.match((await run()).text, /^SKIP {7}src\/clamp\.test\.ts:9 {2}\/\/@ skip leaves refuted out/m, "without pdd_refute it is an ordinary skip");
 });

@@ -16,12 +16,14 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 
-import { lemmascriptTrust } from "../src/backends/lemmascript/trust.ts";
+import { toolsHome } from "../src/backends/install.ts";
+import { lscPin } from "../src/backends/lemmascript/lsc.ts";
+import { lemmascriptTrust, lscTypeScript } from "../src/backends/lemmascript/trust.ts";
 import { palTrust } from "../src/backends/pulse-c/trust.ts";
 import { palcsTrust } from "../src/backends/pulse-csharp/trust.ts";
 import { specQualityTools } from "../src/backends/spec-quality-tools.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
-import { fakeRun, fn, provedAudit } from "./support/lemmascript-gate.ts";
+import { extern, fakeRun, fn, provedAudit, record } from "./support/lemmascript-gate.ts";
 import { fakeElanHome } from "./support/lemmascript-project.ts";
 import { external, iface, palcsOut, palOut, proved, targetMessages, testPalHeader } from "./support/pal-output.ts";
 import { projectSpellings, type Spelling } from "./support/spellings.ts";
@@ -151,6 +153,40 @@ test("the LemmaScript trust account reads each file once and shows it by one pat
   })).text;
   assert.match(await account(created!), /^proved {5}bump {2}lib\/bump\.ts {2}/m);
   await sameForEverySpelling(t, "the LemmaScript trust account", spellings, account);
+});
+
+/** The TypeScript compiler the pinned lsc carries, where pdd-kit installed it, which the LemmaScript gate reads imports with. */
+const typescript = lscTypeScript({ PATH: join(toolsHome(), "lemmascript", lscPin.version, "node_modules", ".bin") });
+
+test("the LemmaScript trust account proves a function imported from a file it checks, however each file is named", { skip: typescript === undefined ? `the pinned lsc ${lscPin.version} isn't installed in ${toolsHome()}, so TypeScript's compiler it carries isn't there` : false }, async t => {
+  const { spellings } = await spelledProject(t, {
+    "package.json": "{}\n",
+    "lakefile.lean": "",
+    "lean-toolchain": "leanprover/lean4:v4.34.0\n",
+    "lib/bump.ts": "//@ ensures \\result >= x\nexport function bump(x: number): number {\n  return x + 1;\n}\n",
+    "lib/price.ts": "import { bump } from \"./bump\";\n\n//@ ensures \\result >= x\nexport function total(x: number): number {\n  return bump(x);\n}\n",
+    "lib/bump.def.lean": "",
+    "lib/bump.proof.lean": "",
+    "lib/price.def.lean": "",
+    "lib/price.proof.lean": "",
+    "lib/price.types.lean": "",
+  });
+  const answers = {
+    extract: { "price.ts": { functions: [fn("total")], externs: [extern("bump", ["\\result >= x"])] }, "bump.ts": { functions: [fn("bump")], externs: [] } },
+    audit: { price: [...provedAudit("price", "total", ["propext", "bump_spec"]), record("bump_spec", "«price.types»", "axiom", { axioms: ["bump_spec"] })], bump: provedAudit("bump", "bump") },
+  };
+  const [created] = spellings;
+  // The importer is named the way under test and the file it imports as created, so the import TypeScript resolves
+  // names the imported file another way than the gate was given it.
+  const account = async (spelling: Spelling) => (await lemmascriptTrust({
+    files: [spelling.file("lib/price.ts"), created!.file("lib/bump.ts")],
+    root: spelling.root,
+    auditProgram: "PddKitAudit.lean",
+    run: fakeRun(answers),
+    typescript: typescript!,
+  })).text;
+  assert.match(await account(created!), /^proved {5}bump {2}imported from lib\/bump\.ts, which this gate checks too$/m);
+  await sameForEverySpelling(t, "the LemmaScript trust account, with an import", spellings, account);
 });
 
 const posix = { skip: process.platform === "win32" ? "the check is a POSIX shell command" : false };
