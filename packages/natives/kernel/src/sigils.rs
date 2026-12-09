@@ -25,8 +25,8 @@ pub open spec fn names_metavariable(c: char) -> bool {
     ('A' <= c && c <= 'Z') || c == '_'
 }
 
-/// Whether the `$` at position `i` of `q` is a metavariable's sigil: its run comes before an uppercase letter or
-/// `_`, or the run is three `$` long, as `$$$` is.
+/// Whether the `$` at position `i` of `q` is a metavariable's sigil: its run comes before an ASCII letter `A` to `Z`
+/// or `_`, or the run is three `$` long, as `$$$` is.
 pub open spec fn is_sigil(q: Seq<char>, i: int) -> bool {
     (run_end(q, i) < q.len() && names_metavariable(q[run_end(q, i)])) || run_end(q, i) - run_start(q, i) == 3
 }
