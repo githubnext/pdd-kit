@@ -547,6 +547,13 @@ test("pulse-c: the files a compiler opened are the first rule's prerequisites, n
   const repo = resolve("/repo");
   const dependencies = "a.o: a.c pal.h \\\n  inc/b.h\n\npal.h:\n\ninc/b.h:\n";
   assert.deepEqual(openedFiles(dependencies, repo), [join(repo, "a.c"), join(repo, "pal.h"), join(repo, "inc", "b.h")]);
+  // Make's escapes come off (a space, a #, a $), and a Windows path keeps its own backslashes.
+  assert.deepEqual(openedFiles("a.o: my\\ file.h odd\\#name.h cost$$.h \\\\\\ spaced\\\\x.h\n", repo), [join(repo, "my file.h"), join(repo, "odd#name.h"), join(repo, "cost$.h"), resolve(repo, "\\ spaced\\\\x.h")]);
+  assert.deepEqual(openedFiles("a.o: C:\\Users\\RUNNER~1\\AppData\\a.c C:\\Users\\RUNNER~1\\pal.h\n", repo), [resolve(repo, "C:\\Users\\RUNNER~1\\AppData\\a.c"), resolve(repo, "C:\\Users\\RUNNER~1\\pal.h")]);
+  // GCC escapes a tab in a name as it does a space.
+  assert.deepEqual(openedFiles("a.o: tab\\\tname.h next.h\n", repo), [join(repo, "tab\tname.h"), join(repo, "next.h")]);
+  // A name that ends in a backslash before the space after it: make writes it doubled, and reads one.
+  assert.deepEqual(openedFiles("a.o: odd\\\\ next.h\n", repo), [resolve(repo, "odd\\"), join(repo, "next.h")]);
 });
 
 test("pulse-c: a build with -MP, whose dependency files name an empty rule for each header, compares and links as any other", async t => {
@@ -770,6 +777,19 @@ test("pulse-csharp: what palcs proved is what the Release build compiles: each d
   const unknown = await palcsTrust({ files: [file], out: join(root, "out"), root, palcs: "unused", markers: markers.slice(0, 1), build: "no project above Inc.cs compiles it" });
   assert.match(unknown.text, /^DRIFT {6}no project above Inc\.cs compiles it, so what palcs proved can't be compared with what the build compiles$/m);
   assert.equal(unknown.ok, false);
+});
+
+test("pulse-csharp: a file the Release build compiles through a link to one palcs read is refused, since the compiler helper matches the build's files to palcs's as written", async t => {
+  const root = await project(t, { "Inc.cs": "using PalLang;\n\npublic static class Inc\n{\n    public static int Same(int a) => a;\n}\n" });
+  await palcsOut(root, [], { "Func_Inc_Same.fst": "module Func_Inc_Same\n" });
+  const links = await mkdtemp(join(tmpdir(), "pdd-kit-palcs-alias-"));
+  t.after(() => rm(links, { recursive: true, force: true }));
+  await symlink(root, join(links, "repository"), process.platform === "win32" ? "junction" : "dir");
+  const alias = join(links, "repository", "Inc.cs");
+  const build = { project: join(root, "Unit.csproj"), name: "the Release build of Unit.csproj", defines: "TRACE;RELEASE", langVersion: "14.0", checksOverflow: false, files: [alias], usings: "" };
+  const result = await palcsTrust({ files: [join(root, "Inc.cs")], out: join(root, "out"), root, palcs: "unused", markers: [], build, project: join(root, "Unit.csproj") });
+  assert.ok(result.text.split("\n").includes(`DRIFT      ${alias}  the Release build of Unit.csproj compiles it, and palcs translated it with none of the project's other files`), result.text);
+  assert.equal(result.ok, false);
 });
 
 /** The TypeScript compiler the pinned lsc carries, where pdd-kit installed it, or why the tests that need it skip. */
@@ -1114,7 +1134,13 @@ const releaseLine = '{"version":"0.2026.11.29.f823b28","sha256":"1cb9ec46bb68674
  * The advice for a trust-check.mjs that looks like an earlier pdd-kit's, in a project at `dir`, as a pattern: with the step
  * that adds Verus to the gate when it doesn't serve Verus yet.
  */
-const retiredAdvice = (dir: string, servesVerus: boolean) => new RegExp(`${join(dir, ".github", "pdd-kit", "trust-check.mjs").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} looks like the trust check an earlier pdd-kit wrote for Verus\\. pdd-kit doesn't remove it, since it may hold checks of your own\\. To retire it: ${servesVerus ? "" : "add Verus to the gate with `pdd-kit tool verus trust-gate`; "}change your CI's Verus step from \`node \\.github/pdd-kit/trust-check\\.mjs --crate CRATE\` to \`node \\.github/pdd-kit/trust-gate\\.mjs verus --crate CRATE\` and check that it passes; move any checks of your own from it into your CI; remove it with \`git rm \\S+trust-check\\.mjs\`\\. While it is there, the trust gate's --check fails\\.`);
+const retiredAdvice = (dir: string, servesVerus: boolean) => {
+  const retired = join(dir, ".github", "pdd-kit", "trust-check.mjs");
+  // The file as one shell word: on Windows its path, with backslashes and a drive's colon, is in single quotes.
+  const word = process.platform === "win32" ? `'${retired}'` : retired;
+  const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`${escape(retired)} looks like the trust check an earlier pdd-kit wrote for Verus\\. pdd-kit doesn't remove it, since it may hold checks of your own\\. To retire it: ${servesVerus ? "" : "add Verus to the gate with `pdd-kit tool verus trust-gate`; "}change your CI's Verus step from \`node \\.github/pdd-kit/trust-check\\.mjs --crate CRATE\` to \`node \\.github/pdd-kit/trust-gate\\.mjs verus --crate CRATE\` and check that it passes; move any checks of your own from it into your CI; remove it with \`git rm ${escape(word)}\`\\. While it is there, the trust gate's --check fails\\.`);
+};
 
 test("pdd-kit never removes a trust-check.mjs that looks like an earlier pdd-kit's, edited in the middle or not, nor adds Verus for it: writing the gate names it, with the call that replaces it and the command that removes it, and --check fails until it's gone", async t => {
   const edited = retiredCheck().replace("async function checkTrust() { return 0; }", "async function checkTrust() { await ourOwnLicenseCheck(); return 0; }");
