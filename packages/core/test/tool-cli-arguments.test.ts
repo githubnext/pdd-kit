@@ -332,11 +332,13 @@ test("the TLA+ check gives each TLC run a java.io.tmpdir of its own, even with c
   const folders = (await readFile(log, "utf8")).trim().split("\n");
   assert.equal(folders.length, 4, "two checks, each running TLC on two configurations");
   assert.equal(new Set(folders).size, 4, `each run's folder is its own: ${folders.join(", ")}`);
-  // A relative TMPDIR still gives TLC, which runs in the configuration's folder, a folder it finds there.
+  // A relative TMPDIR still gives TLC, which runs in the configuration's folder, a folder it finds there, whatever
+  // CDPATH says (a cd that searched it would print the folder it entered, and the check would take that for the path).
   await mkdir(join(project, "scratch"));
   await rm(log);
-  const run = (tmp: string) => spawnSync("sh", ["-c", line], { cwd: project, encoding: "utf8", env: { ...env, TMPDIR: tmp } });
+  const run = (tmp: string) => spawnSync("sh", ["-c", line], { cwd: project, encoding: "utf8", env: { ...env, TMPDIR: tmp, CDPATH: "." } });
   assert.equal(run("scratch").status, 0);
+  assert.deepEqual(await readdir(join(project, "scratch")), [], "and the scratch folder is gone after");
   const scratch = await realpath(join(project, "scratch"));
   assert.ok((await readFile(log, "utf8")).trim().split("\n").every(folder => folder.startsWith(`${scratch}/`)));
   // With no scratch folder to be had, TLC never runs.
