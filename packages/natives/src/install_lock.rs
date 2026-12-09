@@ -10,7 +10,9 @@
 //! that tool and version opens it ([`install_job_open`]) before it tries the lock, and holds it while it waits: the
 //! system kills every process in the job once no install holds it, and the install that takes the lock next ends
 //! what a killed holder's commands started ([`install_job_terminate`]) and waits until none of it runs
-//! ([`install_job_active`]) before it starts anything.
+//! ([`install_job_active`]) before it starts anything. A job's name is the session's own, so the lock file names the
+//! session ([`install_session`]) of a holder whose commands may still run, and an install in another session goes on
+//! only once that session is gone ([`install_session_live`]).
 
 use napi::{Error, Result};
 use napi_derive::napi;
@@ -164,6 +166,58 @@ mod job {
             // still in it is killed.
             unsafe { CloseHandle(job as HANDLE) };
         }
+    }
+}
+
+#[cfg(windows)]
+mod session {
+    use napi::{Error, Result};
+    use windows_sys::Win32::Foundation::ERROR_CTX_WINSTATION_NOT_FOUND;
+    use windows_sys::Win32::System::RemoteDesktop::{ProcessIdToSessionId, WTSConnectState, WTSFreeMemory, WTSQuerySessionInformationW, WTS_CURRENT_SERVER_HANDLE};
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+
+    pub fn current() -> Result<u32> {
+        let mut id = 0u32;
+        // SAFETY: this process's id, and a u32 to fill.
+        if unsafe { ProcessIdToSessionId(GetCurrentProcessId(), &mut id) } == 0 {
+            return Err(Error::from_reason(format!("can't read this process's Windows session: {}", std::io::Error::last_os_error())));
+        }
+        Ok(id)
+    }
+
+    pub fn live(id: u32) -> bool {
+        let mut buffer: windows_sys::core::PWSTR = std::ptr::null_mut();
+        let mut length = 0u32;
+        // SAFETY: the local server, a buffer pointer and a length to fill; the buffer is freed below.
+        if unsafe { WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, id, WTSConnectState, &mut buffer, &mut length) } != 0 {
+            // SAFETY: the buffer WTSQuerySessionInformationW allocated.
+            unsafe { WTSFreeMemory(buffer.cast()) };
+            return true;
+        }
+        std::io::Error::last_os_error().raw_os_error() != Some(ERROR_CTX_WINSTATION_NOT_FOUND as i32)
+    }
+}
+
+/// This process's Windows session, which the install lock file names while the commands of the install holding it may
+/// still run; 0 elsewhere.
+#[napi]
+pub fn install_session() -> Result<u32> {
+    #[cfg(windows)]
+    return session::current();
+    #[cfg(not(windows))]
+    Ok(0)
+}
+
+/// Whether Windows session `id` is there: true also when Windows can't tell, so a session that may be there is never
+/// taken for gone. False elsewhere.
+#[napi]
+pub fn install_session_live(id: u32) -> bool {
+    #[cfg(windows)]
+    return session::live(id);
+    #[cfg(not(windows))]
+    {
+        let _ = id;
+        false
     }
 }
 

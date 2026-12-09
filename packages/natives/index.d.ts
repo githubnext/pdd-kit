@@ -154,6 +154,18 @@ export declare function installJobTerminate(id: number): void
  */
 export declare function installLockTry(fd: number): boolean
 
+/**
+ * This process's Windows session, which the install lock file names while the commands of the install holding it may
+ * still run; 0 elsewhere.
+ */
+export declare function installSession(): number
+
+/**
+ * Whether Windows session `id` is there: true also when Windows can't tell, so a session that may be there is never
+ * taken for gone. False elsewhere.
+ */
+export declare function installSessionLive(id: number): boolean
+
 /** Why an edit left its file as it was: the file can't be written, though it reads. */
 export interface WriteRefusal {
   /** The system's error code as Node names it: `EACCES`, `EPERM` or `EROFS`. */

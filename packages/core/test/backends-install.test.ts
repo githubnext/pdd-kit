@@ -2,9 +2,10 @@ import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFile, spawn, spawnSync } from "node:child_process";
-import { access, lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { closeSync, openSync } from "node:fs";
+import { access, chmod, lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -520,6 +521,94 @@ test("an install that waited while another was killed starts only once nothing t
     assert.match(written, /^a\n(a\n)*b\n$/, "nothing the killed install started wrote once the waiting install's command began");
 });
 
+test("installs through a tools folder that a link names and through its own path take turns as one", async t => {
+    const tools = await online(t);
+    const link = `${tools}-link`;
+    await symlink(tools, link, "junction");
+    t.after(() => rm(link, { force: true }));
+    const counter = join(tools, "installs");
+    const results = await Promise.all(Array.from({ length: 6 }, (_, n) => printed(installInProcess(n % 2 ? link : tools, counter, false))));
+    assert.deepEqual(results, Array.from({ length: 6 }, (_, n) => `${join(n % 2 ? link : tools, "widget", "1.2.3")} finished`));
+    assert.equal(await lines(counter), 1, "one install ran; the others, through either path, used its copy");
+});
+
+test("an install that can't open the file its commands' processes hold again stops, and gives its lock back", { skip: process.platform === "win32" ? "that file is Linux's and macOS's" : process.getuid?.() === 0 ? "root opens a file its mode forbids" : false }, async t => {
+    const tools = await online(t);
+    const running = join(tools, ".pdd-kit", "widget", "1.2.3.running");
+    const blocked: PinnedTool = { ...widget(tools, join(tools, "installs"), true), install: () => [{ argv: ["sh", "-c", 'chmod 000 "$1"', "sh", running] }] };
+    await assert.rejects(pinnedToolHome(blocked, signal()), { code: "EACCES" });
+    const native = await loadNativeBinding();
+    const fd = openSync(join(tools, ".pdd-kit", "widget", "1.2.3.lock"), "r+");
+    try {
+        assert.equal(native.installLockTry(fd), true, "the lock is free");
+    } finally {
+        closeSync(fd);
+    }
+    await chmod(running, 0o600);
+    assert.match(await pinnedToolHome(widget(tools, join(tools, "installs"), true), signal()), /1\.2\.3$/, "and the next install installs");
+});
+
+test("on Linux and macOS, a process a command started that closed its descriptor of the lock, and stayed in the command's process group, is ended before the install goes on", { skip: process.platform === "win32" ? "on Windows the job holds every process a command starts" : false }, async t => {
+    const tools = await online(t);
+    const log = join(tools, "log");
+    // It closes descriptor 3, ignores SIGTERM, and adds a line to the log ($1) every 50 ms for 10 s.
+    const leaving: PinnedTool = {
+        ...widget(tools, join(tools, "installs"), false),
+        install: () => [{ argv: ["sh", "-c", 'mkdir -p bin && echo 1.2.3 > bin/tool; (exec 3>&-; trap "" TERM; i=0; while [ $i -lt 200 ]; do echo a >> "$1"; sleep 0.05; i=$((i+1)); done) > /dev/null 2>&1 & exit 0', "sh", log] }],
+    };
+    await pinnedToolHome(leaving, signal());
+    const written = await readFile(log, "utf8").catch(() => "");
+    await new Promise(done => setTimeout(done, 500));
+    assert.equal(await readFile(log, "utf8").catch(() => ""), written, "nothing it started writes once the install has returned");
+});
+
+test("on Windows, once a killed install has exited, while no other install held its job, nothing its command started writes: a grandchild that writes all the time has stopped", { skip: process.platform === "win32" ? false : "job objects are Windows'" }, async t => {
+    const tools = await online(t);
+    const log = join(tools, "log");
+    // The command leaves a process behind that adds a line to the log ($4) all the time, and waits for it.
+    const writing = 'echo x >> "$1"; (while :; do echo a >> "$4"; done) > /dev/null 2>&1 & wait';
+    for (let round = 0; round < 10; round++) {
+        await rm(join(tools, "widget"), { recursive: true, force: true });
+        await writeFile(log, "");
+        const holder = installInProcess(tools, join(tools, "installs"), false, "now", log, writing);
+        const exited = new Promise(done => holder.on("exit", done));
+        t.after(() => holder.kill("SIGKILL"));
+        await until(async () => (await stat(log)).size > 0);
+        holder.kill("SIGKILL");
+        await exited;
+        const size = (await stat(log)).size;
+        await new Promise(done => setTimeout(done, 300));
+        assert.equal((await stat(log)).size, size, `round ${round}: no line was added once the killed install had exited`);
+    }
+});
+
+test("on Windows, an install that finds the lock file naming another session that is still there, whose install's commands may still run, stops; one naming a session that is gone, or its own, goes on, and leaves it naming none", { skip: process.platform === "win32" ? false : "sessions are Windows'" }, async t => {
+    const tools = await online(t);
+    const native = await loadNativeBinding();
+    const lock = join(tools, ".pdd-kit", "widget", "1.2.3.lock");
+    await mkdir(dirname(lock), { recursive: true });
+    const own = native.installSession();
+    const counter = join(tools, "installs");
+    const other = [0, 1, 2, 3].find(id => id !== own && native.installSessionLive(id));
+    if (other !== undefined) {
+        await writeFile(lock, `${other}\n`);
+        await assert.rejects(pinnedToolHome(widget(tools, counter, false, "now"), signal()), (error: unknown) => {
+            assert.ok(error instanceof ToolInstallStop);
+            assert.equal(error.message, `widget 1.2.3 isn't installed: an earlier install of it, in Windows session ${other}, stopped while processes it started could still run there, and an install in this session can't see them. Run this again in that session, or once that session has ended.`);
+            return true;
+        });
+        assert.equal(await lines(counter), 0, "it ran nothing");
+    } else {
+        t.diagnostic(`no other Windows session is there besides ${own}`);
+    }
+    for (const named of [4_000_000, own]) {
+        await rm(join(tools, "widget"), { recursive: true, force: true });
+        await writeFile(lock, `${named}\n`);
+        assert.match(await pinnedToolHome(widget(tools, counter, false, "now"), signal()), /1\.2\.3$/, `session ${named}`);
+        assert.equal(await readFile(lock, "utf8"), "", "an install that ended with nothing of it running leaves the lock file naming no session");
+    }
+});
+
 test("of eight installs that find a killed install's lock, one installs the tool once that install's command ends, and the others wait for it and use that copy", async t => {
     const tools = await online(t);
     const counter = join(tools, "installs");
@@ -606,6 +695,8 @@ test("on Windows, an install's job is the one every install of the tool opens by
         assert.equal(native.installJobActive(other), 1, "and holds the job, so it runs on");
         native.installJobTerminate(other);
         await until(() => native.installJobActive(other) === 0);
+        assert.equal(native.installSessionLive(native.installSession()), true, "this session is there");
+        assert.equal(native.installSessionLive(4_000_000), false, "and one no Windows has is not");
     } finally {
         child.kill();
         native.installJobClose(job);
@@ -654,12 +745,20 @@ test("pdd-kit's own checkout of a tool that builds in place is used only once it
     await assert.rejects(access(join(ours, "half-built")), { code: "ENOENT" }, "from an empty folder");
     assert.equal(await pinnedCheckout(ours, "PDD_KIT_TEST_PAL_HOME", pal, program, signal()), ours);
     assert.equal(await lines(counter), 1, "and used once it has");
+    // A link to pdd-kit's own checkout is that checkout: through it too, the checkout is used only once its install finished.
+    const alias = join(tools, "pal-link");
+    await symlink(ours, alias, "junction");
+    await writeFile(join(tools, ".pdd-kit", "pal", `${commit}.install.json`), `${JSON.stringify({ tool: "pal", version: commit, owned: true, finished: null })}\n`);
+    await writeFile(join(ours, "half-built"), "");
+    assert.equal(await pinnedCheckout(alias, "PDD_KIT_TEST_PAL_HOME", pal, program, signal()), ours);
+    assert.equal(await lines(counter), 2, "named through a link, pdd-kit's own checkout that its install didn't finish is installed again");
+    await rm(alias);
     assert.deepEqual((await readdir(join(tools, "pal"))).filter(name => name !== commit), [], "nothing is left beside it");
     const project = await mkdtemp(join(tmpdir(), "pdd-kit-project-pal-"));
     t.after(() => rm(project, { recursive: true, force: true }));
     await execFileAsync("sh", ["-c", build, "sh", "", commit], { cwd: project });
     assert.equal(await pinnedCheckout(project, "PDD_KIT_TEST_PAL_HOME", pal, program, signal()), project, "a project's checkout that pdd-setup built is used as it is");
-    assert.equal(await lines(counter), 1);
+    assert.equal(await lines(counter), 2);
 });
 
 test("a tool that builds in place starts in an empty folder, as a git clone into it needs", async t => {
