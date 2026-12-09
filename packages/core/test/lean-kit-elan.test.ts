@@ -410,6 +410,25 @@ test("in a Turkish locale too, a build hands the pinned lake only the pinned too
   }
 });
 
+test("a build stops before lake when the environment's variable names can't be listed or matched, rather than keep a spelling it couldn't see", { skip: skipWithoutShell }, async () => {
+  const root = await mkdtemp(join(tmpdir(), "pdd-kit-lean-names-"));
+  try {
+    const elanHome = join(root, "elan-home");
+    await fakeToolchain(elanHome);
+    const { pkg, bin, ran } = await guardedPackage(root, "leanprover/lean4:v4.34.0\n");
+    // bash lets a function stand in for the `command` builtin: `env`, `sed` or `grep` then fails as a broken system's would.
+    for (const [program, status] of [["env", 1], ["sed", 2], ["grep", 2]] as const) {
+      const failing = `command() { if [ "$1" = -p ] && [ "$2" = ${program} ]; then return ${status}; fi; builtin command "$@"; }`;
+      const stopped = await run("bash", ["-c", `${failing}\n${guardedBuild}`, "guard", pkg], { env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root, ELAN_HOME: elanHome, LAKE_RAN: ran, Elan_Toolchain: "leanprover/lean4:v4.29.0" } }).then(() => undefined, (error: { code?: number; stderr?: string }) => error);
+      assert.equal(stopped?.code, 1, `${program} failing stops the build`);
+      assert.match(stopped?.stderr ?? "", /^the environment's variable names can't be read, so elan didn't run and downloaded nothing$/m);
+      assert.equal(await stat(ran).then(() => true, () => false), false, `${program} failing: no lake ran`);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("pdd-kit's own Lean runs get the same answer: ELAN_HOME and ELAN_TOOLCHAIN naming the home checked and the pinned toolchain, or why not", async () => {
   const root = await mkdtemp(join(tmpdir(), "pdd-kit-lean-guard-"));
   try {
