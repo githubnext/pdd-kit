@@ -11,12 +11,13 @@ import {
   isLocationDigit,
   isTestName,
   isTestPath,
-  keyEnd,
+  keyWidth,
   lastNameStart,
   locationAt,
   mentionsFrom,
   moduleWordsPrefix,
   testFolderAt,
+  widthOf,
   tlaModuleName,
   withoutLocation,
 } from "../src/backends/unit-rules.ts";
@@ -97,8 +98,8 @@ test("firstMentioned and exactSetting meet their contracts on astral characters 
 });
 
 test("folderSetting meets its contract on astral characters and lone surrogates", () => {
-  const keys = ["lib", "lib/", "lib/cry", "/", "", "\uD800", "\uD800/", "\u{1F600}", "\u{1F600}//", "lib/\uDC00"];
-  const paths = [["lib/a.c"], ["\uD800/a"], ["\u{1F600}/a", "lib/\uDC00/b"], []];
+  const keys = ["lib", "lib/", "lib/cry", "/", "", "ab", "\uD800", "\uD800/", "\u{1F600}", "\u{1F600}//", "lib/\uDC00"];
+  const paths = [["lib/a.c"], ["\uD800/a"], ["\u{1F600}/a", "lib/\uDC00/b"], ["\u{1F600}/a.ts", "ab/b.ts"], []];
   for (const files of paths) {
     for (const a of keys) for (const b of keys) for (const c of keys) {
       const list = [a, b, c];
@@ -107,10 +108,17 @@ test("folderSetting meets its contract on astral characters and lone surrogates"
       if (best >= 0) assert.ok(folderKey(list[best]!, files));
       for (const k of range(list.length)) {
         if (!folderKey(list[k]!, files)) continue;
-        assert.ok(best >= 0 && keyEnd(list[k]!, list[k]!.length) <= keyEnd(list[best]!, list[best]!.length));
-        if (k < best) assert.ok(keyEnd(list[k]!, list[k]!.length) < keyEnd(list[best]!, list[best]!.length));
+        assert.ok(best >= 0 && keyWidth(list[k]!) <= keyWidth(list[best]!));
+        if (k < best) assert.ok(keyWidth(list[k]!) < keyWidth(list[best]!));
       }
     }
+  }
+});
+
+test("widthOf counts a string's UTF-16 code units, as length does, so keyWidth is a key's length without its trailing slashes", () => {
+  for (const text of texts) {
+    assert.equal(widthOf(text, text.length), text.length, JSON.stringify(text));
+    assert.equal(keyWidth(text), text.replace(/\/+$/, "").length, JSON.stringify(text));
   }
 });
 
@@ -137,8 +145,8 @@ test("a unit's source and project setting are what the code they replaced chose"
       assert.equal(asUnit({ name: "u", language: "typescript", source, files }).source, oldSourceOf(source, files), JSON.stringify([source, files]));
     }
   }
-  const unit: Unit = { name: "u", language: "c", source: "lib/crypto/sum.c::f", files: ["lib/crypto/sum.c", "\u{1F600}/x", "\uD800/y"] };
-  const keys = ["lib", "lib/", "lib/crypto", "lib/crypto/", "lib/cry", "/", "", "u", "lib/crypto/sum.c", "\uD800", "\u{1F600}/"];
+  const unit: Unit = { name: "u", language: "c", source: "lib/crypto/sum.c::f", files: ["lib/crypto/sum.c", "\u{1F600}/x", "\uD800/y", "ab/z"] };
+  const keys = ["lib", "lib/", "lib/crypto", "lib/crypto/", "lib/cry", "/", "", "u", "lib/crypto/sum.c", "\uD800", "\u{1F600}/", "\u{1F600}", "ab"];
   for (const a of keys) for (const b of keys) for (const c of keys) {
     const units = Object.fromEntries([a, b, c].map((key, index) => [key, `backend${index}`]));
     assert.deepEqual(unitSetting(unit, units), oldUnitSetting(unit, units), JSON.stringify([a, b, c]));

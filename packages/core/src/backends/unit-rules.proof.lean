@@ -53,6 +53,15 @@ prove_correct startsAnyFrom by
 prove_correct folderKey by
   velvet_vcgen [folderKey] with (expose_names; try finish)
 
+prove_correct unitWidth by
+  velvet_vcgen [unitWidth] with (expose_names; try finish)
+
+prove_correct widthOf by
+  velvet_vcgen [widthOf] with (expose_names; try finish)
+
+prove_correct keyWidth by
+  velvet_vcgen [keyWidth] with (expose_names; try finish)
+
 prove_correct folderSetting by
   velvet_vcgen [folderSetting] with (expose_names; try finish)
 
@@ -170,14 +179,14 @@ prove_correct spotDeepestFolder by
   velvet_vcgen [spotDeepestFolder] with (expose_names; try finish)
   have f0 : Pure.folderKey "lib" { toList := ["lib/crypto/sum.c"] } = true := by
     simp (config := { decide := true }) [Pure.folderKey, Pure.keyEnd, Pure.startsAnyFrom, JSString.slice]
-  have e0 : Pure.keyEnd "lib" "lib".length = 3 := by
-    simp (config := { decide := true }) [Pure.keyEnd]
+  have e0 : Pure.keyWidth "lib" = 3 := by
+    simp (config := { decide := true }) [Pure.keyWidth, Pure.widthOf, Pure.unitWidth, Pure.keyEnd, JSString.slice]
   have h40 := ensures_4 0 (by decide)
   have h50 := ensures_5 0
   have f1 : Pure.folderKey "lib/crypto/" { toList := ["lib/crypto/sum.c"] } = true := by
     simp (config := { decide := true }) [Pure.folderKey, Pure.keyEnd, Pure.startsAnyFrom, JSString.slice]
-  have e1 : Pure.keyEnd "lib/crypto/" "lib/crypto/".length = 10 := by
-    simp (config := { decide := true }) [Pure.keyEnd]
+  have e1 : Pure.keyWidth "lib/crypto/" = 10 := by
+    simp (config := { decide := true }) [Pure.keyWidth, Pure.widthOf, Pure.unitWidth, Pure.keyEnd, JSString.slice]
   have h41 := ensures_4 1 (by decide)
   have h51 := ensures_5 1
   simp at ensures_1 ensures_2
@@ -188,14 +197,14 @@ prove_correct spotWholeFolderNames by
   velvet_vcgen [spotWholeFolderNames] with (expose_names; try finish)
   have f0 : Pure.folderKey "lib/cry" { toList := ["lib/crypto/sum.c"] } = false := by
     simp (config := { decide := true }) [Pure.folderKey, Pure.keyEnd, Pure.startsAnyFrom, JSString.slice]
-  have e0 : Pure.keyEnd "lib/cry" "lib/cry".length = 7 := by
-    simp (config := { decide := true }) [Pure.keyEnd]
+  have e0 : Pure.keyWidth "lib/cry" = 7 := by
+    simp (config := { decide := true }) [Pure.keyWidth, Pure.widthOf, Pure.unitWidth, Pure.keyEnd, JSString.slice]
   have h40 := ensures_4 0 (by decide)
   have h50 := ensures_5 0
   have f1 : Pure.folderKey "lib" { toList := ["lib/crypto/sum.c"] } = true := by
     simp (config := { decide := true }) [Pure.folderKey, Pure.keyEnd, Pure.startsAnyFrom, JSString.slice]
-  have e1 : Pure.keyEnd "lib" "lib".length = 3 := by
-    simp (config := { decide := true }) [Pure.keyEnd]
+  have e1 : Pure.keyWidth "lib" = 3 := by
+    simp (config := { decide := true }) [Pure.keyWidth, Pure.widthOf, Pure.unitWidth, Pure.keyEnd, JSString.slice]
   have h41 := ensures_4 1 (by decide)
   have h51 := ensures_5 1
   simp at ensures_1 ensures_2
@@ -206,14 +215,14 @@ prove_correct spotFirstOfEqualFolders by
   velvet_vcgen [spotFirstOfEqualFolders] with (expose_names; try finish)
   have f0 : Pure.folderKey "lib/" { toList := ["lib/sum.c"] } = true := by
     simp (config := { decide := true }) [Pure.folderKey, Pure.keyEnd, Pure.startsAnyFrom, JSString.slice]
-  have e0 : Pure.keyEnd "lib/" "lib/".length = 3 := by
-    simp (config := { decide := true }) [Pure.keyEnd]
+  have e0 : Pure.keyWidth "lib/" = 3 := by
+    simp (config := { decide := true }) [Pure.keyWidth, Pure.widthOf, Pure.unitWidth, Pure.keyEnd, JSString.slice]
   have h40 := ensures_4 0 (by decide)
   have h50 := ensures_5 0
   have f1 : Pure.folderKey "lib" { toList := ["lib/sum.c"] } = true := by
     simp (config := { decide := true }) [Pure.folderKey, Pure.keyEnd, Pure.startsAnyFrom, JSString.slice]
-  have e1 : Pure.keyEnd "lib" "lib".length = 3 := by
-    simp (config := { decide := true }) [Pure.keyEnd]
+  have e1 : Pure.keyWidth "lib" = 3 := by
+    simp (config := { decide := true }) [Pure.keyWidth, Pure.widthOf, Pure.unitWidth, Pure.keyEnd, JSString.slice]
   have h41 := ensures_4 1 (by decide)
   have h51 := ensures_5 1
   simp at ensures_1 ensures_2
@@ -224,14 +233,14 @@ prove_correct spotSlashesNoFolder by
   velvet_vcgen [spotSlashesNoFolder] with (expose_names; try finish)
   have f0 : Pure.folderKey "/" { toList := ["/lib/sum.c"] } = false := by
     simp (config := { decide := true }) [Pure.folderKey, Pure.keyEnd, Pure.startsAnyFrom, JSString.slice]
-  have e0 : Pure.keyEnd "/" "/".length = 0 := by
-    simp (config := { decide := true }) [Pure.keyEnd]
+  have e0 : Pure.keyWidth "/" = 0 := by
+    simp (config := { decide := true }) [Pure.keyWidth, Pure.widthOf, Pure.keyEnd, JSString.slice]
   have h40 := ensures_4 0 (by decide)
   have h50 := ensures_5 0
   have f1 : Pure.folderKey "//" { toList := ["/lib/sum.c"] } = false := by
     simp (config := { decide := true }) [Pure.folderKey, Pure.keyEnd, Pure.startsAnyFrom, JSString.slice]
-  have e1 : Pure.keyEnd "//" "//".length = 0 := by
-    simp (config := { decide := true }) [Pure.keyEnd]
+  have e1 : Pure.keyWidth "//" = 0 := by
+    simp (config := { decide := true }) [Pure.keyWidth, Pure.widthOf, Pure.keyEnd, JSString.slice]
   have h41 := ensures_4 1 (by decide)
   have h51 := ensures_5 1
   simp at ensures_1 ensures_2
@@ -371,3 +380,21 @@ prove_correct spotCapitalAKept by
     simp (config := { decide := true }) [Pure.moduleWordsPrefix, Pure.capitalOf, JSString.slice, JSString.indexOf, JSString.indexOf.go]
   simp (config := { decide := true }) [hw, JSString.slice] at ensures_1 ensures_2 ensures_3
   exact ensures_3
+
+prove_correct spotAstralWidth by
+  velvet_vcgen [spotAstralWidth] with (expose_names; try finish)
+  have f0 : Pure.folderKey "😀" { toList := ["😀/a.ts", "ab/b.ts"] } = true := by
+    simp (config := { decide := true }) [Pure.folderKey, Pure.keyEnd, Pure.startsAnyFrom, JSString.slice]
+  have e0 : Pure.keyWidth "😀" = 2 := by
+    simp (config := { decide := true }) [Pure.keyWidth, Pure.widthOf, Pure.unitWidth, Pure.keyEnd, JSString.slice]
+  have h40 := ensures_4 0 (by decide)
+  have h50 := ensures_5 0
+  have f1 : Pure.folderKey "ab" { toList := ["😀/a.ts", "ab/b.ts"] } = true := by
+    simp (config := { decide := true }) [Pure.folderKey, Pure.keyEnd, Pure.startsAnyFrom, JSString.slice]
+  have e1 : Pure.keyWidth "ab" = 2 := by
+    simp (config := { decide := true }) [Pure.keyWidth, Pure.widthOf, Pure.unitWidth, Pure.keyEnd, JSString.slice]
+  have h41 := ensures_4 1 (by decide)
+  have h51 := ensures_5 1
+  simp at ensures_1 ensures_2
+  have hr : a = 0 - 1 ∨ a = 0 ∨ a = 1 := by omega
+  rcases hr with rfl | rfl | rfl <;> simp [f0, e0, f1, e1] at ensures_3 h40 h50 h41 h51 ⊢

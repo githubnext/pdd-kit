@@ -171,7 +171,7 @@ export function firstMentioned(text: string, paths: string[]): number {
 /** The first of `candidates` that is one of `keys`, by its index, or -1 when none is. */
 export function exactSetting(candidates: string[], keys: string[]): number {
   //@ type pos nat
-  // The project setting for a unit is the first of its name, its source, its source's path and its files that is a key
+  // The exact setting is the first candidate that is a settings key, or no setting when none is
   //@ ensures \result >= 0 - 1 && \result < candidates.length
   //@ ensures \result >= 0 ==> keys.includes(candidates[\result])
   //@ ensures forall(j: nat, j < candidates.length && (\result < 0 || j < \result) ==> !keys.includes(candidates[j]))
@@ -219,25 +219,57 @@ export function folderKey(key: string, paths: string[]): boolean {
   return keyEnd(key, key.length) > 0 && startsAnyFrom(key.slice(0, keyEnd(key, key.length)) + "/", paths, 0);
 }
 
-/** The key that is the deepest folder holding one of `paths`, by its index in `keys`, the first of the longest, or -1 when none holds one. */
+/** How many UTF-16 code units `c`, one character of a string, takes: 2 for a character past U+FFFF, else 1. */
+//@ pure
+export function unitWidth(c: string): number {
+  // Note: a call is the rule itself, which the proofs that call it rely on.
+  //@ ensures \result === unitWidth(c)
+  return c > "\uFFFF" ? 2 : 1;
+}
+
+/**
+ * How many UTF-16 code units the first `n` characters of `text` take, as JavaScript's `length` counts them. Node reads
+ * each code unit as a character no wider than U+FFFF, so there it is `n`; the proof reads characters, so it counts 2 for
+ * each one past U+FFFF.
+ */
+//@ pure
+export function widthOf(text: string, n: number): number {
+  // Note: a call is the rule itself, which the proofs that call it rely on.
+  //@ ensures \result === widthOf(text, n)
+  //@ type n nat
+  //@ decreases n
+  if (n === 0) return 0;
+  return widthOf(text, n - 1) + unitWidth(text.slice(n - 1, n));
+}
+
+/** How long `key` is without the `/`s at its end, in UTF-16 code units, as the settings were ranked before this rule. */
+//@ pure
+export function keyWidth(key: string): number {
+  // Note: a call is the rule itself, which the proofs that call it rely on.
+  //@ ensures \result === keyWidth(key)
+  const trimmed = key.slice(0, keyEnd(key, key.length));
+  return widthOf(trimmed, trimmed.length);
+}
+
+/** The key that is the deepest folder holding one of `paths`, by its index in `keys`, the first of the longest in UTF-16 code units, or -1 when none holds one. */
 export function folderSetting(paths: string[], keys: string[]): number {
   //@ type pos nat
-  // Otherwise the project setting is the longest key that is a folder holding the unit's source path or one of its files, the first of them in the settings
+  // Otherwise the project setting is the longest key, in UTF-16 code units, that is a folder holding the unit's source path or one of its files, the first of them in the settings
   //@ ensures \result >= 0 - 1 && \result < keys.length
   //@ ensures \result >= 0 ==> folderKey(keys[\result], paths)
-  //@ ensures forall(k: nat, k < keys.length && folderKey(keys[k], paths) ==> \result >= 0 && keyEnd(keys[k], keys[k].length) <= keyEnd(keys[\result], keys[\result].length))
-  //@ ensures forall(k: nat, \result >= 0 && k < \result && folderKey(keys[k], paths) ==> keyEnd(keys[k], keys[k].length) < keyEnd(keys[\result], keys[\result].length))
+  //@ ensures forall(k: nat, k < keys.length && folderKey(keys[k], paths) ==> \result >= 0 && keyWidth(keys[k]) <= keyWidth(keys[\result]))
+  //@ ensures forall(k: nat, \result >= 0 && k < \result && folderKey(keys[k], paths) ==> keyWidth(keys[k]) < keyWidth(keys[\result]))
   let best = 0 - 1;
   let pos = 0;
   while (pos < keys.length) {
     //@ invariant pos <= keys.length
     //@ invariant best >= 0 - 1 && best < pos
     //@ invariant best >= 0 ==> folderKey(keys[best], paths)
-    //@ invariant forall(k: nat, k < pos && folderKey(keys[k], paths) ==> best >= 0 && keyEnd(keys[k], keys[k].length) <= keyEnd(keys[best], keys[best].length))
-    //@ invariant forall(k: nat, best >= 0 && k < best && folderKey(keys[k], paths) ==> keyEnd(keys[k], keys[k].length) < keyEnd(keys[best], keys[best].length))
+    //@ invariant forall(k: nat, k < pos && folderKey(keys[k], paths) ==> best >= 0 && keyWidth(keys[k]) <= keyWidth(keys[best]))
+    //@ invariant forall(k: nat, best >= 0 && k < best && folderKey(keys[k], paths) ==> keyWidth(keys[k]) < keyWidth(keys[best]))
     //@ decreases keys.length - pos
     const key = keys[pos]!;
-    if (folderKey(key, paths) && (best < 0 || keyEnd(key, key.length) > keyEnd(keys[best]!, keys[best]!.length))) best = pos;
+    if (folderKey(key, paths) && (best < 0 || keyWidth(key) > keyWidth(keys[best]!))) best = pos;
     pos = pos + 1;
   }
   return best;
@@ -472,6 +504,12 @@ export function spotWholeFolderNames(): number {
 //@ ensures \result === 0
 export function spotFirstOfEqualFolders(): number {
   return folderSetting(["lib/sum.c"], ["lib/", "lib"]);
+}
+
+// pdd_spot: an emoji is two UTF-16 code units, as wide as two ASCII letters, so the first of the two keys wins.
+//@ ensures \result === 0
+export function spotAstralWidth(): number {
+  return folderSetting(["\u{1F600}/a.ts", "ab/b.ts"], ["\u{1F600}", "ab"]);
 }
 
 // pdd_spot: a key that is only slashes names no folder.

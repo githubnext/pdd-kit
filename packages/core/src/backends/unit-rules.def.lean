@@ -142,12 +142,27 @@ method folderKey (key : String) (paths : Array String) returns (res : Bool)
   do
     return Pure.folderKey key paths
 
+method unitWidth (c : String) returns (res : Int)
+  ensures ensures_1: (res = Pure.unitWidth c : Prop)
+  do
+    return Pure.unitWidth c
+
+method widthOf (text : String) (n : Nat) returns (res : Int)
+  ensures ensures_1: (res = Pure.widthOf text n : Prop)
+  do
+    return Pure.widthOf text n
+
+method keyWidth (key : String) returns (res : Int)
+  ensures ensures_1: (res = Pure.keyWidth key : Prop)
+  do
+    return Pure.keyWidth key
+
 method folderSetting (paths : Array String) (keys : Array String) returns (res : Int)
   ensures ensures_1: (res ≥ 0 - 1 : Prop)
   ensures ensures_2: (res < keys.size : Prop)
   ensures ensures_3: (res ≥ 0 → Pure.folderKey keys[res.toNat]! paths : Prop)
-  ensures ensures_4: (∀ k : Nat, k < keys.size → Pure.folderKey keys[k]! paths → res ≥ 0 ∧ Pure.keyEnd keys[k]! (keys[k]!).length ≤ Pure.keyEnd keys[res.toNat]! (keys[res.toNat]!).length : Prop)
-  ensures ensures_5: (∀ k : Nat, res ≥ 0 → k < res → Pure.folderKey keys[k]! paths → Pure.keyEnd keys[k]! (keys[k]!).length < Pure.keyEnd keys[res.toNat]! (keys[res.toNat]!).length : Prop)
+  ensures ensures_4: (∀ k : Nat, k < keys.size → Pure.folderKey keys[k]! paths → res ≥ 0 ∧ Pure.keyWidth keys[k]! ≤ Pure.keyWidth keys[res.toNat]! : Prop)
+  ensures ensures_5: (∀ k : Nat, res ≥ 0 → k < res → Pure.folderKey keys[k]! paths → Pure.keyWidth keys[k]! < Pure.keyWidth keys[res.toNat]! : Prop)
   do
     let mut best : Int := 0 - 1
     let mut pos : Nat := 0
@@ -156,14 +171,14 @@ method folderSetting (paths : Array String) (keys : Array String) returns (res :
       invariant invariant_2: (best ≥ 0 - 1 : Prop)
       invariant invariant_3: (best < pos : Prop)
       invariant invariant_4: (best ≥ 0 → Pure.folderKey keys[best.toNat]! paths : Prop)
-      invariant invariant_5: (∀ k : Nat, k < pos → Pure.folderKey keys[k]! paths → best ≥ 0 ∧ Pure.keyEnd keys[k]! (keys[k]!).length ≤ Pure.keyEnd keys[best.toNat]! (keys[best.toNat]!).length : Prop)
-      invariant invariant_6: (∀ k : Nat, best ≥ 0 → k < best → Pure.folderKey keys[k]! paths → Pure.keyEnd keys[k]! (keys[k]!).length < Pure.keyEnd keys[best.toNat]! (keys[best.toNat]!).length : Prop)
+      invariant invariant_5: (∀ k : Nat, k < pos → Pure.folderKey keys[k]! paths → best ≥ 0 ∧ Pure.keyWidth keys[k]! ≤ Pure.keyWidth keys[best.toNat]! : Prop)
+      invariant invariant_6: (∀ k : Nat, best ≥ 0 → k < best → Pure.folderKey keys[k]! paths → Pure.keyWidth keys[k]! < Pure.keyWidth keys[best.toNat]! : Prop)
       decreasing keys.size - pos
     do
       let key := keys[pos]!
       let _t5 ← folderKey key paths
-      let _t6 ← keyEnd key key.length
-      let _t7 ← keyEnd keys[best.toNat]! (keys[best.toNat]!).length
+      let _t6 ← keyWidth key
+      let _t7 ← keyWidth keys[best.toNat]!
       if _t5 && (best < 0 || _t6 > _t7) then
         best := pos
       pos := pos + 1
@@ -380,38 +395,44 @@ method spotFirstOfEqualFolders  returns (res : Int)
     let _t39 ← folderSetting #["lib/sum.c"] #["lib/", "lib"]
     return _t39
 
+method spotAstralWidth  returns (res : Int)
+  ensures ensures_1: (res = 0 : Prop)
+  do
+    let _t40 ← folderSetting #["😀/a.ts", "ab/b.ts"] #["😀", "ab"]
+    return _t40
+
 method spotSlashesNoFolder  returns (res : Int)
   ensures ensures_1: (res = 0 - 1 : Prop)
   do
-    let _t40 ← folderSetting #["/lib/sum.c"] #["/", "//"]
-    return _t40
+    let _t41 ← folderSetting #["/lib/sum.c"] #["/", "//"]
+    return _t41
 
 method spotModuleWords  returns (res : String)
   ensures ensures_1: (res = "SendAChatMessage" : Prop)
   do
-    let _t41 ← tlaModuleName "send a Chat message"
-    return _t41
+    let _t42 ← tlaModuleName "send a Chat message"
+    return _t42
 
 method spotLeadingDigit  returns (res : String)
   ensures ensures_1: (res = "U2pcCommit" : Prop)
   do
-    let _t42 ← tlaModuleName "2pc commit"
-    return _t42
+    let _t43 ← tlaModuleName "2pc commit"
+    return _t43
 
 method spotNoWord  returns (res : String)
   ensures ensures_1: (res = "Unit" : Prop)
   do
-    let _t43 ← tlaModuleName "--"
-    return _t43
+    let _t44 ← tlaModuleName "--"
+    return _t44
 
 method spotCapitalAKept  returns (res : String)
   ensures ensures_1: (res = "AToZ" : Prop)
   do
-    let _t44 ← tlaModuleName "A to Z"
-    return _t44
+    let _t45 ← tlaModuleName "A to Z"
+    return _t45
 
 method spotNonAsciiSplits  returns (res : String)
   ensures ensures_1: (res = "CafAuLait" : Prop)
   do
-    let _t45 ← tlaModuleName "café au lait"
-    return _t45
+    let _t46 ← tlaModuleName "café au lait"
+    return _t46

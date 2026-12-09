@@ -111,6 +111,23 @@ termination_by paths.size - j
 def folderKey (key : String) (paths : Array String) : Bool :=
   keyEnd key key.length > 0 ∧ startsAnyFrom (JSString.slice key 0 (keyEnd key key.length) ++ "/") paths 0
 
+def unitWidth (c : String) : Int :=
+  if c > "￿" then
+    2
+  else
+    1
+
+def widthOf (text : String) (n : Nat) : Int :=
+  if n = 0 then
+    0
+  else
+    widthOf text (n - 1) + unitWidth (JSString.slice text (n - 1) n)
+termination_by n
+
+def keyWidth (key : String) : Int :=
+  let trimmed := JSString.slice key 0 (keyEnd key key.length)
+  widthOf trimmed trimmed.length
+
 def isModuleChar (c : String) : Bool :=
   c ≠ "" ∧ JSString.indexOf "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789" c ≥ 0 ∧ c.length = 1
 
