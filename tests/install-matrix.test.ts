@@ -70,12 +70,13 @@ test("install matrix: every backend in the registry has a cell, so a new backend
   assert.deepEqual(Object.keys(cells).sort(), registry.map(entry => entry.id).sort());
 });
 
-test("install matrix: real-tool tests pass only when some ran and every one passed: a skip, as when a variable is missing, fails", () => {
+test("install matrix: real-tool tests pass only when some ran, every one passed and node --test exited 0: a skip, as when a variable is missing, fails", () => {
   const counts = (pass: number, skipped: number) => `ok 1 - real one\n# tests ${pass + skipped}\n# suites 0\n# pass ${pass}\n# fail 0\n# cancelled 0\n# skipped ${skipped}\n# todo 0\n`;
-  assert.deepEqual(tapResult(counts(3, 0)), { ok: true, reason: "3 passed, 0 failed, 0 skipped, 0 cancelled, 0 todo" });
-  assert.equal(tapResult(counts(2, 1)).ok, false);
-  assert.equal(tapResult(counts(0, 0)).ok, false);
-  assert.deepEqual(tapResult("Error: Cannot find module\n"), { ok: false, reason: "node --test printed no counts" });
+  assert.deepEqual(tapResult(counts(3, 0), 0), { ok: true, reason: "3 passed, 0 failed, 0 skipped, 0 cancelled, 0 todo, and node --test exited 0" });
+  assert.equal(tapResult(counts(2, 1), 0).ok, false);
+  assert.equal(tapResult(counts(0, 0), 0).ok, false);
+  assert.equal(tapResult(counts(3, 0), 1).ok, false, "counts that look clean don't pass a run that exited non-zero");
+  assert.deepEqual(tapResult("Error: Cannot find module\n", 1), { ok: false, reason: "node --test exited 1 and printed no counts" });
 });
 
 type Job = { name: string; needs?: string; strategy: { matrix: { leg: { platform: string; host: string; image?: string }[]; backend?: string } } };

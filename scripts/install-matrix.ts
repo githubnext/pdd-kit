@@ -23,6 +23,7 @@ import { fileURLToPath } from "node:url";
 
 import { checkCommand, shellLine } from "../packages/core/src/backends/knowledge.ts";
 import { registry } from "../packages/core/src/backends/registry.ts";
+import { lscPin } from "../packages/core/src/backends/lemmascript/lsc.ts";
 import type { Setup } from "../packages/core/src/backends/types.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -111,12 +112,13 @@ export async function install(
   return after.code === 0 ? outcome("ready", "the ready check passes") : outcome("failed", `the installs exited 0, but the ready check still fails: ${lastLine(after.out)}`);
 }
 
-/** The counts at the end of a node --test TAP report, and whether they show tests that ran and all passed. */
-export function tapResult(tap: string): { ok: boolean; reason: string } {
+/** Whether a node --test run, by its exit code and the counts at the end of its TAP report, ran tests and passed them all. */
+export function tapResult(tap: string, exitCode: number): { ok: boolean; reason: string } {
   const count = (name: string) => Number(new RegExp(`^# ${name} (\\d+)$`, "m").exec(tap)?.[1] ?? NaN);
   const [pass, fail, skipped, cancelled, todo] = ["pass", "fail", "skipped", "cancelled", "todo"].map(count) as [number, number, number, number, number];
-  const reason = `${pass} passed, ${fail} failed, ${skipped} skipped, ${cancelled} cancelled, ${todo} todo`;
-  return { ok: pass > 0 && fail === 0 && skipped === 0 && cancelled === 0 && todo === 0, reason: Number.isNaN(pass) ? "node --test printed no counts" : reason };
+  if (Number.isNaN(pass)) return { ok: false, reason: `node --test exited ${exitCode} and printed no counts` };
+  const reason = `${pass} passed, ${fail} failed, ${skipped} skipped, ${cancelled} cancelled, ${todo} todo, and node --test exited ${exitCode}`;
+  return { ok: exitCode === 0 && pass > 0 && fail === 0 && skipped === 0 && cancelled === 0 && todo === 0, reason };
 }
 
 /** What the matrix does with one backend once its tools are in: the project it lays out, the units it checks and its real-tool tests. */
@@ -223,7 +225,8 @@ export const cells: Readonly<Record<string, Cell>> = {
     realTests: {
       file: "packages/core/test/lemmascript-backend.test.ts",
       names: "^real LemmaScript: ",
-      env: project => ({ PDD_KIT_REAL_LEMMASCRIPT: "1", PDD_KIT_LEMMASCRIPT_CHECKOUT: join(project, ".pdd-kit", "vendor", "LemmaScript") }),
+      // elan's lake runs the pinned toolchain, as the ready check names it, since the checkout has no lean-toolchain.
+      env: project => ({ PDD_KIT_REAL_LEMMASCRIPT: "1", PDD_KIT_LEMMASCRIPT_CHECKOUT: join(project, ".pdd-kit", "vendor", "LemmaScript"), ELAN_TOOLCHAIN: lscPin.lean }),
     },
   },
   "pulse-c": {
@@ -328,8 +331,10 @@ async function main(args: readonly string[]): Promise<number> {
       return 0;
     }
     const { file, names, env: vars } = cell.realTests;
-    const ran = await sh(`'${process.execPath.replaceAll("\\", "/")}' --test --test-force-exit --test-reporter=tap --test-name-pattern='${names}' '${file}'`, root, { ...env, ...vars(project) });
-    const result = tapResult(ran.out);
+    // No --test-force-exit: it ends the file's process before the tests that its top-level awaits register, and
+    // node --test then counts the file as one passing test.
+    const ran = await sh(`'${process.execPath.replaceAll("\\", "/")}' --test --test-reporter=tap --test-name-pattern='${names}' '${file}'`, root, { ...env, ...vars(project) });
+    const result = tapResult(ran.out, ran.code);
     await summary(`**${where}** real-tests: ${result.ok ? "PASSED" : "FAILED"}: ${result.reason}`);
     if (!result.ok) console.log(`::error title=${where}::the real-tool tests didn't all run and pass: ${result.reason}`);
     return result.ok ? 0 : 1;
