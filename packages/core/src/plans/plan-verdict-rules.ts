@@ -14,17 +14,17 @@ export interface UnreadContracts {
 /**
  * What plan check makes of a plan from what it found: "fails" for a name a contract calls that the Glossary doesn't
  * explain, or a shape or test problem; else "unchecked" for a contract or test it couldn't read; else "passes". Each
- * number is how many of that kind the check found, and `testsRead` is whether it read the tests the plan names.
+ * number is how many of that kind the check found, and `testsRead` is whether it read the tests the plan names. A
+ * question for the plan's writer isn't among them, so it never keeps a plan from passing.
  */
-export function planVerdict(misses: number, problems: number, unread: number, testsRead: boolean, questions: number): string {
-  //@ requires misses >= 0 && problems >= 0 && unread >= 0 && questions >= 0
+export function planVerdict(misses: number, problems: number, unread: number, testsRead: boolean): string {
+  //@ requires misses >= 0 && problems >= 0 && unread >= 0
   // Plan check fails a plan exactly when a contract calls a name the Glossary doesn't explain, or the plan breaks its shape or its tests
   //@ ensures \result === "fails" <==> (misses > 0 || problems > 0)
-  // Plan check passes a plan only when it read every contract and test the plan names
-  //@ ensures \result === "passes" ==> unread === 0 && testsRead
+  // Plan check passes a plan exactly when it finds no problem and read every contract and test the plan names
+  //@ ensures \result === "passes" <==> (misses === 0 && problems === 0 && unread === 0 && testsRead)
+  // Plan check leaves a plan unchecked when it finds no problem but couldn't read a contract or test the plan names
   //@ ensures misses === 0 && problems === 0 && (unread > 0 || !testsRead) ==> \result === "unchecked"
-  // A question for the plan's writer never keeps a plan from passing
-  //@ ensures misses === 0 && problems === 0 && unread === 0 && testsRead ==> \result === "passes"
   if (misses > 0 || problems > 0) return "fails";
   if (unread > 0 || !testsRead) return "unchecked";
   return "passes";
@@ -47,15 +47,17 @@ export function namesContracts(list: UnreadContracts[], count: number, contracts
 
 /**
  * The contracts two checks couldn't read: all of `first`, then each of `second` whose contracts neither `first` nor an
- * earlier entry of `second` names, so each contract the second check adds is named once, with the first reason given.
+ * earlier entry of `second` names, in `second`'s order, so each contract the second check adds is named once, with the
+ * first reason given.
  */
 export function mergeUnread(first: UnreadContracts[], second: UnreadContracts[]): UnreadContracts[] {
-  // Plan check names every contract either check couldn't read, adding each one the second check names only once, with the first reason it gave
+  // Plan check names every contract either check couldn't read, adding those only the second check names once each, in the order it names them, with the first reason it gave
   //@ ensures \result.length >= first.length
   //@ ensures forall(i: nat, i < first.length ==> \result[i] === first[i])
   //@ ensures forall(j: nat, j < second.length ==> exists(k: nat, k < \result.length && \result[k].contracts === second[j].contracts))
   //@ ensures forall(k: nat, first.length <= k && k < \result.length ==> exists(j: nat, j < second.length && \result[k] === second[j] && forall(m: nat, m < j ==> second[m].contracts !== second[j].contracts)))
   //@ ensures forall(k: nat, first.length <= k && k < \result.length ==> forall(m: nat, m < k ==> \result[m].contracts !== \result[k].contracts))
+  //@ ensures forall(m: nat, forall(k: nat, first.length <= m && m < k && k < \result.length ==> forall(j: nat, j < second.length && second[j].contracts === \result[k].contracts ==> exists(i: nat, i < j && second[i].contracts === \result[m].contracts))))
   //@ type j nat
   const merged: UnreadContracts[] = [...first];
   for (let j = 0; j < second.length; j++) {
@@ -65,6 +67,7 @@ export function mergeUnread(first: UnreadContracts[], second: UnreadContracts[])
     //@ invariant forall(i: nat, i < j ==> exists(k: nat, k < merged.length && merged[k].contracts === second[i].contracts))
     //@ invariant forall(k: nat, first.length <= k && k < merged.length ==> exists(i: nat, i < j && merged[k] === second[i] && forall(m: nat, m < i ==> second[m].contracts !== second[i].contracts)))
     //@ invariant forall(k: nat, first.length <= k && k < merged.length ==> forall(m: nat, m < k ==> merged[m].contracts !== merged[k].contracts))
+    //@ invariant forall(m: nat, forall(k: nat, first.length <= m && m < k && k < merged.length ==> forall(i: nat, i < second.length && second[i].contracts === merged[k].contracts ==> exists(n: nat, n < i && second[n].contracts === merged[m].contracts))))
     //@ decreases second.length - j
     const entry = second[j]!;
     if (!namesContracts(first, first.length, entry.contracts) && !namesContracts(second, j, entry.contracts)) merged.push(entry);
@@ -77,7 +80,7 @@ export function mergeUnread(first: UnreadContracts[], second: UnreadContracts[])
  * `**:`, and the text between holds no `*`; one colon at the end of that text is dropped when more text comes before it.
  */
 export function boldLabelText(paragraph: string): string {
-  // The bold label rule takes the text between a paragraph's opening ** and closing ** when it holds no *, drops one colon at its end, and allows one colon after the bold
+  // The bold label rule takes the text between a paragraph's opening ** and closing ** when it holds no *, drops one colon that ends a longer text, and allows one colon after the bold
   //@ ensures paragraph.length >= 7 && paragraph.slice(0, 2) === "**" && paragraph.slice(paragraph.length - 1, paragraph.length) === ":" && paragraph.slice(paragraph.length - 3, paragraph.length - 1) === "**" && paragraph.slice(2, paragraph.length - 3).indexOf("*") === -1 && paragraph.slice(paragraph.length - 4, paragraph.length - 3) === ":" ==> \result === paragraph.slice(2, paragraph.length - 4)
   //@ ensures paragraph.length >= 6 && paragraph.slice(0, 2) === "**" && paragraph.slice(paragraph.length - 1, paragraph.length) === ":" && paragraph.slice(paragraph.length - 3, paragraph.length - 1) === "**" && paragraph.slice(2, paragraph.length - 3).indexOf("*") === -1 && !(paragraph.length >= 7 && paragraph.slice(paragraph.length - 4, paragraph.length - 3) === ":") ==> \result === paragraph.slice(2, paragraph.length - 3)
   //@ ensures paragraph.length >= 6 && paragraph.slice(0, 2) === "**" && paragraph.slice(paragraph.length - 1, paragraph.length) !== ":" && paragraph.slice(paragraph.length - 2, paragraph.length) === "**" && paragraph.slice(2, paragraph.length - 2).indexOf("*") === -1 && paragraph.slice(paragraph.length - 3, paragraph.length - 2) === ":" ==> \result === paragraph.slice(2, paragraph.length - 3)

@@ -119,6 +119,12 @@ test("merging unread contracts keeps its contract when contracts are lone surrog
         const added = merged[at]!;
         assert.equal(input.find(candidate => candidate.contracts === added.contracts), added);
         assert.ok(merged.slice(0, at).every(earlier => earlier.contracts !== added.contracts));
+        for (let before = first.length; before < at; before++) {
+          const named = merged[before]!.contracts;
+          input.forEach((candidate, j) => {
+            if (candidate.contracts === added.contracts) assert.ok(input.slice(0, j).some(earlier => earlier.contracts === named));
+          });
+        }
       }
     }
   }

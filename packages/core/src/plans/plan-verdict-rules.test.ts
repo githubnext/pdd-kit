@@ -8,37 +8,37 @@ import {
 // pdd_spot: a name a contract calls that the Glossary doesn't explain fails the plan.
 //@ ensures \result === "fails"
 export function spotUnexplainedNameFails(): string {
-  return planVerdict(1, 0, 0, true, 0);
+  return planVerdict(1, 0, 0, true);
 }
 test("spotUnexplainedNameFails", () => assert.equal(spotUnexplainedNameFails(), "fails"));
 
 // pdd_spot: a shape or test problem fails the plan, even with a contract it couldn't read.
 //@ ensures \result === "fails"
 export function spotProblemFailsEvenUnread(): string {
-  return planVerdict(0, 2, 1, false, 0);
+  return planVerdict(0, 2, 1, false);
 }
 test("spotProblemFailsEvenUnread", () => assert.equal(spotProblemFailsEvenUnread(), "fails"));
 
 // pdd_spot: a contract it couldn't read leaves the plan unchecked.
 //@ ensures \result === "unchecked"
 export function spotUnreadContractUnchecked(): string {
-  return planVerdict(0, 0, 1, true, 0);
+  return planVerdict(0, 0, 1, true);
 }
 test("spotUnreadContractUnchecked", () => assert.equal(spotUnreadContractUnchecked(), "unchecked"));
 
 // pdd_spot: tests it couldn't read leave the plan unchecked.
 //@ ensures \result === "unchecked"
 export function spotUnreadTestsUnchecked(): string {
-  return planVerdict(0, 0, 0, false, 0);
+  return planVerdict(0, 0, 0, false);
 }
 test("spotUnreadTestsUnchecked", () => assert.equal(spotUnreadTestsUnchecked(), "unchecked"));
 
-// pdd_spot: a plan with three questions for its writer and nothing else passes.
+// pdd_spot: a plan with no problem, whose every contract and test was read, passes.
 //@ ensures \result === "passes"
-export function spotQuestionsStillPass(): string {
-  return planVerdict(0, 0, 0, true, 3);
+export function spotAllReadPasses(): string {
+  return planVerdict(0, 0, 0, true);
 }
-test("spotQuestionsStillPass", () => assert.equal(spotQuestionsStillPass(), "passes"));
+test("spotAllReadPasses", () => assert.equal(spotAllReadPasses(), "passes"));
 
 // pdd_spot: a contract the second check also couldn't read is named once, with the first check's reason.
 //@ ensures \result === 1
@@ -61,6 +61,13 @@ export function spotFirstReasonKept(): string {
   return mergeUnread([], [{ contracts: "c", reason: "earlier" }, { contracts: "c", reason: "later" }])[0]!.reason;
 }
 test("spotFirstReasonKept", () => assert.equal(spotFirstReasonKept(), "earlier"));
+
+// pdd_spot: contracts only the second check couldn't read are added in the order it named them.
+//@ ensures \result === "b"
+export function spotNewContractsInOrder(): string {
+  return mergeUnread([{ contracts: "a", reason: "r" }], [{ contracts: "b", reason: "r" }, { contracts: "c", reason: "r" }, { contracts: "b", reason: "r" }])[1]!.contracts;
+}
+test("spotNewContractsInOrder", () => assert.equal(spotNewContractsInOrder(), "b"));
 
 // pdd_spot: the bold label Tests reads as Tests.
 //@ ensures \result === "Tests"
@@ -209,25 +216,25 @@ export function spotRefutedTestName(): boolean {
 }
 test("spotRefutedTestName", () => assert.equal(spotRefutedTestName(), true));
 
-// pdd_refute: question_keeps_plan_unchecked
+// pdd_refute: all_read_stays_unchecked
 //@ skip
 //@ ensures \result === "unchecked"
-export function refuteQuestionKeepsPlanUnchecked(): string {
-  return planVerdict(0, 0, 0, true, 1);
+export function refuteAllReadStaysUnchecked(): string {
+  return planVerdict(0, 0, 0, true);
 }
 
 // pdd_refute: unread_contract_passes
 //@ skip
 //@ ensures \result === "passes"
 export function refuteUnreadContractPasses(): string {
-  return planVerdict(0, 0, 1, true, 0);
+  return planVerdict(0, 0, 1, true);
 }
 
 // pdd_refute: unread_contract_hides_failure
 //@ skip
 //@ ensures \result === "unchecked"
 export function refuteUnreadContractHidesFailure(): string {
-  return planVerdict(1, 0, 1, true, 0);
+  return planVerdict(1, 0, 1, true);
 }
 
 // pdd_refute: shared_contract_named_twice
@@ -242,6 +249,13 @@ export function refuteSharedContractNamedTwice(): number {
 //@ ensures \result === "later"
 export function refuteLaterReasonKept(): string {
   return mergeUnread([], [{ contracts: "c", reason: "earlier" }, { contracts: "c", reason: "later" }])[0]!.reason;
+}
+
+// pdd_refute: new_contracts_reordered
+//@ skip
+//@ ensures \result === "c"
+export function refuteNewContractsReordered(): string {
+  return mergeUnread([{ contracts: "a", reason: "r" }], [{ contracts: "b", reason: "r" }, { contracts: "c", reason: "r" }, { contracts: "b", reason: "r" }])[1]!.contracts;
 }
 
 // pdd_refute: unclosed_bold_is_label

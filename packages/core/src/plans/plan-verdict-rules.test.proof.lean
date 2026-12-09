@@ -5,37 +5,37 @@ set_option velvet.semantics.termination "total"
 prove_correct spotUnexplainedNameFails by
   velvet_vcgen [spotUnexplainedNameFails] with (expose_names; try finish)
   all_goals
-    have h := (planVerdict_spec 1 0 0 true 0 (by decide)).1.mpr (by decide)
+    have h := (planVerdict_spec 1 0 0 true (by decide)).1.mpr (by decide)
     simpa [Pure.spotUnexplainedNameFails] using h
 
 prove_correct spotProblemFailsEvenUnread by
   velvet_vcgen [spotProblemFailsEvenUnread] with (expose_names; try finish)
   all_goals
-    have h := (planVerdict_spec 0 2 1 false 0 (by decide)).1.mpr (by decide)
+    have h := (planVerdict_spec 0 2 1 false (by decide)).1.mpr (by decide)
     simpa [Pure.spotProblemFailsEvenUnread] using h
 
 prove_correct spotUnreadContractUnchecked by
   velvet_vcgen [spotUnreadContractUnchecked] with (expose_names; try finish)
   all_goals
-    have h := (planVerdict_spec 0 0 1 true 0 (by decide)).2.2.1 (by decide) (by decide) (by decide)
+    have h := (planVerdict_spec 0 0 1 true (by decide)).2.2 (by decide) (by decide) (by decide)
     simpa [Pure.spotUnreadContractUnchecked] using h
 
 prove_correct spotUnreadTestsUnchecked by
   velvet_vcgen [spotUnreadTestsUnchecked] with (expose_names; try finish)
   all_goals
-    have h := (planVerdict_spec 0 0 0 false 0 (by decide)).2.2.1 (by decide) (by decide) (by decide)
+    have h := (planVerdict_spec 0 0 0 false (by decide)).2.2 (by decide) (by decide) (by decide)
     simpa [Pure.spotUnreadTestsUnchecked] using h
 
-prove_correct spotQuestionsStillPass by
-  velvet_vcgen [spotQuestionsStillPass] with (expose_names; try finish)
+prove_correct spotAllReadPasses by
+  velvet_vcgen [spotAllReadPasses] with (expose_names; try finish)
   all_goals
-    have h := (planVerdict_spec 0 0 0 true 3 (by decide)).2.2.2 (by decide) (by decide) (by decide) (by decide)
-    simpa [Pure.spotQuestionsStillPass] using h
+    have h := (planVerdict_spec 0 0 0 true (by decide)).2.1.mpr (by decide)
+    simpa [Pure.spotAllReadPasses] using h
 
 prove_correct spotSharedContractNamedOnce by
   velvet_vcgen [spotSharedContractNamedOnce] with (expose_names; try finish)
   all_goals
-    obtain ⟨h1, h2, _, h4, h5⟩ := mergeUnread_spec #[{ contracts := "rust", reason := "first" }] #[{ contracts := "rust", reason := "second" }]
+    obtain ⟨h1, h2, _, h4, h5, _⟩ := mergeUnread_spec #[{ contracts := "rust", reason := "first" }] #[{ contracts := "rust", reason := "second" }]
     simp only [Pure.spotSharedContractNamedOnce]
     have hle : (mergeUnread #[{ contracts := "rust", reason := "first" }] #[{ contracts := "rust", reason := "second" }]).size ≤ 1 := by
       by_contra hgt
@@ -58,7 +58,7 @@ prove_correct spotSecondCheckContractNamed by
 prove_correct spotFirstReasonKept by
   velvet_vcgen [spotFirstReasonKept] with (expose_names; try finish)
   all_goals
-    obtain ⟨_, _, h3, h4, _⟩ := mergeUnread_spec #[] #[{ contracts := "c", reason := "earlier" }, { contracts := "c", reason := "later" }]
+    obtain ⟨_, _, h3, h4, _, _⟩ := mergeUnread_spec #[] #[{ contracts := "c", reason := "earlier" }, { contracts := "c", reason := "later" }]
     obtain ⟨k, hk, _⟩ := h3 0 (by simp)
     obtain ⟨j, hj, heq, hfirst⟩ := h4 0 (by simp) (by omega)
     have hj0 : j = 0 := by
@@ -70,6 +70,21 @@ prove_correct spotFirstReasonKept by
     subst hj0
     simp only [Pure.spotFirstReasonKept, heq]
     decide
+
+prove_correct spotNewContractsInOrder by
+  velvet_vcgen [spotNewContractsInOrder] with (expose_names; try finish)
+  -- b is named somewhere past a, and anything past index 1 would need a contract named before second's first entry.
+  all_goals
+    obtain ⟨_, h2, h3, _, _, h6⟩ := mergeUnread_spec #[{ contracts := "a", reason := "r" }] #[{ contracts := "b", reason := "r" }, { contracts := "c", reason := "r" }, { contracts := "b", reason := "r" }]
+    obtain ⟨k, hk, hb⟩ := h3 0 (by decide)
+    simp only [Pure.spotNewContractsInOrder]
+    rcases k with _ | _ | k
+    · have h0 := h2 0 (by decide)
+      rw [h0] at hb
+      exact absurd hb (by decide)
+    · rw [hb]; decide
+    · obtain ⟨i, hi, _⟩ := h6 1 (k + 2) (by decide) (by omega) hk 0 (by decide) hb.symm
+      omega
 
 prove_correct spotBoldTests by
   velvet_vcgen [spotBoldTests] with (expose_names; try finish)

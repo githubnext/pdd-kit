@@ -7,17 +7,15 @@ import LemmaScript.JSString
 
 set_option velvet.semantics.termination "total"
 
-method planVerdict (misses : Int) (problems : Int) (unread : Int) (testsRead : Bool) (questions : Int) returns (res : String)
+method planVerdict (misses : Int) (problems : Int) (unread : Int) (testsRead : Bool) returns (res : String)
   requires require_1: (misses ≥ 0 : Prop)
   requires require_2: (problems ≥ 0 : Prop)
   requires require_3: (unread ≥ 0 : Prop)
-  requires require_4: (questions ≥ 0 : Prop)
   ensures ensures_1: (res = "fails" ↔ misses > 0 ∨ problems > 0 : Prop)
-  ensures ensures_2: (res = "passes" → unread = 0 ∧ testsRead : Prop)
+  ensures ensures_2: (res = "passes" ↔ misses = 0 ∧ problems = 0 ∧ unread = 0 ∧ testsRead : Prop)
   ensures ensures_3: (misses = 0 → problems = 0 → unread > 0 ∨ ¬(testsRead) → res = "unchecked" : Prop)
-  ensures ensures_4: (misses = 0 → problems = 0 → unread = 0 → testsRead → res = "passes" : Prop)
   do
-    return Pure.planVerdict misses problems unread testsRead questions
+    return Pure.planVerdict misses problems unread testsRead
 
 method namesContracts (list : Array UnreadContracts) (count : Int) (contracts : String) returns (res : Bool)
   requires require_1: (count ≥ 0 : Prop)
@@ -42,6 +40,7 @@ method mergeUnread (first : Array UnreadContracts) (second : Array UnreadContrac
   ensures ensures_3: (∀ j : Nat, j < second.size → ∃ k : Nat, k < res.size ∧ (res[k]!).contracts = (second[j]!).contracts : Prop)
   ensures ensures_4: (∀ k : Nat, first.size ≤ k → k < res.size → ∃ j : Nat, j < second.size ∧ res[k]! = second[j]! ∧ (∀ m : Nat, m < j → (second[m]!).contracts ≠ (second[j]!).contracts) : Prop)
   ensures ensures_5: (∀ k : Nat, first.size ≤ k → k < res.size → ∀ m : Nat, m < k → (res[m]!).contracts ≠ (res[k]!).contracts : Prop)
+  ensures ensures_6: (∀ m : Nat, ∀ k : Nat, first.size ≤ m → m < k → k < res.size → ∀ j : Nat, j < second.size → (second[j]!).contracts = (res[k]!).contracts → ∃ i : Nat, i < j ∧ (second[i]!).contracts = (res[m]!).contracts : Prop)
   do
     let mut merged : Array UnreadContracts := first
     let mut j : Nat := 0
@@ -52,6 +51,7 @@ method mergeUnread (first : Array UnreadContracts) (second : Array UnreadContrac
       invariant invariant_4: (∀ i : Nat, i < j → ∃ k : Nat, k < merged.size ∧ (merged[k]!).contracts = (second[i]!).contracts : Prop)
       invariant invariant_5: (∀ k : Nat, first.size ≤ k → k < merged.size → ∃ i : Nat, i < j ∧ merged[k]! = second[i]! ∧ (∀ m : Nat, m < i → (second[m]!).contracts ≠ (second[i]!).contracts) : Prop)
       invariant invariant_6: (∀ k : Nat, first.size ≤ k → k < merged.size → ∀ m : Nat, m < k → (merged[m]!).contracts ≠ (merged[k]!).contracts : Prop)
+      invariant invariant_7: (∀ m : Nat, ∀ k : Nat, first.size ≤ m → m < k → k < merged.size → ∀ i : Nat, i < second.size → (second[i]!).contracts = (merged[k]!).contracts → ∃ n : Nat, n < i ∧ (second[n]!).contracts = (merged[m]!).contracts : Prop)
       decreasing second.size - j
     do
       let entry := second[j]!

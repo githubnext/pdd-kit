@@ -37,6 +37,8 @@ prove_correct isTestNameText by
 prove_correct namesContracts by
   velvet_vcgen [namesContracts] with (try finish)
 
+-- The merge's seven loop invariants give its verification conditions more terms than the default budget lets finish try.
+set_option maxHeartbeats 1000000 in
 prove_correct mergeUnread by
   velvet_vcgen [mergeUnread] with (try finish)
   -- Each contract of second read so far is named: an earlier one keeps its place after the push, and the one just read is
@@ -73,6 +75,46 @@ prove_correct mergeUnread by
       · rw [invariant_3 m hmf]; exact nf m hmf
       · obtain ⟨i, hi, he, _⟩ := invariant_5 m (by omega) hm
         rw [he]; exact ns i hi
+  -- An entry pushed comes after every entry added before it in second's order: each of those is the first entry of second
+  -- with its contracts, read before this one, and this one is the first with its own.
+  case invariant_7 =>
+    rename_i f s b1 b2
+    intro m k hm hmk hk i hi he
+    have hsz : (merged.push s[j]!).size = merged.size + 1 := by simp
+    have ns : ∀ n < j, ¬ s[n]!.contracts = s[j]!.contracts := by
+      intro n hn hc
+      have h1 := ensures_1_1.mpr ⟨n, by exact_mod_cast hn, hc⟩
+      simp [h1] at if_cond
+    by_cases hkm : k < merged.size
+    · rw [push_getElem!_lt _ _ hkm] at he
+      rw [push_getElem!_lt _ _ (by omega : m < merged.size)]
+      exact invariant_7 m k hm hmk hkm i hi he
+    · have hk' : k = merged.size := by rw [hsz] at hk; omega
+      subst hk'
+      rw [push_getElem!_size] at he
+      rw [push_getElem!_lt _ _ hmk]
+      obtain ⟨i', hi', hm', _⟩ := invariant_5 m hm hmk
+      have hji : j ≤ i := by
+        by_contra hlt
+        exact ns i (by omega) he
+      exact ⟨i', by omega, by rw [hm']⟩
+  -- With nothing pushed, the entry just read is already named: by first, or by an earlier entry of second.
+  case invariant_4 =>
+    rename_i f s b1 b2
+    intro i hi
+    by_cases hij : i < j
+    · exact invariant_4 i hij
+    · have hij' : i = j := by omega
+      subst hij'
+      cases b1
+      · cases b2
+        · simp at if_cond
+        · obtain ⟨n, hn, hc⟩ := ensures_1_1.mp rfl
+          obtain ⟨k, hk, he⟩ := invariant_4 n (by exact_mod_cast hn)
+          exact ⟨k, hk, by rw [he, hc]⟩
+      · obtain ⟨n, hn, hc⟩ := ensures_1.mp rfl
+        have hn' : n < f.size := by exact_mod_cast hn
+        exact ⟨n, by omega, by rw [invariant_3 n hn', hc]⟩
 
 prove_correct boldLabelText by
   velvet_vcgen [boldLabelText] with finish [Pure.boldLabelText]

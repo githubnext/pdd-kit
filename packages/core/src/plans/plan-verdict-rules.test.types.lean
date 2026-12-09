@@ -9,11 +9,11 @@ structure UnreadContracts where
   reason : String
 deriving Repr, Inhabited, DecidableEq
 
-opaque planVerdict (misses : Int) (problems : Int) (unread : Int) (testsRead : Bool) (questions : Int) : String
-@[grind] axiom planVerdict_spec (misses : Int) (problems : Int) (unread : Int) (testsRead : Bool) (questions : Int) : (misses ≥ 0 ∧ problems ≥ 0 ∧ unread ≥ 0 ∧ questions ≥ 0) → (planVerdict misses problems unread testsRead questions = "fails" ↔ misses > 0 ∨ problems > 0) ∧ (planVerdict misses problems unread testsRead questions = "passes" → unread = 0 ∧ testsRead) ∧ (misses = 0 → problems = 0 → unread > 0 ∨ ¬(testsRead) → planVerdict misses problems unread testsRead questions = "unchecked") ∧ (misses = 0 → problems = 0 → unread = 0 → testsRead → planVerdict misses problems unread testsRead questions = "passes")
+opaque planVerdict (misses : Int) (problems : Int) (unread : Int) (testsRead : Bool) : String
+@[grind] axiom planVerdict_spec (misses : Int) (problems : Int) (unread : Int) (testsRead : Bool) : (misses ≥ 0 ∧ problems ≥ 0 ∧ unread ≥ 0) → (planVerdict misses problems unread testsRead = "fails" ↔ misses > 0 ∨ problems > 0) ∧ (planVerdict misses problems unread testsRead = "passes" ↔ misses = 0 ∧ problems = 0 ∧ unread = 0 ∧ testsRead) ∧ (misses = 0 → problems = 0 → unread > 0 ∨ ¬(testsRead) → planVerdict misses problems unread testsRead = "unchecked")
 
 opaque mergeUnread (first : Array UnreadContracts) (second : Array UnreadContracts) : Array UnreadContracts
-@[grind] axiom mergeUnread_spec (first : Array UnreadContracts) (second : Array UnreadContracts) : ((mergeUnread first second).size ≥ first.size) ∧ (∀ i : Nat, i < first.size → (mergeUnread first second)[i]! = first[i]!) ∧ (∀ j : Nat, j < second.size → ∃ k : Nat, k < (mergeUnread first second).size ∧ ((mergeUnread first second)[k]!).contracts = (second[j]!).contracts) ∧ (∀ k : Nat, first.size ≤ k → k < (mergeUnread first second).size → ∃ j : Nat, j < second.size ∧ (mergeUnread first second)[k]! = second[j]! ∧ (∀ m : Nat, m < j → (second[m]!).contracts ≠ (second[j]!).contracts)) ∧ (∀ k : Nat, first.size ≤ k → k < (mergeUnread first second).size → ∀ m : Nat, m < k → ((mergeUnread first second)[m]!).contracts ≠ ((mergeUnread first second)[k]!).contracts)
+@[grind] axiom mergeUnread_spec (first : Array UnreadContracts) (second : Array UnreadContracts) : ((mergeUnread first second).size ≥ first.size) ∧ (∀ i : Nat, i < first.size → (mergeUnread first second)[i]! = first[i]!) ∧ (∀ j : Nat, j < second.size → ∃ k : Nat, k < (mergeUnread first second).size ∧ ((mergeUnread first second)[k]!).contracts = (second[j]!).contracts) ∧ (∀ k : Nat, first.size ≤ k → k < (mergeUnread first second).size → ∃ j : Nat, j < second.size ∧ (mergeUnread first second)[k]! = second[j]! ∧ (∀ m : Nat, m < j → (second[m]!).contracts ≠ (second[j]!).contracts)) ∧ (∀ k : Nat, first.size ≤ k → k < (mergeUnread first second).size → ∀ m : Nat, m < k → ((mergeUnread first second)[m]!).contracts ≠ ((mergeUnread first second)[k]!).contracts) ∧ (∀ m : Nat, ∀ k : Nat, first.size ≤ m → m < k → k < (mergeUnread first second).size → ∀ j : Nat, j < second.size → (second[j]!).contracts = ((mergeUnread first second)[k]!).contracts → ∃ i : Nat, i < j ∧ (second[i]!).contracts = ((mergeUnread first second)[m]!).contracts)
 
 opaque namesContracts (list : Array UnreadContracts) (count : Int) (contracts : String) : Bool
 @[grind] axiom namesContracts_spec (list : Array UnreadContracts) (count : Int) (contracts : String) : (count ≥ 0 ∧ count ≤ list.size) → (namesContracts list count contracts ↔ (∃ k : Nat, k < count ∧ (list[k]!).contracts = contracts))
@@ -39,19 +39,19 @@ opaque isTestNameText (name : String) : Bool
 namespace Pure
 
 def spotUnexplainedNameFails  : String :=
-  planVerdict 1 0 0 true 0
+  planVerdict 1 0 0 true
 
 def spotProblemFailsEvenUnread  : String :=
-  planVerdict 0 2 1 false 0
+  planVerdict 0 2 1 false
 
 def spotUnreadContractUnchecked  : String :=
-  planVerdict 0 0 1 true 0
+  planVerdict 0 0 1 true
 
 def spotUnreadTestsUnchecked  : String :=
-  planVerdict 0 0 0 false 0
+  planVerdict 0 0 0 false
 
-def spotQuestionsStillPass  : String :=
-  planVerdict 0 0 0 true 3
+def spotAllReadPasses  : String :=
+  planVerdict 0 0 0 true
 
 def spotSharedContractNamedOnce  : Int :=
   (mergeUnread #[{ contracts := "rust", reason := "first" }] #[{ contracts := "rust", reason := "second" }]).size
@@ -62,6 +62,9 @@ def spotSecondCheckContractNamed  : Bool :=
 
 def spotFirstReasonKept  : String :=
   ((mergeUnread #[] #[{ contracts := "c", reason := "earlier" }, { contracts := "c", reason := "later" }])[0]!).reason
+
+def spotNewContractsInOrder  : String :=
+  ((mergeUnread #[{ contracts := "a", reason := "r" }] #[{ contracts := "b", reason := "r" }, { contracts := "c", reason := "r" }, { contracts := "b", reason := "r" }])[1]!).contracts
 
 def spotBoldTests  : String :=
   boldLabelText "**Tests**"

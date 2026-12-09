@@ -334,7 +334,7 @@ async function checkPlans(
       const tests = { repo: repo === undefined ? await repositoryRoot(dirname(resolve(file)), signal) : resolve(repo), planDir: dirname(resolve(file)) };
       const check = await checkPlan(await readFile(file, "utf8"), signal, { tests });
       // Contracts or tests it couldn't read leave the plan unchecked, never passed.
-      const verdict = planVerdict(check.misses.length, check.shape.length, check.unread.length, check.untested === undefined, check.questions?.length ?? 0);
+      const verdict = planVerdict(check.misses.length, check.shape.length, check.unread.length, check.untested === undefined);
       if (verdict !== "passes") {
         failed = true;
         io.out(`${file}\n${planCheckMessage(check)}\n`);

@@ -26,10 +26,10 @@ method spotUnreadTestsUnchecked  returns (res : String)
   do
     return Pure.spotUnreadTestsUnchecked 
 
-method spotQuestionsStillPass  returns (res : String)
+method spotAllReadPasses  returns (res : String)
   ensures ensures_1: (res = "passes" : Prop)
   do
-    return Pure.spotQuestionsStillPass 
+    return Pure.spotAllReadPasses 
 
 method spotSharedContractNamedOnce  returns (res : Int)
   ensures ensures_1: (res = 1 : Prop)
@@ -45,6 +45,11 @@ method spotFirstReasonKept  returns (res : String)
   ensures ensures_1: (res = "earlier" : Prop)
   do
     return Pure.spotFirstReasonKept 
+
+method spotNewContractsInOrder  returns (res : String)
+  ensures ensures_1: (res = "b" : Prop)
+  do
+    return Pure.spotNewContractsInOrder 
 
 method spotBoldTests  returns (res : String)
   ensures ensures_1: (res = "Tests" : Prop)

@@ -50,7 +50,7 @@ export async function checkPlan(text: string, signal?: AbortSignal, options: Pla
 
 /** Whether a plan fails a check, as opposed to leaving some contracts unread. */
 export const planFails = (check: PlanCheckResult) =>
-  planVerdict(check.misses.length, check.shape.length, check.unread.length, check.untested === undefined, check.questions?.length ?? 0) === "fails";
+  planVerdict(check.misses.length, check.shape.length, check.unread.length, check.untested === undefined) === "fails";
 
 /** What a plan's writer is told to fix, then what wasn't read. */
 export function planCheckMessage(check: PlanCheckResult): string {

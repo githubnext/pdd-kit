@@ -11,7 +11,7 @@ deriving Repr, Inhabited, DecidableEq
 
 namespace Pure
 
-def planVerdict (misses : Int) (problems : Int) (unread : Int) (testsRead : Bool) (questions : Int) : String :=
+def planVerdict (misses : Int) (problems : Int) (unread : Int) (testsRead : Bool) : String :=
   if misses > 0 ∨ problems > 0 then
     "fails"
   else
