@@ -68,13 +68,13 @@ class ShellReader {
     return { kind: "command", nested, started: false, word: "", quoted: false, literal: 0, redirect: false, optionsEnded: false };
   }
 
-  private get top(): Frame {
+  private get current(): Frame {
     return this.frames[this.frames.length - 1]!;
   }
 
   /** The command frame where the next character would be read as part of a word, or undefined inside quotes and the like. */
   wordFrame(): CommandFrame | undefined {
-    return this.top.kind === "command" ? this.top : undefined;
+    return this.current.kind === "command" ? this.current : undefined;
   }
 
   /** Whether every quote, expansion, comment and escape the text opened is closed. */
@@ -135,7 +135,7 @@ class ShellReader {
       while (next < insertions.length && insertions[next]!.at <= i) this.check(insertions[next]!, insertions[next++]!.at);
       if (i >= text.length) return;
       const c = text[i]!;
-      const frame = this.top;
+      const frame = this.current;
       switch (frame.kind) {
         case "escape":
           this.frames.pop();
