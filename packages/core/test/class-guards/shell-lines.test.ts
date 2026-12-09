@@ -1,8 +1,8 @@
 import { test } from "node:test";
 
-import { Node, type Project } from "ts-morph";
+import { Node, type Project, type VariableDeclaration } from "ts-morph";
 
-import { guardRule, hit, plantedViolation, type GuardRule, type Hit } from "./support/guard.ts";
+import { guardRule, hit, plantedViolation, testProject, type GuardRule, type Hit } from "./support/guard.ts";
 
 /**
  * The shell-lines class: pdd-kit prints and runs shell lines, and a value that reaches one unquoted, or that a shell tool
@@ -83,30 +83,68 @@ function inGenerator(node: Node, inside: Set<Node>): boolean {
 const isShell = (node: Node | undefined) =>
   !!node && (Node.isStringLiteral(node) && /(^|\/)(sh|bash|dash|zsh)$/.test(node.getLiteralValue()) || Node.isIdentifier(node) && /sh$/i.test(node.getText()));
 
-/** Whether `node` sits in the script of an argv such as `[sh, "-c", script]`. */
-function inShellScript(node: Node): boolean {
-  for (let at: Node = node, parent = node.getParent(); parent; at = parent, parent = parent.getParent()) {
-    if (Node.isArrayLiteralExpression(parent)) {
-      const elements = parent.getElements();
-      const before = elements[elements.indexOf(at as never) - 1];
-      if (before && Node.isStringLiteral(before) && before.getLiteralValue() === "-c" && isShell(elements[0])) return true;
+/** The variable declaration `node` names, when it is an identifier bound by `const` or `let` in the code. */
+function localVariable(node: Node): VariableDeclaration | undefined {
+  const declaration = Node.isIdentifier(node) ? node.getSymbol()?.getDeclarations()[0] : undefined;
+  return declaration && Node.isVariableDeclaration(declaration) && !declaration.getSourceFile().isDeclarationFile() ? declaration : undefined;
+}
+
+/**
+ * The scripts of `project`'s argvs such as `[sh, "-c", script]`: each script expression, and, followed through the
+ * variables it names, each variable's value and each line `push`ed or `unshift`ed into it, as in
+ * `const lines = […]; lines.push(…); return [sh, "-c", lines.join("\n")]`.
+ */
+function shellScripts(project: Project): Set<Node> {
+  const scripts = new Set<Node>();
+  const variables = new Set<Node>();
+  const follow = (expression: Node) => {
+    if (scripts.has(expression)) return;
+    scripts.add(expression);
+    for (const name of [expression, ...expression.getDescendants()]) {
+      const variable = localVariable(name);
+      if (!variable || variables.has(variable)) continue;
+      variables.add(variable);
+      const value = variable.getInitializer();
+      if (value) follow(value);
+    }
+  };
+  for (const file of project.getSourceFiles()) {
+    for (const argv of file.getDescendants().filter(Node.isArrayLiteralExpression)) {
+      const elements = argv.getElements();
+      const flag = elements.findIndex(element => Node.isStringLiteral(element) && element.getLiteralValue() === "-c");
+      if (flag > 0 && elements[flag + 1] && isShell(elements[0])) follow(elements[flag + 1]!);
     }
   }
+  for (const file of project.getSourceFiles()) {
+    for (const call of file.getDescendants().filter(Node.isCallExpression)) {
+      const callee = call.getExpression();
+      if (!Node.isPropertyAccessExpression(callee) || !["push", "unshift"].includes(callee.getName())) continue;
+      const variable = localVariable(callee.getExpression());
+      if (variable && variables.has(variable)) for (const line of call.getArguments()) scripts.add(line);
+    }
+  }
+  return scripts;
+}
+
+/** Whether `node` is one of `scripts` or sits in one. */
+function inShellScript(node: Node, scripts: Set<Node>): boolean {
+  for (let at: Node | undefined = node; at; at = at.getParent()) if (scripts.has(at)) return true;
   return false;
 }
 
 const collecting = new Set(["push", "unshift", "concat"]);
 
 /**
- * Whether `node` is a value rather than a line: a variable's value (such as a path), an argument of a call (a message
+ * Whether `node` is a value rather than a line: a variable's value (such as a path) that no sh -c script reads as its
+ * lines, an argument of a call (a message
  * for `stop(…)`, a word for a quoter) except a call that collects lines, or a value interpolated into an `sh` template.
  */
-function isValue(node: Node): boolean {
+function isValue(node: Node, scripts: Set<Node>): boolean {
   let at: Node = node;
   for (let parent = node.getParent(); parent && Node.isParenthesizedExpression(parent); parent = parent.getParent()) at = parent;
   const parent = at.getParent();
   if (!parent) return false;
-  if (Node.isVariableDeclaration(parent) && parent.getInitializer() === at) return true;
+  if (Node.isVariableDeclaration(parent) && parent.getInitializer() === at) return !scripts.has(at);
   if (Node.isCallExpression(parent) && parent.getArguments().includes(at as never)) {
     const callee = parent.getExpression();
     return !(Node.isPropertyAccessExpression(callee) && collecting.has(callee.getName()));
@@ -141,6 +179,7 @@ const builtWithSh: GuardRule = {
   fix: "write the line as sh`…${value}…` (packages/core/src/shell-lines.ts, or src/shell-lines.ts), with sh.raw for literal syntax, sh.path for a path operand and sh.arg for a flag",
   find: project => {
     const inside = generators(project);
+    const scripts = shellScripts(project);
     return project.getSourceFiles().flatMap(file => {
     if (file.getFilePath().endsWith("/shell-lines.ts") || file.getFilePath().endsWith("/shell-words.ts")) return [];
     const hits: Hit[] = [];
@@ -153,7 +192,7 @@ const builtWithSh: GuardRule = {
       } else parts = plusChain(node);
       if (!parts) return;
       if (quotesByHand(parts)) hits.push(hit(node, "quotes a value by hand"));
-      else if ((inGenerator(node, inside) || inShellScript(node)) && !isValue(node)) hits.push(hit(node, "a shell line with a value in it"));
+      else if ((inGenerator(node, inside) || inShellScript(node, scripts)) && !isValue(node, scripts)) hits.push(hit(node, "a shell line with a value in it"));
     });
     return hits;
     });
@@ -204,8 +243,51 @@ const noReinterpreting: GuardRule = {
   })),
 };
 
+const bashProgram = /(^|[\\/])bash(\.exe)?$/i;
+const literal = (node: Node | undefined): string | undefined =>
+  node && (Node.isStringLiteral(node) || Node.isNoSubstitutionTemplateLiteral(node)) ? node.getLiteralValue() : undefined;
+
+/** Whether `args`, a bash's arguments, turn its startup files off: --norc and --noprofile among the options before its first other argument. */
+function startupFilesOff(args: readonly Node[]): boolean {
+  const options: string[] = [];
+  for (const arg of args) {
+    const value = literal(arg);
+    if (value === undefined || !value.startsWith("-")) break;
+    options.push(value);
+  }
+  return options.includes("--norc") && options.includes("--noprofile");
+}
+
+/**
+ * SL-4: bash never starts with its startup files on. A bash that runs a command (-c) with a socket on stdin, as a Node
+ * child's default stdio is, or under SSH, reads ~/.bashrc as if a remote shell started it, and a person's .bashrc can
+ * change PATH or define functions for every line pdd-kit runs. A bash started as sh, and dash, never do.
+ */
+const bashStartupOff: GuardRule = {
+  id: "SL-4",
+  why: "a bash pdd-kit or its tests start reads no startup files: --norc and --noprofile come before its other arguments",
+  fix: "run the line with sh (posixSh), or start bash as [\"bash\", \"--norc\", \"--noprofile\", …]",
+  find: project => project.getSourceFiles().flatMap(file => file.getDescendants().flatMap(node => {
+    // A call with bash as its program and its arguments after it, as spawn, execFile and a test's run helper take; not
+    // an agent's tool call such as call("bash", { command }).
+    if (Node.isCallExpression(node)) {
+      const [program, args] = node.getArguments();
+      if (!bashProgram.test(literal(program) ?? "") || !args || Node.isObjectLiteralExpression(args)) return [];
+      return Node.isArrayLiteralExpression(args) && startupFilesOff(args.getElements()) ? [] : [hit(node, "starts bash with its startup files on")];
+    }
+    // An argv: bash followed by an option, not a list of names such as ["bash", "shell"].
+    if (Node.isArrayLiteralExpression(node)) {
+      const [program, ...args] = node.getElements();
+      if (!bashProgram.test(literal(program) ?? "") || !literal(args[0])?.startsWith("-")) return [];
+      return startupFilesOff(args) ? [] : [hit(node, "a bash argv with its startup files on")];
+    }
+    return [];
+  })),
+};
+
 const allowlist = new URL("./shell-lines.allow.json", import.meta.url);
-for (const rule of [builtWithSh, oneQuoter, noReinterpreting]) guardRule(rule, allowlist);
+for (const rule of [builtWithSh, oneQuoter, noReinterpreting, bashStartupOff]) guardRule(rule, allowlist);
+guardRule(bashStartupOff, allowlist, testProject);
 
 const quoter = {
   "src/shell-words.ts": "export function shQuote(text: string): string { return \"'\" + text + \"'\"; }\n",
@@ -213,7 +295,7 @@ const quoter = {
   "src/shell-lines.ts": "export function sh(strings: TemplateStringsArray, ...values: unknown[]): string { return strings.join(\"\"); }\n",
 };
 
-test("SL-1 finds a line that quotes by hand or interpolates in a *Lines generator or an sh -c script, and leaves sh templates and messages alone", () => {
+test("SL-1 finds a line that quotes by hand or interpolates in a *Lines generator or an sh -c script, its variables followed, and leaves sh templates, messages and paths alone", () => {
   plantedViolation(builtWithSh, {
     ...quoter,
     "src/backends/a.ts": [
@@ -233,8 +315,11 @@ test("SL-1 finds a line that quotes by hand or interpolates in a *Lines generato
       "export const run = (dir: string) => ({ argv: [\"/bin/sh\", \"-c\", [`cd ${dir}`, \"make\"].join(\"\\n\")] });",
       "export const fine = (dir: string) => sh`cd ${dir} && ${sh`make ${`target-${dir}`}`}`;",
       "export const message = (dir: string) => `pdd-kit couldn't read ${dir}`;",
+      "export const viaVariable = (dir: string) => { const script = `cd ${dir}`; return [\"/bin/sh\", \"-c\", script]; };",
+      "export const viaLines = (dir: string) => { const lines = [`cd ${dir}`]; lines.push(`ls ${dir}`); return [\"sh\", \"-c\", lines.join(\"\\n\")]; };",
+      "export const notAScript = (dir: string) => { const path = `${dir}/out`; return [\"ls\", path]; };",
     ].join("\n"),
-  }, 6);
+  }, 9);
 });
 
 test("SL-2 finds sh quoting written by hand outside shell-words.ts", () => {
@@ -254,6 +339,24 @@ test("SL-3 finds awk -v, echo -e, eval, and printf with a format that isn't a qu
       "export const d = (format: string) => `printf ${format} x`;",
       "export const e = 'printf \"$x\"';",
       "export const fine = [\"printf '%s\\\\n' \\\"$x\\\"\", 'printf \"%s\" \"$x\"', \"awk 'BEGIN { print ENVIRON[\\\"TAG\\\"] }'\", \"a message that says evaluate\"];",
+    ].join("\n"),
+  }, 5);
+});
+
+test("SL-4 finds a bash started as a call's program or an argv without --norc and --noprofile first, and leaves sh, a bash with them, lists that aren't an argv and an agent's bash tool call alone", () => {
+  plantedViolation(bashStartupOff, {
+    "src/a.ts": [
+      'import { spawnSync } from "node:child_process";',
+      'import { existsSync } from "node:fs";',
+      'spawnSync("bash", ["-c", "echo"]);',
+      'spawnSync("/bin/bash", ["-c", "echo", "--norc", "--noprofile"]);',
+      'export const argv = ["/usr/bin/bash", "-c", "echo"];',
+      'export const shells = [["/bin/bash", "--norc"], ["C:/Git/bin/BASH.EXE", "-c", "x"]];',
+      'spawnSync("bash", ["--norc", "--noprofile", "-c", "echo"]);',
+      'export const fine = [["/bin/bash", "--noprofile", "--norc", "-c", "x"], ["/bin/sh", "-c", "x"], ["sh"]];',
+      'spawnSync("/bin/sh", ["-c", "echo"]);',
+      'export const notArgv = [existsSync("/bin/bash"), ["bash", "shell"], ["/bin/bash", "a script"], ["bash"], call("bash", { command: "ls" })];',
+      'function call(tool: string, input: object) { return [tool, input]; }',
     ].join("\n"),
   }, 5);
 });
