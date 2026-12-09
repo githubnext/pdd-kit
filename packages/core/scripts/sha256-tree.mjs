@@ -37,21 +37,27 @@ const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 /**
  * A file name as the text it is, refusing one that isn't UTF-8: Node would read it as U+FFFD, the name of another file.
  * On Windows, Node gives a name that isn't well-formed UTF-16 as WTF-8, which isn't UTF-8 either, so it is refused too.
+ * A name with a line break is refused as well, whatever it names, so no name the walk meets can read as two lines.
  */
 const nameOf = (bytes, folder) => {
+	let name;
 	try {
-		return utf8.decode(bytes);
+		name = utf8.decode(bytes);
 	} catch {
 		throw new Error(`sha256-tree: a name in ${JSON.stringify(folder)} isn't UTF-8, so the digest can't tell it apart from another name`);
 	}
+	if (name.includes("\n")) throw new Error(`sha256-tree: ${JSON.stringify(`${folder}/${name}`)} holds a line break, so the digest can't tell it apart from two entries`);
+	return name;
 };
 
 /**
  * One SHA-256 over a folder's files: a `<sha256>  ./<path>` line for each regular file and a `not a file  ./<path>` line
- * for any other entry but a folder, in bytewise path order (src/tree-digest-rules.ts decides the text). A folder with a
- * name that isn't UTF-8, or that holds a line break, is refused, since its lines could read as another folder's. It is
- * computed here rather than with sha256sum, whose lines on Windows' Git Bash read `<sha256> *./<path>`, so the folder
- * hashes the same everywhere. For a folder of only folders and regular files, with no backslash or carriage return in
+ * for any other entry but a folder, in bytewise path order (src/tree-digest-rules.ts decides the text). So it stands for
+ * the entries it records: each one's path, whether it is a regular file, and a regular file's bytes. A folder, an empty
+ * one included, is not recorded, nor is the kind or the contents of an entry that isn't a regular file. A folder holding
+ * a name, at any depth, that isn't UTF-8 or that holds a line break is refused, since its lines could read as another
+ * folder's. It is computed here rather than with sha256sum, whose lines on Windows' Git Bash read `<sha256> *./<path>`,
+ * so the folder hashes the same everywhere. For a folder of only folders and regular files, with no backslash or carriage return in
  * a name, it is what `find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum` writes on Linux:
  * sha256sum escapes a name with a backslash, and some versions one with a carriage return, and find leaves out the rest.
  *
@@ -69,10 +75,7 @@ export async function sha256Tree(folder) {
 	};
 	await walk(".");
 	const tree = treeText(entries.sort((left, right) => Buffer.compare(Buffer.from(left.path), Buffer.from(right.path))));
-	if (!tree.ok) {
-		const broken = entries.find(entry => entry.path.includes("\n"));
-		throw new Error(`sha256-tree: ${JSON.stringify(broken?.path ?? folder)} holds a line break, so the digest can't tell it apart from two entries`);
-	}
+	if (!tree.ok) throw new Error(`sha256-tree: an entry of ${JSON.stringify(folder)} can't be written so that the digest tells it apart from others`);
 	return createHash("sha256").update(tree.text).digest("hex");
 }
 

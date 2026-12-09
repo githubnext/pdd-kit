@@ -123,6 +123,16 @@ test("the folder digest refuses a name with a line break, which would read as tw
   }
 });
 
+test("the folder digest refuses a line break in any name it walks, an empty folder's included", { skip: !posixNames }, async () => {
+  const root = mkdtempSync(join(tmpdir(), "pdd-tree-"));
+  try {
+    mkdirSync(join(root, "a\nb"));
+    await assert.rejects(sha256Tree(root), /line break/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("the folder digest refuses a name that isn't UTF-8, which would read as U+FFFD", { skip: !posixNames }, async () => {
   const root = mkdtempSync(join(tmpdir(), "pdd-tree-"));
   try {
