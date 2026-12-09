@@ -5,6 +5,7 @@ import { fstarSkills, pulseLibraries } from "../fstar-kit/index.ts";
 import { unitSource } from "../layout.ts";
 import { isBuiltCheckout, pinnedCheckout, type PinnedTool } from "../install.ts";
 import { filesOnDisk } from "../planned.ts";
+import { requirePinnedRustup, rustupInstall } from "../rustup.ts";
 import type { Command, ProjectLayout, ProofBackend, Support, ToolPin, Unit } from "../types.ts";
 import { extractionFolder, extractionModule, extractorCommand, referenceCommand } from "./extraction.ts";
 import { cFiles, palCheckout, palHome, palPaths, palPin, survey } from "./pal.ts";
@@ -138,7 +139,7 @@ export const llvmInstall: Command = {
         `fail "installing them with apt.llvm.org's llvm.sh 20 failed (exit $s), so the apt sources and key it added are removed"`,
     ].join("\n")],
 };
-const rustup: Command = { argv: ["sh", "-c", "command -v cargo >/dev/null || curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain stable"] };
+const rustup: Command = rustupInstall("cargo", "stable");
 
 /** Where the commands find PAL: PDD_KIT_PAL_HOME when set, else the checkout pdd-setup makes in the project, as `palHome` resolves it. */
 const home = `\${PDD_KIT_PAL_HOME:-${palCheckout}}`;
@@ -255,9 +256,12 @@ export const palTool: PinnedTool = {
     tool: "pal",
     version: palPin.version,
     installed: async dir => isBuiltCheckout(dir, palPin.version, palPaths(dir).pal),
-    install: () => [fstarInstall, llvmInstall, rustup, palInstall],
+    install: () => {
+        requirePinnedRustup("pal", palPin.version, "cargo");
+        return [fstarInstall, llvmInstall, rustup, palInstall];
+    },
     env: dir => ({ PDD_KIT_PAL_HOME: dir }),
-    hosts: ["github.com", "release-assets.githubusercontent.com", "apt.llvm.org", "sh.rustup.rs", "static.rust-lang.org", "index.crates.io", "static.crates.io"],
+    hosts: ["github.com", "release-assets.githubusercontent.com", "apt.llvm.org", "static.rust-lang.org", "index.crates.io", "static.crates.io"],
     relocatable: false,
 };
 

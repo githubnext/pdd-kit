@@ -2,6 +2,7 @@ import { relative, resolve, sep } from "node:path";
 
 import { shellQuote } from "../../workflows/lib/processes.ts";
 import { unitSource } from "../layout.ts";
+import { rustupInstall } from "../rustup.ts";
 import type { Command, ProjectLayout, ProofBackend, ToolPin, Unit } from "../types.ts";
 import { verusBundle } from "./bundle.ts";
 import { verusToolsBundle } from "./account.ts";
@@ -165,7 +166,7 @@ const verusReady: Command = { argv: ["sh", "-c", [
   "[ \"$found\" = 1 ] || { echo \"no crate sets [package.metadata.verus] yet: run pdd-kit tool verus scaffold --crate <dir>\" >&2; exit 1; }",
 ].join("\n")] };
 
-const rustup: Command = { argv: ["sh", "-c", "command -v rustup >/dev/null || curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain none"] };
+const rustup: Command = rustupInstall("rustup", "none");
 /**
  * The Rust channel the installed Verus runs on, installed with rustup (and made the default only where there is none),
  * with its rust-src, from which the trust account reads the traits rustc uses on its own: an install, so it keeps a
