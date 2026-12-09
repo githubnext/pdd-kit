@@ -719,6 +719,49 @@ test("the report finds a function's prove_correct by its exact name, whatever re
     assert.equal(hasProveCorrect("prove_correct a+b by\n  sorry\n", "a+b"), true);
 });
 
+test("real LemmaScript: the trust gate takes a proof whose printed statement names its own matchers, for a clause on an optional parameter or an optional result, and still refuses a theorem that states something else", { skip: real, timeout: 1_800_000 }, async () => {
+    const optional = [
+        "//@ ensures \\result ==> (group === undefined || pid !== group)",
+        "export function other(pid: number, group: number | undefined): boolean {",
+        "  if (group !== undefined && pid === group) return false;",
+        "  return true;",
+        "}", "",
+        "//@ ensures \\result === undefined || \\result > 0",
+        "export function positive(n: number): number | undefined {",
+        "  if (n > 0) return n;",
+        "  return undefined;",
+        "}", "",
+    ].join("\n");
+    const optionalProof = [
+        "import «pddoptional.def»", "", "set_option velvet.semantics.termination \"total\"", "",
+        "prove_correct other by", "  velvet_vcgen [other] with (expose_names; try finish)", "  all_goals (cases group <;> simp only [Pure.other] <;> grind)", "",
+        "prove_correct positive by", "  velvet_vcgen [positive] with (expose_names; try finish)", "  all_goals (simp only [Pure.positive] at *; split <;> grind)", "",
+    ].join("\n");
+    const stated = "//@ ensures \\result >= 0\nexport function stated(n: number): number {\n  return n * n;\n}\n";
+    const cwd = await fixture(["pddoptional.types", "pddoptional.def", "pddoptional.proof", "pddstated.types", "pddstated.def", "pddstated.proof"], {
+        "pddoptional.ts": optional, "pddoptional.proof.lean": optionalProof,
+        "pddstated.ts": stated, "pddstated.proof.lean": "import «pddstated.def»\n\ntheorem stated.spec : True := trivial\n",
+    });
+    try {
+        const prove = (name: string) => {
+            const command = ls.commands.prove(unit({ name, source: `src/${name}.ts::${name}`, files: [`src/${name}.ts`] }));
+            return execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 }).then(result => ({ code: 0, out: `${result.stdout}${result.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
+        };
+        const optionalProved = await prove("pddoptional");
+        const generated = await readFile(join(cwd, "src", "pddoptional.def.lean"), "utf8");
+        assert.match(generated, /method other[^\n]*\n {2}ensures ensures_1: [^\n]*match group with/, "the parameter's clause matches on its option");
+        assert.match(generated, /method positive[^\n]*\n {2}ensures ensures_1: [^\n]*match res with/, "the result's clause matches on its option");
+        assert.equal(optionalProved.code, 0, optionalProved.out);
+        assert.match(optionalProved.out, /^proved {5}other {2}src\/pddoptional\.ts {2}«pddoptional\.proof» proves other\.spec, the generated other\.spec_triple$/m);
+        assert.match(optionalProved.out, /^proved {5}positive {2}src\/pddoptional\.ts {2}«pddoptional\.proof» proves positive\.spec, the generated positive\.spec_triple$/m);
+        const otherStatement = await prove("pddstated");
+        assert.equal(otherStatement.code, 1, otherStatement.out);
+        assert.match(otherStatement.out, /^NO PROOF {3}stated {2}src\/pddstated\.ts {2}no theorem stated\.spec states the generated stated\.spec_triple/m, "a theorem of the right name that Lean's kernel doesn't find equal to the triple isn't the proof");
+    } finally {
+        await rm(cwd, { recursive: true, force: true });
+    }
+});
+
 test("real LemmaScript: prove ends with the trust gate, which passes an //@ extern carrying its TRUSTED comment and fails one without it, a //@ skip and a hand-written axiom", { skip: real, timeout: 1_800_000 }, async () => {
     const total = [
         "import roundUp from \"round-up\";", "",
