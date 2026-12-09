@@ -3906,8 +3906,10 @@ const palcsInstall = {
             'FSTAR_OPAM_DEPS=1 OPAMCONFIRMLEVEL=unsafe-yes GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 make -C "$d" tools',
             // palcs builds with the pinned SDK alone: its global.json in the checkout, read from there.
             `printf '%s\\n' '${sdkGlobalJson.trim()}' > "$d/global.json"`,
-            // `command` runs the dotnet program itself, never a shell function of that name.
-            '(cd "$d" && command dotnet build Pal.slnx)',
+            // `command` runs the dotnet program itself, never a shell function of that name. No MSBuild node or compiler
+            // server outlives the build (MSBuild reads UseSharedCompilation from the environment, as a property): the
+            // install would wait for one, which holds what the install gives its commands.
+            '(cd "$d" && export MSBUILDDISABLENODEREUSE=1 UseSharedCompilation=false DOTNET_CLI_TELEMETRY_OPTOUT=1 && command dotnet build Pal.slnx)',
             'make -C "$d" lib',
         ].join("\n")],
 };
