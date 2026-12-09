@@ -75,3 +75,8 @@ lean_lib ProcessStatRules where
 lean_lib ScoreRules where
   srcDir := "src/workflows/lib"
   roots := #[`«score-rules.types», `«score-rules.def», `«score-rules.proof», `«score-rules.test.types», `«score-rules.test.def», `«score-rules.test.proof»]
+
+-- src/backends/trust-kit/ledger-rules.ts and its tests
+lean_lib LedgerRules where
+  srcDir := "src/backends/trust-kit"
+  roots := #[`«ledger-rules.types», `«ledger-rules.def», `«ledger-rules.proof», `«ledger-rules.test.types», `«ledger-rules.test.def», `«ledger-rules.test.proof»]
