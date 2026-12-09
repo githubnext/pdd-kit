@@ -125,7 +125,7 @@ Before you start, open an issue, as [Contributing](../../CONTRIBUTING.md#before-
 1. Add the folder `apps/<agent>/`. For a marketplace plugin, put the plugin in `apps/<agent>/.plugin-root/`, in the format that the agent reads. Copy the closest plugin in [The integrations](#the-integrations), and change what the agent needs. For the Agent Plugins format, copy `apps/copilot/.plugin-root/`. A plugin root holds:
    - the manifest, such as `plugin.json`, with the `name` `pdd-kit` and the root `package.json`'s `version`;
    - the MCP file, such as `mcp.json`, which declares `pldb` at `https://pldb.kirancodes.me/mcp`. Write its `pdd-kit` entry after you choose how to start it in step 3;
-   - `hooks/hooks.json`, only if the agent's session-start hooks can set environment variables for later commands, as Claude Code's and Droid's can. The hook writes to the file that the agent names in `CLAUDE_ENV_FILE`, the only variable that `session-env.mjs` reads. For an agent that uses another variable, add it to the `envFile` constant in `apps/claude-code-plugin/.plugin-root/scripts/session-env.mjs`. Read the new variable first, then `CLAUDE_ENV_FILE`. The hook runs in the project folder that `pdd-kit.mjs` finds, by the rule in step 3;
+   - `hooks/hooks.json`, only if the agent's session-start hooks can set environment variables for later commands, as Claude Code's and Droid's can. The hook writes to the file that the agent names in `CLAUDE_ENV_FILE`, the only variable that `session-env.mjs` reads. For an agent that uses another variable, add it to the `envFile` constant in `apps/claude-code-plugin/.plugin-root/scripts/session-env.mjs`. Read the new variable first, then `CLAUDE_ENV_FILE`. The hook starts `pdd-kit` in the project folder that `pdd-kit.mjs` finds, by the rule in step 3;
    - `skills/` and `scripts/`, which `npm run sync:skill-copies` writes in step 5.
 
    A marketplace plugin needs no `package.json`. The Atomic, Pi, OpenCode and Amp integrations have one, for their TypeScript code.
@@ -232,6 +232,7 @@ Before you start, open an issue, as [Contributing](../../CONTRIBUTING.md#before-
 7. Add tests:
    - For a marketplace plugin whose MCP file starts `pdd-kit mcp`, a row in the `agents` list at the top of `tests/plugins.test.ts`. Copy the Claude Code, Copilot CLI or Droid row, and set its fields: `agent` (the label), `marketplace` (its path from the repository root), `manifest` and `mcp` (their paths from the plugin root), `root`, `mcpStart` and `sessionHook`. `root` is the variable that the agent sets to the plugin's folder, such as `${PLUGIN_ROOT}`. `mcpStart` is the command and its arguments in the MCP file that start `pdd-kit mcp`, such as `["node", "${PLUGIN_ROOT}/scripts/pdd-kit-mcp.mjs"]`. Set `sessionHook` to `true` when the plugin has `hooks/hooks.json`, so that the tests check the hook. The tests check each field.
    - For another plugin, a test in `tests/config-agents.test.ts`, like the Codex, Gemini CLI and Kiro CLI tests. Such a test checks the manifest's `name`, and each server in the MCP file. For a marketplace, as for Codex, it also checks the marketplace's one plugin and its source.
+   - For an integration with its own code, tests in `apps/<agent>/test/`, like the Atomic, Pi, OpenCode and Amp tests.
    - Setup and removal in `packages/setup/test/setup.test.ts` and `packages/setup/test/uninstall.test.ts`. Windows-only behavior, such as a `.cmd` program or a junction, goes in `packages/setup/test/setup-windows.test.ts`.
 
    <details>
@@ -279,15 +280,17 @@ In short, a new integration changes these files:
 
 | File | When |
 | --- | --- |
-| `apps/<agent>/`, with its plugin root and `README.md` | Always |
+| `apps/<agent>/`, with its `README.md` | Always |
+| `apps/<agent>/.plugin-root/` | The agent loads a plugin folder, as every agent but Atomic, Pi and OpenCode does |
 | A marketplace file at the repository root | The agent installs from a marketplace |
-| `packages/setup/src/agents.ts` | Always, for the entry. For a marketplace agent, also the helpers' `agent` type and `marketplaceHolder()` |
+| `packages/setup/src/agents.ts` | Always, for the entry. For an agent that uses `addMarketplace()` and `removeMarketplace()`, also their `agent` type and `marketplaceHolder()`. An agent that names its marketplace in another way, as Droid does, needs its own lookup instead |
 | `packages/setup/src/machine.ts` | The entry records something in `SetupState` |
 | `apps/claude-code-plugin/.plugin-root/scripts/pdd-kit.mjs` | The agent names the project folder in a new variable |
 | `apps/claude-code-plugin/.plugin-root/scripts/session-env.mjs` | The agent names its hook's file in a new variable |
 | `scripts/sync-skill-copies.ts`, and the copies that it writes | The plugin holds copies |
 | `scripts/release-version.mjs` | The manifest has another file name |
-| `tests/plugins.test.ts` or `tests/config-agents.test.ts` | Always, by the kind of plugin |
+| `tests/plugins.test.ts` or `tests/config-agents.test.ts` | The agent loads a plugin folder, by the kind of plugin |
+| `apps/<agent>/test/` | The integration has its own code, as the Atomic, Pi, OpenCode and Amp integrations do |
 | `packages/setup/test/world.ts`, `setup.test.ts` and `uninstall.test.ts` | Always |
 | `packages/setup/test/setup-windows.test.ts` | The agent has Windows-only behavior, such as a `.cmd` program or a junction |
 | `README.md`, `docs/getting-started/installation.md`, `docs/reference/verifying-your-install.md` and this page | Always |
