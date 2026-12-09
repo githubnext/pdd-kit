@@ -6,10 +6,12 @@ import { blankedBytes, byteWindow, compareBytes, type ByteRange } from "../src/t
 
 // The proofs of byte-rules.ts read every number and bigint as an integer. byteWindow and compareBytes take bigints,
 // which Node reads exactly as Lean does. blankedBytes takes numbers: ast-grep.ts hands it a buffer's bytes (0 to 255)
-// and `Number` of each range's bigint offsets. That is an integer, rounded past 2 ** 53, or ±Infinity from 2 ** 1024 on;
-// never NaN or a fraction, which Lean has no value for and which the rule isn't given. These tests run each contract,
-// restated in JavaScript, in Node on such values, and check that the window textOfBytes reads is the one
-// `Buffer.subarray` took from the same offsets before byteWindow.
+// and `Number` of each range's bigint offsets. That is an integer, rounded past 2 ** 53, or ±Infinity from 2 ** 1024 on,
+// which Lean has no integer for, so the contracts are checked on it here, in Node only. `Number` of a bigint is never
+// NaN or a fraction, so the rule is never given one. These tests run each contract, restated in JavaScript, in Node on
+// such values, and check that the window textOfBytes reads is the one `Buffer.subarray` took from the same offsets
+// before byteWindow. blankBytes keeps the text's byte count only when each range starts and ends between characters,
+// as the native search's matches do.
 
 const implies = (premise: boolean, conclusion: boolean) => !premise || conclusion;
 const huge = 2n ** 60n;
@@ -101,4 +103,9 @@ test("blankBytes blanks a range that crosses from one 1 MiB chunk to the next, k
   const blanked = blankBytes(`${before}/*é\n*/b`, [[offset(2 ** 20 - 2), offset(2 ** 20 + 5)]]);
   assert.equal(blanked, `${before}    \n  b`);
   assert.equal(blankBytes(`${before}/*é\n*/b`, []), `${before}/*é\n*/b`);
+});
+
+test("blankBytes decodes the bytes left of a character a range splits as U+FFFD, so only whole characters keep offsets", () => {
+  assert.equal(blankBytes("éX", [[offset(0), offset(1)]]), " \uFFFDX");
+  assert.equal(blankBytes("éX", [[offset(0), offset(2)]]), "  X");
 });

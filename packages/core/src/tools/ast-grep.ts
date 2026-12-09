@@ -123,8 +123,10 @@ export const bytesLater = (offset: ByteOffset, count: number) => offset + BigInt
 const blankChunkBytes = 1 << 20;
 
 /**
- * `text` with each byte range of `ranges` made spaces, its line breaks kept, read over its UTF-8 bytes: every other
- * byte stays where it was, so offsets the native search gave for `text` hold for the result too.
+ * `text` with each byte range of `ranges` made spaces, its line breaks kept, read over its UTF-8 bytes. When every range
+ * starts and ends between characters, as a match the native search gave for `text` does, every other byte stays where
+ * it was, so the search's offsets for `text` hold for the result too. A range that splits a character leaves bytes that
+ * decode as U+FFFD.
  */
 export function blankBytes(text: string, ranges: readonly (readonly [ByteOffset, ByteOffset])[]): string {
   const bytes = Buffer.from(text, "utf8");
