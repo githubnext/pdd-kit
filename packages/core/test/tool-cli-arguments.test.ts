@@ -197,7 +197,7 @@ test("mutate names the one required piece a call leaves out, each on its own, be
   };
   for (const [args, says] of [
     [without("--kind"), "--kind spec, model or code is required."],
-    [without("--check"), "--check is required."],
+    [[...without("--check").slice(0, -1), "--cwd", "sub", "a.rs"], "--cwd needs --check: without --check, mutate runs the backend's own check from the project root."],
     [without("--work"), "--work is required."],
     [without("--out"), "--out is required."],
     [all.slice(0, -1), "name the files to mutate."],
@@ -207,6 +207,42 @@ test("mutate names the one required piece a call leaves out, each on its own, be
     assert.ok(result.err.startsWith(`${says}\nUsage: pdd-kit tool <backend> mutate `), `${says}: ${result.err}`);
   }
   assert.deepEqual(await readdir(dir), [], "nothing written");
+});
+
+/** Each backend's unit to mutate: a file in the backend's language that its pinned tool refuses, so the check fails at once. */
+const units: Record<string, string> = {
+  verus: "src/lib.rs",
+  lemmascript: "src/clamp.ts",
+  "pulse-c": "src/ring.c",
+  "pulse-csharp": "src/Ledger.cs",
+  tla: "models/tla/Handshake/HandshakeSpec.tla",
+};
+
+/** The check command `pdd-kit tool <backend> knowledge <file>` names for a unit in `file`. */
+async function knowledgeCheck(backend: string, file: string): Promise<string> {
+  const { code, out } = await tool(backend, "knowledge", file);
+  assert.equal(code, 0, out);
+  const start = out.indexOf(`Runner commands for ${file}: check \``) + `Runner commands for ${file}: check \``.length;
+  return out.slice(start, out.indexOf("`; prove `", start));
+}
+
+// A plain build or test run never reads the contracts, so a mutant of a contract passes it and survives: without --check,
+// mutate checks each mutant with the backend's own check command, the one its knowledge names for the file.
+test("mutate without --check runs the backend's own check for the files, as knowledge names it, and --check replaces it", async t => {
+  for (const [backend, file] of Object.entries(units)) {
+    const dir = await folder(t);
+    const project = join(dir, "project");
+    await mkdir(join(project, file, ".."), { recursive: true });
+    await writeFile(join(project, file), "x = = 1 {\n");
+    const run = (...check: string[]) => tool(backend, "mutate", "--kind", "spec", ...check, "--root", project, "--work", join(dir, "work"), "--out", join(dir, "out.json"), file);
+    const own = await run();
+    assert.equal(own.code, 1, `${backend}: ${own.out}${own.err}`);
+    assert.ok(own.err.includes(`fails on the unmutated files`), `${backend}: ${own.err}`);
+    assert.ok(own.err.includes(`\n$ ${await knowledgeCheck(backend, file)}\n`), `${backend} runs its knowledge's check: ${own.err}`);
+    const given = await run("--check", "exit 7");
+    assert.equal(given.code, 1, `${backend}: ${given.err}`);
+    assert.ok(given.err.includes("(exit 7)") && given.err.includes("\n$ exit 7\n"), `${backend} runs the --check it was given: ${given.err}`);
+  }
 });
 
 test("differential and spec-quality refuse what they can't run: no harness, no --out, a stray argument; a harness without its manifest exits 1 naming the file", async t => {

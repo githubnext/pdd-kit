@@ -40,8 +40,12 @@ const verusChannel = verusRustPin.toolchain.split("-")[0]!;
 /** A command run in the crate a unit's Rust is in. */
 const inCrate = (command: Command, unit: Pick<Unit, "files">): Command => ({ ...command, cwd: crateFolder(unit) });
 
-/** The checker as a plan's stubs allow, run in the crate: `external_body` is accepted. `--fwd-verus-args-to roots` limits Verus's arguments to the project's own packages. */
-export const verusCheck: Command = { argv: ["cargo", "verus", "verify", "--fwd-verus-args-to", "roots"] };
+/**
+ * The checker as a plan's stubs allow, run in the crate: `external_body` is accepted. `--fwd-verus-args-to roots` limits
+ * Verus's arguments to the project's own packages, and `--tests` takes in the crate's test targets, where its SPOTs are,
+ * which Verus proves from the contracts: so a contract too weak to give a SPOT its answer fails the check.
+ */
+export const verusCheck: Command = { argv: ["cargo", "verus", "verify", "--fwd-verus-args-to", "roots", "--tests"] };
 
 /**
  * The plan's gate, run in the unit's crate: `pdd-kit tool verus trust` verifies the crate and checks its whole account every
