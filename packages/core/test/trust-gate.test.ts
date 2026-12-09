@@ -558,6 +558,9 @@ const typescript = lscTypeScript({ PATH: join(toolsHome(), "lemmascript", lscPin
 const needsTypeScript = typescript === undefined ? `the pinned lsc ${lscPin.version} isn't installed in ${toolsHome()}, so TypeScript's compiler it carries isn't there` : false;
 
 /** A fake lsc, lake and git for the LemmaScript gate: each answers from `answers`, keyed by the command and the file's base name. */
+/** The pinned toolchain's lake in the ELAN_HOME the tests set, the one the gate runs Lean's audit with. */
+const pinnedLake = () => join(process.env.ELAN_HOME!, "toolchains", "leanprover--lean4---v4.34.0", "bin", "lake");
+
 function fakeRun(answers: { extract: Record<string, object>; audit: Record<string, string[]>; files?: string[] }): Run {
   return async argv => {
     const [tool, command] = argv;
@@ -566,7 +569,8 @@ function fakeRun(answers: { extract: Record<string, object>; audit: Record<strin
       const report = answers.extract[name];
       return report === undefined ? { code: 1, stdout: "", stderr: `ERROR: no report for ${name}` } : { code: 0, stdout: JSON.stringify(report), stderr: "" };
     }
-    if (tool === "lake") {
+    // The pinned toolchain's own lake, by its absolute path: never a lake PATH names.
+    if (tool === pinnedLake()) {
       const modules = argv.slice(5);
       const stem = modules[0]!.replace(/^«|\.\w+»$/g, "");
       const constants = answers.audit[stem] ?? [];
@@ -677,7 +681,7 @@ test("LemmaScript: Lean's audit doesn't run in a Lake package whose lean-toolcha
   });
   const lakeRuns: string[][] = [];
   const answers = { extract: { "a.ts": { functions: [fn("a")], externs: [] } }, audit: { a: provedAudit("a", "a") } };
-  const counting: Run = async (argv, cwd, env) => { if (argv[0] === "lake") lakeRuns.push([...argv]); return fakeRun(answers)(argv, cwd, env); };
+  const counting: Run = async (argv, cwd, env) => { if (argv[0]!.endsWith("lake")) lakeRuns.push([...argv]); return fakeRun(answers)(argv, cwd, env); };
   const gate = () => lemmascriptTrust({ files: [join(root, "src/a.ts")], root, auditProgram: "PddKitAudit.lean", run: counting });
   const other = await gate();
   assert.equal(other.ok, false);

@@ -29,13 +29,19 @@ export async function fakeTools(): Promise<() => void> {
   };
 }
 
-/** An ELAN_HOME with the pinned Lean toolchain's folder and a `bin/lean` in it, as pdd-kit's pinned Lean install leaves it. */
-export async function fakeElanHome(): Promise<string> {
+/**
+ * An ELAN_HOME with the pinned Lean toolchain's folder, as pdd-kit's pinned Lean install leaves it as far as the checks
+ * look: a `bin/lean`, and a `bin/lake`, the one every lake pdd-kit runs is, which runs `lake` (by default the fake lake
+ * of fixtures/lemmascript).
+ */
+export async function fakeElanHome(lake = `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(join(fixtures, "lake.mjs"))} "$@"\n`): Promise<string> {
   const home = await mkdtemp(join(tmpdir(), "pdd-kit-fake-elan-"));
   const bin = join(home, "toolchains", "leanprover--lean4---v4.34.0", "bin");
   await mkdir(bin, { recursive: true });
   await writeFile(join(bin, "lean"), "#!/bin/sh\n");
+  await writeFile(join(bin, "lake"), lake);
   await chmod(join(bin, "lean"), 0o755);
+  await chmod(join(bin, "lake"), 0o755);
   return home;
 }
 

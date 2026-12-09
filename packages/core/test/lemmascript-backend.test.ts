@@ -13,6 +13,7 @@ import { closureProblems, externContracts } from "../src/backends/lemmascript/cl
 import { resolveImport, tsconfigAliases } from "../src/backends/lemmascript/imports.ts";
 import { defaultProblems } from "../src/backends/lemmascript/defaults.ts";
 import { ToolInstallStop } from "../src/backends/install.ts";
+import { pinnedLeanLines } from "../src/backends/lean-kit/elan.ts";
 import { lemmascript } from "../src/backends/lemmascript/index.ts";
 import { lscPin } from "../src/backends/lemmascript/lsc.ts";
 import { tsMarkers } from "../src/backends/lemmascript/markers.ts";
@@ -379,7 +380,8 @@ test("setup pins LemmaScript and installs lsc, Lean and the two checkouts; the r
     assert.ok(ls.setup.install[3]!.argv[2]!.includes("git -C .pdd-kit/vendor/LemmaScript checkout --quiet 736fb7ce5ef89555b566bdbcca0c8fe057fbb205"), "LemmaScript at its pinned commit");
     assert.ok(ls.setup.install[3]!.argv[2]!.includes("git clone --quiet --branch lemma2 https://github.com/namin/velvet .pdd-kit/vendor/velvet"), "Velvet's lemma2 branch beside it, since LemmaScript's lakefile requires ../velvet");
     assert.ok(ls.setup.install[3]!.argv[2]!.includes("git -C .pdd-kit/vendor/velvet checkout --quiet 22ed7829f4a90e786eed9b193d29fe46e61fe949"));
-    assert.match(ls.setup.ready.argv[2]!, /^set -eu\n[^\n]*ELAN_HOME isn't set and HOME isn't an absolute path[^\n]*\n[^\n]*ELAN_HOME isn't an absolute path[^\n]*\nexport ELAN_HOME\nlean_home=[^\n]*\n[^\n]*Lean 4\.34\.0 isn't where elan finds it[^\n]*\nELAN_TOOLCHAIN=leanprover\/lean4:v4\.34\.0\nexport ELAN_TOOLCHAIN\nlake --version\nw="\$\(mktemp -d\)"\n[\s\S]*lsc gen --backend=lean "\$w\/smoke\.ts"\n/, "lake runs only through the installed pinned toolchain, from an absolute elan home, then lsc translates a smoke file in a scratch folder, never one in the project");
+    assert.ok(ls.setup.ready.argv[2]!.startsWith(`set -eu\n${pinnedLeanLines().join("\n")}\nlake --version\nw="$(mktemp -d)"\n`), "lake is the installed pinned toolchain's own, from an absolute elan home (test/lean-kit-elan.test.ts runs these lines), then lsc translates a smoke file in a scratch folder, never one in the project");
+    assert.match(ls.setup.ready.argv[2]!, /\nlsc gen --backend=lean "\$w\/smoke\.ts"\n/);
     assert.match(ls.setup.ready.argv[2]!, /\[ -e "\$pkg\/package\.json" \] \|\| \[ "\$pkg" = verified\/lemmascript \] \|\| continue\n {2}found=1\n {2}\(cd "\$pkg"\nnamed=[^\n]*\n[^\n]*lean-toolchain names[^\n]*\nlake build\n {2}\)/, "then every Lake package beside a package.json that names the pinned toolchain builds");
     assert.doesNotMatch(ls.setup.ready.argv[2]!, /lsc check/, "lsc check needs a proof file a set-up project doesn't have");
     assert.equal(ls.setup.layout.spec, unitSource, "the //@ contract sits on the function in the user's file");
@@ -479,7 +481,7 @@ test("pdd-kit tool lemmascript report prints lsc's functions and warnings, drift
             await writeFile(join(cwd, "fake-audit.jsonl"), `${JSON.stringify({ name: "clamp_correct", user_name: "clamp_correct", module: "«clamp.proof»", kind: "theorem", declared: true, levels: [], type: "True", value: null, type_uses: [], value_uses: [], extern: false, implemented_by: null, axioms: ["propext"] })}\n`);
             out.length = 0;
             assert.equal(await runTool("lemmascript", "report", ["src/clamp.ts", "--axioms"], { out: text => out.push(text), err: text => out.push(text) }, signal()), 0, out.join(""));
-            assert.match(out.join(""), /\$ lake env lean --run \S+PddKitAudit\.lean «clamp\.def» «clamp\.proof»\nexit 0\n1 constant\(s\) in «clamp\.def», «clamp\.proof»\n1 theorem\(s\) depend on no axiom beyond propext, Classical\.choice, Quot\.sound\./, "passes only existing LemmaScript modules, quoted as atomic «stem.part» names");
+            assert.match(out.join(""), /\$ \S+\/toolchains\/leanprover--lean4---v4\.34\.0\/bin\/lake env lean --run \S+PddKitAudit\.lean «clamp\.def» «clamp\.proof»\nexit 0\n1 constant\(s\) in «clamp\.def», «clamp\.proof»\n1 theorem\(s\) depend on no axiom beyond propext, Classical\.choice, Quot\.sound\./, "passes only existing LemmaScript modules, quoted as atomic «stem.part» names");
             out.length = 0;
             assert.equal(await runTool("lemmascript", "report", [], { out: text => out.push(text), err: text => out.push(text) }, signal()), 2);
             assert.match(out.join(""), /Name one TypeScript file/);

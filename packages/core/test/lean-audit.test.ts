@@ -38,9 +38,10 @@ test("runLeanAudit reads the audit program's whole output and fails on a nonzero
   const bin = join(dir, "bin");
   await mkdir(bin);
   await writeFile(join(dir, "printed.txt"), captured);
-  await writeFile(join(bin, "lake"), `#!/bin/sh\necho "$@" > ${JSON.stringify(join(dir, "args.txt"))}\ncat ${JSON.stringify(join(dir, "printed.txt"))}\nexit \${FAKE_EXIT:-0}\n`, { mode: 0o755 });
+  // A lake on PATH that isn't the pinned toolchain's, which the audit must pass over for the pinned toolchain's own.
+  await writeFile(join(bin, "lake"), `#!/bin/sh\necho "a lake on PATH" > ${JSON.stringify(join(dir, "args.txt"))}\nexit 1\n`, { mode: 0o755 });
   const options = { signal: AbortSignal.timeout(30_000), timeoutMs: 10_000, modules: ["Probe"] };
-  const elanHome = await fakeElanHome();
+  const elanHome = await fakeElanHome(`#!/bin/sh\necho "$@" > ${JSON.stringify(join(dir, "args.txt"))}\ncat ${JSON.stringify(join(dir, "printed.txt"))}\nexit \${FAKE_EXIT:-0}\n`);
   await writeFile(join(dir, "lean-toolchain"), "leanprover/lean4:v4.30.0\n");
   const refused = await runLeanAudit(dir, { ...options, env: { ...process.env, ELAN_HOME: elanHome, PATH: `${bin}:${process.env.PATH}` } });
   assert.equal(refused.ok, false);
