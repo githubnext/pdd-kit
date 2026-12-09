@@ -471,7 +471,8 @@ test("a killed install's lock is held while a process its command started still 
     holder.kill("SIGKILL");
     await ended;
     if (process.platform === "win32") {
-        await until(() => !runs(building));
+        // The process id `$!` names may be another process's by now: Windows uses ids again soon. What counts is that
+        // nothing writes any more.
         const written = await writes();
         await new Promise(done => setTimeout(done, 500));
         assert.equal(await writes(), written, "nothing the killed install started writes its folder");
