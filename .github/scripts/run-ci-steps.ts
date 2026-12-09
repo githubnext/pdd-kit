@@ -1,0 +1,73 @@
+import { spawnSync } from "node:child_process";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+
+import { shellLine } from "../../packages/core/src/backends/knowledge.ts";
+import { registry } from "../../packages/core/src/backends/registry.ts";
+
+/** Lines a step added to a GitHub Actions file after `offset`, the length it had before the step ran. */
+function added(file: string, offset: number): string[] {
+  const text = readFileSync(file, "utf8").slice(offset);
+  return text.split("\n").map(line => line.replace(/\r$/, "")).filter(line => line !== "");
+}
+
+/** The variables a step wrote to GITHUB_ENV: `NAME=value` lines, and `NAME<<DELIMITER` blocks that end at DELIMITER. */
+export function environmentLines(lines: readonly string[]): Map<string, string> {
+  const set = new Map<string, string>();
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index]!;
+    const block = /^([^=<]+)<<(.+)$/.exec(line);
+    if (block) {
+      const end = lines.indexOf(block[2]!, index + 1);
+      if (end < 0) throw new Error(`GITHUB_ENV's block for ${block[1]} never ends with ${block[2]}`);
+      set.set(block[1]!, lines.slice(index + 1, end).join("\n"));
+      index = end;
+    } else {
+      const equals = line.indexOf("=");
+      if (equals > 0) set.set(line.slice(0, equals), line.slice(equals + 1));
+    }
+  }
+  return set;
+}
+
+/**
+ * Runs shell steps in order, as GitHub Actions runs a job's steps: each sees the PATH entries and variables the steps
+ * before it wrote to GITHUB_PATH and GITHUB_ENV. Returns the first failing step's exit status, or 0.
+ */
+export function runSteps(steps: readonly { name: string; line: string }[], environment: NodeJS.ProcessEnv): number {
+  const own = mkdtempSync(join(tmpdir(), "ci-steps-"));
+  const githubPath = environment.GITHUB_PATH ?? join(own, "path");
+  const githubEnv = environment.GITHUB_ENV ?? join(own, "env");
+  for (const file of [githubPath, githubEnv]) appendFileSync(file, "");
+  const env: NodeJS.ProcessEnv = { ...environment, GITHUB_PATH: githubPath, GITHUB_ENV: githubEnv };
+  try {
+    for (const step of steps) {
+      console.log(`::group::${step.name}`);
+      const before = { path: statSync(githubPath).size, env: statSync(githubEnv).size };
+      const run = spawnSync("/bin/sh", ["-c", step.line], { stdio: "inherit", env });
+      console.log("::endgroup::");
+      if (run.status !== 0) {
+        console.error(`${step.name}: exited ${run.status ?? run.signal}`);
+        return run.status ?? 1;
+      }
+      for (const folder of added(githubPath, before.path)) env.PATH = `${folder}${delimiter}${env.PATH ?? ""}`;
+      for (const [name, value] of environmentLines(added(githubEnv, before.env))) env[name] = value;
+    }
+    return 0;
+  } finally {
+    rmSync(own, { recursive: true, force: true });
+  }
+}
+
+/** Runs a backend's CI install steps, the ones `pdd-kit tool <backend> knowledge` prints for a project's CI. */
+function main(backendId: string | undefined): number {
+  const backend = registry.find(entry => entry.id === backendId);
+  if (!backend) {
+    console.error(`usage: run-ci-steps.ts <backend>; backends: ${registry.map(entry => entry.id).join(", ")}`);
+    return 2;
+  }
+  return runSteps(backend.ci.install.map(step => ({ name: step.name, line: shellLine(step.run) })), process.env);
+}
+
+if (import.meta.main) process.exitCode = main(process.argv[2]);
