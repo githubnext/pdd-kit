@@ -40,37 +40,37 @@ prove_correct keptPlugins by
   · omega
   · show «at» + 1 = ((i + 1 : ℕ) : ℤ)
     omega
-  · show ∀ k < (kept ++ #[«at»]).size, 0 ≤ (kept ++ #[«at»])[k]! ∧ (kept ++ #[«at»])[k]! < ((i + 1 : ℕ) : ℤ) ∧
-      ¬isOurs[((kept ++ #[«at»])[k]!).toNat]! = true
+  · show ∀ k < (kept.push «at»).size, 0 ≤ (kept.push «at»)[k]! ∧ (kept.push «at»)[k]! < ((i + 1 : ℕ) : ℤ) ∧
+      ¬isOurs[((kept.push «at»)[k]!).toNat]! = true
     have hown : isOurs[i]! = false := by simpa using if_cond
     intro k hk
-    simp only [Array.size_append, List.size_toArray, List.length_cons, List.length_nil, Nat.zero_add] at hk
+    simp only [Array.size_push] at hk
     by_cases hlt : k < kept.size
-    · rw [MarketplaceRules.getElem!_append_lt kept _ k hlt]
+    · rw [MarketplaceRules.getElem!_push_lt kept _ k hlt]
       obtain ⟨h1, h2, h3⟩ := invariant_3 k hlt
       exact ⟨h1, by omega, h3⟩
     · have hk' : k = kept.size := by omega
       subst hk'
-      rw [MarketplaceRules.getElem!_append_size, invariant_2]
+      rw [MarketplaceRules.getElem!_push_size, invariant_2]
       refine ⟨by omega, by omega, ?_⟩
       simp [hown]
-  · show ∀ k : ℕ, k + 1 < (kept ++ #[«at»]).size → (kept ++ #[«at»])[k]! < (kept ++ #[«at»])[k + 1]!
+  · show ∀ k : ℕ, k + 1 < (kept.push «at»).size → (kept.push «at»)[k]! < (kept.push «at»)[k + 1]!
     intro k hk
-    simp only [Array.size_append, List.size_toArray, List.length_cons, List.length_nil, Nat.zero_add] at hk
+    simp only [Array.size_push] at hk
     by_cases hlt : k + 1 < kept.size
-    · rw [MarketplaceRules.getElem!_append_lt kept _ k (by omega), MarketplaceRules.getElem!_append_lt kept _ (k + 1) hlt]
+    · rw [MarketplaceRules.getElem!_push_lt kept _ k (by omega), MarketplaceRules.getElem!_push_lt kept _ (k + 1) hlt]
       exact invariant_4 k hlt
     · have hk' : k + 1 = kept.size := by omega
-      rw [MarketplaceRules.getElem!_append_lt kept _ k (by omega), hk', MarketplaceRules.getElem!_append_size, invariant_2]
+      rw [MarketplaceRules.getElem!_push_lt kept _ k (by omega), hk', MarketplaceRules.getElem!_push_size, invariant_2]
       exact (invariant_3 k (by omega)).2.1
-  · show ∀ j < i + 1, ¬isOurs[j]! = true → ∃ k < (kept ++ #[«at»]).size, (kept ++ #[«at»])[k]! = (j : ℤ)
+  · show ∀ j < i + 1, ¬isOurs[j]! = true → ∃ k < (kept.push «at»).size, (kept.push «at»)[k]! = (j : ℤ)
     intro j hj hn
     by_cases hlt : j < i
     · obtain ⟨k, hk, hkeq⟩ := invariant_5 j hlt hn
-      exact ⟨k, by simp; omega, by rw [MarketplaceRules.getElem!_append_lt kept _ k hk]; exact hkeq⟩
+      exact ⟨k, by simp; omega, by rw [MarketplaceRules.getElem!_push_lt kept _ k hk]; exact hkeq⟩
     · have hj' : j = i := by omega
       subst hj'
-      exact ⟨kept.size, by simp, by rw [MarketplaceRules.getElem!_append_size, invariant_2]⟩
+      exact ⟨kept.size, by simp, by rw [MarketplaceRules.getElem!_push_size, invariant_2]⟩
   · omega
   · omega
   · show «at» + 1 = ((i + 1 : ℕ) : ℤ)

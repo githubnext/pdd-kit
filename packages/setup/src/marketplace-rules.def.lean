@@ -60,7 +60,7 @@ method keptPlugins (isOurs : Array Bool) returns (res : Array Int)
       decreasing isOurs.size - i
     do
       if !(isOurs[i]!) then
-        kept := kept ++ #[«at»]
+        kept := Array.push kept «at»
       i := i + 1
       «at» := «at» + 1
     return kept

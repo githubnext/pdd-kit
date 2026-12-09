@@ -87,7 +87,7 @@ export function keptPlugins(isOurs: boolean[]): number[] {
   //@ type i nat
   // The plugin list rule keeps every OpenCode plugin entry but this PDD Kit's, in order, and nothing else
   //@ ensures forall(k: nat, (k < \result.length ==> \result[k] >= 0 && \result[k] < isOurs.length && !isOurs[\result[k]]) && (k + 1 < \result.length ==> \result[k] < \result[k + 1]) && (k < isOurs.length && !isOurs[k] ==> exists(m: nat, m < \result.length && \result[m] === k)))
-  let kept: number[] = [];
+  const kept: number[] = [];
   let i = 0;
   let at = 0;
   while (i < isOurs.length) {
@@ -97,7 +97,7 @@ export function keptPlugins(isOurs: boolean[]): number[] {
     //@ invariant forall(k: nat, k + 1 < kept.length ==> kept[k] < kept[k + 1])
     //@ invariant forall(j: nat, j < i && !isOurs[j] ==> exists(k: nat, k < kept.length && kept[k] === j))
     //@ decreases isOurs.length - i
-    if (!isOurs[i]) kept = [...kept, at];
+    if (!isOurs[i]) kept.push(at);
     i = i + 1;
     at = at + 1;
   }
