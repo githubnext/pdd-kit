@@ -261,7 +261,7 @@ export function codeProblems(ts, program, source, typeDecls = [], allowed = [], 
         case kind.PrefixUnaryExpression: return node.operator !== kind.PlusPlusToken && node.operator !== kind.MinusMinusToken;
         case kind.BinaryExpression: return !(node.operatorToken.kind >= kind.FirstAssignment && node.operatorToken.kind <= kind.LastAssignment);
         case kind.CallExpression: return isPure(node);
-        case kind.VariableDeclarationList: return (node.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const;
+        case kind.VariableDeclarationList: return (node.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const | (ts.NodeFlags.Using ?? 0))) === ts.NodeFlags.Const;
         case kind.VariableDeclaration: return ts.isIdentifier(node.name) && node.initializer !== undefined;
       }
       return ts.isTypeNode(node) || ts.isToken(node);
@@ -287,6 +287,8 @@ export function codeProblems(ts, program, source, typeDecls = [], allowed = [], 
      */
     const inLeavingBranch = (node, read) => {
       for (let at = node; at && !within(read, at); at = at.parent) {
+        // A case's own expression runs as the switch matches, whether or not its statements do.
+        if (at.parent && (ts.isCaseClause(at.parent)) && at.parent.expression === at) return false;
         const parent = at.parent;
         const branch = (parent && ts.isIfStatement(parent) && (parent.thenStatement === at || parent.elseStatement === at)) || ts.isCaseClause(at) || ts.isDefaultClause(at);
         if (branch && !mayLeave(at) && endsAbruptly(at)) return true;
@@ -303,21 +305,23 @@ export function codeProblems(ts, program, source, typeDecls = [], allowed = [], 
      * before the read, as `` `text` on line N ``; else undefined. `home` is the function the union is bound in, `start`
      * its parameter or `const` declaration, or undefined for the function's entry. A node runs between when it comes
      * after the binding and ends before the read, outside a branch that always returns or throws first; when a loop that
-     * holds the read but not the binding holds it too, since the loop's back edge runs it again before the read, its own
-     * `init`, condition and update included; and, when the read sits in a function nested in `home`, which may run at any
+     * holds the read holds it too, wherever the union is bound, since the loop's back edge runs it again before the read,
+     * its own `init`, condition and update included; and, when the read sits in a function nested in `home`, which may run at any
      * time after it is made, anywhere in `home`'s body or around that function. A function made but not run is not
      * looked into: its body runs only when a call, itself refused, runs it.
      */
     const blockerBefore = (read, start, home) => {
       const readFn = functionOf(ts, read) ?? top;
       const afterStart = node => start === undefined || node.getStart(source) >= start.getEnd();
+      // A loop that holds the read is one region, wherever the union is bound in it: its back edge runs every node of it,
+      // init, condition, update and body, before the read comes round again.
       const loopAround = node => {
-        for (let at = node.parent; at && at !== home; at = at.parent) if (isLoop(at) && within(read, at) && (start === undefined || !within(start, at))) return true;
+        for (let at = node.parent; at && at !== home; at = at.parent) if (isLoop(at) && within(read, at)) return true;
         return false;
       };
       const runsBetween = node => {
         if (within(read, node)) {
-          if (isLoop(node) && (start === undefined || !within(start, node))) return true;
+          if (isLoop(node)) return true;
           // Around the function the read is in, below `home`: it runs before that function does.
           return readFn !== home && node !== readFn && within(readFn, node);
         }

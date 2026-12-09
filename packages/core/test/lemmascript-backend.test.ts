@@ -202,7 +202,7 @@ test("a union field is read only from a parameter or const bound once, in the tr
         "25 forOf shadowed s",
         "28 forOf loop-variable s",
         "28 forOf shadowed s",
-        "29 forOf unnarrowed s.name",
+        "29 forOf after-call s.name",
         "33 destructuredParam destructured-parameter",
         "38 destructured destructured",
         "38 destructured aliased s",
@@ -293,6 +293,10 @@ test("a union read is admitted only when every node that can run between its bin
         "export function tried(s: Shape): string {", "  try {", "    const k = 1;", "  } finally {", "    const j = 2;", "  }", "  if (s.kind === \"square\") return s.name;", "  return \"\";", "}",
         "export function deleted(s: Shape, o: { k?: number }): string {", "  if (s.kind === \"square\") {", "    delete o.k;", "    return s.name;", "  }", "  return \"\";", "}",
         "export function retagged(b: { s: Shape }): void {", "  b.s.kind = \"circle\";", "}",
+        "export function forInitBinding(box: { shape: Shape }, n: number): string {", "  for (const s: Shape = box.shape; n > 0; ) {", "    if (s.kind === \"square\") return s.name;", "    const k = touch();", "  }", "  return \"\";", "}",
+        "export function caseLabel(s: Shape): number {", "  switch (s.kind) {", "    case String(touch()): return 0;", "    case \"square\": return s.side;", "  }", "  return 0;", "}",
+        "export function bodyBinding(box: { shape: Shape }, n: number): string {", "  while (n > 0) {", "    const s: Shape = box.shape;", "    if (s.kind === \"square\") return s.name;", "    const k = touch();", "  }", "  return \"\";", "}",
+        "export function doBinding(box: { shape: Shape }, n: number): string {", "  do {", "    const s: Shape = box.shape;", "    if (s.kind === \"square\") return s.name;", "    const k = touch();", "  } while (n > 0);", "  return \"\";", "}",
         "export function after(s: Shape): string {", "  if (s.kind === \"square\") return s.name;", "  return \"x\" + area(s);", "}",
         "export function argument(s: Shape): string {", "  if (s.kind === \"square\") return s.name + area(s);", "  return \"\";", "}",
         "export function lambdaAfter(s: Shape, xs: number[]): string {", "  if (s.kind === \"square\") return s.name;", "  return xs.map(n => area(s)).join(\"\");", "}",
@@ -355,10 +359,17 @@ test("a union read is admitted only when every node that can run between its bin
         "182 tried after-call s.name after `try { const k = 1; } finally { const j = 2; }` on line 177",
         "188 deleted after-call s.name after `delete o.k` on line 187",
         "193 retagged mutated b.s",
+        "197 forInitBinding after-call s.kind after `touch()` on line 198",
+        "197 forInitBinding after-call s.name after `touch()` on line 198",
+        "205 caseLabel after-call s.side after `String(touch())` on line 204",
+        "212 bodyBinding after-call s.kind after `touch()` on line 213",
+        "212 bodyBinding after-call s.name after `touch()` on line 213",
+        "220 doBinding after-call s.kind after `touch()` on line 221",
+        "220 doBinding after-call s.name after `touch()` on line 221",
     ].sort(), "every refused form is named where it stands between the binding and the read, a loop's init, condition, update and back edge included; reads after only allowed forms, in a branch that returns first, in a builtin's own callback, or before the first other form are admitted");
     assert.deepEqual(refusals({ pure: [] }).filter(problem => / included /.test(problem)), [
-        "209 included after-call s.kind after `xs.includes(s)` on line 208",
-        "209 included after-call s.name after `xs.includes(s)` on line 208",
+        "239 included after-call s.kind after `xs.includes(s)` on line 238",
+        "239 included after-call s.name after `xs.includes(s)` on line 238",
     ], "without lsc's table, a membership test is a call like any other");
     const functionEffects = new Map<string, string | null>();
     const project = new lscMorph!.Project({ useInMemoryFileSystem: true, compilerOptions: { strict: true, target: 99 } });

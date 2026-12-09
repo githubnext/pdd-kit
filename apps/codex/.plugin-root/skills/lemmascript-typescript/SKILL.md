@@ -162,9 +162,12 @@ shows the gap:
   destructured parameter and a quantifier over a union all prove what JavaScript does not do. Read a field only from a
   parameter or `const` that is bound once and never reassigned, shadowed (no inner declaration, lambda, loop or catch
   variable of the same name) or copied. Read it in the true branch of a test of that name's tag (`if`, `switch` case,
-  `?:`, `&&`) or after an early return. In a `//@` clause, guard the read with `x.kind === "..." ==>` and do not
-  quantify over a union. The backend refuses anything else and `report` prints it as `UNION`. On Windows it refuses
-  any file with a union, since it cannot tie `lsc` to its package there.
+  `?:`, `&&`) or after an early return. Read the union's fields before any statement that isn't a simple read, a pure
+  call (`Math.*`, `xs.includes(s)`) or a `const` of one: a call, a write, a `let` or a loop that holds one can change
+  the union at runtime through another name for it, while the Lean keeps it as it was. In a `//@` clause, guard the read
+  with `x.kind === "..." ==>` and do not quantify over a union; an `ensures` reads a union only in a function whose body
+  is such reads. The backend refuses anything else and `report` prints it as `UNION`. On Windows it refuses any file
+  with a union, since it cannot tie `lsc` to its package there.
 - Imports: the backend refuses a helper's contract unless the helper's file is in the unit, which proves it, since the
   `.types.lean` shows an imported function opaque, its `//@` contract an axiom.
 - A `//@` line holds its clause and nothing after it; check what the installed `lsc` makes of a trailing `// comment` on
@@ -180,6 +183,8 @@ functions the plan leaves alone, the plan says whether to prove them too or move
 for it.
 
 **Model.** The TypeScript is the program, and `lsc` is the translator: it is not proved, so it is a trusted piece (`lsc-translation`).
+LemmaScript proofs assume the values a unit reads are plain data, with no getters, setters or proxies: `lsc` models every object
+as plain data, so a getter behind a value can make the TypeScript do what the proof rules out.
 Record `number-is-int` wherever the unit does arithmetic, `Unknown` for an `any` or `unknown` value, each `//@ extern` function with its
 contract, `skip:<function>` for a `//@ skip`, and `verify:<file>` for a file with `//@ verify`. Each entrypoint in scope (a route handler,
 an exported function, a component) is annotated and proved as itself, its contract stating everything it does for its caller; each call
