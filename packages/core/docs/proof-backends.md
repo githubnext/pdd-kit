@@ -245,6 +245,7 @@ To run each gate on your machine, use these commands:
 - Several impls at one place use `// TRUSTED(<trait>): <why>`.
 - `assume`, `admit`, and `assume_termination` always fail, in code and in tests. A hand-written `#[automatically_derived]` fails.
 - `pdd_spot` tests must verify, and each `pdd_refute` test must fail alone. The check does the same while planning. A refuted test's name must be a Rust identifier, so `--cfg pdd_refute="<name>"` reads it as written.
+- A refuted test is named only by `#[cfg(pdd_refute = "<name>")]` on the test itself. Any other spelling, such as `cfg_attr` or `cfg!`, fails. Verus must reject the test with an error that points inside it. An error elsewhere doesn't count.
 - Build scripts that detect Verus fail, and so do specs outside the spec module.
 - The gate fails when the Verus on `PATH` is not the pinned release.
 
