@@ -2,7 +2,7 @@
 import { once } from "node:events";
 import { closeSync, createReadStream, ftruncateSync, lstatSync, openSync, readdirSync, readFileSync, readlinkSync, rmSync, writeSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { posix, resolve } from "node:path";
+import { dirname, isAbsolute, posix, relative as relativePath, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { constants as zlibConstants, crc32, createDeflateRaw } from "node:zlib";
 import * as zlib from "node:zlib";
@@ -84,8 +84,9 @@ export function collect(root, platform) {
         const target = readlinkSync(path);
         if (!symlinksAllowed) throw new Error(`${entryName} is a symbolic link, which a ${platform} archive can't hold`);
         if (target.includes("\\") || posix.isAbsolute(target)) throw new Error(`${entryName} links to ${target}, which is not a relative path`);
-        const landing = posix.normalize(posix.join(posix.dirname(entryName), target));
-        if (landing === ".." || landing.startsWith("../")) throw new Error(`${entryName} links to ${target}, outside the folder`);
+        // Where the link lands, from the archive's root: inside only when path.relative needs no `..` to reach it.
+        const landing = relativePath(root, resolve(dirname(path), target));
+        if (landing === ".." || landing.startsWith(`..${sep}`) || isAbsolute(landing)) throw new Error(`${entryName} links to ${target}, outside the folder`);
         entries.push({ name: entryName, kind: "link", path, mode: 0o120777, size: Buffer.byteLength(target), target });
       } else {
         throw new Error(`${entryName} is neither a folder, a file nor a symbolic link`);

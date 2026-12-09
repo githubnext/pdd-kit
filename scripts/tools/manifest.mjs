@@ -118,7 +118,9 @@ if (problems.length) {
   process.stderr.write(`${problems.join("\n")}\n`);
   process.exit(1);
 }
-tools.sort((a, b) => `${a.tool}\0${a.version}\0${a.platform ?? ""}\0${String(a.part ?? 0).padStart(4, "0")}`.localeCompare(`${b.tool}\0${b.version}\0${b.platform ?? ""}\0${String(b.part ?? 0).padStart(4, "0")}`));
+// Rows in code-point order, the same on every machine and locale, so the manifest is byte-reproducible.
+const rowKey = row => `${row.tool}\0${row.version}\0${row.platform ?? ""}\0${String(row.part ?? 0).padStart(4, "0")}`;
+tools.sort((a, b) => (rowKey(a) < rowKey(b) ? -1 : rowKey(a) > rowKey(b) ? 1 : 0));
 const files = [...new Map([...tools, ...sources].map(entry => [entry.file, entry.sha256])).entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 writeFileSync(join(dist, "SHA256SUMS"), files.map(([file, sum]) => `${sum}  ${file}\n`).join(""));
 writeFileSync(join(dist, "tools-manifest.json"), `${JSON.stringify({ tag, commit, tools, sources }, null, 2)}\n`);
