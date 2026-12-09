@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
 import { closureProblems, externContracts } from "../src/backends/lemmascript/closures.ts";
-import { lines, refused, accepted, spotFile, leadingVerify, verifiedCallback, recordProbe, routesProbe, moduleStateRefused, checkoutReducer, moduleStateAccepted, helperRepository, importsAllowed, importsRefused, contracted, externMember, externNamed, externStray, spotFlagged } from "./support/closures-corpus.ts";
+import { lines, refused, accepted, spotFile, leadingVerify, verifiedCallback, recordProbe, routesProbe, moduleStateRefused, checkoutReducer, moduleStateAccepted, helperRepository, importsAllowed, importsRefused, contracted, externMember, externNamed, externStray, scopeAccepted, scopeRefused, spotFlagged } from "./support/closures-corpus.ts";
 import { resolveImport, tsconfigAliases } from "../src/backends/lemmascript/imports.ts";
 import { defaultProblems } from "../src/backends/lemmascript/defaults.ts";
 import { ToolInstallStop } from "../src/backends/install.ts";
@@ -33,7 +33,7 @@ import { registry } from "../src/backends/registry.ts";
 import { resolveBackend } from "../src/backends/resolve.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import type { ProofBackend, Unit } from "../src/backends/types.ts";
-import { calls, clampDefinition, clampReport, clampSource, fakeTools, inProject, lemmascriptProject } from "./support/lemmascript-project.ts";
+import { calls, clampDefinition, clampReport, clampSource, fakeTools, inProject, lemmascriptProject, type FakeUnit } from "./support/lemmascript-project.ts";
 import { unitSource } from "../src/backends/layout.ts";
 import { pddKitShim } from "./support/pdd-kit-shim.ts";
 import { writeTrustGate } from "../src/backends/trust-kit/file.ts";
@@ -670,6 +670,24 @@ test("an import is allowed when a file of the repository exports it as a statele
     assert.deepEqual(await problems(importsRefused["a helper whose contract the unit doesn't prove"]![0], ["src/lib/helpers.ts"]), [], "the unit proves the contract of a helper in one of its own files");
 });
 
+test("a name lsc may tie to another binding than TypeScript does is refused: a block on its own that declares one, a declaration that hides one in a function, and a for counter named like any binding around it", async t => {
+    t.after(await fakeTools());
+    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-scopes-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    let index = 0;
+    const scopes = async (source: string) => {
+        const file = join(dir, `case${index++}.ts`);
+        await writeFile(file, source);
+        return (await closureProblems(file, signal())).filter(problem => problem.kind === "scope");
+    };
+    for (const [name, [source, line, detail]] of Object.entries(scopeRefused)) {
+        const [first] = await scopes(source);
+        assert.equal(first?.line, line, `${name}: ${JSON.stringify(first)}`);
+        assert.match(first!.detail, detail, name);
+    }
+    for (const [name, source] of Object.entries(scopeAccepted)) assert.deepEqual(await scopes(source), [], name);
+});
+
 test("the closure check refuses the file, and throws nothing, when the pinned lsc's TypeScript compiler doesn't load or fails on the file", { skip: process.platform === "win32" ? "npm installs a shim, not a link, on Windows, so no lsc is tied to its package there" : false }, async t => {
     const root = await realpath(await mkdtemp(join(tmpdir(), "pdd-kit-closures-compiler-")));
     const path = process.env.PATH;
@@ -845,6 +863,20 @@ test("setup pins LemmaScript and installs lsc, Lean and the two checkouts; the r
             await assert.rejects(run("check"), /unknown module `clamp\.proof`/, "the build runs at the package root, whose lakefile must list the unit's modules");
             await rm(join(cwd, "fake-lake-fail.txt"));
             assert.deepEqual((await calls(cwd)).filter(line => line.startsWith("gen")), ["gen --backend=lean src/clamp.ts", "gen --backend=lean src/clamp.ts", "gen --backend=lean src/clamp.ts"]);
+
+            // A build that fails judged the contract, so the check exits 1; lsc refusing the file is no contract checked, so
+            // check and prove exit 125, which mutate counts as unviable, never killed.
+            const exited = (code: number) => (error: { code?: unknown }) => error.code === code;
+            await writeFile(join(cwd, "fake-lake-fail.txt"), "error: unsolved goals\n");
+            await assert.rejects(run("check"), exited(1));
+            await rm(join(cwd, "fake-lake-fail.txt"));
+            const answers = await readFile(join(cwd, "lsc-fake.json"), "utf8");
+            const refusing = JSON.parse(answers) as { files: Record<string, FakeUnit> };
+            refusing.files["src/clamp.ts"]!.refuse = "Unexpected: {\"type\":\"op\",\"value\":\"<\"}";
+            await writeFile(join(cwd, "lsc-fake.json"), JSON.stringify(refusing));
+            await assert.rejects(run("check"), exited(125));
+            await assert.rejects(run("prove"), exited(125));
+            await writeFile(join(cwd, "lsc-fake.json"), answers);
 
             // A proof-oriented test beside the code is generated and built with it; a test file without one isn't.
             await writeFile(join(cwd, "src", "clamp.test.ts"), "import { test } from \"node:test\";\n");
