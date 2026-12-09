@@ -146,4 +146,11 @@ prove_correct spotSameTextSameList by
       decide)
     have h0 := hfields 0 (by decide)
     have h1 := hfields 1 (by decide)
-    simp_all
+  -- Each clause the SPOT states, in order: two entries, then ./a's path, kind and SHA-256, then ./b's.
+  · simpa using hsize
+  · simpa using h0.1
+  · simpa using h0.2.1
+  · simpa using h0.2.2
+  · simpa using h1.1
+  · simpa using h1.2.1
+  · simpa using h1.2.2
