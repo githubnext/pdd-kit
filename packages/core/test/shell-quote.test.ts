@@ -48,6 +48,6 @@ test("each POSIX shell reads every word shellQuote writes, as an argument, back 
     // The script goes on stdin: as one -c argument it would pass the system's limit on an argument's length.
     const result = spawnSync(shell[0]!, [...shell.slice(1), "-s"], { input: script, env: { PATH: "/usr/bin:/bin", LC_ALL: "C" }, encoding: "utf8" });
     assert.equal(result.status, 0, `${shell[0]}: ${result.error ?? result.stderr}`);
-    assert.deepEqual(result.stdout.split("\0").slice(0, -1), values, shell[0]);
+    assert.deepEqual(result.stdout.split("\0").slice(0, -1), values, shell[0]!);
   }
 });
