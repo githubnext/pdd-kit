@@ -608,6 +608,24 @@ test("pulse-c: a build that makes -Wmissing-prototypes an error, as a declared f
   assert.match(result.text, /^linked {5}pay {2}a\.o holds T pay, the one definition of it in the repository's C$/m, result.text);
 });
 
+test("pulse-c: objects whose builds name C functions differently, as per-file flags in a compilation database can, refuse the link, since one linker symbol can then be two C names", { skip: leadingUnderscore ? false : "this host's cc has no -fleading-underscore (gcc's)" }, async t => {
+  const root = await project(t, {
+    "pal.h": testPalHeader,
+    "a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n",
+    // With _ before each C name, this object's other_value is the symbol _other_value, as a.c's C function _other_value would be.
+    "b.c": "int other_value(void) { return 1; }\n",
+  });
+  const cc = process.env.CC || "cc";
+  await writeFile(join(root, "compile_commands.json"), JSON.stringify([
+    { directory: root, file: "a.c", arguments: [cc, "-I", root, "-c", "a.c"] },
+    { directory: root, file: "b.c", arguments: [cc, "-fleading-underscore", "-c", "b.c"] },
+  ]));
+  await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "a.c", line: 3, end: [3, 70] }]);
+  const result = await palTrust({ runs: [{ files: [join(root, "a.c")], specs: [], out: join(root, "out") }], root });
+  assert.match(result.text, /^LINK {7}pay {2}PAL proved its body in a\.c, which the link must bind, but the build names C functions differently from object to object \(a\.o names each C function as written, b\.o puts _ before each C name\)/m, result.text);
+  assert.equal(result.ok, false);
+});
+
 test("pulse-c: when the build's probe function can't be found in its object's listing, how it names a C function can't be told, so the link is refused", { skip: process.platform === "win32" ? "the stand-in nm is a script with a #! line" : false }, async t => {
   const root = await project(t, { "pal.h": testPalHeader, "a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n" });
   await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "a.c", line: 3, end: [3, 70] }]);

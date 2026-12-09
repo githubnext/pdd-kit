@@ -272,13 +272,16 @@ export function machOSymbols(listing: string, prefix: string): ObjectSymbol[] | 
  */
 export type ObjectProblem = { reason: string; compiled: boolean };
 
+/** An object's symbols, by C name and `nm -P` class, and the prefix its build puts on a C name, which another object's build may not. */
+export type ObjectSymbols = { prefix: string; symbols: ObjectSymbol[] };
+
 /**
  * The symbols of the object the build's compiler makes of `file`, by C name and `nm -P` class, compiled with the build's
  * own command into a temporary folder; or why they can't be read. The object's own format says how to list it (a
  * Mach-O object with `nm -m`, any other with `nm -P`), and a probe the same command compiles says the prefix the build
  * puts on a C name.
  */
-export async function objectSymbols(file: string, command: (source: string, mode: readonly string[]) => FileCommand): Promise<ObjectSymbol[] | ObjectProblem> {
+export async function objectSymbols(file: string, command: (source: string, mode: readonly string[]) => FileCommand): Promise<ObjectSymbols | ObjectProblem> {
   const dir = await mkdtemp(join(tmpdir(), "pdd-kit-object-"));
   try {
     // The dependency file a -MD or -MF of the build's own would write goes here too, never into the repository.
@@ -304,7 +307,7 @@ export async function objectSymbols(file: string, command: (source: string, mode
     const listed = await runCommand([nm, flag, object], dir);
     if (listed.code !== 0) return { reason: `nm ${flag} exits ${listed.code ?? "without starting"} on what ${showCommand(built.argv)} compiles: ${errorTail(listed)}`, compiled: true };
     const symbols = format.machO ? machOSymbols(listed.stdout, prefix) : posixSymbols(listed.stdout, prefix);
-    return typeof symbols === "string" ? { reason: symbols, compiled: true } : symbols;
+    return typeof symbols === "string" ? { reason: symbols, compiled: true } : { prefix, symbols };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

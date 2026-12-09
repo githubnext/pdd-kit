@@ -54,7 +54,7 @@ import { escapeReport, readFStarMessages, scanFStarSource, tacticAdmit } from ".
 import { matchTrusted, readSourceText, verdict, type Site, type SourceText } from "../trust-kit/sites.ts";
 import {
   buildCommand, databaseCommand, errorTail, objectSymbols, openedFiles, palArgvFile, palPreprocessor, preprocessProbe, readPalCommand, runCommand, showCommand,
-  type DatabaseCommand, type FileCommand, type ObjectProblem, type ObjectSymbol, type PalCommand,
+  type DatabaseCommand, type FileCommand, type ObjectProblem, type ObjectSymbols, type PalCommand,
 } from "./build.ts";
 import {
   assertExpansion, assertProbeSource, differences, lineDirectives, palAnnotations, preprocessedTokens, shown, topLevelDeclarations, withBuildAssert,
@@ -348,9 +348,9 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
       await rm(dir, { recursive: true, force: true });
     }
   };
-  const symbols = new Map<string, Promise<ObjectSymbol[] | ObjectProblem>>();
+  const symbols = new Map<string, Promise<ObjectSymbols | ObjectProblem>>();
   /** The symbols of the object the build compiles of `file`, once each; a file with no build command is one it can't compile. */
-  const symbolsOf = (file: string): Promise<ObjectSymbol[] | ObjectProblem> => {
+  const symbolsOf = (file: string): Promise<ObjectSymbols | ObjectProblem> => {
     if (!symbols.has(file)) {
       symbols.set(file, (async () => {
         if (!databases.has(file)) databases.set(file, databaseCommand(file));
@@ -598,9 +598,11 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
     const definitions: { file: string; type: string }[] = [];
     const unread: string[] = [];
     let mine: string[] = [];
+    /** The prefix each object's build puts on a C name: objects whose builds disagree can name one linker symbol with two C names. */
+    const prefixes = new Map<string, string>();
     for (const file of [...new Set([...repository, link.binder].filter(entry => entry.endsWith(".c")))]) {
       const found = await symbolsOf(file);
-      if (!Array.isArray(found)) {
+      if ("reason" in found) {
         // An object the build made but whose symbols can't be read may define anything, an asm label naming any symbol.
         if (file === link.binder || found.compiled) {
           unread.push(`${object(file)} can't be read (${found.reason})${file === link.binder ? "" : `, so whether it defines ${link.name} can't be told`}`);
@@ -612,9 +614,14 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
         if (named?.code !== 0 || preprocessedTokens(named.stdout).some(token => token.text === link.name)) unread.push(`${show(file)} doesn't compile with the build's command, so whether it defines ${link.name} can't be read (${found.reason})`);
         continue;
       }
-      const types = found.filter(entry => entry.name === link.name).map(entry => entry.type);
+      prefixes.set(file, found.prefix);
+      const types = found.symbols.filter(entry => entry.name === link.name).map(entry => entry.type);
       if (file === link.binder) mine = types;
       else for (const type of types.filter(entry => /^[A-TV-Z]$/.test(entry))) definitions.push({ file, type });
+    }
+    if (new Set(prefixes.values()).size > 1) {
+      const named = [...prefixes].map(([file, prefix]) => `${object(file)} ${prefix ? `puts ${prefix} before each C name` : "names each C function as written"}`);
+      unread.push(`the build names C functions differently from object to object (${named.join(", ")}), so which definitions the link takes as one symbol can't be told`);
     }
     if (!unread.length && !definitions.length && mine.length === 1 && mine[0] === "T") {
       lines.push(`linked     ${link.name}  ${object(link.binder)} holds T ${link.name}, the one definition of it in the repository's C`);

@@ -1739,7 +1739,7 @@ async function objectSymbols(file, command) {
         if (listed.code !== 0)
             return { reason: `nm ${flag} exits ${listed.code ?? "without starting"} on what ${showCommand(built.argv)} compiles: ${errorTail(listed)}`, compiled: true };
         const symbols = format.machO ? machOSymbols(listed.stdout, prefix) : posixSymbols(listed.stdout, prefix);
-        return typeof symbols === "string" ? { reason: symbols, compiled: true } : symbols;
+        return typeof symbols === "string" ? { reason: symbols, compiled: true } : { prefix, symbols };
     }
     finally {
         await rm(dir, { recursive: true, force: true });
@@ -3032,9 +3032,11 @@ async function palTrust(options) {
         const definitions = [];
         const unread = [];
         let mine = [];
+        /** The prefix each object's build puts on a C name: objects whose builds disagree can name one linker symbol with two C names. */
+        const prefixes = new Map();
         for (const file of [...new Set([...repository, link.binder].filter(entry => entry.endsWith(".c")))]) {
             const found = await symbolsOf(file);
-            if (!Array.isArray(found)) {
+            if ("reason" in found) {
                 // An object the build made but whose symbols can't be read may define anything, an asm label naming any symbol.
                 if (file === link.binder || found.compiled) {
                     unread.push(`${object(file)} can't be read (${found.reason})${file === link.binder ? "" : `, so whether it defines ${link.name} can't be told`}`);
@@ -3047,12 +3049,17 @@ async function palTrust(options) {
                     unread.push(`${show(file)} doesn't compile with the build's command, so whether it defines ${link.name} can't be read (${found.reason})`);
                 continue;
             }
-            const types = found.filter(entry => entry.name === link.name).map(entry => entry.type);
+            prefixes.set(file, found.prefix);
+            const types = found.symbols.filter(entry => entry.name === link.name).map(entry => entry.type);
             if (file === link.binder)
                 mine = types;
             else
                 for (const type of types.filter(entry => /^[A-TV-Z]$/.test(entry)))
                     definitions.push({ file, type });
+        }
+        if (new Set(prefixes.values()).size > 1) {
+            const named = [...prefixes].map(([file, prefix]) => `${object(file)} ${prefix ? `puts ${prefix} before each C name` : "names each C function as written"}`);
+            unread.push(`the build names C functions differently from object to object (${named.join(", ")}), so which definitions the link takes as one symbol can't be told`);
         }
         if (!unread.length && !definitions.length && mine.length === 1 && mine[0] === "T") {
             lines.push(`linked     ${link.name}  ${object(link.binder)} holds T ${link.name}, the one definition of it in the repository's C`);
