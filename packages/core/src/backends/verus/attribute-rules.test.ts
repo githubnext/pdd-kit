@@ -6,6 +6,8 @@ import {
   spotBuildOnlyPayload,
   spotCfgAttrUsedConditional,
   spotDeriveNames,
+  spotEveryBuiltin,
+  spotEveryLinkingName,
   spotMacroVariableUnread,
   spotNamedTaken,
   spotPathRefused,
@@ -136,6 +138,20 @@ export function refuteDeriveNames(): string[] {
   return spotDeriveNames();
 }
 
+// pdd_refute: a_builtin_trusted
+//@ skip
+//@ ensures \result === false
+export function refuteEveryBuiltin(): boolean {
+  return spotEveryBuiltin();
+}
+
+// pdd_refute: a_linking_name_missed
+//@ skip
+//@ ensures \result === false
+export function refuteEveryLinkingName(): boolean {
+  return spotEveryLinkingName();
+}
+
 test("each spot gives the answer its contract states", () => {
   assert.equal(spotRawIdentifierPlain(), "cfg(a)");
   assert.equal(spotRawAfterWordKept(), "br#x");
@@ -153,4 +169,6 @@ test("each spot gives the answer its contract states", () => {
   assert.equal(spotUnnamedNotTaken(), false);
   assert.equal(spotRefusedNotTaken(), false);
   assert.deepEqual(spotDeriveNames(), ["B", "C"]);
+  assert.equal(spotEveryBuiltin(), true);
+  assert.equal(spotEveryLinkingName(), true);
 });

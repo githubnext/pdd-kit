@@ -11,7 +11,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
-import { attributePath, buildOnlyNames, buildOnlyOf, buildOnlyRefusal, firstLinkingName, lastSegment, linkingOf, mentions, plainAttribute, takenOnTrust } from "./attribute-rules.ts";
+import { attributePathOf, buildOnlyRefusal, firstLinkingName, lastSegmentOf, linkingOf, mentions, namesOf, plainAttribute, readBuildOnly, takenOnTrust } from "./attribute-rules.ts";
 import { attributes, closingBracket, lineOf, maskRust, verusBlocks, wordEndingAt, type RustComment } from "./rusttext.ts";
 import type { TrustItem } from "./trust.ts";
 import { friendlyName, type VirPathText } from "./vir.ts";
@@ -165,7 +165,7 @@ export function traitImpls(source: Source): { at: number; line: number; trait: s
     if (!split) continue;
     const line = lines(match.index!);
     const external = regions.some(region => region.start <= match.index! && match.index! < region.end);
-    const written = lastSegment(split[1]!.replace(/^\s*!/, ""));
+    const written = lastSegmentOf(split[1]!.replace(/^\s*!/, ""));
     const where = /\bwhere\b/.exec(split[2]!);
     found.push({ at: match.index!, line, trait: aliases.get(written) ?? written, self: (where === null ? split[2]! : split[2]!.slice(0, where.index)).trim(), outside: !inVerus(source, match.index!) || external });
   }
@@ -198,10 +198,10 @@ export function buildOnlyAttributes(source: Source): BuildOnlyAttribute[] {
   const found: BuildOnlyAttribute[] = [];
   for (const attribute of attributes(source.code)) {
     if (isInnerAttribute(source.code, attribute.start) || !inVerus(source, attribute.start)) continue;
-    const listed = buildOnlyOf(plainAttribute(attribute.inner));
+    const listed = readBuildOnly(plainAttribute(attribute.inner));
     if (!listed.listed) continue;
     const payload = listed.payload;
-    const path = attributePath(payload);
+    const path = attributePathOf(payload);
     const start = pastAttributes(source.code, attribute.end);
     const item = /^(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:const|async|unsafe|extern\s+"[^"]*")\s+)*(?:fn|struct|enum|union|trait|type|mod|static|const)\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(source.code.slice(start));
     const refusal = buildOnlyRefusal(payload, path, item !== null);
@@ -209,7 +209,7 @@ export function buildOnlyAttributes(source: Source): BuildOnlyAttribute[] {
       : refusal === "builtin" ? `#[${path}] is rustc's own attribute, not a framework's macro`
       : refusal === "statement" ? "it isn't on an item (a function, a type, a module, a static or a const), so it could change a statement or an expression"
       : undefined;
-    const names = buildOnlyNames(payload, path);
+    const names = namesOf(payload, path);
     found.push({ start: attribute.start, end: attribute.end, attribute: payload.replace(/\s+/g, " "), names, item: item?.[1] ?? "?", line: lineOf(source.code, item ? start + item[0].length - item[1]!.length : attribute.end), ...refused === undefined ? {} : { refused } });
   }
   return found;

@@ -123,8 +123,8 @@ export function firstLinkingName(text: string): string {
 /**
  * Whether `text` from `i` reads as an attribute's path, as `^\s*(?:::\s*)?[A-Za-z_][A-Za-z0-9_]*(?:\s*::\s*[A-Za-z_][A-Za-z0-9_]*)*\s*(?:[=([{]|$)`
  * reads it: spaces, an optional leading `::`, identifiers joined by `::`, then the end or `=`, `(`, `[` or `{`. `state` is
- * 0 before the path, 1 where an identifier must start, 2 inside one and 3 in the spaces after one. It reads no further
- * than that end, so its depth is the attribute's head's.
+ * 0 before the path, 1 where an identifier must start, 2 inside one and 3 in the spaces after one. readsAsPath reads it
+ * with a loop.
  */
 //@ pure
 export function pathFrom(text: string, i: number, state: number): boolean {
@@ -146,6 +146,52 @@ export function pathFrom(text: string, i: number, state: number): boolean {
   return c === "=" || c === "(" || c === "[" || c === "{";
 }
 
+/** Whether `text` reads as an attribute's path, as pathFrom reads it from its start, in a loop, so no length exhausts the stack. */
+export function readsAsPath(text: string): boolean {
+  //@ type i nat
+  // Note: the reading that runs.
+  //@ ensures \result === pathFrom(text, 0, 0)
+  let i = 0;
+  let state = 0;
+  let done = false;
+  let answer = false;
+  while (i < text.length && !done) {
+    //@ invariant !done ==> pathFrom(text, i, state) === pathFrom(text, 0, 0)
+    //@ invariant done ==> answer === pathFrom(text, 0, 0)
+    //@ decreases text.length - i
+    const c = text.slice(i, i + 1);
+    if (state === 0 || state === 1) {
+      if (isSpaceChar(c)) {
+        i = i + 1;
+      } else if (state === 0 && text.slice(i, i + 2) === "::") {
+        state = 1;
+        i = i + 2;
+      } else if (isIdentStart(c)) {
+        state = 2;
+        i = i + 1;
+      } else {
+        answer = false;
+        done = true;
+        i = text.length;
+      }
+    } else if (state === 2 && isWordChar(c)) {
+      i = i + 1;
+    } else if (isSpaceChar(c)) {
+      state = 3;
+      i = i + 1;
+    } else if (text.slice(i, i + 2) === "::") {
+      state = 1;
+      i = i + 2;
+    } else {
+      answer = c === "=" || c === "(" || c === "[" || c === "{";
+      done = true;
+      i = text.length;
+    }
+  }
+  if (!done) answer = state === 2 || state === 3;
+  return answer;
+}
+
 /**
  * Whether `text` from `i` reads as the linking attribute `name` itself, as `^\s*(?:unsafe\s*\(\s*)?<name>(?![A-Za-z0-9_])`
  * reads the whole of it: spaces, then `name` as a whole word, or `unsafe`, spaces, `(`, spaces and `name`. `state` is 0
@@ -162,6 +208,46 @@ export function appliedFrom(text: string, i: number, state: number, name: string
   if (state === 1) return text.slice(i, i + 1) === "(" && appliedFrom(text, i + 1, 2, name);
   if (wordAt(text, i, name)) return true;
   return state === 0 && text.slice(i, i + 6) === "unsafe" && appliedFrom(text, i + 6, 1, name);
+}
+
+/** Whether `text` is the linking attribute `name` itself, as appliedFrom reads it from its start, in a loop. */
+export function isAppliedAttribute(text: string, name: string): boolean {
+  //@ type i nat
+  // Note: the reading that runs.
+  //@ ensures \result === appliedFrom(text, 0, 0, name)
+  let i = 0;
+  let state = 0;
+  let done = false;
+  let answer = false;
+  while (i < text.length && !done) {
+    //@ invariant !done ==> appliedFrom(text, i, state, name) === appliedFrom(text, 0, 0, name)
+    //@ invariant done ==> answer === appliedFrom(text, 0, 0, name)
+    //@ decreases text.length - i
+    const c = text.slice(i, i + 1);
+    if (isSpaceChar(c)) {
+      i = i + 1;
+    } else if (state === 1 && c === "(") {
+      state = 2;
+      i = i + 1;
+    } else if (state === 1) {
+      answer = false;
+      done = true;
+      i = text.length;
+    } else if (wordAt(text, i, name)) {
+      answer = true;
+      done = true;
+      i = text.length;
+    } else if (state === 0 && text.slice(i, i + 6) === "unsafe") {
+      state = 1;
+      i = i + 6;
+    } else {
+      answer = false;
+      done = true;
+      i = text.length;
+    }
+  }
+  if (!done) answer = false;
+  return answer;
 }
 
 /**
@@ -185,10 +271,12 @@ export function linkingOf(text: string): Linking {
   //@ ensures (\result.how === "applied" || \result.how === "conditional") ==> \result.name !== "" && exists(j: nat, j < plainPrefix(text, text.length).length && linkingNameAt(plainPrefix(text, text.length), j) === \result.name)
   //@ ensures \result.how === "applied" <==> (\result.how !== "unread" && \result.name !== "" && appliedFrom(plainPrefix(text, text.length), 0, 0, \result.name))
   const plain = plainAttribute(text);
-  if (plain.indexOf("$") >= 0 || !pathFrom(plain, 0, 0)) return { how: "unread", name: "" };
+  const readable = readsAsPath(plain);
+  if (plain.indexOf("$") >= 0 || !readable) return { how: "unread", name: "" };
   const name = firstLinkingName(plain);
   if (name === "") return { how: "none", name: "" };
-  return { how: appliedFrom(plain, 0, 0, name) ? "applied" : "conditional", name };
+  const applied = isAppliedAttribute(plain, name);
+  return { how: applied ? "applied" : "conditional", name };
 }
 
 /**
@@ -332,6 +420,235 @@ export function attributePath(payload: string): string {
   return path.slice(preludeFrom(path, 0, 0), path.length);
 }
 
+/** Where the head `cfg_attr(not(verus_keep_ghost),` of `text` ends, as cfgAttrHeadFrom reads it from its start, in a loop. */
+export function cfgAttrHeadEnd(text: string): number {
+  //@ type i nat
+  // Note: the reading that runs.
+  //@ ensures \result === cfgAttrHeadFrom(text, 0, 0)
+  let i = 0;
+  let state = 0;
+  let done = false;
+  let answer = 0 - 1;
+  while (i < text.length && !done) {
+    //@ invariant !done ==> cfgAttrHeadFrom(text, i, state) === cfgAttrHeadFrom(text, 0, 0)
+    //@ invariant done ==> answer === cfgAttrHeadFrom(text, 0, 0)
+    //@ decreases text.length - i
+    const c = text.slice(i, i + 1);
+    if (isSpaceChar(c)) {
+      i = i + 1;
+    } else if (state === 0 && text.slice(i, i + 8) === "cfg_attr") {
+      state = 1;
+      i = i + 8;
+    } else if ((state === 1 || state === 3) && c === "(") {
+      state = state + 1;
+      i = i + 1;
+    } else if (state === 2 && text.slice(i, i + 3) === "not") {
+      state = 3;
+      i = i + 3;
+    } else if (state === 4 && text.slice(i, i + 16) === "verus_keep_ghost") {
+      state = 5;
+      i = i + 16;
+    } else if (state === 5 && c === ")") {
+      state = 6;
+      i = i + 1;
+    } else if (state === 6 && c === ",") {
+      answer = i + 1;
+      done = true;
+      i = text.length;
+    } else {
+      answer = 0 - 1;
+      done = true;
+      i = text.length;
+    }
+  }
+  if (!done) answer = 0 - 1;
+  return answer;
+}
+
+/** Where the first `n` characters of `text` end without the spaces at their end, as trailingEnd reads it, in a loop. */
+export function trailingEndOf(text: string, n: number): number {
+  //@ type n nat
+  //@ type k nat
+  // Note: the reading that runs.
+  //@ ensures \result === trailingEnd(text, n)
+  let k = n;
+  let done = false;
+  let answer = 0;
+  while (k > 0 && !done) {
+    //@ invariant !done ==> trailingEnd(text, k) === trailingEnd(text, n)
+    //@ invariant done ==> answer === trailingEnd(text, n)
+    //@ decreases k
+    if (isSpaceChar(text.slice(k - 1, k))) {
+      k = k - 1;
+    } else {
+      answer = k;
+      done = true;
+      k = 0;
+    }
+  }
+  if (!done) answer = 0;
+  return answer;
+}
+
+/** Where the spaces at `i` of `text` end, as leadingEnd reads it, in a loop. */
+export function leadingEndOf(text: string, i: number): number {
+  //@ type i nat
+  //@ type k nat
+  // Note: the reading that runs.
+  //@ ensures \result === leadingEnd(text, i)
+  let k = i;
+  let done = false;
+  let answer = 0;
+  while (k < text.length && !done) {
+    //@ invariant !done ==> leadingEnd(text, k) === leadingEnd(text, i)
+    //@ invariant done ==> answer === leadingEnd(text, i)
+    //@ decreases text.length - k
+    if (isSpaceChar(text.slice(k, k + 1))) {
+      k = k + 1;
+    } else {
+      answer = k;
+      done = true;
+      k = text.length;
+    }
+  }
+  if (!done) answer = k;
+  return answer;
+}
+
+/** `text` without the spaces at its start and end, as trimmed reads it, in loops. */
+export function trimText(text: string): string {
+  // Note: the reading that runs.
+  //@ ensures \result === trimmed(text)
+  const from = leadingEndOf(text, 0);
+  const to = trailingEndOf(text, text.length);
+  return text.slice(from, to);
+}
+
+/** Whether the attribute's `text` is one the build alone applies, and the attribute it applies, as buildOnlyOf reads it, in loops. */
+export function readBuildOnly(text: string): BuildOnly {
+  // Note: the reading that runs.
+  //@ ensures \result === buildOnlyOf(text)
+  const head = cfgAttrHeadEnd(text);
+  const close = trailingEndOf(text, text.length);
+  if (head < 0 || close - 1 < head || text.slice(close - 1, close) !== ")") return { listed: false, payload: "" };
+  const payload = trimText(text.slice(head, close - 1));
+  return { listed: true, payload };
+}
+
+/** The attribute path `text` starts with, as pathReadFrom reads it from its start, in a loop. */
+export function readPath(text: string): string {
+  //@ type i nat
+  // Note: the reading that runs.
+  //@ ensures \result === pathReadFrom(text, 0, 0, "")
+  let i = 0;
+  let state = 0;
+  let acc = "";
+  let done = false;
+  let answer = "";
+  while (i < text.length && !done) {
+    //@ invariant !done ==> pathReadFrom(text, i, state, acc) === pathReadFrom(text, 0, 0, "")
+    //@ invariant done ==> answer === pathReadFrom(text, 0, 0, "")
+    //@ decreases text.length - i
+    const c = text.slice(i, i + 1);
+    if (state === 0 && text.slice(i, i + 2) === "::") {
+      state = 1;
+      acc = "::";
+      i = i + 2;
+    } else if (state <= 1) {
+      if (isIdentStart(c)) {
+        state = 2;
+        acc = acc + c;
+        i = i + 1;
+      } else {
+        answer = "";
+        done = true;
+        i = text.length;
+      }
+    } else if (state === 2 && isWordChar(c)) {
+      acc = acc + c;
+      i = i + 1;
+    } else if (state === 4) {
+      if (isSpaceChar(c)) {
+        i = i + 1;
+      } else if (isIdentStart(c)) {
+        state = 2;
+        acc = acc + "::" + c;
+        i = i + 1;
+      } else {
+        answer = acc;
+        done = true;
+        i = text.length;
+      }
+    } else if (isSpaceChar(c)) {
+      state = 3;
+      i = i + 1;
+    } else if (text.slice(i, i + 2) === "::") {
+      state = 4;
+      i = i + 2;
+    } else {
+      answer = acc;
+      done = true;
+      i = text.length;
+    }
+  }
+  if (!done) answer = state >= 2 ? acc : "";
+  return answer;
+}
+
+/** Where the prelude path `path` starts with ends, as preludeFrom reads it from its start, in a loop. */
+export function preludeEnd(path: string): number {
+  //@ type i nat
+  // Note: the reading that runs.
+  //@ ensures \result === preludeFrom(path, 0, 0)
+  let i = 0;
+  let state = 0;
+  let done = false;
+  let answer = 0;
+  while (i < path.length && !done) {
+    //@ invariant !done ==> preludeFrom(path, i, state) === preludeFrom(path, 0, 0)
+    //@ invariant done ==> answer === preludeFrom(path, 0, 0)
+    //@ decreases path.length - i
+    if (state === 0 && path.slice(i, i + 2) === "::") {
+      state = 1;
+      i = i + 2;
+    } else if (state <= 1 && path.slice(i, i + 15) === "core::prelude::") {
+      state = 2;
+      i = i + 15;
+    } else if (state <= 1 && path.slice(i, i + 14) === "std::prelude::") {
+      state = 2;
+      i = i + 14;
+    } else if (state === 2 && path.slice(i, i + 4) === "v1::") {
+      answer = i + 4;
+      done = true;
+      i = path.length;
+    } else if (state === 2 && path.slice(i, i + 5) === "rust_" && isDigit(path.slice(i + 5, i + 6))) {
+      state = 3;
+      i = i + 6;
+    } else if (state === 3 && isDigit(path.slice(i, i + 1))) {
+      i = i + 1;
+    } else if (state === 3 && path.slice(i, i + 2) === "::") {
+      answer = i + 2;
+      done = true;
+      i = path.length;
+    } else {
+      answer = 0;
+      done = true;
+      i = path.length;
+    }
+  }
+  if (!done) answer = 0;
+  return answer;
+}
+
+/** The path of the attribute `payload` applies, as attributePath reads it, in loops. */
+export function attributePathOf(payload: string): string {
+  // Note: the reading that runs.
+  //@ ensures \result === attributePath(payload)
+  const path = readPath(payload);
+  const from = preludeEnd(path);
+  return path.slice(from, path.length);
+}
+
 /**
  * Whether `path` names one of rustc's own attributes that can drop the item or a statement (`cfg`, `test`), give a module
  * another file (`path`), or change what the item links as or how it is laid out.
@@ -441,6 +758,75 @@ export function buildOnlyNames(payload: string, path: string): string[] {
     if (derived.length > 0) return derived;
   }
   return [path === "" ? "?" : lastSegment(path)];
+}
+
+/** Where the last segment of `text` starts, as segmentStartFrom reads it from its start, in a loop. */
+export function segmentStart(text: string): number {
+  //@ type i nat
+  // Note: the reading that runs.
+  //@ ensures \result === segmentStartFrom(text, 0, 0)
+  let i = 0;
+  let start = 0;
+  while (i < text.length) {
+    //@ invariant segmentStartFrom(text, i, start) === segmentStartFrom(text, 0, 0)
+    //@ decreases text.length - i
+    if (text.slice(i, i + 2) === "::") {
+      start = i + 2;
+      i = i + 2;
+    } else {
+      i = i + 1;
+    }
+  }
+  return start;
+}
+
+/** The last segment of a trait or type written in source, as lastSegment reads it, in loops. */
+export function lastSegmentOf(text: string): string {
+  // Note: the reading that runs.
+  //@ ensures \result === lastSegment(text)
+  const angle = text.indexOf("<");
+  const generic = angle >= 0 ? text.slice(0, angle) : text;
+  const cut = trimText(generic);
+  const from = segmentStart(cut);
+  const last = trimText(cut.slice(from, cut.length));
+  return last.slice(0, 2) === "r#" ? last.slice(2, last.length) : last;
+}
+
+/** The last segments of the comma-separated entries of `text`, the empty ones left out, as entryNamesFrom reads them, in a loop. */
+export function entryNames(text: string): string[] {
+  //@ type i nat
+  // Note: the reading that runs.
+  //@ ensures \result === entryNamesFrom(text, 0, 0)
+  const names: string[] = [];
+  let start = 0;
+  let i = 0;
+  while (i < text.length) {
+    //@ invariant names.concat(entryNamesFrom(text, i, start)) === entryNamesFrom(text, 0, 0)
+    //@ decreases text.length - i
+    if (text.slice(i, i + 1) === ",") {
+      const name = lastSegmentOf(text.slice(start, i));
+      if (name !== "") names.push(name);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  const lastName = lastSegmentOf(text.slice(start, text.length));
+  if (lastName !== "") names.push(lastName);
+  return names;
+}
+
+/** The names the TRUSTED comment of a build-only attribute must mention, as buildOnlyNames reads them, in loops. */
+export function namesOf(payload: string, path: string): string[] {
+  // Note: the reading that runs.
+  //@ ensures \result === buildOnlyNames(payload, path)
+  const paren = payload.indexOf("(");
+  if (path === "derive" && paren >= 0 && paren < payload.length - 1 && payload.slice(payload.length - 1, payload.length) === ")") {
+    const derived = entryNames(payload.slice(paren + 1, payload.length - 1));
+    if (derived.length > 0) return derived;
+  }
+  if (path === "") return ["?"];
+  const last = lastSegmentOf(path);
+  return [last];
 }
 
 /**
@@ -564,13 +950,14 @@ export function spotUnusedNone(): string {
 // pdd_spot: the build-only head is read with spaces between its tokens, and the payload trimmed.
 //@ ensures \result === "x"
 export function spotBuildOnlyPayload(): string {
-  return buildOnlyOf("cfg_attr( not(verus_keep_ghost) , x )").payload;
+  const found = readBuildOnly("cfg_attr( not(verus_keep_ghost) , x )");
+  return found.payload;
 }
 
 // pdd_spot: a path written by its prelude path is the attribute itself.
 //@ ensures \result === "test"
 export function spotPreludePath(): string {
-  return attributePath("::std::prelude::v1::test");
+  return attributePathOf("::std::prelude::v1::test");
 }
 
 // pdd_spot: rustc's own path attribute is refused as built in.
@@ -594,7 +981,7 @@ export function spotBracketedCommaKept(): string {
 // pdd_spot: a derive names each trait it derives by its last segment, generics left out.
 //@ ensures \result.length === 2 && \result[0] === "B" && \result[1] === "C"
 export function spotDeriveNames(): string[] {
-  return buildOnlyNames("derive(a::B, C<T>)", "derive");
+  return namesOf("derive(a::B, C<T>)", "derive");
 }
 
 // pdd_spot: a TRUSTED comment that names the attribute takes it on trust.
@@ -613,4 +1000,46 @@ export function spotUnnamedNotTaken(): boolean {
 //@ ensures \result === false
 export function spotRefusedNotTaken(): boolean {
   return takenOnTrust("builtin", ["// TRUSTED: path"], ["path"]);
+}
+
+// pdd_spot: each of rustc's own attributes that can drop an item, give a module another file, or change what it links as is built in.
+//@ ensures \result === true
+export function spotEveryBuiltin(): boolean {
+  return isBuiltinAttribute("cfg") &&
+    isBuiltinAttribute("cfg_attr") &&
+    isBuiltinAttribute("path") &&
+    isBuiltinAttribute("test") &&
+    isBuiltinAttribute("bench") &&
+    isBuiltinAttribute("ignore") &&
+    isBuiltinAttribute("should_panic") &&
+    isBuiltinAttribute("automatically_derived") &&
+    isBuiltinAttribute("macro_export") &&
+    isBuiltinAttribute("proc_macro") &&
+    isBuiltinAttribute("proc_macro_derive") &&
+    isBuiltinAttribute("proc_macro_attribute") &&
+    isBuiltinAttribute("export_name") &&
+    isBuiltinAttribute("link_section") &&
+    isBuiltinAttribute("no_mangle") &&
+    isBuiltinAttribute("used") &&
+    isBuiltinAttribute("link") &&
+    isBuiltinAttribute("link_name") &&
+    isBuiltinAttribute("link_ordinal") &&
+    isBuiltinAttribute("repr") &&
+    isBuiltinAttribute("target_feature") &&
+    isBuiltinAttribute("global_allocator") &&
+    isBuiltinAttribute("panic_handler") &&
+    isBuiltinAttribute("instruction_set") &&
+    isBuiltinAttribute("naked") &&
+    isBuiltinAttribute("unsafe");
+}
+
+// pdd_spot: each linking attribute's name, standing alone, reads as that linking attribute.
+//@ ensures \result === true
+export function spotEveryLinkingName(): boolean {
+  return linkingNameAt("no_mangle", 0) === "no_mangle" &&
+    linkingNameAt("export_name", 0) === "export_name" &&
+    linkingNameAt("link_section", 0) === "link_section" &&
+    linkingNameAt("global_allocator", 0) === "global_allocator" &&
+    linkingNameAt("panic_handler", 0) === "panic_handler" &&
+    linkingNameAt("used", 0) === "used";
 }

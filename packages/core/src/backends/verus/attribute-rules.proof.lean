@@ -42,8 +42,32 @@ prove_correct firstLinkingName by
 prove_correct pathFrom by
   velvet_vcgen [pathFrom] with (expose_names; try finish)
 
+prove_correct readsAsPath by
+  velvet_vcgen [readsAsPath] with (expose_names; try finish)
+  all_goals
+    try intro hd
+    try simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at h_loop
+    try simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true', not_and, Bool.not_eq_false] at h_done_with
+    rw [← invariant_1 (by simp_all)]
+    clear invariant_1 invariant_2
+    conv_rhs => rw [Pure.pathFrom]
+    try dsimp only
+    split_ifs <;> (try simp_all [Bool.or_assoc]) <;> (try omega)
+
 prove_correct appliedFrom by
   velvet_vcgen [appliedFrom] with (expose_names; try finish)
+
+prove_correct isAppliedAttribute by
+  velvet_vcgen [isAppliedAttribute] with (expose_names; try finish)
+  all_goals
+    try intro hd
+    try simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at h_loop
+    try simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true', not_and, Bool.not_eq_false] at h_done_with
+    rw [← invariant_1 (by simp_all)]
+    clear invariant_1 invariant_2
+    conv_rhs => rw [Pure.appliedFrom]
+    try dsimp only
+    split_ifs <;> (try simp_all [Bool.or_assoc]) <;> (try omega)
 
 prove_correct linkingOf by
   velvet_vcgen [linkingOf] with (expose_names; try finish)
@@ -75,6 +99,86 @@ prove_correct preludeFrom by
 prove_correct attributePath by
   velvet_vcgen [attributePath] with (expose_names; try finish)
 
+set_option maxHeartbeats 4000000 in
+prove_correct cfgAttrHeadEnd by
+  velvet_vcgen [cfgAttrHeadEnd] with (expose_names; try finish)
+  all_goals
+    try intro hd
+    try simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at h_loop
+    try simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true', not_and, Bool.not_eq_false] at h_done_with
+    rw [← invariant_1 (by simp_all)]
+    clear invariant_1 invariant_2
+    conv_rhs => rw [Pure.cfgAttrHeadFrom]
+    try dsimp only
+    split_ifs <;> (try simp_all [Bool.or_assoc]) <;> (try omega)
+
+prove_correct trailingEndOf by
+  velvet_vcgen [trailingEndOf] with (expose_names; try finish)
+  all_goals
+    try intro hd
+    try simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at h_loop
+    try simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true', not_and, Bool.not_eq_false] at h_done_with
+    rw [← invariant_1 (by simp_all)]
+    clear invariant_1 invariant_2
+    conv_rhs => rw [Pure.trailingEnd]
+    try dsimp only
+    split_ifs <;> (try simp_all [Bool.or_assoc])
+
+prove_correct leadingEndOf by
+  velvet_vcgen [leadingEndOf] with (expose_names; try finish)
+  all_goals
+    try intro hd
+    try simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at h_loop
+    try simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true', not_and, Bool.not_eq_false] at h_done_with
+    rw [← invariant_1 (by simp_all)]
+    clear invariant_1 invariant_2
+    conv_rhs => rw [Pure.leadingEnd]
+    try dsimp only
+    split_ifs <;> (try simp_all [Bool.or_assoc]) <;> (try omega)
+
+prove_correct trimText by
+  velvet_vcgen [trimText] with (expose_names; try finish)
+  rw [Pure.trimmed]; simp_all
+
+prove_correct readBuildOnly by
+  velvet_vcgen [readBuildOnly] with (expose_names; try finish)
+  all_goals (rw [Pure.buildOnlyOf]; simp_all)
+  all_goals
+    intro h1 h2
+    rcases if_cond with (h | h) | h
+    · omega
+    · omega
+    · exact h
+
+prove_correct readPath by
+  velvet_vcgen [readPath] with (expose_names; try finish)
+  all_goals
+    try intro hd
+    try simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at h_loop
+    try simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true', not_and, Bool.not_eq_false] at h_done_with
+    rw [← invariant_1 (by simp_all)]
+    clear invariant_1 invariant_2
+    conv_rhs => rw [Pure.pathReadFrom]
+    try dsimp only
+    split_ifs <;> (try simp_all [Bool.or_assoc]) <;> (try omega)
+
+set_option maxHeartbeats 4000000 in
+prove_correct preludeEnd by
+  velvet_vcgen [preludeEnd] with (expose_names; try finish)
+  all_goals
+    try intro hd
+    try simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at h_loop
+    try simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true', not_and, Bool.not_eq_false] at h_done_with
+    rw [← invariant_1 (by simp_all)]
+    clear invariant_1 invariant_2
+    conv_rhs => rw [Pure.preludeFrom]
+    try dsimp only
+    split_ifs <;> (try simp_all [Bool.or_assoc]) <;> (try omega)
+
+prove_correct attributePathOf by
+  velvet_vcgen [attributePathOf] with (expose_names; try finish)
+  rw [Pure.attributePath]; simp_all
+
 prove_correct isBuiltinAttribute by
   velvet_vcgen [isBuiltinAttribute] with (expose_names; try finish)
 
@@ -97,6 +201,35 @@ prove_correct entryNamesFrom by
 
 prove_correct buildOnlyNames by
   velvet_vcgen [buildOnlyNames] with (expose_names; try finish)
+
+prove_correct segmentStart by
+  velvet_vcgen [segmentStart] with (expose_names; try finish)
+  all_goals
+    try intro hd
+    try simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at h_loop
+    try simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true', not_and, Bool.not_eq_false] at h_done_with
+    rw [← invariant_1]
+    clear invariant_1
+    conv_rhs => rw [Pure.segmentStartFrom]
+    try dsimp only
+    split_ifs <;> (try simp_all [Bool.or_assoc]) <;> (try omega)
+
+prove_correct lastSegmentOf by
+  velvet_vcgen [lastSegmentOf] with (expose_names; try finish)
+  rw [Pure.lastSegment]; simp_all
+
+prove_correct entryNames by
+  velvet_vcgen [entryNames] with (expose_names; try finish)
+  all_goals
+    rw [← invariant_1]
+    clear invariant_1
+    conv_rhs => rw [Pure.entryNamesFrom]
+    try dsimp only
+    split_ifs <;> (try simp_all [← Array.append_assoc]) <;> (try omega)
+
+prove_correct namesOf by
+  velvet_vcgen [namesOf] with (expose_names; try finish)
+  all_goals (rw [Pure.buildOnlyNames]; simp_all)
 
 prove_correct buildOnlyRefusal by
   velvet_vcgen [buildOnlyRefusal] with (expose_names; try finish)
@@ -230,11 +363,13 @@ prove_correct spotUnusedNone by
 
 prove_correct spotBuildOnlyPayload by
   velvet_vcgen [spotBuildOnlyPayload] with (expose_names; try finish)
-  simp (config := { decide := true }) [Pure.spotBuildOnlyPayload, Pure.buildOnlyOf, Pure.cfgAttrHeadFrom, Pure.trailingEnd, Pure.trimmed, Pure.leadingEnd, Pure.isSpaceChar]
+  rw [ensures_1]
+  simp (config := { decide := true }) [Pure.buildOnlyOf, Pure.cfgAttrHeadFrom, Pure.trailingEnd, Pure.trimmed, Pure.leadingEnd, Pure.isSpaceChar]
 
 prove_correct spotPreludePath by
   velvet_vcgen [spotPreludePath] with (expose_names; try finish)
-  simp (config := { decide := true }) [Pure.spotPreludePath, Pure.attributePath, Pure.pathReadFrom, Pure.preludeFrom, Pure.isIdentStart, Pure.isWordChar, Pure.isSpaceChar, Pure.isDigit]
+  rw [ensures_1]
+  simp (config := { decide := true }) [Pure.attributePath, Pure.pathReadFrom, Pure.preludeFrom, Pure.isIdentStart, Pure.isWordChar, Pure.isSpaceChar, Pure.isDigit]
 
 prove_correct spotPathRefused by
   velvet_vcgen [spotPathRefused] with (expose_names; try finish)
@@ -258,7 +393,9 @@ prove_correct spotBracketedCommaKept by
 
 prove_correct spotDeriveNames by
   velvet_vcgen [spotDeriveNames] with (expose_names; try finish)
-  all_goals simp (config := { decide := true }) [Pure.spotDeriveNames, Pure.buildOnlyNames, Pure.entryNamesFrom, Pure.lastSegment, Pure.trimmed, Pure.leadingEnd, Pure.trailingEnd, Pure.segmentStartFrom, Pure.isSpaceChar]
+  all_goals
+    rw [ensures_1]
+    simp (config := { decide := true }) [Pure.buildOnlyNames, Pure.entryNamesFrom, Pure.lastSegment, Pure.trimmed, Pure.leadingEnd, Pure.trailingEnd, Pure.segmentStartFrom, Pure.isSpaceChar]
 
 prove_correct spotNamedTaken by
   velvet_vcgen [spotNamedTaken] with (expose_names; try finish)
@@ -281,3 +418,10 @@ prove_correct spotUnnamedNotTaken by
 prove_correct spotRefusedNotTaken by
   velvet_vcgen [spotRefusedNotTaken] with (expose_names; try finish)
 
+prove_correct spotEveryBuiltin by
+  velvet_vcgen [spotEveryBuiltin] with (expose_names; try finish)
+  simp (config := { decide := true }) [Pure.spotEveryBuiltin, Pure.isBuiltinAttribute]
+
+prove_correct spotEveryLinkingName by
+  velvet_vcgen [spotEveryLinkingName] with (expose_names; try finish)
+  simp (config := { decide := true }) [Pure.spotEveryLinkingName, Pure.linkingNameAt, Pure.wordAt, Pure.isWordChar]

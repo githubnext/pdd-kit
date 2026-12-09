@@ -2,18 +2,32 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  appliedFrom,
   attributePath,
   buildOnlyNames,
   buildOnlyOf,
   buildOnlyRefusal,
+  cfgAttrHeadEnd,
+  cfgAttrHeadFrom,
+  entryNames,
+  entryNamesFrom,
   firstLinkingName,
+  isAppliedAttribute,
   lastSegment,
+  lastSegmentOf,
   linkingNameAt,
   linkingOf,
   mentions,
+  namesOf,
+  pathFrom,
+  attributePathOf,
   plainAttribute,
   plainPrefix,
+  readBuildOnly,
+  readsAsPath,
   takenOnTrust,
+  trimText,
+  trimmed,
 } from "../src/backends/verus/attribute-rules.ts";
 
 // The proofs of attribute-rules.ts read strings as Unicode characters, and Node reads them as UTF-16 code units. The
@@ -37,6 +51,13 @@ const attributes = [
   "cfg_attr(not(verus_keep_ghost), derive())", "cfg_attr(not(verus_keep_ghost), x(a, b))", "cfg_attr(not(verus_keep_ghost), x) )",
 ];
 const samples = [...texts, ...attributes, ...attributes.map(text => `cfg_attr(not(verus_keep_ghost), ${text})`)];
+// Valid attributes as long as a comment inside one can make them: comments are masked to spaces, so each is mostly spaces.
+const gap = " ".repeat(200_000);
+const longAttributes = [
+  `${gap}no_mangle`, `unsafe${gap}(${gap}r#no_mangle${gap})`, `cfg_attr(all(),${gap}used)`, `doc${gap}= "x"`,
+  `cfg_attr(${gap}not(verus_keep_ghost)${gap},${gap}derive(${gap}serde::Deserialize${gap},${gap}Clone<T>${gap})${gap})${gap}`,
+  `cfg_attr(not(verus_keep_ghost), core${gap}::${gap}prelude${gap}::${gap}v1${gap}::${gap}test)`, `${"a::".repeat(50_000)}b`,
+];
 
 // The rules as justify.ts read them with regular expressions before they moved here.
 const oldPlain = (inner: string) => inner.replace(/(?<![A-Za-z0-9_])r#(?=[A-Za-z_])/g, "");
@@ -98,17 +119,17 @@ test("the attribute rules agree with the regular expressions they replaced, astr
     assert.equal(found.how, old.how, JSON.stringify(text));
     assert.equal(found.name, old.name, JSON.stringify(text));
     assert.equal(firstLinkingName(plain) !== "", oldLinkingName.test(plain), JSON.stringify(text));
-    assert.equal(lastSegment(text), oldLastSegment(text), JSON.stringify(text));
+    assert.equal(lastSegmentOf(text), oldLastSegment(text), JSON.stringify(text));
     for (const onItem of [true, false]) {
-      const listed = buildOnlyOf(plain);
+      const listed = readBuildOnly(plain);
       const reference = oldBuildOnly(text, onItem);
       assert.equal(listed.listed, reference !== undefined, JSON.stringify(text));
       if (reference === undefined) continue;
       assert.equal(listed.payload, reference.payload, JSON.stringify(text));
-      const path = attributePath(listed.payload);
+      const path = attributePathOf(listed.payload);
       assert.equal(path, reference.path, JSON.stringify(text));
       assert.equal(buildOnlyRefusal(listed.payload, path, onItem), reference.refusal, JSON.stringify(text));
-      assert.deepEqual(buildOnlyNames(listed.payload, path), reference.names, JSON.stringify(text));
+      assert.deepEqual(namesOf(listed.payload, path), reference.names, JSON.stringify(text));
     }
   }
 });
@@ -147,4 +168,40 @@ test("mentions and takenOnTrust agree with the whole-word regular expression, as
       assert.equal(takenOnTrust(refusal, group, wanted), refusal === "" && group.some(comment => wanted.every(name => oldMentions(comment, name))), JSON.stringify([group, wanted]));
     }
   }
+});
+
+test("each loop the rules run reads as the definition its contract names", () => {
+  for (const text of samples) {
+    assert.equal(readsAsPath(text), pathFrom(text, 0, 0), JSON.stringify(text));
+    assert.equal(isAppliedAttribute(text, "used"), appliedFrom(text, 0, 0, "used"), JSON.stringify(text));
+    assert.equal(cfgAttrHeadEnd(text), cfgAttrHeadFrom(text, 0, 0), JSON.stringify(text));
+    assert.equal(trimText(text), trimmed(text), JSON.stringify(text));
+    assert.deepEqual(readBuildOnly(text), buildOnlyOf(text), JSON.stringify(text));
+    assert.equal(attributePathOf(text), attributePath(text), JSON.stringify(text));
+    assert.equal(lastSegmentOf(text), lastSegment(text), JSON.stringify(text));
+    assert.deepEqual(entryNames(text), entryNamesFrom(text, 0, 0), JSON.stringify(text));
+    assert.deepEqual(namesOf(text, "derive"), buildOnlyNames(text, "derive"), JSON.stringify(text));
+  }
+});
+
+test("an attribute hundreds of thousands of characters long is read as the regular expressions read it, without running out of stack", () => {
+  for (const text of longAttributes) {
+    const plain = plainAttribute(text);
+    assert.equal(plain, oldPlain(text));
+    const found = linkingOf(text);
+    const old = oldLinkingOf(text);
+    assert.equal(found.how, old.how);
+    assert.equal(found.name, old.name);
+    assert.equal(lastSegmentOf(text), oldLastSegment(text));
+    const listed = readBuildOnly(plain);
+    const reference = oldBuildOnly(text, true);
+    assert.equal(listed.listed, reference !== undefined);
+    if (reference === undefined) continue;
+    assert.equal(listed.payload, reference.payload);
+    const path = attributePathOf(listed.payload);
+    assert.equal(path, reference.path);
+    assert.equal(buildOnlyRefusal(listed.payload, path, true), reference.refusal);
+    assert.deepEqual(namesOf(listed.payload, path), reference.names);
+  }
+  assert.equal(mentions(`// TRUSTED: ${gap}component`, "component"), true);
 });

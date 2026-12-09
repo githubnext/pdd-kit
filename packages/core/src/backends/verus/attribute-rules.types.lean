@@ -306,13 +306,10 @@ def buildOnlyNames (payload : String) (path : String) : Array String :=
   else
     #[if path = "" then "?" else lastSegment path]
 
-def spotBuildOnlyPayload  : String :=
-  (buildOnlyOf "cfg_attr( not(verus_keep_ghost) , x )").payload
+def spotEveryBuiltin  : Bool :=
+  isBuiltinAttribute "cfg" ∧ isBuiltinAttribute "cfg_attr" ∧ isBuiltinAttribute "path" ∧ isBuiltinAttribute "test" ∧ isBuiltinAttribute "bench" ∧ isBuiltinAttribute "ignore" ∧ isBuiltinAttribute "should_panic" ∧ isBuiltinAttribute "automatically_derived" ∧ isBuiltinAttribute "macro_export" ∧ isBuiltinAttribute "proc_macro" ∧ isBuiltinAttribute "proc_macro_derive" ∧ isBuiltinAttribute "proc_macro_attribute" ∧ isBuiltinAttribute "export_name" ∧ isBuiltinAttribute "link_section" ∧ isBuiltinAttribute "no_mangle" ∧ isBuiltinAttribute "used" ∧ isBuiltinAttribute "link" ∧ isBuiltinAttribute "link_name" ∧ isBuiltinAttribute "link_ordinal" ∧ isBuiltinAttribute "repr" ∧ isBuiltinAttribute "target_feature" ∧ isBuiltinAttribute "global_allocator" ∧ isBuiltinAttribute "panic_handler" ∧ isBuiltinAttribute "instruction_set" ∧ isBuiltinAttribute "naked" ∧ isBuiltinAttribute "unsafe"
 
-def spotPreludePath  : String :=
-  attributePath "::std::prelude::v1::test"
-
-def spotDeriveNames  : Array String :=
-  buildOnlyNames "derive(a::B, C<T>)" "derive"
+def spotEveryLinkingName  : Bool :=
+  linkingNameAt "no_mangle" 0 = "no_mangle" ∧ linkingNameAt "export_name" 0 = "export_name" ∧ linkingNameAt "link_section" 0 = "link_section" ∧ linkingNameAt "global_allocator" 0 = "global_allocator" ∧ linkingNameAt "panic_handler" 0 = "panic_handler" ∧ linkingNameAt "used" 0 = "used"
 
 end Pure

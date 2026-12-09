@@ -84,10 +84,100 @@ method pathFrom (text : String) (i : Nat) (state : Int) returns (res : Bool)
   do
     return Pure.pathFrom text i state
 
+method readsAsPath (text : String) returns (res : Bool)
+  ensures ensures_1: (res = Pure.pathFrom text 0 0 : Prop)
+  do
+    let mut i : Nat := 0
+    let mut state : Int := 0
+    let mut done : Bool := false
+    let mut answer : Bool := false
+    while i < text.length && !(done)
+      invariant invariant_1: (¬(done) → Pure.pathFrom text i state = Pure.pathFrom text 0 0 : Prop)
+      invariant invariant_2: (done → answer = Pure.pathFrom text 0 0 : Prop)
+      decreasing text.length - i
+    do
+      let c := JSString.slice text i (i + 1)
+      if state = 0 || state = 1 then
+        let _t1 ← isSpaceChar c
+        if _t1 then
+          i := i + 1
+        else if state = 0 && JSString.slice text i (i + 2) = "::" then
+          state := 1
+          i := i + 2
+        else
+          let _t2 ← isIdentStart c
+          if _t2 then
+            state := 2
+            i := i + 1
+          else
+            answer := false
+            done := true
+            i := text.length
+      else
+        let _t3 ← isWordChar c
+        if state = 2 && _t3 then
+          i := i + 1
+        else
+          let _t4 ← isSpaceChar c
+          if _t4 then
+            state := 3
+            i := i + 1
+          else if JSString.slice text i (i + 2) = "::" then
+            state := 1
+            i := i + 2
+          else
+            answer := c = "=" || c = "(" || c = "[" || c = "{"
+            done := true
+            i := text.length
+    if !(done) then
+      answer := state = 2 || state = 3
+    return answer
+
 method appliedFrom (text : String) (i : Nat) (state : Int) (name : String) returns (res : Bool)
   ensures ensures_1: (res = Pure.appliedFrom text i state name : Prop)
   do
     return Pure.appliedFrom text i state name
+
+method isAppliedAttribute (text : String) (name : String) returns (res : Bool)
+  ensures ensures_1: (res = Pure.appliedFrom text 0 0 name : Prop)
+  do
+    let mut i : Nat := 0
+    let mut state : Int := 0
+    let mut done : Bool := false
+    let mut answer : Bool := false
+    while i < text.length && !(done)
+      invariant invariant_1: (¬(done) → Pure.appliedFrom text i state name = Pure.appliedFrom text 0 0 name : Prop)
+      invariant invariant_2: (done → answer = Pure.appliedFrom text 0 0 name : Prop)
+      decreasing text.length - i
+    do
+      let c := JSString.slice text i (i + 1)
+      let _t5 ← isSpaceChar c
+      if _t5 then
+        i := i + 1
+      else if state = 1 && c = "(" then
+        state := 2
+        i := i + 1
+      else
+        if state = 1 then
+          answer := false
+          done := true
+          i := text.length
+        else
+          let _t6 ← wordAt text i name
+          if _t6 then
+            answer := true
+            done := true
+            i := text.length
+          else if state = 0 && JSString.slice text i (i + 6) = "unsafe" then
+            state := 1
+            i := i + 6
+          else
+            answer := false
+            done := true
+            i := text.length
+    if !(done) then
+      answer := false
+    return answer
 
 method linkingOf (text : String) returns (res : Linking)
   ensures ensures_1: (res.how = "none" → JSString.indexOf (Pure.plainPrefix text text.length) "$" < 0 ∧ (∀ j : Nat, j < (Pure.plainPrefix text text.length).length → Pure.linkingNameAt (Pure.plainPrefix text text.length) j = "") : Prop)
@@ -96,17 +186,19 @@ method linkingOf (text : String) returns (res : Linking)
   ensures ensures_4: (res.how = "applied" ∨ res.how = "conditional" → res.name ≠ "" ∧ (∃ j : Nat, j < (Pure.plainPrefix text text.length).length ∧ Pure.linkingNameAt (Pure.plainPrefix text text.length) j = res.name) : Prop)
   ensures ensures_5: (res.how = "applied" ↔ res.how ≠ "unread" ∧ res.name ≠ "" ∧ Pure.appliedFrom (Pure.plainPrefix text text.length) 0 0 res.name : Prop)
   do
-    let _t1 ← plainAttribute text
-    let plain := _t1
-    let _t2 ← pathFrom plain 0 0
-    if JSString.indexOf plain "$" ≥ 0 || !(_t2) then
+    let _t7 ← plainAttribute text
+    let plain := _t7
+    let _t8 ← readsAsPath plain
+    let readable := _t8
+    if JSString.indexOf plain "$" ≥ 0 || !(readable) then
       return { how := "unread", name := "" }
-    let _t3 ← firstLinkingName plain
-    let name := _t3
+    let _t9 ← firstLinkingName plain
+    let name := _t9
     if name = "" then
       return { how := "none", name := "" }
-    let _t4 ← appliedFrom plain 0 0 name
-    return { how := if _t4 then "applied" else "conditional", name := name }
+    let _t10 ← isAppliedAttribute plain name
+    let applied := _t10
+    return { how := if applied then "applied" else "conditional", name := name }
 
 method cfgAttrHeadFrom (text : String) (i : Nat) (state : Int) returns (res : Int)
   ensures ensures_1: (res = Pure.cfgAttrHeadFrom text i state : Prop)
@@ -152,6 +244,237 @@ method attributePath (payload : String) returns (res : String)
   ensures ensures_1: (res = Pure.attributePath payload : Prop)
   do
     return Pure.attributePath payload
+
+method cfgAttrHeadEnd (text : String) returns (res : Int)
+  ensures ensures_1: (res = Pure.cfgAttrHeadFrom text 0 0 : Prop)
+  do
+    let mut i : Nat := 0
+    let mut state : Int := 0
+    let mut done : Bool := false
+    let mut answer : Int := 0 - 1
+    while i < text.length && !(done)
+      invariant invariant_1: (¬(done) → Pure.cfgAttrHeadFrom text i state = Pure.cfgAttrHeadFrom text 0 0 : Prop)
+      invariant invariant_2: (done → answer = Pure.cfgAttrHeadFrom text 0 0 : Prop)
+      decreasing text.length - i
+    do
+      let c := JSString.slice text i (i + 1)
+      let _t11 ← isSpaceChar c
+      if _t11 then
+        i := i + 1
+      else if state = 0 && JSString.slice text i (i + 8) = "cfg_attr" then
+        state := 1
+        i := i + 8
+      else
+        if (state = 1 || state = 3) && c = "(" then
+          state := state + 1
+          i := i + 1
+        else if state = 2 && JSString.slice text i (i + 3) = "not" then
+          state := 3
+          i := i + 3
+        else
+          if state = 4 && JSString.slice text i (i + 16) = "verus_keep_ghost" then
+            state := 5
+            i := i + 16
+          else if state = 5 && c = ")" then
+            state := 6
+            i := i + 1
+          else
+            if state = 6 && c = "," then
+              answer := i + 1
+              done := true
+              i := text.length
+            else
+              answer := 0 - 1
+              done := true
+              i := text.length
+    if !(done) then
+      answer := 0 - 1
+    return answer
+
+method trailingEndOf (text : String) (n : Nat) returns (res : Int)
+  ensures ensures_1: (res = Pure.trailingEnd text n : Prop)
+  do
+    let mut k : Nat := n
+    let mut done : Bool := false
+    let mut answer : Int := 0
+    while k > 0 && !(done)
+      invariant invariant_1: (¬(done) → Pure.trailingEnd text k = Pure.trailingEnd text n : Prop)
+      invariant invariant_2: (done → answer = Pure.trailingEnd text n : Prop)
+      decreasing k
+    do
+      let _t12 ← isSpaceChar (JSString.slice text (k - 1) k)
+      if _t12 then
+        k := k - 1
+      else
+        answer := k
+        done := true
+        k := 0
+    if !(done) then
+      answer := 0
+    return answer
+
+method leadingEndOf (text : String) (i : Nat) returns (res : Int)
+  ensures ensures_1: (res = Pure.leadingEnd text i : Prop)
+  do
+    let mut k : Nat := i
+    let mut done : Bool := false
+    let mut answer : Int := 0
+    while k < text.length && !(done)
+      invariant invariant_1: (¬(done) → Pure.leadingEnd text k = Pure.leadingEnd text i : Prop)
+      invariant invariant_2: (done → answer = Pure.leadingEnd text i : Prop)
+      decreasing text.length - k
+    do
+      let _t13 ← isSpaceChar (JSString.slice text k (k + 1))
+      if _t13 then
+        k := k + 1
+      else
+        answer := k
+        done := true
+        k := text.length
+    if !(done) then
+      answer := k
+    return answer
+
+method trimText (text : String) returns (res : String)
+  ensures ensures_1: (res = Pure.trimmed text : Prop)
+  do
+    let _t14 ← leadingEndOf text 0
+    let «from» := _t14
+    let _t15 ← trailingEndOf text text.length
+    let «to» := _t15
+    return JSString.slice text «from» «to»
+
+method readBuildOnly (text : String) returns (res : BuildOnly)
+  ensures ensures_1: (res = Pure.buildOnlyOf text : Prop)
+  do
+    let _t16 ← cfgAttrHeadEnd text
+    let head := _t16
+    let _t17 ← trailingEndOf text text.length
+    let close := _t17
+    if head < 0 || close - 1 < head || JSString.slice text (close - 1) close ≠ ")" then
+      return { listed := false, payload := "" }
+    let _t18 ← trimText (JSString.slice text head (close - 1))
+    let payload := _t18
+    return { listed := true, payload := payload }
+
+method readPath (text : String) returns (res : String)
+  ensures ensures_1: (res = Pure.pathReadFrom text 0 0 "" : Prop)
+  do
+    let mut i : Nat := 0
+    let mut state : Int := 0
+    let mut acc : String := ""
+    let mut done : Bool := false
+    let mut answer : String := ""
+    while i < text.length && !(done)
+      invariant invariant_1: (¬(done) → Pure.pathReadFrom text i state acc = Pure.pathReadFrom text 0 0 "" : Prop)
+      invariant invariant_2: (done → answer = Pure.pathReadFrom text 0 0 "" : Prop)
+      decreasing text.length - i
+    do
+      let c := JSString.slice text i (i + 1)
+      if state = 0 && JSString.slice text i (i + 2) = "::" then
+        state := 1
+        acc := "::"
+        i := i + 2
+      else if state ≤ 1 then
+        let _t19 ← isIdentStart c
+        if _t19 then
+          state := 2
+          acc := acc ++ c
+          i := i + 1
+        else
+          answer := ""
+          done := true
+          i := text.length
+      else
+        let _t20 ← isWordChar c
+        if state = 2 && _t20 then
+          acc := acc ++ c
+          i := i + 1
+        else if state = 4 then
+          let _t21 ← isSpaceChar c
+          if _t21 then
+            i := i + 1
+          else
+            let _t22 ← isIdentStart c
+            if _t22 then
+              state := 2
+              acc := acc ++ "::" ++ c
+              i := i + 1
+            else
+              answer := acc
+              done := true
+              i := text.length
+        else
+          let _t23 ← isSpaceChar c
+          if _t23 then
+            state := 3
+            i := i + 1
+          else if JSString.slice text i (i + 2) = "::" then
+            state := 4
+            i := i + 2
+          else
+            answer := acc
+            done := true
+            i := text.length
+    if !(done) then
+      answer := if state ≥ 2 then acc else ""
+    return answer
+
+method preludeEnd (path : String) returns (res : Int)
+  ensures ensures_1: (res = Pure.preludeFrom path 0 0 : Prop)
+  do
+    let mut i : Nat := 0
+    let mut state : Int := 0
+    let mut done : Bool := false
+    let mut answer : Int := 0
+    while i < path.length && !(done)
+      invariant invariant_1: (¬(done) → Pure.preludeFrom path i state = Pure.preludeFrom path 0 0 : Prop)
+      invariant invariant_2: (done → answer = Pure.preludeFrom path 0 0 : Prop)
+      decreasing path.length - i
+    do
+      if state = 0 && JSString.slice path i (i + 2) = "::" then
+        state := 1
+        i := i + 2
+      else if state ≤ 1 && JSString.slice path i (i + 15) = "core::prelude::" then
+        state := 2
+        i := i + 15
+      else
+        if state ≤ 1 && JSString.slice path i (i + 14) = "std::prelude::" then
+          state := 2
+          i := i + 14
+        else if state = 2 && JSString.slice path i (i + 4) = "v1::" then
+          answer := i + 4
+          done := true
+          i := path.length
+        else
+          let _t24 ← isDigit (JSString.slice path (i + 5) (i + 6))
+          if state = 2 && JSString.slice path i (i + 5) = "rust_" && _t24 then
+            state := 3
+            i := i + 6
+          else
+            let _t25 ← isDigit (JSString.slice path i (i + 1))
+            if state = 3 && _t25 then
+              i := i + 1
+            else if state = 3 && JSString.slice path i (i + 2) = "::" then
+              answer := i + 2
+              done := true
+              i := path.length
+            else
+              answer := 0
+              done := true
+              i := path.length
+    if !(done) then
+      answer := 0
+    return answer
+
+method attributePathOf (payload : String) returns (res : String)
+  ensures ensures_1: (res = Pure.attributePath payload : Prop)
+  do
+    let _t26 ← readPath payload
+    let path := _t26
+    let _t27 ← preludeEnd path
+    let «from» := _t27
+    return JSString.slice path «from» path.length
 
 method isBuiltinAttribute (path : String) returns (res : Bool)
   ensures ensures_1: (res = Pure.isBuiltinAttribute path : Prop)
@@ -205,17 +528,84 @@ method buildOnlyNames (payload : String) (path : String) returns (res : Array St
   do
     return Pure.buildOnlyNames payload path
 
+method segmentStart (text : String) returns (res : Int)
+  ensures ensures_1: (res = Pure.segmentStartFrom text 0 0 : Prop)
+  do
+    let mut i : Nat := 0
+    let mut start : Int := 0
+    while i < text.length
+      invariant invariant_1: (Pure.segmentStartFrom text i start = Pure.segmentStartFrom text 0 0 : Prop)
+      decreasing text.length - i
+    do
+      if JSString.slice text i (i + 2) = "::" then
+        start := i + 2
+        i := i + 2
+      else
+        i := i + 1
+    return start
+
+method lastSegmentOf (text : String) returns (res : String)
+  ensures ensures_1: (res = Pure.lastSegment text : Prop)
+  do
+    let angle := JSString.indexOf text "<"
+    let generic := if angle ≥ 0 then JSString.slice text 0 angle else text
+    let _t28 ← trimText generic
+    let cut := _t28
+    let _t29 ← segmentStart cut
+    let «from» := _t29
+    let _t30 ← trimText (JSString.slice cut «from» cut.length)
+    let last := _t30
+    return if JSString.slice last 0 2 = "r#" then JSString.slice last 2 last.length else last
+
+method entryNames (text : String) returns (res : Array String)
+  ensures ensures_1: (res = Pure.entryNamesFrom text 0 0 : Prop)
+  do
+    let mut names : Array String := #[]
+    let mut start : Int := 0
+    let mut i : Nat := 0
+    while i < text.length
+      invariant invariant_1: (names ++ Pure.entryNamesFrom text i start = Pure.entryNamesFrom text 0 0 : Prop)
+      decreasing text.length - i
+    do
+      if JSString.slice text i (i + 1) = "," then
+        let _t31 ← lastSegmentOf (JSString.slice text start i)
+        let name := _t31
+        if name ≠ "" then
+          names := Array.push names name
+        start := i + 1
+      i := i + 1
+    let _t32 ← lastSegmentOf (JSString.slice text start text.length)
+    let lastName := _t32
+    if lastName ≠ "" then
+      names := Array.push names lastName
+    return names
+
+method namesOf (payload : String) (path : String) returns (res : Array String)
+  ensures ensures_1: (res = Pure.buildOnlyNames payload path : Prop)
+  do
+    let paren := JSString.indexOf payload "("
+    if path = "derive" && paren ≥ 0 && paren < payload.length - 1 && JSString.slice payload (payload.length - 1) payload.length = ")" then
+      let _t33 ← entryNames (JSString.slice payload (paren + 1) (payload.length - 1))
+      let mut derived : Array String := _t33
+      if derived.size > 0 then
+        return derived
+    if path = "" then
+      return #["?"]
+    let _t34 ← lastSegmentOf path
+    let last := _t34
+    return #[last]
+
 method buildOnlyRefusal (payload : String) (path : String) (onItem : Bool) returns (res : String)
   ensures ensures_1: (res = "" ↔ ¬(∃ j : Nat, j < payload.length ∧ JSString.slice payload j (j + 1) = "," ∧ Pure.depthAfter payload j = 0) ∧ payload ≠ "" ∧ path ≠ "" ∧ ¬(Pure.isBuiltinAttribute path) ∧ onItem : Prop)
   ensures ensures_2: (res = "several" ↔ (∃ j : Nat, j < payload.length ∧ JSString.slice payload j (j + 1) = "," ∧ Pure.depthAfter payload j = 0) ∨ payload = "" ∨ path = "" : Prop)
   ensures ensures_3: (res = "builtin" ↔ ¬(∃ j : Nat, j < payload.length ∧ JSString.slice payload j (j + 1) = "," ∧ Pure.depthAfter payload j = 0) ∧ payload ≠ "" ∧ path ≠ "" ∧ Pure.isBuiltinAttribute path : Prop)
   ensures ensures_4: (res = "statement" ↔ ¬(∃ j : Nat, j < payload.length ∧ JSString.slice payload j (j + 1) = "," ∧ Pure.depthAfter payload j = 0) ∧ payload ≠ "" ∧ path ≠ "" ∧ ¬(Pure.isBuiltinAttribute path) ∧ ¬(onItem) : Prop)
   do
-    let _t5 ← hasTopLevelComma payload
-    if _t5 || payload = "" || path = "" then
+    let _t35 ← hasTopLevelComma payload
+    if _t35 || payload = "" || path = "" then
       return "several"
-    let _t6 ← isBuiltinAttribute path
-    if _t6 then
+    let _t36 ← isBuiltinAttribute path
+    if _t36 then
       return "builtin"
     if !(onItem) then
       return "statement"
@@ -231,8 +621,8 @@ method mentions (text : String) (name : String) returns (res : Bool)
       invariant invariant_2: (found ↔ (∃ j : Nat, j < i ∧ Pure.wordAt text j name) : Prop)
       decreasing text.length + 1 - i
     do
-      let _t7 ← wordAt text i name
-      if _t7 then
+      let _t37 ← wordAt text i name
+      if _t37 then
         found := true
       i := i + 1
     return found
@@ -247,8 +637,8 @@ method mentionsAll (comment : String) (names : Array String) returns (res : Bool
       invariant invariant_2: (all ↔ (∀ j : Nat, j < k → ∃ i : Nat, i ≤ comment.length ∧ Pure.wordAt comment i names[j]!) : Prop)
       decreasing names.size - k
     do
-      let _t8 ← mentions comment names[k]!
-      if !(_t8) then
+      let _t38 ← mentions comment names[k]!
+      if !(_t38) then
         all := false
       k := k + 1
     return all
@@ -265,8 +655,8 @@ method takenOnTrust (refusal : String) (comments : Array String) (names : Array 
       invariant invariant_2: (any ↔ (∃ c : Nat, c < k ∧ (∀ j : Nat, j < names.size → ∃ i : Nat, i ≤ (comments[c]!).length ∧ Pure.wordAt comments[c]! i names[j]!)) : Prop)
       decreasing comments.size - k
     do
-      let _t9 ← mentionsAll comments[k]! names
-      if _t9 then
+      let _t39 ← mentionsAll comments[k]! names
+      if _t39 then
         any := true
       k := k + 1
     return any
@@ -274,99 +664,113 @@ method takenOnTrust (refusal : String) (comments : Array String) (names : Array 
 method spotRawIdentifierPlain  returns (res : String)
   ensures ensures_1: (res = "cfg(a)" : Prop)
   do
-    let _t10 ← plainAttribute "r#cfg(a)"
-    return _t10
+    let _t40 ← plainAttribute "r#cfg(a)"
+    return _t40
 
 method spotRawAfterWordKept  returns (res : String)
   ensures ensures_1: (res = "br#x" : Prop)
   do
-    let _t11 ← plainAttribute "br#x"
-    return _t11
+    let _t41 ← plainAttribute "br#x"
+    return _t41
 
 method spotRawUsedApplied  returns (res : String)
   ensures ensures_1: (res = "applied" : Prop)
   do
-    let _t12 ← linkingOf "r#used"
-    let found := _t12
+    let _t42 ← linkingOf "r#used"
+    let found := _t42
     return found.how
 
 method spotUnsafeUsedApplied  returns (res : String)
   ensures ensures_1: (res = "applied" : Prop)
   do
-    let _t13 ← linkingOf "unsafe(used)"
-    let found := _t13
+    let _t43 ← linkingOf "unsafe(used)"
+    let found := _t43
     return found.how
 
 method spotCfgAttrUsedConditional  returns (res : String)
   ensures ensures_1: (res = "conditional" : Prop)
   do
-    let _t14 ← linkingOf "cfg_attr(a,used)"
-    let found := _t14
+    let _t44 ← linkingOf "cfg_attr(a,used)"
+    let found := _t44
     return found.how
 
 method spotMacroVariableUnread  returns (res : String)
   ensures ensures_1: (res = "unread" : Prop)
   do
-    let _t15 ← linkingOf "$a"
-    let found := _t15
+    let _t45 ← linkingOf "$a"
+    let found := _t45
     return found.how
 
 method spotUnusedNone  returns (res : String)
   ensures ensures_1: (res = "none" : Prop)
   do
-    let _t16 ← linkingOf "unused"
-    let found := _t16
+    let _t46 ← linkingOf "unused"
+    let found := _t46
     return found.how
 
 method spotBuildOnlyPayload  returns (res : String)
   ensures ensures_1: (res = "x" : Prop)
   do
-    return Pure.spotBuildOnlyPayload 
+    let _t47 ← readBuildOnly "cfg_attr( not(verus_keep_ghost) , x )"
+    let found := _t47
+    return found.payload
 
 method spotPreludePath  returns (res : String)
   ensures ensures_1: (res = "test" : Prop)
   do
-    return Pure.spotPreludePath 
+    let _t48 ← attributePathOf "::std::prelude::v1::test"
+    return _t48
 
 method spotPathRefused  returns (res : String)
   ensures ensures_1: (res = "builtin" : Prop)
   do
-    let _t17 ← buildOnlyRefusal "path = x" "path" true
-    return _t17
+    let _t49 ← buildOnlyRefusal "path = x" "path" true
+    return _t49
 
 method spotTwoAttributesRefused  returns (res : String)
   ensures ensures_1: (res = "several" : Prop)
   do
-    let _t18 ← buildOnlyRefusal "a, b" "a" true
-    return _t18
+    let _t50 ← buildOnlyRefusal "a, b" "a" true
+    return _t50
 
 method spotBracketedCommaKept  returns (res : String)
   ensures ensures_1: (res = "" : Prop)
   do
-    let _t19 ← buildOnlyRefusal "x(a, b)" "x" true
-    return _t19
+    let _t51 ← buildOnlyRefusal "x(a, b)" "x" true
+    return _t51
 
 method spotDeriveNames  returns (res : Array String)
   ensures ensures_1: (res.size = 2 : Prop)
   ensures ensures_2: (res[0]! = "B" : Prop)
   ensures ensures_3: (res[1]! = "C" : Prop)
   do
-    return Pure.spotDeriveNames 
+    let _t52 ← namesOf "derive(a::B, C<T>)" "derive"
+    return _t52
 
 method spotNamedTaken  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    let _t20 ← takenOnTrust "" #["// TRUSTED: x"] #["x"]
-    return _t20
+    let _t53 ← takenOnTrust "" #["// TRUSTED: x"] #["x"]
+    return _t53
 
 method spotUnnamedNotTaken  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    let _t21 ← takenOnTrust "" #["// TRUSTED: r"] #["path"]
-    return _t21
+    let _t54 ← takenOnTrust "" #["// TRUSTED: r"] #["path"]
+    return _t54
 
 method spotRefusedNotTaken  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    let _t22 ← takenOnTrust "builtin" #["// TRUSTED: path"] #["path"]
-    return _t22
+    let _t55 ← takenOnTrust "builtin" #["// TRUSTED: path"] #["path"]
+    return _t55
+
+method spotEveryBuiltin  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotEveryBuiltin 
+
+method spotEveryLinkingName  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotEveryLinkingName 
