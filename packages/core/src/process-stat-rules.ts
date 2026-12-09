@@ -6,6 +6,11 @@
  * fields are counted after the last `)`: the group is the third run of characters other than white space after it. The
  * pure functions below are the specification, and run only in this file's proofs and tests; `statGroupId` is the reader
  * pdd-kit runs, a set of loops.
+ *
+ * The proof covers the whole answer `statGroupId` gives for a text, not the fields it skips: it doesn't check that the
+ * state or the parent is well formed. It counts Unicode characters where Node counts UTF-16 code units, so an index
+ * means something else in each and only the answer carries over. A text with an unpaired surrogate has no value in the
+ * proof, and is checked in Node only, by `test/process-stat-rules-domain.test.ts`.
  */
 
 /** Whether `c` is one of the 25 characters JavaScript's `\s` and `trimStart` count as white space. */
@@ -202,7 +207,7 @@ function groupFromDigits(text: string, i: number, j: number): number {
 
 /** The process group the text of `/proc/self/stat` names, from 1 to 2147483647, or 0 when it names none. */
 export function statGroupId(stat: string): number {
-  // The stat reader takes the process group from the third field after the last closing parenthesis, so a command name with spaces or parentheses can't shift it
+  // The stat reader takes the third field after the last closing parenthesis and returns 0 unless it is ASCII digits that spell a number from 1 to 2147483647
   //@ ensures \result === statGroupOf(stat)
   const close = lastParenEnd(stat);
   if (close === 0) return 0;
@@ -243,6 +248,12 @@ export function spotTabSeparator(): number {
 //@ ensures \result === 7
 export function spotLeadingZeros(): number {
   return statGroupId("4 (x) S 1 007 0");
+}
+
+// pdd_spot: a group field that starts with digits but holds a letter names no group.
+//@ ensures \result === 0
+export function spotDigitsThenLetter(): number {
+  return statGroupId("4 (x) S 1 5x 0");
 }
 
 // pdd_spot: 2147483647, the largest signed 32-bit PID, is a group.

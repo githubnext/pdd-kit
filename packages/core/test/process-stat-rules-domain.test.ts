@@ -25,7 +25,7 @@ const units = Array.from({ length: 0x10000 }, (_, unit) => String.fromCharCode(u
 const spaces = units.filter(unit => /\s/.test(unit));
 const astral = ["\u{1F600}", "\u{10000}", "\u{10FFFF}", "\u{1D7CE}"];
 const lone = ["\uD800", "\uDBFF", "\uDC00", "\uDFFF", "\uDC00\uD800"];
-const pieces = [")", "(", "0", "1", "9", "00", "007", "2147483647", "2147483648", "4294967296", "99999999999999999999", "-1", "+1", "a", "S", "é", ...astral, ...lone, ...spaces];
+const pieces = [")", "(", "0", "1", "9", "00", "007", "2147483647", "2147483648", "4294967296", "99999999999999999999", "-1", "+1", "a", "S", "é", "\u0085", ...astral, ...lone, ...spaces];
 const wellFormed = [...pieces.filter(piece => !lone.includes(piece)), ...astral];
 const words = ["S", "R", "1", "0", "10", "007", "2147483647", "2147483648", "99", "x", "1)", "(2", "3 4", "", ...astral, ...lone];
 
@@ -52,18 +52,51 @@ test("the reader's white space is the 25 code units JavaScript's \\s, trimStart 
   }
 });
 
+test("statGroupId reads named lines as the earlier reading did: U+0085, white space beyond ASCII, astral characters in each field, and the decimal boundaries", () => {
+  assert.equal(isStatSpace("\u0085"), false);
+  const lines: [string, number][] = [
+    ["4 (x) S 1\u00855 0", 0],
+    ["4 (x) S\u0085 1 5 0", 5],
+    ["4 (x)\u00a0S\u20281\u30005\ufeff0", 5],
+    ["4 (\u{1F600}) S 1 5 0", 5],
+    ["4 (x) \u{1F600} 1 5 0", 5],
+    ["4 (x) S\u{1F600} 1 5 0", 5],
+    ["4 (x) S 1\u{1F600} 5 0", 5],
+    ["4 (x) S 1 5\u{1F600} 0", 0],
+    ["4 (x) S 1 \u{1F600}5 0", 0],
+    ["4 (x) S 1 1 0", 1],
+    ["4 (x) S 1 0 0", 0],
+    ["4 (x) S 1 2147483647 0", 2147483647],
+    ["4 (x) S 1 2147483648 0", 0],
+    ["4 (x) S 1 02147483647 0", 2147483647],
+    ["4 (x) S 1 00000000000000000000001 0", 1],
+    ["4 (x) S 1 4294967295 0", 0],
+    ["4 (x) S 1 4294967296 0", 0],
+    ["4 (x) S 1 9007199254740993 0", 0],
+    ["4 (x) S 1 1e3 0", 0],
+    ["4 (x) S 1 0x10 0", 0],
+    ["4 (x) S 1 +1 0", 0],
+    ["4 (x) S 1 1.0 0", 0],
+    ["4 (x) S 1 5x 0", 0],
+    ["4 (x) S 1 \uff15 0", 0],
+    ["4 (x) S 1 \u0663 0", 0],
+  ];
+  for (const [stat, group] of lines) {
+    assert.equal(statGroupId(stat), group, JSON.stringify(stat));
+    assert.equal(splitReading(stat), group, JSON.stringify(stat));
+    assert.equal(statGroupOf(stat), group, JSON.stringify(stat));
+  }
+});
+
 test("statGroupId reads the group as the earlier reading did, on random lines with astral characters, lone surrogates and every white space", () => {
   const next = sequence(7);
-  let found = 0;
   for (let at = 0; at < 100_000; at++) {
     let stat = "";
     for (let length = next(12); length > 0; length--) stat += pieces[next(pieces.length)];
     const group = statGroupId(stat);
     assert.equal(group, splitReading(stat), JSON.stringify(stat));
     assert.equal(statGroupOf(stat), group, JSON.stringify(stat));
-    if (group !== 0) found++;
   }
-  assert.ok(found > 0);
 });
 
 test("statGroupId reads the group as the earlier reading did, on stat-shaped lines", () => {

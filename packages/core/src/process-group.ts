@@ -12,7 +12,8 @@ export const maxPosixPid = 0x7fff_ffff;
 
 /**
  * Parses the POSIX process group ID (`pgrp`, field 5 — the third token after the closing `)` of `comm`) from the
- * contents of Linux `/proc/self/stat`, or returns `undefined` if malformed or out of range.
+ * contents of Linux `/proc/self/stat`, or returns `undefined` when that token is missing or isn't ASCII digits that
+ * spell a number from 1 to `0x7fffffff`.
  */
 export function parseLinuxStatPgrp(stat: string): number | undefined {
   const pgrp = statGroupId(stat);

@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  spotDigitsThenLetter,
   spotEmptyGroup,
   spotLargestGroup,
   spotLeadingZeros,
@@ -54,6 +55,13 @@ export function refuteSignedGroup(): number {
   return spotSignedGroup();
 }
 
+// pdd_refute: digits_then_letter_read_as_its_digits
+//@ skip
+//@ ensures \result === 5
+export function refuteDigitsThenLetter(): number {
+  return spotDigitsThenLetter();
+}
+
 // pdd_refute: largest_group_refused
 //@ skip
 //@ ensures \result === 0
@@ -65,6 +73,7 @@ test("spotPlainLine", () => assert.equal(spotPlainLine(), 5));
 test("spotNameWithParenthesis", () => assert.equal(spotNameWithParenthesis(), 99));
 test("spotTabSeparator", () => assert.equal(spotTabSeparator(), 6));
 test("spotLeadingZeros", () => assert.equal(spotLeadingZeros(), 7));
+test("spotDigitsThenLetter", () => assert.equal(spotDigitsThenLetter(), 0));
 test("spotLargestGroup", () => assert.equal(spotLargestGroup(), 2147483647));
 test("spotWrappingGroup", () => assert.equal(spotWrappingGroup(), 0));
 test("spotZeroGroup", () => assert.equal(spotZeroGroup(), 0));

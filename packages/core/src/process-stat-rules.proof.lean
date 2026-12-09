@@ -139,6 +139,11 @@ prove_correct spotLeadingZeros by
   rw [ensures_1]
   simp (config := { decide := true }) [Pure.statGroupOf, Pure.parenEnd, Pure.spaceEnd, Pure.wordEnd, Pure.allDigits, Pure.digitsValue]
 
+prove_correct spotDigitsThenLetter by
+  velvet_vcgen [spotDigitsThenLetter] with (expose_names; try finish)
+  rw [ensures_1]
+  simp (config := { decide := true }) [Pure.statGroupOf, Pure.parenEnd, Pure.spaceEnd, Pure.wordEnd, Pure.allDigits]
+
 prove_correct spotLargestGroup by
   velvet_vcgen [spotLargestGroup] with (expose_names; try finish)
   rw [ensures_1]

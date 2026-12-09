@@ -162,44 +162,50 @@ method spotLeadingZeros  returns (res : Int)
     let _t15 ← statGroupId "4 (x) S 1 007 0"
     return _t15
 
+method spotDigitsThenLetter  returns (res : Int)
+  ensures ensures_1: (res = 0 : Prop)
+  do
+    let _t16 ← statGroupId "4 (x) S 1 5x 0"
+    return _t16
+
 method spotLargestGroup  returns (res : Int)
   ensures ensures_1: (res = 2147483647 : Prop)
   do
-    let _t16 ← statGroupId "4 (x) S 1 2147483647 0"
-    return _t16
+    let _t17 ← statGroupId "4 (x) S 1 2147483647 0"
+    return _t17
 
 method spotWrappingGroup  returns (res : Int)
   ensures ensures_1: (res = 0 : Prop)
   do
-    let _t17 ← statGroupId "4 (x) S 1 2147483648 0"
-    return _t17
+    let _t18 ← statGroupId "4 (x) S 1 2147483648 0"
+    return _t18
 
 method spotZeroGroup  returns (res : Int)
   ensures ensures_1: (res = 0 : Prop)
   do
-    let _t18 ← statGroupId "4 (x) S 1 0 0"
-    return _t18
+    let _t19 ← statGroupId "4 (x) S 1 0 0"
+    return _t19
 
 method spotSignedGroup  returns (res : Int)
   ensures ensures_1: (res = 0 : Prop)
   do
-    let _t19 ← statGroupId "4 (x) S 1 -5 0"
-    return _t19
+    let _t20 ← statGroupId "4 (x) S 1 -5 0"
+    return _t20
 
 method spotShortLine  returns (res : Int)
   ensures ensures_1: (res = 0 : Prop)
   do
-    let _t20 ← statGroupId "4 (x) S 1"
-    return _t20
+    let _t21 ← statGroupId "4 (x) S 1"
+    return _t21
 
 method spotEmptyGroup  returns (res : Int)
   ensures ensures_1: (res = 0 : Prop)
   do
-    let _t21 ← statGroupId "4 (x) S 1 "
-    return _t21
+    let _t22 ← statGroupId "4 (x) S 1 "
+    return _t22
 
 method spotNoParenthesis  returns (res : Int)
   ensures ensures_1: (res = 0 : Prop)
   do
-    let _t22 ← statGroupId "4 x S 1 5 5"
-    return _t22
+    let _t23 ← statGroupId "4 x S 1 5 5"
+    return _t23
