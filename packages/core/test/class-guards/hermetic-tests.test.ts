@@ -73,16 +73,31 @@ const elapsedAsserted: GuardRule = {
   }).map(call => hit(call))),
 };
 
-/** Whether `call` is `<child>.stdin.on|once|addListener("error", …)` on the child named `child`. */
-const stdinErrorListener = (call: Node, child: string) => {
-  if (!Node.isCallExpression(call)) return false;
+/** The child `call` adds an 'error' listener to the stdin of, as `<child>.stdin.on|once|addListener("error", …)`, if it does. */
+function stdinErrorListenerOn(call: Node): Node | undefined {
+  if (!Node.isCallExpression(call)) return undefined;
   const callee = call.getExpression();
-  if (!Node.isPropertyAccessExpression(callee) || !["on", "once", "addListener"].includes(callee.getName())) return false;
+  if (!Node.isPropertyAccessExpression(callee) || !["on", "once", "addListener"].includes(callee.getName())) return undefined;
   const stdin = callee.getExpression();
   const [event] = call.getArguments();
-  return Node.isPropertyAccessExpression(stdin) && stdin.getName() === "stdin" && stdin.getExpression().getText() === child
-    && !!event && (Node.isStringLiteral(event) || Node.isNoSubstitutionTemplateLiteral(event)) && event.getLiteralValue() === "error";
-};
+  if (!Node.isPropertyAccessExpression(stdin) || stdin.getName() !== "stdin") return undefined;
+  if (!event || !(Node.isStringLiteral(event) || Node.isNoSubstitutionTemplateLiteral(event)) || event.getLiteralValue() !== "error") return undefined;
+  return stdin.getExpression();
+}
+
+const functionOf = (node: Node) => node.getFirstAncestor(ancestor => Node.isFunctionLikeDeclaration(ancestor));
+
+/**
+ * Whether two receivers are the same child: a name bound to the same declaration, wherever in the functions around the
+ * write; any other expression only by its text, in the write's own function.
+ */
+function sameChild(listener: Node, written: Node): boolean {
+  if (Node.isIdentifier(listener) && Node.isIdentifier(written)) {
+    const bound = listener.getSymbol()?.compilerSymbol;
+    return !!bound && bound === written.getSymbol()?.compilerSymbol;
+  }
+  return listener.getText() === written.getText() && functionOf(listener) === functionOf(written);
+}
 
 /** HT-4: a write to a child's stdin with no 'error' listener on it, which throws EPIPE once the child has gone. */
 const unguardedStdin: GuardRule = {
@@ -95,13 +110,14 @@ const unguardedStdin: GuardRule = {
     if (callee.getName() === "end" && call.getArguments().length === 0) return false;
     const stdin = callee.getExpression();
     if (!Node.isPropertyAccessExpression(stdin) || stdin.getName() !== "stdin") return false;
-    const child = stdin.getExpression().getText();
+    const written = stdin.getExpression();
     const enclosing = call.getAncestors();
-    // A listener counts when it is added before the write in the write's own function or one around it, so it runs
-    // first: one inside another callback, such as a test's after(), runs whenever that callback does.
+    // A listener counts when it is added before the write, on the same child, in the write's own function or one around
+    // it, so it runs first: one inside another callback, such as a test's after(), runs whenever that callback does.
     return !file.getDescendantsOfKind(SyntaxKind.CallExpression).some(listener => {
-      const where = listener.getFirstAncestor(node => Node.isFunctionLikeDeclaration(node));
-      return listener.getStart() < call.getStart() && (!where || enclosing.includes(where)) && stdinErrorListener(listener, child);
+      const on = stdinErrorListenerOn(listener);
+      const where = functionOf(listener);
+      return !!on && listener.getStart() < call.getStart() && (!where || enclosing.includes(where)) && sameChild(on, written);
     });
   }).map(call => hit(call))),
 };
@@ -135,7 +151,7 @@ test("HT-2 finds an assertion on a wall-clock difference, inline, through a vari
   }, 3);
 });
 
-test("HT-4 finds a stdin write with no 'error' listener added before it on that child, a late, commented, cleanup-time or other child's listener included, and not one with a listener around it or a bare end()", () => {
+test("HT-4 finds a stdin write with no 'error' listener added before it on that child, a late, commented, cleanup-time, other child's or shadowed child's listener included, and not one with a listener around it or a bare end()", () => {
   plantedViolation(unguardedStdin, {
     "tests/stdin.test.ts": [
       'import { spawn } from "node:child_process";',
@@ -147,6 +163,7 @@ test("HT-4 finds a stdin write with no 'error' listener added before it on that 
       'function another() { const child = spawn("cat"); const other = spawn("cat"); other.stdin.on("error", () => {}); child.stdin.write("x"); }',
       'function cleanup(after: (fn: () => void) => void) { const child = spawn("cat"); after(() => child.stdin.on("error", () => {})); child.stdin.write("x"); }',
       'function nested() { const child = spawn("cat"); child.stdin.on("error", () => {}); child.on("spawn", () => child.stdin.write("x")); }',
+      'function shadowed() { const child = spawn("cat"); child.stdin.on("error", () => {}); setImmediate(() => { const child = spawn("cat"); child.stdin.write("x"); }); }',
     ].join("\n"),
-  }, 6);
+  }, 7);
 });
