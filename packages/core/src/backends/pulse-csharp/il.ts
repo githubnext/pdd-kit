@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { leavesFolder, reallyInside } from "../../leaves-folder.ts";
+import { leavesFolder, realPathWithin } from "../../leaves-folder.ts";
 import { processFailure, runProcess } from "../../workflows/lib/processes.ts";
 
 /** The symbol pal-csharp's intrinsics are conditional on: defined, every `Pal.*` call compiles into what ships. */
@@ -55,10 +55,10 @@ export async function ilCallees(files: readonly string[], annotations: string, s
 }
 
 /**
- * Each .csproj in the directories of `files` or above them up to `project`, and inside `project` by its real path too,
- * whose own evaluation, `dotnet msbuild -getProperty:DefineConstants` with every Directory.Build.props and .targets it
- * imports, defines PAL in its Release or Debug configuration: a production build that compiles every annotation in.
- * Returns what it read, as lines.
+ * Each .csproj in the directories of `files` or above them up to `project`, each directory and .csproj inside `project`
+ * by its real path too, whose own evaluation, `dotnet msbuild -getProperty:DefineConstants` with every
+ * Directory.Build.props and .targets it imports, defines PAL in its Release or Debug configuration: a production build
+ * that compiles every annotation in. Returns what it read, as lines.
  */
 export async function palDefinedIn(project: string, files: readonly string[], signal: AbortSignal): Promise<string[]> {
     const inside = (dir: string) => !leavesFolder(relative(project, dir));
@@ -71,7 +71,8 @@ export async function palDefinedIn(project: string, files: readonly string[], si
     }
     const projects: string[] = [];
     for (const dir of directories) {
-        for (const name of await readdir(dir).catch(() => [] as string[])) if (name.endsWith(".csproj") && await reallyInside(project, join(dir, name))) projects.push(join(dir, name));
+        if (await realPathWithin(project, dir) === undefined) continue;
+        for (const name of await readdir(dir).catch(() => [] as string[])) if (name.endsWith(".csproj") && await realPathWithin(project, join(dir, name)) !== undefined) projects.push(join(dir, name));
     }
     if (!projects.length) return ["No .csproj around the unit."];
     const lines: string[] = [];

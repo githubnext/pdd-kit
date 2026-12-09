@@ -912,6 +912,10 @@ test("an import into a folder whose name starts with `..` resolves inside the re
         assert.equal(await resolveImport("../..out/clamp", from, repository, undefined), undefined, "a link in the repository that leads out of it");
         assert.equal(await resolveImport("../out/clamp", from, repository, undefined), undefined, "a link in the repository that leads out of it");
         assert.equal(await resolveImport("../..in/clamp", from, repository, undefined), join(repository, "..in", "clamp.ts"), "a link that stays in the repository");
+        await mkdir(join(repository, "node_modules", "dep"), { recursive: true });
+        await writeFile(join(repository, "node_modules", "dep", "clamp.ts"), "export const LIMIT = 6;\n");
+        await symlink(join(repository, "node_modules", "dep"), join(repository, "..mods"), folderLink);
+        assert.equal(await resolveImport("../..mods/clamp", from, repository, undefined), undefined, "a link into the repository's node_modules");
     } finally { await rm(scratch, { recursive: true, force: true }); }
 });
 

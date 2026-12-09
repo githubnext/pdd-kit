@@ -11,10 +11,12 @@ import { insideFolder } from "./mcp/protocol-rules.ts";
 export const leavesFolder = (relativePath: string): boolean => !insideFolder(relativePath, isAbsolute(relativePath));
 
 /**
- * Whether `path`, followed through every link, is `folder`, followed through every link, or inside it: a link inside
- * `folder` that leads out of it doesn't count. False when either can't be resolved.
+ * `path`'s path relative to `folder`, both followed through every link, or undefined when it leads out of `folder`, as
+ * through a link inside `folder` that leads outside, or when either can't be resolved.
  */
-export async function reallyInside(folder: string, path: string): Promise<boolean> {
+export async function realPathWithin(folder: string, path: string): Promise<string | undefined> {
   const [realFolder, real] = await Promise.all([realpath(folder).catch(() => undefined), realpath(path).catch(() => undefined)]);
-  return realFolder !== undefined && real !== undefined && !leavesFolder(relative(realFolder, real));
+  if (realFolder === undefined || real === undefined) return undefined;
+  const within = relative(realFolder, real);
+  return leavesFolder(within) ? undefined : within;
 }

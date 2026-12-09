@@ -8,7 +8,7 @@
 import { readFile, stat } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
-import { leavesFolder, reallyInside } from "../../leaves-folder.ts";
+import { leavesFolder, realPathWithin } from "../../leaves-folder.ts";
 
 const typeScript = [".ts", ".mts", ".cts"];
 
@@ -94,9 +94,12 @@ async function typeScriptFile(path: string): Promise<string | undefined> {
   return undefined;
 }
 
-const inside = (root: string, path: string) => {
-  const within = relative(root, path);
-  return within !== "" && !leavesFolder(within) && !within.split(sep).includes("node_modules");
+/** Whether `path` is in `root` and not in `node_modules`, both as written and with every link followed. */
+const inside = async (root: string, path: string) => {
+  for (const within of [relative(root, path), await realPathWithin(root, path)]) {
+    if (within === undefined || within === "" || leavesFolder(within) || within.split(sep).includes("node_modules")) return false;
+  }
+  return true;
 };
 
 /** The TypeScript file in `root` that `specifier`, imported by `from`, names, or nothing when no relative path or tsconfig alias leads to one. */
@@ -104,7 +107,7 @@ export async function resolveImport(specifier: string, from: string, root: strin
   const paths = specifier.startsWith("./") || specifier.startsWith("../") ? [resolve(dirname(from), specifier)] : aliasTargets(aliases, specifier);
   for (const path of paths) {
     const file = await typeScriptFile(path);
-    if (file !== undefined && inside(root, file) && await reallyInside(root, file)) return file;
+    if (file !== undefined && await inside(root, file)) return file;
   }
   return undefined;
 }

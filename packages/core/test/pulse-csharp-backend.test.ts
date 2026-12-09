@@ -375,5 +375,13 @@ test("the build check reads each .csproj between a unit and its project, in a fo
         assert.deepEqual(await palDefinedIn(project, [join(scratch, "x", "b.cs")], signal()), ["No .csproj around the unit."], "../x is outside the project");
         await symlink(join(scratch, "x"), join(project, "..out"), process.platform === "win32" ? "junction" : "dir");
         assert.deepEqual(await palDefinedIn(project, [join(project, "..out", "b.cs")], signal()), ["No .csproj around the unit."], "a link in the project that leads out of it");
+        if (process.platform !== "win32") {
+            // A .csproj outside that links back in would still have msbuild run in the folder outside.
+            await writeFile(join(project, "Real.csproj"), "<Project />\n");
+            await symlink(join(project, "Real.csproj"), join(scratch, "x", "Back.csproj"));
+            await rm(join(scratch, "x", "Out.csproj"));
+            const read = await palDefinedIn(project, [join(project, "..out", "b.cs")], signal());
+            assert.ok(read.every(line => !line.startsWith(join("..out", "Back.csproj"))), read.join("\n"));
+        }
     } finally { await rm(scratch, { recursive: true, force: true }); }
 });
