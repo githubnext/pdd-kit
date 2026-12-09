@@ -57,9 +57,9 @@ vendored. None of them is modified.
 The native module builds on [ast-grep](https://github.com/ast-grep/ast-grep), [tree-sitter](https://github.com/tree-sitter/tree-sitter),
 [napi-rs](https://github.com/napi-rs/napi-rs) and [cap-std](https://github.com/bytecodealliance/cap-std), and on the other
 crates that `packages/natives/Cargo.lock` lists. Each crate is licensed under MIT, Apache-2.0, a choice of MIT or
-Apache-2.0, Apache-2.0 with the LLVM exception (cap-std and the crates it uses offer it, and `winx`, which only Windows
-builds use, has only it), or another permissive license (BSD, ISC, Zlib, CC0-1.0, Unicode-3.0 or the Unlicense). To list
-each crate with its license, run the following command:
+Apache-2.0, Apache-2.0 with the LLVM exception, or another permissive license (BSD, ISC, Zlib, CC0-1.0, Unicode-3.0 or
+the Unlicense). cap-std and the crates it uses offer Apache-2.0 with the LLVM exception, and `winx` on Windows uses only
+that license. To list each crate with its license, run the following command:
 
 ```bash
 cargo metadata --format-version 1 --manifest-path packages/natives/Cargo.toml
@@ -87,4 +87,4 @@ their own installers when your machine has none. Each tool stays under its own l
 | .NET SDK | [dotnet/sdk](https://github.com/dotnet/sdk) | MIT |
 | OCaml and opam | [ocaml/ocaml](https://github.com/ocaml/ocaml), [ocaml/opam](https://github.com/ocaml/opam) | LGPL-2.1 with the OCaml linking exception |
 
-TLC and Apalache run on the Java runtime that your system already has; PDD Kit doesn't install one.
+TLC and Apalache run on the Java runtime that your system already has; PDD Kit does not install one.
