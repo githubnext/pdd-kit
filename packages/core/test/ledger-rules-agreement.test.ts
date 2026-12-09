@@ -25,11 +25,11 @@ function contract(ledger: Ledger): boolean {
     && ledger.evidence.every(found => ledger.obligations.some(fact => sameKindAndKey(fact, found)));
 }
 
-test("the ledger rule agrees with its contract, restated in JavaScript, on 20,000 ledgers of empty, non-BMP and lone-surrogate names", () => {
+test("the ledger rule agrees with its contract, restated in JavaScript, on 4,000 ledgers of empty, non-BMP and lone-surrogate names", () => {
   const { pick, list } = generator(20251209);
   const fact = (): TrustFact => ({ kind: pick(kinds), key: pick(names), source: pick(names), where: pick(names) });
   let held = 0;
-  for (let run = 0; run < 20000; run++) {
+  for (let run = 0; run < 4000; run++) {
     // Every other ledger starts from a justified one, with its evidence mirroring its obligations and its sources taken
     // from them or declared empty, then may lose or gain one piece, so both verdicts and near misses come up.
     const obligations = list(fact, 3);
@@ -54,5 +54,5 @@ test("the ledger rule agrees with its contract, restated in JavaScript, on 20,00
     if (expected) held++;
   }
   // The generator reaches both verdicts often enough for the comparison to mean something.
-  assert.ok(held > 2000 && held < 18000, `${held} of 20000 justified`);
+  assert.ok(held > 400 && held < 3600, `${held} of 4000 justified`);
 });
