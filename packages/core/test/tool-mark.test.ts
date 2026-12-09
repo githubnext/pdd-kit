@@ -158,6 +158,8 @@ test("a tool whose version is outside the proved names gets no install and no ma
     const dir = join(tools, "widget", version);
     await assert.rejects(pinnedToolHome(widget(version), AbortSignal.timeout(60_000)), (error: Error) => error instanceof ToolInstallStop && /marks the folders it installs only for a tool name and version of printable ASCII without " or \\, so it can tell them as its own later: nothing was installed/.test(error.message), JSON.stringify(version));
     assert.equal(existsSync(dir), false, `${JSON.stringify(version)}: no folder`);
+    // Windows can't name a folder with a tab, a quote or a backslash, so there only the non-ASCII one gets one.
+    if (process.platform === "win32" && /[\t"\\]/.test(version)) continue;
     await mkdir(dir, { recursive: true });
     const line = `${JSON.stringify({ tool: "widget", version, id: "4e5f" })}\n`;
     await writeFile(join(dir, ".pdd-kit-tool.json"), line);
