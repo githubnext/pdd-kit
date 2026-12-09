@@ -276,17 +276,19 @@ export async function pinnedToolHome(tool: PinnedTool, signal: AbortSignal): Pro
 }
 
 /**
- * The record an install of a tool that builds in place keeps in its folder: the tool, its version, whether the folder
- * is PDD Kit's, and when the install finished, written once the tool passed its check there. Its folder is used only
- * with a finished record, so a folder an install is still building, or one an install that failed or died left, is
- * never taken for the tool; and a PDD Kit folder an install left unfinished is installed again from empty.
+ * The record an install of a tool that builds in place keeps beside its folder, `<version>.install.json`: the tool, its
+ * version, whether the folder is PDD Kit's, and when the install finished, written once the tool passed its check
+ * there. Beside it, not in it, so the folder is empty when the install's first command, such as a `git clone` into it,
+ * runs. Its folder is used only with a finished record, so a folder an install is still building, or one an install
+ * that failed or died left, is never taken for the tool; and a PDD Kit folder an install left unfinished is installed
+ * again from empty.
  */
-const installRecordFile = ".pdd-kit-install.json";
+const installRecordPath = (dir: string) => `${dir}.install.json`;
 
 /** `dir`'s install record for `tool`; undefined when it has none naming the tool. */
 async function installRecord(dir: string, tool: PinnedTool): Promise<{ owned: boolean; finished: boolean } | undefined> {
   try {
-    const record = JSON.parse(await readFile(join(dir, installRecordFile), "utf8")) as { tool?: unknown; version?: unknown; owned?: unknown; finished?: unknown };
+    const record = JSON.parse(await readFile(installRecordPath(dir), "utf8")) as { tool?: unknown; version?: unknown; owned?: unknown; finished?: unknown };
     return record.tool === tool.tool && record.version === tool.version ? { owned: record.owned === true, finished: typeof record.finished === "string" } : undefined;
   } catch {
     return undefined;
@@ -295,9 +297,9 @@ async function installRecord(dir: string, tool: PinnedTool): Promise<{ owned: bo
 
 /** Writes `dir`'s install record for `tool`, whole: it is written beside its place and renamed into it. */
 async function writeInstallRecord(dir: string, tool: PinnedTool, owned: boolean, finished: boolean): Promise<void> {
-  const next = join(dir, `${installRecordFile}.${randomUUID()}`);
+  const next = `${installRecordPath(dir)}.${randomUUID()}`;
   await writeFile(next, `${JSON.stringify({ tool: tool.tool, version: tool.version, owned, finished: finished ? new Date().toISOString() : null })}\n`);
-  await rename(next, join(dir, installRecordFile));
+  await rename(next, installRecordPath(dir));
 }
 
 /**
@@ -310,7 +312,7 @@ async function writeInstallRecord(dir: string, tool: PinnedTool, owned: boolean,
 async function usable(tool: PinnedTool, dir: string, signal: AbortSignal): Promise<boolean> {
   if (!await tool.installed(dir, signal)) return false;
   if (tool.relocatable) return true;
-  if (!await lstat(join(dir, installRecordFile)).then(() => true, () => false)) return true;
+  if (!await lstat(installRecordPath(dir)).then(() => true, () => false)) return true;
   return (await installRecord(dir, tool))?.finished === true;
 }
 
@@ -451,64 +453,99 @@ const touch = (file: string) => {
 };
 
 /**
- * The generations of the lock of installing `dir`, the folders `<dir>.lock.<n>`: `held`, the highest n whose folder
- * holds an owner file, as every lock an install takes does; and `last`, the highest n of any such folder, one holding
- * no owner file, which no install made, included. Undefined where there is none.
+ * The generations of the lock of installing `dir`, the folders `<dir>.lock.<n>`: `held`, the highest n whose folder holds
+ * an owner file, as every lock an install takes does; `last`, the highest n of any such folder; and the others by
+ * kind: `owned`, each holding an owner file, and `young`, each holding none and made within lockAbandonedMs, one an
+ * install is making, or one no install made. Undefined where there is none.
  */
-async function generations(dir: string): Promise<{ held?: number; last?: number }> {
+async function generations(dir: string): Promise<{ held?: number; last?: number; owned: number[]; young: number[] }> {
   const prefix = `${basename(dir)}.lock.`;
   const numbers = (await readdir(dirname(dir)).catch(() => [] as string[]))
     .filter(name => name.startsWith(prefix) && /^[1-9][0-9]{0,8}$/.test(name.slice(prefix.length)))
     .map(name => Number(name.slice(prefix.length)))
     .sort((a, b) => b - a);
+  const owned: number[] = [];
+  const young: number[] = [];
   for (const n of numbers) {
-    if (await lstat(join(`${dir}.lock.${n}`, lockOwnerFile)).then(() => true, () => false)) return { held: n, last: numbers[0] };
+    if (await lstat(join(`${dir}.lock.${n}`, lockOwnerFile)).then(() => true, () => false)) owned.push(n);
+    else if (await lstat(`${dir}.lock.${n}`).then(folder => Date.now() - folder.mtimeMs < lockAbandonedMs, () => false)) young.push(n);
   }
-  return { last: numbers[0] };
+  return { held: owned[0], last: numbers[0], owned, young };
 }
 
 /**
  * Takes the lock of installing `dir`, waiting while another install holds it. The lock is the folder `<dir>.lock.<n>`
- * with the highest n that holds an owner file, its generation. An install takes the next generation by renaming a
- * folder of its own, whose `owner.json` names it (its id, its machine, and its process and when that started), onto
- * the name after every generation folder there, which fails while a folder holding anything is there: so of installs
- * that read the same generations, only one takes the next. A generation folder is never empty while it has its name:
- * it gets it whole, and loses it whole when its holder renames it aside. Linux and macOS rename a folder onto an empty
- * one, which a folder holding no owner file may be; no install made one, so none counts as a lock, and the next
- * generation is taken after it. An install takes the next generation when there is none held, or when the install
- * holding the highest is gone (see `lockAbandoned`): it never moves a lock, and a lock no longer there is read again. The holder refreshes its owner
- * file's time every lockRefreshMs, names each command it runs in `command.json`, and gives the lock back by renaming
- * it aside before removing it, so no install finds one half removed. A generation whose install died stays, as
- * everything a dead install left does: each install removes only the folders it made, by their names.
+ * with the highest n that holds an owner file, its generation. An install takes the next generation, after every
+ * generation folder there, with mkdir, which fails whenever that name is taken, by an empty folder too, then writes its
+ * `owner.json` into it whole (its id, its machine, and its process and when that started). It takes one when the install
+ * holding each generation there is gone (see `lockAbandoned`), or none is held; and it reads the folder
+ * again first while a generation folder without an owner file, made within lockAbandonedMs, is above the held one: one
+ * an install is making, or one no install made. Having taken one, it reads the generations again, and gives its own
+ * back and starts over when another is being made, or held by an install it didn't judge gone: another install's,
+ * taken from another reading meanwhile. It
+ * never moves another's lock, and a lock no longer there is read again. The holder refreshes its owner file's time every
+ * lockRefreshMs, names each command it runs in `command.json`, and gives the lock back by renaming it aside before
+ * removing it, so no install finds one half removed. A generation whose install died stays, as everything a dead
+ * install left does: each install removes only the folders it made, by their names.
  */
 async function takeInstallLock(dir: string, signal: AbortSignal): Promise<InstallLock> {
   const generation = (n: number) => `${dir}.lock.${n}`;
   const id = randomUUID();
-  const mine = `${dir}.lock-${id}`;
   const owner = `${JSON.stringify({ id, host: hostname(), pid: process.pid, start: await (ownStart ??= processStart(process.pid)), started: new Date().toISOString() })}\n`;
-  let held: number;
-  try {
-    for (;;) {
-      signal.throwIfAborted();
-      // Made again each time, so its time is now when it becomes the lock, and it is there even after an install that
-      // failed removed the empty folders it made.
-      await mkdir(mine, { recursive: true, mode: 0o700 });
-      await writeFile(join(mine, lockOwnerFile), owner);
-      const { held: top, last = 0 } = await generations(dir);
-      let next: number | undefined = top === undefined ? last + 1 : undefined;
-      if (top !== undefined) {
-        const state = await lockState(generation(top));
-        if (state !== undefined && await lockAbandoned(generation(top), state)) next = last + 1;
+  // Gives generation `n`, this install's, back: renamed aside whole, then removed.
+  const giveBack = async (n: number) => {
+    const away = `${dir}.lock.released-${id}`;
+    // Windows can refuse a rename for a moment while another process reads the folder.
+    for (let attempt = 0; attempt < 20 && (await lockState(generation(n)))?.owner === id; attempt++) {
+      if (await renamed(generation(n), away)) {
+        await rm(away, { recursive: true, force: true, maxRetries: 5 }).catch(() => undefined);
+        return;
       }
-      if (next !== undefined && await renamed(mine, generation(next))) {
+      await sleep(100);
+    }
+  };
+  // The installs holding generations `owned`, when each is gone; undefined when one isn't. A generation below the
+  // highest may be held still, when an install that took the highest from an older reading died before it found that
+  // one and gave its own back. One no longer there was given back.
+  const allGone = async (owned: number[]) => {
+    const gone = new Set<string>();
+    for (const n of owned) {
+      const state = await lockState(generation(n));
+      if (state === undefined) continue;
+      if (!await lockAbandoned(generation(n), state)) return undefined;
+      gone.add(state.owner);
+    }
+    return gone;
+  };
+  let held: number;
+  for (;;) {
+    signal.throwIfAborted();
+    // The folder the tool's is in may be gone: an install that failed removes the empty folders it made.
+    await mkdir(dirname(dir), { recursive: true, mode: 0o700 });
+    const seen = await generations(dir);
+    const gone = seen.young.some(n => n > (seen.held ?? 0)) ? undefined : await allGone(seen.owned);
+    const next = gone === undefined ? undefined : (seen.last ?? 0) + 1;
+    if (next !== undefined && await mkdir(generation(next), { mode: 0o700 }).then(() => true, () => false)) {
+      try {
+        const named = join(generation(next), `${lockOwnerFile}.${id}`);
+        await writeFile(named, owner);
+        await rename(named, join(generation(next), lockOwnerFile));
+      } catch (error) {
+        await rm(generation(next), { recursive: true, force: true, maxRetries: 5 }).catch(() => undefined);
+        throw error;
+      }
+      // Any other generation held but by an install judged gone, or being made, is another install's, taken from
+      // another reading meanwhile.
+      const after = await generations(dir);
+      let alone = !after.young.some(n => n !== next);
+      for (const n of after.owned) if (alone && n !== next) alone = gone!.has((await lockState(generation(n)))?.owner ?? "");
+      if (alone) {
         held = next;
         break;
       }
-      await sleep(100 + Math.random() * 150, undefined, { signal });
+      await giveBack(next);
     }
-  } catch (error) {
-    await rm(mine, { recursive: true, force: true, maxRetries: 5 }).catch(() => undefined);
-    throw error;
+    await sleep(100 + Math.random() * 150, undefined, { signal });
   }
   const lock = generation(held);
   const refresh = setInterval(() => void touch(join(lock, lockOwnerFile)), lockRefreshMs);
@@ -544,16 +581,7 @@ async function takeInstallLock(dir: string, signal: AbortSignal): Promise<Instal
     async release() {
       clearInterval(refresh);
       await naming;
-      const away = `${dir}.lock.released-${id}`;
-      // Windows can refuse a rename for a moment while another process reads the folder; the lock is this install's until it moves.
-      for (let attempt = 0; attempt < 20 && (await lockState(lock))?.owner === id; attempt++) {
-        if (await renamed(lock, away)) {
-          await rm(away, { recursive: true, force: true, maxRetries: 5 }).catch(() => undefined);
-          break;
-        }
-        await sleep(100);
-      }
-      await rm(mine, { recursive: true, force: true, maxRetries: 5 }).catch(() => undefined);
+      await giveBack(held);
     },
   };
 }

@@ -407,7 +407,8 @@ test("eight installs of one tool at once, each in a process of its own, install 
         assert.equal(await lines(counter), 1, `one install ran; the others reused it (relocatable: ${relocatable})`);
         const mark = JSON.parse(await readFile(join(dir, ".pdd-kit-tool.json"), "utf8")) as { tool: string; version: string };
         assert.deepEqual([mark.tool, mark.version], ["widget", "1.2.3"]);
-        assert.deepEqual((await readdir(join(tools, "widget"))).sort(), ["1.2.3", "1.2.3.lock-backup", "1.2.3.lock.dead-mine"], "no lock or staging folder is left, and the folders someone else made stay");
+        const record = relocatable ? [] : ["1.2.3.install.json"];
+        assert.deepEqual((await readdir(join(tools, "widget"))).sort(), ["1.2.3", ...record, "1.2.3.lock-backup", "1.2.3.lock.dead-mine"], "no lock or staging folder is left, only the install record of a tool that builds in place, and the folders someone else made stay");
     }
 });
 
@@ -460,7 +461,7 @@ test("eight installs that find an old generation folder naming no install, which
     const results = await Promise.all(Array.from({ length: 8 }, () => printed(installInProcess(tools, counter, false))));
     assert.deepEqual(results, Array(8).fill(`${join(tools, "widget", "1.2.3")} finished`), "none ran an install while another did");
     assert.equal(await lines(counter), 1);
-    assert.deepEqual((await readdir(join(tools, "widget"))).sort(), ["1.2.3", "1.2.3.lock.1"], "and the folder no install made stays");
+    assert.deepEqual((await readdir(join(tools, "widget"))).sort(), ["1.2.3", "1.2.3.install.json", "1.2.3.lock.1"], "and the folder no install made stays");
 });
 
 test("installs that take turns many times over, past a dead install's lock, never run at once", async t => {
@@ -514,7 +515,7 @@ test("an install that no longer holds its lock stops before its next step", asyn
         return true;
     });
     assert.equal(await readFile(counter, "utf8"), "x\n", "its next command never ran");
-    assert.deepEqual((await readdir(join(tools, "widget"))).sort(), ["1.2.3", "1.2.3.lock.1-taken"], "and it left the lock it no longer held alone");
+    assert.deepEqual((await readdir(join(tools, "widget"))).sort(), ["1.2.3", "1.2.3.install.json", "1.2.3.lock.1-taken"], "and it left the lock it no longer held alone");
 });
 
 test("an install that fails gives its lock back even when its staging folder can't be removed", { skip: process.platform === "win32" || process.getuid?.() === 0 ? "a folder its owner can't write to is POSIX's, for a user other than root" : false }, async t => {
@@ -550,7 +551,7 @@ test("pdd-kit's own checkout of a tool that builds in place is used only once it
     assert.equal(await pinnedCheckout(ours, "PDD_KIT_TEST_PAL_HOME", pal, program, signal()), ours);
     assert.equal(await lines(counter), 0, "a built checkout no install of this pdd-kit touched, as an earlier one left it, is used as it is");
     // As an install of this pdd-kit leaves it when it dies: built far enough to pass the check, its record unfinished.
-    await writeFile(join(ours, ".pdd-kit-install.json"), `${JSON.stringify({ tool: "pal", version: commit, owned: true, finished: null })}\n`);
+    await writeFile(`${ours}.install.json`, `${JSON.stringify({ tool: "pal", version: commit, owned: true, finished: null })}\n`);
     await writeFile(join(ours, "half-built"), "");
     assert.equal(await isBuiltCheckout(ours, commit, program(ours)), true);
     assert.equal(await pinnedCheckout(ours, "PDD_KIT_TEST_PAL_HOME", pal, program, signal()), ours);
@@ -558,12 +559,32 @@ test("pdd-kit's own checkout of a tool that builds in place is used only once it
     await assert.rejects(access(join(ours, "half-built")), { code: "ENOENT" }, "from an empty folder");
     assert.equal(await pinnedCheckout(ours, "PDD_KIT_TEST_PAL_HOME", pal, program, signal()), ours);
     assert.equal(await lines(counter), 1, "and used once it has");
-    assert.deepEqual((await readdir(join(tools, "pal"))).filter(name => name !== commit), [], "nothing is left beside it");
+    assert.deepEqual((await readdir(join(tools, "pal"))).filter(name => name !== commit), [`${commit}.install.json`], "nothing is left beside it but its record");
     const project = await mkdtemp(join(tmpdir(), "pdd-kit-project-pal-"));
     t.after(() => rm(project, { recursive: true, force: true }));
     await execFileAsync("sh", ["-c", build, "sh", "", commit], { cwd: project });
     assert.equal(await pinnedCheckout(project, "PDD_KIT_TEST_PAL_HOME", pal, program, signal()), project, "a project's checkout that pdd-setup built is used as it is");
     assert.equal(await lines(counter), 1);
+});
+
+test("a tool that builds in place starts in an empty folder, as a git clone into it needs", async t => {
+    const tools = await online(t);
+    const repository = await mkdtemp(join(tmpdir(), "pdd-kit-repository-"));
+    t.after(() => rm(repository, { recursive: true, force: true }));
+    const git = (args: string[], cwd: string) => execFileAsync("git", ["-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "init.defaultBranch=main", "-c", "commit.gpgsign=false", ...args], { cwd });
+    await git(["init", "-q"], repository);
+    await writeFile(join(repository, "tool"), "1.2.3\n");
+    await git(["add", "tool"], repository);
+    await git(["commit", "-q", "-m", "tool"], repository);
+    const cloned: PinnedTool = {
+        tool: "cloned", version: "1.2.3", hosts: ["example.org"], relocatable: false,
+        installed: async dir => (await readFile(join(dir, "tool"), "utf8").catch(() => "")).trim() === "1.2.3",
+        // As PAL's install does: a clone into the tool's folder unless one is there.
+        install: () => [{ argv: ["sh", "-c", '[ -d .git ] || git clone -q "$1" "$PWD"', "sh", repository] }],
+    };
+    const dir = await pinnedToolHome(cloned, signal());
+    assert.equal(await readFile(join(dir, "tool"), "utf8"), "1.2.3\n");
+    assert.equal(await pinnedToolHome(cloned, signal()), dir, "and is used once it finished");
 });
 
 test("an offline session installs nothing and says what is missing", async t => {
