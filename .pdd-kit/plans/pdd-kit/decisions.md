@@ -1,0 +1,35 @@
+# Decisions for the PDD Kit plan
+
+## Intent review
+
+Not reviewed yet. The owner asked for this plan on 12-09 and is away overnight. The plan stays labelled not reviewed until he answers "Does this plan match what you meant?"
+
+## Decided
+
+- **Scope.** The plan's entrypoints are pdd-kit's public interfaces as a caller meets them: the installers, the `pdd-kit` command and its `setup`, `uninstall`, `tool` and `mcp` commands, the `ast_grep` tool, the native search, and `pdd-kit tool verus scaffold`. Each tool and each tool's command line has its own entrypoint only where it holds a rule worth proving or testing on its own.
+- **Backends.** TypeScript is checked with LemmaScript and Rust with Verus. The MCP roots exchange is a protocol between the client and the server, so a TLA+ model checks it.
+- **Proved rules, tested commands.** The pinned `lsc` 0.6.6 judges a whole file, and every entrypoint's file is refused. For example, `pdd-kit tool backend packages/core/src/backends/registry-rules.ts::unitSubjectOf` lists 14 reasons: closures over module state, module-scope tables, and `node:` imports. So:
+  - Each decision rule moves, unchanged, into a file of its own that LemmaScript proves.
+  - The entrypoint calls that file.
+  - The plan states the proof as covering the rule, and states the command's use of the rule as its own invariant, which integration tests check.
+  - The refusal message itself prescribes this: "pass any other state in and return the new state instead".
+- **The installer's own .git.** The record leaves out only the copy's top-level .git, as today. A change to keep a .git at any depth is proposed separately.
+- **The removal plan's report.** The removal plan lists an entry for removal only when it is a file or a link whose SHA-256 or target matches the record. A hand-edited record that names a .git, a pipe or an unread file no longer shows it as removed. It was never removed.
+- **A record that changes while uninstall runs.** Before removing anything, uninstall reads the installer's record again from disk, as it always has. If that second read no longer lists a planned file, the file is now kept. Before, uninstall stopped partway with a TypeError.
+- **Cancelling a call.** A tool call that the client cancels gets no response on any path, including a cancel that arrives while the call waits for roots. The fix lands on its own, before the model of the roots exchange.
+- **A second initialize.** pdd-kit mcp refuses a second initialize with a JSON-RPC error and keeps its state, as MCP's one initialize per session expects. Before, a second initialize left a stale roots state that refused every call.
+- **Tool marks.** The proof covers tool and version names in printable ASCII with no quote or backslash, which every pin uses, as a test shows. A mark for any other name is still read and written the old way, which tests check.
+
+- **Proof tests beside the code.** A rule's proof tests sit in a test file beside it, as `<rule>.test.ts`, and `npm test` runs them. When a contract calls a helper from its own file, lsc can't carry that contract into a separate test module, so that rule's proved examples sit in the rule's own file, and only its refuted claims stay in the test file. This is how the shell-quoting rule is laid out.
+- **Settings read in the old order.** Resolution reads a setting only when the routing rule reaches it, as before. A setting the plan or the unit's own setting makes irrelevant is never read, so an invalid one doesn't change the result.
+- **Proof files stay out of releases.** The Lake packages, the Lean files, the proof tests beside the code, the plans and the models are for CI only. The release archive leaves them out, and a test checks that.
+- **Tool installs are pinned.** elan and rustup install only from pinned, checksum-checked releases, and a platform without a pinned digest stops the install. Each of these fixes lands before the CI that copies pdd-kit's install commands.
+- **lsc's union-field reads.** LemmaScript's backend refuses code that reads a field several union variants share without first narrowing to one variant, because lsc 0.6.6 translates such a read wrongly.
+- **A folder named like `..cache`.** The roots rule counts a folder inside a root whose name starts with `..`, such as `..cache`, as inside. Only a path whose first segment is exactly `..` counts as outside. Before, such a folder was refused.
+- **Scaffold checks a whole path first.** Before scaffold makes or opens any folder of a path, it checks every part of the path with the one-name rule, so a refused part leaves no folder behind. Scaffold writes through folder handles that it holds open until the write ends. A follow-up moves its crate-file lookups onto those handles too.
+- **CI checks the proofs.** Every pull request runs the LemmaScript proofs, the Verus proofs of the natives kernel, and TLC on the MCP model, with the trust gate committed in `.github/pdd-kit/`.
+
+## Open
+
+- A folder name with a `:` is one sh word, but more than one PATH entry. The plan's PATH invariant promises the order of the folders it is given, not how many entries PATH has.
+- Paging `ast_grep` end to end rests on two checkers and the napi conversion between them. A test that pages a real search is planned.
