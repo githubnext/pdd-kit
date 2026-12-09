@@ -11,7 +11,7 @@ import { promisify } from "node:util";
 
 import { itemMarkPlaces, refutedTests, spawnCommand, trustAccount, trustJustified, type RunCommand } from "../src/backends/verus/account.ts";
 import { erasedPass, expandedItems, expansionDifferences, firstPass, ghostNames, implsIn, implTrait, implTraitWritten, itemHeads, placesOf, withoutGenerics } from "../src/backends/verus/expand.ts";
-import { buildOnlyAttributes, buildOnlyModules, justify, listedBuildOnlyAttributes, listedBuildOnlyModules, readSource, resolveFile, traitImpls } from "../src/backends/verus/justify.ts";
+import { buildOnlyAttributes, buildOnlyModules, justify, linkingAttributes, listedBuildOnlyAttributes, listedBuildOnlyModules, readSource, resolveFile, traitImpls } from "../src/backends/verus/justify.ts";
 import { verusRelease } from "../src/backends/verus/release.ts";
 import { maskRust } from "../src/backends/verus/rusttext.ts";
 import { UsageError } from "../src/backends/tool-help.ts";
@@ -452,6 +452,74 @@ test("an attribute the build alone applies, #[cfg_attr(not(verus_keep_ghost), <a
     assert.match(text, /^REFUSED {4}#\[cfg_attr\(not\(verus_keep_ghost\), ::core::prelude::v1::test\)\] {2}lib\.rs:28 {2}\(#\[test\] is rustc's own attribute/m, "a built-in attribute written by its prelude path is the same one");
     assert.match(text, /^MISSING {4}the build applies #\[core::prelude::v1::derive\(Debug\)\] to Logged, which Verus doesn't see {2}lib\.rs:32 {2}\(the TRUSTED comment above it doesn't name Debug/m, "so is a derive");
     assert.equal(result.missing, 8);
+});
+
+test("rustc reads a raw identifier as its plain name, so r#path, r#cfg and a raw prelude path are refused as rustc's own attributes, and a raw derive or macro is named plainly", async t => {
+    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-build-only-raw-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const file = join(dir, "lib.rs");
+    await writeFile(file, [
+        "use vstd::prelude::*;",
+        "verus! {",
+        "// TRUSTED: r",
+        "#[cfg_attr(not(verus_keep_ghost), r#path = \"m/other.rs\")]",
+        "mod m;",
+        "",
+        "// TRUSTED: r",
+        "#[cfg_attr(not(verus_keep_ghost), r#cfg(test))]",
+        "pub fn Dropped(count: u32) -> u32 { count }",
+        "",
+        "// TRUSTED: r test",
+        "#[cfg_attr(not(verus_keep_ghost), ::r#core::prelude::v1::r#test)]",
+        "pub fn Tested(count: u32) -> u32 { count }",
+        "",
+        "// TRUSTED: r cfg",
+        "#[cfg_attr(not(verus_keep_ghost), core :: prelude :: rust_2021 :: r#cfg(any()))]",
+        "pub fn Gone(count: u32) -> u32 { count }",
+        "",
+        "// TRUSTED: the framework's component macro writes the props struct.",
+        "#[cfg_attr(not(verus_keep_ghost), leptos::r#component)]",
+        "pub fn Named(count: u32) -> u32 { count }",
+        "",
+        "// TRUSTED: serde's Deserialize reads the wire format.",
+        "#[cfg_attr(not(verus_keep_ghost), derive(serde::r#Deserialize))]",
+        "pub struct Wire { pub id: u64 }",
+        "} // verus!",
+        "",
+    ].join("\n"));
+    const source = await readSource(file);
+    assert.deepEqual(buildOnlyAttributes(source).map(found => [found.names, found.item, found.refused?.replace(/ is rustc's own attribute.*$/, "") ?? null]), [
+        [["path"], "m", "#[path]"], [["cfg"], "Dropped", "#[cfg]"], [["test"], "Tested", "#[test]"], [["cfg"], "Gone", "#[cfg]"],
+        [["component"], "Named", null], [["Deserialize"], "Wire", null],
+    ], "a raw path names the attribute it reads as, so a built-in one stays refused whatever TRUSTED comment it has");
+    assert.deepEqual(listedBuildOnlyAttributes([source]).map(found => found.item), ["Named", "Wire"], "only the framework's macro and the derive are taken on trust");
+});
+
+test("an attribute links or installs its item wherever a linking attribute's name stands in it as a whole word: written raw, inside unsafe(…), or through cfg_attr; an inner attribute, or a longer name, is none", async t => {
+    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-linking-raw-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const file = join(dir, "lib.rs");
+    await writeFile(file, [
+        "#[r#no_mangle]",
+        "pub extern \"C\" fn raw() {}",
+        "#[cfg_attr(all(), no_mangle)]",
+        "pub extern \"C\" fn through_cfg_attr() {}",
+        "#[unsafe(r#export_name = \"symbol\")]",
+        "pub extern \"C\" fn wrapped() {}",
+        "# [ used ]",
+        "static KEPT: u8 = 0;",
+        "#[allow(unused_variables, clippy::used_underscore_binding)]",
+        "pub fn plain() {}",
+        "mod inner {",
+        "    # ! [cfg_attr(all(), no_mangle)]",
+        "}",
+        "",
+    ].join("\n"));
+    const source = await readSource(file);
+    assert.deepEqual(linkingAttributes(source).map(found => [found.name, found.line]), [["no_mangle", 2], ["no_mangle", 4], ["export_name", 6], ["used", 8]]);
+    const result = justify([], [source], dir, dir);
+    assert.equal(result.missing, 4, "each needs its TRUSTED comment");
+    assert.match(result.lines.join("\n"), /^MISSING {4}#\[no_mangle\] on the item here, which links or installs it outside Rust's names.* {2}lib\.rs:4 /m);
 });
 
 test("only ghost items may be the verifier's alone: the spec module holds only ghost items however deep its modules go and re-exports nothing that runs, an impl of nothing but types and specs is ghost, and a verifier-only use is vstd's prelude or the spec module's, renaming nothing", () => {

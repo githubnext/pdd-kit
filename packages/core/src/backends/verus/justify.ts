@@ -93,8 +93,18 @@ function lineStarts(code: string): (offset: number) => number {
   };
 }
 
-/** The last path segment of a trait or type written in source, generics left out: `core::cmp::PartialEq<Q>` is `PartialEq`. */
-const lastSegment = (path: string) => path.replace(/<[^]*$/, "").trim().split("::").at(-1)!.trim();
+/**
+ * The last path segment of a trait or type written in source, generics left out and a raw identifier read as its name:
+ * `core::cmp::PartialEq<Q>` is `PartialEq`, and `r#Drop` is `Drop`.
+ */
+const lastSegment = (path: string) => path.replace(/<[^]*$/, "").trim().split("::").at(-1)!.trim().replace(/^r#/, "");
+
+/** Whether the attribute at `start` of masked `code` is an inner one, `#![…]`, spaces allowed between `#` and `!` as rustc allows them. */
+function isInnerAttribute(code: string, start: number): boolean {
+  const inner = /#\s*!/y;
+  inner.lastIndex = start;
+  return inner.test(code);
+}
 
 const externalAttribute = /^\s*verifier\s*(?:::\s*external|\(\s*external\s*\))\s*$/;
 
@@ -203,7 +213,7 @@ export type BuildOnlyAttribute = { start: number; end: number; attribute: string
 export function buildOnlyAttributes(source: Source): BuildOnlyAttribute[] {
   const found: BuildOnlyAttribute[] = [];
   for (const attribute of attributes(source.code)) {
-    if (source.code[attribute.start + 1] === "!" || !inVerus(source, attribute.start)) continue;
+    if (isInnerAttribute(source.code, attribute.start) || !inVerus(source, attribute.start)) continue;
     const listed = /^\s*cfg_attr\s*\(\s*not\s*\(\s*verus_keep_ghost\s*\)\s*,([^]*)\)\s*$/.exec(attribute.inner);
     if (!listed) continue;
     const payload = listed[1]!.trim();
@@ -214,8 +224,9 @@ export function buildOnlyAttributes(source: Source): BuildOnlyAttribute[] {
       else if (")]}".includes(char)) depth--;
       else if (char === "," && depth === 0) comma = true;
     }
-    // A built-in attribute or derive written by its prelude path, `::core::prelude::v1::test`, is the same one.
-    const path = /^((?:::)?[A-Za-z_][A-Za-z0-9_]*(?:\s*::\s*[A-Za-z_][A-Za-z0-9_]*)*)/.exec(payload)?.[1]?.replace(/\s+/g, "").replace(/^(?:::)?(?:core|std)::prelude::(?:v1|rust_\d+)::/, "");
+    // A built-in attribute or derive written by its prelude path, `::core::prelude::v1::test`, is the same one, and so is
+    // one written with raw identifiers: rustc reads `r#path` as `path`.
+    const path = /^((?:::)?(?:r#)?[A-Za-z_][A-Za-z0-9_]*(?:\s*::\s*(?:r#)?[A-Za-z_][A-Za-z0-9_]*)*)/.exec(payload)?.[1]?.replace(/\s+/g, "").replace(/(^|::)r#/g, "$1").replace(/^(?:::)?(?:core|std)::prelude::(?:v1|rust_\d+)::/, "");
     const start = pastAttributes(source.code, attribute.end);
     const item = /^(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:const|async|unsafe|extern\s+"[^"]*")\s+)*(?:fn|struct|enum|union|trait|type|mod|static|const)\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(source.code.slice(start));
     const refused = comma || !payload || path === undefined ? "it names more than one attribute, or none"
@@ -246,7 +257,7 @@ export function listedBuildOnlyAttributes(sources: readonly Source[]): ({ source
 export function buildOnlyModules(source: Source): { name: string; line: number }[] {
   const found: { name: string; line: number }[] = [];
   for (const attribute of attributes(source.code)) {
-    if (source.code[attribute.start + 1] === "!" || !/^\s*cfg\s*\(\s*not\s*\(\s*verus_keep_ghost\s*\)\s*\)\s*$/.test(attribute.inner)) continue;
+    if (isInnerAttribute(source.code, attribute.start) || !/^\s*cfg\s*\(\s*not\s*\(\s*verus_keep_ghost\s*\)\s*\)\s*$/.test(attribute.inner)) continue;
     const start = pastAttributes(source.code, attribute.end);
     const item = /^(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*[;{]/.exec(source.code.slice(start));
     if (item) found.push({ name: item[1]!, line: lineOf(source.code, start + item[0].indexOf(item[1]!, 3)) });
@@ -271,12 +282,14 @@ export const linkingAttributePattern = /#\s*\[\s*(?:unsafe\s*\(\s*)?(?:no_mangle
 /**
  * Each attribute of `source` that links or installs its item by other means than its name (`#[no_mangle]`,
  * `#[export_name]`, `#[link_section]`, `#[global_allocator]`, `#[panic_handler]`, `#[used]`): it can change what verified
- * code does at link or run time, so it is trust. `line` is the line of its item.
+ * code does at link or run time, so it is trust. An attribute counts wherever such a name stands in it as a whole word,
+ * so one written with a raw identifier (`#[r#no_mangle]`), inside `unsafe(…)`, or applied through `cfg_attr` counts too.
+ * `line` is the line of its item.
  */
 export function linkingAttributes(source: Source): { name: string; line: number }[] {
   return attributes(source.code).flatMap(attribute => {
-    const name = /^\s*(?:unsafe\s*\(\s*)?(no_mangle|export_name|link_section|global_allocator|panic_handler|used)\b/.exec(attribute.inner)?.[1];
-    return name === undefined || source.code[attribute.start + 1] === "!" ? [] : [{ name, line: itemLine(source, lineOf(source.code, attribute.start)) }];
+    const name = /(?<![A-Za-z0-9_])(no_mangle|export_name|link_section|global_allocator|panic_handler|used)(?![A-Za-z0-9_])/.exec(attribute.inner)?.[1];
+    return name === undefined || isInnerAttribute(source.code, attribute.start) ? [] : [{ name, line: itemLine(source, lineOf(source.code, attribute.start)) }];
   });
 }
 
