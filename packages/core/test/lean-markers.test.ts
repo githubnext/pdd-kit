@@ -1,11 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { leanMarkers } from "./markers.ts";
+import { leanMarkers } from "../src/backends/lean-kit/markers.ts";
 
-// markers.ts splits the lines, trims the text, and holds the watched words and the space and hidden characters that it
-// gives the proved rules in marker-rules.ts. So its answers are compared with the regular expressions it replaced: on
-// every UTF-16 code unit, and on generated source with no string gap, where the two must agree exactly.
+// lean-kit/markers.ts splits the lines, trims the text, and holds the watched words and the space and hidden
+// characters that it gives the proved rules in marker-rules.ts. So its answers are compared with the regular expressions
+// it replaced: on every UTF-16 code unit, and on generated source with no string gap, where the two must agree exactly.
 
 /** The markers, as line, kind and text, that the scan reported with regular expressions before its rules were proved. */
 function regexMarkers(source: string): string[] {
