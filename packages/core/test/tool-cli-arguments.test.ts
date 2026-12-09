@@ -332,6 +332,19 @@ test("the TLA+ check gives each TLC run a java.io.tmpdir of its own, even with c
   const folders = (await readFile(log, "utf8")).trim().split("\n");
   assert.equal(folders.length, 4, "two checks, each running TLC on two configurations");
   assert.equal(new Set(folders).size, 4, `each run's folder is its own: ${folders.join(", ")}`);
+  // A relative TMPDIR still gives TLC, which runs in the configuration's folder, a folder it finds there.
+  await mkdir(join(project, "scratch"));
+  await rm(log);
+  const run = (tmp: string) => spawnSync("sh", ["-c", line], { cwd: project, encoding: "utf8", env: { ...env, TMPDIR: tmp } });
+  assert.equal(run("scratch").status, 0);
+  const scratch = await realpath(join(project, "scratch"));
+  assert.ok((await readFile(log, "utf8")).trim().split("\n").every(folder => folder.startsWith(`${scratch}/`)));
+  // With no scratch folder to be had, TLC never runs.
+  await rm(log);
+  const stopped = run(join(dir, "absent"));
+  assert.equal(stopped.status, 1, stopped.stderr);
+  assert.match(stopped.stderr, /No scratch folder could be made for TLC, so it didn't run\./);
+  assert.equal(existsSync(log), false, "java never started");
 });
 
 // TLC exits 150 or 151 when it can't read the spec or the configuration (a parse or semantic error): it checked no

@@ -1,6 +1,6 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import { runProcess, shellQuote } from "../../workflows/lib/processes.ts";
 import type { Command } from "../types.ts";
@@ -29,7 +29,8 @@ export interface TlcRun {
  * nothing in the project. What TLC printed comes back whole, standard error after standard output.
  */
 export async function runTlc(spec: string, options: { cwd: string; signal: AbortSignal; config?: string; args?: readonly string[]; timeoutMs?: number; jar?: string }): Promise<TlcRun> {
-  const meta = await mkdtemp(join(tmpdir(), "pdd-kit-tlc-"));
+  // Absolute, as TLC runs in `cwd`.
+  const meta = resolve(await mkdtemp(join(tmpdir(), "pdd-kit-tlc-")));
   const argv = ["java", ...javaOptions, `-Djava.io.tmpdir=${meta}`, "-cp", options.jar ?? tlaJar(), "tlc2.TLC", "-cleanup", "-metadir", join(meta, "states"), ...options.config === undefined ? [] : ["-config", options.config], ...options.args ?? [], spec];
   try {
     const result = await runProcess(argv, { cwd: options.cwd, signal: options.signal, ...options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs } });
@@ -78,7 +79,8 @@ export function tlcOverConfigs(configs: string, strict: boolean): Command {
     argv: ["sh", "-c", [
       "set -u",
       ...jarPresent,
-      'meta=$(mktemp -d)',
+      // The scratch folder must exist, and its path is made absolute: TLC runs from the configuration's folder.
+      `meta=$(mktemp -d) && [ -d "$meta" ] && meta=$(cd "$meta" && pwd) || { echo "No scratch folder could be made for TLC, so it didn't run." >&2; exit 1; }`,
       'trap \'rm -rf "$meta"\' EXIT',
       "status=0",
       "unread=0",
@@ -90,7 +92,7 @@ export function tlcOverConfigs(configs: string, strict: boolean): Command {
       "  runs=$((runs + 1))",
       '  out="$meta/out-$runs"',
       '  echo "== TLC on $spec with $cfg"',
-      '  mkdir "$meta/tmp-$runs"',
+      '  mkdir "$meta/tmp-$runs" || { echo "TLC\'s temporary folder $meta/tmp-$runs couldn\'t be made, so TLC didn\'t run." >&2; exit 1; }',
       `  (cd "$(dirname "$cfg")" && java ${javaOptions.join(" ")} -Djava.io.tmpdir="$meta/tmp-$runs" -cp "$jar" tlc2.TLC -workers auto -cleanup -metadir "$meta/states-$runs" -config "$(basename "$cfg")" "$(basename "$spec")") > "$out" 2>&1`,
       "  code=$?",
       '  cat "$out"',
@@ -127,6 +129,7 @@ export const tlaReady: Command = {
     "java -version",
     ...jarPresent,
     'd=$(mktemp -d)',
+    'd=$(cd "$d" && pwd)',
     'trap \'rm -rf "$d"\' EXIT',
     `printf '%s' ${shellQuote(smokeSpec)} > "$d/Smoke.tla"`,
     `printf '%s' ${shellQuote(smokeConfig)} > "$d/Smoke.cfg"`,
