@@ -374,6 +374,9 @@ function installInProcess(tools: string, counter: string, relocatable: boolean, 
     return execFile(process.execPath, ["--input-type=module", "-e", installScript], { env, timeout: 180_000 });
 }
 
+/** A job name of the form an install records, `Local\\pdd-kit-install-<device>-<file>-<16 hex digits>`, of no job there is. */
+const jobName = () => `Local\\pdd-kit-install-0-0-${createHash("sha256").update(`${process.pid} ${Math.random()}`).digest("hex").slice(0, 16)}`;
+
 /** What a process `installInProcess` started printed, once it ends. */
 const printed = (child: ReturnType<typeof execFile>) => new Promise<string>((done, fail) => {
     let out = "";
@@ -597,7 +600,7 @@ test("on Windows, an install that finds a job recorded by an install in another 
     const counter = join(tools, "installs");
     const other = [0, 1, 2, 3].find(id => id !== own && native.installSessionLive(id));
     if (other !== undefined) {
-        await writeFile(record, `${other} Local\\pdd-kit-install-elsewhere\n`);
+        await writeFile(record, `${other} ${jobName()}\n`);
         await assert.rejects(pinnedToolHome(widget(tools, counter, false, "now"), signal()), (error: unknown) => {
             assert.ok(error instanceof ToolInstallStop);
             assert.equal(error.message, `widget 1.2.3 isn't installed: an earlier install of it, in Windows session ${other}, stopped while processes it started could still run there, and an install in this session can't see them. Run this again in that session, or once that session has ended.`);
@@ -607,7 +610,7 @@ test("on Windows, an install that finds a job recorded by an install in another 
     } else {
         t.diagnostic(`no other Windows session is there besides ${own}`);
     }
-    await writeFile(record, `4000000 Local\\pdd-kit-install-gone\n`);
+    await writeFile(record, `4000000 ${jobName()}\n`);
     assert.match(await pinnedToolHome(widget(tools, counter, false, "now"), signal()), /1\.2\.3$/);
     assert.equal(await readFile(record, "utf8"), "", "an install that ended with nothing of it running leaves no job recorded");
 });
@@ -623,7 +626,7 @@ test("on Windows, an install that finds a job recorded that some process still h
     process.stderr.write = ((text: string) => { said.push(String(text)); return true; }) as typeof process.stderr.write;
     const counter = join(tools, "installs");
     // A killed install's job, which this process holds as a waiting install would, with a process still in it.
-    const name = `Local\\pdd-kit-test-left-${process.pid}-${Date.now()}`;
+    const name = jobName();
     const left = native.installJobOpen(name);
     const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60_000)"]);
     const exited = new Promise(done => child.on("exit", done));
@@ -636,7 +639,7 @@ test("on Windows, an install that finds a job recorded that some process still h
     assert.match(said.join(""), /^widget 1\.2\.3: an earlier install of it stopped while processes it started could still run; this install ended them, and waited until none ran\.$/m);
     said.length = 0;
     await rm(join(tools, "widget"), { recursive: true, force: true });
-    await writeFile(record, `${native.installSession()} Local\\pdd-kit-test-gone-${process.pid}-${Date.now()}\n`);
+    await writeFile(record, `${native.installSession()} ${jobName()}\n`);
     assert.match(await pinnedToolHome(widget(tools, counter, false, "now"), signal()), /1\.2\.3$/);
     assert.match(said.join(""), /^widget 1\.2\.3: an earlier install of it stopped while processes it started could still run; no install had their job open any more, so Windows ended them when its last handle closed\.$/m);
     assert.equal(await readFile(record, "utf8"), "");
@@ -659,10 +662,12 @@ test("on Windows, an install that can't read the record of an earlier install's 
     const counter = join(tools, "installs");
     const record = join(tools, ".pdd-kit", "widget", "1.2.3.job");
     await mkdir(record, { recursive: true });
-    for (const kind of ["a folder", "text"]) {
-        if (kind === "text") {
-            await rm(record, { recursive: true });
-            await writeFile(record, "not a record\n");
+    // A folder where the record goes, then text no install writes, a session no Windows has, and a job of another name.
+    const texts = ["not a record\n", `4294967296 ${jobName()}\n`, "1 Local\\someone-elses-job\n"];
+    for (const kind of ["a folder", ...texts]) {
+        if (kind !== "a folder") {
+            await rm(record, { recursive: true, force: true });
+            await writeFile(record, kind);
         }
         await assert.rejects(pinnedToolHome(widget(tools, counter, false, "now"), signal()), (error: unknown) => {
             assert.ok(error instanceof ToolInstallStop, kind);

@@ -468,8 +468,9 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
       return (error as NodeJS.ErrnoException).code === "ENOENT" ? "none" : "unknown";
     }
     if (text === "") return "none";
-    const [, number, name] = /^(\d+) (\S+)$/.exec(text) ?? [];
-    return number === undefined || name === undefined ? "unknown" : { session: Number(number), name };
+    // Only what an install writes: a session number Windows can have, and a job name of the form this install makes.
+    const [, number, name] = /^(0|[1-9]\d{0,9}) (Local\\pdd-kit-install-[0-9a-f]+-[0-9a-f]+-[0-9a-f]{16})$/.exec(text) ?? [];
+    return number === undefined || name === undefined || Number(number) > 0xffff_ffff ? "unknown" : { session: Number(number), name };
   };
   // Windows: the recorded job, which an install holds open while it waits, so that it isn't ended if its install is
   // killed meanwhile: the install that takes the lock next ends its processes and waits until none runs. It is only
