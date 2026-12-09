@@ -1626,11 +1626,13 @@ test("real LemmaScript: a field two variants of a union carry, read without narr
         "export function either(s: Shape): string {", "  switch (s.kind) {", "    case \"square\": return s.name;", "    case \"circle\": return s.name;", "  }", "}", "",
         "//@ ensures \\result === (s.kind === \"square\" && s.name === \"\")",
         "export function emptySquare(s: Shape): boolean {", "  return s.kind === \"square\" && s.name === \"\";", "}", ""].join("\n");
-    const bypassSource = [shape,
+    // A union read lsc's narrowing misses through a name declared again; the scope check refuses these before lsc is asked.
+    const shadowSource = [shape,
         "export function shadowConst(s: Shape, other: Shape): string {", "  if (s.kind === \"square\") {", "    const s = other;", "    return s.name;", "  }", "  return \"\";", "}", "",
         "export function shadowLambda(s: Shape, xs: Shape[]): boolean {", "  return s.kind === \"square\" && xs.every(s => s.name === \"\");", "}", "",
+        "export function forOf(s: Shape, xs: Shape[]): string {", "  if (s.kind !== \"square\") return \"\";", "  let out = \"\";", "  for (const s of xs) {", "    out = s.name;", "  }", "  return out;", "}", ""].join("\n");
+    const bypassSource = [shape,
         "export function reassigned(s: Shape, other: Shape): string {", "  if (s.kind === \"square\") {", "    s = other;", "    return s.name;", "  }", "  return \"\";", "}", "",
-        "export function forOf(s: Shape, xs: Shape[]): string {", "  if (s.kind !== \"square\") return \"\";", "  let out = \"\";", "  for (const s of xs) {", "    out = s.name;", "  }", "  return out;", "}", "",
         "//@ ensures s.kind === \"square\" ==> forall(s: Shape, s.name === \"\")",
         "export function quantified(s: Shape): boolean {", "  return true;", "}", "",
         "export function destructuredParam({ name }: Shape): string {", "  return name;", "}", ""].join("\n");
@@ -1646,7 +1648,7 @@ test("real LemmaScript: a field two variants of a union carry, read without narr
         "export function paired(a: Shape, b: Shape): string {", "  if (a.kind === \"square\") {", "    const n = area(b);", "    return a.name;", "  }", "  return \"\";", "}", "",
         "//@ ensures s.kind === \"square\" ==> s.name === \"ok\"", "export function ensured(s: Shape): number {", "  const n = area(s);", "  return 0;", "}", "",
         "export function recordAlias(s: Shape, r: { name: string }): string {", "  if (s.kind === \"square\") {", "    r.name = \"changed\";", "    return s.name;", "  }", "  return \"\";", "}", ""].join("\n");
-    const cwd = await fixture(["pddlabel.types", "pddlabel.def", "pddlabel.proof"], { "pddlabel.ts": labelSource, "pddradius.ts": radiusSource, "pddnarrowed.ts": narrowedSource, "pddbypass.ts": bypassSource, "pddforms.ts": formsSource });
+    const cwd = await fixture(["pddlabel.types", "pddlabel.def", "pddlabel.proof"], { "pddlabel.ts": labelSource, "pddradius.ts": radiusSource, "pddnarrowed.ts": narrowedSource, "pddshadow.ts": shadowSource, "pddbypass.ts": bypassSource, "pddforms.ts": formsSource });
     const labelUnit = unit({ name: "label", source: "src/pddlabel.ts::label", files: ["src/pddlabel.ts"] });
     try {
         await inProject(cwd, async () => {
@@ -1656,16 +1658,20 @@ test("real LemmaScript: a field two variants of a union carry, read without narr
             const radius = await resolveBackend(unit({ name: "radius", source: "src/pddradius.ts::radius", files: ["src/pddradius.ts"] }), {}, undefined, signal());
             assert.notEqual(radius.backend, "lemmascript");
             assert.match(radius.why, /src\/pddradius\.ts line 6: `radius`'s \/\/@ clause reads r from s, a Shape, with no test of its tag before it/);
-            const bypass = await lemmascript.supports(unit({ name: "shadowConst", source: "src/pddbypass.ts::shadowConst", files: ["src/pddbypass.ts"] }), signal());
+            const shadowed = await lemmascript.supports(unit({ name: "shadowConst", source: "src/pddshadow.ts::shadowConst", files: ["src/pddshadow.ts"] }), signal());
+            assert.ok(!shadowed.ok);
+            for (const expected of [
+                /^src\/pddshadow\.ts line 7: `s`, declared on line 7, hides the `s` declared on line 5\./m,
+                /^src\/pddshadow\.ts line 14: `s`, declared on line 14, hides the `s` declared on line 13\./m,
+                /^src\/pddshadow\.ts line 20: `s`, declared on line 20, hides the `s` declared on line 17\./m,
+            ]) assert.match(shadowed.reasons.join("\n"), expected);
+            const bypass = await lemmascript.supports(unit({ name: "reassigned", source: "src/pddbypass.ts::reassigned", files: ["src/pddbypass.ts"] }), signal());
             assert.ok(!bypass.ok);
             const said = bypass.reasons.join("\n");
             for (const expected of [
-                /^src\/pddbypass\.ts line 7: `shadowConst` binds s more than once/m,
-                /^src\/pddbypass\.ts line 14: `shadowLambda` binds s more than once/m,
-                /^src\/pddbypass\.ts line 19: `reassigned` assigns to s, a Shape/m,
-                /^src\/pddbypass\.ts line 28: `forOf` iterates over Shape values as s/m,
-                /^src\/pddbypass\.ts line 35: `quantified`'s \/\/@ clause quantifies over Shape with forall or exists, as s/m,
-                /^src\/pddbypass\.ts line 39: `destructuredParam` destructures a Shape parameter in its signature/m,
+                /^src\/pddbypass\.ts line 7: `reassigned` assigns to s, a Shape/m,
+                /^src\/pddbypass\.ts line 14: `quantified`'s \/\/@ clause quantifies over Shape with forall or exists, as s/m,
+                /^src\/pddbypass\.ts line 18: `destructuredParam` destructures a Shape parameter in its signature/m,
             ]) assert.match(said, expected);
             const forms = await lemmascript.supports(unit({ name: "ored", source: "src/pddforms.ts::ored", files: ["src/pddforms.ts"] }), signal());
             assert.ok(!forms.ok);
@@ -1902,6 +1908,53 @@ test("real LemmaScript: a node:test callback on the line of a function lsc extra
             assert.deepEqual(handler.functions.map(entry => `${entry.name}@${entry.line}`), ["get_x@2"]);
             const refused = changeProblems(join(cwd, "src", "pddhandler.ts"), new Map([[join(cwd, "src", "pddhandler.ts"), handler.functions]]), new Set());
             assert.match(refused.map(problem => `${problem.line} ${problem.detail}`).join("\n"), /^4 `a function` changes xs, a parameter, with `xs\.push\(1\)`/m);
+        });
+    } finally {
+        await rm(cwd, { recursive: true, force: true });
+    }
+});
+
+// lsc reads every object as plain data, so a property read is the same value every time. A getter, a proxy or a property
+// defined with Object.defineProperty runs code on a read instead, and lsc accepts each without a word: at module scope or
+// in a test callback it never looks, and in a function it drops a getter or setter. A key typed as a number can hold
+// "__defineGetter__" with no cast or any: a covariant array writes it, and a translated function reads the element.
+test("real LemmaScript: a getter, a property defined at module scope, a proxy in a test callback and a key typed as a number that isn't keep the unit off LemmaScript, because lsc accepts them and its Lean proves what the TypeScript falsifies", { skip: real, timeout: 1_800_000 }, async () => {
+    const value = ["export interface Value {", "  readonly number: number;", "}", "", "//@ ensures \\result === true", "export function same(v: Value): boolean {", "  return v.number === v.number;", "}", ""];
+    const files = {
+        "pddsame.ts": [...value, "export const odd: Value = { number: 0 };", "Object.defineProperty(odd, \"number\", { get: () => Math.random() });", ""].join("\n"),
+        "pddgetter.ts": [...value, "export function caller(): boolean {", "  const v = { get number(): number { return Math.random(); } };", "  return same(v);", "}", ""].join("\n"),
+        "pddsame.test.ts": ["import { test } from \"node:test\";", "import { same } from \"./pddsame\";", "", "test(\"same holds\", () => {", "  same(new Proxy({ number: 0 }, { get: () => Math.random() }));", "});", ""].join("\n"),
+        "pddkey.ts": [...value,
+            "export function at(xs: number[], i: number): number {", "  return xs[i]!;", "}",
+            "type Define = (name: string, get: () => number) => void;",
+            "const keys: number[] = [0];", "const wide: (number | string)[] = keys;", "wide[0] = \"__defineGetter__\";",
+            "const found: number[] = [at([], keys[0]!)];", "const either: (number | Define)[] = found;", "const define = either[0];",
+            "export const box: Value = { number: 0 };", "if (typeof define === \"function\") define.call(box, \"number\", Math.random);", ""].join("\n"),
+    };
+    const cwd = await fixture(["pddsame.types", "pddsame.def", "pddsame.proof"], files);
+    try {
+        await inProject(cwd, async () => {
+            for (const file of Object.keys(files)) {
+                const generated = await execFileAsync("lsc", ["gen", "--backend=lean", `src/${file}`], { cwd, timeout: 120_000 });
+                assert.doesNotMatch(`${generated.stdout}${generated.stderr}`, /WARNING|ERROR/, `lsc accepts ${file} without a word`);
+            }
+            const reasons = async (name: string, unitFiles: readonly string[]) => {
+                const support = await lemmascript.supports(unit({ name, source: `${unitFiles[0]}::${name}`, files: [...unitFiles] }), signal());
+                assert.ok(!support.ok, name);
+                return support.reasons.join("\n");
+            };
+            assert.match(await reasons("same", ["src/pddsame.ts"]), /^src\/pddsame\.ts line 11: names `Object\.defineProperty`, which defines or redefines a property, its accessors or an object's prototype/m);
+            assert.match(await reasons("caller", ["src/pddgetter.ts"]), /^src\/pddgetter\.ts line 11: defines the accessor `get number`, which runs code on each read: lsc drops it/m);
+            assert.match(await reasons("same", ["src/pddsame.test.ts", "src/pddsame.ts"]), /^src\/pddsame\.test\.ts line 5: uses `new Proxy\(\{ number: 0 \}, \{ get: \(\) => Math\.random\(\) \}\)`, which can define or redefine a property, make a proxy or run new code/m);
+            const key = await reasons("same", ["src/pddkey.ts"]);
+            assert.match(key, /^src\/pddkey\.ts line 11: reads `xs\[i\]` with a key computed at run time/m);
+            assert.match(key, /^src\/pddkey\.ts line 17: calls `at\(\[\], keys\[0\]!\)`, giving a parameter the function reads an element with a value that isn't a number by how it is built/m);
+            assert.equal(execFileSync("node", ["--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", "--input-type=module", "-e", "import { same, box } from \"./src/pddkey.ts\"; console.log(same(box));"], { cwd, encoding: "utf8" }).trim(), "false", "the key reads __defineGetter__, and node returns false for the unit's own box");
+            // same's postcondition proves, and node returns false for the unit's own odd.
+            await writeFile(join(cwd, "src", "pddsame.proof.lean"), "import «pddsame.def»\n\nset_option velvet.semantics.termination \"total\"\n\nprove_correct same by\n  velvet_vcgen [same] with (expose_names; try finish)\n  all_goals (simp_all [Pure.same])\n");
+            const built = await execFileAsync("lake", ["build", "+«pddsame.proof»"], { cwd, env: process.env, timeout: 1_500_000 });
+            assert.doesNotMatch(`${built.stdout}${built.stderr}`, /declaration uses .?sorry/, "the postcondition proves outright");
+            assert.equal(execFileSync("node", ["--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", "--input-type=module", "-e", "import { same, odd } from \"./src/pddsame.ts\"; console.log(same(odd));"], { cwd, encoding: "utf8" }).trim(), "false");
         });
     } finally {
         await rm(cwd, { recursive: true, force: true });
