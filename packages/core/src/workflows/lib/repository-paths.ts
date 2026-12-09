@@ -41,12 +41,17 @@ export function repositoryPath(root: string, path: string): string | undefined {
 }
 
 /**
- * How a trust account names `path` in what it prints: its repository path; else, for a path that isn't there to
- * resolve, its path from `root` as written, with `/` between names; else, outside `root`, the path as given.
+ * `path` from `root` as written, no link followed, with `/` between names on every system; the path as given when it is
+ * outside `root`. A tool that must not act through a link (mutate writes only to a file reached through none) names
+ * files by this, never by their real path, which would name the link's target instead.
  */
-export function shownPath(root: string, path: string): string {
-  const real = repositoryPath(root, path);
-  if (real !== undefined) return real;
+export function pathFrom(root: string, path: string): string {
   const from = relative(resolve(root), resolve(path));
   return from === "" ? "." : isAbsolute(from) || from.split(sep)[0] === ".." ? path : from.split(sep).join("/");
 }
+
+/**
+ * How a trust account names `path` in what it prints: its repository path; else, for a path that isn't there to
+ * resolve, its path from `root` as written.
+ */
+export const shownPath = (root: string, path: string) => repositoryPath(root, path) ?? pathFrom(root, path);
