@@ -118,7 +118,7 @@ The installer does these steps:
 
 1. It finds the latest stable release, or the release that you name. It never picks a prerelease that you did not name.
 1. It downloads the build for your machine and `SHA256SUMS`, and checks the SHA-256 of the build.
-1. If the GitHub CLI is installed, it also verifies the build provenance with `gh attestation verify`: signed in, through GitHub, and otherwise with the release's attestation bundle. Otherwise, it warns, and repeats the warning at the end.
+1. If the GitHub CLI is installed, it verifies build provenance with `gh attestation verify`, through GitHub or the release's attestation bundle. Otherwise, it warns, and repeats the warning at the end.
 1. It unpacks the build next to `~/.pdd-kit/app`, installs the dependencies and checks that the native module loads. `ast_grep` needs this compiled part of PDD Kit.
 1. It records each file that it installs. A later update or uninstall removes only those files.
 1. It replaces `~/.pdd-kit/app`. If an earlier step fails, your earlier install stays.

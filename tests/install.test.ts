@@ -288,7 +288,12 @@ test("without a gh that can check build provenance it installs the release, and 
     ["gh not signed in, with a release that has no attestation bundle", world(), { GH_SIGNED_OUT: "1", NO_BUNDLE: "1" }, "gh isn't signed in, and release v0.3.0 has no attestation bundle"],
   ];
   for (const [name, w, extra, why] of cases) {
-    if (extra.NO_BUNDLE) rmSync(join(w.releases, "v0.3.0", "pdd-kit-0.3.0-provenance.sigstore.json"));
+    if (extra.NO_BUNDLE) {
+      // A release from before bundles shipped: neither the bundle nor a SHA256SUMS line for it.
+      const tag = join(w.releases, "v0.3.0");
+      rmSync(join(tag, "pdd-kit-0.3.0-provenance.sigstore.json"));
+      writeFileSync(join(tag, "SHA256SUMS"), readFileSync(join(tag, "SHA256SUMS"), "utf8").replace(/^.*  pdd-kit-0\.3\.0-provenance\.sigstore\.json\n/m, ""));
+    }
     const { status, out } = w.inOrder([], extra);
     assert.equal(status, 0, `${name}: ${out}`);
     const warning = `warning: pdd-kit-0.3.0-linux-x64.tar.gz's build provenance wasn't checked, because ${why}; it was checked only against its SHA-256 in release v0.3.0's SHA256SUMS. To check its build provenance with gh 2.52 or later, signed in to github.com, run: GH_HOST=github.com gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-linux-x64.tar.gz && GH_HOST=github.com gh attestation verify pdd-kit-0.3.0-linux-x64.tar.gz -R githubnext/pdd-kit --signer-workflow githubnext/pdd-kit/.github/workflows/release.yml`;
@@ -330,6 +335,14 @@ test("a gh that isn't signed in checks build provenance with the release's attes
   assert.equal(refused.status, 1, refused.out);
   assert.match(refused.out, /pdd-kit-0\.3\.0-linux-x64\.tar\.gz has no build provenance from githubnext\/pdd-kit that gh can verify with release v0\.3\.0's attestation bundle\. Nothing was installed\./);
   assert.ok(!existsSync(forged.app));
+
+  // A bundle SHA256SUMS lists that can't be downloaded: refused, never taken for a release that ships none.
+  const missing = world();
+  rmSync(join(missing.releases, "v0.3.0", "pdd-kit-0.3.0-provenance.sigstore.json"));
+  const unavailable = missing.inOrder([], { GH_SIGNED_OUT: "1" });
+  assert.equal(unavailable.status, 1, unavailable.out);
+  assert.match(unavailable.out, /Could not download pdd-kit-0\.3\.0-provenance\.sigstore\.json, the attestation bundle that release v0\.3\.0's SHA256SUMS lists\. Nothing was installed\./);
+  assert.ok(!existsSync(missing.app));
 
   // A bundle that isn't the one SHA256SUMS lists.
   const swapped = world();

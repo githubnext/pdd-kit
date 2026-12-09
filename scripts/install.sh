@@ -217,10 +217,15 @@ release_tag() {
   if is_release_tag "$latest"; then printf '%s\n' "$latest"; fi
 }
 
-# The SHA-256 that release $1's SHA256SUMS, in folder $3, lists for its file $2; stops unless the file in $3 has it.
+# The SHA-256 that the SHA256SUMS in folder $2 lists for file $1, or nothing when it lists none.
+listed_sum() {
+  awk -v name="$1" '{ sub(/^\*/, "", $2) } $2 == name { print $1 }' "$2/SHA256SUMS"
+}
+
+# Stops unless file $2 in folder $3 has the SHA-256 that release $1's SHA256SUMS, in $3, lists for it.
 check_sum() {
   local tag="$1" file="$2" into="$3" expected actual
-  expected="$(awk -v name="$file" '{ sub(/^\*/, "", $2) } $2 == name { print $1 }' "$into/SHA256SUMS")"
+  expected="$(listed_sum "$file" "$into")"
   actual="$(sha256_of "$into/$file")"
   [ -n "$expected" ] || die "Release $tag's SHA256SUMS lists no $file."
   [ "$expected" = "$actual" ] || die "$file does not match its SHA-256 in release $tag's SHA256SUMS. Nothing was installed."
@@ -256,10 +261,13 @@ download_release() {
     "$GH" "${verify[@]}" >/dev/null </dev/null ||
       die "$file has no build provenance from $REPO that gh can verify. Nothing was installed."
     return
-  elif download "https://github.com/$REPO/releases/download/$tag/$bundle" "$into/$bundle"; then
+  elif [ -n "$(listed_sum "$bundle" "$into")" ]; then
     # Without a sign-in, gh can't ask GitHub's API for the attestation, but it checks the release's own bundle: its
     # signature, its certificate's identity, and that the file is one of its subjects. Only the bundle's root of trust
-    # comes from elsewhere, from Sigstore's own update channel, never from the release.
+    # comes from elsewhere, from Sigstore's own update channel, never from the release. A release whose SHA256SUMS lists
+    # a bundle has one, so a bundle that doesn't download is refused, never taken for a release that ships none.
+    download "https://github.com/$REPO/releases/download/$tag/$bundle" "$into/$bundle" ||
+      die "Could not download $bundle, the attestation bundle that release $tag's SHA256SUMS lists. Nothing was installed."
     check_sum "$tag" "$bundle" "$into"
     "$GH" "${verify[@]}" --bundle "$into/$bundle" >/dev/null </dev/null ||
       die "$file has no build provenance from $REPO that gh can verify with release $tag's attestation bundle. Nothing was installed."

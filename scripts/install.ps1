@@ -221,13 +221,19 @@ function Get-Sha256([string] $Path) {
   }
 }
 
-# Stops unless the file $Name in $Into has the SHA-256 that release $Tag's SHA256SUMS, in $Into, lists for it.
-function Assert-Sum([string] $Tag, [string] $Name, [string] $Into) {
+# The SHA-256 that the SHA256SUMS in $Into lists for the file $Name, or $null when it lists none.
+function Get-ListedSum([string] $Name, [string] $Into) {
   $expected = $null
   foreach ($line in (Get-Content -LiteralPath (Join-Path $Into 'SHA256SUMS'))) {
     $parts = $line.Trim() -split '\s+', 2
     if ($parts.Count -eq 2 -and $parts[1].TrimStart('*') -eq $Name) { $expected = $parts[0].ToLower() }
   }
+  return $expected
+}
+
+# Stops unless the file $Name in $Into has the SHA-256 that release $Tag's SHA256SUMS, in $Into, lists for it.
+function Assert-Sum([string] $Tag, [string] $Name, [string] $Into) {
+  $expected = Get-ListedSum $Name $Into
   if (-not $expected) { Fail "Release $Tag's SHA256SUMS lists no $Name." }
   $actual = Get-Sha256 (Join-Path $Into $Name)
   if ($expected -ne $actual) { Fail "$Name does not match its SHA-256 in release $Tag's SHA256SUMS. Nothing was installed." }
@@ -274,14 +280,14 @@ function Get-Release([string] $Tag, [string] $File, [string] $Into) {
       }
       # Without a sign-in, gh can't ask GitHub's API for the attestation, but it checks the release's own bundle: its
       # signature, its certificate's identity, and that the file is one of its subjects. Only the bundle's root of trust
-      # comes from elsewhere, from Sigstore's own update channel, never from the release.
-      $haveBundle = $true
-      try {
-        Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/$Repo/releases/download/$Tag/$bundle" -OutFile (Join-Path $Into $bundle) -ErrorAction Stop
-      } catch {
-        $haveBundle = $false
-      }
-      if ($haveBundle) {
+      # comes from elsewhere, from Sigstore's own update channel, never from the release. A release whose SHA256SUMS
+      # lists a bundle has one, so a bundle that doesn't download is refused, never taken for a release that ships none.
+      if (Get-ListedSum $bundle $Into) {
+        try {
+          Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/$Repo/releases/download/$Tag/$bundle" -OutFile (Join-Path $Into $bundle) -ErrorAction Stop
+        } catch {
+          Fail "Could not download $bundle, the attestation bundle that release $Tag's SHA256SUMS lists. Nothing was installed."
+        }
         Assert-Sum $Tag $bundle $Into
         $null | & $Programs.Gh @verify --bundle (Join-Path $Into $bundle) *> $null
         if ($LASTEXITCODE -ne 0) { Fail "$File has no build provenance from $Repo that gh can verify with release $Tag's attestation bundle. Nothing was installed." }
