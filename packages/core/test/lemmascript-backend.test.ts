@@ -719,7 +719,7 @@ test("the report finds a function's prove_correct by its exact name, whatever re
     assert.equal(hasProveCorrect("prove_correct a+b by\n  sorry\n", "a+b"), true);
 });
 
-test("real LemmaScript: the trust gate takes a proof whose printed statement names its own matchers, for a clause on an optional parameter or an optional result, and still refuses a theorem that states something else", { skip: real, timeout: 1_800_000 }, async () => {
+test("real LemmaScript: the trust gate takes a proof whose printed statement names its own matchers, for a clause on an optional parameter, an optional result or a union's tag, and still refuses a theorem that states something else", { skip: real, timeout: 1_800_000 }, async () => {
     const optional = [
         "//@ ensures \\result ==> (group === undefined || pid !== group)",
         "export function other(pid: number, group: number | undefined): boolean {",
@@ -737,9 +737,20 @@ test("real LemmaScript: the trust gate takes a proof whose printed statement nam
         "prove_correct other by", "  velvet_vcgen [other] with (expose_names; try finish)", "  all_goals (cases group <;> simp only [Pure.other] <;> grind)", "",
         "prove_correct positive by", "  velvet_vcgen [positive] with (expose_names; try finish)", "  all_goals (simp only [Pure.positive] at *; split <;> grind)", "",
     ].join("\n");
+    const tagged = [
+        "export type Shape = { kind: \"circle\"; r: number } | { kind: \"square\"; side: number };", "",
+        "//@ requires s.kind === \"square\"",
+        "//@ ensures \\result === 4",
+        "export function corners(s: Shape): number {",
+        "  if (s.kind === \"square\") return 4;",
+        "  return 0;",
+        "}", "",
+    ].join("\n");
+    const taggedProof = "import «pddunion.def»\n\nset_option velvet.semantics.termination \"total\"\n\nprove_correct corners by\n  velvet_vcgen [corners] with (expose_names; try finish)\n  all_goals (cases s <;> simp_all [Pure.corners])\n";
     const stated = "//@ ensures \\result >= 0\nexport function stated(n: number): number {\n  return n * n;\n}\n";
-    const cwd = await fixture(["pddoptional.types", "pddoptional.def", "pddoptional.proof", "pddstated.types", "pddstated.def", "pddstated.proof"], {
+    const cwd = await fixture(["pddoptional.types", "pddoptional.def", "pddoptional.proof", "pddunion.types", "pddunion.def", "pddunion.proof", "pddstated.types", "pddstated.def", "pddstated.proof"], {
         "pddoptional.ts": optional, "pddoptional.proof.lean": optionalProof,
+        "pddunion.ts": tagged, "pddunion.proof.lean": taggedProof,
         "pddstated.ts": stated, "pddstated.proof.lean": "import «pddstated.def»\n\ntheorem stated.spec : True := trivial\n",
     });
     try {
@@ -754,6 +765,10 @@ test("real LemmaScript: the trust gate takes a proof whose printed statement nam
         assert.equal(optionalProved.code, 0, optionalProved.out);
         assert.match(optionalProved.out, /^proved {5}other {2}src\/pddoptional\.ts {2}«pddoptional\.proof» proves other\.spec, the generated other\.spec_triple$/m);
         assert.match(optionalProved.out, /^proved {5}positive {2}src\/pddoptional\.ts {2}«pddoptional\.proof» proves positive\.spec, the generated positive\.spec_triple$/m);
+        const taggedProved = await prove("pddunion");
+        assert.match(await readFile(join(cwd, "src", "pddunion.def.lean"), "utf8"), /method corners[^\n]*\n {2}requires require_1: [^\n]*match s with/, "the requires clause matches on the union's tag");
+        assert.equal(taggedProved.code, 0, taggedProved.out);
+        assert.match(taggedProved.out, /^proved {5}corners {2}src\/pddunion\.ts {2}«pddunion\.proof» proves corners\.spec, the generated corners\.spec_triple$/m);
         const otherStatement = await prove("pddstated");
         assert.equal(otherStatement.code, 1, otherStatement.out);
         assert.match(otherStatement.out, /^NO PROOF {3}stated {2}src\/pddstated\.ts {2}no theorem stated\.spec states the generated stated\.spec_triple/m, "a theorem of the right name that Lean's kernel doesn't find equal to the triple isn't the proof");
