@@ -666,12 +666,14 @@ test("an install record that can't be read, or isn't one an install writes, stop
     await mkdir(join(folder, "bin"), { recursive: true });
     await writeFile(join(folder, "mine"), "someone's\n");
     const written = (fields: object) => `${JSON.stringify({ tool: "widget", version: "1.2.3", owned: true, finished: null, ...fields })}\n`;
-    // A folder, a link to nothing (not on Windows, where making one needs a privilege), and texts no install writes.
-    const kinds = ["a folder", ...process.platform === "win32" ? [] : ["a link to nothing"], "{", "null\n", "[]\n", "none", "unknown", written({ version: "1.2.4" }), written({ owned: "yes" }), written({ finished: "not a time" })];
+    // A folder, a link to nothing and a FIFO no process writes (not on Windows: a link needs a privilege there, and
+    // there are no FIFOs), and texts no install writes.
+    const kinds = ["a folder", ...process.platform === "win32" ? [] : ["a link to nothing", "a FIFO"], "{", "null\n", "[]\n", "none", "unknown", written({ version: "1.2.4" }), written({ owned: "yes" }), written({ finished: "not a time" })];
     for (const text of kinds) {
         await rm(record, { recursive: true, force: true });
         if (text === "a folder") await mkdir(record, { recursive: true });
         else if (text === "a link to nothing") await symlink(join(tools, "nothing"), record);
+        else if (text === "a FIFO") assert.equal(spawnSync("mkfifo", [record]).status, 0, "mkfifo makes the FIFO");
         else await writeFile(record, text);
         await assert.rejects(pinnedToolHome(widget(tools, counter, false, "now"), signal()), (error: unknown) => {
             assert.ok(error instanceof ToolInstallStop, String(text));

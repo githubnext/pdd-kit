@@ -337,10 +337,11 @@ const installRecordPath = (tool: Pick<PinnedTool, "tool" | "version">) => join(r
  * when the name is something else than a file, a link or a folder included, or the file can't be read.
  */
 async function readRecord(file: string): Promise<{ kind: "none" } | { kind: "unknown" } | { kind: "text"; text: string }> {
-  // Opened once, and checked and read through that one handle, so nothing can be put in its place between them.
+  // Opened once, and checked and read through that one handle, so nothing can be put in its place between them; and
+  // without waiting, as opening a FIFO with no writer would, before it is known to be a file.
   let handle: FileHandle;
   try {
-    handle = await openFile(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    handle = await openFile(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") return { kind: "unknown" };
     // Windows opens through a link: a link to nothing has the name too.
@@ -489,7 +490,7 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
   const jobRecord = join(folder, `${tool.version}.job`);
   const open = async (file: string) => {
     await mkdir(folder, { recursive: true, mode: 0o700 });
-    return openSync(file, constants.O_RDWR | constants.O_CREAT | (constants.O_NOFOLLOW ?? 0), 0o600);
+    return openSync(file, constants.O_RDWR | constants.O_CREAT | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0), 0o600);
   };
   // The file a descriptor names is the one at `file`: none removed or put in its place since it was opened, which
   // would let another install lock another file of that name at once.
