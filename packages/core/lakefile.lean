@@ -107,3 +107,8 @@ lean_lib PlanVerdictRules where
 lean_lib LedgerRules where
   srcDir := "src/backends/trust-kit"
   roots := #[`«ledger-rules.types», `«ledger-rules.def», `«ledger-rules.proof», `«ledger-rules.test.types», `«ledger-rules.test.def», `«ledger-rules.test.proof»]
+
+-- src/backends/lean-kit/audit-rules.ts and its tests
+lean_lib AuditRules where
+  srcDir := "src/backends/lean-kit"
+  roots := #[`«audit-rules.types», `«audit-rules.def», `«audit-rules.test.types», `«audit-rules.test.def»]

@@ -30,7 +30,8 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, extname, join, relative, resolve, sep } from "node:path";
 
-import { nativeAxioms, parseLeanAudit, standardAxioms, type AuditedConstant } from "../lean-kit/audit-records.ts";
+import { parseLeanAudit, type AuditedConstant } from "../lean-kit/audit-records.ts";
+import { isAllowedAxiom, isNativeAxiom, passesGate } from "../lean-kit/audit-rules.ts";
 import { legacyRoot } from "../layout.ts";
 import { blockTop, matchTrusted, readSourceText, verdict, type Site, type SourceText } from "../trust-kit/sites.ts";
 import { pinnedLeanEnvironment } from "../lean-kit/elan.ts";
@@ -543,11 +544,12 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
       if (theorem?.kind === "theorem" && triple?.kind === "def" && parsed.states.get(theorem.name) === triple.name) lines.push(`proved     ${name}  ${show(file)}  ${theorem.module} proves ${name}.spec, the generated ${name}.spec_triple`);
       else fail(`NO PROOF   ${name}  ${show(file)}  no theorem ${name}.spec states the generated ${name}.spec_triple: write prove_correct ${name} in its .proof.lean`);
     }
-    const names = new Set([...generated].map(entry => entry.split("\0")[1]!));
-    const allowed = (axiom: string) => standardAxioms.includes(axiom) || names.has(axiom);
+    const externAxioms = [...new Set([...generated].map(entry => entry.split("\0")[1]!))];
     for (const constant of parsed.constants) {
-      const why = escapes(constant, allowed, generated);
-      if (why.length) fail(`LEAN       ${constant.module} ${constant.kind} ${constant.user_name}: ${why.join("; ")}`);
+      const externAxiom = generated.has(`${constant.module}\0${constant.name}`);
+      if (!passesGate(constant.axioms, externAxioms, constant.kind, externAxiom, constant.extern, constant.implemented_by !== null)) {
+        fail(`LEAN       ${constant.module} ${constant.kind} ${constant.user_name}: ${escapes(constant, externAxioms, externAxiom).join("; ")}`);
+      }
     }
     const refuted = refutes.get(file);
     if (refuted !== undefined) for (const result of await refuteCheck({ file, source: sources.get(file)!, refutes: refuted, root, pkg, lean, run, env, show, typescript })) if (result.ok) lines.push(result.line); else fail(result.line);
@@ -556,15 +558,15 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
   return { text: lines.join("\n"), ok: problems === 0 };
 }
 
-/** What makes one audited constant fail the gate, whatever comment the source has. */
-function escapes(constant: AuditedConstant, allowed: (axiom: string) => boolean, generated: ReadonlySet<string>): string[] {
+/** Why one audited constant fails the gate, whatever comment the source has: `externAxioms` are the axioms lsc wrote for externs, and `externAxiom` whether the constant is one. */
+function escapes(constant: AuditedConstant, externAxioms: string[], externAxiom: boolean): string[] {
   const why: string[] = [];
   if (constant.axioms.includes("sorryAx")) why.push("it depends on sorryAx, a proof left open");
-  const native = constant.axioms.filter(axiom => nativeAxioms.includes(axiom) || axiom.includes("native_decide"));
+  const native = constant.axioms.filter(isNativeAxiom);
   if (native.length) why.push(`native_decide trusts the compiler: ${native.join(", ")}`);
-  const other = constant.axioms.filter(axiom => axiom !== "sorryAx" && !native.includes(axiom) && !allowed(axiom));
+  const other = constant.axioms.filter(axiom => axiom !== "sorryAx" && !isNativeAxiom(axiom) && !isAllowedAxiom(axiom, externAxioms));
   if (other.length) why.push(`it depends on an axiom lsc didn't write for an extern: ${other.join(", ")}`);
-  if (constant.kind === "axiom" && !generated.has(`${constant.module}\0${constant.name}`)) why.push("an axiom lsc didn't write for an extern");
+  if (constant.kind === "axiom" && !externAxiom) why.push("an axiom lsc didn't write for an extern");
   if (constant.extern) why.push("@[extern]: compiled code runs foreign code in its place");
   if (constant.implemented_by !== null) why.push(`@[implemented_by ${constant.implemented_by}]`);
   return why;
