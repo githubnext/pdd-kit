@@ -30,8 +30,10 @@ test("an abort once a command has exited, while its output is still read, signal
     }) as typeof process.kill;
     // The command exits at once; what it left behind keeps its stdout open, so its output is read a while longer.
     const stop = new AbortController();
-    let leader = 0;
-    const running = runProcess(["sh", "-c", "(sleep 2) & exit 0"], { cwd: process.cwd(), signal: stop.signal, onSpawn: pid => { leader = pid; } });
+    let spawned: (pid: number) => void = () => {};
+    const started = new Promise<number>(resolve => { spawned = resolve; });
+    const running = runProcess(["sh", "-c", "(sleep 2) & exit 0"], { cwd: process.cwd(), signal: stop.signal, onSpawn: pid => spawned(pid) });
+    const leader = await started;
     // Once the command itself is gone: what it left keeps its stdout open, so runProcess still reads it.
     await eventually(() => { try { kill.call(process, leader, 0); return false; } catch { return true; } }, { signal: t.signal });
     stop.abort(new Error("stopped by the test"));

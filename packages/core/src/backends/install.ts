@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, writeFileSync } from "node:fs";
-import { access, lstat, mkdir, readFile, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
+import { access, lstat, mkdir, open as openFile, readFile, rename, rm, rmdir, stat, writeFile, type FileHandle } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -337,9 +337,26 @@ const installRecordPath = (tool: Pick<PinnedTool, "tool" | "version">) => join(r
  * when the name is something else than a file, a link or a folder included, or the file can't be read.
  */
 async function readRecord(file: string): Promise<{ kind: "none" } | { kind: "unknown" } | { kind: "text"; text: string }> {
-  const named = await lstat(file).then(stats => (stats.isFile() ? "file" : "unknown"), (error: NodeJS.ErrnoException) => (error.code === "ENOENT" ? "none" : "unknown"));
-  if (named !== "file") return { kind: named };
-  return readFile(file, "utf8").then(text => ({ kind: "text" as const, text }), () => ({ kind: "unknown" as const }));
+  // Opened once, and checked and read through that one handle, so nothing can be put in its place between them.
+  let handle: FileHandle;
+  try {
+    handle = await openFile(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") return { kind: "unknown" };
+    // Windows opens through a link: a link to nothing has the name too.
+    return lstat(file).then(() => ({ kind: "unknown" as const }), (missing: NodeJS.ErrnoException) => ({ kind: missing.code === "ENOENT" ? "none" as const : "unknown" as const }));
+  }
+  try {
+    const opened = await handle.stat({ bigint: true });
+    const named = await lstat(file, { bigint: true }).catch(() => undefined);
+    // A file, and the one at the name, not one a link led to.
+    if (!opened.isFile() || named === undefined || !named.isFile() || named.dev !== opened.dev || named.ino !== opened.ino) return { kind: "unknown" };
+    return { kind: "text", text: await handle.readFile("utf8") };
+  } catch {
+    return { kind: "unknown" };
+  } finally {
+    await handle.close();
+  }
 }
 
 /**
