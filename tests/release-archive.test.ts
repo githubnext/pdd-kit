@@ -141,6 +141,13 @@ test("compare passes two unpacked archives that differ only in their native modu
   assert.equal(copied.status, 1);
   assert.match(copied.stderr, /both hold the native module pdd-kit-natives\.linux-x64-gnu\.node/);
 
+  // A module copied from the sibling under the new platform's name is the sibling's build, not its own.
+  const renamed = unpacked("renamed", "pdd-kit-natives.linux-x64-musl.node", files);
+  writeFileSync(join(renamed, "packages", "natives", "pdd-kit-natives.linux-x64-musl.node"), "pdd-kit-natives.linux-x64-gnu.node bytes");
+  const copy = compare(glibc, renamed);
+  assert.equal(copy.status, 1);
+  assert.match(copy.stderr, /the native modules pdd-kit-natives\.linux-x64-gnu\.node and pdd-kit-natives\.linux-x64-musl\.node have the same bytes/);
+
   const twoModules = unpacked("two-modules", "pdd-kit-natives.linux-x64-musl.node", files);
   writeFileSync(join(twoModules, "packages", "natives", "pdd-kit-natives.linux-x64-gnu.node"), "gnu bytes");
   assert.match(compare(glibc, twoModules).stderr, /holds 2 native modules, not one/);

@@ -89,8 +89,8 @@ function entriesUnder(folder, at = "") {
 /**
  * Why the unpacked archive `folder` doesn't hold what its sibling, the unpacked archive `sibling`, holds: each entry
  * that is only in one of them, or that differs in its bytes, its link's target or its kind; an entry that is neither a
- * file, a folder nor a link; and a native module that isn't one per archive, or is the same in both. None when they hold
- * the same entries, but each its own native module.
+ * file, a folder nor a link; and a native module that isn't one per archive, or is the same in both, by its name or by
+ * its bytes. None when they hold the same entries, but each its own native module.
  */
 export function archiveDifferences(sibling, folder) {
   const read = at => {
@@ -105,6 +105,11 @@ export function archiveDifferences(sibling, folder) {
     for (const [file, kind] of held.files) if (kind === "other") problems.push(`${file} in ${at} is neither a file, a folder nor a link`);
   }
   for (const module of a.modules.filter(module => b.modules.includes(module))) problems.push(`${sibling} and ${folder} both hold the native module ${basename(module)}`);
+  for (const ours of a.modules) {
+    for (const theirs of b.modules) {
+      if (ours !== theirs && a.files.get(ours) === b.files.get(theirs)) problems.push(`the native modules ${basename(ours)} and ${basename(theirs)} have the same bytes`);
+    }
+  }
   for (const [file, digest] of a.files) {
     if (nativeModule.test(file)) continue;
     if (!b.files.has(file)) problems.push(`${file} is only in ${sibling}`);
