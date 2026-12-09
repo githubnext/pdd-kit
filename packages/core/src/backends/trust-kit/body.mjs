@@ -1475,7 +1475,7 @@ const attemptTactic = [
 /**
  * Whether each refuted SPOT of the test file `file` fails as it must, as the account's lines, each failing the account
  * unless `ok`. A scratch copy of the test file, beside it, has every refuted SPOT's `//@ skip` off, and every `//@
- * lean-module` too, since lsc names the files it writes after it. lsc generates it, and its types, spec (the test's own
+ * lean-module` comment too, since lsc names the files it writes after it. lsc generates it, and its types, spec (the test's own
  * `.spec.lean`, importing the copy's modules) and def build one at a time, each seeing only its own imports, as the real
  * ones do. Then one Lean run checks every refuted SPOT: after the test's `.proof.lean` imports and declarations, without
  * its `prove_correct` blocks, each refuted SPOT's `prove_correct` tries the attempts in turn (grind; simp with the
@@ -1504,8 +1504,20 @@ async function refuteCheck(options) {
     try {
         if (Object.values(paths).some(path => existsSync(path)))
             return whole(`${show(paths.ts)} or a file named after it is already there`);
+        // lsc takes `//@ lean-module <name>` anywhere in the text, a string's included, as the name of the files it writes.
+        // The copy turns it off where it sits in a comment, which changes nothing lsc models. Anywhere else, turning it off
+        // would change what the code says, and leaving it would have lsc write over the test file's own generated files.
+        const overrides = source.lines.map((line, index) => [...line.matchAll(/\/\/@ lean-module [A-Za-z0-9_.-]+/g)].map(match => ({ index, at: match.index, inComment: source.uncommented[index].slice(match.index, match.index + match[0].length).trim() === "" }))).flat();
+        const inCode = overrides.find(override => !override.inComment);
+        if (inCode !== undefined)
+            return whole(`line ${inCode.index + 1} holds \`//@ lean-module\` outside a comment, which lsc reads as the name of the files it writes, so a copy can't be generated without writing over the test file's own`);
         const skips = new Set(options.refutes.map(refute => refute.skip));
-        const copy = source.lines.map((line, index) => skips.has(index + 1) ? line.replace(/^([ \t]*)\/\/@ skip\b/, "$1//  skip") : line).join("\n").replaceAll("//@ lean-module", "//  lean-module");
+        const copy = source.lines.map((line, index) => {
+            let changed = skips.has(index + 1) ? line.replace(/^([ \t]*)\/\/@ skip\b/, "$1//  skip") : line;
+            for (const override of overrides.filter(entry => entry.index === index))
+                changed = `${changed.slice(0, override.at)}//  lean-module${changed.slice(override.at + "//@ lean-module".length)}`;
+            return changed;
+        }).join("\n");
         await writeFile(paths.ts, copy, { flag: "wx" });
         created.push(paths.ts);
         const spec = await readFile(`${base}.spec.lean`, "utf8").catch(() => undefined);

@@ -1087,6 +1087,7 @@ test("LemmaScript: each refuted SPOT is proved with its //@ skip off, in a scrat
     "// pdd_spot: inside", "//@ ensures \\result === 5", "export function inside(): number {", "  return clamp(5, 0, 10);", "}", "",
     "// pdd_refute: inside", "//@ skip", "//@ ensures \\result === 6", "export function refuted(): number {", "  return clamp(5, 0, 10);", "}", "",
     "// pdd_refute: above", "//@ skip", "//@ ensures \\result === 11", "export function refutedToo(): number {", "  return clamp(20, 0, 10);", "}", "",
+    "export const directive = \"//@ lean-module\";", "",
   ].join("\n");
   const root = await project(t, {
     "package.json": "{}\n", "lakefile.lean": "",
@@ -1115,7 +1116,7 @@ test("LemmaScript: each refuted SPOT is proved with its //@ skip off, in a scrat
   assert.match(scratch, /src[\\/]clamp\.test\.pdd-kit-refute-\d+-[0-9a-f]{12}\.ts$/);
   const copy = fakeRead.get(scratch)!.split("\n");
   assert.deepEqual([copy[1], copy[10], copy[17]], ["//  lean-module clampspots", "//  skip", "//  skip"], "the copy has the refuted SPOTs' //@ skip off, and lsc's //@ lean-module, which names the files it writes");
-  assert.deepEqual(copy.filter((line, index) => line !== spots.split("\n")[index]).length, 3, "and nothing else changed");
+  assert.deepEqual(copy.filter((line, index) => line !== spots.split("\n")[index]).length, 3, "and nothing else changed, a string that names no module included");
   const stem = scratch.split(/[\\/]/).at(-1)!.replace(/\.ts$/, "");
   const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   assert.match(fakeRead.get(scratch.replace(/\.ts$/, ".spec.lean"))!, new RegExp(`^import «${literal(stem)}\\.types»$`, "m"), "the test's own .spec.lean imports the copy's types");
@@ -1150,6 +1151,12 @@ test("LemmaScript: each refuted SPOT is proved with its //@ skip off, in a scrat
   await whole({ exit: null }, /lake lean exited without starting with 2 error\(s\)/);
   await whole({ blocks: { refuted: "proves", refutedToo: "proves" }, exit: 1 }, /lake lean exited 1 with 0 error\(s\)/);
   await whole({ extraGenerated: "src/clamp.def.lean" }, /lsc gen wrote src\/clamp\.def\.lean, not only the scratch copy's own files$/);
+  await writeFile(join(root, "src/clamp.test.ts"), spots.replace("\"//@ lean-module\"", "\"//@ lean-module clamp\""));
+  const gens = () => runs.filter(argv => argv[0] === "lsc" && argv[1] === "gen").length;
+  const before = gens();
+  await whole({}, /line 24 holds `\/\/@ lean-module` outside a comment, which lsc reads as the name of the files it writes, so a copy can't be generated without writing over the test file's own$/);
+  assert.equal(gens(), before, "lsc gen never runs on a copy whose string would name the files it writes");
+  await writeFile(join(root, "src/clamp.test.ts"), spots);
   assert.equal(await readFile(join(root, "src/clamp.def.lean"), "utf8"), "", "a file lsc says it wrote that isn't the scratch copy's stays");
   assert.deepEqual(await scratchLeft(), [], "whatever went wrong, the scratch files are gone");
 });
