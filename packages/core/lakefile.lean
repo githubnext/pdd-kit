@@ -21,6 +21,11 @@ lean_lib ProcessGroupRules where
   roots := #[`«process-group-rules.types», `«process-group-rules.def», `«process-group-rules.proof»,
     `«process-group-rules.test.types», `«process-group-rules.test.def», `«process-group-rules.test.proof»]
 
+-- src/session-rules.ts and its tests
+lean_lib SessionRules where
+  srcDir := "src"
+  roots := #[`«session-rules.types», `«session-rules.def», `«session-rules.proof», `«session-rules.test.types», `«session-rules.test.def», `«session-rules.test.proof»]
+
 -- src/cli-route.ts and its tests
 lean_lib CliRoute where
   srcDir := "src"
