@@ -32,9 +32,8 @@ method withoutLocation (text : String) returns (res : String)
     let mut pos : Nat := 0
     while pos < text.length
       invariant invariant_1: (pos ≤ text.length : Prop)
-      invariant invariant_2: (cut ≤ text.length : Prop)
-      invariant invariant_3: (cut = text.length ∨ cut < pos ∧ Pure.locationAt text cut : Prop)
-      invariant invariant_4: (∀ j : Nat, j < pos → j < cut → ¬(Pure.locationAt text j) : Prop)
+      invariant invariant_2: (cut = text.length ∨ cut < pos ∧ Pure.locationAt text cut : Prop)
+      invariant invariant_3: (∀ j : Nat, j < pos → j < cut → ¬(Pure.locationAt text j) : Prop)
       decreasing text.length - pos
     do
       let _t0 ← locationAt text pos
@@ -237,98 +236,170 @@ method spotBareColonKept  returns (res : String)
     let _t15 ← withoutLocation "src/a.c:"
     return _t15
 
+method spotColonJoinedRange  returns (res : String)
+  ensures ensures_1: (res = "src/a.c" : Prop)
+  do
+    let _t16 ← withoutLocation "src/a.c:3:4"
+    return _t16
+
+method spotDashFirstKept  returns (res : String)
+  ensures ensures_1: (res = "src/a.c:-3" : Prop)
+  do
+    let _t17 ← withoutLocation "src/a.c:-3"
+    return _t17
+
+method spotOneLineAnchorCut  returns (res : String)
+  ensures ensures_1: (res = "src/a.c" : Prop)
+  do
+    let _t18 ← withoutLocation "src/a.c#L5"
+    return _t18
+
+method spotAnchorWithoutSecondL  returns (res : String)
+  ensures ensures_1: (res = "src/a.c" : Prop)
+  do
+    let _t19 ← withoutLocation "src/a.c#L18-27"
+    return _t19
+
+method spotOpenAnchorKept  returns (res : String)
+  ensures ensures_1: (res = "src/a.c#L18-" : Prop)
+  do
+    let _t20 ← withoutLocation "src/a.c#L18-"
+    return _t20
+
 method spotTestsFolder  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    let _t16 ← isTestPath "src/__tests__/a.ts"
-    return _t16
+    let _t21 ← isTestPath "src/__tests__/a.ts"
+    return _t21
 
 method spotSpecFolderNotTest  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    let _t17 ← isTestPath "spec/loans.rs"
-    return _t17
+    let _t22 ← isTestPath "spec/loans.rs"
+    return _t22
 
 method spotTestName  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    let _t18 ← isTestPath "src/a.test.ts"
-    return _t18
+    let _t23 ← isTestPath "src/a.test.ts"
+    return _t23
 
 method spotTestWithoutExtension  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    let _t19 ← isTestPath "src/a.test"
-    return _t19
+    let _t24 ← isTestPath "src/a.test"
+    return _t24
 
 method spotContestNotTest  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    let _t20 ← isTestPath "src/contest.ts"
-    return _t20
+    let _t25 ← isTestPath "src/contest.ts"
+    return _t25
+
+method spotTestFolderFirst  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    let _t26 ← isTestPath "test/a.c"
+    return _t26
+
+method spotTestsFolderNamed  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    let _t27 ← isTestPath "lib/tests/a.c"
+    return _t27
+
+method spotTestPrefix  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    let _t28 ← isTestPath "src/test_a.py"
+    return _t28
+
+method spotTestSuffix  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    let _t29 ← isTestPath "src/a_test.go"
+    return _t29
+
+method spotSpecName  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    let _t30 ← isTestPath "src/a.spec.ts"
+    return _t30
+
+method spotDotTestName  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    let _t31 ← isTestPath "src/.test.ts"
+    return _t31
+
+method spotTrailingDotNotTest  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    let _t32 ← isTestPath "src/a.test."
+    return _t32
 
 method spotPlanOrder  returns (res : Int)
   ensures ensures_1: (res = 0 : Prop)
   do
-    let _t21 ← firstMentioned "f in src/a.ts, beside src/b.ts" #["src/b.ts", "src/a.ts"]
-    return _t21
+    let _t33 ← firstMentioned "f in src/a.ts, beside src/b.ts" #["src/b.ts", "src/a.ts"]
+    return _t33
 
 method spotNoFileMentioned  returns (res : Int)
   ensures ensures_1: (res = 0 - 1 : Prop)
   do
-    let _t22 ← firstMentioned "the parser" #["src/a.ts"]
-    return _t22
+    let _t34 ← firstMentioned "the parser" #["src/a.ts"]
+    return _t34
 
 method spotNameFirst  returns (res : Int)
   ensures ensures_1: (res = 0 : Prop)
   do
-    let _t23 ← exactSetting #["Checksum", "lib/sum.c::checksum", "lib/sum.c", "lib/sum.c"] #["lib/sum.c", "Checksum"]
-    return _t23
+    let _t35 ← exactSetting #["Checksum", "lib/sum.c::checksum", "lib/sum.c", "lib/sum.c"] #["lib/sum.c", "Checksum"]
+    return _t35
 
 method spotDeepestFolder  returns (res : Int)
   ensures ensures_1: (res = 1 : Prop)
   do
-    let _t24 ← folderSetting #["lib/crypto/sum.c"] #["lib", "lib/crypto/"]
-    return _t24
+    let _t36 ← folderSetting #["lib/crypto/sum.c"] #["lib", "lib/crypto/"]
+    return _t36
 
 method spotWholeFolderNames  returns (res : Int)
   ensures ensures_1: (res = 1 : Prop)
   do
-    let _t25 ← folderSetting #["lib/crypto/sum.c"] #["lib/cry", "lib"]
-    return _t25
+    let _t37 ← folderSetting #["lib/crypto/sum.c"] #["lib/cry", "lib"]
+    return _t37
 
 method spotFirstOfEqualFolders  returns (res : Int)
   ensures ensures_1: (res = 0 : Prop)
   do
-    let _t26 ← folderSetting #["lib/sum.c"] #["lib/", "lib"]
-    return _t26
+    let _t38 ← folderSetting #["lib/sum.c"] #["lib/", "lib"]
+    return _t38
 
 method spotSlashesNoFolder  returns (res : Int)
   ensures ensures_1: (res = 0 - 1 : Prop)
   do
-    let _t27 ← folderSetting #["/lib/sum.c"] #["/", "//"]
-    return _t27
+    let _t39 ← folderSetting #["/lib/sum.c"] #["/", "//"]
+    return _t39
 
 method spotModuleWords  returns (res : String)
   ensures ensures_1: (res = "SendAChatMessage" : Prop)
   do
-    let _t28 ← tlaModuleName "send a Chat message"
-    return _t28
+    let _t40 ← tlaModuleName "send a Chat message"
+    return _t40
 
 method spotLeadingDigit  returns (res : String)
   ensures ensures_1: (res = "U2pcCommit" : Prop)
   do
-    let _t29 ← tlaModuleName "2pc commit"
-    return _t29
+    let _t41 ← tlaModuleName "2pc commit"
+    return _t41
 
 method spotNoWord  returns (res : String)
   ensures ensures_1: (res = "Unit" : Prop)
   do
-    let _t30 ← tlaModuleName "--"
-    return _t30
+    let _t42 ← tlaModuleName "--"
+    return _t42
 
 method spotNonAsciiSplits  returns (res : String)
   ensures ensures_1: (res = "CafAuLait" : Prop)
   do
-    let _t31 ← tlaModuleName "café au lait"
-    return _t31
+    let _t43 ← tlaModuleName "café au lait"
+    return _t43

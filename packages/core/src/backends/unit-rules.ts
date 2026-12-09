@@ -10,7 +10,7 @@
 export function isLocationDigit(c: string): boolean {
   // Note: a call is the rule itself, which the proofs that call it rely on.
   //@ ensures \result === isLocationDigit(c)
-  return c === "0" || c === "1" || c === "2" || c === "3" || c === "4" || c === "5" || c === "6" || c === "7" || c === "8" || c === "9";
+  return c.length === 1 && "0123456789".indexOf(c) >= 0;
 }
 
 /**
@@ -64,7 +64,7 @@ export function withoutLocation(text: string): string {
   let cut = text.length;
   let pos = 0;
   while (pos < text.length) {
-    //@ invariant pos <= text.length && cut <= text.length
+    //@ invariant pos <= text.length
     //@ invariant cut === text.length || (cut < pos && locationAt(text, cut))
     //@ invariant forall(j: nat, j < pos && j < cut ==> !locationAt(text, j))
     //@ decreases text.length - pos
@@ -330,6 +330,36 @@ export function spotBareColonKept(): string {
   return withoutLocation("src/a.c:");
 }
 
+// pdd_spot: a line range may join its numbers with a colon too.
+//@ ensures \result === "src/a.c"
+export function spotColonJoinedRange(): string {
+  return withoutLocation("src/a.c:3:4");
+}
+
+// pdd_spot: a colon that a dash follows starts no line range.
+//@ ensures \result === "src/a.c:-3"
+export function spotDashFirstKept(): string {
+  return withoutLocation("src/a.c:-3");
+}
+
+// pdd_spot: an anchor to one line is cut off.
+//@ ensures \result === "src/a.c"
+export function spotOneLineAnchorCut(): string {
+  return withoutLocation("src/a.c#L5");
+}
+
+// pdd_spot: an anchor's second line may leave out its L.
+//@ ensures \result === "src/a.c"
+export function spotAnchorWithoutSecondL(): string {
+  return withoutLocation("src/a.c#L18-27");
+}
+
+// pdd_spot: an anchor that stops after its dash is no anchor.
+//@ ensures \result === "src/a.c#L18-"
+export function spotOpenAnchorKept(): string {
+  return withoutLocation("src/a.c#L18-");
+}
+
 // pdd_spot: a file under a __tests__ folder is a test.
 //@ ensures \result === true
 export function spotTestsFolder(): boolean {
@@ -358,6 +388,48 @@ export function spotTestWithoutExtension(): boolean {
 //@ ensures \result === false
 export function spotContestNotTest(): boolean {
   return isTestPath("src/contest.ts");
+}
+
+// pdd_spot: a test folder at the path's start counts.
+//@ ensures \result === true
+export function spotTestFolderFirst(): boolean {
+  return isTestPath("test/a.c");
+}
+
+// pdd_spot: a tests folder counts.
+//@ ensures \result === true
+export function spotTestsFolderNamed(): boolean {
+  return isTestPath("lib/tests/a.c");
+}
+
+// pdd_spot: a file named test_* is a test.
+//@ ensures \result === true
+export function spotTestPrefix(): boolean {
+  return isTestPath("src/test_a.py");
+}
+
+// pdd_spot: a file named *_test.* is a test.
+//@ ensures \result === true
+export function spotTestSuffix(): boolean {
+  return isTestPath("src/a_test.go");
+}
+
+// pdd_spot: a file named *.spec.* is a test.
+//@ ensures \result === true
+export function spotSpecName(): boolean {
+  return isTestPath("src/a.spec.ts");
+}
+
+// pdd_spot: a file named .test.* is a test, .test taking the whole name before the dot.
+//@ ensures \result === true
+export function spotDotTestName(): boolean {
+  return isTestPath("src/.test.ts");
+}
+
+// pdd_spot: a name that ends in .test. has nothing after its last dot, so it is no test.
+//@ ensures \result === false
+export function spotTrailingDotNotTest(): boolean {
+  return isTestPath("src/a.test.");
 }
 
 // pdd_spot: a phrase names the first file it mentions in the plan's order, not in its own.

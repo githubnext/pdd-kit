@@ -242,27 +242,115 @@ prove_correct spotModuleWords by
   velvet_vcgen [spotModuleWords] with (expose_names; try finish)
   have hw : Pure.moduleWordsPrefix "send a Chat message" "send a Chat message".length = "SendAChatMessage" := by
     simp (config := { decide := true }) [Pure.moduleWordsPrefix, Pure.capitalOf, JSString.slice, JSString.indexOf, JSString.indexOf.go]
-  simp (config := { decide := true }) [hw, Pure.isLocationDigit, JSString.slice] at ensures_1 ensures_2 ensures_3
+  simp (config := { decide := true }) [hw, Pure.isLocationDigit, JSString.indexOf, JSString.indexOf.go, JSString.slice] at ensures_1 ensures_2 ensures_3
   exact ensures_3
 
 prove_correct spotLeadingDigit by
   velvet_vcgen [spotLeadingDigit] with (expose_names; try finish)
   have hw : Pure.moduleWordsPrefix "2pc commit" "2pc commit".length = "2pcCommit" := by
     simp (config := { decide := true }) [Pure.moduleWordsPrefix, Pure.capitalOf, JSString.slice, JSString.indexOf, JSString.indexOf.go]
-  simp (config := { decide := true }) [hw, Pure.isLocationDigit, JSString.slice] at ensures_1 ensures_2 ensures_3
+  simp (config := { decide := true }) [hw, Pure.isLocationDigit, JSString.indexOf, JSString.indexOf.go, JSString.slice] at ensures_1 ensures_2 ensures_3
   exact ensures_2
 
 prove_correct spotNoWord by
   velvet_vcgen [spotNoWord] with (expose_names; try finish)
   have hw : Pure.moduleWordsPrefix "--" "--".length = "" := by
     simp (config := { decide := true }) [Pure.moduleWordsPrefix]
-  simp (config := { decide := true }) [hw, Pure.isLocationDigit, JSString.slice] at ensures_1 ensures_2 ensures_3
+  simp (config := { decide := true }) [hw, Pure.isLocationDigit, JSString.indexOf, JSString.indexOf.go, JSString.slice] at ensures_1 ensures_2 ensures_3
   exact ensures_1
 
 prove_correct spotNonAsciiSplits by
   velvet_vcgen [spotNonAsciiSplits] with (expose_names; try finish)
   have hw : Pure.moduleWordsPrefix "café au lait" "café au lait".length = "CafAuLait" := by
     simp (config := { decide := true }) [Pure.moduleWordsPrefix, Pure.capitalOf, JSString.slice, JSString.indexOf, JSString.indexOf.go]
-  simp (config := { decide := true }) [hw, Pure.isLocationDigit, JSString.slice] at ensures_1 ensures_2 ensures_3
+  simp (config := { decide := true }) [hw, Pure.isLocationDigit, JSString.indexOf, JSString.indexOf.go, JSString.slice] at ensures_1 ensures_2 ensures_3
   exact ensures_3
 
+
+prove_correct spotColonJoinedRange by
+  velvet_vcgen [spotColonJoinedRange] with (expose_names; try finish)
+  obtain ⟨k, hk, ha, hc, hall⟩ := ensures_1
+  have hk' : k = 7 := first_index_unique (fun j => Pure.locationAt "src/a.c:3:4" j = true) _ k 7 hk (by decide) hc
+    (Or.inr (by simp (config := { decide := true }) [Pure.locationAt, Pure.locationRangeFrom]))
+    hall (by intro j hj; rcases (by omega : j = 0 ∨ j = 1 ∨ j = 2 ∨ j = 3 ∨ j = 4 ∨ j = 5 ∨ j = 6) with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide)
+  subst hk'
+  rw [ha]
+  decide
+
+prove_correct spotDashFirstKept by
+  velvet_vcgen [spotDashFirstKept] with (expose_names; try finish)
+  obtain ⟨k, hk, ha, hc, hall⟩ := ensures_1
+  have hk' : k = 10 := first_index_unique (fun j => Pure.locationAt "src/a.c:-3" j = true) _ k 10 hk (by decide) hc
+    (Or.inl (by decide))
+    hall (by intro j hj; rcases (by omega : j = 0 ∨ j = 1 ∨ j = 2 ∨ j = 3 ∨ j = 4 ∨ j = 5 ∨ j = 6 ∨ j = 7 ∨ j = 8 ∨ j = 9) with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp (config := { decide := true }) [Pure.locationAt, Pure.locationRangeFrom])
+  subst hk'
+  rw [ha]
+  decide
+
+prove_correct spotOneLineAnchorCut by
+  velvet_vcgen [spotOneLineAnchorCut] with (expose_names; try finish)
+  obtain ⟨k, hk, ha, hc, hall⟩ := ensures_1
+  have hk' : k = 7 := first_index_unique (fun j => Pure.locationAt "src/a.c#L5" j = true) _ k 7 hk (by decide) hc
+    (Or.inr (by simp (config := { decide := true }) [Pure.locationAt, Pure.locationAnchorFrom]))
+    hall (by intro j hj; rcases (by omega : j = 0 ∨ j = 1 ∨ j = 2 ∨ j = 3 ∨ j = 4 ∨ j = 5 ∨ j = 6) with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide)
+  subst hk'
+  rw [ha]
+  decide
+
+prove_correct spotAnchorWithoutSecondL by
+  velvet_vcgen [spotAnchorWithoutSecondL] with (expose_names; try finish)
+  obtain ⟨k, hk, ha, hc, hall⟩ := ensures_1
+  have hk' : k = 7 := first_index_unique (fun j => Pure.locationAt "src/a.c#L18-27" j = true) _ k 7 hk (by decide) hc
+    (Or.inr (by simp (config := { decide := true }) [Pure.locationAt, Pure.locationAnchorFrom]))
+    hall (by intro j hj; rcases (by omega : j = 0 ∨ j = 1 ∨ j = 2 ∨ j = 3 ∨ j = 4 ∨ j = 5 ∨ j = 6) with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide)
+  subst hk'
+  rw [ha]
+  decide
+
+prove_correct spotOpenAnchorKept by
+  velvet_vcgen [spotOpenAnchorKept] with (expose_names; try finish)
+  obtain ⟨k, hk, ha, hc, hall⟩ := ensures_1
+  have hk' : k = 12 := first_index_unique (fun j => Pure.locationAt "src/a.c#L18-" j = true) _ k 12 hk (by decide) hc
+    (Or.inl (by decide))
+    hall (by intro j hj; rcases (by omega : j = 0 ∨ j = 1 ∨ j = 2 ∨ j = 3 ∨ j = 4 ∨ j = 5 ∨ j = 6 ∨ j = 7 ∨ j = 8 ∨ j = 9 ∨ j = 10 ∨ j = 11) with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp (config := { decide := true }) [Pure.locationAt, Pure.locationAnchorFrom])
+  subst hk'
+  rw [ha]
+  decide
+
+prove_correct spotTestFolderFirst by
+  velvet_vcgen [spotTestFolderFirst] with (expose_names; try finish)
+  rw [ensures_1]
+  exact Or.inl ⟨0, by decide, by decide⟩
+
+prove_correct spotTestsFolderNamed by
+  velvet_vcgen [spotTestsFolderNamed] with (expose_names; try finish)
+  rw [ensures_1]
+  exact Or.inl ⟨4, by decide, by decide⟩
+
+prove_correct spotTestPrefix by
+  velvet_vcgen [spotTestPrefix] with (expose_names; try finish)
+  rw [ensures_1]
+  right
+  simp (config := { decide := true }) [Pure.isTestName, Pure.lastNameStart]
+
+prove_correct spotTestSuffix by
+  velvet_vcgen [spotTestSuffix] with (expose_names; try finish)
+  rw [ensures_1]
+  right
+  simp (config := { decide := true }) [Pure.isTestName, Pure.lastNameStart, Pure.lastDotIn]
+
+prove_correct spotSpecName by
+  velvet_vcgen [spotSpecName] with (expose_names; try finish)
+  rw [ensures_1]
+  right
+  simp (config := { decide := true }) [Pure.isTestName, Pure.lastNameStart, Pure.lastDotIn]
+
+prove_correct spotDotTestName by
+  velvet_vcgen [spotDotTestName] with (expose_names; try finish)
+  rw [ensures_1]
+  right
+  simp (config := { decide := true }) [Pure.isTestName, Pure.lastNameStart, Pure.lastDotIn]
+
+prove_correct spotTrailingDotNotTest by
+  velvet_vcgen [spotTrailingDotNotTest] with (expose_names; try finish)
+  revert ensures_1; cases a <;> simp (config := { decide := true }) [Pure.isTestName, Pure.lastNameStart, Pure.lastDotIn]

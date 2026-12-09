@@ -7,7 +7,7 @@ import LemmaScript.JSString
 namespace Pure
 
 def isLocationDigit (c : String) : Bool :=
-  c = "0" ∨ c = "1" ∨ c = "2" ∨ c = "3" ∨ c = "4" ∨ c = "5" ∨ c = "6" ∨ c = "7" ∨ c = "8" ∨ c = "9"
+  c.length = 1 ∧ JSString.indexOf "0123456789" c ≥ 0
 
 def locationRangeFrom (text : String) (i : Nat) (digits : Bool) : Bool :=
   if i ≥ text.length then

@@ -3,9 +3,13 @@ import assert from "node:assert/strict";
 
 import {
   spotAnchorCut,
+  spotAnchorWithoutSecondL,
   spotBareColonKept,
+  spotColonJoinedRange,
   spotContestNotTest,
+  spotDashFirstKept,
   spotDeepestFolder,
+  spotDotTestName,
   spotDriveColonKept,
   spotFirstOfEqualFolders,
   spotLeadingDigit,
@@ -15,12 +19,20 @@ import {
   spotNoFileMentioned,
   spotNonAsciiSplits,
   spotNoWord,
+  spotOneLineAnchorCut,
+  spotOpenAnchorKept,
   spotPlanOrder,
   spotSlashesNoFolder,
   spotSpecFolderNotTest,
+  spotSpecName,
+  spotTestFolderFirst,
   spotTestName,
+  spotTestPrefix,
   spotTestsFolder,
+  spotTestsFolderNamed,
+  spotTestSuffix,
   spotTestWithoutExtension,
+  spotTrailingDotNotTest,
   spotWholeFolderNames,
 } from "./unit-rules.ts";
 
@@ -54,6 +66,90 @@ export function refuteFirstColonCuts(): string {
 //@ ensures \result === "src/a.c"
 export function refuteBareColonCut(): string {
   return spotBareColonKept();
+}
+
+// pdd_refute: colon_joined_range_kept
+//@ skip
+//@ ensures \result === "src/a.c:3:4"
+export function refuteColonJoinedRangeKept(): string {
+  return spotColonJoinedRange();
+}
+
+// pdd_refute: dash_first_range_cut
+//@ skip
+//@ ensures \result === "src/a.c"
+export function refuteDashFirstRangeCut(): string {
+  return spotDashFirstKept();
+}
+
+// pdd_refute: one_line_anchor_kept
+//@ skip
+//@ ensures \result === "src/a.c#L5"
+export function refuteOneLineAnchorKept(): string {
+  return spotOneLineAnchorCut();
+}
+
+// pdd_refute: anchor_without_second_l_kept
+//@ skip
+//@ ensures \result === "src/a.c#L18-27"
+export function refuteAnchorWithoutSecondLKept(): string {
+  return spotAnchorWithoutSecondL();
+}
+
+// pdd_refute: open_anchor_cut
+//@ skip
+//@ ensures \result === "src/a.c"
+export function refuteOpenAnchorCut(): string {
+  return spotOpenAnchorKept();
+}
+
+// pdd_refute: test_folder_first_missed
+//@ skip
+//@ ensures \result === false
+export function refuteTestFolderFirstMissed(): boolean {
+  return spotTestFolderFirst();
+}
+
+// pdd_refute: tests_folder_missed_by_name
+//@ skip
+//@ ensures \result === false
+export function refuteTestsFolderNamedMissed(): boolean {
+  return spotTestsFolderNamed();
+}
+
+// pdd_refute: test_prefix_missed
+//@ skip
+//@ ensures \result === false
+export function refuteTestPrefixMissed(): boolean {
+  return spotTestPrefix();
+}
+
+// pdd_refute: test_suffix_missed
+//@ skip
+//@ ensures \result === false
+export function refuteTestSuffixMissed(): boolean {
+  return spotTestSuffix();
+}
+
+// pdd_refute: spec_name_missed
+//@ skip
+//@ ensures \result === false
+export function refuteSpecNameMissed(): boolean {
+  return spotSpecName();
+}
+
+// pdd_refute: dot_test_name_missed
+//@ skip
+//@ ensures \result === false
+export function refuteDotTestNameMissed(): boolean {
+  return spotDotTestName();
+}
+
+// pdd_refute: trailing_dot_is_test
+//@ skip
+//@ ensures \result === true
+export function refuteTrailingDotIsTest(): boolean {
+  return spotTrailingDotNotTest();
 }
 
 // pdd_refute: tests_folder_missed
@@ -172,6 +268,18 @@ test("spotLineRangeCut", () => assert.equal(spotLineRangeCut(), "src/a.c"));
 test("spotAnchorCut", () => assert.equal(spotAnchorCut(), "src/a.c"));
 test("spotDriveColonKept", () => assert.equal(spotDriveColonKept(), "C:/a.c"));
 test("spotBareColonKept", () => assert.equal(spotBareColonKept(), "src/a.c:"));
+test("spotColonJoinedRange", () => assert.equal(spotColonJoinedRange(), "src/a.c"));
+test("spotDashFirstKept", () => assert.equal(spotDashFirstKept(), "src/a.c:-3"));
+test("spotOneLineAnchorCut", () => assert.equal(spotOneLineAnchorCut(), "src/a.c"));
+test("spotAnchorWithoutSecondL", () => assert.equal(spotAnchorWithoutSecondL(), "src/a.c"));
+test("spotOpenAnchorKept", () => assert.equal(spotOpenAnchorKept(), "src/a.c#L18-"));
+test("spotTestFolderFirst", () => assert.equal(spotTestFolderFirst(), true));
+test("spotTestsFolderNamed", () => assert.equal(spotTestsFolderNamed(), true));
+test("spotTestPrefix", () => assert.equal(spotTestPrefix(), true));
+test("spotTestSuffix", () => assert.equal(spotTestSuffix(), true));
+test("spotSpecName", () => assert.equal(spotSpecName(), true));
+test("spotDotTestName", () => assert.equal(spotDotTestName(), true));
+test("spotTrailingDotNotTest", () => assert.equal(spotTrailingDotNotTest(), false));
 test("spotTestsFolder", () => assert.equal(spotTestsFolder(), true));
 test("spotSpecFolderNotTest", () => assert.equal(spotSpecFolderNotTest(), false));
 test("spotTestName", () => assert.equal(spotTestName(), true));
