@@ -12,6 +12,7 @@ import { Check, Errors } from "typebox/value";
 
 import { processFailure, runProcess } from "../../workflows/lib/processes.ts";
 import { onPath, pinnedToolHome, type PinnedTool } from "../install.ts";
+import { programOnPath } from "../path-program.ts";
 
 /** The `lemmascript` npm release the backend is pinned to, and the commits of LemmaScript's tag and of Velvet's `lemma2` branch it needs beside it. */
 export const lscPin = {
@@ -53,11 +54,15 @@ export function lscWarnings(stderr: string, stdout: string): string[] {
 
 /**
  * Runs `lsc <args>` in `cwd`, bounded by `timeoutMs` only when given: a translation or a check has no wall-clock limit.
- * A missing `lsc` is a failed run that says so, never a throw, so a caller can report it.
+ * The `lsc` is the one in PATH's absolute folders (`programOnPath`), run by its path, the one the soundness checks read
+ * with: a relative or empty PATH entry names a folder the command runs in, and is never searched. A missing `lsc` is a
+ * failed run that says so, never a throw, so a caller can report it.
  */
 export async function runLsc(args: readonly string[], cwd: string, signal: AbortSignal, timeoutMs?: number): Promise<LscRun> {
   const command = ["lsc", ...args];
-  const result = await runProcess(command, { cwd, timeoutMs, signal, env: lscEnv() });
+  const lsc = programOnPath("lsc");
+  if (lsc === undefined) return { command: command.join(" "), ok: false, stdout: "", stderr: "", why: "could not start: no lsc is in PATH's absolute folders", warnings: [] };
+  const result = await runProcess([lsc, ...args], { cwd, timeoutMs, signal, env: lscEnv() });
   const failure = processFailure(result, timeoutMs);
   return {
     command: command.join(" "),

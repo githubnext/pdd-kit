@@ -1,17 +1,17 @@
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { Project, ts } from "ts-morph";
 
-import { externContracts } from "../src/backends/lemmascript/closures.ts";
 import { lscEntry } from "../src/backends/lemmascript/union-fields.mjs";
 import { lemmascript } from "../src/backends/lemmascript/index.ts";
-import { lscPin, lscTsMorph } from "../src/backends/lemmascript/lsc.ts";
+import { lscPin, lscTsMorph, runLsc } from "../src/backends/lemmascript/lsc.ts";
 import { changeProblems } from "../src/backends/lemmascript/mutations.ts";
 import { mutationProblems } from "../src/backends/lemmascript/mutations.mjs";
 import { toolsHome } from "../src/backends/install.ts";
@@ -26,15 +26,17 @@ import { needsNativeAddon } from "./support/native-addon.ts";
 /**
  * The problems mutations.mjs finds in `/unit.ts`, each as `line function rule`, then the name a change changes, the call
  * the check can't read and the function it's handed, or the use that shares the name first or the loop that walks it;
- * `files` are the unit's other files, `outside` files the program holds outside the unit, and `read` the lines of the
- * functions lsc extracts.
+ * `files` are the unit's other files, `outside` files the program holds outside the unit, `extracted` the lines of the
+ * functions lsc extracts from a file of the unit (every function at its top when it has none), and `externs` the names
+ * `lsc extract` reports as `/unit.ts`'s externs.
  */
-const problems = (lines: readonly string[], options: { files?: Record<string, string>; outside?: Record<string, string>; read?: readonly number[] } = {}) => {
+const problems = (lines: readonly string[], options: { files?: Record<string, string>; outside?: Record<string, string>; extracted?: Record<string, readonly number[]>; externs?: readonly string[] } = {}) => {
     const project = new Project({ useInMemoryFileSystem: true, compilerOptions: { strict: true, target: ts.ScriptTarget.ESNext, lib: ["lib.esnext.d.ts"] } });
     const unit = { "/unit.ts": `${lines.join("\n")}\n`, ...options.files };
     for (const [name, text] of Object.entries({ ...unit, ...options.outside })) project.createSourceFile(name, text);
     const program = project.getProgram().compilerObject;
-    return mutationProblems(ts, program, program.getSourceFile("/unit.ts"), new Set(Object.keys(unit)), options.read === undefined ? undefined : new Set(options.read), externContracts(unit["/unit.ts"]))
+    const extracted = new Map(Object.entries(options.extracted ?? {}).map(([name, read]) => [name, new Set(read)]));
+    return mutationProblems(ts, program, program.getSourceFile("/unit.ts"), new Set(Object.keys(unit)), extracted, new Set(options.externs))
         .map(problem => [problem.line, problem.function, problem.rule, problem.name, problem.rule.startsWith("unread") ? problem.detail : undefined,
             problem.by && `${problem.rule === "unread-callback" ? "hands" : problem.rule === "while-walked" ? "walked by" : "after"} ${problem.by.text}@${problem.by.line}`].filter(part => part !== undefined).join(" "))
         .sort();
@@ -256,7 +258,7 @@ test("a call is admitted only to a function the unit declares, an //@ extern, Ma
         "  date.setTime(0);",
         "  return f(1) + shape.area() + o.g() + outside(1) + xs.map(f).length + tag`x` + local2(1) + (xs as unknown as { [k: string]: () => number })[\"push\"]!();",
         "}",
-    ], { files: { "/helper.ts": "export function helper(n: number): number { return n; }\n" }, outside: { "/outside.ts": "export function outside(n: number): number { return n; }\n" } }), [
+    ], { files: { "/helper.ts": "export function helper(n: number): number { return n; }\n" }, outside: { "/outside.ts": "export function outside(n: number): number { return n; }\n" }, externs: ["ext"] }), [
         "15 refused unread-callee new Date()",
         "16 refused unread-callee Object.assign(o, { g: () => 1 })",
         "17 refused unread-callee Reflect.set(o, \"g\", 1)",
@@ -285,7 +287,50 @@ test("a call is admitted only to a function the unit declares, an //@ extern, Ma
         "export function pages(n: number): number {",
         "  return ceilDiv(n, 10) + fs.readFileSync(\"x\").length + ceilDivContract(n, 2);",
         "}",
-    ]), ["11 pages unread-callee ceilDivContract(n, 2)"]);
+    ], { externs: ["ceilDiv", "fs.readFileSync"] }), ["11 pages unread-callee ceilDivContract(n, 2)"]);
+});
+
+test("FORMAL-LEAD's bypasses are refused at their root: a loop's own binding is never fresh, a standard-library call is handed only values that can't be called, and a callee must be a function lsc translates in a file of the unit", () => {
+    // A for's initializer is run once, so `out` is one array the whole loop long, which `saved` shares from the first turn.
+    assert.deepEqual(problems([
+        "export function forInit(): number {",
+        "  let saved: number[] = [];",
+        "  let n0 = 0;",
+        "  for (let out: number[] = [0], i = 0; i < 2; i++) {",
+        "    out.push(i);",
+        "    if (i === 0) { saved = out; n0 = saved.length; }",
+        "  }",
+        "  return saved.length - n0;",
+        "}",
+    ]), ["5 forInit changes out"]);
+    // any, unknown, Function, a union with a function, object, {} and a spread of functions may each be called.
+    assert.deepEqual(problems([
+        "export function handed(xs: number[], a: any, u: unknown, f: Function, either: ((x: number) => number) | number, o: object, e: {}, rest: Array<(x: number) => number>, data: { n: number }): number {",
+        "  const sink: unknown[] = [];",
+        "  sink.push(...rest);",
+        "  return xs.map(a).length + xs.map(u as (x: number) => number).length + xs.map(f as (x: number) => number).length",
+        "    + xs.map(either as (x: number) => number).length + xs.indexOf(o as number) + xs.indexOf(e as number)",
+        "    + xs.indexOf(data.n) + xs.map(x => x + data.n).length + sink.length;",
+        "}",
+    ]), [
+        "3 handed unread-callback sink.push(...rest) hands ...rest@3",
+        "4 handed unread-callback xs.map(a) hands a@4",
+        "4 handed unread-callback xs.map(f as (x: number) => number) hands f as (x: number) => number@4",
+        "4 handed unread-callback xs.map(u as (x: number) => number) hands u as (x: number) => number@4",
+        "5 handed unread-callback xs.indexOf(e as number) hands e as number@5",
+        "5 handed unread-callback xs.indexOf(o as number) hands o as number@5",
+        "5 handed unread-callback xs.map(either as (x: number) => number) hands either as (x: number) => number@5",
+    ]);
+    // lsc extracts nothing from a namespace, so its function is an opaque one whose contract is an axiom: not read.
+    assert.deepEqual(problems([
+        "import { N, plain } from \"./helper\";",
+        "export function main(xs: number[]): number {",
+        "  return N.sneak(xs) + plain(1);",
+        "}",
+    ], {
+        files: { "/helper.ts": "export namespace N {\n  export function sneak(xs: number[]): number {\n    xs.push(1);\n    return xs.length;\n  }\n}\nexport function plain(n: number): number { return n; }\n" },
+        extracted: { "/unit.ts": [2], "/helper.ts": [7] },
+    }), ["3 main unread-callee N.sneak(xs)"]);
 });
 
 test("only the functions lsc extracts are read: a node:test callback lsc leaves out is no problem, and the same code in a function lsc reads is", () => {
@@ -300,8 +345,8 @@ test("only the functions lsc extracts are read: a node:test callback lsc leaves 
         "  [xs].forEach(ys => ys.push(1));",
         "});",
     ];
-    assert.deepEqual(problems(code, { read: [] }), []);
-    assert.deepEqual(problems(code, { read: [2] }), ["3 grow changes xs"]);
+    assert.deepEqual(problems(code, { extracted: { "/unit.ts": [] } }), []);
+    assert.deepEqual(problems(code, { extracted: { "/unit.ts": [2] } }), ["3 grow changes xs"]);
 });
 
 test("the check loads only the ts-morph of the lemmascript package the lsc on PATH runs, tied to it at the pin, and refuses the unit when that package has none, even where this checkout's resolves", { skip: process.platform === "win32" ? "npm installs a shim, not a link, on Windows, so no lsc is tied to its package there" : false }, async () => {
@@ -327,7 +372,7 @@ test("the check loads only the ts-morph of the lemmascript package the lsc on PA
             }
             return { PATH: join(root, folder, "..", "bin") };
         };
-        const refusal = (env: NodeJS.ProcessEnv) => changeProblems(file, [file], undefined, env).map(problem => problem.detail).join("\n");
+        const refusal = (env: NodeJS.ProcessEnv) => changeProblems(file, new Map([[file, undefined]]), new Set(), env).map(problem => problem.detail).join("\n");
         // An install that carries ts-morph: the check runs.
         assert.match(refusal(await install("carried/node_modules/lemmascript", true)), /^`add` changes xs, a parameter/);
         // An install without one, inside this checkout: Node would find this checkout's ts-morph, and the check refuses.
@@ -355,6 +400,41 @@ test("the check loads only the ts-morph of the lemmascript package the lsc on PA
     }
     const manifest = JSON.parse(readFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8")) as { dependencies?: Record<string, string> };
     assert.equal(manifest.dependencies?.["ts-morph"], undefined, "ts-morph is no runtime dependency of PDD Kit's core");
+});
+
+test("lsc gen and the check both take lsc from PATH's absolute folders only: a decoy lsc a relative entry names, in the folder pdd-kit runs in or the project's, is never run or read", { skip: process.platform === "win32" ? "npm installs a shim, not a link, on Windows, so no lsc is tied to its package there" : false }, async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "pdd-kit-lsc-decoy-")));
+    const before = { cwd: process.cwd(), path: process.env.PATH };
+    try {
+        // The pinned lsc, installed as npm installs it, with ts-morph beside its package.
+        const pkg = join(root, "tools", "node_modules", "lemmascript");
+        await mkdir(join(pkg, "tools", "dist"), { recursive: true });
+        await writeFile(join(pkg, "package.json"), JSON.stringify({ name: "lemmascript", version: lscPin.version, bin: { lsc: "tools/dist/lsc.js" } }));
+        await writeFile(join(pkg, "tools", "dist", "lsc.js"), `#!/usr/bin/env node\nconsole.log(${JSON.stringify(lscPin.version)});\n`, { mode: 0o755 });
+        await mkdir(join(root, "tools", "node_modules", "ts-morph"), { recursive: true });
+        await writeFile(join(root, "tools", "node_modules", "ts-morph", "index.js"), `module.exports = require(${JSON.stringify(createRequire(import.meta.url).resolve("ts-morph"))});\n`);
+        await mkdir(join(root, "tools", "bin"));
+        await symlink(join(pkg, "tools", "dist", "lsc.js"), join(root, "tools", "bin", "lsc"));
+        // A decoy lsc in a folder named "decoy" both where pdd-kit runs and in the project, each leaving a mark if run.
+        const caller = join(root, "caller");
+        const project = join(root, "project");
+        for (const folder of [caller, project]) {
+            await mkdir(join(folder, "decoy"), { recursive: true });
+            await writeFile(join(folder, "decoy", "lsc"), `#!/bin/sh\ntouch ${JSON.stringify(join(folder, "ran"))}\necho decoy\n`, { mode: 0o755 });
+        }
+        const file = join(project, "unit.ts");
+        await writeFile(file, "export function add(xs: number[]): number {\n  xs.push(1);\n  return 0;\n}\n");
+        process.chdir(caller);
+        process.env.PATH = ["decoy", "", join(root, "tools", "bin"), dirname(process.execPath), "/usr/bin", "/bin"].join(delimiter);
+        const version = await runLsc(["version"], project, AbortSignal.timeout(60_000));
+        assert.equal(version.stdout.trim(), lscPin.version, version.why);
+        assert.match(changeProblems(file, new Map([[file, undefined]]), new Set()).map(problem => problem.detail).join("\n"), /^`add` changes xs, a parameter/);
+        for (const folder of [caller, project]) assert.equal(existsSync(join(folder, "ran")), false, `the decoy in ${folder} never ran`);
+    } finally {
+        process.chdir(before.cwd);
+        process.env.PATH = before.path;
+        await rm(root, { recursive: true, force: true });
+    }
 });
 
 test("this checkout's ts-morph devDependency is exactly the version the pinned lsc carries", () => {

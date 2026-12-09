@@ -44,26 +44,27 @@ const isLoop = (ts, node) => ts.isForStatement(node) || ts.isForInStatement(node
 /**
  * The problems in `source`, a file of `program`, read with `ts`: each change to an array or object lsc's Lean doesn't
  * follow, and each call to a function the check can't read, as `{ line, function, rule, name?, kind?, detail, by? }`.
- * `files` holds the unit's files by the program's names for them, the ones the check reads; `lines`, the lines of the
- * functions lsc extracts from this file (or undefined to read every function), leaves out a function lsc doesn't
- * translate, such as a node:test callback in a SPOT file; `externs`, the names this file's `//@ extern` lines name.
+ * `files` holds the unit's files by the program's names for them; `extracted`, for each, the lines of the functions lsc
+ * extracts from it (every outermost function when it has none), the ones the check reads, which leaves out a function lsc
+ * doesn't translate, such as a node:test callback in a SPOT file or a function in a namespace; `externs`, the names this
+ * file's `//@ extern` lines name.
  *
  * - A change (a property or element write, a compound assignment, `++`/`--`, `delete`, a destructuring or for-in/of
- *   target, a call of a method in `mutators`) is admitted only straight into a fresh name: one bound in its function by
- *   `const` or `let` to an object or array literal or the standard library's `new Map`/`Set`/`Array`. The result of a
- *   method in `returnsReceiver` must be discarded, the change mustn't sit in a for-of or for-in over that name, and no
- *   use that shares the name can run before it: one that ends first, sits inside it, shares a loop with it that the
- *   name's binding is outside, or sits in a nested function. A use shares the name unless it reads a property or
- *   element, is a change admitted here, calls a method in `nonAliasing`, is a for-of's iterable, a spread, or a bare
- *   `return name;`.
- * - A call (a tagged template too) is admitted only to a function declared, or a `const` bound to an arrow or function
- *   expression, in a function this check reads or at the top of another of the unit's files; a name or dotted name in
- *   `externs`, the ones an `//@ extern` names, which are trusted; `Math.*`, `Array.isArray`, `String.fromCharCode`; a method of a string, number,
- *   boolean or bigint; or a method in `mutators`, `nonAliasing` or `sharing` of a standard-library array, map or set.
- *   A `new` only of a standard-library collection or error. A standard-library call is handed functions only as an
- *   arrow or function expression written in place or the name of a function admitted above. Anything else is refused.
+ *   target, each target on its own, a call of a method in `mutators`) is admitted only straight into a fresh name: one
+ *   bound by `const` or `let` in its function's body, not a loop's own binding, to an object or array literal or the
+ *   standard library's `new Map`/`Set`/`Array`. The result of a method in `returnsReceiver` must be discarded, the change
+ *   mustn't sit in a for-of or for-in over that name, and no use that shares the name can run before it: one that ends
+ *   first, sits inside it, shares a loop with it whose body the name's binding is outside, or sits in a nested function.
+ *   A use shares the name unless it reads a property or element, is a change admitted here, calls a method in
+ *   `nonAliasing`, is a for-of's iterable, a spread, or a bare `return name;`.
+ * - A call (a tagged template too) is admitted only to a function lsc translates in a file of the unit, or one inside
+ *   it, whose body the check reads; a name or dotted name in `externs`, which are trusted; `Math.*`, `Array.isArray`,
+ *   `String.fromCharCode`; a method of a string, number, boolean or bigint; or a method in `mutators`, `nonAliasing` or
+ *   `sharing` of a standard-library array, map or set. A `new` only of a standard-library collection or error. A
+ *   standard-library call is handed only values no one can call, arrow or function expressions written in place, and
+ *   the names of functions admitted above. Anything else is refused.
  */
-export function mutationProblems(ts, program, source, files, lines = undefined, externs = new Set()) {
+export function mutationProblems(ts, program, source, files, extracted = new Map(), externs = new Set()) {
   const checker = program.getTypeChecker();
   const found = [];
   const lineOf = node => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
@@ -73,24 +74,38 @@ export function mutationProblems(ts, program, source, files, lines = undefined, 
   const report = (node, fn, rule, fields) => found.push({ line: lineOf(node), function: nameOf(ts, fn), rule, ...fields });
   const text = node => node.getText(source).replace(/\s+/g, " ");
 
-  // The functions lsc translates: each outermost function whose line, or its statement's, is one lsc extracts.
-  const outermost = [];
-  const visitTop = node => {
-    if (ts.isFunctionLike(node) && node.body && !functionOf(ts, node)) {
-      const statement = node.parent && ts.isVariableDeclaration(node.parent) ? node.parent.parent?.parent : undefined;
-      if (lines === undefined || lines.has(lineOf(node)) || (statement && lines.has(lineOf(statement)))) outermost.push(node);
-      return;
-    }
-    ts.forEachChild(node, visitTop);
+  // The functions lsc translates in a file of the unit, which the check reads there: each outermost function whose line,
+  // or its statement's, is one lsc extracts from that file (every outermost function when `extracted` has no lines for it).
+  const translated = new Map();
+  const outermostOf = file => {
+    if (translated.has(file)) return translated.get(file);
+    const lines = extracted.get(file.fileName);
+    const lineIn = node => file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1;
+    const found = [];
+    const visitTop = node => {
+      if (ts.isFunctionLike(node) && node.body && !functionOf(ts, node)) {
+        const statement = node.parent && ts.isVariableDeclaration(node.parent) ? node.parent.parent?.parent : undefined;
+        if (lines === undefined || lines.has(lineIn(node)) || (statement && lines.has(lineIn(statement)))) found.push(node);
+        return;
+      }
+      ts.forEachChild(node, visitTop);
+    };
+    visitTop(file);
+    translated.set(file, found);
+    return found;
   };
-  visitTop(source);
-  const checked = new Set(outermost);
-  const readFunction = fn => {
+  const outermost = outermostOf(source);
+  /**
+   * Whether `fn`, a function with a body, is one the check reads: in a file of the unit, one of the functions lsc
+   * translates there or inside one, whose body the check of that file reads. A function lsc leaves out (in a namespace,
+   * say, or a file outside the unit) is one whose contract lsc takes as an axiom, and isn't read.
+   */
+  const read = fn => {
+    if (!files.has(fn.getSourceFile().fileName)) return false;
+    const checked = new Set(outermostOf(fn.getSourceFile()));
     for (let at = fn; at; at = at.parent) if (checked.has(at)) return true;
     return false;
   };
-  /** Whether `fn`, a function with a body, is one this check reads: in this file, one of `outermost` or inside one; in another of the unit's files, at its top. */
-  const read = fn => fn.getSourceFile() === source ? readFunction(fn) : files.has(fn.getSourceFile().fileName) && !functionOf(ts, fn);
   /** Whether every declaration of `symbol` is a function this check reads; an overload's signature counts for nothing. */
   const readable = symbol => {
     const verdicts = (resolved(symbol)?.declarations ?? []).map(declaration => {
@@ -123,9 +138,9 @@ export function mutationProblems(ts, program, source, files, lines = undefined, 
     }
     return undefined;
   };
-  /** Whether a loop of `fn` that doesn't hold `binding` holds both `a` and `b`, so its back edge runs one before the other on the same object. */
+  /** Whether a loop of `fn` holds both `a` and `b`, and `binding` outside its body, so its back edge runs one before the other on the same object. */
   const sharedLoop = (a, b, fn, binding) => {
-    for (let at = a.parent; at && at !== fn; at = at.parent) if (isLoop(ts, at) && within(b, at) && !within(binding, at)) return true;
+    for (let at = a.parent; at && at !== fn; at = at.parent) if (isLoop(ts, at) && within(b, at) && !within(binding, at.statement)) return true;
     return false;
   };
   const methodName = callee => ts.isPropertyAccessExpression(callee) ? callee.name.text : undefined;
@@ -138,7 +153,8 @@ export function mutationProblems(ts, program, source, files, lines = undefined, 
         const value = skipWrappers(ts, node.initializer);
         const made = ts.isObjectLiteralExpression(value) || ts.isArrayLiteralExpression(value)
           || (ts.isNewExpression(value) && ts.isIdentifier(value.expression) && ["Map", "Set", "Array"].includes(value.expression.text) && fromLibrary(checker.getSymbolAtLocation(value.expression)));
-        const loop = node.parent.parent && (ts.isForOfStatement(node.parent.parent) || ts.isForInStatement(node.parent.parent));
+        // A loop's own binding is made once for the whole loop (a for's initializer) or bound to what it walks, never fresh.
+        const loop = node.parent.parent && (ts.isForOfStatement(node.parent.parent) || ts.isForInStatement(node.parent.parent) || ts.isForStatement(node.parent.parent));
         if (made && !loop) fresh.set(checker.getSymbolAtLocation(node.name), { declaration: node, fn: functionOf(ts, node), shares: [], changes: [], walks: [] });
       }
       ts.forEachChild(node, visit);
@@ -252,12 +268,34 @@ export function mutationProblems(ts, program, source, files, lines = undefined, 
     if ((symbol?.declarations ?? []).some(declaration => ts.isFunctionDeclaration(declaration) || ts.isVariableDeclaration(declaration))) return readable(symbol);
     return libraryCall(callee) ? "library" : false;
   };
-  /** The first function `call`, a standard library's, is handed that isn't written in place or the name of one this check reads. */
+  /**
+   * Whether no value of `type` can be called: each member, undefined and null left out, is a primitive, or an object
+   * type with properties and no call or construct signature that isn't `Function` or `Object`. `any`, `unknown`, a type
+   * parameter, `object`, `{}` and any type the check can't place may hold a function, so they can be called.
+   */
+  const plainData = type => {
+    const members = checker.getNonNullableType(type);
+    if (members.isUnion() || members.isIntersection()) return members.types.every(plainData);
+    if (primitive(members) || (members.flags & (ts.TypeFlags.EnumLike | ts.TypeFlags.ESSymbolLike | ts.TypeFlags.Void | ts.TypeFlags.Undefined | ts.TypeFlags.Null)) !== 0) return true;
+    if ((members.flags & ts.TypeFlags.Object) === 0) return false;
+    if (members.getCallSignatures().length > 0 || members.getConstructSignatures().length > 0) return false;
+    if (["Function", "CallableFunction", "NewableFunction", "Object"].includes(members.getSymbol()?.getName())) return false;
+    return checker.getPropertiesOfType(members).length > 0;
+  };
+  /**
+   * The first argument of `call`, a standard library's, that it may call and the check can't read: anything but an arrow
+   * or function expression written in place, the name of a function the check reads, or a value no one can call. A
+   * spread passes its elements, which must be such values.
+   */
   const unreadCallback = call => (call.arguments ?? []).find(argument => {
-    const value = skipWrappers(ts, ts.isSpreadElement(argument) ? argument.expression : argument);
+    if (ts.isSpreadElement(argument)) {
+      const element = checker.getIndexInfoOfType?.(checker.getNonNullableType(checker.getTypeAtLocation(argument.expression)), ts.IndexKind.Number)?.type;
+      return element === undefined || !plainData(element);
+    }
+    const value = skipWrappers(ts, argument);
     if (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) return false;
     if (ts.isIdentifier(value) && readable(checker.getSymbolAtLocation(value))) return false;
-    return checker.getNonNullableType(checker.getTypeAtLocation(value)).getCallSignatures().length > 0 || checker.getTypeAtLocation(value).isUnion() && checker.getTypeAtLocation(value).types.some(member => member.getCallSignatures().length > 0);
+    return !plainData(checker.getTypeAtLocation(value));
   });
   for (const top of outermost) {
     const visit = node => {

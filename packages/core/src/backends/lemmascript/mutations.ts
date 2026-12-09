@@ -36,6 +36,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 
+import { programOnPath } from "../path-program.ts";
 import { externContracts } from "./closures.ts";
 import { lscPin } from "./lsc.ts";
 import { mutationProblems, type MutationProblem } from "./mutations.mjs";
@@ -52,15 +53,16 @@ type Morph = {
 };
 
 /**
- * The ts-morph of the lemmascript package that the `lsc` on PATH runs, tied to it at the pin as union-fields.mjs's
- * `lscEntry` ties it (npm's link on Linux and macOS; on Windows nothing ties them); or why there is none. It must
- * resolve inside that package, or inside the node_modules folder that holds it, where npm puts the package's own
- * dependencies, never from a folder above them.
+ * The ts-morph of the lemmascript package behind the `lsc` that `runLsc` runs, the one in PATH's absolute folders
+ * (`programOnPath`), tied to it at the pin as union-fields.mjs's `lscEntry` ties it (npm's link on Linux and macOS; on
+ * Windows nothing ties them); or why there is none. It must resolve inside that package, or inside the node_modules
+ * folder that holds it, where npm puts the package's own dependencies, never from a folder above them.
  */
 function lscMorph(env: NodeJS.ProcessEnv): Morph | string {
+  const lsc = programOnPath("lsc", env);
   let entry: string;
   try {
-    entry = lscEntry(lscPin.version, env).entry;
+    entry = lscEntry(lscPin.version, { PATH: lsc === undefined ? "" : dirname(lsc) }).entry;
   } catch (error) {
     return error instanceof Error ? error.message : String(error);
   }
@@ -95,7 +97,7 @@ function detail(problem: MutationProblem): string {
     case "while-walked":
       return `${where} changes ${problem.name} with \`${problem.detail}\` while \`for (… of ${problem.by?.text})\` on line ${problem.by?.line} walks it: the loop sees the change in TypeScript and walks a copy in lsc's Lean. Collect the changes in a new array and apply them after the loop`;
     case "unread-callee":
-      return `${where} calls \`${problem.detail}\`, which pdd-kit can't read: a function value, an interface's method, a function outside the unit's files, or a standard-library function that may change what it reaches. lsc's Lean treats the call as changing nothing, so a proof can hold what the TypeScript falsifies. Call only functions declared in the unit's files, \`Math.*\`, and string, number, array, map and set methods`;
+      return `${where} calls \`${problem.detail}\`, which pdd-kit can't read: a function value, an interface's method, a function lsc doesn't translate in the unit's files (one imported from outside them, or in a namespace), or a standard-library function that may change what it reaches. lsc's Lean treats the call as changing nothing, so a proof can hold what the TypeScript falsifies. Call only functions declared in the unit's files, \`Math.*\`, and string, number, array, map and set methods`;
     case "unread-callback":
       return `${where} hands \`${problem.by?.text}\` to \`${problem.detail}\`, which calls it, and pdd-kit can't read it: a function value may change what it's handed, and lsc's Lean treats the call as changing nothing. Write the function in place, or name one declared in the unit's files`;
   }
@@ -103,36 +105,49 @@ function detail(problem: MutationProblem): string {
 
 /**
  * The changes lsc's Lean doesn't follow, and the calls pdd-kit can't read, in `file`, with each line and the reason; one
- * problem with no line when the check can't run (the lsc on PATH carries no TypeScript compiler, or the file can't be
- * read). `files` are the unit's files, `lines` the lines of the functions lsc extracts from `file` (all, if undefined).
- * The program is read as lsc reads it: with the nearest tsconfig.json's options, or strict ESNext when there is none.
+ * problem with no line when the check can't run (the TypeScript compiler of the pinned lsc can't be loaded, or the file
+ * can't be read). `unit` holds the unit's files, `file` among them, each with the lines of the functions lsc extracts from
+ * it; a file whose lines are undefined counts every function at its top. A function lsc doesn't extract, in `file` or
+ * another of the unit's files, isn't read, and a call to it is refused. `externs` are the names `lsc extract` reports as
+ * `file`'s externs; a call to one is taken on trust only when an `//@ extern` line of `file` names it too, since lsc
+ * reports an imported function it makes opaque the same way. The program is the one lsc reads `file` in.
  */
-export function changeProblems(file: string, files: readonly string[], lines: ReadonlySet<number> | undefined, env: NodeJS.ProcessEnv = process.env): { line?: number; detail: string }[] {
+export function changeProblems(file: string, unit: ReadonlyMap<string, ReadonlySet<number> | undefined>, externs: ReadonlySet<string>, env: NodeJS.ProcessEnv = process.env): { line?: number; detail: string }[] {
   const morph = lscMorph(env);
   if (typeof morph === "string") return [{ detail: `can't be read for changes lsc's Lean doesn't follow, since the TypeScript compiler of the pinned lsc can't be loaded: ${morph}` }];
   const path = resolve(file);
-  const unit = [...new Set([path, ...files.map(other => resolve(other))])].filter(other => existsSync(other));
-  if (!unit.includes(path)) return [{ detail: "can't be read for changes lsc's Lean doesn't follow" }];
+  const files = new Map([...unit].map(([other, lines]) => [resolve(other), lines] as const).filter(([other]) => existsSync(other)));
+  if (!existsSync(path)) return [{ detail: "can't be read for changes lsc's Lean doesn't follow" }];
+  if (!files.has(path)) files.set(path, undefined);
   try {
-    return problemsIn(morph, path, unit, lines);
+    return problemsIn(morph, path, files, externs);
   } catch (error) {
     return [{ detail: `can't be read for changes lsc's Lean doesn't follow: ${error instanceof Error ? error.message : String(error)}` }];
   }
 }
 
-function problemsIn(morph: Morph, path: string, unit: readonly string[], lines: ReadonlySet<number> | undefined): { line?: number; detail: string }[] {
-  // lsc's own project (tools/src/lsc.ts): the nearest tsconfig.json's options, or strict ESNext with the ESNext library.
+function problemsIn(morph: Morph, path: string, unit: ReadonlyMap<string, ReadonlySet<number> | undefined>, externs: ReadonlySet<string>): { line?: number; detail: string }[] {
+  // lsc's own project, as its runFile makes it (tools/src/lsc.ts): the nearest tsconfig.json with the files it names, or
+  // strict ESNext with the ESNext library, then the file and what it imports.
   const tsConfigFilePath = morph.ts.findConfigFile(dirname(path), other => morph.ts.sys.fileExists(other));
   const project = tsConfigFilePath === undefined
     ? new morph.Project({ compilerOptions: { strict: true, target: morph.ts.ScriptTarget.ESNext, lib: ["lib.esnext.d.ts"] } })
-    : new morph.Project({ tsConfigFilePath, skipAddingFilesFromTsConfig: true });
-  for (const other of unit) project.addSourceFileAtPath(other);
+    : new morph.Project({ tsConfigFilePath });
+  project.addSourceFileAtPath(path);
   project.resolveSourceFileDependencies();
   const program = project.getProgram().compilerObject;
   const source = program.getSourceFile(path);
   if (source === undefined) return [{ detail: "can't be read for changes lsc's Lean doesn't follow" }];
-  const names = new Set(unit.map(other => program.getSourceFile(other)?.fileName).filter((name): name is string => name !== undefined));
-  return mutationProblems(morph.ts, program, source, names, lines, externContracts(readFileSync(path, "utf8")))
+  const names = new Set<string>();
+  const extracted = new Map<string, ReadonlySet<number>>();
+  for (const [other, lines] of unit) {
+    const name = program.getSourceFile(other)?.fileName;
+    if (name === undefined) continue;
+    names.add(name);
+    if (lines !== undefined) extracted.set(name, lines);
+  }
+  const declared = externContracts(readFileSync(path, "utf8"));
+  return mutationProblems(morph.ts, program, source, names, extracted, new Set([...externs].filter(name => declared.has(name))))
     .sort((a, b) => a.line - b.line)
     .map(problem => ({ line: problem.line, detail: detail(problem) }));
 }

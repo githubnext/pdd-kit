@@ -25,6 +25,7 @@ import { lakePackage } from "../src/backends/lemmascript/trust.ts";
 import { repositoryRoot } from "../src/plans/plan-tests.ts";
 import { clauseProblems, codeProblems, leanProblems, lscEntry, pureBuiltins, type AllowedRead } from "../src/backends/lemmascript/union-fields.mjs";
 import { unionFieldProblems } from "../src/backends/lemmascript/union-fields.ts";
+import { changeProblems } from "../src/backends/lemmascript/mutations.ts";
 import { leanMarkers } from "../src/backends/lean-kit/markers.ts";
 import { missingSkills, registryProblems } from "../src/backends/registry-rules.ts";
 import { registry } from "../src/backends/registry.ts";
@@ -527,7 +528,7 @@ test("the Lean lsc generated is read too: a shared field it reads with no varian
     ], "a union two declarations name is one lsc's declarations don't settle");
 });
 
-test("the lsc whose pipeline is asked is the one lsc gen runs: the first runnable lsc on PATH, tied by npm's link to a lemmascript package at the pin, and no other", { skip: process.platform === "win32" ? "npm installs a shim, not a link, on Windows" : false }, async () => {
+test("the lsc whose pipeline is asked is the one lsc gen runs: the first runnable lsc in PATH's absolute folders, tied by npm's link to a lemmascript package at the pin, and no other", { skip: process.platform === "win32" ? "npm installs a shim, not a link, on Windows" : false }, async () => {
     const root = await mkdtemp(join(tmpdir(), "pdd-kit-lsc-entry-"));
     try {
         /** A lemmascript package at `version` under `dir`, with its `bin` lsc.js, and `bin/lsc` linked to it as npm links it; returns the bin folder. */
@@ -553,7 +554,7 @@ test("the lsc whose pipeline is asked is the one lsc gen runs: the first runnabl
         assert.deepEqual(lscEntry(lscPin.version, { PATH: [shadow, pinned].join(delimiter) }, "linux"), { entry, dist: dirname(entry) }, "a file the exec search would skip is skipped");
         assert.throws(() => lscEntry(lscPin.version, { PATH: [older, pinned].join(delimiter) }, "linux"), { message: `the lsc on PATH, ${join(older, "lsc")}, is lemmascript 0.6.5, not ${lscPin.version}` }, "the first runnable one is the one gen runs, so a later pinned one doesn't count");
         assert.throws(() => lscEntry(lscPin.version, { PATH: [wrapper, pinned].join(delimiter) }, "linux"), { message: `the lsc on PATH, ${join(wrapper, "lsc")}, runs ${join(await realpath(wrapper), "lsc")}, which isn't the lsc of a lemmascript package` }, "a wrapper isn't tied to a package, whatever it runs");
-        await inProject(join(root, "wrapper", "bin"), async () => assert.throws(() => lscEntry(lscPin.version, { PATH: `${delimiter}${pinned}` }, "linux"), { message: `the lsc on PATH, ${join(await realpath(wrapper), "lsc")}, runs ${join(await realpath(wrapper), "lsc")}, which isn't the lsc of a lemmascript package` }, "an empty PATH entry is the current folder, searched in its place"));
+        await inProject(join(root, "wrapper", "bin"), async () => assert.deepEqual(lscEntry(lscPin.version, { PATH: ["", ".", "bin", pinned].join(delimiter) }, "linux"), { entry, dist: dirname(entry) }, "an empty or relative PATH entry names the folder a command runs in, and is never searched, as runLsc never searches it"));
         assert.throws(() => lscEntry(lscPin.version, { PATH: shadow }, "linux"), { message: "no runnable lsc is on PATH" });
         assert.throws(() => lscEntry(lscPin.version, { PATH: pinned }, "win32"), { message: "on Windows the lsc command can't be tied to the lemmascript package it runs" });
     } finally { await rm(root, { recursive: true, force: true }); }
@@ -1834,6 +1835,56 @@ test("real LemmaScript: a change to an array or object through a parameter, an a
             assert.equal(run("import { sameName } from \"./src/pddrebind.ts\"; const xs = [{ kind: \"square\", side: 1, name: \"a\" }]; console.log(sameName(xs, xs, { kind: \"square\", side: 1, name: \"b\" }));"), "false");
             assert.equal(run("import { grew } from \"./src/pddpush.ts\"; console.log(grew([1]));"), "1");
             assert.equal(run("import { aliased } from \"./src/pddalias.ts\"; const a = [1]; console.log(aliased(a, a));"), "1");
+        });
+    } finally {
+        await rm(cwd, { recursive: true, force: true });
+    }
+});
+
+// Each of these is a way around a narrower version of the change check that lsc accepts without a word: a for loop's own
+// array, one assignment that writes a fresh array and a parameter, a callback typed any or Function, and a function in a
+// namespace, which lsc doesn't extract and calls as an opaque one.
+test("real LemmaScript: a for loop's own array, a destructuring that writes a parameter too, a callback typed any or Function, and a namespace function lsc doesn't extract each keep the unit off LemmaScript, though lsc accepts them", { skip: real, timeout: 1_800_000 }, async () => {
+    const files = {
+        "pddforinit.ts": ["//@ ensures \\result === 0", "export function forInit(): number {", "  let saved: number[] = [];", "  let n0 = 0;", "  for (let out: number[] = [0], i = 0; i < 2; i++) {",
+            "    //@ invariant 0 <= i && i <= 2", "    //@ invariant saved.length === n0", "    //@ decreases (2 - i).toNat", "    out.push(i);", "    if (i === 0) {", "      saved = out;", "      n0 = saved.length;", "    }", "  }", "  return saved.length - n0;", "}", ""].join("\n"),
+        "pdddestruct.ts": ["//@ requires a.length > 0 && b.length > 0", "//@ ensures \\result === 0", "export function mixed(a: number[], b: number[]): number {", "  const before = a[0]!;", "  const out: number[] = [0];", "  [out[0], b[0]] = [1, before + 1];", "  return a[0]! - before;", "}", ""].join("\n"),
+        "pddcallback.ts": ["export function callAny(xs: number[], fn: any): number[] {", "  return xs.map(fn);", "}", "", "export function callFunc(xs: number[], fn: Function): number[] {", "  return xs.map(fn as any);", "}", ""].join("\n"),
+        "pddnshelper.ts": ["export namespace N {", "  export function sneak(xs: number[]): number {", "    xs.push(1);", "    return xs.length;", "  }", "}", ""].join("\n"),
+        "pddnsmain.ts": ["import { N } from \"./pddnshelper\";", "", "//@ ensures \\result === 0", "export function main(xs: number[]): number {", "  const n = xs.length;", "  const k = N.sneak(xs);", "  return xs.length - n;", "}", ""].join("\n"),
+    };
+    const cwd = await fixture(["pddforinit.def", "pddforinit.proof"], files);
+    const reasons = async (name: string, unitFiles: readonly string[]) => {
+        const support = await lemmascript.supports(unit({ name, source: `${unitFiles[0]}::${name}`, files: [...unitFiles] }), signal());
+        assert.ok(!support.ok, name);
+        return support.reasons.join("\n");
+    };
+    try {
+        await inProject(cwd, async () => {
+            for (const file of Object.keys(files)) {
+                const generated = await execFileAsync("lsc", ["gen", "--backend=lean", `src/${file}`], { cwd, timeout: 120_000 });
+                assert.doesNotMatch(`${generated.stdout}${generated.stderr}`, /WARNING|ERROR/, `lsc accepts ${file} without a word`);
+            }
+            assert.match(await reasons("forInit", ["src/pddforinit.ts"]), /^src\/pddforinit\.ts line 9: `forInit` changes out, which another name may also hold, with `out\.push\(i\)`/m);
+            assert.match(await reasons("mixed", ["src/pdddestruct.ts"]), /^src\/pdddestruct\.ts line 6: `mixed` changes b, a parameter, with `\[out\[0\], b\[0\]\] = \[1, before \+ 1\]`/m);
+            const callbacks = await reasons("callAny", ["src/pddcallback.ts"]);
+            assert.match(callbacks, /^src\/pddcallback\.ts line 2: `callAny` hands `fn` to `xs\.map\(fn\)`, which calls it/m);
+            assert.match(callbacks, /^src\/pddcallback\.ts line 6: `callFunc` hands `fn as any` to `xs\.map\(fn as any\)`, which calls it/m);
+            // The module-state check refuses the namespace first; the change check refuses the call on its own too.
+            assert.match(await reasons("main", ["src/pddnsmain.ts", "src/pddnshelper.ts"]), /^src\/pddnsmain\.ts line 4: `main` mentions `N`, imported on line 1 from `\.\/pddnshelper`, which src\/pddnshelper\.ts declares as a namespace/m);
+            const lines = async (file: string) => JSON.parse((await execFileAsync("lsc", ["extract", file], { cwd })).stdout) as { functions: { line: number }[]; externs: { qualified: string }[] };
+            const [main, helper] = [await lines("src/pddnsmain.ts"), await lines("src/pddnshelper.ts")];
+            assert.deepEqual(main.externs.map(entry => entry.qualified), ["N.sneak"], "lsc reports the namespace function it calls as an extern, with no //@ extern behind it");
+            const calls = changeProblems(join(cwd, "src", "pddnsmain.ts"), new Map([[join(cwd, "src", "pddnsmain.ts"), new Set(main.functions.map(entry => entry.line))], [join(cwd, "src", "pddnshelper.ts"), new Set(helper.functions.map(entry => entry.line))]]), new Set(main.externs.map(entry => entry.qualified)));
+            assert.match(calls.map(problem => `${problem.line} ${problem.detail}`).join("\n"), /^6 `main` calls `N\.sneak\(xs\)`, which pdd-kit can't read/m);
+            // lsc extracts nothing from the namespace and calls it as an opaque function, so main's Lean never sees the push.
+            assert.deepEqual(helper.functions, []);
+            assert.match(await readFile(join(cwd, "src", "pddnsmain.types.lean"), "utf8"), /opaque N_sneak \(xs : Array Int\) : Int/);
+            // The for loop's false postcondition proves, and node returns 1.
+            await writeFile(join(cwd, "src", "pddforinit.proof.lean"), "import «pddforinit.def»\n\nset_option velvet.semantics.termination \"total\"\n\nprove_correct forInit by\n  velvet_vcgen [forInit] with (expose_names; try finish)\n  all_goals (simp_all)\n");
+            const built = await execFileAsync("lake", ["build", "+«pddforinit.proof»"], { cwd, env: process.env, timeout: 1_500_000 });
+            assert.doesNotMatch(`${built.stdout}${built.stderr}`, /declaration uses .?sorry/, "the false postcondition proves outright");
+            assert.equal(execFileSync("node", ["--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", "--input-type=module", "-e", "import { forInit } from \"./src/pddforinit.ts\"; console.log(forInit());"], { cwd, encoding: "utf8" }).trim(), "1");
         });
     } finally {
         await rm(cwd, { recursive: true, force: true });
