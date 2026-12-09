@@ -145,3 +145,34 @@ test("compare passes two unpacked archives that differ only in their native modu
   writeFileSync(join(twoModules, "packages", "natives", "pdd-kit-natives.linux-x64-gnu.node"), "gnu bytes");
   assert.match(compare(glibc, twoModules).stderr, /holds 2 native modules, not one/);
 });
+
+test("compare reads a link as a link, never following it: one in only one archive, or to another target, is a difference", { skip: process.platform === "win32" ? "an archive's link is a POSIX symbolic link" : false }, () => {
+  const unpacked = (name: string, module: string, link?: string) => {
+    const folder = join(scratch, "compare-links", name, "pdd-kit");
+    mkdirSync(join(folder, "packages", "natives"), { recursive: true });
+    writeFileSync(join(folder, "packages", "natives", module), `${module} bytes`);
+    writeFileSync(join(folder, "AGENTS.md"), "guidance\n");
+    if (link) symlinkSync(link, join(folder, "CLAUDE.md"));
+    return folder;
+  };
+  const compare = (a: string, b: string) => spawnSync(process.execPath, [script, "compare", a, b], { encoding: "utf8" });
+  const glibc = unpacked("glibc", "pdd-kit-natives.linux-x64-gnu.node", "AGENTS.md");
+  const same = compare(glibc, unpacked("musl", "pdd-kit-natives.linux-x64-musl.node", "AGENTS.md"));
+  assert.equal(same.status, 0, same.stderr);
+  const unlinked = compare(glibc, unpacked("unlinked", "pdd-kit-natives.linux-x64-musl.node"));
+  assert.equal(unlinked.status, 1);
+  assert.match(unlinked.stderr, /CLAUDE\.md is only in .*glibc/);
+  const elsewhere = compare(glibc, unpacked("elsewhere", "pdd-kit-natives.linux-x64-musl.node", "README.md"));
+  assert.equal(elsewhere.status, 1);
+  assert.match(elsewhere.stderr, /CLAUDE\.md differs/);
+  // A link where its sibling has the file it names is a difference too, though both read the same.
+  const asFile = unpacked("as-file", "pdd-kit-natives.linux-x64-musl.node");
+  writeFileSync(join(asFile, "CLAUDE.md"), "guidance\n");
+  assert.match(compare(glibc, asFile).stderr, /CLAUDE\.md differs/);
+  // Anything that is neither a file, a folder nor a link fails, even in both.
+  const piped = [unpacked("piped-glibc", "pdd-kit-natives.linux-x64-gnu.node", "AGENTS.md"), unpacked("piped-musl", "pdd-kit-natives.linux-x64-musl.node", "AGENTS.md")];
+  for (const folder of piped) assert.equal(spawnSync("mkfifo", [join(folder, "pipe")]).status, 0);
+  const pipes = compare(piped[0]!, piped[1]!);
+  assert.equal(pipes.status, 1);
+  assert.match(pipes.stderr, /pipe in .*piped-musl.* is neither a file, a folder nor a link/);
+});

@@ -12,7 +12,7 @@
 //                                                    folders hold the same files with the same bytes, but each its own
 //                                                    native module
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, readFileSync, rmdirSync, rmSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, readlinkSync, rmdirSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 
 /**
@@ -72,13 +72,29 @@ function filesUnder(folder, at = "") {
 const nativeModule = /^packages\/natives\/pdd-kit-natives\.[^/]+\.node$/;
 
 /**
- * Why the unpacked archive `folder` doesn't hold what its sibling, the unpacked archive `sibling`, holds: each file
- * that is only in one of them or whose bytes differ, and a native module that isn't one per archive, or is the same in
- * both. None when they hold the same files with the same bytes, but each its own native module.
+ * Every entry under `folder` but its folders, by its path relative to it with `/`, as what it is: a file by the SHA-256
+ * of its bytes, a link by its target, never followed, and anything else by its kind alone.
+ */
+function entriesUnder(folder, at = "") {
+  return readdirSync(join(folder, at)).flatMap(name => {
+    const path = at ? `${at}/${name}` : name;
+    const stat = lstatSync(join(folder, path));
+    if (stat.isDirectory()) return entriesUnder(folder, path);
+    if (stat.isFile()) return [[path, `file ${createHash("sha256").update(readFileSync(join(folder, path))).digest("hex")}`]];
+    if (stat.isSymbolicLink()) return [[path, `link ${readlinkSync(join(folder, path))}`]];
+    return [[path, "other"]];
+  });
+}
+
+/**
+ * Why the unpacked archive `folder` doesn't hold what its sibling, the unpacked archive `sibling`, holds: each entry
+ * that is only in one of them, or that differs in its bytes, its link's target or its kind; an entry that is neither a
+ * file, a folder nor a link; and a native module that isn't one per archive, or is the same in both. None when they hold
+ * the same entries, but each its own native module.
  */
 export function archiveDifferences(sibling, folder) {
   const read = at => {
-    const files = new Map(filesUnder(at).map(file => [file, createHash("sha256").update(readFileSync(join(at, file))).digest("hex")]));
+    const files = new Map(entriesUnder(at));
     return { files, modules: [...files.keys()].filter(file => nativeModule.test(file)) };
   };
   const a = read(sibling);
@@ -86,6 +102,7 @@ export function archiveDifferences(sibling, folder) {
   const problems = [];
   for (const [at, held] of [[sibling, a], [folder, b]]) {
     if (held.modules.length !== 1) problems.push(`${at} holds ${held.modules.length} native modules, not one`);
+    for (const [file, kind] of held.files) if (kind === "other") problems.push(`${file} in ${at} is neither a file, a folder nor a link`);
   }
   for (const module of a.modules.filter(module => b.modules.includes(module))) problems.push(`${sibling} and ${folder} both hold the native module ${basename(module)}`);
   for (const [file, digest] of a.files) {
