@@ -10,6 +10,29 @@
 export declare const __napiBindingTarget: 'native' | 'wasm32-wasi' | 'wasm32-wasip1'
 
 /**
+ * A folder that pdd-kit writes files below, bound once by a handle. Every write walks from that handle, so the
+ * folder's path is never looked up again after [`ContainedFolder::open`].
+ */
+export declare class ContainedFolder {
+  /** Binds the folder at `from`, following a link the person made to it, if any, this once. */
+  static open(from: string): ContainedFolder
+  /** Lets the folder's handle go; a write after this fails. */
+  close(): void
+  /**
+   * Creates the file `parts` names below the folder, with every missing folder on the way, and writes `text` to it,
+   * unless something is already there under its name, even a link: false then. A folder on the way that is a link is
+   * refused.
+   */
+  writeNew(parts: Array<string>, text: string): boolean
+  /**
+   * Edits the regular file `parts` names below the folder through one handle: `change` gets its text and returns the
+   * new text, or nothing to leave it. A file that can't be written still reads, and is refused only when the edit
+   * changes it.
+   */
+  edit(parts: Array<string>, change: (arg: string) => string | null): ContainedEdit
+}
+
+/**
  * Execute on napi's blocking worker so directory scans and parsing do not
  * block the JavaScript event loop. The optional signal's `aborted` state and
  * `abort` event listener are wired before queuing the task, preserving the
@@ -83,18 +106,6 @@ export interface ContainedEdit {
   text?: string
   refused?: WriteRefusal
 }
-
-/**
- * Edits the regular file `parts` names below `from` through one handle: `edit` gets its text and returns the new text,
- * or nothing to leave it. A file that can't be written still reads, and is refused only when the edit changes it.
- */
-export declare function editContained(from: string, parts: Array<string>, edit: (arg: string) => string | null): ContainedEdit
-
-/**
- * Creates the file `parts` names below `from`, with every missing folder on the way, and writes `text` to it, unless
- * something is already there under its name, even a link: false then. A folder on the way that is a link is refused.
- */
-export declare function writeNewContained(from: string, parts: Array<string>, text: string): boolean
 
 /** Why an edit left its file as it was: the file can't be written, though it reads. */
 export interface WriteRefusal {

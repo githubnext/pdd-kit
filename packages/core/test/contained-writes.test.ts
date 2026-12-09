@@ -1,7 +1,7 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, readlink, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { renameSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -135,6 +135,43 @@ test("a folder swapped for a link while an edit runs can't redirect its write", 
     assert.equal(swapped, undefined);
     assert.equal(await readFile(join(moved, "lib.rs"), "utf8"), "fn inside() {}\n// edited\n", "the write went to the file that was opened, now in the moved folder");
   }
+});
+
+test("the folder the writes start from is bound once: swapping it for a link afterwards can't redirect a later write", native, async t => {
+  const root = await folder(t);
+  const outside = join(root, "outside");
+  await mkdir(outside);
+  // The crate is its repository's top, so the writes start at the crate folder itself.
+  const crate = join(root, "crate");
+  await mkdir(join(crate, ".git"), { recursive: true });
+  await mkdir(join(crate, "src"));
+  const files = await containedWrites(crate);
+  t.after(() => files.close());
+  const moved = join(root, "crate-moved");
+  let swapped: NodeJS.ErrnoException | undefined;
+  try {
+    await rename(crate, moved);
+    await folderLink(outside, crate);
+  } catch (error) {
+    swapped = error as NodeJS.ErrnoException;
+  }
+  assert.equal(await files.writeNew(join(crate, "src", "lib.rs"), "fn f() {}\n"), true);
+  assert.deepEqual(await readdir(outside), [], "nothing was written where the link points");
+  if (windows) {
+    assert.match(String(swapped?.code), /^(EPERM|EACCES|EBUSY)$/, "Windows refuses to rename the folder its handle holds");
+    assert.equal(await readFile(join(crate, "src", "lib.rs"), "utf8"), "fn f() {}\n");
+  } else {
+    assert.equal(swapped, undefined);
+    assert.equal(await readFile(join(moved, "src", "lib.rs"), "utf8"), "fn f() {}\n", "the write went to the bound folder, now moved");
+  }
+});
+
+test("after close, a write fails and writes nothing", native, async t => {
+  const root = await folder(t);
+  const files = await containedWrites(root);
+  files.close();
+  await assert.rejects(files.writeNew(join(root, "lib.rs"), "text\n"), /is closed, so nothing was written below it/);
+  assert.deepEqual(await readdir(root), []);
 });
 
 /** The race below: a child process that swaps `src` for a link to `outside` and back, as fast as it can, until killed. */

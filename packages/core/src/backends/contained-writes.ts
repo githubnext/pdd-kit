@@ -14,25 +14,30 @@ export type ContainedWrites = {
    * system's code (`EACCES`, `EPERM` or `EROFS`) on the error.
    */
   edit(path: string, edit: (text: string) => string | undefined): Promise<string | undefined>;
+  /** Lets the bound folder's handle go; a write after this fails. */
+  close(): void;
 };
 
 /**
- * The writes for files in the folder the user named, `start`, which go through PDD Kit's native module: each file is
- * reached from the repository's top (or, with no repository, from `start`'s parent) one name at a time through
- * directory handles, never through a symbolic link. A repository's committed files are untrusted, so neither a link it
- * commits nor a folder another process swaps for a link while pdd-kit writes can redirect a write. Rejects, before
- * anything is written, when the native module doesn't load, with the message that says how to get it.
+ * The writes for files in the folder the user named, `start`, which go through PDD Kit's native module. The folder the
+ * walks start from, the repository's top (or, with no repository, `start`'s parent), is bound by a handle here, once,
+ * following the person's own link to it, if any. Every write then reaches its file from that handle, one name at a time
+ * through directory handles, never through a symbolic link. A repository's committed files are untrusted, so neither a
+ * link it commits nor a folder another process swaps for a link, before or while pdd-kit writes, can redirect a write.
+ * Rejects, before anything is written, when the native module doesn't load, with the message that says how to get it.
  */
 export async function containedWrites(start: string): Promise<ContainedWrites> {
   const native = await loadNativeBinding();
   const from = await repositoryTop(start) ?? dirname(resolve(start));
+  const folder = native.ContainedFolder.open(from);
   const parts = (path: string) => relative(from, resolve(path)).split(sep).filter(Boolean);
   return {
-    writeNew: async (path, text) => native.writeNewContained(from, parts(path), text),
+    writeNew: async (path, text) => folder.writeNew(parts(path), text),
     edit: async (path, edit) => {
-      const done = native.editContained(from, parts(path), text => edit(text) ?? null);
+      const done = folder.edit(parts(path), text => edit(text) ?? null);
       if (done.refused) throw Object.assign(new Error(done.refused.message), { code: done.refused.code });
       return done.text ?? undefined;
     },
+    close: () => folder.close(),
   };
 }

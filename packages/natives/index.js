@@ -773,8 +773,7 @@ if (
   }
 }
 
-const { astGrep, editContained, writeNewContained } = nativeBinding
+const { ContainedFolder, astGrep } = nativeBinding
+export { ContainedFolder }
 export { astGrep }
-export { editContained }
-export { writeNewContained }
 export const __napiBindingTarget = __napiLoadedBindingTarget

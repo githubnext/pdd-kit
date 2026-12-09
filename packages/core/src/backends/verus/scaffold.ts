@@ -207,6 +207,7 @@ export async function scaffoldCrate(input: ScaffoldInput, signal: AbortSignal): 
   ].join("\n"), written);
   if (written.length) out.push(`Wrote ${written.join(", ")}.`);
   else if (!edited.added.length && declared === undefined) out.push("Everything scaffold writes was there already.");
+  files.close();
 
   const run = await runProcess(check, { cwd: crate, env, signal });
   const results = `${run.stdout}${run.stderr}`.split("\n").filter(line => /verification results::|^error|Finished/.test(line.trim()));
