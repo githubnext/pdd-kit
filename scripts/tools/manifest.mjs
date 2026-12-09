@@ -36,7 +36,10 @@ for (const file of readdirSync(dist).filter(name => name.endsWith(".zip")).sort(
   const partFile = /\.part([0-9]+)\.zip$/.exec(file);
   const buildName = partFile && partFile[1] !== "1" ? `pdd-kit-build.part${partFile[1]}.json` : "pdd-kit-build.json";
   const build = JSON.parse(zipEntry(path, buildName).toString("utf8"));
-  const { tool, version, platform = null, inputs = [], uses = [], ...rest } = build;
+  // Only these optional fields of an archive's build file reach the manifest, and never over the fields computed here.
+  const optional = ["part", "parts", "glibc", "admit", "verified_on", "source_tree", "builtWith"];
+  const { tool, version, platform = null, inputs = [], uses = [] } = build;
+  const rest = Object.fromEntries(optional.filter(key => build[key] !== undefined).map(key => [key, build[key]]));
   // A tool too big for one archive comes in parts, each named .part<N> before .zip, with part and parts in its build file.
   const part = rest.parts === undefined ? "" : `.part${rest.part}`;
   const expected = platform === null ? `${tool}-${version}${part}.zip` : `${tool}-${version}-${platform}${part}.zip`;
@@ -49,7 +52,7 @@ for (const file of readdirSync(dist).filter(name => name.endsWith(".zip")).sort(
       problems.push(`${file}: input ${input.name ?? input.url} has no sha256, commit or version`);
     }
   }
-  tools.push({ tool, version, platform, file, sha256: sha256(path), size: statSync(path).size, inputs, uses, ...rest });
+  tools.push({ ...rest, tool, version, platform, file, sha256: sha256(path), size: statSync(path).size, inputs, uses });
 }
 for (const alias of aliases) {
   const match = /^([A-Za-z0-9._+-]+):([a-z0-9-]+)=([a-z0-9-]+)$/.exec(alias);
@@ -65,12 +68,13 @@ for (const entry of tools.filter(entry => entry.parts !== undefined)) {
 }
 
 // A tool built with ADMIT=1 on one platform names the platform whose build verified everything (`verified_on`). That
-// build must be in this set, built without ADMIT, from the same source tree (`source_tree`), or the set is refused.
+// build must be in this set, say "admit": false, and come from the same source tree (`source_tree`), or the set is
+// refused.
 for (const entry of tools) {
   if (entry.admit !== true) continue;
   const gate = tools.find(other => other.tool === entry.tool && other.version === entry.version && other.platform === entry.verified_on);
   if (!entry.verified_on || !gate) problems.push(`${entry.file}: built with ADMIT=1, and this set has no ${entry.tool} ${entry.version} build for ${entry.verified_on ?? "(verified_on unset)"} that verified it`);
-  else if (gate.admit === true) problems.push(`${entry.file}: its verifying build ${gate.file} was built with ADMIT=1 too`);
+  else if (gate.admit !== false) problems.push(`${entry.file}: its verifying build ${gate.file} doesn't say "admit": false`);
   else if (!entry.source_tree || entry.source_tree !== gate.source_tree) problems.push(`${entry.file}: its source tree ${entry.source_tree ?? "(unset)"} isn't ${gate.file}'s ${gate.source_tree ?? "(unset)"}`);
 }
 

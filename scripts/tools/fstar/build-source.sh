@@ -8,7 +8,7 @@
 # resolves from, OCaml <ocaml>, and the Z3s the build hands F*, which come from F*'s own release archive for this
 # platform (by SHA-256). On linux-x64 the build verifies the whole library (no ADMIT), as pal-csharp's own build does:
 # that build is the verification gate for this source tree. Every other platform builds the same tree, checked by its
-# hash (source_tree), with ADMIT=1, and its pdd-kit-build.json says so ("admit": true, "verified_on": "linux-x64").
+# hash (source_tree), with ADMIT=1, and its pdd-kit-build.json says so ("admit": true, "verified_on": "linux-x64"); the verifying build says "admit": false.
 #
 # The runner provides a C toolchain, git, GMP's headers (zarith) and, on macOS, GNU make, sed, coreutils and getopt.
 # There is no win32 build: OCaml there needs Cygwin, whose packages can't be pinned.
@@ -148,7 +148,7 @@ case "$PLATFORM" in darwin-*)
 if [ -n "$admit" ]; then
 	FSTAR_BUILD_EXTRA="{\"admit\":true,\"verified_on\":\"$verified_on\",\"source_tree\":\"$source_tree\"}"
 else
-	FSTAR_BUILD_EXTRA="{\"source_tree\":\"$source_tree\"}"
+	FSTAR_BUILD_EXTRA="{\"admit\":false,\"source_tree\":\"$source_tree\"}"
 fi
 FSTAR_BUILD_EXTRA="$FSTAR_BUILD_EXTRA" write_outputs "$stage" "$base" "$version" bin/fstar.exe "lib/fstar/z3-$z3/bin/z3" version.txt
 echo "staged $base"

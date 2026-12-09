@@ -229,7 +229,8 @@ jobs:
           cd dist
           gh release create "$TAG" --repo "$REPO" --verify-tag --prerelease --latest=false --draft \
             --title "Tool set $TAG" --notes "PDD Kit's proof tools, built from pinned upstream inputs and smoke-tested on each platform. tools-manifest.json lists each archive's inputs. Check an archive with: gh attestation verify <file> --repo $REPO --signer-workflow $REPO/.github/workflows/tools.yml"
-          for f in *.zip; do gh release upload "$TAG" "$f" --repo "$REPO"; done
+          # Every file SHA256SUMS names: the archives, and the source archives a license asks the release to carry.
+          for f in $(cut -d' ' -f3 SHA256SUMS); do gh release upload "$TAG" "$f" --repo "$REPO"; done
           gh release upload "$TAG" SHA256SUMS --repo "$REPO"
           gh release upload "$TAG" tools-manifest.json --repo "$REPO"
           gh release edit "$TAG" --repo "$REPO" --draft=false --prerelease --latest=false
