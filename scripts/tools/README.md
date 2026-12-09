@@ -97,7 +97,8 @@ These scripts support every family:
 | `pack-staged.sh` | Packs each staged folder into an archive with `pack-zip.mjs`. For Linux and platform-independent tools, it first records in `pdd-kit-build.json` the glibc each platform's binaries need. |
 | `pack-zip.mjs` | Packs a folder into a zip archive that the core's installer reads: entries sorted, fixed times, Unix modes, zstd compression. |
 | `glibc-floor.mjs` | Finds the newest glibc symbol version that a folder's Linux binaries need, including the libraries inside its jars. |
-| `manifest.mjs` | Writes `SHA256SUMS` and `tools-manifest.json` from the archives. It refuses an incomplete set. |
+| `inventory.mjs` | Names the archives a run must produce: each pinned tool at its version, on the platforms its family builds. |
+| `manifest.mjs` | Writes `SHA256SUMS` and `tools-manifest.json` from the archives. It refuses a set that differs from the inventory. |
 | `zip-read.mjs` | Reads one entry of a zip archive. |
 | `unzip.sh` | Installs one archive the way the core does. The build, smoke and suite scripts use it. |
 | `check-fstar-lib.mjs` | Checks an F\* library's modules in dependency order, as its Makefile would. |

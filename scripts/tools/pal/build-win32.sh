@@ -41,8 +41,8 @@ done < <(cmd //c "$(cygpath -w "$W/vcvars.bat")" | tr -d '\r')
 echo "MSVC: $VCToolsInstallDir"
 
 # --- Fetch: the only phase with network. ---
-curl -fsSL --retry 3 -o "$W/$LLVM_SRC" "$LLVM_URL"; check "$W/$LLVM_SRC" "$LLVM_SHA256"
-curl -fsSL --retry 3 -o "$W/$LLVM_WIN" "$LLVM_WIN_URL"; check "$W/$LLVM_WIN" "$LLVM_WIN_SHA256"
+curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$W/$LLVM_SRC" "$LLVM_URL"; check "$W/$LLVM_SRC" "$LLVM_SHA256"
+curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$W/$LLVM_WIN" "$LLVM_WIN_URL"; check "$W/$LLVM_WIN" "$LLVM_WIN_SHA256"
 check "$here/$PATCH" "$PATCH_SHA256"
 git init -q "$W/pal"
 git -C "$W/pal" -c core.symlinks=false fetch -q --depth 1 "$PAL_SOURCE" "$PAL_COMMIT"
@@ -51,7 +51,6 @@ git -C "$W/pal" -c core.symlinks=false -c core.autocrlf=false -c advice.detached
 [ -z "$(git -C "$W/pal" submodule status)" ] || { echo "PAL now has submodules; check them before building" >&2; exit 1; }
 git -C "$W/pal" apply --check "$here/$PATCH"
 git -C "$W/pal" apply "$here/$PATCH"
-rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal >/dev/null
 (cd "$W/pal" && cargo +"$RUST_TOOLCHAIN" fetch --locked)
 [ "$("$FSTAR_HOME/bin/fstar.exe" --version | head -1 | tr -d '\r')" = "F* $FSTAR_VERSION" ] || { echo "$FSTAR_HOME isn't F* $FSTAR_VERSION" >&2; exit 1; }
 
@@ -149,10 +148,9 @@ cat > "$D/pdd-kit-build.json" <<EOF
     { "name": "FStarLang/pal", "url": "$PAL_SOURCE", "commit": "$PAL_COMMIT" },
     { "name": "$PATCH", "url": "patches/$PATCH", "sha256": "$PATCH_SHA256" },
     { "name": "llvm-project", "url": "$LLVM_URL", "sha256": "$LLVM_SHA256" },
-    { "name": "llvm-windows-release", "url": "$LLVM_WIN_URL", "sha256": "$LLVM_WIN_SHA256" },
-    { "name": "rust", "url": "https://static.rust-lang.org/dist/channel-rust-${RUST_TOOLCHAIN%%-*}.toml", "version": "${RUST_TOOLCHAIN%%-*}" }
+    { "name": "llvm-windows-release", "url": "$LLVM_WIN_URL", "sha256": "$LLVM_WIN_SHA256" }
   ],
-  "uses": [ { "tool": "fstar", "version": "$FSTAR_VERSION" } ]
+  "uses": [ { "tool": "fstar", "version": "$FSTAR_VERSION" }, { "tool": "rust", "version": "$RUST_VERSION" } ]
 }
 EOF
 node -e 'const b = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); delete b.tool; delete b.version; delete b.platform; process.stdout.write(JSON.stringify(b, null, 2) + "\n")' "$(cygpath -w "$D/pdd-kit-build.json")" > "$OUT/$base.inputs.json"

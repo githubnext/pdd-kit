@@ -155,17 +155,18 @@ jobs:
       uses: fstar
       platforms: >-
         [{"platform":"linux-x64","host":"ubuntu-22.04"},{"platform":"linux-arm64","host":"ubuntu-24.04-arm"},
-         {"platform":"darwin-arm64","host":"macos-26"},{"platform":"darwin-x64","host":"macos-26-intel"}]
+         {"platform":"darwin-arm64","host":"macos-26"},{"platform":"darwin-x64","host":"macos-26-intel"},
+         {"platform":"win32-x64","host":"windows-latest"},{"platform":"win32-arm64","host":"windows-11-arm"}]
 
   pal:
-    needs: fstar
+    needs: [fstar, verus]
     uses: ./.github/workflows/tools-family.yml
     # A called workflow's jobs get at most what the calling job grants.
     permissions:
       contents: read
     with:
       family: pal
-      uses: fstar
+      uses: fstar verus
       platforms: >-
         [{"platform":"linux-x64","host":"ubuntu-22.04"},{"platform":"linux-arm64","host":"ubuntu-24.04-arm"},
          {"platform":"darwin-arm64","host":"macos-26"},{"platform":"darwin-x64","host":"macos-26-intel"},
@@ -196,7 +197,9 @@ jobs:
           COMMIT: ${{ github.sha }}
         run: |
           find dist -maxdepth 1 -name '*.json' -delete
-          node scripts/tools/manifest.mjs dist "$TAG" "$COMMIT" fstar:win32-arm64=win32-x64 temurin-jre:win32-arm64=win32-x64 lean:win32-arm64=win32-x64 lemmascript:win32-arm64=win32-x64
+          # The set must be exactly what the code pins, on the platforms the families build: inventory.mjs names it.
+          node scripts/tools/inventory.mjs "$PWD" > "$RUNNER_TEMP/inventory.json"
+          node scripts/tools/manifest.mjs dist "$TAG" "$COMMIT" --inventory "$RUNNER_TEMP/inventory.json"
           cat dist/SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -238,22 +241,38 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: write
+      attestations: read
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release
           path: dist
+      # The bytes that go up are the ones the attestation names: each file's SHA-256 is the one SHA256SUMS lists, and
+      # each file has this workflow's provenance attestation.
+      - name: Check the files against SHA256SUMS and their attestations
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        working-directory: dist
+        run: |
+          sha256sum --check --strict SHA256SUMS
+          for f in $(cut -d' ' -f3 SHA256SUMS); do
+            gh attestation verify "$f" --repo "$REPO" --signer-workflow "$REPO/.github/workflows/tools.yml" >/dev/null
+          done
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.tag.outputs.tag }}
           REPO: ${{ github.repository }}
+        working-directory: dist
         run: |
-          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+          # Write once: a tag that any release already has, draft or published, stops here. Listing the releases fails
+          # on any API error, so an error stops the run rather than reading as "no release".
+          tags="$(gh api --paginate "repos/$REPO/releases" --jq '.[].tag_name')"
+          if printf '%s\n' "$tags" | grep -qxF "$TAG"; then
             echo "::error::$TAG already has a release; a tool set is published once and never replaced"
             exit 1
           fi
-          cd dist
           gh release create "$TAG" --repo "$REPO" --verify-tag --prerelease --latest=false --draft \
             --title "Tool set $TAG" --notes "PDD Kit's proof tools, built from pinned upstream inputs and smoke-tested on each platform. tools-manifest.json lists each archive's inputs. Check an archive with: gh attestation verify <file> --repo $REPO --signer-workflow $REPO/.github/workflows/tools.yml"
           # Every file SHA256SUMS names: the archives, and the source archives a license asks the release to carry.

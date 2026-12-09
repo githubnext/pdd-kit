@@ -151,14 +151,15 @@ jobs:
         with:
           name: zips-${{ inputs.family }}${{ inputs.row && format('-{0}', inputs.row) || '' }}-${{ matrix.platform }}
           path: dist
-          if-no-files-found: ignore
+          if-no-files-found: error
           compression-level: 0
           retention-days: 7
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.any
         with:
           name: zips-${{ inputs.family }}${{ inputs.row && format('-{0}', inputs.row) || '' }}-any
           path: dist-any
-          if-no-files-found: ignore
+          if-no-files-found: error
           compression-level: 0
           retention-days: 7
 

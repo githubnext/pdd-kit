@@ -51,12 +51,13 @@ trap cleanup EXIT
 
 # The build phase's guard: no network. A command run through `offline` gets none: on Linux it runs in a network
 # namespace of its own, a user namespace's where the kernel allows one, else one that passwordless sudo makes (Ubuntu
-# 24.04 refuses unprivileged user namespaces), dropping back to this user before the command runs; elsewhere, and in
-# every case, each proxy names a closed port.
+# 24.04 refuses unprivileged user namespaces), dropping back to this user before the command runs, and with neither the
+# build doesn't run; elsewhere, and in every case, each proxy names a closed port.
 offline_mode=proxies
 case "$host" in linux-*)
   if unshare -rn true 2>/dev/null; then offline_mode="unshare -rn"
   elif sudo -n true 2>/dev/null && command -v setpriv >/dev/null && sudo -n unshare -n true 2>/dev/null; then offline_mode="sudo unshare -n"
+  else echo "build.sh: neither unshare -rn nor sudo unshare -n works here, so the build doesn't run" >&2; exit 1
   fi ;;
 esac
 offline() {
@@ -71,7 +72,7 @@ offline() {
 
 # Downloads url into file and stops unless its SHA-256 is the pinned one.
 fetch() {
-  curl -fsSL --retry 3 --retry-delay 5 -o "$1" "$2"
+  curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --retry-delay 5 -o "$1" "$2"
   family check "$1" "$3"
 }
 
@@ -124,7 +125,7 @@ stage_lean() {
   fetch "$work/$(basename "$elan_url")" "$elan_url" "$elan_sha"
   fetch "$work/$(basename "$lean_url")" "$lean_url" "$lean_sha"
   for file in LICENSE LICENSE-APACHE LICENSE-MIT; do
-    curl -fsSL --retry 3 -o "$stage/licenses/elan/$file" "https://raw.githubusercontent.com/leanprover/elan/$elan_commit/$file"
+    curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$stage/licenses/elan/$file" "https://raw.githubusercontent.com/leanprover/elan/$elan_commit/$file"
   done
 
   # Build, offline: elan-init installs elan and its proxies with no toolchain, the release becomes the toolchain elan

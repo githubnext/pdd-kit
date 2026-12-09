@@ -6,7 +6,8 @@
 # PAL's own source is built unchanged. Only its build environment differs: the llvm-config PAL's build.rs runs answers
 # for a static LLVM, and the clang-cpp library it links is one static archive of Clang's and LLVM's libraries.
 #
-# Env: PLATFORM (linux-x64, linux-arm64, darwin-arm64, darwin-x64), OUT (output folder), FSTAR_HOME (the unpacked
+# Env: PLATFORM (linux-x64, linux-arm64, darwin-arm64, darwin-x64), OUT (output folder), RUSTUP_HOME and PATH with
+# the tool set's Rust toolchain (build.sh sets them), FSTAR_HOME (the unpacked
 # pinned F* release's tool folder, with bin/fstar.exe). Network is used only in the fetch phase.
 set -euo pipefail
 
@@ -33,7 +34,7 @@ jobs="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
 
 # --- Fetch: the only phase with network. ---
 if [ "$phase" != build ]; then
-curl -fsSL --retry 3 -o "$W/$LLVM_SRC" "$LLVM_URL"
+curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$W/$LLVM_SRC" "$LLVM_URL"
 got="$(sha256 "$W/$LLVM_SRC")"
 [ "$got" = "$LLVM_SHA256" ] || { echo "$LLVM_SRC has sha256 $got, not the pinned $LLVM_SHA256" >&2; exit 1; }
 git init -q "$W/pal"
@@ -41,7 +42,6 @@ git -C "$W/pal" fetch -q --depth 1 "$PAL_SOURCE" "$PAL_COMMIT"
 git -C "$W/pal" -c advice.detachedHead=false checkout -q FETCH_HEAD
 [ "$(git -C "$W/pal" rev-parse HEAD)" = "$PAL_COMMIT" ] || { echo "PAL checkout isn't $PAL_COMMIT" >&2; exit 1; }
 [ -z "$(git -C "$W/pal" submodule status)" ] || { echo "PAL now has submodules; check them before building" >&2; exit 1; }
-rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal >/dev/null
 (cd "$W/pal" && cargo +"$RUST_TOOLCHAIN" fetch --locked)
 [ "$("$FSTAR_HOME/bin/fstar.exe" --version | head -1)" = "F* $FSTAR_VERSION" ] || { echo "$FSTAR_HOME/bin/fstar.exe isn't F* $FSTAR_VERSION" >&2; exit 1; }
 fi
@@ -131,10 +131,9 @@ cat > "$S/pdd-kit-build.json" <<EOF
   "platform": "$PLATFORM",
   "inputs": [
     { "name": "FStarLang/pal", "url": "$PAL_SOURCE", "commit": "$PAL_COMMIT" },
-    { "name": "llvm-project", "url": "$LLVM_URL", "sha256": "$LLVM_SHA256" },
-    { "name": "rust", "url": "https://static.rust-lang.org/dist/channel-rust-$RUST_TOOLCHAIN.toml", "version": "$RUST_TOOLCHAIN" }
+    { "name": "llvm-project", "url": "$LLVM_URL", "sha256": "$LLVM_SHA256" }
   ],
-  "uses": [ { "tool": "fstar", "version": "$FSTAR_VERSION" } ]
+  "uses": [ { "tool": "fstar", "version": "$FSTAR_VERSION" }, { "tool": "rust", "version": "$RUST_VERSION" } ]
 }
 EOF
 node -e 'const b = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); delete b.tool; delete b.version; delete b.platform; process.stdout.write(JSON.stringify(b, null, 2) + "\n")' "$S/pdd-kit-build.json" > "$OUT/$base.inputs.json"

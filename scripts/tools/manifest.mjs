@@ -1,8 +1,11 @@
 #!/usr/bin/env node
 // Writes the tool set's SHA256SUMS and tools-manifest.json from the archives the build jobs packed.
 //
-//   node scripts/tools/manifest.mjs <dist folder> <tag> <commit> [<alias>...]
+//   node scripts/tools/manifest.mjs <dist folder> <tag> <commit> [--inventory <file>] [<alias>...]
 //
+// With --inventory (what scripts/tools/inventory.mjs prints), the set must hold exactly the archives it names: every
+// tool at its version on each of its platforms, or once when it serves every platform, and no other. Its aliases are
+// added from it.
 // Each archive is <tool>-<version>-<platform>.zip, or <tool>-<version>.zip when it serves every platform, and holds
 // pdd-kit-build.json at its root. That file names its tool, version, platform, inputs and uses, and the manifest takes
 // them from there, so no name is parsed apart. An alias `<tool>:<platform>=<platform it uses>` lists one platform's
@@ -15,7 +18,11 @@ import { join } from "node:path";
 
 import { zipEntry } from "./zip-read.mjs";
 
-const [dist, tag, commit, ...aliases] = process.argv.slice(2);
+const [dist, tag, commit, ...rest] = process.argv.slice(2);
+const inventoryAt = rest.indexOf("--inventory");
+const inventory = inventoryAt < 0 ? undefined : JSON.parse(readFileSync(rest[inventoryAt + 1], "utf8"));
+const aliases = rest.filter((_, at) => inventoryAt < 0 || (at !== inventoryAt && at !== inventoryAt + 1));
+for (const entry of inventory?.tools ?? []) for (const [platform, from] of Object.entries(entry.aliases ?? {})) aliases.push(`${entry.tool}@${entry.version}:${platform}=${from}`);
 if (!dist || !/^tools-\d{4}\.\d{2}\.\d{2}(?:\.\d+)?$/.test(tag ?? "") || !/^[0-9a-f]{40}$/.test(commit ?? "")) {
   process.stderr.write("usage: node manifest.mjs <dist folder> <tools-YYYY.MM.DD[.n] tag> <40-hex commit> [<tool>:<platform>=<platform>...]\n");
   process.exit(2);
@@ -54,12 +61,27 @@ for (const file of readdirSync(dist).filter(name => name.endsWith(".zip")).sort(
   }
   tools.push({ ...rest, tool, version, platform, file, sha256: sha256(path), size: statSync(path).size, inputs, uses });
 }
+// An alias is `<tool>[@<version>]:<platform>=<platform it uses>`; without a version it covers every version of the tool.
 for (const alias of aliases) {
-  const match = /^([A-Za-z0-9._+-]+):([a-z0-9-]+)=([a-z0-9-]+)$/.exec(alias);
-  const source = match && tools.find(entry => entry.tool === match[1] && entry.platform === match[3]);
-  if (!match || !platforms.includes(match[2]) || !source) { problems.push(`alias ${alias}: no ${match?.[1]} archive for ${match?.[3]}`); continue; }
-  if (tools.some(entry => entry.tool === match[1] && entry.platform === match[2])) { problems.push(`alias ${alias}: ${match[1]} already has a ${match[2]} archive`); continue; }
-  for (const entry of tools.filter(other => other.tool === match[1] && other.platform === match[3])) tools.push({ ...entry, platform: match[2], alias: match[3] });
+  const match = /^([A-Za-z0-9._+-]+?)(?:@([A-Za-z0-9._+-]+))?:([a-z0-9-]+)=([a-z0-9-]+)$/.exec(alias);
+  const [, tool, version, platform, from] = match ?? [];
+  const same = entry => entry.tool === tool && (version === undefined || entry.version === version);
+  const sources = match ? tools.filter(entry => same(entry) && entry.platform === from) : [];
+  if (!match || !platforms.includes(platform) || sources.length === 0) { problems.push(`alias ${alias}: no ${tool} archive for ${from}`); continue; }
+  if (tools.some(entry => same(entry) && entry.platform === platform)) { problems.push(`alias ${alias}: ${tool} already has a ${platform} archive`); continue; }
+  for (const entry of sources) tools.push({ ...entry, platform, alias: from });
+}
+
+// The set is exactly what the inventory names: nothing missing, nothing more.
+if (inventory) {
+  const key = (tool, version, platform) => `${tool} ${version} ${platform ?? "(every platform)"}`;
+  const expected = new Set(inventory.tools.flatMap(entry => [
+    ...(entry.platforms ?? [null]).map(platform => key(entry.tool, entry.version, platform)),
+    ...Object.keys(entry.aliases ?? {}).map(platform => key(entry.tool, entry.version, platform)),
+  ]));
+  const found = new Set(tools.map(entry => key(entry.tool, entry.version, entry.platform)));
+  for (const want of expected) if (!found.has(want)) problems.push(`the set has no ${want}, which the inventory names`);
+  for (const have of found) if (!expected.has(have)) problems.push(`the set has ${have}, which the inventory doesn't name`);
 }
 // Every part of a tool in parts is in the set.
 for (const entry of tools.filter(entry => entry.parts !== undefined)) {

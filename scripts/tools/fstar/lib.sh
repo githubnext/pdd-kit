@@ -17,7 +17,7 @@ untar() { # <archive> <folder> [<member>...]: Windows' own tar.exe there, which 
 record() { printf '%s\n' "$1" >>"$work/inputs-$row.txt"; }
 fetch() { # <name> <url> <sha256> <file>: downloaded once, checked, and recorded as an input of $row.
 	if [ ! -f "$4" ] || [ "$(hash "$4")" != "$3" ]; then
-		curl -fsSL --retry 3 -o "$4" "$2"
+		curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$4" "$2"
 	fi
 	check "$1 ($2)" "$(hash "$4")" "$3"
 	record "$1|$2|sha256|$3"
