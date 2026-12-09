@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
 
-import { callsTo, checkAllowlist, hit, plantedProject, sourceProject, testProject, type Hit } from "./support/guard.ts";
+import { callsTo, checkAllowlist, guardRule, hit, plantedProject, sourceProject, testProject, type Hit } from "./support/guard.ts";
 
 const at = (symbol: string, line: number, file = "src/a.ts"): Hit => ({ file, symbol, line, text: "spawn(\"git\")" });
 
@@ -37,16 +38,20 @@ test("an allowlist holds exactly the hits it counts: one more is NEW, one fewer 
   assert.deepEqual(checkAllowlist("R-1", [at("fresh", 1, "src/b.ts")], await allowlist(t, [])).problems, ["NEW    R-1  src/b.ts:1 in fresh: spawn(\"git\")"]);
 });
 
-test("one allowlist serves a rule over both the shipped code and the tests: each run counts only its own kind of file", async t => {
-  const list = await allowlist(t, [
-    { rule: "R-1", file: "src/a.ts", symbol: "runGit", count: 1, reason: "moves to the door" },
-    { rule: "R-1", file: "tests/a.test.ts", symbol: "<module>", count: 2, reason: "the test plants it" },
-  ]);
-  assert.deepEqual(checkAllowlist("R-1", [at("runGit", 3)], list, sourceProject), { problems: [], allowed: 1 });
-  assert.deepEqual(checkAllowlist("R-1", [at("<module>", 4, "tests/a.test.ts"), at("<module>", 8, "tests/a.test.ts")], list, testProject), { problems: [], allowed: 2 });
-  assert.deepEqual(checkAllowlist("R-1", [], list, sourceProject).problems, ["STALE  R-1  src/a.ts in runGit: no hit remains, so remove its entry"]);
-  assert.deepEqual(checkAllowlist("R-1", [], list, testProject).problems, ["STALE  R-1  tests/a.test.ts in <module>: no hit remains, so remove its entry"]);
-});
+// A rule over both the shipped code and the tests, with one allowlist holding a hit in each: the test guardRule
+// registers passes only if it checks the hits of both projects against the whole list at once.
+const bothFolder = mkdtempSync(join(tmpdir(), "pdd-kit-class-guard-"));
+after(() => rmSync(bothFolder, { recursive: true, force: true }));
+writeFileSync(join(bothFolder, "both.allow.json"), JSON.stringify([
+  { rule: "R-BOTH", file: "src/a.ts", symbol: "runGit", count: 1, reason: "moves to the door" },
+  { rule: "R-BOTH", file: "tests/a.test.ts", symbol: "<module>", count: 2, reason: "the test plants it" },
+]));
+guardRule({
+  id: "R-BOTH",
+  why: "one allowlist holds a rule's hits in both the shipped code and the tests",
+  fix: "none: this rule only tests guardRule",
+  find: project => project === testProject() ? [at("<module>", 4, "tests/a.test.ts"), at("<module>", 8, "tests/a.test.ts")] : [at("runGit", 3)],
+}, pathToFileURL(join(bothFolder, "both.allow.json")), [sourceProject, testProject]);
 
 test("an allowlist entry names its rule, file and symbol, allows a whole number of hits from 1, and says why", async t => {
   for (const entry of [
