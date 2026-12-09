@@ -1156,9 +1156,10 @@ function commandInterpreter(env) {
 /**
  * How `program` starts with `args` on `platform`: as itself, except for a .cmd or .bat file on Windows, which only
  * cmd.exe runs. cmd reads its own command line, so it gets one as is: `/d /v:off /s /c` and the whole command in quotes.
- * A word that is empty or holds a space, tab, `,`, `;` or `=`, which a batch file's own arguments split at, is in quotes
- * of its own; any other word is as it is, since the batch file sees a word's quotes too, as in `%1`. A word cmd could
- * read as more than a word is refused rather than escaped: one with a
+ * A word of letters, digits and `_ . - + @ # $ ~ : / \` alone goes as it is, since the batch file sees a word's quotes
+ * too, as in `%1`; any other word, an empty one or one with a space, `,`, `;`, `=`, `(` or `)` among others, is in
+ * quotes of its own, where neither cmd nor the batch file's own arguments split it. A word cmd could read as more than
+ * a word is refused rather than escaped: one with a
  * quote, `%`, `!`, `^`, `&`, `|`, `<`, `>` or a line break, or a trailing backslash, which a program reading its
  * arguments the C runtime's way takes as escaping the closing quote. bash starts only with --norc and --noprofile as its
  * first two arguments, where no option before them can take one as its value: Debian's and Ubuntu's bash runs ~/.bashrc
@@ -1179,7 +1180,7 @@ function invocation(program, args, env = process.env, platform = process.platfor
     if (unsafe !== undefined) {
         throw new TypeError(`cmd.exe could read ${JSON.stringify(unsafe)} as more than one word, so ${win32.basename(program)} wasn't started: a word handed to a .cmd or .bat file has no quote, %, !, ^, &, |, <, >, line break or trailing backslash`);
     }
-    const word = (text) => text === "" || /[\s,;=]/.test(text) ? `"${text}"` : text;
+    const word = (text) => /^[\w.\-+@#$~:/\\]+$/.test(text) ? text : `"${text}"`;
     return { file: commandInterpreter(env), args: ["/d", "/v:off", "/s", "/c", `"${words.map(word).join(" ")}"`], verbatim: true };
 }
 /**

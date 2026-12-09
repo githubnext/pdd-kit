@@ -47,11 +47,11 @@ test("a program named by a path is started only when the path is absolute on its
   assert.ok(existsSync(thisNode), "the Node that runs pdd-kit");
 });
 
-test("a .cmd or .bat file on Windows runs through Windows' own cmd.exe, a word quoted only where a batch file would split it, and a word cmd could read as more than a word is refused", () => {
+test("a .cmd or .bat file on Windows runs through Windows' own cmd.exe, each word quoted unless it is plainly one word, and a word cmd could read as more than a word is refused", () => {
   const bat = programAt("C:\\Users\\Ada Lovelace\\apalache\\bin\\apalache-mc.bat", "win32");
-  assert.deepEqual(invocation(bat, ["check", "--inv=Safe", "C:\\my specs\\Spec.tla", ""], { ComSpec: "C:\\Windows\\system32\\cmd.exe" }, "win32"), {
+  assert.deepEqual(invocation(bat, ["check", "--inv=Safe", "C:\\my specs\\Spec.tla", "", "Spec(1).tla", "C:\\specs\\Spec.tla"], { ComSpec: "C:\\Windows\\system32\\cmd.exe" }, "win32"), {
     file: "C:\\Windows\\system32\\cmd.exe",
-    args: ["/d", "/v:off", "/s", "/c", '""C:\\Users\\Ada Lovelace\\apalache\\bin\\apalache-mc.bat" check "--inv=Safe" "C:\\my specs\\Spec.tla" """'],
+    args: ["/d", "/v:off", "/s", "/c", '""C:\\Users\\Ada Lovelace\\apalache\\bin\\apalache-mc.bat" check "--inv=Safe" "C:\\my specs\\Spec.tla" "" "Spec(1).tla" C:\\specs\\Spec.tla"'],
     verbatim: true,
   });
   assert.equal(invocation(bat, [], { ComSpec: "cmd.exe", SystemRoot: "D:\\Win" }, "win32").file, "D:\\Win\\System32\\cmd.exe", "a ComSpec that names no drive is not used");
