@@ -53,6 +53,7 @@ test("a mark comes from the token F* reads: a name right after a character liter
   assert.deepEqual(marked("let c = Prims.magic + Foo.Bar.tadmit + x.Prims.admit"), [[1, "magic"], [1, "tadmit"], [1, "admit"]]);
   assert.deepEqual(marked("let c = ``Prims.admit`` + ``magic``"), [[1, "admit"], [1, "magic"]]);
   assert.deepEqual(marked("let c = admit\u00e9 + \u00e9admit + admit"), [[1, "admit"]]);
+  assert.deepEqual(scanMarks("assume val a : int\n  assume (pure False); assume (pure False); magic ()").map(mark => [mark.line, mark.marker, mark.columns]), [[1, "assume", [0]], [2, "assume", [2, 23]], [2, "magic", [44]]]);
   assert.deepEqual(marked("let x = 1\r  #lang-pulse\nfn f () { () }"), [[1, "#lang line with leading spaces: F* checks what follows, but a grammar reads it as opaque"]]);
   assert.deepEqual(marked("let x = 1\r```pulse\nfn f () { admit () }\n```"), [[1, "fenced block F* checks as Pulse"], [2, "admit"], [3, "fenced block F* checks as Pulse"]]);
 });
@@ -227,7 +228,7 @@ test("every admit and admitting option the pinned F* reads as code is marked by 
   ].join("\n");
   writeFileSync(join(folder, "Hide.fst"), source);
   const version = spawnSync("fstar.exe", ["--version"], { encoding: "utf8" });
-  assert.match(version.stdout, new RegExp(`^F\\* ${fstarPin.version.replace(/\./g, "\\.")}$`, "m"), "the fstar.exe on PATH is the release pulse-c pins");
+  assert.ok(version.stdout.split(/\r?\n/).includes(`F* ${fstarPin.version}`), `the fstar.exe on PATH is the release pulse-c pins: ${version.stdout}`);
   const run = spawnSync("fstar.exe", ["--report_assumes", "warn", "--message_format", "json", "Hide.fst"], { cwd: folder, encoding: "utf8" });
   assert.equal(run.status, 0, run.stdout + run.stderr);
   const admits = new Set<number>();

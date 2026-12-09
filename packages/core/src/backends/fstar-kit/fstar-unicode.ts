@@ -16,7 +16,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  *
- * pdd-kit's source holds a copy of the License in LICENSE-FStar.txt, beside this file there.
+ * LICENSE-FStar.txt, beside this file in pdd-kit's source, holds a copy of the License, and so does the end of the
+ * trust gate pdd-kit writes.
  */
 
 /**

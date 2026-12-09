@@ -17,7 +17,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  *
- * pdd-kit's source holds a copy of the License in LICENSE-FStar.txt, beside this file there.
+ * LICENSE-FStar.txt, beside this file in pdd-kit's source, holds a copy of the License, and so does the end of the
+ * trust gate pdd-kit writes.
  */
 
 /**
@@ -41,10 +42,12 @@ import { lowercaseLetters, mathSymbols, modifierLetters, otherLetters, spaceSepa
  */
 export const auditedFStarCommits: readonly string[] = ["362e792b3aa882f1766b95c7450e3fe63081163d", "b6b10e72d9cd42a56e5b09c25208de61119bf484"];
 
-/** One mark: the line it is on, counted from 1, and what it marks. */
+/** One mark: the line it is on, counted from 1, what it marks, and where on the line each occurrence starts. */
 export interface ScanMark {
   line: number;
   marker: string;
+  /** Where on the line, counted in UTF-16 units from 0, each token the mark is for starts: one entry for each occurrence; none for a mark about the line. */
+  columns: number[];
 }
 
 /** A pragma that sets options, where its text starts in the source, and the value of the string F* reads after it, if any. */
@@ -595,7 +598,8 @@ function lineStarts(text: string): number[] {
 
 /**
  * The marks for each line of `source`, in line order, a line being what a line feed ends: on each line, its escape
- * names and solver overrides, each once, in the order F*'s tokens hold them; then the admitting options its pragmas
+ * names and solver overrides, each once with the column of every token that holds it, in the order F*'s tokens hold
+ * them; then the admitting options its pragmas
  * set; then a `#lang-` line with spaces before it and a fenced block, each at the start of a line as F* counts lines;
  * then a hidden character, and U+FFFD, which a byte that isn't UTF-8 reads as here and F* reads otherwise, so the scan
  * can't follow F* past it.
@@ -615,20 +619,22 @@ export function scanMarks(source: string): ScanMark[] {
     return lo + 1;
   };
   const byLine = new Map<number, ScanMark[]>();
-  const add = (line: number, marker: string) => {
+  const add = (line: number, marker: string, at?: number) => {
     const marks = byLine.get(line) ?? [];
-    if (!marks.some(mark => mark.marker === marker)) marks.push({ line, marker });
+    const mark = marks.find(found => found.marker === marker) ?? { line, marker, columns: [] };
+    if (!marks.includes(mark)) marks.push(mark);
+    if (at !== undefined) mark.columns.push(at - (line === 1 ? 0 : feeds[line - 2]! + 1));
     byLine.set(line, marks);
   };
   const names = namesOf(source, tokens);
   tokens.forEach((token, index) => {
     for (const name of names[index] ?? []) {
-      if (isEscapeName(name)) add(lineOf(token.start), name);
-      else if (isSolverOverride(name)) add(lineOf(token.start), name + ": solver options set from inside the module");
+      if (isEscapeName(name)) add(lineOf(token.start), name, token.start);
+      else if (isSolverOverride(name)) add(lineOf(token.start), name + ": solver options set from inside the module", token.start);
     }
   });
   for (const pragma of pragmas) {
-    for (const option of optionNames(pragma.options ?? "")) if (!isHarmlessOption(option)) add(lineOf(pragma.at), "option --" + option);
+    for (const option of optionNames(pragma.options ?? "")) if (!isHarmlessOption(option)) add(lineOf(pragma.at), "option --" + option, pragma.at);
   }
   const starts = lineStarts(blanked);
   starts.forEach((start, index) => {

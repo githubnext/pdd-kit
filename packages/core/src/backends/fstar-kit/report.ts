@@ -65,12 +65,13 @@ export const solverOverrides: readonly string[] = ["check_with", "set_vconfig", 
  * than a solver limit, switch to opaque code (`#lang-` or a fenced block) or hold a character that makes the file read
  * differently from how it renders. The source is split into tokens the way F*'s lexer splits it, so a comment or a string
  * hides only what it hides from F*: a string holding `(*` or `//`, a character literal holding a quote, `// IN F*:`, a
- * name ending in a prime and a pragma's string with escapes in it all leave the code after them scanned. A plain scan for
- * generated or short files: the grammar's view is the compiler's.
+ * name ending in a prime and a pragma's string with escapes in it all leave the code after them scanned. Each mark
+ * names the column of every token it is for. A plain scan for generated or short files: the grammar's view is the
+ * compiler's.
  */
-export function scanFStarSource(source: string): SourceMarker[] {
+export function scanFStarSource(source: string): (SourceMarker & { columns: number[] })[] {
   const original = source.split("\n");
-  return scanMarks(source).map(mark => ({ line: mark.line, marker: mark.marker, text: original[mark.line - 1]!.trim().slice(0, 160) }));
+  return scanMarks(source).map(mark => ({ line: mark.line, marker: mark.marker, text: original[mark.line - 1]!.trim().slice(0, 160), columns: mark.columns }));
 }
 
 /** The variables in `env` that change what F* checks or which solver answers for it, with their values: FSTAR_*, OTHERFLAGS, ADMIT, Z3*, and the dynamic loader's LD_* and DYLD_*. */

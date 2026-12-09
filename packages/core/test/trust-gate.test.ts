@@ -140,7 +140,7 @@ test("pulse-c: PAL's own target facts and globals pass; an outside function's co
   assert.match(bare.text, /^STRAY {6}lib\/quad\.c:3 {2}"\/\/ TRUSTED: a bare prototype"/m);
 });
 
-test("pulse-c: what PAL writes excuses only the assume its line starts with, and nothing in a file F* splits into lines where a line feed doesn't", async t => {
+test("pulse-c: what PAL writes excuses only the one assume its declaration starts with, and nothing in a file F* splits into lines where a line feed doesn't", async t => {
   const root = await project(t, {
     "lib/pal.h": testPalHeader,
     "lib/quad.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t g;\n\nint32_t quad(int32_t x)\n{\n    return x;\n}\n",
@@ -160,6 +160,11 @@ test("pulse-c: what PAL writes excuses only the assume its line starts with, and
   assert.match(marked.text, /^ESCAPE {5}generated Global_g\.fst:9: magic: assume val addr_var_g : magic \(\)/m);
   assert.match(marked.text, /^ESCAPE {5}generated Global_g\.fst:10: hidden or non-ASCII whitespace character: /m);
   assert.doesNotMatch(marked.text, /Global_g\.fst:\d+: assume:/, "the assume each line starts with is still PAL's");
+
+  const twice = await run("assume val addr_var_g : ptr\nassume val addr_var_g_not_null : squash (not (is_null addr_var_g)) assume val bad : False\n");
+  assert.equal(twice.ok, false);
+  assert.match(twice.text, /^ESCAPE {5}generated Global_g\.fst:10: assume: assume val addr_var_g_not_null /m, "a second assume on a line PAL writes is no longer the one PAL wrote");
+  assert.doesNotMatch(twice.text, /Global_g\.fst:9: /);
 
   const split = await run("assume val addr_var_g : ptr\rlet bad () : Lemma False = admit ()\n");
   assert.equal(split.ok, false);
@@ -1148,6 +1153,18 @@ test("LemmaScript: the refuted-SPOT check's copy changes only its //@ skip and /
 
 test("trust-gate's body is what TypeScript's compiler emits from the code `pdd-kit tool <backend> trust` runs (node scripts/trust-gate.ts writes it again)", async () => {
   assert.equal(await readFile(trustGateBody, "utf8"), await emittedTrustGateBody());
+});
+
+test("trust-gate's body holds F*'s license in full, since it carries the scan that adapts F*'s lexer, so a project that commits only the gate holds the license too", async () => {
+  const license = (await readFile(new URL("../fstar-kit/LICENSE-FStar.txt", trustGateBody), "utf8")).replace(/\r\n/g, "\n").trimEnd();
+  const body = await readFile(trustGateBody, "utf8");
+  assert.ok(body.includes("// backends/fstar-kit/fstar-scan-rules.ts\n"), "the gate carries the scan");
+  const comment = `/* src/backends/fstar-kit/LICENSE-FStar.txt, the license the code above from src/backends/fstar-kit comes under:\n\n${license}\n*/\n`;
+  assert.ok(body.includes(comment));
+  for (const backend of ["pulse-c", "pulse-csharp", "lemmascript"] as const) {
+    const script = await trustGateScript(new Set([backend]));
+    assert.ok(script.includes("// backends/fstar-kit/fstar-scan-rules.ts\n") && script.includes(comment), `the gate written for ${backend} holds the scan and F*'s license`);
+  }
 });
 
 test("the bundler gives each module a scope of its own after the modules it imports, binds imports by name and alias, keeps one import per Node module, and stops on any other import", () => {
