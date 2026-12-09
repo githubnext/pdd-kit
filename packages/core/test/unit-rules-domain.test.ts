@@ -152,3 +152,24 @@ test("a unit's source and project setting are what the code they replaced chose"
     assert.deepEqual(unitSetting(unit, units), oldUnitSetting(unit, units), JSON.stringify([a, b, c]));
   }
 });
+
+test("the rules read long texts with loops, so a long path, phrase, key or name can't exhaust the stack", () => {
+  const long = "a/".repeat(100_000);
+  assert.equal(pathOfFile(`${long}x.c:${"1".repeat(100_000)}`), `${long}x.c`);
+  assert.equal(pathOfFile(`${long}x.c#L1-L${"2".repeat(100_000)}`), `${long}x.c`);
+  assert.equal(isTestFile(`${long}x.test.ts`), true);
+  assert.equal(isTestFile(`${long}x${".".repeat(100_000)}ts`), false);
+  assert.equal(asUnit({ name: "u", language: "typescript", source: `f in ${long}src/a.ts`, files: ["src/a.ts"] }).source, "src/a.ts");
+  const units = { [`${long}lib/`]: "backend0", [`${long}lib${"/".repeat(100_000)}`]: "backend1" };
+  assert.deepEqual(unitSetting({ name: "u", language: "c", source: `${long}lib/a.c::f`, files: [] }, units), { key: `${long}lib/`, backend: "backend0" });
+  assert.equal(tlaModuleName(`${"word ".repeat(100_000)}`).length, 400_000);
+});
+
+test("an exact setting reads the settings' own keys, enumerable or not, as Object.hasOwn did", () => {
+  const units: Record<string, string> = { "src/a.c": "backend0" };
+  Object.defineProperty(units, "u", { value: "backend1", enumerable: false });
+  const unit: Unit = { name: "u", language: "c", source: "src/a.c::f", files: ["src/a.c"] };
+  assert.deepEqual(unitSetting(unit, units), oldUnitSetting(unit, units));
+  assert.deepEqual(unitSetting(unit, units), { key: "u", backend: "backend1" });
+});
+

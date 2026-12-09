@@ -55,6 +55,60 @@ export function locationAt(text: string, i: number): boolean {
   return (text.slice(i, i + 1) === ":" && locationRangeFrom(text, i + 1, false)) || (text.slice(i, i + 2) === "#L" && locationAnchorFrom(text, i + 2, 0));
 }
 
+/** Whether `text` from `start` to its end is a line range's numbers, as `locationRangeFrom` says, read in one loop that stops at the first character that can't follow. */
+export function rangeRunsFrom(text: string, start: number): boolean {
+  //@ type start nat
+  //@ type pos nat
+  // Note: the rule itself, read with a loop so that a long text can't exhaust the stack.
+  //@ ensures \result === locationRangeFrom(text, start, false)
+  let alive = true;
+  let digits = false;
+  let pos = start;
+  while (pos < text.length && alive) {
+    //@ invariant locationRangeFrom(text, start, false) === (alive && locationRangeFrom(text, pos, digits))
+    //@ decreases text.length - pos
+    const c = text.slice(pos, pos + 1);
+    if (isLocationDigit(c)) digits = true;
+    else if (digits && (c === "-" || c === ":")) digits = false;
+    else alive = false;
+    pos = pos + 1;
+  }
+  return alive && digits;
+}
+
+/** Whether `text` from `start` to its end is an anchor's lines after its `#L`, as `locationAnchorFrom` says, read in one loop that stops at the first character that can't follow. */
+export function anchorRunsFrom(text: string, start: number): boolean {
+  //@ type start nat
+  //@ type pos nat
+  // Note: the rule itself, read with a loop so that a long text can't exhaust the stack.
+  //@ ensures \result === locationAnchorFrom(text, start, 0)
+  let alive = true;
+  let state = 0;
+  let pos = start;
+  while (pos < text.length && alive) {
+    //@ invariant locationAnchorFrom(text, start, 0) === (alive && locationAnchorFrom(text, pos, state))
+    //@ decreases text.length - pos
+    const c = text.slice(pos, pos + 1);
+    const next = state <= 1 ? 1 : 4;
+    if (isLocationDigit(c)) state = next;
+    else if (c === "-" && state === 1) state = 2;
+    else if (c === "L" && state === 2) state = 3;
+    else alive = false;
+    pos = pos + 1;
+  }
+  return alive && (state === 1 || state === 4);
+}
+
+/** Whether a line range or an anchor starts at `i` and runs to the end of `text`, as `locationAt` says, read with loops. */
+export function locationStartsAt(text: string, i: number): boolean {
+  //@ type i nat
+  // Note: the rule itself, read with loops so that a long text can't exhaust the stack.
+  //@ ensures \result === locationAt(text, i)
+  const range = text.slice(i, i + 1) === ":" && rangeRunsFrom(text, i + 1);
+  const anchor = text.slice(i, i + 2) === "#L" && anchorRunsFrom(text, i + 2);
+  return range || anchor;
+}
+
 /** `text` without the line range or anchor an agent may write after a file's path. */
 export function withoutLocation(text: string): string {
   //@ type pos nat
@@ -68,7 +122,7 @@ export function withoutLocation(text: string): string {
     //@ invariant cut === text.length || (cut < pos && locationAt(text, cut))
     //@ invariant forall(j: nat, j < pos && j < cut ==> !locationAt(text, j))
     //@ decreases text.length - pos
-    if (cut === text.length && locationAt(text, pos)) cut = pos;
+    if (cut === text.length && locationStartsAt(text, pos)) cut = pos;
     pos = pos + 1;
   }
   return text.slice(0, cut);
@@ -117,21 +171,44 @@ export function isTestName(name: string): boolean {
   return before === "_test" || before === ".test" || before === ".spec";
 }
 
+/** Whether a file's name marks a test, as `isTestName` says, finding its last `.` with a loop. */
+export function testName(name: string): boolean {
+  //@ type pos nat
+  // Note: the rule itself, read with a loop so that a long name can't exhaust the stack.
+  //@ ensures \result === isTestName(name)
+  let dot = 0 - 1;
+  let pos = 0;
+  while (pos < name.length) {
+    //@ invariant pos <= name.length
+    //@ invariant dot === lastDotIn(name, pos)
+    //@ decreases name.length - pos
+    if (name.slice(pos, pos + 1) === ".") dot = pos;
+    pos = pos + 1;
+  }
+  if (name.slice(0, 5) === "test_") return true;
+  if (dot < 5 || dot + 1 >= name.length) return false;
+  const before = name.slice(dot - 5, dot);
+  return before === "_test" || before === ".test" || before === ".spec";
+}
+
 /** Whether `path`, a unit's file without its line range, is a test by the usual conventions. */
 export function isTestPath(path: string): boolean {
   //@ type pos nat
   // A path is a test when a folder above it is named test, tests or __tests__, or its name starts with test_, or ends in _test, .test or .spec and one more extension
   //@ ensures \result === (exists(i: nat, i < path.length && testFolderAt(path, i)) || isTestName(path.slice(lastNameStart(path, path.length), path.length)))
-  const byName = isTestName(path.slice(lastNameStart(path, path.length), path.length));
   let byFolder = false;
+  let nameStart = 0;
   let pos = 0;
   while (pos < path.length) {
     //@ invariant pos <= path.length
     //@ invariant byFolder === exists(i: nat, i < pos && testFolderAt(path, i))
+    //@ invariant nameStart === lastNameStart(path, pos)
     //@ decreases path.length - pos
     if (testFolderAt(path, pos)) byFolder = true;
+    if (path.slice(pos, pos + 1) === "/") nameStart = pos + 1;
     pos = pos + 1;
   }
+  const byName = testName(path.slice(nameStart, path.length));
   return byFolder || byName;
 }
 
@@ -145,6 +222,24 @@ export function mentionsFrom(text: string, part: string, i: number): boolean {
   if (text.slice(i, i + part.length) === part) return true;
   if (i >= text.length) return false;
   return mentionsFrom(text, part, i + 1);
+}
+
+/** Whether `part` appears in `text`, as `mentionsFrom` from 0 says, read with a loop. */
+export function mentions(text: string, part: string): boolean {
+  //@ type pos nat
+  // Note: the rule itself, read with a loop so that a long text can't exhaust the stack.
+  //@ ensures \result === mentionsFrom(text, part, 0)
+  let found = text.slice(0, part.length) === part;
+  let pos = 0;
+  while (pos < text.length) {
+    //@ invariant pos <= text.length
+    //@ invariant mentionsFrom(text, part, 0) === (found || mentionsFrom(text, part, pos))
+    //@ invariant text.slice(pos, pos + part.length) === part ==> found
+    //@ decreases text.length - pos
+    pos = pos + 1;
+    if (text.slice(pos, pos + part.length) === part) found = true;
+  }
+  return found;
 }
 
 /** The first of `paths` that `text` mentions, by its index, or -1 when it mentions none. */
@@ -162,7 +257,7 @@ export function firstMentioned(text: string, paths: string[]): number {
     //@ invariant found >= 0 ==> mentionsFrom(text, paths[found], 0)
     //@ invariant forall(j: nat, j < pos && (found < 0 || j < found) ==> !mentionsFrom(text, paths[j], 0))
     //@ decreases paths.length - pos
-    if (found < 0 && mentionsFrom(text, paths[pos]!, 0)) found = pos;
+    if (found < 0 && mentions(text, paths[pos]!)) found = pos;
     pos = pos + 1;
   }
   return found;
@@ -251,6 +346,58 @@ export function keyWidth(key: string): number {
   return widthOf(trimmed, trimmed.length);
 }
 
+/** How long `key` is without the `/`s at its end, as `keyEnd` says, read with a loop. */
+export function trimmedEnd(key: string): number {
+  //@ type end nat
+  // Note: the rule itself, read with a loop so that a long key can't exhaust the stack.
+  //@ ensures \result === keyEnd(key, key.length)
+  let end = key.length;
+  while (end > 0 && key.slice(end - 1, end) === "/") {
+    //@ invariant end <= key.length
+    //@ invariant keyEnd(key, key.length) === keyEnd(key, end)
+    //@ decreases end
+    end = end - 1;
+  }
+  return end;
+}
+
+/** Whether `key` is a folder that holds one of `paths`, as `folderKey` says, read with loops. */
+export function isFolderKey(key: string, paths: string[]): boolean {
+  //@ type j nat
+  // Note: the rule itself, read with loops so that a long key or many paths can't exhaust the stack.
+  //@ ensures \result === folderKey(key, paths)
+  const end = trimmedEnd(key);
+  const start = key.slice(0, end) + "/";
+  let found = false;
+  let j = 0;
+  while (j < paths.length) {
+    //@ invariant j <= paths.length
+    //@ invariant startsAnyFrom(start, paths, 0) === (found || startsAnyFrom(start, paths, j))
+    //@ decreases paths.length - j
+    if (paths[j]!.slice(0, start.length) === start) found = true;
+    j = j + 1;
+  }
+  return end > 0 && found;
+}
+
+/** How long `key` is without the `/`s at its end in UTF-16 code units, as `keyWidth` says, read with loops. */
+export function keyWidthOf(key: string): number {
+  //@ type pos nat
+  // Note: the rule itself, read with loops so that a long key can't exhaust the stack.
+  //@ ensures \result === keyWidth(key)
+  const trimmed = key.slice(0, trimmedEnd(key));
+  let width = 0;
+  let pos = 0;
+  while (pos < trimmed.length) {
+    //@ invariant pos <= trimmed.length
+    //@ invariant width === widthOf(trimmed, pos)
+    //@ decreases trimmed.length - pos
+    width = width + unitWidth(trimmed.slice(pos, pos + 1));
+    pos = pos + 1;
+  }
+  return width;
+}
+
 /** The key that is the deepest folder holding one of `paths`, by its index in `keys`, the first of the longest in UTF-16 code units, or -1 when none holds one. */
 export function folderSetting(paths: string[], keys: string[]): number {
   //@ type pos nat
@@ -269,7 +416,7 @@ export function folderSetting(paths: string[], keys: string[]): number {
     //@ invariant forall(k: nat, best >= 0 && k < best && folderKey(keys[k], paths) ==> keyWidth(keys[k]) < keyWidth(keys[best]))
     //@ decreases keys.length - pos
     const key = keys[pos]!;
-    if (folderKey(key, paths) && (best < 0 || keyWidth(key) > keyWidth(keys[best]!))) best = pos;
+    if (isFolderKey(key, paths) && (best < 0 || keyWidthOf(key) > keyWidthOf(keys[best]!))) best = pos;
     pos = pos + 1;
   }
   return best;

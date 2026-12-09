@@ -75,4 +75,71 @@ theorem widthOf_eq (t : String) (n : Nat) (h : n ≤ t.length) :
     rw [List.take_add_one, List.getElem?_eq_getElem hlt, List.map_append, List.sum_append]
     simp
 
+/-- One step of the rule, as the loop that reads it takes it. -/
+theorem locationRangeFrom_ge (t : String) (p : Nat) (d : Bool) (h : ¬ p < t.length) :
+    Pure.locationRangeFrom t p d = d := by
+  rw [Pure.locationRangeFrom]; simp [Nat.le_of_not_lt h]
+
+/-- One step of the rule, as the loop that reads it takes it. -/
+theorem locationRangeFrom_lt (t : String) (p : Nat) (d : Bool) (h : p < t.length) :
+    Pure.locationRangeFrom t p d =
+      if Pure.isLocationDigit (JSString.slice t p (p + 1)) = true then Pure.locationRangeFrom t (p + 1) true
+      else if (d && (decide (JSString.slice t p (p + 1) = "-") || decide (JSString.slice t p (p + 1) = ":"))) = true
+        then Pure.locationRangeFrom t (p + 1) false else false := by
+  rw [Pure.locationRangeFrom]; simp [Nat.not_le.mpr h]
+
+/-- One step of the rule, as the loop that reads it takes it. -/
+theorem locationAnchorFrom_ge (t : String) (p : Nat) (s : Int) (h : ¬ p < t.length) :
+    Pure.locationAnchorFrom t p s = (decide (s = 1) || decide (s = 4)) := by
+  rw [Pure.locationAnchorFrom]; simp [Nat.le_of_not_lt h]
+
+/-- One step of the rule, as the loop that reads it takes it. -/
+theorem locationAnchorFrom_lt (t : String) (p : Nat) (s : Int) (h : p < t.length) :
+    Pure.locationAnchorFrom t p s =
+      if Pure.isLocationDigit (JSString.slice t p (p + 1)) = true then Pure.locationAnchorFrom t (p + 1) (if s ≤ 1 then 1 else 4)
+      else if (decide (JSString.slice t p (p + 1) = "-") && decide (s = 1)) = true then Pure.locationAnchorFrom t (p + 1) 2
+      else if (decide (JSString.slice t p (p + 1) = "L") && decide (s = 2)) = true then Pure.locationAnchorFrom t (p + 1) 3
+      else false := by
+  rw [Pure.locationAnchorFrom]; simp [Nat.not_le.mpr h]
+
+/-- One step of the rule, as the loop that reads it takes it. -/
+theorem lastDotIn_succ (t : String) (n : Nat) :
+    Pure.lastDotIn t (n + 1) = if JSString.slice t n (n + 1) = "." then (n : Int) else Pure.lastDotIn t n := by
+  rw [Pure.lastDotIn]; simp
+
+/-- One step of the rule, as the loop that reads it takes it. -/
+theorem lastNameStart_succ (t : String) (n : Nat) :
+    Pure.lastNameStart t (n + 1) = if JSString.slice t n (n + 1) = "/" then (n : Int) + 1 else Pure.lastNameStart t n := by
+  rw [Pure.lastNameStart]; simp
+
+/-- One step of the rule, as the loop that reads it takes it. -/
+theorem mentionsFrom_lt (t q : String) (p : Nat) (h : p < t.length) :
+    Pure.mentionsFrom t q p = (decide (JSString.slice t p (p + q.length) = q) || Pure.mentionsFrom t q (p + 1)) := by
+  rw [Pure.mentionsFrom]; by_cases hs : JSString.slice t p (p + q.length) = q <;> simp [hs, Nat.not_le.mpr h]
+
+/-- One step of the rule, as the loop that reads it takes it. -/
+theorem mentionsFrom_ge (t q : String) (p : Nat) (h : ¬ p < t.length) :
+    Pure.mentionsFrom t q p = decide (JSString.slice t p (p + q.length) = q) := by
+  rw [Pure.mentionsFrom]; by_cases hs : JSString.slice t p (p + q.length) = q <;> simp [hs, Nat.le_of_not_lt h]
+
+/-- One step of the rule, as the loop that reads it takes it. -/
+theorem keyEnd_pos (k : String) (n : Nat) (h : 0 < n) :
+    Pure.keyEnd k n = if JSString.slice k ((n : Int) - 1) n = "/" then Pure.keyEnd k (n - 1) else n := by
+  rw [Pure.keyEnd]; simp [Nat.pos_iff_ne_zero.mp h]
+
+/-- One step of the rule, as the loop that reads it takes it. -/
+theorem startsAnyFrom_lt (s : String) (ps : Array String) (j : Nat) (h : j < ps.size) :
+    Pure.startsAnyFrom s ps j = (decide (JSString.slice ps[j]! 0 s.length = s) || Pure.startsAnyFrom s ps (j + 1)) := by
+  rw [Pure.startsAnyFrom]; by_cases hs : JSString.slice ps[j]! 0 s.length = s <;> simp [hs, Nat.not_le.mpr h]
+
+/-- One step of the rule, as the loop that reads it takes it. -/
+theorem startsAnyFrom_ge (s : String) (ps : Array String) (j : Nat) (h : ¬ j < ps.size) :
+    Pure.startsAnyFrom s ps j = false := by
+  rw [Pure.startsAnyFrom]; simp [Nat.le_of_not_lt h]
+
+/-- One step of the rule, as the loop that reads it takes it. -/
+theorem widthOf_succ (t : String) (n : Nat) :
+    Pure.widthOf t (n + 1) = Pure.widthOf t n + Pure.unitWidth (JSString.slice t n (n + 1)) := by
+  rw [Pure.widthOf]; simp
+
 end UnitRules

@@ -74,10 +74,10 @@ const pathOf = (source: string) => source.split("::")[0] ?? source;
  */
 export function unitSetting(unit: Unit, units: Readonly<Record<string, BackendId>>): { key: string; backend: BackendId } | undefined {
   const path = pathOf(unit.source);
-  const keys = Object.keys(units);
   const candidates = [unit.name, unit.source, path, ...unit.files];
-  const exact = exactSetting(candidates, keys);
+  const exact = exactSetting(candidates, candidates.filter(candidate => Object.hasOwn(units, candidate)));
   if (exact >= 0) return { key: candidates[exact]!, backend: units[candidates[exact]!]! };
+  const keys = Object.keys(units);
   const folder = folderSetting([path, ...unit.files], keys);
   return folder < 0 ? undefined : { key: keys[folder]!, backend: units[keys[folder]!]! };
 }

@@ -17,6 +17,42 @@ prove_correct locationAnchorFrom by
 prove_correct locationAt by
   velvet_vcgen [locationAt] with (expose_names; try finish)
 
+prove_correct rangeRunsFrom by
+  velvet_vcgen [rangeRunsFrom] with (expose_names; try finish)
+  · cases alive
+    · cases h : Pure.locationRangeFrom text start false <;> simp_all
+    · have hl : ¬ pos < text.length := by simpa using h_done_with
+      rw [locationRangeFrom_ge text pos digits hl] at invariant_1
+      cases digits <;> cases h : Pure.locationRangeFrom text start false <;> simp_all
+  all_goals
+    obtain ⟨hl, ha⟩ : pos < text.length ∧ alive = true := by simpa using h_loop
+    subst ha
+    rw [invariant_1, locationRangeFrom_lt text pos digits hl, ← ensures_1]
+  · simp [if_cond]
+  · simp [if_cond, if_cond_1]
+  · simp [if_cond, if_cond_1]
+
+prove_correct anchorRunsFrom by
+  velvet_vcgen [anchorRunsFrom] with (expose_names; try finish)
+  · cases alive
+    · cases h : Pure.locationAnchorFrom text start 0 <;> simp_all
+    · have hl : ¬ pos < text.length := by simpa using h_done_with
+      rw [locationAnchorFrom_ge text pos state hl] at invariant_1
+      cases h : Pure.locationAnchorFrom text start 0 <;> simp_all
+  all_goals
+    obtain ⟨hl, ha⟩ : pos < text.length ∧ alive = true := by simpa using h_loop
+    subst ha
+    rw [invariant_1, locationAnchorFrom_lt text pos state hl, ← ensures_1]
+  · simp [if_cond]
+  · simp [if_cond, if_cond_1]
+  · simp [if_cond, if_cond_1, if_cond_2]
+  · simp [if_cond, if_cond_1, if_cond_2]
+
+prove_correct locationStartsAt by
+  velvet_vcgen [locationStartsAt] with (expose_names; try finish)
+  rw [ensures_1, ensures_1_1, Pure.locationAt]
+  simp
+
 prove_correct withoutLocation by
   velvet_vcgen [withoutLocation] with (expose_names; try finish)
 
@@ -32,11 +68,51 @@ prove_correct lastDotIn by
 prove_correct isTestName by
   velvet_vcgen [isTestName] with (expose_names; try finish)
 
+prove_correct testName by
+  velvet_vcgen [testName] with (expose_names; try finish)
+  · rw [Pure.lastDotIn]; simp
+  · have hp : pos = name.length := by omega
+    subst hp; rw [Pure.isTestName]; simp [if_cond]
+  · have hp : pos = name.length := by omega
+    subst hp; rw [Pure.isTestName]; rw [← invariant_2]; simp_all
+  · have hp : pos = name.length := by omega
+    subst hp; rw [Pure.isTestName]; rw [← invariant_2]
+    simp at if_cond_1
+    have h1 : ¬ dot < 5 := not_lt.mpr if_cond_1.1
+    have h2 : ¬ (name.length : Int) ≤ dot + 1 := not_le.mpr if_cond_1.2
+    simp [if_cond, h1, h2, Bool.or_assoc]
+  · rw [lastDotIn_succ]; simp [if_cond]
+  · rw [lastDotIn_succ]; simp [if_cond, invariant_2]
+
 prove_correct isTestPath by
   velvet_vcgen [isTestPath] with (expose_names; try finish)
+  all_goals first
+    | (rw [lastNameStart_succ]; simp [if_cond_1, invariant_3])
+    | (rw [Pure.lastNameStart]; simp)
 
 prove_correct mentionsFrom by
   velvet_vcgen [mentionsFrom] with (expose_names; try finish)
+
+prove_correct mentions by
+  velvet_vcgen [mentions] with (expose_names; try finish)
+  · by_cases hs : JSString.slice text 0 ↑part.length = part
+    · have h0 : Pure.mentionsFrom text part 0 = true := by rw [Pure.mentionsFrom]; simp [hs]
+      simp [hs, h0]
+    · simp [hs]
+  · have hp : pos = text.length := by omega
+    subst hp
+    rw [mentionsFrom_ge text part text.length (by omega)] at invariant_2
+    cases found
+    · have hs : ¬ JSString.slice text ↑text.length (↑text.length + ↑part.length) = part := fun h => by simpa using invariant_3 h
+      simp [hs] at invariant_2; simp [invariant_2]
+    · simp at invariant_2; simp [invariant_2]
+  · have hc : JSString.slice text (↑pos + 1) (↑pos + 1 + ↑part.length) = part := by simpa using if_cond
+    have h1 : Pure.mentionsFrom text part (pos + 1) = true := by rw [Pure.mentionsFrom]; simp [hc]
+    rw [invariant_2, mentionsFrom_lt _ _ pos h_loop]; simp [h1]
+  · rw [invariant_2, mentionsFrom_lt _ _ pos h_loop]
+    by_cases hs : JSString.slice text (↑pos) (↑pos + ↑part.length) = part
+    · simp [invariant_3 hs]
+    · simp [hs]
 
 prove_correct firstMentioned by
   velvet_vcgen [firstMentioned] with (expose_names; try finish)
@@ -61,6 +137,35 @@ prove_correct widthOf by
 
 prove_correct keyWidth by
   velvet_vcgen [keyWidth] with (expose_names; try finish)
+
+prove_correct trimmedEnd by
+  velvet_vcgen [trimmedEnd] with (expose_names; try finish)
+  · rw [invariant_2]
+    by_cases h0 : «end» = 0
+    · subst h0; rw [Pure.keyEnd]; simp
+    · rw [keyEnd_pos key «end» (by omega)]
+      have hs : ¬ JSString.slice key ((«end» : Int) - 1) «end» = "/" := by
+        intro hs; apply h_done_with; simp [hs]; omega
+      simp [hs]
+  · rw [invariant_2, keyEnd_pos key «end» (by simp at h_loop; omega)]
+    simp at h_loop; simp [h_loop.2]
+
+prove_correct isFolderKey by
+  velvet_vcgen [isFolderKey] with (expose_names; try finish)
+  · subst ensures_1
+    rw [startsAnyFrom_ge _ _ j h_done_with] at invariant_2
+    rw [Pure.folderKey]
+    cases found <;> cases h : Pure.startsAnyFrom (JSString.slice key 0 (Pure.keyEnd key key.length) ++ "/") paths 0 <;> simp_all
+  · rw [invariant_2, startsAnyFrom_lt _ _ j h_loop, if_cond]; simp
+  · rw [invariant_2, startsAnyFrom_lt _ _ j h_loop]; simp only [if_cond, decide_false, Bool.false_or]
+
+prove_correct keyWidthOf by
+  velvet_vcgen [keyWidthOf] with (expose_names; try finish)
+  · rw [Pure.widthOf]; simp
+  · subst ensures_1
+    have hp : pos = (JSString.slice key 0 (Pure.keyEnd key key.length)).length := by omega
+    rw [Pure.keyWidth]; simp [invariant_2, hp]
+  · rw [invariant_2, ensures_1_1, widthOf_succ]
 
 prove_correct folderSetting by
   velvet_vcgen [folderSetting] with (expose_names; try finish)
