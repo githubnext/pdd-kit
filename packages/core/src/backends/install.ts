@@ -422,7 +422,12 @@ async function lockAbandoned(lock: string, state: LockState): Promise<boolean> {
   const age = Date.now() - state.refreshed;
   if (state.host === hostname() && state.holder !== undefined) {
     const live = [state.holder, state.command].filter((named): named is LockProcess => named !== undefined && running(named.pid));
-    if (live.length === 0) return true;
+    if (live.length === 0) {
+      // The holder may have started another command after the lock was read, before it stopped: the lock is gone only
+      // when it still names the command found stopped, now that its holder can name no other.
+      const again = await lockState(lock);
+      return again !== undefined && again.owner === state.owner && again.command?.pid === state.command?.pid;
+    }
     if (age < lockStaleMs) return false;
     const starts = await Promise.all(live.map(named => processStart(named.pid)));
     if (live.every((named, at) => named.start !== undefined && starts[at] !== undefined && starts[at] !== named.start)) return true;

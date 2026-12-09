@@ -498,6 +498,16 @@ test("a generation folder no install made, even an empty one, is never taken for
     assert.deepEqual((await readdir(join(tools, "widget"))).filter(name => name.startsWith("1.2.3.lock")), ["1.2.3.lock.2"], "it gave its lock back, and the folder no install made stays");
 });
 
+test("a lock is not taken over from a killed install whose next command started just after the waiting install read the lock", { skip: process.platform === "win32" ? "Node ends a process's commands with it on Windows" : false }, async () => {
+    const env: NodeJS.ProcessEnv = { ...process.env, INSTALL_TS: pathToFileURL(fileURLToPath(new URL("../src/backends/install.ts", import.meta.url))).href };
+    delete env.ATOMIC_OFFLINE;
+    const { stdout } = await execFileAsync(process.execPath, [fileURLToPath(new URL("./support/install-handoff.mjs", import.meta.url))], { env, timeout: 60_000 });
+    const result = JSON.parse(stdout) as { waiterExit: number; secondRuns: boolean; ranTogether: boolean };
+    assert.equal(result.secondRuns, true, "the killed install's second command still ran when the waiter went on");
+    assert.equal(result.ranTogether, false, "and the waiter didn't install while it did");
+    assert.notEqual(result.waiterExit, 0, "it waited until its signal ended the wait");
+});
+
 test("an install that no longer holds its lock stops before its next step", async t => {
     const tools = await online(t);
     const counter = join(tools, "installs");
@@ -568,7 +578,7 @@ test("pdd-kit's own checkout of a tool that builds in place is used only once it
 });
 
 test("a tool that builds in place starts in an empty folder, as a git clone into it needs", async t => {
-    const tools = await online(t);
+    await online(t);
     const repository = await mkdtemp(join(tmpdir(), "pdd-kit-repository-"));
     t.after(() => rm(repository, { recursive: true, force: true }));
     const git = (args: string[], cwd: string) => execFileAsync("git", ["-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "init.defaultBranch=main", "-c", "commit.gpgsign=false", ...args], { cwd });
