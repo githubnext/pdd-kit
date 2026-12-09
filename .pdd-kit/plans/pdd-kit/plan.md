@@ -24,7 +24,7 @@
   - `release.yml` → `release`: Builds one archive per platform from a version tag, checks and installs each, then publishes them with SHA256SUMS and build provenance.
   - `install.sh`, `pdd-kit uninstall` → `install.sh`, `runUninstall`: The installer records what it puts in its copy, and uninstall removes from the copy only what that record shows unchanged.
   - `pdd-kit tool <backend> <tool>`, `pdd-kit uninstall` → `pinnedToolHome`, `runUninstall`: An install marks the tool folder it made, and uninstall --purge removes a tool folder only by that mark.
-  - `release.yml`, `install.sh` → `release`, `install.sh`: A release publishes checksums and provenance, and the installer installs an archive only when both check out.
+  - `release.yml`, `install.sh` → `release`, `install.sh`: A release publishes checksums and provenance, and the installer installs an archive only when its checksum matches and, with a gh that can check attestations, its provenance too.
   - `pdd-kit mcp`, `ast_grep`, native `astGrep` → `runMcpServer`, `runAstGrep`, `ast_grep`: The MCP server, the tool and the native search together keep a roots-capable client's searches inside its roots.
   - `ast_grep`, native `astGrep` → `runAstGrep`, `ast_grep`: The tool pages the native search's ordered matches, and its limit line names where the next page starts.
   - `pdd-kit tool env`, `pdd-kit-atomic`, `pdd-kit-pi` → `sessionEnvironment`, `pddKit`, `pddKit`: Every agent session, with an extension or a session hook, gets its PATH from the one sessionEnvironment.
@@ -3894,14 +3894,15 @@ flowchart LR
 **Tests**
 
 <details>
-<summary>Scenario: pdd-kit tool backend names the backend that takes a unit's files, by the language their extension names, with each tool's own refusal and the fallback it took</summary>
+<summary>Scenario: pdd-kit tool backend names the backend that takes a unit's files, by the language their extension names, with each tool's own refusal, and says how a unit nothing verifies stays a trusted</summary>
 
 ```gherkin
 @integration @passed
-Scenario: pdd-kit tool backend names the backend that takes a unit's files, by the language their extension names, with each tool's own refusal and the fallback it took
-  Given a Rust unit
+Scenario: pdd-kit tool backend names the backend that takes a unit's files, by the language their extension names, with each tool's own refusal, and says how a unit nothing verifies stays a trusted
+  Given a Rust unit that Verus refuses, src/parse.rs::parse_header
   When  pdd-kit tool backend runs on it
-  Then  it prints verus, in place
+  Then  it says no backend verifies it and it stays a trusted boundary with tests
+  And   it shows Verus's own refusal
 ```
 
 </details>
@@ -5132,7 +5133,7 @@ export function writtenMarkPasses(tool: string, version: string, id: string): bo
 ### Invariants
 
 <details>
-<summary>A pinned tool's download is unpacked or kept only after its SHA-256 matches the pin</summary>
+<summary>A tool download that pdd-kit pins by SHA-256 is unpacked or kept only after its SHA-256 matches the pin</summary>
 
 ```mermaid
 flowchart LR
@@ -6680,12 +6681,12 @@ export function insideFolder(relativePath: string, isAbsolute: boolean): boolean
   //@ ensures (relativePath === "" || (!isAbsolute && relativePath !== ".." && relativePath.indexOf("../") !== 0 && relativePath.indexOf("..\\") !== 0)) ==> \result
 ```
 
-[`protocol-rules.spec.lean:51-52`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/mcp/protocol-rules.spec.lean#L51-L52)
+[`protocol-rules.spec.lean:51-53`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/mcp/protocol-rules.spec.lean#L51-L53)
 
 ```lean
 theorem indexOf_eq_zero_iff_slice (s t : String) (ht : t.toList.length = 3) :
     JSString.indexOf s t = 0 ↔ JSString.slice s 0 3 = t := by
-  ...
+  rw [indexOf_eq_zero_iff_isPrefixOf s t (fun e => by simp [e] at ht), slice_zero_eq_iff_isPrefixOf s t 3 (by simp [ht])]
 ```
 
 **Tests**
@@ -8354,7 +8355,7 @@ sequenceDiagram
     Note over S: then the server ends
 ```
 
-**Caption:** Call 3, pending when stdin closed, is answered before the server ends.
+**Caption:** Call 3, pending when stdin closed, is answered before the server ends. The model's property covers tool calls only: a roots/list resolution still pending may finish after the server returns.
 
 **Formal models**
 
@@ -8575,7 +8576,7 @@ Scenario: finishes the calls already made when the client closes stdin
 </details>
 
 <details>
-<summary>With a client that declares roots, pdd-kit mcp refuses or skips every path outside them, including through a link</summary>
+<summary>With a client that declares roots, pdd-kit mcp refuses or skips every path outside them, including through a link, while the folders don't change during the call</summary>
 
 ```mermaid
 flowchart LR
@@ -10375,7 +10376,7 @@ flowchart LR
     link -- no --> yes["edited in place"]
 ```
 
-**Caption:** An edit through a linked folder is refused, and the file stays as it was. Scaffold writes and edits through folder handles it holds open until the write ends, so a folder swapped during a write never redirects it. It still picks its crate file by path: it reads Cargo.toml, and checks for src/lib.rs, src/main.rs and src/verus_specs/mod.rs. A swap there can change which file it picks, but never redirects a write. A follow-up moves those lookups onto the held handles too.
+**Caption:** An edit through a linked folder is refused, and the file stays as it was. Below the folder it starts from, scaffold reads what it decides from, Cargo.toml and whether src/lib.rs, src/main.rs and src/verus_specs/mod.rs exist, and writes, all through folder handles it holds open until it finishes, so a folder swapped during a run never redirects a read or a write.
 
 **Tests**
 
@@ -10537,7 +10538,7 @@ Scenario: the MCP start script runs the launcher with the Node in the first abso
 
 ```mermaid
 flowchart LR
-    tag["v0.1.0-alpha.2"] --> files["git archive minus tests, workflows, natives/src"] --> add["+ pdd-kit-natives.linux-x64-gnu.node"] --> tar["pdd-kit-...-linux-x64.tar.gz"]
+    tag["v0.1.0-alpha.3"] --> files["git archive minus tests, workflows, natives/src"] --> add["+ pdd-kit-natives.linux-x64-gnu.node"] --> tar["pdd-kit-...-linux-x64.tar.gz"]
 ```
 
 **Caption:** Each archive is the tagged commit's shipped files plus that platform's native module.
@@ -10572,12 +10573,12 @@ flowchart LR
 **Tests**
 
 <details>
-<summary>Scenario: the v0.1.0-alpha.2 release run publishes five archives with SHA256SUMS and attestations</summary>
+<summary>Scenario: the v0.1.0-alpha.3 release run 48288469675 publishes five archives with SHA256SUMS and attestations</summary>
 
 ```gherkin
 @integration @passed
-Scenario: the v0.1.0-alpha.2 release run publishes five archives with SHA256SUMS and attestations
-  Given the tag v0.1.0-alpha.2
+Scenario: the v0.1.0-alpha.3 release run 48288469675 publishes five archives with SHA256SUMS and attestations
+  Given the tag v0.1.0-alpha.3
   When  the release workflow runs
   Then  SHA256SUMS has five lines
   And   each archive is attested before install-check
@@ -10594,7 +10595,7 @@ Scenario: the v0.1.0-alpha.2 release run publishes five archives with SHA256SUMS
 ### Invariants
 
 <details>
-<summary>Uninstall removes from the installed copy only files and links the installer recorded that still hold what it recorded, and keeps everything else</summary>
+<summary>Uninstall removes from the installed copy only the files and links the installer recorded that still hold what it recorded, then the record and the folders left empty, and keeps everything else</summary>
 
 ```mermaid
 flowchart LR
@@ -10643,17 +10644,17 @@ Scenario: keeps a recorded file that changed, or one that a link took the folder
 ### Invariants
 
 <details>
-<summary>Every mark an install writes is one uninstall --purge accepts, and a mark that differs by one byte is accepted by neither</summary>
+<summary>For a plain tool name and version, every mark an install writes is one uninstall --purge accepts, and the core's mark check and the purge rule refuse the same malformed marks</summary>
 
 ```mermaid
 flowchart LR
-    w["install writes the verus 1.0 mark"] --> core["mark check"] --> yes1["accepted"]
+    w["install writes the verus 1.0 mark, a well-formed id"] --> core["core mark check"] --> yes1["accepted"]
     w --> purge["purge mark rule"] --> yes2["accepted"]
-    v["same mark, one byte off"] --> core
+    v["another layout, name or version, or a malformed id"] --> core
     v --> purge
 ```
 
-**Caption:** The core's mark check and uninstall's purge mark rule accept the same marks; a one-byte variant passes neither.
+**Caption:** For plain names, both readers accept the marks an install writes and refuse the test's malformed ones. The rules check an id's form, not its value, so a mark with another well-formed id is still a mark.
 
 **Tests**
 
@@ -10663,10 +10664,10 @@ flowchart LR
 ```gherkin
 @integration @passed
 Scenario: the install script, the core's install in place, and uninstall --purge take the same marks as PDD Kit's, and only the record an install writes
-  Given marks written by each install path and their one-byte variants
+  Given the marks each install path writes for a plain name, and marks with another layout, name or version, or a malformed id
   When  each reader checks them
   Then  all accept the written marks
-  And   none accepts a variant
+  And   none accepts the malformed ones
 ```
 
 </details>
@@ -10677,24 +10678,28 @@ Still open: the two rules live in two packages, core and setup, each proved agai
 
 ## 17. `release.yml`, `install.sh` → [`release`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/.github/workflows/release.yml#L1-L408), [`install.sh`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/scripts/install.sh#L1-L462)
 
-- **Description:** A release publishes checksums and provenance, and the installer installs an archive only when both check out.
+- **Description:** A release publishes checksums and provenance, and the installer installs an archive only when its checksum matches and, with a gh that can check attestations, its provenance too.
 
 ### Invariants
 
 <details>
-<summary>The installer installs a release archive only when its SHA-256 matches the release's SHA256SUMS and gh verifies the build provenance the release attested</summary>
+<summary>The installer installs a release archive only when its SHA-256 matches the release's SHA256SUMS, and, with a gh that can check attestations, only when gh verifies its build provenance</summary>
 
 ```mermaid
 sequenceDiagram
     participant R as release.yml
     participant I as install.sh
     R->>I: archive + SHA256SUMS + attestation
-    I->>I: SHA-256 matches?
-    I->>I: gh attestation verify
+    I->>I: SHA-256 matches? If not, refuse
+    alt gh 2.49 or later
+        I->>I: gh attestation verify, refuse if it fails
+    else no gh, or an older gh
+        I->>I: warn: checked against its SHA-256 only
+    end
     I-->>I: install, or refuse and keep the old copy
 ```
 
-**Caption:** The installer checks the checksum and the attestation before it changes anything.
+**Caption:** The installer always checks the checksum before it changes anything; it checks the attestation too when gh can, and otherwise warns that it checked the SHA-256 only.
 
 **Tests**
 
@@ -10717,8 +10722,8 @@ Scenario: refuses a release file whose SHA-256 doesn't match SHA256SUMS, and kee
 ```gherkin
 @integration @passed
 Scenario: refuses a release file gh can't verify the build provenance of
-  Given a release whose attestation gh can't verify
-  When  install.sh runs
+  Given a release whose attestation gh 2.49 or later can't verify
+  When  install.sh runs with that gh
   Then  it refuses the archive
 ```
 
@@ -10733,7 +10738,7 @@ Scenario: refuses a release file gh can't verify the build provenance of
 ### Invariants
 
 <details>
-<summary>With a client that declares roots, no file outside its roots is searched, even through a link</summary>
+<summary>With a client that declares roots, no file outside its roots is searched, even through a link, while the folders searched don't change</summary>
 
 ```mermaid
 flowchart LR
@@ -11124,10 +11129,10 @@ _Avoid_: SPOT
 The contract written on the code itself and proved against it.
 
 **Formal model**:
-A description of the code's behaviour in a modelling language, checked in place of the code.
+A description of the code's behavior in a modeling language, checked in place of the code.
 
 **TCB (Trusted Computing Base)**:
-What the proofs assume without checking it: the pieces listed below.
+What the proofs assume without checking it: the pieces in the Trusted Computing Base section.
 _Avoid_: assumptions list
 
 ## Relationships
@@ -11164,8 +11169,6 @@ The removal plan compares SHA-256 digests; an equal digest stands for unchanged 
 **process.kill** *(assumed)*:
 process.kill(-pid, signal) signals the process group pid through libuv's uv_kill, and the rule's bounds keep pid inside a signed 32-bit pid_t. → [`process-group.ts:60-65`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/process-group.ts#L60-L65)
 
-**parseArgs** *(assumed)*:
-node:util's parseArgs reads -h, --help, -v and --version as Node documents. → [`cli.ts:87-98`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/cli.ts#L87-L98)
 
 **resolveProjectRoot and git** *(assumed)*:
 The project root a search or a plan check starts from is the folder git and the project's manifests name. → [`project-root.ts:14-44`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/project-root.ts#L14-L44)
@@ -11176,11 +11179,7 @@ napi-rs passes ast_grep's offset, limit and the native result's numbers between 
 **The native search's libraries** *(assumed)*:
 dunce::canonicalize gives a file's real path, the ignore crate's walk lists each file under the paths once, and each tree-sitter grammar parses its language. → [`ast.rs:101-122`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/src/ast.rs#L101-L122)
 
-**The natives kernel's compiler** *(assumed)*:
-The natives kernel ships built by the repository's stable Rust, while Verus checked it with Rust 1.100.0. The proved functions use only integer, slice and Vec operations that mean the same in both, and CI runs the kernel's tests with 1.100.0. → [`ast.rs:101-122`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/src/ast.rs#L101-L122)
 
-**The MCP model's fidelity** *(assumed)*:
-The TLA+ model of the roots exchange has the states and steps runMcpServer has, within the model's bounds on clients, requests and answers. A search that starts ends, and the server's own steps and its 5-second timer are fair. Trace replay tests give the evidence; they don't prove that every run of the server refines the model. → [`server.ts:138-144`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/mcp/server.ts#L138-L144)
 
 **sh reader (readShFrom)** *(assumed)*:
 A POSIX shell removes quotes as readShFrom models it: single quotes keep every character, a backslash outside quotes keeps the next one except a newline, : is itself and "$PATH" is PATH's value. The tests check it against sh, dash and bash on every word they build that it reads: evidence on exercised words, not a proof that it equals a shell's parser. → [`shell-words.ts:23-41`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/shell-words.ts#L23-L41)
@@ -11222,13 +11221,13 @@ canonicalize resolves every link in a path, and starts_with compares whole path 
 Collecting translate's characters into a String keeps them and their order. → [`language.rs:26-28`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/src/language.rs#L26-L28)
 
 **The compiler** *(assumed)*:
-CI builds the shipped module with its stable rustc, while Verus checked the kernel with rustc 1.100.0; the two compile the kernel alike. Aligning them is outstanding for U13. → [`Cargo.toml:1-7`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/kernel/Cargo.toml#L1-L7)
+CI builds the shipped module with its stable rustc, while Verus checked the kernel with rustc 1.100.0. The proved functions use only integer, slice and Vec operations that mean the same in both, and CI runs the kernel's tests with 1.100.0. → [`Cargo.toml:1-7`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/kernel/Cargo.toml#L1-L7)
 
 **cap-std 4.0.3's handle-relative opens** *(assumed)*:
 Each create_dir and open_dir_nofollow in enter, and each open_with in open_to_edit (lines 104-118) and contained_write_new (lines 173-186), names one entry relative to a folder handle already open, and follows no link: a symbolic link, or on Windows a name-surrogate reparse point, is refused. contained-writes.test.ts tests links, a folder swapped during an edit, a swapped bound folder and a racing swapper. → [`contained.rs:62-78`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/src/contained.rs#L62-L78)
 
 **walk_to, the napi glue around the check** *(assumed)*:
-walk_to checks the walk's parts with first_not_one_name and cfg!(windows) before anything else, refuses with the part the check names, and then opens exactly those parts, in order. cfg!(windows) is true exactly in the build for Windows. The two integration tests above check both on six runners. → [`contained.rs:149-161`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/src/contained.rs#L149-L161)
+walk_to, for a write or an edit, and walk_existing, for containedRead and containedKind, check the parts below the folder the walk already holds with first_not_one_name and cfg!(windows) before they make or open any of them, refuse with the part the check names, and then open exactly those parts, in order. cfg!(windows) is true exactly in the build for Windows. Two integration tests of scaffold's writes check both on six runners. → [`contained.rs:149-161`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/src/contained.rs#L149-L161)
 
 **number-is-int** *(assumed)*:
 lsc gives number Lean's unbounded Int. The caller passes only integers (typeof and Number.isInteger), and the rule's bounds also refuse NaN, which a node test pins. → [`process-group.ts:49-53`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/process-group.ts#L49-L53)
@@ -11257,9 +11256,6 @@ lsc turns the TypeScript into the Lean that is proved. The rule's answer doesn't
 **the walk (contents)** *(assumed)*:
 It gives each name once, the later of two that decode to the same text winning, skips the record file, reads every regular file when there is no record, makes only the copy's top-level .git a git entry, and never reads a pipe. readdirSync, lstatSync and readlinkSync are trusted. → [`installed-copy.ts:25-51`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/installed-copy.ts#L25-L51)
 
-**createHash("sha256")** *(assumed)*:
-Two files with the same SHA-256 hold the same bytes. → [`installed-copy.ts:20-20`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/installed-copy.ts#L20-L20)
-
 **readRecord and JSON** *(assumed)*:
 The record holds only strings, as the installer writes it; readRecord checks only that files is an object. A non-string value for a regular file makes the walk throw a TypeError, exactly as the base code did; for any other kind it never equals a string, so the entry is kept. Follow-up: read a record with a non-string value as no record. → [`installed-copy.ts:59-67`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/installed-copy.ts#L59-L67)
 
@@ -11285,7 +11281,7 @@ readRegularFile returns the bytes of a regular file of its own, never through a 
 For a tool or version name outside printable ASCII without " and \, uninstall keeps its old check: the latin1 regex for the id, then a byte compare with JSON.stringify({tool, version, id}) and a newline. Trusted and tested; no proof covers it. → [`uninstall.ts:108-110`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/uninstall.ts#L108-L110)
 
 **JSON.stringify for plain names** *(assumed)*:
-For a plain tool and version and an id of lowercase hex and dashes, JSON.stringify({tool, version, id}) and a newline is markLine's line, so the rule's 'the line an install writes' is the JSON an install writes. Tested on sample names; U3's test checks every pin. → [`removal-rules.test.ts:98-106`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/test/removal-rules.test.ts#L98-L106)
+For a plain tool and version and an id of lowercase hex and dashes, JSON.stringify({tool, version, id}) and a newline is markLine's line, so the rule's 'the line an install writes' is the JSON an install writes. Tested on sample names; packages/core/test/tool-mark.test.ts checks every pin's name and version. → [`removal-rules.test.ts:98-106`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/test/removal-rules.test.ts#L98-L106)
 
 **path.join and path.sep** *(assumed)*:
 The data folder and every path --purge removes are made by this host's path.join from a data folder and readdir names, so each path is the data folder, this host's separator and names with no separator, empty name or trailing separator in them. That establishes foldersBetween's requires; the folders between are split at path.sep. → [`uninstall.ts:321-325`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/uninstall.ts#L321-L325)
@@ -11303,16 +11299,16 @@ The tool, setup and uninstall routes are returned as the rule writes them, and p
 runCli returns 2 for a usage error, and bin/pdd-kit.mjs sets process.exitCode to it. → [`cli.ts:110-122`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/cli.ts#L110-L122)
 
 **path.relative and path.isAbsolute** *(assumed)*:
-On two absolute paths of one platform, relative(from, to) is empty when they name the same folder, a path whose first segment is .. when to is outside from on the same root, absolute or parent-relative when they sit on different roots (a drive or UNC share), and to's segments below from otherwise. path.win32 folds case, so a Windows directory that is case-sensitive is compared case-insensitively; the filesystem's case semantics are assumed to match path.relative's. relative writes .. segments only at the start, as many as it takes to go up (../../x), and writes / on POSIX and \ on Windows, so the first segment, up to the first / or \, decides (probe: u7/h873-path-relative-probe.txt). → [`server.ts:47-50`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/mcp/server.ts#L47-L50)
+On two absolute paths of one platform, relative(from, to) is empty when they name the same folder, a path whose first segment is .. when to is outside from on the same root, absolute or parent-relative when they sit on different roots (a drive or UNC share), and to's segments below from otherwise. path.win32 folds case, so a Windows directory that is case-sensitive is compared case-insensitively; the filesystem's case semantics are assumed to match path.relative's. relative writes .. segments only at the start, as many as it takes to go up (../../x), and writes / on POSIX and \ on Windows, so the first segment, up to the first / or \, decides. → [`server.ts:47-50`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/mcp/server.ts#L47-L50)
 
 **realpath and realPathOf** *(assumed)*:
 realpath resolves every link of a path that exists. For a path that doesn't, realPathOf (#13) walks up with lstat to the nearest entry that exists, a link counting as one, reads that entry's real path, and appends the rest; when that real path can't be read (a dangling link, a loop, a folder it can't read), the path is refused. path.resolve collapses .. lexically first. This is the pure predicate at admission, not an I/O sandbox. → [`server.ts:85-108`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/mcp/server.ts#L85-L108)
 
 **runAstGrep (the search)** *(assumed)*:
-A search that starts ends: it returns or throws, also when aborted, and it searches only inside the roots it is given. The model's weak fairness on SearchEnds rests on the first; the second is natives P6 and U7. → [`server.ts:245-246`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/mcp/server.ts#L245-L246)
+A search that starts ends: it returns or throws, also when aborted, and it searches only inside the roots it is given. The model's weak fairness on SearchEnds rests on the first; the second rests on the native search's own roots check and on the proved roots rule, insideFolder. → [`server.ts:245-246`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/mcp/server.ts#L245-L246)
 
 **lstat, realpath, fileURLToPath, realPathOf and pathOutside** *(assumed)*:
-Resolving the listed roots and the call's paths returns or fails. realPathOf gives a path's real path when it exists, its nearest existing entry's real path with the rest appended when it doesn't, and undefined through a link whose target doesn't exist or that loops; pathOutside refuses a path whose real path is undefined or outside every root (U7 proves isWithin). The model abstracts a call's path to the folder it is named in and one of seven ways it resolves (PathKinds, RealPathOf), and containment to membership. The trace replay checks the seven ways against real links on Linux. → [`server.ts:86-116`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/mcp/server.ts#L86-L116)
+Resolving the listed roots and the call's paths returns or fails. realPathOf gives a path's real path when it exists, its nearest existing entry's real path with the rest appended when it doesn't, and undefined through a link whose target doesn't exist or that loops; pathOutside refuses a path whose real path is undefined or outside every root (the roots rule it uses, insideFolder, is proved). The model abstracts a call's path to the folder it is named in and one of seven ways it resolves (PathKinds, RealPathOf), and containment to membership. The trace replay checks the seven ways against real links on Linux. → [`server.ts:86-116`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/mcp/server.ts#L86-L116)
 
 **Node's event loop and readline** *(assumed)*:
 Lines are read one at a time, in order, and a handler runs without interruption until its next await. Each model action is one such piece. → [`server.ts:333-339`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/mcp/server.ts#L333-L339)
@@ -11327,7 +11323,7 @@ A timer that is set fires, unless its answer cleared it first (weak fairness on 
 It follows the MCP lifecycle: initialize before any other message, its own id for each call, cancellations only for its calls, and answers only to requests the server sent. Tool calls before initialize are outside the model. → [`McpRoots.tla:28-31`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/models/tla/McpRoots/McpRoots.tla#L28-L31)
 
 **The model's fidelity** *(assumed)*:
-McpRoots is a translation of runMcpServer, tagged line by line. The trace replay shows that the message traces of 127 recorded runs, the lines read and written, are traces of the model; it does not cover the folders handed to the native search, and it does not prove that every behavior of the code is one of the model's. → [`replay.mjs:1-3`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/models/tla/McpRoots/crosscheck/replay.mjs#L1-L3)
+McpRoots is a translation of runMcpServer, tagged line by line, within the model's bounds on clients, requests and answers; the server's own steps and its 5-second timer are fair. The trace replay shows that the message traces of 127 recorded runs, the lines read and written, are traces of the model; it does not cover the folders handed to the native search, and it does not prove that every behavior of the code is one of the model's. → [`replay.mjs:1-3`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/models/tla/McpRoots/crosscheck/replay.mjs#L1-L3)
 
 **choose's inputs** *(assumed)*:
 The has-flags and strings choose passes are the plan's override, unitSetting's match, the first language setting whose key normalizes to the unit's language, and defaultBackend's id; a missing one passes false and "". The subject is unit.subject or "none". choose reads the unit's setting only with no plan backend, the unit's subject (once) only when neither the plan nor the unit's setting chose, passing "none" otherwise, and the language setting and default only when languageApplies holds (the default only when no language setting matched): the order the code before the rule read them in. Passing false and "" for an unread one leaves the route unchanged, which firstRoute's iff clauses imply and the node cross-check confirms on every input. → [`resolve.ts:122-130`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/resolve.ts#L122-L130)
