@@ -1,11 +1,12 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { constants, existsSync } from "node:fs";
 import { access, lstat, mkdir, open, readdir, readFile, rename, rm, rmdir, utimes, writeFile } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 import { processFailure, runProcess, shellQuote } from "../workflows/lib/processes.ts";
 import { isMarkFor, isPlainName, markLine } from "./tool-mark.ts";
@@ -205,8 +206,7 @@ function artifactInstall(tool: PinnedTool, table: ArtifactTable): Command[] {
  */
 export async function pinnedToolHome(tool: PinnedTool, signal: AbortSignal): Promise<string> {
   const dir = join(toolsHome(), tool.tool, tool.version);
-  // A tool installed in place is used as it is only while no install holds its lock: one that does may be repairing it.
-  if (await tool.installed(dir, signal) && (tool.relocatable || !await lockHeld(dir))) return dir;
+  if (await usable(tool, dir, signal)) return dir;
   const table = tool.artifacts?.();
   const unpack = table === undefined ? [] : artifactInstall(tool, table);
   if (sessionOffline(process.env)) {
@@ -215,88 +215,224 @@ export async function pinnedToolHome(tool: PinnedTool, signal: AbortSignal): Pro
   const made = await missingFolders(dirname(dir));
   // The folders a first install makes on the way to the tool's are the person's own: no one else reads or writes them.
   await mkdir(dirname(dir), { recursive: true, mode: 0o700 });
-  let release: (() => Promise<void>) | undefined;
+  let lock: InstallLock | undefined;
   let target: string | undefined;
   let installed = false;
   try {
-    release = await takeInstallLock(dir, signal);
+    lock = await takeInstallLock(dir, signal);
     // The install that held the lock before this one may have installed the tool.
-    if (await tool.installed(dir, signal)) {
+    if (await usable(tool, dir, signal)) {
       installed = true;
       return dir;
     }
+    await lock.hold(tool);
     target = tool.relocatable ? `${dir}.installing-${randomBytes(6).toString("hex")}` : dir;
-    const fresh = (await mkdir(target, { recursive: true })) !== undefined;
-    // The folder is PDD Kit's when this install made it, or when it holds PDD Kit's mark for the tool. A repair of it in
-    // place takes the mark away first, so an uninstall that listed the folder meanwhile keeps the repaired tool, and marks
-    // it anew. A folder that was there before without the mark may hold someone's own files, and stays unmarked.
+    let fresh = (await mkdir(target, { recursive: true })) !== undefined;
+    const record = tool.relocatable ? undefined : await installRecord(target, tool);
+    if (!fresh && record?.owned && !record.finished) {
+      // A pdd-kit install of it that stopped before it finished, now gone: this one starts again from an empty folder.
+      await rm(target, { recursive: true, force: true, maxRetries: 5 });
+      fresh = (await mkdir(target, { recursive: true })) !== undefined;
+    }
+    // The folder is PDD Kit's when this install made it, or when it holds PDD Kit's mark for the tool or its record of
+    // installing it. A repair of it in place takes the mark away first, so an uninstall that listed the folder meanwhile
+    // keeps the repaired tool, and marks it anew. A folder that was there before without either may hold someone's own
+    // files, and stays unmarked.
     const mark = join(target, toolMark);
-    const owned = fresh || await isToolMark(mark, tool);
+    const owned = fresh || await isToolMark(mark, tool) || record?.owned === true;
     if (!fresh && owned) await rm(mark, { force: true });
+    // A tool that builds in place is unfinished from here until its install passes its check again.
+    if (!tool.relocatable) await writeInstallRecord(target, tool, owned, false);
     const timeoutMs = tool.timeoutMs ?? defaultInstallTimeoutMs;
     const how = installRemedy(tool, process.platform);
     for (const command of [...unpack, ...tool.install(target)]) {
-      const run = await runProcess(command.argv, { cwd: command.cwd ? resolve(target, command.cwd) : target, timeoutMs, signal, env: { ...process.env, ...tool.env?.(target) } });
+      await lock.hold(tool);
+      const run = await runProcess(command.argv, { cwd: command.cwd ? resolve(target, command.cwd) : target, timeoutMs, signal, env: { ...process.env, ...tool.env?.(target) }, onSpawn: lock.running });
       const failure = processFailure(run, timeoutMs);
       if (failure !== undefined) {
         throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed, and installing it into ${dir} failed: \`${command.argv.map(shellQuote).join(" ")}\` ${failure}. ${how}`);
       }
     }
     if (!await tool.installed(target, signal)) throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed, and its install into ${dir} finished without it. ${how}`);
+    await lock.hold(tool);
     // `pdd-kit uninstall --purge` removes a tool's folder whole by this mark.
     if (owned) await writeFile(mark, markText(tool, randomUUID()));
     if (tool.relocatable) await moveInto(tool, target, dir, signal);
+    else await writeInstallRecord(target, tool, owned, true);
     installed = true;
     return dir;
   } finally {
-    if (tool.relocatable && target !== undefined) await rm(target, { recursive: true, force: true, maxRetries: 5 });
-    await release?.();
+    // A staging folder that can't be removed stays, as one a dead install left: no install takes it for the tool, and
+    // the lock is given back all the same.
+    if (tool.relocatable && target !== undefined) await rm(target, { recursive: true, force: true, maxRetries: 5 }).catch(() => undefined);
+    await lock?.release();
     if (!installed) {
       for (const folder of made) if (!await rmdir(folder).then(() => true, () => false)) break;
     }
   }
 }
 
-/** How often an install refreshes the time of the lock it holds. */
-const lockRefreshMs = 5_000;
-/** How long a lock goes unrefreshed before another install takes it for a dead install's. */
-const lockStaleMs = 120_000;
-/** The file in a lock that names the install holding it, and whose time the holder refreshes. */
-const lockOwnerFile = "owner.json";
+/**
+ * The record an install of a tool that builds in place keeps in its folder: the tool, its version, whether the folder
+ * is PDD Kit's, and when the install finished, written once the tool passed its check there. Its folder is used only
+ * with a finished record, so a folder an install is still building, or one an install that failed or died left, is
+ * never taken for the tool; and a PDD Kit folder an install left unfinished is installed again from empty.
+ */
+const installRecordFile = ".pdd-kit-install.json";
+
+/** `dir`'s install record for `tool`; undefined when it has none naming the tool. */
+async function installRecord(dir: string, tool: PinnedTool): Promise<{ owned: boolean; finished: boolean } | undefined> {
+  try {
+    const record = JSON.parse(await readFile(join(dir, installRecordFile), "utf8")) as { tool?: unknown; version?: unknown; owned?: unknown; finished?: unknown };
+    return record.tool === tool.tool && record.version === tool.version ? { owned: record.owned === true, finished: typeof record.finished === "string" } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Writes `dir`'s install record for `tool`, whole: it is written beside its place and renamed into it. */
+async function writeInstallRecord(dir: string, tool: PinnedTool, owned: boolean, finished: boolean): Promise<void> {
+  const next = join(dir, `${installRecordFile}.${randomUUID()}`);
+  await writeFile(next, `${JSON.stringify({ tool: tool.tool, version: tool.version, owned, finished: finished ? new Date().toISOString() : null })}\n`);
+  await rename(next, join(dir, installRecordFile));
+}
 
 /**
- * The install that the lock folder `lock` names, and when it last refreshed the lock, both read from the one owner file
- * opened once, so they are the same install's; a folder without one is named by the folder. Undefined when there is no
- * lock.
+ * Whether `dir` holds `tool` ready to use: the tool's own check passes there, and, for a tool that builds in place, its
+ * install record says its install finished, read after the check, so a check that passed on a half-built folder is
+ * never taken.
  */
-async function lockState(lock: string): Promise<{ owner: string; refreshed: number } | undefined> {
+async function usable(tool: PinnedTool, dir: string, signal: AbortSignal): Promise<boolean> {
+  if (!await tool.installed(dir, signal)) return false;
+  return tool.relocatable || (await installRecord(dir, tool))?.finished === true;
+}
+
+/** How often an install refreshes the time of the lock it holds. */
+const lockRefreshMs = 5_000;
+/** How long a lock goes unrefreshed before another install looks at whether its install is still running. */
+const lockStaleMs = 120_000;
+/**
+ * How long a lock goes unrefreshed before another install takes it over when it can't tell whether its install still
+ * runs: one from another machine, or whose processes this system can't tell apart from later ones given their ids.
+ */
+const lockAbandonedMs = 60 * 60_000;
+/** The file in a lock naming the install holding it, whose time the holder refreshes; and the one naming the command it runs. */
+const lockOwnerFile = "owner.json";
+const lockCommandFile = "command.json";
+
+/** A process an install lock names: its id, and when it started as `processStart` says (undefined when it couldn't say). */
+type LockProcess = { pid: number; start?: string };
+
+/** A lock as another install reads it: who holds it, when the holder last refreshed it, and the processes it named. */
+type LockState = { owner: string; refreshed: number; host?: string; holder?: LockProcess; command?: LockProcess };
+
+const execFileAsync = promisify(execFile);
+
+/**
+ * When the process `pid` started, as this system tells it: on Linux its start in clock ticks from /proc, on Windows what
+ * the system's PowerShell says, elsewhere what /bin/ps says. A later process given the same id differs in it. Undefined
+ * when the system can't say, or there is no such process.
+ */
+async function processStart(pid: number): Promise<string | undefined> {
+  try {
+    if (process.platform === "linux") {
+      const stat = await readFile(`/proc/${pid}/stat`, "utf8");
+      return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19] || undefined;
+    }
+    const [program, args] = process.platform === "win32"
+      ? [join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", `(Get-Process -Id ${pid}).StartTime.ToFileTimeUtc()`]]
+      : ["/bin/ps", ["-o", "lstart=", "-p", String(pid)]];
+    return (await execFileAsync(program, args, { timeout: 30_000, windowsHide: true })).stdout.trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** This process's start, read once. */
+let ownStart: Promise<string | undefined> | undefined;
+
+/** Whether a process with id `pid` runs on this machine. */
+function running(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/** The process a lock's record names, when the record names one. */
+function lockProcess(value: unknown): LockProcess | undefined {
+  const { pid, start } = (value ?? {}) as { pid?: unknown; start?: unknown };
+  return Number.isSafeInteger(pid) && (pid as number) > 0 ? { pid: pid as number, start: typeof start === "string" ? start : undefined } : undefined;
+}
+
+/**
+ * The lock folder `lock` as another install reads it: the install its owner file names and when that holder last
+ * refreshed it, both read from the one file opened once, so they are the same install's; with the machine, holder and
+ * command it named. A folder without an owner file is named by the folder. Undefined when there is no lock.
+ */
+async function lockState(lock: string): Promise<LockState | undefined> {
   const file = await open(join(lock, lockOwnerFile)).catch(() => undefined);
   if (file === undefined) {
     const folder = await lstat(lock).catch(() => undefined);
     return folder && { owner: `folder-${folder.ino}`, refreshed: folder.mtimeMs };
   }
+  let record: { id?: unknown; host?: unknown } = {};
+  let refreshed: number;
+  let ino: number;
   try {
-    const info = await file.stat();
-    let id: unknown;
-    try {
-      id = (JSON.parse(await file.readFile("utf8")) as { id?: unknown }).id;
-    } catch {
-      id = undefined;
-    }
-    return { owner: typeof id === "string" && /^[0-9a-f-]{36}$/.test(id) ? id : `file-${info.ino}`, refreshed: info.mtimeMs };
+    ({ mtimeMs: refreshed, ino } = await file.stat());
+    record = JSON.parse(await file.readFile("utf8")) as typeof record;
+  } catch {
+    refreshed ??= 0;
+    ino ??= 0;
   } finally {
     await file.close();
   }
+  const command = await readFile(join(lock, lockCommandFile), "utf8").then(text => lockProcess(JSON.parse(text)), () => undefined);
+  const id = record.id;
+  return {
+    owner: typeof id === "string" && /^[0-9a-f-]{36}$/.test(id) ? id : `file-${ino}`,
+    refreshed,
+    host: typeof record.host === "string" ? record.host : undefined,
+    holder: lockProcess(record),
+    command,
+  };
 }
 
-/** Whether `state` is a lock its holder refreshed within lockStaleMs. */
-const fresh = (state: { refreshed: number }) => Date.now() - state.refreshed < lockStaleMs;
-
-/** Whether an install holds the lock of installing `dir`: the lock is there, and its holder refreshed it within lockStaleMs. */
-async function lockHeld(dir: string): Promise<boolean> {
-  const state = await lockState(`${dir}.lock`);
-  return state !== undefined && fresh(state);
+/**
+ * Whether the install that holds the lock `state` reads is gone, so another may take the lock over. On this machine it
+ * is gone once its holder and the command it ran have both stopped: neither id runs, or each one that runs started at
+ * another time than the lock says. A lock its holder refreshed within lockStaleMs is read by ids alone, and a holder
+ * that runs is never taken from, however long ago it refreshed the lock. A lock from another machine, or one whose
+ * processes this system can't tell apart from later ones, is taken over only once it went lockAbandonedMs unrefreshed,
+ * saying so on standard error.
+ */
+async function lockAbandoned(lock: string, state: LockState): Promise<boolean> {
+  const age = Date.now() - state.refreshed;
+  if (state.host === hostname() && state.holder !== undefined) {
+    const live = [state.holder, state.command].filter((named): named is LockProcess => named !== undefined && running(named.pid));
+    if (live.length === 0) return true;
+    if (age < lockStaleMs) return false;
+    const starts = await Promise.all(live.map(named => processStart(named.pid)));
+    if (live.every((named, at) => named.start !== undefined && starts[at] !== undefined && starts[at] !== named.start)) return true;
+    if (live.some((named, at) => named.start !== undefined && starts[at] === named.start)) return false;
+  }
+  if (age < lockAbandonedMs) return false;
+  process.stderr.write(`pdd-kit: taking over the install lock ${lock}, which ${state.host ?? "an unknown machine"} last refreshed ${Math.round(age / 60_000)} minutes ago, since pdd-kit can't tell whether that install still runs\n`);
+  return true;
 }
+
+/** The lock of installing one tool at one version, as the install holding it uses it. */
+type InstallLock = {
+  /** Stops with ToolInstallStop unless this install still holds the lock. */
+  hold(tool: PinnedTool): Promise<void>;
+  /** Names `pid`, a command this install started, in the lock, so another install waits for it to stop too. */
+  running(pid: number): void;
+  /** Gives the lock back, and removes what this install made beside it. */
+  release(): Promise<void>;
+};
 
 /** Renames `from` to `to`; whether it did. Renaming a folder onto one that holds anything fails, on every platform. */
 const renamed = (from: string, to: string) => rename(from, to).then(() => true, () => false);
@@ -307,69 +443,92 @@ const touch = (file: string) => {
   return utimes(file, now, now).catch(() => undefined);
 };
 
+/** The highest generation of the lock of installing `dir`: the n of the folder `<dir>.lock.<n>` with the highest n; undefined when there is none. */
+async function topGeneration(dir: string): Promise<number | undefined> {
+  const prefix = `${basename(dir)}.lock.`;
+  let top: number | undefined;
+  for (const name of await readdir(dirname(dir)).catch(() => [] as string[])) {
+    const n = name.startsWith(prefix) && /^[1-9][0-9]{0,8}$/.test(name.slice(prefix.length)) ? Number(name.slice(prefix.length)) : undefined;
+    if (n !== undefined && (top === undefined || n > top)) top = n;
+  }
+  return top;
+}
+
 /**
- * Takes the lock of installing `dir`, the folder `<dir>.lock`, waiting while another install holds it, and returns what
- * gives it back. The lock appears whole: a folder of this install's own, whose `owner.json` names it (its id, process,
- * machine and start), renamed into place, which fails while another install's lock is there. The holder refreshes the
- * owner file's time every lockRefreshMs, so a lock is never taken from an install that is running, however long it
- * runs. A lock left unrefreshed for lockStaleMs is a dead install's: its time is set to now and it is renamed aside to
- * `<dir>.lock.dead-<owner>`, a name of that owner's own that stays taken for lockStaleMs, so of installs that found it
- * dead together only one moves it, and none moves a lock taken since. A lock is given back by renaming it aside before it
- * is removed, so no install finds one half removed.
+ * Takes the lock of installing `dir`, waiting while another install holds it. The lock is the folder `<dir>.lock.<n>`
+ * with the highest n, its generation. An install takes the next generation by renaming a folder of its own, whose
+ * `owner.json` names it (its id, its machine, and its process and when that started), onto that name, which fails while
+ * a folder holding anything is there: so of installs that read the same highest generation, only one takes the next.
+ * It takes generation 1 when there is none, and the next one only when the install holding the highest is gone (see
+ * `lockAbandoned`): it never moves a lock, and a lock no longer there is read again. The holder refreshes its owner
+ * file's time every lockRefreshMs, names each command it runs in `command.json`, and gives the lock back by renaming
+ * it aside before removing it, so no install finds one half removed. A generation whose install died stays, as
+ * everything a dead install left does: each install removes only the folders it made, by their names.
  */
-async function takeInstallLock(dir: string, signal: AbortSignal): Promise<() => Promise<void>> {
-  const lock = `${dir}.lock`;
+async function takeInstallLock(dir: string, signal: AbortSignal): Promise<InstallLock> {
+  const generation = (n: number) => `${dir}.lock.${n}`;
   const id = randomUUID();
-  const mine = `${lock}-${id}`;
-  const owner = `${JSON.stringify({ id, pid: process.pid, host: hostname(), started: new Date().toISOString() })}\n`;
+  const mine = `${dir}.lock-${id}`;
+  const owner = `${JSON.stringify({ id, host: hostname(), pid: process.pid, start: await (ownStart ??= processStart(process.pid)), started: new Date().toISOString() })}\n`;
+  let held: number;
   try {
     for (;;) {
       signal.throwIfAborted();
       // Made again each time, so its time is now when it becomes the lock, and it is there even after an install that
-      // failed removed the empty folders it made, or one that took a lock over removed it for a dead install's.
+      // failed removed the empty folders it made.
       await mkdir(mine, { recursive: true, mode: 0o700 });
       await writeFile(join(mine, lockOwnerFile), owner);
-      if (await renamed(mine, lock)) break;
-      const state = await lockState(lock);
-      if (state !== undefined && !fresh(state)) {
-        await touch(join(lock, lockOwnerFile));
-        await renamed(lock, `${lock}.dead-${state.owner}`);
-        continue;
+      const top = await topGeneration(dir);
+      let next: number | undefined = top === undefined ? 1 : undefined;
+      if (top !== undefined) {
+        const state = await lockState(generation(top));
+        if (state !== undefined && await lockAbandoned(generation(top), state)) next = top + 1;
+      }
+      if (next !== undefined && await renamed(mine, generation(next))) {
+        held = next;
+        break;
       }
       await sleep(100 + Math.random() * 150, undefined, { signal });
     }
   } catch (error) {
-    await rm(mine, { recursive: true, force: true });
+    await rm(mine, { recursive: true, force: true, maxRetries: 5 }).catch(() => undefined);
     throw error;
   }
-  await removeLockLeftovers(dir);
+  const lock = generation(held);
   const refresh = setInterval(() => void touch(join(lock, lockOwnerFile)), lockRefreshMs);
   refresh.unref();
-  return async () => {
-    clearInterval(refresh);
-    const away = `${lock}.released-${id}`;
-    // Windows can refuse a rename for a moment while another process reads the folder; the lock is this install's until it moves.
-    for (let attempt = 0; attempt < 20 && (await lockState(lock))?.owner === id; attempt++) {
-      if (await renamed(lock, away)) {
-        await rm(away, { recursive: true, force: true });
-        break;
+  let naming = Promise.resolve();
+  const ours = async () => await topGeneration(dir) === held && (await lockState(lock))?.owner === id;
+  return {
+    async hold(tool) {
+      if (!await ours()) {
+        throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed: another install took over its lock in ${dirname(dir)} while this one ran, so this one stopped. Run this again.`);
       }
-      await sleep(100);
-    }
+    },
+    running(pid) {
+      // Its id at once, then when it started too, once the system says: until then another install waits for it by id.
+      const name = async (record: LockProcess) => {
+        const next = join(lock, `${lockCommandFile}.${randomUUID()}`);
+        await writeFile(next, `${JSON.stringify(record)}\n`);
+        if (!await renamed(next, join(lock, lockCommandFile))) await rm(next, { force: true });
+      };
+      naming = naming.then(() => name({ pid })).then(async () => name({ pid, start: await processStart(pid) })).catch(() => undefined);
+    },
+    async release() {
+      clearInterval(refresh);
+      await naming;
+      const away = `${dir}.lock.released-${id}`;
+      // Windows can refuse a rename for a moment while another process reads the folder; the lock is this install's until it moves.
+      for (let attempt = 0; attempt < 20 && (await lockState(lock))?.owner === id; attempt++) {
+        if (await renamed(lock, away)) {
+          await rm(away, { recursive: true, force: true, maxRetries: 5 }).catch(() => undefined);
+          break;
+        }
+        await sleep(100);
+      }
+      await rm(mine, { recursive: true, force: true, maxRetries: 5 }).catch(() => undefined);
+    },
   };
-}
-
-/**
- * Removes what dead installs left beside the lock of installing `dir`, each unrefreshed for lockStaleMs: locks moved
- * aside or given back, and the folders of installs that waited for the lock.
- */
-async function removeLockLeftovers(dir: string): Promise<void> {
-  const lock = `${basename(dir)}.lock`;
-  for (const name of await readdir(dirname(dir)).catch(() => [])) {
-    if (!name.startsWith(`${lock}.`) && !name.startsWith(`${lock}-`)) continue;
-    const state = await lockState(join(dirname(dir), name));
-    if (state !== undefined && !fresh(state)) await rm(join(dirname(dir), name), { recursive: true, force: true });
-  }
 }
 
 /**
@@ -420,7 +579,8 @@ export async function isBuiltCheckout(home: string, commit: string, binary: stri
  * `variable` from then on so this process's commands and sessions use it.
  */
 export async function pinnedCheckout(home: string, variable: string, tool: PinnedTool, binary: (home: string) => string, signal: AbortSignal): Promise<string> {
-  if (await isBuiltCheckout(home, tool.version, binary(home))) return home;
+  // pdd-kit's own copy is taken only through pinnedToolHome, which never takes one whose install isn't finished.
+  if (resolve(home) !== resolve(toolsHome(), tool.tool, tool.version) && await isBuiltCheckout(home, tool.version, binary(home))) return home;
   const installed = await pinnedToolHome(tool, signal);
   process.env[variable] = installed;
   return installed;
