@@ -6278,7 +6278,7 @@ flowchart LR
     w["install writes the mark for verus 0.2026.11.29, id 9c-11"] --> c["mark check for verus 0.2026.11.29"] --> yes["accepted"]
 ```
 
-**Caption:** What an install writes is exactly what the check accepts for the same tool and version.
+**Caption:** What an install writes is exactly what the check accepts for the same tool and version. The proof covers a tool and version of printable ASCII without a quote or backslash, and an install id, which every tool PDD Kit installs meets: PDD Kit installs and marks no tool outside that domain, and both readers use the proved check alone.
 
 **Formal specs**
 
@@ -6389,8 +6389,6 @@ Scenario: randomUUID gives an install id: lowercase hex and dashes
 ```
 
 </details>
-
-Still open: Scoped by its requires to a tool and version of printable ASCII without a quote or backslash and an install id, which every tool pdd-kit installs meets. Outside that domain pdd-kit installs and marks nothing: since #74 (41274279), pinnedToolHome refuses such a tool before it makes or marks a folder, an install writes only markLine's line, and both readers, install.ts's isToolMark and uninstall's markedTool, use isMarkFor alone, so no folder of such a name is PDD Kit's.
 
 </details>
 
