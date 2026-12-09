@@ -13,7 +13,7 @@
 //                                                    native module
 import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync, readlinkSync, rmdirSync, rmSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, join, sep } from "node:path";
 
 /**
  * The repository's files a release ships: everything but CI, tests, the native module's Rust sources and packages, and
@@ -72,19 +72,27 @@ function filesUnder(folder, at = "") {
 const nativeModule = /^packages\/natives\/pdd-kit-natives\.[^/]+\.node$/;
 
 /**
- * Every entry under `folder` but its folders, by its path relative to it with `/`, as what it is: a file by the SHA-256
- * of its bytes, a link by its target, never followed, and anything else by its kind alone.
+ * Every entry under `folder` but its folders, as what it is: a file by the SHA-256 of its bytes, a link by its target's
+ * bytes, never followed, and anything else by its kind alone. Each is keyed by its path's own bytes relative to the
+ * folder, joined with `/` and held one byte per character (latin1), since a POSIX name or link target is bytes: two
+ * that read alike as UTF-8 stay two.
  */
-function entriesUnder(folder, at = "") {
-  return readdirSync(join(folder, at)).flatMap(name => {
-    const path = at ? `${at}/${name}` : name;
-    const stat = lstatSync(join(folder, path));
+function entriesUnder(folder, at = Buffer.alloc(0)) {
+  const top = Buffer.from(`${folder}${sep}`);
+  return readdirSync(at.length ? Buffer.concat([top, at]) : Buffer.from(folder), { encoding: "buffer" }).flatMap(name => {
+    const path = at.length ? Buffer.concat([at, Buffer.from("/"), name]) : name;
+    const full = Buffer.concat([top, path]);
+    const stat = lstatSync(full);
     if (stat.isDirectory()) return entriesUnder(folder, path);
-    if (stat.isFile()) return [[path, `file ${createHash("sha256").update(readFileSync(join(folder, path))).digest("hex")}`]];
-    if (stat.isSymbolicLink()) return [[path, `link ${readlinkSync(join(folder, path))}`]];
-    return [[path, "other"]];
+    const key = path.toString("latin1");
+    if (stat.isFile()) return [[key, `file ${createHash("sha256").update(readFileSync(full)).digest("hex")}`]];
+    if (stat.isSymbolicLink()) return [[key, `link ${readlinkSync(full, { encoding: "buffer" }).toString("hex")}`]];
+    return [[key, "other"]];
   });
 }
+
+/** An entry's key from entriesUnder as a person reads it: its bytes as UTF-8. */
+const shown = key => Buffer.from(key, "latin1").toString("utf8");
 
 /**
  * Why the unpacked archive `folder` doesn't hold what its sibling, the unpacked archive `sibling`, holds: each entry
@@ -103,22 +111,22 @@ export function archiveDifferences(sibling, folder) {
   for (const [at, held] of [[sibling, a], [folder, b]]) {
     if (held.modules.length !== 1) problems.push(`${at} holds ${held.modules.length} native modules, not one`);
     for (const [file, kind] of held.files) {
-      if (kind === "other") problems.push(`${file} in ${at} is neither a file, a folder nor a link`);
-      else if (nativeModule.test(file) && !kind.startsWith("file ")) problems.push(`${file} in ${at} is named as a native module but isn't a file`);
+      if (kind === "other") problems.push(`${shown(file)} in ${at} is neither a file, a folder nor a link`);
+      else if (nativeModule.test(file) && !kind.startsWith("file ")) problems.push(`${shown(file)} in ${at} is named as a native module but isn't a file`);
     }
   }
-  for (const module of a.modules.filter(module => b.modules.includes(module))) problems.push(`${sibling} and ${folder} both hold the native module ${basename(module)}`);
+  for (const module of a.modules.filter(module => b.modules.includes(module))) problems.push(`${sibling} and ${folder} both hold the native module ${basename(shown(module))}`);
   for (const ours of a.modules) {
     for (const theirs of b.modules) {
-      if (ours !== theirs && a.files.get(ours) === b.files.get(theirs)) problems.push(`the native modules ${basename(ours)} and ${basename(theirs)} have the same bytes`);
+      if (ours !== theirs && a.files.get(ours) === b.files.get(theirs)) problems.push(`the native modules ${basename(shown(ours))} and ${basename(shown(theirs))} have the same bytes`);
     }
   }
   for (const [file, digest] of a.files) {
     if (nativeModule.test(file)) continue;
-    if (!b.files.has(file)) problems.push(`${file} is only in ${sibling}`);
-    else if (b.files.get(file) !== digest) problems.push(`${file} differs`);
+    if (!b.files.has(file)) problems.push(`${shown(file)} is only in ${sibling}`);
+    else if (b.files.get(file) !== digest) problems.push(`${shown(file)} differs`);
   }
-  for (const file of b.files.keys()) if (!nativeModule.test(file) && !a.files.has(file)) problems.push(`${file} is only in ${folder}`);
+  for (const file of b.files.keys()) if (!nativeModule.test(file) && !a.files.has(file)) problems.push(`${shown(file)} is only in ${folder}`);
   return problems;
 }
 

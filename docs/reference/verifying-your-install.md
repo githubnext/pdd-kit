@@ -72,7 +72,9 @@ The installer checks each release archive before it installs it. Do this check i
    gh release download vVERSION -R githubnext/pdd-kit -p 'pdd-kit-VERSION-PLATFORM.*' -p SHA256SUMS
    ```
 
-   Replace `VERSION` with the release's version, such as `0.1.0-alpha.1`. For the version that you installed, run `pdd-kit --version`, and use the number without `pdd-kit`. For an archive that you have, the version is in its file name. Replace `PLATFORM` with your system: `linux-x64`, `linux-arm64`, `linux-x64-musl`, `linux-arm64-musl`, `darwin-arm64`, `darwin-x64`, `win32-x64` or `win32-arm64`. `darwin` is macOS. Use `arm64` for Apple silicon or other ARM processors, and `x64` for Intel and AMD processors. On Linux with musl, such as Alpine Linux, add `-musl`. The Windows archives end in `.zip`, and the others end in `.tar.gz`.
+   Replace `VERSION` with the release's version, such as `0.1.0-alpha.1`. For the version that you installed, run `pdd-kit --version`, and use the number without `pdd-kit`. For an archive that you have, the version is in its file name.
+
+   Replace `PLATFORM` with your system: `linux-x64`, `linux-arm64`, `linux-x64-musl`, `linux-arm64-musl`, `darwin-arm64`, `darwin-x64`, `win32-x64` or `win32-arm64`. `darwin` is macOS. Use `arm64` for Apple silicon or other ARM processors, and `x64` for Intel and AMD processors. On Linux with musl, such as Alpine Linux, add `-musl`. The Windows archives end in `.zip`, and the others end in `.tar.gz`.
 
 1. Check the SHA-256 of the archive. On Linux, run:
 

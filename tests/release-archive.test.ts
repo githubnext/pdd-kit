@@ -184,6 +184,25 @@ test("compare reads a link as a link, never following it: one in only one archiv
   assert.equal(linkedRun.status, 1);
   assert.match(linkedRun.stderr, /packages\/natives\/pdd-kit-natives\.linux-x64-musl\.node in .*linked-module.* is named as a native module but isn't a file/);
   assert.match(linkedRun.stderr, /linked-module.* holds 0 native modules, not one/);
+  // Names and link targets are bytes on Linux: two that read alike as UTF-8 but differ in their bytes are a difference.
+  if (process.platform === "linux") {
+    const bytes = (libc: string, last: number) => {
+      const folder = unpacked(`bytes-${libc}`, `pdd-kit-natives.linux-x64-${libc}.node`);
+      symlinkSync(Buffer.from([0x61, last]), join(folder, "CLAUDE.md"));
+      writeFileSync(Buffer.from(`${folder}/n\xff`, "latin1"), "same\n");
+      return folder;
+    };
+    const gnu = bytes("gnu", 0xff);
+    const raw = compare(gnu, bytes("musl", 0xfe));
+    assert.equal(raw.status, 1);
+    assert.match(raw.stderr, /CLAUDE\.md differs/);
+    const named = unpacked("bytes-named", "pdd-kit-natives.linux-x64-musl.node");
+    symlinkSync(Buffer.from([0x61, 0xff]), join(named, "CLAUDE.md"));
+    writeFileSync(Buffer.from(`${named}/n\xfe`, "latin1"), "same\n");
+    const names = compare(gnu, named);
+    assert.equal(names.status, 1);
+    assert.equal(names.stderr.match(/n\uFFFD is only in/g)?.length, 2, names.stderr);
+  }
   // Anything that is neither a file, a folder nor a link fails, even in both.
   const piped = [unpacked("piped-glibc", "pdd-kit-natives.linux-x64-gnu.node", "AGENTS.md"), unpacked("piped-musl", "pdd-kit-natives.linux-x64-musl.node", "AGENTS.md")];
   for (const folder of piped) assert.equal(spawnSync("mkfifo", [join(folder, "pipe")]).status, 0);
