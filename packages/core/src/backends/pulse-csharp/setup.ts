@@ -89,6 +89,8 @@ export const palcsInstall: Command = {
         `git -C "$d" fetch --quiet origin ${palcsPin.version}`,
         `git -C "$d" checkout --quiet --detach ${palcsPin.version}`,
         `eval "$(opam env --switch ${opamSwitch} --set-switch)"`,
+        // opam's environment rewrites PATH: keep only its absolute folders again before anything else runs.
+        ...absolutePathLines,
         // pal-csharp's F* build makes a merge commit with a fixed identity and date, so `fstar.exe --version` names the
         // pinned result; it runs without the user's global or system git configuration, which could sign the merge and
         // change its hash.

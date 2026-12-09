@@ -86,21 +86,24 @@ test("pdd-kit's own installs find dotnet and every other program in PATH's absol
   assert.ok(script.indexOf("unset CDPATH") >= 0 && script.indexOf("unset CDPATH") < script.indexOf('cd "$d"'), "the cd into the checkout reads no CDPATH");
 });
 
-test("palcs's build runs PATH's absolute dotnet in the checkout itself, whatever CDPATH and a relative PATH entry say", { skip: skipOnWindows }, async t => {
+test("palcs's build runs PATH's absolute dotnet in the checkout itself, whatever CDPATH, a relative PATH entry and opam's environment say", { skip: skipOnWindows }, async t => {
   const { root, bin } = await standIn(t);
   const project = join(root, "project");
   const elsewhere = join(root, "elsewhere");
   const checkout = ".pdd-kit/vendor/pal-csharp";
   for (const folder of [join(project, checkout), join(elsewhere, checkout)]) {
-    await mkdir(folder, { recursive: true });
+    await mkdir(join(folder, ".git"), { recursive: true });
     await writeFile(join(folder, "dotnet"), `#!/bin/sh\necho "the checkout's own dotnet ran" > "${join(root, "wrong")}"\n`);
     await chmod(join(folder, "dotnet"), 0o755);
   }
-  const lines = palcsInstall.argv[2]!.split("\n");
-  const build = lines.findIndex(line => line.includes("dotnet build Pal.slnx"));
-  const script = [...lines.slice(0, lines.indexOf("unset CDPATH") + 1), `d=${checkout}`, lines[build - 1]!, lines[build]!.replace("dotnet build Pal.slnx", 'dotnet --version > "$OLDPWD/../ran-in"; pwd >> "$OLDPWD/../ran-in"')].join("\n");
+  // palcsInstall's own lines, with what needs the network or opam stood in for: git and make do nothing, and opam's
+  // environment puts the checkout first on PATH, as a relative folder.
+  const script = palcsInstall.argv[2]!.split("\n").map(line =>
+    /^git |^\[ -d "\$d\/\.git" \]|make -C "\$d"/.test(line) ? ":"
+      : line.startsWith('eval "$(opam env') ? `PATH="${checkout}:$PATH"`
+        : line.replace("dotnet build Pal.slnx", 'dotnet --version > "$OLDPWD/../ran-in"; pwd >> "$OLDPWD/../ran-in"')).join("\n");
   const { execFile } = await import("node:child_process");
-  await new Promise<void>((done, fail) => execFile("/bin/sh", ["-c", script], { cwd: project, env: { PATH: `.pdd-kit/vendor/pal-csharp:${bin}`, CDPATH: elsewhere, FAKE_SDK: "10.0.405" } }, error => error ? fail(error) : done()));
+  await new Promise<void>((done, fail) => execFile("/bin/sh", ["-c", script], { cwd: project, env: { PATH: `${checkout}:${bin}`, CDPATH: elsewhere, FAKE_SDK: "10.0.405" } }, error => error ? fail(error) : done()));
   assert.deepEqual((await readFile(join(root, "ran-in"), "utf8")).trim().split("\n"), ["10.0.405", join(project, checkout)]);
   await assert.rejects(readFile(join(root, "wrong")));
   assert.deepEqual(JSON.parse(await readFile(join(project, checkout, "global.json"), "utf8")), { sdk: { version: "10.0.405", rollForward: "disable" } });
