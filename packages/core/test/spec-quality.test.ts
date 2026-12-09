@@ -192,6 +192,19 @@ test("inside verus!, an if whose condition is a block is all condition, and a co
     assert.deepEqual(sites(generic, "code"), ["2:>->>=", "3:7->8", "3:7->6", "3:>->>=", "6:7->8", "6:7->6", "6:>->>="], "the return type with its const generic block, and the body");
 });
 
+test("inside verus!, an unsafe block is a condition, a for after return is a loop, and a braced requirement before a comma is spec", () => {
+    const sites = (text: string, kind?: "spec" | "code") => mutantsOf(text, mutantLanguage("lib.rs")!, kind).map(mutant => `${mutant.line}:${mutant.original}->${mutant.replacement}`);
+    const unsafe = "verus! {\nfn w(x: u32) {\n    let mut x = x;\n    while unsafe { x < 3 } invariant x <= 7, { x = x + 1; }\n}\n}\n";
+    assert.deepEqual(sites(unsafe, "spec"), ["4:<=-><", "4:7->8", "4:7->6"], "the invariant after the unsafe block");
+    assert.deepEqual(sites(unsafe, "code"), ["4:<-><=", "4:3->4", "4:3->2", "4:+->-", "4:1->2", "4:1->0"]);
+    const returned = "verus! {\nfn s(x: u32) {\n    return for i in 0u32..3u32 invariant x <= 7, { let y = i + 1; };\n}\n}\n";
+    assert.deepEqual(sites(returned, "spec"), ["3:<=-><", "3:7->8", "3:7->6"], "the invariant of the loop after return");
+    assert.deepEqual(sites(returned, "code"), ["3:+->-", "3:1->2", "3:1->0"]);
+    const braced = "verus! {\nfn t(x: u32) -> bool\n    requires x < 7, { x < 9 }, { x != 3 }\n}\n";
+    assert.deepEqual(sites(braced, "spec"), ["3:<-><=", "3:7->8", "3:7->6", "3:<-><=", "3:9->10", "3:9->8"], "a braced requirement a comma follows is a requirement");
+    assert.deepEqual(sites(braced, "code"), ["3:!=->==", "3:3->4", "3:3->2"], "the braced block no comma follows is the body");
+});
+
 test("C and Rust with no spec of their own are all code to every run", () => {
     const files = {
         "plain.c": "int my_requires(int x) { return x > 1 && x < 9; }\n",

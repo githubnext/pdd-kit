@@ -266,7 +266,7 @@ function signatureParts(text: string, code: readonly boolean[], from: number, en
         if (depth === 0) {
             const word = wordAt(text, code, at);
             if (word !== undefined) {
-                if (signatureClauses.has(word) && angles === 0 && endsType(text, code, at, from)) return { spec: at, body: clauseEnd(text, code, at, end) };
+                if (signatureClauses.has(word) && angles === 0 && endsType(text, code, at, from)) return { spec: at, body: clauseEnd(text, code, at, end, signatureClauses) };
                 at += word.length - 1;
                 continue;
             }
@@ -341,8 +341,8 @@ function follows(text: string, code: readonly boolean[], at: number, from: numbe
 }
 
 /**
- * Whether the `for` at `at` opens a loop: it starts a statement or an expression, not the trait's `for` in
- * `impl View for TreeMap<K, V>` (after a type) or a bound's `for<'a>`.
+ * Whether the `for` at `at` opens a loop: it starts a statement or an expression, as after `return` or `=`, not the
+ * trait's `for` in `impl View for TreeMap<K, V>` (after a type) or a bound's `for<'a>`.
  */
 function opensLoop(text: string, code: readonly boolean[], at: number, from: number): boolean {
     if (text[nextCode(text, code, at + 3)] === "<") return false;
@@ -351,7 +351,11 @@ function opensLoop(text: string, code: readonly boolean[], at: number, from: num
     if (before < from) return true;
     const char = text[before]!;
     if (char === ">") return text[before - 1] === "=";
-    return !isWordChar(char) && char !== ")" && char !== "]";
+    if (char === ")" || char === "]") return false;
+    if (!isWordChar(char)) return true;
+    let start = before;
+    while (start > from && isWordChar(text[start - 1])) start--;
+    return ["return", "break", "yield", "in", "else", "if", "while", "match", "loop", "unsafe", "move"].includes(text.slice(start, before + 1));
 }
 
 /** Whether the `|` at `at` opens a closure's parameters: it starts an expression, not an `|` or `||` between two. */
@@ -416,25 +420,43 @@ function angleEnd(text: string, code: readonly boolean[], open: number): number 
     return text.length;
 }
 
-/** Where a Verus clause that starts at `from` ends: as {@link scanExpression} reads the clause's expressions. */
-const clauseEnd = (text: string, code: readonly boolean[], from: number, end: number) => scanExpression(text, code, from, end, true);
+/**
+ * Where a Verus clause that starts at `from` ends, as {@link scanExpression} reads the clause's expressions. `clauses`
+ * names the clauses that may follow it in a function's signature, where Verus takes a block followed by a `,` as one
+ * of the clause's expressions; a loop's or a closure's clauses take none.
+ */
+const clauseEnd = (text: string, code: readonly boolean[], from: number, end: number, clauses?: ReadonlySet<string>) => scanExpression(text, code, from, end, true, undefined, clauses);
+
+/**
+ * The words in an expression that wait for a block after a condition or a scrutinee (`if x { … }`, `match x { … }`,
+ * `atomically (au) { … }`), and those whose block follows them at once (`unsafe { … }`, `loop { … }` and the rest).
+ */
+const blockWords = new Set(["if", "match", "atomically"]);
+const blockPrefixes = new Set(["unsafe", "loop", "async", "const"]);
 
 /**
  * Scans an expression from `from` as Rust reads a condition or a Verus clause, where a `{` ends it: a `{` where an
- * operand is due is a block in it, and so is the block that an `if`, `else`, `match` or `atomically` in it waits for, as
- * in `while if { x < 3 } { true } else { false } invariant …`. After a clause's keyword or a `,` between its
- * expressions, a `{` is the body, as Verus reads it. Returns the offset of the first other `{`, of a `;`, of a bracket
- * that closes what holds the expression, or of the first word that `stop` accepts after a whole operand while nothing
- * waits for its block. `due` says whether an operand is due at `from`.
+ * operand is due is a block in it, and so is the block that one of {@link blockWords}, {@link blockPrefixes} or an
+ * `else` in it waits for, as in `while if { x < 3 } { true } else { false } invariant …` or
+ * `while unsafe { x < 3 } invariant …`. Where a
+ * function's clause or its next expression starts, after one of `clauses` or a `,`, a `{` is the body unless a `,`
+ * follows its block, as the pinned Verus reads `requires x < 7, { x < 9 }, { x != 3 }`; without `clauses`, as in a
+ * loop's or a closure's clauses, it is the body. Returns the offset of the first `{` that is the body, of a `;`, of a
+ * bracket that closes what holds the expression, or of the first word that `stop` accepts after a whole operand while
+ * nothing waits for its block. `due` says whether an operand is due at `from`.
  */
-function scanExpression(text: string, code: readonly boolean[], from: number, end: number, due: boolean, stop?: (word: string) => boolean): number {
+function scanExpression(text: string, code: readonly boolean[], from: number, end: number, due: boolean, stop?: (word: string) => boolean, clauses?: ReadonlySet<string>): number {
     let depth = 0;
     let operand = !due;
+    let start = false;
     const waiting: string[] = [];
     for (let at = from; at < end; at++) {
         const char = text[at]!;
         if (!code[at]) {
-            if (depth === 0 && (char === "\"" || char === "'")) operand = true;
+            if (depth === 0 && (char === "\"" || char === "'")) {
+                operand = true;
+                start = false;
+            }
             continue;
         }
         if (/\s/.test(char)) continue;
@@ -446,9 +468,18 @@ function scanExpression(text: string, code: readonly boolean[], from: number, en
         const word = wordAt(text, code, at);
         if (word !== undefined) {
             if (operand && waiting.length === 0 && stop?.(word)) return at;
-            if (word === "if" || word === "match" || word === "atomically") waiting.push(word);
-            operand = !["if", "match", "atomically", "else", "in", "as", "move", "return"].includes(word);
+            if (blockWords.has(word)) waiting.push(word);
+            start = word !== "atomically" && clauses?.has(word) === true && waiting.length === 0;
+            operand = start || !blockWords.has(word) && !blockPrefixes.has(word) && !["else", "in", "as", "move", "return"].includes(word);
             at += word.length - 1;
+            continue;
+        }
+        if (char === "{" && start) {
+            const close = closeOf(text, code, at);
+            if (text[nextCode(text, code, close)] !== ",") return at;
+            at = close - 1;
+            operand = true;
+            start = false;
             continue;
         }
         if (char === "{" && (!operand || waiting.length > 0)) {
@@ -458,6 +489,7 @@ function scanExpression(text: string, code: readonly boolean[], from: number, en
             continue;
         }
         if (char === "{" || char === ";" || char === ")" || char === "]" || char === "}") return at;
+        start = char === "," && clauses !== undefined;
         if (char === "(" || char === "[") depth++;
         else if (char === ",") operand = true;
         else if (char !== "?") operand = false;
