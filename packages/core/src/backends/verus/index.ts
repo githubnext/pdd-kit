@@ -38,7 +38,7 @@ export const verusLayout = {
 const verusChannel = verusRustPin.toolchain.split("-")[0]!;
 
 /** A command run in the crate a unit's Rust is in. */
-const inCrate = (command: Command, unit: Pick<Unit, "files">): Command => ({ ...command, cwd: crateFolder(unit) });
+const inCrate = (command: Command, unit: Pick<Unit, "files">, project?: string): Command => ({ ...command, cwd: crateFolder(unit, project) });
 
 /**
  * The checker as a plan's stubs allow, run in the crate: `external_body` is accepted. `--fwd-verus-args-to roots` limits
@@ -211,7 +211,7 @@ export const verus = {
   ensureTool: async (cwd, signal) => { await pinnedVerus(cwd, signal); },
   setup: { pins, layout: verusLayout, install: [rustup, rustChannel, verusBundleHere], ready: verusReady },
   translators: [],
-  commands: { check: unit => inCrate(verusCheck, unit), prove: unit => inCrate(verusProveFor(unitFiles(unit)), unit) },
+  commands: { check: (unit, project?) => inCrate(verusCheck, unit, project), prove: (unit, project?) => inCrate(verusProveFor(unitFiles(unit)), unit, project) },
   ci: {
     install: [
       { name: "Install rustup, where the runner has none, from its pinned rustup-init, checked against pdd-kit's SHA-256", run: rustup },

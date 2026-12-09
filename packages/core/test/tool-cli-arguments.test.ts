@@ -1,10 +1,13 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { test, type TestContext } from "node:test";
 
+import { shArgv } from "../src/backends/sh.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 
 async function folder(t: TestContext): Promise<string> {
@@ -243,6 +246,61 @@ test("mutate without --check runs the backend's own check for the files, as know
     assert.equal(given.code, 1, `${backend}: ${given.err}`);
     assert.ok(given.err.includes("(exit 7)") && given.err.includes("\n$ exit 7\n"), `${backend} runs the --check it was given: ${given.err}`);
   }
+});
+
+// The check's paths come from the project, so a folder's name is read as it is: a space, a semicolon or a `$(…)` in it
+// splits nothing and runs nothing.
+test("the TLA+ check of a mutated spec module runs its own folder's configurations, whatever its folder is named", async t => {
+  const dir = await folder(t);
+  const project = join(dir, "project");
+  const unitFolder = join(project, "models", "tla", "a;id b");
+  await mkdir(unitFolder, { recursive: true });
+  for (const [name, text] of [["Spec.tla", "---- MODULE Spec ----\n====\n"], ["MC.tla", "---- MODULE MC ----\n====\n"], ["MC.cfg", "\n"]]) await writeFile(join(unitFolder, name!), text!);
+  // A tla2tools.jar where pdd-kit installs it, and a java that says what TLC would and records that it ran.
+  const tools = join(dir, "tools");
+  await mkdir(join(tools, "tla2tools", "1.7.4"), { recursive: true });
+  await writeFile(join(tools, "tla2tools", "1.7.4", "tla2tools.jar"), "");
+  const bin = join(dir, "bin");
+  await mkdir(bin);
+  await writeFile(join(bin, "java"), "#!/bin/sh\necho 'Model checking completed. No error has been found.'\n", { mode: 0o755 });
+  await writeFile(join(bin, "id"), `#!/bin/sh\ntouch ${JSON.stringify(join(dir, "id-ran"))}\n`, { mode: 0o755 });
+  const { code, out } = await tool("tla", "knowledge", "models/tla/a;id b/Spec.tla");
+  assert.equal(code, 0, out);
+  const start = out.indexOf("check `") + "check `".length;
+  const line = out.slice(start, out.indexOf("`; prove `", start));
+  const ran = spawnSync("sh", ["-c", line], { cwd: project, encoding: "utf8", env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`, PDD_KIT_TOOLS_HOME: tools } });
+  assert.equal(ran.status, 0, `${ran.stdout}${ran.stderr}`);
+  assert.match(ran.stdout, /^== TLC on models\/tla\/a;id b\/MC\.tla with models\/tla\/a;id b\/MC\.cfg$/m);
+  assert.equal(existsSync(join(dir, "id-ran")), false, "nothing in the folder's name ran");
+  // The same spec module named Windows' way, with backslashes, has the same check.
+  const windows = await tool("tla", "knowledge", "models\\tla\\a;id b\\Spec.tla");
+  assert.equal(windows.code, 0, windows.out);
+  assert.ok(windows.out.includes(`check \`${line}\`; prove`), windows.out);
+});
+
+// A crate nested in the project is found from --root, wherever mutate runs from.
+test("mutate's own Verus check runs in the unit's crate under --root, run from another folder", async t => {
+  const dir = await folder(t);
+  const project = join(dir, "project");
+  await mkdir(join(project, "backend", "src"), { recursive: true });
+  await writeFile(join(project, "backend", "Cargo.toml"), "[package]\nname = \"backend\"\n");
+  await writeFile(join(project, "backend", "src", "lib.rs"), "x = = 1 {\n");
+  assert.notEqual(process.cwd(), project);
+  const own = await tool("verus", "mutate", "--kind", "spec", "--root", project, "--work", join(dir, "work"), "--out", join(dir, "out.json"), "backend/src/lib.rs");
+  assert.equal(own.code, 1, own.err);
+  assert.ok(own.err.includes("\n$ cd backend && cargo verus verify --fwd-verus-args-to roots --tests\n"), own.err);
+});
+
+// The backend's own check is an sh script on every system, so Windows runs it in Git for Windows' sh, never in cmd.
+test("on Windows the backend's own check runs in Git for Windows' sh.exe, found from the git on PATH or Git's folders, and nowhere else", () => {
+  const line = "cd backend && cargo verus verify";
+  const git = "C:\\Program Files\\Git";
+  const has = (...paths: string[]) => (path: string) => paths.includes(path);
+  assert.deepEqual(shArgv(line, "win32", { Path: `C:\\Windows\\System32;${git}\\cmd` }, has(`${git}\\cmd\\git.exe`, `${git}\\bin\\sh.exe`)), [`${git}\\bin\\sh.exe`, "-c", line]);
+  assert.deepEqual(shArgv(line, "win32", { Path: `D:\\tools\\Git\\mingw64\\bin` }, has("D:\\tools\\Git\\mingw64\\bin\\git.exe", "D:\\tools\\Git\\usr\\bin\\sh.exe")), ["D:\\tools\\Git\\usr\\bin\\sh.exe", "-c", line]);
+  assert.deepEqual(shArgv(line, "win32", { Path: "C:\\Windows\\System32", ProgramFiles: "C:\\Program Files" }, has(`${git}\\bin\\sh.exe`)), [`${git}\\bin\\sh.exe`, "-c", line]);
+  assert.equal(shArgv(line, "win32", { Path: "C:\\Windows\\System32", ComSpec: "C:\\Windows\\System32\\cmd.exe" }, has("C:\\Windows\\System32\\cmd.exe")), undefined, "no sh: never cmd");
+  assert.deepEqual(shArgv(line, "linux", {}), ["sh", "-c", line]);
 });
 
 test("differential and spec-quality refuse what they can't run: no harness, no --out, a stray argument; a harness without its manifest exits 1 naming the file", async t => {

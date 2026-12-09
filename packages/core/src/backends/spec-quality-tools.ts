@@ -13,6 +13,7 @@ import {
     type DifferentialReport, type MutationKind, type MutationReport, type ReportedMutant, type SpecQualityJudgement, type UnitRuns,
 } from "../workflows/lib/spec-quality.ts";
 import { equivalenceReviewSchema, type EquivalenceReview } from "../workflows/lib/verdicts.ts";
+import { shArgv } from "./sh.ts";
 import { UsageError, type ToolHelp } from "./tool-help.ts";
 import type { ArtifactRelation, BackendGate, BackendTool, ToolContext, ToolPin } from "./types.ts";
 
@@ -374,9 +375,19 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             inputs.push({ path: inProject.startsWith("..") || isAbsolute(inProject) ? input : inProject, sha256: sha256(text) });
         }
         if (outside.length) throw new UsageError(`${outside.join(", ")} ${outside.length === 1 ? "is" : "are"} outside the project ${root}: name files inside it, or set --root.`);
-        // Without --check, the backend's own check for the files: it reads the contracts, as no plain build or test run does.
-        const check = given ?? context?.check(relativeFiles);
-        if (check === undefined) throw new UsageError(`--check is required: this mutate runs for no backend whose check it could run.\n${usage}`);
+        // Without --check, the backend's own check for the files, which reads the contracts as no plain build or test run
+        // does: the sh line knowledge shows for them, its paths with forward slashes, run in sh from the tree's root on
+        // every system (Git for Windows' sh on Windows, never cmd).
+        const own = given === undefined ? context?.check(relativeFiles.map(file => file.split(sep).join("/")), root) : undefined;
+        if (given === undefined && own === undefined) throw new UsageError(`--check is required: this mutate runs for no backend whose check it could run.\n${usage}`);
+        const ownArgv = own === undefined ? undefined : shArgv(own);
+        if (own !== undefined && ownArgv === undefined) throw new Error("the backend's own check is an sh script, and this Windows has no Git for Windows sh.exe to run it: install Git for Windows, or pass --check with a command of your own.");
+        /** The check as the report and its cache key read it: the command given, or the backend's own line. */
+        const check = given ?? own!;
+        /** How the check runs in a tree: the backend's own line in sh from the tree's root, or the given command in --cwd. */
+        const runCheck = (tree: string, options: Omit<Parameters<typeof runProcess>[1], "cwd">) => ownArgv === undefined
+            ? runProcess(shell(given!), { ...options, cwd: join(tree, within) })
+            : runProcess(ownArgv, { ...options, cwd: tree });
         const texts = new Map<string, string>();
         const all: (Mutant & { file: string })[] = [];
         for (const file of relativeFiles) {
@@ -407,8 +418,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             return { ...process.env, TMPDIR: temporary, TEMP: temporary, TMP: temporary, CARGO_TARGET_DIR: join(scratch, `cargo-${worker}`), PDD_KIT_MUTANT: mutant };
         };
         await freshTree(snapshot, treeOf(1));
-        const cwd = join(treeOf(1), within);
-        const { result: baseline, ms: baselineMs, load } = await measured(async onSpawn => runProcess(shell(check), { cwd, signal, env: await workerEnv(1, ""), onSpawn }));
+        const { result: baseline, ms: baselineMs, load } = await measured(async onSpawn => runCheck(treeOf(1), { signal, env: await workerEnv(1, ""), onSpawn }));
         if (baseline.exit_code !== 0) {
             throw new Error([`the check fails on the unmutated files (exit ${baseline.exit_code ?? "by signal"}), so no mutant can be judged. Fix the check first.`, `$ ${check}`, tail(`${baseline.stdout}${baseline.stderr}`, 4_000)].join("\n"));
         }
@@ -455,7 +465,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
                 await mutated.close();
             }
             try {
-                const result = await runProcess(shell(check), { cwd: join(tree, within), timeoutMs: perMutant, signal: AbortSignal.any([signal, stop]), env: await workerEnv(worker, mutant.id) });
+                const result = await runCheck(tree, { timeoutMs: perMutant, signal: AbortSignal.any([signal, stop]), env: await workerEnv(worker, mutant.id) });
                 return { outcome: outcomeOf(result), cached: false };
             } catch (error) {
                 if (signal.aborted || !stop.aborted) throw error;

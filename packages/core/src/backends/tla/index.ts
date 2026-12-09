@@ -8,6 +8,7 @@ import { tlaLegacyRoot, tlaModuleName, tlaRoot, tlaUnitFolder } from "./unit.ts"
 import { specQualityTools } from "../spec-quality-tools.ts";
 import { sourceTool } from "../source.ts";
 import { tlaSources } from "./sources.ts";
+import { shellQuote } from "../../workflows/lib/processes.ts";
 
 export const tlaLayout = {
   root: tlaRoot,
@@ -30,15 +31,18 @@ const defaultForNoLanguage: readonly LanguageKey[] = [];
 /** Every unit's configurations, wherever its folder is under models/tla, or under verified/tla of the earlier layout. */
 const everyConfig = `${tlaRoot}/*/*.cfg ${tlaLegacyRoot}/*/*.cfg`;
 /**
- * A unit's configurations: those in the unit folder of each of its files that lies in models/tla or verified/tla, such as
- * a spec module a mutation run changes; otherwise those of the folder its name gives, in either place.
+ * A unit's configurations, as shell words whose `*.cfg` the shell expands: those in the unit folder of each of its files
+ * that lies in models/tla or verified/tla, such as a spec module a mutation run changes (a path written with
+ * backslashes, as Windows writes one, too), the folder quoted so the shell reads its name as it is; otherwise those of
+ * the folder its name gives, in either place.
  */
 const unitConfigs = (unit: Pick<Unit, "name" | "files">) => {
   const folders = [...new Set(unit.files.flatMap(file => [tlaRoot, tlaLegacyRoot].flatMap(root => {
-    const folder = file.startsWith(`${root}/`) ? file.slice(root.length + 1).split("/") : [];
+    const path = file.replaceAll("\\", "/");
+    const folder = path.startsWith(`${root}/`) ? path.slice(root.length + 1).split("/") : [];
     return folder.length > 1 ? [`${root}/${folder[0]}`] : [];
   })))];
-  return (folders.length ? folders : [tlaUnitFolder(unit), `${tlaLegacyRoot}/${tlaModuleName(unit.name)}`]).map(folder => `${folder}/*.cfg`).join(" ");
+  return (folders.length ? folders : [tlaUnitFolder(unit), `${tlaLegacyRoot}/${tlaModuleName(unit.name)}`]).map(folder => `${shellQuote(folder)}/*.cfg`).join(" ");
 };
 
 /**

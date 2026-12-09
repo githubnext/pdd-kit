@@ -66,10 +66,13 @@ export interface Translator {
  * says and exit as it does; nothing here judges a result.
  */
 export interface BackendCommands {
-  /** Build or verify the project with the backend's own checker, the way a plan's stubs allow. */
-  check(unit: Unit): Command;
+  /**
+   * Build or verify the project with the backend's own checker, the way a plan's stubs allow. `project` is the project's
+   * root, which a backend that finds the unit's package on disk reads: the working directory when omitted.
+   */
+  check(unit: Unit, project?: string): Command;
   /** The same checker at its strictest: whatever stub, admit or assumption it can refuse, it refuses. */
-  prove(unit: Unit): Command;
+  prove(unit: Unit, project?: string): Command;
   /** Write the shipped source from the formal one, when the backend has to (Pulse through KaRaMeL). */
   extract?(unit: Unit): Command;
 }
@@ -101,8 +104,11 @@ export interface BackendTool {
 
 /** What `pdd-kit tool` tells a backend's tool about the backend it runs for. */
 export interface ToolContext {
-  /** The backend's own check command for a unit of `files`, as one shell line: the one `knowledge <file>` names. */
-  check(files: readonly string[]): string;
+  /**
+   * The backend's own check command for a unit of `files` in the project at `project`, as the sh line, run from the
+   * project's root, that `knowledge <file>` shows for it.
+   */
+  check(files: readonly string[], project: string): string;
 }
 
 /** A command that does decide: it prints what it judged and exits with its verdict, 0 for a pass. */
