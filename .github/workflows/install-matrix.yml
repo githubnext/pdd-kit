@@ -298,13 +298,17 @@ jobs:
           } >> "$GITHUB_ENV"
           if [ "$RUNNER_OS" = Windows ]; then cygpath -w "$BASE/home/.local/bin" >> "$GITHUB_PATH"; else echo "$BASE/home/.local/bin" >> "$GITHUB_PATH"; fi
 
+      # The native module's build output is gone after the install, which keeps the module itself: LemmaScript's Mathlib
+      # files fill the rest of a Linux runner's disk.
       - name: Install PDD Kit from the checkout
         if: runner.os != 'Windows'
         env:
           NO_RUNNER_RUST: ""
           CARGO_HOME: ${{ env.RUNNER_CARGO_HOME }}
           RUSTUP_HOME: ${{ env.RUNNER_RUSTUP_HOME }}
-        run: in-leg bash scripts/install.sh --minimal
+        run: |
+          in-leg bash scripts/install.sh --minimal
+          in-leg rm -rf packages/natives/target
 
       - name: Install PDD Kit from the checkout
         if: runner.os == 'Windows'
@@ -312,7 +316,9 @@ jobs:
           CARGO_HOME: ${{ env.RUNNER_CARGO_HOME }}
           RUSTUP_HOME: ${{ env.RUNNER_RUSTUP_HOME }}
         shell: cmd
-        run: scripts\install.cmd -Minimal
+        run: |
+          call scripts\install.cmd -Minimal || exit /b 1
+          if exist packages\natives\target rmdir /s /q packages\natives\target
 
       - name: install (${{ matrix.backend }})
         run: in-leg node scripts/install-matrix.ts install "$BACKEND" --project "$PROJECT"
