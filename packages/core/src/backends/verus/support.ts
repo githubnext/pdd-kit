@@ -1,7 +1,7 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { normalizeLanguage } from "../../workflows/lib/divergence-probes.ts";
 import { processFailure, runProcess } from "../../workflows/lib/processes.ts";
@@ -11,20 +11,72 @@ import type { Command, Support, Unit } from "../types.ts";
 import { bundledVerus, installedPinnedVerus, useVerus, verusProgram, verusTool } from "./bundle.ts";
 
 /**
+ * Whether `path`, absolute, is `top` or inside it, by `relative`: so `/` and a drive root such as `C:\` hold everything on
+ * them, and a folder whose name starts with `..` is inside.
+ */
+const inside = (top: string, path: string) => {
+  const from = relative(top, path);
+  return from !== ".." && !from.startsWith(`..${sep}`) && !isAbsolute(from);
+};
+
+/**
+ * `path`, absolute, with its folders' links resolved, as far as it exists: a file a plan will create, or a folder not made
+ * yet, keeps the rest of its name. macOS's /tmp and /var are links, and the working folder Node reads is the resolved one.
+ */
+const realPath = (path: string): string => {
+  const rest: string[] = [];
+  let at = path;
+  while (!existsSync(at) && dirname(at) !== at) {
+    rest.unshift(basename(at));
+    at = dirname(at);
+  }
+  return join(realpathSync(at), ...rest);
+};
+
+/**
+ * The project's folder and `file` in it, both absolute: as named, or, when that puts the file outside, with their links
+ * resolved (a project reached through /tmp on macOS, and a file named through /private/tmp). Undefined when the file is
+ * outside the project either way.
+ */
+const inProject = (project: string, file: string): { top: string; path: string } | undefined => {
+  const named = { top: resolve(project), path: resolve(project, file) };
+  if (inside(named.top, named.path)) return named;
+  const real = { top: realPath(named.top), path: realPath(named.path) };
+  return inside(real.top, real.path) ? real : undefined;
+};
+
+/** Why a unit's Rust file can't be placed in a crate: it is outside the project, whose crates are the only ones named. */
+export const outsideProject = (file: string, top: string) => `${file} is outside the project at ${top}, so the crate it's in can't be named: run this in the project's folder, or name a file inside it`;
+
+/**
  * The folder, from the project root, of the crate a unit's Rust is in: the nearest folder at or above its first `.rs` file
  * whose Cargo.toml names a `[package]`, or the project root when there is none, as for a file a plan will create in a crate
- * not made yet. Verus verifies the crate in place, so its commands run there.
+ * not made yet, or for a file outside the project. Verus verifies the crate in place, so its commands run there. The file
+ * may be named from the project root or by its absolute path.
  */
 export function crateFolder(unit: Pick<Unit, "files">, project = process.cwd()): string {
   const file = unit.files.find(entry => entry.endsWith(".rs"));
-  const top = resolve(project);
   if (file === undefined) return ".";
-  for (let at = dirname(resolve(top, file)); at === top || at.startsWith(`${top}${sep}`); at = dirname(at)) {
+  const placed = inProject(project, file);
+  if (placed === undefined) return ".";
+  const { top, path } = placed;
+  for (let at = dirname(path); inside(top, at); at = dirname(at)) {
     const manifest = join(at, "Cargo.toml");
     if (existsSync(manifest) && /^\s*\[package\]\s*$/m.test(readFileSync(manifest, "utf8"))) return relative(top, at).split(sep).join("/") || ".";
     if (at === top) break;
   }
   return ".";
+}
+
+/**
+ * `crateFolder` for a command that runs in the crate, such as the runner commands `pdd-kit tool verus knowledge` prints:
+ * a unit whose Rust is outside the project stops with `outsideProject`'s reason, since no crate of the project holds it,
+ * and the project root isn't its crate.
+ */
+export function commandCrate(unit: Pick<Unit, "files">, project = process.cwd()): string {
+  const file = unit.files.find(entry => entry.endsWith(".rs"));
+  if (file !== undefined && inProject(project, file) === undefined) throw new Error(outsideProject(file, resolve(project)));
+  return crateFolder(unit, project);
 }
 
 /** Plain `cargo build` erases ghost code, so the crate's own build is the code with its annotations erased. */

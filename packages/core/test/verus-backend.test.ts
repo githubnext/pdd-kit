@@ -101,6 +101,7 @@ test("supports() asks the installed Verus about the unit's existing .rs files, w
         const none = await verusSupports(rustUnit({ files }), project, signal());
         assert.ok(!none.ok && /names no Rust source file/.test(none.reasons.join()), files.join());
     }
+    assert.deepEqual(await verusSupports(rustUnit({ files: [join(project, stub)] }), project, signal()), accepted, "a file named by its absolute path is in the same crate");
 });
 
 test("what Verus refuses is whatever the installed Verus says, never a list in pdd-kit: a file it reports nothing for is taken, and each error it reports is a reason", async t => {

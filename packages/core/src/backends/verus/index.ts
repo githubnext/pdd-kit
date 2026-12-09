@@ -7,7 +7,7 @@ import type { Command, ProjectLayout, ProofBackend, ToolPin, Unit } from "../typ
 import { verusBundle, verusBundleHere } from "./bundle.ts";
 import { verusToolsBundle } from "./account.ts";
 import { verusRelease, verusRustPin } from "./release.ts";
-import { crateFolder, pinnedVerus, verusSupports } from "./support.ts";
+import { commandCrate, pinnedVerus, verusSupports } from "./support.ts";
 import { verusTerms } from "./terms.ts";
 import { verusTools } from "./tools.ts";
 import { specModulePaths } from "./account.ts";
@@ -38,7 +38,7 @@ export const verusLayout = {
 const verusChannel = verusRustPin.toolchain.split("-")[0]!;
 
 /** A command run in the crate a unit's Rust is in. */
-const inCrate = (command: Command, unit: Pick<Unit, "files">, project?: string): Command => ({ ...command, cwd: crateFolder(unit, project) });
+const inCrate = (command: Command, unit: Pick<Unit, "files">, project?: string): Command => ({ ...command, cwd: commandCrate(unit, project) });
 
 /**
  * The checker as a plan's stubs allow, run in the crate: `external_body` is accepted. `--fwd-verus-args-to roots` limits
@@ -197,7 +197,7 @@ const pins: readonly ToolPin[] = [
  * with no comment would pass every plan's gate (the fan-out model's planted L3 bug).
  */
 const unitFiles = (unit: Pick<Unit, "files">, project = process.cwd()) => {
-  const crate = resolve(project, crateFolder(unit, project));
+  const crate = resolve(project, commandCrate(unit, project));
   const own = unit.files.filter(file => file.endsWith(".rs")).map(file => relative(crate, resolve(project, file)).split(sep).join("/"));
   return [...new Set([...own, ...specModulePaths])];
 };
