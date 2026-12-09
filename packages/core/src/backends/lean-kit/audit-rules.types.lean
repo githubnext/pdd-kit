@@ -25,9 +25,12 @@ def isStatesPair (keys : Array String) (shapes : Array String) (texts : Array St
   keys.size = 2 ∧ keys.contains "theorem" ∧ keys.contains "def" ∧ shapes[0]! = "string" ∧ shapes[1]! = "string" ∧ (texts[0]!).length > 0 ∧ (texts[1]!).length > 0
 
 def statedTheorem (keys : Array String) (texts : Array String) : String :=
-  if keys[0]! = "theorem" then
-    texts[0]!
+  if keys.size ≠ 2 ∨ texts.size ≠ 2 then
+    ""
   else
-    texts[1]!
+    if keys[0]! = "theorem" then
+      texts[0]!
+    else
+      texts[1]!
 
 end Pure

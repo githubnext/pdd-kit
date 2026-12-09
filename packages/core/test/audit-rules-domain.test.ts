@@ -60,7 +60,7 @@ const record = (keys: string[], shapes: string[], texts: string[]) =>
   keys.length === 13 && fields.every(field => keys.includes(field)) && keys.every((key, k) => fits(key, shapes[k]!, texts[k]!));
 const pair = (keys: string[], shapes: string[], texts: string[]) =>
   keys.length === 2 && keys.includes("theorem") && keys.includes("def") && shapes[0] === "string" && shapes[1] === "string" && texts[0]!.length > 0 && texts[1]!.length > 0;
-const theoremOf = (keys: string[], texts: string[]) => keys[0] === "theorem" ? texts[0] : texts[1];
+const theoremOf = (keys: string[], texts: string[]) => keys.length === 2 && texts.length === 2 ? (keys[0] === "theorem" ? texts[0]! : texts[1]!) : "";
 
 test("the axiom rules keep their contracts in Node on names with astral characters and lone surrogates", () => {
   let checked = 0;
@@ -110,7 +110,7 @@ test("the record rules keep their contracts in Node on texts with astral charact
     const pairTexts = pairKeys.map(() => pick(names));
     const stated = some(names, 2);
     assert.equal(isStatesPair(pairKeys, pairShapes, pairTexts), pair(pairKeys, pairShapes, pairTexts), JSON.stringify({ pairKeys, pairShapes, pairTexts }));
-    if (pairKeys.length >= 2) assert.equal(statedTheorem(pairKeys, pairTexts), theoremOf(pairKeys, pairTexts));
+    assert.equal(statedTheorem(pairKeys, pairTexts), theoremOf(pairKeys, pairTexts), JSON.stringify({ pairKeys, pairTexts }));
     const lineKeys = pick([["module"], ["constants"], ["states"], keys]);
     const lineShapes = lineKeys === keys ? types : [pick(shapes)];
     const lineTexts = lineKeys === keys ? texts : [pick(names)];
@@ -119,7 +119,7 @@ test("the record rules keep their contracts in Node on texts with astral charact
     const one = lineKeys.length === 1;
     const meant = one && lineKeys[0] === "module" && lineShapes[0] === "string" ? "module"
       : one && lineKeys[0] === "constants" && lineShapes[0] === "integer" && !counted ? "count"
-      : one && lineKeys[0] === "states" && pair(pairKeys, pairShapes, pairTexts) && !stated.includes(theoremOf(pairKeys, pairTexts)!) ? "states"
+      : one && lineKeys[0] === "states" && pair(pairKeys, pairShapes, pairTexts) && !stated.includes(theoremOf(pairKeys, pairTexts)) ? "states"
       : record(lineKeys, lineShapes, lineTexts) ? "constant" : "problem";
     assert.equal(kind, meant, JSON.stringify({ lineKeys, lineShapes, lineTexts, pairKeys, pairShapes, pairTexts, counted, stated }));
   }

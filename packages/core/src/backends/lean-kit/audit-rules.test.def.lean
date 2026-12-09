@@ -101,6 +101,11 @@ method spotStatesPairOrder  returns (res : Bool)
   do
     return Pure.spotStatesPairOrder 
 
+method spotStatedTheoremNoPair  returns (res : String)
+  ensures ensures_1: (res = "" : Prop)
+  do
+    return Pure.spotStatedTheoremNoPair 
+
 method spotLineModule  returns (res : String)
   ensures ensures_1: (res = "module" : Prop)
   do

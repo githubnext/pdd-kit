@@ -90,7 +90,7 @@ method isStatesPair (keys : Array String) (shapes : Array String) (texts : Array
     return Pure.isStatesPair keys shapes texts
 
 method statedTheorem (keys : Array String) (texts : Array String) returns (res : String)
-  ensures ensures_1: (res = (if keys[0]! = "theorem" then texts[0]! else texts[1]!) : Prop)
+  ensures ensures_1: (res = (if keys.size = 2 ∧ texts.size = 2 then if keys[0]! = "theorem" then texts[0]! else texts[1]! else "") : Prop)
   do
     return Pure.statedTheorem keys texts
 

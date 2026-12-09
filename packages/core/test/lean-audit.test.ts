@@ -28,6 +28,8 @@ test("audit output that is cut short, garbled, repeated or missing a module is a
   assert.deepEqual(parseLeanAudit(captured, ["Probe", "Mathlib"]).problems, ["Mathlib isn't one of this project's built modules, so the audit didn't read it"]);
   const states = (theorem: string, def: string) => JSON.stringify({ states: { theorem, def } });
   assert.deepEqual(parseLeanAudit([...lines.slice(0, -1), states("Probe.missing.spec", "Probe.missing.spec_triple"), lines.at(-1)!].join("\n"), ["Probe"]).problems, ["the audit says Probe.missing.spec states Probe.missing.spec_triple, but didn't print Probe.missing.spec"]);
+  const twice = [...lines.slice(0, -1), states("Probe.x.spec", "Probe.x.spec_triple"), states("Probe.x.spec", "Probe.y.spec_triple"), lines.at(-1)!].join("\n");
+  assert.match(parseLeanAudit(twice, ["Probe"]).problems.join("\n"), /isn't an audit record/, "a theorem states one def at most, across the lines the reader reads");
 });
 
 test("runLeanAudit reads the audit program's whole output and fails on a nonzero exit", async () => {

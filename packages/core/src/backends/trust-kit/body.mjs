@@ -113,9 +113,11 @@ function isStatesPair(keys, shapes, texts) {
     return keys.length === 2 && keys.includes("theorem") && keys.includes("def") && shapes[0] === "string" && shapes[1] === "string"
         && texts[0].length > 0 && texts[1].length > 0;
 }
-/** The theorem a `states` object names: the text of its `theorem` key, its first key or its second. */
+/** The theorem a `states` object with two keys names: the text of its `theorem` key, its first key or its second; the empty text for any other object. */
 function statedTheorem(keys, texts) {
-    //@ ensures \result === (keys[0] === "theorem" ? texts[0] : texts[1])
+    //@ ensures \result === (keys.length === 2 && texts.length === 2 ? (keys[0] === "theorem" ? texts[0] : texts[1]) : "")
+    if (keys.length !== 2 || texts.length !== 2)
+        return "";
     return keys[0] === "theorem" ? texts[0] : texts[1];
 }
 /**

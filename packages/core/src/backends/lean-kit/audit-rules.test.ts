@@ -267,6 +267,19 @@ export function refuteStatesPairOrder(): string {
   return statedTheorem(["def", "theorem"], ["P.f.spec_triple", "P.f.spec"]);
 }
 
+// pdd_spot: an object that isn't a pair names no theorem: the empty text.
+//@ ensures \result === ""
+export function spotStatedTheoremNoPair(): string {
+  return statedTheorem(["theorem"], ["P.f.spec"]);
+}
+
+// pdd_refute: one_key_names_its_theorem
+//@ skip
+//@ ensures \result === "P.f.spec"
+export function refuteStatedTheoremNoPair(): string {
+  return statedTheorem(["theorem"], ["P.f.spec"]);
+}
+
 // pdd_spot: a line naming one module is a module line.
 //@ ensures \result === "module"
 export function spotLineModule(): string {
@@ -325,6 +338,7 @@ test("spotRecordWhole", () => assert.equal(spotRecordWhole(), true));
 test("spotRecordMissingAxioms", () => assert.equal(spotRecordMissingAxioms(), false));
 test("spotRecordAxiomsNotStrings", () => assert.equal(spotRecordAxiomsNotStrings(), false));
 test("spotStatesPairOrder", () => assert.equal(spotStatesPairOrder(), true));
+test("spotStatedTheoremNoPair", () => assert.equal(spotStatedTheoremNoPair(), ""));
 test("spotLineModule", () => assert.equal(spotLineModule(), "module"));
 test("spotLineSecondCount", () => assert.equal(spotLineSecondCount(), "problem"));
 test("spotLineStatedTwice", () => assert.equal(spotLineStatedTwice(), "problem"));
@@ -350,3 +364,4 @@ test("refuteStatesPairOrder is P.f.spec in node", () => assert.equal(refuteState
 test("refuteLineModule is module in node", () => assert.equal(refuteLineModule(), "module"));
 test("refuteLineSecondCount is problem in node", () => assert.equal(refuteLineSecondCount(), "problem"));
 test("refuteLineStatedTwice is problem in node", () => assert.equal(refuteLineStatedTwice(), "problem"));
+test("refuteStatedTheoremNoPair is empty in node", () => assert.equal(refuteStatedTheoremNoPair(), ""));

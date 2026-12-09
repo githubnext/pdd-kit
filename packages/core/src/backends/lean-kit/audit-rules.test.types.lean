@@ -32,7 +32,7 @@ opaque isStatesPair (keys : Array String) (shapes : Array String) (texts : Array
 @[grind] axiom isStatesPair_spec (keys : Array String) (shapes : Array String) (texts : Array String) : (keys.size = shapes.size ∧ keys.size = texts.size) → (isStatesPair keys shapes texts ↔ keys.size = 2 ∧ keys.contains "theorem" ∧ keys.contains "def" ∧ shapes[0]! = "string" ∧ shapes[1]! = "string" ∧ (texts[0]!).length > 0 ∧ (texts[1]!).length > 0)
 
 opaque statedTheorem (keys : Array String) (texts : Array String) : String
-@[grind] axiom statedTheorem_spec (keys : Array String) (texts : Array String) : (statedTheorem keys texts = (if keys[0]! = "theorem" then texts[0]! else texts[1]!))
+@[grind] axiom statedTheorem_spec (keys : Array String) (texts : Array String) : (statedTheorem keys texts = (if keys.size = 2 ∧ texts.size = 2 then if keys[0]! = "theorem" then texts[0]! else texts[1]! else ""))
 
 opaque auditLineKind (keys : Array String) (shapes : Array String) (texts : Array String) (pairKeys : Array String) (pairShapes : Array String) (pairTexts : Array String) (counted : Bool) (stated : Array String) : String
 @[grind] axiom auditLineKind_spec (keys : Array String) (shapes : Array String) (texts : Array String) (pairKeys : Array String) (pairShapes : Array String) (pairTexts : Array String) (counted : Bool) (stated : Array String) : (keys.size = shapes.size ∧ keys.size = texts.size ∧ pairKeys.size = pairShapes.size ∧ pairKeys.size = pairTexts.size) → (auditLineKind keys shapes texts pairKeys pairShapes pairTexts counted stated = "module" ↔ keys.size = 1 ∧ keys[0]! = "module" ∧ shapes[0]! = "string") ∧ (auditLineKind keys shapes texts pairKeys pairShapes pairTexts counted stated = "count" ↔ keys.size = 1 ∧ keys[0]! = "constants" ∧ shapes[0]! = "integer" ∧ ¬(counted)) ∧ (auditLineKind keys shapes texts pairKeys pairShapes pairTexts counted stated = "states" ↔ keys.size = 1 ∧ keys[0]! = "states" ∧ isStatesPair pairKeys pairShapes pairTexts ∧ ¬(stated.contains (statedTheorem pairKeys pairTexts))) ∧ (auditLineKind keys shapes texts pairKeys pairShapes pairTexts counted stated = "constant" ↔ keys.size = 13 ∧ keys.contains "name" ∧ keys.contains "user_name" ∧ keys.contains "module" ∧ keys.contains "kind" ∧ keys.contains "declared" ∧ keys.contains "levels" ∧ keys.contains "type" ∧ keys.contains "value" ∧ keys.contains "type_uses" ∧ keys.contains "value_uses" ∧ keys.contains "extern" ∧ keys.contains "implemented_by" ∧ keys.contains "axioms" ∧ (∀ k : Nat, k < keys.size → fieldFits keys[k]! shapes[k]! texts[k]!)) ∧ (auditLineKind keys shapes texts pairKeys pairShapes pairTexts counted stated = "module" ∨ auditLineKind keys shapes texts pairKeys pairShapes pairTexts counted stated = "count" ∨ auditLineKind keys shapes texts pairKeys pairShapes pairTexts counted stated = "states" ∨ auditLineKind keys shapes texts pairKeys pairShapes pairTexts counted stated = "constant" ∨ auditLineKind keys shapes texts pairKeys pairShapes pairTexts counted stated = "problem")
@@ -95,6 +95,9 @@ def spotRecordAxiomsNotStrings  : Bool :=
 
 def spotStatesPairOrder  : Bool :=
   isStatesPair #["def", "theorem"] #["string", "string"] #["P.f.spec_triple", "P.f.spec"] ∧ statedTheorem #["def", "theorem"] #["P.f.spec_triple", "P.f.spec"] = "P.f.spec"
+
+def spotStatedTheoremNoPair  : String :=
+  statedTheorem #["theorem"] #["P.f.spec"]
 
 def spotLineModule  : String :=
   auditLineKind #["module"] #["string"] #["P"] #[] #[] #[] false #[]
