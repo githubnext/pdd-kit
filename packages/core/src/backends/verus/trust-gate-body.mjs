@@ -1589,12 +1589,14 @@ const itemHead = /^(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:const|async|unsafe|safe|def
  * Where a linking attribute of masked Rust `code` stands: the linking attribute's name, the item it is on (one written
  * after it, or for an inner one the function or module it is written in, from its `pub` or qualifiers on, so that the
  * attributes before it are read), the inline modules around that item,
- * outermost first, whether the attribute holds a macro's `$` (`unread`), and whether the attribute, the item or one of
- * those modules is `guarded`. `item` is undefined when the item isn't one a module holds directly, by name: one in a
+ * outermost first, whether the attribute holds a macro's `$` (`unread`), whether it is in a `macro_rules!` body
+ * (`inMacro`), a template no build applies until the macro is used, and whether the attribute, the item or one of those
+ * modules is `guarded`. `item` is undefined when the item isn't one a module holds directly, by name: one in a
  * function's body or an impl, or none.
  */
 function linkingPlaces(code) {
     const mods = inlineModules(code);
+    const macros = macroBodies(code);
     return attributes(code).flatMap(attribute => {
         const plain = plainAttribute(attribute.inner);
         const name = linkingName.exec(plain)?.[1];
@@ -1618,7 +1620,7 @@ function linkingPlaces(code) {
         if (around >= 0 && !mods.some(mod => mod.open === around))
             item = undefined;
         const own = attributesBefore(code, itemAt).map(entry => entry.inner);
-        return [{ name, at: attribute.start, item, modules: inside.map(mod => mod.name), unread: plain.includes("$"), guarded: guarded([attribute.inner, ...own, ...inside.flatMap(mod => attributesBefore(code, mod.at).map(entry => entry.inner))]) }];
+        return [{ name, at: attribute.start, item, modules: inside.map(mod => mod.name), unread: plain.includes("$"), inMacro: macros.some(body => body.open < attribute.start && attribute.start < body.close), guarded: guarded([attribute.inner, ...own, ...inside.flatMap(mod => attributesBefore(code, mod.at).map(entry => entry.inner))]) }];
     });
 }
 /**
@@ -1665,9 +1667,11 @@ function moduleFiles(sources, roots) {
  * The linking attributes of a glue binary's build that no TRUSTED linking attribute of its sources stands for, each as a
  * reason. `expanded` is the masked Rust code of the build's expansion, and `roots` its crate's root files. Each linking
  * attribute the build holds is matched, one to one, with a TRUSTED one of the sources by the attribute's name, the
- * modules around its item and the item's name; one that a macro wrote, one on no item a module holds directly, and one
- * whose only match is a source site a `cfg` (other than `cfg(not(verus_keep_ghost))`) can leave out of the build, so that
- * whether the build holds that site can't be told, each stands unmatched.
+ * modules around its item and the item's name. A `macro_rules!` body is a template on both sides: the expansion keeps
+ * the definition, and what each use wrote stands where the use is; a TRUSTED attribute in one stands for none, since
+ * where and how often the macro is used isn't told here. One that a macro wrote, one on no item a module holds
+ * directly, and one whose only match is a site that may be missing from the build or moved in it (see guarded) each
+ * stands unmatched.
  */
 function unmatchedLinking(expanded, sources, roots) {
     const files = moduleFiles(sources, roots);
@@ -1678,7 +1682,7 @@ function unmatchedLinking(expanded, sources, roots) {
         if (file === undefined)
             continue;
         for (const place of linkingPlaces(source.code)) {
-            if (place.item === undefined || place.unread)
+            if (place.item === undefined || place.unread || place.inMacro)
                 continue;
             const line = itemLine(source, lineOf(source.code, place.at));
             if (!trustedBetween(source, blockTop(source, line), line).length)
@@ -1692,6 +1696,9 @@ function unmatchedLinking(expanded, sources, roots) {
     }
     const reasons = [];
     for (const place of linkingPlaces(expanded)) {
+        // A macro_rules! definition stays in the expansion; what each use of it wrote stands where the use is.
+        if (place.inMacro)
+            continue;
         if (place.item === undefined) {
             reasons.push(`#[${place.name}] at line ${lineOf(expanded, place.at)} of what it builds stands on no item a module holds directly, so which TRUSTED attribute stands for it can't be told`);
             continue;

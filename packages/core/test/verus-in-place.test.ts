@@ -618,6 +618,13 @@ test("a glue binary's every linking attribute is matched with its own TRUSTED si
             "    // TRUSTED: never built; its cfg sits before its pub.",
             "    #![no_mangle]",
             "}",
+            "macro_rules! hooked {",
+            "    () => {",
+            "        // TRUSTED: a template; where and how often it is used isn't told.",
+            "        #[no_mangle]",
+            "        pub extern \"C\" fn from_macro() {}",
+            "    };",
+            "}",
             "",
         ],
         "public_routed.rs": ["// TRUSTED: rustc reads public_routed from elsewhere.rs, never this file.", "#[no_mangle]", "pub extern \"C\" fn public_routed_hook() {}", ""],
@@ -679,6 +686,10 @@ test("a glue binary's every linking attribute is matched with its own TRUSTED si
     assert.deepEqual(built("pub extern \"C\" fn dropped_inside() {", "    #![no_mangle]", "}"), [
         `#[no_mangle] on dropped_inside, whose TRUSTED attribute at ${join(dir, "main.rs")}:48 a cfg can leave out of the build, so it can't be told to be the one the build holds`,
     ], "an inner attribute's item's cfg is read before its pub");
+    assert.deepEqual(built("macro_rules! unused { ($name:ident) => { #[used] static $name: u8 = 0; }; }"), [], "a macro_rules! definition the expansion keeps builds nothing");
+    assert.deepEqual(built("#[no_mangle]", "pub extern \"C\" fn from_macro() {}"), [
+        "#[no_mangle] on from_macro, which no TRUSTED attribute of the sources is on (a macro may have written it: write it by hand, with its comment)",
+    ], "a TRUSTED attribute in a macro_rules! body stands for nothing a use of it wrote");
     assert.deepEqual(built("pub struct S;", "impl S {", "    #[no_mangle]", "    pub extern \"C\" fn method() {}", "}"), [
         "#[no_mangle] at line 3 of what it builds stands on no item a module holds directly, so which TRUSTED attribute stands for it can't be told",
     ], "one on an impl's method can't be placed");
