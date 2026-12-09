@@ -126,6 +126,11 @@ method tagOf (line : String) returns (res : TagReading)
   do
     return Pure.tagOf line
 
+method tagRead (ok : Bool) (name : String) (names : Array String) (values : Array String) (selfClosing : Bool) (rest : String) returns (res : TagReading)
+  ensures ensures_1: (res = Pure.tagRead ok name names values selfClosing rest : Prop)
+  do
+    return Pure.tagRead ok name names values selfClosing rest
+
 method readTag (line : String) returns (res : TagReading)
   ensures ensures_1: (res = Pure.tagOf line : Prop)
   do
@@ -142,74 +147,78 @@ method readTag (line : String) returns (res : TagReading)
     let name := JSString.slice line (s + 1) «at»
     let mut names : Array String := #[]
     let mut values : Array String := #[]
-    let _t13 ← noTag 
-    let mut result : TagReading := _t13
+    let mut ok : Bool := false
+    let mut selfClosing : Bool := false
+    let mut restFrom : Nat := 0
     let mut done : Bool := false
     while «at» < line.length
-      invariant invariant_1: (done → result = Pure.tagOf line : Prop)
+      invariant invariant_1: (done → Pure.tagRead ok name names values selfClosing (JSString.slice line restFrom line.length) = Pure.tagOf line : Prop)
       invariant invariant_2: (¬(done) → Pure.attributesFrom line «at» name names values = Pure.tagOf line : Prop)
       invariant invariant_3: (done → «at» = line.length : Prop)
+      invariant invariant_4: (¬(done) → ¬(ok) ∧ ¬(selfClosing) : Prop)
       decreasing line.length - «at»
     do
-      let _t14 ← runFrom line «at» 3
-      let spaces := _t14
+      let _t13 ← runFrom line «at» 3
+      let spaces := _t13
       let p := «at» + spaces.n
       if JSString.slice line p (p + 2) = "/>" then
-        result := { ok := true, name := name, names := names, values := values, selfClosing := true, rest := JSString.slice line (p + 2) line.length }
+        ok := true
+        selfClosing := true
+        restFrom := p + 2
         done := true
         «at» := line.length
       else if JSString.slice line p (p + 1) = ">" then
-        result := { ok := true, name := name, names := names, values := values, selfClosing := false, rest := JSString.slice line (p + 1) line.length }
+        ok := true
+        restFrom := p + 1
         done := true
         «at» := line.length
       else
-        let _t15 ← inClass (JSString.slice line p (p + 1)) 5
-        if !(_t15) then
-          result ← noTag 
+        let _t14 ← inClass (JSString.slice line p (p + 1)) 5
+        if !(_t14) then
           done := true
           «at» := line.length
         else
-          let _t16 ← runFrom line (p + 1) 6
-          let nameTail := _t16
+          let _t15 ← runFrom line (p + 1) 6
+          let nameTail := _t15
           let e := p + 1 + nameTail.n
           let attrName := JSString.slice line p e
-          let _t17 ← runFrom line e 3
-          let gap := _t17
+          let _t16 ← runFrom line e 3
+          let gap := _t16
           let q := e + gap.n
           if JSString.slice line q (q + 1) ≠ "=" then
-            names := names ++ #[attrName]
-            values := values ++ #[""]
+            names := Array.push names attrName
+            values := Array.push values ""
             «at» := q
           else
-            let _t18 ← runFrom line (q + 1) 3
-            let afterEquals := _t18
+            let _t17 ← runFrom line (q + 1) 3
+            let afterEquals := _t17
             let v := q + 1 + afterEquals.n
             let quote := JSString.slice line v (v + 1)
             if quote = "\"" || quote = "'" then
-              let _t19 ← quotedRunAt line v
-              let inside := _t19
+              let _t18 ← quotedRunAt line v
+              let inside := _t18
               let close := v + 1 + inside.n
               if close ≥ line.length then
-                result ← noTag 
                 done := true
                 «at» := line.length
               else
-                let _t20 ← decodeEntities (JSString.slice line (v + 1) close)
-                let value := _t20
-                names := names ++ #[attrName]
-                values := values ++ #[value]
+                let _t19 ← decodeEntities (JSString.slice line (v + 1) close)
+                let value := _t19
+                names := Array.push names attrName
+                values := Array.push values value
                 «at» := close + 1
             else
-              let _t21 ← runFrom line v 7
-              let unquoted := _t21
+              let _t20 ← runFrom line v 7
+              let unquoted := _t20
               let u := v + unquoted.n
-              let _t22 ← decodeEntities (JSString.slice line v u)
-              let value := _t22
-              names := names ++ #[attrName]
-              values := values ++ #[value]
+              let _t21 ← decodeEntities (JSString.slice line v u)
+              let value := _t21
+              names := Array.push names attrName
+              values := Array.push values value
               «at» := u
     if done then
-      return result
+      let _t22 ← tagRead ok name names values selfClosing (JSString.slice line restFrom line.length)
+      return _t22
     let _t23 ← noTag 
     return _t23
 

@@ -12,9 +12,12 @@ import { openingTag, type OpeningTag } from "../src/plans/plan-outline.ts";
 // character for an unpaired surrogate, so lines with lone surrogates are checked here directly: each loop gives what its
 // reader gives, as its contract states. The numbers are positions in a line, which no precision limit reaches.
 
-/** The pieces the generated lines are made of: each character class the readers test, and each kind of reference. */
+/**
+ * The pieces the generated lines are made of: each character class the readers test, each kind of reference, spaces
+ * JavaScript's `\s` reads and two it doesn't (U+0085 and U+180E), astral characters and lone surrogates.
+ */
 const pieces = [
-  "<", ">", "/>", "/", "=", "\"", "'", " ", "\t", "\u00a0", "\u3000", "a", "Z", "0", "_", "-", ":", ".", "&", "#", "x",
+  "<", ">", "/>", "/", "=", "\"", "'", " ", "\t", "\u00a0", "\u3000", "\u2028", "\ufeff", "\u0085", "\u180e", "a", "Z", "0", "_", "-", ":", ".", "&", "#", "x",
   "X", ";", "amp", "LT", "quot", "nbsp", "copy", "AmP", "QuOt", "APOS", "Gt", "nBsP", "#x41", "#X1F600", "#66", "details", "summary", "\u{1F600}", "\uD800",
   "\uDC00", "\uDC00\uD800",
 ];
@@ -130,4 +133,11 @@ test("a numeric reference past U+10FFFF throws a RangeError, as decoding always 
     assert.throws(() => regexDecode(text), RangeError);
   }
   assert.equal(decodeEntities("&#x10FFFF;&#1114111;"), "\u{10FFFF}\u{10FFFF}");
+});
+
+test("plan check's readers are loops, so a line of a million characters reads without a deep stack", () => {
+  const long = "&amp;".repeat(200000);
+  assert.equal(decodeEntities(long), "&".repeat(200000));
+  const tag = readTag(`<details ${"a ".repeat(500000)}>`);
+  assert.equal(tag.ok && tag.names.length, 500000);
 });

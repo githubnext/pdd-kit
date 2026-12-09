@@ -71,6 +71,9 @@ prove_correct attributesFrom by
 prove_correct tagOf by
   velvet_vcgen [tagOf] with finish
 
+prove_correct tagRead by
+  velvet_vcgen [tagRead] with finish
+
 prove_correct readTag by
   velvet_vcgen [readTag] with (expose_names; try finish)
   all_goals subst_vars
@@ -81,7 +84,7 @@ prove_correct readTag by
        intro _
        rw [← invariant_2 hnd]
        conv => rhs; rw [Pure.attributesFrom]
-       simp_all; done)
+       simp_all [Pure.tagRead]; done)
     | (rw [← invariant_2 (by assumption), Pure.attributesFrom]; simp_all)
     | (have hnd : ¬ done = true := fun h => by have := invariant_3 h; omega
        intro _

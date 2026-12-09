@@ -269,9 +269,19 @@ export function tagOf(line: string): TagReading {
   return attributesFrom(line, e, line.slice(s + 1, e), [], []);
 }
 
+/** The reading of tag `name` with the attributes `names` and `values`, when `ok`; the reading of no tag otherwise. */
+//@ pure
+export function tagRead(ok: boolean, name: string, names: string[], values: string[], selfClosing: boolean, rest: string): TagReading {
+  // Note: a call is the reading itself, which the tag loop relies on.
+  //@ ensures \result === tagRead(ok, name, names, values, selfClosing, rest)
+  if (!ok) return noTag();
+  return { ok: true, name: name, names: names, values: values, selfClosing: selfClosing, rest: rest };
+}
+
 /** The tag `line` opens with, as a loop. */
 export function readTag(line: string): TagReading {
   //@ type at nat
+  //@ type restFrom nat
   // A line's tag is read only when it closes on that line, and a quoted value keeps every character up to its closing quote
   //@ ensures \result === tagOf(line)
   const leading = runFrom(line, 0, 3);
@@ -280,27 +290,32 @@ export function readTag(line: string): TagReading {
   const nameRun = runFrom(line, s + 2, 4);
   let at = s + 2 + nameRun.n;
   const name = line.slice(s + 1, at);
-  let names: string[] = [];
-  let values: string[] = [];
-  let result = noTag();
+  const names: string[] = [];
+  const values: string[] = [];
+  let ok = false;
+  let selfClosing = false;
+  let restFrom = 0;
   let done = false;
   while (at < line.length) {
-    //@ invariant done ==> result === tagOf(line)
+    //@ invariant done ==> tagRead(ok, name, names, values, selfClosing, line.slice(restFrom, line.length)) === tagOf(line)
     //@ invariant !done ==> attributesFrom(line, at, name, names, values) === tagOf(line)
     //@ invariant done ==> at === line.length
+    //@ invariant !done ==> !ok && !selfClosing
     //@ decreases line.length - at
     const spaces = runFrom(line, at, 3);
     const p = at + spaces.n;
     if (line.slice(p, p + 2) === "/>") {
-      result = { ok: true, name: name, names: names, values: values, selfClosing: true, rest: line.slice(p + 2, line.length) };
+      ok = true;
+      selfClosing = true;
+      restFrom = p + 2;
       done = true;
       at = line.length;
     } else if (line.slice(p, p + 1) === ">") {
-      result = { ok: true, name: name, names: names, values: values, selfClosing: false, rest: line.slice(p + 1, line.length) };
+      ok = true;
+      restFrom = p + 1;
       done = true;
       at = line.length;
     } else if (!inClass(line.slice(p, p + 1), 5)) {
-      result = noTag();
       done = true;
       at = line.length;
     } else {
@@ -310,8 +325,8 @@ export function readTag(line: string): TagReading {
       const gap = runFrom(line, e, 3);
       const q = e + gap.n;
       if (line.slice(q, q + 1) !== "=") {
-        names = names.concat([attrName]);
-        values = values.concat([""]);
+        names.push(attrName);
+        values.push("");
         at = q;
       } else {
         const afterEquals = runFrom(line, q + 1, 3);
@@ -321,27 +336,26 @@ export function readTag(line: string): TagReading {
           const inside = quotedRunAt(line, v);
           const close = v + 1 + inside.n;
           if (close >= line.length) {
-            result = noTag();
             done = true;
             at = line.length;
           } else {
             const value = decodeEntities(line.slice(v + 1, close));
-            names = names.concat([attrName]);
-            values = values.concat([value]);
+            names.push(attrName);
+            values.push(value);
             at = close + 1;
           }
         } else {
           const unquoted = runFrom(line, v, 7);
           const u = v + unquoted.n;
           const value = decodeEntities(line.slice(v, u));
-          names = names.concat([attrName]);
-          values = values.concat([value]);
+          names.push(attrName);
+          values.push(value);
           at = u;
         }
       }
     }
   }
-  if (done) return result;
+  if (done) return tagRead(ok, name, names, values, selfClosing, line.slice(restFrom, line.length));
   return noTag();
 }
 

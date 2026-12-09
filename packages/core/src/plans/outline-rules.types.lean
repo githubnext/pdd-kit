@@ -193,4 +193,10 @@ def tagOf (line : String) : TagReading :=
     let e := s + 2 + (classRun line (s + 2) 4).n
     attributesFrom line e (JSString.slice line (s + 1) e) #[] #[]
 
+def tagRead (ok : Bool) (name : String) (names : Array String) (values : Array String) (selfClosing : Bool) (rest : String) : TagReading :=
+  if ¬(ok) then
+    noTag 
+  else
+    { ok := true, name := name, names := names, values := values, selfClosing := selfClosing, rest := rest }
+
 end Pure
