@@ -38,8 +38,8 @@ export function pinnedRustupInit(platform: string = process.platform, arch: stri
  * system's own (`command -p`, and Windows' own curl under Git for Windows), never one PATH names, and curl reads no
  * configuration file but the address it is given on its standard input, so no program's arguments ever hold it.
  * RUSTUP_UPDATE_ROOT names a mirror in static.rust-lang.org/rustup's layout, as it does for rustup's own install script,
- * which the checksum holds to as well: an https:// or file:// address with no user or password and no control
- * character, or they stop before curl starts. In a GitHub Actions job, the folder rustup
+ * which the checksum holds to as well: an https:// address that names a host, or a file:// one, with no user or
+ * password and no control character, or they stop before curl starts. In a GitHub Actions job, the folder rustup
  * installs to is added to the job's later steps' PATH (GITHUB_PATH), as a Windows path on Windows, where
  * `--no-modify-path` leaves it off.
  */
@@ -55,8 +55,12 @@ export function rustupInstallLines(needs: "rustup" | "cargo", defaultToolchain: 
     'root="${RUSTUP_UPDATE_ROOT:-https://static.rust-lang.org/rustup}"',
     `case "$root" in https://* | file://*) ;; *) echo "RUSTUP_UPDATE_ROOT isn't an https:// or file:// address, so nothing was installed" >&2; exit 1 ;; esac`,
     `case "$root" in *[[:cntrl:]]*) echo "RUSTUP_UPDATE_ROOT holds a control character, so nothing was installed" >&2; exit 1 ;; esac`,
+    // A query the mirror needs, such as a token, goes after the file's path; the address before it names the host.
+    `case "$root" in *'?'*) query="?\${root#*'?'}"; root="\${root%%'?'*}" ;; *) query= ;; esac`,
     'authority="${root#*://}"',
-    `case "\${authority%%/*}" in *@*) echo "RUSTUP_UPDATE_ROOT names a user or password, so nothing was installed: name a mirror that needs none" >&2; exit 1 ;; esac`,
+    'authority="${authority%%/*}"',
+    `case "$authority" in *@*) echo "RUSTUP_UPDATE_ROOT names a user or password, so nothing was installed: name a mirror that needs none" >&2; exit 1 ;; esac`,
+    `case "$root" in https://*) [ -n "$authority" ] || { echo "RUSTUP_UPDATE_ROOT names no host after https://, so nothing was installed" >&2; exit 1; } ;; esac`,
     'system="$(command -p uname -s)-$(command -p uname -m)"',
     `case "$system" in ${inits.join(" ")} *) echo "pdd-kit pins no rustup-init of rustup $version for this machine ($system), so nothing was installed: install rustup, then run this again" >&2; exit 1 ;; esac`,
     // Git for Windows' own folders hold no curl: Windows' is the system's own there.
@@ -66,8 +70,6 @@ export function rustupInstallLines(needs: "rustup" | "cargo", defaultToolchain: 
     'init="$work/rustup-init$exe"',
     // The address goes to curl on its standard input, as its configuration, quoted as curl's configuration quotes a value,
     // so no program's arguments ever hold any part of it.
-    // A query the mirror needs, such as a token, goes after the file's path.
-    `case "$root" in *'?'*) query="?\${root#*'?'}"; root="\${root%%'?'*}" ;; *) query= ;; esac`,
     `url="$(printf '%s' "$root/archive/$version/$triple/rustup-init$exe$query" | command -p sed -e 's/[\\\\"]/\\\\&/g')"`,
     `printf 'url = "%s"\\n' "$url" | "$curl" --disable --config - --proto '=https,file' --tlsv1.2 -sSfL -o "$init"`,
     'sum="$(command -p sha256sum "$init" 2>/dev/null || command -p shasum -a 256 "$init")"',

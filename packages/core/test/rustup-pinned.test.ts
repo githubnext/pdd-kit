@@ -49,7 +49,7 @@ function install(pin: RustupInitPin, extra: Record<string, string> = {}) {
 const standInSha256 = createHash("sha256").update(standIn).digest("hex");
 const onlyHere = (sha256: string): RustupInitPin => ({ version: "9.9.9", init: { [`${process.platform}-${process.arch}`]: { triple: here?.triple ?? "", sha256 } } });
 
-test("rustup-init is pinned for six platforms, each by its target triple and the SHA-256 its release lists, as the pool images pin it", () => {
+test("rustup-init is pinned for six platforms, each by its target triple and the SHA-256 its release lists, the same as rustupPin's own Linux and Windows entries", () => {
   assert.deepEqual(Object.fromEntries(Object.entries(rustupPin.init).map(([platform, init]) => [platform, init.triple])), {
     "linux-x64": "x86_64-unknown-linux-gnu",
     "linux-arm64": "aarch64-unknown-linux-gnu",
@@ -59,8 +59,8 @@ test("rustup-init is pinned for six platforms, each by its target triple and the
     "win32-arm64": "aarch64-pc-windows-msvc",
   });
   assert.equal(rustupPin.init["linux-x64"].sha256, "b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55");
-  assert.equal(rustupPin.init["linux-x64"].sha256, rustupPin.sha256, "the Linux pool image's rustup-init is the one pdd-kit installs");
-  assert.equal(rustupPin.init["win32-x64"].sha256, rustupPin.windows.sha256, "the Windows pool image's rustup-init is the one pdd-kit installs");
+  assert.equal(rustupPin.init["linux-x64"].sha256, rustupPin.sha256, "rustupPin's Linux rustup-init is the one pdd-kit installs");
+  assert.equal(rustupPin.init["win32-x64"].sha256, rustupPin.windows.sha256, "rustupPin's Windows rustup-init is the one pdd-kit installs");
   assert.equal(pinnedRustupInit("freebsd", "x64"), undefined);
   const lines = rustupInstallLines("rustup", "none").join("\n");
   for (const init of Object.values(rustupPin.init)) assert.ok(lines.includes(`triple=${init.triple} pinned=${init.sha256} ;;`), init.triple);
@@ -122,14 +122,14 @@ test("a mirror with a user or password is refused before anything runs, so no pr
   assert.equal(ran, undefined);
 });
 
-test("a mirror with a token in its path or query still installs, and no program's arguments hold any part of its address, as strace sees every one", { skip: skipInstall }, () => {
+test("a mirror with a token in its path or query still installs, an @ in the query included, and no program's arguments hold any part of its address, as strace sees every one", { skip: skipInstall }, () => {
   const root = mkdtempSync(join(tmpdir(), "pdd-kit-rustup-tokens-"));
   try {
     const mirror = join(root, "pdd-kit-path-token");
     const folder = join(mirror, "archive", "9.9.9", here!.triple);
     mkdirSync(folder, { recursive: true });
     writeFileSync(join(folder, "rustup-init"), standIn);
-    const address = `${pathToFileURL(mirror).href}?token=pdd-kit-query-token`;
+    const address = `${pathToFileURL(mirror).href}?token=pdd-kit-query-token&from=ci@example`;
     const env = { PATH: "/nonexistent:/usr/bin:/bin", HOME: root, MARK: join(root, "ran"), RUSTUP_UPDATE_ROOT: address };
     const lines = rustupInstallLines("rustup", "none", onlyHere(standInSha256)).join("\n");
     const strace = existsSync("/usr/bin/strace");
@@ -149,8 +149,13 @@ test("a mirror with a token in its path or query still installs, and no program'
   }
 });
 
-test("a mirror address that isn't https:// or file://, or holds a control character, is refused before curl starts", { skip: skipInstall }, () => {
-  for (const [address, message] of [["http://mirror.invalid/rustup", "RUSTUP_UPDATE_ROOT isn't an https:// or file:// address, so nothing was installed"], ["https://mirror.invalid/rust\nup", "RUSTUP_UPDATE_ROOT holds a control character, so nothing was installed"]] as const) {
+test("a mirror address that isn't https:// or file://, names no host after https://, holds a control character or a user is refused before curl starts", { skip: skipInstall }, () => {
+  for (const [address, message] of [
+    ["http://mirror.invalid/rustup", "RUSTUP_UPDATE_ROOT isn't an https:// or file:// address, so nothing was installed"],
+    ["https://mirror.invalid/rust\nup", "RUSTUP_UPDATE_ROOT holds a control character, so nothing was installed"],
+    ["https:///mirror.invalid/rustup", "RUSTUP_UPDATE_ROOT names no host after https://, so nothing was installed"],
+    ["https://user@mirror.invalid?token=x", "RUSTUP_UPDATE_ROOT names a user or password, so nothing was installed: name a mirror that needs none"],
+  ] as const) {
     const { code, stderr, ran } = install(onlyHere(standInSha256), { RUSTUP_UPDATE_ROOT: address });
     assert.equal(code, 1, address);
     assert.equal(stderr.trim(), message);
