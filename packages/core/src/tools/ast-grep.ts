@@ -119,14 +119,24 @@ export function textOfBytes(text: string | Uint8Array, start: ByteOffset, end?: 
 /** The offset `count` bytes after `offset`. */
 export const bytesLater = (offset: ByteOffset, count: number) => offset + BigInt(count) as ByteOffset;
 
+/** How many of a file's bytes `blankBytes` hands `blankedBytes` at once, so a large file never becomes one array of numbers. */
+const blankChunkBytes = 1 << 20;
+
 /**
  * `text` with each byte range of `ranges` made spaces, its line breaks kept, read over its UTF-8 bytes: every other
  * byte stays where it was, so offsets the native search gave for `text` hold for the result too.
  */
 export function blankBytes(text: string, ranges: readonly (readonly [ByteOffset, ByteOffset])[]): string {
-  const bytes = [...Buffer.from(text, "utf8")];
-  const blanked = blankedBytes(bytes, ranges.map(([start, end]) => ({ start: Number(start), end: Number(end) })));
-  return Buffer.from(blanked).toString("utf8");
+  const bytes = Buffer.from(text, "utf8");
+  const spans = ranges.map(([start, end]) => ({ start: Number(start), end: Number(end) }));
+  for (let base = 0; base < bytes.length; base += blankChunkBytes) {
+    const chunk = bytes.subarray(base, base + blankChunkBytes);
+    // The ranges that reach into the chunk, moved to its offsets, so a byte is inside one exactly when it was in the file.
+    const inside = spans.filter(span => span.start < base + chunk.length && span.end > base)
+      .map(span => ({ start: span.start - base, end: span.end - base }));
+    if (inside.length > 0) chunk.set(blankedBytes([...chunk], inside));
+  }
+  return bytes.toString("utf8");
 }
 
 interface NativeAstGrepMatch {

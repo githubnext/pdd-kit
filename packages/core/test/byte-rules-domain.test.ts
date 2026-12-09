@@ -6,8 +6,9 @@ import { blankedBytes, byteWindow, compareBytes, type ByteRange } from "../src/t
 
 // The proofs of byte-rules.ts read every number and bigint as an integer. byteWindow and compareBytes take bigints,
 // which Node reads exactly as Lean does. blankedBytes takes numbers: ast-grep.ts hands it a buffer's bytes (0 to 255)
-// and `Number` of each range's bigint offsets, an integer even past 2 ** 53, where it is rounded. These tests run each
-// contract, restated in JavaScript, in Node on such values, and check that the window textOfBytes reads is the one
+// and `Number` of each range's bigint offsets. That is an integer, rounded past 2 ** 53, or ±Infinity from 2 ** 1024 on;
+// never NaN or a fraction, which Lean has no value for and which the rule isn't given. These tests run each contract,
+// restated in JavaScript, in Node on such values, and check that the window textOfBytes reads is the one
 // `Buffer.subarray` took from the same offsets before byteWindow.
 
 const implies = (premise: boolean, conclusion: boolean) => !premise || conclusion;
@@ -63,8 +64,9 @@ function blankedHolds(bytes: number[], ranges: ByteRange[], result: number[]): b
 
 test("blankedBytes keeps its contract in Node on a file's UTF-8 bytes", () => {
   const bytes = [...Buffer.from("a\r\n/* é 𝔘 */\n\tb", "utf8")];
-  const ends = [-huge, -3n, -1n, 0n, 1n, 4n, 7n, 2n ** 53n + 1n, huge, -(2n ** 53n) - 1n].map(Number)
+  const ends = [-(2n ** 1024n), -huge, -(2n ** 53n) - 1n, -3n, -1n, 0n, 1n, 4n, 7n, 2n ** 53n - 1n, 2n ** 53n + 1n, huge, 2n ** 1024n].map(Number)
     .concat([bytes.length - 1, bytes.length, bytes.length + 1]);
+  assert.ok(ends.every(end => Number.isInteger(end) || Math.abs(end) === Infinity));
   for (const start of ends) {
     for (const end of ends) {
       for (const ranges of [[{ start, end }], [{ start, end }, { start: 2, end: 6 }], [{ start: 5, end: 9 }, { start, end }]]) {
@@ -92,4 +94,11 @@ test("blankBytes keeps every byte's offset and every line break of the text", ()
   assert.equal(Buffer.byteLength(blanked, "utf8"), Buffer.byteLength(text, "utf8"));
   assert.equal(blanked, "é     \r\n       x");
   assert.equal(textOfBytes(blanked, offset(16)), "x");
+});
+
+test("blankBytes blanks a range that crosses from one 1 MiB chunk to the next, keeping its line break and the bytes after it", () => {
+  const before = "a".repeat(2 ** 20 - 2);
+  const blanked = blankBytes(`${before}/*é\n*/b`, [[offset(2 ** 20 - 2), offset(2 ** 20 + 5)]]);
+  assert.equal(blanked, `${before}    \n  b`);
+  assert.equal(blankBytes(`${before}/*é\n*/b`, []), `${before}/*é\n*/b`);
 });
