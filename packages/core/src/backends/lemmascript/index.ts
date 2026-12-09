@@ -1,7 +1,7 @@
 import { shellQuote } from "../../workflows/lib/processes.ts";
 import { lakeBuildWithoutSorry } from "../lean-kit/build.ts";
-import { elanInstallLines } from "../lean-kit/elan.ts";
-import { elanPin } from "../lean-kit/pins.ts";
+import { elanInstallLines, leanToolchainInstallLines } from "../lean-kit/elan.ts";
+import { elanPin, leanToolchainPin } from "../lean-kit/pins.ts";
 import { legacyRoot, unitSource } from "../layout.ts";
 import type { Command, ProjectLayout, ProofBackend, ToolPin, Translator, Unit } from "../types.ts";
 import { lscPin, pinnedLsc } from "./lsc.ts";
@@ -42,7 +42,7 @@ const vendor = ".pdd-kit/vendor";
 
 const npmInstall: Command = { argv: ["npm", "install", "--global", `lemmascript@${lscPin.version}`] };
 const elan: Command = { argv: ["sh", "-c", elanInstallLines().join("\n")] };
-const toolchain: Command = { argv: ["elan", "toolchain", "install", lscPin.lean] };
+const toolchain: Command = { argv: ["sh", "-c", leanToolchainInstallLines().join("\n")] };
 const checkouts: Command = {
   argv: ["sh", "-c", [
     "set -eu",
@@ -206,7 +206,7 @@ const pins: readonly ToolPin[] = [
   { tool: "LemmaScript", version: lscPin.commit, source: "https://github.com/midspiral/LemmaScript (tag v0.6.6)" },
   { tool: "velvet", version: lscPin.velvetCommit, source: "https://github.com/namin/velvet (branch lemma2)" },
   { tool: "mathlib", version: lscPin.mathlib, source: "LemmaScript's lake-manifest.json" },
-  { tool: "lean", version: lscPin.lean, source: "the lean-toolchain beside the package's lakefile" },
+  { tool: "lean", version: lscPin.lean, source: `https://github.com/leanprover/lean4 (tag v${leanToolchainPin.version}, commit ${leanToolchainPin.commit}), named by the lean-toolchain beside the package's lakefile` },
   { tool: "elan", version: elanPin.version, source: `https://github.com/leanprover/elan (tag v${elanPin.version}, commit ${elanPin.commit})` },
 ];
 
@@ -237,7 +237,7 @@ export const lemmascript = {
     install: [
       { name: "Install the pinned lemmascript npm package", run: npmInstall, cacheKey: [lscPin.version] },
       { name: "Install the pinned elan, checking its release archive's SHA-256 before it runs", run: elan, cacheKey: [elanPin.version] },
-      { name: "Install the Lean toolchain the package pins, with elan", run: toolchain, cacheKey: [lscPin.lean] },
+      { name: "Install the Lean toolchain the package pins where elan finds it, checking its release archive's SHA-256 before it is unpacked", run: toolchain, cacheKey: [lscPin.lean] },
       { name: "Check out LemmaScript's tag and Velvet's lemma2 commit under .pdd-kit/vendor", run: checkouts, cacheKey: [lscPin.commit, lscPin.velvetCommit] },
     ],
     files: [

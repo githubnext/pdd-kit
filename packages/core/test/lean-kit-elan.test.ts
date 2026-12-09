@@ -1,15 +1,16 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
 
-import { elanInstallLines } from "../src/backends/lean-kit/elan.ts";
-import { elanPin } from "../src/backends/lean-kit/pins.ts";
+import { elanInstallLines, leanToolchainInstallLines } from "../src/backends/lean-kit/elan.ts";
+import { elanPin, leanToolchainPin } from "../src/backends/lean-kit/pins.ts";
+import { lscPin } from "../src/backends/lemmascript/lsc.ts";
 import { lemmascript } from "../src/backends/lemmascript/index.ts";
 
 const run = promisify(execFile);
@@ -25,19 +26,33 @@ test("setup and CI install the pinned elan from its release archive, checked by 
   assert.ok(script.includes(releases), "it downloads from the pinned release");
   assert.doesNotMatch(script, /elan-init\.sh|raw\.githubusercontent|master/, "never elan's unpinned installer script");
   assert.ok(script.indexOf("not the $pinned pdd-kit pins") < script.indexOf("tar -xzf"), "the checksum is checked before anything is unpacked");
-  assert.deepEqual(lemmascript.ci.install.map(step => step.run.argv[0]), ["npm", "sh", "elan", "sh"]);
+  assert.deepEqual(lemmascript.ci.install.map(step => step.run.argv[0]), ["npm", "sh", "sh", "sh"]);
   assert.equal(lemmascript.ci.install[1]!.run, lemmascript.setup.install[1]);
   assert.match(lemmascript.ci.install[1]!.name, /pinned elan/);
-  assert.deepEqual(lemmascript.ci.install[2]!.run.argv, ["elan", "toolchain", "install", "leanprover/lean4:v4.34.0"]);
   assert.ok(lemmascript.setup.pins.some(pin => pin.tool === "elan" && pin.version === elanPin.version));
+});
+
+test("setup and CI install the pinned Lean toolchain from its release zip, checked by SHA-256, where elan finds it, and never ask elan to download one", () => {
+  assert.equal(leanToolchainPin.toolchain, lscPin.lean, "the toolchain installed is the one LemmaScript's lean-toolchain names");
+  const script = lemmascript.setup.install[2]!.argv[2]!;
+  assert.deepEqual(lemmascript.setup.install[2]!.argv.slice(0, 2), ["sh", "-c"]);
+  for (const { file, sha256 } of Object.values(leanToolchainPin.archives)) {
+    assert.ok(script.includes(`archive=${file} pinned=${sha256}`), `${file} is pinned with its SHA-256`);
+  }
+  assert.ok(script.includes(`https://github.com/leanprover/lean4/releases/download/v${leanToolchainPin.version}/$archive`));
+  assert.ok(script.indexOf("not the $pinned pdd-kit pins") < script.indexOf("unzip"), "the checksum is checked before anything is unpacked");
+  assert.equal(lemmascript.ci.install[2]!.run, lemmascript.setup.install[2]);
+  for (const command of [...lemmascript.setup.install, ...lemmascript.ci.install.map(step => step.run)]) {
+    assert.doesNotMatch(command.argv.join(" "), /elan toolchain install|elan-init\.sh/, "no unpinned download");
+  }
 });
 
 /**
  * The install script with its download pointed at `folder`, a local copy of the release, and `machine` in place of what
  * `uname` says when given; nothing else in it changes, so its checksum and unpack steps are the ones setup and CI run.
  */
-const localScript = (folder: string, replace: Readonly<Record<string, string>> = {}) => {
-  let script = elanInstallLines().join("\n").replace(releases, `file://${folder}/`).replace("--proto '=https'", "--proto '=https,file'");
+const localScript = (folder: string, replace: Readonly<Record<string, string>> = {}, lines = elanInstallLines(), release = releases) => {
+  let script = lines.join("\n").replace(release, `file://${folder}/`).replace("--proto '=https'", "--proto '=https,file'");
   for (const [from, to] of Object.entries(replace)) script = script.replace(from, to);
   return script;
 };
@@ -103,6 +118,76 @@ test("a machine the pin has no archive for stops before anything is downloaded, 
     await chmod(join(bin, "elan"), 0o755);
     await run("sh", ["-c", localScript(folder)], { env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root } });
     assert.equal(await exists(ran), false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+const leanReleases = `https://github.com/leanprover/lean4/releases/download/v${leanToolchainPin.version}/`;
+const skipWithoutZip = skipWithoutShell || (process.platform === "win32" ? "zip" : false);
+
+/** A release folder with a fake Lean toolchain zip, one `lean-<version>-<platform>` folder with `bin/lean`, under every zip name the pin has. */
+async function fakeLeanRelease(root: string, withLean = true): Promise<{ folder: string; sha256: string }> {
+  const folder = join(root, "lean-release");
+  const pack = join(root, "lean-pack");
+  await mkdir(folder, { recursive: true });
+  await mkdir(join(pack, "lean-4.34.0-test", "bin"), { recursive: true });
+  await writeFile(join(pack, "lean-4.34.0-test", "bin", withLean ? "lean" : "lake"), "#!/bin/sh\necho fake lean\n");
+  await chmod(join(pack, "lean-4.34.0-test", "bin", withLean ? "lean" : "lake"), 0o755);
+  const archive = join(root, "lean.zip");
+  await run("zip", ["-qr", archive, "lean-4.34.0-test"], { cwd: pack });
+  const bytes = await readFile(archive);
+  for (const { file } of Object.values(leanToolchainPin.archives)) await writeFile(join(folder, file), bytes);
+  return { folder, sha256: createHash("sha256").update(bytes).digest("hex") };
+}
+
+const leanScript = (folder: string, sha256?: string) => {
+  let script = localScript(folder, {}, leanToolchainInstallLines(), leanReleases);
+  if (sha256 !== undefined) for (const { sha256: pin } of Object.values(leanToolchainPin.archives)) script = script.replace(`pinned=${pin}`, `pinned=${sha256}`);
+  return script;
+};
+
+test("a Lean zip whose SHA-256 isn't the pinned one stops the install before it is unpacked, and nothing lands in elan's toolchains", { skip: skipWithoutZip }, async () => {
+  const root = await mkdtemp(join(tmpdir(), "pdd-kit-lean-"));
+  try {
+    const { folder } = await fakeLeanRelease(root);
+    const elanHome = join(root, "elan-home");
+    const failed = await run("sh", ["-c", leanScript(folder)], { env: { PATH: "/usr/bin:/bin", HOME: root, ELAN_HOME: elanHome } }).then(() => undefined, (error: { code: number; stderr: string }) => error);
+    assert.equal(failed?.code, 1);
+    assert.match(failed!.stderr, /^lean-4\.34\.0-[\w]+\.zip has SHA-256 [0-9a-f]{64}, not the [0-9a-f]{64} pdd-kit pins, so nothing was installed$/m);
+    assert.deepEqual(await readdir(join(elanHome, "toolchains")), [], "the work folder is gone and no toolchain is there");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("the pinned Lean zip's toolchain moves to the folder elan names leanprover/lean4:v4.34.0, with no elan on PATH, and a folder already there is left as it is", { skip: skipWithoutZip }, async () => {
+  const root = await mkdtemp(join(tmpdir(), "pdd-kit-lean-"));
+  try {
+    const { folder, sha256 } = await fakeLeanRelease(root);
+    const elanHome = join(root, "elan-home");
+    const env = { PATH: "/usr/bin:/bin", HOME: root, ELAN_HOME: elanHome };
+    await run("sh", ["-c", leanScript(folder, sha256)], { env });
+    const toolchain = join(elanHome, "toolchains", "leanprover--lean4---v4.34.0");
+    assert.equal(await readFile(join(toolchain, "bin", "lean"), "utf8"), "#!/bin/sh\necho fake lean\n");
+    assert.deepEqual(await readdir(join(elanHome, "toolchains")), ["leanprover--lean4---v4.34.0"], "only the toolchain, no work folder");
+    await writeFile(join(toolchain, "kept"), "");
+    await run("sh", ["-c", leanScript(folder, sha256)], { env });
+    assert.equal(await exists(join(toolchain, "kept")), true, "a toolchain folder already there is left as it is");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a checked Lean zip without one toolchain folder holding bin/lean installs nothing", { skip: skipWithoutZip }, async () => {
+  const root = await mkdtemp(join(tmpdir(), "pdd-kit-lean-"));
+  try {
+    const { folder, sha256 } = await fakeLeanRelease(root, false);
+    const elanHome = join(root, "elan-home");
+    const failed = await run("sh", ["-c", leanScript(folder, sha256)], { env: { PATH: "/usr/bin:/bin", HOME: root, ELAN_HOME: elanHome } }).then(() => undefined, (error: { code: number; stderr: string }) => error);
+    assert.equal(failed?.code, 1);
+    assert.match(failed!.stderr, /holds no one toolchain folder with bin\/lean, so nothing was installed/);
+    assert.deepEqual(await readdir(join(elanHome, "toolchains")), []);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
