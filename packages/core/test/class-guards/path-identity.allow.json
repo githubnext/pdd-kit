@@ -381,7 +381,7 @@
     "rule": "PI-3",
     "file": "packages/core/src/workflows/lib/spec-quality.ts",
     "symbol": "judgeSpecQuality",
-    "count": 1,
+    "count": 3,
     "reason": "Not yet keyed by one spelling: key by RepoPath or RealPath."
   },
   {
