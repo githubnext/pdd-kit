@@ -7,7 +7,7 @@ import { loadNativeBinding as loadNativeModule } from "@githubnext/pdd-kit-nativ
 import { leavesFolder } from "../leaves-folder.ts";
 import { resolveProjectRoot } from "../project-root.ts";
 import { limitLine, maxSkip, validSkip } from "./ast-grep-paging.ts";
-import { blankedBytes, byteWindow } from "./byte-rules.ts";
+import { blankedBytes, byteSpan, byteWindow } from "./byte-rules.ts";
 export { compareBytes } from "./byte-rules.ts";
 export const DEFAULT_AST_LIMIT = 50;
 const PARSE_ERROR_DISPLAY_LIMIT = 20;
@@ -119,7 +119,7 @@ export function textOfBytes(text: string | Uint8Array, start: ByteOffset, end?: 
 /** The offset `count` bytes after `offset`. */
 export const bytesLater = (offset: ByteOffset, count: number) => offset + BigInt(count) as ByteOffset;
 
-/** How many of a file's bytes `blankBytes` hands `blankedBytes` at once, so a large file never becomes one array of numbers. */
+/** How many bytes `blankBytes` hands `blankedBytes` at once, so a long range never becomes one long array of numbers. */
 const blankChunkBytes = 1 << 20;
 
 /**
@@ -130,13 +130,13 @@ const blankChunkBytes = 1 << 20;
  */
 export function blankBytes(text: string, ranges: readonly (readonly [ByteOffset, ByteOffset])[]): string {
   const bytes = Buffer.from(text, "utf8");
-  const spans = ranges.map(([start, end]) => ({ start: Number(start), end: Number(end) }));
-  for (let base = 0; base < bytes.length; base += blankChunkBytes) {
-    const chunk = bytes.subarray(base, base + blankChunkBytes);
-    // The ranges that reach into the chunk, moved to its offsets, so a byte is inside one exactly when it was in the file.
-    const inside = spans.filter(span => span.start < base + chunk.length && span.end > base)
-      .map(span => ({ start: span.start - base, end: span.end - base }));
-    if (inside.length > 0) chunk.set(blankedBytes([...chunk], inside));
+  const length = BigInt(bytes.length);
+  for (const [start, end] of ranges) {
+    const span = byteSpan(length, start, end);
+    for (let at = Number(span.from); at < Number(span.to); at += blankChunkBytes) {
+      const piece = bytes.subarray(at, Math.min(at + blankChunkBytes, Number(span.to)));
+      piece.set(blankedBytes([...piece]));
+    }
   }
   return bytes.toString("utf8");
 }

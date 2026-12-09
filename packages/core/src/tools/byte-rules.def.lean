@@ -24,35 +24,38 @@ method byteWindow (length : Int) (start : Int) («end» : Int) returns (res : By
   do
     return Pure.byteWindow length start «end»
 
-method blankedBytes (bytes : Array Int) (ranges : Array ByteRange) returns (res : Array Int)
+method spanIndex (offset : Int) (length : Int) returns (res : Int)
+  do
+    return Pure.spanIndex offset length
+
+method byteSpan (length : Int) (start : Int) («end» : Int) returns (res : ByteWindow)
+  requires require_1: (length ≥ 0 : Prop)
+  ensures ensures_1: (0 ≤ start → start ≤ length → res.«from» = start : Prop)
+  ensures ensures_2: (start < 0 → res.«from» = 0 : Prop)
+  ensures ensures_3: (start > length → res.«from» = length : Prop)
+  ensures ensures_4: (0 ≤ «end» → «end» ≤ length → «end» ≥ res.«from» → res.«to» = «end» : Prop)
+  ensures ensures_5: («end» > length → res.«to» = length : Prop)
+  ensures ensures_6: («end» < res.«from» → res.«to» = res.«from» : Prop)
+  do
+    return Pure.byteSpan length start «end»
+
+method blankedBytes (bytes : Array Int) returns (res : Array Int)
   ensures ensures_1: (res.size = bytes.size : Prop)
-  ensures ensures_2: (∀ i : Nat, i < bytes.size → (∃ k : Nat, k < ranges.size ∧ (ranges[k]!).start ≤ i ∧ i < (ranges[k]!).«end») → bytes[i]! ≠ 10 → bytes[i]! ≠ 13 → res[i]! = 32 : Prop)
-  ensures ensures_3: (∀ i : Nat, i < bytes.size → ¬((∃ k : Nat, k < ranges.size ∧ (ranges[k]!).start ≤ i ∧ i < (ranges[k]!).«end») ∧ bytes[i]! ≠ 10 ∧ bytes[i]! ≠ 13) → res[i]! = bytes[i]! : Prop)
+  ensures ensures_2: (∀ i : Nat, i < bytes.size → bytes[i]! ≠ 10 → bytes[i]! ≠ 13 → res[i]! = 32 : Prop)
+  ensures ensures_3: (∀ i : Nat, i < bytes.size → bytes[i]! = 10 ∨ bytes[i]! = 13 → res[i]! = bytes[i]! : Prop)
   do
     let mut out : Array Int := bytes
-    let mut next : Nat := 0
-    while next < ranges.size
-      invariant invariant_1: (next ≤ ranges.size : Prop)
+    let mut «at» : Nat := 0
+    while «at» < out.size
+      invariant invariant_1: («at» ≤ out.size : Prop)
       invariant invariant_2: (out.size = bytes.size : Prop)
-      invariant invariant_3: (∀ i : Nat, i < bytes.size → (∃ k : Nat, k < next ∧ (ranges[k]!).start ≤ i ∧ i < (ranges[k]!).«end») → bytes[i]! ≠ 10 → bytes[i]! ≠ 13 → out[i]! = 32 : Prop)
-      invariant invariant_4: (∀ i : Nat, i < bytes.size → ¬((∃ k : Nat, k < next ∧ (ranges[k]!).start ≤ i ∧ i < (ranges[k]!).«end») ∧ bytes[i]! ≠ 10 ∧ bytes[i]! ≠ 13) → out[i]! = bytes[i]! : Prop)
-      decreasing ranges.size - next
+      invariant invariant_3: (∀ i : Nat, i < «at» → bytes[i]! ≠ 10 → bytes[i]! ≠ 13 → out[i]! = 32 : Prop)
+      invariant invariant_4: (∀ i : Nat, i < bytes.size → bytes[i]! = 10 ∨ bytes[i]! = 13 ∨ «at» ≤ i → out[i]! = bytes[i]! : Prop)
+      decreasing out.size - «at»
     do
-      let range := ranges[next]!
-      let first := if range.start < 0 then 0 else range.start
-      let mut step : Nat := 0
-      while first + step < range.«end» && first + step < out.size
-        invariant invariant_5: (first + step ≤ range.«end» ∨ step = 0 : Prop)
-        invariant invariant_6: (out.size = bytes.size : Prop)
-        invariant invariant_7: (∀ i : Nat, i < bytes.size → (∃ k : Nat, k < next ∧ (ranges[k]!).start ≤ i ∧ i < (ranges[k]!).«end») ∨ range.start ≤ i ∧ i < first + step → bytes[i]! ≠ 10 → bytes[i]! ≠ 13 → out[i]! = 32 : Prop)
-        invariant invariant_8: (∀ i : Nat, i < bytes.size → ¬(((∃ k : Nat, k < next ∧ (ranges[k]!).start ≤ i ∧ i < (ranges[k]!).«end») ∨ range.start ≤ i ∧ i < first + step) ∧ bytes[i]! ≠ 10 ∧ bytes[i]! ≠ 13) → out[i]! = bytes[i]! : Prop)
-        decreasing out.size - step
-      do
-        let «at» := first + step
-        if bytes[«at».toNat]! ≠ 10 && bytes[«at».toNat]! ≠ 13 then
-          out := out.set! «at».toNat 32
-        step := step + 1
-      next := next + 1
+      if bytes[«at»]! ≠ 10 && bytes[«at»]! ≠ 13 then
+        out := out.set! «at» 32
+      «at» := «at» + 1
     return out
 
 method compareBytes (a : Int) (b : Int) returns (res : Int)

@@ -2,16 +2,15 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { blankBytes, textOfBytes, type ByteOffset } from "../src/tools/ast-grep.ts";
-import { blankedBytes, byteWindow, compareBytes, type ByteRange } from "../src/tools/byte-rules.ts";
+import { blankedBytes, byteSpan, byteWindow, compareBytes } from "../src/tools/byte-rules.ts";
 
-// The proofs of byte-rules.ts read every number and bigint as an integer. byteWindow and compareBytes take bigints,
-// which Node reads exactly as Lean does. blankedBytes takes numbers: ast-grep.ts hands it a buffer's bytes (0 to 255)
-// and `Number` of each range's bigint offsets. That is an integer, rounded past 2 ** 53, or ±Infinity from 2 ** 1024 on,
-// which Lean has no integer for, so the contracts are checked on it here, in Node only. `Number` of a bigint is never
-// NaN or a fraction, so the rule is never given one. These tests run each contract, restated in JavaScript, in Node on
-// such values, and check that the window textOfBytes reads is the one `Buffer.subarray` took from the same offsets
-// before byteWindow. blankBytes keeps the text's byte count only when each range starts and ends between characters,
-// as the native search's matches do.
+// The proofs of byte-rules.ts read every number and bigint as an integer. byteWindow, byteSpan and compareBytes take
+// bigints, which Node reads exactly as Lean does, ±2 ** 60 and 2 ** 53 + 1 included. blankedBytes takes numbers, which
+// ast-grep.ts only ever gives it as a buffer's bytes, the integers 0 to 255. These tests run each contract, restated in
+// JavaScript, in Node on such values; check that the window textOfBytes reads is the one `Buffer.subarray` took from the
+// same offsets before byteWindow; and check that each span blankBytes blanks holds exactly the bytes the loop it
+// replaced did: those of the range inside the buffer, with an offset as `Number` read it. blankBytes keeps the text's
+// byte count only when each range starts and ends between characters, as the native search's matches do.
 
 const implies = (premise: boolean, conclusion: boolean) => !premise || conclusion;
 const huge = 2n ** 60n;
@@ -57,26 +56,41 @@ test("compareBytes keeps its contract in Node on bigint offsets, past 2 ** 53 in
   assert.equal(compareBytes(2n ** 53n + 1n, 2n ** 53n), 1);
 });
 
-/** blankedBytes's contract, index by index, as its //@ ensures state it. */
-function blankedHolds(bytes: number[], ranges: ByteRange[], result: number[]): boolean {
-  const inRange = (at: number) => ranges.some(range => range.start <= at && at < range.end);
-  return result.length === bytes.length && bytes.every((byte, at) =>
-    inRange(at) && byte !== 10 && byte !== 13 ? result[at] === 32 : result[at] === byte);
+/** byteSpan's contract, clause by clause, as its //@ ensures state it, after the bounds byteSpan_keeps_range proves. */
+function spanClauses(length: bigint, start: bigint, end: bigint, from: bigint, to: bigint): boolean[] {
+  return [
+    0n <= from && from <= to && to <= length,
+    implies(0n <= start && start <= length, from === start),
+    implies(start < 0n, from === 0n),
+    implies(start > length, from === length),
+    implies(0n <= end && end <= length && end >= from, to === end),
+    implies(end > length, to === length),
+    implies(end < from, to === from),
+  ];
 }
 
-test("blankedBytes keeps its contract in Node on a file's UTF-8 bytes", () => {
-  const bytes = [...Buffer.from("a\r\n/* é 𝔘 */\n\tb", "utf8")];
-  const ends = [-(2n ** 1024n), -huge, -(2n ** 53n) - 1n, -3n, -1n, 0n, 1n, 4n, 7n, 2n ** 53n - 1n, 2n ** 53n + 1n, huge, 2n ** 1024n].map(Number)
-    .concat([bytes.length - 1, bytes.length, bytes.length + 1]);
-  assert.ok(ends.every(end => Number.isInteger(end) || Math.abs(end) === Infinity));
-  for (const start of ends) {
-    for (const end of ends) {
-      for (const ranges of [[{ start, end }], [{ start, end }, { start: 2, end: 6 }], [{ start: 5, end: 9 }, { start, end }]]) {
-        assert.ok(blankedHolds(bytes, ranges, blankedBytes(bytes, ranges)), JSON.stringify(ranges));
+test("byteSpan keeps its contract, and holds exactly the bytes the replaced loop blanked: the range's, inside the buffer", () => {
+  for (const length of [0, 1, 5, 10, 255]) {
+    for (const start of offsets) {
+      for (const end of offsets) {
+        const { from, to } = byteSpan(BigInt(length), start, end);
+        const inputs = `length ${length}, start ${start}, end ${end}`;
+        spanClauses(BigInt(length), start, end, from, to).forEach((holds, clause) => assert.ok(holds, `clause ${clause + 1}: ${inputs}`));
+        // The loop went from Number(start) up to Number(end), and changed only the bytes it met inside the buffer.
+        const loop = Array.from({ length }, (_, at) => at).filter(at => Number(start) <= at && at < Number(end));
+        const span = Array.from({ length: Number(to - from) }, (_, at) => Number(from) + at);
+        assert.deepEqual(span, loop, inputs);
       }
     }
   }
-  assert.ok(blankedHolds(bytes, [], blankedBytes(bytes, [])));
+});
+
+test("blankedBytes keeps its contract in Node on every byte value", () => {
+  const bytes = Array.from({ length: 256 }, (_, at) => at);
+  const blanked = blankedBytes(bytes);
+  assert.equal(blanked.length, bytes.length);
+  bytes.forEach((byte, at) => assert.equal(blanked[at], byte === 10 || byte === 13 ? byte : 32, `byte ${byte}`));
+  assert.deepEqual(bytes, Array.from({ length: 256 }, (_, at) => at));
 });
 
 const offset = (count: number) => BigInt(count) as ByteOffset;
@@ -98,11 +112,17 @@ test("blankBytes keeps every byte's offset and every line break of the text", ()
   assert.equal(textOfBytes(blanked, offset(16)), "x");
 });
 
-test("blankBytes blanks a range that crosses from one 1 MiB chunk to the next, keeping its line break and the bytes after it", () => {
-  const before = "a".repeat(2 ** 20 - 2);
-  const blanked = blankBytes(`${before}/*é\n*/b`, [[offset(2 ** 20 - 2), offset(2 ** 20 + 5)]]);
-  assert.equal(blanked, `${before}    \n  b`);
-  assert.equal(blankBytes(`${before}/*é\n*/b`, []), `${before}/*é\n*/b`);
+test("blankBytes blanks a range longer than 1 MiB in pieces, keeping its line breaks and the bytes after it", () => {
+  const inside = "x".repeat(2 ** 20);
+  const text = `/*${inside}\r\n*/b`;
+  const blanked = blankBytes(text, [[offset(0), offset(2 ** 20 + 6)]]);
+  assert.equal(blanked, `${" ".repeat(2 ** 20 + 2)}\r\n  b`);
+  assert.equal(blankBytes(text, []), text);
+});
+
+test("blankBytes blanks overlapping ranges, and ranges past the text, as the loop it replaced did", () => {
+  assert.equal(blankBytes("ab\ncd", [[offset(0), offset(4)], [offset(1), offset(100)]]), "  \n  ");
+  assert.equal(blankBytes("abc", [[offset(2), offset(1)], [offset(5), offset(9)]]), "abc");
 });
 
 test("blankBytes decodes the bytes left of a character a range splits as U+FFFD, so only whole characters keep offsets", () => {

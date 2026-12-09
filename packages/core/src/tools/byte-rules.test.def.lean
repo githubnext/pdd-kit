@@ -103,11 +103,10 @@ method spotEmptyFile  returns (res : ByteWindow)
     return Pure.spotEmptyFile 
 
 method spotBlankingKeepsLineFeed  returns (res : Array Int)
-  ensures ensures_1: (res.size = 4 : Prop)
+  ensures ensures_1: (res.size = 3 : Prop)
   ensures ensures_2: (res[0]! = 32 : Prop)
   ensures ensures_3: (res[1]! = 10 : Prop)
   ensures ensures_4: (res[2]! = 32 : Prop)
-  ensures ensures_5: (res[3]! = 99 : Prop)
   do
     return Pure.spotBlankingKeepsLineFeed 
 
@@ -119,19 +118,72 @@ method spotBlankingKeepsCarriageReturn  returns (res : Array Int)
   do
     return Pure.spotBlankingKeepsCarriageReturn 
 
-method spotBlankingStopsAtLastByte  returns (res : Array Int)
-  ensures ensures_1: (res.size = 2 : Prop)
-  ensures ensures_2: (res[0]! = 97 : Prop)
+method spotBlankingTabAndHighByte  returns (res : Array Int)
+  ensures ensures_1: (res.size = 3 : Prop)
+  ensures ensures_2: (res[0]! = 32 : Prop)
   ensures ensures_3: (res[1]! = 32 : Prop)
+  ensures ensures_4: (res[2]! = 32 : Prop)
   do
-    return Pure.spotBlankingStopsAtLastByte 
+    return Pure.spotBlankingTabAndHighByte 
 
-method spotNoRangesChangeNothing  returns (res : Array Int)
-  ensures ensures_1: (res.size = 2 : Prop)
-  ensures ensures_2: (res[0]! = 97 : Prop)
-  ensures ensures_3: (res[1]! = 98 : Prop)
+method spotBlankingNothing  returns (res : Array Int)
+  ensures ensures_1: (res.size = 0 : Prop)
   do
-    return Pure.spotNoRangesChangeNothing 
+    return Pure.spotBlankingNothing 
+
+method spotSpanInsideFile  returns (res : ByteWindow)
+  ensures ensures_1: (res.«from» = 2 : Prop)
+  ensures ensures_2: (res.«to» = 7 : Prop)
+  do
+    return Pure.spotSpanInsideFile 
+
+method spotSpanWholeFile  returns (res : ByteWindow)
+  ensures ensures_1: (res.«from» = 0 : Prop)
+  ensures ensures_2: (res.«to» = 10 : Prop)
+  do
+    return Pure.spotSpanWholeFile 
+
+method spotSpanStopsAtFileEnd  returns (res : ByteWindow)
+  ensures ensures_1: (res.«from» = 3 : Prop)
+  ensures ensures_2: (res.«to» = 10 : Prop)
+  do
+    return Pure.spotSpanStopsAtFileEnd 
+
+method spotSpanNegativeStartIsFileStart  returns (res : ByteWindow)
+  ensures ensures_1: (res.«from» = 0 : Prop)
+  ensures ensures_2: (res.«to» = 4 : Prop)
+  do
+    return Pure.spotSpanNegativeStartIsFileStart 
+
+method spotSpanPastFileIsEmpty  returns (res : ByteWindow)
+  ensures ensures_1: (res.«from» = 10 : Prop)
+  ensures ensures_2: (res.«to» = 10 : Prop)
+  do
+    return Pure.spotSpanPastFileIsEmpty 
+
+method spotSpanReversedIsEmpty  returns (res : ByteWindow)
+  ensures ensures_1: (res.«from» = 7 : Prop)
+  ensures ensures_2: (res.«to» = 7 : Prop)
+  do
+    return Pure.spotSpanReversedIsEmpty 
+
+method spotSpanNegativeEndIsEmpty  returns (res : ByteWindow)
+  ensures ensures_1: (res.«from» = 2 : Prop)
+  ensures ensures_2: (res.«to» = 2 : Prop)
+  do
+    return Pure.spotSpanNegativeEndIsEmpty 
+
+method spotSpanEndingWhereItStartsIsEmpty  returns (res : ByteWindow)
+  ensures ensures_1: (res.«from» = 4 : Prop)
+  ensures ensures_2: (res.«to» = 4 : Prop)
+  do
+    return Pure.spotSpanEndingWhereItStartsIsEmpty 
+
+method spotSpanEmptyFile  returns (res : ByteWindow)
+  ensures ensures_1: (res.«from» = 0 : Prop)
+  ensures ensures_2: (res.«to» = 0 : Prop)
+  do
+    return Pure.spotSpanEmptyFile 
 
 method spotEarlierOffsetFirst  returns (res : Int)
   ensures ensures_1: (res = -1 : Prop)

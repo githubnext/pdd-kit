@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { blankedBytes, byteWindow, compareBytes, type ByteWindow } from "./byte-rules.ts";
+import { blankedBytes, byteSpan, byteWindow, compareBytes, type ByteWindow } from "./byte-rules.ts";
 
 // pdd_spot: a window inside the file takes exactly the bytes it names.
 //@ ensures \result.from === 2 && \result.to === 7
@@ -114,33 +114,96 @@ export function spotEmptyFile(): ByteWindow {
 }
 test("spotEmptyFile", () => assert.deepEqual(spotEmptyFile(), { from: 0n, to: 0n }));
 
-// pdd_spot: blanking a range makes its bytes spaces, keeps its line feed, and leaves the bytes after it.
-//@ ensures \result.length === 4 && \result[0] === 32 && \result[1] === 10 && \result[2] === 32 && \result[3] === 99
+// pdd_spot: blanking makes letters spaces and keeps a line feed.
+//@ ensures \result.length === 3 && \result[0] === 32 && \result[1] === 10 && \result[2] === 32
 export function spotBlankingKeepsLineFeed(): number[] {
-  return blankedBytes([97, 10, 98, 99], [{ start: 0, end: 3 }]);
+  return blankedBytes([97, 10, 98]);
 }
-test("spotBlankingKeepsLineFeed", () => assert.deepEqual(spotBlankingKeepsLineFeed(), [32, 10, 32, 99]));
+test("spotBlankingKeepsLineFeed", () => assert.deepEqual(spotBlankingKeepsLineFeed(), [32, 10, 32]));
 
 // pdd_spot: blanking keeps a carriage return and a line feed.
 //@ ensures \result.length === 3 && \result[0] === 13 && \result[1] === 10 && \result[2] === 32
 export function spotBlankingKeepsCarriageReturn(): number[] {
-  return blankedBytes([13, 10, 120], [{ start: 0, end: 3 }]);
+  return blankedBytes([13, 10, 120]);
 }
 test("spotBlankingKeepsCarriageReturn", () => assert.deepEqual(spotBlankingKeepsCarriageReturn(), [13, 10, 32]));
 
-// pdd_spot: a range that runs past the bytes blanks only the bytes there are, and adds none.
-//@ ensures \result.length === 2 && \result[0] === 97 && \result[1] === 32
-export function spotBlankingStopsAtLastByte(): number[] {
-  return blankedBytes([97, 98], [{ start: 1, end: 10 }]);
+// pdd_spot: blanking makes a tab and a byte of a multibyte character spaces, and keeps a space.
+//@ ensures \result.length === 3 && \result[0] === 32 && \result[1] === 32 && \result[2] === 32
+export function spotBlankingTabAndHighByte(): number[] {
+  return blankedBytes([9, 195, 32]);
 }
-test("spotBlankingStopsAtLastByte", () => assert.deepEqual(spotBlankingStopsAtLastByte(), [97, 32]));
+test("spotBlankingTabAndHighByte", () => assert.deepEqual(spotBlankingTabAndHighByte(), [32, 32, 32]));
 
-// pdd_spot: with no ranges, blanking changes no byte.
-//@ ensures \result.length === 2 && \result[0] === 97 && \result[1] === 98
-export function spotNoRangesChangeNothing(): number[] {
-  return blankedBytes([97, 98], []);
+// pdd_spot: blanking no bytes gives no bytes.
+//@ ensures \result.length === 0
+export function spotBlankingNothing(): number[] {
+  return blankedBytes([]);
 }
-test("spotNoRangesChangeNothing", () => assert.deepEqual(spotNoRangesChangeNothing(), [97, 98]));
+test("spotBlankingNothing", () => assert.deepEqual(spotBlankingNothing(), []));
+
+// pdd_spot: a range inside the file keeps exactly its bytes.
+//@ ensures \result.from === 2 && \result.to === 7
+export function spotSpanInsideFile(): ByteWindow {
+  return byteSpan(10n, 2n, 7n);
+}
+test("spotSpanInsideFile", () => assert.deepEqual(spotSpanInsideFile(), { from: 2n, to: 7n }));
+
+// pdd_spot: a range over the whole file keeps it all.
+//@ ensures \result.from === 0 && \result.to === 10
+export function spotSpanWholeFile(): ByteWindow {
+  return byteSpan(10n, 0n, 10n);
+}
+test("spotSpanWholeFile", () => assert.deepEqual(spotSpanWholeFile(), { from: 0n, to: 10n }));
+
+// pdd_spot: a range past the file's end stops there.
+//@ ensures \result.from === 3 && \result.to === 10
+export function spotSpanStopsAtFileEnd(): ByteWindow {
+  return byteSpan(10n, 3n, 203n);
+}
+test("spotSpanStopsAtFileEnd", () => assert.deepEqual(spotSpanStopsAtFileEnd(), { from: 3n, to: 10n }));
+
+// pdd_spot: a range that starts before the file starts at its first byte, never counting from its end.
+//@ ensures \result.from === 0 && \result.to === 4
+export function spotSpanNegativeStartIsFileStart(): ByteWindow {
+  return byteSpan(10n, 0n - 3n, 4n);
+}
+test("spotSpanNegativeStartIsFileStart", () => assert.deepEqual(spotSpanNegativeStartIsFileStart(), { from: 0n, to: 4n }));
+
+// pdd_spot: a range past the file is empty, at its end.
+//@ ensures \result.from === 10 && \result.to === 10
+export function spotSpanPastFileIsEmpty(): ByteWindow {
+  return byteSpan(10n, 12n, 20n);
+}
+test("spotSpanPastFileIsEmpty", () => assert.deepEqual(spotSpanPastFileIsEmpty(), { from: 10n, to: 10n }));
+
+// pdd_spot: a range that ends before it starts is empty, at its start.
+//@ ensures \result.from === 7 && \result.to === 7
+export function spotSpanReversedIsEmpty(): ByteWindow {
+  return byteSpan(10n, 7n, 3n);
+}
+test("spotSpanReversedIsEmpty", () => assert.deepEqual(spotSpanReversedIsEmpty(), { from: 7n, to: 7n }));
+
+// pdd_spot: a range that ends before the file is empty, never counting from its end.
+//@ ensures \result.from === 2 && \result.to === 2
+export function spotSpanNegativeEndIsEmpty(): ByteWindow {
+  return byteSpan(10n, 2n, 0n - 3n);
+}
+test("spotSpanNegativeEndIsEmpty", () => assert.deepEqual(spotSpanNegativeEndIsEmpty(), { from: 2n, to: 2n }));
+
+// pdd_spot: a range that ends where it starts is empty.
+//@ ensures \result.from === 4 && \result.to === 4
+export function spotSpanEndingWhereItStartsIsEmpty(): ByteWindow {
+  return byteSpan(10n, 4n, 4n);
+}
+test("spotSpanEndingWhereItStartsIsEmpty", () => assert.deepEqual(spotSpanEndingWhereItStartsIsEmpty(), { from: 4n, to: 4n }));
+
+// pdd_spot: in an empty file every span is empty.
+//@ ensures \result.from === 0 && \result.to === 0
+export function spotSpanEmptyFile(): ByteWindow {
+  return byteSpan(0n, 0n, 5n);
+}
+test("spotSpanEmptyFile", () => assert.deepEqual(spotSpanEmptyFile(), { from: 0n, to: 0n }));
 
 // pdd_spot: an earlier offset sorts first.
 //@ ensures \result === -1
@@ -275,20 +338,6 @@ export function refuteEmptyFileRunsToEnd(): ByteWindow {
   return byteWindow(0n, 0n, 5n);
 }
 
-// pdd_refute: blanking_drops_carriage_return
-//@ skip
-//@ ensures \result[0] === 32
-export function refuteBlankingDropsCarriageReturn(): number[] {
-  return blankedBytes([13, 10, 120], [{ start: 0, end: 3 }]);
-}
-
-// pdd_refute: no_ranges_blank_everything
-//@ skip
-//@ ensures \result[0] === 32
-export function refuteNoRangesBlankEverything(): number[] {
-  return blankedBytes([97, 98], []);
-}
-
 // pdd_refute: earlier_offset_last
 //@ skip
 //@ ensures \result === 1
@@ -300,21 +349,91 @@ export function refuteEarlierOffsetLast(): number {
 //@ skip
 //@ ensures \result[1] === 32
 export function refuteBlankingDropsLineFeed(): number[] {
-  return blankedBytes([97, 10, 98, 99], [{ start: 0, end: 3 }]);
+  return blankedBytes([97, 10, 98]);
 }
 
-// pdd_refute: blanking_includes_range_end
+// pdd_refute: blanking_drops_carriage_return
 //@ skip
-//@ ensures \result[3] === 32
-export function refuteBlankingIncludesRangeEnd(): number[] {
-  return blankedBytes([97, 10, 98, 99], [{ start: 0, end: 3 }]);
+//@ ensures \result[0] === 32
+export function refuteBlankingDropsCarriageReturn(): number[] {
+  return blankedBytes([13, 10, 120]);
 }
 
-// pdd_refute: blanking_grows_to_range_end
+// pdd_refute: blanking_keeps_tab
 //@ skip
-//@ ensures \result.length === 10
-export function refuteBlankingGrowsToRangeEnd(): number[] {
-  return blankedBytes([97, 98], [{ start: 1, end: 10 }]);
+//@ ensures \result[0] === 9
+export function refuteBlankingKeepsTab(): number[] {
+  return blankedBytes([9, 195, 32]);
+}
+
+// pdd_refute: blanking_nothing_adds_a_byte
+//@ skip
+//@ ensures \result.length === 1
+export function refuteBlankingNothingAddsAByte(): number[] {
+  return blankedBytes([]);
+}
+
+// pdd_refute: span_inside_file_includes_end
+//@ skip
+//@ ensures \result.to === 8
+export function refuteSpanInsideFileIncludesEnd(): ByteWindow {
+  return byteSpan(10n, 2n, 7n);
+}
+
+// pdd_refute: span_whole_file_drops_last_byte
+//@ skip
+//@ ensures \result.to === 9
+export function refuteSpanWholeFileDropsLastByte(): ByteWindow {
+  return byteSpan(10n, 0n, 10n);
+}
+
+// pdd_refute: span_runs_past_file_end
+//@ skip
+//@ ensures \result.to === 203
+export function refuteSpanRunsPastFileEnd(): ByteWindow {
+  return byteSpan(10n, 3n, 203n);
+}
+
+// pdd_refute: span_negative_start_counts_from_end
+//@ skip
+//@ ensures \result.from === 7
+export function refuteSpanNegativeStartCountsFromEnd(): ByteWindow {
+  return byteSpan(10n, 0n - 3n, 4n);
+}
+
+// pdd_refute: span_past_file_keeps_start
+//@ skip
+//@ ensures \result.from === 12
+export function refuteSpanPastFileKeepsStart(): ByteWindow {
+  return byteSpan(10n, 12n, 20n);
+}
+
+// pdd_refute: span_reversed_is_swapped
+//@ skip
+//@ ensures \result.from === 3
+export function refuteSpanReversedIsSwapped(): ByteWindow {
+  return byteSpan(10n, 7n, 3n);
+}
+
+// pdd_refute: span_negative_end_counts_from_end
+//@ skip
+//@ ensures \result.to === 7
+export function refuteSpanNegativeEndCountsFromEnd(): ByteWindow {
+  return byteSpan(10n, 2n, 0n - 3n);
+}
+
+// pdd_refute: span_ending_where_it_starts_takes_one
+//@ skip
+//@ ensures \result.to === 5
+export function refuteSpanEndingWhereItStartsTakesOne(): ByteWindow {
+  return byteSpan(10n, 4n, 4n);
+}
+
+// pdd_refute: span_empty_file_runs_to_end
+//@ skip
+//@ ensures \result.to === 5
+export function refuteSpanEmptyFileRunsToEnd(): ByteWindow {
+  return byteSpan(0n, 0n, 5n);
 }
 
 // pdd_refute: equal_offsets_sort_first

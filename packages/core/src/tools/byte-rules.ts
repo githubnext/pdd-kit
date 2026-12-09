@@ -1,17 +1,11 @@
 /**
  * The rules `ast-grep.ts` applies to a file's UTF-8 bytes, which the native search counts its offsets in: which bytes an
- * offset pair names, which bytes blanking turns into spaces, and how two offsets order. Byte values are the integers 0 to
- * 255 a `Uint8Array` holds, and offsets are bigints, as a `ByteOffset` is; turning text into bytes and back is `Buffer`'s,
- * in the caller.
+ * offset pair names when text is read and when it is blanked, how a byte is blanked, and how two offsets order. Byte
+ * values are the integers 0 to 255 a `Uint8Array` holds, and offsets are bigints, as a `ByteOffset` is; turning text into
+ * bytes and back is `Buffer`'s, in the caller.
  */
 
-/** A run of a file's bytes, from byte `start` up to but not including byte `end`. */
-export interface ByteRange {
-  start: number;
-  end: number;
-}
-
-/** The bytes `subarray(start, end)` of a buffer `length` bytes long takes: from byte `from` up to byte `to`. */
+/** The bytes of a buffer from byte `from` up to but not including byte `to`. */
 export interface ByteWindow {
   from: bigint;
   to: bigint;
@@ -44,39 +38,47 @@ export function byteWindow(length: bigint, start: bigint, end: bigint): ByteWind
   return { from: first, to: last < first ? first : last };
 }
 
+//@ pure
+function spanIndex(offset: bigint, length: bigint): bigint {
+  if (offset < 0n) return 0n;
+  return offset > length ? length : offset;
+}
+
 /**
- * `bytes` with each byte inside one of `ranges` made a space, 32, unless it is a line feed, 10, or a carriage return,
- * 13: every other byte stays where it was, so offsets that named bytes of `bytes` name the same bytes of the result.
+ * The part of the bytes from `start` up to `end` that lies in a buffer `length` bytes long: an offset before the buffer
+ * counts as its first byte, one past it as its end, and a range that would end before it starts is empty.
  */
-export function blankedBytes(bytes: number[], ranges: ByteRange[]): number[] {
-  // Blanking makes each byte inside a given range a space unless it is a line feed or carriage return, and keeps every other byte and the byte count as they were
+export function byteSpan(length: bigint, start: bigint, end: bigint): ByteWindow {
+  //@ requires length >= 0
+  // The byte span keeps the bytes of a range that lie in the file: from the start offset, or the file's first byte, up to the end offset, or the file's end
+  //@ ensures 0 <= start && start <= length ==> \result.from === start
+  //@ ensures start < 0 ==> \result.from === 0
+  //@ ensures start > length ==> \result.from === length
+  //@ ensures 0 <= end && end <= length && end >= \result.from ==> \result.to === end
+  //@ ensures end > length ==> \result.to === length
+  //@ ensures end < \result.from ==> \result.to === \result.from
+  const first = spanIndex(start, length);
+  const last = spanIndex(end, length);
+  return { from: first, to: last < first ? first : last };
+}
+
+/** `bytes` with each byte made a space, 32, unless it is a line feed, 10, or a carriage return, 13. */
+export function blankedBytes(bytes: number[]): number[] {
+  // Blanking makes each byte a space unless it is a line feed or carriage return, and keeps the byte count
   //@ ensures \result.length === bytes.length
-  //@ ensures forall(i: nat, i < bytes.length && exists(k: nat, k < ranges.length && ranges[k].start <= i && i < ranges[k].end) && bytes[i] !== 10 && bytes[i] !== 13 ==> \result[i] === 32)
-  //@ ensures forall(i: nat, i < bytes.length && !(exists(k: nat, k < ranges.length && ranges[k].start <= i && i < ranges[k].end) && bytes[i] !== 10 && bytes[i] !== 13) ==> \result[i] === bytes[i])
-  //@ type next nat
-  //@ type step nat
+  //@ ensures forall(i: nat, i < bytes.length && bytes[i] !== 10 && bytes[i] !== 13 ==> \result[i] === 32)
+  //@ ensures forall(i: nat, i < bytes.length && (bytes[i] === 10 || bytes[i] === 13) ==> \result[i] === bytes[i])
+  //@ type at nat
   const out: number[] = [...bytes];
-  let next = 0;
-  while (next < ranges.length) {
-    //@ invariant next <= ranges.length
+  let at = 0;
+  while (at < out.length) {
+    //@ invariant at <= out.length
     //@ invariant out.length === bytes.length
-    //@ invariant forall(i: nat, i < bytes.length && exists(k: nat, k < next && ranges[k].start <= i && i < ranges[k].end) && bytes[i] !== 10 && bytes[i] !== 13 ==> out[i] === 32)
-    //@ invariant forall(i: nat, i < bytes.length && !(exists(k: nat, k < next && ranges[k].start <= i && i < ranges[k].end) && bytes[i] !== 10 && bytes[i] !== 13) ==> out[i] === bytes[i])
-    //@ decreases ranges.length - next
-    const range = ranges[next]!;
-    const first = range.start < 0 ? 0 : range.start;
-    let step = 0;
-    while (first + step < range.end && first + step < out.length) {
-      //@ invariant first + step <= range.end || step === 0
-      //@ invariant out.length === bytes.length
-      //@ invariant forall(i: nat, i < bytes.length && (exists(k: nat, k < next && ranges[k].start <= i && i < ranges[k].end) || (range.start <= i && i < first + step)) && bytes[i] !== 10 && bytes[i] !== 13 ==> out[i] === 32)
-      //@ invariant forall(i: nat, i < bytes.length && !((exists(k: nat, k < next && ranges[k].start <= i && i < ranges[k].end) || (range.start <= i && i < first + step)) && bytes[i] !== 10 && bytes[i] !== 13) ==> out[i] === bytes[i])
-      //@ decreases out.length - step
-      const at = first + step;
-      if (bytes[at] !== 10 && bytes[at] !== 13) out[at] = 32;
-      step = step + 1;
-    }
-    next = next + 1;
+    //@ invariant forall(i: nat, i < at && bytes[i] !== 10 && bytes[i] !== 13 ==> out[i] === 32)
+    //@ invariant forall(i: nat, i < bytes.length && (bytes[i] === 10 || bytes[i] === 13 || at <= i) ==> out[i] === bytes[i])
+    //@ decreases out.length - at
+    if (bytes[at] !== 10 && bytes[at] !== 13) out[at] = 32;
+    at = at + 1;
   }
   return out;
 }

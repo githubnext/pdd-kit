@@ -8,16 +8,14 @@ structure ByteWindow where
   «to» : Int
 deriving Repr, Inhabited, DecidableEq
 
-structure ByteRange where
-  start : Int
-  «end» : Int
-deriving Repr, Inhabited, DecidableEq
-
 opaque byteWindow (length : Int) (start : Int) («end» : Int) : ByteWindow
 @[grind] axiom byteWindow_spec (length : Int) (start : Int) («end» : Int) : (length ≥ 0) → (0 ≤ start → start ≤ length → (byteWindow length start «end»).«from» = start) ∧ (start > length → (byteWindow length start «end»).«from» = length) ∧ (start < 0 → length + start ≥ 0 → (byteWindow length start «end»).«from» = length + start) ∧ (start < 0 → length + start < 0 → (byteWindow length start «end»).«from» = 0) ∧ (0 ≤ «end» → «end» ≤ length → «end» ≥ (byteWindow length start «end»).«from» → (byteWindow length start «end»).«to» = «end») ∧ («end» > length → (byteWindow length start «end»).«to» = length) ∧ («end» < 0 → length + «end» ≥ (byteWindow length start «end»).«from» → (byteWindow length start «end»).«to» = length + «end») ∧ (0 ≤ «end» → «end» < (byteWindow length start «end»).«from» → (byteWindow length start «end»).«to» = (byteWindow length start «end»).«from») ∧ («end» < 0 → length + «end» < (byteWindow length start «end»).«from» → (byteWindow length start «end»).«to» = (byteWindow length start «end»).«from»)
 
-opaque blankedBytes (bytes : Array Int) (ranges : Array ByteRange) : Array Int
-@[grind] axiom blankedBytes_spec (bytes : Array Int) (ranges : Array ByteRange) : ((blankedBytes bytes ranges).size = bytes.size) ∧ (∀ i : Nat, i < bytes.size → (∃ k : Nat, k < ranges.size ∧ (ranges[k]!).start ≤ i ∧ i < (ranges[k]!).«end») → bytes[i]! ≠ 10 → bytes[i]! ≠ 13 → (blankedBytes bytes ranges)[i]! = 32) ∧ (∀ i : Nat, i < bytes.size → ¬((∃ k : Nat, k < ranges.size ∧ (ranges[k]!).start ≤ i ∧ i < (ranges[k]!).«end») ∧ bytes[i]! ≠ 10 ∧ bytes[i]! ≠ 13) → (blankedBytes bytes ranges)[i]! = bytes[i]!)
+opaque blankedBytes (bytes : Array Int) : Array Int
+@[grind] axiom blankedBytes_spec (bytes : Array Int) : ((blankedBytes bytes).size = bytes.size) ∧ (∀ i : Nat, i < bytes.size → bytes[i]! ≠ 10 → bytes[i]! ≠ 13 → (blankedBytes bytes)[i]! = 32) ∧ (∀ i : Nat, i < bytes.size → bytes[i]! = 10 ∨ bytes[i]! = 13 → (blankedBytes bytes)[i]! = bytes[i]!)
+
+opaque byteSpan (length : Int) (start : Int) («end» : Int) : ByteWindow
+@[grind] axiom byteSpan_spec (length : Int) (start : Int) («end» : Int) : (length ≥ 0) → (0 ≤ start → start ≤ length → (byteSpan length start «end»).«from» = start) ∧ (start < 0 → (byteSpan length start «end»).«from» = 0) ∧ (start > length → (byteSpan length start «end»).«from» = length) ∧ (0 ≤ «end» → «end» ≤ length → «end» ≥ (byteSpan length start «end»).«from» → (byteSpan length start «end»).«to» = «end») ∧ («end» > length → (byteSpan length start «end»).«to» = length) ∧ («end» < (byteSpan length start «end»).«from» → (byteSpan length start «end»).«to» = (byteSpan length start «end»).«from»)
 
 opaque compareBytes (a : Int) (b : Int) : Int
 @[grind] axiom compareBytes_spec (a : Int) (b : Int) : (a < b → compareBytes a b = -1) ∧ (a = b → compareBytes a b = 0) ∧ (a > b → compareBytes a b = 1)
@@ -73,16 +71,43 @@ def spotEmptyFile  : ByteWindow :=
   byteWindow 0 0 5
 
 def spotBlankingKeepsLineFeed  : Array Int :=
-  blankedBytes #[97, 10, 98, 99] #[{ start := 0, «end» := 3 }]
+  blankedBytes #[97, 10, 98]
 
 def spotBlankingKeepsCarriageReturn  : Array Int :=
-  blankedBytes #[13, 10, 120] #[{ start := 0, «end» := 3 }]
+  blankedBytes #[13, 10, 120]
 
-def spotBlankingStopsAtLastByte  : Array Int :=
-  blankedBytes #[97, 98] #[{ start := 1, «end» := 10 }]
+def spotBlankingTabAndHighByte  : Array Int :=
+  blankedBytes #[9, 195, 32]
 
-def spotNoRangesChangeNothing  : Array Int :=
-  blankedBytes #[97, 98] #[]
+def spotBlankingNothing  : Array Int :=
+  blankedBytes #[]
+
+def spotSpanInsideFile  : ByteWindow :=
+  byteSpan 10 2 7
+
+def spotSpanWholeFile  : ByteWindow :=
+  byteSpan 10 0 10
+
+def spotSpanStopsAtFileEnd  : ByteWindow :=
+  byteSpan 10 3 203
+
+def spotSpanNegativeStartIsFileStart  : ByteWindow :=
+  byteSpan 10 (0 - 3) 4
+
+def spotSpanPastFileIsEmpty  : ByteWindow :=
+  byteSpan 10 12 20
+
+def spotSpanReversedIsEmpty  : ByteWindow :=
+  byteSpan 10 7 3
+
+def spotSpanNegativeEndIsEmpty  : ByteWindow :=
+  byteSpan 10 2 (0 - 3)
+
+def spotSpanEndingWhereItStartsIsEmpty  : ByteWindow :=
+  byteSpan 10 4 4
+
+def spotSpanEmptyFile  : ByteWindow :=
+  byteSpan 0 0 5
 
 def spotEarlierOffsetFirst  : Int :=
   compareBytes 4 9

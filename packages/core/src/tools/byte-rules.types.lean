@@ -3,11 +3,6 @@
 -/
 import LemmaScript
 
-structure ByteRange where
-  start : Int
-  «end» : Int
-deriving Repr, Inhabited, DecidableEq
-
 structure ByteWindow where
   «from» : Int
   «to» : Int
@@ -30,6 +25,20 @@ def windowIndex (offset : Int) (length : Int) : Int :=
 def byteWindow (length : Int) (start : Int) («end» : Int) : ByteWindow :=
   let first := windowIndex start length
   let last := windowIndex «end» length
+  { «from» := first, «to» := if last < first then first else last }
+
+def spanIndex (offset : Int) (length : Int) : Int :=
+  if offset < 0 then
+    0
+  else
+    if offset > length then
+      length
+    else
+      offset
+
+def byteSpan (length : Int) (start : Int) («end» : Int) : ByteWindow :=
+  let first := spanIndex start length
+  let last := spanIndex «end» length
   { «from» := first, «to» := if last < first then first else last }
 
 def compareBytes (a : Int) (b : Int) : Int :=
