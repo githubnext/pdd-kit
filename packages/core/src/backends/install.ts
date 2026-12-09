@@ -333,13 +333,13 @@ const recordsFolder = (tool: Pick<PinnedTool, "tool">) => join(toolsHome(), ".pd
 const installRecordPath = (tool: Pick<PinnedTool, "tool" | "version">) => join(recordsFolder(tool), `${tool.version}.install.json`);
 
 /**
- * The text of the record file at `file`: `"none"` only when nothing at all has that name, and `"unknown"` when the name
- * is something else than a file, a link or a folder included, or the file can't be read.
+ * What the record file at `file` holds: its text; `"none"` only when nothing at all has that name; and `"unknown"`
+ * when the name is something else than a file, a link or a folder included, or the file can't be read.
  */
-async function readRecord(file: string): Promise<string | "none" | "unknown"> {
+async function readRecord(file: string): Promise<{ kind: "none" } | { kind: "unknown" } | { kind: "text"; text: string }> {
   const named = await lstat(file).then(stats => (stats.isFile() ? "file" : "unknown"), (error: NodeJS.ErrnoException) => (error.code === "ENOENT" ? "none" : "unknown"));
-  if (named !== "file") return named;
-  return readFile(file, "utf8").catch(() => "unknown" as const);
+  if (named !== "file") return { kind: named };
+  return readFile(file, "utf8").then(text => ({ kind: "text" as const, text }), () => ({ kind: "unknown" as const }));
 }
 
 /**
@@ -347,11 +347,11 @@ async function readRecord(file: string): Promise<string | "none" | "unknown"> {
  * can't be read, or holds anything else, another tool's or version's included.
  */
 async function installRecord(tool: PinnedTool): Promise<"none" | "unknown" | { owned: boolean; finished: boolean }> {
-  const text = await readRecord(installRecordPath(tool));
-  if (text === "none" || text === "unknown") return text;
+  const read = await readRecord(installRecordPath(tool));
+  if (read.kind !== "text") return read.kind;
   let parsed: unknown;
   try {
-    parsed = JSON.parse(text);
+    parsed = JSON.parse(read.text);
   } catch {
     return "unknown";
   }
@@ -487,8 +487,9 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
    * can't be read, or holds anything else.
    */
   const recordedJob = async (): Promise<"none" | "unknown" | { session: number; name: string }> => {
-    const text = await readRecord(jobRecord);
-    if (text === "none" || text === "unknown") return text;
+    const read = await readRecord(jobRecord);
+    if (read.kind !== "text") return read.kind;
+    const text = read.text;
     if (text === "") return "none";
     // Only what an install writes, byte for byte: a session number Windows can have, a job name of the form this
     // install makes, and a newline.
