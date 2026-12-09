@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { cpSync, createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, delimiter, isAbsolute, join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 
 import { unzip } from "./image-unpack.mjs";
@@ -18,14 +18,19 @@ import { unzip } from "./image-unpack.mjs";
  * lands where a link leads, so give `<folder>` with its links resolved: on macOS, /var and /tmp are links into
  * /private. `<folder>` is there already, or its parent is, which makes it. The curl it runs is the system's own
  * (/usr/bin, /bin, or Windows' System32), never one PATH names.
- * With `github`, the URL is a file of a GitHub release only the person's GitHub sign-in can read: it is downloaded with
- * the signed-in gh, `gh release download`, as pdd-kit's installer downloads pdd-kit itself.
+ * With `github`, the URL is a file of a release on github.com that only the person's sign-in can read: it is downloaded
+ * with gh signed in to github.com, `gh release download`, as pdd-kit's installer downloads pdd-kit itself. The gh is the
+ * first one an absolute folder on PATH holds, never one a relative or empty entry names, and every part of the URL is
+ * one a GitHub name or a tool set's file name can be.
  *
  *   node artifact-install.mjs <url> <sha256> <into> <folder> [github]
  */
 const [url, sha256, into, folder, signIn] = process.argv.slice(2);
-/** The release of a GitHub release file's URL: its repository, tag and file. */
-const release = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/releases\/download\/([^/]+)\/([^/]+)$/.exec(url ?? "");
+/**
+ * The release of a github.com release file's URL: its owner, repository, tag and file, each spelled only as a GitHub
+ * name, a tag and a tool set's file name can be, so none reads as an option, a pattern, a path or another host.
+ */
+const release = /^https:\/\/github\.com\/([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9_][A-Za-z0-9._-]{0,99})\/releases\/download\/([A-Za-z0-9][A-Za-z0-9._+-]{0,199})\/([A-Za-z0-9][A-Za-z0-9._+-]{0,199})$/.exec(url ?? "");
 // `into` is a folder inside `<folder>`: relative, with no `..` part.
 const inside = (path) => !/^[\\/]|^[A-Za-z]:|\\/.test(path) && path.split("/").every(part => part !== "" && part !== "..");
 if (!/^(?:https|file):\/\//.test(url ?? "") || !/^[0-9a-f]{64}$/.test(sha256 ?? "") || !inside(into ?? "") || !folder || (signIn !== undefined && (signIn !== "github" || release === null))) {
@@ -55,35 +60,44 @@ if ("problem" in before) {
 	process.stderr.write(`${before.problem}\n`);
 	process.exit(1);
 }
-const curlProgram = (process.platform === "win32" ? [join(process.env.SystemRoot || "C:\\Windows", "System32", "curl.exe")] : ["/usr/bin/curl", "/bin/curl"]).find(path => existsSync(path));
-if (curlProgram === undefined) {
-	process.stderr.write(`there is no curl in the system's folders (${process.platform === "win32" ? "System32" : "/usr/bin, /bin"}), so nothing was installed\n`);
-	process.exit(1);
-}
 /** Downloads `url` into `zip` with the system's curl; false, having said why, when it can't. */
 function downloadWithCurl(zip) {
+	const curlProgram = (process.platform === "win32" ? [join(process.env.SystemRoot || "C:\\Windows", "System32", "curl.exe")] : ["/usr/bin/curl", "/bin/curl"]).find(path => existsSync(path));
+	if (curlProgram === undefined) {
+		process.stderr.write(`there is no curl in the system's folders (${process.platform === "win32" ? "System32" : "/usr/bin, /bin"}), so nothing was installed\n`);
+		return false;
+	}
 	const curl = spawnSync(curlProgram, ["--proto", "=https,file", "--tlsv1.2", "-sSfL", "-o", zip, url], { stdio: ["ignore", "inherit", "inherit"] });
 	if (curl.error === undefined && curl.status === 0) return true;
 	process.stderr.write(`curl couldn't download ${url}${curl.error === undefined ? ` (exit ${curl.status})` : `: ${curl.error.message}`}, so nothing was installed\n`);
 	return false;
 }
 
-/** Downloads the release file `url` names into `zip` with the signed-in gh; false, having said why, when it can't. */
+/** The gh the first absolute folder on PATH holds, never one a relative or empty entry names; undefined when none does. */
+function ghProgram() {
+	const names = process.platform === "win32" ? ["gh.exe"] : ["gh"];
+	for (const folder of (process.env.PATH ?? "").split(delimiter)) {
+		if (!isAbsolute(folder)) continue;
+		for (const name of names) {
+			const path = join(folder, name);
+			if (statSync(path, { throwIfNoEntry: false })?.isFile()) return path;
+		}
+	}
+	return undefined;
+}
+
+/** Downloads the release file `url` names into `zip` with gh signed in to github.com; false, having said why, when it can't. */
 function downloadSignedIn(zip) {
-	const [, repository, tag, file] = release;
-	const signedIn = spawnSync("gh", ["auth", "status"], { stdio: "ignore" });
-	if (signedIn.error !== undefined || signedIn.status !== 0) {
-		process.stderr.write(`${file} is in release ${tag} of ${repository}, which needs your GitHub sign-in, and gh isn't signed in here: sign in with gh auth login, then run this again\n`);
+	const [, owner, repository, tag, file] = release;
+	const gh = ghProgram();
+	const signedIn = gh === undefined ? undefined : spawnSync(gh, ["auth", "status", "--hostname", "github.com"], { stdio: "ignore" });
+	if (signedIn === undefined || signedIn.error !== undefined || signedIn.status !== 0) {
+		process.stderr.write(`${file} is in release ${tag} of ${owner}/${repository}, which needs your GitHub sign-in, and ${gh === undefined ? "there is no gh on PATH" : "gh isn't signed in to github.com here"}: sign in with gh auth login, then run this again\n`);
 		return false;
 	}
-	const into = join(work, "release");
-	mkdirSync(into);
-	const gh = spawnSync("gh", ["release", "download", tag, "-R", repository, "-p", file, "-D", into], { stdio: ["ignore", "inherit", "inherit"] });
-	if (gh.error === undefined && gh.status === 0 && existsSync(join(into, file))) {
-		renameSync(join(into, file), zip);
-		return true;
-	}
-	process.stderr.write(`gh couldn't download ${file} from release ${tag} of ${repository}${gh.error === undefined ? ` (exit ${gh.status})` : `: ${gh.error.message}`}, so nothing was installed: check that your GitHub account can read ${repository}\n`);
+	const download = spawnSync(gh, ["release", "download", "-R", `github.com/${owner}/${repository}`, "-p", file, "-O", zip, "--", tag], { stdio: ["ignore", "inherit", "inherit"] });
+	if (download.error === undefined && download.status === 0 && existsSync(zip)) return true;
+	process.stderr.write(`gh couldn't download ${file} from release ${tag} of ${owner}/${repository}${download.error === undefined ? ` (exit ${download.status})` : `: ${download.error.message}`}, so nothing was installed: check that your GitHub account can read ${owner}/${repository}\n`);
 	return false;
 }
 

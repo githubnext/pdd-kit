@@ -190,8 +190,8 @@ test("a tool whose archives a GitHub release holds for the signed-in person is d
     await writeFile(join(bin, "gh"), [
         "#!/bin/sh",
         `echo "$*" >> ${JSON.stringify(join(root, "gh.log"))}`,
-        'if [ "$1 $2" = "auth status" ]; then [ -n "${SIGNED_IN:-}" ]; exit $?; fi',
-        'if [ "$1 $2 $3" = "release download tools-1" ]; then shift 3; while [ $# -gt 0 ]; do case "$1" in -R) [ "$2" = owner/tools ] || exit 1; shift 2 ;; -p) p="$2"; shift 2 ;; -D) d="$2"; shift 2 ;; *) exit 2 ;; esac; done; cp "$ASSETS/$p" "$d/$p"; exit $?; fi',
+        'if [ "$*" = "auth status --hostname github.com" ]; then [ -n "${SIGNED_IN:-}" ]; exit $?; fi',
+        'if [ "$1 $2" = "release download" ]; then shift 2; while [ $# -gt 0 ]; do case "$1" in -R) [ "$2" = github.com/owner/tools ] || exit 1; shift 2 ;; -p) p="$2"; shift 2 ;; -O) o="$2"; shift 2 ;; --) [ "$2" = tools-1 ] || exit 1; shift 2 ;; *) exit 2 ;; esac; done; cp "$ASSETS/$p" "$o"; exit $?; fi',
         "exit 1",
     ].join("\n"), { mode: 0o755 });
     const saved = { PATH: process.env.PATH, ASSETS: process.env.ASSETS, SIGNED_IN: process.env.SIGNED_IN };
@@ -208,12 +208,20 @@ test("a tool whose archives a GitHub release holds for the signed-in person is d
     delete process.env.SIGNED_IN;
     await assert.rejects(pinnedToolHome(released, signal()), (error: unknown) => {
         assert.ok(error instanceof ToolInstallStop);
-        assert.match(error.message, /exited 1: widget-1\.2\.3-here\.zip is in release tools-1 of owner\/tools, which needs your GitHub sign-in, and gh isn't signed in here: sign in with gh auth login, then run this again\. /);
+        assert.match(error.message, /exited 1: widget-1\.2\.3-here\.zip is in release tools-1 of owner\/tools, which needs your GitHub sign-in, and gh isn't signed in to github\.com here: sign in with gh auth login, then run this again\. /);
         return true;
     });
     process.env.SIGNED_IN = "1";
     assert.equal(await readFile(join(await pinnedToolHome(released, signal()), "VERSION"), "utf8"), "1.2.3\n");
-    assert.match(await readFile(join(root, "gh.log"), "utf8"), /^auth status\nauth status\nrelease download tools-1 -R owner\/tools -p widget-1\.2\.3-here\.zip -D \S+\n$/);
+    assert.match(await readFile(join(root, "gh.log"), "utf8"), /^auth status --hostname github\.com\nauth status --hostname github\.com\nrelease download -R github\.com\/owner\/tools -p widget-1\.2\.3-here\.zip -O \S+ -- tools-1\n$/);
+
+    // A URL whose parts could read as an option, a pattern, a path or another host is refused before gh runs.
+    const installer = fileURLToPath(new URL("../scripts/artifact-install.mjs", import.meta.url));
+    const sum = createHash("sha256").update(archive).digest("hex");
+    for (const bad of ["owner/tools/releases/download/-R/widget.zip", "owner/tools/releases/download/tools-1/*.zip", "owner/tools/releases/download/tools-1/..", "../x/releases/download/tools-1/widget.zip", "owner/tools/releases/download/tools-1/w%2F.zip", "owner/tools/releases/download/tools-1/w?x.zip"]) {
+        await assert.rejects(promisify(execFile)("node", [installer, `https://github.com/${bad}`, sum, ".", join(root, "out"), "github"]), (error: { code?: number }) => error.code === 2, bad);
+    }
+    assert.doesNotMatch(await readFile(join(root, "gh.log"), "utf8"), /-R\n|\*|\.\.|%|\?/, "gh never ran for them");
 });
 
 // A Linux build of a tool needs at least the glibc its binaries were linked against: on an older Linux it would fail to
