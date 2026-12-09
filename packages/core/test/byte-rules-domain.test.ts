@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { blankBytes, textOfBytes, type ByteOffset } from "../src/tools/ast-grep.ts";
-import { blankedBytes, byteWindow, type ByteRange } from "../src/tools/byte-rules.ts";
+import { blankedBytes, byteWindow, compareBytes, type ByteRange } from "../src/tools/byte-rules.ts";
 
 // The proofs of byte-rules.ts read every number and bigint as an integer. byteWindow and compareBytes take bigints,
 // which Node reads exactly as Lean does. blankedBytes takes numbers: ast-grep.ts hands it a buffer's bytes (0 to 255)
@@ -42,6 +42,16 @@ test("byteWindow keeps its contract and takes the bytes Buffer.subarray took fro
       }
     }
   }
+});
+
+test("compareBytes keeps its contract in Node on bigint offsets, past 2 ** 53 included", () => {
+  for (const a of offsets) {
+    for (const b of offsets) {
+      const order = compareBytes(a, b);
+      assert.ok(implies(a < b, order === -1) && implies(a === b, order === 0) && implies(a > b, order === 1), `${a} ${b}`);
+    }
+  }
+  assert.equal(compareBytes(2n ** 53n + 1n, 2n ** 53n), 1);
 });
 
 /** blankedBytes's contract, index by index, as its //@ ensures state it. */
