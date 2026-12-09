@@ -862,9 +862,57 @@ const needsTypeScript = typescript === undefined ? `the pinned lsc ${lscPin.vers
 /** The pinned toolchain's lake in the ELAN_HOME the tests set, the one the gate runs Lean's audit with. */
 const pinnedLake = () => join(process.env.ELAN_HOME!, "toolchains", "leanprover--lean4---v4.34.0", "bin", programFile("lake"));
 
-function fakeRun(answers: { extract: Record<string, object>; audit: Record<string, string[]>; files?: string[] }): Run {
-  return async argv => {
+/**
+ * How the fake lsc and Lean answer the gate's check of refuted SPOTs: what Lean says of each refuted SPOT's block
+ * (`refuted`, the marker at its `fail`, by default; `proves`, no error; `unreached`, an error on its first line;
+ * `misplaced`, the marker a column away), and a failing `lsc gen`, a scratch module that doesn't build, an error outside
+ * the blocks, or another exit code.
+ */
+type FakeRefute = { blocks?: Record<string, "refuted" | "proves" | "unreached" | "misplaced">; gen?: { code: number | null; stderr: string }; build?: "types" | "def"; stray?: boolean; exit?: number | null; extraGenerated?: string };
+
+/** What the fake lsc gen and lake lean were given, by path, as it was when they read it. */
+const fakeRead = new Map<string, string>();
+
+/** The fake `lake lean <file> -- … --json`: a lake log line, then Lean's messages about `file`, as Lean prints them. */
+async function fakeLakeLean(file: string, refute: FakeRefute): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  const message = (line: number, column: number, data: string) => JSON.stringify({ caption: "", data, endPos: { column: column + 4, line }, fileName: file, isSilent: false, keepFullRange: false, kind: "[anonymous]", pos: { column, line }, severity: "error" });
+  const log = "⚠ [1038/1041] Replayed LemmaScript.HashSet";
+  fakeRead.set(file, await readFile(file, "utf8"));
+  if (!file.endsWith(".check.lean")) {
+    const fails = refute.build !== undefined && file.endsWith(`.${refute.build}.lean`);
+    return { code: fails ? 1 : 0, stdout: [log, ...fails ? [message(3, 0, "unknown identifier 'clamp'")] : []].join("\n"), stderr: "" };
+  }
+  const lines = fakeRead.get(file)!.split("\n");
+  const out = [log, JSON.stringify({ caption: "", data: "Try this: [apply] [grind .]", endPos: null, fileName: file, isSilent: false, keepFullRange: false, kind: "[anonymous]", pos: { column: 2, line: 1 }, severity: "information" })];
+  if (refute.stray) out.push(message(2, 0, "unknown identifier 'helper'"));
+  lines.forEach((line, index) => {
+    const head = /^prove_correct (\S+) by$/.exec(line);
+    if (head === null) return;
+    const at = lines.findIndex((other, after) => after > index && other.includes("fail \""));
+    const marker = JSON.parse(lines[at]!.slice(lines[at]!.indexOf("fail ") + 5)) as string;
+    const answer = refute.blocks?.[head[1]!] ?? "refuted";
+    if (answer === "refuted") out.push(message(at + 1, lines[at]!.indexOf("fail "), `${marker}\ncase ensures_1\n⊢ Pure.${head[1]} = 6`));
+    if (answer === "misplaced") out.push(message(at + 1, lines[at]!.indexOf("fail ") + 1, `${marker}\ncase ensures_1`));
+    if (answer === "unreached") out.push(message(index + 1, 14, `Unknown constant \`${head[1]}\``));
+  });
+  const errors = out.filter(line => line.includes("\"severity\":\"error\"")).length;
+  return { code: refute.exit === undefined ? (errors ? 1 : 0) : refute.exit, stdout: out.join("\n"), stderr: "" };
+}
+
+function fakeRun(answers: { extract: Record<string, object>; audit: Record<string, string[]>; files?: string[]; refute?: FakeRefute }): Run {
+  return async (argv, cwd) => {
     const [tool, command] = argv;
+    if (tool === "lsc" && command === "gen") {
+      const refute = answers.refute ?? {};
+      if (refute.gen !== undefined) return { ...refute.gen, stdout: "" };
+      const stem = argv[3]!.replace(/\.ts$/, "");
+      fakeRead.set(argv[3]!, await readFile(argv[3]!, "utf8"));
+      await writeFile(`${stem}.types.lean`, "import LemmaScript\n\nopaque clamp (x : Int) (lo : Int) (hi : Int) : Int\n@[grind] axiom clamp_spec (x : Int) (lo : Int) (hi : Int) : clamp x lo hi ≤ hi\n\nnamespace Pure\n\ndef refuted  : Int :=\n  clamp 5 0 10\n\nend Pure\n");
+      await writeFile(`${stem}.def.lean`, `import «${stem.split(/[\\/]/).at(-1)}.types»\n`);
+      const generated = [`${stem}.types.lean`, `${stem}.def.lean`, ...refute.extraGenerated === undefined ? [] : [join(cwd, refute.extraGenerated)]];
+      return { code: 0, stdout: generated.map(path => `Generated: ${path}`).join("\n"), stderr: "" };
+    }
+    if (tool === pinnedLake() && command === "lean") return fakeLakeLean(argv[2]!, answers.refute ?? {});
     if (tool === "lsc" && command === "extract") {
       const name = argv[2]!.split(/[\\/]/).at(-1)!.replace(/\.pdd-kit-noverify-\d+\.ts$/, ".noverify.ts");
       const report = answers.extract[name];
@@ -1028,6 +1076,77 @@ test("LemmaScript: a refuted SPOT may carry //@ skip on its whole function in a 
   for (const importer of ["app\\.tsx", "barrel\\.ts", "legacy\\.cjs", "lazy\\.mjs"]) assert.match(leaked.text, new RegExp(`^SKIP {7}src/${importer} imports src/clamp\\.test\\.ts, which holds a refuted SPOT`, "m"));
   await writeFile(join(root, "src/clamp.test.ts"), (await readFile(join(root, "src/clamp.test.ts"), "utf8")).replace("// pdd_refute: inside\n", ""));
   assert.match((await run()).text, /^SKIP {7}src\/clamp\.test\.ts:9 {2}\/\/@ skip leaves refuted out/m, "without pdd_refute it is an ordinary skip");
+});
+
+test("LemmaScript: each refuted SPOT is proved with its //@ skip off, in a scratch copy and one Lean run per test file; one Lean proves is NOT REFUTED, and one whose claim isn't reached, a misplaced marker, an error outside them, a failing lsc gen, a scratch module that doesn't build or an exit that disagrees is a problem; only the scratch files go", { skip: needsTypeScript }, async t => {
+  const spots = [
+    "import { clamp } from \"./clamp\";", "//@ lean-module clampspots", "",
+    "// pdd_spot: inside", "//@ ensures \\result === 5", "export function inside(): number {", "  return clamp(5, 0, 10);", "}", "",
+    "// pdd_refute: inside", "//@ skip", "//@ ensures \\result === 6", "export function refuted(): number {", "  return clamp(5, 0, 10);", "}", "",
+    "// pdd_refute: above", "//@ skip", "//@ ensures \\result === 11", "export function refutedToo(): number {", "  return clamp(20, 0, 10);", "}", "",
+  ].join("\n");
+  const root = await project(t, {
+    "package.json": "{}\n", "lakefile.lean": "",
+    "src/clamp.ts": "export function clamp(x: number, lo: number, hi: number): number { return x; }\n",
+    "src/clamp.def.lean": "", "src/clamp.proof.lean": "",
+    "src/clamp.test.ts": spots,
+    "src/clamp.test.spec.lean": "import «clamp.test.types»\n\ntheorem ghost : True := trivial\n",
+    "src/clamp.test.def.lean": "",
+    "src/clamp.test.proof.lean": "import «clamp.test.def»\n\nset_option velvet.semantics.termination \"total\"\n\ntheorem helper : True := trivial\n\nprove_correct inside by\n  velvet_vcgen [inside]\n  simp only [Pure.inside]\n  exact clamp_spec 5 0 10\n",
+  });
+  const files = ["src/clamp.ts", "src/clamp.test.ts"];
+  const answers = { extract: { "clamp.test.ts": { functions: [fn("inside")], externs: [extern("clamp", [])] }, "clamp.ts": { functions: [fn("clamp")], externs: [] } }, audit: { "clamp.test": provedAudit("clamp.test", "inside"), clamp: provedAudit("clamp", "clamp") }, files };
+  const runs: string[][] = [];
+  const gate = (refute: FakeRefute = {}) => lemmascriptTrust({ files: files.map(file => join(root, file)), root, auditProgram: "PddKitAudit.lean", typescript: typescript!, run: (argv, cwd, env) => { runs.push([...argv]); return fakeRun({ ...answers, refute })(argv, cwd, env); } });
+  const where = (name: string, line: number) => `${name} {2}src/clamp\\.test\\.ts:${line} {2}`;
+  const scratchLeft = async () => (await readdir(join(root, "src"))).filter(name => name.includes("pdd-kit-refute"));
+
+  const passed = await gate();
+  assert.equal(passed.ok, true, passed.text);
+  assert.match(passed.text, new RegExp(`^refuted {4}${where("refuted", 13)}Lean doesn't prove it with its //@ skip off, as it must$`, "m"));
+  assert.match(passed.text, new RegExp(`^refuted {4}${where("refutedToo", 20)}Lean doesn't prove it with its //@ skip off, as it must$`, "m"));
+  assert.equal(runs.filter(argv => argv[0] === "lsc" && argv[1] === "gen").length, 1, "one lsc gen for the file's two refuted SPOTs");
+  assert.equal(runs.filter(argv => argv[1] === "lean" && argv[2]!.endsWith(".check.lean")).length, 1, "one Lean run checks them both");
+  assert.deepEqual(runs.filter(argv => argv[1] === "lean" && !argv[2]!.endsWith(".check.lean")).map(argv => argv[2]!.split(".").slice(-2, -1)[0]), ["types", "spec", "def"], "the scratch modules build one at a time, in order");
+  const scratch = runs.find(argv => argv[0] === "lsc" && argv[1] === "gen")![3]!;
+  assert.match(scratch, /src[\\/]clamp\.test\.pdd-kit-refute-\d+-[0-9a-f]{12}\.ts$/);
+  const copy = fakeRead.get(scratch)!.split("\n");
+  assert.deepEqual([copy[1], copy[10], copy[17]], ["//  lean-module clampspots", "//  skip", "//  skip"], "the copy has the refuted SPOTs' //@ skip off, and lsc's //@ lean-module, which names the files it writes");
+  assert.deepEqual(copy.filter((line, index) => line !== spots.split("\n")[index]).length, 3, "and nothing else changed");
+  const stem = scratch.split(/[\\/]/).at(-1)!.replace(/\.ts$/, "");
+  assert.match(fakeRead.get(scratch.replace(/\.ts$/, ".spec.lean"))!, new RegExp(`^import «${stem.replace(/[.]/g, "\\.")}\\.types»$`, "m"), "the test's own .spec.lean imports the copy's types");
+  const check = fakeRead.get(scratch.replace(/\.ts$/, ".check.lean"))!;
+  assert.match(check, new RegExp(`^import «${stem.replace(/[.]/g, "\\.")}\\.def»$`, "m"));
+  assert.match(check, /^theorem helper : True := trivial$/m, "the .proof.lean's own declarations come along");
+  assert.doesNotMatch(check, /^prove_correct inside by$/m, "its prove_correct blocks don't");
+  assert.match(check, /^ {8}simp only \[Pure\.refuted\]\n {8}exact clamp_spec 5 0 10$/m, "each SPOT's script is an attempt, under the refuted SPOT's name");
+  assert.match(check, /^ {8}all_goals \(try simp \(config := \{ decide := true \}\) \[Pure\.refuted, clamp_spec\] at \*\)$/m, "simp with the contracts the scratch types state");
+  assert.match(check, /^ {6}first \| done \| fail "pdd-kit refute [0-9a-f]{16} unproved"$/m);
+  assert.deepEqual(await scratchLeft(), [], "the scratch files are gone");
+  assert.equal(await readFile(join(root, "src/clamp.test.ts"), "utf8"), spots, "the test file is untouched");
+
+  const proves = await gate({ blocks: { refutedToo: "proves" } });
+  assert.equal(proves.ok, false);
+  assert.match(proves.text, new RegExp(`^NOT REFUTED ${where("refutedToo", 20)}with its //@ skip off, Lean proves it, so the contract allows the answer this refuted SPOT was written to rule out$`, "m"));
+  assert.match(proves.text, new RegExp(`^refuted {4}${where("refuted", 13)}`, "m"), "the other is still judged on its own");
+  for (const [answer, why] of [["unreached", "Unknown constant `refuted`"], ["misplaced", "pdd-kit refute [0-9a-f]{16} unproved"]] as const) {
+    const problem = await gate({ blocks: { refuted: answer } });
+    assert.equal(problem.ok, false, answer);
+    assert.match(problem.text, new RegExp(`^PROBLEM {4}${where("refuted", 13)}with its //@ skip off, Lean didn't reach its claim: ${why}$`, "m"), answer);
+  }
+  const whole = (refute: FakeRefute, why: RegExp) => gate(refute).then(result => {
+    assert.equal(result.ok, false, result.text);
+    assert.match(result.text, new RegExp(`^PROBLEM {4}the refuted SPOTs of src/clamp\\.test\\.ts can't be checked: ${why.source}`, "m"));
+  });
+  await whole({ stray: true }, /Lean reports an error outside them, in the test's own Lean the check runs again, at line 2: unknown identifier 'helper'$/);
+  await whole({ gen: { code: 1, stderr: "ERROR: unsupported syntax" } }, /lsc gen exited 1: ERROR: unsupported syntax$/);
+  await whole({ build: "types" }, /the scratch copy's types doesn't build: line 3: unknown identifier 'clamp'$/);
+  await whole({ exit: 0 }, /lake lean exited 0 with 2 error\(s\)/);
+  await whole({ exit: null }, /lake lean exited without starting with 2 error\(s\)/);
+  await whole({ blocks: { refuted: "proves", refutedToo: "proves" }, exit: 1 }, /lake lean exited 1 with 0 error\(s\)/);
+  await whole({ extraGenerated: "src/clamp.def.lean" }, /lsc gen wrote src\/clamp\.def\.lean, not only the scratch copy's own files$/);
+  assert.equal(await readFile(join(root, "src/clamp.def.lean"), "utf8"), "", "a file lsc says it wrote that isn't the scratch copy's stays");
+  assert.deepEqual(await scratchLeft(), [], "whatever went wrong, the scratch files are gone");
 });
 
 test("trust-gate's body is what TypeScript's compiler emits from the code `pdd-kit tool <backend> trust` runs (node scripts/trust-gate.ts writes it again)", async () => {

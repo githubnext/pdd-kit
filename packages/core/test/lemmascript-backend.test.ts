@@ -2054,6 +2054,46 @@ test("real LemmaScript: prove ends with the trust gate, which passes an //@ exte
     }
 });
 
+test("real LemmaScript: the trust gate proves each refuted SPOT with its //@ skip off and passes only when Lean can't, so weakening a rule and its contract until the refuted answer follows fails the account there alone", { skip: real, timeout: 1_800_000 }, async () => {
+    const limit = (bound: number) => [`//@ ensures \\result <==> (0 <= x && x <= ${bound})`, "export function inLimit(x: number): boolean {", `  return 0 <= x && x <= ${bound};`, "}", ""].join("\n");
+    const spots = [
+        "import { inLimit } from \"./pddlimit\";", "",
+        "// pdd_spot: ten is in the limit", "//@ ensures \\result === true", "export function spotTen(): boolean {", "  return inLimit(10);", "}", "",
+        "// pdd_refute: eleven_in_limit", "//@ skip", "//@ ensures \\result === true", "export function refuteEleven(): boolean {", "  return inLimit(11);", "}", "",
+    ].join("\n");
+    const cwd = await fixture(["pddlimit.types", "pddlimit.def", "pddlimit.proof", "pddlimit.test.types", "pddlimit.test.def", "pddlimit.test.proof"], {
+        "pddlimit.ts": limit(10),
+        "pddlimit.proof.lean": "import «pddlimit.def»\n\nset_option velvet.semantics.termination \"total\"\n\nprove_correct inLimit by\n  velvet_vcgen [inLimit] with (expose_names; try finish)\n  all_goals (simp_all [Pure.inLimit])\n",
+        "pddlimit.test.ts": spots,
+        "pddlimit.test.proof.lean": "import «pddlimit.test.def»\n\nset_option velvet.semantics.termination \"total\"\n\nprove_correct spotTen by\n  velvet_vcgen [spotTen] with (expose_names; try finish)\n  all_goals (simp only [Pure.spotTen] at *; grind)\n",
+    });
+    try {
+        execFileSync("git", ["init", "-q", cwd]);
+        execFileSync("git", ["add", "-A"], { cwd });
+        const prove = () => {
+            const command = ls.commands.prove(unit({ name: "pddlimit", source: "src/pddlimit.ts::inLimit", files: ["src/pddlimit.ts"] }));
+            return execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 }).then(result => ({ code: 0, out: `${result.stdout}${result.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
+        };
+        const scratchLeft = async () => (await readdir(join(cwd, "src"))).filter(name => name.includes("pdd-kit-refute"));
+        const strict = await prove();
+        assert.equal(strict.code, 0, strict.out);
+        assert.match(strict.out, /^refuted {4}refuteEleven {2}src\/pddlimit\.test\.ts:12 {2}Lean doesn't prove it with its \/\/@ skip off, as it must$/m);
+        assert.match(strict.out, /\ntrust account: justified\n/);
+        assert.deepEqual(await scratchLeft(), []);
+
+        await writeFile(join(cwd, "src", "pddlimit.ts"), limit(11));
+        const weakened = await prove();
+        assert.equal(weakened.code, 1, weakened.out);
+        assert.match(weakened.out, /^NOT REFUTED refuteEleven {2}src\/pddlimit\.test\.ts:12 {2}with its \/\/@ skip off, Lean proves it, so the contract allows the answer this refuted SPOT was written to rule out$/m);
+        assert.match(weakened.out, /^proved {5}inLimit {2}src\/pddlimit\.ts /m, "the weakened rule still proves");
+        assert.match(weakened.out, /^proved {5}spotTen {2}src\/pddlimit\.test\.ts /m, "and so does the SPOT");
+        assert.match(weakened.out, /\ntrust account: 1 problem\(s\)/, "the refuted SPOT is the one problem");
+        assert.deepEqual(await scratchLeft(), []);
+    } finally {
+        await rm(cwd, { recursive: true, force: true });
+    }
+});
+
 test("real LemmaScript: an imported function no checked file proves needs its TRUSTED comment at the import, an opaque one too, and a refuted SPOT fails once a .tsx or a re-export imports its file, as TypeScript resolves them", { skip: real, timeout: 1_800_000 }, async () => {
     const counter = "import { next } from \"./pddhelpers\";\n//@ ensures \\result === 0\nexport function diff(): number {\n  return next() - next();\n}\n";
     const spots = [
