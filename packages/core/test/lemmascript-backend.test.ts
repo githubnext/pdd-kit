@@ -486,6 +486,26 @@ test("pdd-kit tool lemmascript report prints lsc's functions and warnings, drift
     } finally { await rm(cwd, { recursive: true, force: true }); }
 });
 
+test("pdd-kit tool lemmascript report names the lake of the unit's own Lake package, whose lean-toolchain picks it, not the lake of the folder it runs in", { skip: skipWithoutShell || needsNativeAddon }, async () => {
+    const cwd = await lemmascriptProject({
+        files: {
+            "lean-toolchain": "leanprover/lean4:v4.36.0\n",
+            "pkg/package.json": "{ \"name\": \"pkg\", \"type\": \"module\" }\n",
+            "pkg/lakefile.lean": "import Lake\nopen Lake DSL\npackage pkg\nlean_lib Src where\n  srcDir := \"src\"\n",
+            "pkg/lean-toolchain": "leanprover/lean4:v4.34.0\n",
+            "pkg/src/clamp.ts": clampSource,
+        },
+        units: { "pkg/src/clamp.ts": { report: clampReport, gen: { "pkg/src/clamp.def.lean": clampDefinition } } },
+    });
+    try {
+        await withTools(() => inProject(cwd, async () => {
+            const out: string[] = [];
+            assert.equal(await runTool("lemmascript", "report", ["pkg/src/clamp.ts"], { out: text => out.push(text), err: text => out.push(text) }, signal()), 0, out.join(""));
+            assert.match(out.join(""), /lsc 0\.6\.6\nLake version 5\.0\.0 \(the fake, for leanprover\/lean4:v4\.34\.0\)\n/);
+        }));
+    } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
 const checkout = process.env.PDD_KIT_LEMMASCRIPT_CHECKOUT;
 const real = (() => {
     if (process.env.PDD_KIT_REAL_LEMMASCRIPT !== "1") return "set PDD_KIT_REAL_LEMMASCRIPT=1 to run tests against real LemmaScript";
