@@ -84,7 +84,7 @@ test("an install that fails stops with the tool, its version, the command and it
 test("a failed install of a tool it moves into place removes the tool's folder it made, and keeps it when another install put a version of its own there meanwhile", async t => {
     const tools = await online(t);
     await assert.rejects(pinnedToolHome(tool(join(tools, "installs"), { fail: true }), signal()), ToolInstallStop);
-    assert.deepEqual(await readdir(tools), ["installs"], "nothing of the install is left, the tool's folder included");
+    assert.deepEqual((await readdir(tools)).sort(), [".pdd-kit", "installs"], "nothing of the install is left, the tool's folder included, but its lock files in PDD Kit's own folder");
     // Another install puts its own version in the tool's folder while this one runs: the folder isn't this install's to
     // remove, and the other version stays as it put it.
     const other: PinnedTool = {
