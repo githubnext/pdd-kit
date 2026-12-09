@@ -196,9 +196,9 @@ const pins: readonly ToolPin[] = [
  * spec there with its comment, so a sibling's never fails this gate; without the spec module here, a spec a build added
  * with no comment would pass every plan's gate (the fan-out model's planted L3 bug).
  */
-const unitFiles = (unit: Pick<Unit, "files">) => {
-  const crate = resolve(crateFolder(unit));
-  const own = unit.files.filter(file => file.endsWith(".rs")).map(file => relative(crate, resolve(file)).split(sep).join("/"));
+const unitFiles = (unit: Pick<Unit, "files">, project = process.cwd()) => {
+  const crate = resolve(project, crateFolder(unit, project));
+  const own = unit.files.filter(file => file.endsWith(".rs")).map(file => relative(crate, resolve(project, file)).split(sep).join("/"));
   return [...new Set([...own, ...specModulePaths])];
 };
 
@@ -211,7 +211,7 @@ export const verus = {
   ensureTool: async (cwd, signal) => { await pinnedVerus(cwd, signal); },
   setup: { pins, layout: verusLayout, install: [rustup, rustChannel, verusBundleHere], ready: verusReady },
   translators: [],
-  commands: { check: (unit, project?) => inCrate(verusCheck, unit, project), prove: (unit, project?) => inCrate(verusProveFor(unitFiles(unit)), unit, project) },
+  commands: { check: (unit, project?) => inCrate(verusCheck, unit, project), prove: (unit, project?) => inCrate(verusProveFor(unitFiles(unit, project)), unit, project) },
   ci: {
     install: [
       { name: "Install rustup, where the runner has none, from its pinned rustup-init, checked against pdd-kit's SHA-256", run: rustup },

@@ -333,6 +333,8 @@ test("on Windows the backend's own check runs in Git for Windows' sh.exe, found 
   assert.deepEqual(shArgv(line, "win32", { Path: `D:\\tools\\Git\\mingw64\\bin` }, has("D:\\tools\\Git\\mingw64\\bin\\git.exe", "D:\\tools\\Git\\usr\\bin\\sh.exe")), ["D:\\tools\\Git\\usr\\bin\\sh.exe", "-c", line]);
   assert.deepEqual(shArgv(line, "win32", { Path: "C:\\Windows\\System32", ProgramFiles: "C:\\Program Files" }, has(`${git}\\bin\\sh.exe`)), [`${git}\\bin\\sh.exe`, "-c", line]);
   assert.equal(shArgv(line, "win32", { Path: "C:\\Windows\\System32", ComSpec: "C:\\Windows\\System32\\cmd.exe" }, has("C:\\Windows\\System32\\cmd.exe")), undefined, "no sh: never cmd");
+  // A quoted PATH entry, as Windows writes one, a `;` inside it included.
+  assert.deepEqual(shArgv(line, "win32", { Path: `"D:\\a;b\\Git\\cmd";C:\\Windows` }, has("D:\\a;b\\Git\\cmd\\git.exe", "D:\\a;b\\Git\\bin\\sh.exe")), ["D:\\a;b\\Git\\bin\\sh.exe", "-c", line]);
   // Only a path that names its drive or share: a relative Git folder on PATH, or a relative Program Files, finds nothing.
   assert.equal(shArgv(line, "win32", { Path: "Git\\cmd", ProgramFiles: "Programs" }, has("Git\\cmd\\git.exe", "Git\\bin\\sh.exe", "Programs\\Git\\bin\\sh.exe")), undefined);
   assert.deepEqual(shArgv(line, "win32", { Path: "\\\\server\\tools\\Git\\cmd" }, has("\\\\server\\tools\\Git\\cmd\\git.exe", "\\\\server\\tools\\Git\\bin\\sh.exe")), ["\\\\server\\tools\\Git\\bin\\sh.exe", "-c", line]);
