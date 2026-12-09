@@ -59,6 +59,31 @@ test("mutate runs the check on each mutant in a copy of the project, lists every
     assert.match(printed, new RegExp(`Report: ${out.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
 });
 
+test("mutate --shard k/n runs part k of n of a run's mutants, and the gate reads the n parts' reports as that one run", posix, async () => {
+    const { root, scratch } = await project();
+    const run = async (name: string, ...more: string[]) => {
+        const out = join(scratch, `${name}.json`);
+        await mutate.run(["--kind", "code", "--check", `${node} check.mjs`, "--work", join(scratch, name), "--out", out, "--root", root, "--seed", "s1", ...more, "inc.js"], signal);
+        return { out, report: JSON.parse(await readFile(out, "utf8")) as MutationReport };
+    };
+    const whole = await run("whole");
+    const parts = [await run("part-1", "--shard", "1/3"), await run("part-2", "--shard", "2/3"), await run("part-3", "--shard", "3/3")];
+    const outcomes = (reports: MutationReport[]) => reports.flatMap(report => report.mutants.map(mutant => `${mutant.id} ${mutant.outcome}`)).sort();
+    assert.deepEqual(outcomes(parts.map(part => part.report)), outcomes([whole.report]), "the parts run every mutant of the whole run once, with its outcome");
+    for (const [index, { report }] of parts.entries()) {
+        assert.deepEqual(report.shard, { index: index + 1, of: 3 });
+        assert.equal(report.planned, report.generated, "each part runs all of its own mutants");
+        assert.equal(report.partial, false);
+    }
+    assert.equal(whole.report.shard, undefined);
+    const verdict = async (reports: string[]) => (await gate("verus", ["--phase", "prove", "--unit", "Increment", "--spec", "inc.js", ...reports.flatMap(report => ["--report", report]), "--root", root])).printed.split("\n")[1];
+    assert.equal(await verdict(parts.map(part => part.out)), await verdict([whole.out]), "the gate counts the parts as the whole run");
+    for (const bad of ["0/3", "4/3", "3", "a/b", "1/0"]) {
+        await assert.rejects(mutate.run(["--kind", "code", "--check", "true", "--work", join(scratch, "bad"), "--out", join(scratch, "bad.json"), "--root", root, "--shard", bad, "inc.js"], signal), (error: unknown) => error instanceof UsageError && /--shard is k\/n/.test(error.message), bad);
+    }
+    await assert.rejects(mutate.run(["--kind", "code", "--check", "true", "--work", join(scratch, "bad"), "--out", join(scratch, "bad.json"), "--root", root, "--shard", "1/2", "--sample", "2", "inc.js"], signal), /--shard runs a full part of a run/);
+});
+
 test("a mutant whose check exits 125, as one does when its tool can't read the mutated files, is unviable: neither killed nor survived, and in no score", posix, async () => {
     const { root, scratch } = await project();
     // The check can't read a file whose return was mutated, as a translator refuses a file it can't parse; it judges the rest.

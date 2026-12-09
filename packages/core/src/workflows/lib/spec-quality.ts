@@ -119,6 +119,8 @@ export const mutationReportSchema = Type.Object({
     planned: count,
     /** Why a partial run stopped: at its first survivor, at the end of its --sample, or when its --budget ran out. */
     stopped: Type.Optional(Type.Union([Type.Literal("survivor"), Type.Literal("sample"), Type.Literal("budget")])),
+    /** The part of a run this one is, when mutate ran with --shard k/n: the mutants at places k, k + n… of the run's seed order. */
+    shard: Type.Optional(Type.Object({ index: Type.Integer({ minimum: 1 }), of: Type.Integer({ minimum: 1 }) })),
     /** Outcomes an iteration run reused from an earlier run of the byte-identical mutant, project, inputs, check and toolchain. */
     cached: count,
     /** How many mutants ran side by side. */
