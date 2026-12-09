@@ -58,7 +58,7 @@ In that case, do these steps:
 1. Do what the installer says. If it builds PDD Kit from source, the module needs [Rust](https://rustup.rs) and a C compiler.
 1. Run `pdd-kit setup --dry-run` again, and restart your agent.
 
-Without the module, PDD Kit works, but your agent searches code only as text.
+Without the module, PDD Kit works. Your agent can still use text search and its other tools.
 
 If the module loads and your agent still cannot use `ast_grep`, check your agent's integration. Use the table in [Check your agent's integration](#check-your-agents-integration). Then run `pdd-kit setup` to add PDD Kit to the agent again, and restart the agent.
 
@@ -72,7 +72,7 @@ The installer checks each release archive before it installs it. Do this check i
    gh release download vVERSION -R githubnext/pdd-kit -p 'pdd-kit-VERSION-PLATFORM.*' -p SHA256SUMS
    ```
 
-   Replace `VERSION` with the release's version, such as `0.1.0-alpha.1`. For the version that you installed, run `pdd-kit --version`, and use the number without `pdd-kit`. For an archive that you have, the version is in its file name. Replace `PLATFORM` with your system: `linux-x64`, `linux-arm64`, `darwin-arm64`, `darwin-x64` or `win32-x64`. `darwin` is macOS. Use `arm64` for Apple silicon or other ARM processors, and `x64` for Intel and AMD processors. The Windows archive ends in `.zip`, and the others end in `.tar.gz`.
+   Replace `VERSION` with the release's version, such as `0.1.0-alpha.1`. For the version that you installed, run `pdd-kit --version`, and use the number without `pdd-kit`. For an archive that you have, the version is in its file name. Replace `PLATFORM` with your system: `linux-x64`, `linux-arm64`, `darwin-arm64`, `darwin-x64` or `win32-x64`. `darwin` is macOS. On macOS and Linux, use `arm64` for Apple silicon or other ARM processors, and `x64` for Intel and AMD processors. Windows has only `win32-x64`. The Windows archive ends in `.zip`, and the others end in `.tar.gz`.
 
 1. Check the SHA-256 of the archive. On Linux, run:
 
@@ -97,7 +97,7 @@ The installer checks each release archive before it installs it. Do this check i
 
    In a terminal, the output says `✓ Verification succeeded!`. It names the workflow that built the archive, `.github/workflows/release.yml`, at the release's tag. If the archive does not match an attestation from this repository, the command exits with an error.
 
-If a check fails, do not use the archive. A failed SHA-256 check prints `FAILED` after the archive name. Download the archive again from the [releases page](https://github.com/githubnext/pdd-kit/releases), and repeat the checks.
+If a check fails, do not use the archive. On macOS or Linux, a failed SHA-256 check prints `FAILED` after the archive name. In PowerShell, the output is `False`. Download the archive again from the [releases page](https://github.com/githubnext/pdd-kit/releases), and repeat the checks.
 
 ## Check your agent's integration
 
@@ -190,7 +190,7 @@ After the service loads the plugin, the list includes `pdd-kit-manual`, `pdd-pla
 
 After the integration checks pass, start your agent in your project folder, for example with `claude` or `copilot`. Then ask for these two things:
 
-1. **A structural search.** For example: "Use ast_grep to list every function in src/." The answer lists the functions, with their files and line numbers. If the agent reports that the native module is missing, see [Check the `ast_grep` native module](#check-the-ast_grep-native-module).
+1. **A structural search.** For example: "Use ast_grep to list every function in src/." The answer lists the functions, with their files and line numbers. With Kiro CLI, give the full path of the folder, because Kiro starts the tool in its own folder. If the agent reports that the native module is missing, see [Check the `ast_grep` native module](#check-the-ast_grep-native-module).
 1. **A proof** of a function in your project. Name the function and the behavior, for example: "Prove that src/cache.rs::insert keeps the capacity bound." The agent loads the `pdd-kit-manual` skill. It then says which path it takes: a [plan](glossary.md#plan), or inline work for a small function.
 
 <details>

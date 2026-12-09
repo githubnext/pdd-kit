@@ -131,7 +131,7 @@ If `~/.local/bin` is not on your `PATH`, the installer prints the line to add to
 
 The installer builds from source if the repository has no stable release, or no release is built for your machine. Linux with musl, the C library of Alpine Linux, is an example.
 
-A source build needs `git`. To build the native module for `ast_grep`, it also needs [Rust](https://rustup.rs) and a C compiler. Examples of a C compiler are the Xcode Command Line Tools on macOS, `gcc` on Linux, and the Visual Studio C++ Build Tools on Windows. Without them, PDD Kit installs without `ast_grep`, and the installer tells you how to add it later. PDD Kit works without `ast_grep`, but your agent then searches code only as text.
+A source build needs `git`. To build the native module for `ast_grep`, it also needs [Rust](https://rustup.rs) and a C compiler. Examples of a C compiler are the Xcode Command Line Tools on macOS, `gcc` on Linux, and the Visual Studio C++ Build Tools on Windows. Without them, PDD Kit installs without `ast_grep`, and the installer tells you how to add it later. PDD Kit works without `ast_grep`. Your agent can still use text search and its other tools.
 
 The installer clones the `main` branch next to `~/.pdd-kit/app` and builds it. Then it replaces `~/.pdd-kit/app` with the build, without the `.git` folder.
 
@@ -238,7 +238,7 @@ Uninstall keeps these items. It names each file and integration that it keeps:
 - Plugins, extensions, servers and settings from other sources.
 - Your [plans](../reference/glossary.md#plan), which stay in your projects.
 
-Uninstall also leaves any `~/.pdd-kit/app.old-…` folder from an earlier update. To remove everything, delete the `~/.pdd-kit` folder after the uninstall. On macOS or Linux, run `rm -rf ~/.pdd-kit`. On Windows, the folder is `%USERPROFILE%\.pdd-kit`. In PowerShell, run `Remove-Item -Recurse -Force "$HOME\.pdd-kit"`.
+Uninstall also leaves any `~/.pdd-kit/app.old-…` folder from an earlier update. To remove everything, delete the `~/.pdd-kit` folder after the uninstall. This also deletes the items that uninstall kept, such as changed files and `app.old-…` copies. Look at them first, and copy what you need to another folder. On macOS or Linux, run `rm -rf ~/.pdd-kit`. On Windows, the folder is `%USERPROFILE%\.pdd-kit`. In PowerShell, run `Remove-Item -Recurse -Force "$HOME\.pdd-kit"`.
 
 </details>
 
@@ -247,7 +247,7 @@ Uninstall takes these options:
 | Option | What it does |
 | --- | --- |
 | `--dry-run` | Prints what uninstall would remove, and removes nothing. You can use it with `--purge`. |
-| `--purge` | Also removes `~/.pdd-kit/setup.json`, where setup records what it added to each agent. It also removes each proof tool folder in `~/.pdd-kit/tools` that holds a `.pdd-kit-tool.json` mark, which PDD Kit adds when it installs a tool. It keeps folders without the mark. You type `purge` in place of `yes` to confirm, unless you use `--yes`. |
+| `--purge` | Also removes `~/.pdd-kit/setup.json`, where setup records what it added to each agent. It also removes each tool version folder in `~/.pdd-kit/tools` with a `.pdd-kit-tool.json` mark that matches its tool and version. PDD Kit writes this mark when it installs a tool. Uninstall keeps every other folder. You type `purge` in place of `yes` to confirm, unless you use `--yes`. |
 | `--yes`, `-y` | Removes without asking. Uninstall needs it if there is no terminal to ask in. |
 
 > [!CAUTION]
@@ -259,7 +259,7 @@ Uninstall takes these options:
 | --- | --- |
 | Node.js is missing or too old. | Install Node.js 24.20 or later. Check it with `node --version`, then run the installer again. |
 | The installer cannot download the release or clone the repository. | Sign in with `gh auth login`. Then [install with your GitHub sign-in](#install-with-your-github-sign-in). |
-| The installer warns that `ast_grep` is unavailable. | PDD Kit works, but your agent cannot search code by structure. To add `ast_grep`, install [Rust](https://rustup.rs) and a C compiler. Then run the installer again, with the same options as before, and restart your agents. To confirm the fix, see [Check the `ast_grep` native module](../reference/verifying-your-install.md#check-the-ast_grep-native-module). |
+| The installer warns that `ast_grep` is unavailable. | PDD Kit works, and your agent can still use text search, but not `ast_grep`. To add `ast_grep`, install [Rust](https://rustup.rs) and a C compiler. Then run the installer again, with the same options as before, and restart your agents. To confirm the fix, see [Check the `ast_grep` native module](../reference/verifying-your-install.md#check-the-ast_grep-native-module). |
 | `~/.pdd-kit` is a link, or not a folder. | Make `~/.pdd-kit` a folder, or move it away. Then run the installer again. |
 | `pdd-kit: command not found` | Add `~/.local/bin` to your `PATH` with the line that the installer printed. Then open a new terminal. On Windows, open a new terminal. |
 | A setup row says `not found: no … in an absolute PATH folder` for an agent that you use. | Put the agent's command in a folder that your `PATH` names by its full path. Setup skips relative entries such as `.`. Then run `pdd-kit setup` again. |
