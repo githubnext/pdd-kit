@@ -18,7 +18,7 @@ lean_lib ShellWords where
 -- src/backends/verus/verus-result-rules.ts and its tests
 lean_lib VerusResultRules where
   srcDir := "src/backends/verus"
-  roots := #[`«verus-result-rules.types», `«verus-result-rules.def», `«verus-result-rules.test.def»]
+  roots := #[`«verus-result-rules.types», `«verus-result-rules.def», `«verus-result-rules.proof», `«verus-result-rules.test.def»]
 
 -- src/process-group-rules.ts and its tests
 lean_lib ProcessGroupRules where
