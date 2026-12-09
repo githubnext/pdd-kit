@@ -134,13 +134,6 @@
   },
   {
     "rule": "PI-1",
-    "file": "packages/core/src/backends/verus/support.ts",
-    "symbol": "realPath",
-    "count": 1,
-    "reason": "Not yet on the door: move to realPathAsStored or repositoryPath (packages/core/src/workflows/lib/repository-paths.ts)."
-  },
-  {
-    "rule": "PI-1",
     "file": "packages/core/src/mcp/server.ts",
     "symbol": "realPathOf",
     "count": 1,
@@ -262,13 +255,6 @@
     "rule": "PI-2",
     "file": "packages/core/src/backends/verus/account.ts",
     "symbol": "copyBuild.at",
-    "count": 1,
-    "reason": "Not yet on the folder rule: move to leavesFolder or realPathWithin (packages/core/src/leaves-folder.ts)."
-  },
-  {
-    "rule": "PI-2",
-    "file": "packages/core/src/backends/verus/support.ts",
-    "symbol": "inside",
     "count": 1,
     "reason": "Not yet on the folder rule: move to leavesFolder or realPathWithin (packages/core/src/leaves-folder.ts)."
   },
