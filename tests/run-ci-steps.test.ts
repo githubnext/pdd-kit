@@ -4,16 +4,29 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { environmentLines, runSteps } from "../.github/scripts/run-ci-steps.ts";
+import { added, environmentLines, runSteps } from "../.github/scripts/run-ci-steps.ts";
 
-test("GITHUB_ENV's lines set variables, a NAME<<END block spanning lines included", () => {
-  assert.deepEqual(environmentLines(["ONE=1", "TWO=a=b", "TEXT<<END", "first", "second", "END", "THREE="]), new Map([
+test("GITHUB_ENV's lines set variables, a NAME<<END block spanning lines, blank ones included", () => {
+  assert.deepEqual(environmentLines(["ONE=1", "", "TWO=a=b", "TEXT<<END", "first", "", "second", "END", "THREE="]), new Map([
     ["ONE", "1"],
     ["TWO", "a=b"],
-    ["TEXT", "first\nsecond"],
+    ["TEXT", "first\n\nsecond"],
     ["THREE", ""],
   ]));
   assert.throws(() => environmentLines(["TEXT<<END", "never ends"]), /never ends with END/);
+});
+
+test("a step's added lines are read from the file's size in bytes before it, after text with characters of several bytes", () => {
+  const dir = mkdtempSync(join(tmpdir(), "run-ci-steps-"));
+  try {
+    const file = join(dir, "env");
+    writeFileSync(file, "NAME=café ☕\n");
+    const before = Buffer.byteLength("NAME=café ☕\n");
+    writeFileSync(file, "NAME=café ☕\nTEXT<<END\nα\n\nβ\nEND\n");
+    assert.deepEqual(added(file, before), ["TEXT<<END", "α", "", "β", "END"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("each step sees the PATH entries and variables the steps before it wrote, as separate steps of a job do", () => {

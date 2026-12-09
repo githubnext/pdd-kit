@@ -6,10 +6,11 @@ import { delimiter, join } from "node:path";
 import { shellLine } from "../../packages/core/src/backends/knowledge.ts";
 import { registry } from "../../packages/core/src/backends/registry.ts";
 
-/** Lines a step added to a GitHub Actions file after `offset`, the length it had before the step ran. */
-function added(file: string, offset: number): string[] {
-  const text = readFileSync(file, "utf8").slice(offset);
-  return text.split("\n").map(line => line.replace(/\r$/, "")).filter(line => line !== "");
+/** The lines a step added to a GitHub Actions file after `offset`, the file's size in bytes before the step ran. */
+export function added(file: string, offset: number): string[] {
+  const text = readFileSync(file).subarray(offset).toString("utf8");
+  const lines = text.split("\n").map(line => line.replace(/\r$/, ""));
+  return lines.at(-1) === "" ? lines.slice(0, -1) : lines;
 }
 
 /** The variables a step wrote to GITHUB_ENV: `NAME=value` lines, and `NAME<<DELIMITER` blocks that end at DELIMITER. */
@@ -23,7 +24,7 @@ export function environmentLines(lines: readonly string[]): Map<string, string> 
       if (end < 0) throw new Error(`GITHUB_ENV's block for ${block[1]} never ends with ${block[2]}`);
       set.set(block[1]!, lines.slice(index + 1, end).join("\n"));
       index = end;
-    } else {
+    } else if (line !== "") {
       const equals = line.indexOf("=");
       if (equals > 0) set.set(line.slice(0, equals), line.slice(equals + 1));
     }
@@ -51,7 +52,7 @@ export function runSteps(steps: readonly { name: string; line: string }[], envir
         console.error(`${step.name}: exited ${run.status ?? run.signal}`);
         return run.status ?? 1;
       }
-      for (const folder of added(githubPath, before.path)) env.PATH = `${folder}${delimiter}${env.PATH ?? ""}`;
+      for (const folder of added(githubPath, before.path)) if (folder !== "") env.PATH = `${folder}${delimiter}${env.PATH ?? ""}`;
       for (const [name, value] of environmentLines(added(githubEnv, before.env))) env[name] = value;
     }
     return 0;
