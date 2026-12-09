@@ -7,10 +7,11 @@ import { isCommandWord, routeLeadingWords, routeParsed } from "../src/cli-route.
 
 /**
  * The proofs read a string as Unicode characters, while JavaScript reads UTF-16 units: an astral character is one
- * character in Lean and two units here, and a lone surrogate is a unit Lean has no character for. The command line rule
- * reads no number, compares only whole words with its ASCII command names, and only copies, joins and quotes words,
- * never reading a length or an index of one, so both readings agree. These tests check that Node agrees with each
- * contract on such words.
+ * character in Lean and two units here, and no Lean string can hold a lone surrogate. The command line rule reads no
+ * number, compares only whole words with its ASCII command names, and only copies, joins and quotes words, never
+ * reading a length or an index of one. So on words that both readings can hold, astral characters included, the two
+ * readings agree and the proof's result holds in Node. A word with a lone surrogate isn't a Lean string at all: for it,
+ * these tests pin each contract as Node runs it, with the word kept as it is.
  */
 const words = ["tool", "mcp", "setup", "uninstall", "help", "--help", "", "\u{1F600}", "\uD83D", "\uDE00", "tool\uD83D", "\uDE00help", "\u{1F600}mcp"];
 
@@ -95,7 +96,7 @@ test("the command line rule routes parseArgs's positionals as its contract says,
   assert.equal(used.size, 16, "every clause holds for some list");
 });
 
-test("pdd-kit hands the rule an argument with an astral character or a lone surrogate as it is, and names it as it is", () => {
+test("parseCommandLine hands the rule a word with an astral character or a lone surrogate as it is, and names it as it is", () => {
   assert.deepStrictEqual(parseCommandLine(["\uD83D"]), { command: "usage-error", problem: 'pdd-kit has no command "\uD83D".' });
   assert.deepStrictEqual(parseCommandLine(["\u{1F600}", "--help"]), { command: "usage-error", problem: 'pdd-kit has no command "\u{1F600}".' });
   assert.deepStrictEqual(parseCommandLine(["help", "\uDE00"]), { command: "usage-error", problem: 'pdd-kit help takes one command, not "\uDE00".' });
