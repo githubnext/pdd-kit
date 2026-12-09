@@ -13,7 +13,7 @@ import { chooseAlias, compiledSource, fillTarget, isRelativeSpecifier, isTypeScr
 
 const typeScript = [".ts", ".mts", ".cts"];
 
-/** tsconfig.json as it is written, JSON with comments and trailing commas, parsed, or nothing when it isn't that. */
+/** tsconfig.json as it is written, JSON with comments and trailing commas outside its strings, parsed, or nothing when it isn't that. */
 function parseJsonc(text: string): unknown {
   let plain = "";
   for (let at = 0; at < text.length; at++) {
@@ -32,8 +32,18 @@ function parseJsonc(text: string): unknown {
       at = end + 1;
     } else plain += char;
   }
+  let json = "";
+  for (let at = 0; at < plain.length; at++) {
+    const char = plain[at]!;
+    if (char === "\"") {
+      let end = at + 1;
+      while (end < plain.length && plain[end] !== "\"") end += plain[end] === "\\" ? 2 : 1;
+      json += plain.slice(at, end + 1);
+      at = end;
+    } else if (char !== "," || !/^\s*[}\]]/.test(plain.slice(at + 1))) json += char;
+  }
   try {
-    return JSON.parse(plain.replace(/,(\s*[}\]])/g, "$1"));
+    return JSON.parse(json);
   } catch {
     return undefined;
   }

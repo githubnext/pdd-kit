@@ -10,6 +10,7 @@ import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
+import { temporary } from "./support/hermetic.ts";
 import { closureProblems, externContracts } from "../src/backends/lemmascript/closures.ts";
 import { lines, refused, accepted, spotFile, leadingVerify, verifiedCallback, recordProbe, routesProbe, moduleStateRefused, checkoutReducer, moduleStateAccepted, helperRepository, importsAllowed, importsRefused, contracted, externMember, externNamed, externStray, scopeAccepted, scopeRefused, spotFlagged } from "./support/closures-corpus.ts";
 import { resolveImport, tsconfigAliases } from "../src/backends/lemmascript/imports.ts";
@@ -792,6 +793,12 @@ test("a tsconfig paths alias resolves as TypeScript matches it: an exact key fir
     assert.equal(await resolved("@many/deep/clamp"), "src/deep/clamp.ts", "the star key with the longest prefix wins");
     assert.equal(await resolved("@many/deep/other"), undefined, "only the winning key's targets are tried, never a shorter key's");
     assert.equal(await resolved("@two/lib/clamp"), undefined, "a key with two stars matches nothing, as TypeScript rejects it");
+});
+
+test("a tsconfig.json's comments and trailing commas are dropped only outside its strings, so a paths target holding ,] or ,} keeps them", async () => {
+    const dir = temporary("pdd-kit-jsonc-");
+    await writeFile(join(dir, "tsconfig.json"), '{\n  // aliases\n  "compilerOptions": { "paths": { "@a/*": ["a,]b/*", "c,}d/*", "e//f/*", "g/*h/*",], /* last */ }, },\n}\n');
+    assert.deepEqual((await tsconfigAliases(dir))?.paths, [["@a/*", ["a,]b/*", "c,}d/*", "e//f/*", "g/*h/*"]]]);
 });
 
 test("an import into a folder whose name starts with `..` resolves inside the repository, and one that leaves it through `..` or a link resolves nowhere", async () => {
