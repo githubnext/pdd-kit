@@ -834,6 +834,30 @@ test("a formal group's kind comes from its code: a mislabelled group is refused 
   assert.deepEqual(await problems(tla), [{ at: titles.model, problem: "group", found: "Formal spec" }]);
 });
 
+test("an invariant's block pairs with the entrypoint's block its link names when two files declare the same name, and a link that names neither is a problem", { skip: needsNativeAddon }, async () => {
+  // The model and its model checker's module both define AppliedOnce, each its own way.
+  const checker = [
+    `[\`MCRenewQueue.tla:3-5\`](${at("models/tla/MCRenewQueue.tla")}#L3-L5)`,
+    "",
+    "```tla",
+    "\\* Two workers never apply the same renewal twice",
+    "AppliedOnce == \\A r \\in Renewals : applied[r] \\in {0, 1}",
+    "```",
+  ].join("\n");
+  const top = `${entrypointSpec()}\n\n${entrypointModel(`${modelLines}\n\n${checker}`)}`;
+  const quoting = (lines: string) => parts.model.replace(formalModel, `**Formal model**\n\n${lines}`);
+  // The invariant's fold quotes the second file's block, which declares the name the first file's block declares too.
+  assert.deepEqual(await problems(plan({ top, model: quoting(checker) })), []);
+  assert.deepEqual(await problems(plan({ top, model: quoting(checker.replace("applied[r] \\in {0, 1}", "applied[r] \\in {0, 1, 2}")) })), [
+    { at: titles.model, problem: "annotation-view", found: "AppliedOnce == \\A r \\in Renewals : applied[r] \\in {0, 1, 2}" },
+  ], "compared with the block its link names, a changed line still shows");
+  // A link to a third file names neither block, so the check can't tell which code the fold shows.
+  const elsewhere = checker.replace(/\[`MCRenewQueue[^\n]*\n\n/, `[\`Other.tla:1-3\`](${at("models/tla/Other.tla")}#L1-L3)\n\n`);
+  assert.deepEqual(await problems(plan({ top, model: quoting(elsewhere) })), [
+    { at: titles.model, problem: "annotation-ambiguous", found: "AppliedOnce == \\A r \\in Renewals : applied[r] \\in {0, 1}" },
+  ]);
+});
+
 test("a model checker's configuration beside the model is not a second model", { skip: needsNativeAddon }, async () => {
   const config = `\n\n[\`MC.cfg:1-3\`](${at("models/tla/MC.cfg")}#L1-L3)\n\n\`\`\`tla\nCONSTANTS Renewals = {r1, r2}\nPROPERTY AppliedOnce\n\`\`\``;
   assert.deepEqual(await problems(plan({ model: parts.model.replace(formalModel, formalModel + config) })), []);
