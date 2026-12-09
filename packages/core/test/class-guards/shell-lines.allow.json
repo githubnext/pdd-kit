@@ -354,21 +354,21 @@
     "file": "packages/core/src/backends/knowledge.ts",
     "symbol": "quote",
     "count": 1,
-    "reason": "a second sh quoter; it moves to shQuote in a migration batch"
+    "reason": "bundled into the committed trust gate; moves with the next gate change"
   },
   {
     "rule": "SL-2",
     "file": "packages/core/src/backends/layout.ts",
     "symbol": "shellWord",
     "count": 1,
-    "reason": "a second sh quoter; it moves to shQuote in a migration batch"
+    "reason": "bundled into the committed trust gate; moves with the next gate change"
   },
   {
     "rule": "SL-2",
     "file": "packages/core/src/backends/pulse-c/build.ts",
     "symbol": "showCommand",
     "count": 1,
-    "reason": "a second sh quoter; it moves to shQuote in a migration batch"
+    "reason": "bundled into the committed trust gate; moves with the next gate change"
   },
   {
     "rule": "SL-2",
@@ -382,7 +382,7 @@
     "file": "packages/core/src/backends/verus/account.ts",
     "symbol": "shellWord",
     "count": 1,
-    "reason": "a second sh quoter; it moves to shQuote in a migration batch"
+    "reason": "bundled into the committed trust gate; moves with the next gate change"
   },
   {
     "rule": "SL-3",
@@ -397,5 +397,12 @@
     "symbol": "<module>",
     "count": 1,
     "reason": "opam env prints the switch's environment quoted for eval, which is its documented use; the switch name is a constant"
+  },
+  {
+    "rule": "SL-3",
+    "file": "scripts/install-matrix.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "pdd-kit tool env prints sh lines quoted for eval, which is its documented use, as a person's session loads them"
   }
 ]
