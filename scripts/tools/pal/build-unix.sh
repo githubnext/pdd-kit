@@ -103,10 +103,10 @@ EOF
 chmod +x "$W/llvm-bin/llvm-config"
 ln -s llvm-config "$W/llvm-bin/llvm-config-20"
 # Every check PAL's tests build with stays on: the release profile keeps debug assertions and overflow checks.
-# The work and LLVM folders' names are mapped away (the last matching map wins, so LLVM's, which may sit inside the
+# The work, LLVM and tool folders' names (the Rust toolchain's rust-src among them) are mapped away (the last matching map wins, so LLVM's, which may sit inside the
 # work folder, comes last), and two builds of the same inputs give the same binary.
 ( cd "$W/pal" && PATH="$W/llvm-bin:$PATH" CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true \
-    RUSTFLAGS="--remap-path-prefix=$W=/pal-build --remap-path-prefix=$LB=/llvm --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo" CXXFLAGS="-ffile-prefix-map=$W=/pal-build -ffile-prefix-map=$LB=/llvm" \
+    RUSTFLAGS="--remap-path-prefix=$W=/pal-build --remap-path-prefix=$LB=/llvm --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=${TOOLS_DIR:-$W}=/pal-tools" CXXFLAGS="-ffile-prefix-map=$W=/pal-build -ffile-prefix-map=$LB=/llvm" \
     cargo +"$RUST_TOOLCHAIN" build --release --offline --locked )
 PATH="$FSTAR_HOME/bin:$PATH" make -s -C "$W/pal/pulse" -j"$jobs"
 

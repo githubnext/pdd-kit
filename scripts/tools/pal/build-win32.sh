@@ -117,7 +117,7 @@ EOF
 cp "$W/llvm-bin/llvm-config.exe" "$W/llvm-bin/llvm-config-20.exe"
 # Every check PAL's tests build with stays on: the release profile keeps debug assertions and overflow checks.
 # The work folder's name is mapped away, so two builds of the same inputs give the same binary.
-( cd "$W/pal" && PATH="$W/llvm-bin:$T:$PATH" RUSTFLAGS="-C target-feature=+crt-static --remap-path-prefix=$(cygpath -m "$W")=/pal-build --remap-path-prefix=$(cygpath -m "${CARGO_HOME:-$USERPROFILE/.cargo}")=/cargo" \
+( cd "$W/pal" && PATH="$W/llvm-bin:$T:$PATH" RUSTFLAGS="-C target-feature=+crt-static --remap-path-prefix=$(cygpath -m "$W")=/pal-build --remap-path-prefix=$(cygpath -m "${TOOLS_DIR:-$W}")=/pal-tools --remap-path-prefix=$(cygpath -m "${CARGO_HOME:-$USERPROFILE/.cargo}")=/cargo" \
     CXXFLAGS="-ffile-prefix-map=$(cygpath -m "$W")=/pal-build -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH" \
     CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true \
     cargo +"$RUST_TOOLCHAIN" build --release --offline --locked )

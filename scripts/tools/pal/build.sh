@@ -20,7 +20,7 @@ need "$ZIPS/fstar-$FSTAR_VERSION-$PLATFORM.zip" "the F* it checks its library wi
 bash "$here/../unzip.sh" "$ZIPS/fstar-$FSTAR_VERSION-$PLATFORM.zip" "$tools/fstar"
 need "$ZIPS/rust-$RUST_VERSION-$PLATFORM.zip" "the Rust toolchain it builds with"
 bash "$here/../unzip.sh" "$ZIPS/rust-$RUST_VERSION-$PLATFORM.zip" "$tools/rust"
-export FSTAR_HOME="$tools/fstar" PATH="$tools/rust/bin:$PATH"
+export FSTAR_HOME="$tools/fstar" PATH="$tools/rust/bin:$PATH" TOOLS_DIR="$tools"
 if command -v cygpath >/dev/null; then export RUSTUP_HOME="$(cygpath -w "$tools/rust/rustup")"; else export RUSTUP_HOME="$tools/rust/rustup"; fi
 case "$PLATFORM" in
   win32-x64) exec bash "$here/build-win32.sh" ;;
