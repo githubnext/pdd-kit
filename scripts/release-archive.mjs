@@ -12,7 +12,7 @@
 //                                                    folders hold the same files with the same bytes, but each its own
 //                                                    native module
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, readFileSync, readlinkSync, rmdirSync, rmSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readlinkSync, rmdirSync, rmSync } from "node:fs";
 import { basename, join, sep } from "node:path";
 
 /**
@@ -75,19 +75,39 @@ const nativeModule = /^packages\/natives\/pdd-kit-natives\.[^/]+\.node$/;
  * Every entry under `folder` but its folders, as what it is: a file by the SHA-256 of its bytes, a link by its target's
  * bytes, never followed, and anything else by its kind alone. Each is keyed by its path's own bytes relative to the
  * folder, joined with `/` and held one byte per character (latin1), since a POSIX name or link target is bytes: two
- * that read alike as UTF-8 stay two.
+ * that read alike as UTF-8 stay two. Each entry's kind is the folder listing's, and a file is read through the handle
+ * it is opened with, never through a link, and only when that handle is a file; an entry that changed between the
+ * listing and its read is "changed".
  */
 function entriesUnder(folder, at = Buffer.alloc(0)) {
   const top = Buffer.from(`${folder}${sep}`);
-  return readdirSync(at.length ? Buffer.concat([top, at]) : Buffer.from(folder), { encoding: "buffer" }).flatMap(name => {
-    const path = at.length ? Buffer.concat([at, Buffer.from("/"), name]) : name;
+  const listed = readdirSync(at.length ? Buffer.concat([top, at]) : Buffer.from(folder), { encoding: "buffer", withFileTypes: true });
+  return listed.flatMap(entry => {
+    const path = at.length ? Buffer.concat([at, Buffer.from("/"), entry.name]) : entry.name;
     const full = Buffer.concat([top, path]);
-    const stat = lstatSync(full);
-    if (stat.isDirectory()) return entriesUnder(folder, path);
     const key = path.toString("latin1");
-    if (stat.isFile()) return [[key, `file ${createHash("sha256").update(readFileSync(full)).digest("hex")}`]];
-    if (stat.isSymbolicLink()) return [[key, `link ${readlinkSync(full, { encoding: "buffer" }).toString("hex")}`]];
-    return [[key, "other"]];
+    if (entry.isDirectory()) return entriesUnder(folder, path);
+    if (entry.isSymbolicLink()) {
+      try {
+        return [[key, `link ${readlinkSync(full, { encoding: "buffer" }).toString("hex")}`]];
+      } catch {
+        return [[key, "changed"]];
+      }
+    }
+    if (!entry.isFile()) return [[key, "other"]];
+    // Opened without following a link where the system can, and read through that handle only if it is a file.
+    let handle;
+    try {
+      handle = openSync(full, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    } catch {
+      return [[key, "changed"]];
+    }
+    try {
+      if (!fstatSync(handle).isFile()) return [[key, "changed"]];
+      return [[key, `file ${createHash("sha256").update(readFileSync(handle)).digest("hex")}`]];
+    } finally {
+      closeSync(handle);
+    }
   });
 }
 
@@ -112,6 +132,7 @@ export function archiveDifferences(sibling, folder) {
     if (held.modules.length !== 1) problems.push(`${at} holds ${held.modules.length} native modules, not one`);
     for (const [file, kind] of held.files) {
       if (kind === "other") problems.push(`${shown(file)} in ${at} is neither a file, a folder nor a link`);
+      else if (kind === "changed") problems.push(`${shown(file)} in ${at} changed while it was read`);
       else if (nativeModule.test(file) && !kind.startsWith("file ")) problems.push(`${shown(file)} in ${at} is named as a native module but isn't a file`);
     }
   }
