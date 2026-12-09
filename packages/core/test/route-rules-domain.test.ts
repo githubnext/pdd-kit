@@ -15,8 +15,9 @@ import {
 
 // The proofs of route-rules.ts read strings as Unicode characters, and Node reads them as UTF-16 code units. The rule
 // returns backend ids unchanged and compares them only for equality, never by length, index or order, and it uses no
-// numbers, so the two readings agree on every id. These tests run each contract as JavaScript on ids where the readings
-// could part: an astral character, a surrogate pair, lone surrogates on either side, and surrogates out of order.
+// numbers, so the two readings agree on every well-formed id, an astral character or a surrogate pair included. Lean has
+// no character for an unpaired surrogate, so ids with lone surrogates or surrogates out of order are checked here
+// directly against each contract restated in JavaScript, not compared with the proof.
 
 const ids = ["", "tla", "verus", "\u{1D518}", "\uD800\uDC00", "\uD800", "\uDC00", "a\uD800", "\uDC00b", "\uDC00\uD800"];
 const subjects: SubjectOrNone[] = ["protocol", "state-machine", "pure-function", "stateful-or-async", "none"];
