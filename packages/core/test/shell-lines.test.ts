@@ -14,7 +14,7 @@ const values = ["", " ", "a b", "'", "it's", "\"", "$x", "${x}", "$(echo x)", "`
 
 const posix = process.platform === "win32" ? "the lines run in a POSIX shell" : false;
 /** The shells here, each with the arguments that keep its startup files out. zsh runs in its own mode, not as sh. */
-const shells = [["/bin/sh"], ["/usr/bin/dash"], ["/bin/bash", "--norc", "--noprofile"], ["/bin/bash", "--posix", "--norc", "--noprofile"], ["/bin/zsh", "-f"], ["/usr/bin/busybox", "sh"]]
+const shells = [["/bin/sh"], ["/usr/bin/dash"], ["/bin/bash", "--norc", "--noprofile"], ["/bin/bash", "--norc", "--noprofile", "--posix"], ["/bin/zsh", "-f"], ["/usr/bin/busybox", "sh"]]
   .filter(([program, ...rest]) => spawnSync(program!, [...rest, "-c", "exit 0"]).status === 0);
 
 /** The words `shell` passes to a program for `line`, read back with printf from the positional parameters. */
