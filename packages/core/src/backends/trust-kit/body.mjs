@@ -1615,9 +1615,76 @@ function openedFiles(dependencies, cwd) {
 const showCommand = (argv) => argv.map(word => /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, "'\\''")}'`).join(" ");
 /** The last lines of a command's error output, on one line. */
 const errorTail = (ran) => (ran.stderr || ran.stdout).trim().split("\n").slice(-3).join(" ");
+/** The build's compiler's own answer to `-dM -E` on the file it compiles, read as a `SymbolTarget`; or why it can't be. */
+function symbolTarget(macros) {
+    const prefix = /^#define __USER_LABEL_PREFIX__(?:[ \t](.*))?$/m.exec(macros);
+    if (prefix === null)
+        return "the build's compiler defines no __USER_LABEL_PREFIX__, so how it names a C function in its objects can't be told";
+    return { prefix: (prefix[1] ?? "").trim(), machO: /^#define __MACH__\b/m.test(macros) };
+}
+/** A symbol's C name: the compiler's prefix taken off once; one without the prefix names no C function. */
+const cName = (symbol, prefix) => !prefix ? symbol : symbol.startsWith(prefix) ? symbol.slice(prefix.length) : undefined;
+/** The symbols `nm -P` lists of an ELF (or other non-Mach-O) object, by C name. */
+function posixSymbols(listing, prefix) {
+    const symbols = [];
+    for (const [symbol, type] of listing.split("\n").map(line => line.trim().split(/\s+/)).filter(parts => parts.length >= 2 && parts[0])) {
+        const name = cName(symbol, prefix);
+        if (name !== undefined)
+            symbols.push({ name, type: type });
+    }
+    return symbols;
+}
 /**
- * The symbols of the object the build's compiler makes of `file`, as `nm -P` lists them, compiled with the build's own
- * command into a temporary folder; or why they can't be read.
+ * Each `nm -m` label of a Mach-O definition, as the `nm -P` class an ELF object's symbol of the same C has, in the code
+ * section (`__TEXT,__text`) and in any other: a private external is a hidden one, which ELF lists as `T` too; every
+ * weak one is weak whatever else it is; and data, constant data too, is never a function. `nm -P` can't be read on
+ * Mach-O, since it prints a weak definition, an alternate entry and a resolver all as `T`.
+ */
+const machOLabels = new Map([
+    ["external", ["T", "D"]],
+    ["private external", ["T", "D"]],
+    ["weak external", ["W", "V"]],
+    ["weak private external", ["W", "V"]],
+    ["weak external automatically hidden", ["W", "V"]],
+    ["non-external", ["t", "d"]],
+    ["(was a private external) non-external", ["t", "d"]],
+]);
+/** The labels of a symbol the object needs from another one. */
+const machOUndefined = new Map([["external", "U"], ["weak external", "w"]]);
+/** The `nm -m` notes that don't change what the link binds; any other note (`[alt entry]`, `[symbol resolver]`) does. */
+const machONotes = new Set(["[no dead strip]", "[referenced dynamically]"]);
+/**
+ * The symbols `nm -m` lists of a Mach-O object, by C name and `nm -P` class; or, when a line has a section, label or note
+ * the table above doesn't name, why the object can't be read, so the account refuses rather than guess what binds.
+ */
+function machOSymbols(listing, prefix) {
+    const symbols = [];
+    for (const line of listing.split("\n").filter(entry => entry.trim())) {
+        const parsed = /^(?:[0-9a-fA-F]+)?\s*\(([^)]*)\)\s+(?:\(alignment [^)]*\)\s+)?(.*?)\s*(\S+)$/.exec(line);
+        if (parsed === null)
+            return `nm -m prints "${line.trim()}", which pdd-kit can't read, so what the link binds can't be told`;
+        const [, where, described, symbol] = parsed;
+        const notes = described.match(/\[[^\]]*\]/g) ?? [];
+        const label = described.replace(/\[[^\]]*\]/g, " ").trim().replace(/\s+/g, " ");
+        const unknown = notes.find(note => !machONotes.has(note));
+        const section = /^([^,\s]+),([^,\s]+)$/.exec(where);
+        const type = unknown !== undefined ? undefined
+            : where === "undefined" ? machOUndefined.get(label)
+                : where === "common" ? (label === "external" ? "C" : undefined)
+                    : section !== null ? machOLabels.get(label)?.[where === "__TEXT,__text" ? 0 : 1]
+                        : undefined;
+        if (type === undefined)
+            return `nm -m lists ${symbol} in (${where}) as "${described.trim()}", which pdd-kit can't read as a symbol the link binds, so what it binds can't be told`;
+        const name = cName(symbol, prefix);
+        if (name !== undefined)
+            symbols.push({ name, type });
+    }
+    return symbols;
+}
+/**
+ * The symbols of the object the build's compiler makes of `file`, by C name and `nm -P` class, compiled with the build's
+ * own command into a temporary folder; or why they can't be read. The compiler says how it names C functions; a Mach-O
+ * object is read with `nm -m`, any other with `nm -P`.
  */
 async function objectSymbols(command) {
     const dir = await mkdtemp(join(tmpdir(), "pdd-kit-object-"));
@@ -1627,10 +1694,19 @@ async function objectSymbols(command) {
         const compiled = await runCommand(compile.argv, compile.cwd);
         if (compiled.code !== 0)
             return `${showCommand(compile.argv)} exits ${compiled.code ?? "without starting"}: ${errorTail(compiled)}`;
-        const listed = await runCommand([process.env.NM || "nm", "-P", object], dir);
+        const ask = command(["-dM", "-E"]);
+        const macros = await runCommand(ask.argv, ask.cwd);
+        if (macros.code !== 0)
+            return `${showCommand(ask.argv)} exits ${macros.code ?? "without starting"}, so how the build's compiler names a C function can't be told: ${errorTail(macros)}`;
+        const target = symbolTarget(macros.stdout);
+        if (typeof target === "string")
+            return target;
+        const nm = process.env.NM || "nm";
+        const format = target.machO ? "-m" : "-P";
+        const listed = await runCommand([nm, format, object], dir);
         if (listed.code !== 0)
-            return `nm -P exits ${listed.code ?? "without starting"} on what ${showCommand(compile.argv)} compiles: ${errorTail(listed)}`;
-        return listed.stdout.split("\n").map(line => line.trim().split(/\s+/)).filter(parts => parts.length >= 2 && parts[0]).map(([name, type]) => ({ name: name, type: type }));
+            return `nm ${format} exits ${listed.code ?? "without starting"} on what ${showCommand(compile.argv)} compiles: ${errorTail(listed)}`;
+        return target.machO ? machOSymbols(listed.stdout, target.prefix) : posixSymbols(listed.stdout, target.prefix);
     }
     finally {
         await rm(dir, { recursive: true, force: true });
@@ -1649,7 +1725,7 @@ async function preprocessProbe(source, command) {
         await rm(dir, { recursive: true, force: true });
     }
 }
-return { palArgvFile, runCommand, readPalCommand, databaseCommand, palPreprocessor, buildCommand, openedFiles, showCommand, errorTail, objectSymbols, preprocessProbe };
+return { palArgvFile, runCommand, readPalCommand, databaseCommand, palPreprocessor, buildCommand, openedFiles, showCommand, errorTail, symbolTarget, posixSymbols, machOSymbols, objectSymbols, preprocessProbe };
 })();
 
 // backends/pulse-c/preprocessed.ts
@@ -2585,22 +2661,35 @@ async function palTrust(options) {
     const links = [];
     const cwd = process.cwd();
     const realRoot = realPathAsStored(root);
-    /** Whether `file` is one of the repository's, its real path inside the repository's, however a compiler spells it. */
+    /**
+     * Whether `file` is one of the repository's, its real path inside the repository's, however a compiler spells it;
+     * undefined when its real path can't be read, which tells nothing either way.
+     */
     const ours = (file) => {
+        let real;
         try {
-            const real = realPathAsStored(file);
-            return real === realRoot || real.startsWith(`${realRoot}${sep}`);
+            real = realPathAsStored(file);
         }
         catch {
-            return false;
+            return undefined;
         }
+        return real === realRoot || real.startsWith(`${realRoot}${sep}`);
     };
     const directives = new Map();
-    /** The lines of `file` that hold a #line directive or a line marker, read once each. */
+    /** The lines of `file` that hold a #line directive or a line marker, read once each; undefined when it can't be read. */
     const directivesIn = (file) => {
         if (!directives.has(file))
-            directives.set(file, readFile(file, "utf8").then(lineDirectives, () => []));
+            directives.set(file, readFile(file, "utf8").then(lineDirectives, () => undefined));
         return directives.get(file);
+    };
+    /** Fails each #line directive or line marker in the repository's `file`, and the file when it can't be read to tell. */
+    const refuseDirectives = async (file) => {
+        const found = await directivesIn(file);
+        if (found === undefined)
+            fail(`DRIFT      ${show(file)}  can't be read, so whether a #line directive or line marker in it renames the lines after it can't be told`);
+        else
+            for (const line of found)
+                fail(`DRIFT      ${show(file)}:${line}  a #line directive or line marker renames the lines after it, so what PAL proved in them can't be told from what the build compiles: remove it`);
     };
     const palHeaders = new Map();
     /** Whether `file` is a pal.h that is the PAL checkout's own, byte for byte. */
@@ -2747,6 +2836,8 @@ async function palTrust(options) {
             const reading = await readBoth(file, command, cwd, expansions);
             if (typeof reading === "string") {
                 fail(`DRIFT      ${show(file)}  ${reading}, so what PAL proved can't be compared with what the build compiles`);
+                // Directives are lexical: the file holds them whether or not a preprocessor read it, and one may be why it didn't.
+                await refuseDirectives(file);
                 continue;
             }
             here.push(reading);
@@ -2769,10 +2860,16 @@ async function palTrust(options) {
         const specs = new Set(command.includes);
         for (const reading of here) {
             const opened = { pal: new Set(reading.opened.pal), build: new Set(reading.opened.build) };
-            const files = [...new Set([...opened.pal, ...opened.build])].filter(ours);
+            const files = [];
+            for (const file of new Set([...opened.pal, ...opened.build])) {
+                const mine = ours(file);
+                if (mine === undefined)
+                    fail(`DRIFT      ${show(file)}  a compiler opened it, but its real path can't be read, so whether it is one of the repository's files can't be told`);
+                else if (mine)
+                    files.push(file);
+            }
             for (const file of files)
-                for (const line of await directivesIn(file))
-                    fail(`DRIFT      ${show(file)}:${line}  a #line directive or line marker renames the lines after it, so what PAL proved in them can't be told from what the build compiles: remove it`);
+                await refuseDirectives(file);
             for (const [view, tokens, files_] of [["PAL's preprocessor", reading.tokens, opened.pal], ["the build's preprocessor", reading.build, opened.build]]) {
                 const named = new Set(tokens.map(token => token.file).filter(file => !file.startsWith("<")));
                 for (const file of named) {

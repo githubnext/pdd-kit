@@ -173,12 +173,85 @@ export const showCommand = (argv: readonly string[]) => argv.map(word => /^[\w@%
 /** The last lines of a command's error output, on one line. */
 export const errorTail = (ran: Ran) => (ran.stderr || ran.stdout).trim().split("\n").slice(-3).join(" ");
 
-/** One symbol `nm -P` lists: its name and type letter (`T` a global function, `t` a local one, `W` a weak one, `U` one the object needs). */
+/** One symbol of an object, by its C name, and its class as GNU `nm -P` letters it (`T` a global function, `t` a local one, `W` or `V` a weak one, `U` one the object needs). */
 export type ObjectSymbol = { name: string; type: string };
 
 /**
- * The symbols of the object the build's compiler makes of `file`, as `nm -P` lists them, compiled with the build's own
- * command into a temporary folder; or why they can't be read.
+ * How the build's compiler names a C function in its objects, by its own predefined macros: the prefix it puts on every
+ * C name (`__USER_LABEL_PREFIX__`, `_` on Apple targets and empty on ELF), and whether it writes Mach-O (`__MACH__`).
+ */
+export type SymbolTarget = { prefix: string; machO: boolean };
+
+/** The build's compiler's own answer to `-dM -E` on the file it compiles, read as a `SymbolTarget`; or why it can't be. */
+export function symbolTarget(macros: string): SymbolTarget | string {
+  const prefix = /^#define __USER_LABEL_PREFIX__(?:[ \t](.*))?$/m.exec(macros);
+  if (prefix === null) return "the build's compiler defines no __USER_LABEL_PREFIX__, so how it names a C function in its objects can't be told";
+  return { prefix: (prefix[1] ?? "").trim(), machO: /^#define __MACH__\b/m.test(macros) };
+}
+
+/** A symbol's C name: the compiler's prefix taken off once; one without the prefix names no C function. */
+const cName = (symbol: string, prefix: string) => !prefix ? symbol : symbol.startsWith(prefix) ? symbol.slice(prefix.length) : undefined;
+
+/** The symbols `nm -P` lists of an ELF (or other non-Mach-O) object, by C name. */
+export function posixSymbols(listing: string, prefix: string): ObjectSymbol[] {
+  const symbols: ObjectSymbol[] = [];
+  for (const [symbol, type] of listing.split("\n").map(line => line.trim().split(/\s+/)).filter(parts => parts.length >= 2 && parts[0])) {
+    const name = cName(symbol!, prefix);
+    if (name !== undefined) symbols.push({ name, type: type! });
+  }
+  return symbols;
+}
+
+/**
+ * Each `nm -m` label of a Mach-O definition, as the `nm -P` class an ELF object's symbol of the same C has, in the code
+ * section (`__TEXT,__text`) and in any other: a private external is a hidden one, which ELF lists as `T` too; every
+ * weak one is weak whatever else it is; and data, constant data too, is never a function. `nm -P` can't be read on
+ * Mach-O, since it prints a weak definition, an alternate entry and a resolver all as `T`.
+ */
+const machOLabels = new Map<string, readonly [code: string, data: string]>([
+  ["external", ["T", "D"]],
+  ["private external", ["T", "D"]],
+  ["weak external", ["W", "V"]],
+  ["weak private external", ["W", "V"]],
+  ["weak external automatically hidden", ["W", "V"]],
+  ["non-external", ["t", "d"]],
+  ["(was a private external) non-external", ["t", "d"]],
+]);
+/** The labels of a symbol the object needs from another one. */
+const machOUndefined = new Map([["external", "U"], ["weak external", "w"]]);
+/** The `nm -m` notes that don't change what the link binds; any other note (`[alt entry]`, `[symbol resolver]`) does. */
+const machONotes = new Set(["[no dead strip]", "[referenced dynamically]"]);
+
+/**
+ * The symbols `nm -m` lists of a Mach-O object, by C name and `nm -P` class; or, when a line has a section, label or note
+ * the table above doesn't name, why the object can't be read, so the account refuses rather than guess what binds.
+ */
+export function machOSymbols(listing: string, prefix: string): ObjectSymbol[] | string {
+  const symbols: ObjectSymbol[] = [];
+  for (const line of listing.split("\n").filter(entry => entry.trim())) {
+    const parsed = /^(?:[0-9a-fA-F]+)?\s*\(([^)]*)\)\s+(?:\(alignment [^)]*\)\s+)?(.*?)\s*(\S+)$/.exec(line);
+    if (parsed === null) return `nm -m prints "${line.trim()}", which pdd-kit can't read, so what the link binds can't be told`;
+    const [, where, described, symbol] = parsed as unknown as [string, string, string, string];
+    const notes = described.match(/\[[^\]]*\]/g) ?? [];
+    const label = described.replace(/\[[^\]]*\]/g, " ").trim().replace(/\s+/g, " ");
+    const unknown = notes.find(note => !machONotes.has(note));
+    const section = /^([^,\s]+),([^,\s]+)$/.exec(where);
+    const type = unknown !== undefined ? undefined
+      : where === "undefined" ? machOUndefined.get(label)
+      : where === "common" ? (label === "external" ? "C" : undefined)
+      : section !== null ? machOLabels.get(label)?.[where === "__TEXT,__text" ? 0 : 1]
+      : undefined;
+    if (type === undefined) return `nm -m lists ${symbol} in (${where}) as "${described.trim()}", which pdd-kit can't read as a symbol the link binds, so what it binds can't be told`;
+    const name = cName(symbol, prefix);
+    if (name !== undefined) symbols.push({ name, type });
+  }
+  return symbols;
+}
+
+/**
+ * The symbols of the object the build's compiler makes of `file`, by C name and `nm -P` class, compiled with the build's
+ * own command into a temporary folder; or why they can't be read. The compiler says how it names C functions; a Mach-O
+ * object is read with `nm -m`, any other with `nm -P`.
  */
 export async function objectSymbols(command: (mode: readonly string[]) => FileCommand): Promise<ObjectSymbol[] | string> {
   const dir = await mkdtemp(join(tmpdir(), "pdd-kit-object-"));
@@ -187,9 +260,16 @@ export async function objectSymbols(command: (mode: readonly string[]) => FileCo
     const compile = command(["-c", "-o", object]);
     const compiled = await runCommand(compile.argv, compile.cwd);
     if (compiled.code !== 0) return `${showCommand(compile.argv)} exits ${compiled.code ?? "without starting"}: ${errorTail(compiled)}`;
-    const listed = await runCommand([process.env.NM || "nm", "-P", object], dir);
-    if (listed.code !== 0) return `nm -P exits ${listed.code ?? "without starting"} on what ${showCommand(compile.argv)} compiles: ${errorTail(listed)}`;
-    return listed.stdout.split("\n").map(line => line.trim().split(/\s+/)).filter(parts => parts.length >= 2 && parts[0]).map(([name, type]) => ({ name: name!, type: type! }));
+    const ask = command(["-dM", "-E"]);
+    const macros = await runCommand(ask.argv, ask.cwd);
+    if (macros.code !== 0) return `${showCommand(ask.argv)} exits ${macros.code ?? "without starting"}, so how the build's compiler names a C function can't be told: ${errorTail(macros)}`;
+    const target = symbolTarget(macros.stdout);
+    if (typeof target === "string") return target;
+    const nm = process.env.NM || "nm";
+    const format = target.machO ? "-m" : "-P";
+    const listed = await runCommand([nm, format, object], dir);
+    if (listed.code !== 0) return `nm ${format} exits ${listed.code ?? "without starting"} on what ${showCommand(compile.argv)} compiles: ${errorTail(listed)}`;
+    return target.machO ? machOSymbols(listed.stdout, target.prefix) : posixSymbols(listed.stdout, target.prefix);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

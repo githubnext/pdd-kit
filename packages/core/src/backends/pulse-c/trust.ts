@@ -307,20 +307,30 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
   const links: Link[] = [];
   const cwd = process.cwd();
   const realRoot = realPathAsStored(root);
-  /** Whether `file` is one of the repository's, its real path inside the repository's, however a compiler spells it. */
-  const ours = (file: string) => {
+  /**
+   * Whether `file` is one of the repository's, its real path inside the repository's, however a compiler spells it;
+   * undefined when its real path can't be read, which tells nothing either way.
+   */
+  const ours = (file: string): boolean | undefined => {
+    let real: string;
     try {
-      const real = realPathAsStored(file);
-      return real === realRoot || real.startsWith(`${realRoot}${sep}`);
+      real = realPathAsStored(file);
     } catch {
-      return false;
+      return undefined;
     }
+    return real === realRoot || real.startsWith(`${realRoot}${sep}`);
   };
-  const directives = new Map<string, Promise<number[]>>();
-  /** The lines of `file` that hold a #line directive or a line marker, read once each. */
+  const directives = new Map<string, Promise<number[] | undefined>>();
+  /** The lines of `file` that hold a #line directive or a line marker, read once each; undefined when it can't be read. */
   const directivesIn = (file: string) => {
-    if (!directives.has(file)) directives.set(file, readFile(file, "utf8").then(lineDirectives, () => []));
+    if (!directives.has(file)) directives.set(file, readFile(file, "utf8").then(lineDirectives, () => undefined));
     return directives.get(file)!;
+  };
+  /** Fails each #line directive or line marker in the repository's `file`, and the file when it can't be read to tell. */
+  const refuseDirectives = async (file: string) => {
+    const found = await directivesIn(file);
+    if (found === undefined) fail(`DRIFT      ${show(file)}  can't be read, so whether a #line directive or line marker in it renames the lines after it can't be told`);
+    else for (const line of found) fail(`DRIFT      ${show(file)}:${line}  a #line directive or line marker renames the lines after it, so what PAL proved in them can't be told from what the build compiles: remove it`);
   };
   const palHeaders = new Map<string, Promise<boolean>>();
   /** Whether `file` is a pal.h that is the PAL checkout's own, byte for byte. */
@@ -444,6 +454,8 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
       const reading = await readBoth(file, command, cwd, expansions);
       if (typeof reading === "string") {
         fail(`DRIFT      ${show(file)}  ${reading}, so what PAL proved can't be compared with what the build compiles`);
+        // Directives are lexical: the file holds them whether or not a preprocessor read it, and one may be why it didn't.
+        await refuseDirectives(file);
         continue;
       }
       here.push(reading);
@@ -464,8 +476,13 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
     const specs = new Set(command.includes);
     for (const reading of here) {
       const opened = { pal: new Set(reading.opened.pal), build: new Set(reading.opened.build) };
-      const files = [...new Set([...opened.pal, ...opened.build])].filter(ours);
-      for (const file of files) for (const line of await directivesIn(file)) fail(`DRIFT      ${show(file)}:${line}  a #line directive or line marker renames the lines after it, so what PAL proved in them can't be told from what the build compiles: remove it`);
+      const files: string[] = [];
+      for (const file of new Set([...opened.pal, ...opened.build])) {
+        const mine = ours(file);
+        if (mine === undefined) fail(`DRIFT      ${show(file)}  a compiler opened it, but its real path can't be read, so whether it is one of the repository's files can't be told`);
+        else if (mine) files.push(file);
+      }
+      for (const file of files) await refuseDirectives(file);
       for (const [view, tokens, files_] of [["PAL's preprocessor", reading.tokens, opened.pal], ["the build's preprocessor", reading.build, opened.build]] as const) {
         const named = new Set(tokens.map(token => token.file).filter(file => !file.startsWith("<")));
         for (const file of named) {
