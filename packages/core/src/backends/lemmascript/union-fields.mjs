@@ -51,7 +51,8 @@ const outerWrapper = (ts, node) => {
  *
  * Any call lsc doesn't lower to a pure expression can change a union's tag at runtime, through the union's name or any
  * other name for the same object, while lsc's Lean treats it as changing nothing; so can a write into any object but a
- * fresh local literal, since any other name, whatever its type, may refer to the union's own object. So any union read, its tag included, through a name or a member path, that such an effect can run
+ * fresh local literal holding no existing object, written straight into, since any other name, whatever its type, may
+ * refer to the union's own object. So any union read, its tag included, through a name or a member path, that such an effect can run
  * before in execution order is refused (`after-call`), naming the effect: a loop or a nested function that holds both
  * counts whole. `lsc.pure` holds the ids (`array.includes`, ...) of lsc's builtins it lowers to a pure expression whose
  * result can't hold the value; `Math.*`, `Array.isArray` and `String.fromCharCode` are pure as lsc's resolve has them.
@@ -178,16 +179,22 @@ export function codeProblems(ts, program, source, typeDecls = [], allowed = [], 
       if ((counts.get(binding.name.text) ?? 0) > 1) report(binding.name, binding.fn, "shadowed", { name: binding.name.text, union: unionName(binding.type) });
     }
 
-    /** Whether the field `access` reads is written there: assigned, compound-assigned, incremented, deleted, or a destructuring or loop target. */
+    /** The assignment, update, delete or loop that writes the field `access` names, as a destructuring target at any depth too; else undefined. */
     const writes = access => {
-      const place = outerWrapper(ts, access);
+      const assignment = node => ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment;
+      let place = outerWrapper(ts, access);
       const at = place.parent;
-      return at && ((ts.isBinaryExpression(at) && at.left === place && at.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && at.operatorToken.kind <= ts.SyntaxKind.LastAssignment)
-        || ((ts.isPrefixUnaryExpression(at) || ts.isPostfixUnaryExpression(at)) && (at.operator === ts.SyntaxKind.PlusPlusToken || at.operator === ts.SyntaxKind.MinusMinusToken))
-        || ts.isDeleteExpression(at)
-        || (ts.isArrayLiteralExpression(at) && ts.isBinaryExpression(at.parent) && at.parent.left === at)
-        || (ts.isPropertyAssignment(at) && ts.isObjectLiteralExpression(at.parent) && ts.isBinaryExpression(at.parent.parent) && at.parent.parent.left === at.parent)
-        || ((ts.isForOfStatement(at) || ts.isForInStatement(at)) && at.initializer === place));
+      if (at && (((ts.isPrefixUnaryExpression(at) || ts.isPostfixUnaryExpression(at)) && (at.operator === ts.SyntaxKind.PlusPlusToken || at.operator === ts.SyntaxKind.MinusMinusToken)) || ts.isDeleteExpression(at))) return at;
+      // A destructuring target, at any depth: climb through the array and object patterns, their spreads and their
+      // default values, to the assignment or loop they are the target of.
+      for (let parent = place.parent; parent; place = parent, parent = parent.parent) {
+        if (assignment(parent) && parent.left === place) return parent;
+        if ((ts.isForOfStatement(parent) || ts.isForInStatement(parent)) && parent.initializer === place) return parent;
+        const pattern = ts.isArrayLiteralExpression(parent) || ts.isObjectLiteralExpression(parent) || ts.isSpreadElement(parent) || ts.isSpreadAssignment(parent)
+          || ts.isShorthandPropertyAssignment(parent) || (ts.isPropertyAssignment(parent) && parent.initializer === place) || ts.isParenthesizedExpression(parent);
+        if (!pattern) return undefined;
+      }
+      return undefined;
     };
 
     /** The receiver kind lsc's builtins table keys a method on: array, string, map or set. */
@@ -225,19 +232,38 @@ export function codeProblems(ts, program, source, typeDecls = [], allowed = [], 
       return false;
     };
     /**
+     * Whether `literal` is an object or array literal holding no existing object: each field and element is a primitive
+     * value or a literal like it, nested as deep as it goes. A spread, a method, or a value of object type is not.
+     */
+    const holdsNoObject = literal => {
+      const primitive = value => {
+        const at = skipWrappers(ts, value);
+        if (ts.isObjectLiteralExpression(at) || ts.isArrayLiteralExpression(at)) return holdsNoObject(at);
+        const type = checker.getTypeAtLocation(at);
+        return !(type.flags & (ts.TypeFlags.Object | ts.TypeFlags.NonPrimitive | ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.TypeParameter | ts.TypeFlags.Intersection))
+          && !((type.flags & ts.TypeFlags.Union) && type.types.some(member => member.flags & (ts.TypeFlags.Object | ts.TypeFlags.NonPrimitive)));
+      };
+      if (ts.isArrayLiteralExpression(literal)) return literal.elements.every(element => !ts.isSpreadElement(element) && !ts.isOmittedExpression(element) && primitive(element));
+      if (!ts.isObjectLiteralExpression(literal)) return false;
+      return literal.properties.every(property =>
+        (ts.isPropertyAssignment(property) && primitive(property.initializer))
+        || (ts.isShorthandPropertyAssignment(property) && primitive(property.name)));
+    };
+    /**
      * Whether `target`, the object a write goes into, is a fresh local literal: a name bound in this function to an object
-     * or array literal, used nowhere but as the object of a property or element access, so no other name can refer to it.
-     * A write into anything else may change the very object a union name holds, whatever its type says.
+     * or array literal that holds no existing object, used nowhere but as the object of a property or element access, so
+     * no other name can refer to it or to anything in it.
+     * Only a write straight into that name counts: what one of its fields holds (`h.r` in `h.r.name = x`) may be any
+     * object. A write into anything else may change the very object a union name holds, whatever its type says.
      */
     const freshLiteral = target => {
-      let root = skipWrappers(ts, target);
-      while (ts.isPropertyAccessExpression(root) || ts.isElementAccessExpression(root)) root = skipWrappers(ts, root.expression);
+      const root = skipWrappers(ts, target);
       if (!ts.isIdentifier(root)) return false;
       const symbol = checker.getSymbolAtLocation(root);
       const declaration = symbol?.valueDeclaration;
       if (!declaration || !ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name) || !within(declaration, top)) return false;
       const initializer = declaration.initializer && skipWrappers(ts, declaration.initializer);
-      if (!initializer || !(ts.isObjectLiteralExpression(initializer) || ts.isArrayLiteralExpression(initializer))) return false;
+      if (!initializer || !holdsNoObject(initializer)) return false;
       let fresh = true;
       const uses = node => {
         if (!fresh) return;
@@ -266,7 +292,7 @@ export function codeProblems(ts, program, source, typeDecls = [], allowed = [], 
       if ((ts.isCallExpression(node) && !isPure(node)) || ts.isNewExpression(node) || ts.isTaggedTemplateExpression(node)) {
         effects.push({ node, builtin: ts.isCallExpression(node) && builtinIds.has(builtinId(node)) });
       } else if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && writes(node) && !freshLiteral(node.expression)) {
-        effects.push({ node: outerWrapper(ts, node).parent, builtin: false });
+        effects.push({ node: writes(node), builtin: false });
       }
       ts.forEachChild(node, collect);
     };

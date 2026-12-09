@@ -290,6 +290,14 @@ test("a call lsc treats as changing nothing, or a write into any object but a fr
         "export function arrayWrite(s: Shape, nums: number[]): string {", "  if (s.kind === \"square\") {", "    nums[0] = 1;", "    return s.name;", "  }", "  return \"\";", "}",
         "export function freshWrite(s: Shape): string {", "  const acc = { n: 0 };", "  if (s.kind === \"square\") {", "    acc.n = 1;", "    return s.name + acc.n;", "  }", "  return \"\";", "}",
         "export function freshShared(s: Shape): string {", "  const acc = { name: \"x\" };", "  const t: { name: string } = acc;", "  if (s.kind === \"square\") {", "    acc.name = \"y\";", "    return s.name + t.name;", "  }", "  return \"\";", "}",
+        "export function freshHolder(s: Shape, r: { name: string }): string {", "  const h = { r: r };", "  if (s.kind === \"square\") {", "    h.r.name = \"y\";", "    return s.name;", "  }", "  return \"\";", "}",
+        "export function freshHolding(s: Shape, r: { name: string }): string {", "  const h = { r, n: 0 };", "  if (s.kind === \"square\") {", "    h.n = 1;", "    return s.name;", "  }", "  return \"\";", "}",
+        "export function freshNested(s: Shape): string {", "  const h = { inner: { n: 0 }, xs: [1, 2] };", "  if (s.kind === \"square\") {", "    h.xs = [3];", "    return s.name;", "  }", "  return \"\";", "}",
+        "export function freshArrayHolder(s: Shape, a: { name: string }): string {", "  const arr = [a];", "  if (s.kind === \"square\") {", "    arr[0].name = \"y\";", "    return s.name;", "  }", "  return \"\";", "}",
+        "export function nestedDestructure(s: Shape, a: { name: string }): string {", "  if (s.kind === \"square\") {", "    [[a.name]] = [[\"y\"]];", "    return s.name;", "  }", "  return \"\";", "}",
+        "export function objectDestructure(s: Shape, a: { name: string }): string {", "  if (s.kind === \"square\") {", "    ({ x: { name: a.name } } = { x: { name: \"y\" } });", "    return s.name;", "  }", "  return \"\";", "}",
+        "export function spreadDestructure(s: Shape, a: { rest: number[] }): string {", "  if (s.kind === \"square\") {", "    [...a.rest] = [1];", "    return s.name;", "  }", "  return \"\";", "}",
+        "export function readInPattern(s: Shape, a: { name: string }): string {", "  let x = \"\";", "  if (s.kind === \"square\") {", "    [x = a.name] = [];", "    return s.name + x;", "  }", "  return \"\";", "}",
     );
     const refusals = (tables: { pure: string[]; builtins: string[] }) => {
         const project = new lscMorph!.Project({ useInMemoryFileSystem: true, compilerOptions: { strict: true, target: 99 } });
@@ -326,7 +334,13 @@ test("a call lsc treats as changing nothing, or a write into any object but a fr
         "151 unrelatedWrite after-call s.name after `counter.n += 1` on line 150",
         "158 arrayWrite after-call s.name after `nums[0] = 1` on line 157",
         "175 freshShared after-call s.name after `acc.name = \"y\"` on line 174",
-    ].sort(), "a read after a call whatever it is handed (another parameter, nothing, an unrelated object's method), through a member path, in a loop holding a call after it or in its condition, after a closure making one, or in a function handed to a call that isn't a builtin, is refused; so is a read after a write into any object but a fresh local literal no other name refers to: a record parameter with a field in common, an alias, an unrelated object, an array, a literal another name holds");
+        "183 freshHolder after-call s.name after `h.r.name = \"y\"` on line 182",
+        "191 freshHolding after-call s.name after `h.n = 1` on line 190",
+        "207 freshArrayHolder after-call s.name after `arr[0].name = \"y\"` on line 206",
+        "214 nestedDestructure after-call s.name after `[[a.name]] = [[\"y\"]]` on line 213",
+        "221 objectDestructure after-call s.name after `{ x: { name: a.name } } = { x: { name: \"y\" } }` on line 220",
+        "228 spreadDestructure after-call s.name after `[...a.rest] = [1]` on line 227",
+    ].sort(), "a read after a call whatever it is handed (another parameter, nothing, an unrelated object's method), through a member path, in a loop holding a call after it or in its condition, after a closure making one, or in a function handed to a call that isn't a builtin, is refused; so is a read after a write into any object but a fresh local literal no other name refers to: a record parameter with a field in common, an alias, an unrelated object, an array, a literal another name holds, an object a fresh literal's field holds, or a literal holding an existing object, and a write as a destructuring target at any depth, spread included; a write straight into a literal of primitives, nested as deep as it goes, and a read as a pattern's default value are not");
     assert.deepEqual(refusals({ pure: [], builtins: [] }).filter(problem => / (included|filtered) /.test(problem)), [
         "112 included after-call s.kind after `xs.includes(s)` on line 111",
         "112 included after-call s.name after `xs.includes(s)` on line 111",
