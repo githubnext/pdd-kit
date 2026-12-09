@@ -232,7 +232,8 @@ check_sum() {
 }
 
 # Downloads release $1's file $2 and SHA256SUMS into folder $3, checks the file against its sum, and checks its build
-# provenance with gh 2.52 or later, pinned to the release workflow that built it: through GitHub's API when gh holds a
+# provenance with gh 2.52 or later, pinned to the release workflow run at this release's own tag, so another release's
+# signed files never pass for this one: through GitHub's API when gh holds a
 # sign-in for github.com, and otherwise with the attestation bundle the release ships, which gh checks without one. When
 # it can't check, it says so, why, and how to check by hand.
 download_release() {
@@ -248,13 +249,14 @@ download_release() {
   fi
   check_sum "$tag" "$file" "$into"
   local why help bundle="pdd-kit-${tag#v}-provenance.sigstore.json"
-  local -a verify=(attestation verify "$into/$file" -R "$REPO" --signer-workflow "$REPO/.github/workflows/release.yml")
+  local identity="https://github.com/$REPO/.github/workflows/release.yml@refs/tags/$tag"
+  local -a verify=(attestation verify "$into/$file" -R "$REPO" --cert-identity "$identity")
   # Read whole, never piped to grep, which could stop gh early and fail the pipeline.
   [ -z "$GH" ] || help="$("$GH" attestation verify --help 2>/dev/null </dev/null)" || help=""
   if [ -z "$GH" ]; then
     why="gh, the GitHub CLI, isn't on PATH"
-  elif case "$help" in *--signer-workflow*) false ;; *) true ;; esac; then
-    why="this gh can't check it (gh attestation verify --signer-workflow needs gh 2.52 or later)"
+  elif case "$help" in *--cert-identity*) false ;; *) true ;; esac; then
+    why="this gh can't check it (gh attestation verify --cert-identity needs gh 2.52 or later)"
   elif "$GH" auth token --hostname github.com >/dev/null 2>&1 </dev/null; then
     # gh auth token looks the sign-in up where gh keeps it, and asks GitHub nothing: a sign-in that gh auth status can't
     # confirm now, as when GitHub can't be reached, still has the provenance checked, and a failed check refuses the file.
@@ -275,7 +277,7 @@ download_release() {
   else
     why="gh isn't signed in, and release $tag has no attestation bundle"
   fi
-  provenance_unchecked="$file's build provenance wasn't checked, because $why; it was checked only against its SHA-256 in release $tag's SHA256SUMS. To check its build provenance with gh 2.52 or later, signed in to github.com, run: GH_HOST=github.com gh release download $tag -R $REPO -p $file && GH_HOST=github.com gh attestation verify $file -R $REPO --signer-workflow $REPO/.github/workflows/release.yml"
+  provenance_unchecked="$file's build provenance wasn't checked, because $why; it was checked only against its SHA-256 in release $tag's SHA256SUMS. To check its build provenance with gh 2.52 or later, signed in to github.com, run: GH_HOST=github.com gh release download $tag -R $REPO -p $file && GH_HOST=github.com gh attestation verify $file -R $REPO --cert-identity $identity"
   warn "$provenance_unchecked"
 }
 

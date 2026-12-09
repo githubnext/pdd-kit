@@ -240,7 +240,8 @@ function Assert-Sum([string] $Tag, [string] $Name, [string] $Into) {
 }
 
 # Downloads release $Tag's file $File and SHA256SUMS into $Into, checks the file against its sum, and checks its build
-# provenance with gh 2.52 or later, pinned to the release workflow that built it: through GitHub's API when gh holds a
+# provenance with gh 2.52 or later, pinned to the release workflow run at this release's own tag, so another release's
+# signed files never pass for this one: through GitHub's API when gh holds a
 # sign-in for github.com, and otherwise with the attestation bundle the release ships, which gh checks without one. When
 # it can't check, it says so, why, and how to check by hand.
 function Get-Release([string] $Tag, [string] $File, [string] $Into) {
@@ -260,14 +261,15 @@ function Get-Release([string] $Tag, [string] $File, [string] $Into) {
   }
   Assert-Sum $Tag $File $Into
   $bundle = "pdd-kit-$($Tag.TrimStart('v'))-provenance.sigstore.json"
-  $verify = @('attestation', 'verify', (Join-Path $Into $File), '-R', $Repo, '--signer-workflow', "$Repo/.github/workflows/release.yml")
+  $identity = "https://github.com/$Repo/.github/workflows/release.yml@refs/tags/$Tag"
+  $verify = @('attestation', 'verify', (Join-Path $Into $File), '-R', $Repo, '--cert-identity', $identity)
   $why = $null
   if (-not $Programs.Gh) {
     $why = "gh, the GitHub CLI, isn't on PATH"
   } else {
     $help = (($null | & $Programs.Gh attestation verify --help 2>$null) | Out-String)
-    if ($help -notmatch '--signer-workflow') {
-      $why = "this gh can't check it (gh attestation verify --signer-workflow needs gh 2.52 or later)"
+    if ($help -notmatch '--cert-identity') {
+      $why = "this gh can't check it (gh attestation verify --cert-identity needs gh 2.52 or later)"
     } else {
       # gh auth token looks the sign-in up where gh keeps it, and asks GitHub nothing: a sign-in that gh auth status
       # can't confirm now, as when GitHub can't be reached, still has the provenance checked, and a failed check
@@ -296,7 +298,7 @@ function Get-Release([string] $Tag, [string] $File, [string] $Into) {
       $why = "gh isn't signed in, and release $Tag has no attestation bundle"
     }
   }
-  $Programs.ProvenanceUnchecked = "$File's build provenance wasn't checked, because $why; it was checked only against its SHA-256 in release $Tag's SHA256SUMS. To check its build provenance with gh 2.52 or later, signed in to github.com, run: `$env:GH_HOST = 'github.com'; gh release download $Tag -R $Repo -p $File; gh attestation verify $File -R $Repo --signer-workflow $Repo/.github/workflows/release.yml"
+  $Programs.ProvenanceUnchecked = "$File's build provenance wasn't checked, because $why; it was checked only against its SHA-256 in release $Tag's SHA256SUMS. To check its build provenance with gh 2.52 or later, signed in to github.com, run: `$env:GH_HOST = 'github.com'; gh release download $Tag -R $Repo -p $File; gh attestation verify $File -R $Repo --cert-identity $identity"
   Warn $Programs.ProvenanceUnchecked
 }
 

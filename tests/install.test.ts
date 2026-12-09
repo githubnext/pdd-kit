@@ -39,7 +39,7 @@ esac`;
 /**
  * gh, signed in unless $GH_SIGNED_OUT: the latest release is $LATEST, release files come from $RELEASES/<tag>, a clone
  * copies $CHECKOUT. With $GH_OLD it has no gh attestation, as a gh before 2.49, and with $GH_NO_SIGNER its gh attestation
- * verify has no --signer-workflow, as a gh before 2.52. With $GH_STATUS_FAILS it holds a sign-in that gh auth status can't
+ * verify has no --cert-identity, as a gh before 2.52. With $GH_STATUS_FAILS it holds a sign-in that gh auth status can't
  * confirm, as when GitHub can't be reached. It refuses to run for any host but github.com. gh attestation verify with
  * --bundle checks the bundle offline: it passes only for the release's own one, which says "attested".
  */
@@ -58,11 +58,12 @@ case "$1 $2" in
   "attestation verify")
     if [ "$3" = --help ]; then
       [ -z "$GH_OLD" ] || exit 1
-      echo "      --bundle string"; [ -n "$GH_NO_SIGNER" ] || echo "      --signer-workflow string"
+      echo "      --bundle string"; [ -n "$GH_NO_SIGNER" ] || echo "      --cert-identity string"
     else
-      bundle=""; previous=""
-      for arg in "$@"; do [ "$previous" = --bundle ] && bundle="$arg"; previous="$arg"; done
-      if [ -n "$bundle" ]; then grep -q attested "$bundle" || exit 1; else [ -z "$ATTESTATION_FAILS" ] || exit 1; fi
+      bundle=""; identity=""; previous=""
+      for arg in "$@"; do [ "$previous" = --bundle ] && bundle="$arg"; [ "$previous" = --cert-identity ] && identity="$arg"; previous="$arg"; done
+      # A bundle passes only when its release workflow ran at the tag --cert-identity names.
+      if [ -n "$bundle" ]; then grep -q "\\"attested\\": \\"\${identity##*@refs/tags/}\\"" "$bundle" || exit 1; else [ -z "$ATTESTATION_FAILS" ] || exit 1; fi
     fi ;;
   "repo clone") [ -z "$CLONE_FAILS" ] || exit 1; cp -R "$CHECKOUT" "$4" && mkdir -p "$4/.git" && echo "ref: refs/heads/main" > "$4/.git/HEAD" ;;
 esac`;
@@ -189,7 +190,7 @@ test("installs the latest release for this machine, puts the command in ~/.local
   assert.equal(pddKit(w, "--version"), "pdd-kit 0.3.0 --version");
   const calls = w.calls();
   assert.ok(calls.includes("gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-linux-x64.tar.gz -p SHA256SUMS -D " + calls.find(call => call.startsWith("gh release download"))!.split(" -D ")[1]), calls.join("\n"));
-  assert.ok(calls.some(call => call.startsWith("gh attestation verify ") && call.endsWith("pdd-kit-0.3.0-linux-x64.tar.gz -R githubnext/pdd-kit --signer-workflow githubnext/pdd-kit/.github/workflows/release.yml")), calls.join("\n"));
+  assert.ok(calls.some(call => call.startsWith("gh attestation verify ") && call.endsWith("pdd-kit-0.3.0-linux-x64.tar.gz -R githubnext/pdd-kit --cert-identity https://github.com/githubnext/pdd-kit/.github/workflows/release.yml@refs/tags/v0.3.0")), calls.join("\n"));
   assert.ok(calls.some(call => / ci --omit=dev --ignore-scripts /.test(call)), calls.join("\n"));
   assert.ok(calls.includes("pdd-kit 0.3.0 setup"), calls.join("\n"));
   assert.match(out, /To remove PDD Kit, run: pdd-kit uninstall/);
@@ -283,8 +284,8 @@ test("refuses a release file whose SHA-256 doesn't match SHA256SUMS, and keeps t
 test("without a gh that can check build provenance it installs the release, and says at once and again last that the provenance wasn't checked, and how to check it", { skip }, () => {
   const cases: [string, World, Record<string, string>, string][] = [
     ["no gh", world({ gh: false }), {}, "gh, the GitHub CLI, isn't on PATH"],
-    ["an old gh", world(), { GH_OLD: "1" }, "this gh can't check it (gh attestation verify --signer-workflow needs gh 2.52 or later)"],
-    ["a gh before 2.52", world(), { GH_NO_SIGNER: "1" }, "this gh can't check it (gh attestation verify --signer-workflow needs gh 2.52 or later)"],
+    ["an old gh", world(), { GH_OLD: "1" }, "this gh can't check it (gh attestation verify --cert-identity needs gh 2.52 or later)"],
+    ["a gh before 2.52", world(), { GH_NO_SIGNER: "1" }, "this gh can't check it (gh attestation verify --cert-identity needs gh 2.52 or later)"],
     ["gh not signed in, with a release that has no attestation bundle", world(), { GH_SIGNED_OUT: "1", NO_BUNDLE: "1" }, "gh isn't signed in, and release v0.3.0 has no attestation bundle"],
   ];
   for (const [name, w, extra, why] of cases) {
@@ -296,7 +297,7 @@ test("without a gh that can check build provenance it installs the release, and 
     }
     const { status, out } = w.inOrder([], extra);
     assert.equal(status, 0, `${name}: ${out}`);
-    const warning = `warning: pdd-kit-0.3.0-linux-x64.tar.gz's build provenance wasn't checked, because ${why}; it was checked only against its SHA-256 in release v0.3.0's SHA256SUMS. To check its build provenance with gh 2.52 or later, signed in to github.com, run: GH_HOST=github.com gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-linux-x64.tar.gz && GH_HOST=github.com gh attestation verify pdd-kit-0.3.0-linux-x64.tar.gz -R githubnext/pdd-kit --signer-workflow githubnext/pdd-kit/.github/workflows/release.yml`;
+    const warning = `warning: pdd-kit-0.3.0-linux-x64.tar.gz's build provenance wasn't checked, because ${why}; it was checked only against its SHA-256 in release v0.3.0's SHA256SUMS. To check its build provenance with gh 2.52 or later, signed in to github.com, run: GH_HOST=github.com gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-linux-x64.tar.gz && GH_HOST=github.com gh attestation verify pdd-kit-0.3.0-linux-x64.tar.gz -R githubnext/pdd-kit --cert-identity https://github.com/githubnext/pdd-kit/.github/workflows/release.yml@refs/tags/v0.3.0`;
     assert.equal(out.split(warning).length - 1, 2, `${name}: the warning is said twice:\n${out}`);
     assert.ok(out.trimEnd().endsWith(warning), `${name}: the warning is said last:\n${out}`);
     assert.ok(!w.calls().some(call => /^gh attestation verify .*\.tar\.gz /.test(call)), `${name}: ${w.calls().join("\n")}`);
@@ -309,7 +310,7 @@ test("a gh that holds a sign-in gh auth status can't confirm still checks build 
   const ok = checked.inOrder([], { GH_STATUS_FAILS: "1" });
   assert.equal(ok.status, 0, ok.out);
   assert.doesNotMatch(ok.out, /build provenance wasn't checked/);
-  assert.ok(checked.calls().some(call => /^gh attestation verify .*\/pdd-kit-0\.3\.0-linux-x64\.tar\.gz -R githubnext\/pdd-kit --signer-workflow githubnext\/pdd-kit\/\.github\/workflows\/release\.yml$/.test(call)), checked.calls().join("\n"));
+  assert.ok(checked.calls().some(call => /^gh attestation verify .*\/pdd-kit-0\.3\.0-linux-x64\.tar\.gz -R githubnext\/pdd-kit --cert-identity https:\/\/github\.com\/githubnext\/pdd-kit\/\.github\/workflows\/release\.yml@refs\/tags\/v0\.3\.0$/.test(call)), checked.calls().join("\n"));
   const refused = world();
   const { status, out } = refused.inOrder([], { GH_STATUS_FAILS: "1", ATTESTATION_FAILS: "1" });
   assert.equal(status, 1);
@@ -323,7 +324,7 @@ test("a gh that isn't signed in checks build provenance with the release's attes
   assert.equal(status, 0, out);
   assert.doesNotMatch(out, /build provenance wasn't checked/);
   assert.ok(w.calls().some(call => /^curl .*https:\/\/github\.com\/githubnext\/pdd-kit\/releases\/download\/v0\.3\.0\/pdd-kit-0\.3\.0-provenance\.sigstore\.json$/.test(call)), w.calls().join("\n"));
-  assert.ok(w.calls().some(call => /^gh attestation verify .*\/pdd-kit-0\.3\.0-linux-x64\.tar\.gz -R githubnext\/pdd-kit --signer-workflow githubnext\/pdd-kit\/\.github\/workflows\/release\.yml --bundle .*\/pdd-kit-0\.3\.0-provenance\.sigstore\.json$/.test(call)), w.calls().join("\n"));
+  assert.ok(w.calls().some(call => /^gh attestation verify .*\/pdd-kit-0\.3\.0-linux-x64\.tar\.gz -R githubnext\/pdd-kit --cert-identity https:\/\/github\.com\/githubnext\/pdd-kit\/\.github\/workflows\/release\.yml@refs\/tags\/v0\.3\.0 --bundle .*\/pdd-kit-0\.3\.0-provenance\.sigstore\.json$/.test(call)), w.calls().join("\n"));
   assert.equal(pddKit(w, "--version"), "pdd-kit 0.3.0 --version");
 
   // A bundle whose signature doesn't verify, though SHA256SUMS lists it, as when both were replaced.
@@ -335,6 +336,17 @@ test("a gh that isn't signed in checks build provenance with the release's attes
   assert.equal(refused.status, 1, refused.out);
   assert.match(refused.out, /pdd-kit-0\.3\.0-linux-x64\.tar\.gz has no build provenance from githubnext\/pdd-kit that gh can verify with release v0\.3\.0's attestation bundle\. Nothing was installed\./);
   assert.ok(!existsSync(forged.app));
+
+  // Another release's own bundle, listed in this release's SHA256SUMS, as when a release is swapped for an older one:
+  // its workflow ran at another tag, so it doesn't verify this release.
+  const replayed = world();
+  const replayedTag = join(replayed.releases, "v0.3.0");
+  writeFileSync(join(replayedTag, "pdd-kit-0.3.0-provenance.sigstore.json"), readFileSync(join(replayed.releases, "v0.2.0", "pdd-kit-0.2.0-provenance.sigstore.json")));
+  writeFileSync(join(replayedTag, "SHA256SUMS"), readFileSync(join(replayedTag, "SHA256SUMS"), "utf8").replace(/^\S+(  pdd-kit-0\.3\.0-provenance\.sigstore\.json)$/m, `${sha256(join(replayedTag, "pdd-kit-0.3.0-provenance.sigstore.json"))}$1`));
+  const replay = replayed.inOrder([], { GH_SIGNED_OUT: "1" });
+  assert.equal(replay.status, 1, replay.out);
+  assert.match(replay.out, /pdd-kit-0\.3\.0-linux-x64\.tar\.gz has no build provenance from githubnext\/pdd-kit that gh can verify with release v0\.3\.0's attestation bundle\. Nothing was installed\./);
+  assert.ok(!existsSync(replayed.app));
 
   // A bundle SHA256SUMS lists that can't be downloaded: refused, never taken for a release that ships none.
   const missing = world();
@@ -359,7 +371,7 @@ test("every gh command speaks to github.com, whatever host GH_HOST names", { ski
   assert.equal(status, 0, out);
   assert.doesNotMatch(out, /build provenance wasn't checked/);
   assert.ok(!w.calls().some(call => call.startsWith("gh ran for GH_HOST=")), w.calls().join("\n"));
-  assert.ok(w.calls().some(call => /^gh attestation verify .*\/pdd-kit-0\.3\.0-linux-x64\.tar\.gz -R githubnext\/pdd-kit --signer-workflow githubnext\/pdd-kit\/\.github\/workflows\/release\.yml$/.test(call)), w.calls().join("\n"));
+  assert.ok(w.calls().some(call => /^gh attestation verify .*\/pdd-kit-0\.3\.0-linux-x64\.tar\.gz -R githubnext\/pdd-kit --cert-identity https:\/\/github\.com\/githubnext\/pdd-kit\/\.github\/workflows\/release\.yml@refs\/tags\/v0\.3\.0$/.test(call)), w.calls().join("\n"));
 });
 
 test("refuses a release file gh can't verify the build provenance of", { skip }, () => {
