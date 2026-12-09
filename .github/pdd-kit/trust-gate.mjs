@@ -1924,8 +1924,8 @@ const module_backends_fstar_kit_fstar_unicode = (() => {
  * See the License for the specific language governing permissions and
  * limitations under the License.
  *
- * LICENSE-FStar.txt, beside this file in pdd-kit's source, holds a copy of the License, and so does the end of the
- * trust gate pdd-kit writes.
+ * LICENSE-FStar.txt, beside this file in pdd-kit's source, holds a copy of the License, and so does the trust gate
+ * pdd-kit writes.
  */
 /**
  * The Unicode general categories F*'s lexer sorts characters outside ASCII by: lowercase, uppercase and titlecase
@@ -1964,8 +1964,8 @@ const module_backends_fstar_kit_fstar_scan_rules = (() => {
  * See the License for the specific language governing permissions and
  * limitations under the License.
  *
- * LICENSE-FStar.txt, beside this file in pdd-kit's source, holds a copy of the License, and so does the end of the
- * trust gate pdd-kit writes.
+ * LICENSE-FStar.txt, beside this file in pdd-kit's source, holds a copy of the License, and so does the trust gate
+ * pdd-kit writes.
  */
 /**
  * The F* source scan's rules: which text of an F* or Pulse file F* reads as code, and the escape hatches, solver

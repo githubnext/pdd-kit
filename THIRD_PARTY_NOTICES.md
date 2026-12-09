@@ -43,7 +43,8 @@ The F\* source scan follows F\*'s own lexer so that it reads generated F\* as F\
 `packages/core/src/backends/fstar-kit/` come from [FStarLang/FStar](https://github.com/FStarLang/FStar). Each file keeps
 F\*'s copyright and license notice in its header and names its upstream path and commits. The trust gate that
 `pdd-kit tool <backend> trust-gate` writes carries both files, headers included. `LICENSE-FStar.txt`, in the same
-folder, holds F\*'s license.
+folder, holds F\*'s license, and the generated gate holds a copy of it, so a project that commits only the gate
+also has the license.
 
 | File | Upstream path | Upstream commits | What PDD Kit changed | License |
 | --- | --- | --- | --- | --- |
