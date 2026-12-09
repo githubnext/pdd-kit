@@ -258,6 +258,15 @@ test("the runner commands run in the unit's own crate: check allows a plan's stu
         assert.match(prove.argv[2]!, /pdd-kit tool verus trust --crate \. --files src\/handlers\/cart\.rs,src\/verus_specs\.rs,src\/verus_specs\/; fi/, "the unit's own files, relative to its crate, and the crate's spec module, where a build may add a spec");
         assert.equal(verus.commands.check(rustUnit({ source: "tools/new.rs::f", files: ["tools/new.rs"] })).cwd, ".", "in no crate, the project root");
     } finally { process.chdir(cwd); }
+    if (process.platform !== "win32") {
+        // A project reached through a link, and the unit's file named by its resolved path, as macOS's /tmp and
+        // /private/tmp are: the crate and the unit's files are named from the project's folder all the same.
+        const throughLink = join(dir, "through-link");
+        await symlink(dir, throughLink);
+        const unit = rustUnit({ source: `${join(dir, "backend", "src", "handlers", "cart.rs")}::add_to_cart`, files: [join(dir, "backend", "src", "handlers", "cart.rs")] });
+        assert.equal(verus.commands.check(unit, throughLink).cwd, "backend");
+        assert.match(verus.commands.prove(unit, throughLink).argv[2]!, /--files src\/handlers\/cart\.rs,src\/verus_specs\.rs,src\/verus_specs\/; fi/);
+    }
     const prove = verusProve.argv;
     assert.deepEqual(prove.slice(0, 2), ["sh", "-c"]);
     assert.match(prove[2]!, /\nif \[ -s trusted\.txt \]; then pdd-kit tool verus trust --crate \. --expect trusted\.txt; else pdd-kit tool verus trust --crate \.; fi\n/, "a crate of the earlier layout is compared with its trusted.txt, and the gate's own exit fails prove under set -e");

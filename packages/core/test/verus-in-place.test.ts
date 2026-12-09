@@ -720,6 +720,11 @@ test("a unit's crate is the nearest folder above its first .rs file with a [pack
     assert.throws(() => commandCrate({ files: [file] }, join(dir, "..vendored")), { message: `${file} is outside the project at ${join(dir, "..vendored")}, so the crate it's in can't be named: run this in the project's folder, or name a file inside it` });
     assert.throws(() => commandCrate({ files: ["../backend/src/lib.rs"] }, join(dir, "..vendored")), /is outside the project/);
     assert.equal(commandCrate({ files: [file] }, root), crateFolder({ files: [file] }, root), "inside, a command runs where routing says");
+    if (process.platform === "win32") {
+        // A drive Windows doesn't have can't be resolved at all: the file is outside, and nothing throws but the reason.
+        assert.equal(crateFolder({ files: ["Q:\\nowhere\\x.rs"] }, dir), ".");
+        assert.throws(() => commandCrate({ files: ["Q:\\nowhere\\x.rs"] }, dir), /^Error: Q:\\nowhere\\x\.rs is outside the project at /);
+    }
 });
 
 test("setting a manifest up in place adds the vstd line, verify = true and the lint for Verus's and the proof tests' cfgs only when missing, and says what it leaves to a person", () => {

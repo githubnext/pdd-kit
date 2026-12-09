@@ -22,15 +22,20 @@ const inside = (top: string, path: string) => {
 /**
  * `path`, absolute, with its folders' links resolved, as far as it exists: a file a plan will create, or a folder not made
  * yet, keeps the rest of its name. macOS's /tmp and /var are links, and the working folder Node reads is the resolved one.
+ * Undefined when not even its root can be resolved, such as a drive Windows doesn't have, or a folder it may not read.
  */
-const realPath = (path: string): string => {
+const realPath = (path: string): string | undefined => {
   const rest: string[] = [];
   let at = path;
   while (!existsSync(at) && dirname(at) !== at) {
     rest.unshift(basename(at));
     at = dirname(at);
   }
-  return join(realpathSync(at), ...rest);
+  try {
+    return join(realpathSync(at), ...rest);
+  } catch {
+    return undefined;
+  }
 };
 
 /**
@@ -38,11 +43,12 @@ const realPath = (path: string): string => {
  * resolved (a project reached through /tmp on macOS, and a file named through /private/tmp). Undefined when the file is
  * outside the project either way.
  */
-const inProject = (project: string, file: string): { top: string; path: string } | undefined => {
+export const inProject = (project: string, file: string): { top: string; path: string } | undefined => {
   const named = { top: resolve(project), path: resolve(project, file) };
   if (inside(named.top, named.path)) return named;
-  const real = { top: realPath(named.top), path: realPath(named.path) };
-  return inside(real.top, real.path) ? real : undefined;
+  const top = realPath(named.top);
+  const path = realPath(named.path);
+  return top !== undefined && path !== undefined && inside(top, path) ? { top, path } : undefined;
 };
 
 /** Why a unit's Rust file can't be placed in a crate: it is outside the project, whose crates are the only ones named. */
