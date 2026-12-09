@@ -15,6 +15,20 @@ const opens = ["", "*", "**", "***", " **"];
 const closes = ["", "*", "**", "**:", "**::", ":**", ":**:", "*:", "** ", "**\uD800"];
 const paragraphs = opens.flatMap(open => pieces.flatMap(piece => closes.map(close => open + piece + close)));
 
+/** Every string of at most `length` of `letters`, in order of length. */
+function stringsOf(letters: readonly string[], length: number): string[] {
+  let level = [""];
+  const all = [""];
+  for (let at = 0; at < length; at++) {
+    level = level.flatMap(start => letters.map(letter => start + letter));
+    all.push(...level);
+  }
+  return all;
+}
+
+// Every short paragraph of the marks the rule reads and of the characters Lean and Node read apart: 19,608 of them.
+const shortParagraphs = stringsOf(["*", ":", "T", " ", "😀", "\uD800", "\uDC00"], 5);
+
 const implies = (premise: boolean, conclusion: boolean) => !premise || conclusion;
 
 /** boldLabelText's contract, clause by clause, as its //@ ensures state it. */
@@ -51,26 +65,40 @@ test("the bold label rule keeps its contract, and the group rule reads each para
   assert.equal(paragraphs.length, 800);
 });
 
+test("the bold label rule keeps its contract, and the group rule its regular expression, on every short paragraph", () => {
+  for (const paragraph of shortParagraphs) {
+    assert.deepEqual(failing(boldLabelClauses(paragraph, boldLabelText(paragraph))), [], JSON.stringify(paragraph));
+    assert.deepEqual(groupOf(paragraph), regexGroupOf(paragraph), JSON.stringify(paragraph));
+    assert.deepEqual(groupOf(`**${paragraph}**`), regexGroupOf(`**${paragraph}**`), JSON.stringify(paragraph));
+  }
+  assert.equal(shortParagraphs.length, 19608);
+});
+
 test("the test name rules read astral characters, lone surrogates and other digits as their regular expressions did", () => {
   const names = [
     "", "x", "spo", "spot", "spot_", "spotA", "spot9", "spota", "spotÉ", "spot١", "Spot_x", "SPOT_", "spot\u{1D518}", "spot\uD800",
     "spot\uDC00", "😀spot_", "spot_😀", "refuted", "refuted_", "refuted_\uD800", "Refuted_x", "\uD800refuted_",
   ];
-  for (const name of names) {
+  const starts = ["", "spo", "spot", "Spot", "SPOT", "refuted", "refuted_", "Refuted_", "😀"];
+  const nexts = ["", "_", "A", "Z", "0", "9", "a", "z", ":", "É", "١", "😀", "\uD800", "\uDC00", "\uDC00\uD800"];
+  const generated = starts.flatMap(start => nexts.flatMap(next => ["", "x", "😀", "\uD800"].map(rest => start + next + rest)));
+  assert.equal(generated.length, 540);
+  for (const name of [...names, ...generated]) {
     assert.equal(testName(name), /^(?:[Ss]pot(?:_|[A-Z0-9])|refuted_)/.test(name), JSON.stringify(name));
     assert.equal(refutedTest(name), /^refuted_/.test(name), JSON.stringify(name));
   }
 });
 
 test("a heading is named as its regular expression did, whatever its first character", () => {
-  for (const title of ["", "0", "2.1 Entrypoint", "9x", "a1", "١", "😀", "\uD800", "\uDC00 2", "§2", " 2"]) {
+  const firsts = ["", "0", "5", "9", "a", "§", " ", "١", "０", "😀", "\uD800", "\uDC00"];
+  for (const title of [...firsts.flatMap(first => ["", "2.1 Entrypoint", "x", "\uD800"].map(rest => first + rest)), "§2", " 2"]) {
     assert.equal(sectionReference(title), /^\d/.test(title) ? `§${title}` : `"${title}"`, JSON.stringify(title));
   }
 });
 
 test("a group's label counts the way it did for counts Lean has no integer for", () => {
   for (const kind of ["tests", "spec", "model"] as const) {
-    for (const count of [0, 1, 2, 1.5, 0.5, -1, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 2 ** 53 + 2]) {
+    for (const count of [0, 1, 2, 1.5, 0.5, 1.0000000000000002, -1, -0, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 2 ** 53 - 1, 2 ** 53, 2 ** 53 + 2, Number.MAX_VALUE, Number.MIN_VALUE]) {
       assert.equal(groupLabel(kind, count), kind === "tests" ? "Tests" : `Formal ${kind}${count > 1 ? "s" : ""}`, `${kind} ${count}`);
     }
   }
