@@ -9,7 +9,7 @@ import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
 
 import { bundleEmitted, emittedTrustGateBody } from "../scripts/trust-gate.ts";
-import { lscTypeScript, lemmascriptTrust, type Run } from "../src/backends/lemmascript/trust.ts";
+import { lscTypeScript, lemmascriptTrust, refuteCopy, type Run } from "../src/backends/lemmascript/trust.ts";
 import { lscPin } from "../src/backends/lemmascript/lsc.ts";
 import { toolsHome } from "../src/backends/install.ts";
 import { coffSymbols, machOSymbols, objectFormat, openedFiles, posixSymbols, probePrefix, type ObjectSymbol } from "../src/backends/pulse-c/build.ts";
@@ -1154,11 +1154,37 @@ test("LemmaScript: each refuted SPOT is proved with its //@ skip off, in a scrat
   await writeFile(join(root, "src/clamp.test.ts"), spots.replace("\"//@ lean-module\"", "\"//@ lean-module clamp\""));
   const gens = () => runs.filter(argv => argv[0] === "lsc" && argv[1] === "gen").length;
   const before = gens();
-  await whole({}, /line 24 holds `\/\/@ lean-module` outside a comment, which lsc reads as the name of the files it writes, so a copy can't be generated without writing over the test file's own$/);
+  await whole({}, /line 24 holds `\/\/@ lean-module <name>` other than as a comment line of its own, which lsc reads as the name of the files it writes, so a copy can't be generated without writing over the test file's own generated files or changing what it states$/);
   assert.equal(gens(), before, "lsc gen never runs on a copy whose string would name the files it writes");
   await writeFile(join(root, "src/clamp.test.ts"), spots);
   assert.equal(await readFile(join(root, "src/clamp.def.lean"), "utf8"), "", "a file lsc says it wrote that isn't the scratch copy's stays");
   assert.deepEqual(await scratchLeft(), [], "whatever went wrong, the scratch files are gone");
+});
+
+test("LemmaScript: the refuted-SPOT check's copy changes only its //@ skip and //@ lean-module directive lines, so the pinned lsc extracts every clause byte for byte as the test file states it, a string holding the directive's text included; a //@ lean-module <name> anywhere else stops it", { skip: needsTypeScript }, async t => {
+  const text = [
+    "//@ lean-module labelspots", "",
+    "// pdd_spot: the label", "//@ ensures \\result === \"//@ lean-module\"", "export function spotLabel(): string {", "  return \"//@ lean-module\";", "}", "",
+    "// pdd_refute: another_label", "//@ skip", "//@ ensures \\result === \"x //@ lean-module\"", "export function refuteLabel(): string {", "  return \"//@ lean-module\";", "}", "",
+  ].join("\n");
+  const root = await project(t, { "src/label.test.ts": text });
+  const copy = refuteCopy(readSourceText(join(root, "src/label.test.ts"), text, "typescript"), new Set([10]));
+  assert.ok("text" in copy, JSON.stringify(copy));
+  assert.deepEqual(copy.text.split("\n").filter((line, index) => line !== text.split("\n")[index]), ["//  lean-module labelspots", "//  skip"]);
+  const lsc = join(toolsHome(), "lemmascript", lscPin.version, "node_modules", ".bin", "lsc");
+  const extract = async (name: string, body: string) => {
+    await writeFile(join(root, "src", name), body);
+    return (JSON.parse((await execFileAsync(lsc, ["extract", join(root, "src", name)], { cwd: root, env: { ...process.env, LSC_RUN_LOG: "false" } })).stdout) as { functions: unknown[] }).functions;
+  };
+  const skipOff = await extract("skipoff.test.ts", text.replace("//@ skip", "//  skip"));
+  assert.equal(JSON.stringify(await extract("copy.test.ts", copy.text)), JSON.stringify(skipOff), "lsc reads the copy exactly as the test file with its //@ skip off");
+  assert.deepEqual((skipOff as { name: string; ensures: string[] }[]).map(fn => [fn.name, fn.ensures]), [["spotLabel", ["\\result === \"//@ lean-module\""]], ["refuteLabel", ["\\result === \"x //@ lean-module\""]]]);
+  for (const [line, holder] of [[11, "//@ ensures \\result === \"//@ lean-module other\""], [13, "  return \"//@ lean-module other\";"], [1, "const note = 1; //@ lean-module labelspots"]] as const) {
+    const lines = text.split("\n");
+    lines[line - 1] = holder;
+    const refused = refuteCopy(readSourceText(join(root, "src/label.test.ts"), lines.join("\n"), "typescript"), new Set([10]));
+    assert.deepEqual(refused, { problem: `line ${line} holds \`//@ lean-module <name>\` other than as a comment line of its own, which lsc reads as the name of the files it writes, so a copy can't be generated without writing over the test file's own generated files or changing what it states` }, holder);
+  }
 });
 
 test("trust-gate's body is what TypeScript's compiler emits from the code `pdd-kit tool <backend> trust` runs (node scripts/trust-gate.ts writes it again)", async () => {

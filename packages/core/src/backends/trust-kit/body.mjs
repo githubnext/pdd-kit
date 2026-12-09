@@ -1473,6 +1473,28 @@ const attemptTactic = [
     "    throwError \"pdd-kit: the attempt failed\"",
 ];
 /**
+ * The text of the scratch copy the refuted-SPOT check generates, from the test file's `source`: the `//@ skip` lines of
+ * its refuted SPOTs (`skips`, by line) turned off, and each `//@ lean-module` directive line turned off, since lsc names
+ * the files it writes after it. Every other byte is the test file's, so lsc reads each clause as it is written. Or why no
+ * such copy can be made: lsc takes `//@ lean-module <name>` anywhere in the text, inside a string or a clause too, so one
+ * anywhere but at the start of a line that is all comment would either have the copy's files written over the test
+ * file's own or, turned off, change what the test file states.
+ */
+function refuteCopy(source, skips) {
+    const lines = [];
+    for (const [index, line] of source.lines.entries()) {
+        let copy = skips.has(index + 1) ? line.replace(/^([ \t]*)\/\/@ skip\b/, "$1//  skip") : line;
+        for (const match of line.matchAll(/\/\/@ lean-module [A-Za-z0-9_.-]+/g)) {
+            const directive = match.index === line.length - line.trimStart().length && (source.uncommented[index] ?? "").trim() === "";
+            if (!directive)
+                return { problem: `line ${index + 1} holds \`//@ lean-module <name>\` other than as a comment line of its own, which lsc reads as the name of the files it writes, so a copy can't be generated without writing over the test file's own generated files or changing what it states` };
+            copy = `${copy.slice(0, match.index)}//  lean-module${copy.slice(match.index + "//@ lean-module".length)}`;
+        }
+        lines.push(copy);
+    }
+    return { text: lines.join("\n") };
+}
+/**
  * Whether each refuted SPOT of the test file `file` fails as it must, as the account's lines, each failing the account
  * unless `ok`. A scratch copy of the test file, beside it, has every refuted SPOT's `//@ skip` off, and every `//@
  * lean-module` comment too, since lsc names the files it writes after it. lsc generates it, and its types, spec (the test's own
@@ -1504,21 +1526,10 @@ async function refuteCheck(options) {
     try {
         if (Object.values(paths).some(path => existsSync(path)))
             return whole(`${show(paths.ts)} or a file named after it is already there`);
-        // lsc takes `//@ lean-module <name>` anywhere in the text, a string's included, as the name of the files it writes.
-        // The copy turns it off where it sits in a comment, which changes nothing lsc models. Anywhere else, turning it off
-        // would change what the code says, and leaving it would have lsc write over the test file's own generated files.
-        const overrides = source.lines.map((line, index) => [...line.matchAll(/\/\/@ lean-module [A-Za-z0-9_.-]+/g)].map(match => ({ index, at: match.index, inComment: source.uncommented[index].slice(match.index, match.index + match[0].length).trim() === "" }))).flat();
-        const inCode = overrides.find(override => !override.inComment);
-        if (inCode !== undefined)
-            return whole(`line ${inCode.index + 1} holds \`//@ lean-module\` outside a comment, which lsc reads as the name of the files it writes, so a copy can't be generated without writing over the test file's own`);
-        const skips = new Set(options.refutes.map(refute => refute.skip));
-        const copy = source.lines.map((line, index) => {
-            let changed = skips.has(index + 1) ? line.replace(/^([ \t]*)\/\/@ skip\b/, "$1//  skip") : line;
-            for (const override of overrides.filter(entry => entry.index === index))
-                changed = `${changed.slice(0, override.at)}//  lean-module${changed.slice(override.at + "//@ lean-module".length)}`;
-            return changed;
-        }).join("\n");
-        await writeFile(paths.ts, copy, { flag: "wx" });
+        const copy = refuteCopy(source, new Set(options.refutes.map(refute => refute.skip)));
+        if ("problem" in copy)
+            return whole(copy.problem);
+        await writeFile(paths.ts, copy.text, { flag: "wx" });
         created.push(paths.ts);
         const spec = await readFile(`${base}.spec.lean`, "utf8").catch(() => undefined);
         if (spec !== undefined) {
@@ -1624,7 +1635,7 @@ async function refuteCheck(options) {
             await rm(folder, { recursive: true, force: true });
     }
 }
-return { spawnRun, readExtract, lscTypeScript, importBindings, moduleSpecifiers, lakePackage, lemmascriptTrust };
+return { spawnRun, readExtract, lscTypeScript, importBindings, moduleSpecifiers, lakePackage, lemmascriptTrust, refuteCopy };
 })();
 
 // backends/fstar-kit/report.ts
