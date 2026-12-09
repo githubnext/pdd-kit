@@ -82,6 +82,7 @@ function toolOutputs(project: Project): Set<Node> {
   // Locals, parameters and functions that hand the output on, until no more are found.
   const locals = new Set<MorphSymbol>();
   const functions = new Map<string, Set<Node>>();
+  const returning = new Set<Node>();
   const handed = new Set<Node>();
   /** Takes `name`, a local or a parameter, as holding output: each use of it in `scope` is output too. */
   const track = (name: Node, scope: Node) => {
@@ -106,9 +107,9 @@ function toolOutputs(project: Project): Set<Node> {
         const holder = declared && (Node.isArrowFunction(declared) || Node.isFunctionExpression(declared)) ? declared.getParent() : declared;
         const name = holder && (Node.isFunctionDeclaration(holder) || Node.isMethodDeclaration(holder) || Node.isVariableDeclaration(holder)) ? holder.getName() : undefined;
         if (!name || !holder) continue;
-        const known = functions.get(name) ?? new Set();
-        if (known.has(holder)) continue;
-        functions.set(name, known.add(holder));
+        if (returning.has(holder)) continue;
+        returning.add(holder);
+        functions.set(name, (functions.get(name) ?? new Set()).add(holder));
         grew = true;
       }
     }
@@ -130,9 +131,10 @@ function toolOutputs(project: Project): Set<Node> {
         if (outputs.has(call)) continue;
         const callee = call.getExpression();
         const name = Node.isIdentifier(callee) ? callee.getText() : Node.isPropertyAccessExpression(callee) ? callee.getName() : undefined;
-        const candidates = name === undefined ? undefined : functions.get(name);
-        if (!candidates) continue;
-        if ((resolved(callee)?.getDeclarations() ?? []).some(declaration => candidates.has(declaration))) {
+        // A function is matched by what its name resolves to, so a renamed import (`import { git as run }`) is followed too.
+        const imported = Node.isIdentifier(callee) && (callee.getSymbol()?.getDeclarations() ?? []).some(declaration => Node.isImportSpecifier(declaration) || Node.isImportClause(declaration));
+        if ((name === undefined || !functions.has(name)) && !imported) continue;
+        if ((resolved(callee)?.getDeclarations() ?? []).some(declaration => returning.has(declaration))) {
           add(call);
           grew = true;
         }
@@ -265,7 +267,7 @@ guardRule(readByNoLocale, new URL("./tool-output-readers.allow.json", import.met
 
 const reader = "export type Read = { records: string[]; unread: string[] };\nexport function readLines(text: string): Read { return { records: text.split(\"\\n\"), unread: [] }; }\n";
 
-test("TR-1 finds a tool's output parsed outside the readers, through a local, a destructured stdout, execFileSync, a wrapper and a function it's handed to, and nothing a reader reads or only shows", () => {
+test("TR-1 finds a tool's output parsed outside the readers, through a local, a destructured stdout, execFileSync, a wrapper however it's imported, and a function it's handed to, and nothing a reader reads or only shows", () => {
   plantedViolation(toolOutputReadOnlyByReaders, {
     "src/readers/lines.ts": reader,
     "src/backend.ts": [
@@ -287,8 +289,13 @@ test("TR-1 finds a tool's output parsed outside the readers, through a local, a 
       "export async function shown() { const ran = await run([\"cc\"]); return `cc says: ${ran.stderr.trim()}`; }",
       "export async function whole() { const ran = await run([\"git\"]); return ran.stdout.trim() === \"\" ? [] : [ran.code]; }",
       "export function stream() { return process.stdout.write(\"x\".split(\"\").join(\"\")); }",
+      "export async function listed() { const ran = await run([\"git\", \"ls-files\"]); return ran.stdout; }",
     ].join("\n"),
-  }, 6);
+    "src/caller.ts": [
+      "import { listed as files } from \"./backend.ts\";",
+      "export async function renamed() { return (await files()).split(\"\\0\"); }", // 7
+    ].join("\n"),
+  }, 7);
 });
 
 test("TR-3 finds a reader handed output from a tool run without LC_ALL=C, and a locale's ordering or case folding anywhere", () => {
