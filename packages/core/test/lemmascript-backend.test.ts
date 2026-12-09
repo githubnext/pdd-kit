@@ -147,6 +147,7 @@ const codeDecls = [
     { name: "Doubled", kind: "discriminated-union", discriminant: "kind", variants: [{ name: "a", fields: [] }, { name: "b", fields: [] }] },
     { name: "Doubled", kind: "discriminated-union", discriminant: "kind", variants: [{ name: "a", fields: [] }, { name: "b", fields: [] }] },
     { name: "Machine", kind: "discriminated-union", discriminant: "kind", variants: [{ name: "on", fields: [] }, { name: "off", fields: [] }] },
+    { name: "Tagged", kind: "discriminated-union", discriminant: "tag", variants: [{ name: "a", fields: [] }, { name: "b", fields: [] }] },
 ];
 const shapeType = ["export type Shape =", "  | { kind: \"circle\"; name: string; r: number }", "  | { kind: \"square\"; name: string; side: number };", ""];
 
@@ -209,6 +210,8 @@ test("a union field is read only from a parameter or const bound once, in the tr
         "42 aliased aliased s",
         "46 letBound not-const s",
         "46 letBound aliased x",
+        "47 letBound after-call s.kind",
+        "47 letBound after-call s.name",
         "50 computed computed s",
         "53 through through-expression.name",
         "56 twoTags unnarrowed s.name",
@@ -246,7 +249,7 @@ test("a union field is read only from a parameter or const bound once, in the tr
         "export function ternary(s: Shape): string {", "  return s.kind === \"circle\" ? s.name : \"\";", "}",
         "export function tag(s: Shape): string {", "  return s.kind;", "}",
         "export function passed(s: Shape): string {", "  return tag(s);", "}",
-        "export function local(s: Shape): string {", "  const t: Shape = { kind: \"square\", name: \"x\", side: 1 };", "  return t.kind === \"square\" ? t.name : \"\";", "}",
+        "export function local(box: { shape: Shape }): string {", "  const t: Shape = box.shape;", "  return t.kind === \"square\" ? t.name : \"\";", "}",
     )), [], "a read narrowed on its own name, a tag read and a union passed whole are allowed");
     assert.deepEqual(codeAllowed(lines(...shapeType,
         "export function ifNarrowed(s: Shape): string {", "  if (s.kind === \"square\") return s.name;", "  return \"\";", "}",
@@ -297,6 +300,13 @@ test("a union read is admitted only when every node that can run between its bin
         "export function caseLabel(s: Shape): number {", "  switch (s.kind) {", "    case String(touch()): return 0;", "    case \"square\": return s.side;", "  }", "  return 0;", "}",
         "export function bodyBinding(box: { shape: Shape }, n: number): string {", "  while (n > 0) {", "    const s: Shape = box.shape;", "    if (s.kind === \"square\") return s.name;", "    const k = touch();", "  }", "  return \"\";", "}",
         "export function doBinding(box: { shape: Shape }, n: number): string {", "  do {", "    const s: Shape = box.shape;", "    if (s.kind === \"square\") return s.name;", "    const k = touch();", "  } while (n > 0);", "  return \"\";", "}",
+        "export function laterDefault(s: Shape, n: number = touch()): string {", "  if (s.kind === \"square\") return s.name;", "  return \"\";", "}",
+        "export function laterPattern(s: Shape, { x }: { x: number } = { x: touch() }): string {", "  if (s.kind === \"square\") return s.name;", "  return \"\";", "}",
+        "export function earlierDefault(n: number, s: Shape): string {", "  if (s.kind === \"square\") return s.name;", "  return \"\";", "}",
+        "export function writeBeforeBinding(box: { shape: Shape }, alias: { name: string }): string {", "  alias.name = \"updated\";", "  const s: Shape = box.shape;", "  if (s.kind === \"square\") return s.name;", "  return \"\";", "}",
+        "export function loopCondCall(s: Shape, a: { kind: string }): number {", "  if (s.kind === \"circle\") {", "    while (touchWith(a, s.r)) {", "    }", "  }", "  return 0;", "}",
+        "export function loopBodyCall(s: Shape, a: { kind: string }, flag: boolean): number {", "  if (s.kind === \"circle\") {", "    while (flag) {", "      const x = touchWith(a, s.r);", "    }", "  }", "  return 0;", "}",
+        "export function loopAssign(s: Shape, a: { kind: string }, flag: boolean): number {", "  if (s.kind === \"circle\") {", "    while (flag) {", "      a.kind = s.r > 0 ? \"square\" : \"circle\";", "    }", "  }", "  return 0;", "}",
         "export function after(s: Shape): string {", "  if (s.kind === \"square\") return s.name;", "  return \"x\" + area(s);", "}",
         "export function argument(s: Shape): string {", "  if (s.kind === \"square\") return s.name + area(s);", "  return \"\";", "}",
         "export function lambdaAfter(s: Shape, xs: number[]): string {", "  if (s.kind === \"square\") return s.name;", "  return xs.map(n => area(s)).join(\"\");", "}",
@@ -307,6 +317,7 @@ test("a union read is admitted only when every node that can run between its bin
         "export function leaving(s: Shape, n: number): number {", "  if (n < 0) {", "    const z = touch();", "    return z;", "  }", "  if (s.kind === \"square\") return s.side;", "  return 0;", "}",
         "export function cased(s: Shape): number {", "  switch (s.kind) {", "    case \"circle\": return area(s);", "    case \"square\": return s.side;", "  }", "}",
         "export function whileReads(s: Shape, n: number): number {", "  while (n > 0) {", "    if (s.kind === \"square\") return s.side;", "  }", "  return 0;", "}",
+        "export function touchWith(a: { kind: string }, x: number): boolean {", "  return x > 0;", "}",
     );
     const refusals = (tables: { pure: string[] }) => {
         const project = new lscMorph!.Project({ useInMemoryFileSystem: true, compilerOptions: { strict: true, target: 99 } });
@@ -366,10 +377,19 @@ test("a union read is admitted only when every node that can run between its bin
         "212 bodyBinding after-call s.name after `touch()` on line 213",
         "220 doBinding after-call s.kind after `touch()` on line 221",
         "220 doBinding after-call s.name after `touch()` on line 221",
+        "226 laterDefault after-call s.kind after `touch()` on line 225",
+        "226 laterDefault after-call s.name after `touch()` on line 225",
+        "230 laterPattern after-call s.kind after `{ x }: { x: number } = { x: touch() }` on line 229",
+        "230 laterPattern after-call s.name after `{ x }: { x: number } = { x: touch() }` on line 229",
+        "240 writeBeforeBinding after-call s.kind after `alias.name = \"updated\"` on line 238",
+        "240 writeBeforeBinding after-call s.name after `alias.name = \"updated\"` on line 238",
+        "245 loopCondCall after-call s.r after `touchWith(a, s.r)` on line 245",
+        "253 loopBodyCall after-call s.r after `touchWith(a, s.r)` on line 253",
+        "261 loopAssign after-call s.r after `a.kind = s.r > 0 ? \"square\" : \"circle\"` on line 261",
     ].sort(), "every refused form is named where it stands between the binding and the read, a loop's init, condition, update and back edge included; reads after only allowed forms, in a branch that returns first, in a builtin's own callback, or before the first other form are admitted");
     assert.deepEqual(refusals({ pure: [] }).filter(problem => / included /.test(problem)), [
-        "239 included after-call s.kind after `xs.includes(s)` on line 238",
-        "239 included after-call s.name after `xs.includes(s)` on line 238",
+        "280 included after-call s.kind after `xs.includes(s)` on line 279",
+        "280 included after-call s.name after `xs.includes(s)` on line 279",
     ], "without lsc's table, a membership test is a call like any other");
     const functionEffects = new Map<string, string | null>();
     const project = new lscMorph!.Project({ useInMemoryFileSystem: true, compilerOptions: { strict: true, target: 99 } });
@@ -378,6 +398,10 @@ test("a union read is admitted only when every node that can run between its bin
     codeProblems(lscMorph!.ts, program, program.getSourceFile("/unit.ts"), codeDecls, [], lscTables, functionEffects);
     assert.equal(functionEffects.get("between"), "`area(s)` on line 19", "a function's first node outside the allow-list is kept for its clauses");
     assert.equal(functionEffects.get("maxed"), null, "a function whose only call is pure has none");
+    const tagged = new lscMorph!.Project({ useInMemoryFileSystem: true, compilerOptions: { strict: true, target: 99 } });
+    tagged.createSourceFile("/unit.ts", lines("export type Tagged = { tag: \"a\"; v: number; w: number } | { tag: \"b\"; v: number };", "export function bare(t: Tagged): number {", "  return t.v;", "}"));
+    const taggedProgram = tagged.getProgram().compilerObject;
+    assert.deepEqual(codeProblems(lscMorph!.ts, taggedProgram, taggedProgram.getSourceFile("/unit.ts"), codeDecls, [], lscTables).map(problem => `${problem.rule} ${problem.name}.${problem.field} tag ${problem.tag}`), ["unnarrowed t.v tag tag"], "a refusal carries the union's own discriminant, so its message names t.tag, not t.kind");
 });
 
 /** One type declaration of lsc's Typed IR: Shape, a discriminated union on kind. */

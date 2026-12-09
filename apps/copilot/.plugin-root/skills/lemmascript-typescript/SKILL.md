@@ -184,7 +184,9 @@ for it.
 
 **Model.** The TypeScript is the program, and `lsc` is the translator: it is not proved, so it is a trusted piece (`lsc-translation`).
 LemmaScript proofs assume the values a unit reads are plain data, with no getters, setters or proxies: `lsc` models every object
-as plain data, so a getter behind a value can make the TypeScript do what the proof rules out.
+as plain data, so a getter behind a value can make the TypeScript do what the proof rules out. A unit mustn't read an array
+or object after writing it through another name, such as a second parameter that refers to the same array; the checker
+doesn't yet catch this.
 Record `number-is-int` wherever the unit does arithmetic, `Unknown` for an `any` or `unknown` value, each `//@ extern` function with its
 contract, `skip:<function>` for a `//@ skip`, and `verify:<file>` for a file with `//@ verify`. Each entrypoint in scope (a route handler,
 an exported function, a component) is annotated and proved as itself, its contract stating everything it does for its caller; each call

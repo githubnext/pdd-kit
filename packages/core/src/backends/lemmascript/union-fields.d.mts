@@ -15,6 +15,8 @@ export interface UnionProblem {
   field?: string;
   /** The union's type, as TypeScript or lsc names it. */
   union?: string;
+  /** The union's discriminant, as lsc's declaration of it names it, when there is one. */
+  tag?: string;
   /** What else the rule needs to say: the expression read through, what a value was copied into, or the call a read can follow, as `` `text` on line N ``. */
   detail?: string;
   /** For a rule on lsc's Lean: the variants that carry the field, and the one the Lean reads it from. */

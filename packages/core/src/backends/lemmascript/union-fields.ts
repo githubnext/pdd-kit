@@ -27,7 +27,8 @@
  *   `name.tag !== "literal"` with no `else`. The test is strict, its discriminant (a property whose string literal
  *   differs in every member) is on the left, and its literal is exactly one member's, on the right;
  * - a discriminant read (`s.kind`) is always allowed;
- * - every node that can run, in execution order, between the union's binding and the read is on a short allow-list of
+ * - every node that can run, in execution order, from the entry of the function the union is bound in to the read (its
+ *   parameters' defaults and a `const`'s initializer included) is on a short allow-list of
  *   forms that can't write: an identifier, a literal, a property read, a unary, binary, logical or conditional operator
  *   (no assignment, `++` or `--`), a call lsc lowers to a pure expression (`Math.*`, `xs.includes(s)`, ...), a `const`
  *   of a name, and the statements that only hold others (`if`, `switch`, `return`, a block, `while`, `for`). Anything
@@ -91,19 +92,20 @@ function detail(problem: UnionProblem): string {
   const union = problem.union ?? "a union";
   const name = problem.name ?? "the value";
   const proof = "so a proof can hold that the TypeScript falsifies";
+  const tag = problem.tag ?? "<tag>";
   switch (problem.rule) {
     case "lean-unpinned":
-      return `${where}'s Lean, as lsc generated it, reads ${problem.field}, which ${problem.variants?.join(" and ") ?? "several variants"} carry, from ${problem.reads} and gives the other variants the default: lsc didn't narrow this read to one variant, whatever the TypeScript tests, ${proof}. Test the tag where lsc narrows: \`x.kind === "..."\` in an if, ?: or &&, a switch on the tag, or an early return after \`x.kind !== "..."\``;
+      return `${where}'s Lean, as lsc generated it, reads ${problem.field}, which ${problem.variants?.join(" and ") ?? "several variants"} carry, from ${problem.reads} and gives the other variants the default: lsc didn't narrow this read to one variant, whatever the TypeScript tests, ${proof}. Test the tag where lsc narrows: \`x.${tag} === "..."\` in an if, ?: or &&, a switch on the tag, or an early return after \`x.${tag} !== "..."\``;
     case "lean-types-differ":
       return `${where}'s Lean reads ${problem.field}, which ${problem.variants?.join(" and ") ?? "several variants"} carry with different types, from ${problem.reads}. lsc pins such a read by its type when no test pins it, and its Lean doesn't tell that apart, so pdd-kit can't tell the Lean reads the right variant. Give ${problem.field} the same type in every variant, a name of its own in each, or keep it outside the union`;
     case "lean-unmatched":
-      return `${where}'s Lean, as lsc generated it, reads ${problem.field} from ${problem.reads}${problem.name === undefined ? " through an expression lsc made" : ` through ${problem.name}`}, and no test pdd-kit checked on ${problem.name ?? "a name"} picks ${problem.reads} for that read, so pdd-kit can't tell the Lean follows the TypeScript. Read ${problem.field} from a parameter or const where \`x.kind === "${problem.reads}"\` holds, in an if, ?: or &&, a switch case, or after an early return`;
+      return `${where}'s Lean, as lsc generated it, reads ${problem.field} from ${problem.reads}${problem.name === undefined ? " through an expression lsc made" : ` through ${problem.name}`}, and no test pdd-kit checked on ${problem.name ?? "a name"} picks ${problem.reads} for that read, so pdd-kit can't tell the Lean follows the TypeScript. Read ${problem.field} from a parameter or const where \`x.${tag} === "${problem.reads}"\` holds, in an if, ?: or &&, a switch case, or after an early return`;
     case "lean-ambiguous":
       return `${where}'s Lean, as lsc generated it, reads ${problem.field} from ${problem.reads} through ${name}, but ${where} reads ${problem.field} from ${name} under tests that pick ${problem.detail ?? "different variants"}, and lsc's Lean doesn't say which read is which, so pdd-kit can't tie this one to its test. Read ${problem.field} from ${name} under one variant in each function: move the reads for the other variants into a function of their own`;
     case "lean-undeclared":
       return `${where}'s Lean reads ${problem.field} through a ${union} whose declaration lsc didn't report, and gives some variant the default for it. Narrow the union to one variant before the read`;
     case "unnarrowed":
-      return `${where} reads ${problem.field} from ${name}, a ${union}, outside a test of its tag lsc narrows on. lsc's Lean reads a field from one variant and gives the others its default unless the read sits where \`${name}.kind === "..."\` holds, ${proof}. Read it in the true branch of an if, ?: or && on that test, in a switch case on the tag, or after an early return on \`${name}.kind !== "..."\``;
+      return `${where} reads ${problem.field} from ${name}, a ${union}, outside a test of its tag lsc narrows on. lsc's Lean reads a field from one variant and gives the others its default unless the read sits where \`${name}.${tag} === "..."\` holds, ${proof}. Read it in the true branch of an if, ?: or && on that test, in a switch case on the tag, or after an early return on \`${name}.${tag} !== "..."\``;
     case "through-expression":
       return `${where} reads ${problem.field} through ${problem.detail ?? "an expression"}, a ${union}, not through a name narrowed by a test of its tag, ${proof}. Bind the value to a const, test its tag, then read the field`;
     case "computed":
@@ -133,7 +135,7 @@ function detail(problem: UnionProblem): string {
     case "quantifier-shadows":
       return `${where}'s //@ clause binds ${name} in a forall or exists, the name of a ${union} parameter. lsc substitutes the parameter's narrowed fields into the quantifier, ${proof}. Rename the bound variable`;
     case "clause-unnarrowed":
-      return `${where}'s //@ clause reads ${problem.field} from ${name}, a ${union}, with no test of its tag before it. TypeScript doesn't check a //@ line, and lsc's Lean gives the other variants the default, ${proof}. Guard the read, as in \`${name}.kind === "..." ==> ...\``;
+      return `${where}'s //@ clause reads ${problem.field} from ${name}, a ${union}, with no test of its tag before it. TypeScript doesn't check a //@ line, and lsc's Lean gives the other variants the default, ${proof}. Guard the read, as in \`${name}.${tag} === "..." ==> ...\``;
     case "clause-through-expression":
       return `${where}'s //@ clause reads ${problem.field} through an expression whose type is ${union}, not a name a test of the tag narrows, ${proof}. Read it from a parameter after a test of its tag`;
   }

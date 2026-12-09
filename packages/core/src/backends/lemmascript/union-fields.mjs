@@ -50,7 +50,7 @@ const outerWrapper = (ts, node) => {
  * declaration, and the variant its test picks.
  *
  * A union read, its tag included, through a name or a member path, is admitted only when every node that can run in
- * execution order between the union's binding and the read is on a short allow-list of forms that can't write
+ * execution order between the entry of the function the union is bound in and the read is on a short allow-list of forms that can't write
  * (`allowedNode`): any other form, an assignment, a destructuring, a call lsc doesn't lower to a pure expression, `new`,
  * `let` or one pdd-kit doesn't recognise, can change the union at runtime through any name for its object, while lsc's
  * Lean keeps it as it was. The refusal (`after-call`) names the node. A loop that holds the read counts whole, its
@@ -258,6 +258,7 @@ export function codeProblems(ts, program, source, typeDecls = [], allowed = [], 
         case kind.ArrowFunction: case kind.FunctionExpression: case kind.FunctionDeclaration:
         case kind.VariableStatement:
           return true;
+        case kind.Parameter: return ts.isIdentifier(node.name) && node.dotDotDotToken === undefined;
         case kind.PrefixUnaryExpression: return node.operator !== kind.PlusPlusToken && node.operator !== kind.MinusMinusToken;
         case kind.BinaryExpression: return !(node.operatorToken.kind >= kind.FirstAssignment && node.operatorToken.kind <= kind.LastAssignment);
         case kind.CallExpression: return isPure(node);
@@ -301,18 +302,18 @@ export function codeProblems(ts, program, source, typeDecls = [], allowed = [], 
       return `\`${text.length > 60 ? `${text.slice(0, 57)}...` : text}\` on line ${lineOf(node)}`;
     };
     /**
-     * The first node outside the allow-list that can run, in execution order, after the union `read` reads is bound and
-     * before the read, as `` `text` on line N ``; else undefined. `home` is the function the union is bound in, `start`
-     * its parameter or `const` declaration, or undefined for the function's entry. A node runs between when it comes
-     * after the binding and ends before the read, outside a branch that always returns or throws first; when a loop that
-     * holds the read holds it too, wherever the union is bound, since the loop's back edge runs it again before the read,
-     * its own `init`, condition and update included; and, when the read sits in a function nested in `home`, which may run at any
-     * time after it is made, anywhere in `home`'s body or around that function. A function made but not run is not
-     * looked into: its body runs only when a call, itself refused, runs it.
+     * The first node outside the allow-list that can run, in execution order, between the entry of `home`, the function
+     * the union `read` reads is bound in, and the read, as `` `text` on line N ``; else undefined. It starts at the entry,
+     * not at the binding: a `const` reads its value from objects a write before it may have changed through another name,
+     * and a parameter's object may be one an earlier parameter's default changed. A node runs between when it ends before
+     * the read (the parameters' defaults and destructuring included), outside a branch that always returns or throws
+     * first; when a loop that holds the read holds it too, wherever the union is bound, since the loop's back edge runs it
+     * again before the read, its own `init`, condition and update included; and, when the read sits in a function nested
+     * in `home`, which may run at any time after it is made, anywhere in `home` or around that function. A function made
+     * but not run is not looked into: its body runs only when a call, itself refused, runs it.
      */
-    const blockerBefore = (read, start, home) => {
+    const blockerBefore = (read, home) => {
       const readFn = functionOf(ts, read) ?? top;
-      const afterStart = node => start === undefined || node.getStart(source) >= start.getEnd();
       // A loop that holds the read is one region, wherever the union is bound in it: its back edge runs every node of it,
       // init, condition, update and body, before the read comes round again.
       const loopAround = node => {
@@ -321,13 +322,15 @@ export function codeProblems(ts, program, source, typeDecls = [], allowed = [], 
       };
       const runsBetween = node => {
         if (within(read, node)) {
-          if (isLoop(node)) return true;
+          // Around the read: a loop runs again before it; so does anything around it inside such a loop, which runs
+          // after the read on one turn and before it on the next; and a `try` may resume past a throw in it.
+          if (isLoop(node) || loopAround(node) || ts.isTryStatement(node)) return true;
           // Around the function the read is in, below `home`: it runs before that function does.
           return readFn !== home && node !== readFn && within(readFn, node);
         }
         if (inLeavingBranch(node, read)) return false;
-        if (readFn !== home) return afterStart(node) || loopAround(node);
-        return (afterStart(node) && node.getEnd() <= read.getStart(source)) || loopAround(node);
+        if (readFn !== home) return true;
+        return node.getEnd() <= read.getStart(source) || loopAround(node);
       };
       let found;
       const visit = node => {
@@ -339,6 +342,8 @@ export function codeProblems(ts, program, source, typeDecls = [], allowed = [], 
         }
         ts.forEachChild(node, visit);
       };
+      // Each parameter runs its default and destructuring at entry, before the body.
+      for (const parameter of home.parameters ?? []) visit(parameter);
       visit(home.body ?? home);
       return found === undefined ? undefined : describe(found);
     };
@@ -354,6 +359,7 @@ export function codeProblems(ts, program, source, typeDecls = [], allowed = [], 
         }
         ts.forEachChild(node, visit);
       };
+      for (const parameter of top.parameters ?? []) visit(parameter);
       visit(top.body ?? top);
       const name = nameOf(ts, top);
       functionEffects.set(name, functionEffects.get(name) ?? (first === undefined ? null : describe(first)));
@@ -437,7 +443,7 @@ export function codeProblems(ts, program, source, typeDecls = [], allowed = [], 
           const parent = outer.parent;
           const union = binding.type;
           const before = parent && (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) && parent.expression === outer && !writes(parent)
-            ? blockerBefore(parent, binding.name.parent, binding.fn) : undefined;
+            ? blockerBefore(parent, binding.fn) : undefined;
           if (parent && (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) && parent.expression === outer && writes(parent)) {
             report(parent, fn, "mutated", { name: node.text, union: unionName(union) });
           } else if (before !== undefined) {
@@ -449,7 +455,7 @@ export function codeProblems(ts, program, source, typeDecls = [], allowed = [], 
             if (field === undefined) report(parent, fn, "computed", { name: node.text, union: unionName(union) });
             else if (!tags(union).has(field)) {
               const variant = narrowed(parent, symbol, union, field);
-              if (variant === undefined) report(parent, fn, "unnarrowed", { name: node.text, field, union: unionName(union) });
+              if (variant === undefined) report(parent, fn, "unnarrowed", { name: node.text, field, union: unionName(union), ...unionDecl(union) ? { tag: unionDecl(union).discriminant } : {} });
               else allowed.push({ function: nameOf(ts, top), receiver: node.text, union: unionDecl(union).name, field, variant });
             }
           } else if (parent && ts.isBinaryExpression(parent) && parent.left === outer && parent.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
@@ -471,7 +477,7 @@ export function codeProblems(ts, program, source, typeDecls = [], allowed = [], 
         const type = declaredType(object);
         if (isUnion(type)) {
           const field = ts.isPropertyAccessExpression(node) ? node.name.text : (ts.isStringLiteral(node.argumentExpression) ? node.argumentExpression.text : undefined);
-          const before = writes(node) ? undefined : blockerBefore(node, undefined, top);
+          const before = writes(node) ? undefined : blockerBefore(node, top);
           if (writes(node)) report(node, functionOf(ts, node) ?? top, "mutated", { name: object.getText(source), union: unionName(type) });
           else if (before !== undefined) report(node, functionOf(ts, node) ?? top, "after-call", { name: object.getText(source), ...field === undefined ? {} : { field }, union: unionName(type), detail: before });
           else if (field === undefined || !tags(type).has(field)) report(node, functionOf(ts, node) ?? top, "through-expression", { field: field ?? "a computed key", union: unionName(type), detail: object.getText(source) });
@@ -552,7 +558,7 @@ export function clauseProblems(functions, typeDecls, allowed = [], functionEffec
           const guard = [...guards].reverse().find(carried);
           if (tagsOf.get(union)?.has(node.field)) {
             // A discriminant read.
-          } else if (guard === undefined) found.push({ function: fn.name, rule: "clause-unnarrowed", name: node.obj.name, field: node.field, union });
+          } else if (guard === undefined) found.push({ function: fn.name, rule: "clause-unnarrowed", name: node.obj.name, field: node.field, union, ...declOf.get(union)?.discriminant ? { tag: declOf.get(union).discriminant } : {} });
           else allowed.push({ function: fn.name, receiver: node.obj.name, union, field: node.field, variant: guard.variant });
         } else if (union) found.push({ function: fn.name, rule: "clause-through-expression", field: node.field, union });
       }
@@ -607,7 +613,9 @@ const functionKinds = new Set(["def", "method", "def-by-method"]);
  */
 export function leanProblems(decls, typeDecls, allowed) {
   const declared = typeDecls.filter(decl => decl?.kind === "discriminated-union" && Array.isArray(decl.variants));
-  const unions = new Map(declared.filter(decl => declared.filter(other => other.name === decl.name).length === 1).map(decl => [decl.name, decl.variants]));
+  const once = declared.filter(decl => declared.filter(other => other.name === decl.name).length === 1);
+  const unions = new Map(once.map(decl => [decl.name, decl.variants]));
+  const tagOf = new Map(once.map(decl => [decl.name, decl.discriminant]));
   const readKey = read => JSON.stringify([read.function, read.receiver, read.union, read.field]);
   const picks = new Map();
   for (const read of allowed ?? []) picks.set(readKey(read), new Set([...picks.get(readKey(read)) ?? [], read.variant]));
@@ -634,7 +642,7 @@ export function leanProblems(decls, typeDecls, allowed) {
         : picked?.has(ctor) ? undefined
         : "lean-unmatched";
       if (rule !== undefined) {
-        const problem = { function: here ?? "the module", rule, ...receiver === undefined ? {} : { name: receiver }, field: node.field, union: node.fromUnion, variants: carriers.map(variant => variant.name), reads: ctor ?? carriers[0]?.name ?? "", ...rule === "lean-ambiguous" ? { detail: [...picked].sort().join(" and ") } : {} };
+        const problem = { function: here ?? "the module", rule, ...receiver === undefined ? {} : { name: receiver }, field: node.field, union: node.fromUnion, variants: carriers.map(variant => variant.name), reads: ctor ?? carriers[0]?.name ?? "", ...typeof tagOf.get(node.fromUnion) === "string" ? { tag: tagOf.get(node.fromUnion) } : {}, ...rule === "lean-ambiguous" ? { detail: [...picked].sort().join(" and ") } : {} };
         found.set(JSON.stringify([problem.function, problem.rule, problem.name, problem.field, problem.union]), problem);
       }
     }
