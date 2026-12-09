@@ -3,7 +3,6 @@ import { posix, win32 } from "node:path";
 import type { Readable } from "node:stream";
 
 import { absolutePathFolders, programOnPath, qualified } from "./backends/path-program.ts";
-import { realPathAsStored } from "./workflows/lib/repository-paths.ts";
 
 /** Why a launch started nothing, when {@link resolveProgram} or {@link commandProgram} found no program for `program`. */
 export const notOnPath = (program: string) => `${program} isn't in any absolute folder of PATH, so it wasn't started`;
@@ -15,14 +14,26 @@ export const notOnPath = (program: string) => `${program} isn't in any absolute 
  * same name. pdd-kit's plugin launchers and installer set it for the same reason. Its PATH keeps only the folders that
  * name their drive or share (`absolutePathFolders`), as `resolveProgram` reads it: the variable keeps the search out
  * of the folder only where PATH doesn't name it, and a relative entry names a folder wherever the program runs. Each of
- * the two is kept once: of PATH's spellings, the one Node hands a child on Windows, the first in sort order.
+ * the two is kept once: of PATH's spellings, the one Node hands a child on Windows, the first in sort order. A PATH
+ * with no such folder, or none at all, becomes Windows' own folder (`windowsFolder`): an empty or missing PATH names the
+ * folder a shell such as Git for Windows' sh runs in, and Node hands a child with none the parent's own.
  */
 export function childEnv(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
   if (platform !== "win32") return env;
-  const path = Object.keys(env).filter(name => name.toUpperCase() === "PATH").sort()[0];
+  const path = Object.keys(env).filter(name => name.toUpperCase() === "PATH").sort()[0] ?? "Path";
   const others = Object.entries(env).filter(([name]) => !["PATH", "NODEFAULTCURRENTDIRECTORYINEXEPATH"].includes(name.toUpperCase()));
-  const folders = path === undefined ? [] : absolutePathFolders({ [path]: env[path] }, platform).map(folder => folder.includes(";") ? `"${folder}"` : folder);
-  return { ...Object.fromEntries(others), ...path === undefined ? {} : { [path]: folders.join(";") }, NoDefaultCurrentDirectoryInExePath: "1" };
+  const folders = absolutePathFolders({ [path]: env[path] }, platform).map(folder => folder.includes(";") ? `"${folder}"` : folder);
+  return { ...Object.fromEntries(others), [path]: folders.length ? folders.join(";") : windowsFolder(env), NoDefaultCurrentDirectoryInExePath: "1" };
+}
+
+/**
+ * Windows' own programs' folder: `System32` in SystemRoot when that names its drive or share and holds no `;` or `"`,
+ * which PATH would read as more than one folder, else in `C:\Windows`.
+ */
+function windowsFolder(env: NodeJS.ProcessEnv): string {
+  const name = Object.keys(env).filter(key => key.toUpperCase() === "SYSTEMROOT").sort()[0];
+  const root = name === undefined ? undefined : env[name];
+  return win32.join(root !== undefined && qualified(root) && !/[;"]/.test(root) ? root : "C:\\Windows", "System32");
 }
 
 /**
@@ -72,9 +83,9 @@ function pathName(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string | u
 
 /**
  * The program a command's first word names, as a command run in `cwd` starts it: an absolute path as it is; a relative
- * path such as `./gradlew` from `cwd`, which the command's caller named, its folder as the file system finds it, so a
- * `..` is read after the link before it; and a bare name from PATH's absolute folders in `env` ({@link resolveProgram}),
- * never from `cwd`. Undefined when those folders hold none, when a relative path's folder doesn't exist, for a Windows
+ * path such as `./gradlew` after `cwd`, as written, which the command's caller named, so the file system reads it as
+ * it would from `cwd`; and a bare name from PATH's absolute folders in `env` ({@link resolveProgram}), never from
+ * `cwd`. Undefined when those folders hold none, for a Windows
  * path that names a drive but no folder on it (`C:tools\x.exe`), which Windows reads from that drive's own current
  * folder rather than `cwd`, and when the path from `cwd` still names no drive.
  */
@@ -82,19 +93,16 @@ export function commandProgram(command: string, cwd: string, env: NodeJS.Process
   if (absolute(command, platform) || !(platform === "win32" ? /[\\/:]/.test(command) : command.includes("/"))) return resolveProgram(command, env, platform);
   if (platform === "win32" && /^[A-Za-z]:(?![\\/])/.test(command)) return undefined;
   const path = platform === "win32" ? win32.resolve(cwd, command) : followed(cwd, command);
-  return path !== undefined && absolute(path, platform) ? path as ResolvedProgram : undefined;
+  return absolute(path, platform) ? path as ResolvedProgram : undefined;
 }
 
 /**
- * `command`'s file from `cwd` as the file system finds it, which follows a link before it reads a `..` after it, where
- * joining the words would drop the link and the `..` together. Undefined when its folder doesn't exist.
+ * `command` after `cwd`, joined as written, never normalized: the file system reads the whole path when the program
+ * starts, so a `..` after a link goes up from where the link led, as it would from `cwd`, and a trailing `/` still
+ * names a folder.
  */
-function followed(cwd: string, command: string): string | undefined {
-  try {
-    return posix.join(realPathAsStored(`${cwd}/${posix.dirname(command)}`), posix.basename(command));
-  } catch {
-    return undefined;
-  }
+function followed(cwd: string, command: string): string {
+  return `${posix.isAbsolute(cwd) ? cwd : `${process.cwd()}/${cwd}`}/${command}`;
 }
 
 /** `path` as a program to start: a tool pdd-kit installed, or a file it placed. Refused unless it is absolute on `platform`. */

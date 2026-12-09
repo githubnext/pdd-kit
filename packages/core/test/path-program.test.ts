@@ -1,7 +1,7 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -43,7 +43,7 @@ test("a command's first word starts the program a path names, from the folder th
   await chmod(join(root, "tool"), 0o755);
   assert.equal(commandProgram("tool", root, { PATH: `.::${root}` }, "linux"), join(root, "tool"));
   assert.equal(commandProgram("tool", root, { PATH: `.:rel:` }, "linux"), undefined, "no absolute folder holds it, so nothing is started, though the folder the command runs in has one");
-  assert.equal(commandProgram("./tool", root, { PATH: "/usr/bin" }, "linux"), join(root, "tool"), "a path names a file from the folder the command runs in");
+  assert.equal(commandProgram("./tool", root, { PATH: "/usr/bin" }, "linux"), `${root}/./tool`, "a path names a file from the folder the command runs in");
   assert.equal(commandProgram("/opt/tool", "/work", { PATH: root }, "darwin"), "/opt/tool");
   assert.equal(commandProgram("C:\\tools\\cc.exe", "D:\\work", {}, "win32"), "C:\\tools\\cc.exe");
   assert.equal(commandProgram("tools\\cc.exe", "D:\\work", {}, "win32"), "D:\\work\\tools\\cc.exe", "a path names a file from the folder the command runs in");
@@ -53,8 +53,10 @@ test("a command's first word starts the program a path names, from the folder th
   await writeFile(join(root, "real", "tool"), planted);
   await chmod(join(root, "real", "tool"), 0o755);
   await symlink(join(root, "real", "sub"), join(root, "link"));
-  assert.equal(commandProgram("../tool", join(root, "link"), {}, "linux"), join(root, "real", "tool"), "the file system follows the link, then reads ..");
-  assert.equal(commandProgram("../missing/tool", join(root, "link"), {}, "linux"), undefined);
+  const viaLink = commandProgram("../tool", join(root, "link"), {}, "linux");
+  assert.equal(viaLink, `${join(root, "link")}/../tool`, "the path as written, never normalized");
+  assert.equal(realpathSync.native(viaLink!), join(root, "real", "tool"), "which the file system reads by following the link, then ..");
+  assert.equal(commandProgram("tools/", "/work", {}, "linux"), "/work/tools/", "a trailing / still names a folder");
 });
 
 test("a program pdd-kit starts gets an environment that keeps Windows' search out of the folder it runs in, and an unchanged one elsewhere", () => {
@@ -66,6 +68,14 @@ test("a program pdd-kit starts gets an environment that keeps Windows' search ou
   assert.deepEqual(childEnv({ Path: "C:\\bin;tools;.;;\\rooted;D:relative;\\\\server\\share\\bin;\"E:\\a;b\"", Other: "kept" }, "win32"), { Path: "C:\\bin;\\\\server\\share\\bin;\"E:\\a;b\"", Other: "kept", NoDefaultCurrentDirectoryInExePath: "1" }, "on Windows only PATH's drive and share folders reach the child, by PATH's own name, a folder with ; still quoted");
   const both = childEnv({ ...{ Path: "C:\\old;tools" }, PATH: "C:\\new;.", Other: "kept" }, "win32");
   assert.deepEqual(both, { PATH: "C:\\new", Other: "kept", NoDefaultCurrentDirectoryInExePath: "1" }, "one PATH, the spelling Node hands a child (the first in sort order), with only its drive and share folders");
+  // An empty or missing PATH names the folder a shell such as Git for Windows' sh runs in, so it is never handed on.
+  assert.deepEqual(childEnv({ Path: "tools;.;", SystemRoot: "D:\\Win" }, "win32"), { Path: "D:\\Win\\System32", SystemRoot: "D:\\Win", NoDefaultCurrentDirectoryInExePath: "1" }, "no drive or share folder: Windows' own");
+  assert.deepEqual(childEnv({ Other: "kept", systemroot: "Windows" }, "win32"), { Other: "kept", systemroot: "Windows", Path: "C:\\Windows\\System32", NoDefaultCurrentDirectoryInExePath: "1" }, "no PATH, and a SystemRoot that names no drive: C:\\Windows's");
+  for (const SystemRoot of ["D:\\a;tools", "D:\\\"a;b\""]) {
+    const child = childEnv({ Path: ".", SystemRoot }, "win32");
+    assert.deepEqual(absolutePathFolders(child, "win32"), ["C:\\Windows\\System32"], `SystemRoot ${SystemRoot}: PATH reads as one drive folder`);
+    assert.equal(child.Path, "C:\\Windows\\System32");
+  }
 });
 
 test("on Windows, once the pdd-kit command has set its environment, a program it starts by a bare name never comes from the folder it runs in", { skip: searchesFolderFirst }, async () => {
