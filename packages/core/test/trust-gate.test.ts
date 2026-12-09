@@ -788,11 +788,26 @@ test("LemmaScript: every function has the theorem prove_correct states, an //@ e
   assert.equal(typed.ok, false, typed.text);
   assert.match(typed.text, /^IMPORT {5}src\/price\.ts:2 {2}imports bump from src\/bump\.ts, where \/\/@ type gives its parameter x the type nat: lsc's opaque bump here takes what TypeScript declares, and its axiom bump_spec then holds for values the proof there never covered, which can prove anything\. Drop the \/\/@ type line/m);
   assert.doesNotMatch(typed.text, /parameter i\b/);
-  // As lsc 0.6.19 reports binders: the definition's nat against the importing file's Int.
-  const reported = await importing({ params: [{ name: "x", tsType: "number", type: { kind: "nat" } }] }, { params: [{ name: "x", tsType: "number", type: { kind: "int" } }] });
+  // As lsc 0.6.19 reports signatures: the definition's binders, with the argument each binds, against the call's
+  // signature, whose names may differ, matched by place. Here the definition's nat x is the call's Int n.
+  const simple = (...names: string[]) => names.map(name => ({ kind: "simple", binds: [name] }));
+  const arg = (name: string, kind: string) => ({ name, tsType: "number", type: { kind } });
+  const reported = await importing({ params: [arg("x", "nat")], tsParams: simple("x") }, { params: [arg("n", "int")] });
   assert.equal(reported.ok, false, reported.text);
-  assert.match(reported.text, /^IMPORT {5}src\/price\.ts:2 {2}imports bump from src\/bump\.ts, where its parameter x is \{"kind":"nat"\}, not \{"kind":"int"\} as here: /m);
-  assert.equal((await importing({ params: [{ name: "x", tsType: "number", type: { kind: "int" } }] }, { params: [{ name: "x", tsType: "number", type: { kind: "int" } }] })).ok, true, "binders that agree are no problem");
+  assert.match(reported.text, /^IMPORT {5}src\/price\.ts:2 {2}imports bump from src\/bump\.ts, where its parameter x \(argument 1\) is \{"kind":"nat"\}, not \{"kind":"int"\} as here: .* Don't import the function$/m);
+  const arity = await importing({ params: [arg("x", "int")], tsParams: simple("x") }, { params: [arg("x", "int"), arg("y", "int")] });
+  assert.match(arity.text, /^IMPORT {5}src\/price\.ts:2 {2}imports bump from src\/bump\.ts, which takes 1 argument there, not 2 arguments as here: /m);
+  const result = await importing({ params: [arg("x", "int")], tsParams: simple("x"), returnTy: { kind: "nat" } }, { params: [arg("x", "int")], returnTy: { kind: "int" } });
+  assert.match(result.text, /^IMPORT {5}src\/price\.ts:2 {2}imports bump from src\/bump\.ts, where its result is \{"kind":"nat"\}, not \{"kind":"int"\} as here: /m);
+  assert.equal((await importing({ params: [arg("x", "int")], tsParams: simple("x"), returnTy: { kind: "int" } }, { params: [arg("n", "int")], returnTy: { kind: "int" } })).ok, true, "a signature that agrees by place is no problem, whatever its names");
+  // A destructured argument binds several names in the definition and is one argument of the call; its fields are
+  // compared only through the //@ type lines on them.
+  const destructured = { params: [arg("a", "int"), arg("b", "int"), arg("c", "int")], tsParams: [{ kind: "object", binds: ["a", "b"] }, ...simple("c")] };
+  assert.equal((await importing(destructured, { params: [{ name: "__0", tsType: "P", type: { kind: "user", name: "P" } }, arg("c", "int")] })).ok, true, "a destructured argument is one argument");
+  const field = await importing({ ...destructured, typeAnnotations: [{ name: "a", type: "nat" }] }, { params: [{ name: "__0", tsType: "P", type: { kind: "user", name: "P" } }, arg("c", "int")] });
+  assert.match(field.text, /^IMPORT {5}src\/price\.ts:2 {2}imports bump from src\/bump\.ts, where \/\/@ type gives its parameter a the type nat: /m);
+  // An older lsc reports no types: only the //@ type lines and the number of arguments are compared.
+  assert.equal((await importing({ params: [{ name: "x", tsType: "number" }], tsParams: simple("x") }, { params: [{ name: "n", tsType: "number" }] })).ok, true, "a report with no types compares none");
 
   const alone = await gate(["src/price.ts"]);
   assert.match(alone.text, /^MISSING {4}imported bump, which no file this gate checks proves \(lsc's opaque bump, assumed deterministic and pure, whose contract is the axiom bump_spec\) {2}src\/price\.ts:2 /m, "an imported contract is an axiom here, proved only when its file is checked too");
