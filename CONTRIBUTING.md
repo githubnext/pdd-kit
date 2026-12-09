@@ -112,7 +112,7 @@ Find the check's name on the pull request, and open its **Details** to read the 
 <details>
 <summary>Each check, what it runs, and its local command</summary>
 
-A pull request tests only the test files that its change can affect: each file that imports a changed file, directly or through other modules, or names one, such as a script it runs or a skill it reads. A change to `package.json`, a lockfile, `tsconfig.json`, `.github/`, the native module or a test's support files tests every file. Pushes to `main`, the merge queue and the nightly run test every file, so a test that a pull request leaves out still runs before its change reaches `main`. The `plan the test runs` job lists the files it chose.
+A pull request runs only the test files that its change can affect. Those are files that import a changed file, directly or transitively, or name one such as a script or skill. Changes to `package.json`, a lockfile, `tsconfig.json`, `.github/`, the native module, or test support files run every test file. Pushes to `main`, the merge queue, and nightly runs execute every file before any change reaches `main`. The `plan the test runs` job lists the chosen files.
 
 A pull request runs these checks:
 
