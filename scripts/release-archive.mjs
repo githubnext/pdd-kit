@@ -95,14 +95,17 @@ function entriesUnder(folder, at = "") {
 export function archiveDifferences(sibling, folder) {
   const read = at => {
     const files = new Map(entriesUnder(at));
-    return { files, modules: [...files.keys()].filter(file => nativeModule.test(file)) };
+    return { files, modules: [...files].filter(([file, kind]) => nativeModule.test(file) && kind.startsWith("file ")).map(([file]) => file) };
   };
   const a = read(sibling);
   const b = read(folder);
   const problems = [];
   for (const [at, held] of [[sibling, a], [folder, b]]) {
     if (held.modules.length !== 1) problems.push(`${at} holds ${held.modules.length} native modules, not one`);
-    for (const [file, kind] of held.files) if (kind === "other") problems.push(`${file} in ${at} is neither a file, a folder nor a link`);
+    for (const [file, kind] of held.files) {
+      if (kind === "other") problems.push(`${file} in ${at} is neither a file, a folder nor a link`);
+      else if (nativeModule.test(file) && !kind.startsWith("file ")) problems.push(`${file} in ${at} is named as a native module but isn't a file`);
+    }
   }
   for (const module of a.modules.filter(module => b.modules.includes(module))) problems.push(`${sibling} and ${folder} both hold the native module ${basename(module)}`);
   for (const ours of a.modules) {
