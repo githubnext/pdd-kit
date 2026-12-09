@@ -108,3 +108,30 @@ test("an entry that doesn't unpack to the size and CRC-32 its archive records is
   const { run } = unpack(t, [{ name: "tool", content: "the real bytes", zstd: true, crc: 1 }]);
   await assert.rejects(run, /the zip entry tool doesn't unpack to what the archive says/);
 });
+
+// A damaged or crafted archive could name a size or an offset past its own end, and the bytes read there would be
+// allocated first.
+test("an archive that names bytes past its own end is refused before they are read", async t => {
+  const { box, folder } = unpack(t, [{ name: "tool", content: "x" }]);
+  const archive = join(box, "archive.zip");
+  const bytes = readFileSync(archive);
+  bytes.writeUInt32LE(bytes.length + 1000, bytes.length - 6);
+  writeFileSync(archive, bytes);
+  await assert.rejects(unzip(archive, folder), /archive\.zip names bytes past its end/);
+});
+
+// A link's target is short, so a link entry is always read whole and its target checked: never streamed to a file.
+test("a link whose entry is bigger than a link's target can be is refused, and nothing is written for it", links, async t => {
+  const { folder, run } = unpack(t, [{ name: "l", content: "a", mode: 0o120777, compressedSize: 17 * 1024 * 1024 }]);
+  await assert.rejects(run, /the zip entry l is a link to a target longer than any path/);
+  assert.equal(existsSync(join(folder, "l")), false);
+});
+
+test("an entry bigger than is read whole streams to its file, its size and CRC-32 checked as it goes", async t => {
+  const big = Buffer.alloc(17 * 1024 * 1024, 7);
+  const right = unpack(t, [{ name: "big.bin", content: big, deflate: true }]);
+  await right.run();
+  assert.equal(statSync(join(right.folder, "big.bin")).size, big.length);
+  const wrong = unpack(t, [{ name: "big.bin", content: big, deflate: true, crc: 1 }]);
+  await assert.rejects(wrong.run, /the zip entry big\.bin doesn't unpack to what the archive says/);
+});

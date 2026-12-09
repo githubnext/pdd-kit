@@ -4,7 +4,7 @@ import { chmodSync, createReadStream, createWriteStream, lstatSync, mkdirSync, r
 import { open } from "node:fs/promises";
 import { dirname, join, posix, sep } from "node:path";
 import { pathToFileURL } from "node:url";
-import { Transform } from "node:stream";
+import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { crc32, createInflateRaw, createZstdDecompress, inflateRawSync, zstdDecompressSync } from "node:zlib";
 
@@ -100,6 +100,9 @@ function linkProblem(folder, relative) {
 /** The size, in bytes, up to which an entry is read and unpacked whole; a bigger one streams to its file. */
 const wholeEntry = 16 * 1024 * 1024;
 
+/** The size, in bytes, of each read of a big entry as it streams. */
+const streamChunk = 1024 * 1024;
+
 /** The ZIP64 values an entry's central record leaves to its extra field, read from it in the order the format sets. */
 function zip64Values(name, extra, wanted) {
 	for (let at = 0; at + 4 <= extra.length;) {
@@ -139,7 +142,13 @@ export async function unzip(archive, folder) {
 		}
 	};
 	try {
+		const size = (await file.stat()).size;
+		/** Stops unless the bytes from `offset`, `length` of them, are inside the archive: never past its end. */
+		const within = (offset, length) => {
+			if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) || offset < 0 || length < 0 || offset + length > size) throw new Error(`${archive} names bytes past its end`);
+		};
 		const read = async (offset, length) => {
+			within(offset, length);
 			const bytes = Buffer.alloc(length);
 			let done = 0;
 			while (done < length) {
@@ -149,7 +158,11 @@ export async function unzip(archive, folder) {
 			}
 			return bytes;
 		};
-		const size = (await file.stat()).size;
+		/** The bytes from `offset`, `length` of them, a chunk at a time, read from the archive already open. */
+		const chunks = async function* (offset, length) {
+			within(offset, length);
+			for (let at = 0; at < length; at += streamChunk) yield await read(offset + at, Math.min(streamChunk, length - at));
+		};
 		const tailLength = Math.min(size, 22 + 0xffff);
 		const tailStart = size - tailLength;
 		const tail = await read(tailStart, tailLength);
@@ -218,10 +231,11 @@ export async function unzip(archive, folder) {
 			const mode = madeBy === 3 ? attributes >>> 16 : 0;
 			mkdirSync(dirname(path), { recursive: true });
 			const link = (mode & 0o170000) === 0o120000;
-			if (link && fileSize > 0xffff) throw new Error(`the zip entry ${name} is a link to a target longer than any path`);
+			// A link's target is short: it is always read whole, and checked, never streamed to a file.
+			if (link && (fileSize > 0xffff || compressedSize > wholeEntry)) throw new Error(`the zip entry ${name} is a link to a target longer than any path`);
 			// A file is only ever made, never written over: a link of its name, made by an earlier entry, would be followed.
 			const made = error => error?.code === "EEXIST" ? new Error(`the zip entry ${name} would be written over what the archive already unpacked there`) : error;
-			if (Math.max(fileSize, compressedSize) <= wholeEntry) {
+			if (link || Math.max(fileSize, compressedSize) <= wholeEntry) {
 				// Most entries are small: each is read and unpacked whole, which is quicker than a stream of its own. What it
 				// unpacks to is never let past the size its archive records, whatever the compressed bytes say.
 				const stored = await read(start, compressedSize);
@@ -252,7 +266,7 @@ export async function unzip(archive, folder) {
 					},
 				});
 				try {
-					await pipeline([createReadStream(archive, { start, end: start + compressedSize - 1 }), ...method === 0 ? [] : [method === 8 ? createInflateRaw() : createZstdDecompress()], check, createWriteStream(path, { flags: "wx" })]);
+					await pipeline([Readable.from(chunks(start, compressedSize)), ...method === 0 ? [] : [method === 8 ? createInflateRaw() : createZstdDecompress()], check, createWriteStream(path, { flags: "wx" })]);
 				} catch (error) {
 					throw made(error);
 				}

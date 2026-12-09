@@ -1,6 +1,6 @@
 import { crc32, deflateRawSync, zstdCompressSync } from "node:zlib";
 
-export type ZipEntry = { name: string; content?: string; mode?: number; deflate?: boolean; zstd?: boolean; crc?: number };
+export type ZipEntry = { name: string; content?: string | Buffer; mode?: number; deflate?: boolean; zstd?: boolean; crc?: number; compressedSize?: number };
 
 /** The ZIP64 extra field (id 1) of an entry: its size, its compressed size and where its local header is, 8 bytes each. */
 function zip64Extra(size: number, compressed: number, offset?: number): Buffer {
@@ -32,7 +32,7 @@ export function zip(entries: ZipEntry[], options: { zip64?: boolean } = {}): Buf
     local.writeUInt32LE(0x04034b50, 0);
     local.writeUInt16LE(method, 8);
     local.writeUInt32LE(entry.crc ?? crc32(content), 14);
-    local.writeUInt32LE(options.zip64 ? most : data.length, 18);
+    local.writeUInt32LE(options.zip64 ? most : entry.compressedSize ?? data.length, 18);
     local.writeUInt32LE(options.zip64 ? most : content.length, 22);
     local.writeUInt16LE(name.length, 26);
     local.writeUInt16LE(localExtra.length, 28);
@@ -43,7 +43,7 @@ export function zip(entries: ZipEntry[], options: { zip64?: boolean } = {}): Buf
     header.writeUInt16LE((3 << 8) | 45, 4);
     header.writeUInt16LE(method, 10);
     header.writeUInt32LE(entry.crc ?? crc32(content), 16);
-    header.writeUInt32LE(options.zip64 ? most : data.length, 20);
+    header.writeUInt32LE(options.zip64 ? most : entry.compressedSize ?? data.length, 20);
     header.writeUInt32LE(options.zip64 ? most : content.length, 24);
     header.writeUInt16LE(name.length, 28);
     header.writeUInt16LE(centralExtra.length, 30);
