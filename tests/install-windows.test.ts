@@ -30,7 +30,7 @@ if (name === "gh" && args[0] === "api") {
   console.log(process.env.LATEST);
 }
 // gh runs only for github.com, whatever GH_HOST the installer was started with.
-if (name === "gh" && process.env.GH_HOST !== "github.com") { appendFileSync(process.env.CALLS, "gh ran for GH_HOST=" + process.env.GH_HOST + "\n"); process.exit(3); }
+if (name === "gh" && process.env.GH_HOST !== "github.com") { appendFileSync(process.env.CALLS, "gh ran for GH_HOST=" + process.env.GH_HOST + "\\n"); process.exit(3); }
 // With GH_OLD set, gh has no attestation command, as a gh before 2.49.
 if (name === "gh" && args[0] === "attestation" && process.env.GH_OLD) process.exit(1);
 if (name === "gh" && args[0] === "release" && args[1] === "download") {
