@@ -274,6 +274,15 @@ jobs:
           java-version: 21
           java-package: jre
 
+      # LemmaScript's Lean toolchain and Mathlib files take about 13 GB, more than a Linux runner has free. The runner's
+      # Android SDK and Haskell toolchains, which no step uses, make the room.
+      - name: Make room on the runner's disk
+        if: runner.os == 'Linux'
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /opt/ghc /usr/local/.ghcup
+          df -h /
+
       - *prepare
 
       # The home's ~/.local/bin is on PATH, as the installer tells a person to put it, since the pdd-kit command is there.
@@ -298,8 +307,7 @@ jobs:
           } >> "$GITHUB_ENV"
           if [ "$RUNNER_OS" = Windows ]; then cygpath -w "$BASE/home/.local/bin" >> "$GITHUB_PATH"; else echo "$BASE/home/.local/bin" >> "$GITHUB_PATH"; fi
 
-      # The native module's build output is gone after the install, which keeps the module itself: LemmaScript's Mathlib
-      # files fill the rest of a Linux runner's disk.
+      # The native module's build output is gone after the install, which keeps the module itself, for the disk's sake.
       - name: Install PDD Kit from the checkout
         if: runner.os != 'Windows'
         env:
