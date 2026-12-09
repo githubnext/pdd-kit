@@ -80,6 +80,18 @@ test("outside a repository, files go into a folder whose parent isn't made yet: 
   assert.equal(await readFile(join(crate, "Cargo.toml"), "utf8"), "[package]\nname = \"shop\"\n");
 });
 
+test("outside a repository, a folder that can't be read stops the search for a folder to start from: nothing above it is bound", { skip: needsNativeAddon || (windows ? "Windows has no mode bits that lock a folder this way" : false) || (process.getuid?.() === 0 ? "root reads any folder" : false) }, async t => {
+  const root = await folder(t);
+  const locked = join(root, "locked");
+  await mkdir(locked);
+  await chmod(locked, 0o000);
+  try {
+    await assert.rejects(containedWrites(join(locked, "missing", "shop")), (error: NodeJS.ErrnoException) => error.code === "EACCES");
+  } finally {
+    await chmod(locked, 0o700);
+  }
+});
+
 test("a missing folder planted as a link between the bind and the write is refused at its level, and nothing is made where it points", native, async t => {
   for (const level of [["missing-parent"], ["missing-parent", "shop"]]) {
     const root = await folder(t);
