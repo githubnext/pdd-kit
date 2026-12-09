@@ -21,7 +21,8 @@ describe("ast_grep parity contract", () => {
     await assert.rejects(runAstGrep({ pat: "fn", paths: [path], skip: 4294967296 }, { cwd: packageRoot }), /skip must be a number from 0 to 4294967295/);
     await assert.rejects(runAstGrep({ pat: "fn", paths: [path], skip: 4294967295.5 }, { cwd: packageRoot }), /skip must be a number from 0 to 4294967295/);
     await assert.rejects(runAstGrep({ pat: "fn", paths: [path], skip: Number.NaN }, { cwd: packageRoot }), /skip must be a number from 0 to 4294967295/);
-    // Doubles the proof's integers don't hold: each is refused at the boundary, before the skip reaches the paging code.
+    // Refused at the boundary: -Infinity, which has no integer reading, and finite skips past the u32 range (2 ** 53 + 1
+    // is 2 ** 53 as a double). validateSkip refuses a value that isn't finite, then hands the raw double to the skip rule.
     for (const skip of [Number.NEGATIVE_INFINITY, 1e300, 2 ** 53 + 1, Number.MAX_SAFE_INTEGER]) {
       await assert.rejects(runAstGrep({ pat: "fn", paths: [path], skip }, { cwd: packageRoot }), /skip must be a number from 0 to 4294967295/, String(skip));
     }

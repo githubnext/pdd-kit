@@ -25,7 +25,7 @@ test("JavaScript numbers the proof treats as integers agree with it", () => {
   assert.equal(limitLine(4294967195, 50, 4294967295), "Result limit reached: matches 4294967196-4294967245 of 4294967295 shown. Page with skip: 4294967245, or narrow paths.");
 });
 
-/** A seeded run of doubles of every kind the caller can pass: whole and fractional, negative, at the maximum and past it, past 2^53, and NaN and ±Infinity. */
+/** `count` seeded sample doubles, of each kind a caller can pass: whole and fractional, negative, at the maximum and past it, past 2^53, and NaN and ±Infinity. */
 function doubles(count: number): number[] {
   let state = 0x9e3779b9;
   const next = () => {
@@ -46,7 +46,7 @@ function doubles(count: number): number[] {
   return [...edges, ...Array.from({ length: count - edges.length }, () => kinds[Math.floor(next() * kinds.length)]!())];
 }
 
-test("the skip rule's clauses hold on every double the caller can pass, in Node as in the proof's integers", () => {
+test("the skip rule's clauses hold on 3,000 sampled doubles: whole, fractional, negative, at and past the maximum, past 2^53, NaN and ±Infinity", () => {
   for (const value of doubles(3000)) {
     const result = validSkip(value);
     if (value > 4294967295) assert.equal(result, false, `${value} is above the maximum`);
@@ -56,18 +56,18 @@ test("the skip rule's clauses hold on every double the caller can pass, in Node 
   }
 });
 
-test("on every skip the boundary lets through, the next skip and the limit line say what their clauses say, in whole numbers the way Lean writes them", () => {
+test("on the sampled skips the boundary accepts, floored, the next skip and the limit line say what their clauses say, with plain-digit numbers", () => {
   const skips = doubles(3000).filter(value => Number.isFinite(value) && validSkip(value)).map(Math.floor);
   assert.ok(skips.length > 1000, "the run reaches many skips the boundary takes");
   for (const [index, skip] of skips.entries()) {
-    // The native search's counts are u32s, and a page shows at most the default limit of 50.
+    // Made-up inputs to the helpers within u32 bounds, not pages the native search could return: up to 50 shown.
     const shown = index % 51;
     const total = Math.min(4294967295, skip + shown + (index % 7) * 1000);
     const next = nextPageSkip(skip, shown, total);
     assert.equal(next, skip + shown);
     const line = limitLine(skip, shown, total);
     assert.equal(line, `Result limit reached: matches ${skip + 1}-${skip + shown} of ${total} shown. Page with skip: ${skip + shown}, or narrow paths.`);
-    // Lean's Int prints plain digits; so must every number the line names, with no exponent or fraction.
+    // On these non-negative inputs, every number the line names is plain digits, as Lean writes a whole number.
     for (const number of line.match(/\d[\d.e+]*/g) ?? []) assert.match(number, /^\d+$/, line);
     assert.match(line, /^[\x20-\x7e]*$/, "the limit line is ASCII, the same in Lean's characters and Node's UTF-16 units");
   }
