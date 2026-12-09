@@ -868,14 +868,15 @@ const pinnedLake = () => join(process.env.ELAN_HOME!, "toolchains", "leanprover-
  * `misplaced`, the marker a column away), and a failing `lsc gen`, a scratch module that doesn't build, an error outside
  * the blocks, or another exit code.
  */
-type FakeRefute = { blocks?: Record<string, "refuted" | "proves" | "unreached" | "misplaced">; gen?: { code: number | null; stderr: string }; build?: "types" | "def"; stray?: boolean; exit?: number | null; extraGenerated?: string };
+type FakeRefute = { blocks?: Record<string, "refuted" | "proves" | "unreached" | "misplaced">; gen?: { code: number | null; stderr: string }; build?: "types" | "def"; stray?: boolean; elsewhere?: boolean; exit?: number | null; extraGenerated?: string };
 
 /** What the fake lsc gen and lake lean were given, by path, as it was when they read it. */
 const fakeRead = new Map<string, string>();
 
 /** The fake `lake lean <file> -- … --json`: a lake log line, then Lean's messages about `file`, as Lean prints them. */
 async function fakeLakeLean(file: string, refute: FakeRefute): Promise<{ code: number | null; stdout: string; stderr: string }> {
-  const message = (line: number, column: number, data: string) => JSON.stringify({ caption: "", data, endPos: { column: column + 4, line }, fileName: file, isSilent: false, keepFullRange: false, kind: "[anonymous]", pos: { column, line }, severity: "error" });
+  const message = (line: number, column: number, data: string, about = file, severity = "error") => JSON.stringify({ caption: "", data, endPos: { column: column + 4, line }, fileName: about, isSilent: false, keepFullRange: false, kind: "[anonymous]", pos: { column, line }, severity });
+  const other = join(dirname(file), "clamp.test.spec.lean");
   const log = "⚠ [1038/1041] Replayed LemmaScript.HashSet";
   fakeRead.set(file, await readFile(file, "utf8"));
   if (!file.endsWith(".check.lean")) {
@@ -884,7 +885,9 @@ async function fakeLakeLean(file: string, refute: FakeRefute): Promise<{ code: n
   }
   const lines = fakeRead.get(file)!.split("\n");
   const out = [log, JSON.stringify({ caption: "", data: "Try this: [apply] [grind .]", endPos: null, fileName: file, isSilent: false, keepFullRange: false, kind: "[anonymous]", pos: { column: 2, line: 1 }, severity: "information" })];
+  out.push(message(4, 0, "declaration uses 'sorry'", other, "warning"));
   if (refute.stray) out.push(message(2, 0, "unknown identifier 'helper'"));
+  if (refute.elsewhere) out.push(message(3, 8, "unknown identifier 'ghost'", other));
   lines.forEach((line, index) => {
     const head = /^prove_correct (\S+) by$/.exec(line);
     if (head === null) return;
@@ -1114,9 +1117,10 @@ test("LemmaScript: each refuted SPOT is proved with its //@ skip off, in a scrat
   assert.deepEqual([copy[1], copy[10], copy[17]], ["//  lean-module clampspots", "//  skip", "//  skip"], "the copy has the refuted SPOTs' //@ skip off, and lsc's //@ lean-module, which names the files it writes");
   assert.deepEqual(copy.filter((line, index) => line !== spots.split("\n")[index]).length, 3, "and nothing else changed");
   const stem = scratch.split(/[\\/]/).at(-1)!.replace(/\.ts$/, "");
-  assert.match(fakeRead.get(scratch.replace(/\.ts$/, ".spec.lean"))!, new RegExp(`^import «${stem.replace(/[.]/g, "\\.")}\\.types»$`, "m"), "the test's own .spec.lean imports the copy's types");
+  const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  assert.match(fakeRead.get(scratch.replace(/\.ts$/, ".spec.lean"))!, new RegExp(`^import «${literal(stem)}\\.types»$`, "m"), "the test's own .spec.lean imports the copy's types");
   const check = fakeRead.get(scratch.replace(/\.ts$/, ".check.lean"))!;
-  assert.match(check, new RegExp(`^import «${stem.replace(/[.]/g, "\\.")}\\.def»$`, "m"));
+  assert.match(check, new RegExp(`^import «${literal(stem)}\\.def»$`, "m"));
   assert.match(check, /^theorem helper : True := trivial$/m, "the .proof.lean's own declarations come along");
   assert.doesNotMatch(check, /^prove_correct inside by$/m, "its prove_correct blocks don't");
   assert.match(check, /^ {8}simp only \[Pure\.refuted\]\n {8}exact clamp_spec 5 0 10$/m, "each SPOT's script is an attempt, under the refuted SPOT's name");
@@ -1139,6 +1143,7 @@ test("LemmaScript: each refuted SPOT is proved with its //@ skip off, in a scrat
     assert.match(result.text, new RegExp(`^PROBLEM {4}the refuted SPOTs of src/clamp\\.test\\.ts can't be checked: ${why.source}`, "m"));
   });
   await whole({ stray: true }, /Lean reports an error outside them, in the test's own Lean the check runs again, at line 2: unknown identifier 'helper'$/);
+  await whole({ elsewhere: true }, /Lean reports an error in \S*clamp\.test\.spec\.lean, not the check: unknown identifier 'ghost'$/);
   await whole({ gen: { code: 1, stderr: "ERROR: unsupported syntax" } }, /lsc gen exited 1: ERROR: unsupported syntax$/);
   await whole({ build: "types" }, /the scratch copy's types doesn't build: line 3: unknown identifier 'clamp'$/);
   await whole({ exit: 0 }, /lake lean exited 0 with 2 error\(s\)/);
