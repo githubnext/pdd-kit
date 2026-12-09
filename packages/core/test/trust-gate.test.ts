@@ -406,7 +406,8 @@ test("pulse-c: another file's body proves an outside function only when the buil
   const root = await project(t, {
     "pal.h": testPalHeader,
     "a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t ext(int32_t x) _requires(x < 100) _ensures(return == x + 1);\nint32_t caller(int32_t x) _requires(x < 100) { return ext(x); }\n",
-    "b.c": ext("static "),
+    // used: clang, as macOS's cc is, leaves a static function nothing calls out of the object; gcc keeps it.
+    "b.c": ext("static __attribute__((used)) "),
     "c.c": "#include <stdint.h>\nint32_t ext(int32_t x) { return 999; }\n",
   });
   await palOut(root, [
