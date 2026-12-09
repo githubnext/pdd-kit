@@ -697,9 +697,14 @@ test("real LemmaScript: lsc reads a module-scope node:test callback only when it
     const dir = await mkdtemp(join(tmpdir(), "pdd-kit-real-callbacks-"));
     t.after(() => rm(dir, { recursive: true, force: true }));
     await writeFile(join(dir, "double.ts"), lines("export function double(x: number): number {", "  return x * 2;", "}"));
-    await writeFile(join(dir, "spots.test.ts"), spotFile + verifiedCallback);
-    const read = JSON.parse(execFileSync("lsc", ["extract", "spots.test.ts"], { cwd: dir, encoding: "utf8", timeout: 300_000 })) as { functions: { name: string; line: number }[] };
-    assert.deepEqual(read.functions.map(fn => fn.name).sort(), ["spotDouble", "test_x"], "lsc extracts the //@ verify callback as test_x, and no other callback");
+    const extracted = async (name: string, source: string) => {
+        await writeFile(join(dir, name), source);
+        const read = JSON.parse(execFileSync("lsc", ["extract", name], { cwd: dir, encoding: "utf8", timeout: 300_000 })) as { functions: { name: string }[] };
+        return read.functions.map(fn => fn.name).sort();
+    };
+    assert.deepEqual(await extracted("plain.test.ts", spotFile), ["spotDouble"], "lsc reads the SPOT function and none of the node:test callbacks");
+    assert.deepEqual(await extracted("spots.test.ts", spotFile + verifiedCallback), ["test_x"], "lsc extracts the //@ verify callback as test_x; one //@ verify puts the file in selective mode, which leaves out the unmarked spotDouble");
+    assert.deepEqual(await closureProblems(join(dir, "plain.test.ts"), signal(), { root: dir, unit: [join(dir, "double.ts")] }), []);
     const found = await closureProblems(join(dir, "spots.test.ts"), signal(), { root: dir, unit: [join(dir, "double.ts")] });
     const verifiedLine = spotFile.split("\n").length;
     assert.ok(found.length > 0 && found.every(problem => problem.line >= verifiedLine), JSON.stringify(found));
