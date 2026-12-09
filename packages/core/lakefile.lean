@@ -18,7 +18,8 @@ lean_lib ShellWords where
 -- src/process-group-rules.ts and its tests
 lean_lib ProcessGroupRules where
   srcDir := "src"
-  roots := #[]
+  roots := #[`«process-group-rules.types», `«process-group-rules.def», `«process-group-rules.proof»,
+    `«process-group-rules.test.types», `«process-group-rules.test.def», `«process-group-rules.test.proof»]
 
 -- src/cli-route.ts and its tests
 lean_lib CliRoute where
@@ -38,7 +39,7 @@ lean_lib RouteRules where
 -- src/mcp/protocol-rules.ts and its tests
 lean_lib McpProtocolRules where
   srcDir := "src/mcp"
-  roots := #[]
+  roots := #[`«protocol-rules.types», `«protocol-rules.def», `«protocol-rules.spec», `«protocol-rules.proof», `«protocol-rules.test.types», `«protocol-rules.test.def», `«protocol-rules.test.proof»]
 
 -- src/tools/ast-grep-paging.ts and its tests
 lean_lib AstGrepPaging where
