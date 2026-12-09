@@ -71,7 +71,8 @@ test("verus knowledge names the crate of a source file given by its absolute pat
     assert.ok(fromRoot.out.includes(`./${crate}`) && /check `cd '?\.\/[^`]+ && cargo verus verify /.test(fromRoot.out), fromRoot.out.slice(0, 600));
     process.chdir(join(dir, "other"));
     const outside = await tool("verus", "knowledge", file);
-    assert.deepEqual(outside, { code: 1, out: "", err: `verus knowledge couldn't run: ${file} is outside the project at ${join(dir, "other")}, so the crate it's in can't be named: run this in the project's folder, or name a file inside it\n` });
+    // knowledge names a source file with `/`, as its shell lines do, Windows' too.
+    assert.deepEqual(outside, { code: 1, out: "", err: `verus knowledge couldn't run: ${file.replaceAll("\\", "/")} is outside the project at ${join(dir, "other")}, so the crate it's in can't be named: run this in the project's folder, or name a file inside it\n` });
 });
 
 test("pdd-setup and pdd-ship cover every backend from its knowledge: each names every registered backend, a model backend's folder, and pdd-kit tool <backend> knowledge", async () => {
