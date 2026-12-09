@@ -693,7 +693,7 @@ test("a dotnet build run as pal-csharp's install runs it leaves no process holdi
     await writeFile(join(project, "app.csproj"), `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>${framework}</TargetFramework></PropertyGroup></Project>\n`);
     await writeFile(join(project, "Program.cs"), 'System.Console.WriteLine("built");\n');
     // pal-csharp's build line (see pulse-csharp-backend.test.ts), on this project.
-    const build = 'MSBUILDDISABLENODEREUSE=1 DOTNET_CLI_TELEMETRY_OPTOUT=1 dotnet build "$1" -o "$PWD/bin" -nodeReuse:false -p:UseSharedCompilation=false';
+    const build = 'export MSBUILDDISABLENODEREUSE=1 UseSharedCompilation=false DOTNET_CLI_TELEMETRY_OPTOUT=1 && dotnet build "$1" -o "$PWD/bin"';
     const built: PinnedTool = {
         tool: "built", version: "1", hosts: [], relocatable: false,
         installed: async dir => access(join(dir, "bin", "app.dll")).then(() => true, () => false),
