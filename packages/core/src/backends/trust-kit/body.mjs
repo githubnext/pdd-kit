@@ -1563,8 +1563,10 @@ function openedFiles(dependencies, cwd) {
     const rule = first.slice(first.search(/(?<!\\):(?:\s|$)/) + 1);
     const files = [];
     // Make escapes a space as "\ ", a # as "\#" (each backslash before them doubled) and $ as "$$", nothing else: the other
-    // backslashes of a Windows path are the path's own, and stay.
-    const unescaped = (word) => word.replace(/\$\$/g, "$").replace(/(\\+)([ #])/g, (_, slashes, char) => "\\".repeat(slashes.length >> 1) + char);
+    // backslashes of a Windows path are the path's own, and stay. The doubled backslashes that end a name before the space
+    // after it are halved too; a prerequisite is a file, whose name never ends in a folder's backslash.
+    const unescaped = (word) => word.replace(/\$\$/g, "$").replace(/(\\+)([ #])/g, (_, slashes, char) => "\\".repeat(slashes.length >> 1) + char)
+        .replace(/\\+$/, slashes => "\\".repeat(slashes.length >> 1));
     for (const word of rule.match(/(?:\\.|[^\s\\])+/g) ?? [])
         files.push(resolve(cwd, unescaped(word)));
     return files;
