@@ -20,7 +20,7 @@ pub open spec fn run_start(q: Seq<char>, i: int) -> int
     if 0 < i <= q.len() && q[i - 1] == '$' { run_start(q, i - 1) } else { i }
 }
 
-/// A character that, right after a run of `$`, makes the run a metavariable's sigil: an uppercase letter or `_`.
+/// A character that, right after a run of `$`, makes the run a metavariable's sigil: an ASCII letter `A` to `Z`, or `_`.
 pub open spec fn names_metavariable(c: char) -> bool {
     ('A' <= c && c <= 'Z') || c == '_'
 }
@@ -101,13 +101,11 @@ fn push_sigils(ret: &mut Vec<char>, sigil: char, count: usize)
 }
 
 /// The characters of `query` with each metavariable's `$` sigils written as `expando`. `query` is read as its
-/// sequence of characters.
+/// sequence of characters, each a Unicode scalar value, so its length counts characters, not UTF-8 bytes.
 pub fn translate(expando: char, query: &str) -> (r: Vec<char>)
     ensures
-        // A pattern keeps its length and every character but the metavariables' `$` sigils.
+        // A pattern keeps every character except $ sigils, which become the language's expando exactly when their run of $ comes before an ASCII letter A to Z or _, or is three long
         r@.len() == query@.len(),
-        // A run of `$` becomes the language's expando character exactly when it comes before an uppercase letter
-        // or `_`, or is three `$` long.
         forall|i: int| 0 <= i < query@.len() ==> #[trigger] r@[i] == translated(query@, expando, i),
 {
     let ghost q = query@;
