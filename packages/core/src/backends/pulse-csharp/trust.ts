@@ -35,6 +35,7 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
 import { pathFrom, repositoryPath, shownPath } from "../../workflows/lib/repository-paths.ts";
 import { escapeReport, readFStarMessages, scanFStarSource, tacticAdmit } from "../fstar-kit/report.ts";
+import { childEnv, launchFile, notOnPath } from "../../program-launch.ts";
 import { matchTrusted, readSourceText, verdict, type Site, type SourceText } from "../trust-kit/sites.ts";
 import { dotnetProgram, dotnetSdk, projectSdk } from "./dotnet.ts";
 import { sdkGlobalJson } from "./setup.ts";
@@ -232,7 +233,10 @@ const escapeXml = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<"
 
 type Ran = { code: number | null; stdout: string; stderr: string };
 const runIn = (argv: readonly string[], cwd: string, env: Record<string, string> = {}): Promise<Ran> => new Promise(done => {
-  const child = spawn(argv[0]!, argv.slice(1), { cwd, env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });
+  const childEnvironment = childEnv({ ...process.env, ...env });
+  const file = launchFile(argv[0]!, childEnvironment);
+  if (file === undefined) return done({ code: null, stdout: "", stderr: notOnPath(argv[0]!) });
+  const child = spawn(file, argv.slice(1), { cwd, env: childEnvironment, stdio: ["ignore", "pipe", "pipe"] });
   let stdout = "";
   let stderr = "";
   child.stdout.on("data", chunk => { stdout += String(chunk); });
@@ -419,7 +423,9 @@ export async function palcsTrust(options: PalcsTrustOptions): Promise<{ text: st
     if (messages === undefined) fail(`F*         ${name}: F* wasn't run on it, or its messages weren't kept in ${name}.messages`);
     else {
       const read = readFStarMessages(messages);
-      for (const line of read.unreadable) fail(`F*         ${name}: a line F* printed that isn't a JSON message: ${line.slice(0, 200)}`);
+      for (const line of read.unreadable) fail(`F*         ${name}: a line F* printed that pdd-kit can't read: ${line.slice(0, 200)}`);
+      // F*'s own count of the errors it reported is evidence of an error even when none of them is in the file.
+      if (read.errorsReported > 0 && !read.messages.some(message => message.level === "Error")) fail(`F*         ${name}: F* says it reported ${read.errorsReported} error(s), and none of them is in its messages`);
       for (const message of read.messages) {
         const at = `${basename(message.file ?? name)}:${message.line}`;
         if (message.level === "Error") fail(`F*         ERROR ${message.number} ${at}: ${message.text.slice(0, 300)}`);

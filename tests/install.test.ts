@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
@@ -36,9 +36,18 @@ case " $* " in
   *" ensure "*) [ -z "$NATIVE_FAILS" ] || exit 1 ;;
 esac`;
 
-/** gh, signed in: the latest release is $LATEST, release files come from $RELEASES/<tag>, a clone copies $CHECKOUT. */
+/**
+ * gh, signed in unless $GH_SIGNED_OUT: the latest release is $LATEST, release files come from $RELEASES/<tag>, a clone
+ * copies $CHECKOUT. With $GH_OLD it has no gh attestation, as a gh before 2.49, and with $GH_NO_SIGNER its gh attestation
+ * verify has no --cert-identity, as a gh before 2.52. With $GH_STATUS_FAILS it holds a sign-in that gh auth status can't
+ * confirm, as when GitHub can't be reached. It refuses to run for any host but github.com. gh attestation verify with
+ * --bundle checks the bundle offline: it passes only for the release's own one, which says "attested".
+ */
 const fakeGh = `
+[ "$GH_HOST" = github.com ] || { echo "gh ran for GH_HOST=$GH_HOST" >> "$CALLS"; exit 3; }
 case "$1 $2" in
+  "auth status") [ -z "$GH_SIGNED_OUT" ] && [ -z "$GH_STATUS_FAILS" ] || exit 1 ;;
+  "auth token") [ -z "$GH_SIGNED_OUT" ] || exit 1; echo fake-token ;;
   "api repos/githubnext/pdd-kit/releases/latest")
     [ -n "$LATEST" ] || { echo '{"message":"Not Found","documentation_url":"https://docs.github.com/rest","status":"404"}'; exit 1; }
     echo "$LATEST" ;;
@@ -46,8 +55,27 @@ case "$1 $2" in
     tag="$3"; shift 3; into=""; files=""
     while [ $# -gt 0 ]; do case "$1" in -p) files="$files $2"; shift 2 ;; -D) into="$2"; shift 2 ;; *) shift ;; esac; done
     for file in $files; do cp "$RELEASES/$tag/$file" "$into/" || exit 1; done ;;
-  "attestation verify") [ "$3" = --help ] || [ -z "$ATTESTATION_FAILS" ] || exit 1 ;;
+  "attestation verify")
+    if [ "$3" = --help ]; then
+      [ -z "$GH_OLD" ] || exit 1
+      echo "      --bundle string"; [ -n "$GH_NO_SIGNER" ] || echo "      --cert-identity string"
+    else
+      bundle=""; identity=""; previous=""
+      for arg in "$@"; do [ "$previous" = --bundle ] && bundle="$arg"; [ "$previous" = --cert-identity ] && identity="$arg"; previous="$arg"; done
+      # A bundle passes only when its release workflow ran at the tag --cert-identity names.
+      if [ -n "$bundle" ]; then grep -q "\\"attested\\": \\"\${identity##*@refs/tags/}\\"" "$bundle" || exit 1; else [ -z "$ATTESTATION_FAILS" ] || exit 1; fi
+    fi ;;
   "repo clone") [ -z "$CLONE_FAILS" ] || exit 1; cp -R "$CHECKOUT" "$4" && mkdir -p "$4/.git" && echo "ref: refs/heads/main" > "$4/.git/HEAD" ;;
+esac`;
+
+/** curl, as the installer runs it without a signed-in gh: GitHub's API names the latest release, $LATEST, and release files come from $RELEASES/<tag>. */
+const fakeCurl = `
+out=""; url=""
+while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; --retry) shift 2 ;; -*) shift ;; *) url="$1"; shift ;; esac; done
+case "$url" in
+  https://api.github.com/repos/githubnext/pdd-kit/releases/latest) [ -n "$LATEST" ] || exit 22; printf '  "tag_name": "%s",\\n' "$LATEST" ;;
+  https://github.com/githubnext/pdd-kit/releases/download/*) cp "$RELEASES/\${url#https://github.com/githubnext/pdd-kit/releases/download/}" "$out" || exit 22 ;;
+  *) exit 22 ;;
 esac`;
 
 /** A PDD Kit whose command records its version and arguments. */
@@ -71,9 +99,10 @@ const sha256 = (file: string) => createHash("sha256").update(readFileSync(file))
 let worlds = 0;
 /**
  * A temporary HOME, a checkout, releases v0.2.0 and v0.3.0 for linux-x64, linux-x64-musl and linux-arm64-musl, and the
- * fakes on a PATH with no real agent.
+ * fakes on a PATH with no real agent. With `gh: false` no gh is on the PATH at all: the system's folders are links to
+ * each of their programs but gh.
  */
-function world() {
+function world({ gh = true } = {}) {
   const root = join(scratch, `world-${worlds++}`);
   // A home whose path has a space and letters outside ASCII.
   const home = join(root, "home Ñ é");
@@ -89,10 +118,26 @@ function world() {
     mkdirSync(tag);
     const files = ["linux-x64", "linux-x64-musl", "linux-arm64-musl"].map(platform => `pdd-kit-${version}-${platform}.tar.gz`);
     for (const file of files) spawnSync("tar", ["-czf", join(tag, file), "-C", dirname(unpacked), "pdd-kit"]);
+    // The release's attestation bundle, which the fake gh attestation verify --bundle accepts.
+    files.push(`pdd-kit-${version}-provenance.sigstore.json`);
+    writeFileSync(join(tag, files.at(-1)!), `{"attested": "v${version}"}\n`);
     writeFileSync(join(tag, "SHA256SUMS"), files.map(file => `${sha256(join(tag, file))}  ${file}\n`).join(""));
   }
   fakeCommand(bin, "npm", fakeNpm);
-  fakeCommand(bin, "gh", fakeGh);
+  if (gh) fakeCommand(bin, "gh", fakeGh);
+  fakeCommand(bin, "curl", fakeCurl);
+  let system = "/usr/bin:/bin";
+  if (!gh) {
+    system = join(root, "system");
+    mkdirSync(system);
+    const linked = new Set(["gh"]);
+    for (const folder of ["/usr/bin", "/bin"]) {
+      for (const name of readdirSync(folder)) {
+        if (!linked.has(name)) symlinkSync(join(folder, name), join(system, name));
+        linked.add(name);
+      }
+    }
+  }
   fakeCommand(bin, "git", `case "$*" in *"remote get-url origin") echo https://github.com/githubnext/pdd-kit.git ;; esac`);
   fakeCommand(bin, "uname", `case "$1" in -s) echo "\${FAKE_OS:-Linux}" ;; -m) echo "\${FAKE_ARCH:-x86_64}" ;; esac`);
   // musl's ldd prints its version on stderr and exits 1, as Alpine's does.
@@ -100,7 +145,7 @@ function world() {
   const calls = join(root, "calls.log");
   const env = (extra: Record<string, string> = {}) => ({
     HOME: home,
-    PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`,
+    PATH: `${bin}:${dirname(process.execPath)}:${system}`,
     CALLS: calls,
     RELEASES: releases,
     CHECKOUT: checkout,
@@ -119,13 +164,13 @@ function world() {
     calls: () => (existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : []),
     /** install.sh piped to bash, as the one-line install runs it. */
     pipe: (args: string[] = [], extra: Record<string, string> = {}, cwd = root) =>
-      result(spawnSync("bash", ["-s", "--", ...args], { cwd, env: env(extra), input: readFileSync(installer, "utf8"), encoding: "utf8" })),
+      result(spawnSync("bash", ["--norc", "--noprofile", "-s", "--", ...args], { cwd, env: env(extra), input: readFileSync(installer, "utf8"), encoding: "utf8" })),
     /** install.sh piped to bash, its output and errors in one stream, in the order a person sees them. */
     inOrder: (args: string[] = [], extra: Record<string, string> = {}) =>
-      result(spawnSync("bash", ["-c", 'exec 2>&1; exec bash -s -- "$@"', "bash", ...args], { cwd: root, env: env(extra), input: readFileSync(installer, "utf8"), encoding: "utf8" })),
+      result(spawnSync("bash", ["--norc", "--noprofile", "-c", 'exec 2>&1; exec bash --norc --noprofile -s -- "$@"', "bash", ...args], { cwd: root, env: env(extra), input: readFileSync(installer, "utf8"), encoding: "utf8" })),
     /** install.sh run from the checkout. */
     run: (args: string[] = [], extra: Record<string, string> = {}) =>
-      result(spawnSync("bash", [join(checkout, "scripts", "install.sh"), ...args], { env: env(extra), encoding: "utf8" })),
+      result(spawnSync("bash", ["--norc", "--noprofile", join(checkout, "scripts", "install.sh"), ...args], { env: env(extra), encoding: "utf8" })),
   };
 }
 
@@ -145,7 +190,7 @@ test("installs the latest release for this machine, puts the command in ~/.local
   assert.equal(pddKit(w, "--version"), "pdd-kit 0.3.0 --version");
   const calls = w.calls();
   assert.ok(calls.includes("gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-linux-x64.tar.gz -p SHA256SUMS -D " + calls.find(call => call.startsWith("gh release download"))!.split(" -D ")[1]), calls.join("\n"));
-  assert.ok(calls.some(call => call.startsWith("gh attestation verify ") && call.endsWith("pdd-kit-0.3.0-linux-x64.tar.gz -R githubnext/pdd-kit")), calls.join("\n"));
+  assert.ok(calls.some(call => call.startsWith("gh attestation verify ") && call.endsWith("pdd-kit-0.3.0-linux-x64.tar.gz -R githubnext/pdd-kit --cert-identity https://github.com/githubnext/pdd-kit/.github/workflows/release.yml@refs/tags/v0.3.0")), calls.join("\n"));
   assert.ok(calls.some(call => / ci --omit=dev --ignore-scripts /.test(call)), calls.join("\n"));
   assert.ok(calls.includes("pdd-kit 0.3.0 setup"), calls.join("\n"));
   assert.match(out, /To remove PDD Kit, run: pdd-kit uninstall/);
@@ -234,6 +279,99 @@ test("refuses a release file whose SHA-256 doesn't match SHA256SUMS, and keeps t
   assert.match(out, /does not match its SHA-256/);
   assert.equal(pddKit(w, "--version"), "pdd-kit 0.2.0 --version");
   assert.deepEqual(readdir(dirname(w.app)).filter(name => name.startsWith("app.")), []);
+});
+
+test("without a gh that can check build provenance it installs the release, and says at once and again last that the provenance wasn't checked, and how to check it", { skip }, () => {
+  const cases: [string, World, Record<string, string>, string][] = [
+    ["no gh", world({ gh: false }), {}, "gh, the GitHub CLI, isn't on PATH"],
+    ["an old gh", world(), { GH_OLD: "1" }, "this gh can't check it (gh attestation verify --cert-identity needs gh 2.52 or later)"],
+    ["a gh before 2.52", world(), { GH_NO_SIGNER: "1" }, "this gh can't check it (gh attestation verify --cert-identity needs gh 2.52 or later)"],
+    ["gh not signed in, with a release that has no attestation bundle", world(), { GH_SIGNED_OUT: "1", NO_BUNDLE: "1" }, "gh isn't signed in, and release v0.3.0 has no attestation bundle"],
+  ];
+  for (const [name, w, extra, why] of cases) {
+    if (extra.NO_BUNDLE) {
+      // A release from before bundles shipped: neither the bundle nor a SHA256SUMS line for it.
+      const tag = join(w.releases, "v0.3.0");
+      rmSync(join(tag, "pdd-kit-0.3.0-provenance.sigstore.json"));
+      writeFileSync(join(tag, "SHA256SUMS"), readFileSync(join(tag, "SHA256SUMS"), "utf8").replace(/^.*  pdd-kit-0\.3\.0-provenance\.sigstore\.json\n/m, ""));
+    }
+    const { status, out } = w.inOrder([], extra);
+    assert.equal(status, 0, `${name}: ${out}`);
+    const warning = `warning: pdd-kit-0.3.0-linux-x64.tar.gz's build provenance wasn't checked, because ${why}; it was checked only against its SHA-256 in release v0.3.0's SHA256SUMS. To check its build provenance with gh 2.52 or later, signed in to github.com, run: GH_HOST=github.com gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-linux-x64.tar.gz && GH_HOST=github.com gh attestation verify pdd-kit-0.3.0-linux-x64.tar.gz -R githubnext/pdd-kit --cert-identity https://github.com/githubnext/pdd-kit/.github/workflows/release.yml@refs/tags/v0.3.0`;
+    assert.equal(out.split(warning).length - 1, 2, `${name}: the warning is said twice:\n${out}`);
+    assert.ok(out.trimEnd().endsWith(warning), `${name}: the warning is said last:\n${out}`);
+    assert.ok(!w.calls().some(call => /^gh attestation verify .*\.tar\.gz /.test(call)), `${name}: ${w.calls().join("\n")}`);
+    assert.equal(pddKit(w, "--version"), "pdd-kit 0.3.0 --version");
+  }
+});
+
+test("a gh that holds a sign-in gh auth status can't confirm still checks build provenance, and refuses a file it can't verify", { skip }, () => {
+  const checked = world();
+  const ok = checked.inOrder([], { GH_STATUS_FAILS: "1" });
+  assert.equal(ok.status, 0, ok.out);
+  assert.doesNotMatch(ok.out, /build provenance wasn't checked/);
+  assert.ok(checked.calls().some(call => /^gh attestation verify .*\/pdd-kit-0\.3\.0-linux-x64\.tar\.gz -R githubnext\/pdd-kit --cert-identity https:\/\/github\.com\/githubnext\/pdd-kit\/\.github\/workflows\/release\.yml@refs\/tags\/v0\.3\.0$/.test(call)), checked.calls().join("\n"));
+  const refused = world();
+  const { status, out } = refused.inOrder([], { GH_STATUS_FAILS: "1", ATTESTATION_FAILS: "1" });
+  assert.equal(status, 1);
+  assert.match(out, /has no build provenance from githubnext\/pdd-kit that gh can verify/);
+  assert.ok(!existsSync(refused.app));
+});
+
+test("a gh that isn't signed in checks build provenance with the release's attestation bundle, and refuses a bundle that doesn't verify or match SHA256SUMS", { skip }, () => {
+  const w = world();
+  const { status, out } = w.inOrder([], { GH_SIGNED_OUT: "1" });
+  assert.equal(status, 0, out);
+  assert.doesNotMatch(out, /build provenance wasn't checked/);
+  assert.ok(w.calls().some(call => /^curl .*https:\/\/github\.com\/githubnext\/pdd-kit\/releases\/download\/v0\.3\.0\/pdd-kit-0\.3\.0-provenance\.sigstore\.json$/.test(call)), w.calls().join("\n"));
+  assert.ok(w.calls().some(call => /^gh attestation verify .*\/pdd-kit-0\.3\.0-linux-x64\.tar\.gz -R githubnext\/pdd-kit --cert-identity https:\/\/github\.com\/githubnext\/pdd-kit\/\.github\/workflows\/release\.yml@refs\/tags\/v0\.3\.0 --bundle .*\/pdd-kit-0\.3\.0-provenance\.sigstore\.json$/.test(call)), w.calls().join("\n"));
+  assert.equal(pddKit(w, "--version"), "pdd-kit 0.3.0 --version");
+
+  // A bundle whose signature doesn't verify, though SHA256SUMS lists it, as when both were replaced.
+  const forged = world();
+  const tag = join(forged.releases, "v0.3.0");
+  writeFileSync(join(tag, "pdd-kit-0.3.0-provenance.sigstore.json"), `{"forged": "v0.3.0"}\n`);
+  writeFileSync(join(tag, "SHA256SUMS"), readFileSync(join(tag, "SHA256SUMS"), "utf8").replace(/^\S+(  pdd-kit-0\.3\.0-provenance\.sigstore\.json)$/m, `${sha256(join(tag, "pdd-kit-0.3.0-provenance.sigstore.json"))}$1`));
+  const refused = forged.inOrder([], { GH_SIGNED_OUT: "1" });
+  assert.equal(refused.status, 1, refused.out);
+  assert.match(refused.out, /pdd-kit-0\.3\.0-linux-x64\.tar\.gz has no build provenance from githubnext\/pdd-kit that gh can verify with release v0\.3\.0's attestation bundle\. Nothing was installed\./);
+  assert.ok(!existsSync(forged.app));
+
+  // Another release's own bundle, listed in this release's SHA256SUMS, as when a release is swapped for an older one:
+  // its workflow ran at another tag, so it doesn't verify this release.
+  const replayed = world();
+  const replayedTag = join(replayed.releases, "v0.3.0");
+  writeFileSync(join(replayedTag, "pdd-kit-0.3.0-provenance.sigstore.json"), readFileSync(join(replayed.releases, "v0.2.0", "pdd-kit-0.2.0-provenance.sigstore.json")));
+  writeFileSync(join(replayedTag, "SHA256SUMS"), readFileSync(join(replayedTag, "SHA256SUMS"), "utf8").replace(/^\S+(  pdd-kit-0\.3\.0-provenance\.sigstore\.json)$/m, `${sha256(join(replayedTag, "pdd-kit-0.3.0-provenance.sigstore.json"))}$1`));
+  const replay = replayed.inOrder([], { GH_SIGNED_OUT: "1" });
+  assert.equal(replay.status, 1, replay.out);
+  assert.match(replay.out, /pdd-kit-0\.3\.0-linux-x64\.tar\.gz has no build provenance from githubnext\/pdd-kit that gh can verify with release v0\.3\.0's attestation bundle\. Nothing was installed\./);
+  assert.ok(!existsSync(replayed.app));
+
+  // A bundle SHA256SUMS lists that can't be downloaded: refused, never taken for a release that ships none.
+  const missing = world();
+  rmSync(join(missing.releases, "v0.3.0", "pdd-kit-0.3.0-provenance.sigstore.json"));
+  const unavailable = missing.inOrder([], { GH_SIGNED_OUT: "1" });
+  assert.equal(unavailable.status, 1, unavailable.out);
+  assert.match(unavailable.out, /Could not download pdd-kit-0\.3\.0-provenance\.sigstore\.json, the attestation bundle that release v0\.3\.0's SHA256SUMS lists\. Nothing was installed\./);
+  assert.ok(!existsSync(missing.app));
+
+  // A bundle that isn't the one SHA256SUMS lists.
+  const swapped = world();
+  writeFileSync(join(swapped.releases, "v0.3.0", "pdd-kit-0.3.0-provenance.sigstore.json"), `{"attested": "elsewhere"}\n`);
+  const mismatched = swapped.inOrder([], { GH_SIGNED_OUT: "1" });
+  assert.equal(mismatched.status, 1, mismatched.out);
+  assert.match(mismatched.out, /pdd-kit-0\.3\.0-provenance\.sigstore\.json does not match its SHA-256 in release v0\.3\.0's SHA256SUMS\. Nothing was installed\./);
+  assert.ok(!existsSync(swapped.app));
+});
+
+test("every gh command speaks to github.com, whatever host GH_HOST names", { skip }, () => {
+  const w = world();
+  const { status, out } = w.inOrder([], { GH_HOST: "elsewhere.example" });
+  assert.equal(status, 0, out);
+  assert.doesNotMatch(out, /build provenance wasn't checked/);
+  assert.ok(!w.calls().some(call => call.startsWith("gh ran for GH_HOST=")), w.calls().join("\n"));
+  assert.ok(w.calls().some(call => /^gh attestation verify .*\/pdd-kit-0\.3\.0-linux-x64\.tar\.gz -R githubnext\/pdd-kit --cert-identity https:\/\/github\.com\/githubnext\/pdd-kit\/\.github\/workflows\/release\.yml@refs\/tags\/v0\.3\.0$/.test(call)), w.calls().join("\n"));
 });
 
 test("refuses a release file gh can't verify the build provenance of", { skip }, () => {
@@ -394,7 +532,7 @@ test("the command takes node only from an absolute PATH folder, and runs a check
   const w = world();
   const odd = join(w.root, `it's "my" $HOME pdd-kit`);
   cpSync(w.checkout, odd, { recursive: true });
-  assert.equal(spawnSync("bash", [join(odd, "scripts", "install.sh"), "--minimal"], { env: { HOME: w.home, PATH: `${w.bin}:${dirname(process.execPath)}:/usr/bin:/bin`, CALLS: join(w.root, "calls.log") }, encoding: "utf8" }).status, 0);
+  assert.equal(spawnSync("bash", ["--norc", "--noprofile", join(odd, "scripts", "install.sh"), "--minimal"], { env: { HOME: w.home, PATH: `${w.bin}:${dirname(process.execPath)}:/usr/bin:/bin`, CALLS: join(w.root, "calls.log") }, encoding: "utf8" }).status, 0);
   const project = join(w.root, "project");
   mkdirSync(join(project, "tools"), { recursive: true });
   for (const planted of [join(project, "node"), join(project, "tools", "node")]) {
