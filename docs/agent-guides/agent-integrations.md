@@ -124,12 +124,25 @@ Before you start, open an issue, as [Contributing](../../CONTRIBUTING.md#before-
 
 1. Add the folder `apps/<agent>/`. For a marketplace plugin, put the plugin in `apps/<agent>/.plugin-root/`, in the format that the agent reads. Copy the closest plugin in [The integrations](#the-integrations), and change what the agent needs. For the Agent Plugins format, copy `apps/copilot/.plugin-root/`. A plugin root holds:
    - the manifest, such as `plugin.json`, with the `name` `pdd-kit` and the root `package.json`'s `version`;
-   - the MCP file, such as `mcp.json`, which declares `pldb` at `https://pldb.kirancodes.me/mcp`. Write its `pdd-kit` entry after you choose how to start it in step 2;
-   - `hooks/hooks.json`, only if the agent's session-start hooks can set environment variables for later commands, as Claude Code's and Droid's can. The hook writes to the file that the agent names in `CLAUDE_ENV_FILE`, the only variable that `session-env.mjs` reads. For an agent that uses another variable, add it to the `envFile` constant in `apps/claude-code-plugin/.plugin-root/scripts/session-env.mjs`. Read the new variable first, then `CLAUDE_ENV_FILE`. The hook runs in the project folder that `pdd-kit.mjs` finds, by the rule in step 2;
+   - the MCP file, such as `mcp.json`, which declares `pldb` at `https://pldb.kirancodes.me/mcp`. Write its `pdd-kit` entry after you choose how to start it in step 3;
+   - `hooks/hooks.json`, only if the agent's session-start hooks can set environment variables for later commands, as Claude Code's and Droid's can. The hook writes to the file that the agent names in `CLAUDE_ENV_FILE`, the only variable that `session-env.mjs` reads. For an agent that uses another variable, add it to the `envFile` constant in `apps/claude-code-plugin/.plugin-root/scripts/session-env.mjs`. Read the new variable first, then `CLAUDE_ENV_FILE`. The hook runs in the project folder that `pdd-kit.mjs` finds, by the rule in step 3;
    - `skills/` and `scripts/`, which `npm run sync:skill-copies` writes in step 5.
 
    A marketplace plugin needs no `package.json`. The Atomic, Pi, OpenCode and Amp integrations have one, for their TypeScript code.
-2. If the integration serves `ast_grep` through `pdd-kit mcp`, choose how the agent starts it. The Atomic, Pi, OpenCode and Amp integrations skip this step. They register `ast_grep` as the agent's own tool. The choice depends on the folder where the agent starts a plugin's MCP server:
+2. For an agent that installs from a marketplace, add a marketplace file. Put it at the path that the agent reads, such as `.github/plugin/marketplace.json` for Copilot CLI. Copilot CLI's file has this shape:
+
+   ```json
+   {
+     "name": "pdd-kit",
+     "owner": { "name": "GitHub Next" },
+     "plugins": [{ "name": "pdd-kit", "source": "./apps/<agent>/.plugin-root" }]
+   }
+   ```
+
+   Claude Code, Codex and Copilot CLI then name the plugin `pdd-kit@pdd-kit`. Droid names a local marketplace after its folder instead, so setup finds it by its source, the folder that the marketplace was added from. To see how a new agent names a local marketplace, add the folder with the agent's own command, then list its marketplaces, as with `copilot plugin marketplace list`.
+
+   Each marketplace file lists one plugin. The tests in step 7 read only the marketplace files that they name, and check that each lists one plugin. If the new agent reads a path that another agent already uses, such as `.agents/plugins/marketplace.json` for Codex, both agents get the same plugin root. That root must then work in both agents.
+3. If the integration serves `ast_grep` through `pdd-kit mcp`, choose how the agent starts it. The Atomic, Pi, OpenCode and Amp integrations skip this step. They register `ast_grep` as the agent's own tool. The choice depends on the folder where the agent starts a plugin's MCP server:
 
    | The agent starts the server in | Do this | Like |
    | --- | --- | --- |
@@ -158,25 +171,12 @@ Before you start, open an issue, as [Contributing](../../CONTRIBUTING.md#before-
    }
    ```
 
-   In this format, `stdio` starts a local command, and `streamable-http` connects to a URL. Other agents name the URL type in their own way, such as `http` for Claude Code and Gemini CLI. To load the plugin before the setup entry exists, add its folder with the agent's own commands. For a marketplace agent, write the marketplace file in step 3 first. If the agent copies a local marketplace from the folder's last commit, as Droid does, commit first. A user guide's Install by hand section shows them, such as `copilot plugin marketplace add PDD_KIT_DIR`.
+   In this format, `stdio` starts a local command, and `streamable-http` connects to a URL. Other agents name the URL type in their own way, such as `http` for Claude Code and Gemini CLI. To load the plugin before the setup entry exists, add its folder with the agent's own commands. If the agent copies a local marketplace from the folder's last commit, as Droid does, commit first. A user guide's Install by hand section shows them, such as `copilot plugin marketplace add PDD_KIT_DIR`.
 
    Start a session in a project, then read `~/.pdd-kit-probe/folder` and `~/.pdd-kit-probe/names`. The agent reports that the server failed, because the command exits at once. A name such as `COPILOT_SESSION_CWD` can name the project folder. To see its value, check the agent's docs. Or remove `~/.pdd-kit-probe`, put `printenv NAME` in place of the `awk` command, and run the probe again. Then remove the temporary server, and the folder `~/.pdd-kit-probe`.
 
    </details>
 
-3. For an agent that installs from a marketplace, add a marketplace file. Put it at the path that the agent reads, such as `.github/plugin/marketplace.json` for Copilot CLI. Copilot CLI's file has this shape:
-
-   ```json
-   {
-     "name": "pdd-kit",
-     "owner": { "name": "GitHub Next" },
-     "plugins": [{ "name": "pdd-kit", "source": "./apps/<agent>/.plugin-root" }]
-   }
-   ```
-
-   Claude Code, Codex and Copilot CLI then name the plugin `pdd-kit@pdd-kit`. Droid names a local marketplace after its folder instead, so setup finds it by its source, the folder that the marketplace was added from. To see how a new agent names a local marketplace, add the folder with the agent's own command, then list its marketplaces, as with `copilot plugin marketplace list`.
-
-   Each marketplace file lists one plugin. The tests in step 7 read only the marketplace files that they name, and check that each lists one plugin. If the new agent reads a path that another agent already uses, such as `.agents/plugins/marketplace.json` for Codex, both agents get the same plugin root. That root must then work in both agents.
 4. Add an entry to the `agents` list in [`packages/setup/src/agents.ts`](../../packages/setup/src/agents.ts). Copy the entry of the closest agent, such as the Copilot CLI entry in the next folded section. Setup's table, and the call lists in its tests, follow the order of this list. Put the entry at the end, or next to an agent of the same kind. `pdd-kit setup --help` and its check of `--agents` names follow this list. The entry has these fields:
    - `id`: the name that `--agents` takes.
    - `label`: the agent's name in setup's table.
@@ -193,7 +193,7 @@ Before you start, open an issue, as [Contributing](../../CONTRIBUTING.md#before-
    - `program` is an `AgentProgram`, in `packages/setup/src/machine.ts`. It runs the agent's command from the first absolute `PATH` folder that has it, with no shell. On Windows, a `.cmd` program runs through `cmd.exe`.
      - `program.query(...ARGS)` is for commands that only read. It runs even with `--dry-run`, so give it no command that changes something. It returns the status, `stdout` and `stderr`.
      - `program.change(ARGS, { cwd, nothingThere })` changes something. It returns `true` when the command exits `0`, and prints the command's output when it fails. With `--dry-run`, it prints the command and runs nothing. `nothingThere` is a pattern for the output of a removal that found nothing to remove, which counts as done.
-   - `machine` is a `Machine`. It names PDD Kit's folder (`app`), the installed `pdd-kit` command (`command`), and the `home`, `configHome` and `dataHome` folders. It also has `platform`, `env`, `dryRun`, and `say(LINE)`, which prints a progress line.
+   - `machine` is a `Machine`. It names PDD Kit's folder (`app`), the installed `pdd-kit` command (`command`), and three more folders: `home`, `configHome` (`XDG_CONFIG_HOME`, else `~/.config`) and `dataHome` (`~/.pdd-kit`). It also has `platform`, `env`, `dryRun`, and `say(LINE)`, which prints a progress line.
    - `addMarketplace()`, `removeMarketplace()`, `marketplaceHolder()` and `droidMarketplace()` are in `packages/setup/src/agents.ts`, beside the entries. `addMarketplace(program, machine, AGENT, label)` returns `undefined` when the marketplace named `pdd-kit` is in place, or an `Outcome` that stops the install. `removeMarketplace(program, machine, AGENT, label, STEPS)` runs the removal steps only when the marketplace is this PDD Kit's.
    - These two helpers and `marketplaceHolder()` take only `"claude"`, `"codex"` and `"copilot"` as `AGENT`: the type of their `agent` parameter is `"claude" | "codex" | "copilot"`. `marketplaceHolder()` reads each of those agents' `plugin marketplace list` output in its own way, to find the folder of the marketplace named `pdd-kit`. For a new agent, add its `id` to that type in all three, and a branch to `marketplaceHolder()` that reads its list. An agent that names a local marketplace after its folder, as Droid does, needs its own lookup by source, like `droidMarketplace()`.
 
@@ -269,9 +269,25 @@ Before you start, open an issue, as [Contributing](../../CONTRIBUTING.md#before-
 
    `release-version.mjs` prints the version, such as `version=0.1.0-alpha.3`. `npm run typecheck` prints no errors, and `npm test` ends with `fail 0`.
 
-   Then try the integration in the agent. In the checkout, run `./scripts/install.sh --agents ID`, where `ID` is the new `id`. That installs the `pdd-kit` command for the checkout, which the launcher needs, and runs setup for the agent. Then run the entry's `check` command. This run changes the agent's real settings. To remove the trial install, use the commands in the user guide's Remove section.
+   Then try the integration in the agent. Commit your changes first: some agents copy a local marketplace from the folder's last commit, as Droid does. In the checkout, run `./scripts/install.sh --agents ID`, where `ID` is the new `id`. That installs the `pdd-kit` command for the checkout, which the launcher needs, and runs setup for the agent. Then run the entry's `check` command. This run changes the agent's real settings. To remove the trial install, use the commands in the user guide's Remove section.
 
-   Setup adds PDD Kit's folder, here your checkout, as a local marketplace. It never adds the GitHub repository. Commit your changes first: some agents copy a local marketplace from the folder's last commit, as Droid does. The installers pass `--agents` to setup, which checks the names, so they need no change. To try the install from GitHub before the change is on `main`, follow the agent's own docs for a marketplace from another branch.
+   Setup adds PDD Kit's folder, here your checkout, as a local marketplace. It never adds the GitHub repository. The installers pass `--agents` to setup, which checks the names, so they need no change. To try the install from GitHub before the change is on `main`, follow the agent's own docs for a marketplace from another branch.
+
+In short, a new integration changes these files:
+
+| File | When |
+| --- | --- |
+| `apps/<agent>/`, with its plugin root and `README.md` | Always |
+| A marketplace file at the repository root | The agent installs from a marketplace |
+| `packages/setup/src/agents.ts` | Always, for the entry. For a marketplace agent, also the helpers' `agent` type and `marketplaceHolder()` |
+| `packages/setup/src/machine.ts` | The entry records something in `SetupState` |
+| `apps/claude-code-plugin/.plugin-root/scripts/pdd-kit.mjs` | The agent names the project folder in a new variable |
+| `apps/claude-code-plugin/.plugin-root/scripts/session-env.mjs` | The agent names its hook's file in a new variable |
+| `scripts/sync-skill-copies.ts`, and the copies that it writes | The plugin holds copies |
+| `scripts/release-version.mjs` | The manifest has another file name |
+| `tests/plugins.test.ts` or `tests/config-agents.test.ts` | Always, by the kind of plugin |
+| `packages/setup/test/world.ts`, `setup.test.ts` and `uninstall.test.ts` | Always |
+| `README.md`, `docs/getting-started/installation.md`, `docs/reference/verifying-your-install.md` and this page | Always |
 
 ## Test an integration
 
