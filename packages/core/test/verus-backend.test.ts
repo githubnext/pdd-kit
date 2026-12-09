@@ -340,11 +340,14 @@ test("the CI step fails closed: Verus code no crate with [package.metadata.verus
     assert.equal(gone.code, 1, `${gone.out}${gone.err}`);
     assert.match(gone.err, /core\/src\/gone\.rs/);
 
-    // A name with a newline would read as two names that may both exist: the step stops instead of misreading it.
-    const newline = await repo("newline-name", { "backend/Cargo.toml": manifest("backend", true), "backend/src/lib.rs": verified, "core/src/plain.rs": "fn plain() {}\n", "also-plain.rs": "fn also() {}\n", "core/src/plain.rs\nalso-plain.rs": verified });
-    const split = await step(newline);
-    assert.equal(split.code, 1, `${split.out}${split.err}`);
-    assert.match(split.err, /git tracks a file whose name holds a newline, which this step can't read as one name, so it stops: rename it\n$/);
+    // A name with a newline would read as two names that may both exist: the step stops instead of misreading it. Windows
+    // can't name a file with a newline.
+    if (process.platform !== "win32") {
+        const newline = await repo("newline-name", { "backend/Cargo.toml": manifest("backend", true), "backend/src/lib.rs": verified, "core/src/plain.rs": "fn plain() {}\n", "also-plain.rs": "fn also() {}\n", "core/src/plain.rs\nalso-plain.rs": verified });
+        const split = await step(newline);
+        assert.equal(split.code, 1, `${split.out}${split.err}`);
+        assert.match(split.err, /git tracks a file whose name holds a newline, which this step can't read as one name, so it stops: rename it\n$/);
+    }
 
     const top = await repo("crate-at-the-top", { "Cargo.toml": manifest("top", true), "src/lib.rs": verified, "tests/spot.rs": "use vstd::prelude::*;\n" });
     assert.equal((await step(top)).code, 0, "a crate at the repository's top holds every file under it");
@@ -371,7 +374,7 @@ test("the CI step fails closed: Verus code no crate with [package.metadata.verus
     // A crate whose folder is gone by the time its turn comes is said to be unentered, never to have failed a gate that
     // didn't run, and no local check is offered for a folder that isn't there.
     const vanishing = await repo("vanishing", { "a/Cargo.toml": manifest("a", true), "a/src/lib.rs": verified, "b/Cargo.toml": manifest("b", true), "b/src/lib.rs": verified });
-    await writeFile(join(vanishing, ".github", "pdd-kit", "trust-gate.mjs"), "import { rmSync } from \"node:fs\";\nif (process.cwd().endsWith(\"/a\")) rmSync(\"../b\", { recursive: true, force: true });\n");
+    await writeFile(join(vanishing, ".github", "pdd-kit", "trust-gate.mjs"), "import { rmSync } from \"node:fs\";\nif (/[\\\\/]a$/.test(process.cwd())) rmSync(\"../b\", { recursive: true, force: true });\n");
     const unentered = await step(vanishing);
     assert.equal(unentered.code, 1, `${unentered.out}${unentered.err}`);
     assert.ok(unentered.err.endsWith("b's folder couldn't be entered, so its trust gate didn't run.\n"), unentered.err);

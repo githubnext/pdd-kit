@@ -13,6 +13,7 @@ import { verus as verusBackend, verusCiProve, verusProve, verusRelease } from ".
 import { verusArtifacts, verusBundle } from "../src/backends/verus/bundle.ts";
 import { verusBundleName, verusInstallLines } from "../src/backends/verus/account.ts";
 import { platformOf, type Artifact } from "../src/backends/install.ts";
+import { systemEnv, writeStandIn } from "./support/stand-in.ts";
 import { zip } from "./support/zip.ts";
 import { verusRust, verusRustPin, verusRustSrcPin, verusRustToolsPin } from "../src/backends/verus/release.ts";
 import { manifestHashes, rustArchives, rustPinProblems } from "../scripts/rust-pins.ts";
@@ -21,7 +22,7 @@ import { manifestHashes, rustArchives, rustPinProblems } from "../scripts/rust-p
 /** The folder this machine's Verus bundle unpacks to, such as `verus-x86-linux`. */
 const here = `verus-${verusBundleName()}`;
 
-const pathWithoutVerus = () => (process.env.PATH ?? "").split(delimiter).filter(entry => entry && !existsSync(join(entry, "cargo-verus"))).join(delimiter);
+const pathWithoutVerus = () => (process.env.PATH ?? "").split(delimiter).filter(entry => entry && !existsSync(join(entry, "cargo-verus")) && !existsSync(join(entry, "cargo-verus.exe"))).join(delimiter);
 
 /**
  * A stand-in Verus bundle in `directory`: a `verus`, a version.json naming `commit`, and a `cargo-verus` that cargo runs
@@ -31,8 +32,8 @@ const pathWithoutVerus = () => (process.env.PATH ?? "").split(delimiter).filter(
 function fakeBundle(directory: string, commit: string = verusRelease.commit) {
   mkdirSync(directory, { recursive: true });
   writeFileSync(join(directory, "version.json"), JSON.stringify({ verus: { version: verusRelease.version, commit, toolchain: "stable-x86_64-unknown-linux-gnu (overridden by environment variable RUSTUP_TOOLCHAIN)" } }));
-  writeFileSync(join(directory, "verus"), "#!/bin/sh\necho verus\n", { mode: 0o755 });
-  writeFileSync(join(directory, "cargo-verus"), `#!/bin/sh
+  writeStandIn(join(directory, "verus"), "#!/bin/sh\necho verus\n");
+  writeStandIn(join(directory, "cargo-verus"), `#!/bin/sh
 shift
 case "$1" in
   new)
@@ -41,7 +42,7 @@ case "$1" in
     printf '/target' > "$name/.gitignore"; echo 'fn foo() {}' > "$name/src/lib.rs"; echo "Created new Verus project at $name" ;;
   verify) echo "fake verus verify $* target=\${CARGO_TARGET_DIR:-none}"; echo "verification results:: 0 verified, 0 errors" ;;
 esac
-`, { mode: 0o755 });
+`);
 }
 
 const otherCommit = "0123456789abcdef0123456789abcdef01234567";
@@ -347,7 +348,7 @@ test("the CI step and prove run no Verus or cargo of the shell's own, and the se
     };
     const run = () => {
       try {
-        execFileSync("sh", ["-c", ready], { cwd: checkout, env: { PATH: "/usr/bin:/bin", HOME: root, PDD_KIT_TOOLS_HOME: tools, MARKER: marker }, stdio: "pipe" });
+        execFileSync("sh", ["-c", ready], { cwd: checkout, env: { ...systemEnv(), HOME: root, PDD_KIT_TOOLS_HOME: tools, MARKER: marker }, stdio: "pipe" });
         return { code: 0, err: "" };
       } catch (error) {
         return { code: (error as { status: number }).status, err: String((error as { stderr: Buffer }).stderr) };
