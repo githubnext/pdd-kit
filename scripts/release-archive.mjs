@@ -16,10 +16,10 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, read
 import { basename, join, sep } from "node:path";
 
 /**
- * The repository's files a release ships: everything but CI, tests, the native module's Rust sources and packages, and
- * PDD Kit's proofs of itself (the Lake packages, the Lean modules lsc generates and the proofs beside the proved code,
- * its proof tests, the plans and the TLA+ models), which only CI checks. A Lean file the code runs, such as lean-kit's
- * PddKitAudit.lean, ships.
+ * The repository's files a release ships: everything but CI, tests, the native module's Rust sources and packages, the
+ * tool set's build scripts (scripts/tools), which only CI runs, and PDD Kit's proofs of itself (the Lake packages, the
+ * Lean modules lsc generates and the proofs beside the proved code, its proof tests, the plans and the TLA+ models),
+ * which only CI checks. A Lean file the code runs, such as lean-kit's PddKitAudit.lean, ships.
  */
 export const archivePathspecs = [
   ".",
@@ -32,7 +32,7 @@ export const archivePathspecs = [
   ":(exclude,glob)packages/*/src/**/*.types.lean", ":(exclude,glob)packages/*/src/**/*.def.lean",
   ":(exclude,glob)packages/*/src/**/*.spec.lean", ":(exclude,glob)packages/*/src/**/*.proof.lean",
   ":(exclude,glob)packages/*/src/**/*.test.ts",
-  ":(exclude).pdd-kit", ":(exclude)models",
+  ":(exclude).pdd-kit", ":(exclude)models", ":(exclude)scripts/tools",
   ":(exclude)packages/natives/kernel",
 ];
 

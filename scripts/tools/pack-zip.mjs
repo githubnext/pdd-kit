@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { once } from "node:events";
-import { closeSync, createReadStream, ftruncateSync, lstatSync, openSync, readdirSync, readFileSync, readlinkSync, rmSync, writeSync } from "node:fs";
+import { closeSync, createReadStream, ftruncateSync, lstatSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, isAbsolute, posix, relative as relativePath, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -66,6 +66,7 @@ export function dosTime(seconds) {
 /** Every entry under `root` as { name, kind, path, mode, size, target }, names relative with `/`, sorted bytewise. */
 export function collect(root, platform) {
   const symlinksAllowed = platform.startsWith("linux-") || platform.startsWith("darwin-");
+  const realRoot = realpathSync.native(root);
   const entries = [];
   const walk = (relative) => {
     const folder = relative === "" ? root : resolve(root, ...relative.split("/"));
@@ -84,9 +85,15 @@ export function collect(root, platform) {
         const target = readlinkSync(path);
         if (!symlinksAllowed) throw new Error(`${entryName} is a symbolic link, which a ${platform} archive can't hold`);
         if (target.includes("\\") || posix.isAbsolute(target)) throw new Error(`${entryName} links to ${target}, which is not a relative path`);
-        // Where the link lands, from the archive's root: inside only when path.relative needs no `..` to reach it.
-        const landing = relativePath(root, resolve(dirname(path), target));
-        if (landing === ".." || landing.startsWith(`..${sep}`) || isAbsolute(landing)) throw new Error(`${entryName} links to ${target}, outside the folder`);
+        // Where the link lands, from the archive's root, both as its target reads and on disk, with every link on the
+        // way followed: inside only when path.relative needs no `..` to reach either. The system's own realpath follows
+        // a link before a `..` after it (Node's JavaScript one reads the `..` first). A dangling link lands nowhere that
+        // can be checked, so it is refused too.
+        const outside = landing => landing === ".." || landing.startsWith(`..${sep}`) || isAbsolute(landing);
+        if (outside(relativePath(root, resolve(dirname(path), target)))) throw new Error(`${entryName} links to ${target}, outside the folder`);
+        let real;
+        try { real = realpathSync.native(path); } catch { throw new Error(`${entryName} links to ${target}, which isn't there`); }
+        if (outside(relativePath(realRoot, real))) throw new Error(`${entryName} links to ${target}, which lands outside the folder through another link`);
         entries.push({ name: entryName, kind: "link", path, mode: 0o120777, size: Buffer.byteLength(target), target });
       } else {
         throw new Error(`${entryName} is neither a folder, a file nor a symbolic link`);

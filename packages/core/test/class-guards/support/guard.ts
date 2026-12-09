@@ -95,7 +95,8 @@ const generated = new Set([
 /**
  * Left out of both projects: generated files, installed packages, workflows' generated gate, declarations, fixtures,
  * skills' vendored copies, and the tool set's build scripts (scripts/tools), which run only on GitHub-hosted runners in
- * their own staging folders, never in a user's project or on a user's machine.
+ * their own staging folders, never in a user's project or on a user's machine: a release archive leaves them out
+ * (scripts/release-archive.mjs).
  */
 const leftOut = (file: string) =>
   generated.has(file) || /(^|\/)node_modules\//.test(file) || file.startsWith(".github/") || /\.d\.[cm]?ts$/.test(file) || file.includes("/fixtures/")
