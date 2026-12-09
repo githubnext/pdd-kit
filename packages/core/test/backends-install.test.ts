@@ -657,13 +657,36 @@ test("a tool that builds in place, whose install record can't be looked up, is n
     assert.equal(await lines(counter), 0, "and nothing was installed");
 });
 
+test("an install record that can't be read, or isn't one an install writes, stops the install before it touches the tool's folder", async t => {
+    const tools = await online(t);
+    const counter = join(tools, "installs");
+    const record = join(tools, ".pdd-kit", "widget", "1.2.3.install.json");
+    const folder = join(tools, "widget", "1.2.3");
+    await mkdir(join(folder, "bin"), { recursive: true });
+    await writeFile(join(folder, "mine"), "someone's\n");
+    const written = (fields: object) => `${JSON.stringify({ tool: "widget", version: "1.2.3", owned: true, finished: null, ...fields })}\n`;
+    for (const text of [undefined, "{", written({ version: "1.2.4" }), written({ owned: "yes" }), written({ finished: "not a time" })]) {
+        await rm(record, { recursive: true, force: true });
+        if (text === undefined) await mkdir(record, { recursive: true });
+        else await writeFile(record, text);
+        await assert.rejects(pinnedToolHome(widget(tools, counter, false, "now"), signal()), (error: unknown) => {
+            assert.ok(error instanceof ToolInstallStop, String(text));
+            assert.match(error.message, /^widget 1\.2\.3 isn't installed: its install record .*1\.2\.3\.install\.json can't be read or holds what no PDD Kit install writes, so this install can't tell whether .*1\.2\.3 is PDD Kit's, and it stopped\. Remove that file, and the folder too if PDD Kit made it, then run this again\.$/);
+            return true;
+        });
+    }
+    assert.equal(await readFile(join(folder, "mine"), "utf8"), "someone's\n", "the folder is as it was");
+    assert.equal(await lines(counter), 0, "and nothing ran");
+});
+
 test("on Windows, an install that can't read the record of an earlier install's job, or finds what no install writes there, stops before it runs anything", { skip: process.platform === "win32" ? false : "the job record is Windows'" }, async t => {
     const tools = await online(t);
     const counter = join(tools, "installs");
     const record = join(tools, ".pdd-kit", "widget", "1.2.3.job");
     await mkdir(record, { recursive: true });
-    // A folder where the record goes, then text no install writes, a session no Windows has, and a job of another name.
-    const texts = ["not a record\n", `4294967296 ${jobName()}\n`, "1 Local\\someone-elses-job\n"];
+    // A folder where the record goes, then text no install writes, a session no Windows has, a job of another name,
+    // blank text, and a record with no newline.
+    const texts = ["not a record\n", `4294967296 ${jobName()}\n`, "1 Local\\someone-elses-job\n", " \n", `1 ${jobName()}`];
     for (const kind of ["a folder", ...texts]) {
         if (kind !== "a folder") {
             await rm(record, { recursive: true, force: true });

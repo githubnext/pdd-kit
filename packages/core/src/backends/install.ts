@@ -240,10 +240,15 @@ export async function pinnedToolHome(tool: PinnedTool, signal: AbortSignal): Pro
       installed = true;
       return dir;
     }
+    // A record that can't be read says nothing of whose the folder is, or whether its install finished: nothing is
+    // touched.
+    const record = tool.relocatable ? "none" : await installRecord(tool);
+    if (record === "unknown") {
+      throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed: its install record ${installRecordPath(tool)} can't be read or holds what no PDD Kit install writes, so this install can't tell whether ${dir} is PDD Kit's, and it stopped. Remove that file, and the folder too if PDD Kit made it, then run this again.`);
+    }
     target = tool.relocatable ? `${dir}.installing-${randomBytes(6).toString("hex")}` : dir;
     let fresh = (await mkdir(target, { recursive: true })) !== undefined;
-    const record = tool.relocatable ? undefined : await installRecord(tool);
-    if (!fresh && record?.owned && !record.finished) {
+    if (!fresh && record !== "none" && record.owned && !record.finished) {
       // A pdd-kit install of it that stopped before it finished, now gone: this one starts again from an empty folder.
       // The old one is renamed away whole first, so no one finds it part removed, and without its record.
       const away = `${target}.unfinished-${randomBytes(6).toString("hex")}`;
@@ -256,7 +261,7 @@ export async function pinnedToolHome(tool: PinnedTool, signal: AbortSignal): Pro
     // keeps the repaired tool, and marks it anew. A folder that was there before without either may hold someone's own
     // files, and stays unmarked.
     const mark = join(target, toolMark);
-    const owned = fresh || await isToolMark(mark, tool) || record?.owned === true;
+    const owned = fresh || await isToolMark(mark, tool) || (record !== "none" && record.owned);
     if (!fresh && owned) await rm(mark, { force: true });
     // A tool that builds in place is unfinished from here until its install passes its check again.
     if (!tool.relocatable) await writeInstallRecord(tool, owned, false);
@@ -325,14 +330,26 @@ const recordsFolder = (tool: Pick<PinnedTool, "tool">) => join(toolsHome(), ".pd
  */
 const installRecordPath = (tool: Pick<PinnedTool, "tool" | "version">) => join(recordsFolder(tool), `${tool.version}.install.json`);
 
-/** The install record of `tool`; undefined when there is none naming it. */
-async function installRecord(tool: PinnedTool): Promise<{ owned: boolean; finished: boolean } | undefined> {
+/**
+ * The install record of `tool`, as an install writes it: `"none"` when there is no record, and `"unknown"` when it
+ * can't be read, or holds anything else, another tool's or version's included.
+ */
+async function installRecord(tool: PinnedTool): Promise<"none" | "unknown" | { owned: boolean; finished: boolean }> {
+  let text: string;
   try {
-    const record = JSON.parse(await readFile(installRecordPath(tool), "utf8")) as { tool?: unknown; version?: unknown; owned?: unknown; finished?: unknown };
-    return record.tool === tool.tool && record.version === tool.version ? { owned: record.owned === true, finished: typeof record.finished === "string" } : undefined;
-  } catch {
-    return undefined;
+    text = await readFile(installRecordPath(tool), "utf8");
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? "none" : "unknown";
   }
+  let record: { tool?: unknown; version?: unknown; owned?: unknown; finished?: unknown };
+  try {
+    record = JSON.parse(text) as typeof record;
+  } catch {
+    return "unknown";
+  }
+  const finished = record.finished === null || (typeof record.finished === "string" && !Number.isNaN(Date.parse(record.finished)));
+  if (record.tool !== tool.tool || record.version !== tool.version || typeof record.owned !== "boolean" || !finished) return "unknown";
+  return { owned: record.owned, finished: record.finished !== null };
 }
 
 /** Writes the install record of `tool`, whole: it is written beside its place and renamed into it. */
@@ -368,11 +385,10 @@ async function replaceFile(from: string, to: string): Promise<void> {
 async function usable(tool: PinnedTool, dir: string, signal: AbortSignal): Promise<boolean> {
   if (!await tool.installed(dir, signal)) return false;
   if (tool.relocatable) return true;
-  // Only a record that isn't there says no install of this PDD Kit touched the folder; one that can't be looked up
-  // says nothing, and the folder isn't taken.
-  const record = await lstat(installRecordPath(tool)).then(() => "there", (error: NodeJS.ErrnoException) => (error.code === "ENOENT" ? "none" : "unknown"));
-  if (record !== "there") return record === "none";
-  return (await installRecord(tool))?.finished === true;
+  // Only a record that isn't there says no install of this PDD Kit touched the folder; one that can't be read says
+  // nothing, and the folder isn't taken.
+  const record = await installRecord(tool);
+  return record === "none" || (record !== "unknown" && record.finished);
 }
 
 /** How often an install waiting for the lock tries it again, and looks whether the tool was installed meanwhile. */
@@ -463,13 +479,14 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
   const recordedJob = async (): Promise<"none" | "unknown" | { session: number; name: string }> => {
     let text: string;
     try {
-      text = (await readFile(jobRecord, "utf8")).trim();
+      text = await readFile(jobRecord, "utf8");
     } catch (error) {
       return (error as NodeJS.ErrnoException).code === "ENOENT" ? "none" : "unknown";
     }
     if (text === "") return "none";
-    // Only what an install writes: a session number Windows can have, and a job name of the form this install makes.
-    const [, number, name] = /^(0|[1-9]\d{0,9}) (Local\\pdd-kit-install-[0-9a-f]+-[0-9a-f]+-[0-9a-f]{16})$/.exec(text) ?? [];
+    // Only what an install writes, byte for byte: a session number Windows can have, a job name of the form this
+    // install makes, and a newline.
+    const [, number, name] = /^(0|[1-9]\d{0,9}) (Local\\pdd-kit-install-[0-9a-f]+-[0-9a-f]+-[0-9a-f]{16})\n$/.exec(text) ?? [];
     return number === undefined || name === undefined || Number(number) > 0xffff_ffff ? "unknown" : { session: Number(number), name };
   };
   // Windows: the recorded job, which an install holds open while it waits, so that it isn't ended if its install is
