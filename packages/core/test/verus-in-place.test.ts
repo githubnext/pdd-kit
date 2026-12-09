@@ -740,6 +740,9 @@ test("a unit's crate is the nearest folder above its first .rs file with a [pack
         await symlink(join(dir, "kept-source"), join(linked, "src"));
         await symlink(linked, join(dir, "linked"));
         assert.equal(crateFolder({ files: ["linked/src/lib.rs"] }, dir), "linked");
+        // A link to a folder elsewhere that isn't made yet: a file a plan will create under it lands there, not here.
+        await symlink(join(linked, "not-made-yet"), join(dir, "dangling"));
+        assert.throws(() => commandCrate({ files: ["dangling/src/planned.rs"] }, dir), /dangling\/src\/planned\.rs is outside the project/);
         assert.throws(() => commandCrate({ files: ["linked/src/lib.rs"] }, dir), { message: `linked/src/lib.rs is in the crate linked, which leads outside the project at ${dir} through a link, so its commands don't run there: run this in the project's folder, or name a file of a crate inside it` });
     }
     if (process.platform === "win32") {

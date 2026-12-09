@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -19,15 +19,26 @@ const inside = (top: string, path: string) => {
   return from !== ".." && !from.startsWith(`..${sep}`) && !isAbsolute(from);
 };
 
+/** Whether there is nothing at `path`, not even a link: only then is it a name a plan may create. */
+const nothingAt = (path: string) => {
+  try {
+    lstatSync(path);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT";
+  }
+};
+
 /**
  * `path`, absolute, with its folders' links resolved, as far as it exists: a file a plan will create, or a folder not made
  * yet, keeps the rest of its name. macOS's /tmp and /var are links, and the working folder Node reads is the resolved one.
- * Undefined when not even its root can be resolved, such as a drive Windows doesn't have, or a folder it may not read.
+ * Undefined when what is there can't be resolved: a link to nothing, a drive Windows doesn't have, or a folder it may not
+ * read. A link to nothing yet isn't a folder a plan will create, since what it makes there lands where the link points.
  */
 const realPath = (path: string): string | undefined => {
   const rest: string[] = [];
   let at = path;
-  while (!existsSync(at) && dirname(at) !== at) {
+  while (nothingAt(at) && dirname(at) !== at) {
     rest.unshift(basename(at));
     at = dirname(at);
   }
