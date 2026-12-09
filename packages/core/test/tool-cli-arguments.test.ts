@@ -312,6 +312,18 @@ test("mutate refuses the backend's own check when its folder leaves the project'
   }
 });
 
+// A relative link is copied as it is, so it can stay inside the snapshot and still lead out of a tree copied from it:
+// here `crate` leads to the snapshot's src from a tree, never to the tree's own.
+test("mutate refuses the backend's own check when its folder leads out of the tree it runs in, though not out of the snapshot", async t => {
+  const dir = await folder(t);
+  const project = join(dir, "project");
+  await mkdir(join(project, "src"), { recursive: true });
+  await writeFile(join(project, "src", "lib.rs"), "pub fn f(x: u32) -> u32 { x + 1 }\n");
+  await symlink(join("..", "snapshot", "src"), join(project, "crate"));
+  await assert.rejects(mutateWith({ line: "cd ./crate && grep -qF 'x + 1' lib.rs", cwd: "crate" }, "--kind", "code", "--root", project, "--work", join(dir, "work"), "--out", join(dir, "out.json"), "src/lib.rs"),
+    /crate, which isn't a folder inside the project's copy/);
+});
+
 test("mutate runs the backend's own check in its folder of the copy, so each mutant is what the check reads", async t => {
   const dir = await folder(t);
   const project = join(dir, "project");

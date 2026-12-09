@@ -83,6 +83,9 @@ async function freshTree(snapshot: string, tree: string): Promise<void> {
     await cp(snapshot, tree, { recursive: true, verbatimSymlinks: true });
 }
 
+/** Why mutate refuses a backend's own check whose folder, `cwd`, isn't one of the copy it checks. */
+const outsideCopy = (cwd: string) => `the backend's own check runs in ${cwd}, which isn't a folder inside the project's copy, so it would check files mutate never changed: pass --check with a command of your own.`;
+
 /** What mutate makes in --work, each removed and made again: the project must never be among them. */
 const madeInWork = /^(snapshot|tree-\d+|tmp-\d+|cargo-\d+|cache)$/;
 
@@ -385,9 +388,16 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         /** The check as the report and its cache key read it: the command given, or the backend's own line. */
         const check = given ?? own!.line;
         /** How the check runs in a tree: the backend's own line in sh from the tree's root, or the given command in --cwd. */
-        const runCheck = (tree: string, options: Omit<Parameters<typeof runProcess>[1], "cwd">) => ownArgv === undefined
-            ? runProcess(shell(given!), { ...options, cwd: join(tree, within) })
-            : runProcess(ownArgv, { ...options, cwd: tree });
+        const runCheck = async (tree: string, options: Omit<Parameters<typeof runProcess>[1], "cwd">) => {
+            if (ownArgv === undefined) return await runProcess(shell(given!), { ...options, cwd: join(tree, within) });
+            // The folder its cd enters is checked in this very tree, just before it runs: a link that stays inside the
+            // snapshot can lead out of a tree copied from it.
+            if (own!.cwd !== undefined) {
+                const real = await realpath(resolve(tree, own!.cwd)).catch(() => undefined);
+                if (real === undefined || !inside(await realpath(tree), real)) throw new Error(outsideCopy(own!.cwd));
+            }
+            return await runProcess(ownArgv, { ...options, cwd: tree });
+        };
         const texts = new Map<string, string>();
         const all: (Mutant & { file: string })[] = [];
         for (const file of relativeFiles) {
@@ -413,7 +423,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             const folder = resolve(snapshot, own.cwd);
             const real = await realpath(folder).catch(() => folder);
             if (isAbsolute(own.cwd) || !inside(snapshot, folder) || !inside(await realpath(snapshot), real)) {
-                throw new Error(`the backend's own check runs in ${own.cwd}, which isn't a folder inside the project's copy, so it would check files mutate never changed: pass --check with a command of your own.`);
+                throw new Error(outsideCopy(own.cwd));
             }
         }
         const within = optionValue(args, "--cwd") ?? ".";
