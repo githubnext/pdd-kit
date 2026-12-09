@@ -15,6 +15,7 @@ use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
 use crate::language::PddLang;
+use paging::{page, page_size};
 
 #[napi(object)]
 pub struct AstGrepOptions {
@@ -161,7 +162,7 @@ fn search(options: AstGrepOptions, aborted: Arc<AtomicBool>) -> Result<AstGrepRe
     if options.paths.is_empty() {
         return Err(Error::from_reason("paths must not be empty"));
     }
-    let limit = options.limit.unwrap_or(50).max(1) as usize;
+    let limit = page_size(options.limit);
     let offset = options.offset.unwrap_or(0) as usize;
     let roots = options.roots.as_deref().map(real_roots);
     let (candidates, mut parse_errors) = collect_candidates(&options.paths, roots.as_deref(), &control)?;
@@ -247,10 +248,7 @@ fn search(options: AstGrepOptions, aborted: Arc<AtomicBool>) -> Result<AstGrepRe
         .enumerate()
         .filter(|(index, found)| *index == 0 || all_matches[index - 1].path != found.path)
         .count();
-    let start = offset.min(total_matches);
-    let end = start.saturating_add(limit).min(total_matches);
-    let limit_reached = end < total_matches;
-    let matches = all_matches.into_iter().skip(start).take(limit).collect();
+    let (matches, limit_reached) = page(all_matches, offset, limit);
 
     Ok(AstGrepResult {
         matches,
@@ -260,6 +258,58 @@ fn search(options: AstGrepOptions, aborted: Arc<AtomicBool>) -> Result<AstGrepRe
         total_matches: total_matches as u32,
         files_with_matches: files_with_matches as u32,
     })
+}
+
+/// How `search` pages its ordered matches: these functions are proved by Verus.
+mod paging {
+    use vstd::prelude::*;
+
+    verus! {
+
+    /// Where a page of `total` matches starts: at `offset`, or at the end when `offset` is past it.
+    pub open spec fn page_start(total: nat, offset: nat) -> nat {
+        if offset <= total { offset } else { total }
+    }
+
+    /// Where a page of `limit` matches out of `total` that starts at `page_start` ends: `limit` past its start, or at the
+    /// end when fewer matches remain.
+    pub open spec fn page_end(total: nat, offset: nat, limit: nat) -> nat {
+        if page_start(total, offset) + limit <= total { page_start(total, offset) + limit } else { total }
+    }
+
+    /// The most matches one page holds: the caller's `limit`, 50 when it sets none, and never fewer than 1.
+    pub(super) fn page_size(limit: Option<u32>) -> (r: usize)
+        ensures
+            // A page holds at least one match, and 50 when the caller sets no limit.
+            r >= 1,
+            limit is None ==> r == 50,
+            limit matches Some(n) ==> r == (if n == 0 { 1 } else { n as int }),
+    {
+        limit.unwrap_or(50).max(1) as usize
+    }
+
+    /// The page of `all` that starts at `offset` and holds at most `limit` of it, and whether any of `all` remains after
+    /// the page. `all` is read as the sequence of every match, in order.
+    pub(super) fn page<T>(all: Vec<T>, offset: usize, limit: usize) -> (r: (Vec<T>, bool))
+        ensures
+            // A page is the run of the ordered matches that starts at `offset`, at most `limit` long.
+            r.0@ == all@.subrange(
+                page_start(all@.len(), offset as nat) as int,
+                page_end(all@.len(), offset as nat, limit as nat) as int,
+            ),
+            r.0@.len() <= limit,
+            // `limitReached` is true exactly when matches remain after the page.
+            r.1 == (page_end(all@.len(), offset as nat, limit as nat) < all@.len()),
+    {
+        let total = all.len();
+        let start = offset.min(total);
+        let end = start.saturating_add(limit).min(total);
+        let limit_reached = end < total;
+        let matches = all.into_iter().skip(start).take(limit).collect();
+        (matches, limit_reached)
+    }
+
+    } // verus!
 }
 
 fn normalize_patterns(patterns: Vec<String>) -> Result<Vec<String>> {

@@ -10,6 +10,7 @@ crate-type = ["cdylib"]
 name = "pdd_kit_natives"
 
 [dependencies]
+vstd = "=0.0.0-2026-11-29-0413"
 ast-grep-core = "=0.51.3"
 tree-sitter-language = "0.1.9"
 dunce = "1.0.5"
@@ -88,3 +89,9 @@ tempfile = "3"
 [build-dependencies]
 napi-build = "2"
 cc = "1"
+
+[package.metadata.verus]
+verify = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_only)', 'cfg(verus_keep_ghost)', 'cfg(pdd_refute, values(any()))'] }
