@@ -208,7 +208,9 @@ const readerUnread: GuardRule = {
     if (!isCalled(node)) return [hit(node, "a reader used as a value")];
     const call = node.getParent()!;
     const through = call.getParent();
-    const intoRecords = Node.isCallExpression(through) && through.getArguments()[0] === call && named(through.getExpression()).some(target => declaredIn(target, isLedgerDoor, ["records"]));
+    // The handoff counts only when the callee is surely the ledger's records: one member, never a key that may reach several.
+    const targets = Node.isCallExpression(through) && through.getArguments()[0] === call ? named(through.getExpression()) : [];
+    const intoRecords = targets.length === 1 && declaredIn(targets[0], isLedgerDoor, ["records"]);
     return intoRecords ? [] : [hit(call, "its unread doesn't go straight to the ledger")];
   })),
 };
@@ -325,6 +327,7 @@ test("TV-3 finds a reader's result that doesn't go straight to the ledger, and s
       "  const files = ledger.records(read(text), \"a.d\", lines);",
       "  const more = ledger.records(readers.readDepfile(text), \"b.d\", lines);",
       "  const keyed = ledger[\"records\"](readers[\"readDepfile\"](text), \"c.d\", lines);",
+      "  const opaque = ledger[\"records\" as keyof TrustLedger](read(text) as never, \"d.d\", lines);",
       "  const kept = read(text);",
       "  for (const line of kept.unread) lines.push(ledger.unread(line));",
       "  const reader = readers.readDepfile;",
@@ -335,11 +338,11 @@ test("TV-3 finds a reader's result that doesn't go straight to the ledger, and s
       "  lines.push(...(readers as Record<string, (text: string) => { records: string[] }>)[which]!(text).records);",
       "  const dynamic = (readers as typeof readers)[which as \"readDepfile\"];",
       "  if (isRule(text) || [text].some(isRule)) lines.push(text);",
-      "  lines.push(...read(text).records, ...readers[\"readDepfile\"](text).records, ...files, ...more, ...keyed, ...reader(text).records, ...taken(text).records, ...quoted(text).records, ...computed(text).records, ...dynamic(text).records);",
+      "  lines.push(...read(text).records, ...readers[\"readDepfile\"](text).records, ...files, ...more, ...keyed, ...reader(text).records, ...taken(text).records, ...quoted(text).records, ...computed(text).records, ...dynamic(text).records, String(opaque));",
       "  return lines;",
       "}",
     ].join("\n"),
-  }, 8);
+  }, 9);
 });
 
 test("TV-4 finds obligations enumerated, or none declared, outside the named obligation sources, through any binding", () => {
