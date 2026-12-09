@@ -1612,6 +1612,19 @@ test("the advice to retire an earlier trust-check.mjs fills in the repository's 
   assert.ok((await say({ "backend/Cargo.toml": verusCrate }, false)).includes(`${step("CRATE", "CRATE")} and check that it passes;`), "outside a git repository, none is known");
 });
 
+test("the advice to retire an earlier trust-check.mjs keeps CRATE when a crate folder git lists isn't UTF-8, rather than name only the others", { skip: process.platform === "linux" ? false : "only Linux keeps a file name's bytes whatever they are" }, async t => {
+  const verusCrate = "[package]\nname = \"c\"\n\n[package.metadata.verus]\nverify = true\n";
+  const dir = await project(t, { ".github/pdd-kit/trust-check.mjs": retiredCheck(), "core/Cargo.toml": verusCrate });
+  // The folder "c\xff": a name Linux keeps as its bytes, which git lists as they are and UTF-8 can't decode.
+  const odd = Buffer.concat([Buffer.from(`${dir}/`), Buffer.from([0x63, 0xff])]);
+  await mkdir(odd);
+  await writeFile(Buffer.concat([odd, Buffer.from("/Cargo.toml")]), verusCrate);
+  execFileSync("git", ["init", "-q", dir]);
+  execFileSync("git", ["-C", dir, "add", "-A"]);
+  const out = (await writeGate(dir, "verus", "--check")).out;
+  assert.ok(out.includes("change your CI's Verus step from `node .github/pdd-kit/trust-check.mjs --crate CRATE` to `node .github/pdd-kit/trust-gate.mjs verus --crate CRATE` and check that it passes;"), out);
+});
+
 test("a trust-check.mjs pdd-kit didn't write is the project's own: writing the gate leaves it, doesn't name it, and doesn't add Verus for it", async t => {
   for (const text of ["// our own release check\nconsole.log(1);\n", retiredCheck().replace("process.exitCode = await checkTrust", "process.exitCode = await ourCheck"), `// a note\n${retiredCheck()}`]) {
     const dir = await project(t, { ".github/pdd-kit/trust-check.mjs": text });

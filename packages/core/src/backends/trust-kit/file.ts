@@ -259,7 +259,8 @@ function verusCrates(folder: string): string[] {
   const top = folder.split(sep).join("/").endsWith(trustGateFolder) ? resolve(folder, "..", "..") : resolve(folder);
   const git = programOnPath("git");
   if (git === undefined) return [];
-  const listed = spawnSync(git, ["-C", top, "ls-files", "-z", "--", "Cargo.toml", "*/Cargo.toml"], { encoding: "utf8", env: { ...process.env, LC_ALL: "C" } });
+  // Read as the bytes git printed, so a name that isn't UTF-8 is unread rather than changed in the decoding.
+  const listed = spawnSync(git, ["-C", top, "ls-files", "-z", "--", "Cargo.toml", "*/Cargo.toml"], { env: { ...process.env, LC_ALL: "C" } });
   const read = listed.status === 0 ? readNulList(listed.stdout) : undefined;
   if (read === undefined || read.unread.length) return [];
   return read.records
