@@ -88,7 +88,7 @@ const stdinErrorListener = (call: Node, child: string) => {
 const unguardedStdin: GuardRule = {
   id: "HT-4",
   why: "a test that writes to a child's stdin listens for the pipe's 'error', so a child that has already exited can't crash the test with EPIPE",
-  fix: "add child.stdin.on(\"error\", …) before writing, or hand the input with spawn's input option or execFile's input",
+  fix: "add child.stdin.on(\"error\", …) before the write, in its function or one around it, or hand the input to spawnSync or execFileSync as their input option",
   find: project => project.getSourceFiles().flatMap(file => file.getDescendantsOfKind(SyntaxKind.CallExpression).filter(call => {
     const callee = call.getExpression();
     if (!Node.isPropertyAccessExpression(callee) || !["write", "end"].includes(callee.getName())) return false;
@@ -96,8 +96,13 @@ const unguardedStdin: GuardRule = {
     const stdin = callee.getExpression();
     if (!Node.isPropertyAccessExpression(stdin) || stdin.getName() !== "stdin") return false;
     const child = stdin.getExpression().getText();
-    const scope = call.getFirstAncestor(node => Node.isFunctionLikeDeclaration(node)) ?? file;
-    return !scope.getDescendantsOfKind(SyntaxKind.CallExpression).some(listener => listener.getStart() < call.getStart() && stdinErrorListener(listener, child));
+    const enclosing = call.getAncestors();
+    // A listener counts when it is added before the write in the write's own function or one around it, so it runs
+    // first: one inside another callback, such as a test's after(), runs whenever that callback does.
+    return !file.getDescendantsOfKind(SyntaxKind.CallExpression).some(listener => {
+      const where = listener.getFirstAncestor(node => Node.isFunctionLikeDeclaration(node));
+      return listener.getStart() < call.getStart() && (!where || enclosing.includes(where)) && stdinErrorListener(listener, child);
+    });
   }).map(call => hit(call))),
 };
 
@@ -130,7 +135,7 @@ test("HT-2 finds an assertion on a wall-clock difference, inline, through a vari
   }, 3);
 });
 
-test("HT-4 finds a stdin write with no 'error' listener added before it on that child, a late, commented or other child's listener included, and not one with a listener or a bare end()", () => {
+test("HT-4 finds a stdin write with no 'error' listener added before it on that child, a late, commented, cleanup-time or other child's listener included, and not one with a listener around it or a bare end()", () => {
   plantedViolation(unguardedStdin, {
     "tests/stdin.test.ts": [
       'import { spawn } from "node:child_process";',
@@ -140,6 +145,8 @@ test("HT-4 finds a stdin write with no 'error' listener added before it on that 
       'function late() { const child = spawn("cat"); child.stdin.write("x"); child.stdin.on("error", () => {}); }',
       'function commented() { const child = spawn("cat"); // child.stdin.on("error", () => {})\n child.stdin.write("x"); }',
       'function another() { const child = spawn("cat"); const other = spawn("cat"); other.stdin.on("error", () => {}); child.stdin.write("x"); }',
+      'function cleanup(after: (fn: () => void) => void) { const child = spawn("cat"); after(() => child.stdin.on("error", () => {})); child.stdin.write("x"); }',
+      'function nested() { const child = spawn("cat"); child.stdin.on("error", () => {}); child.on("spawn", () => child.stdin.write("x")); }',
     ].join("\n"),
-  }, 5);
+  }, 6);
 });
