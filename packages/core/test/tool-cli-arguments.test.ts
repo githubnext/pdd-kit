@@ -322,6 +322,10 @@ test("the TLA+ check gives each TLC run a java.io.tmpdir of its own, even with c
     "echo 'Model checking completed. No error has been found.'",
     "",
   ].join("\n"), { mode: 0o755 });
+  // macOS's mktemp, given -d and no template, makes its folder in the user's own temporary folder and ignores TMPDIR.
+  const userTemp = join(dir, "user-temp");
+  await mkdir(userTemp);
+  await writeFile(join(bin, "mktemp"), ["#!/bin/sh", `if [ "$*" = -d ]; then exec /usr/bin/mktemp -d ${JSON.stringify(`${userTemp}/tmp.XXXXXXXXXX`)}; fi`, 'exec /usr/bin/mktemp "$@"', ""].join("\n"), { mode: 0o755 });
   const { code, out } = await tool("tla", "knowledge", "models/tla/Lock/Lock.tla");
   assert.equal(code, 0, out);
   const start = out.indexOf("check `") + "check `".length;

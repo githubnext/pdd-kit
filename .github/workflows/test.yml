@@ -731,7 +731,7 @@ jobs:
           sh -c 'set -u
           jar="${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/tla2tools/1.7.4/tla2tools.jar"
           [ -f "$jar" ] || { echo "No tla2tools.jar 1.7.4 at $jar: run the TLA+ backend'\''s install command first." >&2; exit 1; }
-          made=$(mktemp -d) || { echo "No scratch folder could be made for TLC, so it didn'\''t run." >&2; exit 1; }
+          made=$(mktemp -d "${TMPDIR:-/tmp}/pdd-kit-tlc.XXXXXX") || { echo "No scratch folder could be made for TLC, so it didn'\''t run." >&2; exit 1; }
           trap '\''rm -rf "$made"'\'' EXIT
           meta=$(CDPATH= cd -P -- "$made" && pwd -P) && [ -d "$meta" ] || { echo "No scratch folder could be made for TLC, so it didn'\''t run." >&2; exit 1; }
           status=0

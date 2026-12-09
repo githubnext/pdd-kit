@@ -1,8 +1,9 @@
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { runProcess, shellQuote } from "../../workflows/lib/processes.ts";
+import { realPathAsStored } from "../../workflows/lib/repository-paths.ts";
 import type { Command } from "../types.ts";
 import { tlcConfigGapsAwk } from "./config.ts";
 import { tlaJar, tlaJarInShell, tlaToolsPin, verifiedDownload } from "./pins.ts";
@@ -32,7 +33,7 @@ export async function runTlc(spec: string, options: { cwd: string; signal: Abort
   const made = await mkdtemp(join(resolve(tmpdir()), "pdd-kit-tlc-"));
   try {
     // Absolute and physical, as TLC runs in `cwd`; the folder mkdtemp made is removed whatever happens after.
-    const meta = await realpath(made);
+    const meta = realPathAsStored(made);
     const argv = ["java", ...javaOptions, `-Djava.io.tmpdir=${meta}`, "-cp", options.jar ?? tlaJar(), "tlc2.TLC", "-cleanup", "-metadir", join(meta, "states"), ...options.config === undefined ? [] : ["-config", options.config], ...options.args ?? [], spec];
     const result = await runProcess(argv, { cwd: options.cwd, signal: options.signal, ...options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs } });
     return {
@@ -81,8 +82,9 @@ export function tlcOverConfigs(configs: string, strict: boolean): Command {
       "set -u",
       ...jarPresent,
       // The scratch folder must exist, and its path is made absolute and physical, with no CDPATH: TLC runs from the
-      // configuration's folder. Its removal is armed with the name mktemp gave, before anything else can fail.
-      `made=$(mktemp -d) || { echo "No scratch folder could be made for TLC, so it didn't run." >&2; exit 1; }`,
+      // configuration's folder. Its removal is armed with the name mktemp gave, before anything else can fail. The template
+      // names TMPDIR itself, as macOS's mktemp -d with none ignores it.
+      `made=$(mktemp -d "\${TMPDIR:-/tmp}/pdd-kit-tlc.XXXXXX") || { echo "No scratch folder could be made for TLC, so it didn't run." >&2; exit 1; }`,
       'trap \'rm -rf "$made"\' EXIT',
       `meta=$(CDPATH= cd -P -- "$made" && pwd -P) && [ -d "$meta" ] || { echo "No scratch folder could be made for TLC, so it didn't run." >&2; exit 1; }`,
       "status=0",
@@ -131,7 +133,7 @@ export const tlaReady: Command = {
     "set -eu",
     "java -version",
     ...jarPresent,
-    'made=$(mktemp -d)',
+    'made=$(mktemp -d "${TMPDIR:-/tmp}/pdd-kit-tlc.XXXXXX")',
     'trap \'rm -rf "$made"\' EXIT',
     'd=$(CDPATH= cd -P -- "$made" && pwd -P)',
     `printf '%s' ${shellQuote(smokeSpec)} > "$d/Smoke.tla"`,
