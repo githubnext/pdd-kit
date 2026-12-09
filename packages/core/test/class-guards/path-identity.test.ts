@@ -50,21 +50,27 @@ test("PI-2 finds containment decided on a path's first characters", () => {
   }, 5);
 });
 
-test("PI-3 finds collections of files keyed by plain strings where checks count them", () => {
+test("PI-3 finds collections of files keyed by anything but one spelling per file, where checks count them", () => {
   plantedViolation(PI3, {
     "src/backends/planted.ts": [
+      `type RealPath = string & { readonly pathIdentity: "real" };`,
       `type RepoPath = string & { readonly pathIdentity: "repository" };`,
-      `export function f(inputs: string[], specFiles: ReadonlySet<string>, keyed: Set<RepoPath>) {`,
+      `type LexicalPath = string & { readonly pathIdentity: "lexical" };`,
+      `type Named = string & { readonly named: true };`,
+      `export function f(inputs: string[], specFiles: ReadonlySet<string>, keyed: Set<RepoPath>, writtenPaths: Set<LexicalPath>) {`,
       `  const seenPaths = new Set<string>();`,
       `  const byFile = new Map<string, number>();`,
+      `  const asWrittenFiles = new Set<LexicalPath>();`,
+      `  const namedFiles = new Map<Named, number>();`,
       `  const fine = new Set<number>();`,
       `  const names = new Set(inputs);`,
       `  const oneSpelling = new Set<RepoPath>();`,
-      `  return { seenPaths, byFile, fine, names, specFiles, keyed, oneSpelling };`,
+      `  const realFiles = new Map<RealPath, number>();`,
+      `  return { seenPaths, byFile, asWrittenFiles, namedFiles, fine, names, specFiles, keyed, writtenPaths, oneSpelling, realFiles };`,
       `}`,
     ].join("\n"),
     "src/tools/elsewhere.ts": `export const files = new Set<string>();\n`,
-  }, 3);
+  }, 6);
 });
 
 test("PI-4 finds separators split, joined or rewritten outside the door", () => {

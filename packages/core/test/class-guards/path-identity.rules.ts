@@ -141,12 +141,22 @@ export const PI2: GuardRule = {
   },
 };
 
-/** Whether `type` is a Set, ReadonlySet, Map or ReadonlyMap keyed by plain `string`, not by a branded path. */
-function keyedByPlainString(type: Type): boolean {
+/** The spellings that name each file once: a RealPath's and a RepoPath's `pathIdentity`. */
+const oneSpelling = new Set(["real", "repository"]);
+
+/**
+ * Whether `type` is a Set, ReadonlySet, Map or ReadonlyMap keyed by a string that may spell one file many ways: a plain
+ * `string`, a LexicalPath, or any other string type than RealPath and RepoPath. `at` is where the type is read.
+ */
+function keyedBySpelling(type: Type, at: Node): boolean {
   const name = type.getSymbol()?.getName() ?? type.getAliasSymbol()?.getName();
   if (!name || !["Set", "ReadonlySet", "Map", "ReadonlyMap"].includes(name)) return false;
   const [key] = type.getTypeArguments();
-  return key !== undefined && key.isString() && !key.isIntersection();
+  if (key === undefined) return false;
+  if (!key.isIntersection()) return key.isString();
+  if (!key.getIntersectionTypes().some(part => part.isString())) return false;
+  const identity = key.getProperty("pathIdentity")?.getTypeAtLocation(at).getLiteralValue();
+  return typeof identity !== "string" || !oneSpelling.has(identity);
 }
 
 /** The name a collection is stored under: its variable, property, parameter or assignment target. */
@@ -169,9 +179,9 @@ export const PI3: GuardRule = {
       if (!keyedAreas.test(fileOf(file))) continue;
       file.forEachDescendant(node => {
         if (Node.isNewExpression(node) && ["Set", "Map"].includes(node.getExpression().getText())) {
-          if (pathName.test(storedName(node) ?? "") && keyedByPlainString(node.getType())) hits.push(hit(node));
+          if (pathName.test(storedName(node) ?? "") && keyedBySpelling(node.getType(), node)) hits.push(hit(node));
         } else if ((Node.isParameterDeclaration(node) || Node.isPropertyDeclaration(node) || Node.isPropertySignature(node)) && node.getTypeNode() !== undefined) {
-          if (pathName.test(node.getName()) && keyedByPlainString(node.getType())) hits.push(hit(node, `${node.getName()}: ${node.getTypeNode()!.getText()}`));
+          if (pathName.test(node.getName()) && keyedBySpelling(node.getType(), node)) hits.push(hit(node, `${node.getName()}: ${node.getTypeNode()!.getText()}`));
         }
       });
     }
