@@ -18,14 +18,18 @@ import { unzip } from "./image-unpack.mjs";
  * lands where a link leads, so give `<folder>` with its links resolved: on macOS, /var and /tmp are links into
  * /private. `<folder>` is there already, or its parent is, which makes it. The curl it runs is the system's own
  * (/usr/bin, /bin, or Windows' System32), never one PATH names.
+ * With `github`, the URL is a file of a GitHub release only the person's GitHub sign-in can read: it is downloaded with
+ * the signed-in gh, `gh release download`, as pdd-kit's installer downloads pdd-kit itself.
  *
- *   node artifact-install.mjs <url> <sha256> <into> <folder>
+ *   node artifact-install.mjs <url> <sha256> <into> <folder> [github]
  */
-const [url, sha256, into, folder] = process.argv.slice(2);
+const [url, sha256, into, folder, signIn] = process.argv.slice(2);
+/** The release of a GitHub release file's URL: its repository, tag and file. */
+const release = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/releases\/download\/([^/]+)\/([^/]+)$/.exec(url ?? "");
 // `into` is a folder inside `<folder>`: relative, with no `..` part.
 const inside = (path) => !/^[\\/]|^[A-Za-z]:|\\/.test(path) && path.split("/").every(part => part !== "" && part !== "..");
-if (!/^(?:https|file):\/\//.test(url ?? "") || !/^[0-9a-f]{64}$/.test(sha256 ?? "") || !inside(into ?? "") || !folder) {
-	process.stderr.write("usage: node artifact-install.mjs <https: or file: url> <sha256> <into, a folder inside folder> <folder>\n");
+if (!/^(?:https|file):\/\//.test(url ?? "") || !/^[0-9a-f]{64}$/.test(sha256 ?? "") || !inside(into ?? "") || !folder || (signIn !== undefined && (signIn !== "github" || release === null))) {
+	process.stderr.write("usage: node artifact-install.mjs <https: or file: url> <sha256> <into, a folder inside folder> <folder> [github, for a GitHub release's file]\n");
 	process.exit(2);
 }
 const name = basename(new URL(url).pathname);
@@ -64,6 +68,25 @@ function downloadWithCurl(zip) {
 	return false;
 }
 
+/** Downloads the release file `url` names into `zip` with the signed-in gh; false, having said why, when it can't. */
+function downloadSignedIn(zip) {
+	const [, repository, tag, file] = release;
+	const signedIn = spawnSync("gh", ["auth", "status"], { stdio: "ignore" });
+	if (signedIn.error !== undefined || signedIn.status !== 0) {
+		process.stderr.write(`${file} is in release ${tag} of ${repository}, which needs your GitHub sign-in, and gh isn't signed in here: sign in with gh auth login, then run this again\n`);
+		return false;
+	}
+	const into = join(work, "release");
+	mkdirSync(into);
+	const gh = spawnSync("gh", ["release", "download", tag, "-R", repository, "-p", file, "-D", into], { stdio: ["ignore", "inherit", "inherit"] });
+	if (gh.error === undefined && gh.status === 0 && existsSync(join(into, file))) {
+		renameSync(join(into, file), zip);
+		return true;
+	}
+	process.stderr.write(`gh couldn't download ${file} from release ${tag} of ${repository}${gh.error === undefined ? ` (exit ${gh.status})` : `: ${gh.error.message}`}, so nothing was installed: check that your GitHub account can read ${repository}\n`);
+	return false;
+}
+
 /**
  * Moves what `from` holds into `to`: a folder `to` holds already, such as another part of the same tool made, gets what
  * `from`'s holds, and anything else `to` holds already is a clash, which it names and stops at.
@@ -90,7 +113,7 @@ function moveInto(from, to) {
 const work = mkdtempSync(join(tmpdir(), "pdd-kit-artifact-"));
 try {
 	const zip = join(work, "artifact.zip");
-	const downloaded = downloadWithCurl(zip);
+	const downloaded = signIn === "github" ? downloadSignedIn(zip) : downloadWithCurl(zip);
 	if (!downloaded) {
 		process.exitCode = 1;
 	} else {
