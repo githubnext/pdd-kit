@@ -62,8 +62,22 @@ const platformsText = (platforms) => platforms.map(platform => /^linux-[^-]+$/.t
  * the `case` patterns of `$system` each runs on, {@link patternsOf}'s for platforms. The message names every build.
  */
 const buildGuardLine = (what, builds, rows = patternsOf(builds)) => `case "$system" in ${rows.length ? `${rows.map(([, patterns]) => patterns).join(" | ")}) ;; ` : ""}*) echo "${what} has no build for this machine ($system), so nothing was installed: pdd-kit installs it on ${platformsText(builds)}" >&2; exit 1 ;; esac`;
-/** {@link systemPatterns}, the rows of the platforms in `platforms` alone, such as those a pin has a build for. */
-const patternsOf = (platforms) => systemPatterns.filter(([platform]) => platforms.includes(platform));
+/**
+ * {@link systemPatterns}, the rows of the platforms in `platforms` alone, such as those a pin has a build for. Windows on
+ * ARM64 runs an x64 build emulated, so where `platforms` has win32-x64 and not win32-arm64, the win32-x64 row takes an
+ * ARM64 Windows too, whether its shell reads the machine as ARM64 or as x86_64 (see buildHere).
+ */
+const patternsOf = (platforms) => systemPatterns.flatMap(([platform, patterns]) => {
+    if (!platforms.includes(platform))
+        return [];
+    const arm64 = systemPatterns.find(([other]) => other === "win32-arm64")[1];
+    return [[platform, platform === "win32-x64" && !platforms.includes("win32-arm64") ? `${arm64} | ${patterns}` : patterns]];
+});
+/**
+ * The one of `platforms`, such as those a pin has a build for, whose build runs on `here`: `here` itself, else on Windows
+ * on ARM64 win32-x64, whose build it runs emulated, as {@link patternsOf}'s rows take it; undefined when none does.
+ */
+const buildHere = (platforms, here = hostPlatform()) => platforms.includes(here) ? here : here === "win32-arm64" && platforms.includes("win32-x64") ? "win32-x64" : undefined;
 
 // unzip.ts
 /**
@@ -5036,6 +5050,9 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
     const buildScripts = [];
     const glue = [];
     let verifiedTargets = 0;
+    /** Targets whose Verus run failed (1 to 125) with no verification result counting an error, as when rustc refuses the code, and targets whose verification failed. */
+    let refusedTargets = 0;
+    let failedTargets = 0;
     const resolved = { sites: [], missing: [], drops: new Set() };
     let complete = true;
     for (const entry of packages) {
@@ -5064,6 +5081,10 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
             problems.push(...account.problems ?? []);
             // The crate must verify: a log Verus wrote before it failed is no account of verified code, and Verus writes none
             // for a crate it refuses before its solver runs.
+            if ((account.errors ?? 0) === 0 && account.exit !== null && account.exit > 0 && account.exit < 126)
+                refusedTargets++;
+            if ((account.errors ?? 0) > 0)
+                failedTargets++;
             if (account.exit !== 0 || (account.errors ?? 0) > 0)
                 problems.push(`NOT VERIFIED ${entry.name} ${flags.join(" ")}: cargo verus verify exits ${account.exit ?? "with no code"}${account.errors === undefined ? "" : ` with ${account.errors} verification error(s)`}${account.items === undefined ? "" : ", so its log accounts for code Verus didn't verify"}: ${lastChars(account.output.trim(), 600)}`);
             if (account.items === undefined)
@@ -5297,6 +5318,7 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
     const ignored = all.filter(item => item.ignored);
     if (ignored.length)
         lines.push(`--- ${ignored.length} item(s) Verus ignores, which verified code can't call without a contract and so need no TRUSTED comment`);
+    const refusal = refusedTargets > 0 && failedTargets === 0 ? { refused: true } : {};
     if (expectFile !== undefined) {
         const expected = await readFile(resolve(expectFile), "utf8").catch(() => undefined);
         if (expected === undefined)
@@ -5309,7 +5331,8 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
                 compared[compared.length - 1] = `trust account: DIFFERS from ${expectFile}`;
             lines.push(...compared);
         }
-        return { lines, matches: lines.at(-1) === trustMatches(expectFile) };
+        const matches = lines.at(-1) === trustMatches(expectFile);
+        return { lines, matches, ...matches ? {} : refusal };
     }
     // A file Verus places an item in, under the project but outside the crate's folder (a #[path] module), is read too.
     const known = new Set(sources.map(source => source.path));
@@ -5338,11 +5361,32 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
     lines.push(`--- every assumption and where its reason is written${files === undefined ? "" : `, for the files ${files.join(", ")}`}`, ...justified.lines);
     const ok = complete && !problems.length && !unread.length && justified.missing === 0 && justified.stray === 0;
     lines.push(ok ? trustJustified : `trust account: NOT JUSTIFIED${complete ? "" : " (a VIR log couldn't be read)"}`);
-    return { lines, matches: ok };
+    return { lines, matches: ok, ...ok ? {} : refusal };
 }
 /** Runs a command the way the committed script does, with Node's own `spawn`. */
 const spawnCommand = (argv, options) => new Promise(done => {
-    const child = spawn(argv[0], argv.slice(1), { cwd: options.cwd, env: options.clean ? { ...options.env } : { ...process.env, ...options.env }, stdio: ["ignore", "pipe", "pipe"] });
+    const env = options.clean ? { ...options.env } : { ...process.env, ...options.env };
+    // On Windows Node looks for a program named by its bare name in the folder it runs in before PATH, and so does what that
+    // program starts by name unless NoDefaultCurrentDirectoryInExePath is set: there the program is found here, in the
+    // command's own PATH folders that name their drive or share (never an empty or relative entry, which names the folder
+    // the runner is in), and the variable is set.
+    const windows = process.platform === "win32";
+    const pathName = Object.keys(env).filter(name => name.toUpperCase() === "PATH").sort()[0];
+    const folders = (pathName === undefined ? "" : env[pathName] ?? "").split(";").filter(folder => /^([A-Za-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)/.test(folder));
+    // The extensions as onPath reads them from the whole environment: PATHEXT by whichever spelling comes first.
+    const extensions = Object.keys(env).find(name => name.toUpperCase() === "PATHEXT");
+    const program = !windows || /[\\/:]/.test(argv[0]) ? argv[0] : folders.length ? onPath(argv[0], { PATH: folders.join(";"), PATHEXT: extensions === undefined ? undefined : env[extensions] }, "win32") : undefined;
+    if (program === undefined) {
+        const missing = `${argv[0]} isn't on the command's PATH, so it wasn't started`;
+        return done({ exit_code: null, stdout: "", stderr: missing, timed_out: false, error: missing });
+    }
+    if (windows) {
+        for (const name of Object.keys(env))
+            if (name.toUpperCase() === "NODEFAULTCURRENTDIRECTORYINEXEPATH")
+                delete env[name];
+        env.NoDefaultCurrentDirectoryInExePath = "1";
+    }
+    const child = spawn(program, argv.slice(1), { cwd: options.cwd, env, stdio: ["ignore", "pipe", "pipe"] });
     const stdout = [];
     const stderr = [];
     let timedOut = false;
