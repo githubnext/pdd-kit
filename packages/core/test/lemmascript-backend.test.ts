@@ -155,6 +155,8 @@ const spotFile = lines(
     "describe(\"group\", () => { it(\"inner\", function () { assert.equal(spotDouble(), 4); }); });",
     "runner.test.skip(\"through the namespace\", () => assert.equal(spotDouble(), 4));",
 );
+/** A callback lsc 0.6.6 reads too: the `//@ verify` opens the arrow's full text, its leading comments, though in the statement it follows the comma. */
+const leadingVerify = lines("test(\"z\",//@ verify", "() => {", "  const xs = [1];", "  const g = (k: number): number => xs.length + k;", "  assert.equal(g(0), 1);", "});");
 /** A callback lsc 0.6.6 does read: an arrow argument of a module-scope call that carries a `//@ verify` line. */
 const verifiedCallback = lines("test(\"x\", () => {", "  //@ verify", "  const xs = [1];", "  const g = (k: number): number => xs.length + k;", "  assert.equal(g(0), 1);", "});");
 
@@ -175,6 +177,7 @@ test("the functions a test file hands to node:test are no closures lsc reads, an
         "node:test callbacks in a file that isn't a test file": ["code.ts", spotFile],
         "a callback with a //@ verify line, which lsc extracts as a function": ["verified.test.ts", spotFile + verifiedCallback],
         "a node:test call that isn't a statement of its own": ["bound.test.ts", spotFile + lines("const run = test(\"y\", () => assert.equal(spotDouble(), 4));")],
+        "a //@ verify in the leading comments of the callback, after the comma on the call's line": ["trivia.test.ts", spotFile + leadingVerify],
     };
     for (const [name, [file, source]] of Object.entries(flagged)) {
         const found = await problems(file, source);
@@ -704,6 +707,8 @@ test("real LemmaScript: lsc reads a module-scope node:test callback only when it
     };
     assert.deepEqual(await extracted("plain.test.ts", spotFile), ["spotDouble"], "lsc reads the SPOT function and none of the node:test callbacks");
     assert.deepEqual(await extracted("spots.test.ts", spotFile + verifiedCallback), ["test_x"], "lsc extracts the //@ verify callback as test_x; one //@ verify puts the file in selective mode, which leaves out the unmarked spotDouble");
+    assert.deepEqual(await extracted("trivia.test.ts", spotFile + leadingVerify), ["test_z"], "a //@ verify that opens the arrow's leading comments counts too");
+    assert.ok((await closureProblems(join(dir, "trivia.test.ts"), signal(), { root: dir, unit: [join(dir, "double.ts")] })).length > 0, "and the closure check flags that callback");
     assert.deepEqual(await closureProblems(join(dir, "plain.test.ts"), signal(), { root: dir, unit: [join(dir, "double.ts")] }), []);
     const found = await closureProblems(join(dir, "spots.test.ts"), signal(), { root: dir, unit: [join(dir, "double.ts")] });
     const verifiedLine = spotFile.split("\n").length;
