@@ -3072,9 +3072,59 @@ async function palTrust(options) {
 return { palIrFile, irDeclarations, palTrust };
 })();
 
+// backends/sh.ts
+const module_backends_sh = (() => {
+const { qualified, windowsPathFolders } = module_backends_path_program;
+/**
+ * The sh every POSIX system has, Git for Windows' shell included, by the path that no PATH lookup can change: a command
+ * names it so, never `sh` alone, which a relative or empty PATH entry could find in the folder the command runs in.
+ */
+const posixSh = "/bin/sh";
+/**
+ * The sh that runs a backend's own command line, which is an sh script on every system: `posixSh` on Linux and macOS. On
+ * Windows, Git for Windows' sh.exe by its absolute path, never cmd: the one in the Git folder of the git.exe on PATH
+ * (Git's `cmd`, `bin` or `mingw64\bin` folder), else in Git's usual install folders. Only a path that names its drive or
+ * its share counts, so a relative one is never found again in the folder the check runs in. Undefined on Windows with
+ * none.
+ */
+function shProgram(platform = process.platform, env = process.env, exists = existsSync) {
+    if (platform !== "win32")
+        return posixSh;
+    const roots = [];
+    for (const folder of windowsPathFolders(env.Path ?? env.PATH ?? "").filter(qualified)) {
+        if (!exists(win32.join(folder, "git.exe")))
+            continue;
+        const parent = win32.dirname(folder);
+        const name = win32.basename(folder).toLowerCase();
+        if (name === "bin" && win32.basename(parent).toLowerCase() === "mingw64")
+            roots.push(win32.dirname(parent));
+        else if (name === "cmd" || name === "bin")
+            roots.push(parent);
+    }
+    for (const programs of [env.ProgramW6432, env.ProgramFiles, env["ProgramFiles(x86)"]])
+        if (programs)
+            roots.push(win32.join(programs, "Git"));
+    if (env.LOCALAPPDATA)
+        roots.push(win32.join(env.LOCALAPPDATA, "Programs", "Git"));
+    for (const root of roots.filter(qualified)) {
+        for (const sh of [win32.join(root, "bin", "sh.exe"), win32.join(root, "usr", "bin", "sh.exe")])
+            if (exists(sh))
+                return sh;
+    }
+    return undefined;
+}
+/** The argv that runs the command line `line` in sh, as `shProgram` finds it; undefined on a Windows with no sh. */
+function shArgv(line, platform = process.platform, env = process.env, exists = existsSync) {
+    const sh = shProgram(platform, env, exists);
+    return sh === undefined ? undefined : [sh, "-c", line];
+}
+return { posixSh, shProgram, shArgv };
+})();
+
 // backends/pulse-csharp/setup.ts
 const module_backends_pulse_csharp_setup = (() => {
 const { absolutePathLines } = module_backends_path_program;
+const { posixSh } = module_backends_sh;
 /** pal-csharp at the commit the design pins; it has no tags. */
 const palcsPin = { tool: "pal-csharp", version: "b569258c78f65366a5591f75f82b558d6f3f52db", source: "https://github.com/FStarLang/pal-csharp" };
 /**
@@ -3122,14 +3172,18 @@ const pins = [
 ];
 /** The .NET SDK pdd-kit pins (`palcsSdkPin`), for setup and CI alike, through Microsoft's install script when that exact SDK isn't installed. */
 const dotnetInstall = {
-    argv: ["sh", "-c", [
+    argv: [posixSh, "-c", [
             ...absolutePathLines,
-            `dotnet --list-sdks 2>/dev/null | grep -q '^${palcsSdkPin.version.replaceAll(".", "\\.")} ' || { curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh && bash /tmp/dotnet-install.sh --version ${palcsSdkPin.version}; }`,
+            `command dotnet --list-sdks 2>/dev/null | grep -q '^${palcsSdkPin.version.replaceAll(".", "\\.")} ' && exit 0`,
+            // Microsoft's script, in a file of this run's own, asked for the pinned SDK and no other.
+            'script="$(mktemp)"',
+            `trap 'rm -f "$script"' EXIT`,
+            `curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$script" && bash "$script" --version ${palcsSdkPin.version}`,
         ].join("\n")],
 };
 /** opam, a switch with OCaml 5.3.0, and the packages pal-csharp's CI installs before its F* source build. */
 const ocamlInstall = {
-    argv: ["sh", "-c", [
+    argv: [posixSh, "-c", [
             "set -eu",
             "command -v opam >/dev/null || { mkdir -p \"$HOME/.local/bin\" && curl -fsSL https://github.com/ocaml/opam/releases/download/2.3.0/opam-2.3.0-x86_64-linux -o \"$HOME/.local/bin/opam\" && chmod +x \"$HOME/.local/bin/opam\"; export PATH=\"$HOME/.local/bin:$PATH\"; }",
             "[ -d \"${OPAMROOT:-$HOME/.opam}\" ] || opam init --bare --yes --disable-sandboxing --no-setup",
@@ -3140,7 +3194,7 @@ const ocamlInstall = {
 };
 /** pal-csharp at its pinned commit under .pdd-kit/vendor/pal-csharp, its F* built from source (`make tools`, about an hour cold), `palcs` (`dotnet build Pal.slnx`) and its Pulse library (`make lib`). */
 const palcsInstall = {
-    argv: ["sh", "-c", [
+    argv: [posixSh, "-c", [
             "set -eu",
             // Every program below comes from PATH's absolute folders, so after the cd into the checkout a `dotnet` there never
             // runs; and with no CDPATH, that cd enters the checkout and no folder of the same name elsewhere.
@@ -3160,13 +3214,14 @@ const palcsInstall = {
             'FSTAR_OPAM_DEPS=1 OPAMCONFIRMLEVEL=unsafe-yes GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 make -C "$d" tools',
             // palcs builds with the pinned SDK alone: its global.json in the checkout, read from there.
             `printf '%s\\n' '${sdkGlobalJson.trim()}' > "$d/global.json"`,
-            '(cd "$d" && dotnet build Pal.slnx)',
+            // `command` runs the dotnet program itself, never a shell function of that name.
+            '(cd "$d" && command dotnet build Pal.slnx)',
             'make -C "$d" lib',
         ].join("\n")],
 };
 /** setup is done when `palcs` translates a smoke C# file with no error and pal-csharp's F* verifies every module it wrote. */
 const palcsSmoke = {
-    argv: ["sh", "-c", [
+    argv: [posixSh, "-c", [
             "set -eu",
             `d=${palcsCheckout}`,
             'w="$(mktemp -d)"',

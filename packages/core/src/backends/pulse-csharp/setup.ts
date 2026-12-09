@@ -1,6 +1,7 @@
 import { join } from "node:path";
 
 import { absolutePathLines } from "../path-program.ts";
+import { posixSh } from "../sh.ts";
 import type { Command, ToolPin } from "../types.ts";
 
 /** pal-csharp at the commit the design pins; it has no tags. */
@@ -58,15 +59,19 @@ export const pins: readonly ToolPin[] = [
 
 /** The .NET SDK pdd-kit pins (`palcsSdkPin`), for setup and CI alike, through Microsoft's install script when that exact SDK isn't installed. */
 export const dotnetInstall: Command = {
-    argv: ["sh", "-c", [
+    argv: [posixSh, "-c", [
         ...absolutePathLines,
-        `dotnet --list-sdks 2>/dev/null | grep -q '^${palcsSdkPin.version.replaceAll(".", "\\.")} ' || { curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh && bash /tmp/dotnet-install.sh --version ${palcsSdkPin.version}; }`,
+        `command dotnet --list-sdks 2>/dev/null | grep -q '^${palcsSdkPin.version.replaceAll(".", "\\.")} ' && exit 0`,
+        // Microsoft's script, in a file of this run's own, asked for the pinned SDK and no other.
+        'script="$(mktemp)"',
+        `trap 'rm -f "$script"' EXIT`,
+        `curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$script" && bash "$script" --version ${palcsSdkPin.version}`,
     ].join("\n")],
 };
 
 /** opam, a switch with OCaml 5.3.0, and the packages pal-csharp's CI installs before its F* source build. */
 export const ocamlInstall: Command = {
-    argv: ["sh", "-c", [
+    argv: [posixSh, "-c", [
         "set -eu",
         "command -v opam >/dev/null || { mkdir -p \"$HOME/.local/bin\" && curl -fsSL https://github.com/ocaml/opam/releases/download/2.3.0/opam-2.3.0-x86_64-linux -o \"$HOME/.local/bin/opam\" && chmod +x \"$HOME/.local/bin/opam\"; export PATH=\"$HOME/.local/bin:$PATH\"; }",
         "[ -d \"${OPAMROOT:-$HOME/.opam}\" ] || opam init --bare --yes --disable-sandboxing --no-setup",
@@ -78,7 +83,7 @@ export const ocamlInstall: Command = {
 
 /** pal-csharp at its pinned commit under .pdd-kit/vendor/pal-csharp, its F* built from source (`make tools`, about an hour cold), `palcs` (`dotnet build Pal.slnx`) and its Pulse library (`make lib`). */
 export const palcsInstall: Command = {
-    argv: ["sh", "-c", [
+    argv: [posixSh, "-c", [
         "set -eu",
         // Every program below comes from PATH's absolute folders, so after the cd into the checkout a `dotnet` there never
         // runs; and with no CDPATH, that cd enters the checkout and no folder of the same name elsewhere.
@@ -98,14 +103,15 @@ export const palcsInstall: Command = {
         'FSTAR_OPAM_DEPS=1 OPAMCONFIRMLEVEL=unsafe-yes GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 make -C "$d" tools',
         // palcs builds with the pinned SDK alone: its global.json in the checkout, read from there.
         `printf '%s\\n' '${sdkGlobalJson.trim()}' > "$d/global.json"`,
-        '(cd "$d" && dotnet build Pal.slnx)',
+        // `command` runs the dotnet program itself, never a shell function of that name.
+        '(cd "$d" && command dotnet build Pal.slnx)',
         'make -C "$d" lib',
     ].join("\n")],
 };
 
 /** setup is done when `palcs` translates a smoke C# file with no error and pal-csharp's F* verifies every module it wrote. */
 export const palcsSmoke: Command = {
-    argv: ["sh", "-c", [
+    argv: [posixSh, "-c", [
         "set -eu",
         `d=${palcsCheckout}`,
         'w="$(mktemp -d)"',

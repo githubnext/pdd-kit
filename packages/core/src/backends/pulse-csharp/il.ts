@@ -92,7 +92,7 @@ export async function palDefinedIn(project: string, files: readonly string[], si
     }
     const lines: string[] = [];
     for (const csproj of projects.sort()) {
-        lines.push(`${relative(project, csproj)}: built with .NET SDK ${await projectSdk(dotnet, dirname(csproj))}, as its own global.json selects`);
+        lines.push(`${relative(project, csproj)} (.NET SDK ${await projectSdk(dotnet, dirname(csproj))}): the SDK its own global.json selects, which evaluates it below`);
         for (const configuration of ["Release", "Debug"]) {
             const run = await runProcess([dotnet, "msbuild", csproj, "-getProperty:DefineConstants", `-p:Configuration=${configuration}`, "-nologo"], { cwd: dirname(csproj), timeoutMs: 300_000, signal });
             const failure = processFailure(run, 300_000);

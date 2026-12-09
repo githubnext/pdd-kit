@@ -1,5 +1,6 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,7 +8,8 @@ import { test } from "node:test";
 
 import { absolutePathLines } from "../src/backends/path-program.ts";
 import { dotnetProgram, dotnetSdk, projectSdk } from "../src/backends/pulse-csharp/dotnet.ts";
-import { dotnetInstall, palcsInstall, palcsSdkPin, sdkGlobalJson } from "../src/backends/pulse-csharp/setup.ts";
+import { dotnetInstall, ocamlInstall, palcsInstall, palcsSdkPin, palcsSmoke, sdkGlobalJson } from "../src/backends/pulse-csharp/setup.ts";
+import { posixSh } from "../src/backends/sh.ts";
 import { csharpProjectFiles, releaseBuild } from "../src/backends/pulse-csharp/trust.ts";
 
 const skipOnWindows = process.platform === "win32" ? "the stand-in dotnet is a shell script" : false;
@@ -77,7 +79,9 @@ test("a dotnet checked under one DOTNET_ROOT isn't taken as checked under anothe
 });
 
 test("pdd-kit's own installs find dotnet and every other program in PATH's absolute folders, before the cd into the checkout", () => {
+  for (const command of [dotnetInstall, ocamlInstall, palcsInstall, palcsSmoke]) assert.equal(command.argv[0], posixSh, "sh by its absolute path, never one a relative PATH entry finds");
   for (const command of [dotnetInstall, palcsInstall]) {
+    assert.doesNotMatch(command.argv[2]!, /(?<=^|[\s(&|;])(?<!command )dotnet /m, "dotnet runs through `command`, never a shell function of that name");
     const script = command.argv[2]!;
     const guard = script.indexOf(absolutePathLines.join("\n"));
     assert.ok(guard >= 0 && guard < script.indexOf("dotnet "), "PATH keeps only its absolute folders before any dotnet runs");
@@ -102,10 +106,18 @@ test("palcs's build runs PATH's absolute dotnet in the checkout itself, whatever
     /^git |^\[ -d "\$d\/\.git" \]|make -C "\$d"/.test(line) ? ":"
       : line.startsWith('eval "$(opam env') ? `PATH="${checkout}:$PATH"`
         : line.replace("dotnet build Pal.slnx", 'dotnet --version > "$OLDPWD/../ran-in"; pwd >> "$OLDPWD/../ran-in"')).join("\n");
-  const { execFile } = await import("node:child_process");
-  await new Promise<void>((done, fail) => execFile("/bin/sh", ["-c", script], { cwd: project, env: { PATH: `${checkout}:${bin}`, CDPATH: elsewhere, FAKE_SDK: "10.0.405" } }, error => error ? fail(error) : done()));
-  assert.deepEqual((await readFile(join(root, "ran-in"), "utf8")).trim().split("\n"), ["10.0.405", join(project, checkout)]);
-  await assert.rejects(readFile(join(root, "wrong")));
+  const { spawn } = await import("node:child_process");
+  const shells: [string, string][] = [[posixSh, script], ...existsSync("/bin/bash") ? [["/bin/bash", `dotnet() { echo "a shell function ran" > "${join(root, "wrong")}"; }\n${script}`] as [string, string]] : []];
+  for (const [shell, text] of shells) {
+    await rm(join(root, "ran-in"), { force: true });
+    // stdin from /dev/null: on a socket, as a pipe from Node is, bash takes itself to be run by a remote shell and reads ~/.bashrc.
+    const child = spawn(shell, ["-c", text], { cwd: project, env: { PATH: `${checkout}:${bin}`, CDPATH: elsewhere, FAKE_SDK: "10.0.405" }, stdio: ["ignore", "ignore", "pipe"] });
+    let stderr = "";
+    child.stderr.on("data", chunk => { stderr += String(chunk); });
+    assert.equal(await new Promise(done => child.on("close", done)), 0, `${shell}: ${stderr}`);
+    assert.deepEqual((await readFile(join(root, "ran-in"), "utf8")).trim().split("\n"), ["10.0.405", join(project, checkout)], shell);
+    await assert.rejects(readFile(join(root, "wrong")), shell);
+  }
   assert.deepEqual(JSON.parse(await readFile(join(project, checkout, "global.json"), "utf8")), { sdk: { version: "10.0.405", rollForward: "disable" } });
 });
 
