@@ -148,7 +148,6 @@ pub fn translate(expando: char, query: &str) -> (r: Vec<char>)
 mod spots {
     use super::*;
     use vstd::pervasive::runtime_assert;
-    use vstd::string::*;
 
     verus! {
 
@@ -336,7 +335,7 @@ mod spots {
             reveal_strlit("");
         }
         let r = translate('µ', "");
-        runtime_assert(r.len() == 0);
+        runtime_assert(r.is_empty());
     }
 
     } // verus!

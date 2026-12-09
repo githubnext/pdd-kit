@@ -146,7 +146,7 @@ mod spots {
     fn spot_page_offset_at_end() {
         let all: Vec<u32> = vec![10, 20, 30];
         let (page, limit_reached, total) = page(all, 3, 2);
-        runtime_assert(page.len() == 0);
+        runtime_assert(page.is_empty());
         runtime_assert(!limit_reached);
         runtime_assert(total == 3);
     }
@@ -156,7 +156,7 @@ mod spots {
     fn spot_page_offset_past_end() {
         let all: Vec<u32> = vec![10, 20, 30];
         let (page, limit_reached, total) = page(all, 7, 2);
-        runtime_assert(page.len() == 0);
+        runtime_assert(page.is_empty());
         runtime_assert(!limit_reached);
         runtime_assert(total == 3);
     }
@@ -188,7 +188,7 @@ mod spots {
     fn refute_limit_overflow_wraps() {
         let all: Vec<u32> = vec![10, 20, 30];
         let (page, _limit_reached, _total) = page(all, 1, usize::MAX);
-        runtime_assert(page.len() == 0);
+        runtime_assert(page.is_empty());
     }
 
     /// pdd_spot: no matches give an empty page with nothing left.
@@ -196,7 +196,7 @@ mod spots {
     fn spot_page_of_nothing() {
         let all: Vec<u32> = Vec::new();
         let (page, limit_reached, total) = page(all, 0, 50);
-        runtime_assert(page.len() == 0);
+        runtime_assert(page.is_empty());
         runtime_assert(!limit_reached);
         runtime_assert(total == 0);
     }

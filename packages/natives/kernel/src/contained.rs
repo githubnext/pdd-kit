@@ -1,5 +1,6 @@
 //! Which text names one entry of a folder, for the writes `pdd-kit tool verus scaffold` makes one name at a time
-//! through folder handles. Verus proves this function.
+//! through folder handles. Verus proves this function. It decides by the name's bytes alone: a name it accepts may
+//! still be one a file system refuses.
 
 use vstd::prelude::*;
 #[cfg(verus_only)]
@@ -28,7 +29,7 @@ pub open spec fn names_one_entry(name: Seq<u8>, windows: bool) -> bool {
 /// bytes.
 pub fn is_one_name(part: &str, windows: bool) -> (r: bool)
     ensures
-        // Scaffold writes through a name only when it is one entry of a folder: not empty, . or .., with no / or NUL, and on Windows with no \ or : and no . or space at its end
+        // The one-name rule accepts a name only when it is one entry of a folder: not empty, . or .., with no / or NUL, and on Windows with no \ or : and no . or space at its end
         r == names_one_entry(part.spec_bytes(), windows),
 {
     let bytes = part.as_bytes();
@@ -60,7 +61,8 @@ pub fn is_one_name(part: &str, windows: bool) -> (r: bool)
 mod spots {
     use super::*;
     use vstd::pervasive::runtime_assert;
-    use vstd::string::*;
+    #[cfg(verus_only)]
+    use vstd::string::{is_ascii, is_ascii_spec_bytes};
 
     verus! {
 
