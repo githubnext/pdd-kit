@@ -97,7 +97,9 @@ for l in $("$L/bin/llvm-config.exe" --link-static --libnames $components | tr -d
 lib.exe -nologo -OUT:"$(cygpath -m "$L/lib/clang-cpp.lib")" $libs
 syslibs="$("$L/bin/llvm-config.exe" --link-static --system-libs $components | tr -d '\r')"
 # What build.rs asks llvm-config, answered in the GNU style it parses: -I for the C++ compiler, -L and -l for rustc.
-cxxflags="-I$(cygpath -m "$S/llvm/include") -I$(cygpath -m "$L/include") -I$(cygpath -m "$S/clang/include") -I$(cygpath -m "$L/tools/clang/include") -std=c++17 -fno-exceptions -fno-rtti -D_CRT_SECURE_NO_DEPRECATE -D_CRT_SECURE_NO_WARNINGS -D_CRT_NONSTDC_NO_DEPRECATE -D_CRT_NONSTDC_NO_WARNINGS -D_SCL_SECURE_NO_DEPRECATE -D_SCL_SECURE_NO_WARNINGS -DUNICODE -D_UNICODE -D__STDC_CONSTANT_MACROS -D__STDC_FORMAT_MACROS -D__STDC_LIMIT_MACROS"
+# CLANG_BUILD_STATIC is what Clang's CMake gives every consumer of its static libraries with MSVC: without it, Clang's
+# headers declare some classes' members __declspec(dllimport), which no static library provides.
+cxxflags="-I$(cygpath -m "$S/llvm/include") -I$(cygpath -m "$L/include") -I$(cygpath -m "$S/clang/include") -I$(cygpath -m "$L/tools/clang/include") -DCLANG_BUILD_STATIC -std=c++17 -fno-exceptions -fno-rtti -D_CRT_SECURE_NO_DEPRECATE -D_CRT_SECURE_NO_WARNINGS -D_CRT_NONSTDC_NO_DEPRECATE -D_CRT_NONSTDC_NO_WARNINGS -D_SCL_SECURE_NO_DEPRECATE -D_SCL_SECURE_NO_WARNINGS -DUNICODE -D_UNICODE -D__STDC_CONSTANT_MACROS -D__STDC_FORMAT_MACROS -D__STDC_LIMIT_MACROS"
 ldlibs="-L$(cygpath -m "$L/lib")"
 for s in $syslibs; do ldlibs="$ldlibs -l${s%.lib}"; done
 mkdir -p "$W/llvm-bin"
