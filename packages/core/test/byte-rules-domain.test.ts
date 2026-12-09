@@ -14,7 +14,7 @@ const implies = (premise: boolean, conclusion: boolean) => !premise || conclusio
 const huge = 2n ** 60n;
 const offsets = [0n, 1n, 2n, 3n, 5n, 9n, 10n, 11n, 12n, 255n, -1n, -2n, -5n, -10n, -11n, -255n, huge, -huge, 2n ** 53n + 1n];
 
-/** byteWindow's contract, clause by clause, as its //@ ensures state it. */
+/** byteWindow's contract, clause by clause, as its //@ ensures state it, after the bounds byteWindow_inside_buffer proves. */
 function windowClauses(length: bigint, start: bigint, end: bigint, from: bigint, to: bigint): boolean[] {
   return [
     0n <= from && from <= to && to <= length,

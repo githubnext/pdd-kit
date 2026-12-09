@@ -34,6 +34,94 @@ prove_correct spotWindowPastFileIsEmpty by
     simp at h
     grind
 
+prove_correct spotWholeFile by
+  velvet_vcgen [spotWholeFile] with (expose_names; try finish)
+  all_goals
+    have h := byteWindow_spec 10 0 10 (by decide)
+    simp only [Pure.spotWholeFile]
+    simp at h
+    grind
+
+prove_correct spotEmptyWindowAtFileStart by
+  velvet_vcgen [spotEmptyWindowAtFileStart] with (expose_names; try finish)
+  all_goals
+    have h := byteWindow_spec 10 0 0 (by decide)
+    simp only [Pure.spotEmptyWindowAtFileStart]
+    simp at h
+    grind
+
+prove_correct spotWindowStartingAtFileEnd by
+  velvet_vcgen [spotWindowStartingAtFileEnd] with (expose_names; try finish)
+  all_goals
+    have h := byteWindow_spec 10 10 12 (by decide)
+    simp only [Pure.spotWindowStartingAtFileEnd]
+    simp at h
+    grind
+
+prove_correct spotWindowEndingWhereItStarts by
+  velvet_vcgen [spotWindowEndingWhereItStarts] with (expose_names; try finish)
+  all_goals
+    have h := byteWindow_spec 10 4 4 (by decide)
+    simp only [Pure.spotWindowEndingWhereItStarts]
+    simp at h
+    grind
+
+prove_correct spotZeroEndBeforeStart by
+  velvet_vcgen [spotZeroEndBeforeStart] with (expose_names; try finish)
+  all_goals
+    have h := byteWindow_spec 10 5 0 (by decide)
+    simp only [Pure.spotZeroEndBeforeStart]
+    simp at h
+    grind
+
+prove_correct spotNegativeStartCountsFromEnd by
+  velvet_vcgen [spotNegativeStartCountsFromEnd] with (expose_names; try finish)
+  all_goals
+    have h := byteWindow_spec 10 (0 - 3) 10 (by decide)
+    simp only [Pure.spotNegativeStartCountsFromEnd]
+    simp at h
+    grind
+
+prove_correct spotStartOneFileBackIsFileStart by
+  velvet_vcgen [spotStartOneFileBackIsFileStart] with (expose_names; try finish)
+  all_goals
+    have h := byteWindow_spec 10 (0 - 10) 5 (by decide)
+    simp only [Pure.spotStartOneFileBackIsFileStart]
+    simp at h
+    grind
+
+prove_correct spotStartBeforeFileIsFileStart by
+  velvet_vcgen [spotStartBeforeFileIsFileStart] with (expose_names; try finish)
+  all_goals
+    have h := byteWindow_spec 10 (0 - 12) 5 (by decide)
+    simp only [Pure.spotStartBeforeFileIsFileStart]
+    simp at h
+    grind
+
+prove_correct spotNegativeEndCountsFromEnd by
+  velvet_vcgen [spotNegativeEndCountsFromEnd] with (expose_names; try finish)
+  all_goals
+    have h := byteWindow_spec 10 2 (0 - 3) (by decide)
+    simp only [Pure.spotNegativeEndCountsFromEnd]
+    simp at h
+    grind
+
+prove_correct spotNegativeEndAtStartIsEmpty by
+  velvet_vcgen [spotNegativeEndAtStartIsEmpty] with (expose_names; try finish)
+  all_goals
+    have h := byteWindow_spec 10 7 (0 - 3) (by decide)
+    simp only [Pure.spotNegativeEndAtStartIsEmpty]
+    simp at h
+    grind
+
+prove_correct spotNegativeEndBeforeStartIsEmpty by
+  velvet_vcgen [spotNegativeEndBeforeStartIsEmpty] with (expose_names; try finish)
+  all_goals
+    have h := byteWindow_spec 10 8 (0 - 5) (by decide)
+    simp only [Pure.spotNegativeEndBeforeStartIsEmpty]
+    simp at h
+    grind
+
 prove_correct spotBlankingKeepsLineFeed by
   velvet_vcgen [spotBlankingKeepsLineFeed] with (expose_names; try finish)
   all_goals

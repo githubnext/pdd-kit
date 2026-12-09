@@ -30,6 +30,83 @@ export function spotWindowPastFileIsEmpty(): ByteWindow {
 }
 test("spotWindowPastFileIsEmpty", () => assert.deepEqual(spotWindowPastFileIsEmpty(), { from: 10n, to: 10n }));
 
+// pdd_spot: a window from the file's first byte to its length takes the whole file.
+//@ ensures \result.from === 0 && \result.to === 10
+export function spotWholeFile(): ByteWindow {
+  return byteWindow(10n, 0n, 10n);
+}
+test("spotWholeFile", () => assert.deepEqual(spotWholeFile(), { from: 0n, to: 10n }));
+
+// pdd_spot: a window from byte 0 to byte 0 takes no bytes, at the file's start.
+//@ ensures \result.from === 0 && \result.to === 0
+export function spotEmptyWindowAtFileStart(): ByteWindow {
+  return byteWindow(10n, 0n, 0n);
+}
+test("spotEmptyWindowAtFileStart", () => assert.deepEqual(spotEmptyWindowAtFileStart(), { from: 0n, to: 0n }));
+
+// pdd_spot: a window that starts at the file's end takes no bytes, there.
+//@ ensures \result.from === 10 && \result.to === 10
+export function spotWindowStartingAtFileEnd(): ByteWindow {
+  return byteWindow(10n, 10n, 12n);
+}
+test("spotWindowStartingAtFileEnd", () => assert.deepEqual(spotWindowStartingAtFileEnd(), { from: 10n, to: 10n }));
+
+// pdd_spot: a window that ends where it starts takes no bytes.
+//@ ensures \result.from === 4 && \result.to === 4
+export function spotWindowEndingWhereItStarts(): ByteWindow {
+  return byteWindow(10n, 4n, 4n);
+}
+test("spotWindowEndingWhereItStarts", () => assert.deepEqual(spotWindowEndingWhereItStarts(), { from: 4n, to: 4n }));
+
+// pdd_spot: an end of 0 after a later start takes no bytes, at the start.
+//@ ensures \result.from === 5 && \result.to === 5
+export function spotZeroEndBeforeStart(): ByteWindow {
+  return byteWindow(10n, 5n, 0n);
+}
+test("spotZeroEndBeforeStart", () => assert.deepEqual(spotZeroEndBeforeStart(), { from: 5n, to: 5n }));
+
+// pdd_spot: a negative start counts back from the file's end.
+//@ ensures \result.from === 7 && \result.to === 10
+export function spotNegativeStartCountsFromEnd(): ByteWindow {
+  return byteWindow(10n, 0n - 3n, 10n);
+}
+test("spotNegativeStartCountsFromEnd", () => assert.deepEqual(spotNegativeStartCountsFromEnd(), { from: 7n, to: 10n }));
+
+// pdd_spot: a start exactly the file's length back is the file's first byte.
+//@ ensures \result.from === 0 && \result.to === 5
+export function spotStartOneFileBackIsFileStart(): ByteWindow {
+  return byteWindow(10n, 0n - 10n, 5n);
+}
+test("spotStartOneFileBackIsFileStart", () => assert.deepEqual(spotStartOneFileBackIsFileStart(), { from: 0n, to: 5n }));
+
+// pdd_spot: a start further back than the file is the file's first byte.
+//@ ensures \result.from === 0 && \result.to === 5
+export function spotStartBeforeFileIsFileStart(): ByteWindow {
+  return byteWindow(10n, 0n - 12n, 5n);
+}
+test("spotStartBeforeFileIsFileStart", () => assert.deepEqual(spotStartBeforeFileIsFileStart(), { from: 0n, to: 5n }));
+
+// pdd_spot: a negative end counts back from the file's end.
+//@ ensures \result.from === 2 && \result.to === 7
+export function spotNegativeEndCountsFromEnd(): ByteWindow {
+  return byteWindow(10n, 2n, 0n - 3n);
+}
+test("spotNegativeEndCountsFromEnd", () => assert.deepEqual(spotNegativeEndCountsFromEnd(), { from: 2n, to: 7n }));
+
+// pdd_spot: a negative end that counts back to the start takes no bytes.
+//@ ensures \result.from === 7 && \result.to === 7
+export function spotNegativeEndAtStartIsEmpty(): ByteWindow {
+  return byteWindow(10n, 7n, 0n - 3n);
+}
+test("spotNegativeEndAtStartIsEmpty", () => assert.deepEqual(spotNegativeEndAtStartIsEmpty(), { from: 7n, to: 7n }));
+
+// pdd_spot: a negative end that counts back before the start takes no bytes, at the start.
+//@ ensures \result.from === 8 && \result.to === 8
+export function spotNegativeEndBeforeStartIsEmpty(): ByteWindow {
+  return byteWindow(10n, 8n, 0n - 5n);
+}
+test("spotNegativeEndBeforeStartIsEmpty", () => assert.deepEqual(spotNegativeEndBeforeStartIsEmpty(), { from: 8n, to: 8n }));
+
 // pdd_spot: blanking a range makes its bytes spaces, keeps its line feed, and leaves the bytes after it.
 //@ ensures \result.length === 4 && \result[0] === 32 && \result[1] === 10 && \result[2] === 32 && \result[3] === 99
 export function spotBlankingKeepsLineFeed(): number[] {
@@ -91,6 +168,13 @@ export function refuteWindowRunsPastFileEnd(): ByteWindow {
 //@ ensures \result.from === 3 && \result.to === 7
 export function refuteReversedWindowIsSwapped(): ByteWindow {
   return byteWindow(10n, 7n, 3n);
+}
+
+// pdd_refute: negative_start_clamped_to_zero
+//@ skip
+//@ ensures \result.from === 0
+export function refuteNegativeStartClampedToZero(): ByteWindow {
+  return byteWindow(10n, 0n - 3n, 10n);
 }
 
 // pdd_refute: blanking_drops_line_feed

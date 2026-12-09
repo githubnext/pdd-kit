@@ -30,7 +30,6 @@ function windowIndex(offset: bigint, length: bigint): bigint {
 export function byteWindow(length: bigint, start: bigint, end: bigint): ByteWindow {
   //@ requires length >= 0
   // The byte window takes the bytes from the start offset up to the end offset, cut to the file, and no bytes when the end comes before the start
-  //@ ensures 0 <= \result.from && \result.from <= \result.to && \result.to <= length
   //@ ensures 0 <= start && start <= length ==> \result.from === start
   //@ ensures start > length ==> \result.from === length
   //@ ensures start < 0 && length + start >= 0 ==> \result.from === length + start

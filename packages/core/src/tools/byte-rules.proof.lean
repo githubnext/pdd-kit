@@ -37,6 +37,14 @@ prove_correct byteWindow by
   velvet_vcgen [byteWindow] with (expose_names; try finish)
   all_goals (simp only [Pure.byteWindow, Pure.windowIndex] at *; split_ifs at * <;> omega)
 
+/-- The window lies inside the buffer and never ends before it starts, so `textOfBytes` turns its bounds into numbers exactly. -/
+theorem byteWindow_inside_buffer (length start «end» : Int) (h : length ≥ 0) :
+    0 ≤ (Pure.byteWindow length start «end»).«from» ∧
+      (Pure.byteWindow length start «end»).«from» ≤ (Pure.byteWindow length start «end»).«to» ∧
+      (Pure.byteWindow length start «end»).«to» ≤ length := by
+  simp only [Pure.byteWindow, Pure.windowIndex]
+  split_ifs <;> omega
+
 prove_correct compareBytes by
   velvet_vcgen [compareBytes] with (expose_names; try finish)
   all_goals (simp only [Pure.compareBytes] at *; split_ifs at * <;> omega)

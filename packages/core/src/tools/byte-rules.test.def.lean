@@ -30,6 +30,72 @@ method spotWindowPastFileIsEmpty  returns (res : ByteWindow)
   do
     return Pure.spotWindowPastFileIsEmpty 
 
+method spotWholeFile  returns (res : ByteWindow)
+  ensures ensures_1: (res.«from» = 0 : Prop)
+  ensures ensures_2: (res.«to» = 10 : Prop)
+  do
+    return Pure.spotWholeFile 
+
+method spotEmptyWindowAtFileStart  returns (res : ByteWindow)
+  ensures ensures_1: (res.«from» = 0 : Prop)
+  ensures ensures_2: (res.«to» = 0 : Prop)
+  do
+    return Pure.spotEmptyWindowAtFileStart 
+
+method spotWindowStartingAtFileEnd  returns (res : ByteWindow)
+  ensures ensures_1: (res.«from» = 10 : Prop)
+  ensures ensures_2: (res.«to» = 10 : Prop)
+  do
+    return Pure.spotWindowStartingAtFileEnd 
+
+method spotWindowEndingWhereItStarts  returns (res : ByteWindow)
+  ensures ensures_1: (res.«from» = 4 : Prop)
+  ensures ensures_2: (res.«to» = 4 : Prop)
+  do
+    return Pure.spotWindowEndingWhereItStarts 
+
+method spotZeroEndBeforeStart  returns (res : ByteWindow)
+  ensures ensures_1: (res.«from» = 5 : Prop)
+  ensures ensures_2: (res.«to» = 5 : Prop)
+  do
+    return Pure.spotZeroEndBeforeStart 
+
+method spotNegativeStartCountsFromEnd  returns (res : ByteWindow)
+  ensures ensures_1: (res.«from» = 7 : Prop)
+  ensures ensures_2: (res.«to» = 10 : Prop)
+  do
+    return Pure.spotNegativeStartCountsFromEnd 
+
+method spotStartOneFileBackIsFileStart  returns (res : ByteWindow)
+  ensures ensures_1: (res.«from» = 0 : Prop)
+  ensures ensures_2: (res.«to» = 5 : Prop)
+  do
+    return Pure.spotStartOneFileBackIsFileStart 
+
+method spotStartBeforeFileIsFileStart  returns (res : ByteWindow)
+  ensures ensures_1: (res.«from» = 0 : Prop)
+  ensures ensures_2: (res.«to» = 5 : Prop)
+  do
+    return Pure.spotStartBeforeFileIsFileStart 
+
+method spotNegativeEndCountsFromEnd  returns (res : ByteWindow)
+  ensures ensures_1: (res.«from» = 2 : Prop)
+  ensures ensures_2: (res.«to» = 7 : Prop)
+  do
+    return Pure.spotNegativeEndCountsFromEnd 
+
+method spotNegativeEndAtStartIsEmpty  returns (res : ByteWindow)
+  ensures ensures_1: (res.«from» = 7 : Prop)
+  ensures ensures_2: (res.«to» = 7 : Prop)
+  do
+    return Pure.spotNegativeEndAtStartIsEmpty 
+
+method spotNegativeEndBeforeStartIsEmpty  returns (res : ByteWindow)
+  ensures ensures_1: (res.«from» = 8 : Prop)
+  ensures ensures_2: (res.«to» = 8 : Prop)
+  do
+    return Pure.spotNegativeEndBeforeStartIsEmpty 
+
 method spotBlankingKeepsLineFeed  returns (res : Array Int)
   ensures ensures_1: (res.size = 4 : Prop)
   ensures ensures_2: (res[0]! = 32 : Prop)

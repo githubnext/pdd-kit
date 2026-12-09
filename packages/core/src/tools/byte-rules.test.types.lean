@@ -14,7 +14,7 @@ structure ByteRange where
 deriving Repr, Inhabited, DecidableEq
 
 opaque byteWindow (length : Int) (start : Int) («end» : Int) : ByteWindow
-@[grind] axiom byteWindow_spec (length : Int) (start : Int) («end» : Int) : (length ≥ 0) → (0 ≤ (byteWindow length start «end»).«from» ∧ (byteWindow length start «end»).«from» ≤ (byteWindow length start «end»).«to» ∧ (byteWindow length start «end»).«to» ≤ length) ∧ (0 ≤ start → start ≤ length → (byteWindow length start «end»).«from» = start) ∧ (start > length → (byteWindow length start «end»).«from» = length) ∧ (start < 0 → length + start ≥ 0 → (byteWindow length start «end»).«from» = length + start) ∧ (start < 0 → length + start < 0 → (byteWindow length start «end»).«from» = 0) ∧ (0 ≤ «end» → «end» ≤ length → «end» ≥ (byteWindow length start «end»).«from» → (byteWindow length start «end»).«to» = «end») ∧ («end» > length → (byteWindow length start «end»).«to» = length) ∧ («end» < 0 → length + «end» ≥ (byteWindow length start «end»).«from» → (byteWindow length start «end»).«to» = length + «end») ∧ (0 ≤ «end» → «end» < (byteWindow length start «end»).«from» → (byteWindow length start «end»).«to» = (byteWindow length start «end»).«from») ∧ («end» < 0 → length + «end» < (byteWindow length start «end»).«from» → (byteWindow length start «end»).«to» = (byteWindow length start «end»).«from»)
+@[grind] axiom byteWindow_spec (length : Int) (start : Int) («end» : Int) : (length ≥ 0) → (0 ≤ start → start ≤ length → (byteWindow length start «end»).«from» = start) ∧ (start > length → (byteWindow length start «end»).«from» = length) ∧ (start < 0 → length + start ≥ 0 → (byteWindow length start «end»).«from» = length + start) ∧ (start < 0 → length + start < 0 → (byteWindow length start «end»).«from» = 0) ∧ (0 ≤ «end» → «end» ≤ length → «end» ≥ (byteWindow length start «end»).«from» → (byteWindow length start «end»).«to» = «end») ∧ («end» > length → (byteWindow length start «end»).«to» = length) ∧ («end» < 0 → length + «end» ≥ (byteWindow length start «end»).«from» → (byteWindow length start «end»).«to» = length + «end») ∧ (0 ≤ «end» → «end» < (byteWindow length start «end»).«from» → (byteWindow length start «end»).«to» = (byteWindow length start «end»).«from») ∧ («end» < 0 → length + «end» < (byteWindow length start «end»).«from» → (byteWindow length start «end»).«to» = (byteWindow length start «end»).«from»)
 
 opaque blankedBytes (bytes : Array Int) (ranges : Array ByteRange) : Array Int
 @[grind] axiom blankedBytes_spec (bytes : Array Int) (ranges : Array ByteRange) : ((blankedBytes bytes ranges).size = bytes.size) ∧ (∀ i : Nat, i < bytes.size → (∃ k : Nat, k < ranges.size ∧ (ranges[k]!).start ≤ i ∧ i < (ranges[k]!).«end») → bytes[i]! ≠ 10 → bytes[i]! ≠ 13 → (blankedBytes bytes ranges)[i]! = 32) ∧ (∀ i : Nat, i < bytes.size → ¬((∃ k : Nat, k < ranges.size ∧ (ranges[k]!).start ≤ i ∧ i < (ranges[k]!).«end») ∧ bytes[i]! ≠ 10 ∧ bytes[i]! ≠ 13) → (blankedBytes bytes ranges)[i]! = bytes[i]!)
@@ -35,6 +35,39 @@ def spotReversedWindowIsEmpty  : ByteWindow :=
 
 def spotWindowPastFileIsEmpty  : ByteWindow :=
   byteWindow 10 12 20
+
+def spotWholeFile  : ByteWindow :=
+  byteWindow 10 0 10
+
+def spotEmptyWindowAtFileStart  : ByteWindow :=
+  byteWindow 10 0 0
+
+def spotWindowStartingAtFileEnd  : ByteWindow :=
+  byteWindow 10 10 12
+
+def spotWindowEndingWhereItStarts  : ByteWindow :=
+  byteWindow 10 4 4
+
+def spotZeroEndBeforeStart  : ByteWindow :=
+  byteWindow 10 5 0
+
+def spotNegativeStartCountsFromEnd  : ByteWindow :=
+  byteWindow 10 (0 - 3) 10
+
+def spotStartOneFileBackIsFileStart  : ByteWindow :=
+  byteWindow 10 (0 - 10) 5
+
+def spotStartBeforeFileIsFileStart  : ByteWindow :=
+  byteWindow 10 (0 - 12) 5
+
+def spotNegativeEndCountsFromEnd  : ByteWindow :=
+  byteWindow 10 2 (0 - 3)
+
+def spotNegativeEndAtStartIsEmpty  : ByteWindow :=
+  byteWindow 10 7 (0 - 3)
+
+def spotNegativeEndBeforeStartIsEmpty  : ByteWindow :=
+  byteWindow 10 8 (0 - 5)
 
 def spotBlankingKeepsLineFeed  : Array Int :=
   blankedBytes #[97, 10, 98, 99] #[{ start := 0, «end» := 3 }]
