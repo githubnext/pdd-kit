@@ -70,4 +70,112 @@ def spotMcpHelpWithWords  : RoutedRequest :=
 def spotMcpWords  : RoutedRequest :=
   routeParsed #["mcp", "a", "b"] false false
 
+def spotToolAlone  : LeadingRoute :=
+  routeLeadingWords #["tool"]
+
+def spotSetupAlone  : LeadingRoute :=
+  routeLeadingWords #["setup"]
+
+def spotUninstallAlone  : LeadingRoute :=
+  routeLeadingWords #["uninstall"]
+
+def spotHelpSetup  : LeadingRoute :=
+  routeLeadingWords #["help", "setup"]
+
+def spotNoWordsParse  : LeadingRoute :=
+  routeLeadingWords #[]
+
+def spotHelpSetupMoreParse  : LeadingRoute :=
+  routeLeadingWords #["help", "setup", "x"]
+
+def spotHelpToolParse  : LeadingRoute :=
+  routeLeadingWords #["help", "tool"]
+
+def spotHelpAloneParse  : LeadingRoute :=
+  routeLeadingWords #["help"]
+
+def spotSetupHelpWord  : LeadingRoute :=
+  routeLeadingWords #["help", "mcp"]
+
+def spotVersion  : RoutedRequest :=
+  routeParsed #[] false true
+
+def spotVersionWithCommand  : RoutedRequest :=
+  routeParsed #["tool"] false true
+
+def spotHelpNoCommand  : RoutedRequest :=
+  routeParsed #[] true false
+
+def spotNameACommand  : RoutedRequest :=
+  routeParsed #[] false false
+
+def spotToolNotFirst  : RoutedRequest :=
+  routeParsed #["tool"] false false
+
+def spotToolHelpWords  : RoutedRequest :=
+  routeParsed #["tool", "verus"] true false
+
+def spotMcpHelpAlone  : RoutedRequest :=
+  routeParsed #["mcp"] true false
+
+def spotMcpAlone  : RoutedRequest :=
+  routeParsed #["mcp"] false false
+
+def spotMcpOneWord  : RoutedRequest :=
+  routeParsed #["mcp", "a"] false false
+
+def spotHelpAlone  : RoutedRequest :=
+  routeParsed #["help"] false false
+
+def spotSetupHelpOnly  : RoutedRequest :=
+  routeParsed #["setup"] false false
+
+def spotUninstallHelpOnly  : RoutedRequest :=
+  routeParsed #["uninstall"] false false
+
+def spotSetupTopicTool  : RoutedRequest :=
+  routeParsed #["setup", "tool"] false false
+
+def spotUninstallTopicTool  : RoutedRequest :=
+  routeParsed #["uninstall", "tool"] false false
+
+def spotHelpTopicTool  : RoutedRequest :=
+  routeParsed #["help", "tool"] false false
+
+def spotSetupTopicMcp  : RoutedRequest :=
+  routeParsed #["setup", "mcp"] false false
+
+def spotUninstallTopicMcp  : RoutedRequest :=
+  routeParsed #["uninstall", "mcp"] false false
+
+def spotHelpTopicHelp  : RoutedRequest :=
+  routeParsed #["help", "help"] false false
+
+def spotHelpTopicSetup  : RoutedRequest :=
+  routeParsed #["help", "setup"] false false
+
+def spotSetupTopicUninstall  : RoutedRequest :=
+  routeParsed #["setup", "uninstall"] false false
+
+def spotUninstallTopicHelp  : RoutedRequest :=
+  routeParsed #["uninstall", "help"] false false
+
+def spotSetupTopicUnknown  : RoutedRequest :=
+  routeParsed #["setup", "provision"] false false
+
+def spotUninstallTopicUnknown  : RoutedRequest :=
+  routeParsed #["uninstall", "provision"] false false
+
+def spotHelpTwoTopics  : RoutedRequest :=
+  routeParsed #["help", "tool", "mcp"] false false
+
+def spotSetupTwoTopics  : RoutedRequest :=
+  routeParsed #["setup", "a", "b"] false false
+
+def spotUninstallTwoTopics  : RoutedRequest :=
+  routeParsed #["uninstall", "a", "b"] false false
+
+def spotUnknownWithVersion  : RoutedRequest :=
+  routeParsed #["provision"] false true
+
 end Pure

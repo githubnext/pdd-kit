@@ -89,3 +89,255 @@ prove_correct spotMcpWords by
   have h := routeParsed_spec #["mcp", "a", "b"] false false
   simp [isCommandWord_spec] at h
   exact h
+
+prove_correct spotToolAlone by
+  velvet_vcgen [spotToolAlone]
+  simp only [Pure.spotToolAlone]
+  have h := routeLeadingWords_spec #["tool"]
+  simp at h
+  exact h
+
+prove_correct spotSetupAlone by
+  velvet_vcgen [spotSetupAlone]
+  simp only [Pure.spotSetupAlone]
+  have h := routeLeadingWords_spec #["setup"]
+  simp at h
+  exact h
+
+prove_correct spotUninstallAlone by
+  velvet_vcgen [spotUninstallAlone]
+  simp only [Pure.spotUninstallAlone]
+  have h := routeLeadingWords_spec #["uninstall"]
+  simp at h
+  exact h
+
+prove_correct spotHelpSetup by
+  velvet_vcgen [spotHelpSetup]
+  simp only [Pure.spotHelpSetup]
+  have h := routeLeadingWords_spec #["help", "setup"]
+  simp at h
+  exact h
+
+prove_correct spotNoWordsParse by
+  velvet_vcgen [spotNoWordsParse]
+  simp only [Pure.spotNoWordsParse]
+  have h := routeLeadingWords_spec #[]
+  simp at h
+  exact h
+
+prove_correct spotHelpSetupMoreParse by
+  velvet_vcgen [spotHelpSetupMoreParse]
+  simp only [Pure.spotHelpSetupMoreParse]
+  have h := routeLeadingWords_spec #["help", "setup", "x"]
+  simp at h
+  exact h
+
+prove_correct spotHelpToolParse by
+  velvet_vcgen [spotHelpToolParse]
+  simp only [Pure.spotHelpToolParse]
+  have h := routeLeadingWords_spec #["help", "tool"]
+  simp at h
+  exact h
+
+prove_correct spotHelpAloneParse by
+  velvet_vcgen [spotHelpAloneParse]
+  simp only [Pure.spotHelpAloneParse]
+  have h := routeLeadingWords_spec #["help"]
+  simp at h
+  exact h
+
+prove_correct spotSetupHelpWord by
+  velvet_vcgen [spotSetupHelpWord]
+  simp only [Pure.spotSetupHelpWord]
+  have h := routeLeadingWords_spec #["help", "mcp"]
+  simp at h
+  exact h
+
+prove_correct spotVersion by
+  velvet_vcgen [spotVersion]
+  simp only [Pure.spotVersion]
+  have h := routeParsed_spec #[] false true
+  simp [isCommandWord_spec] at h
+  exact h
+
+prove_correct spotVersionWithCommand by
+  velvet_vcgen [spotVersionWithCommand]
+  simp only [Pure.spotVersionWithCommand]
+  have h := routeParsed_spec #["tool"] false true
+  simp [isCommandWord_spec] at h
+  exact h
+
+prove_correct spotHelpNoCommand by
+  velvet_vcgen [spotHelpNoCommand]
+  simp only [Pure.spotHelpNoCommand]
+  have h := routeParsed_spec #[] true false
+  simp [isCommandWord_spec] at h
+  exact h
+
+prove_correct spotNameACommand by
+  velvet_vcgen [spotNameACommand]
+  simp only [Pure.spotNameACommand]
+  have h := routeParsed_spec #[] false false
+  simp [isCommandWord_spec] at h
+  exact h
+
+prove_correct spotToolNotFirst by
+  velvet_vcgen [spotToolNotFirst]
+  simp only [Pure.spotToolNotFirst]
+  have h := routeParsed_spec #["tool"] false false
+  simp [isCommandWord_spec] at h
+  exact h
+
+prove_correct spotToolHelpWords by
+  velvet_vcgen [spotToolHelpWords]
+  simp only [Pure.spotToolHelpWords]
+  have h := routeParsed_spec #["tool", "verus"] true false
+  simp [isCommandWord_spec] at h
+  exact h
+
+prove_correct spotMcpHelpAlone by
+  velvet_vcgen [spotMcpHelpAlone]
+  simp only [Pure.spotMcpHelpAlone]
+  have h := routeParsed_spec #["mcp"] true false
+  simp [isCommandWord_spec] at h
+  exact h
+
+prove_correct spotMcpAlone by
+  velvet_vcgen [spotMcpAlone]
+  simp only [Pure.spotMcpAlone]
+  have h := routeParsed_spec #["mcp"] false false
+  simp [isCommandWord_spec] at h
+  exact h
+
+prove_correct spotMcpOneWord by
+  velvet_vcgen [spotMcpOneWord]
+  simp only [Pure.spotMcpOneWord]
+  have h := routeParsed_spec #["mcp", "a"] false false
+  simp [isCommandWord_spec] at h
+  exact h
+
+prove_correct spotHelpAlone by
+  velvet_vcgen [spotHelpAlone]
+  simp only [Pure.spotHelpAlone]
+  have h := routeParsed_spec #["help"] false false
+  simp [isCommandWord_spec] at h
+  exact h
+
+prove_correct spotSetupHelpOnly by
+  velvet_vcgen [spotSetupHelpOnly]
+  simp only [Pure.spotSetupHelpOnly]
+  have h := routeParsed_spec #["setup"] false false
+  simp [isCommandWord_spec] at h
+  exact h
+
+prove_correct spotUninstallHelpOnly by
+  velvet_vcgen [spotUninstallHelpOnly]
+  simp only [Pure.spotUninstallHelpOnly]
+  have h := routeParsed_spec #["uninstall"] false false
+  simp [isCommandWord_spec] at h
+  exact h
+
+prove_correct spotSetupTopicTool by
+  velvet_vcgen [spotSetupTopicTool]
+  simp only [Pure.spotSetupTopicTool]
+  have h := routeParsed_spec #["setup", "tool"] false false
+  simp [isCommandWord_spec] at h
+  exact h
+
+prove_correct spotUninstallTopicTool by
+  velvet_vcgen [spotUninstallTopicTool]
+  simp only [Pure.spotUninstallTopicTool]
+  have h := routeParsed_spec #["uninstall", "tool"] false false
+  simp [isCommandWord_spec] at h
+  exact h
+
+prove_correct spotHelpTopicTool by
+  velvet_vcgen [spotHelpTopicTool]
+  simp only [Pure.spotHelpTopicTool]
+  have h := routeParsed_spec #["help", "tool"] false false
+  simp [isCommandWord_spec] at h
+  exact h
+
+prove_correct spotSetupTopicMcp by
+  velvet_vcgen [spotSetupTopicMcp]
+  simp only [Pure.spotSetupTopicMcp]
+  have h := routeParsed_spec #["setup", "mcp"] false false
+  simp [isCommandWord_spec] at h
+  exact h
+
+prove_correct spotUninstallTopicMcp by
+  velvet_vcgen [spotUninstallTopicMcp]
+  simp only [Pure.spotUninstallTopicMcp]
+  have h := routeParsed_spec #["uninstall", "mcp"] false false
+  simp [isCommandWord_spec] at h
+  exact h
+
+prove_correct spotHelpTopicHelp by
+  velvet_vcgen [spotHelpTopicHelp]
+  simp only [Pure.spotHelpTopicHelp]
+  have h := routeParsed_spec #["help", "help"] false false
+  simp [isCommandWord_spec] at h
+  exact h
+
+prove_correct spotHelpTopicSetup by
+  velvet_vcgen [spotHelpTopicSetup]
+  simp only [Pure.spotHelpTopicSetup]
+  have h := routeParsed_spec #["help", "setup"] false false
+  simp [isCommandWord_spec] at h
+  exact h
+
+prove_correct spotSetupTopicUninstall by
+  velvet_vcgen [spotSetupTopicUninstall]
+  simp only [Pure.spotSetupTopicUninstall]
+  have h := routeParsed_spec #["setup", "uninstall"] false false
+  simp [isCommandWord_spec] at h
+  exact h
+
+prove_correct spotUninstallTopicHelp by
+  velvet_vcgen [spotUninstallTopicHelp]
+  simp only [Pure.spotUninstallTopicHelp]
+  have h := routeParsed_spec #["uninstall", "help"] false false
+  simp [isCommandWord_spec] at h
+  exact h
+
+prove_correct spotSetupTopicUnknown by
+  velvet_vcgen [spotSetupTopicUnknown]
+  simp only [Pure.spotSetupTopicUnknown]
+  have h := routeParsed_spec #["setup", "provision"] false false
+  simp [isCommandWord_spec] at h
+  exact h
+
+prove_correct spotUninstallTopicUnknown by
+  velvet_vcgen [spotUninstallTopicUnknown]
+  simp only [Pure.spotUninstallTopicUnknown]
+  have h := routeParsed_spec #["uninstall", "provision"] false false
+  simp [isCommandWord_spec] at h
+  exact h
+
+prove_correct spotHelpTwoTopics by
+  velvet_vcgen [spotHelpTwoTopics]
+  simp only [Pure.spotHelpTwoTopics]
+  have h := routeParsed_spec #["help", "tool", "mcp"] false false
+  simp [isCommandWord_spec] at h
+  exact h
+
+prove_correct spotSetupTwoTopics by
+  velvet_vcgen [spotSetupTwoTopics]
+  simp only [Pure.spotSetupTwoTopics]
+  have h := routeParsed_spec #["setup", "a", "b"] false false
+  simp [isCommandWord_spec] at h
+  exact h
+
+prove_correct spotUninstallTwoTopics by
+  velvet_vcgen [spotUninstallTwoTopics]
+  simp only [Pure.spotUninstallTwoTopics]
+  have h := routeParsed_spec #["uninstall", "a", "b"] false false
+  simp [isCommandWord_spec] at h
+  exact h
+
+prove_correct spotUnknownWithVersion by
+  velvet_vcgen [spotUnknownWithVersion]
+  simp only [Pure.spotUnknownWithVersion]
+  have h := routeParsed_spec #["provision"] false true
+  simp [isCommandWord_spec] at h
+  exact h
