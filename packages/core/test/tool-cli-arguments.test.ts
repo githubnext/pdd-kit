@@ -2,12 +2,14 @@ import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { test, type TestContext } from "node:test";
 
+import { registry } from "../src/backends/registry.ts";
 import { shArgv } from "../src/backends/sh.ts";
+import type { BackendTool } from "../src/backends/types.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 
 async function folder(t: TestContext): Promise<string> {
@@ -289,6 +291,37 @@ test("mutate's own Verus check runs in the unit's crate under --root, run from a
   const own = await tool("verus", "mutate", "--kind", "spec", "--root", project, "--work", join(dir, "work"), "--out", join(dir, "out.json"), "backend/src/lib.rs");
   assert.equal(own.code, 1, own.err);
   assert.ok(own.err.includes("\n$ cd ./backend && cargo verus verify --fwd-verus-args-to roots --tests\n"), own.err);
+});
+
+/** The mutate tool, run as `pdd-kit tool` runs it, with the backend's own check that `check` gives. */
+const mutateWith = (check: { line: string; cwd?: string }, ...args: string[]) =>
+  (registry.find(backend => backend.id === "verus")!.tools.mutate as BackendTool).run(args, new AbortController().signal, { check: () => check });
+
+// The backend's check enters its folder in the copy mutate changed; a folder outside the copy would check the project as
+// it is, and every mutant would pass.
+test("mutate refuses the backend's own check when its folder leaves the project's copy, by .., an absolute path or a link", async t => {
+  const dir = await folder(t);
+  const project = join(dir, "project");
+  await mkdir(join(project, "src"), { recursive: true });
+  await writeFile(join(project, "src", "lib.rs"), "pub fn f(x: u32) -> u32 { x + 1 }\n");
+  await mkdir(join(dir, "elsewhere"));
+  await symlink(join(dir, "elsewhere"), join(project, "linked"));
+  for (const cwd of ["../elsewhere", join(dir, "elsewhere"), "linked"]) {
+    await assert.rejects(mutateWith({ line: `cd ./${cwd} && true`, cwd }, "--kind", "code", "--root", project, "--work", join(dir, "work"), "--out", join(dir, "out.json"), "src/lib.rs"),
+      /isn't a folder inside the project's copy, so it would check files mutate never changed/, cwd);
+  }
+});
+
+test("mutate runs the backend's own check in its folder of the copy, so each mutant is what the check reads", async t => {
+  const dir = await folder(t);
+  const project = join(dir, "project");
+  await mkdir(join(project, "src"), { recursive: true });
+  await writeFile(join(project, "src", "lib.rs"), "pub fn f(x: u32) -> u32 { x + 1 }\n");
+  const out = join(dir, "out.json");
+  await mutateWith({ line: "cd ./src && grep -qF 'x + 1' lib.rs", cwd: "src" }, "--kind", "code", "--root", project, "--work", join(dir, "work"), "--out", out, "src/lib.rs");
+  const { mutants } = JSON.parse(await readFile(out, "utf8")) as { mutants: { outcome: string }[] };
+  assert.ok(mutants.length > 0);
+  assert.deepEqual(mutants.filter(({ outcome }) => outcome !== "killed"), [], "a check of the unchanged project would pass every mutant");
 });
 
 // The backend's own check is an sh script on every system, so Windows runs it in Git for Windows' sh, never in cmd.

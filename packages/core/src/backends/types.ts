@@ -105,10 +105,10 @@ export interface BackendTool {
 /** What `pdd-kit tool` tells a backend's tool about the backend it runs for. */
 export interface ToolContext {
   /**
-   * The backend's own check command for a unit of `files` in the project at `project`, as the sh line, run from the
-   * project's root, that `knowledge <file>` shows for it.
+   * The backend's own check command for a unit of `files` in the project at `project`: the sh line, run from the
+   * project's root, that `knowledge <file>` shows for it, and the folder its `cd` enters, relative to the project.
    */
-  check(files: readonly string[], project: string): string;
+  check(files: readonly string[], project: string): { line: string; cwd?: string };
 }
 
 /** A command that does decide: it prints what it judged and exits with its verdict, 0 for a pass. */

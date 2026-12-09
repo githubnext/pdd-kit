@@ -215,7 +215,12 @@ export async function runTool(backendId: string | undefined, name: string | unde
     return 2;
   }
   try {
-    const result = await tool.run(read.args, signal, { check: (files, project) => shellLine(checkCommand(backend, files, project)) });
+    const result = await tool.run(read.args, signal, {
+      check: (files, project) => {
+        const command = checkCommand(backend, files, project);
+        return { line: shellLine(command), ...command.cwd === undefined ? {} : { cwd: command.cwd } };
+      },
+    });
     io.out(`${typeof result === "string" ? result : result.text}\n`);
     return typeof result === "string" ? 0 : result.exitCode;
   } catch (error) {

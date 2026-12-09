@@ -380,10 +380,10 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         // every system (Git for Windows' sh on Windows, never cmd).
         const own = given === undefined ? context?.check(relativeFiles.map(file => file.split(sep).join("/")), root) : undefined;
         if (given === undefined && own === undefined) throw new UsageError(`--check is required: this mutate runs for no backend whose check it could run.\n${usage}`);
-        const ownArgv = own === undefined ? undefined : shArgv(own);
+        const ownArgv = own === undefined ? undefined : shArgv(own.line);
         if (own !== undefined && ownArgv === undefined) throw new Error("the backend's own check is an sh script, and this Windows has no Git for Windows sh.exe to run it: install Git for Windows, or pass --check with a command of your own.");
         /** The check as the report and its cache key read it: the command given, or the backend's own line. */
-        const check = given ?? own!;
+        const check = given ?? own!.line;
         /** How the check runs in a tree: the backend's own line in sh from the tree's root, or the given command in --cwd. */
         const runCheck = (tree: string, options: Omit<Parameters<typeof runProcess>[1], "cwd">) => ownArgv === undefined
             ? runProcess(shell(given!), { ...options, cwd: join(tree, within) })
@@ -407,6 +407,15 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         const deadline = budget === undefined ? undefined : begun + budget;
         const snapshot = join(scratch, "snapshot");
         await copyProject(root, snapshot, out);
+        // The backend's check enters its folder in the copy, which must be a folder of the copy itself, with its links and
+        // `..` followed: a folder outside it would check files mutate never changed.
+        if (own?.cwd !== undefined) {
+            const folder = resolve(snapshot, own.cwd);
+            const real = await realpath(folder).catch(() => folder);
+            if (isAbsolute(own.cwd) || !inside(snapshot, folder) || !inside(await realpath(snapshot), real)) {
+                throw new Error(`the backend's own check runs in ${own.cwd}, which isn't a folder inside the project's copy, so it would check files mutate never changed: pass --check with a command of your own.`);
+            }
+        }
         const within = optionValue(args, "--cwd") ?? ".";
         const started = new Date().toISOString();
         const treeOf = (worker: number) => join(scratch, `tree-${worker}`);
