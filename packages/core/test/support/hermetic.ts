@@ -61,9 +61,11 @@ export function home(): string {
 }
 
 /**
- * A new folder with a short path, for a Unix socket, removed when the test file's process exits. A socket's whole path
- * must fit in 104 bytes on macOS and 108 on Linux, which a folder in a long temporary folder can exceed; /tmp/pk-XXXXXX
- * leaves 90 bytes for the rest. On Windows, whose named pipes have no such limit, it's in this process's temporary folder.
+ * A new folder with a short path, as a machine's own /tmp is, removed when the test file's process exits: for a Unix
+ * socket, whose whole path must fit in 104 bytes on macOS and 108 on Linux, which a folder in a long temporary folder
+ * can exceed (/tmp/pk-XXXXXX leaves 90 bytes for the rest), or for a machine's /tmp that a test stands in for and whose
+ * length shows in what it measures. On Windows, whose named pipes have no such limit, it's in this process's temporary
+ * folder.
  */
 export function shortSocketFolder(): string {
   const folder = mkdtempSync(windows ? join(linked, "pk-") : "/tmp/pk-");

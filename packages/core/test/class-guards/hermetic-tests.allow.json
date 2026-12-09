@@ -346,7 +346,7 @@
     "rule": "HT-3",
     "file": "packages/core/test/path-program.test.ts",
     "symbol": "<module>",
-    "count": 3,
+    "count": 4,
     "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
   },
   {
@@ -535,6 +535,13 @@
     "rule": "HT-3",
     "file": "packages/core/test/support/lemmascript-project.ts",
     "symbol": "lemmascriptProject",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/support/links.ts",
+    "symbol": "linksWork",
     "count": 1,
     "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
   },
