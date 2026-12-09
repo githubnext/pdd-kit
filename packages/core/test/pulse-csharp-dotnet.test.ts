@@ -330,3 +330,68 @@ test("a tools folder's dotnet whose --list-sdks fails, or lists the pinned SDK o
     await assert.rejects(dotnetSdk(env), new RegExp(`${join(root, "bin", "dotnet").replaceAll("/", "\\/")}, under a global\\.json that pins it, runs SDK 10\\.0\\.404`), what);
   }
 });
+
+/**
+ * A pal-csharp checkout whose palcs launcher, and the palcs.dll the tools folder's dotnet runs, each log how they ran and
+ * write an empty diagnostics.json into the folder after -o.
+ */
+async function palcsStandIns(root: string) {
+  const checkout = join(root, "checkout");
+  const bin = join(checkout, "src", "Pal.Tool", "bin", "Debug", "net10.0");
+  await mkdir(bin, { recursive: true });
+  const log = join(root, "palcs-log");
+  const writeOut = 'while [ "$#" -gt 0 ]; do [ "$1" = -o ] && { mkdir -p "$2"; echo "[]" > "$2/diagnostics.json"; }; shift; done';
+  await writeFile(join(bin, "palcs"), `#!/bin/sh\necho "launcher $*" >> "${log}"\n${writeOut}\n`);
+  await chmod(join(bin, "palcs"), 0o755);
+  await writeFile(join(bin, "palcs.dll"), "");
+  const home = join(root, "tools", "dotnet-sdk", "10.0.405");
+  await mkdir(home, { recursive: true });
+  await writeFile(join(home, "dotnet"), [
+    "#!/bin/sh",
+    `[ "$1" = --list-sdks ] && { echo "10.0.405 [${home}/sdk]"; exit 0; }`,
+    `echo "muxer $*" >> "${log}"`,
+    "shift",
+    writeOut,
+    "",
+  ].join("\n"));
+  await chmod(join(home, "dotnet"), 0o755);
+  return { checkout, log, home };
+}
+
+test("palcs runs as palcs.dll under the tools folder's dotnet when that folder has the pinned SDK, in setup's smoke, check, prove, CI and the report tool; else as its own launcher", { skip: skipOnWindows }, async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "pdd-kit-palcs-runtime-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { checkout, log, home } = await palcsStandIns(root);
+  const dll = join(checkout, "src", "Pal.Tool", "bin", "Debug", "net10.0", "palcs.dll");
+  const { palcsLines } = await import("../src/backends/pulse-csharp/setup.ts");
+  const { pulseCsharp } = await import("../src/backends/pulse-csharp/index.ts");
+  const shellPalcs = async (env: NodeJS.ProcessEnv) => {
+    await writeFile(log, "");
+    const ran = spawnSync(posixSh, ["-c", [`d="${checkout}"`, ...palcsLines, `palcs -o "${join(root, "out")}" A.cs`].join("\n")], { cwd: root, env, encoding: "utf8" });
+    assert.equal(ran.status, 0, ran.stderr);
+    return (await readFile(log, "utf8")).trim();
+  };
+  const env = { PATH: "/usr/bin:/bin", HOME: root, PDD_KIT_TOOLS_HOME: join(root, "tools") };
+  assert.equal(await shellPalcs(env), `muxer ${dll} -o ${join(root, "out")} A.cs`);
+  assert.equal(await shellPalcs({ ...env, PDD_KIT_TOOLS_HOME: join(root, "no-tools") }), `launcher -o ${join(root, "out")} A.cs`);
+  // Every script that runs palcs defines it this way, after the checkout is named.
+  const check = pulseCsharp.commands.check({ name: "U", language: "csharp", source: "A.cs::f", files: ["A.cs"] }).argv[2]!;
+  const ci = pulseCsharp.ci!.steps.find(step => step.run.argv[2]?.includes("pulse-csharp-files"))!.run.argv[2]!;
+  for (const script of [palcsSmoke.argv[2]!, check, ci]) {
+    assert.ok(script.includes(palcsLines.join("\n")), "palcs is defined");
+    assert.ok(script.indexOf('d="') < script.indexOf(palcsLines[0]!), "after d names the checkout");
+    assert.doesNotMatch(script, /net10\.0\/palcs" -o/, "no script runs the launcher directly");
+  }
+  // The report tool's runPalcs takes the same way.
+  const { runPalcs } = await import("../src/backends/pulse-csharp/palcs.ts");
+  const saved = process.env.PDD_KIT_TOOLS_HOME;
+  process.env.PDD_KIT_TOOLS_HOME = join(root, "tools");
+  try {
+    await writeFile(log, "");
+    const ran = await runPalcs(checkout, ["A.cs"], join(root, "out2"), root, new AbortController().signal);
+    assert.equal(ran.command.split(" ")[0], join(home, "dotnet"), ran.command);
+    assert.equal((await readFile(log, "utf8")).trim(), `muxer ${dll} -o ${join(root, "out2")} A.cs`);
+  } finally {
+    if (saved === undefined) delete process.env.PDD_KIT_TOOLS_HOME; else process.env.PDD_KIT_TOOLS_HOME = saved;
+  }
+});

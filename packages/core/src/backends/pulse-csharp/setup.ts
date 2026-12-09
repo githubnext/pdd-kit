@@ -60,7 +60,7 @@ const pinnedSdkLines = [
     'case "$tools" in (/*) ;; (*) tools="$PWD/$tools";; esac',
     `sdk="$tools/${palcsSdkPin.tool}/${palcsSdkPin.version}"`,
     `listed_sdk() { grep -q '^${palcsSdkPin.version.replaceAll(".", "\\.")} '; }`,
-    `pinned_sdk() { out="$(${pinnedEnv} "$sdk/dotnet" --list-sdks 2>/dev/null)" && printf '%s\\n' "$out" | listed_sdk; }`,
+    `pinned_sdk() { sdks="$(${pinnedEnv} "$sdk/dotnet" --list-sdks 2>/dev/null)" && printf '%s\\n' "$sdks" | listed_sdk; }`,
 ];
 
 /**
@@ -80,6 +80,18 @@ const pinnedDotnetLines = [
 ];
 
 /**
+ * Shell lines, after `d` names a pal-csharp checkout, that define `palcs`: palcs.dll run by the tools folder's dotnet when
+ * that folder has the pinned SDK (`pinned_sdk`), so the framework-dependent program runs on the .NET runtime that folder
+ * holds, whatever DOTNET_ROOT or an architecture's DOTNET_ROOT_<arch> names; else palcs's own launcher, on the
+ * machine's runtime, as before.
+ */
+export const palcsLines = [
+    ...pinnedSdkLines,
+    'if pinned_sdk; then palcs_dotnet="$sdk/dotnet"; else palcs_dotnet=""; fi',
+    'palcs() { if [ -n "$palcs_dotnet" ]; then "$palcs_dotnet" "$d/src/Pal.Tool/bin/Debug/net10.0/palcs.dll" "$@"; else "$d/src/Pal.Tool/bin/Debug/net10.0/palcs" "$@"; fi; }',
+];
+
+/**
  * The lines that stop pal-csharp's install first, before it downloads anything, on a machine its Z3 has no build for
  * (see palcsFStar), such as a Linux whose C library is musl.
  */
@@ -95,6 +107,7 @@ const opamPackages = ["ocamlfind", "batteries", "pprint", "ppx_deriving", "ppx_d
 /** The pieces of a pal-csharp checkout the commands use: the built `palcs`, the annotations assembly, the Pulse library with its checked files, the F* `make tools` installs and the Z3 in that install. */
 export const palcsPaths = (home: string) => ({
     palcs: join(home, "src", "Pal.Tool", "bin", "Debug", "net10.0", "palcs"),
+    palcsDll: join(home, "src", "Pal.Tool", "bin", "Debug", "net10.0", "palcs.dll"),
     annotations: join(home, "src", "Pal.Annotations", "bin", "Debug", "net10.0", "Pal.Annotations.dll"),
     library: join(home, "pulse"),
     libraryCache: join(home, "pulse", "_cache"),
@@ -123,7 +136,7 @@ export const dotnetInstall: Command = {
         ...absolutePathLines,
         ...pinnedSdkLines,
         "pinned_sdk && exit 0",
-        `out="$(command dotnet --list-sdks 2>/dev/null)" && printf '%s\\n' "$out" | listed_sdk && exit 0`,
+        `sdks="$(command dotnet --list-sdks 2>/dev/null)" && printf '%s\\n' "$sdks" | listed_sdk && exit 0`,
         // Microsoft's script, in a file of this run's own, asked for the pinned SDK and no other.
         'script="$(mktemp)"',
         `trap 'rm -f "$script"' EXIT`,
@@ -178,10 +191,11 @@ export const palcsSmoke: Command = {
     argv: [posixSh, "-c", [
         "set -eu",
         `d=${palcsCheckout}`,
+        ...palcsLines,
         'w="$(mktemp -d)"',
         "trap 'rm -rf \"$w\"' EXIT",
         "printf '%s\\n' 'using PalLang;' 'public static class Smoke {' '  [Requires(\"x < 100\")]' '  [Ensures(\"Result == x + 1\")]' '  public static int Inc(int x) => x + 1;' '}' > \"$w/Smoke.cs\"",
-        `"$d/src/Pal.Tool/bin/Debug/net10.0/palcs" -o "$w/out" "$w/Smoke.cs"`,
+        'palcs -o "$w/out" "$w/Smoke.cs"',
         `for f in "$w"/out/*.fsti "$w"/out/*.fst; do [ -e "$f" ] || continue; "$d/tools/fstar/bin/fstar.exe" --cache_checked_modules --cache_dir "$w/cache" --already_cached Prims,FStar,Pulse,Pulse.Main,Pulse.Nolib,Pulse.Class,Pulse.Lib,PulseCore --include "$d/pulse" --include "$d/pulse/_cache" --include "$w/out" "$f"; done`,
     ].join("\n")],
 };

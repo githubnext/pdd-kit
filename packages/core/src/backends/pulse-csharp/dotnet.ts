@@ -48,6 +48,23 @@ export function dotnetProgram(env: NodeJS.ProcessEnv = process.env): string {
     return program;
 }
 
+/**
+ * The tools folder's dotnet (`dotnetSdkHome`), when `dotnet --list-sdks` there, run with `dotnetEnv`, exits 0 and lists
+ * the pinned SDK; else undefined. `cwd` is any folder to run it in.
+ */
+async function pinnedDotnet(env: NodeJS.ProcessEnv, cwd: string): Promise<string | undefined> {
+    const pinned = join(dotnetSdkHome(env), process.platform === "win32" ? "dotnet.exe" : "dotnet");
+    if (!existsSync(pinned)) return undefined;
+    const listed = await run([pinned, "--list-sdks"], cwd, { ...env, ...dotnetEnv(pinned, env) });
+    return listed.code === 0 && listed.stdout.split("\n").some(line => line.startsWith(`${palcsSdkPin.version} `)) ? pinned : undefined;
+}
+
+/**
+ * The tools folder's dotnet when it has the pinned SDK (see `pinnedDotnet`), else undefined: the muxer pdd-kit runs its own
+ * framework-dependent programs, such as palcs, through, so they run on the .NET runtime that folder holds.
+ */
+export const pinnedDotnetProgram = (env: NodeJS.ProcessEnv = process.env) => pinnedDotnet(env, tmpdir());
+
 const checked = new Map<string, Promise<string>>();
 
 /**
@@ -68,8 +85,7 @@ export function dotnetSdk(env: NodeJS.ProcessEnv = process.env): Promise<string>
     const check = (async () => {
         const scratch = await mkdtemp(join(tmpdir(), "pdd-kit-dotnet-sdk-"));
         try {
-            const listed = existsSync(pinned) ? await run([pinned, "--list-sdks"], scratch, { ...env, ...dotnetEnv(pinned, env) }) : undefined;
-            const program = listed?.code === 0 && listed.stdout.split("\n").some(line => line.startsWith(`${palcsSdkPin.version} `)) ? pinned : dotnetProgram(env);
+            const program = await pinnedDotnet(env, scratch) ?? dotnetProgram(env);
             await writeFile(join(scratch, "global.json"), sdkGlobalJson);
             const version = await run([program, "--version"], scratch, { ...env, ...dotnetEnv(program, env) });
             const reported = version.stdout.trim();
