@@ -13,7 +13,7 @@ package «pdd-kit-core» where
 -- src/shell-words.ts and its tests
 lean_lib ShellWords where
   srcDir := "src"
-  roots := #[]
+  roots := #[`«shell-words.types», `«shell-words.def», `«shell-words.spec», `«shell-words.proof», `«shell-words.test.def»]
 
 -- src/process-group-rules.ts and its tests
 lean_lib ProcessGroupRules where
@@ -23,7 +23,7 @@ lean_lib ProcessGroupRules where
 -- src/cli-route.ts and its tests
 lean_lib CliRoute where
   srcDir := "src"
-  roots := #[]
+  roots := #[`«cli-route.types», `«cli-route.def», `«cli-route.spec», `«cli-route.proof», `«cli-route.test.types», `«cli-route.test.def», `«cli-route.test.proof»]
 
 -- src/backends/tool-mark.ts and its tests
 lean_lib ToolMark where
@@ -33,7 +33,7 @@ lean_lib ToolMark where
 -- src/backends/route-rules.ts and its tests
 lean_lib RouteRules where
   srcDir := "src/backends"
-  roots := #[]
+  roots := #[`«route-rules.types», `«route-rules.def», `«route-rules.proof», `«route-rules.test.types», `«route-rules.test.def», `«route-rules.test.proof»]
 
 -- src/mcp/protocol-rules.ts and its tests
 lean_lib McpProtocolRules where
