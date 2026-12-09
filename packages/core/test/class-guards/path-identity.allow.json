@@ -304,7 +304,7 @@
     "rule": "PI-3",
     "file": "packages/core/src/backends/lemmascript/trust.ts",
     "symbol": "lemmascriptTrust",
-    "count": 2,
+    "count": 1,
     "reason": "Not yet keyed by one spelling: key by RepoPath or RealPath."
   },
   {
