@@ -1866,7 +1866,8 @@ function readFStarOutput(output) {
         if (line === "")
             continue;
         const verified = /^Verified (module|i'face \(or impl\+i'face\)): (\S+)$/.exec(line);
-        const errors = /^(?:(1) error was|([0-9]+) errors were) reported \(see above\)$/.exec(line);
+        // F* prints its count as OCaml shows an int: "1 error was", or a count from 2, with no leading zero, "errors were".
+        const errors = /^(?:(1) error was|([2-9]|[1-9][0-9]{1,14}) errors were) reported \(see above\)$/.exec(line);
         const issue = line.startsWith("{") ? issueOf(line) : undefined;
         if (issue !== undefined)
             records.push({ kind: "issue", issue });
@@ -1892,13 +1893,15 @@ const escapeReport = 335;
 /** "Tactics admitted goal": a goal a tactic such as `tadmit` admitted, which `--report_assumes` reports only as this warning. */
 const tacticAdmit = 296;
 /**
- * Each issue F* printed in `output`, read by readers/fstar.ts, its number -1 when F* gives none; and each line that isn't
- * an issue or one of F*'s own lines of what it verified, which a reader can't use.
+ * Each issue F* printed in `output`, read by readers/fstar.ts, its number -1 when F* gives none; the most errors F* says it
+ * reported, 0 when it says none; and each line that isn't an issue or one of F*'s own lines of what it verified or
+ * reported, which a reader can't use.
  */
 function readFStarMessages(output) {
     const read = readFStarOutput(output);
     const messages = read.records.flatMap(record => record.kind === "issue" ? [{ ...record.issue, number: record.issue.number ?? -1 }] : []);
-    return { messages, unreadable: read.unread };
+    const errorsReported = Math.max(0, ...read.records.flatMap(record => record.kind === "errors" ? [record.count] : []));
+    return { messages, errorsReported, unreadable: read.unread };
 }
 /**
  * What F* said, as lines to read: each module it verified, each error, each escape hatch it reported (335, from
@@ -3494,9 +3497,14 @@ async function palTrust(options) {
                 errored.add(module);
                 continue;
             }
-            const { messages: read_, unreadable } = readFStarMessages(messages);
+            const { messages: read_, errorsReported, unreadable } = readFStarMessages(messages);
             for (const line of unreadable)
-                fail(`F*         ${name}: a line F* printed that isn't a JSON message: ${line.slice(0, 200)}`);
+                fail(`F*         ${name}: a line F* printed that pdd-kit can't read: ${line.slice(0, 200)}`);
+            // F*'s own count of the errors it reported is evidence of an error even when none of them is in the file.
+            if (errorsReported > 0 && !read_.some(message => message.level === "Error")) {
+                fail(`F*         ${name}: F* says it reported ${errorsReported} error(s), and none of them is in its messages`);
+                errored.add(module);
+            }
             for (const message of read_) {
                 const at = `${basename(message.file ?? name)}:${message.line}`;
                 if (message.level === "Error") {
@@ -4449,7 +4457,10 @@ async function palcsTrust(options) {
         else {
             const read = readFStarMessages(messages);
             for (const line of read.unreadable)
-                fail(`F*         ${name}: a line F* printed that isn't a JSON message: ${line.slice(0, 200)}`);
+                fail(`F*         ${name}: a line F* printed that pdd-kit can't read: ${line.slice(0, 200)}`);
+            // F*'s own count of the errors it reported is evidence of an error even when none of them is in the file.
+            if (read.errorsReported > 0 && !read.messages.some(message => message.level === "Error"))
+                fail(`F*         ${name}: F* says it reported ${read.errorsReported} error(s), and none of them is in its messages`);
             for (const message of read.messages) {
                 const at = `${basename(message.file ?? name)}:${message.line}`;
                 if (message.level === "Error")

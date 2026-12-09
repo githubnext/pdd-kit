@@ -54,6 +54,10 @@ test("readers: an F* issue reads only in F*'s own shape, so a line shaped any ot
     "Verified module:",
     "Verified module: M (12 milliseconds)",
     "2 error was reported (see above)",
+    "1 errors were reported (see above)",
+    "0 errors were reported (see above)",
+    "02 errors were reported (see above)",
+    "1234567890123456 errors were reported (see above)",
   ];
   for (const line of bad) assert.deepEqual(readFStarOutput(`${line}\nVerified module: M\n`), { records: [{ kind: "verified", module: "M", iface: false }], unread: [line] }, line);
 });

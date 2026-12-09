@@ -58,7 +58,8 @@ export function readFStarOutput(output: string): { records: FStarRecord[]; unrea
   for (const line of output.split(/\r?\n/)) {
     if (line === "") continue;
     const verified = /^Verified (module|i'face \(or impl\+i'face\)): (\S+)$/.exec(line);
-    const errors = /^(?:(1) error was|([0-9]+) errors were) reported \(see above\)$/.exec(line);
+    // F* prints its count as OCaml shows an int: "1 error was", or a count from 2, with no leading zero, "errors were".
+    const errors = /^(?:(1) error was|([2-9]|[1-9][0-9]{1,14}) errors were) reported \(see above\)$/.exec(line);
     const issue = line.startsWith("{") ? issueOf(line) : undefined;
     if (issue !== undefined) records.push({ kind: "issue", issue });
     else if (verified !== null) records.push({ kind: "verified", module: verified[2]!, iface: verified[1] !== "module" });
