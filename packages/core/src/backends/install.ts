@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { execFile, spawnSync } from "node:child_process";
-import { constants, existsSync } from "node:fs";
+import { constants, existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { access, lstat, mkdir, open, readdir, readFile, rename, rm, rmdir, utimes, writeFile } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
@@ -231,7 +231,10 @@ export async function pinnedToolHome(tool: PinnedTool, signal: AbortSignal): Pro
     const record = tool.relocatable ? undefined : await installRecord(target, tool);
     if (!fresh && record?.owned && !record.finished) {
       // A pdd-kit install of it that stopped before it finished, now gone: this one starts again from an empty folder.
-      await rm(target, { recursive: true, force: true, maxRetries: 5 });
+      // The old one is renamed away whole first, so no one finds it part removed, and without its record.
+      const away = `${target}.unfinished-${randomBytes(6).toString("hex")}`;
+      await rename(target, away);
+      await rm(away, { recursive: true, force: true, maxRetries: 5 }).catch(() => undefined);
       fresh = (await mkdir(target, { recursive: true })) !== undefined;
     }
     // The folder is PDD Kit's when this install made it, or when it holds PDD Kit's mark for the tool or its record of
@@ -299,12 +302,16 @@ async function writeInstallRecord(dir: string, tool: PinnedTool, owned: boolean,
 
 /**
  * Whether `dir` holds `tool` ready to use: the tool's own check passes there, and, for a tool that builds in place, its
- * install record says its install finished, read after the check, so a check that passed on a half-built folder is
- * never taken.
+ * install record, read after the check, says its install finished, so a check that passed on a half-built folder is
+ * never taken. An install writes the record before it changes the folder. A folder with no record at all is one no
+ * install of this PDD Kit touched, one an earlier PDD Kit installed or someone built: it is used when its check passes,
+ * as it always was.
  */
 async function usable(tool: PinnedTool, dir: string, signal: AbortSignal): Promise<boolean> {
   if (!await tool.installed(dir, signal)) return false;
-  return tool.relocatable || (await installRecord(dir, tool))?.finished === true;
+  if (tool.relocatable) return true;
+  if (!await lstat(join(dir, installRecordFile)).then(() => true, () => false)) return true;
+  return (await installRecord(dir, tool))?.finished === true;
 }
 
 /** How often an install refreshes the time of the lock it holds. */
@@ -443,24 +450,33 @@ const touch = (file: string) => {
   return utimes(file, now, now).catch(() => undefined);
 };
 
-/** The highest generation of the lock of installing `dir`: the n of the folder `<dir>.lock.<n>` with the highest n; undefined when there is none. */
-async function topGeneration(dir: string): Promise<number | undefined> {
+/**
+ * The generations of the lock of installing `dir`, the folders `<dir>.lock.<n>`: `held`, the highest n whose folder
+ * holds an owner file, as every lock an install takes does; and `last`, the highest n of any such folder, one holding
+ * no owner file, which no install made, included. Undefined where there is none.
+ */
+async function generations(dir: string): Promise<{ held?: number; last?: number }> {
   const prefix = `${basename(dir)}.lock.`;
-  let top: number | undefined;
-  for (const name of await readdir(dirname(dir)).catch(() => [] as string[])) {
-    const n = name.startsWith(prefix) && /^[1-9][0-9]{0,8}$/.test(name.slice(prefix.length)) ? Number(name.slice(prefix.length)) : undefined;
-    if (n !== undefined && (top === undefined || n > top)) top = n;
+  const numbers = (await readdir(dirname(dir)).catch(() => [] as string[]))
+    .filter(name => name.startsWith(prefix) && /^[1-9][0-9]{0,8}$/.test(name.slice(prefix.length)))
+    .map(name => Number(name.slice(prefix.length)))
+    .sort((a, b) => b - a);
+  for (const n of numbers) {
+    if (await lstat(join(`${dir}.lock.${n}`, lockOwnerFile)).then(() => true, () => false)) return { held: n, last: numbers[0] };
   }
-  return top;
+  return { last: numbers[0] };
 }
 
 /**
  * Takes the lock of installing `dir`, waiting while another install holds it. The lock is the folder `<dir>.lock.<n>`
- * with the highest n, its generation. An install takes the next generation by renaming a folder of its own, whose
- * `owner.json` names it (its id, its machine, and its process and when that started), onto that name, which fails while
- * a folder holding anything is there: so of installs that read the same highest generation, only one takes the next.
- * It takes generation 1 when there is none, and the next one only when the install holding the highest is gone (see
- * `lockAbandoned`): it never moves a lock, and a lock no longer there is read again. The holder refreshes its owner
+ * with the highest n that holds an owner file, its generation. An install takes the next generation by renaming a
+ * folder of its own, whose `owner.json` names it (its id, its machine, and its process and when that started), onto
+ * the name after every generation folder there, which fails while a folder holding anything is there: so of installs
+ * that read the same generations, only one takes the next. A generation folder is never empty while it has its name:
+ * it gets it whole, and loses it whole when its holder renames it aside. Linux and macOS rename a folder onto an empty
+ * one, which a folder holding no owner file may be; no install made one, so none counts as a lock, and the next
+ * generation is taken after it. An install takes the next generation when there is none held, or when the install
+ * holding the highest is gone (see `lockAbandoned`): it never moves a lock, and a lock no longer there is read again. The holder refreshes its owner
  * file's time every lockRefreshMs, names each command it runs in `command.json`, and gives the lock back by renaming
  * it aside before removing it, so no install finds one half removed. A generation whose install died stays, as
  * everything a dead install left does: each install removes only the folders it made, by their names.
@@ -478,11 +494,11 @@ async function takeInstallLock(dir: string, signal: AbortSignal): Promise<Instal
       // failed removed the empty folders it made.
       await mkdir(mine, { recursive: true, mode: 0o700 });
       await writeFile(join(mine, lockOwnerFile), owner);
-      const top = await topGeneration(dir);
-      let next: number | undefined = top === undefined ? 1 : undefined;
+      const { held: top, last = 0 } = await generations(dir);
+      let next: number | undefined = top === undefined ? last + 1 : undefined;
       if (top !== undefined) {
         const state = await lockState(generation(top));
-        if (state !== undefined && await lockAbandoned(generation(top), state)) next = top + 1;
+        if (state !== undefined && await lockAbandoned(generation(top), state)) next = last + 1;
       }
       if (next !== undefined && await renamed(mine, generation(next))) {
         held = next;
@@ -498,7 +514,8 @@ async function takeInstallLock(dir: string, signal: AbortSignal): Promise<Instal
   const refresh = setInterval(() => void touch(join(lock, lockOwnerFile)), lockRefreshMs);
   refresh.unref();
   let naming = Promise.resolve();
-  const ours = async () => await topGeneration(dir) === held && (await lockState(lock))?.owner === id;
+  let commands = 0;
+  const ours = async () => (await generations(dir)).held === held && (await lockState(lock))?.owner === id;
   return {
     async hold(tool) {
       if (!await ours()) {
@@ -506,13 +523,23 @@ async function takeInstallLock(dir: string, signal: AbortSignal): Promise<Instal
       }
     },
     running(pid) {
-      // Its id at once, then when it started too, once the system says: until then another install waits for it by id.
-      const name = async (record: LockProcess) => {
+      // Its id at once, as it starts; then when it started too, once the system says, unless a later command has started
+      // meanwhile. Until then, another install waits for it by its id.
+      const name = (record: LockProcess) => {
         const next = join(lock, `${lockCommandFile}.${randomUUID()}`);
-        await writeFile(next, `${JSON.stringify(record)}\n`);
-        if (!await renamed(next, join(lock, lockCommandFile))) await rm(next, { force: true });
+        try {
+          writeFileSync(next, `${JSON.stringify(record)}\n`);
+          renameSync(next, join(lock, lockCommandFile));
+        } catch {
+          rmSync(next, { force: true });
+        }
       };
-      naming = naming.then(() => name({ pid })).then(async () => name({ pid, start: await processStart(pid) })).catch(() => undefined);
+      const command = ++commands;
+      name({ pid });
+      naming = naming.then(async () => {
+        const start = await processStart(pid);
+        if (command === commands) name({ pid, start });
+      }).catch(() => undefined);
     },
     async release() {
       clearInterval(refresh);
