@@ -113,6 +113,10 @@ The archives also hold these components:
 | LemmaScript's npm dependencies | `lemmascript` | [npmjs.com](https://www.npmjs.com) | Each package's own license, kept in its folder |
 | Mathlib, Velvet and the other Lake packages that LemmaScript uses | `lemmascript-lake` | [leanprover-community/mathlib4](https://github.com/leanprover-community/mathlib4) and the packages LemmaScript's `lake-manifest.json` names | Each package's own license, kept in its folder (mathlib: Apache-2.0) |
 
-On Windows, the `pal` archive is PAL at its pinned commit plus one patch,
-`scripts/tools/pal/0001-windows-relocatable-resource-dir.patch`. The patch makes PAL find Clang's builtin headers
-beside `pal.exe`. The archive carries the patch in `patches/`.
+On Windows, the `pal` archive is PAL at its pinned commit plus two patches in `scripts/tools/pal/`:
+
+- `0001-windows-relocatable-resource-dir.patch` makes PAL find Clang's builtin headers beside `pal.exe`.
+- `0002-windows-msvc-unit-braces.patch` initializes `rust::Unit` with braces so clang++ 20 compiles PAL against MSVC's
+  C++ library.
+
+The archive carries both patches in `patches/`.
