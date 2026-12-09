@@ -113,13 +113,6 @@
   },
   {
     "rule": "TR-1",
-    "file": "packages/core/src/backends/pulse-c/trust.ts",
-    "symbol": "repositoryCFiles",
-    "count": 1,
-    "reason": "reads PAL's, the preprocessors' and git's output; moves into readers under src/readers/"
-  },
-  {
-    "rule": "TR-1",
     "file": "packages/core/src/backends/pulse-csharp/il.ts",
     "symbol": "ilCallees",
     "count": 1,

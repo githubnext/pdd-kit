@@ -57,6 +57,7 @@ import { programOnPath } from "../path-program.ts";
 import { escapeReport, readFStarMessages, scanFStarSource, tacticAdmit } from "../fstar-kit/report.ts";
 import { matchTrusted, readSourceText, verdict, type Site, type SourceText } from "../trust-kit/sites.ts";
 import { readDepfile } from "../../readers/depfile.ts";
+import { readNulList } from "../../readers/git-list.ts";
 import { symbolClass } from "../../readers/nm.ts";
 import {
   buildCommand, databaseCommand, driverInput, errorTail, objectSymbols, palArgvFile, palPreprocessor, preprocessProbe, readPalCommand, runCommand, showCommand,
@@ -198,8 +199,10 @@ const buildIncludes = (command: PalCommand) => command.options.flatMap((option, 
 /** Every C file the git PATH's absolute folders name tracks in the repository at `root`, else every C file under it outside hidden folders. */
 async function repositoryCFiles(root: string): Promise<string[]> {
   const git = programOnPath("git");
-  const listed = git === undefined ? undefined : spawnSync(git, ["ls-files", "-z", "--", "*.c"], { cwd: root, encoding: "utf8" });
-  if (listed?.status === 0) return listed.stdout.split("\0").filter(Boolean).map(file => resolve(root, file));
+  const listed = git === undefined ? undefined : spawnSync(git, ["ls-files", "-z", "--", "*.c"], { cwd: root, encoding: "utf8", env: { ...process.env, LC_ALL: "C" } });
+  // A listing git cut short or garbled names fewer files than the repository holds: the walk below names them all.
+  const read = listed?.status === 0 ? readNulList(listed.stdout) : undefined;
+  if (read !== undefined && !read.unread.length) return read.records.map(file => resolve(root, file));
   const found: string[] = [];
   const walk = async (dir: string) => {
     for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
