@@ -209,7 +209,7 @@ function tokenize(text: string, comment: (at: number) => number | undefined, lit
  * doc comment runs to its line's end; block comments nest, and one left open runs to the end. A string, byte string or
  * C string runs on over escapes and lines; a raw string (`r"…"`, `br#"…"#`, `cr##"…"##`) ends only at its own `"` and
  * hashes. A `'` opens a char or byte literal only before an escape, or before one character and a `'`; otherwise it
- * begins a lifetime or a label, as in `&'a T` or `'outer: loop`.
+ * begins a lifetime or a label, as in `&'a T`, `&'r#a T` or `'outer: loop`.
  */
 function lexRust(text: string): { code: boolean[]; tokens: Token[] } {
     const comment = (at: number) => {
@@ -242,8 +242,9 @@ function lexRust(text: string): { code: boolean[]; tokens: Token[] } {
         return text[open + 1 + width] === "'" && text[open + 1] !== "\n" ? open + 2 + width : undefined;
     };
     const lifetime = (at: number) => {
-        const end = text[at] === "'" ? nameEnd(text, at + 1) : at + 1;
-        return end > at + 1 ? end : undefined;
+        const name = text.startsWith("r#", at + 1) && nameCharAt(text, at + 3) ? at + 3 : at + 1;
+        const end = text[at] === "'" ? nameEnd(text, name) : name;
+        return end > name ? end : undefined;
     };
     const tokens = tokenize(text, comment, literal, lifetime);
     const code = new Array<boolean>(text.length).fill(false);

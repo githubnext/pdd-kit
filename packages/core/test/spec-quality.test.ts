@@ -234,6 +234,13 @@ const boundaryCases: Array<{ name: string; path: string; text: string; spec: str
         code: ["2:>->>=", "3:7->8", "3:7->6", "3:7->8", "3:7->6", "3:>->>="],
     },
     {
+        name: "a raw lifetime named by an astral character keeps a type spelled like a clause in the type",
+        path: "lib.rs",
+        text: "verus! {\nstruct ensures<const N: usize> {}\nfn pick<'r#𐐀>(v: &'r#𐐀 ensures<7>, x: u32) -> &'r#𐐀 ensures<7> requires x < 9, { v }\n}\n",
+        spec: ["3:<-><=", "3:9->10", "3:9->8"],
+        code: ["2:>->>=", "3:7->8", "3:7->6", "3:7->8", "3:7->6", "3:>->>="],
+    },
+    {
         name: "r#verus! is verus!",
         path: "lib.rs",
         text: "r#verus! {\nfn f(x: u32) -> bool requires x < 7, { x > 2 }\n}\n",
