@@ -11,9 +11,10 @@
  * hides the change. So the rule is structural and fails closed: a closure may capture only what can't change.
  *
  * A closure is an arrow function, or a `function` expression or declaration inside another function. In a SPOT file
- * (`<name>.test.ts`), a function handed to node:test's `test`, `it`, `describe` or `suite` at module scope, and every
- * function inside it, is no closure and no function here: lsc translates no statement at module scope, so it never
- * reads them. The unit is refused when a closure captures (and so mentions, and doesn't declare itself)
+ * (`<name>.test.ts`), a function handed to node:test's `test`, `it`, `describe` or `suite` by a module-scope statement
+ * that is that call alone, and every function inside it, is no closure and no function here, unless the statement has
+ * a `//@ verify` line: lsc reads such a statement's arrow only when it carries one. The unit is refused when a closure
+ * captures (and so mentions, and doesn't declare itself)
  *
  * - (a) a `let` or `var` binding, or a `for` loop variable declared with one,
  * - (b) a `const` binding whose initializer isn't a literal of a primitive type (a number, a string, `true` or
@@ -513,30 +514,37 @@ async function importVerdict(binding: Binding, file: string, scope: Scope): Prom
 const isSpotFile = (file: string) => /\.test\.[cm]?[jt]sx?$/.test(file);
 const runnerNames = new Set(["test", "it", "describe", "suite"]);
 const runnerModifiers = new Set(["skip", "only", "todo"]);
+/** A `//@ verify` line, as lsc 0.6.6 finds one (tools/src/extract.ts, `hasLineDirective`). */
+const verifyLine = /^[ \t]*\/\/@ verify\b/m;
 
 /**
- * The functions a test file hands to node:test's `test`, `it`, `describe` or `suite` (or their `skip`, `only` and `todo`)
- * as arguments of a call at module scope, or of such a call inside another such function. `lsc` translates a file's
- * function declarations and never a statement at module scope, so these functions are never in its model: the SPOT
- * layout's `test("spot", () => assert.equal(spot(), 1))` runs the real code and claims nothing in Lean.
+ * The functions a SPOT file hands to node:test's `test`, `it`, `describe` or `suite` (or their `skip`, `only` and `todo`)
+ * in a statement at module scope that is that call alone. `lsc` 0.6.6 reads a function, a module-scope `const`'s
+ * initializer and, of a module-scope call statement, only an arrow argument carrying a `//@ verify` line
+ * (tools/src/extract.ts, "Top-level inline closures"). So a statement with a `//@ verify` line anywhere in it hands
+ * over nothing here, and its functions stay checked: the SPOT layout's `test("spot", () => assert.equal(spot(), 1))`
+ * runs the real code and claims nothing in Lean.
  */
-async function runnerCallbacks(tree: Tree, bindings: readonly Binding[], found: ReadonlyMap<string, FunctionLike>, all: readonly FunctionLike[], search: (patterns: readonly string[]) => Promise<StructuralMatch[]>): Promise<FunctionLike[]> {
+async function runnerCallbacks(tree: Tree, bindings: readonly Binding[], found: ReadonlyMap<string, FunctionLike>, search: (patterns: readonly string[]) => Promise<StructuralMatch[]>): Promise<FunctionLike[]> {
   const imported = bindings.filter(binding => binding.owner === undefined && binding.kind === "import" && binding.from?.specifier === "node:test" && !binding.from.typeOnly && identifierOnly.test(binding.name));
-  const calls: Located[] = [];
+  const calls: StructuralMatch[] = [];
   for (const binding of imported) {
     const { name } = binding.from!;
     if (name === "*") {
-      for (const match of await search([`${binding.name}.$M($$$A)`])) if (runnerNames.has(match.metaVariables?.M ?? "")) calls.push(located(match));
+      for (const match of await search([`${binding.name}.$R($$$A)`])) if (runnerNames.has(match.metaVariables?.R ?? "")) calls.push(match);
+      for (const match of await search([`${binding.name}.$R.$M($$$A)`])) if (runnerNames.has(match.metaVariables?.R ?? "") && runnerModifiers.has(match.metaVariables?.M ?? "")) calls.push(match);
       continue;
     }
     if (name !== "default" && !runnerNames.has(name)) continue;
-    for (const match of await search([`${binding.name}($$$A)`])) calls.push(located(match));
-    for (const match of await search([`${binding.name}.$M($$$A)`])) if (runnerModifiers.has(match.metaVariables?.M ?? "")) calls.push(located(match));
+    calls.push(...await search([`${binding.name}($$$A)`]));
+    for (const match of await search([`${binding.name}.$M($$$A)`])) if (runnerModifiers.has(match.metaVariables?.M ?? "")) calls.push(match);
   }
+  const statements = (tree.kids[0] ?? []).map(index => tree.nodes[index]!);
   const callbacks: FunctionLike[] = [];
-  for (const call of calls.sort((a, b) => compareBytes(a.start, b.start))) {
-    if (all.some(fn => contains(fn, call) && !callbacks.some(callback => within(callback, fn)))) continue;
-    const index = tree.nodeAt(call);
+  for (const call of calls) {
+    const statement = statements.find(node => node.start === call.byteStart);
+    if (statement === undefined || !statement.text.startsWith(call.text) || !/^\s*;?$/.test(statement.text.slice(call.text.length)) || verifyLine.test(statement.text)) continue;
+    const index = tree.nodeAt(located(call));
     const args = index === undefined ? undefined : tree.kids[index]!.at(-1);
     if (args === undefined || !tree.nodes[args]!.text.startsWith("(")) continue;
     for (const arg of tree.kids[args]!) {
@@ -575,7 +583,7 @@ async function findings(file: string, search: (patterns: readonly string[]) => P
   }
   const named = new Map<string, Binding[]>();
   for (const binding of bindings.sort((a, b) => compareBytes(a.start, b.start))) named.set(binding.name, [...named.get(binding.name) ?? [], binding]);
-  const callbacks = isSpotFile(file) ? await runnerCallbacks(tree, bindings, found, all, search) : [];
+  const callbacks = isSpotFile(file) ? await runnerCallbacks(tree, bindings, found, search) : [];
   /** Whether lsc never reads `fn`: a function a test file hands to node:test, or one inside it. */
   const unread = (fn: Located) => callbacks.some(callback => within(callback, fn));
   const declares = (fn: Located, name: string) => named.get(name)?.some(binding => binding.owner !== undefined && same(binding.owner, fn)) ?? false;
