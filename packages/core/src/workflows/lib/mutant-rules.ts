@@ -61,11 +61,17 @@ export function restByKey(firsts: number[], keys: number[]): number[] {
   //@ ensures forall(k: nat, k < \result.length ==> 0 <= \result[k] && \result[k] < keys.length && !(\result[k] in firsts))
   //@ ensures forall(i: nat, i < keys.length && !(i in firsts) ==> i in \result)
   //@ ensures forall(a: nat, forall(b: nat, a < b && b < \result.length ==> keys[\result[a]] < keys[\result[b]] || (keys[\result[a]] === keys[\result[b]] && \result[a] < \result[b])))
+  // Note: an importing module's axiom for this contract needs a clause that names the result outside every forall.
+  //@ ensures \result.length <= keys.length
   //@ type i nat
   //@ type at nat
   let rest: number[] = [];
+  // Note: lsc makes i a Lean Nat, which an array of numbers can't hold, so index carries the same value as an integer.
+  let index = 0;
   for (let i = 0; i < keys.length; i++) {
     //@ invariant i <= keys.length
+    //@ invariant index === i
+    //@ invariant rest.length <= i
     //@ invariant forall(k: nat, k < rest.length ==> 0 <= rest[k] && rest[k] < i && !(rest[k] in firsts))
     //@ invariant forall(p: nat, p < i && !(p in firsts) ==> p in rest)
     //@ invariant forall(a: nat, forall(b: nat, a < b && b < rest.length ==> keys[rest[a]] < keys[rest[b]] || (keys[rest[a]] === keys[rest[b]] && rest[a] < rest[b])))
@@ -78,10 +84,9 @@ export function restByKey(firsts: number[], keys: number[]): number[] {
         //@ decreases rest.length - at
         at = at + 1;
       }
-      const placed = rest.slice(0, at);
-      placed.push(i);
-      rest = [...placed, ...rest.slice(at)];
+      rest = [...rest.slice(0, at), index, ...rest.slice(at)];
     }
+    index = index + 1;
   }
   return rest;
 }

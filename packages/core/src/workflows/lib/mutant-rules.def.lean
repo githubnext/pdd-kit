@@ -61,27 +61,30 @@ method restByKey (firsts : Array Int) (keys : Array Int) returns (res : Array In
   ensures ensures_1: (∀ k : Nat, k < res.size → 0 ≤ res[k]! ∧ res[k]! < keys.size ∧ ¬(firsts.contains res[k]!) : Prop)
   ensures ensures_2: (∀ i : Nat, i < keys.size → ¬(firsts.contains i) → res.contains i : Prop)
   ensures ensures_3: (∀ a : Nat, ∀ b : Nat, a < b → b < res.size → keys[(res[a]!).toNat]! < keys[(res[b]!).toNat]! ∨ keys[(res[a]!).toNat]! = keys[(res[b]!).toNat]! ∧ res[a]! < res[b]! : Prop)
+  ensures ensures_4: (res.size ≤ keys.size : Prop)
   do
     let mut rest : Array Int := #[]
+    let mut index : Int := 0
     let mut i : Nat := 0
     while i < keys.size
       invariant invariant_1: (i ≤ keys.size : Prop)
-      invariant invariant_2: (∀ k : Nat, k < rest.size → 0 ≤ rest[k]! ∧ rest[k]! < i ∧ ¬(firsts.contains rest[k]!) : Prop)
-      invariant invariant_3: (∀ p : Nat, p < i → ¬(firsts.contains p) → rest.contains p : Prop)
-      invariant invariant_4: (∀ a : Nat, ∀ b : Nat, a < b → b < rest.size → keys[(rest[a]!).toNat]! < keys[(rest[b]!).toNat]! ∨ keys[(rest[a]!).toNat]! = keys[(rest[b]!).toNat]! ∧ rest[a]! < rest[b]! : Prop)
+      invariant invariant_2: (index = i : Prop)
+      invariant invariant_3: (rest.size ≤ i : Prop)
+      invariant invariant_4: (∀ k : Nat, k < rest.size → 0 ≤ rest[k]! ∧ rest[k]! < i ∧ ¬(firsts.contains rest[k]!) : Prop)
+      invariant invariant_5: (∀ p : Nat, p < i → ¬(firsts.contains p) → rest.contains p : Prop)
+      invariant invariant_6: (∀ a : Nat, ∀ b : Nat, a < b → b < rest.size → keys[(rest[a]!).toNat]! < keys[(rest[b]!).toNat]! ∨ keys[(rest[a]!).toNat]! = keys[(rest[b]!).toNat]! ∧ rest[a]! < rest[b]! : Prop)
       decreasing keys.size - i
     do
       if !(firsts.contains i) then
         let mut «at» : Nat := 0
         while «at» < rest.size && keys[(rest[«at»]!).toNat]! ≤ keys[i]!
-          invariant invariant_5: («at» ≤ rest.size : Prop)
-          invariant invariant_6: (∀ p : Nat, p < «at» → keys[(rest[p]!).toNat]! ≤ keys[i]! : Prop)
+          invariant invariant_7: («at» ≤ rest.size : Prop)
+          invariant invariant_8: (∀ p : Nat, p < «at» → keys[(rest[p]!).toNat]! ≤ keys[i]! : Prop)
           decreasing rest.size - «at»
         do
           «at» := «at» + 1
-        let mut placed : Array Int := rest.extract 0 «at»
-        placed := Array.push placed i
-        rest := placed ++ rest.extract «at» rest.size
+        rest := rest.extract 0 «at» ++ #[index] ++ rest.extract «at» rest.size
+      index := index + 1
       i := i + 1
     return rest
 

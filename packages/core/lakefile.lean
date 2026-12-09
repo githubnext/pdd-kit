@@ -69,4 +69,4 @@ lean_lib ScoreRules where
 -- src/workflows/lib/mutant-rules.ts and its tests
 lean_lib MutantRules where
   srcDir := "src/workflows/lib"
-  roots := #[`«mutant-rules.types», `«mutant-rules.def», `«mutant-rules.proof»]
+  roots := #[`«mutant-rules.types», `«mutant-rules.def», `«mutant-rules.proof», `«mutant-rules.test.types», `«mutant-rules.test.def», `«mutant-rules.test.proof»]

@@ -106,6 +106,11 @@ theorem inserted_mem (rest : Array Int) (pos : Nat) (x y : Int) (h : pos ≤ res
       · right; exact Array.mem_iff_getElem.mpr ⟨k - pos, by simp [Array.size_extract]; omega, by simp [Array.getElem_extract]; congr 1; omega⟩
     · left; right; exact hy
 
+theorem ins_eq (rest : Array Int) (pos : Nat) (x : Int) :
+    rest.extract 0 pos ++ { toList := [x] } ++ rest.extract pos rest.size =
+      (rest.extract 0 pos).push x ++ rest.extract pos rest.size := by
+  rw [Array.push_eq_append]
+
 theorem contains_iff_getElem! (a : Array Int) (y : Int) : a.contains y = true ↔ ∃ k < a.size, a[k]! = y := by
   rw [Array.contains_iff_mem, Array.mem_iff_getElem]
   constructor
@@ -301,41 +306,55 @@ prove_correct restByKey by
   all_goals try (first | assumption | omega | (simp; done))
   -- At the end every index below keys.length has been read.
   · intro k hk
-    obtain ⟨h0, h1, h2⟩ := invariant_2 k hk
+    obtain ⟨h0, h1, h2⟩ := invariant_4 k hk
     have hi : i = keys.size := by omega
     rw [hi] at h1
     exact ⟨h0, h1, h2⟩
   · intro p hp hn
-    exact invariant_3 p (by omega) hn
+    exact invariant_5 p (by omega) hn
+  -- index counts with i.
+  · rw [invariant_2]
+    push_cast
+    rfl
+  -- Inserting index i adds one entry for one index read.
+  · dsimp only
+    rw [ins_eq, inserted_size _ _ _ invariant_7]
+    omega
   -- Inserting index i keeps every entry an index read so far that firsts doesn't hold.
   · dsimp only
-    have hat := invariant_5
+    subst invariant_2
+    rw [ins_eq]
+    have hat := invariant_7
     rw [inserted_size _ _ _ hat]
     intro k hk
     by_cases hk1 : k < «at»
     · rw [inserted_lt _ _ _ hat hk1]
-      obtain ⟨a, b, c⟩ := invariant_2 k (by omega)
+      obtain ⟨a, b, c⟩ := invariant_4 k (by omega)
       exact ⟨a, lt_trans b (by exact_mod_cast Nat.lt_succ_self i), c⟩
     · by_cases hk2 : k = «at»
       · subst hk2
         rw [inserted_at _ _ _ hat]
         exact ⟨by exact_mod_cast Nat.zero_le i, by exact_mod_cast Nat.lt_succ_self i, by simpa using if_cond⟩
       · rw [inserted_gt _ _ _ hat (by omega) (by omega)]
-        obtain ⟨a, b, c⟩ := invariant_2 (k - 1) (by omega)
+        obtain ⟨a, b, c⟩ := invariant_4 (k - 1) (by omega)
         exact ⟨a, lt_trans b (by exact_mod_cast Nat.lt_succ_self i), c⟩
   -- Every index read so far that firsts doesn't hold is in the rest: index i is the one inserted.
   · dsimp only
+    subst invariant_2
+    rw [ins_eq]
     intro p hp hn
-    rw [Array.contains_iff_mem, inserted_mem _ _ _ _ invariant_5]
+    rw [Array.contains_iff_mem, inserted_mem _ _ _ _ invariant_7]
     by_cases hpi : p < i
     · left
-      exact Array.contains_iff_mem.mp (invariant_3 p hpi hn)
+      exact Array.contains_iff_mem.mp (invariant_5 p hpi hn)
     · right
       obtain rfl : p = i := by omega
       rfl
   -- Index i goes after every entry whose key is no larger and before every entry whose key is larger.
   · dsimp only
-    have hat := invariant_5
+    subst invariant_2
+    rw [ins_eq]
+    have hat := invariant_7
     have hexit : «at» < rest.size → keys[i]! < keys[(rest[«at»]!).toNat]! := by
       intro h
       by_contra hc
@@ -347,7 +366,7 @@ prove_correct restByKey by
       rcases Nat.eq_or_lt_of_le hq1 with h | h
       · subst h
         exact hexit hq2
-      · rcases invariant_4 «at» q h hq2 with h' | ⟨h', _⟩
+      · rcases invariant_6 «at» q h hq2 with h' | ⟨h', _⟩
         · exact lt_trans (hexit (by omega)) h'
         · rw [← h']
           exact hexit (by omega)
@@ -355,17 +374,17 @@ prove_correct restByKey by
     intro a b hab hb
     by_cases ha : a < «at» <;> by_cases hb' : b < «at»
     · rw [inserted_lt _ _ _ hat ha, inserted_lt _ _ _ hat hb']
-      exact invariant_4 a b hab (by omega)
+      exact invariant_6 a b hab (by omega)
     · by_cases hbe : b = «at»
       · subst hbe
         rw [inserted_lt _ _ _ hat ha, inserted_at _ _ _ hat, Int.toNat_natCast]
-        have h1 := invariant_6 a ha
-        have h2 := (invariant_2 a (by omega)).2.1
+        have h1 := invariant_8 a ha
+        have h2 := (invariant_4 a (by omega)).2.1
         rcases lt_or_eq_of_le h1 with h | h
         · left; exact h
         · right; exact ⟨h, h2⟩
       · rw [inserted_lt _ _ _ hat ha, inserted_gt _ _ _ hat (by omega) (by omega)]
-        exact invariant_4 a (b - 1) (by omega) (by omega)
+        exact invariant_6 a (b - 1) (by omega) (by omega)
     · omega
     · by_cases hae : a = «at»
       · subst hae
@@ -373,7 +392,7 @@ prove_correct restByKey by
         left
         exact hge (b - 1) (by omega) (by omega)
       · rw [inserted_gt _ _ _ hat (by omega) (by omega), inserted_gt _ _ _ hat (by omega) (by omega)]
-        exact invariant_4 (a - 1) (b - 1) (by omega) (by omega)
+        exact invariant_6 (a - 1) (b - 1) (by omega) (by omega)
   -- The search for i's place moves past entries whose key is no larger.
   · simp only [Bool.and_eq_true, decide_eq_true_eq] at h_loop_1
     omega
@@ -382,16 +401,19 @@ prove_correct restByKey by
   · simp only [Bool.and_eq_true, decide_eq_true_eq] at h_loop_1
     intro p hp
     by_cases hpa : p < «at»
-    · exact invariant_6 p hpa
+    · exact invariant_8 p hpa
     · obtain rfl : p = «at» := by omega
       exact h_loop_1.2
+  · rw [invariant_2]
+    push_cast
+    rfl
   -- An index firsts holds is left out.
   · intro k hk
-    obtain ⟨a, b, c⟩ := invariant_2 k hk
+    obtain ⟨a, b, c⟩ := invariant_4 k hk
     exact ⟨a, lt_trans b (by exact_mod_cast Nat.lt_succ_self i), c⟩
   · intro p hp hn
     by_cases hpi : p < i
-    · exact invariant_3 p hpi hn
+    · exact invariant_5 p hpi hn
     · obtain rfl : p = i := by omega
       exact absurd (by simpa using if_cond) hn
 
