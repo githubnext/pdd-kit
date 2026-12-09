@@ -432,6 +432,22 @@ test("a build stops before lake when the environment's variable names can't be l
   }
 });
 
+test("a trace of a build shows no value the environment holds for a variable the lines drop or don't use", { skip: skipWithoutShell }, async () => {
+  const root = await mkdtemp(join(tmpdir(), "pdd-kit-lean-trace-"));
+  try {
+    const elanHome = join(root, "elan-home");
+    await fakeToolchain(elanHome);
+    const { pkg, bin, ran } = await guardedPackage(root, "leanprover/lean4:v4.34.0\n");
+    const secrets = { SOME_TOKEN: "token-value-never-traced", Elan_Toolchain: "toolchain-value-never-traced" };
+    const { stderr } = await run("sh", ["-xc", guardedBuild, "guard", pkg], { env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root, ELAN_HOME: elanHome, LAKE_RAN: ran, ...secrets } });
+    assert.equal(await readFile(ran, "utf8"), ranPinned(elanHome), "the build ran the pinned lake");
+    assert.match(stderr, /spelling_names=/, "the trace covers the lines that read the names");
+    assert.deepEqual(Object.values(secrets).filter(value => stderr.includes(value)), []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("pdd-kit's own Lean runs get the same answer: ELAN_HOME and ELAN_TOOLCHAIN naming the home checked and the pinned toolchain, or why not", async () => {
   const root = await mkdtemp(join(tmpdir(), "pdd-kit-lean-guard-"));
   try {
