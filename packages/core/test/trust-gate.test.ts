@@ -551,13 +551,14 @@ test("pulse-c: a Mach-O object's symbols are read through nm -m's labels as the 
   assert.deepEqual(coff("strong T 10\nhidden t 40\nneeded U\n"), [{ name: "strong", type: "T" }, { name: "hidden", type: "t" }, { name: "needed", type: "U" }], "every other class is ELF's");
   // LLVM's nm letters every weak external W, a weak reference too: its default still says which it is.
   assert.deepEqual((coff("pay W 0 0\n.weak.pay.default.strong T 0 0\nref W 0 0\n.weak.ref.default.strong A 0 0\n") as ObjectSymbol[]).filter(({ name }) => !name.startsWith(".")), [{ name: "pay", type: "W" }, { name: "ref", type: "w" }]);
-  assert.deepEqual(coff("inline_comdat W 0 0\n"), [{ name: "inline_comdat", type: "W" }], "a W without a .weak default stays a weak definition");
   // i386's prefix comes off the symbol, and its default spells the symbol with it.
   assert.deepEqual(coff("_pay w\n.weak._pay.default._strong T 0\n", "_"), [{ name: "pay", type: "W" }]);
   // A weak external whose default is missing, of another class, or two can't be read: the object is refused.
   // An absolute default other than 0, or two defaults even of one class, can't be read either.
   for (const listing of ["f w\n", "f w\n.weak.f.default.g U\n", "f w\n.weak.f.default.g C 0\n", "f w\n.weak.f.a.g T 0\n.weak.f.b.g D 0\n",
-    "f w\n.weak.f.default.g A 7\n", "f W 0 0\n.weak.f.default.g A 7 0\n", "f w\n.weak.f.a.g T 0\n.weak.f.b.g T 8\n"]) {
+    "f w\n.weak.f.default.g A 7\n", "f W 0 0\n.weak.f.default.g A 7 0\n", "f w\n.weak.f.a.g T 0\n.weak.f.b.g T 8\n",
+    // LLVM letters a weak reference W too, so a W, like a w, is read only by its default.
+    "f W 0 0\n", "f V 0 0\n"]) {
     assert.match(String(coff(listing)), /a weak external whose default .*pdd-kit can't read/, listing);
   }
   assert.match(String(objectFormat(header(0x42, 0x43, 0xc0, 0xde))), /LLVM bitcode, as -flto makes/);

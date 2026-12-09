@@ -1642,17 +1642,17 @@ function posixSymbols(listing, prefix) {
  * external that defaults to its body, the definition `.weak.<symbol>.<suffix>` beside it, and a weak reference is one
  * that defaults to the absolute 0. GNU nm letters every weak external `w`, and LLVM's `W`, whatever its default. So a
  * weak external is read by its one default, as ELF letters each: code makes it `W`, data `V`, and the absolute 0 `w`.
- * A `w` with no default listed, and any weak external with two defaults, a default of another class, or an absolute
- * one other than 0, can't be read, so the account refuses rather than guess what binds. A default's name holds the
- * symbol as the object spells it, before the prefix comes off.
+ * A weak external with no default listed, two defaults, a default of another class, or an absolute one other than 0
+ * can't be read, so the account refuses rather than guess what binds. A default's name holds the symbol as the object
+ * spells it, before the prefix comes off.
  */
 function coffSymbols(listing, prefix) {
     const listed = listing.split("\n").map(line => line.trim().split(/\s+/)).filter((parts) => parts.length >= 2 && !!parts[0]);
     const symbols = [];
     for (const [symbol, type] of listed) {
         let read = type;
-        const defaults = /^[wWvV]$/.test(type) ? listed.filter(([name]) => name.startsWith(`.weak.${symbol}.`)) : [];
-        if (defaults.length || type === "w") {
+        if (/^[wWvV]$/.test(type)) {
+            const defaults = listed.filter(([name]) => name.startsWith(`.weak.${symbol}.`));
             const [, kind = "", value = ""] = defaults.length === 1 ? defaults[0] : [];
             read = /^[Tt]$/.test(kind) ? "W" : /^[BbDdRr]$/.test(kind) ? "V" : kind === "A" && /^0+$/.test(value) ? "w" : "";
             if (!read)
