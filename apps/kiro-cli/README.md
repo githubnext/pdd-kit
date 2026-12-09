@@ -5,7 +5,7 @@ Proof-Driven Development Kit (PDD Kit) adds formal verification to Kiro CLI. You
 ## What you get
 
 - **The PDD Kit [skills](../../docs/reference/glossary.md#skill)**: instructions that Kiro loads when your request needs them. Describe what you want, and Kiro picks the skill.
-- **`ast_grep`**: code search by syntax tree, in 62 languages. Kiro uses it to find code. Ask for it, for example: "Use ast_grep to list every function in src/." The `pdd-kit` [MCP server](../../docs/reference/glossary.md#mcp-server) serves it. An MCP server is a helper program that gives Kiro tools. Give `ast_grep` full paths, such as `/home/you/project/src`, because Kiro does not tell it your project folder.
+- **`ast_grep`**: code search by syntax tree, in 62 languages. Kiro uses it to find code. Ask for it, for example: "Use ast_grep to list every function in /home/you/project/src." The `pdd-kit` [MCP server](../../docs/reference/glossary.md#mcp-server) serves it. An MCP server is a helper program that gives Kiro tools. Give `ast_grep` full paths, such as `/home/you/project/src`, because Kiro does not tell it your project folder.
 - **`pldb`**: an MCP server that searches programming-language research papers. The skills use it to find published proof methods, and you can ask for it too.
 
 <details>
