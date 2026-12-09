@@ -1,0 +1,138 @@
+/**
+ * Changes to an array or object that `lsc` 0.6.6's Lean doesn't follow, and the rule pdd-kit keeps changes to instead.
+ *
+ * lsc gives every array and object value semantics: a binding copies (`let mut b : Array Int := b`), a callee changes
+ * its own copy of what it's handed, and no two names share an object. TypeScript shares objects by reference. So a
+ * change made through one name is invisible, in the Lean, to every other name for the same object: a second parameter
+ * the caller passed the same array as, a local alias, the caller after the call. Each of these builds a proof of a
+ * postcondition node falsifies:
+ *
+ * - `b.push(1)` with `a` and `b` the same array, then `a.length` read: proves the length unchanged;
+ * - `b[0] = v` through another name, then `a[0]` read; `other.set(k, v)` with `m` the same map, then `m.has(k)` read;
+ * - a callee pushing to its parameter (`add(xs)`), then the caller reading `xs.length`;
+ * - a push through a second parameter, then a union bound from the first array's last element.
+ *
+ * (A record field write, `p.x = …`, fails at `lake build` in 0.6.6, which claims nothing, but the rule refuses it too.)
+ *
+ * So a function may change only an array or object it makes itself, and only while no other name can reach it.
+ * mutations.mjs reads the TypeScript with the compiler lsc carries and refuses:
+ *
+ * - a change (a property or element write, a compound assignment, `++`/`--`, `delete`, a destructuring or `for…of`
+ *   target, a mutating method such as `push`, `set` or `sort`) to anything but a fresh name: a `const` or `let` bound in
+ *   its function to an object or array literal, or the standard library's `new Map`/`Set`/`Array`, changed straight
+ *   through that name, never through something it holds;
+ * - a change to a fresh name after a use that shares it can run (handed to a call, stored, bound to another name, a
+ *   callback-taking or view-returning method), or while a `for…of` walks it, or through `set`, `add`, `sort`,
+ *   `reverse`, `fill` or `copyWithin` with the result used, since they return the object itself;
+ * - a call to anything but a function declared in the unit's files, an `//@ extern`, `Math.*`, `Array.isArray`,
+ *   `String.fromCharCode`, or a standard-library string, number, array, map or set method: a function value, an
+ *   interface's method, a function from another file, `Object.assign`, `Reflect.set` or `.call` may change any object
+ *   it reaches; and a standard-library method handed a function that isn't written in place or declared in the unit.
+ *
+ * Its scope is the backend's resolution (`supports()`) and `pdd-kit tool lemmascript report`, like the other soundness
+ * checks beside it; the trust gate doesn't run any of them yet.
+ */
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { createRequire } from "node:module";
+import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
+
+import { externContracts } from "./closures.ts";
+import { lscPin } from "./lsc.ts";
+import { mutationProblems, type MutationProblem } from "./mutations.mjs";
+import { lscEntry } from "./union-fields.mjs";
+
+/** The slice of ts-morph this file touches: the project lsc reads a file into, and the TypeScript compiler it carries. */
+type Morph = {
+  ts: { ScriptTarget: { ESNext: number }; findConfigFile(from: string, exists: (path: string) => boolean): string | undefined; sys: { fileExists(path: string): boolean } };
+  Project: new (options: object) => {
+    addSourceFileAtPath(path: string): unknown;
+    resolveSourceFileDependencies(): unknown;
+    getProgram(): { compilerObject: { getSourceFile(name: string): { fileName: string } | undefined } };
+  };
+};
+
+/**
+ * The ts-morph of the lemmascript package that the `lsc` on PATH runs, tied to it at the pin as union-fields.mjs's
+ * `lscEntry` ties it (npm's link on Linux and macOS; on Windows nothing ties them); or why there is none. It must
+ * resolve inside that package, or inside the node_modules folder that holds it, where npm puts the package's own
+ * dependencies, never from a folder above them.
+ */
+function lscMorph(env: NodeJS.ProcessEnv): Morph | string {
+  let entry: string;
+  try {
+    entry = lscEntry(lscPin.version, env).entry;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  const pkg = dirname(dirname(dirname(entry)));
+  const install = basename(dirname(pkg)) === "node_modules" ? dirname(pkg) : pkg;
+  const load = createRequire(entry);
+  let found: string;
+  try {
+    found = realpathSync(load.resolve("ts-morph"));
+  } catch {
+    return `the lemmascript package the lsc on PATH runs, ${pkg}, carries no ts-morph`;
+  }
+  const inside = relative(install, found);
+  if (inside === "" || inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside)) return `the lsc on PATH would load ts-morph from ${found}, outside its own install, ${install}`;
+  return load("ts-morph") as Morph;
+}
+
+/** Why one problem is refused, beginning with its function. */
+function detail(problem: MutationProblem): string {
+  const where = `\`${problem.function}\``;
+  const copy = "lsc's Lean changes a copy, so every other name for the same array or object (the caller's, another parameter, an alias) keeps the old value there, and a proof can hold what the TypeScript falsifies";
+  const fix = "Change only an array or object the function makes itself (`const out: number[] = []`), straight through its name, before anything else can reach it";
+  switch (problem.rule) {
+    case "changes": {
+      const what = problem.kind === "parameter" ? `${problem.name}, a parameter` : problem.kind === "this" ? "this" : problem.kind === "held" ? `what ${problem.name} holds` : `${problem.name}, which another name may also hold`;
+      return `${where} changes ${what}, with \`${problem.detail}\`. ${copy}. ${fix}`;
+    }
+    case "after-share":
+      return `${where} changes ${problem.name} with \`${problem.detail}\` after \`${problem.by?.text}\` on line ${problem.by?.line} lets another name reach it, which can run first. ${copy}. Make every change before ${problem.name} is handed on`;
+    case "result-used":
+      return `${where} uses the result of \`${problem.detail}\`, which is ${problem.name} itself, so another name then holds it. ${copy}. Call it as a statement of its own`;
+    case "while-walked":
+      return `${where} changes ${problem.name} with \`${problem.detail}\` while \`for (… of ${problem.by?.text})\` on line ${problem.by?.line} walks it: the loop sees the change in TypeScript and walks a copy in lsc's Lean. Collect the changes in a new array and apply them after the loop`;
+    case "unread-callee":
+      return `${where} calls \`${problem.detail}\`, which pdd-kit can't read: a function value, an interface's method, a function outside the unit's files, or a standard-library function that may change what it reaches. lsc's Lean treats the call as changing nothing, so a proof can hold what the TypeScript falsifies. Call only functions declared in the unit's files, \`Math.*\`, and string, number, array, map and set methods`;
+    case "unread-callback":
+      return `${where} hands \`${problem.by?.text}\` to \`${problem.detail}\`, which calls it, and pdd-kit can't read it: a function value may change what it's handed, and lsc's Lean treats the call as changing nothing. Write the function in place, or name one declared in the unit's files`;
+  }
+}
+
+/**
+ * The changes lsc's Lean doesn't follow, and the calls pdd-kit can't read, in `file`, with each line and the reason; one
+ * problem with no line when the check can't run (the lsc on PATH carries no TypeScript compiler, or the file can't be
+ * read). `files` are the unit's files, `lines` the lines of the functions lsc extracts from `file` (all, if undefined).
+ * The program is read as lsc reads it: with the nearest tsconfig.json's options, or strict ESNext when there is none.
+ */
+export function changeProblems(file: string, files: readonly string[], lines: ReadonlySet<number> | undefined, env: NodeJS.ProcessEnv = process.env): { line?: number; detail: string }[] {
+  const morph = lscMorph(env);
+  if (typeof morph === "string") return [{ detail: `can't be read for changes lsc's Lean doesn't follow, since the TypeScript compiler of the pinned lsc can't be loaded: ${morph}` }];
+  const path = resolve(file);
+  const unit = [...new Set([path, ...files.map(other => resolve(other))])].filter(other => existsSync(other));
+  if (!unit.includes(path)) return [{ detail: "can't be read for changes lsc's Lean doesn't follow" }];
+  try {
+    return problemsIn(morph, path, unit, lines);
+  } catch (error) {
+    return [{ detail: `can't be read for changes lsc's Lean doesn't follow: ${error instanceof Error ? error.message : String(error)}` }];
+  }
+}
+
+function problemsIn(morph: Morph, path: string, unit: readonly string[], lines: ReadonlySet<number> | undefined): { line?: number; detail: string }[] {
+  // lsc's own project (tools/src/lsc.ts): the nearest tsconfig.json's options, or strict ESNext with the ESNext library.
+  const tsConfigFilePath = morph.ts.findConfigFile(dirname(path), other => morph.ts.sys.fileExists(other));
+  const project = tsConfigFilePath === undefined
+    ? new morph.Project({ compilerOptions: { strict: true, target: morph.ts.ScriptTarget.ESNext, lib: ["lib.esnext.d.ts"] } })
+    : new morph.Project({ tsConfigFilePath, skipAddingFilesFromTsConfig: true });
+  for (const other of unit) project.addSourceFileAtPath(other);
+  project.resolveSourceFileDependencies();
+  const program = project.getProgram().compilerObject;
+  const source = program.getSourceFile(path);
+  if (source === undefined) return [{ detail: "can't be read for changes lsc's Lean doesn't follow" }];
+  const names = new Set(unit.map(other => program.getSourceFile(other)?.fileName).filter((name): name is string => name !== undefined));
+  return mutationProblems(morph.ts, program, source, names, lines, externContracts(readFileSync(path, "utf8")))
+    .sort((a, b) => a.line - b.line)
+    .map(problem => ({ line: problem.line, detail: detail(problem) }));
+}

@@ -573,7 +573,7 @@ test("a unit whose types hold a discriminated union is refused when the pinned l
             assert.ok((await lemmascript.supports(unit(), signal())).ok, "a file whose types hold no union doesn't ask");
             const result = await lemmascript.supports(unit({ name: "label", source: "src/shape.ts::label", files: ["src/shape.ts"] }), signal());
             assert.ok(!result.ok);
-            assert.match(result.reasons.join("\n"), /^src\/shape\.ts: it reads a discriminated union, and the pinned lsc, whose TypeScript compiler and pipeline say which of its reads are safe, can't be asked: the lsc on PATH, .*lsc, runs .*lsc, which isn't the lsc of a lemmascript package$/);
+            assert.match(result.reasons.join("\n"), /^src\/shape\.ts: it reads a discriminated union, and the pinned lsc, whose TypeScript compiler and pipeline say which of its reads are safe, can't be asked: Cannot find module '.*config\.js'/, "the fake lsc's package has none of lsc's pipeline");
         }));
     } finally { await rm(cwd, { recursive: true, force: true }); }
 });
@@ -1783,6 +1783,57 @@ test("real LemmaScript: a field two variants of a union carry, read without narr
             const built = await execFileAsync("lake", ["build", "+«pddlabel.proof»"], { cwd, env: process.env, timeout: 1_500_000 });
             assert.doesNotMatch(`${built.stdout}${built.stderr}`, /declaration uses .?sorry/, "the false postcondition proves outright");
             assert.equal(execFileSync("node", ["-e", "function label(s) { return s.name; } console.log(label({ kind: \"square\", name: \"x\", side: 1 }))"], { encoding: "utf8" }).trim(), "x");
+        });
+    } finally {
+        await rm(cwd, { recursive: true, force: true });
+    }
+});
+
+// lsc gives every array and object value semantics: a binding copies, a callee changes its own copy, and no two names
+// share one. So a change through one name leaves every other name for the same object unchanged in the Lean, and a
+// proof holds what node falsifies; mutations.ts refuses the change.
+test("real LemmaScript: a change to an array or object through a parameter, an alias or a callee keeps the unit off LemmaScript, because lsc accepts it and its Lean proves what the TypeScript falsifies", { skip: real, timeout: 1_800_000 }, async () => {
+    const rebind = ["export type Shape = { kind: \"circle\"; r: number; name: string } | { kind: \"square\"; side: number; name: string };",
+        "//@ requires shapes.length > 0", "//@ ensures \\result === true", "export function sameName(shapes: Shape[], other: Shape[], next: Shape): boolean {",
+        "  const oldShape: Shape = shapes[shapes.length - 1]!;", "  const oldName = oldShape.kind === \"square\" ? oldShape.name : \"other\";", "  other.push(next);",
+        "  const freshShape: Shape = shapes[shapes.length - 1]!;", "  const freshName = freshShape.kind === \"square\" ? freshShape.name : \"other\";", "  return freshName === oldName;", "}", ""].join("\n");
+    const push = ["//@ ensures \\result === 0", "export function add(xs: number[]): number {", "  xs.push(1);", "  return 0;", "}", "",
+        "//@ ensures \\result === 0", "export function grew(xs: number[]): number {", "  let n = xs.length;", "  const k = add(xs);", "  n = xs.length - n;", "  return n;", "}", ""].join("\n");
+    const alias = ["//@ ensures \\result === 0", "export function aliased(a: number[], b: number[]): number {", "  const n = a.length;", "  b.push(1);", "  return a.length - n;", "}", ""].join("\n");
+    const field = ["export type P = { x: number };", "", "//@ ensures \\result === 0", "export function moved(p: P): number {", "  const before = p.x;", "  let q = p;", "  q.x = q.x + 1;", "  return p.x - before;", "}", ""].join("\n");
+    const cwd = await fixture(["pddrebind.types", "pddrebind.def", "pddrebind.proof", "pddpush.def", "pddpush.proof"], { "pddrebind.ts": rebind, "pddpush.ts": push, "pddalias.ts": alias, "pddfield.ts": field });
+    const reasons = async (name: string, file: string) => {
+        const support = await lemmascript.supports(unit({ name, source: `src/${file}.ts::${name}`, files: [`src/${file}.ts`] }), signal());
+        assert.ok(!support.ok, file);
+        return support.reasons.join("\n");
+    };
+    const proved = async (module: string, names: readonly string[]) => {
+        await writeFile(join(cwd, "src", `${module}.proof.lean`), `import «${module}.def»\n\nset_option velvet.semantics.termination "total"\n${names.map(name => `\nprove_correct ${name} by\n  velvet_vcgen [${name}] with (expose_names; try finish)\n  all_goals (simp_all)\n`).join("")}`);
+        const built = await execFileAsync("lake", ["build", `+«${module}.proof»`], { cwd, env: process.env, timeout: 1_500_000 });
+        assert.doesNotMatch(`${built.stdout}${built.stderr}`, /declaration uses .?sorry/, `${module}: the false postcondition proves outright`);
+    };
+    try {
+        await inProject(cwd, async () => {
+            // UNIV-RV's fixture: the push through other is a push to shapes when both are one array.
+            assert.match(await reasons("sameName", "pddrebind"), /^src\/pddrebind\.ts line 7: `sameName` changes other, a parameter, with `other\.push\(next\)`\. lsc's Lean changes a copy/m);
+            assert.match(await reasons("grew", "pddpush"), /^src\/pddpush\.ts line 3: `add` changes xs, a parameter, with `xs\.push\(1\)`/m);
+            assert.match(await reasons("aliased", "pddalias"), /^src\/pddalias\.ts line 4: `aliased` changes b, a parameter, with `b\.push\(1\)`/m);
+            assert.match(await reasons("moved", "pddfield"), /^src\/pddfield\.ts line 7: `moved` changes q, which another name may also hold, with `q\.x = q\.x \+ 1`/m);
+            const out: string[] = [];
+            await runTool("lemmascript", "report", ["src/pddrebind.ts"], { out: text => out.push(text), err: text => out.push(text) }, signal());
+            assert.match(out.join(""), /^MUTATION src\/pddrebind\.ts:7: `sameName` changes other, a parameter/m);
+
+            // lsc accepts each without a word, the false postconditions prove, and node falsifies them.
+            for (const file of ["pddrebind", "pddpush", "pddalias", "pddfield"]) {
+                const generated = await execFileAsync("lsc", ["gen", "--backend=lean", `src/${file}.ts`], { cwd, timeout: 120_000 });
+                assert.doesNotMatch(`${generated.stdout}${generated.stderr}`, /WARNING|ERROR/, `lsc accepts ${file} without a word`);
+            }
+            await proved("pddrebind", ["sameName"]);
+            await proved("pddpush", ["add", "grew"]);
+            const run = (script: string) => execFileSync("node", ["--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", "--input-type=module", "-e", script], { cwd, encoding: "utf8" }).trim();
+            assert.equal(run("import { sameName } from \"./src/pddrebind.ts\"; const xs = [{ kind: \"square\", side: 1, name: \"a\" }]; console.log(sameName(xs, xs, { kind: \"square\", side: 1, name: \"b\" }));"), "false");
+            assert.equal(run("import { grew } from \"./src/pddpush.ts\"; console.log(grew([1]));"), "1");
+            assert.equal(run("import { aliased } from \"./src/pddalias.ts\"; const a = [1]; console.log(aliased(a, a));"), "1");
         });
     } finally {
         await rm(cwd, { recursive: true, force: true });

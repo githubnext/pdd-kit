@@ -23,6 +23,9 @@ export const lscPin = {
   lean: "leanprover/lean4:v4.34.0",
 } as const;
 
+/** The ts-morph the pinned lsc carries in its package, whose TypeScript compiler the soundness checks read the unit with. */
+export const lscTsMorph = "25.0.1";
+
 /** `lsc` appends a Dafny run log under .lemmascript/ unless told not to; pdd-kit never reads one. */
 const lscEnv = (): NodeJS.ProcessEnv => ({ ...process.env, LSC_RUN_LOG: "false" });
 

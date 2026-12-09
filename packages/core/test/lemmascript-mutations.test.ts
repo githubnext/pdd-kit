@@ -1,0 +1,394 @@
+import assert from "node:assert/strict";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { Project, ts } from "ts-morph";
+
+import { externContracts } from "../src/backends/lemmascript/closures.ts";
+import { lscEntry } from "../src/backends/lemmascript/union-fields.mjs";
+import { lemmascript } from "../src/backends/lemmascript/index.ts";
+import { lscPin, lscTsMorph } from "../src/backends/lemmascript/lsc.ts";
+import { changeProblems } from "../src/backends/lemmascript/mutations.ts";
+import { mutationProblems } from "../src/backends/lemmascript/mutations.mjs";
+import { toolsHome } from "../src/backends/install.ts";
+import { runTool } from "../src/backends/tool-cli.ts";
+import type { Unit } from "../src/backends/types.ts";
+import { clampDefinition, clampReport, fakeTools, inProject, lemmascriptProject } from "./support/lemmascript-project.ts";
+import { needsNativeAddon } from "./support/native-addon.ts";
+
+// ts-morph is this checkout's devDependency, the version the pinned lsc carries (the last test holds them equal), so the
+// corpus reads TypeScript as lsc's own compiler does. pdd-kit itself loads only the ts-morph of the lsc on PATH.
+
+/**
+ * The problems mutations.mjs finds in `/unit.ts`, each as `line function rule`, then the name a change changes, the call
+ * the check can't read and the function it's handed, or the use that shares the name first or the loop that walks it;
+ * `files` are the unit's other files, `outside` files the program holds outside the unit, and `read` the lines of the
+ * functions lsc extracts.
+ */
+const problems = (lines: readonly string[], options: { files?: Record<string, string>; outside?: Record<string, string>; read?: readonly number[] } = {}) => {
+    const project = new Project({ useInMemoryFileSystem: true, compilerOptions: { strict: true, target: ts.ScriptTarget.ESNext, lib: ["lib.esnext.d.ts"] } });
+    const unit = { "/unit.ts": `${lines.join("\n")}\n`, ...options.files };
+    for (const [name, text] of Object.entries({ ...unit, ...options.outside })) project.createSourceFile(name, text);
+    const program = project.getProgram().compilerObject;
+    return mutationProblems(ts, program, program.getSourceFile("/unit.ts"), new Set(Object.keys(unit)), options.read === undefined ? undefined : new Set(options.read), externContracts(unit["/unit.ts"]))
+        .map(problem => [problem.line, problem.function, problem.rule, problem.name, problem.rule.startsWith("unread") ? problem.detail : undefined,
+            problem.by && `${problem.rule === "unread-callback" ? "hands" : problem.rule === "while-walked" ? "walked by" : "after"} ${problem.by.text}@${problem.by.line}`].filter(part => part !== undefined).join(" "))
+        .sort();
+};
+
+test("a change lsc's Lean doesn't follow is refused: through a parameter, an alias of one, a callee's parameter, another name for the same array or map, or what a fresh literal holds", () => {
+    // UNIV-RV's fixture: the push through `other` changes `shapes` when both are one array, and lsc's Lean proves it doesn't.
+    assert.deepEqual(problems([
+        "export type Shape = { kind: \"circle\"; r: number; name: string } | { kind: \"square\"; side: number; name: string };",
+        "//@ requires shapes.length > 0",
+        "//@ ensures \\result === true",
+        "export function sameName(shapes: Shape[], other: Shape[], next: Shape): boolean {",
+        "  const oldShape: Shape = shapes[shapes.length - 1]!;",
+        "  const oldName = oldShape.kind === \"square\" ? oldShape.name : \"other\";",
+        "  other.push(next);",
+        "  const freshShape: Shape = shapes[shapes.length - 1]!;",
+        "  const freshName = freshShape.kind === \"square\" ? freshShape.name : \"other\";",
+        "  return freshName === oldName;",
+        "}",
+    ]), ["7 sameName changes other"]);
+    assert.deepEqual(problems([
+        "export type P = { x: number };",
+        "export function bump(p: P): number {",
+        "  let q = p;",
+        "  q.x = q.x + 1;",
+        "  return 0;",
+        "}",
+        "export function add(xs: number[]): number {",
+        "  xs.push(1);",
+        "  return 0;",
+        "}",
+        "export function aliased(a: number[], b: number[]): number {",
+        "  const n = a.length;",
+        "  b.push(1);",
+        "  return a.length - n;",
+        "}",
+        "export function element(a: number[], b: number[]): number {",
+        "  b[0] = 1;",
+        "  return a[0]!;",
+        "}",
+        "export function mapped(m: Map<string, number>, other: Map<string, number>): boolean {",
+        "  other.set(\"k\", 1);",
+        "  return m.has(\"k\");",
+        "}",
+        "export function held(): number {",
+        "  const out = [{ x: 1 }];",
+        "  out[0]!.x = 2;",
+        "  const h = { r: { name: \"x\" } };",
+        "  h.r.name = \"y\";",
+        "  return out.length;",
+        "}",
+    ]), ["13 aliased changes b", "17 element changes b", "21 mapped changes other", "26 held changes out[0]", "28 held changes h.r", "4 bump changes q", "8 add changes xs"]);
+});
+
+test("every way to change a field is a change: an assignment, a compound one, ++, delete, a destructuring or for-of target at any depth, each target alone, and a write to this", () => {
+    assert.deepEqual(problems([
+        "export type P = { a: number; b: number; k?: number };",
+        "export function writes(p: P, xs: number[]): number {",
+        "  p.a += 1;",
+        "  p.b++;",
+        "  delete p.k;",
+        "  [p.a, { b: p.b }] = [1, { b: 2 }];",
+        "  ({ a: p.a } = { a: 3 });",
+        "  for (p.a of xs) {}",
+        "  return 0;",
+        "}",
+        "export function self(this: P): number {",
+        "  this.a = 1;",
+        "  return 0;",
+        "}",
+        "export function mixed(input: number[]): number {",
+        "  const out = [0];",
+        "  [out[0], input[0]] = [1, 2];",
+        "  return out[0]!;",
+        "}",
+    ]), ["12 self changes this", "17 mixed changes input", "3 writes changes p", "4 writes changes p", "5 writes changes p", "6 writes changes p", "7 writes changes p", "8 writes changes p"]);
+});
+
+test("a fresh literal may change straight through its own name until something else can reach it: a share before the change, in a loop around both, or inside it, a used result of set or add, a return that also changes it, and a change while a for-of walks it are refused", () => {
+    // Built and then shared, built a row at a time, a stack, a count: nothing reaches them before their last change.
+    assert.deepEqual(problems([
+        "export function sum(xs: number[]): number {",
+        "  let total = 0;",
+        "  for (const x of xs) total += x;",
+        "  return total;",
+        "}",
+        "export function evenSum(xs: number[]): number {",
+        "  const out: number[] = [];",
+        "  for (const x of xs) if (x % 2 === 0) out.push(x);",
+        "  return sum(out);",
+        "}",
+        "export function grid(n: number): number[][] {",
+        "  const rows: number[][] = [];",
+        "  for (let i = 0; i < n; i++) {",
+        "    const row: number[] = [];",
+        "    for (let j = 0; j < n; j++) row.push(i * j);",
+        "    rows.push(row);",
+        "  }",
+        "  return rows;",
+        "}",
+        "export function top(xs: number[]): number {",
+        "  const s: number[] = [];",
+        "  for (const x of xs) s.push(x);",
+        "  const last = s.pop();",
+        "  return (last ?? 0) + s.length + s.indexOf(1) + [...s].length;",
+        "}",
+        "export function counts(xs: string[]): Map<string, number> {",
+        "  const m = new Map<string, number>();",
+        "  for (const x of xs) m.set(x, (m.get(x) ?? 0) + 1);",
+        "  return m;",
+        "}",
+        "export function record(): { n: number } {",
+        "  const acc = { n: 0 };",
+        "  acc.n = 1;",
+        "  acc.n++;",
+        "  return acc;",
+        "}",
+    ]), []);
+    // FORMAL-LEAD's bypasses: set and add return the map or set itself, and a return's call reads out before the push.
+    assert.deepEqual(problems([
+        "export function lenOf(a: number[], n: number): number {",
+        "  return a.length + n;",
+        "}",
+        "export function mapAlias(): boolean {",
+        "  const m = new Map<string, number>();",
+        "  const alias = m.set(\"a\", 1);",
+        "  m.set(\"b\", 2);",
+        "  return alias.has(\"b\");",
+        "}",
+        "export function setAlias(): boolean {",
+        "  const s = new Set<number>();",
+        "  const alias = s.add(1);",
+        "  s.add(2);",
+        "  return alias.has(2);",
+        "}",
+        "export function returned(): number {",
+        "  const out: number[] = [1];",
+        "  return lenOf(out, out.push(2));",
+        "}",
+        "export function pair(): [number[], number] {",
+        "  const out: number[] = [1];",
+        "  return [out, out.push(2)];",
+        "}",
+    ]), ["12 setAlias result-used s", "18 returned after-share out after out@18", "22 pair after-share out after out@22", "6 mapAlias result-used m"]);
+    assert.deepEqual(problems([
+        "export function keep(a: number[]): number {",
+        "  return a.length;",
+        "}",
+        "export function escaped(): number {",
+        "  const out: number[] = [];",
+        "  keep(out);",
+        "  out.push(1);",
+        "  return out.length;",
+        "}",
+        "export function looped(n: number): number {",
+        "  const out: number[] = [];",
+        "  for (let i = 0; i < n; i++) {",
+        "    out.push(i);",
+        "    keep(out);",
+        "  }",
+        "  return out.length;",
+        "}",
+        "export function inside(): number {",
+        "  const out: unknown[] = [];",
+        "  out.push(out);",
+        "  const o: { self?: unknown } = {};",
+        "  o.self = o;",
+        "  return out.length;",
+        "}",
+        "export function stored(): number {",
+        "  const out: number[] = [];",
+        "  const box = { out };",
+        "  out.push(1);",
+        "  const alias = out;",
+        "  return box.out.length + alias.length;",
+        "}",
+        "export function mapped(): number {",
+        "  const out: number[] = [1];",
+        "  const doubled = out.map(x => x * 2);",
+        "  out.push(2);",
+        "  return doubled.length;",
+        "}",
+        "export function walked(): number {",
+        "  const out = [1, 2];",
+        "  for (const x of out) out.push(x);",
+        "  return out.length;",
+        "}",
+    ]), [
+        "13 looped after-share out after out@14",
+        "20 inside after-share out after out@20",
+        "22 inside after-share o after o@22",
+        "28 stored after-share out after out@27",
+        "35 mapped after-share out after out.map(x => x * 2)@34",
+        "40 walked while-walked out walked by out@40",
+        "7 escaped after-share out after out@6",
+    ]);
+});
+
+test("a call is admitted only to a function the unit declares, an //@ extern, Math.*, Array.isArray, String.fromCharCode, or a string, number, array, map or set method, and a standard-library call is handed only functions written in place or declared in the unit", () => {
+    assert.deepEqual(problems([
+        "import { helper } from \"./helper\"; import { outside } from \"./outside\";",
+        "//@ extern ext",
+        "declare function ext(n: number): number;",
+        "export function local(n: number): number {",
+        "  return n + 1;",
+        "}",
+        "export const arrow = (n: number): number => local(n);",
+        "export function fine(xs: number[], s: string): number {",
+        "  return local(1) + arrow(2) + helper(3) + ext(4) + Math.max(1, 2) + (Array.isArray(xs) ? 1 : 0) + String.fromCharCode(65).length",
+        "    + s.indexOf(\"a\") + xs.map(x => x + 1).length + xs.filter(local).length + (1.5).toFixed(1).length + new Map<string, number>().size;",
+        "}",
+        "export interface Shape { area(): number }",
+        "export function refused(xs: number[], f: (n: number) => number, shape: Shape, o: { g: () => number }, tag: (parts: TemplateStringsArray) => number): number {",
+        "  const local2 = (n: number): number => n;",
+        "  const date = new Date();",
+        "  Object.assign(o, { g: () => 1 });",
+        "  Reflect.set(o, \"g\", 1);",
+        "  Array.prototype.push.call(xs, 1);",
+        "  date.setTime(0);",
+        "  return f(1) + shape.area() + o.g() + outside(1) + xs.map(f).length + tag`x` + local2(1) + (xs as unknown as { [k: string]: () => number })[\"push\"]!();",
+        "}",
+    ], { files: { "/helper.ts": "export function helper(n: number): number { return n; }\n" }, outside: { "/outside.ts": "export function outside(n: number): number { return n; }\n" } }), [
+        "15 refused unread-callee new Date()",
+        "16 refused unread-callee Object.assign(o, { g: () => 1 })",
+        "17 refused unread-callee Reflect.set(o, \"g\", 1)",
+        "18 refused unread-callee Array.prototype.push.call(xs, 1)",
+        "19 refused unread-callee date.setTime(0)",
+        "20 refused unread-callback xs.map(f) hands f@20",
+        "20 refused unread-callee (xs as unknown as { [k: string]: () => number })[\"push\"]!()",
+        "20 refused unread-callee f(1)",
+        "20 refused unread-callee o.g()",
+        "20 refused unread-callee outside(1)",
+        "20 refused unread-callee shape.area()",
+        "20 refused unread-callee tag`x`",
+    ]);
+    // A function from a package is called through the name its //@ extern names, trusted with its TRUSTED comment; the
+    // declaration that carries the contract is no function to call.
+    assert.deepEqual(problems([
+        "import ceilDiv from \"ceil-div\";",
+        "import * as fs from \"node:fs\";",
+        "// TRUSTED: the package's integer ceiling division.",
+        "//@ extern ceilDiv",
+        "//@ requires d > 0",
+        "declare function ceilDivContract(n: number, d: number): number;",
+        "// TRUSTED: reads the file.",
+        "//@ extern fs.readFileSync",
+        "declare function readContract(path: string): string;",
+        "export function pages(n: number): number {",
+        "  return ceilDiv(n, 10) + fs.readFileSync(\"x\").length + ceilDivContract(n, 2);",
+        "}",
+    ]), ["11 pages unread-callee ceilDivContract(n, 2)"]);
+});
+
+test("only the functions lsc extracts are read: a node:test callback lsc leaves out is no problem, and the same code in a function lsc reads is", () => {
+    const code = [
+        "import { test } from \"node:test\";",
+        "export function grow(xs: number[]): number {",
+        "  xs.push(1);",
+        "  return xs.length;",
+        "}",
+        "test(\"grows\", () => {",
+        "  const xs: number[] = [];",
+        "  [xs].forEach(ys => ys.push(1));",
+        "});",
+    ];
+    assert.deepEqual(problems(code, { read: [] }), []);
+    assert.deepEqual(problems(code, { read: [2] }), ["3 grow changes xs"]);
+});
+
+test("the check loads only the ts-morph of the lemmascript package the lsc on PATH runs, tied to it at the pin, and refuses the unit when that package has none, even where this checkout's resolves", { skip: process.platform === "win32" ? "npm installs a shim, not a link, on Windows, so no lsc is tied to its package there" : false }, async () => {
+    const checkout = createRequire(import.meta.url).resolve("ts-morph");
+    // node_modules/.cache of this checkout, from which Node would resolve this checkout's own ts-morph.
+    const cache = join(dirname(dirname(dirname(checkout))), ".cache");
+    await mkdir(cache, { recursive: true });
+    const root = await mkdtemp(join(cache, "pdd-kit-lsc-tree-"));
+    try {
+        const file = join(root, "unit.ts");
+        await writeFile(file, "export function add(xs: number[]): number {\n  xs.push(1);\n  return 0;\n}\n");
+        /** A lemmascript package at the pin in `folder`, its lsc linked from `folder`/bin as npm links it, and ts-morph beside it when `morph`; returns the PATH that names it. */
+        const install = async (folder: string, morph: boolean) => {
+            const pkg = join(root, folder);
+            await mkdir(join(pkg, "tools", "dist"), { recursive: true });
+            await writeFile(join(pkg, "package.json"), JSON.stringify({ name: "lemmascript", version: lscPin.version, bin: { lsc: "tools/dist/lsc.js" } }));
+            await writeFile(join(pkg, "tools", "dist", "lsc.js"), "#!/usr/bin/env node\n", { mode: 0o755 });
+            await mkdir(join(root, folder, "..", "bin"), { recursive: true });
+            await symlink(join(pkg, "tools", "dist", "lsc.js"), join(root, folder, "..", "bin", "lsc"));
+            if (morph) {
+                await mkdir(join(pkg, "..", "ts-morph"), { recursive: true });
+                await writeFile(join(pkg, "..", "ts-morph", "index.js"), `module.exports = require(${JSON.stringify(checkout)});\n`);
+            }
+            return { PATH: join(root, folder, "..", "bin") };
+        };
+        const refusal = (env: NodeJS.ProcessEnv) => changeProblems(file, [file], undefined, env).map(problem => problem.detail).join("\n");
+        // An install that carries ts-morph: the check runs.
+        assert.match(refusal(await install("carried/node_modules/lemmascript", true)), /^`add` changes xs, a parameter/);
+        // An install without one, inside this checkout: Node would find this checkout's ts-morph, and the check refuses.
+        assert.match(refusal(await install("bare/node_modules/lemmascript", false)), /^can't be read for changes lsc's Lean doesn't follow, since the TypeScript compiler of the pinned lsc can't be loaded: the lsc on PATH would load ts-morph from .*node_modules\/ts-morph\/.*, outside its own install, .*bare\/node_modules$/);
+        // A package not in a node_modules folder, a checkout of LemmaScript say: only its own tree counts.
+        assert.match(refusal(await install("checkout/lemmascript", false)), /outside its own install, .*checkout\/lemmascript$/);
+        assert.match(refusal({ PATH: "" }), /can't be loaded: no runnable lsc is on PATH$/);
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+    // Every load of ts-morph under a package's or app's src/ goes through createRequire from an lsc's own package, never a
+    // bare import or require.
+    const repository = fileURLToPath(new URL("../../../", import.meta.url));
+    const sources = ["packages", "apps"].flatMap(group => readdirSync(join(repository, group)).map(name => join(repository, group, name, "src"))).filter(folder => existsSync(folder));
+    const loads: string[] = [];
+    for (const entry of sources.flatMap(folder => readdirSync(folder, { recursive: true, withFileTypes: true }))) {
+        if (!entry.isFile() || !/\.(?:[cm]?ts|[cm]?js)$/.test(entry.name)) continue;
+        const text = readFileSync(join(entry.parentPath, entry.name), "utf8");
+        for (const match of text.matchAll(/^.*["']ts-morph["'].*$/gm)) if (!/^\s*(?:\/\/|\*)/.test(match[0])) loads.push(match[0].trim());
+    }
+    assert.ok(loads.length > 0);
+    for (const load of loads) {
+        assert.doesNotMatch(load, /from\s+["']ts-morph["']|import\(\s*["']ts-morph["']|(?<![\w.])require(?:\.resolve)?\(\s*["']ts-morph["']|createRequire\(import\.meta\.url\)/, load);
+        assert.match(load, /(?:createRequire\((?:realpathSync\(lsc\)|entry)\)|\bload(?:\.resolve)?)\("ts-morph"\)/, load);
+    }
+    const manifest = JSON.parse(readFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8")) as { dependencies?: Record<string, string> };
+    assert.equal(manifest.dependencies?.["ts-morph"], undefined, "ts-morph is no runtime dependency of PDD Kit's core");
+});
+
+test("this checkout's ts-morph devDependency is exactly the version the pinned lsc carries", () => {
+    const manifest = JSON.parse(readFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8")) as { devDependencies: Record<string, string> };
+    assert.equal(manifest.devDependencies["ts-morph"], lscTsMorph, "an exact pin, the pinned lsc's");
+    const installed = createRequire(import.meta.url)("ts-morph/package.json") as { version: string };
+    assert.equal(installed.version, lscTsMorph);
+    let pinned: string | undefined;
+    try {
+        pinned = (createRequire(lscEntry(lscPin.version, { PATH: join(toolsHome(), "lemmascript", lscPin.version, "node_modules", ".bin") }).entry)("ts-morph/package.json") as { version: string }).version;
+    } catch {
+        pinned = undefined;
+    }
+    if (pinned !== undefined) assert.equal(pinned, lscTsMorph, `the pinned lsc ${lscPin.version} in ${toolsHome()} carries ts-morph ${pinned}`);
+});
+
+test("supports() refuses a unit that changes what a parameter holds, naming the line, and the report prints it", { skip: process.platform === "win32" ? "the fake lsc and lake are shell scripts" : needsNativeAddon }, async () => {
+    const report = { functions: [{ name: "add", line: 2, params: [{ name: "xs", tsType: "number[]" }], returnType: "number", requires: [], ensures: ["\\result === 0"], contract: [] }], externs: [] };
+    const cwd = await lemmascriptProject({
+        files: { "src/add.ts": ["//@ ensures \\result === 0", "export function add(xs: number[]): number {", "  xs.push(1);", "  return 0;", "}", ""].join("\n") },
+        units: { "src/clamp.ts": { report: clampReport, gen: { "src/clamp.def.lean": clampDefinition } }, "src/add.ts": { report, gen: { "src/add.def.lean": "x\n" } } },
+    });
+    const restore = await fakeTools();
+    try {
+        await inProject(cwd, async () => {
+            const unit: Unit = { name: "add", language: "typescript", source: "src/add.ts::add", files: ["src/add.ts"] };
+            const support = await lemmascript.supports(unit, AbortSignal.timeout(300_000));
+            assert.ok(!support.ok);
+            assert.match(support.reasons.join("\n"), /^src\/add\.ts line 3: `add` changes xs, a parameter, with `xs\.push\(1\)`\. lsc's Lean changes a copy/m);
+            const out: string[] = [];
+            await runTool("lemmascript", "report", ["src/add.ts"], { out: text => out.push(text), err: text => out.push(text) }, AbortSignal.timeout(300_000));
+            assert.match(out.join(""), /^MUTATION src\/add\.ts:3: `add` changes xs, a parameter/m);
+        });
+    } finally {
+        restore();
+    }
+});
