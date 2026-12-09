@@ -84,9 +84,9 @@ const lakePackageFunction = [
   "}",
 ];
 
-/** `lake build` of `$mods` in the Lake package `$pkg`, failing on `declaration uses sorry` when `strict`. */
+/** The pinned lake's `lake build` of `$mods` in the Lake package `$pkg`, failing on `declaration uses sorry` when `strict`. */
 const buildModules = (strict: boolean) => {
-  const build = "lake build $mods";
+  const build = '"$LAKE" build $mods';
   return ['cd "$pkg"', ...pinnedLeanPackageLines(), ...(strict ? lakeBuildWithoutSorry(build).split("\n") : [build])];
 };
 
@@ -100,7 +100,7 @@ const ready: Command = {
   argv: ["sh", "-c", [
     "set -eu",
     ...pinnedLeanLines(),
-    "lake --version",
+    '"$LAKE" --version',
     'w="$(mktemp -d)"',
     "trap 'rm -rf \"$w\"' EXIT",
     `printf '%s' ${shellQuote(smoke)} > "$w/smoke.ts"`,
@@ -110,7 +110,7 @@ const ready: Command = {
     '  pkg="$(dirname "$lakefile")"',
     `  [ -e "$pkg/package.json" ] || [ "$pkg" = ${legacyPackage} ] || continue`,
     "  found=1",
-    `  (${['cd "$pkg"', ...pinnedLeanPackageLines(), "lake build"].join("\n")}\n  )`,
+    `  (${['cd "$pkg"', ...pinnedLeanPackageLines(), '"$LAKE" build'].join("\n")}\n  )`,
     "done",
     `[ "$found" = 1 ] || { echo "no Lake package beside a package.json yet: setup writes lakefile.lean and lean-toolchain there" >&2; exit 1; }`,
   ].join("\n")],
@@ -186,7 +186,7 @@ const buildStrict: Command = {
     ...addModules.map(line => `    ${line}`),
     "  done",
     '  echo "== $pkg"',
-    `  ( ${["cd \"$pkg\"", ...pinnedLeanPackageLines(), ...lakeBuildWithoutSorry("lake build $mods").split("\n")].join("\n")}
+    `  ( ${["cd \"$pkg\"", ...pinnedLeanPackageLines(), ...lakeBuildWithoutSorry('"$LAKE" build $mods').split("\n")].join("\n")}
   ) || status=1`,
     '  cd "$top"',
     "done",
