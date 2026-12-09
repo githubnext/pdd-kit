@@ -650,6 +650,12 @@ test("pulse-csharp's own check covers the unit's project and its SPOTs, never an
   const inlineCode = await withPath(compiled, () => tool("pulse-csharp", "mutate", "--kind", "code", "--root", project, "--work", join(dir, "work"), "--out", out, "--input", "src/InlineSpots.cs", "src/Counter.cs"));
   const inlineProved = inlineCode.err.split("\n").find(line => line.includes("/palcs\" -o "));
   assert.ok(inlineProved !== undefined && inlineProved.includes(" src/Counter.cs src/Step.cs src/InlineSpots.cs"), `${inlineCode.out}${inlineCode.err}`);
+  // And a spec run, the SPOT named through the project's own link to its folder (alias → src): one file, translated once.
+  await rm(join(dir, "work"), { recursive: true, force: true });
+  const aliased = await withPath(compiled, () => tool("pulse-csharp", "mutate", "--kind", "spec", "--root", project, "--work", join(dir, "work"), "--out", out, "--input", "alias/InlineSpots.cs", "src/Counter.cs"));
+  assert.equal(aliased.code, 0, `${aliased.out}${aliased.err}`);
+  const aliasedReport = JSON.parse(await readFile(out, "utf8")) as { check: string };
+  assert.ok(aliasedReport.check.includes(" src/Counter.cs src/Step.cs src/InlineSpots.cs ") && !aliasedReport.check.includes("alias/InlineSpots.cs"), aliasedReport.check);
   // dotnet never reads a project file that leads out of the project.
   await mkdir(join(dir, "elsewhere"));
   await writeFile(join(dir, "elsewhere", "App.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\" />\n");

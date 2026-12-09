@@ -623,13 +623,17 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             const told = context.sources === undefined ? undefined : await context.sources(slashes(relativeFiles), root, signal);
             toldHow = told?.how;
             const together = context.together ? [...new Set(slashes([...relativeFiles, ...told?.files ?? sources]))] : undefined;
+            // A SPOT among the files the command covers already (one its project compiles) stays there, never twice, whatever
+            // name it is given: files are one by their real path.
+            const covered = new Set(await Promise.all((together ?? []).map(path => realPathOf(join(root, path)))));
+            const ownSpots: string[] = [];
+            for (const spot of slashes(spots)) if (!covered.has(await realPathOf(join(root, spot)))) ownSpots.push(spot);
             const byLine = new Map<string, OwnCheck>();
             for (const file of relativeFiles) {
                 // A SPOT pins a contract, never the code, so a code run's prove leaves the --input SPOTs out, and verifies only
                 // those it finds itself, as the CI step does: in pulse-csharp's, a SPOT of a test project would be compiled where
                 // the project's own build never compiles it.
-                // A SPOT among the files the command covers already (one its project compiles) stays there, never twice.
-                const command = context.command(kind === "code" ? "prove" : "check", together ?? slashes([file]), root, kind === "code" ? [] : slashes(spots).filter(spot => !together?.includes(spot)));
+                const command = context.command(kind === "code" ? "prove" : "check", together ?? slashes([file]), root, kind === "code" ? [] : ownSpots);
                 const argv = shArgv(command.line);
                 if (argv === undefined) throw new Error("the backend's own check is an sh script, and this Windows has no Git for Windows sh.exe to run it: install Git for Windows, or pass --check with a command of your own.");
                 if (!byLine.has(command.line)) byLine.set(command.line, { ...command, argv });
