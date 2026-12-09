@@ -7,7 +7,7 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
-import { loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
+import { BUILD_COMMAND, loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
 
 import { processFailure, runProcess, shellQuote } from "../workflows/lib/processes.ts";
 import { shProgram } from "./sh.ts";
@@ -370,7 +370,7 @@ async function takeInstallLock(dir: string, tool: PinnedTool, signal: AbortSigna
   try {
     native = await loadNativeBinding();
   } catch (error) {
-    throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed: installs of a tool take turns through PDD Kit's native module, which doesn't load here. ${(error as Error).message}`);
+    throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed: installs of a tool take turns through PDD Kit's native module, and this platform has no native module; build it with ${BUILD_COMMAND}. ${(error as Error).message}`);
   }
   const path = join(recordsFolder(tool), `${tool.version}.lock`);
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
