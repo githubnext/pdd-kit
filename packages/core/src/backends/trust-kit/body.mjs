@@ -3821,21 +3821,35 @@ const palcsFStar = {
 const palcsSdkPin = { tool: "dotnet-sdk", version: "10.0.405", source: "https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json" };
 /** The global.json pdd-kit writes in each .NET project of its own: `palcsSdkPin`'s SDK, and no other. */
 const sdkGlobalJson = `${JSON.stringify({ sdk: { version: palcsSdkPin.version, rollForward: "disable" } })}\n`;
-/** Where pdd-setup and CI install the pinned SDK, as a shell word: its own folder in pdd-kit's tools folder, one per tool and version. */
+/** Where pdd-setup and CI install the pinned SDK, as a shell word, for messages: its own folder in pdd-kit's tools folder, one per tool and version. */
 const dotnetSdkFolder = `"\${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/${palcsSdkPin.tool}/${palcsSdkPin.version}"`;
-/** A line `dotnet --list-sdks` prints for the pinned SDK, as a grep pattern. */
-const pinnedSdkListed = `'^${palcsSdkPin.version.replaceAll(".", "\\.")} '`;
+/**
+ * Shell lines that set `sdk` to that folder as tools-home.ts's `toolsHome` makes it: PDD_KIT_TOOLS_HOME without the
+ * whitespace around it, else ~/.pdd-kit/tools when it is unset or blank, and absolute from the folder the script runs in;
+ * and define `pinned_sdk`, which succeeds when `$sdk/dotnet --list-sdks`, run with the environment a build there gets
+ * (`pinnedEnv`), exits 0 and lists the pinned SDK.
+ */
+const pinnedEnv = 'DOTNET_ROOT="$sdk" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1';
+const pinnedSdkLines = [
+    'tools="${PDD_KIT_TOOLS_HOME:-}"',
+    'tools="${tools#"${tools%%[![:space:]]*}"}"',
+    'tools="${tools%"${tools##*[![:space:]]}"}"',
+    '[ -n "$tools" ] || tools="$HOME/.pdd-kit/tools"',
+    'case "$tools" in (/*) ;; (*) tools="$PWD/$tools";; esac',
+    `sdk="$tools/${palcsSdkPin.tool}/${palcsSdkPin.version}"`,
+    `listed_sdk() { grep -q '^${palcsSdkPin.version.replaceAll(".", "\\.")} '; }`,
+    `pinned_sdk() { out="$(${pinnedEnv} "$sdk/dotnet" --list-sdks 2>/dev/null)" && printf '%s\\n' "$out" | listed_sdk; }`,
+];
 /**
  * Shell lines that set `dotnet` to the program pdd-kit's own .NET builds run: the pinned folder's, when it lists the
- * pinned SDK, with DOTNET_ROOT on that folder and no telemetry or first-run setup, so no other installation's SDKs or
- * workloads mix in; else `dotnet` from PATH, whose SDK the build's global.json then checks.
+ * pinned SDK (`pinned_sdk`), with DOTNET_ROOT on that folder and no telemetry or first-run setup, so no other
+ * installation's SDKs or workloads mix in; else `dotnet` from PATH, whose SDK the build's global.json then checks.
  */
 const pinnedDotnetLines = [
-    `sdk=${dotnetSdkFolder}`,
-    'case "$sdk" in (/*) ;; (*) sdk="$PWD/$sdk";; esac',
-    `if "$sdk/dotnet" --list-sdks 2>/dev/null | grep -q ${pinnedSdkListed}; then`,
+    ...pinnedSdkLines,
+    "if pinned_sdk; then",
     '    dotnet="$sdk/dotnet"',
-    '    DOTNET_ROOT="$sdk" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1',
+    `    ${pinnedEnv}`,
     "    export DOTNET_ROOT DOTNET_CLI_TELEMETRY_OPTOUT DOTNET_SKIP_FIRST_TIME_EXPERIENCE",
     "else",
     "    dotnet=dotnet",
@@ -3878,10 +3892,9 @@ const dotnetInstall = {
     argv: [posixSh, "-c", [
             ...palcsGuard,
             ...absolutePathLines,
-            `sdk=${dotnetSdkFolder}`,
-            'case "$sdk" in (/*) ;; (*) sdk="$PWD/$sdk";; esac',
-            `"$sdk/dotnet" --list-sdks 2>/dev/null | grep -q ${pinnedSdkListed} && exit 0`,
-            `command dotnet --list-sdks 2>/dev/null | grep -q ${pinnedSdkListed} && exit 0`,
+            ...pinnedSdkLines,
+            "pinned_sdk && exit 0",
+            `out="$(command dotnet --list-sdks 2>/dev/null)" && printf '%s\\n' "$out" | listed_sdk && exit 0`,
             // Microsoft's script, in a file of this run's own, asked for the pinned SDK and no other.
             'script="$(mktemp)"',
             `trap 'rm -f "$script"' EXIT`,
