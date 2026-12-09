@@ -1,19 +1,19 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 
-import { shellQuote } from "../../workflows/lib/processes.ts";
+import { runProcess, shellQuote } from "../../workflows/lib/processes.ts";
 import { pathFrom } from "../../workflows/lib/repository-paths.ts";
 import { unitSource } from "../layout.ts";
 import { rustupInstall } from "../rustup.ts";
 import { buildGuardLine, systemLine } from "../system.ts";
-import type { Command, ProjectLayout, ProofBackend, ToolPin, Unit } from "../types.ts";
+import type { CheckStep, Command, ProjectLayout, ProofBackend, ToolPin, Unit } from "../types.ts";
 import { verusBundle, verusBundleHere } from "./bundle.ts";
 import { verusPlatforms, verusToolsBundle } from "./account.ts";
 import { verusRelease, verusRustPin } from "./release.ts";
 import { commandCrate, inProject, pinnedVerus, verusSupports } from "./support.ts";
 import { verusTerms } from "./terms.ts";
 import { verusTools } from "./tools.ts";
-import { refutedItems, refuteNameProblem, specModulePaths } from "./account.ts";
+import { cargoPackages, refutedItems, refuteNameProblem, refuteRuns, specModulePaths, type RefutedPlace, type RunCommand } from "./account.ts";
 import { trustGateFile, trustGateFolder } from "../trust-kit/file.ts";
 import { specQualityTools } from "../spec-quality-tools.ts";
 import { sourceTool } from "../source.ts";
@@ -51,32 +51,28 @@ const inCrate = (command: Command, unit: Pick<Unit, "files">, project?: string):
  * check does that can't test what it was given: no contract was checked. A dependency Verus verified first, such as vstd
  * in a fresh target folder, prints its own result with no error, so only a result with an error is a contract judged.
  */
-const checkLines = [
-  'o="$(mktemp)"',
-  "trap 'rm -f \"$o\"' EXIT",
-  's=0; cargo verus verify --fwd-verus-args-to roots --tests > "$o" 2>&1 || s=$?',
-  'cat "$o"',
-];
-
-/** Whether the run whose output is in `$o` printed a verification result that counts an error: a contract judged. */
-const judged = 'grep -Eq "verification results:: [0-9]+ verified, [1-9][0-9]* error" "$o"';
-
 export const verusCheck: Command = {
-  argv: ["sh", "-c", [...checkLines, `if [ "$s" -ne 0 ] && [ "$s" -lt 126 ] && ! ${judged}; then exit 125; fi`, 'exit "$s"'].join("\n")],
+  argv: ["sh", "-c", [
+    'o="$(mktemp)"',
+    "trap 'rm -f \"$o\"' EXIT",
+    's=0; cargo verus verify --fwd-verus-args-to roots --tests > "$o" 2>&1 || s=$?',
+    'cat "$o"',
+    'if [ "$s" -ne 0 ] && [ "$s" -lt 126 ] && ! grep -Eq "verification results:: [0-9]+ verified, [1-9][0-9]* error" "$o"; then exit 125; fi',
+    'exit "$s"',
+  ].join("\n")],
 };
 
 /**
- * The refuted tests the Rust of the crate at `crate` names, by name, sorted, each with the items it gates (each item's
- * file from the crate, with `/`, and its lines), read by the trust account's own reader (refutedItems). Also what kept
- * the check from reading them all: a spelling the reader doesn't read, a folder it can't list, a `.rs` entry that is no
- * regular file, a file it can't read, and a link named `.rs` or to a folder, which it doesn't follow. Build output and
- * version control (target, .git, node_modules, .lake) aren't read. None when the folder holds no Cargo.toml: it is no
- * crate, so cargo checks nothing there and its files are never read.
+ * The refuted tests the Rust of the crate at `crate` names, each item with its file's absolute path, read by the trust
+ * account's own reader (refutedItems), and what kept them from being read: a spelling the reader doesn't read, a
+ * folder it can't list, a `.rs` entry that is no regular file, a file it can't read, and a link named `.rs` or to a
+ * folder, which it doesn't follow. Build output and version control (target, .git, node_modules, .lake) aren't read.
+ * None when the folder holds no Cargo.toml: it is no crate, so cargo checks nothing there and its files are never read.
  */
-function crateRefutes(crate: string): { refutes: Map<string, { path: string; start: number; end: number }[]>; problems: string[] } {
-  const refutes = new Map<string, { path: string; start: number; end: number }[]>();
+function crateRefutes(crate: string): { items: RefutedPlace[]; problems: string[] } {
+  const items: RefutedPlace[] = [];
   const problems: string[] = [];
-  if (!existsSync(join(crate, "Cargo.toml"))) return { refutes, problems };
+  if (!existsSync(join(crate, "Cargo.toml"))) return { items, problems };
   const shown = (path: string) => pathFrom(crate, path) || ".";
   const unread = (path: string, why: string) => problems.push(`UNREAD     ${shown(path)}: ${why}, so the refuted tests in it can't be read and the check doesn't run`);
   const walk = (dir: string) => {
@@ -103,7 +99,7 @@ function crateRefutes(crate: string): { refutes: Map<string, { path: string; sta
         }
         const read = refutedItems(text);
         for (const line of read.unsupported) problems.push(`REFUTE FORM ${shown(path)} ${line}`);
-        for (const item of read.items) refutes.set(item.name, [...refutes.get(item.name) ?? [], { path: shown(path), start: item.start, end: item.end }]);
+        for (const item of read.items) items.push({ ...item, file: path });
       } else if (entry.isSymbolicLink()) {
         let folder = false;
         try { folder = statSync(path).isDirectory(); } catch { folder = false; }
@@ -112,67 +108,41 @@ function crateRefutes(crate: string): { refutes: Map<string, { path: string; sta
     }
   };
   walk(crate);
-  return { refutes: new Map([...refutes].sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)), problems };
+  return { items, problems };
 }
 
 /**
- * An awk program that prints `yes` when an error in the output it reads points inside one of the items in the
- * environment's `R`, one item a line as `<path from the crate>\t<first line>\t<last line>`: the `-->` line after an
- * `error:` line, its primary span in the pinned Verus's rendering, with its path read with `/`, ending with the item's.
+ * The step of Verus's check that pdd-kit runs after its line, in the unit's crate: each refuted test the crate's Rust
+ * names, enabled alone in each test target until Verus rejects it there (refuteRuns, as the trust account runs them,
+ * judged from cargo's and Verus's own JSON). The plain line verified every other test first. Each refuted test Verus
+ * rejects passes; one it verifies exits 1, as the contract allows the answer the test rules out, which is how a spec
+ * mutant that weakens a contract until a refuted answer follows is killed; one whose failure can't be told to be the
+ * test's own exits 125, as a check does that can't test what it was given; a run a signal ended, or one that couldn't
+ * run, ends the step as it ended. A spelling the checks don't read, or a source they can't read, fails it before
+ * anything runs. With no refuted test, it passes at once.
  */
-const insideRefutedItem = [
-  String.raw`BEGIN { n = split(ENVIRON["R"], rows, "\n") }`,
-  String.raw`/^error(\[[A-Z0-9]+\])?: / { open = 1; next }`,
-  String.raw`/^(warning|note|help)/ { open = 0; next }`,
-  String.raw`open && /^[ \t]*--> / {`,
-  String.raw`  open = 0; loc = $0; sub(/^[ \t]*--> /, "", loc); gsub(/\\/, "/", loc)`,
-  String.raw`  if (!match(loc, /:[0-9]+:[0-9]+$/)) next`,
-  String.raw`  path = substr(loc, 1, RSTART - 1); split(substr(loc, RSTART + 1), at, ":"); line = at[1] + 0`,
-  String.raw`  for (i = 1; i <= n; i++) {`,
-  String.raw`    split(rows[i], item, "\t")`,
-  String.raw`    if ((path == item[1] || (length(path) > length(item[1]) && substr(path, length(path) - length(item[1])) == "/" item[1])) && line >= item[2] + 0 && line <= item[3] + 0) { print "yes"; exit }`,
-  "  }",
-  "}",
-].join("\n");
-
-/**
- * The check of a unit's crate: {@link verusCheck}, then each refuted test the crate's Rust names
- * (`#[cfg(pdd_refute = "<name>")]`, read as the trust account reads them, see crateRefutes) enabled alone, which Verus
- * must reject with a verification error, as prove's account requires. The plain check verified every other test first,
- * so an error then is the refuted test's. One that verifies prints `NOT REFUTED <name>` and exits 1: the contract allows
- * the answer it was written to rule out, which is how a spec mutant that weakens a contract until a refuted answer follows
- * is killed. One that fails (1 to 125) with no verification error exits 125: cargo or rustc refused the crate with it
- * compiled in, so no contract was judged. A name Verus can't be run with stops the check before anything runs.
- */
-function verusCheckFor(unit: Pick<Unit, "files">, project?: string): Command {
+function verusCheckStep(unit: Pick<Unit, "files">, project?: string): CheckStep {
   const crate = commandCrate(unit, project);
-  const { refutes, problems } = crateRefutes(resolve(project ?? process.cwd(), crate));
-  const names = [...refutes.keys()];
-  const unusable = [...problems, ...names.map(refuteNameProblem).filter(problem => problem !== undefined)];
-  if (unusable.length) return { argv: ["sh", "-c", `printf '%s\\n' ${unusable.map(shellQuote).join(" ")} >&2; exit 1`], cwd: crate };
-  if (!names.length) return { ...verusCheck, cwd: crate };
   return {
-    argv: ["sh", "-c", [
-      ...checkLines,
-      `if [ "$s" -ne 0 ] && [ "$s" -lt 126 ] && ! ${judged}; then exit 125; fi`,
-      '[ "$s" -eq 0 ] || exit "$s"',
-      ...names.flatMap(name => [
-        `s=0; cargo verus verify --fwd-verus-args-to roots --tests -- --cfg ${shellQuote(`pdd_refute="${name}"`)} > "$o" 2>&1 || s=$?`,
-        'cat "$o"',
-        `in=$(R=${shellQuote(refutes.get(name)!.map(item => `${item.path}\t${item.start}\t${item.end}`).join("\n"))} awk ${shellQuote(insideRefutedItem)} "$o")`,
-        // A run that couldn't run (126, 127) or ended by a signal (128 and up) judged nothing, whatever it printed first.
-        // Verus rejects the test only by failing with a result that counts an error and an error inside an item the name
-        // gates, the only code the cfg changes. An error count beside a success contradicts itself, and one with no error
-        // inside the test isn't the test's: both are problems of the check, never a refutation.
-        'if [ "$s" -ge 126 ]; then exit "$s"',
-        `elif [ "$s" -ne 0 ] && ${judged} && [ "$in" = yes ]; then echo ${shellQuote(`refuted    ${name}  (Verus rejects it, as it must)`)}`,
-        `elif [ "$s" -eq 0 ] && ${judged}; then echo ${shellQuote(`PROBLEM    ${name}: with --cfg pdd_refute="${name}" cargo exits 0 but prints a verification error, so what Verus decided can't be read`)} >&2; exit 125`,
-        `elif ${judged}; then echo ${shellQuote(`PROBLEM    ${name}: with --cfg pdd_refute="${name}" Verus reports no error inside the refuted test, so it can't be told that the test failed`)} >&2; exit 125`,
-        `elif [ "$s" -eq 0 ]; then echo ${shellQuote(`NOT REFUTED ${name}: with --cfg pdd_refute="${name}" Verus verifies it, so the contract allows the answer this test was written to rule out`)} >&2; exit 1`,
-        'else exit 125; fi',
-      ]),
-    ].join("\n")],
-    cwd: crate,
+    describe: "each refuted test (#[cfg(pdd_refute = \"<name>\")]) enabled alone, which Verus must reject inside the test",
+    run: async (root, env, signal) => {
+      const folder = resolve(root, crate);
+      const { items, problems } = crateRefutes(folder);
+      const unusable = [...problems, ...[...new Set(items.map(item => item.name))].sort().map(refuteNameProblem).filter(problem => problem !== undefined)];
+      if (unusable.length) return { exitCode: 1, output: `${unusable.join("\n")}\n` };
+      if (!items.length) return { exitCode: 0, output: "" };
+      const run: RunCommand = async (argv, options) => {
+        const result = await runProcess(argv, { cwd: options.cwd, signal, env: { ...env, ...options.env } });
+        return { exit_code: result.exit_code, stdout: result.stdout, stderr: result.stderr, timed_out: result.timed_out, ...result.error === undefined ? {} : { error: result.error } };
+      };
+      const packages = await cargoPackages(folder, run, false);
+      if (packages.error !== undefined) return { exitCode: 125, output: `${packages.error}\n` };
+      const entry = packages.packages.find(candidate => candidate.manifest_path !== undefined && resolve(candidate.manifest_path) === resolve(folder, "Cargo.toml"));
+      if (entry === undefined) return { exitCode: 125, output: `cargo metadata names no package at ${crate}, so its refuted tests can't be run\n` };
+      const refuted = await refuteRuns(folder, entry, items, run, packages.workspaceRoot ?? folder);
+      const output = [...refuted.lines, ...refuted.problems].map(line => `${line}\n`).join("");
+      return { exitCode: { refuted: 0, verified: 1, unattributed: 125, interrupted: null }[refuted.outcome], output };
+    },
   };
 }
 
@@ -369,7 +339,7 @@ export const verus = {
   ensureTool: async (cwd, signal) => { await pinnedVerus(cwd, signal); },
   setup: { pins, layout: verusLayout, install: [rustup, rustChannel, verusBundleHere], ready: verusReady },
   translators: [],
-  commands: { check: (unit, project?) => verusCheckFor(unit, project), prove: (unit, project?) => inCrate(verusProveFor(unitFiles(unit, project)), unit, project) },
+  commands: { check: (unit, project?) => inCrate(verusCheck, unit, project), checkStep: (unit, project?) => verusCheckStep(unit, project), prove: (unit, project?) => inCrate(verusProveFor(unitFiles(unit, project)), unit, project) },
   ci: {
     install: [
       { name: "Install rustup, where the runner has none, from its pinned rustup-init, checked against pdd-kit's SHA-256", run: rustup },

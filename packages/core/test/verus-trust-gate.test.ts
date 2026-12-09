@@ -10,6 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
 import { emittedVerusGateBody, joinEmitted } from "../scripts/verus-trust-gate.ts";
+import { verusRunOutput } from "./support/verus-run.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import { verusProve } from "../src/backends/verus/index.ts";
 import { verusRelease } from "../src/backends/verus/release.ts";
@@ -52,6 +53,10 @@ test("the generator joins the compiled modules in import order with one import p
     assert.throws(() => joinEmitted(new Map([...emitted("\n"), ["c.js", "export const c = 1;\n"]]), ["a", "b"]), /emitted a\.js, b\.js, c\.js.*add c\.js to verusGateModules/);
     assert.throws(() => joinEmitted(new Map([...emitted("\n")].slice(0, 1)), ["a", "b"]), /b\.js wasn't emitted/);
     assert.throws(() => joinEmitted(new Map([["a.js", "import ts from \"typescript\";\n"], ["b.js", ""]]), ["a", "b"]), /a\.js imports something trust-gate\.mjs can't carry: import ts from "typescript";/);
+    // A reader under src/readers/, which the Verus modules import from there, joins as one of them, named by its folder.
+    const read = new Map([["r.js", "export const r = 1;\n"], ["b.js", "import { r } from \"../../readers/r.js\";\nexport const b = r;\n"]]);
+    assert.equal(joinEmitted(read, ["r", "b"], new Set(["r"])), "\n\n// readers/r.ts\nconst r = 1;\n\n// b.ts\nconst b = r;\n");
+    assert.throws(() => joinEmitted(read, ["r", "b"], new Set()), /b\.js imports something trust-gate\.mjs can't carry: import \{ r \} from "\.\.\/\.\.\/readers\/r\.js";/);
 });
 
 test("the trust gate a Verus-only project commits imports only Node's own modules, parses, carries only Verus's code, and names the Verus release it was written for", async t => {
@@ -126,7 +131,7 @@ async function fakeProject(t: TestContext, packages: readonly FakePackage[], ver
         // its exit status, or a signal.
         "} else if (args[0] === 'verus' && args.includes('--cfg') && require('node:fs').existsSync(require('node:path').join(process.cwd(), 'refutes.json'))) {",
         "  const answer = JSON.parse(readFileSync(require('node:path').join(process.cwd(), 'refutes.json'), 'utf8'))[/pdd_refute=\"(.*)\"/.exec(args[args.indexOf('--cfg') + 1])[1]];",
-        "  console.error(answer.out);",
+        "  process.stdout.write(answer.out);",
         "  if (answer.signal) process.kill(process.pid, 'SIGKILL');",
         "  process.exit(answer.exit);",
         "} else if (args[0] === 'verus') console.error('verification results:: 1 verified, 0 errors');",
@@ -789,37 +794,40 @@ test("pdd-kit tool verus trust with a cargo a signal stops says it was stopped, 
 test("a refuted test whose name isn't a Rust identifier fails the account, and Verus never runs with it", async t => {
     const { crate, env, calls } = await fakeProject(t, [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }] }]);
     // An empty name too, which rustc accepts; a raw string's name is read as rustc reads it, and run.
-    await writeFile(join(crate, "src", "lib.rs"), "#[cfg(pdd_refute = \"two words\")]\nfn odd() {}\n#[cfg(pdd_refute = \"\")]\nfn empty() {}\n#[cfg(pdd_refute = r#\"raw_name\"#)]\nfn raw() {}\n");
+    await writeFile(join(crate, "src", "lib.rs"), "#[cfg(pdd_refute = \"two words\")]\n#[test]\nfn odd() {}\n#[cfg(pdd_refute = \"\")]\n#[test]\nfn empty() {}\n#[cfg(pdd_refute = r#\"raw_name\"#)]\n#[test]\nfn raw() {}\n");
     const run = await tool(env, "trust", ["--crate", crate]);
     assert.equal(run.code, 1, run.out);
     assert.match(run.out, /REFUTE NAME "two words": a refuted test's name in #\[cfg\(pdd_refute = "<name>"\)\] must be a Rust identifier/);
     assert.match(run.out, /REFUTE NAME "": /);
-    assert.deepEqual((await calls()).filter(line => line.includes("pdd_refute")).map(line => line.replace(/^.* -- /, "")), ["--cfg pdd_refute=\"raw_name\""], "only the identifier is enabled");
+    assert.deepEqual((await calls()).filter(line => line.includes("pdd_refute")).map(line => line.replace(/^.* -- /, "")), ["--cfg pdd_refute=\"raw_name\" --output-json"], "only the identifier is enabled");
 });
 
-// Verus rejects a refuted test only by failing with a result that counts an error: an error count beside a success, or
-// before a signal, rejects nothing. A `let pdd_refute` is a variable, never a refuted test.
-test("a refuted test is refuted only by a failing run with an error inside it, and only its own #[cfg] names one", async t => {
+// Verus rejects a refuted test only by failing with an error, in its own target's results, that points inside the test:
+// an error count beside a success, a run a signal ended, an error elsewhere or in another file, rejects nothing. A
+// `let pdd_refute` is a variable, never a refuted test.
+test("a refuted test is refuted only by a failing run whose own target's error points inside it, and only its own #[cfg] on a #[test] names one", async t => {
     const { crate, env } = await fakeProject(t, [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }] }]);
     await writeFile(join(crate, "src", "lib.rs"), [
-        "#[cfg(pdd_refute = \"rejected\")]", "fn a() {}",
-        "#[cfg(pdd_refute = \"passes_with_errors\")]", "fn c() {}",
-        "#[cfg(pdd_refute = \"interrupted\")]", "fn d() {}",
-        "#[cfg(pdd_refute = \"elsewhere\")]", "fn f() {}",
+        "#[cfg(pdd_refute = \"rejected\")]", "#[test]", "fn a() { assert(false); }",
+        "#[cfg(pdd_refute = \"passes_with_errors\")]", "#[test]", "fn c() { assert(false); }",
+        "#[cfg(pdd_refute = \"interrupted\")]", "#[test]", "fn d() { assert(false); }",
+        "#[cfg(pdd_refute = \"elsewhere\")]", "#[test]", "fn f() { assert(false); }",
+        "#[cfg(pdd_refute = \"other_file\")]", "#[test]", "fn g() { assert(false); }",
         "fn e() { let pdd_refute = true; let _ = pdd_refute; }", "",
     ].join("\n"));
-    // Verus's error, pointing at a line of src/lib.rs as the pinned Verus prints it, and its count.
-    const errorAt = (line: number) => `error: assertion failed\n  --> src/lib.rs:${line}:1\nverification results:: 0 verified, 1 errors`;
+    // Verus's error, at a line of a file, the span the assertion's, as the pinned Verus prints it with --output-json.
+    const errorAt = (line: number, file = "src/lib.rs") => verusRunOutput({ crate: "increment", errors: [{ file, line, column: 10, endColumn: 23 }] });
     await writeFile(join(crate, "refutes.json"), JSON.stringify({
-        rejected: { out: errorAt(2), exit: 1 }, passes_with_errors: { out: errorAt(4), exit: 0 }, interrupted: { out: errorAt(6), exit: 0, signal: true },
-        elsewhere: { out: errorAt(9), exit: 1 },
+        rejected: { out: errorAt(3), exit: 1 }, passes_with_errors: { out: errorAt(6), exit: 0 }, interrupted: { out: errorAt(9), exit: 0, signal: true },
+        elsewhere: { out: errorAt(16), exit: 1 }, other_file: { out: errorAt(15, "other/src/lib.rs"), exit: 1 },
     }));
     const run = await tool(env, "trust", ["--crate", crate]);
     assert.equal(run.code, 1, run.out);
     assert.match(run.out, /^refuted {4}rejected {2}/m);
-    assert.match(run.out, /^NOT REFUTED passes_with_errors: [^\n]*1 error\(s\), yet it exits 0/m);
-    assert.match(run.out, /^NOT REFUTED interrupted: [^\n]*1 error\(s\), yet it ended with a signal/m);
-    assert.match(run.out, /^NOT REFUTED elsewhere: [^\n]*1 error\(s\), none inside the refuted test/m);
+    assert.match(run.out, /^NOT REFUTED passes_with_errors: [^\n]*the run exits 0 with 1 error/m);
+    assert.match(run.out, /^NOT REFUTED interrupted: [^\n]*the run was stopped by a signal/m);
+    assert.match(run.out, /^NOT REFUTED elsewhere: [^\n]*none of them inside the refuted test/m);
+    assert.match(run.out, /^NOT REFUTED other_file: [^\n]*none of them inside the refuted test/m);
     assert.doesNotMatch(run.out, /REFUTE NAME|REFUTE FORM/, "the variable names no refuted test");
     // A spelling the account doesn't read, here a cfg_attr, is refused rather than left out.
     await writeFile(join(crate, "src", "forms.rs"), "#[cfg_attr(pdd_refute = \"attributed\", allow(dead_code))]\nfn b() {}\n");

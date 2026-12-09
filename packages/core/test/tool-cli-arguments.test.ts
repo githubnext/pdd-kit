@@ -14,6 +14,7 @@ import type { BackendTool } from "../src/backends/types.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
 import { writeStandIn } from "./support/stand-in.ts";
+import { verusRunOutput } from "./support/verus-run.ts";
 
 async function folder(t: TestContext): Promise<string> {
   const path = await mkdtemp(join(tmpdir(), "pdd-kit-tool-args-"));
@@ -427,19 +428,24 @@ test("mutate's own Verus check kills a spec mutant that lets a refuted test veri
     "} // verus!",
     "",
   ].join("\n"));
-  // A cargo verus that verifies the crate, and rejects the refuted test, at its assertion, only while the ensures reads r == x + 1.
+  // A cargo that says the crate's metadata where it runs, verifies the crate, and rejects the refuted test, at its
+  // assertion and in its own JSON as the pinned cargo and Verus write it, only while the ensures reads r == x + 1.
   const bin = join(dir, "bin");
   await mkdir(bin);
+  await writeFile(join(dir, "rejected.out"), verusRunOutput({ crate: "counter", errors: [{ file: "src/lib.rs", line: 15, column: 26, endColumn: 45 }] }));
+  await writeFile(join(dir, "verified.out"), verusRunOutput({ crate: "counter" }));
   await writeFile(join(bin, "cargo"), [
     "#!/bin/sh",
-    'case " $* " in *pdd_refute=*) if grep -qF "r == x + 1," src/lib.rs; then printf "error: assertion failed\\n  --> src/lib.rs:15:26\\nverification results:: 0 verified, 1 errors\\n"; exit 1; fi;; esac',
+    `if [ "$1" = metadata ]; then printf '{"packages":[{"name":"counter","manifest_path":"%s/Cargo.toml","targets":[{"kind":["lib"],"name":"counter"}]}],"workspace_root":"%s"}\\n' "$PWD" "$PWD"; exit 0; fi`,
+    `case " $* " in *pdd_refute=*) if grep -qF "r == x + 1," src/lib.rs; then cat ${JSON.stringify(join(dir, "rejected.out"))}; exit 1; else cat ${JSON.stringify(join(dir, "verified.out"))}; exit 0; fi;; esac`,
     'echo "verification results:: 1 verified, 0 errors"',
     "",
   ].join("\n"), { mode: 0o755 });
   const out = join(dir, "out.json");
   const ran = await withPath(bin, () => tool("verus", "mutate", "--kind", "spec", "--root", project, "--work", join(dir, "work"), "--out", out, "src/lib.rs"));
   assert.equal(ran.code, 0, ran.err);
-  const { mutants } = JSON.parse(await readFile(out, "utf8")) as { mutants: { line: number; after: string; outcome: string }[] };
+  const { check, mutants } = JSON.parse(await readFile(out, "utf8")) as { check: string; mutants: { line: number; after: string; outcome: string }[] };
+  assert.match(check, /\n# then, in pdd-kit: each refuted test \(#\[cfg\(pdd_refute = "<name>"\)\]\) enabled alone, which Verus must reject inside the test$/, "the report names the step its check ran");
   const ensures = mutants.filter(mutant => mutant.line === 7);
   assert.ok(ensures.length > 0, JSON.stringify(mutants));
   assert.deepEqual(ensures.filter(({ outcome }) => outcome !== "killed"), [], "each mutant of the ensures lets the refuted test verify, so it is killed");

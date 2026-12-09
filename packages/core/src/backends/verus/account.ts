@@ -34,6 +34,7 @@ import { aroundIndex, deriveEntries, derivingExpansion, readHygiene, recordFreeT
 import { buildScriptProblem, erasedPass, expandedItems, expansionDifferences, firstPass, functionCount, ghostNames, implSelfWritten, implsIn, implTrait, implTraitWritten, itemHeads, macroDefinitions, placesOf, withoutGenerics, type ExpandedItem, type GhostScope, type ImplHead } from "./expand.ts";
 import { justify, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttributes, readSource, realPathAsStored, resolveFile, traitImpls, unmatchedLinking, type ResolvedPlaces, type Source } from "./justify.ts";
 import { attributes, closingBracket, lineOf, maskRust, wordEndingAt } from "./rusttext.ts";
+import { readVerusRun, type VerusRun } from "../../readers/verus-run.ts";
 import { compareTrust, describeTrustItems, trustItems, trustMatches, type TrustItem } from "./trust.ts";
 import { eachVirForm, fieldsOf, friendlyName, ghostPaths, ghostTraitPaths, isVstdPath, lastRustSegment, parentPath, pathText, printNode, readImplNames, readVirLog, rustName, VirLogError, type ImplName, type RustName, type VirFunction, type VirLog, type VirNode, type VirPathText } from "./vir.ts";
 
@@ -75,10 +76,10 @@ async function cargoMetadata(crate: string, run: RunCommand, graph: boolean): Pr
   return { metadata: JSON.parse(result.stdout) as CargoMetadata };
 }
 
-/** The packages `cargo metadata` lists for the crate at `crate`: its own, or with `graph` every package of its build graph. */
-export async function cargoPackages(crate: string, run: RunCommand, graph: boolean): Promise<{ error: string } | { error?: undefined; packages: CargoPackage[] }> {
+/** The packages `cargo metadata` lists for the crate at `crate`: its own, or with `graph` every package of its build graph; and its workspace's root, where it says. */
+export async function cargoPackages(crate: string, run: RunCommand, graph: boolean): Promise<{ error: string } | { error?: undefined; packages: CargoPackage[]; workspaceRoot?: string }> {
   const found = await cargoMetadata(crate, run, graph);
-  return found.error !== undefined ? found : { packages: found.metadata.packages };
+  return found.error !== undefined ? found : { packages: found.metadata.packages, ...found.metadata.workspace_root === undefined ? {} : { workspaceRoot: found.metadata.workspace_root } };
 }
 
 /**
@@ -1633,78 +1634,162 @@ export async function langTraits(run: RunCommand, cwd: string): Promise<Set<Rust
 }
 
 /** A refuted proof-oriented test: its name, and the lines (1-based) of the item `#[cfg(pdd_refute = "<name>")]` gates. */
-export type RefutedItem = { name: string; start: number; end: number };
+/** A place in a source text: its line and its column, both counted from 1, the column in characters, as rustc's spans count. */
+export type SourcePlace = { line: number; column: number };
+
+/** A refuted proof-oriented test: its name, and the first and last character of its item, from its first attribute to its body's closing brace. */
+export type RefutedItem = { name: string; start: SourcePlace; end: SourcePlace };
+
+/** The place of offset `at` of `text`. */
+const placeOf = (text: string, at: number): SourcePlace => {
+  const lineStart = text.lastIndexOf("\n", at - 1) + 1;
+  return { line: lineOf(text, at), column: Array.from(text.slice(lineStart, at)).length + 1 };
+};
+
+/** Whether place `a` comes at or before place `b`. */
+const atOrBefore = (a: SourcePlace, b: SourcePlace) => a.line < b.line || (a.line === b.line && a.column <= b.column);
 
 /**
- * The refuted proof-oriented tests in `text`, and each spelling of one the checks can't read. A refuted test is an item
- * an outer `#[cfg(…)]` (or `#[r#cfg(…)]`) attribute gates, with `pdd_refute = <literal>` in its predicate: under
- * `--cfg pdd_refute="<name>"` only the items so gated change, so a verification error inside one is that test's. Its
- * lines run from the attribute to the end of the item, its body's closing brace or its `;`, past any other attributes.
- * The literal is read as rustc reads it, with comments allowed between `=` and it: a plain string gives what is between
- * its quotes, and a raw string (`r"…"`, `r#"…"#`) what is between its delimiters. Anything else after the `=` (an
- * escape, another kind of literal, no literal at all) is given as written, so refuteNameProblem refuses it. Elsewhere in
- * the code, `pdd_refute = <string>` (in a `#[cfg_attr]`, an inner `#![cfg]`, a `cfg!` or another macro) is a spelling the
- * checks don't read, given back so it is refused rather than left out; a `pdd_refute` set to anything else (a
+ * The refuted proof-oriented tests in `text`, and each spelling of one the checks don't read. A refuted test is a test
+ * function gated by exactly `#[cfg(pdd_refute = <literal>)]` (or `#[r#cfg(…)]`), one equality and nothing else: a `fn`
+ * whose outer attributes, in any order, are that one and `#[test]` among others. Under `--cfg pdd_refute="<name>"` only
+ * the items so gated change, so a verification error inside one is that test's. Its item runs from its first outer
+ * attribute to its body's closing brace. The literal is read as rustc reads it, with comments allowed between `=` and it:
+ * a plain string gives what is between its quotes, and a raw string (`r"…"`, `r#"…"#`) what is between its delimiters;
+ * anything else (an escape, another kind of literal) is given as written, so refuteNameProblem refuses it. Every other
+ * `pdd_refute = <string>` in the code is a spelling the checks don't read, given back so it is refused rather than left
+ * out: in a cfg predicate of any other shape (`all(…)`, `not(…)`), on an item that isn't a test function, in a
+ * `#[cfg_attr]`, an inner `#![cfg]`, a `cfg!` or another macro. A `pdd_refute` set to anything else (a
  * `let pdd_refute = …`) is code.
  */
 export function refutedItems(text: string): { items: RefutedItem[]; unsupported: string[] } {
   const { code, literals } = maskRust(text);
-  const all = attributes(code);
-  const gates = all.filter(attribute => !/^#\s*!/.test(code.slice(attribute.start, attribute.end)) && /^\s*(?:r#)?cfg\s*\(/.test(attribute.inner));
-  /** Where the item after the attribute ending at `from` ends: past further attributes, its body's brace or its `;`. */
-  const itemEnd = (from: number) => {
-    let at = from;
-    for (;;) {
-      while (at < code.length && /\s/.test(code[at]!)) at++;
-      const next = all.find(attribute => attribute.start === at);
-      if (next === undefined) break;
-      at = next.end;
-    }
-    for (let depth = 0; at < code.length; at++) {
-      const char = code[at];
-      if (char === "(" || char === "[") depth++;
-      else if (char === ")" || char === "]") depth--;
-      else if (depth === 0 && char === "{") return closingBracket(code, at);
-      else if (depth === 0 && char === ";") return at + 1;
-    }
-    return code.length;
+  const outer = attributes(code).filter(attribute => !/^#\s*!/.test(code.slice(attribute.start, attribute.end)));
+  /** The outer attributes around `attribute` that stand together before one item, only blanks between them. */
+  const group = (attribute: (typeof outer)[number]) => {
+    const members = [attribute];
+    for (let at = outer.indexOf(attribute); at > 0 && !code.slice(outer[at - 1]!.end, outer[at]!.start).trim(); at--) members.unshift(outer[at - 1]!);
+    for (let at = outer.indexOf(attribute); at < outer.length - 1 && !code.slice(outer[at]!.end, outer[at + 1]!.start).trim(); at++) members.push(outer[at + 1]!);
+    return members;
   };
   const items: RefutedItem[] = [];
   const unsupported: string[] = [];
+  const refuse = (at: number, written: string, why: string) =>
+    unsupported.push(`line ${lineOf(text, at)}: pdd_refute = ${written} ${why}, where the checks don't read it: write #[cfg(pdd_refute = "<name>")] and #[test] on the refuted test function itself`);
   for (const match of code.matchAll(/\bpdd_refute\s*=/g)) {
     const after = match.index! + match[0].length;
     const literal = literals.find(entry => entry.start >= after);
     const written = literal === undefined || code.slice(after, literal.start).trim() ? undefined : text.slice(literal.start, literal.end);
-    const gate = gates.find(attribute => attribute.start <= match.index! && match.index! < attribute.end);
+    const gate = outer.find(attribute => attribute.start <= match.index! && match.index! < attribute.end && /^\s*(?:r#)?cfg\s*\(/.test(attribute.inner));
     if (gate === undefined) {
-      if (written !== undefined && /^r?#*"/.test(written)) unsupported.push(`line ${lineOf(text, match.index!)}: pdd_refute = ${written} outside an outer #[cfg(…)] attribute on the refuted test, where the checks don't read it: put #[cfg(pdd_refute = "<name>")] on the test itself`);
+      if (written !== undefined && /^[bc]?r?#*"/.test(written)) refuse(match.index!, written, "outside an outer #[cfg(…)] attribute");
       continue;
     }
-    const raw = written === undefined ? undefined : /^r(#*)"([^]*)"\1$/.exec(written);
-    const plain = written === undefined ? undefined : /^"([^"\\]*)"$/.exec(written);
-    const name = raw?.[2] ?? plain?.[1] ?? (written ?? text.slice(match.index!, text.indexOf("\n", after) < 0 ? text.length : text.indexOf("\n", after)).trim());
-    items.push({ name, start: lineOf(text, gate.start), end: lineOf(text, itemEnd(gate.end) - 1) });
+    const shown = written ?? text.slice(after, text.indexOf("\n", after) < 0 ? text.length : text.indexOf("\n", after)).trim();
+    // The predicate is this one equality: with the literal blanked, nothing but `cfg(pdd_refute =` and `)`.
+    if (written === undefined || !/^\s*(?:r#)?cfg\s*\(\s*pdd_refute\s*=\s*\)\s*$/.test(gate.inner)) {
+      refuse(match.index!, shown, "in a cfg predicate that isn't the single equality");
+      continue;
+    }
+    const members = group(gate);
+    const last = members[members.length - 1]!;
+    const head = /^\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:const|async|unsafe|extern(?:\s*"[^"]*")?|exec|proof|spec|open|closed|default)\s+)*fn\b/.exec(code.slice(last.end));
+    const open = head === null ? -1 : code.indexOf("{", last.end + head[0].length);
+    if (head === null || open < 0 || !members.some(attribute => /^\s*test\s*$/.test(attribute.inner))) {
+      refuse(match.index!, shown, "on an item that isn't a #[test] function");
+      continue;
+    }
+    const raw = /^r(#*)"([^]*)"\1$/.exec(written);
+    const plain = /^"([^"\\]*)"$/.exec(written);
+    items.push({ name: raw?.[2] ?? plain?.[1] ?? written, start: placeOf(text, members[0]!.start), end: placeOf(text, closingBracket(code, open) - 1) });
   }
   return { items, unsupported };
 }
 
+/** A refuted item with the file it is in, by its absolute path. */
+export type RefutedPlace = RefutedItem & { file: string };
+
+/** What one run of a refuted test in one test target came to. */
+export type RefuteVerdict = { verdict: "rejected" | "verified" | "unattributed" | "interrupted"; why: string };
+
 /**
- * Where each error Verus or rustc printed in `output` points: the path and line of its `-->` line, its primary span, in
- * the pinned Verus's rendering (`error: precondition not satisfied` then `  --> src/lib.rs:34:9`), the path as printed.
+ * What one run of a refuted test, enabled alone in one test target, came to, from the run's output as readVerusRun read
+ * it (`read`) and its exit status. Verus rejected it only when all of these hold: the run failed (1 to 125); the Verus document of
+ * the target's crate (`crate`, its functions named `<crate>::…`) counts an error and no VIR error; and a diagnostic of
+ * that cargo target (`target`), at the error level, has a primary span whose file, from cargo metadata's workspace root
+ * (`workspace`), is one of the test's items' (`items`) files, and whose every character lies inside that item. A run that
+ * couldn't run (126, 127) or that a signal ended judged nothing. A run that exits 0 with no error is the test verified:
+ * the contract allows the answer it rules out. Anything else can't be told to be the test's failure.
  */
-export function errorLocations(output: string): { path: string; line: number }[] {
-  const found: { path: string; line: number }[] = [];
-  let open = false;
-  for (const line of output.split(/\r?\n/)) {
-    if (/^error(?:\[[A-Z0-9]+\])?: /.test(line)) open = true;
-    else if (/^(?:warning|note|help)(?:\[[^\]]*\])?: /.test(line)) open = false;
-    else if (open && /^\s*--> /.test(line)) {
-      open = false;
-      const at = /^\s*--> (.*):(\d+):\d+$/.exec(line);
-      if (at) found.push({ path: at[1]!, line: Number(at[2]) });
+export function judgeRefute(read: VerusRun, exitCode: number | null, target: { name: string; kind: string[] }, crate: string, items: readonly RefutedPlace[], workspace: string): RefuteVerdict {
+  if (exitCode === null || exitCode >= 126) return { verdict: "interrupted", why: exitCode === null ? "the run was stopped by a signal" : `the run exited ${exitCode}, a program that couldn't run` };
+  if (read.unread.length) return { verdict: "unattributed", why: `its output can't be read: ${read.unread.slice(0, 2).join("; ")}` };
+  const documents = read.records.documents.filter(document => document.functions.some(name => name.startsWith(`${crate}::`)));
+  if (documents.length !== 1) return { verdict: "unattributed", why: documents.length ? `Verus wrote ${documents.length} results for ${crate}` : `Verus wrote no results for ${crate}` };
+  const document = documents[0]!;
+  if (document.virError) return { verdict: "unattributed", why: "Verus stopped at a VIR error" };
+  if (exitCode === 0) return document.errors === 0 ? { verdict: "verified", why: "Verus verifies it" } : { verdict: "unattributed", why: `the run exits 0 with ${document.errors} error(s)` };
+  if (document.errors === 0) return { verdict: "unattributed", why: `the run exits ${exitCode} with no verification error` };
+  const inside = read.records.diagnostics.some(diagnostic => diagnostic.level === "error" && diagnostic.target.name === target.name && diagnostic.target.kind.join() === target.kind.join()
+    && diagnostic.spans.some(span => span.primary && items.some(item => resolve(workspace, span.file) === item.file
+      && atOrBefore(item.start, { line: span.lineStart, column: span.columnStart }) && atOrBefore({ line: span.lineEnd, column: span.columnEnd }, item.end))));
+  return inside ? { verdict: "rejected", why: "Verus rejects it, as it must" } : { verdict: "unattributed", why: `${document.errors} verification error(s), none of them inside the refuted test` };
+}
+
+/** The test targets of a package whose refuted tests Verus runs, one at a time: its library's and each binary's unit tests, and each integration test. */
+export function refuteTargets(entry: CargoPackage): { target: { name: string; kind: string[] }; crate: string; flags: string[] }[] {
+  const isLib = (target: { kind: string[] }) => target.kind.some(kind => kind !== "bin" && builtKinds.includes(kind));
+  return [...entry.targets ?? []]
+    .sort((a, b) => Number(isLib(b)) - Number(isLib(a)))
+    .flatMap(target =>
+      isLib(target) ? [{ target, crate: crateNameOf(target.name), flags: ["--lib", "--profile", "test"] }]
+        : target.kind.includes("bin") ? [{ target, crate: crateNameOf(target.name), flags: ["--bin", target.name, "--profile", "test"] }]
+        : target.kind.includes("test") ? [{ target, crate: crateNameOf(target.name), flags: ["--test", target.name] }] : []);
+}
+
+/** The order of what a refuted test's runs came to, best first: a later one is what the test came to over all its runs. */
+const verdictOrder: RefuteVerdict["verdict"][] = ["rejected", "interrupted", "unattributed", "verified"];
+
+/**
+ * Each refuted test of `items` enabled alone in each test target of the package `entry` at `crate`, until one target's
+ * run rejects it (judgeRefute): its lines and problems as the account prints them, and what the runs came to over all
+ * the tests: refuted when Verus rejected each; else verified when it verified one; else unattributed when one's failure
+ * can't be told to be its own; else interrupted. `targetDir`, when given, is where cargo builds, cleaned of the package
+ * before each run; else cargo builds where its environment says.
+ */
+export async function refuteRuns(crate: string, entry: CargoPackage, items: readonly RefutedPlace[], run: RunCommand, workspace: string, targetDir?: string): Promise<{ lines: string[]; problems: string[]; outcome: "refuted" | Exclude<RefuteVerdict["verdict"], "rejected"> }> {
+  const lines: string[] = [];
+  const problems: string[] = [];
+  let outcome: RefuteVerdict["verdict"] = "rejected";
+  const targets = refuteTargets(entry);
+  for (const name of [...new Set(items.map(item => item.name))].sort()) {
+    const unusable = refuteNameProblem(name);
+    if (unusable !== undefined) {
+      problems.push(unusable);
+      if (verdictOrder.indexOf("unattributed") > verdictOrder.indexOf(outcome)) outcome = "unattributed";
+      continue;
     }
+    const reported: string[] = [];
+    let found: RefuteVerdict["verdict"] | undefined;
+    for (const { target, crate: crateName, flags } of targets) {
+      const dir = targetDir === undefined ? [] : ["--target-dir", targetDir];
+      if (targetDir !== undefined) await run(["cargo", "clean", "-p", entry.name, ...dir], { cwd: crate });
+      // In the C locale, as the reader reads what the tools print.
+      const result = await run(["cargo", "verus", "verify", ...dir, "--fwd-verus-args-to", "roots", "-p", entry.name, ...flags, "--message-format=json", "--", "--cfg", `pdd_refute="${name}"`, "--output-json"], { cwd: crate, env: { LC_ALL: "C" } });
+      const verdict = judgeRefute(readVerusRun(result.stdout), result.exit_code, target, crateName, items.filter(item => item.name === name), workspace);
+      if (verdict.verdict === "rejected") {
+        found = "rejected";
+        break;
+      }
+      reported.push(`${flags.join(" ")}: ${verdict.why}`);
+      if (found === undefined || verdictOrder.indexOf(verdict.verdict) > verdictOrder.indexOf(found)) found = verdict.verdict;
+    }
+    if (found === "rejected") lines.push(`refuted    ${name}  (Verus rejects it, as it must)`);
+    else problems.push(`NOT REFUTED ${name}: with --cfg pdd_refute="${name}" Verus rejects it inside the test in no test target (${reported.join("; ") || "the package has none"}), so the contract allows the answer this test was written to rule out, or its failure can't be told to be the test's`);
+    const came = found ?? "unattributed";
+    if (verdictOrder.indexOf(came) > verdictOrder.indexOf(outcome)) outcome = came;
   }
-  return found;
+  return { lines, problems, outcome: outcome === "rejected" ? "refuted" : outcome };
 }
 
 /**
@@ -1748,34 +1833,10 @@ async function proofTests(crate: string, entry: CargoPackage, sources: readonly 
     else items.push(...account.items);
     if (account.exit !== 0 || account.errors !== 0) problems.push(`SPOTS FAIL ${packageName} ${flags.join(" ")}: with its tests compiled, the crate doesn't verify, so a proof-oriented test's answer doesn't follow from the contracts: ${lastChars(account.output.trim(), 800)}`);
   }
-  for (const name of refutes) {
-    const unusable = refuteNameProblem(name);
-    if (unusable !== undefined) {
-      problems.push(unusable);
-      continue;
-    }
-    let rejected = false;
-    const reported: string[] = [];
-    for (const { flags } of testTargets) {
-      await run(["cargo", "clean", "-p", packageName, "--target-dir", accountTarget(crate, metadata)], { cwd: crate });
-      const result = await run(["cargo", "verus", "verify", "--target-dir", accountTarget(crate, metadata), "--fwd-verus-args-to", "roots", "-p", packageName, ...flags, "--", "--cfg", `pdd_refute="${name}"`], { cwd: crate });
-      const output = `${result.stdout}${result.stderr}`;
-      const errors = verificationErrors(output);
-      // Verus rejects it only by failing (1 to 125) with a result that counts an error and an error inside an item the
-      // name gates, the only code the cfg changes. A run that couldn't run, or that a signal ended, judged nothing,
-      // whatever it printed first; an error count beside a success contradicts itself; an error elsewhere isn't the test's.
-      const failed = result.exit_code !== null && result.exit_code > 0 && result.exit_code < 126;
-      // cargo prints a path from the workspace's root, as rustc was given it.
-      const workspace = metadata.workspace_root ?? crate;
-      const attributed = errorLocations(output).some(location => gated.some(item => item.name === name && resolve(workspace, location.path) === item.file && location.line >= item.start && location.line <= item.end));
-      if (failed && errors !== undefined && errors > 0 && attributed) {
-        rejected = true;
-        break;
-      }
-      reported.push(`${flags.join(" ")}: ${errors !== undefined && errors > 0 ? `${errors} error(s), ${!failed ? `yet ${result.exit_code === 0 ? "it exits 0" : `it ended with ${result.exit_code ?? "a signal"}`}` : "none inside the refuted test"}` : errors === undefined ? `no verification result (exit ${result.exit_code ?? "none"})` : `${errors} error(s)`}`);
-    }
-    if (rejected) lines.push(`refuted    ${name}  (Verus rejects it, as it must)`);
-    else problems.push(`NOT REFUTED ${name}: with --cfg pdd_refute="${name}" Verus rejects it in no test target (${reported.join("; ")}), so the contract allows the answer this test was written to rule out, or the test never reached Verus`);
+  if (gated.length) {
+    const refuted = await refuteRuns(crate, entry, gated, run, metadata.workspace_root ?? crate, accountTarget(crate, metadata));
+    lines.push(...refuted.lines);
+    problems.push(...refuted.problems);
   }
   return { lines, problems, items, complete };
 }
