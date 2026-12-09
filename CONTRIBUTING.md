@@ -125,10 +125,13 @@ A pull request runs these checks:
 | `dependency review` | Fails when the pull request adds a dependency with a known vulnerability of moderate severity or higher | Read the summary comment on the pull request, then update or remove that dependency |
 | `build PLATFORM`, `install OS` and the other `release` jobs | The release build, on a pull request that changes release files | See [Test a release without publishing](docs/agent-guides/releasing.md#test-a-release-without-publishing) |
 | `source install (…)` | An install from source with this checkout's installer, on a pull request that changes the installers or the native module | `PDD_KIT_SOURCE_TEST=sh node --test --test-force-exit tests/source-install.test.ts`, with `gh` signed in (it takes minutes) |
+| `pdd-kit (PLATFORM)` and `BACKEND (PLATFORM)` | The install matrix, on a pull request that changes `.github/workflows/install-matrix.yml` or `scripts/install-matrix.ts`. `pdd-kit (PLATFORM)` installs the newest release and then installs with no options, each with this checkout's installer. `BACKEND (PLATFORM)` installs the backend's pinned tools with its own install commands, then checks that it proves one small unit and refutes another. See [The install matrix](docs/agent-guides/backends.md#the-install-matrix) | A `BACKEND (PLATFORM)` job on your machine, with a fresh `HOME` so that the tools install outside your own `~/.pdd-kit`: `HOME="$(mktemp -d)"`, then `node scripts/install-matrix.ts PHASE BACKEND --project "$HOME/project"` for each `PHASE` in `install`, `prove`, `refute` and `real-tests` (it takes minutes to an hour) |
 
 The install of the newest release downloads the latest published release, and installs it with this checkout's installer. Before PDD Kit's first release, it is skipped, and the job's log says why. If `gh` can't list the releases, it fails.
 
 Every night, and when you run the `test` workflow by hand from the **Actions** tab, `test` also runs on `windows-latest`. A pull request doesn't run it there until the suite passes on Windows.
+
+The install matrix also runs every night, and when you run the `install matrix` workflow by hand.
 
 The install jobs do not build the native module, so they skip the Atomic and Pi tests' `ast_grep` search. To run those tests as CI does, run:
 
