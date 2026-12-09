@@ -567,14 +567,21 @@ test("an attribute links or installs its item wherever a linking attribute's nam
     const commented = join(dir, "commented.rs");
     await writeFile(commented, [
         "// TRUSTED: exported for the C caller.",
+        "#[unsafe(no_mangle)]",
+        "pub extern \"C\" fn plain() {}",
+        "// TRUSTED: exported for the C caller.",
         "#[r#no_mangle]",
         "pub extern \"C\" fn raw() {}",
         "// TRUSTED: exported on every target.",
         "#[cfg_attr(all(), no_mangle)]",
         "pub extern \"C\" fn through_cfg_attr() {}",
+        "pub extern \"C\" fn inside() {",
+        "    // TRUSTED: exported for the C caller.",
+        "    #![no_mangle]",
+        "}",
         "",
     ].join("\n"));
-    assert.equal(listedLinkingAttributes(await readSource(commented)), 1, "only the one the build applies wherever it stands may stand for one in the build's expansion");
+    assert.equal(listedLinkingAttributes(await readSource(commented)), 1, "only one written outside its item with its plain name may stand for one in a glue binary's expansion");
     assert.equal(expandedLinkingAttributes([
         "#[no_mangle]",
         "pub extern \"C\" fn raw() {}",

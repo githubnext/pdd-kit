@@ -1541,11 +1541,17 @@ function linkingAttributes(source) {
  */
 const expandedLinkingAttributes = (code) => attributes(code).filter(attribute => linkingName.test(plainAttribute(attribute.inner))).length;
 /**
- * How many of the linking attributes of `source` the build applies wherever they stand and carry a TRUSTED comment: the
- * ones that may stand for a linking attribute in the build's expansion. One through `cfg_attr`, or one whose name can't
- * be read, needs its comment all the same, but stands for none, since the build may not apply it.
+ * How many linking attributes of `source` carry a TRUSTED comment and are written outside their item with their plain
+ * name, `#[no_mangle]` or `#[unsafe(no_mangle)]`: the ones that may stand for a linking attribute in a glue binary's
+ * expansion. A raw, inner or `cfg_attr` spelling, or one whose name can't be read, needs its comment all the same, but
+ * stands for none, since a total can't tell which site an expanded attribute is.
  */
-const listedLinkingAttributes = (source) => linkingAttributes(source).filter(found => found.how === "applied" && trustedBetween(source, blockTop(source, found.line), found.line).length).length;
+const listedLinkingAttributes = (source) => attributes(source.code).filter(attribute => {
+    if (isInnerAttribute(source.code, attribute.start) || !/^\s*(?:unsafe\s*\(\s*)?(?:no_mangle|export_name|link_section|global_allocator|panic_handler|used)\b/.test(attribute.inner))
+        return false;
+    const line = itemLine(source, lineOf(source.code, attribute.start));
+    return trustedBetween(source, blockTop(source, line), line).length > 0;
+}).length;
 /** The folders whose files are never a project's own source: build output, version control, and installed packages. */
 const notSource = new Set(["target", ".git", "node_modules", ".lake"]);
 /**
