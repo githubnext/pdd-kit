@@ -13,6 +13,7 @@ import { lscTypeScript, lemmascriptTrust, type Run } from "../src/backends/lemma
 import { lscPin } from "../src/backends/lemmascript/lsc.ts";
 import { toolsHome } from "../src/backends/install.ts";
 import { coffSymbols, machOSymbols, objectFormat, openedFiles, posixSymbols, probePrefix, type ObjectSymbol } from "../src/backends/pulse-c/build.ts";
+import { preprocessedTokens } from "../src/backends/pulse-c/preprocessed.ts";
 import { palTrust } from "../src/backends/pulse-c/trust.ts";
 import { palcsTrust } from "../src/backends/pulse-csharp/trust.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
@@ -376,9 +377,11 @@ test("pulse-c: the build is $CC with $CPPFLAGS and $CFLAGS, and a build that rea
   process.env.CFLAGS = "-std=gnu11";
   const result = await palTrust({ runs: [{ files: [join(root, "a.c")], specs: [], out: join(root, "out") }], root });
   assert.match(result.text, /^compared {3}a\.c {2}as PAL reads it and as the build compiles it: cc -std=gnu11 -I /m);
-  assert.match(result.text, /^DRIFT {6}a\.c {2}PAL reads it as C of __STDC_VERSION__ \d+L and the build as 201112L: pin the build to the standard PAL reads with -std in \$CFLAGS/m);
+  const drift = /^DRIFT {6}a\.c {2}PAL reads it as C of __STDC_VERSION__ (\d+)L and the build as 201112L: build it as C(\d\d), the standard PAL reads: put (-std=c\d\d) in \$CFLAGS \(CFLAGS=-std=c\d\d; -std=gnu\d\d keeps GNU extensions\), or, when a compilation database gives the flags, set C\d\d in the build that writes it \(CMake: CMAKE_C_STANDARD \d\d\)$/m.exec(result.text);
+  assert.ok(drift, result.text);
+  assert.equal(drift[1]!.slice(2, 4), drift[2], "the standard the line names is the one PAL's __STDC_VERSION__ is the year of");
   assert.match(result.text, /^DRIFT {6}a\.c:2 {2}in version: PAL reads `return \d+L ;` where the build compiles `return 201112L ;`$/m);
-  process.env.CFLAGS = "";
+  process.env.CFLAGS = drift[3]!;
   const pinned = await palTrust({ runs: [{ files: [join(root, "a.c")], specs: [], out: join(root, "out") }], root });
   assert.equal(pinned.ok, true, pinned.text);
 });
@@ -435,6 +438,13 @@ test("pulse-c: another file's body proves an outside function only when the buil
   const linked = await gate();
   assert.equal(linked.ok, true, linked.text);
   assert.match(linked.text, /^linked {5}ext {2}b\.o holds T ext, the one definition of it in the repository's C$/m);
+});
+
+// clang and GCC write each byte of a name outside printable ASCII in a line marker as an octal escape: the name read back
+// is the file's own, so a SPOT named café_spots.c is the file the compiler opened.
+test("pulse-c: a line marker's file name reads as the file's own name, its octal, quote and backslash escapes undone", () => {
+  const tokens = preprocessedTokens('# 1 "tests/caf\\303\\251 \\"spots\\"\\\\.c"\nint x;\n');
+  assert.deepEqual(tokens.map(token => token.file), ['tests/café "spots"\\.c', 'tests/café "spots"\\.c', 'tests/café "spots"\\.c']);
 });
 
 test("pulse-c: the files compared are the ones each compiler opened, so a #line directive on a file's first line hides neither it nor a header, and a line marker naming a file never opened fails", async t => {
@@ -791,7 +801,7 @@ test("pulse-csharp: [Admit] and Pal.Assume fail whatever comment they have; each
     { kind: "attribute" as const, file, line: 12, name: "RequiresAttribute" },
     { kind: "attribute" as const, file, line: 16, name: "AdmitAttribute" },
   ];
-  const build = { project: join(root, "Unit.csproj"), name: "the Release build of Unit.csproj", defines: "TRACE;RELEASE", langVersion: "14.0", checksOverflow: false, files: [file], usings: "" };
+  const build = { project: join(root, "Unit.csproj"), name: "the Release build of Unit.csproj", defines: "TRACE;RELEASE", langVersion: "14.0", checksOverflow: false, files: [file], usings: "", sdk: "10.0.405" };
   const result = await palcsTrust({ files: [file], out: join(root, "out"), root, palcs: "unused", markers, build });
   assert.equal(result.ok, false);
   for (const expected of [
@@ -818,7 +828,7 @@ test("pulse-csharp: what palcs proved is what the Release build compiles: each d
     { kind: "attribute" as const, file, line: 5, name: "WrappingAttribute" },
     { kind: "drift" as const, file, line: 6, name: "Inc.Mix(int)", message: "palcs reads `a * 31 ;` where the Release build of Unit.csproj compiles `a * 37 ;`" },
   ];
-  const build = (checksOverflow: boolean) => ({ project: join(root, "Unit.csproj"), name: "the Release build of Unit.csproj", defines: "TRACE;RELEASE", langVersion: "14.0", checksOverflow, files: [file, join(root, "Extra.cs")], usings: "" });
+  const build = (checksOverflow: boolean) => ({ project: join(root, "Unit.csproj"), name: "the Release build of Unit.csproj", defines: "TRACE;RELEASE", langVersion: "14.0", checksOverflow, files: [file, join(root, "Extra.cs")], usings: "", sdk: "10.0.405" });
   const checked = await palcsTrust({ files: [file], out: join(root, "out"), root, palcs: "unused", markers, build: build(true) });
   assert.match(checked.text, /^DRIFT {6}Inc\.cs:6 {2}Inc\.Mix\(int\): palcs reads `a \* 31 ;` where the Release build of Unit\.csproj compiles `a \* 37 ;`$/m);
   assert.match(checked.text, /^OVERFLOW {3}Inc\.cs:5 {2}\[Wrapping\] has palcs take this arithmetic as two's complement, but the Release build of Unit\.csproj checks overflow/m);
@@ -838,7 +848,7 @@ test("pulse-csharp: a file the Release build compiles through a link to one palc
   t.after(() => rm(links, { recursive: true, force: true }));
   await symlink(root, join(links, "repository"), process.platform === "win32" ? "junction" : "dir");
   const alias = join(links, "repository", "Inc.cs");
-  const build = { project: join(root, "Unit.csproj"), name: "the Release build of Unit.csproj", defines: "TRACE;RELEASE", langVersion: "14.0", checksOverflow: false, files: [alias], usings: "" };
+  const build = { project: join(root, "Unit.csproj"), name: "the Release build of Unit.csproj", defines: "TRACE;RELEASE", langVersion: "14.0", checksOverflow: false, files: [alias], usings: "", sdk: "10.0.405" };
   const result = await palcsTrust({ files: [join(root, "Inc.cs")], out: join(root, "out"), root, palcs: "unused", markers: [], build, project: join(root, "Unit.csproj") });
   assert.ok(result.text.split("\n").includes(`DRIFT      ${alias}  the Release build of Unit.csproj compiles it, and palcs translated it with none of the project's other files`), result.text);
   assert.equal(result.ok, false);

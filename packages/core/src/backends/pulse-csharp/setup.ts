@@ -1,5 +1,8 @@
 import { join } from "node:path";
 
+import { absolutePathLines } from "../path-program.ts";
+import { posixSh } from "../sh.ts";
+import { buildGuardLine, systemLine } from "../system.ts";
 import type { Command, ToolPin } from "../types.ts";
 
 /** pal-csharp at the commit the design pins; it has no tags. */
@@ -9,7 +12,9 @@ export const palcsPin = { tool: "pal-csharp", version: "b569258c78f65366a5591f75
  * The F* pal-csharp builds from source by its own `tools/fstar-source.txt`: F* PR #4798 (native Pulse exceptions) at
  * `head`, with master's `merged` merged in by tools/install-fstar.sh under a fixed identity and date, the merge it
  * checks being `commit`, and Z3 5.3.0. `fstar.exe --version` names no nightly for it, which records the commit it built
- * in tools/fstar/version.txt.
+ * in tools/fstar/version.txt. `z3Builds` is the Z3 5.3.0 build for each platform, as system.ts names it, that F*'s
+ * `.scripts/get_fstar_z3.sh` at `head` downloads for that build: there is none for a Linux whose C library is musl
+ * (its Linux builds need glibc), so pal-csharp can't be installed there.
  */
 export const palcsFStar = {
     version: "pal-csharp's source build of F* PR #4798",
@@ -17,7 +22,30 @@ export const palcsFStar = {
     head: "dae442be92f59010232789ec9d4eb4ce6fce6a5e",
     merged: "b09d608ca5a580ceebbb3ffae3d8cad4bbbfaf69",
     z3: "5.3.0",
+    z3Builds: {
+        "linux-x64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3_solver-5.3.0.0-py3-none-manylinux_2_27_x86_64.whl",
+        "linux-arm64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-arm64-glibc-2.38.zip",
+        "darwin-x64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-x64-osx-13.3.zip",
+        "darwin-arm64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-arm64-osx-13.3.zip",
+        "win32-x64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-x64-win.zip",
+    },
 } as const;
+
+/**
+ * The .NET SDK pdd-kit's own .NET projects build with (palcs, the trust account's TrustMarkers program, the il tool's stock
+ * build, and the tool set's palcs), pinned in each one's global.json with no roll-forward. A user's own project builds
+ * with whatever SDK its own global.json selects.
+ */
+export const palcsSdkPin = { tool: "dotnet-sdk", version: "10.0.405", source: "https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json" } as const satisfies ToolPin;
+
+/** The global.json pdd-kit writes in each .NET project of its own: `palcsSdkPin`'s SDK, and no other. */
+export const sdkGlobalJson = `${JSON.stringify({ sdk: { version: palcsSdkPin.version, rollForward: "disable" } })}\n`;
+
+/**
+ * The lines that stop pal-csharp's install first, before it downloads anything, on a machine its Z3 has no build for
+ * (see palcsFStar), such as a Linux whose C library is musl.
+ */
+const palcsGuard = [systemLine, buildGuardLine(`pal-csharp's Z3 ${palcsFStar.z3}`, Object.keys(palcsFStar.z3Builds))];
 
 /** Where pdd-setup checks pal-csharp out and builds it, under the project, git-ignored. */
 export const palcsCheckout = ".pdd-kit/vendor/pal-csharp";
@@ -39,18 +67,32 @@ export const palcsPaths = (home: string) => ({
 
 export const pins: readonly ToolPin[] = [
     palcsPin,
-    { tool: "dotnet-sdk", version: "10.0.x", source: "https://dot.net" },
+    palcsSdkPin,
     { tool: "ocaml", version: "5.3.0, with opam's ocamlfind batteries pprint ppx_deriving ppx_deriving_yojson stdint yojson zarith", source: "https://opam.ocaml.org" },
     { tool: "fstar", version: palcsFStar.commit, source: "pal-csharp's tools/fstar-source.txt: FStarLang/FStar PR #4798 merged with master, built by make tools" },
     { tool: "z3", version: palcsFStar.z3, source: "pal-csharp's tools/fstar-source.txt" },
 ];
 
-/** The .NET SDK 10.0 pal-csharp's CI builds with, through Microsoft's install script when no 10.0 SDK is present. */
-export const dotnetInstall: Command = { argv: ["sh", "-c", "dotnet --list-sdks 2>/dev/null | grep -q '^10\\.0\\.' || { curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh && bash /tmp/dotnet-install.sh --channel 10.0; }"] };
+/**
+ * The .NET SDK pdd-kit pins (`palcsSdkPin`), for setup and CI alike, through Microsoft's install script when that exact
+ * SDK isn't installed: the first of pal-csharp's installs, so on a machine its Z3 has no build for it stops first (see
+ * palcsGuard).
+ */
+export const dotnetInstall: Command = {
+    argv: [posixSh, "-c", [
+        ...palcsGuard,
+        ...absolutePathLines,
+        `command dotnet --list-sdks 2>/dev/null | grep -q '^${palcsSdkPin.version.replaceAll(".", "\\.")} ' && exit 0`,
+        // Microsoft's script, in a file of this run's own, asked for the pinned SDK and no other.
+        'script="$(mktemp)"',
+        `trap 'rm -f "$script"' EXIT`,
+        `curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$script" && bash "$script" --version ${palcsSdkPin.version}`,
+    ].join("\n")],
+};
 
 /** opam, a switch with OCaml 5.3.0, and the packages pal-csharp's CI installs before its F* source build. */
 export const ocamlInstall: Command = {
-    argv: ["sh", "-c", [
+    argv: [posixSh, "-c", [
         "set -eu",
         "command -v opam >/dev/null || { mkdir -p \"$HOME/.local/bin\" && curl -fsSL https://github.com/ocaml/opam/releases/download/2.3.0/opam-2.3.0-x86_64-linux -o \"$HOME/.local/bin/opam\" && chmod +x \"$HOME/.local/bin/opam\"; export PATH=\"$HOME/.local/bin:$PATH\"; }",
         "[ -d \"${OPAMROOT:-$HOME/.opam}\" ] || opam init --bare --yes --disable-sandboxing --no-setup",
@@ -62,27 +104,36 @@ export const ocamlInstall: Command = {
 
 /** pal-csharp at its pinned commit under .pdd-kit/vendor/pal-csharp, its F* built from source (`make tools`, about an hour cold), `palcs` (`dotnet build Pal.slnx`) and its Pulse library (`make lib`). */
 export const palcsInstall: Command = {
-    argv: ["sh", "-c", [
+    argv: [posixSh, "-c", [
         "set -eu",
+        // Every program below comes from PATH's absolute folders, so after the cd into the checkout a `dotnet` there never
+        // runs; and with no CDPATH, that cd enters the checkout and no folder of the same name elsewhere.
+        ...absolutePathLines,
+        "unset CDPATH",
         `d=${palcsCheckout}`,
         `[ -d "$d/.git" ] || git clone https://github.com/FStarLang/pal-csharp "$d"`,
         `git -C "$d" fetch --quiet origin ${palcsPin.version}`,
         `git -C "$d" checkout --quiet --detach ${palcsPin.version}`,
         `eval "$(opam env --switch ${opamSwitch} --set-switch)"`,
+        // opam's environment rewrites PATH: keep only its absolute folders again before anything else runs.
+        ...absolutePathLines,
         // pal-csharp's F* build makes a merge commit with a fixed identity and date, so `fstar.exe --version` names the
         // pinned result; it runs without the user's global or system git configuration, which could sign the merge and
         // change its hash.
         // FSTAR_OPAM_DEPS=1 has pal-csharp's script install F*'s own opam dependencies (memtrace and the rest) first.
         'FSTAR_OPAM_DEPS=1 OPAMCONFIRMLEVEL=unsafe-yes GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 make -C "$d" tools',
-        // No MSBuild node or compiler server outlives the build: one would keep the install's lock while it ran.
-        'MSBUILDDISABLENODEREUSE=1 DOTNET_CLI_TELEMETRY_OPTOUT=1 dotnet build "$d/Pal.slnx" -nodeReuse:false -p:UseSharedCompilation=false',
+        // palcs builds with the pinned SDK alone: its global.json in the checkout, read from there.
+        `printf '%s\\n' '${sdkGlobalJson.trim()}' > "$d/global.json"`,
+        // `command` runs the dotnet program itself, never a shell function of that name. No MSBuild node or compiler
+        // server outlives the build: the install would wait for one, which holds what the install gives its commands.
+        '(cd "$d" && export MSBUILDDISABLENODEREUSE=1 DOTNET_CLI_TELEMETRY_OPTOUT=1 && command dotnet build Pal.slnx -nodeReuse:false -p:UseSharedCompilation=false)',
         'make -C "$d" lib',
     ].join("\n")],
 };
 
 /** setup is done when `palcs` translates a smoke C# file with no error and pal-csharp's F* verifies every module it wrote. */
 export const palcsSmoke: Command = {
-    argv: ["sh", "-c", [
+    argv: [posixSh, "-c", [
         "set -eu",
         `d=${palcsCheckout}`,
         'w="$(mktemp -d)"',

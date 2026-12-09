@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, join, relative } from "node:path";
+import { delimiter, dirname, join, relative } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -12,14 +12,14 @@ import { describeFStarOutput, fstarEnvironmentNotes, readFStarMessages, scanFSta
 import { cMarkers } from "../src/backends/pulse-c/markers.ts";
 import { extractionFolder, extractionModule, extractorCommand, karamelArguments } from "../src/backends/pulse-c/extraction.ts";
 import { palInstall, palSmoke, palTool, pulseC } from "../src/backends/pulse-c/index.ts";
-import { ToolInstallStop } from "../src/backends/install.ts";
+import { platformOf, ToolInstallStop } from "../src/backends/install.ts";
 import { includeFolders, palPin, survey } from "../src/backends/pulse-c/pal.ts";
-import { fstarInstallCommand, fstarPin, fstarChecksums, fstarWindows } from "../src/backends/pulse-c/toolchain.ts";
+import { fstarArchive, fstarBuilds, fstarInstallCommand, fstarPin, fstarChecksums, fstarWindows } from "../src/backends/pulse-c/toolchain.ts";
 import { missingSkills, registryProblems } from "../src/backends/registry-rules.ts";
 import { registry } from "../src/backends/registry.ts";
 import { resolveBackend } from "../src/backends/resolve.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
-import type { ProofBackend, Unit } from "../src/backends/types.ts";
+import type { Command, ProofBackend, Unit } from "../src/backends/types.ts";
 import { createHash } from "node:crypto";
 import { unitSource } from "../src/backends/layout.ts";
 import { offlineWithNoTools } from "./support/offline-tools.ts";
@@ -45,6 +45,22 @@ const targetFact = "assume Palow_little_endian : Pulse.Lib.C.Palow.Target.little
 /** One C function as PAL translates it: its interface and its implementation, with `body`. */
 const incModule = (body = "  (var_x `Int32.add` 1l)") => ({ module: "Func_inc", decl: "inc", fsti: `${header("Func_inc")}${signature}\n`, fst: `${header("Func_inc")}${targetFact}\n\n${signature}\n{\n${body}\n}\n` });
 const rewrite = (module: string, body = "  (x + 1)") => `module ${module}\n#lang-pulse\nopen Pulse\n\nfn ${module.toLowerCase()} (x: nat)\n  requires emp\n  returns r: nat\n  ensures pure (r > x)\n{\n${body}\n}\n`;
+
+/**
+ * Writes `text` as `target`'s Pulse rewrite in the folder its extractor runs in, runs the extractor there with `run`, and
+ * returns the C file KaRaMeL wrote beside the rewrite. The faked extraction test and the real one both go through it, so the
+ * real one, which CI doesn't run, follows where extraction happens.
+ */
+async function extractRewrite(project: string, target: Unit, text: string, run: (command: Command, cwd: string) => Promise<unknown>) {
+    const command = pulse.commands.extract!(target);
+    const folder = join(project, command.cwd!);
+    const module = extractionModule(target);
+    await mkdir(folder, { recursive: true });
+    await writeFile(join(folder, `${module}.fst`), text);
+    await run(command, folder);
+    const c = join(folder, `${module}.c`);
+    return { c, text: await readFile(c, "utf8") };
+}
 
 interface Fakes { root: string; project: string; pal: string; fstarRoot: string; palLog: string }
 
@@ -162,7 +178,9 @@ test("a PAL that isn't built at the pinned commit is installed with pdd-setup's 
     await writeFile(join(pal, ".git", "HEAD"), "0123456789abcdef0123456789abcdef01234567\n");
     await assert.rejects(resolveBackend(unit("Inc", clean), {}, undefined, signal()), (error: unknown) =>
         error instanceof ToolInstallStop && error.message.startsWith(`pal ${palPin.version} isn't installed in `) && /this session is offline/.test(error.message), "a checkout at another commit is not the pinned PAL");
-    assert.deepEqual(palTool.install("x").map(command => command.argv.join(" ")), [...pulseC.setup.install].map(command => command.argv.join(" ")), "the install is pdd-setup's");
+    // Where the pinned F* has a build, the install is pdd-setup's; elsewhere it stops before any command runs.
+    if (Object.hasOwn(fstarBuilds, platformOf())) assert.deepEqual(palTool.install("x").map(command => command.argv.join(" ")), [...pulseC.setup.install].map(command => command.argv.join(" ")), "the install is pdd-setup's");
+    else assert.throws(() => palTool.install("x"), (error: unknown) => error instanceof ToolInstallStop && error.message.includes(`it needs F* ${fstarPin.version}, which has no build for this platform, ${platformOf()}`));
     assert.deepEqual(palTool.env?.("/tools/pal"), { PDD_KIT_PAL_HOME: "/tools/pal" }, "and it installs where the commands then look");
     const none = await pulseC.supports({ name: "Header", language: "c", source: "h.h", files: ["h.h"] }, signal());
     assert.ok(!none.ok && none.fallback === undefined, "a unit with no C needs no PAL");
@@ -175,9 +193,9 @@ test("setup pins PAL and the F* release, builds PAL from its pinned commit, and 
     assert.equal(pulse.setup.layout.spec, unitSource, "the contract sits on the C function itself");
     assert.equal(pulse.setup.layout.specModule, "<library>/pal_specs.h");
     const check = pulse.commands.check(unit("Inc", "src/inc.c")).argv[2]!;
-    assert.match(check, /for dir in \$\(pal_dirs '?src\/inc\.c'?\); do\n {4}set -- "\$@" -I "\$dir"; incs="\$incs -I \$dir"\n {4}\[ ! -e "\$dir\/pal_specs\.h" \] \|\| \{ set -- "\$@" --include "\$dir\/pal_specs\.h"; spec_headers="\$spec_headers \$dir\/pal_specs\.h"; \}\ndone\n/, "each folder the C and its headers are found from is on PAL's include path, and a library's spec header there is preincluded, so only verification reads it");
-    assert.match(check, /cmp -s "\$h" "\$d\/test\/pal\.h" \|\| \{ echo "\$h is not the pinned PAL's own test\/pal\.h/, "a library's copy of pal.h must be the pinned PAL's own");
-    assert.match(check, /"\$d\/target\/debug\/pal" -I "\$d\/test" "\$@" --outdir/);
+    assert.match(check, /\nprintf '%s\\n' src\/inc\.c > "\$lists\/sources"\n[^]*\n {2}pal_dirs "\$lists\/sources" > "\$lists\/pal-dirs"\n {2}while IFS= read -r dir; do\n {6}set -- "\$@" -I "\$dir"; printf '%s\\n' "\$dir" >> "\$lists\/incs"\n {6}\[ ! -e "\$dir\/pal_specs\.h" \] \|\| \{ set -- "\$@" --include "\$dir\/pal_specs\.h"; printf '%s\\n' "\$dir\/pal_specs\.h" >> "\$lists\/spec-headers"; \}\n {2}done < "\$lists\/pal-dirs"\n/, "each folder the C and its headers are found from is on PAL's include path, and a library's spec header there is preincluded, so only verification reads it");
+    assert.match(check, /cmp -s "\$h" "\$d\/test\/pal\.h" \|\| fail "\$h is not the pinned PAL's own test\/pal\.h/, "a library's copy of pal.h must be the pinned PAL's own");
+    assert.match(check, /run_with "\$lists\/sources" "\$d\/target\/debug\/pal" -I "\$d\/test" "\$@" --outdir/, "each source reaches PAL as one argument of its own");
     assert.equal(pulse.setup.install.length, 4);
     const script = palInstall.argv[2]!;
     assert.match(script, /git clone https:\/\/github\.com\/FStarLang\/pal "\$d"/);
@@ -225,13 +243,8 @@ test("the runner commands translate with PAL and check every module with F*, and
     assert.notEqual(refused.code, 0, "PAL exits 0 when it reports errors, so the command reads diagnostics.json");
     assert.match(refused.out, /unsupported construct/);
 
-    await mkdir(join(project, "src", "Counter"), { recursive: true });
-    await writeFile(join(project, "src", "Counter", "Counter.fst"), rewrite("Counter"));
-    const extract = async () => {
-        const command = pulse.commands.extract!({ name: "Counter", language: "c", source: "src/counter.c", files: ["src/counter.c"] });
-        execFileSync(command.argv[0]!, command.argv.slice(1), { cwd: join(project, command.cwd!), stdio: "pipe" });
-        return readFile(join(project, "src", "Counter", "Counter.c"), "utf8");
-    };
+    const counterUnit: Unit = { name: "Counter", language: "c", source: "src/counter.c", files: ["src/counter.c"] };
+    const extract = async () => (await extractRewrite(project, counterUnit, rewrite("Counter"), async (command, cwd) => execFileSync(command.argv[0]!, command.argv.slice(1), { cwd, stdio: "pipe" }))).text;
     const first = await extract();
     assert.match(first, /int Counter_counter\(int x\)/, "the C follows the rewrite");
     assert.equal(await extract(), first, "extracting the same rewrite writes the same bytes, so a diff against the committed C shows an edit");
@@ -282,7 +295,8 @@ test("PAL's include path holds each C file's folder and the folder each quoted i
     execFileSync("git", ["init", "-q", root]);
     execFileSync("git", ["add", "-A"], { cwd: root });
     const script = pulse.commands.check(unit("Ring", "src/ringbuf.c")).argv[2]!.split("\n");
-    const setup = script.slice(script.findIndex(line => line.startsWith("pal_dirs()")), script.findIndex(line => line.startsWith("\"$d/target/debug/pal\"")));
+    // The check up to its PAL run over the unit's sources, with PAL's arguments then in "$@".
+    const setup = [...script.slice(0, script.findIndex(line => line.trim().startsWith('run_with "$lists/sources" "$d/target/debug/pal"'))), "fi"];
     const args = shellSync('eval "$test_setup"\nprintf \'%s\\n\' "$@"', { shell: "sh", options: ["-eu"], vars: { test_setup: setup.join("\n") }, cwd: root }).trim().split("\n");
     assert.deepEqual(args, ["-I", "include", "-I", "src", "--include", "src/pal_specs.h", "-I", "vendor"]);
     // Each folder read by its real path, whichever spelling the survey gives it: on macOS the temporary folder is behind a link.
@@ -311,8 +325,9 @@ test("CI checks every C file that includes pal.h directly or through a header th
     execFileSync("git", ["init", "-q", root]);
     execFileSync("git", ["add", "-A"], { cwd: root });
     const script = pulse.ci.steps[0]!.run.argv[2]!.split("\n");
-    const discovery = script.slice(script.findIndex(line => line.startsWith("includes()")), script.findIndex(line => line.startsWith("pal_files=")) + 1);
-    const found = shellSync('eval "$test_discovery"\nprintf \'%s\\n\' "$pal_files"', { shell: "sh", options: ["-eu"], vars: { test_discovery: discovery.join("\n") }, cwd: root });
+    // The step's discovery, from its shell functions to the list of C files it translates, without its check of pal.h's copies.
+    const discovery = script.slice(script.findIndex(line => line.startsWith("fail()")), script.findIndex(line => line.endsWith('> "$lists/pal-files"')) + 1).filter(line => !line.includes("pal-copies"));
+    const found = shellSync('lists="$(mktemp -d)"\neval "$test_discovery"\ncat "$lists/pal-files"', { shell: "sh", options: ["-eu"], vars: { test_discovery: discovery.join("\n") }, cwd: root });
     assert.deepEqual(found.trim().split("\n").sort(), ["lib/ringbuf.c", "lib/w.c", "tests/t.c"]);
 });
 
@@ -320,9 +335,9 @@ test("CI installs the pinned toolchain, checks each library's copy of pal.h is t
     assert.deepEqual(pulse.ci.install.map(step => step.name.split(" ")[0]), ["Install", "Install", "Install", "Check"]);
     assert.equal(pulse.ci.steps.length, 1);
     const script = pulse.ci.steps[0]!.run.argv[2]!;
-    assert.match(script, /\nfor c in \$pal_files; do\n/);
-    assert.match(script, /for h in \$\(git ls-files "pal\.h" "\*\/pal\.h" 2>\/dev\/null\); do\n {2}cmp -s "\$h" "\$d\/test\/pal\.h"/);
-    assert.match(script, /\n {2}for dir in \$\(pal_dirs "\$c"\); do\n {6}set -- "\$@" -I "\$dir"; incs="\$incs -I \$dir"\n {6}grep -q pdd_spot "\$c" \|\| \[ ! -e "\$dir\/pal_specs\.h" \] \|\| \{ set -- "\$@" --include "\$dir\/pal_specs\.h"; spec_headers="\$spec_headers \$dir\/pal_specs\.h"; \}\n {2}done\n {2}"\$d\/target\/debug\/pal" -I "\$d\/test" "\$@" --outdir/, "a proof-oriented test gets no preincluded spec header, so its assert stays PAL's");
+    assert.match(script, /\nwhile IFS= read -r c <&3; do\n[^]*\ndone 3< "\$lists\/pal-files"\n/);
+    assert.match(script, /grep -e '\^pal\\\.h\$' -e '\/pal\\\.h\$' "\$lists\/tracked" > "\$lists\/pal-copies"[^\n]*\nwhile IFS= read -r h; do cmp -s "\$h" "\$d\/test\/pal\.h"/);
+    assert.match(script, /\n {2}pal_dirs "\$lists\/one" > "\$lists\/pal-dirs"\n {2}while IFS= read -r dir; do\n {6}set -- "\$@" -I "\$dir"; printf '%s\\n' "\$dir" >> "\$lists\/incs"\n {6}holds pdd_spot "\$c" \|\| \[ ! -e "\$dir\/pal_specs\.h" \] \|\| \{ set -- "\$@" --include "\$dir\/pal_specs\.h"; printf '%s\\n' "\$dir\/pal_specs\.h" >> "\$lists\/spec-headers"; \}\n {2}done < "\$lists\/pal-dirs"\n {2}"\$d\/target\/debug\/pal" -I "\$d\/test" "\$@" --outdir/, "a proof-oriented test gets no preincluded spec header, so its assert stays PAL's");
     assert.match(script, /--report_assumes warn/);
     assert.ok(!script.includes("pdd-kit "), "CI needs no pdd-kit command");
 });
@@ -354,7 +369,7 @@ test("the pinned F* release installs only from an archive with the pinned checks
         return { file: join(root, `${name}.tar.gz`), pins: { archive: await sha256(join(root, `${name}.tar.gz`)), "fstar.exe": await sha256(join(staging, "bin", "fstar.exe")), krml: await sha256(join(staging, "bin", "krml")), krmllib: sha256Tree(join(staging, "lib", "krml")), z3: await sha256(join(staging, "lib", "fstar", `z3-${fstarPin.z3}`, "bin", "z3")) } };
     };
     const install = (pins: typeof fstarChecksums, served: string) => {
-        const command = fstarInstallCommand(pins);
+        const command = fstarInstallCommand({ ...fstarBuilds, "linux-x64": { archive: fstarArchive, checksums: pins } });
         return execFileSync(command.argv[0]!, command.argv.slice(1), { env: { ...process.env, HOME: home, PATH: `${fakeBin}${delimiter}${process.env.PATH ?? ""}`, FAKE_ARCHIVE: served }, stdio: "pipe", encoding: "utf8" });
     };
     const refused = (pins: typeof fstarChecksums, served: string) => {
@@ -412,7 +427,7 @@ test("in Git Bash on Windows, the pinned F* installs from the release's Windows 
     execFileSync("tar", ["czf", archive, "-C", staging, "fstar"]);
     const windows = { archive: await sha256(archive), "fstar.exe": await sha256(join(staging, "fstar", "bin", "fstar.exe")), krml: await sha256(join(staging, "fstar", "bin", "krml")), krmllib: sha256Tree(join(staging, "fstar", "lib", "krml")), z3: await sha256(join(staging, "fstar", "lib", "fstar", `z3-${fstarPin.z3}`, "bin", "z3.exe")) };
     const run = (pins: typeof windows) => {
-        const command = fstarInstallCommand(fstarChecksums, pins);
+        const command = fstarInstallCommand({ ...fstarBuilds, "win32-x64": { archive: fstarWindows.archive, checksums: pins } });
         return execFileSync(command.argv[0]!, command.argv.slice(1), { env: { ...process.env, HOME: home, SYSTEMROOT: systemRoot, PATH: `${fakeBin}${delimiter}${process.env.PATH ?? ""}`, FAKE_ARCHIVE: archive }, stdio: "pipe", encoding: "utf8" });
     };
     run(windows);
@@ -577,15 +592,14 @@ test("real PAL and F*: setup's readiness check passes, the check command verifie
     assert.match(await print("toolchain"), /MATCH +bin\/fstar\.exe/);
 
     // The extraction path, with the pinned F* release's Custard and its bundled KaRaMeL: a Pulse rewrite in KaRaMeL's subset becomes C that compiles.
-    await mkdir(join(project, "verified", "pulse-c", "extract"), { recursive: true });
-    await writeFile(join(project, "verified", "pulse-c", "extract", "Counter.fst"), "module Counter\n#lang-pulse\nopen Pulse\nmodule U32 = FStar.UInt32\n\nfn counter (x: U32.t)\n  requires pure (U32.v x < 100)\n  returns r: U32.t\n  ensures pure (U32.v r == U32.v x + 1)\n{\n  U32.add x 1ul\n}\n");
-    const extractor = pulse.commands.extract!({ name: "Counter", language: "c", source: "src/counter.c", files: ["src/counter.c"] });
-    const extracted = async () => { await execFileAsync(extractor.argv[0]!, extractor.argv.slice(1), { cwd: join(project, extractor.cwd!), env, timeout: 900_000 }); return readFile(join(project, "verified", "pulse-c", "extract", "Counter", "Counter.c"), "utf8"); };
+    const counterUnit: Unit = { name: "Counter", language: "c", source: "src/counter.c", files: ["src/counter.c"] };
+    const counterRewrite = "module Counter\n#lang-pulse\nopen Pulse\nmodule U32 = FStar.UInt32\n\nfn counter (x: U32.t)\n  requires pure (U32.v x < 100)\n  returns r: U32.t\n  ensures pure (U32.v r == U32.v x + 1)\n{\n  U32.add x 1ul\n}\n";
+    const extracted = () => extractRewrite(project, counterUnit, counterRewrite, (command, cwd) => execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env, timeout: 900_000 }));
     const first = await extracted();
-    assert.match(first, /counter/, "KaRaMeL wrote C for the rewrite");
-    assert.equal(await extracted(), first, "extracting the same rewrite again writes the same bytes");
-    const fstarHome = join(await realpath(join(env.HOME ?? "", ".local", "fstar")));
-    execFileSync("cc", ["-c", "-o", "/dev/null", "-I", join(fstarHome, "include", "krml"), "-I", join(fstarHome, "lib", "krml", "dist", "minimal"), join(project, "verified", "pulse-c", "extract", "Counter", "Counter.c")], { stdio: "pipe" });
+    assert.match(first.text, /counter/, "KaRaMeL wrote C for the rewrite");
+    assert.equal((await extracted()).text, first.text, "extracting the same rewrite again writes the same bytes");
+    const fstarHome = dirname(dirname(await realpath(execFileSync("sh", ["-c", "command -v fstar.exe"], { env, encoding: "utf8" }).trim())));
+    execFileSync("cc", ["-c", "-o", "/dev/null", "-I", join(fstarHome, "include", "krml"), "-I", join(fstarHome, "lib", "krml", "dist", "minimal"), first.c], { stdio: "pipe" });
 });
 
 /** The probes of both reviews of the pulse-c trust gate, each a library and what the gate must say of it: prove on `unit`'s files, or with `ci`, the CI step over every file. */
@@ -784,7 +798,7 @@ const palProbes: { name: string; files: Record<string, string>; unit?: string | 
         name: "a build that reads another C standard than PAL",
         files: { "a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t id(int32_t x) _ensures(return == x) { return x; }\n" },
         env: { CFLAGS: "-std=gnu11" },
-        expect: [/^DRIFT {6}a\.c {2}PAL reads it as C of __STDC_VERSION__ 201710L and the build as 201112L: pin the build to the standard PAL reads/m],
+        expect: [/^DRIFT {6}a\.c {2}PAL reads it as C of __STDC_VERSION__ 201710L and the build as 201112L: build it as C17, the standard PAL reads: put -std=c17 in \$CFLAGS \(CFLAGS=-std=c17; -std=gnu17 keeps GNU extensions\), or, when a compilation database gives the flags, set C17 in the build that writes it \(CMake: CMAKE_C_STANDARD 17\)$/m],
     },
     {
         name: "a #line directive on the first line of a C file, before it has a token of its own",
