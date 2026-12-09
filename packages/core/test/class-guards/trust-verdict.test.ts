@@ -1,8 +1,8 @@
 /**
  * Class guard: a trust account says `trust account: justified` only on positive evidence for every obligation, never
  * because it noticed nothing wrong. Every account records what it had to check and what the tools' output shows in a
- * ledger (src/backends/trust-kit/ledger.ts), and the ledger's verdict, proved in ledger-rules.ts, makes the last line.
- * These rules keep that door the only one.
+ * ledger (packages/core/src/backends/trust-kit/ledger.ts), and the ledger's verdict, proved in ledger-rules.ts, makes
+ * the last line. These rules keep that door the only one.
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -58,7 +58,7 @@ const verdictLine = /(?:^|\n)trust account\b/;
 const verdictText: GuardRule = {
   id: "TV-1",
   why: "a trust account's last line, `trust account: …`, is made only by the ledger's verdict, which says justified only on evidence for every obligation",
-  fix: "record the account's obligations, evidence and problems in a ledger (src/backends/trust-kit/ledger.ts) and print the lines its verdict gives back",
+  fix: "record the account's obligations, evidence and problems in a ledger (packages/core/src/backends/trust-kit/ledger.ts) and print the lines its verdict gives back",
   find: project => project.getSourceFiles().filter(file => !isLedgerDoor(file)).flatMap(file => file.getDescendants().filter(node => {
     const text = literalText(node);
     return text !== undefined && verdictLine.test(text);
@@ -70,7 +70,7 @@ const ledgerFields = new Set(["sources", "empty", "obligations", "evidence", "re
 /** TV-2: no account decides a verdict of its own, and a ledger is built and read only through the door. */
 const verdictDoor: GuardRule = {
   id: "TV-2",
-  why: "only the ledger's verdict decides an account, and a ledger is built and read only through src/backends/trust-kit/ledger.ts, so no account counts its own problems into a verdict",
+  why: "only the ledger's verdict decides an account, and a ledger is built and read only through packages/core/src/backends/trust-kit/ledger.ts, so no account counts its own problems into a verdict",
   fix: "call the door's functions (newLedger, source, obligation, evidence, refusal, unread, incomplete, nothingToCheck, verdict) instead of declaring a verdict or touching a ledger's fields",
   find: project => project.getSourceFiles().flatMap(file => {
     const found: Hit[] = [];
@@ -159,7 +159,7 @@ function obligationSource(sources: readonly { file: string; symbol: string }[]):
   return {
     id: "TV-4",
     why: "an account's obligations, and the word that there are none, come only from its backend's named obligation source, so no account can check less than its sources hold",
-    fix: "enumerate the obligations in the backend's obligation source, listed in tests/class-guards/trust-verdict.test.ts, and call obligation and nothingToCheck only there",
+    fix: "enumerate the obligations in the backend's obligation source, listed in packages/core/test/class-guards/trust-verdict.test.ts, and call obligation and nothingToCheck only there",
     find: project => project.getSourceFiles().filter(file => !isLedgerDoor(file)).flatMap(file => doorCalls(file, ["obligation", "nothingToCheck"]).map(call => hit(call)))
       .filter(found => !sources.some(source => source.file === found.file && source.symbol === found.symbol)),
   };
