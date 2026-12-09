@@ -6,7 +6,7 @@ import { shellLine } from "../src/backends/knowledge.ts";
 import { registry } from "../src/backends/registry.ts";
 import { runTool, toolUsage } from "../src/backends/tool-cli.ts";
 import type { ProofBackend } from "../src/backends/types.ts";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, parse, relative, sep } from "node:path";
 import { skillsRoot } from "./support/repo.ts";
@@ -69,6 +69,18 @@ test("verus knowledge names the crate of a source file given by its absolute pat
     assert.equal(fromRoot.code, 0, fromRoot.err);
     const crate = relative(parse(dir).root, join(dir, "shop")).split(sep).join("/");
     assert.ok(fromRoot.out.includes(`./${crate}`) && /check `cd '?\.\/[^`]+ && cargo verus verify /.test(fromRoot.out), fromRoot.out.slice(0, 600));
+    if (process.platform !== "win32" && process.getuid?.() !== 0) {
+        // A source file in a folder that can't be read: nothing says where it is, so no command is printed.
+        process.chdir(dir);
+        await mkdir(join(dir, "locked", "src"), { recursive: true });
+        await chmod(join(dir, "locked"), 0o000);
+        try {
+            const locked = await tool("verus", "knowledge", join(dir, "locked", "src", "lib.rs"));
+            assert.equal(locked.code, 1);
+            assert.equal(locked.out, "");
+            assert.match(locked.err, /^verus knowledge couldn't run: .*locked\/src\/lib\.rs is outside the project at /);
+        } finally { await chmod(join(dir, "locked"), 0o700); }
+    }
     process.chdir(join(dir, "other"));
     const outside = await tool("verus", "knowledge", file);
     // knowledge names a source file with `/`, as its shell lines do, Windows' too.
