@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
-import { callsTo, checkAllowlist, hit, plantedProject, sourceProject, type Hit } from "./support/guard.ts";
+import { callsTo, checkAllowlist, hit, plantedProject, sourceProject, testProject, type Hit } from "./support/guard.ts";
 
 const at = (symbol: string, line: number, file = "src/a.ts"): Hit => ({ file, symbol, line, text: "spawn(\"git\")" });
 
@@ -70,28 +70,69 @@ test("a hit names its file from the root and the declarations it sits in, outerm
   ]);
 });
 
-test("callsTo finds a module's functions however they were imported or required, and not a local function of the same name", () => {
+test("callsTo finds a module's functions however they were imported, required or loaded, and never a local name that only shares the spelling", () => {
   const project = plantedProject({
     "src/named.ts": 'import { spawn, execFile as run } from "node:child_process";\nspawn("git");\nrun("ssh");\n',
     "src/namespace.ts": 'import * as cp from "node:child_process";\ncp.spawnSync("sh");\n',
     "src/default.ts": 'import cp from "child_process";\ncp.execFileSync("tar");\n',
     "src/required.mjs": 'const cp = require("child_process");\nconst { spawn } = require("node:child_process");\ncp.spawn("git");\nspawn("git");\nrequire("child_process").execSync("ls");\n',
-    "src/local.ts": "const spawn = (name: string) => name;\nspawn(\"git\");\n",
+    "src/loaded.ts": 'export async function load() {\n  const cp = await import("node:child_process");\n  const { execFile } = await import("node:child_process");\n  cp.spawn("git");\n  execFile("git");\n  (await import("node:child_process")).spawnSync("sh");\n}\n',
+    "src/local.ts": 'const spawn = (name: string) => name;\nspawn("git");\n',
+    "src/shadowed.ts": [
+      'import { spawn } from "node:child_process";',
+      'import * as cp from "node:child_process";',
+      "export function useLocal(spawn: (name: string) => void) { spawn(\"git\"); }",
+      "export function label() { const spawn = (name: string) => name; return spawn(\"git\"); }",
+      "export function other(cp: { spawn(name: string): void }) { cp.spawn(\"git\"); }",
+      'spawn("git");',
+      "export function loader(require: (name: string) => { spawn(name: string): void }) { require(\"node:child_process\").spawn(\"git\"); }",
+    ].join("\n"),
   });
   const found = callsTo(project, ["child_process", "node:child_process"], ["spawn", "spawnSync", "execFile", "execFileSync", "execSync"]);
   assert.deepEqual(found.map(node => `${hit(node).file}:${hit(node).line}`).sort(), [
     "src/default.ts:2",
+    "src/loaded.ts:4",
+    "src/loaded.ts:5",
+    "src/loaded.ts:6",
     "src/named.ts:2",
     "src/named.ts:3",
     "src/namespace.ts:2",
     "src/required.mjs:3",
     "src/required.mjs:4",
     "src/required.mjs:5",
+    "src/shadowed.ts:6",
   ]);
 });
 
-test("the shipped sources leave out tests, declarations and generated gate bodies", () => {
-  const files = sourceProject().getSourceFiles().map(file => hit(file).file);
-  assert.ok(files.length > 50, `the guards read ${files.length} shipped files`);
-  assert.ok(files.every(file => !file.endsWith(".test.ts") && !/\.d\.m?ts$/.test(file) && !file.endsWith("trust-gate-body.mjs") && !file.endsWith("trust-kit/body.mjs")), files.filter(file => file.endsWith(".test.ts")).join(", "));
+test("callsTo reaches fs/promises through node:fs's promises, however it was named", () => {
+  const project = plantedProject({
+    "src/namespace.ts": 'import * as fs from "node:fs";\nfs.promises.writeFile("a", "b");\n',
+    "src/named.ts": 'import { promises as fsp } from "node:fs";\nimport { promises } from "fs";\nfsp.writeFile("a", "b");\npromises.rm("a");\n',
+    "src/direct.ts": 'import { writeFile } from "node:fs/promises";\nwriteFile("a", "b");\n',
+    "src/loaded.ts": 'export async function save() {\n  const { writeFile } = await import("node:fs/promises");\n  const fs = await import("node:fs");\n  await writeFile("a", "b");\n  await fs.promises.writeFile("a", "b");\n}\n',
+    "src/sync.ts": 'import { writeFileSync } from "node:fs";\nwriteFileSync("a", "b");\n',
+  });
+  const found = callsTo(project, ["fs/promises", "node:fs/promises"], ["writeFile", "rm"]);
+  assert.deepEqual(found.map(node => `${hit(node).file}:${hit(node).line}`).sort(), [
+    "src/direct.ts:2",
+    "src/loaded.ts:4",
+    "src/loaded.ts:5",
+    "src/named.ts:3",
+    "src/named.ts:4",
+    "src/namespace.ts:2",
+  ]);
+});
+
+test("the shipped sources are what the packages publish plus the production code they don't, with tests, declarations and generated gate bodies left out", () => {
+  const files = new Set(sourceProject().getSourceFiles().map(file => hit(file).file));
+  const roots = ["bin/pdd-kit.mjs", "packages/core/bin/pdd-kit.mjs", "packages/core/node.mjs", "packages/core/register-typescript.mjs", "packages/natives/binding.mjs", "packages/natives/ensure.mjs", "packages/natives/index.js", "packages/setup/src/index.ts", "apps/claude-code-plugin/.plugin-root/scripts/pdd-kit.mjs"];
+  for (const root of roots) assert.ok(files.has(root), `the guards read ${root}`);
+  const wrong = [...files].filter(file => /\.test\.[cm]?[jt]s$/.test(file) || /(^|\/)tests?\//.test(file) || /\.d\.[cm]?ts$/.test(file) || file.endsWith("trust-gate-body.mjs") || file.endsWith("trust-kit/body.mjs"));
+  assert.deepEqual(wrong, []);
+});
+
+test("the test sources are the suites and the tests beside the code, and nothing shipped", () => {
+  const files = [...new Set(testProject().getSourceFiles().map(file => hit(file).file))];
+  assert.ok(files.some(file => file.endsWith("class-guards/guard.test.ts")), "the test sources hold this file");
+  assert.ok(files.every(file => /\.test\.[cm]?[jt]s$/.test(file) || /(^|\/)tests?\//.test(file)), files.filter(file => !/(^|\/)tests?\//.test(file)).join(", "));
 });

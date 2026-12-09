@@ -1,15 +1,16 @@
 /**
  * The shared helper for class guards: tests that keep a whole class of bug out of pdd-kit's shipped code by making one
  * module the only way to do a risky thing, and failing CI on any other call site. Each class keeps one guard file,
- * `<class>.test.ts`, and its allowlist, `<class>.allow.json`, in this folder. This file is the same in
- * msr-central/pdd-kit (tests/class-guards/support) and githubnext/pdd-kit (packages/core/test/class-guards/support).
+ * `<class>.test.ts`, and its allowlist, `<class>.allow.json`, in this folder. The same file serves a repository that is
+ * one package at its root (tests/class-guards/support) and one with its packages under packages/
+ * (packages/core/test/class-guards/support).
  *
  * A rule finds hits in the shipped sources with ts-morph, whose type checker it may use. A hit the allowlist doesn't hold
  * fails, and so does an allowlist entry that allows more hits than remain, so the allowlist can only shrink.
  */
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, join, posix, relative, resolve, sep } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -32,13 +33,56 @@ export const repositoryRoot = (() => {
   }
 })();
 
-/** githubnext/pdd-kit keeps its packages under packages/; msr-central/pdd-kit is one package at its root. */
+/** Whether the repository keeps its packages under packages/, or is one package at its root. */
 const monorepo = existsSync(join(repositoryRoot, "packages", "core", "src"));
 
-/** The shipped sources each repository's guards read. Tests, declarations and generated files are left out below. */
-const shippedPatterns = monorepo
-  ? ["packages/*/src/**/*.{ts,mts,mjs}", "packages/*/bin/**/*.{mjs,js}", "packages/*/scripts/**/*.{ts,mjs}", "apps/*/.plugin-root/scripts/**/*.mjs", "scripts/**/*.{ts,mjs}"]
-  : ["src/**/*.{ts,mts,mjs}", "bin/**/*.mjs", "scripts/**/*.{ts,mjs}"];
+const code = "{ts,mts,cts,mjs,cjs,js}";
+
+const isFolder = (path: string) => {
+  try {
+    return statSync(join(repositoryRoot, path)).isDirectory();
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * What each package publishes, read from its package.json: each folder or code file its `files` names, and each `bin`.
+ * The guards read every code file there, so a new shipped root is guarded without anyone listing it.
+ */
+function publishedPatterns(): string[] {
+  const nested = (folder: string) => existsSync(join(repositoryRoot, folder)) ? readdirSync(join(repositoryRoot, folder)).map(name => `${folder}/${name}/package.json`) : [];
+  const manifests = ["package.json", ...nested("packages"), ...nested("crates")];
+  const patterns: string[] = [];
+  for (const manifest of manifests) {
+    if (!existsSync(join(repositoryRoot, manifest))) continue;
+    const folder = dirname(manifest);
+    const { files = [], bin = {} } = JSON.parse(readFileSync(join(repositoryRoot, manifest), "utf8")) as { files?: string[]; bin?: string | Record<string, string> };
+    const named = [...files, ...typeof bin === "string" ? [bin] : Object.values(bin)];
+    for (const entry of named.filter(entry => !entry.startsWith("!"))) {
+      const path = posix.normalize(posix.join(folder, entry)).replace(/\/$/, "");
+      if (isFolder(path)) patterns.push(`${path}/**/*.${code}`);
+      else if (/\.[cm]?[jt]s$/.test(path)) patterns.push(path);
+    }
+  }
+  return patterns;
+}
+
+/**
+ * The production code the guards read: what the packages publish, plus code that runs in production without being
+ * published. With packages under packages/, that's the agent plugins (their `.plugin-root` folders too, which a glob
+ * skips unless named) and the release scripts; at a root package, the scripts and the deploy code installed on the
+ * service's machines. Tests, declarations and generated files are left out.
+ */
+const shippedPatterns = [
+  ...publishedPatterns(),
+  ...monorepo ? [`apps/**/*.${code}`, `apps/*/.plugin-root/**/*.${code}`, `scripts/**/*.${code}`] : [`scripts/**/*.${code}`, `deploy/**/*.${code}`],
+];
+
+/** The test code: suites, their support, and each test beside the code it tests. */
+const testPatterns = monorepo
+  ? [`tests/**/*.${code}`, `packages/*/test/**/*.${code}`, "packages/*/src/**/*.test.ts", `apps/*/test/**/*.${code}`]
+  : [`tests/**/*.${code}`, "src/**/*.test.ts"];
 
 /** Files generated from other sources, which their sources' guards already cover. */
 const generated = new Set([
@@ -48,8 +92,11 @@ const generated = new Set([
   "packages/core/src/backends/verus/trust-gate-body.mjs",
 ]);
 
+/** Left out of both projects: generated files, installed packages, workflows' generated gate, declarations, fixtures, and skills' vendored copies. */
 const leftOut = (file: string) =>
-  generated.has(file) || file.includes("/node_modules/") || file.startsWith(".github/") || /\.test\.ts$/.test(file) || /\.d\.m?ts$/.test(file);
+  generated.has(file) || /(^|\/)node_modules\//.test(file) || file.startsWith(".github/") || /\.d\.[cm]?ts$/.test(file) || file.includes("/fixtures/")
+  || file.startsWith("apps/") && file.includes("/skills/");
+const testFile = (file: string) => /\.test\.[cm]?[jt]s$/.test(file) || /(^|\/)tests?\//.test(file);
 
 /** The compiler options the guards read with: the repository's tsconfig, with JavaScript read too and nothing emitted. */
 const compilerOptions: CompilerOptions = { allowJs: true, checkJs: false, noEmit: true };
@@ -57,16 +104,25 @@ const compilerOptions: CompilerOptions = { allowJs: true, checkJs: false, noEmit
 /** Where each project's files are named from, so a hit names its file the same way in a real or an in-memory project. */
 const roots = new WeakMap<Project, string>();
 
-let shipped: Project | undefined;
-
-/** A ts-morph Project, type checker included, over the shipped sources; built once per test process. */
-export function sourceProject(): Project {
-  if (shipped) return shipped;
+function readProject(patterns: readonly string[], keep: (file: string) => boolean): Project {
   const project = new Project({ tsConfigFilePath: join(repositoryRoot, "tsconfig.json"), skipAddingFilesFromTsConfig: true, compilerOptions });
-  for (const pattern of shippedPatterns) project.addSourceFilesAtPaths(join(repositoryRoot, pattern));
-  for (const file of project.getSourceFiles()) if (leftOut(repositoryPath(project, file))) project.removeSourceFile(file);
+  for (const pattern of patterns) project.addSourceFilesAtPaths(join(repositoryRoot, pattern));
   roots.set(project, repositoryRoot);
-  return (shipped = project);
+  for (const file of project.getSourceFiles()) if (!keep(repositoryPath(project, file))) project.removeSourceFile(file);
+  return project;
+}
+
+let shipped: Project | undefined;
+let tests: Project | undefined;
+
+/** A ts-morph Project, type checker included, over the production code (see `shippedPatterns`); built once per test process. */
+export function sourceProject(): Project {
+  return shipped ??= readProject(shippedPatterns, file => !leftOut(file) && !testFile(file));
+}
+
+/** A ts-morph Project over the test code (see `testPatterns`), fixtures left out; for rules about the tests themselves. */
+export function testProject(): Project {
+  return tests ??= readProject(testPatterns, file => !leftOut(file) && testFile(file));
 }
 
 function repositoryPath(project: Project, file: SourceFile): string {
@@ -104,51 +160,88 @@ export function hit(node: Node, detail?: string): Hit {
   };
 }
 
+/** What a name or an expression stands for, when it comes from a module: the module, and the export it names if not the whole module. */
+type ModuleValue = { module: string; export?: string };
+
+const isFs = (module: string) => module === "fs" || module === "node:fs";
+
+/** Whether `node` is Node's own `require`, not a local name that only shares the spelling. */
+const isRequire = (node: Node) =>
+  Node.isIdentifier(node) && node.getText() === "require" && (node.getSymbol()?.getDeclarations() ?? []).every(declaration => declaration.getSourceFile().isDeclarationFile());
+
+/** The module a `require("m")`, `import("m")` or `await import("m")` loads, through any parentheses. */
+function loadedModule(node: Node): string | undefined {
+  if (Node.isParenthesizedExpression(node) || Node.isAwaitExpression(node)) return loadedModule(node.getExpression());
+  if (!Node.isCallExpression(node)) return undefined;
+  const callee = node.getExpression();
+  if (!(isRequire(callee) || callee.getKind() === ts.SyntaxKind.ImportKeyword)) return undefined;
+  const [first] = node.getArguments();
+  return first && Node.isStringLiteral(first) ? first.getLiteralValue() : undefined;
+}
+
+/** One export of `module` bound to a name; `promises` from node:fs is the whole of fs/promises. */
+const exported = (module: string, name: string): ModuleValue => name === "promises" && isFs(module) ? { module: `${module}/promises` } : { module, export: name };
+
+/** The declarations in `file` that bind a module or one of its exports: imports, and requires or dynamic imports assigned to names. */
+function moduleBindings(file: SourceFile): Map<Node, ModuleValue> {
+  const bindings = new Map<Node, ModuleValue>();
+  for (const declaration of file.getImportDeclarations()) {
+    const module = declaration.getModuleSpecifierValue();
+    for (const named of declaration.getNamedImports()) bindings.set(named, exported(module, named.getName()));
+    const namespace = declaration.getNamespaceImport();
+    if (namespace) bindings.set(namespace.getParentOrThrow(), { module });
+    const defaulted = declaration.getDefaultImport();
+    if (defaulted) bindings.set(defaulted.getParentOrThrow(), { module });
+  }
+  for (const variable of file.getDescendantsOfKind(ts.SyntaxKind.VariableDeclaration)) {
+    const initializer = variable.getInitializer();
+    const module = initializer && loadedModule(initializer);
+    if (!module) continue;
+    const name = variable.getNameNode();
+    if (Node.isIdentifier(name)) bindings.set(variable, { module });
+    else if (Node.isObjectBindingPattern(name)) {
+      for (const element of name.getElements()) bindings.set(element, exported(module, element.getPropertyNameNode()?.getText() ?? element.getName()));
+    }
+  }
+  return bindings;
+}
+
+/** What `node` stands for, followed through the binding its names resolve to (never their spelling), or undefined. */
+function moduleValue(node: Node, bindings: Map<Node, ModuleValue>): ModuleValue | undefined {
+  if (Node.isParenthesizedExpression(node) || Node.isAwaitExpression(node)) return moduleValue(node.getExpression(), bindings);
+  if (Node.isIdentifier(node)) {
+    const declaration = node.getSymbol()?.getDeclarations()[0];
+    return declaration ? bindings.get(declaration) : undefined;
+  }
+  if (Node.isPropertyAccessExpression(node)) {
+    const owner = moduleValue(node.getExpression(), bindings);
+    return owner && owner.export === undefined ? exported(owner.module, node.getName()) : undefined;
+  }
+  const module = loadedModule(node);
+  return module ? { module } : undefined;
+}
+
 /**
- * The calls in `project` to functions exported by any of `modules` under any of `names`, however they were imported:
- * `import { spawn } from …`, `import { spawn as run } from …`, `import * as cp from …` then `cp.spawn(…)`, a default
- * import then `cp.spawn(…)`, or, in a JavaScript file, `require(…)` bound to a name, destructured, or called on at once.
+ * The calls in `project` to functions exported by any of `modules` under any of `names`. A callee is followed to the
+ * declaration its name resolves to, so a local function or parameter that only shares a name is never one. It finds
+ * `import { spawn } …` and `import { spawn as run } …`; `import * as cp …` or a default import, then `cp.spawn(…)`;
+ * `require(…)` or `await import(…)` assigned to a name or destructured, or called on at once; and, for node:fs,
+ * `promises` reached as `fs.promises`, imported by name, or destructured. A call through a value passed between
+ * modules, or re-exported by another module, is not followed.
  */
 export function callsTo(project: Project, modules: readonly string[], names: readonly string[]): Node[] {
   const found: Node[] = [];
   const wanted = new Set(names);
   for (const file of project.getSourceFiles()) {
-    const direct = new Map<string, string>();
-    const namespaces = new Set<string>();
-    for (const declaration of file.getImportDeclarations()) {
-      if (!modules.includes(declaration.getModuleSpecifierValue())) continue;
-      for (const named of declaration.getNamedImports()) direct.set(named.getAliasNode()?.getText() ?? named.getName(), named.getName());
-      const namespace = declaration.getNamespaceImport() ?? declaration.getDefaultImport();
-      if (namespace) namespaces.add(namespace.getText());
-    }
-    for (const variable of file.getDescendantsOfKind(ts.SyntaxKind.VariableDeclaration)) {
-      const initializer = variable.getInitializer();
-      if (!initializer || !isRequireOf(initializer, modules)) continue;
-      const name = variable.getNameNode();
-      if (Node.isIdentifier(name)) namespaces.add(name.getText());
-      else if (Node.isObjectBindingPattern(name)) {
-        for (const element of name.getElements()) direct.set(element.getName(), element.getPropertyNameNode()?.getText() ?? element.getName());
-      }
-    }
+    const bindings = moduleBindings(file);
     file.forEachDescendant(node => {
       if (!Node.isCallExpression(node)) return;
-      const callee = node.getExpression();
-      if (Node.isIdentifier(callee) && wanted.has(direct.get(callee.getText()) ?? "")) found.push(node);
-      else if (Node.isPropertyAccessExpression(callee) && wanted.has(callee.getName())) {
-        const target = callee.getExpression();
-        if (Node.isIdentifier(target) && namespaces.has(target.getText())) found.push(node);
-        else if (Node.isCallExpression(target) && isRequireOf(target, modules)) found.push(node);
-      }
+      const value = moduleValue(node.getExpression(), bindings);
+      if (value?.export !== undefined && modules.includes(value.module) && wanted.has(value.export)) found.push(node);
     });
   }
   return found;
 }
-
-const isRequireOf = (call: Node, modules: readonly string[]) => {
-  if (!Node.isCallExpression(call) || call.getExpression().getText() !== "require") return false;
-  const [first] = call.getArguments();
-  return !!first && Node.isStringLiteral(first) && modules.includes(first.getLiteralValue());
-};
 
 /** The entries for `rule` in the allowlist at `allowlist`, checked for shape: none when the file doesn't exist. */
 export function readAllowlist(rule: string, allowlist: URL): AllowEntry[] {
@@ -209,12 +302,16 @@ export function guardMessage(rule: Pick<GuardRule, "id" | "why" | "fix">, proble
   ].join("\n");
 }
 
-/** Registers a test that fails on any hit of `rule` in the shipped sources that `allowlist` doesn't hold, or on a stale entry. */
-export function guardRule(rule: GuardRule, allowlist: URL): void {
-  test(`class guard ${rule.id}: ${rule.why}`, t => {
-    const hits = rule.find(sourceProject());
+/**
+ * Registers a test that fails on any hit of `rule` that `allowlist` doesn't hold, or on a stale entry. The rule reads the
+ * production code, or with `read` set to `testProject`, the tests themselves.
+ */
+export function guardRule(rule: GuardRule, allowlist: URL, read: () => Project = sourceProject): void {
+  const sources = read === testProject ? "test sources" : "shipped sources";
+  test(`class guard ${rule.id} (${sources}): ${rule.why}`, t => {
+    const hits = rule.find(read());
     const { problems, allowed } = checkAllowlist(rule.id, hits, allowlist);
-    t.diagnostic(`${rule.id}: ${hits.length} hit(s) in the shipped sources, ${allowed} allowed`);
+    t.diagnostic(`${rule.id}: ${hits.length} hit(s) in the ${sources}, ${allowed} allowed`);
     assert.equal(problems.length, 0, guardMessage(rule, problems, allowlist));
   });
 }
