@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { cpSync, createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
+import { pipeline } from "node:stream/promises";
 
 import { unzip } from "./image-unpack.mjs";
 
@@ -60,13 +61,16 @@ try {
 		process.stderr.write(`curl couldn't download ${url}${curl.error === undefined ? ` (exit ${curl.status})` : `: ${curl.error.message}`}, so nothing was installed\n`);
 		process.exitCode = 1;
 	} else {
-		const found = createHash("sha256").update(readFileSync(zip)).digest("hex");
+		// Read as a stream: an archive can be gigabytes.
+		const hash = createHash("sha256");
+		await pipeline(createReadStream(zip), hash);
+		const found = hash.digest("hex");
 		if (found !== sha256) {
 			process.stderr.write(`${name} has SHA-256 ${found}, not the ${sha256} pdd-kit pins, so nothing was installed\n`);
 			process.exitCode = 1;
 		} else {
 			const unpacked = join(work, "unpacked");
-			unzip(zip, unpacked);
+			await unzip(zip, unpacked);
 			const destination = destinationOf(true);
 			if ("problem" in destination) {
 				process.stderr.write(`${destination.problem}\n`);
