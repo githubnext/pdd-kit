@@ -36,10 +36,12 @@ export interface SessionEnvironmentOptions {
  */
 export async function sessionEnvironment({ env = process.env, home = homedir() }: SessionEnvironmentOptions): Promise<SessionEnvironment> {
   const verus = userPinnedVerus(env, home);
-  const z3 = verus === undefined ? "" : join(verus, process.platform === "win32" ? "z3.exe" : "z3");
-  const z3Path = verusZ3Setting(verus !== undefined, verus !== undefined && existsSync(z3), env.VERUS_Z3_PATH ?? "", z3);
+  const hasVerus = verus !== undefined;
+  const z3 = hasVerus ? join(verus, process.platform === "win32" ? "z3.exe" : "z3") : "";
+  const current = hasVerus ? env.VERUS_Z3_PATH ?? "" : "";
+  const z3Path = verusZ3Setting(hasVerus, hasVerus && current === "" && existsSync(z3), current, z3);
   return {
-    pathPrepend: sessionFolders(verus !== undefined, verus ?? "", pddKitBinDirectory),
+    pathPrepend: sessionFolders(hasVerus, verus ?? "", pddKitBinDirectory),
     env: z3Path === "" ? {} : { VERUS_Z3_PATH: z3Path },
   };
 }
