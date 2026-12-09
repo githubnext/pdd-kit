@@ -1,7 +1,7 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, realpathSync, rmSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
@@ -21,6 +21,7 @@ import { gateBackends, trustGateBody, trustGateScript, writeTrustGate, type Gate
 import { trustGate } from "../src/backends/trust-kit/main.ts";
 import { matchTrusted, readSourceText } from "../src/backends/trust-kit/sites.ts";
 import { fakeElanHome } from "./support/lemmascript-project.ts";
+import { needsLinks } from "./support/links.ts";
 import { external, iface, message, palcsOut, palHeader, palOut, proved, targetFacts, targetMessages, testPalHeader } from "./support/pal-output.ts";
 import { programFile, writeStandIn } from "./support/stand-in.ts";
 
@@ -433,6 +434,76 @@ test("pulse-c: a project the build compiles with -fvisibility=hidden has each pr
   assert.match(result.text, /^linked {5}pay {2}a\.o holds T pay, the one definition of it in the repository's C$/m, result.text);
 });
 
+/** What PAL writes when it keeps nothing of the C it is given: no module but an empty TranslationErrors, and `{}`. */
+async function emptyPalOut(root: string, out = "out") {
+  const dir = await palOut(root, [], { out });
+  await writeFile(join(dir, "TranslationErrors.fst"), "module TranslationErrors\n");
+  await writeFile(join(dir, "TranslationErrors.fst.messages"), "");
+  return dir;
+}
+
+test("pulse-c: a compilation database whose command names a C file other than by the absolute path PAL is given, as a path relative to its directory does, is refused, since PAL then keeps none of the file", async t => {
+  const root = await project(t, {
+    "src/pal.h": testPalHeader,
+    "src/a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n",
+    "build/.keep": "",
+  });
+  const cc = process.env.CC || "cc";
+  // A relative "file" is the format's own; what PAL goes by is how the command's arguments name the source.
+  const database = (source: string) => writeFile(join(root, "compile_commands.json"), JSON.stringify([{ directory: join(root, "build"), file: "../src/a.c", arguments: [cc, "-std=c17", "-c", source, "-o", "a.o"] }]));
+  const gate = () => palTrust({ runs: [{ files: [join(root, "src/a.c")], specs: [], out: join(root, "out") }], root });
+
+  await database("../src/a.c");
+  await emptyPalOut(root);
+  const relative = await gate();
+  assert.equal(relative.ok, false, relative.text);
+  assert.ok(relative.text.split("\n").includes(`PAL        src/a.c  compile_commands.json's command for it names it ../src/a.c, and PAL translates none of a file its command names any other way than as the absolute path PAL is given, ${join(root, "src/a.c").replace(/\\/g, "/")}: write the command with the file's absolute path, as CMake and Bear do`), relative.text);
+
+  await database(join(root, "src/a.c"));
+  await rm(join(root, "out"), { recursive: true });
+  await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "src/a.c", line: 3, end: [3, 70] }]);
+  const absolute = await gate();
+  assert.equal(absolute.ok, true, absolute.text);
+  assert.match(absolute.text, /^linked {5}pay {2}src\/a\.o holds T pay/m);
+});
+
+test("pulse-c: the file is compared with the database as PAL spells its input, `.` parts dropped and `..` kept, whether the gate is given it absolute or from the current folder", { skip: process.platform === "win32" ? "Windows resolves `..` in an input, as GetFullPathName does" : false }, async t => {
+  // The project by its real path, as the system's own lookup gives it, so a linked temporary folder changes nothing.
+  const root = realpathSync.native(await project(t, {
+    "src/pal.h": testPalHeader,
+    "src/a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n",
+  }));
+  const cc = process.env.CC || "cc";
+  await writeFile(join(root, "compile_commands.json"), JSON.stringify([{ directory: root, file: "src/a.c", arguments: [cc, "-c", join(root, "src/a.c")] }]));
+  await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "src/a.c", line: 3, end: [3, 70] }]);
+  const refused = (text: string) => text.split("\n").filter(line => line.startsWith("PAL ")).map(line => /PAL is given, (\S+):/.exec(line)?.[1]);
+  const dotted = await palTrust({ runs: [{ files: [`${root}/./src//a.c`], specs: [], out: join(root, "out") }], root });
+  assert.deepEqual(refused(dotted.text), [], dotted.text);
+  const parent = await palTrust({ runs: [{ files: [`${root}/src/../src/a.c`], specs: [], out: join(root, "out") }], root });
+  assert.deepEqual(refused(parent.text), [`${root}/src/../src/a.c`], parent.text);
+  // `..` after a link leads out of the link's target, to another a.c than the path with `..` folded names.
+  await mkdir(join(root, "other", "deep"), { recursive: true });
+  await mkdir(join(root, "other", "src"));
+  await writeFile(join(root, "other", "src", "a.c"), "int other(void) { return 1; }\n");
+  await symlink(join(root, "other", "deep"), join(root, "hop"), "dir");
+  const linked = await palTrust({ runs: [{ files: [`${root}/hop/../src/a.c`], specs: [], out: join(root, "out") }], root });
+  assert.equal(linked.ok, false, linked.text);
+  assert.ok(linked.text.split("\n").includes(`PAL        src/a.c  PAL is given ${root}/hop/../src/a.c, whose \`..\` doesn't reach the same file as ${join(root, "src/a.c")}, so what PAL read can't be told: name the file without \`..\``), linked.text);
+  // A folder on the way that doesn't exist: the system can't open the path, whatever folding `..` would make of it.
+  const absent = await palTrust({ runs: [{ files: [`${root}/absent/../src/a.c`], specs: [], out: join(root, "out") }], root });
+  assert.ok(absent.text.split("\n").includes(`PAL        src/a.c  PAL is given ${root}/absent/../src/a.c, whose \`..\` doesn't reach the same file as ${join(root, "src/a.c")}, so what PAL read can't be told: name the file without \`..\``), absent.text);
+  const cwd = process.cwd();
+  process.chdir(root);
+  t.after(() => process.chdir(cwd));
+  const given = await trustGate(["pulse-c", "--root", root, "--run", join(root, "out"), "src/../src/a.c"], "PddKitAudit.lean");
+  assert.equal(given.exitCode, 1, given.text);
+  assert.deepEqual(refused(given.text), [`${process.cwd()}/src/../src/a.c`], given.text);
+  // From the root folder, PAL's input is `/` and the word, with no second slash.
+  process.chdir("/");
+  const fromRoot = await trustGate(["pulse-c", "--root", root, "--run", join(root, "out"), join(root, "src/a.c").slice(1)], "PddKitAudit.lean");
+  assert.deepEqual(refused(fromRoot.text), [], fromRoot.text);
+});
+
 test("pulse-c: a build with -MP, whose dependency files name an empty rule for each header, compares and links as any other", async t => {
   const root = await project(t, { "pal.h": testPalHeader, "inc.h": "#include <stdint.h>\n", "a.c": "#include \"pal.h\"\n#include \"inc.h\"\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n" });
   await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "a.c", line: 3, end: [3, 70] }]);
@@ -501,8 +572,8 @@ test("pulse-c: objects whose builds name C functions differently, as per-file fl
   });
   const cc = process.env.CC || "cc";
   await writeFile(join(root, "compile_commands.json"), JSON.stringify([
-    { directory: root, file: "a.c", arguments: [cc, "-I", root, "-c", "a.c"] },
-    { directory: root, file: "b.c", arguments: [cc, "-fleading-underscore", "-c", "b.c"] },
+    { directory: root, file: "a.c", arguments: [cc, "-I", root, "-c", join(root, "a.c")] },
+    { directory: root, file: "b.c", arguments: [cc, "-fleading-underscore", "-c", join(root, "b.c")] },
   ]));
   await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "a.c", line: 3, end: [3, 70] }]);
   const result = await palTrust({ runs: [{ files: [join(root, "a.c")], specs: [], out: join(root, "out") }], root });
@@ -580,6 +651,20 @@ test("pulse-c: a repository file that can't be read is refused, never taken to h
   const result = await palTrust({ runs: [{ files: [join(root, "a.c")], specs: [], out: join(root, "out") }], root });
   assert.match(result.text, /^DRIFT {6}a\.c {2}can't be read, so whether a #line directive or line marker in it renames the lines after it can't be told$/m, result.text);
   assert.equal(result.ok, false);
+});
+
+test("pulse-c: F*'s count of the errors it reported refuses the account even when none of them is in its messages, and so does a line F* printed that pdd-kit can't read", async t => {
+  const root = await project(t, { "pal.h": testPalHeader, "a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n" });
+  const run = async (messages: string) => {
+    await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages, decl: "pay", from: "a.c", line: 3, end: [3, 70] }]);
+    return palTrust({ runs: [{ files: [join(root, "a.c")], specs: [], out: join(root, "out") }], root });
+  };
+  const counted = await run(`${targetMessages("Func_pay")}\n1 error was reported (see above)\n`);
+  assert.match(counted.text, /^F\* {9}Func_pay\.fst: F\* says it reported 1 error\(s\), and none of them is in its messages$/m, counted.text);
+  assert.equal(counted.ok, false);
+  const garbled = await run(`${targetMessages("Func_pay")}\nFatal error: exception Stack_overflow\n`);
+  assert.match(garbled.text, /^F\* {9}Func_pay\.fst: a line F\* printed that pdd-kit can't read: Fatal error: exception Stack_overflow$/m, garbled.text);
+  assert.equal(garbled.ok, false);
 });
 
 test("pulse-csharp: [Admit] and Pal.Assume fail whatever comment they have; each attribute the compiler binds to a trusted PalLang type, and each InlinePulse palcs's IR shows, needs its own TRUSTED comment at the line they give", async t => {
@@ -1335,7 +1420,7 @@ test("a gate that would serve no backend is never written", async () => {
   await assert.rejects(trustGateScript(new Set()), /a trust gate serves at least one backend/);
 });
 
-test("pdd-kit never writes or checks the trust gate through a symbolic link a repository commits: a linked gate, audit program, or folder on the way is refused, naming it, and what it points to is left as it was", { skip: process.platform === "win32" && "symbolic links need privileges on Windows" }, async t => {
+test("pdd-kit never writes or checks the trust gate through a symbolic link a repository commits: a linked gate, audit program, or folder on the way is refused, naming it, and what it points to is left as it was", { skip: needsLinks }, async t => {
   const outside = await mkdtemp(join(tmpdir(), "pdd-kit-gate-outside-"));
   t.after(() => rm(outside, { recursive: true, force: true }));
   const cases: [string, (dir: string) => Promise<string>, string][] = [
@@ -1388,7 +1473,7 @@ test("the trust gate is written through a file of its own beside it, renamed int
   assert.equal((await writeGate(dir, "lemmascript", "--check")).code, 0);
 });
 
-test("verus scaffold never writes a crate's files through a symbolic link a repository commits: a linked manifest, crate root file (src/lib.rs) or src folder is refused before anything runs, and what it points to is left as it was", { skip: process.platform === "win32" && "symbolic links need privileges on Windows" }, async t => {
+test("verus scaffold never writes a crate's files through a symbolic link a repository commits: a linked manifest, crate root file (src/lib.rs) or src folder is refused before anything runs, and what it points to is left as it was", { skip: needsLinks }, async t => {
   const outside = await mkdtemp(join(tmpdir(), "pdd-kit-scaffold-outside-"));
   t.after(() => rm(outside, { recursive: true, force: true }));
   await writeFile(join(outside, "Cargo.toml"), "[package]\nname = \"victim\"\n");
@@ -1414,7 +1499,7 @@ test("verus scaffold never writes a crate's files through a symbolic link a repo
   }
 });
 
-test("a folder the user names that is a link the repository commits, even to another checkout, is refused, and so is one outside any repository; an earlier trust-check.mjs that is a link is never opened", { skip: process.platform === "win32" && "symbolic links need privileges on Windows" }, async t => {
+test("a folder the user names that is a link the repository commits, even to another checkout, is refused, and so is one outside any repository; an earlier trust-check.mjs that is a link is never opened", { skip: needsLinks }, async t => {
   const outside = await mkdtemp(join(tmpdir(), "pdd-kit-linked-checkout-"));
   t.after(() => rm(outside, { recursive: true, force: true }));
   // Another checkout, with a .git of its own, a crate, and a gate folder.

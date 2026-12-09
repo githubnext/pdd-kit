@@ -1830,35 +1830,97 @@ async function refuteCheck(options) {
 return { spawnRun, readExtract, lscTypeScript, importBindings, moduleSpecifiers, lakePackage, lemmascriptTrust, attemptTactic, refuteCopy };
 })();
 
+// readers/fstar.ts
+const module_readers_fstar = (() => {
+/**
+ * The reader of what F* prints when it checks a file with `--message_format json`: each issue as the JSON line F* prints
+ * for it, and each of F*'s own lines that say what it verified or how many errors it reported. Every other line is
+ * unread, so a caller refuses rather than take a line it can't read as nothing said.
+ *
+ * The shapes are F*'s own (FStarC.Errors' `json_of_issue`, FStarC.Range.Type's `json_of_range`, and FStarC.Main's
+ * `finished_message`, at the pinned F*): an issue is `{ msg, level, range, number, ctx }`, its level one of `Error`,
+ * `Warning`, `Info` and `NotImplemented`, its range `null` or `{ def, use }`, each a file and two positions.
+ */
+const levels = new Set(["Error", "Warning", "Info", "NotImplemented"]);
+const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+const hasExactly = (value, keys) => Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
+const isPosition = (value) => isObject(value) && hasExactly(value, ["line", "col"]) && Number.isSafeInteger(value.line) && Number.isSafeInteger(value.col);
+const isPlace = (value) => isObject(value) && hasExactly(value, ["file_name", "start_pos", "end_pos"]) && typeof value.file_name === "string" && isPosition(value.start_pos) && isPosition(value.end_pos);
+const isStrings = (value) => Array.isArray(value) && value.every(entry => typeof entry === "string");
+/** The issue a JSON line holds, or undefined when the line isn't one in F*'s shape. */
+function issueOf(line) {
+    let value;
+    try {
+        value = JSON.parse(line);
+    }
+    catch {
+        return undefined;
+    }
+    if (!isObject(value) || !hasExactly(value, ["msg", "level", "range", "number", "ctx"]))
+        return undefined;
+    const { msg, level, range, number, ctx } = value;
+    if (!isStrings(msg) || typeof level !== "string" || !levels.has(level) || !isStrings(ctx))
+        return undefined;
+    if (number !== null && !Number.isSafeInteger(number))
+        return undefined;
+    let at;
+    if (range !== null) {
+        if (!isObject(range) || !hasExactly(range, ["def", "use"]) || !isPlace(range.def))
+            return undefined;
+        const use = range.use;
+        if (!isPlace(use))
+            return undefined;
+        at = use;
+    }
+    return { level: level, number: number === null ? undefined : number, text: msg.join(" "), file: at?.file_name, line: at?.start_pos.line ?? 0 };
+}
+/**
+ * Each line of what F* printed, read whole: an issue, a module or interface it verified, or its count of errors; and
+ * each other line that isn't blank, unread.
+ */
+function readFStarOutput(output) {
+    const records = [];
+    const unread = [];
+    for (const line of output.split(/\r?\n/)) {
+        if (line === "")
+            continue;
+        const verified = /^Verified (module|i'face \(or impl\+i'face\)): (\S+)$/.exec(line);
+        // F* prints its count as OCaml shows an int: "1 error was", or a count from 2, with no leading zero, "errors were".
+        const errors = /^(?:(1) error was|([2-9]|[1-9][0-9]{1,14}) errors were) reported \(see above\)$/.exec(line);
+        const issue = line.startsWith("{") ? issueOf(line) : undefined;
+        if (issue !== undefined)
+            records.push({ kind: "issue", issue });
+        else if (verified !== null)
+            records.push({ kind: "verified", module: verified[2], iface: verified[1] !== "module" });
+        else if (errors !== null)
+            records.push({ kind: "errors", count: Number(errors[1] ?? errors[2]) });
+        else if (line === "All verification conditions discharged successfully")
+            records.push({ kind: "errors", count: 0 });
+        else
+            unread.push(line);
+    }
+    return { records, unread };
+}
+return { readFStarOutput };
+})();
+
 // backends/fstar-kit/report.ts
 const module_backends_fstar_kit_report = (() => {
+const { readFStarOutput } = module_readers_fstar;
 /** F*'s escape-hatch report: every use of `assume`, `admit`, `magic`, `unsafe_coerce`, a top-level `assume` and the options that admit queries, under `--report_assumes`. */
 const escapeReport = 335;
 /** "Tactics admitted goal": a goal a tactic such as `tadmit` admitted, which `--report_assumes` reports only as this warning. */
 const tacticAdmit = 296;
-/** Each JSON message in `output`, and each line that starts like one but isn't, which a reader can't use. */
+/**
+ * Each issue F* printed in `output`, read by readers/fstar.ts, its number -1 when F* gives none; the most errors F* says it
+ * reported, 0 when it says none; and each line that isn't an issue or one of F*'s own lines of what it verified or
+ * reported, which a reader can't use.
+ */
 function readFStarMessages(output) {
-    const messages = [];
-    const unreadable = [];
-    for (const line of output.split("\n")) {
-        if (!line.startsWith("{"))
-            continue;
-        try {
-            const value = JSON.parse(line);
-            const at = value.range?.use ?? value.range?.def;
-            messages.push({
-                level: typeof value.level === "string" ? value.level : "",
-                number: typeof value.number === "number" ? value.number : -1,
-                text: Array.isArray(value.msg) ? value.msg.map(String).join(" ") : String(value.msg ?? ""),
-                file: typeof at?.file_name === "string" ? at.file_name : undefined,
-                line: typeof at?.start_pos?.line === "number" ? at.start_pos.line : 0,
-            });
-        }
-        catch {
-            unreadable.push(line);
-        }
-    }
-    return { messages, unreadable };
+    const read = readFStarOutput(output);
+    const messages = read.records.flatMap(record => record.kind === "issue" ? [{ ...record.issue, number: record.issue.number ?? -1 }] : []);
+    const errorsReported = Math.max(0, ...read.records.flatMap(record => record.kind === "errors" ? [record.count] : []));
+    return { messages, errorsReported, unreadable: read.unread };
 }
 /**
  * What F* said, as lines to read: each module it verified, each error, each escape hatch it reported (335, from
@@ -1866,19 +1928,22 @@ function readFStarMessages(output) {
  * `[@@admitted]` or Pulse's own `admit()`, `assume_` and `assume p`, so an empty list of escapes says only that F* saw none.
  */
 function describeFStarOutput(output) {
-    const { messages, unreadable } = readFStarMessages(output);
-    const lines = output.split("\n").map(line => line.trim()).filter(line => /^Verified (module|i'face)/.test(line)).map(line => `F* says: ${line}`);
-    for (const message of messages) {
+    const read = readFStarOutput(output);
+    const lines = read.records.flatMap(record => record.kind === "verified" ? [`F* says: Verified ${record.iface ? "i'face (or impl+i'face)" : "module"}: ${record.module}`] : []);
+    for (const record of read.records) {
+        if (record.kind !== "issue")
+            continue;
+        const message = record.issue;
         const where = `${message.file ?? "?"}:${message.line}`;
         if (message.level === "Error")
-            lines.push(`ERROR ${message.number} ${where}: ${message.text}`);
+            lines.push(`ERROR ${message.number ?? -1} ${where}: ${message.text}`);
         else if (message.number === escapeReport)
             lines.push(`ASSUMPTION reported (335) ${where}: ${message.text}`);
         else if (message.number === tacticAdmit)
             lines.push(`ADMITTED GOAL reported (296) ${where}: ${message.text}`);
     }
-    if (unreadable.length)
-        lines.push(`${unreadable.length} line(s) F* printed that start like a JSON message and aren't one; read the raw output`);
+    if (read.unread.length)
+        lines.push(`${read.unread.length} line(s) F* printed that pdd-kit can't read; read the raw output`);
     return lines;
 }
 /**
@@ -2282,7 +2347,8 @@ async function databaseCommand(file) {
             const entry = mine[0];
             const argv = Array.isArray(entry.arguments) ? entry.arguments : shellWords(entry.command ?? "");
             const directory = resolve(dir, entry.directory ?? ".");
-            return { database: json, directory, compiler: argv[0], flags: withoutOutput(argv.slice(1), file, directory) };
+            const named = argv.slice(1).filter((word, at, words) => words[at - 1] !== "-o" && !word.startsWith("-") && resolve(directory, word) === file);
+            return { database: json, directory, compiler: argv[0], flags: withoutOutput(argv.slice(1), file, directory), named };
         }
         const flags = join(dir, "compile_flags.txt");
         if (existsSync(flags))
@@ -3095,6 +3161,8 @@ const module_backends_pulse_c_trust = (() => {
  *   too, so it is the one definition the link binds; the same holds for every function PAL proved a body for with
  *   external linkage, whose file's object must hold it as T, never only U, nothing or W; only one declared static is
  *   exempt;
+ * - a C file whose compilation database command names it any other way than as the absolute path PAL is given, of which
+ *   PAL keeps nothing;
  * - a module that isn't one of PAL's own kinds (`Func_`, `Global_`, `Struct_`, `Union_`, `Type_`, `Let_`, `Funcptr_`,
  *   `ArrayFill`, `TranslationErrors`), so `_include_pulse` text, however it got into the translation, without its TRUSTED
  *   comment at the place PAL's output gives it; and each `_inline_pulse` PAL's IR shows in a declaration without its
@@ -3301,6 +3369,23 @@ function outermost(tokens) {
     }
     return kept;
 }
+/**
+ * A path spelled as PAL spells a file on Windows (src/vfs.rs at the pinned commit), `/` for each `\`, to be compared
+ * with the absolute path PAL makes of its input; as it is elsewhere. It names no repository path and keys nothing.
+ */
+const palSpelling = (path) => sep === "\\" ? path.replace(/\\/g, "/") : path;
+/**
+ * The path PAL makes of an input it is given (Rust's std::path::absolute, src/vfs.rs and src/main.rs at the pinned
+ * commit): on POSIX the current folder, as getcwd gives it, then the path's parts with `.` parts and repeated slashes
+ * dropped and `..` kept; on Windows the full path, with / for \.
+ */
+function palInput(path) {
+    if (sep === "\\")
+        return palSpelling(resolve(path));
+    const lead = path.startsWith("//") && !path.startsWith("///") ? "//" : "/";
+    const parts = (path.startsWith("/") ? path : `${process.cwd()}/${path}`).split("/").filter(part => part !== "" && part !== ".");
+    return `${lead}${parts.join("/")}`;
+}
 /** The tokens of each file, in the order the preprocessor printed them. */
 function byFile(tokens) {
     const files = new Map();
@@ -3451,9 +3536,14 @@ async function palTrust(options) {
                 errored.add(module);
                 continue;
             }
-            const { messages: read_, unreadable } = readFStarMessages(messages);
+            const { messages: read_, errorsReported, unreadable } = readFStarMessages(messages);
             for (const line of unreadable)
-                fail(`F*         ${name}: a line F* printed that isn't a JSON message: ${line.slice(0, 200)}`);
+                fail(`F*         ${name}: a line F* printed that pdd-kit can't read: ${line.slice(0, 200)}`);
+            // F*'s own count of the errors it reported is evidence of an error even when none of them is in the file.
+            if (errorsReported > 0 && !read_.some(message => message.level === "Error")) {
+                fail(`F*         ${name}: F* says it reported ${errorsReported} error(s), and none of them is in its messages`);
+                errored.add(module);
+            }
             for (const message of read_) {
                 const at = `${basename(message.file ?? name)}:${message.line}`;
                 if (message.level === "Error") {
@@ -3532,7 +3622,35 @@ async function palTrust(options) {
         }
         for (const dir of buildIncludes(command))
             includes.add(dir);
-        for (const file of run.files.map(entry => resolve(root, entry))) {
+        for (const entry of run.files) {
+            const file = resolve(root, entry);
+            const input = palInput(entry);
+            // PAL opens its input as the system reads it, where `..` after a link leads out of the link's target; the gate reads
+            // the file by its path with `..` folded. Unless both name one file, what PAL read can't be told. Only the system's own
+            // lookup tells: Node's JavaScript realpath folds `..` itself before it looks, so it is never the fallback here.
+            if (palInput(file) !== input) {
+                let same = false;
+                try {
+                    same = realpathSync.native(input) === realpathSync.native(file);
+                }
+                catch {
+                    same = false;
+                }
+                if (!same) {
+                    fail(`PAL        ${show(file)}  PAL is given ${input}, whose \`..\` doesn't reach the same file as ${file}, so what PAL read can't be told: name the file without \`..\``);
+                    continue;
+                }
+            }
+            // PAL keeps a declaration only when clang names its file exactly as the absolute path PAL makes of its input
+            // (std::path::absolute, with / for \ on Windows: src/vfs.rs and src/main.rs; src/pass/prune.rs), and clang names the
+            // file as the compilation database's command spells it, from the command's folder: spelled any other way, as a path
+            // relative to that folder is, PAL keeps none of the file.
+            if (!databases.has(file))
+                databases.set(file, databaseCommand(file));
+            const database = await databases.get(file);
+            if (typeof database === "object" && database.named !== undefined && (!database.named.length || database.named.some(name => palSpelling(name) !== input))) {
+                fail(`PAL        ${show(file)}  ${show(database.database)}'s command for it ${database.named.length ? `names it ${database.named.join(" and ")}` : "doesn't name it"}, and PAL translates none of a file its command names any other way than as the absolute path PAL is given, ${input}: write the command with the file's absolute path, as CMake and Bear do`);
+            }
             const reading = await readBoth(file, command, cwd, expansions);
             if (typeof reading === "string") {
                 fail(`DRIFT      ${show(file)}  ${reading}, so what PAL proved can't be compared with what the build compiles`);
@@ -4525,7 +4643,10 @@ async function palcsTrust(options) {
         else {
             const read = readFStarMessages(messages);
             for (const line of read.unreadable)
-                fail(`F*         ${name}: a line F* printed that isn't a JSON message: ${line.slice(0, 200)}`);
+                fail(`F*         ${name}: a line F* printed that pdd-kit can't read: ${line.slice(0, 200)}`);
+            // F*'s own count of the errors it reported is evidence of an error even when none of them is in the file.
+            if (read.errorsReported > 0 && !read.messages.some(message => message.level === "Error"))
+                fail(`F*         ${name}: F* says it reported ${read.errorsReported} error(s), and none of them is in its messages`);
             for (const message of read.messages) {
                 const at = `${basename(message.file ?? name)}:${message.line}`;
                 if (message.level === "Error")
@@ -4713,6 +4834,11 @@ async function trustGate(args, auditProgram) {
     }
     if (backend === "pulse-c") {
         const runs = [];
+        // A file as PAL makes it absolute: on Windows the full path, as GetFullPathName gives it, which folds `..` and reads a
+        // drive-relative path; elsewhere the current folder, with one separator after it even at the root, and the word as
+        // given, `..` kept, for the gate compares it with the compilation database as PAL does.
+        const here = process.cwd().endsWith(sep) ? process.cwd() : `${process.cwd()}${sep}`;
+        const given = (word) => sep === "\\" ? resolve(word) : isAbsolute(word) ? word : `${here}${word}`;
         let whole = false;
         for (let index = 0; index < words.length; index++) {
             const word = words[index];
@@ -4725,7 +4851,7 @@ async function trustGate(args, auditProgram) {
             else if (word === "--spec-out" && words[index + 1] !== undefined && runs.at(-1)?.specs.length)
                 runs.at(-1).specs.at(-1).out = resolve(words[++index]);
             else if (!word.startsWith("--") && runs.length)
-                runs.at(-1).files.push(resolve(word));
+                runs.at(-1).files.push(given(word));
             else if (!runs.length && !word.startsWith("--"))
                 return refused(backend, `trust-gate pulse-c reads ${word} only after a --run <out>, which names the folder PAL writes that run's modules into.`);
             else
@@ -4735,7 +4861,7 @@ async function trustGate(args, auditProgram) {
             return refused(backend, "trust-gate pulse-c needs a --run <out> and the .c files of that run.");
         if (runs.some(run => !run.files.length))
             return refused(backend, `--run ${runs.find(run => !run.files.length).out} needs the .c files PAL translates in that run.`);
-        const owned = new Set(runs.flatMap(run => run.files));
+        const owned = new Set(runs.flatMap(run => run.files.map(file => resolve(file))));
         const result = await palTrust({ runs: runs, root: top, ...whole ? {} : { owned: (path) => owned.has(path) } });
         return { text: result.text, exitCode: result.ok ? 0 : 1 };
     }
