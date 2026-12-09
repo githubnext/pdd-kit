@@ -19,6 +19,16 @@ export const palcsFStar = {
     z3: "5.3.0",
 } as const;
 
+/**
+ * The .NET SDK pdd-kit's own .NET projects build with (palcs, the trust account's TrustMarkers program, the il tool's stock
+ * build, and the tool set's palcs), pinned in each one's global.json with no roll-forward. A user's own project builds
+ * with whatever SDK its own global.json selects.
+ */
+export const palcsSdkPin = { tool: "dotnet-sdk", version: "10.0.405", source: "https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json" } as const satisfies ToolPin;
+
+/** The global.json pdd-kit writes in each .NET project of its own: `palcsSdkPin`'s SDK, and no other. */
+export const sdkGlobalJson = `${JSON.stringify({ sdk: { version: palcsSdkPin.version, rollForward: "disable" } })}\n`;
+
 /** Where pdd-setup checks pal-csharp out and builds it, under the project, git-ignored. */
 export const palcsCheckout = ".pdd-kit/vendor/pal-csharp";
 
@@ -39,14 +49,14 @@ export const palcsPaths = (home: string) => ({
 
 export const pins: readonly ToolPin[] = [
     palcsPin,
-    { tool: "dotnet-sdk", version: "10.0.x", source: "https://dot.net" },
+    palcsSdkPin,
     { tool: "ocaml", version: "5.3.0, with opam's ocamlfind batteries pprint ppx_deriving ppx_deriving_yojson stdint yojson zarith", source: "https://opam.ocaml.org" },
     { tool: "fstar", version: palcsFStar.commit, source: "pal-csharp's tools/fstar-source.txt: FStarLang/FStar PR #4798 merged with master, built by make tools" },
     { tool: "z3", version: palcsFStar.z3, source: "pal-csharp's tools/fstar-source.txt" },
 ];
 
-/** The .NET SDK 10.0 pal-csharp's CI builds with, through Microsoft's install script when no 10.0 SDK is present. */
-export const dotnetInstall: Command = { argv: ["sh", "-c", "dotnet --list-sdks 2>/dev/null | grep -q '^10\\.0\\.' || { curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh && bash /tmp/dotnet-install.sh --channel 10.0; }"] };
+/** The .NET SDK pdd-kit pins (`palcsSdkPin`), for setup and CI alike, through Microsoft's install script when that exact SDK isn't installed. */
+export const dotnetInstall: Command = { argv: ["sh", "-c", `dotnet --list-sdks 2>/dev/null | grep -q '^${palcsSdkPin.version.replaceAll(".", "\\.")} ' || { curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh && bash /tmp/dotnet-install.sh --version ${palcsSdkPin.version}; }`] };
 
 /** opam, a switch with OCaml 5.3.0, and the packages pal-csharp's CI installs before its F* source build. */
 export const ocamlInstall: Command = {
@@ -74,7 +84,9 @@ export const palcsInstall: Command = {
         // change its hash.
         // FSTAR_OPAM_DEPS=1 has pal-csharp's script install F*'s own opam dependencies (memtrace and the rest) first.
         'FSTAR_OPAM_DEPS=1 OPAMCONFIRMLEVEL=unsafe-yes GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 make -C "$d" tools',
-        'dotnet build "$d/Pal.slnx"',
+        // palcs builds with the pinned SDK alone: its global.json in the checkout, read from there.
+        `printf '%s\\n' '${sdkGlobalJson.trim()}' > "$d/global.json"`,
+        '(cd "$d" && dotnet build Pal.slnx)',
         'make -C "$d" lib',
     ].join("\n")],
 };

@@ -114,7 +114,8 @@ test("setup pins pal-csharp and its F*, builds both from the pinned commit, and 
     const script = palcsInstall.argv[2]!;
     assert.ok(script.includes(`git -C "$d" checkout --quiet --detach ${palcsPin.version}`), "pal-csharp at its pinned commit");
     assert.match(script, /make -C "\$d" tools/);
-    assert.match(script, /dotnet build "\$d\/Pal\.slnx"/);
+    assert.ok(script.includes(`printf '%s\\n' '{"sdk":{"version":"10.0.405","rollForward":"disable"}}' > "$d/global.json"\n(cd "$d" && dotnet build Pal.slnx)`), "palcs builds in its checkout, under a global.json that pins the SDK with no roll-forward");
+    assert.ok(dotnetInstall.argv[2]!.includes("grep -q '^10\\.0\\.405 '") && dotnetInstall.argv[2]!.endsWith("--version 10.0.405; }"), "setup and CI install exactly the pinned SDK, never the newest of a channel");
     assert.match(script, /make -C "\$d" lib/);
     assert.match(script, /GIT_CONFIG_GLOBAL=\/dev\/null GIT_CONFIG_NOSYSTEM=1/, "F*'s merge commit is made without the user's git configuration, so it has the pinned hash");
     assert.equal(csharp.setup.ready, palcsSmoke);
