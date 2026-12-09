@@ -271,7 +271,7 @@ const mutateSummary = "Runs mutation testing on spec, model, or code files in is
  */
 const mutateExample: Record<string, { unit: string; override?: string; source: string; file: string; input: string }> = {
     verus: { unit: "Refund", override: "cargo verus verify --test spots", source: "src/lib.rs", file: "src/lib.rs", input: "tests/spots.rs" },
-    lemmascript: { unit: "Clamp", source: "src/clamp.ts", file: "src/clamp.ts", input: "src/clamp.test.ts" },
+    lemmascript: { unit: "LimitRange", source: "src/limit-range.ts", file: "src/limit-range.ts", input: "src/limit-range.test.ts" },
     "pulse-c": { unit: "Ring", source: "src/ring.c", file: "src/ring.c", input: "tests/ring_test.c" },
     "pulse-csharp": { unit: "Ledger", source: "src/Ledger.cs", file: "src/Ledger.cs", input: "tests/LedgerTests.cs" },
     tla: { unit: "Handshake", override: 'pdd-kit tool tla tlc models/tla/Handshake/MCHandshake.tla | grep -q "^PASS:"', source: "src/handshake.ts", file: "models/tla/Handshake/HandshakeSpec.tla", input: "models/tla/Handshake/HandshakeSpots.tla" },

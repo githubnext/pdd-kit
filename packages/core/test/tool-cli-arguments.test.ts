@@ -217,7 +217,7 @@ test("mutate names the one required piece a call leaves out, each on its own, be
 /** Each backend's unit to mutate: a file in the backend's language that its pinned tool refuses, so the check fails at once. */
 const units: Record<string, string> = {
   verus: "src/lib.rs",
-  lemmascript: "src/clamp.ts",
+  lemmascript: "src/limit-range.ts",
   "pulse-c": "src/ring.c",
   "pulse-csharp": "src/Ledger.cs",
   tla: "models/tla/Handshake/HandshakeSpec.tla",

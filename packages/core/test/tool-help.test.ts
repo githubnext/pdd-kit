@@ -241,7 +241,7 @@ test("spec-quality --help example shapes actually PASS for both in-place and mod
 test("each backend's mutate --help example runs the backend's own check, and one beside it passes --check", async () => {
   for (const [backend, own, input, file] of [
     ["verus", "'cargo verus verify --test spots'", "tests/spots.rs", "src/lib.rs"],
-    ["lemmascript", "'<command>'", "src/clamp.test.ts", "src/clamp.ts"],
+    ["lemmascript", "'<command>'", "src/limit-range.test.ts", "src/limit-range.ts"],
     ["pulse-c", "'<command>'", "tests/ring_test.c", "src/ring.c"],
     ["pulse-csharp", "'<command>'", "tests/LedgerTests.cs", "src/Ledger.cs"],
     ["tla", `'pdd-kit tool tla tlc models/tla/Handshake/MCHandshake.tla | grep -q "^PASS:"'`, "models/tla/Handshake/HandshakeSpots.tla", "models/tla/Handshake/HandshakeSpec.tla"],
