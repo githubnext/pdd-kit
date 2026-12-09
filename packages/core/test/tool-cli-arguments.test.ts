@@ -433,7 +433,7 @@ test("mutate's own Verus check kills a spec mutant that lets a refuted test veri
   const bin = join(dir, "bin");
   await mkdir(bin);
   await writeFile(join(dir, "rejected.out"), verusRunOutput({ crate: "counter", errors: [{ file: "src/lib.rs", line: 15, column: 26, endColumn: 45 }] }));
-  await writeFile(join(dir, "verified.out"), verusRunOutput({ crate: "counter" }));
+  await writeFile(join(dir, "verified.out"), verusRunOutput({ crate: "counter", functions: ["counter::inc", "counter::inc_one_is_three"] }));
   await writeFile(join(bin, "cargo"), [
     "#!/bin/sh",
     `if [ "$1" = metadata ]; then printf '{"packages":[{"name":"counter","manifest_path":"%s/Cargo.toml","targets":[{"kind":["lib"],"name":"counter"}]}],"workspace_root":"%s"}\\n' "$PWD" "$PWD"; exit 0; fi`,

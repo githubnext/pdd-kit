@@ -142,7 +142,8 @@ test("Verus's check step runs each refuted test alone in each test target, and c
             return { ...ran, calls: calls.filter(line => line.includes("pdd_refute")).map(line => line.replace(/^.*-p counter /, "").replace(/ --message-format=json -- --cfg /, " ").replace(/ --output-json$/, "")) };
         };
         const inside = (line: number, file = "src/lib.rs") => verusRunOutput({ crate: "counter", errors: [{ file, line, column: 5, endColumn: 18 }] });
-        const clean = verusRunOutput({ crate: "counter" });
+        // A clean run's results hold each function the target compiles, the refuted tests among them.
+        const clean = verusRunOutput({ crate: "counter", functions: ["counter::earlier", "counter::later", "vstd::pervasive::runtime_assert"] });
         // The first refuted test is rejected inside it; the second verifies, so the contract allows its answer.
         await answer("rejects", inside(9), 1);
         await answer("verifies", clean, 0);
@@ -182,6 +183,20 @@ test("Verus's check step runs each refuted test alone in each test target, and c
         await answer("verifies", inside(9), 1);
         await answer("verifies", verusRunOutput({ crate: "spots", target: { name: "spots", kind: ["test"] }, errors: [{ file: "src/lib.rs", line: 4 }] }), 1, ".test");
         assert.equal((await check()).exitCode, 0);
+        // A refuted test only the integration test target compiles: the library's clean run doesn't hold it, so it says
+        // nothing of it, and the test target's run decides.
+        await mkdir(join(dir, "tests"));
+        await writeFile(join(dir, "tests", "spots.rs"), ["#[cfg(pdd_refute = \"in_spots\")]", "#[test]", "fn in_spots() {", "    assert(false);", "}", ""].join("\n"));
+        await answer("in_spots", clean, 0);
+        await answer("in_spots", verusRunOutput({ crate: "spots", target: { name: "spots", kind: ["test"] }, errors: [{ file: "src/lib.rs", line: 4 }] }), 1, ".test");
+        const leftOut = await check();
+        assert.equal(leftOut.exitCode, 125, leftOut.output);
+        assert.match(leftOut.output, /^NOT REFUTED in_spots: [^\n]*--lib --profile test: Verus's results for counter don't hold the test, so this target doesn't compile it; --test spots: 1 verification error\(s\), none of them inside the refuted test/m);
+        await answer("in_spots", verusRunOutput({ crate: "spots", target: { name: "spots", kind: ["test"] }, functions: ["spots::in_spots"] }), 0, ".test");
+        assert.equal((await check()).exitCode, 1, "the test target holds it, and Verus verifies it there");
+        await answer("in_spots", verusRunOutput({ crate: "spots", target: { name: "spots", kind: ["test"] } }), 0, ".test");
+        assert.equal((await check()).exitCode, 125, "a test no target compiles can't be judged");
+        await rm(join(dir, "tests"), { recursive: true });
         await rm(join(dir, "case", "verifies.test.out"));
         await rm(join(dir, "case", "verifies.test.exit"));
         // rustc reads a raw string and a comment between = and the string, and a raw identifier's cfg, so the step does too.

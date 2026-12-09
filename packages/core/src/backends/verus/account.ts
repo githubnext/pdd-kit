@@ -1637,8 +1637,11 @@ export async function langTraits(run: RunCommand, cwd: string): Promise<Set<Rust
 /** A place in a source text: its line and its column, both counted from 1, the column in characters, as rustc's spans count. */
 export type SourcePlace = { line: number; column: number };
 
-/** A refuted proof-oriented test: its name, and the first and last character of its item, from its first attribute to its body's closing brace. */
-export type RefutedItem = { name: string; start: SourcePlace; end: SourcePlace };
+/**
+ * A refuted proof-oriented test: its name, its function's name (`fn`, a raw identifier's without `r#`), and the first and
+ * last character of its item, from its first attribute to its body's closing brace.
+ */
+export type RefutedItem = { name: string; fn: string; start: SourcePlace; end: SourcePlace };
 
 /** The place of offset `at` of `text`. */
 const placeOf = (text: string, at: number): SourcePlace => {
@@ -1701,7 +1704,8 @@ export function refutedItems(text: string): { items: RefutedItem[]; unsupported:
     }
     const raw = /^r(#*)"([^]*)"\1$/.exec(written);
     const plain = /^"([^"\\]*)"$/.exec(written);
-    items.push({ name: raw?.[2] ?? plain?.[1] ?? written, start: placeOf(text, members[0]!.start), end: placeOf(text, closingBracket(code, open) - 1) });
+    const fn = /^\s*(?:r#)?([A-Za-z_][A-Za-z0-9_]*)/.exec(code.slice(last.end + head[0].length))?.[1] ?? "";
+    items.push({ name: raw?.[2] ?? plain?.[1] ?? written, fn, start: placeOf(text, members[0]!.start), end: placeOf(text, closingBracket(code, open) - 1) });
   }
   return { items, unsupported };
 }
@@ -1709,8 +1713,11 @@ export function refutedItems(text: string): { items: RefutedItem[]; unsupported:
 /** A refuted item with the file it is in, by its absolute path. */
 export type RefutedPlace = RefutedItem & { file: string };
 
-/** What one run of a refuted test in one test target came to. */
-export type RefuteVerdict = { verdict: "rejected" | "verified" | "unattributed" | "interrupted"; why: string };
+/**
+ * What one run of a refuted test in one test target came to; `absent` when the target doesn't compile the test, so its
+ * clean run says nothing of it.
+ */
+export type RefuteVerdict = { verdict: "rejected" | "absent" | "verified" | "unattributed" | "interrupted"; why: string };
 
 /**
  * What one run of a refuted test, enabled alone in one test target, came to, from the run's output as readVerusRun read
@@ -1718,8 +1725,10 @@ export type RefuteVerdict = { verdict: "rejected" | "verified" | "unattributed" 
  * the target's crate (`crate`, its functions named `<crate>::…`) counts an error and no VIR error; and a diagnostic of
  * that cargo target (`target`), at the error level, has a primary span whose file, from cargo metadata's workspace root
  * (`workspace`), is one of the test's items' (`items`) files, and whose every character lies inside that item. A run that
- * couldn't run (126, 127) or that a signal ended judged nothing. A run that exits 0 with no error is the test verified:
- * the contract allows the answer it rules out. Anything else can't be told to be the test's failure.
+ * couldn't run (126, 127) or that a signal ended judged nothing. A run that exits 0 with no error is the test verified,
+ * so the contract allows the answer it rules out, when that document holds the test's function (`<crate>::…::<fn>`); one
+ * that doesn't hold it is a target that doesn't compile the test (absent). A function of the same name elsewhere in the
+ * target is read as the test's. Anything else can't be told to be the test's failure.
  */
 export function judgeRefute(read: VerusRun, exitCode: number | null, target: { name: string; kind: string[] }, crate: string, items: readonly RefutedPlace[], workspace: string): RefuteVerdict {
   if (exitCode === null || exitCode >= 126) return { verdict: "interrupted", why: exitCode === null ? "the run was stopped by a signal" : `the run exited ${exitCode}, a program that couldn't run` };
@@ -1728,7 +1737,11 @@ export function judgeRefute(read: VerusRun, exitCode: number | null, target: { n
   if (documents.length !== 1) return { verdict: "unattributed", why: documents.length ? `Verus wrote ${documents.length} results for ${crate}` : `Verus wrote no results for ${crate}` };
   const document = documents[0]!;
   if (document.virError) return { verdict: "unattributed", why: "Verus stopped at a VIR error" };
-  if (exitCode === 0) return document.errors === 0 ? { verdict: "verified", why: "Verus verifies it" } : { verdict: "unattributed", why: `the run exits 0 with ${document.errors} error(s)` };
+  if (exitCode === 0 && document.errors !== 0) return { verdict: "unattributed", why: `the run exits 0 with ${document.errors} error(s)` };
+  if (exitCode === 0) {
+    const holds = items.some(item => document.functions.some(name => name.startsWith(`${crate}::`) && (name.endsWith(`::${item.fn}`) || name.endsWith(`::r#${item.fn}`))));
+    return holds ? { verdict: "verified", why: "Verus verifies it" } : { verdict: "absent", why: `Verus's results for ${crate} don't hold the test, so this target doesn't compile it` };
+  }
   if (document.errors === 0) return { verdict: "unattributed", why: `the run exits ${exitCode} with no verification error` };
   const inside = read.records.diagnostics.some(diagnostic => diagnostic.level === "error" && diagnostic.target.name === target.name && diagnostic.target.kind.join() === target.kind.join()
     && diagnostic.spans.some(span => span.primary && items.some(item => resolve(workspace, span.file) === item.file
@@ -1747,20 +1760,23 @@ export function refuteTargets(entry: CargoPackage): { target: { name: string; ki
         : target.kind.includes("test") ? [{ target, crate: crateNameOf(target.name), flags: ["--test", target.name] }] : []);
 }
 
-/** The order of what a refuted test's runs came to, best first: a later one is what the test came to over all its runs. */
-const verdictOrder: RefuteVerdict["verdict"][] = ["rejected", "interrupted", "unattributed", "verified"];
+/**
+ * The order of what a refuted test's runs came to, best first: a later one is what the test came to over all its runs.
+ * A target that doesn't compile the test says nothing of it, so a test every target leaves out can't be judged.
+ */
+const verdictOrder: RefuteVerdict["verdict"][] = ["rejected", "absent", "interrupted", "unattributed", "verified"];
 
 /**
  * Each refuted test of `items` enabled alone in each test target of the package `entry` at `crate`, until one target's
  * run rejects it (judgeRefute): its lines and problems as the account prints them, and what the runs came to over all
- * the tests: refuted when Verus rejected each; else verified when it verified one; else unattributed when one's failure
- * can't be told to be its own; else interrupted. `targetDir`, when given, is where cargo builds, cleaned of the package
+ * the tests: refuted when Verus rejected each; else verified when it verified one in a target that compiles it; else
+ * unattributed when one's failure can't be told to be its own, or no target compiles one; else interrupted. `targetDir`, when given, is where cargo builds, cleaned of the package
  * before each run; else cargo builds where its environment says.
  */
-export async function refuteRuns(crate: string, entry: CargoPackage, items: readonly RefutedPlace[], run: RunCommand, workspace: string, targetDir?: string): Promise<{ lines: string[]; problems: string[]; outcome: "refuted" | Exclude<RefuteVerdict["verdict"], "rejected"> }> {
+export async function refuteRuns(crate: string, entry: CargoPackage, items: readonly RefutedPlace[], run: RunCommand, workspace: string, targetDir?: string): Promise<{ lines: string[]; problems: string[]; outcome: "refuted" | Exclude<RefuteVerdict["verdict"], "rejected" | "absent"> }> {
   const lines: string[] = [];
   const problems: string[] = [];
-  let outcome: RefuteVerdict["verdict"] = "rejected";
+  let outcome: Exclude<RefuteVerdict["verdict"], "absent"> = "rejected";
   const targets = refuteTargets(entry);
   for (const name of [...new Set(items.map(item => item.name))].sort()) {
     const unusable = refuteNameProblem(name);
@@ -1786,7 +1802,7 @@ export async function refuteRuns(crate: string, entry: CargoPackage, items: read
     }
     if (found === "rejected") lines.push(`refuted    ${name}  (Verus rejects it, as it must)`);
     else problems.push(`NOT REFUTED ${name}: with --cfg pdd_refute="${name}" Verus rejects it inside the test in no test target (${reported.join("; ") || "the package has none"}), so the contract allows the answer this test was written to rule out, or its failure can't be told to be the test's`);
-    const came = found ?? "unattributed";
+    const came = found === undefined || found === "absent" ? "unattributed" : found;
     if (verdictOrder.indexOf(came) > verdictOrder.indexOf(outcome)) outcome = came;
   }
   return { lines, problems, outcome: outcome === "rejected" ? "refuted" : outcome };
