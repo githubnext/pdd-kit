@@ -11182,7 +11182,7 @@ flowchart LR
     p1["skip 0: matches 1-50"] --> p2["skip 50: matches 51-100"] --> p3["skip 100: matches 101-130"]
 ```
 
-**Caption:** 130 matches in three pages, each starting where the last ended.
+**Caption:** 130 matches in three pages, each starting where the last ended, while the searched files and the query are unchanged between calls.
 
 **Formal models**
 
@@ -11362,7 +11362,7 @@ Scenario: while the files don't change, following each skip the limit line names
 
 </details>
 
-Still open: the native page is proved by Verus and the limit line by LemmaScript, the model checks their composition with MaxSkip standing for 4294967295 (nextPageSkip_taken_by_skip_rule proves the bound at full size), and a test pages a real search end to end through both surfaces, with the napi conversion of a skip to the native u32 offset trusted; should a page say when the files changed since the first page, for example by its total? Until someone answers, the plan assumes the files don't change while a client pages.
+Still open: the native page is proved by Verus and the limit line by LemmaScript, the model checks their composition with MaxSkip standing for 4294967295 (nextPageSkip_taken_by_skip_rule proves the bound at full size), and a test pages a real search end to end through both surfaces, with the napi conversion of a skip to the native u32 offset trusted; should a page say when the files changed since the first page, for example by its total? Until someone answers, the plan assumes the searched files and the query are unchanged between calls: a change to either between calls can repeat or skip a match.
 
 </details>
 
