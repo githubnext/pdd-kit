@@ -15,12 +15,12 @@ CONSTANTS MaxSkip
 
 VARIABLES keys, limit, skip, shown, done, asked, stable, refused
 
-Sorted(S) == [i \in 1..Cardinality(S) |-> CHOOSE x \in S : Cardinality({y \in S : y < x}) = i - 1]
+Ascending(S) == [i \in 1..Cardinality(S) |-> CHOOSE x \in S : Cardinality({y \in S : y < x}) = i - 1]
 
 \* While the files searched don't change, paging ast_grep with each skip the limit line names shows every match exactly once, up to skip 4294967295
 ExactlyOnceInOrder ==
     /\ Len(shown) <= Cardinality(keys)
-    /\ shown = SubSeq(Sorted(keys), 1, Len(shown))
+    /\ shown = SubSeq(Ascending(keys), 1, Len(shown))
     /\ done /\ ~refused => Len(shown) = Cardinality(keys)
 
 \* Asking a skip again shows the page it showed before.
