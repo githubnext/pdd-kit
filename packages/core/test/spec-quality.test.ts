@@ -182,6 +182,16 @@ test("inside verus!, a block in a loop's condition is the condition, and a type 
     assert.deepEqual(sites(named, "code"), ["2:>->>=", "3:7->8", "3:7->6", "3:>->>=", "6:7->8", "6:7->6", "6:>->>="], "the return type ensures<7>, and the struct literal in the body");
 });
 
+test("inside verus!, an if whose condition is a block is all condition, and a const generic's block is all return type", () => {
+    const sites = (text: string, kind?: "spec" | "code") => mutantsOf(text, mutantLanguage("lib.rs")!, kind).map(mutant => `${mutant.line}:${mutant.original}->${mutant.replacement}`);
+    const condition = "verus! {\nfn w(x: u32) {\n    let mut x = x;\n    while if { x < 3 } { true } else { false } invariant x <= 7, { x = x + 1; }\n}\n}\n";
+    assert.deepEqual(sites(condition, "spec"), ["4:<=-><", "4:7->8", "4:7->6"], "the invariant after the if");
+    assert.deepEqual(sites(condition, "code"), ["4:<-><=", "4:3->4", "4:3->2", "4:true->false", "4:false->true", "4:+->-", "4:1->2", "4:1->0"], "the if, its condition's block, its branches, and the body");
+    const generic = "verus! {\nstruct Answer<const N: usize> {}\nfn f(x: u32) -> Answer<{ 7 }>\n    requires x <= 9,\n{\n    Answer::<7> {}\n}\n}\n";
+    assert.deepEqual(sites(generic, "spec"), ["4:<=-><", "4:9->10", "4:9->8"], "the requires after Answer<{ 7 }>");
+    assert.deepEqual(sites(generic, "code"), ["2:>->>=", "3:7->8", "3:7->6", "3:>->>=", "6:7->8", "6:7->6", "6:>->>="], "the return type with its const generic block, and the body");
+});
+
 test("C and Rust with no spec of their own are all code to every run", () => {
     const files = {
         "plain.c": "int my_requires(int x) { return x > 1 && x < 9; }\n",

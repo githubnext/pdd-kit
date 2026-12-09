@@ -219,8 +219,9 @@ function markVerusItems(text: string, code: readonly boolean[], mark: (from: num
         else if (word === "spec" || word === "proof" || word === "axiom") {
             const item = word === "spec" && text[next] === "(" ? nextCode(text, code, closeOf(text, code, next)) : next;
             const kind = wordAt(text, code, item);
-            if (kind === "fn" || kind === "const") {
-                const body = clauseEnd(text, code, item + kind.length, end);
+            if (kind === "const") stop = statementEnd(text, code, item + kind.length, end);
+            else if (kind === "fn") {
+                const { body } = signatureParts(text, code, item + kind.length, end);
                 stop = text[body] === "{" ? closeOf(text, code, body) : text[body] === ";" ? body + 1 : body;
             }
         } else if (word === "assume_specification" && (text[next] === "<" || text[next] === "[")) stop = statementEnd(text, code, after, end);
@@ -234,14 +235,27 @@ function markVerusItems(text: string, code: readonly boolean[], mark: (from: num
 }
 
 /**
- * Marks the clauses of the function whose `fn` ends at `from`: after its name, generics and parameters, from the first
- * of {@link signatureClauses} to the body's `{` or the `;`. Returns where scanning goes on: the body, or the `;`.
+ * Marks the spec of the function whose `fn` ends at `from` ({@link signatureParts}). Returns where scanning goes on: the
+ * body, or the `;`.
  */
 function signatureSpec(text: string, code: readonly boolean[], mark: (from: number, to: number) => void, from: number, end: number): number {
+    const { spec, body } = signatureParts(text, code, from, end);
+    if (spec !== undefined) mark(spec, body);
+    return body;
+}
+
+/**
+ * The parts of the signature of the function whose `fn` ends at `from`: where its spec starts, the first of
+ * {@link signatureClauses} after its name, generics, parameters, return type and `where` clause; and where its body's
+ * `{` or its `;` is. A `{` inside a type's `<…>` is a const generic's block, as in `-> Answer<{ 7 }>`. The name may be
+ * a `macro_rules!` variable, such as `$name`.
+ */
+function signatureParts(text: string, code: readonly boolean[], from: number, end: number): { spec?: number; body: number } {
     let at = nextCode(text, code, from);
+    if (text[at] === "$") at++;
     at = nextCode(text, code, at + (wordAt(text, code, at)?.length ?? 0));
     if (text[at] === "<") at = nextCode(text, code, angleEnd(text, code, at));
-    if (text[at] !== "(") return at;
+    if (text[at] !== "(") return { body: at };
     let depth = 0;
     let angles = 0;
     for (at = closeOf(text, code, at); at < end; at++) {
@@ -252,23 +266,23 @@ function signatureSpec(text: string, code: readonly boolean[], mark: (from: numb
         if (depth === 0) {
             const word = wordAt(text, code, at);
             if (word !== undefined) {
-                if (signatureClauses.has(word) && angles === 0 && endsType(text, code, at, from)) {
-                    const stop = clauseEnd(text, code, at, end);
-                    mark(at, stop);
-                    return stop;
-                }
+                if (signatureClauses.has(word) && angles === 0 && endsType(text, code, at, from)) return { spec: at, body: clauseEnd(text, code, at, end) };
                 at += word.length - 1;
                 continue;
             }
-            if (char === "{" || char === ";") return at;
+            if (char === "{" && angles > 0) {
+                at = closeOf(text, code, at) - 1;
+                continue;
+            }
+            if (char === "{" || char === ";") return { body: at };
         }
         if (char === "(" || char === "[") depth++;
         else if (char === ")" || char === "]") {
-            if (depth === 0) return at;
+            if (depth === 0) return { body: at };
             depth--;
         }
     }
-    return end;
+    return { body: end };
 }
 
 /**
@@ -292,52 +306,31 @@ function endsType(text: string, code: readonly boolean[], at: number, from: numb
 
 /**
  * Marks the clauses of the loop whose `while`, `for` or `loop` ends at `from`: from the first of {@link loopClauses}
- * that ends its head to the body's `{`. A `while` takes its condition first and a `for` its pattern and iterator, so a
- * clause starts only after a whole operand there, and a `{` where an operand is due is a block in the condition, not the
- * body, as in `while { x < 3 } invariant x <= 7, { … }`. Returns where scanning goes on: the body.
+ * that ends its head to the body's `{`. A `while` takes its condition first and a `for` its pattern and iterator, both
+ * read as {@link scanExpression} reads an expression. Returns where scanning goes on: the body.
  */
 function headSpec(text: string, code: readonly boolean[], mark: (from: number, to: number) => void, loop: string, from: number, end: number): number {
-    let depth = 0;
-    let blocks = 0;
-    let seenIn = loop !== "for";
-    let operand = loop === "loop";
-    for (let at = from; at < end; at++) {
-        const char = text[at]!;
-        if (!code[at]) {
-            if (depth === 0 && (char === "\"" || char === "'")) operand = true;
-            continue;
-        }
-        if (/\s/.test(char)) continue;
-        if (depth === 0) {
-            const word = wordAt(text, code, at);
-            if (word !== undefined) {
-                if (seenIn && operand && loopClauses.has(word)) {
-                    const stop = clauseEnd(text, code, at, end);
-                    mark(at, stop);
-                    return stop;
-                }
-                if (word === "if" || word === "match" || (word === "else" && wordAt(text, code, nextCode(text, code, at + word.length)) !== "if")) blocks++;
-                seenIn ||= word === "in";
-                operand = !["in", "as", "if", "match", "else", "move", "return"].includes(word);
-                at += word.length - 1;
-                continue;
+    let head = from;
+    if (loop === "for") {
+        head = end;
+        for (let at = from, depth = 0; at < end; at++) {
+            if (!code[at]) continue;
+            const char = text[at]!;
+            if (depth === 0 && wordAt(text, code, at) === "in") {
+                head = at + 2;
+                break;
             }
-            if (char === "{" && (blocks > 0 || !operand)) {
-                if (blocks > 0) blocks--;
-                at = closeOf(text, code, at) - 1;
-                operand = true;
-                continue;
-            }
-            if (char === "{" || char === ";") return at;
-            if (char !== "(" && char !== "[" && char !== ")" && char !== "]" && char !== "?") operand = false;
-        }
-        if (char === "(" || char === "[" || char === "{") depth++;
-        else if (char === ")" || char === "]" || char === "}") {
-            if (depth === 0) return at;
-            if (--depth === 0) operand = true;
+            if (depth === 0 && char === ";") return at;
+            if (char === "(" || char === "[" || char === "{") depth++;
+            else if ((char === ")" || char === "]" || char === "}") && --depth < 0) return at;
         }
     }
-    return end;
+    const stop = scanExpression(text, code, head, end, loop !== "loop", word => loopClauses.has(word));
+    const word = wordAt(text, code, stop);
+    if (word === undefined || !loopClauses.has(word)) return stop;
+    const body = clauseEnd(text, code, stop, end);
+    mark(stop, body);
+    return body;
 }
 
 /** Whether the code before `at`, past white space and comments back to `from`, ends with `token`: a `.` or `::` makes the word at `at` a field, a method or a path's part, never a keyword. */
@@ -391,12 +384,17 @@ function closureSpec(text: string, code: readonly boolean[], mark: (from: number
     }
     let next = nextCode(text, code, close + 1);
     if (text.startsWith("->", next)) {
+        const from = next;
         let depth = 0;
+        let angles = 0;
         for (next += 2; next < end; next++) {
             if (!code[next]) continue;
             const char = text[next]!;
-            if (depth === 0 && (char === "{" || closureClauses.has(wordAt(text, code, next) ?? ""))) break;
-            if (char === "(" || char === "[") depth++;
+            if (char === "<") angles++;
+            else if (char === ">" && angles > 0 && text[next - 1] !== "-" && text[next - 1] !== "=") angles--;
+            if (depth === 0 && angles === 0 && (char === "{" || (closureClauses.has(wordAt(text, code, next) ?? "") && endsType(text, code, next, from)))) break;
+            if (char === "{" && angles > 0) next = closeOf(text, code, next) - 1;
+            else if (char === "(" || char === "[") depth++;
             else if (char === ")" || char === "]") depth--;
         }
     }
@@ -418,36 +416,51 @@ function angleEnd(text: string, code: readonly boolean[], open: number): number 
     return text.length;
 }
 
+/** Where a Verus clause that starts at `from` ends: as {@link scanExpression} reads the clause's expressions. */
+const clauseEnd = (text: string, code: readonly boolean[], from: number, end: number) => scanExpression(text, code, from, end, true);
+
 /**
- * Where a Verus clause that starts at `from` ends: at the `{` that opens the function's or the loop's body, at a `;`, or
- * at a bracket that closes what holds it. A block that an `if`, `else`, `match` or `atomically` in the clause opens is
- * part of it.
+ * Scans an expression from `from` as Rust reads a condition or a Verus clause, where a `{` ends it: a `{` where an
+ * operand is due is a block in it, and so is the block that an `if`, `else`, `match` or `atomically` in it waits for, as
+ * in `while if { x < 3 } { true } else { false } invariant …`. After a clause's keyword or a `,` between its
+ * expressions, a `{` is the body, as Verus reads it. Returns the offset of the first other `{`, of a `;`, of a bracket
+ * that closes what holds the expression, or of the first word that `stop` accepts after a whole operand while nothing
+ * waits for its block. `due` says whether an operand is due at `from`.
  */
-function clauseEnd(text: string, code: readonly boolean[], from: number, end: number): number {
+function scanExpression(text: string, code: readonly boolean[], from: number, end: number, due: boolean, stop?: (word: string) => boolean): number {
     let depth = 0;
-    let blocks = 0;
+    let operand = !due;
+    const waiting: string[] = [];
     for (let at = from; at < end; at++) {
-        if (!code[at]) continue;
         const char = text[at]!;
-        if (depth === 0) {
-            const word = wordAt(text, code, at);
-            if (word !== undefined) {
-                if (["if", "match", "atomically"].includes(word) || (word === "else" && wordAt(text, code, nextCode(text, code, at + word.length)) !== "if")) blocks++;
-                at += word.length - 1;
-                continue;
-            }
-            if (char === ";" || (char === "{" && blocks === 0)) return at;
-            if (char === "{") {
-                blocks--;
-                at = closeOf(text, code, at) - 1;
-                continue;
-            }
+        if (!code[at]) {
+            if (depth === 0 && (char === "\"" || char === "'")) operand = true;
+            continue;
         }
-        if (char === "(" || char === "[" || char === "{") depth++;
-        else if (char === ")" || char === "]" || char === "}") {
-            if (depth === 0) return at;
-            depth--;
+        if (/\s/.test(char)) continue;
+        if (depth > 0) {
+            if (char === "(" || char === "[" || char === "{") depth++;
+            else if ((char === ")" || char === "]" || char === "}") && --depth === 0) operand = true;
+            continue;
         }
+        const word = wordAt(text, code, at);
+        if (word !== undefined) {
+            if (operand && waiting.length === 0 && stop?.(word)) return at;
+            if (word === "if" || word === "match" || word === "atomically") waiting.push(word);
+            operand = !["if", "match", "atomically", "else", "in", "as", "move", "return"].includes(word);
+            at += word.length - 1;
+            continue;
+        }
+        if (char === "{" && (!operand || waiting.length > 0)) {
+            if (operand) waiting.pop();
+            at = closeOf(text, code, at) - 1;
+            operand = true;
+            continue;
+        }
+        if (char === "{" || char === ";" || char === ")" || char === "]" || char === "}") return at;
+        if (char === "(" || char === "[") depth++;
+        else if (char === ",") operand = true;
+        else if (char !== "?") operand = false;
     }
     return end;
 }
