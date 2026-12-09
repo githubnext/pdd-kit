@@ -114,7 +114,7 @@ test("setup pins pal-csharp and its F*, builds both from the pinned commit, and 
     const script = palcsInstall.argv[2]!;
     assert.ok(script.includes(`git -C "$d" checkout --quiet --detach ${palcsPin.version}`), "pal-csharp at its pinned commit");
     assert.match(script, /make -C "\$d" tools/);
-    assert.match(script, /dotnet build "\$d\/Pal\.slnx"/);
+    assert.match(script, /\nMSBUILDDISABLENODEREUSE=1 DOTNET_CLI_TELEMETRY_OPTOUT=1 dotnet build "\$d\/Pal\.slnx" -nodeReuse:false -p:UseSharedCompilation=false\n/, "with no MSBuild node or compiler server left running, which would keep the install's lock");
     assert.match(script, /make -C "\$d" lib/);
     assert.match(script, /GIT_CONFIG_GLOBAL=\/dev\/null GIT_CONFIG_NOSYSTEM=1/, "F*'s merge commit is made without the user's git configuration, so it has the pinned hash");
     assert.equal(csharp.setup.ready, palcsSmoke);

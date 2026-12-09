@@ -74,7 +74,8 @@ export const palcsInstall: Command = {
         // change its hash.
         // FSTAR_OPAM_DEPS=1 has pal-csharp's script install F*'s own opam dependencies (memtrace and the rest) first.
         'FSTAR_OPAM_DEPS=1 OPAMCONFIRMLEVEL=unsafe-yes GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 make -C "$d" tools',
-        'dotnet build "$d/Pal.slnx"',
+        // No MSBuild node or compiler server outlives the build: one would keep the install's lock while it ran.
+        'MSBUILDDISABLENODEREUSE=1 DOTNET_CLI_TELEMETRY_OPTOUT=1 dotnet build "$d/Pal.slnx" -nodeReuse:false -p:UseSharedCompilation=false',
         'make -C "$d" lib',
     ].join("\n")],
 };

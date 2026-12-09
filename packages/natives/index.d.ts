@@ -120,6 +120,24 @@ export declare function containedRead(folder: number, parts: Array<string>): str
  */
 export declare function containedWriteNew(folder: number, parts: Array<string>, text: string): boolean
 
+/**
+ * Puts process `pid`, a command an install started and holds at its start, in the install's job `id`, on Windows;
+ * nothing elsewhere. Throws when it can't, so the command is never let start outside it.
+ */
+export declare function installJobAssign(id: number, pid: number): void
+
+/** Closes the install's job `id` on Windows, killing every process still in it; nothing elsewhere. */
+export declare function installJobClose(id: number): void
+
+/** Makes the job object an install's commands run in, on Windows; 0 elsewhere, where none is needed. */
+export declare function installJobCreate(): number
+
+/**
+ * Takes the exclusive lock on the file Node's descriptor `fd` names, without waiting: whether it took it. False when
+ * another open file of it holds the lock.
+ */
+export declare function installLockTry(fd: number): boolean
+
 /** Why an edit left its file as it was: the file can't be written, though it reads. */
 export interface WriteRefusal {
   /** The system's error code as Node names it: `EACCES`, `EPERM` or `EROFS`. */
