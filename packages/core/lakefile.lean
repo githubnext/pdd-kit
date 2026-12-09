@@ -111,4 +111,4 @@ lean_lib LedgerRules where
 -- src/backends/lean-kit/audit-rules.ts and its tests
 lean_lib AuditRules where
   srcDir := "src/backends/lean-kit"
-  roots := #[`«audit-rules.types», `«audit-rules.def», `«audit-rules.test.types», `«audit-rules.test.def»]
+  roots := #[`«audit-rules.types», `«audit-rules.def», `«audit-rules.proof», `«audit-rules.test.types», `«audit-rules.test.def», `«audit-rules.test.proof»]
