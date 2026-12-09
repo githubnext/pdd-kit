@@ -194,6 +194,34 @@ test("a checked Lean zip without one toolchain folder holding bin/lean installs 
   }
 });
 
+test("an install that loses the race for the toolchain folder takes out only its own unpacked folder, never one already there", { skip: skipWithoutZip }, async () => {
+  const root = await mkdtemp(join(tmpdir(), "pdd-kit-lean-"));
+  try {
+    const { folder, sha256 } = await fakeLeanRelease(root);
+    const elanHome = join(root, "elan-home");
+    const toolchain = join(elanHome, "toolchains", "leanprover--lean4---v4.34.0");
+    const env = { PATH: "/usr/bin:/bin", HOME: root, ELAN_HOME: elanHome };
+    const place = '[ -e "$dest" ] || command -p mv "$1" "$dest"';
+    assert.ok(leanScript(folder, sha256).includes(place));
+    // Another install makes the folder, holding a folder of the same name as the run's, before the run's look: the run
+    // moves nothing, and that folder stays.
+    const before = leanScript(folder, sha256).replace(place, `command -p mkdir -p "$dest/\${1##*/}"\ncommand -p touch "$dest/\${1##*/}/kept" "$dest/winner"\n${place}`);
+    await run("sh", ["-c", before], { env });
+    assert.deepEqual((await readdir(toolchain)).sort(), ["lean-4.34.0-test", "winner"]);
+    assert.equal(await exists(join(toolchain, "lean-4.34.0-test", "kept")), true, "a folder the run didn't unpack is left as it is");
+    assert.deepEqual(await readdir(join(elanHome, "toolchains")), ["leanprover--lean4---v4.34.0"], "the run's work folder is gone");
+    await rm(toolchain, { recursive: true });
+    // Another install makes it between the run's look and its mv: mv puts the run's folder inside it, and the run takes
+    // that one out again, by the device and inode it recorded.
+    const between = leanScript(folder, sha256).replace(place, '[ -e "$dest" ] || { command -p mkdir "$dest"; command -p touch "$dest/winner"; command -p mv "$1" "$dest"; }');
+    await run("sh", ["-c", between], { env });
+    assert.deepEqual(await readdir(toolchain), ["winner"], "the winner's folder is as it made it");
+    assert.deepEqual(await readdir(join(elanHome, "toolchains")), ["leanprover--lean4---v4.34.0"]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 /** A Lake package folder whose lean-toolchain says `named`, with a fake `lake` on PATH that records how it ran. */
 async function guardedPackage(root: string, named: string | undefined): Promise<{ pkg: string; bin: string; ran: string }> {
   const pkg = join(root, "pkg");
@@ -202,7 +230,7 @@ async function guardedPackage(root: string, named: string | undefined): Promise<
   await mkdir(pkg, { recursive: true });
   await mkdir(bin, { recursive: true });
   if (named !== undefined) await writeFile(join(pkg, "lean-toolchain"), named);
-  await writeFile(join(bin, "lake"), `#!/bin/sh\nprintf '%s\\n' "$ELAN_TOOLCHAIN" > '${ran}'\n`);
+  await writeFile(join(bin, "lake"), `#!/bin/sh\nprintf '%s\\n' "$ELAN_TOOLCHAIN" "$ELAN_HOME" > '${ran}'\n`);
   await chmod(join(bin, "lake"), 0o755);
   return { pkg, bin, ran };
 }
@@ -217,7 +245,7 @@ test("a build runs lake only through the installed pinned toolchain, with ELAN_T
     await mkdir(join(elanHome, "toolchains", "leanprover--lean4---v4.34.0", "bin"), { recursive: true });
     await writeFile(join(elanHome, "toolchains", "leanprover--lean4---v4.34.0", "bin", "lean"), "");
     await run("sh", ["-c", guardedBuild, "guard", pkg], { env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root, ELAN_HOME: elanHome, ELAN_TOOLCHAIN: "leanprover/lean4:v4.30.0" } });
-    assert.equal(await readFile(ran, "utf8"), "leanprover/lean4:v4.34.0\n", "a lean-toolchain with a Windows line ending is the pinned one, and an ELAN_TOOLCHAIN set before is replaced");
+    assert.equal(await readFile(ran, "utf8"), `leanprover/lean4:v4.34.0\n${elanHome}\n`, "a lean-toolchain with a Windows line ending is the pinned one, and an ELAN_TOOLCHAIN set before is replaced");
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -229,11 +257,24 @@ test("a Lake package whose lean-toolchain names another toolchain, or none, stop
     const elanHome = join(root, "elan-home");
     await mkdir(join(elanHome, "toolchains", "leanprover--lean4---v4.34.0", "bin"), { recursive: true });
     await writeFile(join(elanHome, "toolchains", "leanprover--lean4---v4.34.0", "bin", "lean"), "");
-    for (const [named, says] of [["leanprover/lean4:v4.30.0\n", "leanprover/lean4:v4.30.0"], ["leanprover/lean4:4.34.0\n", "leanprover/lean4:4.34.0"], [undefined, "no toolchain"]] as const) {
-      const { pkg, bin, ran } = await guardedPackage(join(root, String(says).replace(/\W/g, "-")), named);
+    const other = "names leanprover/lean4:v4.30.0, not leanprover/lean4:v4.34.0";
+    const unnamed = "doesn't name leanprover/lean4:v4.34.0";
+    // A repository's text is printed only when it is a toolchain name, and its folder without control characters, so it
+    // can't start a line of its own, such as a GitHub Actions command, in a CI log.
+    const cases: [string, string | undefined, string][] = [
+      ["other", "leanprover/lean4:v4.30.0\n", other],
+      ["bare", "leanprover/lean4:4.34.0\n", unnamed],
+      ["none", undefined, unnamed],
+      ["second-line", "leanprover/lean4:v4.30.0\n::error::second line\n", other],
+      ["carriage-return", "leanprover/lean4:v4.30.0\r::error::same line\n", unnamed],
+      ["escaped-newline", "leanprover/lean4:v4.30.0\\n::error::escaped %0A\n", unnamed],
+      ["folder\n::error::named", "leanprover/lean4:v4.30.0\n", other],
+    ];
+    for (const [folder, named, says] of cases) {
+      const { pkg, bin, ran } = await guardedPackage(join(root, folder), named);
       const failed = await run("sh", ["-c", guardedBuild, "guard", pkg], { env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root, ELAN_HOME: elanHome } }).then(() => undefined, (error: { code: number; stderr: string }) => error);
-      assert.equal(failed?.code, 1, says);
-      assert.equal(failed!.stderr.trim(), `${pkg}/lean-toolchain names ${says}, not leanprover/lean4:v4.34.0, the toolchain PDD Kit pins and checks, so elan didn't run and downloaded nothing: name leanprover/lean4:v4.34.0 there`);
+      assert.equal(failed?.code, 1, folder);
+      assert.equal(failed!.stderr, `${pkg.replace(/\n/g, "")}/lean-toolchain ${says}, the toolchain PDD Kit pins and checks, so elan didn't run and downloaded nothing: name leanprover/lean4:v4.34.0 there\n`, folder);
       assert.equal(await exists(ran), false, "lake never ran");
     }
     const { pkg, bin, ran } = await guardedPackage(join(root, "missing"), "leanprover/lean4:v4.34.0\n");
@@ -246,7 +287,40 @@ test("a Lake package whose lean-toolchain names another toolchain, or none, stop
   }
 });
 
-test("pdd-kit's own Lean runs get the same answer: ELAN_TOOLCHAIN naming the pinned toolchain, or why not", async () => {
+test("a build runs only with an absolute elan home, the one it checked, and hands lake that home: an ELAN_HOME set but empty or relative stops it", { skip: skipWithoutShell }, async () => {
+  const root = await mkdtemp(join(tmpdir(), "pdd-kit-lean-home-"));
+  try {
+    // The pinned toolchain under root/elan-home and under root/.elan: a relative ELAN_HOME of elan-home names the first
+    // from root, where the build starts, and nothing from the package, where lake runs and elan would read it.
+    for (const home of ["elan-home", ".elan"]) {
+      await mkdir(join(root, home, "toolchains", "leanprover--lean4---v4.34.0", "bin"), { recursive: true });
+      await writeFile(join(root, home, "toolchains", "leanprover--lean4---v4.34.0", "bin", "lean"), "");
+    }
+    const { pkg, bin, ran } = await guardedPackage(root, "leanprover/lean4:v4.34.0\n");
+    const build = (env: Record<string, string>) => run("sh", ["-c", guardedBuild, "guard", pkg], { cwd: root, env: { PATH: `${bin}:/usr/bin:/bin`, ...env } }).then(() => undefined, (error: { code: number; stderr: string }) => error);
+    const refused: [Record<string, string>, string][] = [
+      [{ HOME: root, ELAN_HOME: "" }, "ELAN_HOME is set but empty, which elan reads as the folder each command runs in"],
+      [{ HOME: root, ELAN_HOME: "elan-home" }, "ELAN_HOME isn't an absolute path, and elan reads a relative one from the folder each command runs in"],
+      [{ HOME: root, ELAN_HOME: `${join(root, "elan-home")}\n::error::x` }, "ELAN_HOME holds a control character"],
+      [{ HOME: "" }, "ELAN_HOME isn't set and HOME isn't an absolute path"],
+      [{ HOME: "home" }, "ELAN_HOME isn't set and HOME isn't an absolute path"],
+    ];
+    for (const [env, says] of refused) {
+      const failed = await build(env);
+      assert.equal(failed?.code, 1, JSON.stringify(env));
+      assert.equal(failed!.stderr, `${says}, so elan didn't run and downloaded nothing: set ELAN_HOME to an absolute path\n`);
+      assert.equal(await exists(ran), false, "lake never ran");
+    }
+    assert.equal(await build({ HOME: root, ELAN_HOME: join(root, "elan-home") }), undefined);
+    assert.equal(await readFile(ran, "utf8"), `leanprover/lean4:v4.34.0\n${join(root, "elan-home")}\n`, "an absolute ELAN_HOME is the one lake gets");
+    assert.equal(await build({ HOME: root }), undefined);
+    assert.equal(await readFile(ran, "utf8"), `leanprover/lean4:v4.34.0\n${join(root, ".elan")}\n`, "with none, lake gets HOME's .elan, the one checked, as ELAN_HOME");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("pdd-kit's own Lean runs get the same answer: ELAN_HOME and ELAN_TOOLCHAIN naming the home checked and the pinned toolchain, or why not", async () => {
   const root = await mkdtemp(join(tmpdir(), "pdd-kit-lean-guard-"));
   try {
     const elanHome = join(root, "elan-home");
@@ -254,12 +328,21 @@ test("pdd-kit's own Lean runs get the same answer: ELAN_TOOLCHAIN naming the pin
     await writeFile(join(elanHome, "toolchains", "leanprover--lean4---v4.34.0", "bin", "lean"), "");
     await writeFile(join(root, "lean-toolchain"), "leanprover/lean4:v4.34.0\n");
     const ok = await pinnedLeanEnvironment(root, { ELAN_HOME: elanHome, ELAN_TOOLCHAIN: "other" });
-    assert.ok("env" in ok && ok.env.ELAN_TOOLCHAIN === "leanprover/lean4:v4.34.0");
+    assert.ok("env" in ok && ok.env.ELAN_TOOLCHAIN === "leanprover/lean4:v4.34.0" && ok.env.ELAN_HOME === elanHome);
+    const fromHome = await pinnedLeanEnvironment(root, { HOME: root });
+    assert.ok("problem" in fromHome && fromHome.problem.includes(join(root, ".elan", "toolchains")), "with no ELAN_HOME, HOME's .elan");
     const missing = await pinnedLeanEnvironment(root, { ELAN_HOME: join(root, "empty") });
     assert.ok("problem" in missing && missing.problem.startsWith("Lean 4.34.0 isn't where elan finds it"));
+    for (const [env, says] of [[{ ELAN_HOME: "" }, "ELAN_HOME is set but empty"], [{ ELAN_HOME: "elan-home" }, "ELAN_HOME isn't an absolute path"], [{ ELAN_HOME: `${elanHome}\n` }, "ELAN_HOME holds a control character"], [{ HOME: "home" }, "ELAN_HOME isn't set and HOME isn't an absolute path"]] as const) {
+      const refused = await pinnedLeanEnvironment(root, env);
+      assert.ok("problem" in refused && refused.problem.startsWith(says), JSON.stringify(env));
+    }
     await writeFile(join(root, "lean-toolchain"), "leanprover/lean4:v4.30.0\n");
     const other = await pinnedLeanEnvironment(root, { ELAN_HOME: elanHome });
     assert.ok("problem" in other && other.problem.includes("names leanprover/lean4:v4.30.0, not leanprover/lean4:v4.34.0"));
+    await writeFile(join(root, "lean-toolchain"), "leanprover/lean4:v4.30.0\r::error::x\n");
+    const hostile = await pinnedLeanEnvironment(root, { ELAN_HOME: elanHome });
+    assert.ok("problem" in hostile && hostile.problem.includes("doesn't name leanprover/lean4:v4.34.0") && !hostile.problem.includes("::error::"), "a lean-toolchain that isn't a toolchain name isn't printed");
   } finally {
     await rm(root, { recursive: true, force: true });
   }
