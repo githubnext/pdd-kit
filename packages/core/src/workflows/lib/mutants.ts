@@ -55,18 +55,29 @@ export const codeMask = (text: string, language: MutantLanguage): boolean[] => m
 /**
  * The offsets of `text` that are code, as {@link codeMask} gives them, and those that are a spec written into the code's
  * own file: a LemmaScript `//@` line, from its `//@` to its end; a pal-csharp spec attribute's string, quotes included;
- * a PAL annotation macro's call ({@link markPal}); and Verus's spec ({@link markVerus}).
+ * a PAL annotation macro's call ({@link markPal}); and Verus's spec ({@link markVerus}). Rust and C are read by their
+ * own lexers ({@link rustCode}, {@link cCode}), so a spec written as an example in a comment or a string is no spec.
  */
 function masks(text: string, language: MutantLanguage): { code: boolean[]; spec: boolean[] } {
-    const mask = new Array<boolean>(text.length).fill(true);
     const spec = new Array<boolean>(text.length).fill(false);
-    const hide = (from: number, to: number) => { for (let at = from; at < to && at < text.length; at++) mask[at] = false; };
     const mark = (from: number, to: number) => { for (let at = from; at < to && at < text.length; at++) spec[at] = true; };
+    if (language === "rust") {
+        const code = rustCode(text);
+        markVerus(text, code, mark);
+        return { code, spec };
+    }
+    if (language === "c") {
+        const code = cCode(text);
+        markPal(text, code, mark);
+        return { code, spec };
+    }
+    const mask = new Array<boolean>(text.length).fill(true);
+    const hide = (from: number, to: number) => { for (let at = from; at < to && at < text.length; at++) mask[at] = false; };
     const lineComment = language === "lean" ? "--" : language === "tla" ? "\\*" : language === "python" ? "#" : "//";
-    const cLike = language === "c-like" || language === "typescript" || language === "csharp" || language === "c" || language === "rust";
+    const cLike = language === "c-like" || language === "typescript" || language === "csharp";
     const blockOpen = language === "lean" ? "/-" : language === "tla" || language === "fstar" ? "(*" : cLike ? "/*" : undefined;
     const blockClose = language === "lean" ? "-/" : language === "tla" || language === "fstar" ? "*)" : "*/";
-    const nests = language === "lean" || language === "tla" || language === "fstar" || language === "rust";
+    const nests = language === "lean" || language === "tla" || language === "fstar";
     let at = 0;
     let specStringEnd = -1;
     while (at < text.length) {
@@ -83,9 +94,7 @@ function masks(text: string, language: MutantLanguage): { code: boolean[]; spec:
             continue;
         }
         if (text.startsWith(lineComment, at)) {
-            let end = text.indexOf("\n", at);
-            // C splices a line that ends in a backslash onto the next one, so the comment goes on there.
-            while (language === "c" && end !== -1 && /\\\r?$/.test(text.slice(at, end))) end = text.indexOf("\n", end + 1);
+            const end = text.indexOf("\n", at);
             const stop = end === -1 ? text.length : end;
             hide(at, stop);
             at = stop;
@@ -111,21 +120,11 @@ function masks(text: string, language: MutantLanguage): { code: boolean[]; spec:
             at = stop;
             continue;
         }
-        const raw = language === "rust" && !isWordChar(text[at - 1]) ? /^[bc]?r(#*)"/.exec(text.slice(at, at + 260)) : null;
-        if (raw) {
-            const end = text.indexOf(`"${raw[1]}`, at + raw[0].length);
-            const stop = end === -1 ? text.length : end + 1 + raw[1]!.length;
-            hide(at, stop);
-            at = stop;
-            continue;
-        }
         const char = text[at]!;
         const quoted = char === "\"" || (char === "`" && cLike) || (char === "'" && (language === "python" || isCharLiteral(text, at)));
         if (quoted) {
-            // A Rust string, like a template literal, may run over several lines.
-            const lines = char === "`" || (char === "\"" && language === "rust");
             let scan = at + 1;
-            while (scan < text.length && text[scan] !== char && !(!lines && text[scan] === "\n")) scan += text[scan] === "\\" ? 2 : 1;
+            while (scan < text.length && text[scan] !== char && !(char !== "`" && text[scan] === "\n")) scan += text[scan] === "\\" ? 2 : 1;
             if (char === "\"" && language === "csharp" && specAttribute.test(text.slice(Math.max(0, at - 60), at))) {
                 mark(at, scan + 1);
                 hide(at, at + 1);
@@ -139,9 +138,103 @@ function masks(text: string, language: MutantLanguage): { code: boolean[]; spec:
         }
         at++;
     }
-    if (language === "c") markPal(text, mask, mark);
-    if (language === "rust") markVerus(text, mask, mark);
     return { code: mask, spec };
+}
+
+/**
+ * Marks each offset of a Rust file that is code, by the rules of Rust's lexer: not a line or doc comment, a block
+ * comment (they nest, and one left open runs to the end), a string or a byte or C string (escapes, and lines, run
+ * on), a raw string (`r"…"`, `br#"…"#`, `cr##"…"##`, which ends only at its own `"` and hashes), or a char or byte
+ * literal. A `'` opens a char literal only before an escape, or before one character and a `'`; otherwise it begins a
+ * lifetime or a label, as in `&'a T` or `'outer: loop`.
+ */
+function rustCode(text: string): boolean[] {
+    const code = new Array<boolean>(text.length).fill(true);
+    const hide = (from: number, to: number) => { for (let at = from; at < to && at < text.length; at++) code[at] = false; };
+    let at = 0;
+    while (at < text.length) {
+        let stop: number | undefined;
+        const raw = isWordChar(text[at - 1]) ? null : /^[bc]?r(#*)"/.exec(text.slice(at, at + 260));
+        if (text.startsWith("//", at)) {
+            const end = text.indexOf("\n", at);
+            stop = end === -1 ? text.length : end;
+        } else if (text.startsWith("/*", at)) {
+            let depth = 0;
+            for (stop = at; stop < text.length; stop++) {
+                if (text.startsWith("/*", stop)) depth++, stop++;
+                else if (text.startsWith("*/", stop) && --depth === 0) {
+                    stop += 2;
+                    break;
+                } else if (text.startsWith("*/", stop)) stop++;
+            }
+        } else if (raw) {
+            const end = text.indexOf(`"${raw[1]}`, at + raw[0].length);
+            stop = end === -1 ? text.length : end + 1 + raw[1]!.length;
+        } else if (text[at] === "\"") stop = quotedEnd(text, at, true);
+        else if (text[at] === "'") {
+            const escape = text[at + 1] === "\\";
+            const width = escape ? 0 : (text.codePointAt(at + 1) ?? 0) > 0xffff ? 2 : 1;
+            if (escape) stop = quotedEnd(text, at, false);
+            else if (text[at + 1 + width] === "'" && text[at + 1] !== "\n") stop = at + 2 + width;
+        }
+        if (stop === undefined) {
+            at++;
+            continue;
+        }
+        hide(at, stop);
+        at = Math.max(stop, at + 1);
+    }
+    return code;
+}
+
+/**
+ * Marks each offset of a C file that is code, by the rules of C's translation phases: each line that ends in a
+ * backslash is first joined to the next, so a splice can fall inside the pair of characters that opens or closes a
+ * comment, and a `//` comment can go on over it. Then what isn't code is a `//` comment, a block comment (they don't
+ * nest), or a string or char literal, whose escapes run on and which ends at its line's end at the latest.
+ */
+function cCode(text: string): boolean[] {
+    const code = new Array<boolean>(text.length).fill(true);
+    const offsets: number[] = [];
+    for (let at = 0; at < text.length; at++) {
+        if (text[at] === "\\" && text[at + 1] === "\n") at++;
+        else if (text[at] === "\\" && text[at + 1] === "\r" && text[at + 2] === "\n") at += 2;
+        else offsets.push(at);
+    }
+    const char = (index: number) => (index < offsets.length ? text[offsets[index]!] : undefined);
+    const hide = (from: number, to: number) => {
+        const end = to < offsets.length ? offsets[to]! : text.length;
+        for (let at = offsets[from]!; at < end; at++) code[at] = false;
+    };
+    let index = 0;
+    while (index < offsets.length) {
+        let stop: number | undefined;
+        if (char(index) === "/" && char(index + 1) === "/") {
+            for (stop = index; stop < offsets.length && char(stop) !== "\n"; ) stop++;
+        } else if (char(index) === "/" && char(index + 1) === "*") {
+            for (stop = index + 2; stop < offsets.length && !(char(stop) === "*" && char(stop + 1) === "/"); ) stop++;
+            stop = Math.min(stop + 2, offsets.length);
+        } else if (char(index) === "\"" || char(index) === "'") {
+            const quote = char(index);
+            for (stop = index + 1; stop < offsets.length && char(stop) !== quote && char(stop) !== "\n"; ) stop += char(stop) === "\\" ? 2 : 1;
+            stop = Math.min(stop + 1, offsets.length);
+        }
+        if (stop === undefined) {
+            index++;
+            continue;
+        }
+        hide(index, stop);
+        index = stop;
+    }
+    return code;
+}
+
+/** The offset just past the string or the escaped char literal that opens at `at`; with `lines`, it may run over lines. */
+function quotedEnd(text: string, at: number, lines: boolean): number {
+    const quote = text[at]!;
+    let scan = at + 1;
+    while (scan < text.length && text[scan] !== quote && (lines || text[scan] !== "\n")) scan += text[scan] === "\\" ? 2 : 1;
+    return Math.min(scan + 1, text.length);
 }
 
 /**

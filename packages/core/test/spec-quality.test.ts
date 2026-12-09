@@ -237,6 +237,43 @@ test("spec written as an example in a comment or a string is no spec: nested Rus
     }
 });
 
+test("Rust's and C's own lexers keep each comment, string and char literal of a corpus the pinned rustc, Verus and Clang accept out of the mutants", () => {
+    const real = (line: number) => [`${line}:>->>=`, `${line}:2->3`, `${line}:2->1`];
+    // Each file, its mutants, and for a file with spec of its own, its spec run's.
+    const corpus: Array<[string, string[], string[]?]> = [
+        ["rust/line-comment.rs", real(2)],
+        ["rust/doc-comment.rs", real(2)],
+        ["rust/inner-doc-comment.rs", real(2)],
+        ["rust/nested-comment.rs", real(2)],
+        ["rust/multiline-comment.rs", real(4)],
+        ["rust/escaped-quote.rs", real(2)],
+        ["rust/multiline-string.rs", real(3)],
+        ["rust/string-continuation.rs", real(3)],
+        ["rust/raw-strings.rs", real(4)],
+        ["rust/byte-and-c-strings.rs", real(4)],
+        ["rust/char-literals.rs", real(7)],
+        ["rust/lifetimes-and-labels.rs", ["1:0->1", ...real(2)]],
+        ["rust/raw-identifier.rs", ["1:+->-", "1:1->2", "1:1->0", ...real(2)]],
+        ["rust/verus-example.rs", ["1:*->+", "4:<-><=", "4:5->6", "4:5->4", ...real(4)], ["4:<-><=", "4:5->6", "4:5->4"]],
+        ["c/line-comment.c", real(2)],
+        ["c/spliced-line-comment.c", real(3)],
+        ["c/spliced-comment-opener.c", real(3)],
+        ["c/spliced-comment-closer.c", real(3)],
+        ["c/multiline-comment.c", real(4)],
+        ["c/escaped-string.c", ["1:*->+", ...real(2)]],
+        ["c/spliced-string.c", ["1:*->+", ...real(3)]],
+        ["c/char-constants.c", real(5)],
+        ["c/pal-example.c", ["3:<-><=", "3:5->6", "3:5->4", ...real(3)], ["3:<-><=", "3:5->6", "3:5->4"]],
+    ];
+    for (const [file, all, spec] of corpus) {
+        const text = readFileSync(join(import.meta.dirname, "fixtures", "mutants", "lexer", file), "utf8");
+        const sites = (kind?: "spec" | "code") => mutantsOf(text, mutantLanguage(file)!, kind).map(mutant => `${mutant.line}:${mutant.original}->${mutant.replacement}`);
+        assert.deepEqual(sites(), all, `${file}: its mutants`);
+        assert.deepEqual(sites("spec"), spec ?? all, `${file}: a spec run's`);
+        assert.deepEqual(sites("code"), spec === undefined ? all : all.filter(site => !spec.includes(site)), `${file}: a code run's`);
+    }
+});
+
 test("C and Rust with no spec of their own are all code to every run", () => {
     const files = {
         "plain.c": "int my_requires(int x) { return x > 1 && x < 9; }\n",
