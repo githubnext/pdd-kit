@@ -45,3 +45,8 @@ lean_lib McpProtocolRules where
 lean_lib AstGrepPaging where
   srcDir := "src/tools"
   roots := #[`«ast-grep-paging.types», `«ast-grep-paging.def», `«ast-grep-paging.proof», `«ast-grep-paging.test.types», `«ast-grep-paging.test.def», `«ast-grep-paging.test.proof»]
+
+-- src/backends/path-folders.ts and its tests
+lean_lib PathFolders where
+  srcDir := "src/backends"
+  roots := #[`«path-folders.types», `«path-folders.def», `«path-folders.spec», `«path-folders.proof», `«path-folders.test.def»]
