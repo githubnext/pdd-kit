@@ -201,7 +201,7 @@ export function backendProblems(backends: BackendFacts[], at: number, unitSource
 export function registryFaults(backends: BackendFacts[], unitSource: string): string[] {
   // The registry check passes only when ids are unique, each place a layout names starts with its root (models/<id>/ for a model backend), and each claimed language is a key no other backend claims
   //@ ensures \result.length === 0 <==> forall(i: nat, i < backends.length ==> forall(j: nat, j < i ==> backends[j].id !== backends[i].id) && (backends[i].inPlace ==> backends[i].spec === unitSource && forall(p: nat, p < backends[i].places.length ==> beginsWith(backends[i].places[p], backends[i].root))) && (!backends[i].inPlace ==> backends[i].root === backends[i].modelRoot && beginsWith(backends[i].spec, backends[i].modelRoot + "/") && forall(p: nat, p < backends[i].places.length ==> beginsWith(backends[i].places[p], backends[i].modelRoot + "/"))) && forall(c: nat, c < backends[i].claims.length ==> backends[i].claims[c].normalizes && backends[i].claims[c].key === backends[i].claims[c].name && forall(j: nat, j < i ==> forall(d: nat, d < backends[j].claims.length ==> backends[j].claims[d].name !== backends[i].claims[c].name))))
-  // The registry check reports each place an in-place backend's layout names that doesn't start with its root, and each place a model backend's layout names that doesn't start with models/<id>/
+  // The registry check reports each entry of an in-place backend's places list that doesn't start with its root, and each entry of a model backend's places list that doesn't start with models/<id>/
   //@ ensures forall(i: nat, i < backends.length && backends[i].inPlace ==> forall(p: nat, p < backends[i].places.length && !beginsWith(backends[i].places[p], backends[i].root) ==> exists(k: nat, k < \result.length && \result[k] === backends[i].id + " puts " + backends[i].places[p] + " outside the unit's own " + backends[i].root)))
   //@ ensures forall(i: nat, i < backends.length && !backends[i].inPlace ==> forall(p: nat, p < backends[i].places.length && !beginsWith(backends[i].places[p], backends[i].modelRoot + "/") ==> exists(k: nat, k < \result.length && \result[k] === backends[i].id + " puts " + backends[i].places[p] + " outside " + backends[i].modelRoot)))
   //@ type i nat
@@ -294,7 +294,7 @@ export function skillProblems(skills: SkillFacts[]): string[] {
 
 /** The subject `word` names when it is one of `subjects`, or none (empty). */
 export function subjectNamed(word: string, subjects: string[]): string {
-  // A unit's subject is the plan's word when that word is one of the four subjects, and none otherwise
+  // The subject rule returns the word when the given subjects list contains it, and empty otherwise
   //@ ensures subjects.includes(word) ==> \result === word
   //@ ensures !subjects.includes(word) ==> \result === ""
   return subjects.includes(word) ? word : "";
