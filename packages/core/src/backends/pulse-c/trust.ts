@@ -355,7 +355,7 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
       symbols.set(file, (async () => {
         if (!databases.has(file)) databases.set(file, databaseCommand(file));
         const database = await databases.get(file)!;
-        return typeof database === "string" ? { reason: database, compiled: false } : objectSymbols(mode => buildCommand(database, [...includes], file, mode, cwd));
+        return typeof database === "string" ? { reason: database, compiled: false } : objectSymbols(file, (source, mode) => buildCommand(database, [...includes], source, mode, cwd));
       })());
     }
     return symbols.get(file)!;

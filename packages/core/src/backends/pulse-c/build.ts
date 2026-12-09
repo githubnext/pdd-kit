@@ -8,6 +8,7 @@
  * modules, since the committed trust gate carries it.
  */
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -177,22 +178,33 @@ export const errorTail = (ran: Ran) => (ran.stderr || ran.stdout).trim().split("
 /** One symbol of an object, by its C name, and its class as GNU `nm -P` letters it (`T` a global function, `t` a local one, `W` or `V` a weak one, `U` one the object needs). */
 export type ObjectSymbol = { name: string; type: string };
 
-/**
- * How an object names a C function, by its own format: the prefix every C name has (`_` on Mach-O and on 32-bit
- * Windows), and whether it is Mach-O, whose `nm -P` can't tell a weak definition from a strong one. It is read from the
- * object's own bytes, so no macro or flag of the repository's can change it.
- */
-export type SymbolTarget = { prefix: string; machO: boolean };
+/** An object's format, from its own first bytes: whether it is Mach-O, whose `nm -P` can't tell a weak definition from a strong one. */
+export type ObjectFormat = { machO: boolean };
 
-/** The `SymbolTarget` of an object, from its first bytes: ELF, Mach-O (32 or 64-bit, one architecture) or COFF; or why it can't be told. */
-export function symbolTarget(header: Uint8Array): SymbolTarget | string {
+/**
+ * The `ObjectFormat` of an object, from its first bytes: ELF, Mach-O (32 or 64-bit, one architecture) or COFF; or why
+ * it can't be told. LLVM bitcode, as `-flto` writes, is refused: what such an object's link binds is decided at link
+ * time, after every object's code is merged, which no listing of one object tells.
+ */
+export function objectFormat(header: Uint8Array): ObjectFormat | string {
   const bytes = (...expected: number[]) => expected.every((byte, at) => header[at] === byte);
-  if (bytes(0x7f, 0x45, 0x4c, 0x46)) return { prefix: "", machO: false };
-  if (bytes(0xcf, 0xfa, 0xed, 0xfe) || bytes(0xce, 0xfa, 0xed, 0xfe)) return { prefix: "_", machO: true };
-  // COFF, by its machine: x86-64 and ARM64 name C functions as written, i386 with a leading _.
-  if (bytes(0x64, 0x86) || bytes(0x64, 0xaa)) return { prefix: "", machO: false };
-  if (bytes(0x4c, 0x01)) return { prefix: "_", machO: false };
-  return `the object is in a format pdd-kit doesn't read (it starts ${[...header.slice(0, 4)].map(byte => byte.toString(16).padStart(2, "0")).join(" ")}), so how it names a C function can't be told`;
+  if (bytes(0x7f, 0x45, 0x4c, 0x46) || bytes(0x64, 0x86) || bytes(0x64, 0xaa) || bytes(0x4c, 0x01)) return { machO: false };
+  if (bytes(0xcf, 0xfa, 0xed, 0xfe) || bytes(0xce, 0xfa, 0xed, 0xfe)) return { machO: true };
+  if (bytes(0x42, 0x43, 0xc0, 0xde) || bytes(0xde, 0xc0, 0x17, 0x0b)) return "the object is LLVM bitcode, as -flto makes, whose link is decided only when every object's code is merged: build without -flto for the trust account";
+  return `the object is in a format pdd-kit doesn't read (it starts ${[...header.slice(0, 4)].map(byte => byte.toString(16).padStart(2, "0")).join(" ")}), so what it defines can't be told`;
+}
+
+/**
+ * The prefix the build puts on every C name, from a probe the build's own command compiles: one function of a name no
+ * header of the repository can know, read from the listing of its object. `-fleading-underscore` and the target both
+ * decide it, so it is read, never assumed from the format; a listing that shows no such function, or one with anything
+ * but underscores before its name, tells nothing.
+ */
+export function probePrefix(listing: string, name: string): string | undefined {
+  const found = listing.split("\n").flatMap(line => line.trim().split(/\s+/)).filter(word => word.endsWith(name));
+  if (found.length !== 1) return undefined;
+  const prefix = found[0]!.slice(0, -name.length);
+  return /^_{0,2}$/.test(prefix) ? prefix : undefined;
 }
 
 /** A symbol's C name: the compiler's prefix taken off once; one without the prefix names no C function. */
@@ -262,24 +274,35 @@ export type ObjectProblem = { reason: string; compiled: boolean };
 
 /**
  * The symbols of the object the build's compiler makes of `file`, by C name and `nm -P` class, compiled with the build's
- * own command into a temporary folder; or why they can't be read. The object's own format says how it names C
- * functions; a Mach-O object is read with `nm -m`, any other with `nm -P`.
+ * own command into a temporary folder; or why they can't be read. The object's own format says how to list it (a
+ * Mach-O object with `nm -m`, any other with `nm -P`), and a probe the same command compiles says the prefix the build
+ * puts on a C name.
  */
-export async function objectSymbols(command: (mode: readonly string[]) => FileCommand): Promise<ObjectSymbol[] | ObjectProblem> {
+export async function objectSymbols(file: string, command: (source: string, mode: readonly string[]) => FileCommand): Promise<ObjectSymbol[] | ObjectProblem> {
   const dir = await mkdtemp(join(tmpdir(), "pdd-kit-object-"));
   try {
-    const object = join(dir, "object.o");
     // The dependency file a -MD or -MF of the build's own would write goes here too, never into the repository.
-    const compile = command(["-MD", "-MF", join(dir, "object.d"), "-c", "-o", object]);
-    const compiled = await runCommand(compile.argv, compile.cwd);
-    if (compiled.code !== 0) return { reason: `${showCommand(compile.argv)} exits ${compiled.code ?? "without starting"}: ${errorTail(compiled)}`, compiled: false };
-    const target = await readFile(object).then(symbolTarget, (error: Error) => `${showCommand(compile.argv)} wrote no object pdd-kit can read: ${error.message}`);
-    if (typeof target === "string") return { reason: target, compiled: true };
+    const compile = (source: string, object: string) => command(source, ["-MD", "-MF", `${object}.d`, "-c", "-o", object]);
     const nm = process.env.NM || "nm";
-    const format = target.machO ? "-m" : "-P";
-    const listed = await runCommand([nm, format, object], dir);
-    if (listed.code !== 0) return { reason: `nm ${format} exits ${listed.code ?? "without starting"} on what ${showCommand(compile.argv)} compiles: ${errorTail(listed)}`, compiled: true };
-    const symbols = target.machO ? machOSymbols(listed.stdout, target.prefix) : posixSymbols(listed.stdout, target.prefix);
+    const object = join(dir, "object.o");
+    const built = compile(file, object);
+    const compiled = await runCommand(built.argv, built.cwd);
+    if (compiled.code !== 0) return { reason: `${showCommand(built.argv)} exits ${compiled.code ?? "without starting"}: ${errorTail(compiled)}`, compiled: false };
+    const format = await readFile(object).then(objectFormat, (error: Error) => `${showCommand(built.argv)} wrote no object pdd-kit can read: ${error.message}`);
+    if (typeof format === "string") return { reason: format, compiled: true };
+    const flag = format.machO ? "-m" : "-P";
+    const name = `pdd_kit_probe_${randomBytes(8).toString("hex")}`;
+    const source = join(dir, "probe.c");
+    await writeFile(source, `int ${name}(void) { return 0; }\n`);
+    const probed = compile(source, join(dir, "probe.o"));
+    const probe = await runCommand(probed.argv, probed.cwd);
+    const probeFormat = probe.code === 0 ? await readFile(join(dir, "probe.o")).then(objectFormat, () => undefined) : undefined;
+    const probeListing = typeof probeFormat === "object" && probeFormat.machO === format.machO ? await runCommand([nm, flag, join(dir, "probe.o")], dir) : undefined;
+    const prefix = probeListing?.code === 0 ? probePrefix(probeListing.stdout, name) : undefined;
+    if (prefix === undefined) return { reason: `the build's command doesn't compile a probe function into an object nm ${flag} lists it in, so how it names a C function can't be told: ${showCommand(probed.argv)}`, compiled: true };
+    const listed = await runCommand([nm, flag, object], dir);
+    if (listed.code !== 0) return { reason: `nm ${flag} exits ${listed.code ?? "without starting"} on what ${showCommand(built.argv)} compiles: ${errorTail(listed)}`, compiled: true };
+    const symbols = format.machO ? machOSymbols(listed.stdout, prefix) : posixSymbols(listed.stdout, prefix);
     return typeof symbols === "string" ? { reason: symbols, compiled: true } : symbols;
   } finally {
     await rm(dir, { recursive: true, force: true });
