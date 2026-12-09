@@ -88,7 +88,7 @@ test("for a plain tool and version, isMarkFor on the latin1 text decides every m
   const tool = "tla";
   const version = "1.8";
   const line = markLine(tool, version, "4e5f-6a");
-  const texts = new Set<string>([line, "", "\n", line.slice(0, -1), `${line}\n`, ` ${line}`, line.replace("\n", "\r\n"), line.toUpperCase()]);
+  const texts = new Set<string>([line, "", "\n", line.slice(0, -1), `${line}\n`, ` ${line}`, `${line.slice(0, -1)}\r\n`, line.toUpperCase()]);
   for (let at = 0; at < line.length; at++) {
     texts.add(line.slice(0, at) + line.slice(at + 1));
     for (const c of ["-", "a", "f", "g", "A", "0", "9", "\"", "\\", " ", "\u00e9", "\u{1F600}", "\u0000", "\n"]) {
