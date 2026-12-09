@@ -465,25 +465,31 @@ const renamed = (line: string, from: string, to: string) =>
  * The Lean the check defines before the refuted SPOTs. `pdd_kit_attempt t` runs `t` with error recovery and
  * `errToSorry` off, and holds only when `t` closes every goal with no error logged and no `sorry` in the proof. Otherwise
  * it puts the state and the messages back as they were and fails, so `first` tries the next attempt: some tactics
- * (`obtain`'s term, a nested `by` with goals left) log an error and go on with a `sorry`, whatever `first` asks.
+ * (`obtain`'s term, a nested `by` with goals left) log an error and go on with a `sorry`, whatever `first` asks. An
+ * attempt that runs out of Lean's limits (recursion depth, heartbeats) fails too, as one that can't close its goals
+ * does, and each attempt, and the last step, `pdd_kit_reach`, gets the declaration's whole heartbeat budget, so one
+ * attempt's work doesn't use up the next one's.
  */
-const attemptTactic = [
+export const attemptTactic = [
   "open Lean Elab Tactic in",
   "elab \"pdd_kit_attempt \" t:tactic : tactic => do",
   "  let saved ← saveState",
   "  let log ← Core.getMessageLog",
   "  let goals ← getGoals",
   "  Core.setMessageLog {}",
-  "  let ok ← try",
-  "      Term.withoutErrToSorry <| withoutRecover <| evalTactic t",
-  "      let whole ← goals.allM fun goal => do return !(← instantiateMVars (.mvar goal)).hasSorry",
-  "      pure ((← getUnsolvedGoals).isEmpty && whole && !(← Core.getMessageLog).hasErrors)",
-  "    catch _ => pure false",
+  "  let ok ← withCurrHeartbeats <| tryCatchRuntimeEx",
+  "      (do",
+  "        Term.withoutErrToSorry <| withoutRecover <| evalTactic t",
+  "        let whole ← goals.allM fun goal => do return !(← instantiateMVars (.mvar goal)).hasSorry",
+  "        pure ((← getUnsolvedGoals).isEmpty && whole && !(← Core.getMessageLog).hasErrors))",
+  "      (fun _ => pure false)",
   "  Core.setMessageLog log",
   "  unless ok do",
   "    saved.restore",
   "    Core.setMessageLog log",
   "    throwError \"pdd-kit: the attempt failed\"",
+  "open Lean Elab Tactic in",
+  "elab \"pdd_kit_reach \" t:tactic : tactic => withCurrHeartbeats (evalTactic t)",
 ];
 
 /** The comments of `text` as TypeScript's parser reads it, by their start and end offsets: the trivia before and after each token. */
@@ -624,10 +630,11 @@ async function refuteCheck(options: RefuteCheckOptions): Promise<{ ok: boolean; 
     const types = await readFile(paths.types, "utf8").catch(() => "");
     const axioms = [...new Set([...types.matchAll(/^(?:@\[[^\]\n]*\]\s*)?axiom\s+([^\s({:]+)/gm)].map(match => match[1]!))];
     const mirrors = new Set([...types.matchAll(/^def\s+([^\s({:]+)/gm)].map(match => match[1]!));
-    const marker = `pdd-kit refute ${randomBytes(8).toString("hex")} unproved`;
+    const nonce = randomBytes(8).toString("hex");
+    const marker = `pdd-kit refute ${nonce} unproved`;
     const check = [...imports, ...helpers, "", ...attemptTactic, ""];
-    const blocks: { start: number; line: number; column: number }[] = [];
-    for (const { name } of refutes) {
+    /** Each attempt at proving `name`: grind; simp with the contracts the scratch types state; each SPOT's own script, as `name`'s. */
+    const attemptsAt = (name: string): string[][] => {
       const pure = mirrors.has(name) ? [`Pure.${name}`] : [];
       const lemmas = [...pure, ...axioms];
       const vcgen = `velvet_vcgen [${name}] with (expose_names; try finish)`;
@@ -637,19 +644,34 @@ async function refuteCheck(options: RefuteCheckOptions): Promise<{ ok: boolean; 
       ];
       const seen = new Set(attempts.map(attempt => attempt.join("\n")));
       for (const { name: spot, script } of scripts) {
-        if (spot === name || !script.length) continue;
+        if (!script.length) continue;
         const adapted = indented(script.map(line => renamed(line, spot, name)), 0);
         if (seen.has(adapted.join("\n"))) continue;
         seen.add(adapted.join("\n"));
         attempts.push(adapted);
       }
+      return attempts;
+    };
+    /** One block: `head`, then `first` over the attempts, each through pdd_kit_attempt, and last `reach` failing with the marker. Its lines, and the marker's line and column. */
+    const block = (head: string, attempts: string[][], reach: string[]) => {
       const start = check.length + 1;
-      check.push(`prove_correct ${name} by`, "  first");
+      check.push(head, "  first");
       for (const attempt of attempts) check.push("    | pdd_kit_attempt (", ...indented(attempt, 8), "      )");
-      const last = `      first | done | fail ${JSON.stringify(marker)}`;
-      check.push(`    | velvet_vcgen [${name}]`, last, "");
-      blocks.push({ start, line: check.length - 1, column: last.indexOf("fail ") });
-    }
+      const last = `        first | done | fail ${JSON.stringify(marker)}`;
+      check.push("    | pdd_kit_reach (", ...reach.map(line => `        ${line}`), last);
+      const at = { start, line: check.length, column: last.indexOf("fail "), end: check.length + 1 };
+      check.push("      )", "");
+      return at;
+    };
+    const blocks = refutes.map(({ name }) => block(`prove_correct ${name} by`, attemptsAt(name), [`velvet_vcgen [${name}]`]));
+    // The control: a SPOT of the test, by the same attempts (its own script among them), or else True. It must prove,
+    // and `#print axioms` must then show it proved with no sorry, so the run did reach the attempts and they can succeed
+    // there: a quiet run where nothing proves is the environment's, not a refutation.
+    const spot = scripts.find(entry => entry.script.length && !refutes.some(refute => refute.name === entry.name))?.name;
+    const theorem = spot === undefined ? `pddKitControl_${nonce}` : `${spot}.spec`;
+    const control = spot === undefined ? block(`theorem ${theorem} : True := by`, [["trivial"]], []) : block(`prove_correct ${spot} by`, attemptsAt(spot), [`velvet_vcgen [${spot}]`]);
+    check.push(`#print axioms ${theorem}`, "");
+    const printed = check.length - 1;
     await writeFile(paths.check, check.join("\n"), { flag: "wx" });
     created.push(paths.check);
 
@@ -659,15 +681,18 @@ async function refuteCheck(options: RefuteCheckOptions): Promise<{ ok: boolean; 
     if (read.malformed) return whole("a message Lean printed about the check doesn't have the shape of one");
     if (read.elsewhere.length) return whole(`Lean reports an error in ${shown(read.elsewhere[0]!.file)}, not the check: ${shown(read.elsewhere[0]!.text)}`);
     if ((ran.code !== 0 && ran.code !== 1) || (ran.code === 1) !== (errors.length > 0)) return whole(`lake lean exited ${ran.code ?? "without starting"} with ${errors.length} error(s): ${tail(ran)}`);
-    const inside = (message: LeanMessage, block: { start: number; line: number }) => message.line >= block.start && message.line <= block.line;
+    const inside = (message: LeanMessage, at: { start: number; end: number }) => message.line >= at.start && message.line <= at.end;
+    const stray = errors.find(message => ![...blocks, control].some(at => inside(message, at)));
+    if (stray !== undefined) return whole(`Lean reports an error outside them, in the test's own Lean the check runs again, at line ${stray.line}: ${shown(stray.text)}`);
+    const controlError = errors.find(message => inside(message, control));
+    const proved = read.messages.some(message => message.severity === "information" && message.line === printed && message.text.startsWith(`'${theorem}' `) && !message.text.includes("sorryAx"));
+    if (controlError !== undefined || !proved) return whole(`the check's control, ${spot === undefined ? "True" : `the SPOT ${spot}`}, doesn't prove there${controlError === undefined ? "" : `: ${shown(controlError.text)}`}, so a refuted SPOT that doesn't prove there says nothing`);
     const results: { ok: boolean; line: string }[] = [];
-    const stray = errors.find(message => !blocks.some(block => inside(message, block)));
-    if (stray !== undefined) results.push(...whole(`Lean reports an error outside them, in the test's own Lean the check runs again, at line ${stray.line}: ${shown(stray.text)}`));
     refutes.forEach((refute, index) => {
-      const block = blocks[index]!;
+      const at = blocks[index]!;
       const where = `${refute.name}  ${show(file)}:${refute.at}`;
-      const mine = errors.filter(message => inside(message, block));
-      const other = mine.find(message => message.line !== block.line || message.column !== block.column || !message.text.startsWith(`${marker}\n`) && message.text !== marker);
+      const mine = errors.filter(message => inside(message, at));
+      const other = mine.find(message => message.line !== at.line || message.column !== at.column || !message.text.startsWith(`${marker}\n`) && message.text !== marker);
       if (!mine.length) results.push({ ok: false, line: `NOT REFUTED ${where}  with its //@ skip off, Lean proves it, so the contract allows the answer this refuted SPOT was written to rule out` });
       else if (other === undefined) results.push({ ok: true, line: `refuted    ${where}  Lean doesn't prove it with its //@ skip off, as it must` });
       else results.push({ ok: false, line: `PROBLEM    ${where}  with its //@ skip off, Lean didn't reach its claim: ${shown(other.text)}` });

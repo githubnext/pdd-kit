@@ -22,7 +22,7 @@ import { lscPin, runLsc } from "../src/backends/lemmascript/lsc.ts";
 import { lemmascriptToolSource } from "../src/backends/lemmascript/sources.ts";
 import { toolsHome } from "../src/backends/install.ts";
 import { tsMarkers } from "../src/backends/lemmascript/markers.ts";
-import { lakePackage } from "../src/backends/lemmascript/trust.ts";
+import { attemptTactic, lakePackage } from "../src/backends/lemmascript/trust.ts";
 import { repositoryRoot } from "../src/plans/plan-tests.ts";
 import { clauseProblems, codeProblems, leanProblems, lscEntry, pureBuiltins, type AllowedRead } from "../src/backends/lemmascript/union-fields.mjs";
 import { unionFieldProblems } from "../src/backends/lemmascript/union-fields.ts";
@@ -2065,7 +2065,9 @@ test("real LemmaScript: the trust gate proves each refuted SPOT with its //@ ski
         "pddlimit.ts": limit(10),
         "pddlimit.proof.lean": "import «pddlimit.def»\n\nset_option velvet.semantics.termination \"total\"\n\nprove_correct inLimit by\n  velvet_vcgen [inLimit] with (expose_names; try finish)\n  all_goals (simp_all [Pure.inLimit])\n",
         "pddlimit.test.ts": spots,
-        "pddlimit.test.proof.lean": "import «pddlimit.test.def»\n\nset_option velvet.semantics.termination \"total\"\n\nprove_correct spotTen by\n  velvet_vcgen [spotTen] with (expose_names; try finish)\n  all_goals (simp only [Pure.spotTen] at *; grind)\n",
+        // The SPOT's script ends in a tactic that throws Lean's maximum-recursion error, a runtime error no `first` or `try`
+        // catches: its own SPOT never reaches it, while the refuted SPOT's attempt with that script does, and has failed.
+        "pddlimit.test.proof.lean": "import «pddlimit.test.def»\n\nset_option velvet.semantics.termination \"total\"\n\nopen Lean Elab Tactic in\nelab \"pdd_test_blow\" : tactic => do throwMaxRecDepthAt (← getRef)\n\nprove_correct spotTen by\n  velvet_vcgen [spotTen] with (expose_names; try finish)\n  all_goals (first | (simp only [Pure.spotTen] at *; grind) | pdd_test_blow)\n",
     });
     try {
         execFileSync("git", ["init", "-q", cwd]);
@@ -2091,6 +2093,26 @@ test("real LemmaScript: the trust gate proves each refuted SPOT with its //@ ski
         assert.deepEqual(await scratchLeft(), []);
     } finally {
         await rm(cwd, { recursive: true, force: true });
+    }
+});
+
+test("real Lean: a refuted SPOT's attempt that runs out of Lean's limits has failed and the next one still runs, so the block ends at the marker, and an attempt that proves after one that threw ends it with no error", { skip: real, timeout: 600_000 }, async () => {
+    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-attempts-"));
+    try {
+        const lines = ["import Lean", "", ...attemptTactic, "",
+            "open Lean Elab Tactic in", "elab \"pdd_test_blow\" : tactic => do throwMaxRecDepthAt (← getRef)", "",
+            "theorem refutedAfterBlow (n : Nat) (h : n = 5) : n + 0 = 6 := by", "  first",
+            "    | pdd_kit_attempt (first | omega | pdd_test_blow)", "    | pdd_kit_attempt (omega)", "    | pdd_kit_reach (first | done | fail \"MARKER\")", "",
+            "theorem provedAfterBlow (n : Nat) (h : n = 5) : n + 1 = 6 := by", "  first",
+            "    | pdd_kit_attempt (pdd_test_blow)", "    | pdd_kit_attempt (omega)", "    | pdd_kit_reach (first | done | fail \"MARKER\")", "",
+            "#print axioms provedAfterBlow", ""];
+        await writeFile(join(dir, "attempts.lean"), lines.join("\n"));
+        const out = await execFileAsync("lake", ["env", "lean", "--json", join(dir, "attempts.lean")], { cwd: checkout!, timeout: 300_000 }).then(result => result.stdout, (error: { stdout: string }) => error.stdout);
+        const messages = out.split("\n").filter(line => line.startsWith("{")).map(line => JSON.parse(line) as { severity: string; pos: { line: number }; data: string });
+        assert.deepEqual(messages.filter(message => message.severity === "error").map(message => [message.pos.line, message.data.split("\n")[0]]), [[lines.indexOf("    | pdd_kit_reach (first | done | fail \"MARKER\")") + 1, "MARKER"]], out);
+        assert.ok(messages.some(message => message.severity === "information" && message.data.startsWith("'provedAfterBlow' depends on axioms")), out);
+    } finally {
+        await rm(dir, { recursive: true, force: true });
     }
 });
 
