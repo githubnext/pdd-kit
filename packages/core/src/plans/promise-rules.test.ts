@@ -46,6 +46,19 @@ export function refuteUnreadLineReached(): number {
   return firstStarts([[false, true, false], [false, false, false]], 2)[2]!;
 }
 
+// pdd_spot: a run the table allows from a line no reading reaches leaves its end unreached.
+//@ ensures \result === -1
+export function spotUnreachedStart(): number {
+  return firstStarts([[false, false, false], [false, false, true]], 2)[2]!;
+}
+
+// pdd_refute: unreached_start_read
+//@ skip
+//@ ensures \result !== -1
+export function refuteUnreachedStartRead(): number {
+  return firstStarts([[false, false, false], [false, false, true]], 2)[2]!;
+}
+
 // pdd_spot: no lines are read as no sentences at all.
 //@ ensures \result === 0
 export function spotNoLines(): number {
@@ -113,6 +126,12 @@ export function refuteTiedShareLast(): number {
 //@ ensures \result === 1
 export function spotLargerShare(): number {
   return bestIndex([1, 3], [4, 4]);
+}
+
+// pdd_spot: shares of words a 2^26 count apart are ordered exactly: 67108862 of 67108863 beats 67108861 of 67108862.
+//@ ensures \result === 1
+export function spotNearBoundShare(): number {
+  return bestIndex([67108861, 67108862], [67108862, 67108863]);
 }
 
 // pdd_spot: no candidates name none.
@@ -245,6 +264,7 @@ test("spotStackedSentences", () => assert.equal(spotStackedSentences(), 1));
 test("spotWrappedFirstLineAlone", () => assert.equal(spotWrappedFirstLineAlone(), -1));
 test("spotWrappedWhole", () => assert.equal(spotWrappedWhole(), 0));
 test("spotUnreadLine", () => assert.equal(spotUnreadLine(), -1));
+test("spotUnreachedStart", () => assert.equal(spotUnreachedStart(), -1));
 test("spotNoLines", () => assert.equal(spotNoLines(), 0));
 test("spotStackedCuts", () => assert.deepEqual(spotStackedCuts(), [2, 1, 0]));
 test("spotHeldBySecondLine", () => assert.equal(spotHeldBySecondLine(), true));
@@ -267,4 +287,5 @@ test("spotCodeLine", () => assert.deepEqual(spotCodeLine(), { comment: false, st
 test("spotTlaMarkInRust", () => assert.equal(spotTlaMarkInRust().comment, false));
 test("spotTiedShareFirst", () => assert.equal(spotTiedShareFirst(), 0));
 test("spotLargerShare", () => assert.equal(spotLargerShare(), 1));
+test("spotNearBoundShare", () => assert.equal(spotNearBoundShare(), 1));
 test("spotNoCandidates", () => assert.equal(spotNoCandidates(), -1));

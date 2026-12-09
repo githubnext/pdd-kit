@@ -68,6 +68,42 @@ prove_correct spotUnreadLine by
   · rw [h] at hf
     exact absurd hf (by decide)
 
+prove_correct spotUnreachedStart by
+  velvet_vcgen [spotUnreachedStart]
+  unfold Pure.spotUnreachedStart
+  obtain ⟨_, hc, _⟩ := firstStarts_spec #[#[false, false, false], #[false, false, true]] 2
+    (by decide) (by intro s hs; rcases (show s = 0 ∨ s = 1 by omega) with rfl | rfl <;> decide)
+  generalize firstStarts #[#[false, false, false], #[false, false, true]] 2 = r at *
+  have h1 : r[1]! = -1 := by
+    by_contra hne
+    have c := hc 1 (by omega) (by omega) hne
+    have h : r[1]! = 0 := by omega
+    have hf := c.2.2.2
+    rw [h] at hf
+    exact absurd hf (by decide)
+  by_contra hne
+  have c := hc 2 (by omega) (by omega) hne
+  have hf := c.2.2.2
+  rcases (show r[2]! = 0 ∨ r[2]! = 1 by omega) with h | h
+  · rw [h] at hf
+    exact absurd hf (by decide)
+  · have hr := c.2.2.1
+    rw [h] at hr
+    exact hr h1
+
+prove_correct spotNearBoundShare by
+  velvet_vcgen [spotNearBoundShare]
+  unfold Pure.spotNearBoundShare
+  obtain ⟨_, hsome⟩ := bestIndex_spec #[67108861, 67108862] #[67108862, 67108863] (by decide)
+    (by intro i hi; rcases (show i = 0 ∨ i = 1 by simp at hi; omega) with rfl | rfl <;> decide)
+  generalize bestIndex #[67108861, 67108862] #[67108862, 67108863] = r at *
+  obtain ⟨hlo, hhi, hall, _⟩ := hsome (by decide)
+  rcases (show r = 0 ∨ r = 1 by simp at hhi; omega) with h | h
+  · have := hall 1 (by decide)
+    rw [h] at this
+    exact absurd this (by decide)
+  · exact h
+
 prove_correct spotNoLines by
   velvet_vcgen [spotNoLines]
   unfold Pure.spotNoLines

@@ -49,6 +49,9 @@ def spotWrappedWhole  : Int :=
 def spotUnreadLine  : Int :=
   (firstStarts #[#[false, true, false], #[false, false, false]] 2)[2]!
 
+def spotUnreachedStart  : Int :=
+  (firstStarts #[#[false, false, false], #[false, false, true]] 2)[2]!
+
 def spotNoLines  : Int :=
   (firstStarts #[] 0)[0]!
 
@@ -72,6 +75,9 @@ def spotTiedShareFirst  : Int :=
 
 def spotLargerShare  : Int :=
   bestIndex #[1, 3] #[4, 4]
+
+def spotNearBoundShare  : Int :=
+  bestIndex #[67108861, 67108862] #[67108862, 67108863]
 
 def spotNoCandidates  : Int :=
   bestIndex #[] #[]

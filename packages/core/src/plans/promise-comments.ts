@@ -155,15 +155,40 @@ export function commentsOf(text: string, language: string): Comment[] {
   return comments.filter(comment => comment.lines.length);
 }
 
-/** Which runs of `lines` pass `test` on their text as the plan compares it: row `s`, column `e` for lines `s` to `e - 1`. */
-function runTable(lines: readonly string[], test: (text: string) => boolean): boolean[][] {
-  return lines.map((_, start) =>
-    Array.from({ length: lines.length + 1 }, (_, end) => end > start && test(sentence(lines.slice(start, end).join(" ")))));
+/**
+ * Which runs of `lines` pass `test` on their text as the plan compares it: row `s`, column `e` for lines `s` to `e - 1`.
+ * Only the runs the rules can read are tried, so a long comment costs no more than it did before the rules were split
+ * out: that text keeps every character of the run but white space and one closing period, so a run with more than
+ * `longest + 1` other characters reads as no sentence of `longest` characters or fewer, and its row stops there; a
+ * reading only goes on from a line some run before it ends at, so a row of a line none does stays false; and when
+ * `reading` is false the table stops at the first run that passes, since one is all the holding rule asks for.
+ */
+function runTable(lines: readonly string[], longest: number, test: (text: string) => boolean, reading: boolean): boolean[][] {
+  const marks = lines.map(line => line.replace(/\s/g, "").length);
+  const table = lines.map(() => new Array<boolean>(lines.length + 1).fill(false));
+  const reached = new Array<boolean>(lines.length + 1).fill(!reading);
+  reached[0] = true;
+  for (let start = 0; start < lines.length; start++) {
+    if (!reached[start]) continue;
+    let count = 0;
+    for (let end = start + 1; end <= lines.length; end++) {
+      count += marks[end - 1]!;
+      if (count > longest + 1) break;
+      if (!test(sentence(lines.slice(start, end).join(" ")))) continue;
+      table[start]![end] = true;
+      reached[end] = true;
+      if (!reading) return table;
+    }
+  }
+  return table;
 }
+
+/** The length of the longest of `texts`, or 0 when there is none. */
+const longestOf = (texts: Iterable<string>) => [...texts].reduce((most, text) => Math.max(most, text.length), 0);
 
 /** The runs a comment's lines split into, each reading as one of `allowed`, or nothing when they don't. */
 export function sentencesOf(lines: readonly string[], allowed: ReadonlySet<string>): { start: number; end: number; text: string }[] | undefined {
-  const from = firstStarts(runTable(lines, text => allowed.has(text)), lines.length);
+  const from = firstStarts(runTable(lines, longestOf(allowed), text => allowed.has(text), true), lines.length);
   if (from[lines.length] === -1) return undefined;
   const cuts = cutsOf(from, lines.length).reverse();
   return cuts.slice(1).map((end, index) => {
@@ -215,13 +240,13 @@ export function keepingOnly(text: string, language: string, kept: string, titles
 
 /** Whether a comment's lines read, run by run, as sentences each of which is one of `allowed`. */
 export function readsAs(lines: readonly string[], allowed: ReadonlySet<string>): boolean {
-  return firstStarts(runTable(lines, text => allowed.has(text)), lines.length)[lines.length] !== -1;
+  return firstStarts(runTable(lines, longestOf(allowed), text => allowed.has(text), true), lines.length)[lines.length] !== -1;
 }
 
 /** Whether some run of a comment's lines reads as `wanted`. */
 export function holds(lines: readonly string[], wanted: string): boolean {
   const target = sentence(wanted);
-  return anyRun(runTable(lines, text => text === target), lines.length);
+  return anyRun(runTable(lines, target.length, text => text === target, false), lines.length);
 }
 
 /** Whether a comment is a note the build needs, which promises nothing. */

@@ -31,6 +31,11 @@ method spotUnreadLine  returns (res : Int)
   do
     return Pure.spotUnreadLine 
 
+method spotUnreachedStart  returns (res : Int)
+  ensures ensures_1: (res = -1 : Prop)
+  do
+    return Pure.spotUnreachedStart 
+
 method spotNoLines  returns (res : Int)
   ensures ensures_1: (res = 0 : Prop)
   do
@@ -74,6 +79,11 @@ method spotLargerShare  returns (res : Int)
   ensures ensures_1: (res = 1 : Prop)
   do
     return Pure.spotLargerShare 
+
+method spotNearBoundShare  returns (res : Int)
+  ensures ensures_1: (res = 1 : Prop)
+  do
+    return Pure.spotNearBoundShare 
 
 method spotNoCandidates  returns (res : Int)
   ensures ensures_1: (res = -1 : Prop)
