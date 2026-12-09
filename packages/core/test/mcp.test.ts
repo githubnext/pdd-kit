@@ -22,6 +22,8 @@ writeFileSync(join(elsewhere, "secret.rs"), "pub fn secret() -> u32 { 1 }\n");
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
 const addPattern = { pat: "pub fn $NAME($$$) -> $RET { $$$ }", paths: ["lib.rs"] };
+/** A link to a folder: a junction on Windows, which needs no privilege to make. */
+const folderLink = process.platform === "win32" ? "junction" : "dir";
 const noFolderShared = "ast_grep has no folder it may search: the agent supports MCP roots but hasn't shared a local folder as one.";
 
 /** An MCP client from the official SDK, connected to `pdd-kit mcp` started in `cwd`, optionally declaring roots. */
@@ -134,6 +136,57 @@ describe("pdd-kit mcp", () => {
     } finally {
       await client.close();
       rmSync(linked, { recursive: true, force: true });
+    }
+  });
+
+  test("searches a missing path inside a root reached through a link the same way as through the root itself", { skip: needsNativeAddon }, async () => {
+    const linkedRoot = join(scratch, "project-link");
+    symlinkSync(project, linkedRoot, folderLink);
+    const client = await connect(elsewhere, { roots: [linkedRoot] });
+    try {
+      const missing = await client.callTool({ name: "ast_grep", arguments: { pat: "pub fn $NAME($$$) -> $RET { $$$ }", paths: ["missing.rs"] } });
+      assert.equal(text(missing), "ast_grep path does not exist: missing.rs");
+      const survivor = await client.callTool({ name: "ast_grep", arguments: { pat: "pub fn $NAME($$$) -> $RET { $$$ }", paths: ["missing.rs", "lib.rs"] } });
+      assert.notEqual(survivor.isError, true, text(survivor));
+      assert.match(text(survivor), /lib\.rs/);
+      assert.match(text(survivor), /\badd\b/);
+    } finally {
+      await client.close();
+      rmSync(linkedRoot, { force: true });
+    }
+  });
+
+  test("refuses a missing path reached through a link that leaves the root, and never reads outside through `..`", { skip: needsNativeAddon }, async () => {
+    const outLink = join(project, "out-link");
+    symlinkSync(elsewhere, outLink, folderLink);
+    writeFileSync(join(scratch, "escape.rs"), "pub fn escaped() -> u32 { 2 }\n");
+    const client = await connect(elsewhere, { roots: [project] });
+    try {
+      const refused = await client.callTool({ name: "ast_grep", arguments: { pat: "pub fn $NAME($$$) -> $RET { $$$ }", paths: ["out-link/missing.rs"] } });
+      assert.equal(refused.isError, true, text(refused));
+      assert.match(text(refused), /^ast_grep searches only inside the folders the agent shared as its roots \(.+\), and "out-link\/missing\.rs" is outside them\.$/);
+      const collapsed = await client.callTool({ name: "ast_grep", arguments: { pat: "pub fn $NAME($$$) -> $RET { $$$ }", paths: ["out-link/../escape.rs"] } });
+      assert.doesNotMatch(text(collapsed), /escaped/, "`..` after a link is read lexically, as the root's own escape.rs, so the file outside is never searched");
+    } finally {
+      await client.close();
+      rmSync(outLink, { force: true });
+      rmSync(join(scratch, "escape.rs"), { force: true });
+    }
+  });
+
+  test("refuses a path through a link that loops", { skip: needsNativeAddon }, async () => {
+    const loop = join(project, "loop");
+    symlinkSync(loop, loop, folderLink);
+    const client = await connect(elsewhere, { roots: [project] });
+    try {
+      for (const path of ["loop", "loop/missing.rs"]) {
+        const refused = await client.callTool({ name: "ast_grep", arguments: { pat: "pub fn $NAME($$$) -> $RET { $$$ }", paths: [path] } });
+        assert.equal(refused.isError, true, path);
+        assert.match(text(refused), /is outside them\.$/, path);
+      }
+    } finally {
+      await client.close();
+      rmSync(loop, { force: true });
     }
   });
 
