@@ -109,7 +109,7 @@ The proof jobs in `.github/workflows/test.yml` run the CI steps that `node bin/p
 
 ### The install matrix
 
-The `install matrix` workflow ([`.github/workflows/install-matrix.yml`](../../.github/workflows/install-matrix.yml)) runs each backend on eight platforms: Linux with glibc and with musl, macOS and Windows, each on x64 and arm64. Each job starts from a fresh home and runs [`scripts/install-matrix.ts`](../../scripts/install-matrix.ts) four times:
+The `install matrix` workflow ([`.github/workflows/install-matrix.yml`](../../.github/workflows/install-matrix.yml)) runs each backend on eight platforms: Linux with glibc and with musl, macOS and Windows, each on x64 and arm64. It runs every night and on request. A pull request that changes it runs it on its branch with `gh workflow run install-matrix.yml --ref BRANCH`. Each job starts from a fresh home and runs [`scripts/install-matrix.ts`](../../scripts/install-matrix.ts) four times:
 
 1. `install` runs the backend's ready check, and when it fails, the backend's install commands in order, as pdd-setup does. Then it lays out a small project and runs the ready check again.
 2. `prove` runs the backend's check command on a unit that it must prove.

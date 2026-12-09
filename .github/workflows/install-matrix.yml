@@ -4,21 +4,17 @@ name: install matrix
 # backend, it installs the pinned tools with the backend's own install commands, as `pdd-kit tool <backend> knowledge`
 # prints them, and checks that the backend proves one unit and refutes another. On a platform that a backend's pins have
 # no build for, the install must refuse with pdd-kit's message and install nothing; any other failure fails the job.
-# scripts/install-matrix.ts does each backend's part. It runs every night, on request, and on pull requests that change
-# it or this workflow.
+# scripts/install-matrix.ts does each backend's part. It runs every night and on request, not on pull requests: a cell
+# stays red until the gap it found is fixed, which would hold up unrelated pull requests. A pull request that changes the
+# matrix runs it on its branch with `gh workflow run install-matrix.yml --ref BRANCH`, and links that run.
 
 on:
-  pull_request:
-    paths:
-      - .github/workflows/install-matrix.yml
-      - scripts/install-matrix.ts
   schedule:
     - cron: "11 5 * * *"
   workflow_dispatch:
 
 concurrency:
-  group: install-matrix-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: install-matrix-${{ github.run_id }}
 
 permissions:
   contents: read
