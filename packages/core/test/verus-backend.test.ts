@@ -266,6 +266,13 @@ test("the runner commands run in the unit's own crate: check allows a plan's stu
         const unit = rustUnit({ source: `${join(dir, "backend", "src", "handlers", "cart.rs")}::add_to_cart`, files: [join(dir, "backend", "src", "handlers", "cart.rs")] });
         assert.equal(verus.commands.check(unit, throughLink).cwd, "backend");
         assert.match(verus.commands.prove(unit, throughLink).argv[2]!, /--files src\/handlers\/cart\.rs,src\/verus_specs\.rs,src\/verus_specs\/; fi/);
+        // The other way round: the project as it is, and the file named through a link outside it.
+        const elsewhere = await mkdtemp(join(tmpdir(), "pdd-kit-verus-link-"));
+        t.after(() => rm(elsewhere, { recursive: true, force: true }));
+        await symlink(dir, join(elsewhere, "project-link"));
+        const aliased = rustUnit({ source: `${join(elsewhere, "project-link", "backend", "src", "handlers", "cart.rs")}::add_to_cart`, files: [join(elsewhere, "project-link", "backend", "src", "handlers", "cart.rs")] });
+        assert.equal(verus.commands.check(aliased, dir).cwd, "backend");
+        assert.match(verus.commands.prove(aliased, dir).argv[2]!, /--files src\/handlers\/cart\.rs,src\/verus_specs\.rs,src\/verus_specs\/; fi/);
     }
     const prove = verusProve.argv;
     assert.deepEqual(prove.slice(0, 2), ["sh", "-c"]);
