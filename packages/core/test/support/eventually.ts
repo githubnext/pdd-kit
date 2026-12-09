@@ -17,18 +17,18 @@ type Waiting = { signal: AbortSignal };
 export async function eventually<T>(check: () => T | Promise<T>, { signal }: Waiting): Promise<NonNullable<T>> {
   for (let wait = 1; ; wait = Math.min(wait * 2, 50)) {
     signal.throwIfAborted();
-    const result = await untilSettledOrAborted(check(), signal);
+    const result = await untilSettledOrAborted(check, signal);
     if (result) return result;
     await pause(wait, undefined, { signal });
   }
 }
 
-/** What `work` settles to, or the signal's reason once it aborts first. */
-function untilSettledOrAborted<T>(work: T | Promise<T>, signal: AbortSignal): Promise<T> {
+/** What `work()` settles to, or the signal's reason once it aborts first, even while `work()` itself is running. */
+function untilSettledOrAborted<T>(work: () => T | Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise((resolve, reject) => {
     const abort = () => reject(signal.reason);
     signal.addEventListener("abort", abort, { once: true });
-    Promise.resolve(work).then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+    new Promise<T>(settle => settle(work())).then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
   });
 }
 
