@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 
 import { isSafeGroupId } from "./process-group-rules.ts";
+import { statGroupId } from "./process-stat-rules.ts";
 
 /**
  * Maximum signed 32-bit POSIX `pid_t`. Node.js passes PIDs through V8 `ToInt32` to libuv `uv_kill(int, int)`, so
@@ -14,12 +15,8 @@ export const maxPosixPid = 0x7fff_ffff;
  * contents of Linux `/proc/self/stat`, or returns `undefined` if malformed or out of range.
  */
 export function parseLinuxStatPgrp(stat: string): number | undefined {
-  const close = stat.lastIndexOf(")");
-  if (close < 0) return undefined;
-  const token = stat.slice(close + 1).trimStart().split(/\s+/, 3)[2];
-  if (!token || !/^\d+$/.test(token)) return undefined;
-  const pgrp = Number(token);
-  return Number.isInteger(pgrp) && pgrp >= 1 && pgrp <= maxPosixPid ? pgrp : undefined;
+  const pgrp = statGroupId(stat);
+  return pgrp === 0 ? undefined : pgrp;
 }
 
 /**
