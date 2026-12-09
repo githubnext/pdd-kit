@@ -888,7 +888,9 @@ function random(seed: string): () => number {
 export function mutantOrder(mutants: readonly Pick<Mutant, "operator">[], seed: string): number[] {
     const next = random(seed);
     const keys = mutants.map(() => next());
-    return keyOrder(mutants.map(mutant => mutant.operator), keys);
+    // The sort keeps this O(n log n) for a long list; keyOrder checks its result and sorts by itself if it ever isn't sorted.
+    const byKey = keys.map((_, index) => index).sort((left, right) => keys[left]! - keys[right]! || left - right);
+    return keyOrder(mutants.map(mutant => mutant.operator), keys, byKey);
 }
 
 /**
@@ -896,5 +898,7 @@ export function mutantOrder(mutants: readonly Pick<Mutant, "operator">[], seed: 
  * one mutant when `max` allows, so a sample is never all one kind of edit.
  */
 export function sampleMutants<T extends Pick<Mutant, "operator">>(mutants: readonly T[], max: number, seed: string): T[] {
+    // A list no longer than max is the sample, which sampledIndices would give too, without ordering it first.
+    if (mutants.length <= max) return [...mutants];
     return sampledIndices(mutantOrder(mutants, seed), max).map(index => mutants[index]!);
 }

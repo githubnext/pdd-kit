@@ -38,16 +38,27 @@ method operatorFirsts (operators : Array String) (keys : Array Int) returns (res
       invariant invariant_7: (∀ k : Nat, ∀ m : Nat, k < m → m < firsts.size → ∃ p : Nat, p < operators.size ∧ operators[p]! = operators[(firsts[k]!).toNat]! ∧ (∀ j : Nat, j ≤ p → operators[j]! ≠ operators[(firsts[m]!).toNat]!) : Prop)
       decreasing operators.size - i
     do
-      if !((operators.extract 0 i).contains operators[i]!) then
+      let mut seen : Bool := false
+      let mut k : Nat := 0
+      while k < firsts.size
+        invariant invariant_8: (k ≤ firsts.size : Prop)
+        invariant invariant_9: (seen → ∃ m : Nat, m < k ∧ operators[(firsts[m]!).toNat]! = operators[i]! : Prop)
+        invariant invariant_10: (¬(seen) → ∀ m : Nat, m < k → operators[(firsts[m]!).toNat]! ≠ operators[i]! : Prop)
+        decreasing firsts.size - k
+      do
+        if operators[(firsts[k]!).toNat]! = operators[i]! then
+          seen := true
+        k := k + 1
+      if !(seen) then
         let mut best : Nat := i
         let mut j : Nat := i + 1
         while j < operators.size
-          invariant invariant_8: (i < j : Prop)
-          invariant invariant_9: (j ≤ operators.size : Prop)
-          invariant invariant_10: (i ≤ best : Prop)
-          invariant invariant_11: (best < j : Prop)
-          invariant invariant_12: (operators[best]! = operators[i]! : Prop)
-          invariant invariant_13: (∀ q : Nat, i ≤ q → q < j → operators[q]! = operators[i]! → keys[best]! < keys[q]! ∨ keys[best]! = keys[q]! ∧ best ≤ q : Prop)
+          invariant invariant_11: (i < j : Prop)
+          invariant invariant_12: (j ≤ operators.size : Prop)
+          invariant invariant_13: (i ≤ best : Prop)
+          invariant invariant_14: (best < j : Prop)
+          invariant invariant_15: (operators[best]! = operators[i]! : Prop)
+          invariant invariant_16: (∀ q : Nat, i ≤ q → q < j → operators[q]! = operators[i]! → keys[best]! < keys[q]! ∨ keys[best]! = keys[q]! ∧ best ≤ q : Prop)
           decreasing operators.size - j
         do
           if operators[j]! = operators[i]! && keys[j]! < keys[best]! then
@@ -57,7 +68,56 @@ method operatorFirsts (operators : Array String) (keys : Array Int) returns (res
       i := i + 1
     return firsts
 
-method restByKey (firsts : Array Int) (keys : Array Int) returns (res : Array Int)
+method sortedByKey (byKey : Array Int) (keys : Array Int) returns (res : Bool)
+  ensures ensures_1: (res → byKey.size = keys.size : Prop)
+  ensures ensures_2: (res → ∀ k : Nat, k < byKey.size → 0 ≤ byKey[k]! ∧ byKey[k]! < keys.size : Prop)
+  ensures ensures_3: (res → ∀ i : Nat, i < keys.size → byKey.contains i : Prop)
+  ensures ensures_4: (res → ∀ a : Nat, ∀ b : Nat, a < b → b < byKey.size → keys[(byKey[a]!).toNat]! < keys[(byKey[b]!).toNat]! ∨ keys[(byKey[a]!).toNat]! = keys[(byKey[b]!).toNat]! ∧ byKey[a]! < byKey[b]! : Prop)
+  do
+    let mut listed : Array Bool := #[]
+    let mut i : Nat := 0
+    while i < keys.size
+      invariant invariant_1: (i ≤ keys.size : Prop)
+      invariant invariant_2: (listed.size = i : Prop)
+      invariant invariant_3: (∀ x : Nat, x < i → ¬(listed[x]!) : Prop)
+      decreasing keys.size - i
+    do
+      listed := Array.push listed false
+      i := i + 1
+    let mut ok : Bool := byKey.size = keys.size
+    let mut k : Nat := 0
+    while k < byKey.size
+      invariant invariant_4: (k ≤ byKey.size : Prop)
+      invariant invariant_5: (listed.size = keys.size : Prop)
+      invariant invariant_6: (ok → byKey.size = keys.size : Prop)
+      invariant invariant_7: (ok → ∀ m : Nat, m < k → 0 ≤ byKey[m]! ∧ byKey[m]! < keys.size ∧ listed[(byKey[m]!).toNat]! : Prop)
+      invariant invariant_8: (ok → ∀ x : Nat, x < keys.size → listed[x]! → byKey.contains x : Prop)
+      invariant invariant_9: (ok → ∀ a : Nat, ∀ b : Nat, a < b → b < k → keys[(byKey[a]!).toNat]! < keys[(byKey[b]!).toNat]! ∨ keys[(byKey[a]!).toNat]! = keys[(byKey[b]!).toNat]! ∧ byKey[a]! < byKey[b]! : Prop)
+      decreasing byKey.size - k
+    do
+      let «at» := byKey[k]!
+      if «at» < 0 || «at» ≥ keys.size then
+        ok := false
+      else
+        if ok && k > 0 then
+          let before := byKey[k - 1]!
+          if !(keys[before.toNat]! < keys[«at».toNat]! || keys[before.toNat]! = keys[«at».toNat]! && before < «at») then
+            ok := false
+        listed := listed.set! «at».toNat true
+      k := k + 1
+    let mut covered : Bool := true
+    let mut checked : Nat := 0
+    while checked < keys.size
+      invariant invariant_10: (checked ≤ keys.size : Prop)
+      invariant invariant_11: (covered → ∀ x : Nat, x < checked → listed[x]! : Prop)
+      decreasing keys.size - checked
+    do
+      if !(listed[checked]!) then
+        covered := false
+      checked := checked + 1
+    return ok && covered
+
+method restByInsertion (firsts : Array Int) (keys : Array Int) returns (res : Array Int)
   ensures ensures_1: (∀ k : Nat, k < res.size → 0 ≤ res[k]! ∧ res[k]! < keys.size ∧ ¬(firsts.contains res[k]!) : Prop)
   ensures ensures_2: (∀ i : Nat, i < keys.size → ¬(firsts.contains i) → res.contains i : Prop)
   ensures ensures_3: (∀ a : Nat, ∀ b : Nat, a < b → b < res.size → keys[(res[a]!).toNat]! < keys[(res[b]!).toNat]! ∨ keys[(res[a]!).toNat]! = keys[(res[b]!).toNat]! ∧ res[a]! < res[b]! : Prop)
@@ -88,17 +148,43 @@ method restByKey (firsts : Array Int) (keys : Array Int) returns (res : Array In
       i := i + 1
     return rest
 
-method keyOrder (operators : Array String) (keys : Array Int) returns (res : Array Int)
+method restByKey (firsts : Array Int) (keys : Array Int) (byKey : Array Int) returns (res : Array Int)
+  ensures ensures_1: (∀ k : Nat, k < res.size → 0 ≤ res[k]! ∧ res[k]! < keys.size ∧ ¬(firsts.contains res[k]!) : Prop)
+  ensures ensures_2: (∀ i : Nat, i < keys.size → ¬(firsts.contains i) → res.contains i : Prop)
+  ensures ensures_3: (∀ a : Nat, ∀ b : Nat, a < b → b < res.size → keys[(res[a]!).toNat]! < keys[(res[b]!).toNat]! ∨ keys[(res[a]!).toNat]! = keys[(res[b]!).toNat]! ∧ res[a]! < res[b]! : Prop)
+  ensures ensures_4: (res.size ≤ keys.size : Prop)
+  do
+    let _t0 ← sortedByKey byKey keys
+    if !(_t0) then
+      let _t1 ← restByInsertion firsts keys
+      return _t1
+    let mut rest : Array Int := #[]
+    let mut k : Nat := 0
+    while k < byKey.size
+      invariant invariant_1: (k ≤ byKey.size : Prop)
+      invariant invariant_2: (rest.size ≤ k : Prop)
+      invariant invariant_3: (∀ m : Nat, m < rest.size → (∃ p : Nat, p < k ∧ byKey[p]! = rest[m]!) ∧ ¬(firsts.contains rest[m]!) : Prop)
+      invariant invariant_4: (∀ p : Nat, p < k → ¬(firsts.contains byKey[p]!) → rest.contains byKey[p]! : Prop)
+      invariant invariant_5: (∀ a : Nat, ∀ b : Nat, a < b → b < rest.size → keys[(rest[a]!).toNat]! < keys[(rest[b]!).toNat]! ∨ keys[(rest[a]!).toNat]! = keys[(rest[b]!).toNat]! ∧ rest[a]! < rest[b]! : Prop)
+      decreasing byKey.size - k
+    do
+      if !(firsts.contains byKey[k]!) then
+        rest := Array.push rest byKey[k]!
+      k := k + 1
+    return rest
+
+method keyOrder (operators : Array String) (keys : Array Int) (byKey : Array Int) returns (res : Array Int)
   requires require_1: (operators.size = keys.size : Prop)
   ensures ensures_1: (∀ k : Nat, k < res.size → 0 ≤ res[k]! ∧ res[k]! < operators.size : Prop)
   ensures ensures_2: (∀ i : Nat, i < operators.size → res.contains i : Prop)
   ensures ensures_3: (∀ a : Nat, ∀ b : Nat, a < b → b < res.size → res[a]! ≠ res[b]! : Prop)
   ensures ensures_4: (∀ a : Nat, ∀ b : Nat, a < b → b < res.size → operators[(res[a]!).toNat]! = operators[(res[b]!).toNat]! → ∀ i : Nat, i < operators.size → ∃ k : Nat, k < b ∧ operators[(res[k]!).toNat]! = operators[i]! : Prop)
+  ensures ensures_5: (res.size = operators.size : Prop)
   do
-    let _t0 ← operatorFirsts operators keys
-    let mut firsts : Array Int := _t0
-    let _t1 ← restByKey firsts keys
-    return firsts ++ _t1
+    let _t2 ← operatorFirsts operators keys
+    let mut firsts : Array Int := _t2
+    let _t3 ← restByKey firsts keys byKey
+    return firsts ++ _t3
 
 method sampledIndices (order : Array Int) (max : Int) returns (res : Array Int)
   ensures ensures_1: (∀ a : Nat, ∀ b : Nat, a < b → b < res.size → res[a]! < res[b]! : Prop)
@@ -107,29 +193,41 @@ method sampledIndices (order : Array Int) (max : Int) returns (res : Array Int)
   ensures ensures_4: (order.size > max → ∀ k : Nat, k < res.size → ∃ j : Nat, j < order.size ∧ j < max ∧ order[j]! = res[k]! : Prop)
   ensures ensures_5: (order.size > max → ∀ j : Nat, j < order.size → j < max → 0 ≤ order[j]! → order[j]! < order.size → res.contains order[j]! : Prop)
   do
-    let mut head : Array Int := #[]
+    let mut inHead : Array Bool := #[]
+    let mut filled : Nat := 0
+    while filled < order.size
+      invariant invariant_1: (filled ≤ order.size : Prop)
+      invariant invariant_2: (inHead.size = filled : Prop)
+      invariant invariant_3: (∀ x : Nat, x < filled → ¬(inHead[x]!) : Prop)
+      decreasing order.size - filled
+    do
+      inHead := Array.push inHead false
+      filled := filled + 1
     let mut j : Nat := 0
     while j < order.size && j + 1 ≤ max
-      invariant invariant_1: (j ≤ order.size : Prop)
-      invariant invariant_2: (j = 0 ∨ j ≤ max : Prop)
-      invariant invariant_3: (head.size = j : Prop)
-      invariant invariant_4: (∀ k : Nat, k < j → head[k]! = order[k]! : Prop)
+      invariant invariant_4: (j ≤ order.size : Prop)
+      invariant invariant_5: (j = 0 ∨ j ≤ max : Prop)
+      invariant invariant_6: (inHead.size = order.size : Prop)
+      invariant invariant_7: (∀ x : Nat, x < order.size → inHead[x]! → ∃ q : Nat, q < j ∧ order[q]! = x : Prop)
+      invariant invariant_8: (∀ q : Nat, q < j → 0 ≤ order[q]! → order[q]! < order.size → inHead[(order[q]!).toNat]! : Prop)
       decreasing order.size - j
     do
-      head := Array.push head order[j]!
+      let «at» := order[j]!
+      if 0 ≤ «at» && «at» < order.size then
+        inHead := inHead.set! «at».toNat true
       j := j + 1
     let mut picked : Array Int := #[]
     let mut i : Nat := 0
     while i < order.size
-      invariant invariant_5: (i ≤ order.size : Prop)
-      invariant invariant_6: (∀ k : Nat, k < picked.size → 0 ≤ picked[k]! ∧ picked[k]! < i : Prop)
-      invariant invariant_7: (∀ a : Nat, ∀ b : Nat, a < b → b < picked.size → picked[a]! < picked[b]! : Prop)
-      invariant invariant_8: (order.size ≤ max → ∀ p : Nat, p < i → picked.contains p : Prop)
-      invariant invariant_9: (order.size > max → ∀ k : Nat, k < picked.size → ∃ q : Nat, q < order.size ∧ q < max ∧ order[q]! = picked[k]! : Prop)
-      invariant invariant_10: (order.size > max → ∀ q : Nat, q < order.size → q < max → 0 ≤ order[q]! → order[q]! < i → picked.contains order[q]! : Prop)
+      invariant invariant_9: (i ≤ order.size : Prop)
+      invariant invariant_10: (∀ k : Nat, k < picked.size → 0 ≤ picked[k]! ∧ picked[k]! < i : Prop)
+      invariant invariant_11: (∀ a : Nat, ∀ b : Nat, a < b → b < picked.size → picked[a]! < picked[b]! : Prop)
+      invariant invariant_12: (order.size ≤ max → ∀ p : Nat, p < i → picked.contains p : Prop)
+      invariant invariant_13: (order.size > max → ∀ k : Nat, k < picked.size → ∃ q : Nat, q < order.size ∧ q < max ∧ order[q]! = picked[k]! : Prop)
+      invariant invariant_14: (order.size > max → ∀ q : Nat, q < order.size → q < max → 0 ≤ order[q]! → order[q]! < i → picked.contains order[q]! : Prop)
       decreasing order.size - i
     do
-      if order.size ≤ max || head.contains i then
+      if order.size ≤ max || inHead[i]! then
         picked := Array.push picked i
       i := i + 1
     return picked

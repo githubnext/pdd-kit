@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { applied, keyOrder, operatorFirsts, restByKey, sampledIndices } from "../src/workflows/lib/mutant-rules.ts";
+import { applied, keyOrder, operatorFirsts, restByInsertion, restByKey, sampledIndices, sortedByKey } from "../src/workflows/lib/mutant-rules.ts";
 
 // The proofs of mutant-rules.ts read strings as Unicode characters and numbers as integers. Node reads strings as UTF-16
 // code units, and a mutant's start and end are UTF-16 offsets. applied's contract speaks only of lengths and slices, so
@@ -53,7 +53,26 @@ function mutants(next: (below: number) => number): { operators: string[]; keys: 
 
 const indices = (count: number) => Array.from({ length: count }, (_, index) => index);
 
-test("operatorFirsts, restByKey and keyOrder keep their contracts on astral and lone-surrogate operators and keys up to 2^32 - 1", () => {
+/** The indices sorted by key and, among equal keys, by index, as mutantOrder sorts them. */
+const sortedIndices = (keys: number[]) => indices(keys.length).sort((left, right) => keys[left]! - keys[right]! || left - right);
+
+/** Orders a sort could have got wrong: two entries swapped, one dropped, one repeated, one out of range, one fractional. */
+function spoiled(order: number[], next: (below: number) => number): number[][] {
+  const at = next(Math.max(1, order.length));
+  const swapped = [...order];
+  if (order.length > 1) [swapped[at], swapped[(at + 1) % order.length]] = [swapped[(at + 1) % order.length]!, swapped[at]!];
+  return [
+    swapped,
+    order.filter((_, index) => index !== at),
+    [...order, order[at] ?? 0],
+    order.map((value, index) => (index === at ? order.length : value)),
+    order.map((value, index) => (index === at ? -1 : value)),
+    order.map((value, index) => (index === at ? value + 0.5 : value)),
+    [...order].reverse(),
+  ];
+}
+
+test("operatorFirsts, sortedByKey, restByKey and keyOrder keep their contracts on astral and lone-surrogate operators and keys up to 2^32 - 1, and a wrong order changes nothing", () => {
   const next = numbers(29);
   for (let run = 0; run < 3000; run++) {
     const { operators, keys } = mutants(next);
@@ -73,7 +92,15 @@ test("operatorFirsts, restByKey and keyOrder keep their contracts on astral and 
     const firstSeen = (index: number) => operators.indexOf(op(index));
     for (let k = 1; k < firsts.length; k++) assert.ok(firstSeen(firsts[k - 1]!) < firstSeen(firsts[k]!), at);
 
-    const rest = restByKey(firsts, keys);
+    const byKey = sortedIndices(keys);
+    assert.equal(sortedByKey(byKey, keys), true, `${at}: a sort's own order passes the check`);
+    const rest = restByKey(firsts, keys, byKey);
+    assert.deepEqual(rest, restByInsertion(firsts, keys), `${at}: the sorted order and the insertion agree`);
+    for (const wrong of spoiled(byKey, next)) {
+      const accepted = sortedByKey(wrong, keys);
+      if (accepted) assert.deepEqual(wrong, byKey, `${at}: only the sorted order passes the check, not ${JSON.stringify(wrong)}`);
+      assert.deepEqual(restByKey(firsts, keys, wrong), rest, `${at}: a wrong order changes nothing: ${JSON.stringify(wrong)}`);
+    }
     assert.ok(rest.every(index => Number.isInteger(index) && 0 <= index && index < keys.length && !firsts.includes(index)), at);
     assert.ok(indices(keys.length).every(i => firsts.includes(i) || rest.includes(i)), at);
     for (let k = 1; k < rest.length; k++) {
@@ -82,7 +109,7 @@ test("operatorFirsts, restByKey and keyOrder keep their contracts on astral and 
     }
     assert.ok(rest.length <= keys.length, at);
 
-    const order = keyOrder(operators, keys);
+    const order = keyOrder(operators, keys, byKey);
     assert.deepEqual([...order].sort((left, right) => left - right), indices(operators.length), at);
     const seen = new Set<string>();
     for (const index of order) {
@@ -92,13 +119,14 @@ test("operatorFirsts, restByKey and keyOrder keep their contracts on astral and 
   }
 });
 
-test("restByKey keeps its contract when firsts holds indices out of range, repeats or -0", () => {
+test("restByKey and restByInsertion keep their contract when firsts holds indices out of range, repeats or -0", () => {
   const next = numbers(31);
   for (let run = 0; run < 2000; run++) {
     const { keys } = mutants(next);
     const firsts = Array.from({ length: next(4) }, () => [0, 1, 2, 5, 9, -1, -0, 2][next(8)]!);
-    const rest = restByKey(firsts, keys);
+    const rest = restByKey(firsts, keys, sortedIndices(keys));
     const at = JSON.stringify([firsts, keys]);
+    assert.deepEqual(restByInsertion(firsts, keys), rest, at);
     assert.ok(rest.every(index => 0 <= index && index < keys.length && !firsts.includes(index)), at);
     assert.ok(indices(keys.length).every(i => firsts.includes(i) || rest.includes(i)), at);
     assert.ok(rest.length <= keys.length, at);
@@ -118,7 +146,8 @@ test("sampledIndices keeps its contract for whole-number max, and a fraction, Na
   const next = numbers(37);
   for (let run = 0; run < 3000; run++) {
     const count = next(8);
-    const order = run % 2 === 0 ? keyOrder(Array.from({ length: count }, () => "op"), Array.from({ length: count }, () => next(5))) : Array.from({ length: count }, () => next(count + 3) - 1);
+    const keys = Array.from({ length: count }, () => next(5));
+    const order = run % 2 === 0 ? keyOrder(Array.from({ length: count }, () => "op"), keys, sortedIndices(keys)) : Array.from({ length: count }, () => next(count + 3) - 1);
     const at = JSON.stringify(order);
     for (const max of [-3, -1, 0, 1, 2, 3, count - 1, count, count + 1, 2 ** 53 - 1, 2 ** 53, 2 ** 53 + 1, 2 ** 53 + 2, -(2 ** 53) - 1]) {
       assert.ok(holdsContract(order, max, sampledIndices(order, max)), `${at} ${max}`);

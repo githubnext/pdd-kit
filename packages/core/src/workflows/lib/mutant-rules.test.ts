@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applied, keyOrder, operatorFirsts, restByKey, sampledIndices } from "./mutant-rules.ts";
+import { applied, keyOrder, operatorFirsts, restByKey, sampledIndices, sortedByKey } from "./mutant-rules.ts";
 
 // pdd_spot: swapping the < in "x < 3" for > gives "x > 3".
 //@ ensures \result === "x > 3"
@@ -28,6 +28,34 @@ test("spotDropRemovesSpan", () => assert.equal(spotDropRemovesSpan(), "a"));
 //@ ensures \result === "a b"
 export function refuteDropKeepsTextAfterSpan(): string {
   return applied("a && b", 1, 6, "");
+}
+
+// pdd_spot: an order with equal keys out of index order isn't sorted.
+//@ ensures \result === false
+export function spotTieOutOfOrderUnsorted(): boolean {
+  return sortedByKey([1, 0], [4, 4]);
+}
+test("spotTieOutOfOrderUnsorted", () => assert.equal(spotTieOutOfOrderUnsorted(), false));
+
+// pdd_refute: tie_out_of_order_sorted
+//@ skip
+//@ ensures \result === true
+export function refuteTieOutOfOrderSorted(): boolean {
+  return sortedByKey([1, 0], [4, 4]);
+}
+
+// pdd_spot: an order that leaves an index out isn't sorted.
+//@ ensures \result === false
+export function spotMissingIndexUnsorted(): boolean {
+  return sortedByKey([0], [1, 2]);
+}
+test("spotMissingIndexUnsorted", () => assert.equal(spotMissingIndexUnsorted(), false));
+
+// pdd_refute: missing_index_sorted
+//@ skip
+//@ ensures \result === true
+export function refuteMissingIndexSorted(): boolean {
+  return sortedByKey([0], [1, 2]);
 }
 
 // pdd_spot: operator a's mutant with the smaller key, at index 2, comes first.
@@ -58,10 +86,10 @@ export function refuteEqualKeysTakeLater(): number {
   return operatorFirsts(["a", "a"], [4, 4])[0]!;
 }
 
-// pdd_spot: the rest leaves out the first, index 0, and lists index 2's smaller key before index 1's.
+// pdd_spot: the rest leaves out the first, index 0, and lists index 2's smaller key before index 1's, from the sorted order.
 //@ ensures \result === 2
 export function spotRestBySmallerKey(): number {
-  return restByKey([0], [1, 9, 5])[0]!;
+  return restByKey([0], [1, 9, 5], [0, 2, 1])[0]!;
 }
 test("spotRestBySmallerKey", () => assert.equal(spotRestBySmallerKey(), 2));
 
@@ -69,13 +97,13 @@ test("spotRestBySmallerKey", () => assert.equal(spotRestBySmallerKey(), 2));
 //@ skip
 //@ ensures \result === 1
 export function refuteRestInFileOrder(): number {
-  return restByKey([0], [1, 9, 5])[0]!;
+  return restByKey([0], [1, 9, 5], [0, 2, 1])[0]!;
 }
 
-// pdd_spot: with equal keys, the rest lists the earlier index first.
+// pdd_spot: with equal keys, the rest lists the earlier index first, even when the order it is handed doesn't.
 //@ ensures \result === 0
 export function spotRestEqualKeysInFileOrder(): number {
-  return restByKey([], [4, 4])[0]!;
+  return restByKey([], [4, 4], [1, 0])[0]!;
 }
 test("spotRestEqualKeysInFileOrder", () => assert.equal(spotRestEqualKeysInFileOrder(), 0));
 
@@ -83,14 +111,14 @@ test("spotRestEqualKeysInFileOrder", () => assert.equal(spotRestEqualKeysInFileO
 //@ skip
 //@ ensures \result === 1
 export function refuteRestEqualKeysReversed(): number {
-  return restByKey([], [4, 4])[0]!;
+  return restByKey([], [4, 4], [1, 0])[0]!;
 }
 
 // pdd_spot: of operators x, x and y, the order's first two mutants are one of each.
 //@ ensures \result === true
 export function spotFirstTwoDiffer(): boolean {
   const operators = ["x", "x", "y"];
-  const order = keyOrder(operators, [1, 2, 3]);
+  const order = keyOrder(operators, [1, 2, 3], [0, 1, 2]);
   return operators[order[0]!] !== operators[order[1]!];
 }
 test("spotFirstTwoDiffer", () => assert.equal(spotFirstTwoDiffer(), true));
@@ -100,7 +128,7 @@ test("spotFirstTwoDiffer", () => assert.equal(spotFirstTwoDiffer(), true));
 //@ ensures \result === false
 export function refuteFirstTwoShareOperator(): boolean {
   const operators = ["x", "x", "y"];
-  const order = keyOrder(operators, [1, 2, 3]);
+  const order = keyOrder(operators, [1, 2, 3], [0, 1, 2]);
   return operators[order[0]!] !== operators[order[1]!];
 }
 

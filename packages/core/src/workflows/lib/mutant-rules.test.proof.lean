@@ -98,8 +98,8 @@ prove_correct spotEqualKeysTakeEarlier by
 prove_correct spotRestBySmallerKey by
   velvet_vcgen [spotRestBySmallerKey] with (expose_names)
   simp only [Pure.spotRestBySmallerKey]
-  obtain ⟨h1, h2, h3, h4⟩ := restByKey_spec #[0] #[1, 9, 5]
-  generalize restByKey _ _ = res at *
+  obtain ⟨h1, h2, h3, h4⟩ := restByKey_spec #[0] #[1, 9, 5] #[0, 2, 1]
+  generalize restByKey _ _ _ = res at *
   obtain ⟨k, hk, hke⟩ := (contains_iff_getElem! res 2).mp (h2 2 (by decide) (by simp))
   have hsz : 0 < res.size := by omega
   obtain ⟨hlo, hhi, hnot⟩ := h1 0 hsz
@@ -120,8 +120,8 @@ prove_correct spotRestBySmallerKey by
 prove_correct spotRestEqualKeysInFileOrder by
   velvet_vcgen [spotRestEqualKeysInFileOrder] with (expose_names)
   simp only [Pure.spotRestEqualKeysInFileOrder]
-  obtain ⟨h1, h2, h3, h4⟩ := restByKey_spec #[] #[4, 4]
-  generalize restByKey _ _ = res at *
+  obtain ⟨h1, h2, h3, h4⟩ := restByKey_spec #[] #[4, 4] #[1, 0]
+  generalize restByKey _ _ _ = res at *
   obtain ⟨k, hk, hke⟩ := (contains_iff_getElem! res 0).mp (h2 0 (by decide) (by simp))
   have hsz : 0 < res.size := by omega
   obtain ⟨hlo, hhi, hnot⟩ := h1 0 hsz
@@ -140,8 +140,8 @@ prove_correct spotRestEqualKeysInFileOrder by
 prove_correct spotFirstTwoDiffer by
   velvet_vcgen [spotFirstTwoDiffer] with (expose_names)
   simp only [Pure.spotFirstTwoDiffer]
-  obtain ⟨h1, h2, h3, h4⟩ := keyOrder_spec #["x", "x", "y"] #[1, 2, 3] rfl
-  generalize keyOrder _ _ = res at *
+  obtain ⟨h1, h2, h3, h4, h5⟩ := keyOrder_spec #["x", "x", "y"] #[1, 2, 3] #[0, 1, 2] rfl
+  generalize keyOrder _ _ _ = res at *
   obtain ⟨p, hp, hpe⟩ := (contains_iff_getElem! res 0).mp (h2 0 (by decide))
   obtain ⟨q, hq, hqe⟩ := (contains_iff_getElem! res 2).mp (h2 2 (by decide))
   have hpq : p ≠ q := by
@@ -203,3 +203,25 @@ prove_correct spotSampleTakesAll by
     have b2 := h2 2 (by omega)
     omega
   omega
+
+prove_correct spotTieOutOfOrderUnsorted by
+  velvet_vcgen [spotTieOutOfOrderUnsorted] with (expose_names)
+  simp only [Pure.spotTieOutOfOrderUnsorted]
+  obtain ⟨h1, h2, h3, h4⟩ := sortedByKey_spec #[1, 0] #[4, 4]
+  generalize sortedByKey _ _ = r at *
+  cases r
+  · rfl
+  · exfalso
+    have := h4 rfl 0 1 (by decide) (by decide)
+    simp at this
+
+prove_correct spotMissingIndexUnsorted by
+  velvet_vcgen [spotMissingIndexUnsorted] with (expose_names)
+  simp only [Pure.spotMissingIndexUnsorted]
+  obtain ⟨h1, h2, h3, h4⟩ := sortedByKey_spec #[0] #[1, 2]
+  generalize sortedByKey _ _ = r at *
+  cases r
+  · rfl
+  · exfalso
+    have := h1 rfl
+    simp at this

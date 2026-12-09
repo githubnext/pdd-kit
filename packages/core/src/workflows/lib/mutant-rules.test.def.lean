@@ -16,6 +16,16 @@ method spotDropRemovesSpan  returns (res : String)
   do
     return Pure.spotDropRemovesSpan 
 
+method spotTieOutOfOrderUnsorted  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    return Pure.spotTieOutOfOrderUnsorted 
+
+method spotMissingIndexUnsorted  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    return Pure.spotMissingIndexUnsorted 
+
 method spotFirstHasSmallestKey  returns (res : Int)
   ensures ensures_1: (res = 2 : Prop)
   do
