@@ -115,7 +115,7 @@ test("afterAnswer keeps every clause of its contract on astral characters and lo
     for (let at = 0; at < ids.length; at++) {
       const model = ids[at]!;
       const fallback = ids[(at + 3) % ids.length]!;
-      for (const tried of [[], [model], [fallback], [model, fallback], ["\uD800\uDC00"], ["\uD800", "\uDC00"]]) {
+      for (const tried of [[], [model], [fallback], [model, fallback], ["\uD800\uDC00"], ["\uD800", "\uDC00"], ["\uD800"], ["\uDC00"]]) {
         const route: Route = { backend: "verus", via, model };
         const next = afterAnswer(route, ok, first, hasFallback, fallback, tried);
         assert.deepEqual(failing(afterAnswerClauses(route, ok, first, hasFallback, fallback, tried, next)), [], JSON.stringify({ route, ok, first, hasFallback, fallback, tried, next }));
@@ -123,11 +123,15 @@ test("afterAnswer keeps every clause of its contract on astral characters and lo
       }
     }
   }
-  assert.equal(checked, 3360);
+  assert.equal(checked, 4480);
 });
 
-test("a lone surrogate and the pair it is half of stay different backend ids", () => {
+test("a lone surrogate, the pair it is half of, and the other lone surrogate stay three different backend ids", () => {
   const route: Route = { backend: "verus", via: "language-default", model: "" };
+  assert.deepEqual(afterAnswer(route, false, false, true, "\uD800", ["\uDC00"]), { action: "fallback", backend: "\uD800" });
+  assert.deepEqual(afterAnswer(route, false, false, true, "\uDC00", ["\uD800"]), { action: "fallback", backend: "\uDC00" });
+  assert.deepEqual(afterAnswer({ ...route, model: "\uD800" }, false, true, false, "", ["\uDC00"]), { action: "model", backend: "\uD800" });
+  assert.deepEqual(afterAnswer({ ...route, model: "\uDC00" }, false, true, false, "", ["\uD800"]), { action: "model", backend: "\uDC00" });
   assert.deepEqual(afterAnswer(route, false, false, true, "\uD800", ["\uD800\uDC00"]), { action: "fallback", backend: "\uD800" });
   assert.deepEqual(afterAnswer(route, false, false, true, "\uD800\uDC00", ["\uD800\uDC00"]), { action: "repeat", backend: "\uD800\uDC00" });
   assert.deepEqual(afterAnswer({ ...route, model: "\uDC00" }, false, true, false, "", ["\uD800\uDC00"]), { action: "model", backend: "\uDC00" });
