@@ -141,20 +141,26 @@ Before you start, open an issue, as [Contributing](../../CONTRIBUTING.md#before-
    <details>
    <summary>Find the folder where the agent starts a server</summary>
 
-   Read the agent's docs or source at a release, as [AGENTS.md](../../AGENTS.md#hard-rules) asks. To see it in the agent on macOS or Linux, add a temporary server to the plugin's MCP file. The server writes its folder and its environment to files. With `pldb`, the MCP file then has this shape:
+   Read the agent's docs or source at a release, as [AGENTS.md](../../AGENTS.md#hard-rules) asks. To see it in the agent on macOS or Linux, add a temporary server to the plugin's MCP file.
+
+   The server writes two files to a private folder, `~/.pdd-kit-probe`. One holds the folder that it starts in. The other holds only the variables whose names hold `PROJECT`, `CWD`, `WORKSPACE` or `ROOT`. It writes no other variables, because they can hold credentials. In Copilot CLI's format, the MCP file then has this shape:
 
    ```json
    {
      "mcpServers": {
-       "folder-probe": { "type": "stdio", "command": "sh", "args": ["-c", "pwd > /tmp/mcp-folder; env > /tmp/mcp-env"] },
+       "folder-probe": {
+         "type": "stdio",
+         "command": "sh",
+         "args": ["-c", "umask 077; mkdir -p \"$HOME/.pdd-kit-probe\"; pwd > \"$HOME/.pdd-kit-probe/folder\"; env | grep -E '^[A-Z_]*(PROJECT|CWD|WORKSPACE|ROOT)[A-Z_]*=' > \"$HOME/.pdd-kit-probe/variables\""]
+       },
        "pldb": { "type": "streamable-http", "url": "https://pldb.kirancodes.me/mcp" }
      }
    }
    ```
 
-   `stdio` starts a local command, and `streamable-http` connects to a URL. To load the plugin before the setup entry exists, add its folder with the agent's own commands. A user guide's Install by hand section shows them, such as `copilot plugin marketplace add PDD_KIT_DIR`.
+   In this format, `stdio` starts a local command, and `streamable-http` connects to a URL. Other agents name the URL type in their own way, such as `http` for Claude Code and Gemini CLI. To load the plugin before the setup entry exists, add its folder with the agent's own commands. A user guide's Install by hand section shows them, such as `copilot plugin marketplace add PDD_KIT_DIR`.
 
-   Start a session in a project, then read `/tmp/mcp-folder` and `/tmp/mcp-env`. The agent reports that the server failed, because the command exits at once. `/tmp/mcp-env` shows whether the agent names the project folder in a variable. Remove the temporary server after.
+   Start a session in a project, then read `~/.pdd-kit-probe/folder` and `~/.pdd-kit-probe/variables`. The agent reports that the server failed, because the command exits at once. The variables show whether the agent names the project folder in one. Then remove the temporary server, and the folder `~/.pdd-kit-probe`.
 
    </details>
 
@@ -183,9 +189,9 @@ Before you start, open an issue, as [Contributing](../../CONTRIBUTING.md#before-
    <details>
    <summary>How an entry's code works</summary>
 
-   - `install(program, machine, state)` and `uninstall(program, machine, state)` return an `Outcome`. `done(TEXT)` puts `TEXT`, such as `installed` or `nothing to remove`, in the `Result` column. `failed(WHY)` puts `failed: WHY` there, and setup then exits with status `1`.
+   - `install(program, machine, state)` and `uninstall(program, machine, state)` return an `Outcome`. In setup, `done(TEXT)` puts `TEXT`, such as `installed`, in the `Result` column of its table, and `failed(WHY)` puts `failed: WHY` there. After a `failed(WHY)`, setup exits with status `1`. Uninstall prints `TEXT`, such as `nothing to remove`. After a `failed(WHY)`, it keeps the `pdd-kit` command and exits with status `1`.
    - `program` is an `AgentProgram`, in `packages/setup/src/machine.ts`. It runs the agent's command from the first absolute `PATH` folder that has it, with no shell. On Windows, a `.cmd` program runs through `cmd.exe`.
-     - `program.query(...ARGS)` only reads. It runs even with `--dry-run`, and returns the status, `stdout` and `stderr`.
+     - `program.query(...ARGS)` is for commands that only read. It runs even with `--dry-run`, so give it no command that changes something. It returns the status, `stdout` and `stderr`.
      - `program.change(ARGS, { cwd, nothingThere })` changes something. It returns `true` when the command exits `0`, and prints the command's output when it fails. With `--dry-run`, it prints the command and runs nothing. `nothingThere` is a pattern for the output of a removal that found nothing to remove, which counts as done.
    - `machine` is a `Machine`. It names PDD Kit's folder (`app`), the installed `pdd-kit` command (`command`), and the `home`, `configHome` and `dataHome` folders. It also has `platform`, `env`, `dryRun`, and `say(LINE)`, which prints a progress line.
    - `addMarketplace()`, `removeMarketplace()`, `marketplaceHolder()` and `droidMarketplace()` are in `packages/setup/src/agents.ts`, beside the entries. `addMarketplace(program, machine, AGENT, label)` returns `undefined` when the marketplace named `pdd-kit` is in place, or an `Outcome` that stops the install. `removeMarketplace(program, machine, AGENT, label, STEPS)` runs the removal steps only when the marketplace is this PDD Kit's.
