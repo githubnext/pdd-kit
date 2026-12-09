@@ -174,19 +174,52 @@ describe("pdd-kit mcp", () => {
     }
   });
 
-  test("refuses a path through a link whose target doesn't exist, which could be made outside the root later", { skip: needsNativeAddon }, async () => {
-    const dangling = join(project, "dangling");
-    symlinkSync(join(elsewhere, "not-yet"), dangling, folderLink);
+  test("refuses a path through a link whose target doesn't exist, outside the root or inside it, since the target could be made outside later", { skip: needsNativeAddon }, async () => {
+    const links = { "dangling-out": join(elsewhere, "not-yet"), "dangling-in": join(project, "not-yet") };
+    for (const [name, target] of Object.entries(links)) symlinkSync(target, join(project, name), folderLink);
     const client = await connect(elsewhere, { roots: [project] });
     try {
-      for (const path of ["dangling", "dangling/sub.rs"]) {
+      for (const name of Object.keys(links)) {
+        for (const path of [name, `${name}/sub.rs`]) {
+          const refused = await client.callTool({ name: "ast_grep", arguments: { pat: "pub fn $NAME($$$) -> $RET { $$$ }", paths: [path] } });
+          assert.equal(refused.isError, true, path);
+          assert.match(text(refused), /is outside them\.$/, path);
+        }
+      }
+    } finally {
+      await client.close();
+      for (const name of Object.keys(links)) rmSync(join(project, name), { force: true });
+    }
+  });
+
+  test("follows a chain of links to its end: inside the root it searches, outside it or dangling it refuses", { skip: needsNativeAddon }, async () => {
+    const made: string[] = [];
+    const link = (name: string, target: string) => {
+      symlinkSync(target, join(project, name), folderLink);
+      made.push(join(project, name));
+    };
+    mkdirSync(join(project, "deep"));
+    writeFileSync(join(project, "deep", "lib.rs"), "pub fn deep(a: u32) -> u32 { a }\n");
+    made.push(join(project, "deep"));
+    link("chain-in-2", join(project, "deep"));
+    link("chain-in-1", join(project, "chain-in-2"));
+    link("chain-out-2", elsewhere);
+    link("chain-out-1", join(project, "chain-out-2"));
+    link("chain-dangling-2", join(elsewhere, "not-yet"));
+    link("chain-dangling-1", join(project, "chain-dangling-2"));
+    const client = await connect(elsewhere, { roots: [project] });
+    try {
+      const searched = await client.callTool({ name: "ast_grep", arguments: { pat: "pub fn $NAME($$$) -> $RET { $$$ }", paths: ["chain-in-1"] } });
+      assert.notEqual(searched.isError, true, text(searched));
+      assert.match(text(searched), /\bdeep\b/);
+      for (const path of ["chain-out-1", "chain-out-1/missing.rs", "chain-dangling-1", "chain-dangling-1/sub.rs"]) {
         const refused = await client.callTool({ name: "ast_grep", arguments: { pat: "pub fn $NAME($$$) -> $RET { $$$ }", paths: [path] } });
         assert.equal(refused.isError, true, path);
         assert.match(text(refused), /is outside them\.$/, path);
       }
     } finally {
       await client.close();
-      rmSync(dangling, { force: true });
+      for (const path of made.reverse()) rmSync(path, { recursive: true, force: true });
     }
   });
 
