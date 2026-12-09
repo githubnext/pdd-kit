@@ -174,6 +174,22 @@ describe("pdd-kit mcp", () => {
     }
   });
 
+  test("refuses a path through a link whose target doesn't exist, which could be made outside the root later", { skip: needsNativeAddon }, async () => {
+    const dangling = join(project, "dangling");
+    symlinkSync(join(elsewhere, "not-yet"), dangling, folderLink);
+    const client = await connect(elsewhere, { roots: [project] });
+    try {
+      for (const path of ["dangling", "dangling/sub.rs"]) {
+        const refused = await client.callTool({ name: "ast_grep", arguments: { pat: "pub fn $NAME($$$) -> $RET { $$$ }", paths: [path] } });
+        assert.equal(refused.isError, true, path);
+        assert.match(text(refused), /is outside them\.$/, path);
+      }
+    } finally {
+      await client.close();
+      rmSync(dangling, { force: true });
+    }
+  });
+
   test("refuses a path through a link that loops", { skip: needsNativeAddon }, async () => {
     const loop = join(project, "loop");
     symlinkSync(loop, loop, folderLink);
