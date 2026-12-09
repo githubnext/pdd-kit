@@ -34,15 +34,50 @@ test("each shell passes every value sh interpolates as exactly one word with its
   }
 });
 
-test("a value that starts with - is refused unless it comes right after -- or after =, sh.path makes a relative path start with ./, and sh.arg passes a flag on", () => {
+test("each shell reads a value back exactly in each place sh accepts it: an assignment, a subshell, and a command substitution inside double quotes", { skip: posix }, () => {
+  for (const shell of shells) {
+    for (const value of values) {
+      const line = sh`x=${value}; y="$(set -- ${value}; printf '%s.' "$1")"; ( set -- ${value}; printf '%s\\000%s\\000%s\\000' "$x" "\${y%.}" "$1" )`;
+      assert.deepEqual(argv(shell, `${line}`), [value, value, value], `${shell.join(" ")} ${JSON.stringify(value)}`);
+    }
+  }
+});
+
+test("a value that starts with - is refused where it starts a word, unless a -- word came before it in the same command; sh.path writes ./ before it, and sh.arg passes a flag on", () => {
   assert.throws(() => sh`rm ${"-rf"}`, /starts with "-"/);
   assert.throws(() => sh`grep x ${["a", "-v"]}`, /starts with "-"/);
+  assert.throws(() => sh`tool --out=${["a", "-b"]}`, /starts with "-"/, "only the first item is joined to --out=");
+  assert.throws(() => sh`echo a--b ${"-x"}`, /starts with "-"/, "-- inside a word ends no options");
+  assert.throws(() => sh`rm -- a; ls ${"-l"}`, /starts with "-"/, "a -- ends the options of its own command only");
+  assert.throws(() => sh`echo ''${"-x"}`, /starts with "-"/, "an empty quoted word so far still starts the argument");
   assert.equal(sh`rm -- ${"-rf"}`.text, "rm -- '-rf'");
+  assert.equal(sh`rm -- a ${"-rf"}`.text, "rm -- a '-rf'");
+  assert.equal(sh`ls -- 2>&1 ${"-l"}`.text, "ls -- 2>&1 '-l'", "a >& redirection doesn't end the command");
+  assert.equal(sh`set -- ${["a", "-b"]}`.text, "set -- 'a' '-b'");
   assert.equal(sh`tool --out=${"-o"}`.text, "tool --out='-o'");
+  assert.equal(sh`cp ./${"-x"} y`.text, "cp ./'-x' y");
   assert.equal(sh`rm ${sh.path("-rf")} ${sh.path("/a b")}`.text, "rm './-rf' '/a b'");
   assert.equal(sh`cc ${sh.arg("-O2")}`.text, "cc '-O2'");
 });
 
+test("a value goes only where the shell reads a word: never inside quotes, a comment, backticks, an arithmetic or parameter expansion, or a here-document", () => {
+  for (const build of [
+    () => sh`echo '${"x"}'`,
+    () => sh`echo "${"x"}"`,
+    () => sh`echo "a $(echo "${"x"}")"`,
+    () => sh`echo ok # ${"x"}`,
+    () => sh`echo \`cat ${"x"}\``,
+    () => sh`echo $(( ${"1"} + 1 ))`,
+    () => sh`echo \${y:-${"x"}}`,
+    () => sh`echo ${sh.raw("'")}${"x"}`,
+  ]) assert.throws(build, /only where the shell reads a word|must close every/, build.toString());
+  assert.throws(() => sh`cat <<EOF`, /here-documents/);
+  for (const open of [() => sh`echo 'a`, () => sh`echo "$(x`, () => sh`echo \${x`, () => sh`echo \``, () => sh`echo \\`]) {
+    assert.throws(open, /must close every/, open.toString());
+  }
+  assert.equal(sh`echo "it's" '#' \\# x#y ${"a b"}`.text, "echo \"it's\" '#' \\# x#y 'a b'", "a quoted, escaped or mid-word # starts no comment");
+  assert.equal(sh`echo "$(printf '%s' ${"a b"})"`.text, "echo \"$(printf '%s' 'a b')\"", "a command substitution reads words again, even inside double quotes");
+});
 test("text sh, sh.raw or sh.path built goes into another sh template as it is, never quoted twice", () => {
   const inner = sh`cd ${"a b"}`;
   assert.equal(sh`(${inner} && make) ${sh.raw("2>/dev/null")}`.text, "(cd 'a b' && make) 2>/dev/null");
