@@ -360,7 +360,7 @@ test("real palcs and F*: prove ends with the trust gate, which finds pal-csharp'
     }
 });
 
-test("the build check reads each .csproj between a unit and its project, in a folder whose name starts with `..` too, and none outside the project", async () => {
+test("the build check reads each .csproj between a unit and its project, in a folder whose name starts with `..` too, and none outside the project, through `..` or a link", async () => {
     const scratch = await mkdtemp(join(tmpdir(), "pdd-kit-csproj-"));
     try {
         const project = join(scratch, "project");
@@ -373,5 +373,7 @@ test("the build check reads each .csproj between a unit and its project, in a fo
         const read = await palDefinedIn(project, [join(project, "..cache", "a.cs")], signal());
         assert.deepEqual(read.map(line => line.slice(0, line.indexOf(" ("))), [join("..cache", "App.csproj"), join("..cache", "App.csproj")], read.join("\n"));
         assert.deepEqual(await palDefinedIn(project, [join(scratch, "x", "b.cs")], signal()), ["No .csproj around the unit."], "../x is outside the project");
+        await symlink(join(scratch, "x"), join(project, "..out"), process.platform === "win32" ? "junction" : "dir");
+        assert.deepEqual(await palDefinedIn(project, [join(project, "..out", "b.cs")], signal()), ["No .csproj around the unit."], "a link in the project that leads out of it");
     } finally { await rm(scratch, { recursive: true, force: true }); }
 });

@@ -2,13 +2,13 @@
  * Where a TypeScript import points inside the repository, found the way the TypeScript compiler finds it: a relative
  * specifier from the importing file's folder, or one of the `paths` aliases in the repository's tsconfig.json, from its
  * `baseUrl` (the tsconfig's folder when it names none). A package import, a path that leaves the repository or enters
- * `node_modules`, a tsconfig.json that can't be parsed, and an alias it only inherits through `extends` resolve to
- * nothing, and the caller refuses what it can't read.
+ * `node_modules`, a file a link in the repository leads out of it to, a tsconfig.json that can't be parsed, and an alias
+ * it only inherits through `extends` resolve to nothing, and the caller refuses what it can't read.
  */
 import { readFile, stat } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
-import { leavesFolder } from "../../leaves-folder.ts";
+import { leavesFolder, reallyInside } from "../../leaves-folder.ts";
 
 const typeScript = [".ts", ".mts", ".cts"];
 
@@ -104,7 +104,7 @@ export async function resolveImport(specifier: string, from: string, root: strin
   const paths = specifier.startsWith("./") || specifier.startsWith("../") ? [resolve(dirname(from), specifier)] : aliasTargets(aliases, specifier);
   for (const path of paths) {
     const file = await typeScriptFile(path);
-    if (file !== undefined && inside(root, file)) return file;
+    if (file !== undefined && inside(root, file) && await reallyInside(root, file)) return file;
   }
   return undefined;
 }

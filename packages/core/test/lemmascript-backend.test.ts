@@ -893,7 +893,7 @@ test("a tsconfig paths alias resolves as TypeScript matches it: an exact key fir
     assert.equal(await resolved("@two/lib/clamp"), undefined, "a key with two stars matches nothing, as TypeScript rejects it");
 });
 
-test("an import into a folder whose name starts with `..` resolves inside the repository, and one that leaves it through `..` resolves nowhere", async () => {
+test("an import into a folder whose name starts with `..` resolves inside the repository, and one that leaves it through `..` or a link resolves nowhere", async () => {
     const scratch = await mkdtemp(join(tmpdir(), "pdd-kit-imports-"));
     try {
         const repository = join(scratch, "repository");
@@ -903,6 +903,15 @@ test("an import into a folder whose name starts with `..` resolves inside the re
         const from = join(repository, "src", "main.ts");
         assert.equal(await resolveImport("../..cache/clamp", from, repository, undefined), join(repository, "..cache", "clamp.ts"));
         assert.equal(await resolveImport("../../x", from, repository, undefined), undefined, "../x leaves the repository");
+        const folderLink = process.platform === "win32" ? "junction" : "dir";
+        await mkdir(join(scratch, "elsewhere"));
+        await writeFile(join(scratch, "elsewhere", "clamp.ts"), "export const LIMIT = 5;\n");
+        await symlink(join(scratch, "elsewhere"), join(repository, "..out"), folderLink);
+        await symlink(join(scratch, "elsewhere"), join(repository, "out"), folderLink);
+        await symlink(join(repository, "..cache"), join(repository, "..in"), folderLink);
+        assert.equal(await resolveImport("../..out/clamp", from, repository, undefined), undefined, "a link in the repository that leads out of it");
+        assert.equal(await resolveImport("../out/clamp", from, repository, undefined), undefined, "a link in the repository that leads out of it");
+        assert.equal(await resolveImport("../..in/clamp", from, repository, undefined), join(repository, "..in", "clamp.ts"), "a link that stays in the repository");
     } finally { await rm(scratch, { recursive: true, force: true }); }
 });
 
