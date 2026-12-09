@@ -49,4 +49,4 @@ lean_lib AstGrepPaging where
 -- src/tree-digest-rules.ts and its tests
 lean_lib TreeDigestRules where
   srcDir := "src"
-  roots := #[`«tree-digest-rules.types», `«tree-digest-rules.def», `«tree-digest-rules.test.def»]
+  roots := #[`«tree-digest-rules.types», `«tree-digest-rules.def», `«tree-digest-rules.spec», `«tree-digest-rules.proof», `«tree-digest-rules.test.def»]

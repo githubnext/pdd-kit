@@ -27,6 +27,8 @@ export interface TreeText {
 /** Whether `c` is one lowercase hex digit. */
 //@ pure
 export function isHexDigit(c: string): boolean {
+  // Note: a call is the rule itself, which isHexFrom relies on.
+  //@ ensures \result === isHexDigit(c)
   return c.length === 1 && (c >= "0" && c <= "9" || c >= "a" && c <= "f");
 }
 
@@ -35,6 +37,8 @@ export function isHexDigit(c: string): boolean {
 export function hasNoLineBreakFrom(s: string, k: number): boolean {
   //@ type k nat
   //@ decreases s.length - k
+  // Note: a call is the rule itself, which isWritable relies on.
+  //@ ensures \result === hasNoLineBreakFrom(s, k)
   if (k >= s.length) return true;
   if (s.slice(k, k + 1) === "\n") return false;
   return hasNoLineBreakFrom(s, k + 1);
@@ -45,6 +49,8 @@ export function hasNoLineBreakFrom(s: string, k: number): boolean {
 export function isHexFrom(s: string, k: number): boolean {
   //@ type k nat
   //@ decreases s.length - k
+  // Note: a call is the rule itself, which isWritable relies on.
+  //@ ensures \result === isHexFrom(s, k)
   if (k >= s.length) return true;
   if (!isHexDigit(s.slice(k, k + 1))) return false;
   return isHexFrom(s, k + 1);
@@ -56,12 +62,16 @@ export function isHexFrom(s: string, k: number): boolean {
  */
 //@ pure
 export function isWritable(entry: TreeEntry): boolean {
+  // Note: a call is the rule itself, which treeText relies on.
+  //@ ensures \result === isWritable(entry)
   return hasNoLineBreakFrom(entry.path, 0) && (entry.isFile ? entry.digest.length === 64 && isHexFrom(entry.digest, 0) : entry.digest === "");
 }
 
 /** The line `entry` adds to the text: its SHA-256, or `not a file`, then two spaces, its path and a line break. */
 //@ pure
 export function entryLine(entry: TreeEntry): string {
+  // Note: a call is the line itself, which treeText and the spot functions below rely on.
+  //@ ensures \result === entryLine(entry)
   return (entry.isFile ? entry.digest : "not a file") + "  " + entry.path + "\n";
 }
 
@@ -70,6 +80,8 @@ export function entryLine(entry: TreeEntry): string {
 export function linesFrom(entries: TreeEntry[], k: number): string {
   //@ type k nat
   //@ decreases entries.length - k
+  // Note: a call is the text itself.
+  //@ ensures \result === linesFrom(entries, k)
   if (k >= entries.length) return "";
   return entryLine(entries[k]!) + linesFrom(entries, k + 1);
 }
