@@ -45,3 +45,8 @@ lean_lib McpProtocolRules where
 lean_lib AstGrepPaging where
   srcDir := "src/tools"
   roots := #[`«ast-grep-paging.types», `«ast-grep-paging.def», `«ast-grep-paging.proof», `«ast-grep-paging.test.types», `«ast-grep-paging.test.def», `«ast-grep-paging.test.proof»]
+
+-- src/backends/lean-kit/marker-rules.ts and its tests
+lean_lib LeanMarkerRules where
+  srcDir := "src/backends/lean-kit"
+  roots := #[`«marker-rules.types», `«marker-rules.def», `«marker-rules.test.def»]
