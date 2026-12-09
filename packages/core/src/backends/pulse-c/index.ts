@@ -262,9 +262,8 @@ function palAndFStar(unit: Pick<Unit, "files" | "spots">, strict: boolean): Comm
         : [`${indent}for f in "${out}"/*.fsti "${out}"/*.fst; do [ -e "$f" ] || continue; fstar.exe ${fstarFlagsIn(`"${out}"`)} --report_assumes warn "$f"; done`];
     // A diagnostic is PAL refusing to translate what it was given, so no contract was checked: exit 125, as a check that
     // can't test what it was given does (mutate counts such a mutant unviable, never killed). PAL exits 0 on every
-    // refusal it reports, so its own failure (1 to 125, as a panic's 101) is a crash on the files: 125 too. 126 and 127,
-    // a PAL that can't run, and a signal pass through.
-    const palFailed = 'if [ "$s" -ne 0 ]; then if [ "$s" -lt 126 ]; then exit 125; fi; exit "$s"; fi';
+    // refusal it reports, so its own failure (1 to 125, as a panic's 101) is a crash on the files: 125 too (after each
+    // PAL run below). 126 and 127, a PAL that can't run, and a signal pass through.
     const diagnostics = (out: string) => `  [ "$(cat "${out}/diagnostics.json")" = "{}" ] || { cat "${out}/diagnostics.json"; exit 125; }`;
     return {
         argv: ["sh", "-c", [
@@ -303,7 +302,7 @@ function palAndFStar(unit: Pick<Unit, "files" | "spots">, strict: boolean): Comm
             ...palArguments('"$lists/sources"').map(line => `  ${line}`),
             "  s=0",
             '  run_with "$lists/sources" "$d/target/debug/pal" -I "$d/test" "$@" --outdir "$w/out" || s=$?',
-            `  ${palFailed}`,
+            '  if [ "$s" -ne 0 ]; then if [ "$s" -lt 126 ]; then exit 125; fi; exit "$s"; fi',
             diagnostics("$w/out"),
             ...fstarIn("$w/out", "  "),
             ...strict ? [...trustGateInputs('"$lists/sources"', "  "), `  { printf '%s\\n' --run "$w/out"; cat "$lists/sources" "$lists/spec-gate"; } >> "$lists/trust"`] : [],
@@ -317,7 +316,7 @@ function palAndFStar(unit: Pick<Unit, "files" | "spots">, strict: boolean): Comm
             ...palArguments('"$lists/spot"', "true").map(line => `  ${line}`),
             "  s=0",
             '  "$d/target/debug/pal" -I "$d/test" "$@" --outdir "$o" "$c" || s=$?',
-            `  ${palFailed}`,
+            '  if [ "$s" -ne 0 ]; then if [ "$s" -lt 126 ]; then exit 125; fi; exit "$s"; fi',
             diagnostics("$o"),
             ...fstarIn("$o", "  "),
             ...strict ? [...trustGateInputs('"$lists/spot"', "  ", "$o"), `  { printf '%s\\n' --run "$o" "$c"; cat "$lists/spec-gate"; } >> "$lists/trust"`] : [],
