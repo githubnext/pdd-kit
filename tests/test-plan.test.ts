@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { affectedTests, shardCount, testGlobs, type Repository } from "../.github/scripts/test-plan.ts";
+import { affectedTests, shardCount, testCommand, testGlobs, type Repository } from "../.github/scripts/test-plan.ts";
 
 function repository(files: Record<string, string>): Repository {
   return { files: Object.keys(files), read: path => files[path] ?? "" };
@@ -15,6 +15,13 @@ const project = {
   "packages/core/src/shell.ts": `import { quote } from "./quote.ts";\nexport const shell = quote;\n`,
   "packages/core/src/quote.ts": `export const quote = (word: string) => word;\n`,
   "packages/core/src/paths.ts": `export const paths = 1;\n`,
+  "packages/core/src/subset.ts": `export const subset = read(join(import.meta.dirname, "faithful-subset.json"));\n`,
+  "packages/core/src/faithful-subset.json": "[]\n",
+  "packages/core/src/unused.ts": `export const unused = 1;\n`,
+  "packages/core/test/subset.test.ts": `import { subset } from "../src/subset.ts";\n`,
+  "packages/core/test/class-guards/no-eval.test.ts": `import { scan } from "./support/guard.ts";\n`,
+  "packages/core/test/class-guards/support/guard.ts": `export const scan = 1;\n`,
+  "apps/skills/core/pdd-plan/references/plans.md": "plans\n",
   "packages/core/bin/pdd-kit.mjs": `import "../src/index.ts";\n`,
   "packages/core/test/shell.test.ts": `import { shell } from "../src/shell.ts";\n`,
   "packages/core/test/paths.test.ts": `import { paths } from "../src/paths.ts";\n`,
@@ -27,12 +34,15 @@ const project = {
 };
 const tests = Object.keys(project).filter(path => path.endsWith(".test.ts"));
 
+/** The tests a change runs, in sorted order, or "every test". */
+function chosen(changed: readonly string[]): string[] | "every test" {
+  const selection = affectedTests(repository(project), tests, changed);
+  return selection.full ? "every test" : [...selection.tests].sort();
+}
+
 test("a change to a module runs the tests that import it, directly or through other modules, and no others", () => {
-  assert.deepEqual(affectedTests(repository(project), tests, ["packages/core/src/paths.ts"]), { full: false, tests: ["packages/core/test/paths.test.ts"] });
-  assert.deepEqual(affectedTests(repository(project), tests, ["packages/core/src/quote.ts"]), {
-    full: false,
-    tests: ["packages/core/test/shell.test.ts", "packages/core/test/cli.test.ts", "tests/config.test.ts"],
-  });
+  assert.deepEqual(chosen(["packages/core/src/paths.ts"]), ["packages/core/test/class-guards/no-eval.test.ts", "packages/core/test/paths.test.ts"]);
+  assert.deepEqual(chosen(["packages/core/src/quote.ts"]), ["packages/core/test/class-guards/no-eval.test.ts", "packages/core/test/cli.test.ts", "packages/core/test/shell.test.ts", "tests/config.test.ts"]);
 });
 
 test("a test that names a script it runs, such as bin/pdd-kit.mjs, depends on everything that script imports", () => {
@@ -41,17 +51,26 @@ test("a test that names a script it runs, such as bin/pdd-kit.mjs, depends on ev
 });
 
 test("an import of a workspace package resolves through the package's exports", () => {
-  const selection = affectedTests(repository(project), tests, ["packages/core/src/index.ts"]);
-  assert.deepEqual(selection, { full: false, tests: ["packages/core/test/cli.test.ts", "tests/config.test.ts"] });
+  assert.deepEqual(chosen(["packages/core/src/index.ts"]), ["packages/core/test/class-guards/no-eval.test.ts", "packages/core/test/cli.test.ts", "tests/config.test.ts"]);
 });
 
-test("a change to a file that isn't code runs the tests that name it, and a change no test reaches runs none", () => {
-  assert.deepEqual(affectedTests(repository(project), tests, ["apps/skills/core/pdd-plan/SKILL.md"]), { full: false, tests: ["tests/skills.test.ts"] });
-  assert.deepEqual(affectedTests(repository(project), tests, ["docs/notes.md"]), { full: false, tests: [] });
+test("a change to a file that isn't code runs the tests that name it, or that import code naming it", () => {
+  assert.deepEqual(chosen(["apps/skills/core/pdd-plan/SKILL.md"]), ["packages/core/test/class-guards/no-eval.test.ts", "tests/skills.test.ts"]);
+  assert.deepEqual(chosen(["packages/core/src/faithful-subset.json"]), ["packages/core/test/class-guards/no-eval.test.ts", "packages/core/test/subset.test.ts"]);
+});
+
+test("a change to the docs runs only the tests that name the file, and not the tests that scan the repository's code", () => {
+  assert.deepEqual(chosen(["docs/notes.md"]), []);
+});
+
+test("a change to a file no test reaches through imports or names runs every test, since the plan can't tell who reads it", () => {
+  assert.equal(affectedTests(repository(project), tests, ["apps/skills/core/pdd-plan/references/plans.md"]).full, true);
+  assert.equal(affectedTests(repository(project), tests, ["packages/core/src/unused.ts"]).full, true);
+  assert.equal(affectedTests(repository(project), tests, ["packages/core/src/deleted.ts"]).full, true);
 });
 
 test("a changed test file runs itself", () => {
-  assert.deepEqual(affectedTests(repository(project), tests, ["packages/core/test/paths.test.ts"]), { full: false, tests: ["packages/core/test/paths.test.ts"] });
+  assert.deepEqual(chosen(["packages/core/test/paths.test.ts"]), ["packages/core/test/class-guards/no-eval.test.ts", "packages/core/test/paths.test.ts"]);
 });
 
 test("a change to shared ground runs every test: dependencies, TypeScript's settings, CI, the native module and test support", () => {
@@ -67,6 +86,14 @@ test("test files are spread over one runner per batch, at least one and at most 
   assert.equal(shardCount(15, 15, 8), 1);
   assert.equal(shardCount(16, 15, 8), 2);
   assert.equal(shardCount(500, 15, 8), 8);
+});
+
+test("a runner runs node with the test script's own options, such as an --import, apart from its globs", () => {
+  const packageJson = JSON.stringify({ scripts: { test: `node --test --test-force-exit --import ./tests/support/hermetic.ts --test-timeout=120000 "tests/**/*.test.ts" "packages/*/test/**/*.test.ts"` } });
+  assert.deepEqual(testCommand(packageJson), {
+    flags: ["--test", "--test-force-exit", "--import", "./tests/support/hermetic.ts", "--test-timeout=120000"],
+    globs: ["tests/**/*.test.ts", "packages/*/test/**/*.test.ts"],
+  });
 });
 
 test("the plan reads every glob of package.json's test script", () => {

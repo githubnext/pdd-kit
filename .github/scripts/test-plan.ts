@@ -15,10 +15,29 @@ function testSide(path: string): boolean {
   return /(^|\/)tests?\//.test(path) || path.endsWith(".test.ts");
 }
 
+/** Prose no test or code reads: the docs folder and the top folder's Markdown. */
+function documentation(path: string): boolean {
+  return path.startsWith("docs/") || (!path.includes("/") && path.endsWith(".md"));
+}
+
+/** A test that reads the whole repository's code, such as a class guard, whatever it imports. */
+function scansRepository(path: string): boolean {
+  return path.includes("/class-guards/");
+}
+
+/** package.json's test script, split into node's options and the quoted globs that name every test file. */
+export function testCommand(packageJson: string): { flags: string[]; globs: string[] } {
+  const script = (JSON.parse(packageJson) as { scripts?: { test?: string } }).scripts?.test ?? "";
+  const words = [...script.matchAll(/"([^"]*)"|(\S+)/g)].map(match => ({ quoted: match[1] !== undefined, text: match[1] ?? match[2]! }));
+  if (words[0]?.text !== "node") throw new Error(`package.json's test script doesn't start with node: ${script}`);
+  const globs = words.filter(word => word.quoted && word.text.endsWith(".test.ts")).map(word => word.text);
+  const flags = words.slice(1).filter(word => !(word.quoted && word.text.endsWith(".test.ts"))).map(word => word.text);
+  return { flags, globs };
+}
+
 /** The quoted globs in package.json's test script, which name every test file. */
 export function testGlobs(packageJson: string): string[] {
-  const script = (JSON.parse(packageJson) as { scripts?: { test?: string } }).scripts?.test ?? "";
-  return [...script.matchAll(/"([^"]+\.test\.ts)"/g)].map(match => match[1]!);
+  return testCommand(packageJson).globs;
 }
 
 /** Why a change to this file runs every test, or undefined when its dependents can be found. */
@@ -101,7 +120,9 @@ export function graph(repository: Repository): Map<string, Set<string>> {
     const text = repository.read(path);
     const out = new Set<string>();
     for (const specifier of specifiers(text)) for (const target of resolve(path, specifier)) out.add(target);
-    if (testSide(path)) for (const word of mentions(text)) for (const target of byName.get(word) ?? []) if (target !== path) out.add(target);
+    for (const word of mentions(text)) {
+      for (const target of byName.get(word) ?? []) if (target !== path && (testSide(path) || !code.test(target))) out.add(target);
+    }
     edges.set(path, out);
   }
   return edges;
@@ -121,7 +142,11 @@ export function dependencies(edges: ReadonlyMap<string, ReadonlySet<string>>, te
   return reached;
 }
 
-/** The tests a change can affect: every test when it touches shared ground, otherwise each test that depends on a changed file. */
+/**
+ * The tests a change can affect. Every test runs when the change touches shared ground, or a file no test reaches
+ * through imports or names, since then the plan can't tell which test reads it. Otherwise each test that depends on a
+ * changed file runs, and every test that scans the whole repository's code runs for any change but to the docs.
+ */
 export function affectedTests(repository: Repository, tests: readonly string[], changed: readonly string[]): Selection {
   if (changed.length === 0) return { full: true, reason: "the change lists no files" };
   for (const path of changed) {
@@ -129,8 +154,13 @@ export function affectedTests(repository: Repository, tests: readonly string[], 
     if (reason !== undefined) return { full: true, reason };
   }
   const edges = graph(repository);
+  const reaches = new Map(tests.map(test => [test, dependencies(edges, test)]));
+  const reached = new Set([...reaches.values()].flatMap(paths => [...paths]));
+  const unread = changed.find(path => !documentation(path) && !reached.has(path));
+  if (unread !== undefined) return { full: true, reason: `no test reaches ${unread} through its imports or the files it names` };
   const touched = new Set(changed);
-  return { full: false, tests: tests.filter(test => [...dependencies(edges, test)].some(path => touched.has(path))) };
+  const scanned = changed.some(path => !documentation(path));
+  return { full: false, tests: tests.filter(test => (scanned && scansRepository(test)) || [...reaches.get(test)!].some(path => touched.has(path))) };
 }
 
 /** How many runners share a list of test files: one per `perShard` files, at least one and at most `most`. */
@@ -142,17 +172,17 @@ function git(...args: string[]): string {
   return execFileSync("git", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 }
 
-function lines(text: string): string[] {
-  return text.split("\n").filter(line => line !== "");
+function paths(text: string): string[] {
+  return text.split("\0").filter(path => path !== "");
 }
 
 function main(): void {
   const event = process.env.GITHUB_EVENT_NAME ?? "";
-  const files = lines(git("ls-files"));
+  const files = paths(git("ls-files", "-z"));
   const repository: Repository = { files, read: path => readFileSync(path, "utf8") };
   const tests = [...new Set(testGlobs(readFileSync("package.json", "utf8")).flatMap(pattern => globSync(pattern)))].sort();
   const selection: Selection = event === "pull_request"
-    ? affectedTests(repository, tests, lines(git("diff", "--name-only", "HEAD^1", "HEAD")))
+    ? affectedTests(repository, tests, paths(git("diff", "--name-only", "-z", "HEAD^1", "HEAD")))
     : { full: true, reason: `a ${event || "local"} run tests everything` };
   const chosen = selection.full ? tests : selection.tests;
   const legs = (os: string, node: string, perShard: number, most: number) => {

@@ -1,6 +1,8 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
+import { testCommand } from "./test-plan.ts";
+
 /** One runner's part of a list: the items at positions `shard - 1`, `shard - 1 + total`, and so on. */
 export function part<T>(items: readonly T[], shard: number, total: number): T[] {
   return items.filter((_, index) => index % total === shard - 1);
@@ -55,7 +57,8 @@ function main(argv: readonly string[]): number {
     console.log(`Runner ${shard} of ${total} has no tests in its part.`);
     return 0;
   }
-  const run = spawnSync(process.execPath, ["--test", "--test-force-exit", "--test-timeout=120000", ...args], { stdio: "inherit" });
+  const { flags } = testCommand(readFileSync("package.json", "utf8"));
+  const run = spawnSync(process.execPath, [...flags, ...args], { stdio: "inherit" });
   return run.status ?? 1;
 }
 
