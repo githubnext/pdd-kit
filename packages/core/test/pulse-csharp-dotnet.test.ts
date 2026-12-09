@@ -395,3 +395,10 @@ test("palcs runs as palcs.dll under the tools folder's dotnet when that folder h
     if (saved === undefined) delete process.env.PDD_KIT_TOOLS_HOME; else process.env.PDD_KIT_TOOLS_HOME = saved;
   }
 });
+
+test("dotnet --list-sdks is read whole: each SDK's version, and each line that isn't one", async () => {
+  const { readDotnetSdks } = await import("../src/readers/dotnet-sdks.ts");
+  assert.deepEqual(readDotnetSdks("10.0.404 [/usr/share/dotnet/sdk]\r\n10.0.405 [/home/u/.pdd-kit/tools/dotnet-sdk/10.0.405/sdk]\n\n"), { records: ["10.0.404", "10.0.405"], unread: [] });
+  assert.deepEqual(readDotnetSdks("10.0.405 [/a b/sdk]\nNo .NET SDKs were found.\n"), { records: ["10.0.405"], unread: ['"No .NET SDKs were found." isn\'t an SDK\'s version and folder'] });
+  assert.deepEqual(readDotnetSdks(""), { records: [], unread: [] });
+});

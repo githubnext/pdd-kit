@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
 import { childEnv, launchFile, notOnPath } from "../../program-launch.ts";
+import { readDotnetSdks } from "../../readers/dotnet-sdks.ts";
 import { programOnPath } from "../path-program.ts";
 import { toolsHome } from "../tools-home.ts";
 import { dotnetSdkFolder, palcsSdkPin, sdkGlobalJson } from "./setup.ts";
@@ -49,21 +50,24 @@ export function dotnetProgram(env: NodeJS.ProcessEnv = process.env): string {
 }
 
 /**
- * The tools folder's dotnet (`dotnetSdkHome`), when `dotnet --list-sdks` there, run with `dotnetEnv`, exits 0 and lists
- * the pinned SDK; else undefined. `cwd` is any folder to run it in.
+ * The tools folder's dotnet (`dotnetSdkHome`), when `dotnet --list-sdks` there, run with `dotnetEnv` and LC_ALL=C in
+ * `cwd`, exits 0 and lists the pinned SDK, with no line it can't read; else undefined.
  */
 async function pinnedDotnet(env: NodeJS.ProcessEnv, cwd: string): Promise<string | undefined> {
     const pinned = join(dotnetSdkHome(env), process.platform === "win32" ? "dotnet.exe" : "dotnet");
     if (!existsSync(pinned)) return undefined;
-    const listed = await run([pinned, "--list-sdks"], cwd, { ...env, ...dotnetEnv(pinned, env) });
-    return listed.code === 0 && listed.stdout.split("\n").some(line => line.startsWith(`${palcsSdkPin.version} `)) ? pinned : undefined;
+    const listed = await run([pinned, "--list-sdks"], cwd, { ...env, ...dotnetEnv(pinned, env), LC_ALL: "C" });
+    if (listed.code !== 0) return undefined;
+    const sdks = readDotnetSdks(listed.stdout);
+    return !sdks.unread.length && sdks.records.includes(palcsSdkPin.version) ? pinned : undefined;
 }
 
 /**
- * The tools folder's dotnet when it has the pinned SDK (see `pinnedDotnet`), else undefined: the muxer pdd-kit runs its own
- * framework-dependent programs, such as palcs, through, so they run on the .NET runtime that folder holds.
+ * The tools folder's dotnet when it has the pinned SDK (see `pinnedDotnet`), asked in `cwd`, else undefined: the muxer
+ * pdd-kit runs its own framework-dependent programs, such as palcs, through, so they run on the .NET runtime that folder
+ * holds.
  */
-export const pinnedDotnetProgram = (env: NodeJS.ProcessEnv = process.env) => pinnedDotnet(env, tmpdir());
+export const pinnedDotnetProgram = (cwd: string, env: NodeJS.ProcessEnv = process.env) => pinnedDotnet(env, cwd);
 
 const checked = new Map<string, Promise<string>>();
 

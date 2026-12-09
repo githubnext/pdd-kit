@@ -22,7 +22,7 @@ export interface PalcsRun { command: string; exitCode: number | null; startError
  */
 export async function runPalcs(home: string, files: readonly string[], out: string, cwd: string, signal: AbortSignal): Promise<PalcsRun> {
     // Through the tools folder's dotnet when it has the pinned SDK, so palcs runs on the runtime that folder holds; else its own launcher.
-    const via = await pinnedDotnetProgram();
+    const via = await pinnedDotnetProgram(cwd);
     const argv = [...via === undefined ? [palcsPaths(home).palcs] : [via, palcsPaths(home).palcsDll], "-o", out, ...files];
     const run = await runProcess(argv, { cwd, signal, maxStdoutBytes: 1024 * 1024 });
     const problems: string[] = [];

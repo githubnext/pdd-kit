@@ -3724,6 +3724,27 @@ async function palTrust(options) {
 return { palIrFile, irDeclarations, palTrust };
 })();
 
+// readers/dotnet-sdks.ts
+const module_readers_dotnet_sdks = (() => {
+/**
+ * The SDKs `dotnet --list-sdks` lists, one a line as `<version> [<folder>]`, by version; and each other line that holds
+ * anything, so a listing that can't be read is told from one that lists no SDK.
+ */
+function readDotnetSdks(listing) {
+    const records = [];
+    const unread = [];
+    for (const line of listing.split(/\r?\n/).map(entry => entry.trim()).filter(Boolean)) {
+        const listed = /^(\S+) \[.+\]$/.exec(line);
+        if (listed)
+            records.push(listed[1]);
+        else
+            unread.push(`"${line}" isn't an SDK's version and folder`);
+    }
+    return { records, unread };
+}
+return { readDotnetSdks };
+})();
+
 // backends/tools-home.ts
 const module_backends_tools_home = (() => {
 /**
@@ -3972,6 +3993,7 @@ return { palcsPin, palcsFStar, palcsSdkPin, sdkGlobalJson, dotnetSdkFolder, palc
 // backends/pulse-csharp/dotnet.ts
 const module_backends_pulse_csharp_dotnet = (() => {
 const { childEnv, launchFile, notOnPath } = module_program_launch;
+const { readDotnetSdks } = module_readers_dotnet_sdks;
 const { programOnPath } = module_backends_path_program;
 const { toolsHome } = module_backends_tools_home;
 const { dotnetSdkFolder, palcsSdkPin, sdkGlobalJson } = module_backends_pulse_csharp_setup;
@@ -4011,21 +4033,25 @@ function dotnetProgram(env = process.env) {
     return program;
 }
 /**
- * The tools folder's dotnet (`dotnetSdkHome`), when `dotnet --list-sdks` there, run with `dotnetEnv`, exits 0 and lists
- * the pinned SDK; else undefined. `cwd` is any folder to run it in.
+ * The tools folder's dotnet (`dotnetSdkHome`), when `dotnet --list-sdks` there, run with `dotnetEnv` and LC_ALL=C in
+ * `cwd`, exits 0 and lists the pinned SDK, with no line it can't read; else undefined.
  */
 async function pinnedDotnet(env, cwd) {
     const pinned = join(dotnetSdkHome(env), process.platform === "win32" ? "dotnet.exe" : "dotnet");
     if (!existsSync(pinned))
         return undefined;
-    const listed = await run([pinned, "--list-sdks"], cwd, { ...env, ...dotnetEnv(pinned, env) });
-    return listed.code === 0 && listed.stdout.split("\n").some(line => line.startsWith(`${palcsSdkPin.version} `)) ? pinned : undefined;
+    const listed = await run([pinned, "--list-sdks"], cwd, { ...env, ...dotnetEnv(pinned, env), LC_ALL: "C" });
+    if (listed.code !== 0)
+        return undefined;
+    const sdks = readDotnetSdks(listed.stdout);
+    return !sdks.unread.length && sdks.records.includes(palcsSdkPin.version) ? pinned : undefined;
 }
 /**
- * The tools folder's dotnet when it has the pinned SDK (see `pinnedDotnet`), else undefined: the muxer pdd-kit runs its own
- * framework-dependent programs, such as palcs, through, so they run on the .NET runtime that folder holds.
+ * The tools folder's dotnet when it has the pinned SDK (see `pinnedDotnet`), asked in `cwd`, else undefined: the muxer
+ * pdd-kit runs its own framework-dependent programs, such as palcs, through, so they run on the .NET runtime that folder
+ * holds.
  */
-const pinnedDotnetProgram = (env = process.env) => pinnedDotnet(env, tmpdir());
+const pinnedDotnetProgram = (cwd, env = process.env) => pinnedDotnet(env, cwd);
 const checked = new Map();
 /**
  * The dotnet pdd-kit's own projects build with, checked to run exactly the pinned SDK in a project of pdd-kit's own: the
