@@ -436,11 +436,13 @@ async function lockState(lock: string): Promise<LockState | undefined> {
  * this system can't tell apart from later ones, and one whose command can't be told, are unknown.
  */
 async function lockAbandoned(lock: string, state: LockState): Promise<"gone" | "held" | "unknown"> {
-  if (state.host !== hostname() || state.holder === undefined || state.command === "unknown") return "unknown";
+  if (state.host !== hostname() || state.holder === undefined || state.command === "unknown" || (state.command?.pid ?? 2) < 2) return "unknown";
+  const command = state.command;
   // On Linux and macOS each command runs in a process group of its own, named by its id: a process it started that
   // runs on after it stopped, such as a build its shell started, keeps that group, and no later process gets its id.
-  if (state.command !== undefined && process.platform !== "win32" && !running(state.command.pid) && running(-state.command.pid)) return "held";
-  const named = [state.holder, ...state.command === undefined ? [] : [state.command]];
+  const groupRuns = () => command !== undefined && process.platform !== "win32" && !running(command.pid) && running(-command.pid);
+  if (groupRuns()) return "held";
+  const named = [state.holder, ...command === undefined ? [] : [command]];
   const live = named.filter(process => running(process.pid));
   if (live.length > 0) {
     if (Date.now() - state.refreshed < lockStaleMs) return "held";
@@ -450,7 +452,10 @@ async function lockAbandoned(lock: string, state: LockState): Promise<"gone" | "
   }
   const again = await lockState(lock);
   const same = (a?: LockProcess | "unknown", b?: LockProcess | "unknown") => a === b || (typeof a === "object" && typeof b === "object" && a.pid === b.pid && a.start === b.start);
-  return again !== undefined && again.owner === state.owner && same(again.command, state.command) ? "gone" : "held";
+  if (again === undefined || again.owner !== state.owner || !same(again.command, command)) return "held";
+  // Last, the command's whole group: one whose leader stopped since it was looked at may still have a process in it.
+  // (A leader id that runs here runs another process, as its start showed: its group is that one's.)
+  return groupRuns() ? "held" : "gone";
 }
 
 /** The lock of installing one tool at one version, as the install holding it uses it. */
