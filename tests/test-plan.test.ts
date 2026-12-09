@@ -1,0 +1,79 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { affectedTests, shardCount, testGlobs, type Repository } from "../.github/scripts/test-plan.ts";
+
+function repository(files: Record<string, string>): Repository {
+  return { files: Object.keys(files), read: path => files[path] ?? "" };
+}
+
+const project = {
+  "packages/core/package.json": JSON.stringify({ name: "@githubnext/pdd-kit-core", exports: { ".": { types: "./src/index.ts", default: "./src/index.ts" }, "./bin/pdd-kit.mjs": "./bin/pdd-kit.mjs" } }),
+  "packages/core/src/index.ts": `export * from "./shell.ts";\nexport { quote } from "./quote.ts";\n`,
+  "packages/core/src/shell.ts": `import { quote } from "./quote.ts";\nexport const shell = quote;\n`,
+  "packages/core/src/quote.ts": `export const quote = (word: string) => word;\n`,
+  "packages/core/src/paths.ts": `export const paths = 1;\n`,
+  "packages/core/bin/pdd-kit.mjs": `import "../src/index.ts";\n`,
+  "packages/core/test/shell.test.ts": `import { shell } from "../src/shell.ts";\n`,
+  "packages/core/test/paths.test.ts": `import { paths } from "../src/paths.ts";\n`,
+  "packages/core/test/cli.test.ts": `const bin = join(root, "bin", "pdd-kit.mjs");\n`,
+  "packages/core/test/support/run.ts": `export const run = 1;\n`,
+  "tests/config.test.ts": `import { quote } from "@githubnext/pdd-kit-core";\n`,
+  "tests/skills.test.ts": `for (const skill of skills) read(join(skill, "SKILL.md"));\n`,
+  "apps/skills/core/pdd-plan/SKILL.md": "# pdd-plan\n",
+  "docs/notes.md": "notes\n",
+};
+const tests = Object.keys(project).filter(path => path.endsWith(".test.ts"));
+
+test("a change to a module runs the tests that import it, directly or through other modules, and no others", () => {
+  assert.deepEqual(affectedTests(repository(project), tests, ["packages/core/src/paths.ts"]), { full: false, tests: ["packages/core/test/paths.test.ts"] });
+  assert.deepEqual(affectedTests(repository(project), tests, ["packages/core/src/quote.ts"]), {
+    full: false,
+    tests: ["packages/core/test/shell.test.ts", "packages/core/test/cli.test.ts", "tests/config.test.ts"],
+  });
+});
+
+test("a test that names a script it runs, such as bin/pdd-kit.mjs, depends on everything that script imports", () => {
+  const selection = affectedTests(repository(project), tests, ["packages/core/src/shell.ts"]);
+  assert.ok(!selection.full && selection.tests.includes("packages/core/test/cli.test.ts"));
+});
+
+test("an import of a workspace package resolves through the package's exports", () => {
+  const selection = affectedTests(repository(project), tests, ["packages/core/src/index.ts"]);
+  assert.deepEqual(selection, { full: false, tests: ["packages/core/test/cli.test.ts", "tests/config.test.ts"] });
+});
+
+test("a change to a file that isn't code runs the tests that name it, and a change no test reaches runs none", () => {
+  assert.deepEqual(affectedTests(repository(project), tests, ["apps/skills/core/pdd-plan/SKILL.md"]), { full: false, tests: ["tests/skills.test.ts"] });
+  assert.deepEqual(affectedTests(repository(project), tests, ["docs/notes.md"]), { full: false, tests: [] });
+});
+
+test("a changed test file runs itself", () => {
+  assert.deepEqual(affectedTests(repository(project), tests, ["packages/core/test/paths.test.ts"]), { full: false, tests: ["packages/core/test/paths.test.ts"] });
+});
+
+test("a change to shared ground runs every test: dependencies, TypeScript's settings, CI, the native module and test support", () => {
+  for (const path of ["package.json", "packages/core/package.json", "package-lock.json", "tsconfig.json", ".github/workflows/test.yml", ".github/scripts/test-plan.ts", "packages/natives/src/lib.rs", "packages/core/test/support/run.ts", "tests/fixtures/one.json"]) {
+    const selection = affectedTests(repository(project), tests, ["packages/core/src/paths.ts", path]);
+    assert.equal(selection.full, true, path);
+  }
+  assert.equal(affectedTests(repository(project), tests, []).full, true);
+});
+
+test("test files are spread over one runner per batch, at least one and at most the limit", () => {
+  assert.equal(shardCount(0, 15, 8), 1);
+  assert.equal(shardCount(15, 15, 8), 1);
+  assert.equal(shardCount(16, 15, 8), 2);
+  assert.equal(shardCount(500, 15, 8), 8);
+});
+
+test("the plan reads every glob of package.json's test script", () => {
+  assert.deepEqual(testGlobs(readFileSync(join(import.meta.dirname, "..", "package.json"), "utf8")), [
+    "tests/**/*.test.ts",
+    "packages/*/test/**/*.test.ts",
+    "apps/*/test/**/*.test.ts",
+    "packages/*/src/**/*.test.ts",
+  ]);
+});
