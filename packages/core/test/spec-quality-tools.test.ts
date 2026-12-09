@@ -78,6 +78,24 @@ test("mutate --shard k/n runs part k of n of a run's mutants, and the gate reads
     assert.equal(whole.report.shard, undefined);
     const verdict = async (reports: string[]) => (await gate("verus", ["--phase", "prove", "--unit", "Increment", "--spec", "inc.js", ...reports.flatMap(report => ["--report", report]), "--root", root])).printed.split("\n")[1];
     assert.equal(await verdict(parts.map(part => part.out)), await verdict([whole.out]), "the gate counts the parts as the whole run");
+    const judged = async (reports: string[]) => await gate("verus", ["--phase", "prove", "--unit", "Increment", "--spec", "inc.js", ...reports.flatMap(report => ["--report", report]), "--root", root]);
+    const dropped = await judged([parts[0]!.out, parts[1]!.out]);
+    assert.equal(dropped.code, 1, dropped.printed);
+    assert.match(dropped.printed, /split 3 ways \(mutate --shard k\/3\), but part 3 is missing: give every part, from 1 to 3, once/, "a dropped part could hold the only survivors");
+    await writeFile(join(scratch, "part-2-again.json"), await readFile(parts[1]!.out, "utf8"));
+    const twice = await judged([parts[0]!.out, parts[1]!.out, join(scratch, "part-2-again.json"), parts[2]!.out]);
+    assert.equal(twice.code, 1, twice.printed);
+    assert.match(twice.printed, /part 2 is given twice/);
+    const smaller = await run("part-1-max-2", "--shard", "1/3", "--max", "2");
+    const uneven = await judged([smaller.out, parts[1]!.out, parts[2]!.out]);
+    assert.equal(uneven.code, 1, uneven.printed);
+    assert.match(uneven.printed, /split runs of different sizes: .*part-1-max-2\.json chose 1 mutant, .*not the even share of 5; run every part with the same --max/);
+    const otherSeed = JSON.parse(await readFile(parts[2]!.out, "utf8")) as MutationReport;
+    otherSeed.seed = "s2";
+    await writeFile(join(scratch, "part-3-s2.json"), `${JSON.stringify(otherSeed)}\n`);
+    const mixed = await judged([parts[0]!.out, parts[1]!.out, join(scratch, "part-3-s2.json")]);
+    assert.equal(mixed.code, 1, mixed.printed);
+    assert.match(mixed.printed, /part 3 is missing/, "a part of another run doesn't complete this one");
     for (const bad of ["0/3", "4/3", "3", "a/b", "1/0"]) {
         await assert.rejects(mutate.run(["--kind", "code", "--check", "true", "--work", join(scratch, "bad"), "--out", join(scratch, "bad.json"), "--root", root, "--shard", bad, "inc.js"], signal), (error: unknown) => error instanceof UsageError && /--shard is k\/n/.test(error.message), bad);
     }

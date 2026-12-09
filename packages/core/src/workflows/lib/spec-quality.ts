@@ -139,6 +139,43 @@ export const stoppedBecause: Record<NonNullable<MutationReport["stopped"]>, stri
 };
 
 /**
+ * What makes a set of `mutate --shard` reports of one kind less than whole runs, one sentence each; empty when every run
+ * they split is complete. Reports are parts of one run when they agree on how many parts there are, the seed, the files
+ * and what the check reads; each such run needs every part from 1 to its count exactly once, each part the size an equal
+ * split of their total gives it, as one --max over the whole run makes. A missing part could hold the only survivors.
+ */
+export function shardedRunProblems(reports: readonly { report: MutationReport; path: string }[]): string[] {
+    const runs = new Map<string, { report: MutationReport; path: string }[]>();
+    for (const each of reports) {
+        const { shard } = each.report;
+        if (shard === undefined) continue;
+        const run = JSON.stringify([shard.of, each.report.seed, each.report.available, each.report.check, each.report.files, each.report.inputs]);
+        runs.set(run, [...runs.get(run) ?? [], each]);
+    }
+    const problems: string[] = [];
+    for (const parts of runs.values()) {
+        const of = parts[0]!.report.shard!.of;
+        const named = parts.map(part => `${part.path} (${part.report.shard!.index}/${of})`).join(", ");
+        const indices = parts.map(part => part.report.shard!.index);
+        const outside = indices.filter(index => index < 1 || index > of);
+        const twice = indices.filter((index, at) => indices.indexOf(index) !== at);
+        const missing = Array.from({ length: of }, (_, at) => at + 1).filter(index => !indices.includes(index));
+        if (outside.length || twice.length || missing.length) {
+            problems.push(`the reports ${named} are parts of one run split ${of} ways (mutate --shard k/${of}), but ${[
+                missing.length ? `part${missing.length === 1 ? "" : "s"} ${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} missing` : "",
+                twice.length ? `part${twice.length === 1 ? "" : "s"} ${[...new Set(twice)].join(", ")} ${twice.length === 1 ? "is" : "are"} given twice` : "",
+                outside.length ? `part${outside.length === 1 ? "" : "s"} ${outside.join(", ")} ${outside.length === 1 ? "isn't" : "aren't"} between 1 and ${of}` : "",
+            ].filter(Boolean).join(", and ")}: give every part, from 1 to ${of}, once`);
+            continue;
+        }
+        const total = parts.reduce((sum, part) => sum + part.report.planned, 0);
+        const uneven = parts.filter(part => part.report.planned !== Math.floor((total + of - part.report.shard!.index) / of));
+        if (uneven.length) problems.push(`the reports ${named} split runs of different sizes: ${uneven.map(part => `${part.path} chose ${part.report.planned} mutant${part.report.planned === 1 ? "" : "s"}`).join(", ")}, not the even share of ${total}; run every part with the same --max`);
+    }
+    return problems;
+}
+
+/**
  * Why a mutation report isn't a full run the gate can judge, and what to do; undefined when it is one. A full run checked
  * every mutant it chose, in this run (it isn't partial, names no stop, ran as many as it planned and reused none from a
  * cache), each of which ended on its own: killed, survived or timed out, and too few timed out to hide a weak spec.
@@ -595,6 +632,7 @@ export async function judgeSpecQuality(input: JudgeInput): Promise<SpecQualityJu
                 refuse(`${unit.name}: no ${kind} mutation run (pdd-kit tool <backend> mutate --kind ${kind}).`);
                 continue;
             }
+            for (const problem of shardedRunProblems(ofKind)) problems.push(`${unit.name}: ${kind} mutation: ${problem}.`);
             /**
              * Each distinct mutant by key: survived if any run saw it survive, with the claim made for it; unviable while no
              * run has judged it, since one run's check may read what another's couldn't.
