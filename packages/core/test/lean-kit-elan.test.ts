@@ -1,0 +1,109 @@
+import "./support/setup.ts";
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { promisify } from "node:util";
+
+import { elanInstallLines } from "../src/backends/lean-kit/elan.ts";
+import { elanPin } from "../src/backends/lean-kit/pins.ts";
+import { lemmascript } from "../src/backends/lemmascript/index.ts";
+
+const run = promisify(execFile);
+const skipWithoutShell = process.platform === "win32" ? "the fake elan-init and its archive are a shell script and a tar.gz" : false;
+const releases = `https://github.com/leanprover/elan/releases/download/v${elanPin.version}/`;
+
+test("setup and CI install the pinned elan from its release archive, checked by SHA-256, before the Lean toolchain", () => {
+  const script = lemmascript.setup.install[1]!.argv[2]!;
+  assert.deepEqual(lemmascript.setup.install[1]!.argv.slice(0, 2), ["sh", "-c"]);
+  for (const { file, sha256 } of Object.values(elanPin.archives)) {
+    assert.ok(script.includes(`archive=${file} pinned=${sha256}`), `${file} is pinned with its SHA-256`);
+  }
+  assert.ok(script.includes(releases), "it downloads from the pinned release");
+  assert.doesNotMatch(script, /elan-init\.sh|raw\.githubusercontent|master/, "never elan's unpinned installer script");
+  assert.ok(script.indexOf("not the $pinned pdd-kit pins") < script.indexOf("tar -xzf"), "the checksum is checked before anything is unpacked");
+  assert.deepEqual(lemmascript.ci.install.map(step => step.run.argv[0]), ["npm", "sh", "elan", "sh"]);
+  assert.equal(lemmascript.ci.install[1]!.run, lemmascript.setup.install[1]);
+  assert.match(lemmascript.ci.install[1]!.name, /pinned elan/);
+  assert.deepEqual(lemmascript.ci.install[2]!.run.argv, ["elan", "toolchain", "install", "leanprover/lean4:v4.34.0"]);
+  assert.ok(lemmascript.setup.pins.some(pin => pin.tool === "elan" && pin.version === elanPin.version));
+});
+
+/**
+ * The install script with its download pointed at `folder`, a local copy of the release, and `machine` in place of what
+ * `uname` says when given; nothing else in it changes, so its checksum and unpack steps are the ones setup and CI run.
+ */
+const localScript = (folder: string, replace: Readonly<Record<string, string>> = {}) => {
+  let script = elanInstallLines().join("\n").replace(releases, `file://${folder}/`).replace("--proto '=https'", "--proto '=https,file'");
+  for (const [from, to] of Object.entries(replace)) script = script.replace(from, to);
+  return script;
+};
+
+/** A release folder with a fake elan-init, packed the way elan packs it, under every tar.gz name the pin has. */
+async function fakeRelease(root: string): Promise<{ folder: string; sha256: string; ran: string }> {
+  const folder = join(root, "release");
+  const pack = join(root, "pack");
+  const ran = join(root, "ran");
+  await mkdir(folder, { recursive: true });
+  await mkdir(pack, { recursive: true });
+  await writeFile(join(pack, "elan-init"), `#!/bin/sh\nprintf '%s\\n' "$@" > '${ran}'\n`);
+  await chmod(join(pack, "elan-init"), 0o755);
+  const archive = join(root, "elan.tar.gz");
+  await run("tar", ["-czf", archive, "-C", pack, "elan-init"]);
+  const bytes = await readFile(archive);
+  for (const { file } of Object.values(elanPin.archives)) if (file.endsWith(".tar.gz")) await writeFile(join(folder, file), bytes);
+  return { folder, sha256: createHash("sha256").update(bytes).digest("hex"), ran };
+}
+
+const exists = (path: string) => stat(path).then(() => true, () => false);
+
+test("an archive whose SHA-256 isn't the pinned one stops the install before it is unpacked or run", { skip: skipWithoutShell }, async () => {
+  const root = await mkdtemp(join(tmpdir(), "pdd-kit-elan-"));
+  try {
+    const { folder, ran } = await fakeRelease(root);
+    const failed = await run("sh", ["-c", localScript(folder)], { env: { PATH: "/usr/bin:/bin", HOME: root } }).then(() => undefined, (error: { code: number; stderr: string }) => error);
+    assert.equal(failed?.code, 1);
+    assert.match(failed!.stderr, /^elan-[\w-]+\.tar\.gz has SHA-256 [0-9a-f]{64}, not the [0-9a-f]{64} pdd-kit pins, so nothing was installed$/m);
+    assert.equal(await exists(ran), false, "elan-init never ran");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("the pinned archive's elan-init runs as elan's own installer runs it, and GitHub Actions' later steps find elan", { skip: skipWithoutShell }, async () => {
+  const root = await mkdtemp(join(tmpdir(), "pdd-kit-elan-"));
+  try {
+    const { folder, sha256, ran } = await fakeRelease(root);
+    const pinned = Object.fromEntries(Object.values(elanPin.archives).map(({ sha256: pin }) => [`pinned=${pin}`, `pinned=${sha256}`]));
+    let script = localScript(folder);
+    for (const [from, to] of Object.entries(pinned)) script = script.replace(from, to);
+    const githubPath = join(root, "github-path");
+    await run("sh", ["-c", script], { env: { PATH: "/usr/bin:/bin", HOME: root, ELAN_HOME: join(root, "elan-home"), GITHUB_PATH: githubPath } });
+    assert.equal(await readFile(ran, "utf8"), "-y\n--default-toolchain\nnone\n");
+    assert.equal(await readFile(githubPath, "utf8"), `${join(root, "elan-home")}/bin\n`);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a machine the pin has no archive for stops before anything is downloaded, and an elan already on PATH is left as it is", { skip: skipWithoutShell }, async () => {
+  const root = await mkdtemp(join(tmpdir(), "pdd-kit-elan-"));
+  try {
+    const { folder, ran } = await fakeRelease(root);
+    const unknown = localScript(folder, { 'system="$(command -p uname -s)-$(command -p uname -m)"': 'system="Plan9-mips"' });
+    const failed = await run("sh", ["-c", unknown], { env: { PATH: "/usr/bin:/bin", HOME: root } }).then(() => undefined, (error: { code: number; stderr: string }) => error);
+    assert.equal(failed?.code, 1);
+    assert.equal(failed!.stderr.trim(), `pdd-kit pins no archive of elan ${elanPin.version} for this machine (Plan9-mips), so nothing was installed`);
+    const bin = join(root, "bin");
+    await mkdir(bin);
+    await writeFile(join(bin, "elan"), "#!/bin/sh\n");
+    await chmod(join(bin, "elan"), 0o755);
+    await run("sh", ["-c", localScript(folder)], { env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root } });
+    assert.equal(await exists(ran), false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
