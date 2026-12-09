@@ -8,50 +8,81 @@ import { load } from "js-yaml";
 import { shellLine } from "../packages/core/src/backends/knowledge.ts";
 import { registry } from "../packages/core/src/backends/registry.ts";
 
+/** A step that runs a command, and the folder it runs in when it isn't the checkout's top. */
+type Run = { run: string; cwd?: string };
+
+/** A step a proof job adds to, or puts in place of, its backend's steps, with the reason the job differs there. */
+type Change = { why: string } & ({ before: string; add: Run } | { replace: string; with: Run[] });
+
 /**
  * The proof jobs in .github/workflows/test.yml run PDD Kit's proofs of itself with the CI steps that
- * `pdd-kit tool <backend> knowledge` prints for a project, copied as they are. A change to those steps changes the jobs in
- * the same pull request. Only the differences listed here are allowed, each with its reason.
+ * `pdd-kit tool <backend> knowledge` prints for a project, copied as they are and in their order. A change to those
+ * steps changes the jobs in the same pull request. Each job may differ from its backend's steps only by the changes
+ * listed here, each at its place, with its reason; any other difference fails, and so does a listed change that is gone.
  */
-const jobs: Record<string, { backend: string; added: Record<string, string>; replaced?: Record<string, string> }> = {
+const jobs: Record<string, { backend: string; changes: Change[] }> = {
   "proofs-lemmascript": {
     backend: "lemmascript",
-    added: { "lake exe cache get": "Mathlib's prebuilt files for the pinned commit: a speed-up, not a check" },
+    changes: [{
+      before: "Regenerate each committed .def.lean and fail on any difference from the committed generated files",
+      add: { run: "lake exe cache get", cwd: ".pdd-kit/vendor/LemmaScript" },
+      why: "Mathlib's prebuilt files for the pinned commit: a speed-up, not a check",
+    }],
   },
   "proofs-verus": {
     backend: "verus",
-    added: {
-      "node .github/pdd-kit/trust-gate.mjs verus --crate packages/natives/kernel": "the replaced step's own command for the one crate PDD Kit ships proved",
-      "cargo +1.100.0 test --locked -p pdd-kit-natives-kernel": "the kernel's tests with the Rust that Verus checked it with",
-    },
-    replaced: {
-      "For every crate with [package.metadata.verus], verify it and run the committed .github/pdd-kit/trust-gate.mjs verus with Node.js, which passes only when the crate's whole trust account holds":
-        "PDD Kit's own test fixtures hold Verus code that must fail, which the step for every crate would refuse",
-    },
+    changes: [{
+      replace: "For every crate with [package.metadata.verus], verify it and run the committed .github/pdd-kit/trust-gate.mjs verus with Node.js, which passes only when the crate's whole trust account holds",
+      with: [
+        { run: "node .github/pdd-kit/trust-gate.mjs verus --crate packages/natives/kernel" },
+        { run: "cargo +1.100.0 test --locked -p pdd-kit-natives-kernel", cwd: "packages/natives" },
+      ],
+      why: "PDD Kit's own test fixtures hold Verus code that must fail, so CI checks the one crate it ships proved, with the replaced step's own command, and runs that crate's tests with the Rust that Verus checked it with",
+    }],
   },
   "proofs-tla": {
     backend: "tla",
-    added: { 'echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"': "the runner's Java 21 for TLC, which the backend's steps don't install" },
+    changes: [{
+      before: "Install tla2tools.jar 1.7.4, checking its SHA-256",
+      add: { run: 'echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"' },
+      why: "the runner's Java 21 for TLC, which the backend's steps don't install",
+    }],
   },
 };
 
-type Step = { run?: string };
-type Workflow = { jobs: Record<string, { steps: Step[] }> };
+type Workflow = { jobs: Record<string, { steps: { run?: string; "working-directory"?: string }[] }> };
 
-test("each proof job in test.yml runs its backend's own CI steps, as knowledge prints them, apart from the differences listed with their reasons", async () => {
+/** The steps a job runs: its backend's steps, as knowledge prints them, with the job's changes made at their places. */
+function expected(steps: readonly { name: string; run: Run["run"] }[], changes: readonly Change[], job: string): Run[] {
+  const out: Run[] = [];
+  for (const step of steps) {
+    for (const change of changes) if ("before" in change && change.before === step.name) out.push(change.add);
+    const replaced = changes.find(change => "replace" in change && change.replace === step.name);
+    if (replaced && "with" in replaced) out.push(...replaced.with);
+    else out.push({ run: step.run });
+  }
+  for (const change of changes) {
+    const anchor = "before" in change ? change.before : change.replace;
+    assert.ok(steps.some(step => step.name === anchor), `${job}'s backend has no step "${anchor}" any more: change the differences this test allows`);
+  }
+  return out;
+}
+
+test("each proof job in test.yml runs its backend's own CI steps, as knowledge prints them and in their order, apart from the changes listed with their reasons", async () => {
   const workflow = load(await readFile(join(import.meta.dirname, "..", ".github", "workflows", "test.yml"), "utf8")) as Workflow;
   for (const [name, job] of Object.entries(jobs)) {
     const backend = registry.find(entry => entry.id === job.backend);
     assert.ok(backend, `no backend ${job.backend}`);
     assert.ok(workflow.jobs[name], `test.yml has no job ${name}`);
-    const runs = workflow.jobs[name].steps.flatMap(step => step.run === undefined ? [] : [step.run.replace(/\n$/, "")]);
-    for (const added of Object.keys(job.added)) assert.ok(runs.includes(added), `${name} no longer runs \`${added}\`: take it out of the differences this test allows`);
-    const steps = [...backend.ci.install, ...backend.ci.steps];
-    for (const replaced of Object.keys(job.replaced ?? {})) assert.ok(steps.some(step => step.name === replaced), `${job.backend}'s CI has no step "${replaced}" any more: take it out of the differences this test allows`);
+    const runs: Run[] = workflow.jobs[name].steps.flatMap(step => step.run === undefined ? [] : [{
+      run: step.run.replace(/\n$/, ""),
+      ...step["working-directory"] === undefined ? {} : { cwd: step["working-directory"] },
+    }]);
+    const own = [...backend.ci.install, ...backend.ci.steps].map(step => ({ name: step.name, run: shellLine(step.run) }));
     assert.deepEqual(
-      runs.filter(run => !(run in job.added)),
-      steps.filter(step => !(step.name in (job.replaced ?? {}))).map(step => shellLine(step.run)),
-      `${name} in .github/workflows/test.yml differs from the CI steps \`node bin/pdd-kit.mjs tool ${job.backend} knowledge\` prints: copy each changed step's command into its step's run`,
+      runs,
+      expected(own, job.changes, name),
+      `${name} in .github/workflows/test.yml differs from the CI steps \`node bin/pdd-kit.mjs tool ${job.backend} knowledge\` prints, with this test's changes: copy each changed step's command into its step's run, in the same order`,
     );
   }
 });
