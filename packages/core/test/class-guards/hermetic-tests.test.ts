@@ -1,12 +1,14 @@
 import { test } from "node:test";
 
-import { Node, SyntaxKind, type SourceFile } from "ts-morph";
+import { Node, SyntaxKind, type ObjectBindingPattern, type SourceFile } from "ts-morph";
 
 import { callsTo, guardRule, hit, plantedViolation, testProject, type GuardRule, type Hit } from "./support/guard.ts";
 
 /**
  * The hermetic-tests class: a test waits for what it expects by the event or state that shows it happened, never for a
  * set time, so a slow machine makes it slower, never wrong. tests/support/eventually.ts is the one place that pauses.
+ * And a test makes the folders it needs through support/hermetic.ts, never in the runner's temporary folder or home,
+ * so what one machine keeps there can't change its outcome.
  */
 const eventuallyModule = /(^|\/)tests?\/support\/eventually\.ts$/;
 const inEventually = (file: SourceFile) => eventuallyModule.test(file.getFilePath().split("\\").join("/"));
@@ -122,8 +124,46 @@ const unguardedStdin: GuardRule = {
   }).map(call => hit(call))),
 };
 
+const hermeticModule = /(^|\/)tests?\/support\/hermetic\.ts$/;
+const inHermetic = (file: SourceFile) => hermeticModule.test(file.getFilePath().split("\\").join("/"));
+const runnerFolderVariables = new Set(["TMPDIR", "TMP", "TEMP", "HOME", "USERPROFILE"]);
+
+/**
+ * The reads in `file` of a variable naming the runner's temporary folder or home: `process.env.HOME`,
+ * `process.env["HOME"]`, or one destructured from process.env. Setting or deleting one is the test's own environment.
+ */
+function runnerFolderReads(file: SourceFile): Node[] {
+  const reads: Node[] = [];
+  file.forEachDescendant(node => {
+    if (Node.isVariableDeclaration(node) && Node.isObjectBindingPattern(node.getNameNode()) && node.getInitializer()?.getText() === "process.env") {
+      const pattern = node.getNameNode() as ObjectBindingPattern;
+      reads.push(...pattern.getElements().filter(element => runnerFolderVariables.has(element.getPropertyNameNode()?.getText() ?? element.getName())));
+      return;
+    }
+    if (!(Node.isPropertyAccessExpression(node) || Node.isElementAccessExpression(node)) || node.getExpression().getText() !== "process.env") return;
+    const key = Node.isPropertyAccessExpression(node) ? node.getName() : node.getArgumentExpression();
+    const name = typeof key === "string" ? key : key && (Node.isStringLiteral(key) || Node.isNoSubstitutionTemplateLiteral(key)) ? key.getLiteralValue() : undefined;
+    if (!name || !runnerFolderVariables.has(name)) return;
+    const parent = node.getParent();
+    const set = Node.isBinaryExpression(parent) && parent.getLeft() === node && parent.getOperatorToken().getKind() === SyntaxKind.EqualsToken;
+    if (!set && !Node.isDeleteExpression(parent)) reads.push(node);
+  });
+  return reads;
+}
+
+/** HT-3: a test reading the runner's temporary folder or home, which differ from one machine to the next. */
+const runnerFolders: GuardRule = {
+  id: "HT-3",
+  why: "a test makes the folders it needs through support/hermetic.ts, never in the runner's temporary folder or home, so what a machine keeps there can't change its outcome",
+  fix: "make the folder with support/hermetic.ts: temporary(t), home(t) for a HOME, or shortSocketFolder(t) for a Unix socket",
+  find: project => [
+    ...callsTo(project, ["node:os", "os"], ["tmpdir", "homedir"]).filter(call => !inHermetic(call.getSourceFile())),
+    ...project.getSourceFiles().filter(file => !inHermetic(file)).flatMap(runnerFolderReads),
+  ].map(node => hit(node)),
+};
+
 const allowlist = new URL("./hermetic-tests.allow.json", import.meta.url);
-for (const rule of [sleepWaits, elapsedAsserted, unguardedStdin]) guardRule(rule, allowlist, testProject);
+for (const rule of [sleepWaits, elapsedAsserted, runnerFolders, unguardedStdin]) guardRule(rule, allowlist, testProject);
 
 test("HT-1 finds a promise a timer settles and timers/promises' setTimeout, and not eventually.ts or a timer that settles nothing", () => {
   plantedViolation(sleepWaits, {
@@ -149,6 +189,27 @@ test("HT-2 finds an assertion on a wall-clock difference, inline, through a vari
       "function saved() { const before = Date.now(); const after = Date.now(); assert.ok(after - before < 500); }",
     ].join("\n"),
   }, 3);
+});
+
+test("HT-3 finds a read of the runner's temporary folder or home, through node:os or process.env, and not a write, a delete, a local tmpdir or hermetic.ts", () => {
+  plantedViolation(runnerFolders, {
+    "tests/folders.test.ts": [
+      'import os, { tmpdir } from "node:os";',
+      'import { join } from "node:path";',
+      'const scratch = join(tmpdir(), "scratch");',
+      "const home = os.homedir();",
+      'const temporary = process.env.TMPDIR ?? "/tmp";',
+      'const person = process.env["HOME"];',
+      "const { HOME, PATH } = process.env;",
+      'const loaded = require("node:os").tmpdir();',
+      'process.env.HOME = "/home/test";',
+      "delete process.env.TMPDIR;",
+      "const path = process.env.PATH;",
+      'const env = { ...process.env, HOME: "/home/test" };',
+      'function local() { const tmpdir = () => "/x"; return tmpdir(); }',
+    ].join("\n"),
+    "tests/support/hermetic.ts": 'import { tmpdir } from "node:os";\nexport const inherited = tmpdir() + (process.env.TMPDIR ?? "");\n',
+  }, 6);
 });
 
 test("HT-4 finds a stdin write with no 'error' listener added before it on that child, a late, commented, cleanup-time, other child's or shadowed child's listener included, and not one with a listener around it or a bare end()", () => {
