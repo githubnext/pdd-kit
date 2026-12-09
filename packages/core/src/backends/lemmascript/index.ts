@@ -3,6 +3,7 @@ import { lakeBuildWithoutSorry } from "../lean-kit/build.ts";
 import { elanInstallLines, leanToolchainInstallLines, pinnedLeanLines, pinnedLeanPackageLines } from "../lean-kit/elan.ts";
 import { elanPin, leanToolchainPin } from "../lean-kit/pins.ts";
 import { legacyRoot, unitSource } from "../layout.ts";
+import { absolutePathLines } from "../path-program.ts";
 import type { Command, ProjectLayout, ProofBackend, ToolPin, Translator, Unit } from "../types.ts";
 import { lscPin, pinnedLsc } from "./lsc.ts";
 import { lemmascriptSupports } from "./support.ts";
@@ -46,6 +47,7 @@ const toolchain: Command = { argv: ["sh", "-c", leanToolchainInstallLines().join
 const checkouts: Command = {
   argv: ["sh", "-c", [
     "set -eu",
+    ...absolutePathLines,
     `mkdir -p ${vendor}`,
     `[ -d ${vendor}/LemmaScript/.git ] || git clone --quiet https://github.com/midspiral/LemmaScript ${vendor}/LemmaScript`,
     `git -C ${vendor}/LemmaScript checkout --quiet ${lscPin.commit}`,
@@ -99,6 +101,7 @@ const buildModules = (strict: boolean) => {
 const ready: Command = {
   argv: ["sh", "-c", [
     "set -eu",
+    ...absolutePathLines,
     ...pinnedLeanLines(),
     '"$LAKE" --version',
     'w="$(mktemp -d)"',
@@ -130,6 +133,7 @@ function generateAndBuild(unit: Pick<Unit, "source" | "files">, strict: boolean)
   return {
     argv: ["sh", "-c", [
       "set -eu",
+      ...absolutePathLines,
       ...pinnedLeanLines(),
       'here="$(pwd)"',
       ...lakePackageFunction,
@@ -167,6 +171,7 @@ function generateAndBuild(unit: Pick<Unit, "source" | "files">, strict: boolean)
 const regenerate: Command = {
   argv: ["sh", "-c", [
     "set -eu",
+    ...absolutePathLines,
     "git ls-files '*.def.lean' | while read -r generated; do source=\"${generated%.def.lean}.ts\"; [ ! -f \"$source\" ] || lsc gen --backend=lean \"$source\"; done",
     "git diff --exit-code -- '*.types.lean' '*.def.lean'",
   ].join("\n")],
@@ -174,6 +179,7 @@ const regenerate: Command = {
 const buildStrict: Command = {
   argv: ["sh", "-c", [
     "set -eu",
+    ...absolutePathLines,
     ...pinnedLeanLines(),
     ...lakePackageFunction,
     "top=\"$(pwd)\"",
@@ -198,6 +204,7 @@ const buildStrict: Command = {
 const trustGateStep: Command = {
   argv: ["sh", "-c", [
     "set -eu",
+    ...absolutePathLines,
     ...pinnedLeanLines(),
     ...lakePackageFunction,
     "set --",
