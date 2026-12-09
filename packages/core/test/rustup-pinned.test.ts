@@ -65,7 +65,8 @@ test("rustup-init is pinned for six platforms, each by its target triple and the
   const lines = rustupInstallLines("rustup", "none").join("\n");
   for (const init of Object.values(rustupPin.init)) assert.ok(lines.includes(`triple=${init.triple} pinned=${init.sha256} ;;`), init.triple);
   assert.ok(lines.includes('root="${RUSTUP_UPDATE_ROOT:-https://static.rust-lang.org/rustup}"'));
-  assert.ok(lines.includes(`"$curl" --disable --proto '=https,file' --tlsv1.2 -sSfL -o "$init" "$root/archive/$version/$triple/rustup-init$exe"`), "curl reads no configuration file: --disable comes first");
+  assert.ok(lines.includes(`printf 'url = "%s"\\n' "$url" | "$curl" --disable --config - --proto '=https,file' --tlsv1.2 -sSfL -o "$init"`), "curl reads no configuration file but the address on its standard input: --disable comes first, and no argument holds the address");
+  assert.ok(lines.includes(`if [ -n "\${GITHUB_PATH:-}" ]; then bin="\${CARGO_HOME:-$HOME/.cargo}/bin"; if [ -n "$exe" ]; then bin="$(command -p cygpath -w "$bin")"; fi; printf '%s\\n' "$bin" >> "$GITHUB_PATH"; fi`), "a Windows runner's GITHUB_PATH gets the Windows path, as GitHub Actions reads it there");
   assert.ok(lines.includes(`version=${rustupPin.version}`));
 });
 
@@ -116,31 +117,60 @@ test("a mirror with a user or password is refused before anything runs, so no pr
   const credential = "pdd-kit-test-secret";
   const { code, stderr, ran } = install(onlyHere(standInSha256), { RUSTUP_UPDATE_ROOT: `https://user:${credential}@mirror.invalid/rustup` });
   assert.equal(code, 1);
-  assert.match(stderr, /^RUSTUP_UPDATE_ROOT names a user or password, which pdd-kit never puts on curl's command line, so nothing was installed: name a mirror that needs none$/m);
+  assert.match(stderr, /^RUSTUP_UPDATE_ROOT names a user or password, so nothing was installed: name a mirror that needs none$/m);
   assert.ok(!stderr.includes(credential), "the refusal doesn't print the credential");
   assert.equal(ran, undefined);
 });
 
-test("no program the install lines start is given a credential in its arguments, as strace sees every one", { skip: (skipInstall || !existsSync("/usr/bin/strace")) && "needs strace and a Linux machine rustupPin pins, with no rustup in /usr/bin or /bin" }, () => {
-  const credential = "pdd-kit-test-secret";
-  const root = mkdtempSync(join(tmpdir(), "pdd-kit-rustup-strace-"));
+test("a mirror with a token in its path or query still installs, and no program's arguments hold any part of its address, as strace sees every one", { skip: skipInstall }, () => {
+  const root = mkdtempSync(join(tmpdir(), "pdd-kit-rustup-tokens-"));
   try {
-    const folder = join(root, "archive", "9.9.9", here!.triple);
+    const mirror = join(root, "pdd-kit-path-token");
+    const folder = join(mirror, "archive", "9.9.9", here!.triple);
     mkdirSync(folder, { recursive: true });
     writeFileSync(join(folder, "rustup-init"), standIn);
-    const trace = (mirror: string, name: string) => {
-      const out = join(root, name);
-      spawnSync("/usr/bin/strace", ["-f", "-qq", "-e", "trace=execve", "-s", "4096", "-o", out, "sh", "-c", rustupInstallLines("rustup", "none", onlyHere(standInSha256)).join("\n")], {
-        encoding: "utf8",
-        env: { PATH: "/nonexistent:/usr/bin:/bin", HOME: root, MARK: join(root, "ran"), RUSTUP_UPDATE_ROOT: mirror },
-      });
-      return readFileSync(out, "utf8");
-    };
-    const plain = trace(pathToFileURL(root).href, "plain.trace");
-    assert.match(plain, /curl", \[.*"--disable".*"file:\/\//, "strace sees curl's arguments when the mirror has no credential");
-    const withCredential = trace(pathToFileURL(root).href.replace("file://", `file://user:${credential}@`), "credential.trace");
-    assert.ok(!withCredential.includes(credential), "no program's arguments hold the credential");
-    assert.doesNotMatch(withCredential, /curl", \[/, "curl never starts");
+    const address = `${pathToFileURL(mirror).href}?token=pdd-kit-query-token`;
+    const env = { PATH: "/nonexistent:/usr/bin:/bin", HOME: root, MARK: join(root, "ran"), RUSTUP_UPDATE_ROOT: address };
+    const lines = rustupInstallLines("rustup", "none", onlyHere(standInSha256)).join("\n");
+    const strace = existsSync("/usr/bin/strace");
+    const out = join(root, "execve.trace");
+    const run = strace
+      ? spawnSync("/usr/bin/strace", ["-f", "-qq", "-e", "trace=execve", "-s", "4096", "-o", out, "sh", "-c", lines], { encoding: "utf8", env })
+      : spawnSync("sh", ["-c", lines], { encoding: "utf8", env });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(readFileSync(join(root, "ran"), "utf8").trim(), "-y --no-modify-path --default-toolchain none", "the stand-in ran: the address reached curl");
+    if (!strace) return;
+    const trace = readFileSync(out, "utf8");
+    assert.match(trace, /curl", \["[^"]*curl", "--disable", "--config", "-", /, "strace sees curl's arguments");
+    // The script sh runs names the scheme in its checks; no argument holds the address itself or any of its parts.
+    for (const part of [mirror, "pdd-kit-path-token", "pdd-kit-query-token", "archive/9.9.9"]) assert.ok(!trace.includes(part), `no program's arguments hold ${part}`);
+  } finally {
+    removeTestFolder(root);
+  }
+});
+
+test("a mirror address that isn't https:// or file://, or holds a control character, is refused before curl starts", { skip: skipInstall }, () => {
+  for (const [address, message] of [["http://mirror.invalid/rustup", "RUSTUP_UPDATE_ROOT isn't an https:// or file:// address, so nothing was installed"], ["https://mirror.invalid/rust\nup", "RUSTUP_UPDATE_ROOT holds a control character, so nothing was installed"]] as const) {
+    const { code, stderr, ran } = install(onlyHere(standInSha256), { RUSTUP_UPDATE_ROOT: address });
+    assert.equal(code, 1, address);
+    assert.equal(stderr.trim(), message);
+    assert.equal(ran, undefined);
+  }
+});
+
+test("a mirror address with a quote or a backslash reaches curl quoted as its configuration quotes a value", { skip: skipInstall }, () => {
+  const root = mkdtempSync(join(tmpdir(), "pdd-kit-rustup-quote-"));
+  try {
+    const mirror = join(root, 'a"b\\c');
+    const folder = join(mirror, "archive", "9.9.9", here!.triple);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "rustup-init"), standIn);
+    const run = spawnSync("sh", ["-c", rustupInstallLines("rustup", "none", onlyHere(standInSha256)).join("\n")], {
+      encoding: "utf8",
+      env: { PATH: "/nonexistent:/usr/bin:/bin", HOME: root, MARK: join(root, "ran"), RUSTUP_UPDATE_ROOT: `file://${mirror}` },
+    });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(readFileSync(join(root, "ran"), "utf8").trim(), "-y --no-modify-path --default-toolchain none");
   } finally {
     removeTestFolder(root);
   }

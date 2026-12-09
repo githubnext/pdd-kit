@@ -36,10 +36,12 @@ export function pinnedRustupInit(platform: string = process.platform, arch: stri
  * folder mktemp makes, run it only when its SHA-256 is the one `pin` lists for that machine, and run it as rustup's own
  * install script does: `-y --no-modify-path --default-toolchain <defaultToolchain>`. Every program they run is the
  * system's own (`command -p`, and Windows' own curl under Git for Windows), never one PATH names, and curl reads no
- * configuration file. RUSTUP_UPDATE_ROOT names a mirror in static.rust-lang.org/rustup's layout, as it does for rustup's
- * own install script, which the checksum holds to as well; one with a user or password is refused, so no credential is
- * ever on curl's command line. In a GitHub Actions job, the folder rustup installs to is added to the job's later steps'
- * PATH (GITHUB_PATH), where `--no-modify-path` leaves it off.
+ * configuration file but the address it is given on its standard input, so no program's arguments ever hold it.
+ * RUSTUP_UPDATE_ROOT names a mirror in static.rust-lang.org/rustup's layout, as it does for rustup's own install script,
+ * which the checksum holds to as well: an https:// or file:// address with no user or password and no control
+ * character, or they stop before curl starts. In a GitHub Actions job, the folder rustup
+ * installs to is added to the job's later steps' PATH (GITHUB_PATH), as a Windows path on Windows, where
+ * `--no-modify-path` leaves it off.
  */
 export function rustupInstallLines(needs: "rustup" | "cargo", defaultToolchain: string, pin: RustupInitPin = rustupPin): string[] {
   const inits = unamePatterns.flatMap(([platform, patterns]) => {
@@ -51,8 +53,10 @@ export function rustupInstallLines(needs: "rustup" | "cargo", defaultToolchain: 
     "set -eu",
     `version=${pin.version}`,
     'root="${RUSTUP_UPDATE_ROOT:-https://static.rust-lang.org/rustup}"',
+    `case "$root" in https://* | file://*) ;; *) echo "RUSTUP_UPDATE_ROOT isn't an https:// or file:// address, so nothing was installed" >&2; exit 1 ;; esac`,
+    `case "$root" in *[[:cntrl:]]*) echo "RUSTUP_UPDATE_ROOT holds a control character, so nothing was installed" >&2; exit 1 ;; esac`,
     'authority="${root#*://}"',
-    `case "\${authority%%/*}" in *@*) echo "RUSTUP_UPDATE_ROOT names a user or password, which pdd-kit never puts on curl's command line, so nothing was installed: name a mirror that needs none" >&2; exit 1 ;; esac`,
+    `case "\${authority%%/*}" in *@*) echo "RUSTUP_UPDATE_ROOT names a user or password, so nothing was installed: name a mirror that needs none" >&2; exit 1 ;; esac`,
     'system="$(command -p uname -s)-$(command -p uname -m)"',
     `case "$system" in ${inits.join(" ")} *) echo "pdd-kit pins no rustup-init of rustup $version for this machine ($system), so nothing was installed: install rustup, then run this again" >&2; exit 1 ;; esac`,
     // Git for Windows' own folders hold no curl: Windows' is the system's own there.
@@ -60,12 +64,18 @@ export function rustupInstallLines(needs: "rustup" | "cargo", defaultToolchain: 
     'work="$(command -p mktemp -d)"',
     "trap 'command -p rm -rf \"$work\"' EXIT",
     'init="$work/rustup-init$exe"',
-    `"$curl" --disable --proto '=https,file' --tlsv1.2 -sSfL -o "$init" "$root/archive/$version/$triple/rustup-init$exe"`,
+    // The address goes to curl on its standard input, as its configuration, quoted as curl's configuration quotes a value,
+    // so no program's arguments ever hold any part of it.
+    // A query the mirror needs, such as a token, goes after the file's path.
+    `case "$root" in *'?'*) query="?\${root#*'?'}"; root="\${root%%'?'*}" ;; *) query= ;; esac`,
+    `url="$(printf '%s' "$root/archive/$version/$triple/rustup-init$exe$query" | command -p sed -e 's/[\\\\"]/\\\\&/g')"`,
+    `printf 'url = "%s"\\n' "$url" | "$curl" --disable --config - --proto '=https,file' --tlsv1.2 -sSfL -o "$init"`,
     'sum="$(command -p sha256sum "$init" 2>/dev/null || command -p shasum -a 256 "$init")"',
     `[ "\${sum%% *}" = "$pinned" ] || { echo "rustup-init $version for $triple has SHA-256 \${sum%% *}, not the $pinned pdd-kit pins, so it didn't run" >&2; exit 1; }`,
     'command -p chmod +x "$init"',
     `"$init" -y --no-modify-path --default-toolchain ${defaultToolchain}`,
-    `if [ -n "\${GITHUB_PATH:-}" ]; then printf '%s\\n' "\${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"; fi`,
+    // GitHub Actions reads GITHUB_PATH as Windows paths on a Windows runner.
+    `if [ -n "\${GITHUB_PATH:-}" ]; then bin="\${CARGO_HOME:-$HOME/.cargo}/bin"; if [ -n "$exe" ]; then bin="$(command -p cygpath -w "$bin")"; fi; printf '%s\\n' "$bin" >> "$GITHUB_PATH"; fi`,
     ")",
   ];
 }
