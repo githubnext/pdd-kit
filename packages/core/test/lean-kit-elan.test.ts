@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
 
-import { elanInstallLines, leanToolchainInstallLines } from "../src/backends/lean-kit/elan.ts";
+import { elanInstallLines, leanToolchainInstallLines, pinnedLeanEnvironment, pinnedLeanLines, pinnedLeanPackageLines } from "../src/backends/lean-kit/elan.ts";
 import { elanPin, leanToolchainPin } from "../src/backends/lean-kit/pins.ts";
 import { lscPin } from "../src/backends/lemmascript/lsc.ts";
 import { lemmascript } from "../src/backends/lemmascript/index.ts";
@@ -26,6 +26,7 @@ test("setup and CI install the pinned elan from its release archive, checked by 
   assert.ok(script.includes(releases), "it downloads from the pinned release");
   assert.doesNotMatch(script, /elan-init\.sh|raw\.githubusercontent|master/, "never elan's unpinned installer script");
   assert.ok(script.indexOf("not the $pinned pdd-kit pins") < script.indexOf("tar -xzf"), "the checksum is checked before anything is unpacked");
+  assert.match(script, /"\$curl" --disable --proto '=https' --tlsv1\.2 /, "curl reads no configuration file: --disable is its first argument");
   assert.deepEqual(lemmascript.ci.install.map(step => step.run.argv[0]), ["npm", "sh", "sh", "sh"]);
   assert.equal(lemmascript.ci.install[1]!.run, lemmascript.setup.install[1]);
   assert.match(lemmascript.ci.install[1]!.name, /pinned elan/);
@@ -188,6 +189,77 @@ test("a checked Lean zip without one toolchain folder holding bin/lean installs 
     assert.equal(failed?.code, 1);
     assert.match(failed!.stderr, /holds no one toolchain folder with bin\/lean, so nothing was installed/);
     assert.deepEqual(await readdir(join(elanHome, "toolchains")), []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+/** A Lake package folder whose lean-toolchain says `named`, with a fake `lake` on PATH that records how it ran. */
+async function guardedPackage(root: string, named: string | undefined): Promise<{ pkg: string; bin: string; ran: string }> {
+  const pkg = join(root, "pkg");
+  const bin = join(root, "bin");
+  const ran = join(root, "lake-ran");
+  await mkdir(pkg, { recursive: true });
+  await mkdir(bin, { recursive: true });
+  if (named !== undefined) await writeFile(join(pkg, "lean-toolchain"), named);
+  await writeFile(join(bin, "lake"), `#!/bin/sh\nprintf '%s\\n' "$ELAN_TOOLCHAIN" > '${ran}'\n`);
+  await chmod(join(bin, "lake"), 0o755);
+  return { pkg, bin, ran };
+}
+
+const guardedBuild = [...pinnedLeanLines(), 'cd "$1"', ...pinnedLeanPackageLines(), "lake build"].join("\n");
+
+test("a build runs lake only through the installed pinned toolchain, with ELAN_TOOLCHAIN naming it, so elan selects nothing it would download", { skip: skipWithoutShell }, async () => {
+  const root = await mkdtemp(join(tmpdir(), "pdd-kit-lean-guard-"));
+  try {
+    const { pkg, bin, ran } = await guardedPackage(root, "leanprover/lean4:v4.34.0\r\n");
+    const elanHome = join(root, "elan-home");
+    await mkdir(join(elanHome, "toolchains", "leanprover--lean4---v4.34.0", "bin"), { recursive: true });
+    await writeFile(join(elanHome, "toolchains", "leanprover--lean4---v4.34.0", "bin", "lean"), "");
+    await run("sh", ["-c", guardedBuild, "guard", pkg], { env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root, ELAN_HOME: elanHome, ELAN_TOOLCHAIN: "leanprover/lean4:v4.30.0" } });
+    assert.equal(await readFile(ran, "utf8"), "leanprover/lean4:v4.34.0\n", "a lean-toolchain with a Windows line ending is the pinned one, and an ELAN_TOOLCHAIN set before is replaced");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a Lake package whose lean-toolchain names another toolchain, or none, stops before lake, and so does a machine without the pinned toolchain installed", { skip: skipWithoutShell }, async () => {
+  const root = await mkdtemp(join(tmpdir(), "pdd-kit-lean-guard-"));
+  try {
+    const elanHome = join(root, "elan-home");
+    await mkdir(join(elanHome, "toolchains", "leanprover--lean4---v4.34.0", "bin"), { recursive: true });
+    await writeFile(join(elanHome, "toolchains", "leanprover--lean4---v4.34.0", "bin", "lean"), "");
+    for (const [named, says] of [["leanprover/lean4:v4.30.0\n", "leanprover/lean4:v4.30.0"], ["leanprover/lean4:4.34.0\n", "leanprover/lean4:4.34.0"], [undefined, "no toolchain"]] as const) {
+      const { pkg, bin, ran } = await guardedPackage(join(root, String(says).replace(/\W/g, "-")), named);
+      const failed = await run("sh", ["-c", guardedBuild, "guard", pkg], { env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root, ELAN_HOME: elanHome } }).then(() => undefined, (error: { code: number; stderr: string }) => error);
+      assert.equal(failed?.code, 1, says);
+      assert.equal(failed!.stderr.trim(), `${pkg}/lean-toolchain names ${says}, not leanprover/lean4:v4.34.0, the toolchain PDD Kit pins and checks, so elan didn't run and downloaded nothing: name leanprover/lean4:v4.34.0 there`);
+      assert.equal(await exists(ran), false, "lake never ran");
+    }
+    const { pkg, bin, ran } = await guardedPackage(join(root, "missing"), "leanprover/lean4:v4.34.0\n");
+    const failed = await run("sh", ["-c", guardedBuild, "guard", pkg], { env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root, ELAN_HOME: join(root, "empty-elan") } }).then(() => undefined, (error: { code: number; stderr: string }) => error);
+    assert.equal(failed?.code, 1);
+    assert.match(failed!.stderr, /^Lean 4\.34\.0 isn't where elan finds it \(.*empty-elan\/toolchains\/leanprover--lean4---v4\.34\.0\), so elan didn't run and downloaded nothing/);
+    assert.equal(await exists(ran), false, "lake never ran");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("pdd-kit's own Lean runs get the same answer: ELAN_TOOLCHAIN naming the pinned toolchain, or why not", async () => {
+  const root = await mkdtemp(join(tmpdir(), "pdd-kit-lean-guard-"));
+  try {
+    const elanHome = join(root, "elan-home");
+    await mkdir(join(elanHome, "toolchains", "leanprover--lean4---v4.34.0", "bin"), { recursive: true });
+    await writeFile(join(elanHome, "toolchains", "leanprover--lean4---v4.34.0", "bin", "lean"), "");
+    await writeFile(join(root, "lean-toolchain"), "leanprover/lean4:v4.34.0\n");
+    const ok = await pinnedLeanEnvironment(root, { ELAN_HOME: elanHome, ELAN_TOOLCHAIN: "other" });
+    assert.ok("env" in ok && ok.env.ELAN_TOOLCHAIN === "leanprover/lean4:v4.34.0");
+    const missing = await pinnedLeanEnvironment(root, { ELAN_HOME: join(root, "empty") });
+    assert.ok("problem" in missing && missing.problem.startsWith("Lean 4.34.0 isn't where elan finds it"));
+    await writeFile(join(root, "lean-toolchain"), "leanprover/lean4:v4.30.0\n");
+    const other = await pinnedLeanEnvironment(root, { ELAN_HOME: elanHome });
+    assert.ok("problem" in other && other.problem.includes("names leanprover/lean4:v4.30.0, not leanprover/lean4:v4.34.0"));
   } finally {
     await rm(root, { recursive: true, force: true });
   }

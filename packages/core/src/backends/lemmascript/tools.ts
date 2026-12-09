@@ -1,8 +1,10 @@
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve } from "node:path";
 
 import { runProcess, tail } from "../../workflows/lib/processes.ts";
 import { describeAxioms } from "../lean-kit/axioms.ts";
+import { pinnedLeanFolder } from "../lean-kit/elan.ts";
+import { leanToolchainPin } from "../lean-kit/pins.ts";
 import { leanMarkers } from "../lean-kit/markers.ts";
 import { legacyRoot } from "../layout.ts";
 import { UsageError, type ToolHelp } from "../tool-help.ts";
@@ -66,8 +68,13 @@ const report: BackendTool = {
     const version = await runLsc(["version"], cwd, signal, 60_000);
     if (!version.ok && version.why.includes("could not start")) throw new Error(`lsc isn't installed or isn't on PATH (${version.why}). Run pdd-setup, which installs LemmaScript's lsc at its pin.`);
     lines.push(version.ok ? `lsc ${version.stdout.trim()}${version.stdout.trim() === lscPin.version ? "" : `, not the pinned ${lscPin.version}: a different translator is a different claim`}` : `PROBLEM lsc isn't available: ${version.why}`);
-    const lake = await runProcess(["lake", "--version"], { cwd, timeoutMs: 60_000, signal });
-    lines.push(lake.exit_code === 0 ? lake.stdout.trim().split("\n")[0]! : "PROBLEM lake isn't available: lsc check would print \"Running lake build...\" and exit 1 with no message");
+    const folder = pinnedLeanFolder();
+    const leanInstalled = await stat(join(folder, "bin", process.platform === "win32" ? "lean.exe" : "lean")).then(found => found.isFile(), () => false);
+    if (!leanInstalled) lines.push(`PROBLEM Lean ${leanToolchainPin.version} isn't where elan finds it (${folder}), so lake didn't run: install it with PDD Kit's pinned Lean install first`);
+    else {
+      const lake = await runProcess(["lake", "--version"], { cwd, timeoutMs: 60_000, signal, env: { ...process.env, ELAN_TOOLCHAIN: leanToolchainPin.toolchain } });
+      lines.push(lake.exit_code === 0 ? lake.stdout.trim().split("\n")[0]! : "PROBLEM lake isn't available: lsc check would print \"Running lake build...\" and exit 1 with no message");
+    }
 
     const extracted = await lscExtract(file, cwd, signal);
     if ("problem" in extracted) lines.push(`PROBLEM ${extracted.problem}`);

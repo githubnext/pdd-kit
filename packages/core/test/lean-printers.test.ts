@@ -10,6 +10,7 @@ import { promisify } from "node:util";
 
 import { lakeBuildWithoutSorry } from "../src/backends/lean-kit/build.ts";
 import { describeAxioms } from "../src/backends/lean-kit/axioms.ts";
+import { fakeElanHome } from "./support/lemmascript-project.ts";
 
 const execFileAsync = promisify(execFile);
 const signal = () => AbortSignal.timeout(900_000);
@@ -62,6 +63,8 @@ test("the axiom printer lists what Lean's audit found: a sorry, a declared axiom
     const dir = await mkdtemp(join(tmpdir(), "pdd-kit-axioms-"));
     try {
         await writeFile(join(dir, "fake-audit.jsonl"), `${audit.join("\n")}\n`);
+        await writeFile(join(dir, "lean-toolchain"), "leanprover/lean4:v4.34.0\n");
+        process.env.ELAN_HOME = await fakeElanHome();
         const bin = await mkdtemp(join(tmpdir(), "pdd-kit-fake-lake-"));
         await writeFile(join(bin, "lake"), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(join(fixtures, "lake.mjs"))} "$@"\n`);
         await chmod(join(bin, "lake"), 0o755);

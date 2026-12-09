@@ -1,6 +1,6 @@
 import { shellQuote } from "../../workflows/lib/processes.ts";
 import { lakeBuildWithoutSorry } from "../lean-kit/build.ts";
-import { elanInstallLines, leanToolchainInstallLines } from "../lean-kit/elan.ts";
+import { elanInstallLines, leanToolchainInstallLines, pinnedLeanLines, pinnedLeanPackageLines } from "../lean-kit/elan.ts";
 import { elanPin, leanToolchainPin } from "../lean-kit/pins.ts";
 import { legacyRoot, unitSource } from "../layout.ts";
 import type { Command, ProjectLayout, ProofBackend, ToolPin, Translator, Unit } from "../types.ts";
@@ -87,7 +87,7 @@ const lakePackageFunction = [
 /** `lake build` of `$mods` in the Lake package `$pkg`, failing on `declaration uses sorry` when `strict`. */
 const buildModules = (strict: boolean) => {
   const build = "lake build $mods";
-  return ['cd "$pkg"', ...(strict ? lakeBuildWithoutSorry(build).split("\n") : [build])];
+  return ['cd "$pkg"', ...pinnedLeanPackageLines(), ...(strict ? lakeBuildWithoutSorry(build).split("\n") : [build])];
 };
 
 /**
@@ -99,6 +99,7 @@ const buildModules = (strict: boolean) => {
 const ready: Command = {
   argv: ["sh", "-c", [
     "set -eu",
+    ...pinnedLeanLines(),
     "lake --version",
     'w="$(mktemp -d)"',
     "trap 'rm -rf \"$w\"' EXIT",
@@ -109,7 +110,7 @@ const ready: Command = {
     '  pkg="$(dirname "$lakefile")"',
     `  [ -e "$pkg/package.json" ] || [ "$pkg" = ${legacyPackage} ] || continue`,
     "  found=1",
-    '  (cd "$pkg" && lake build)',
+    `  (${['cd "$pkg"', ...pinnedLeanPackageLines(), "lake build"].join("\n")}\n  )`,
     "done",
     `[ "$found" = 1 ] || { echo "no Lake package beside a package.json yet: setup writes lakefile.lean and lean-toolchain there" >&2; exit 1; }`,
   ].join("\n")],
@@ -129,6 +130,7 @@ function generateAndBuild(unit: Pick<Unit, "source" | "files">, strict: boolean)
   return {
     argv: ["sh", "-c", [
       "set -eu",
+      ...pinnedLeanLines(),
       'here="$(pwd)"',
       ...lakePackageFunction,
       `pkg="$(lake_package ${shellQuote(files[0] ?? ".")})"`,
@@ -172,6 +174,7 @@ const regenerate: Command = {
 const buildStrict: Command = {
   argv: ["sh", "-c", [
     "set -eu",
+    ...pinnedLeanLines(),
     ...lakePackageFunction,
     "top=\"$(pwd)\"",
     "status=0",
@@ -183,7 +186,7 @@ const buildStrict: Command = {
     ...addModules.map(line => `    ${line}`),
     "  done",
     '  echo "== $pkg"',
-    `  ( ${["cd \"$pkg\"", ...lakeBuildWithoutSorry("lake build $mods").split("\n")].join("\n")}
+    `  ( ${["cd \"$pkg\"", ...pinnedLeanPackageLines(), ...lakeBuildWithoutSorry("lake build $mods").split("\n")].join("\n")}
   ) || status=1`,
     '  cd "$top"',
     "done",
@@ -195,8 +198,11 @@ const buildStrict: Command = {
 const trustGateStep: Command = {
   argv: ["sh", "-c", [
     "set -eu",
+    ...pinnedLeanLines(),
+    ...lakePackageFunction,
     "set --",
     "for g in $(git ls-files '*.def.lean'); do f=\"${g%.def.lean}.ts\"; [ ! -f \"$f\" ] || set -- \"$@\" \"$f\"; done",
+    `for f in "$@"; do (${['cd "$(lake_package "$f")"', ...pinnedLeanPackageLines()].join("\n")}\n); done`,
     `[ "$#" = 0 ] || node ${trustGateFolder}/${trustGateFile} lemmascript --audit ${trustGateFolder}/${auditProgramFile} "$@"`,
   ].join("\n")],
 };

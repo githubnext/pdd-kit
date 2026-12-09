@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { leanAuditProgram, normalizeStatement, parseLeanAudit, runLeanAudit, type LeanAudit } from "../src/backends/lean-kit/audit.ts";
+import { fakeElanHome } from "./support/lemmascript-project.ts";
 
 const fixture = (name: string) => readFile(new URL(`./fixtures/lean-audit/${name}`, import.meta.url), "utf8");
 const captured = await fixture("audit-output.jsonl");
@@ -39,12 +40,19 @@ test("runLeanAudit reads the audit program's whole output and fails on a nonzero
   await writeFile(join(dir, "printed.txt"), captured);
   await writeFile(join(bin, "lake"), `#!/bin/sh\necho "$@" > ${JSON.stringify(join(dir, "args.txt"))}\ncat ${JSON.stringify(join(dir, "printed.txt"))}\nexit \${FAKE_EXIT:-0}\n`, { mode: 0o755 });
   const options = { signal: AbortSignal.timeout(30_000), timeoutMs: 10_000, modules: ["Probe"] };
-  const run = await runLeanAudit(dir, { ...options, env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+  const elanHome = await fakeElanHome();
+  await writeFile(join(dir, "lean-toolchain"), "leanprover/lean4:v4.30.0\n");
+  const refused = await runLeanAudit(dir, { ...options, env: { ...process.env, ELAN_HOME: elanHome, PATH: `${bin}:${process.env.PATH}` } });
+  assert.equal(refused.ok, false);
+  assert.match(refused.problems[0]!, /lean-toolchain names leanprover\/lean4:v4\.30\.0, not leanprover\/lean4:v4\.34\.0, the toolchain PDD Kit pins and checks, so elan didn't run and downloaded nothing/);
+  assert.equal(await readFile(join(dir, "args.txt"), "utf8").catch(() => undefined), undefined, "lake never ran");
+  await writeFile(join(dir, "lean-toolchain"), "leanprover/lean4:v4.34.0\n");
+  const run = await runLeanAudit(dir, { ...options, env: { ...process.env, ELAN_HOME: elanHome, PATH: `${bin}:${process.env.PATH}` } });
   assert.equal(run.ok, true, run.problems.join("\n"));
   assert.deepEqual(run.constants, capturedAudit().constants);
   assert.equal(run.output, "36 constants in Probe.Macros, Probe");
   assert.equal((await readFile(join(dir, "args.txt"), "utf8")).trim(), `env lean --run ${leanAuditProgram} Probe`);
-  const failed = await runLeanAudit(dir, { ...options, env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_EXIT: "1" } });
+  const failed = await runLeanAudit(dir, { ...options, env: { ...process.env, ELAN_HOME: elanHome, PATH: `${bin}:${process.env.PATH}`, FAKE_EXIT: "1" } });
   assert.deepEqual([failed.ok, failed.problems], [false, ["the audit exited 1"]]);
 });
 

@@ -18,9 +18,25 @@ export async function fakeTools(): Promise<() => void> {
   await writeFile(join(bin, "pdd-kit"), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(pddKit)} "$@"\n`);
   await chmod(join(bin, "pdd-kit"), 0o755);
   const path = process.env.PATH;
+  const elanHome = process.env.ELAN_HOME;
   // Only the fake tools and the directory of node itself: a real lsc or lake on the machine can't answer.
   process.env.PATH = `${bin}${delimiter}${dirname(process.execPath)}${delimiter}/usr/bin${delimiter}/bin`;
-  return () => { process.env.PATH = path; };
+  process.env.ELAN_HOME = await fakeElanHome();
+  return () => {
+    process.env.PATH = path;
+    if (elanHome === undefined) delete process.env.ELAN_HOME;
+    else process.env.ELAN_HOME = elanHome;
+  };
+}
+
+/** An ELAN_HOME with the pinned Lean toolchain's folder and a `bin/lean` in it, as pdd-kit's pinned Lean install leaves it. */
+export async function fakeElanHome(): Promise<string> {
+  const home = await mkdtemp(join(tmpdir(), "pdd-kit-fake-elan-"));
+  const bin = join(home, "toolchains", "leanprover--lean4---v4.34.0", "bin");
+  await mkdir(bin, { recursive: true });
+  await writeFile(join(bin, "lean"), "#!/bin/sh\n");
+  await chmod(join(bin, "lean"), 0o755);
+  return home;
 }
 
 export type FakeUnit = {

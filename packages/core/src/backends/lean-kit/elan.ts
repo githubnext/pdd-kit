@@ -1,3 +1,7 @@
+import { readFile, stat } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
 import { elanPin, elanToolchainFolder, leanToolchainPin } from "./pins.ts";
 
 type Target = keyof typeof elanPin.archives & keyof typeof leanToolchainPin.archives;
@@ -18,7 +22,8 @@ const targets: readonly (readonly [Target, string])[] = [
 /**
  * The lines that download `what`'s release archive for the machine into `$work/$archive` and stop unless its SHA-256 is
  * the pinned one: they pick the archive from `uname` (a machine with none stops before anything is downloaded), fetch it
- * from `release` with the system's own curl (`command -p`, and Windows' own curl under Git for Windows) over https, and
+ * from `release` with the system's own curl (`command -p`, and Windows' own curl under Git for Windows), reading no
+ * curl configuration file (`--disable`, which curl takes only as its first argument), over https, and
  * compare its SHA-256 with the pin before anything else reads it. They expect `$work`, a folder of the script's own.
  */
 function checkedDownload(what: string, release: string, archives: Readonly<Record<Target, { file: string; sha256: string }>>): string[] {
@@ -26,7 +31,7 @@ function checkedDownload(what: string, release: string, archives: Readonly<Recor
   return [
     `case "$system" in ${rows.join(" ")} *) echo "pdd-kit pins no archive of ${what} for this machine ($system), so nothing was installed" >&2; exit 1 ;; esac`,
     `case "$system" in MINGW* | MSYS*) curl="$(command -p cygpath -u -S)/curl.exe" ;; *) curl="$(command -p -v curl)" || { echo "there is no curl in the system's folders, so nothing was installed" >&2; exit 1; } ;; esac`,
-    `"$curl" --proto '=https' --tlsv1.2 -sSfL -o "$work/$archive" "${release}/$archive"`,
+    `"$curl" --disable --proto '=https' --tlsv1.2 -sSfL -o "$work/$archive" "${release}/$archive"`,
     'sum="$(command -p sha256sum "$work/$archive" 2>/dev/null || command -p shasum -a 256 "$work/$archive")"',
     `[ "\${sum%% *}" = "$pinned" ] || { echo "$archive has SHA-256 \${sum%% *}, not the $pinned pdd-kit pins, so nothing was installed" >&2; exit 1; }`,
   ];
@@ -67,8 +72,10 @@ export function elanInstallLines(): string[] {
  * `toolchains` (`Toolchain::from`, src/elan/toolchain.rs at elan 4.4.0), and runs a toolchain whose folder is there
  * without installing it (`exists`, `install_from_dist_if_not_installed`). The script downloads the release's zip for the
  * machine, checked as `checkedDownload` checks it, into a folder it makes beside that one, unzips it there, and moves its
- * one toolchain folder, which must hold `bin/lean`, into place. A toolchain folder already there is left as it is. It
- * runs no elan, so it needs none on PATH. It is one command a line, so `.join("\n")` is the script.
+ * one toolchain folder, which must hold `bin/lean`, into place. A toolchain folder already there is left as it is; one
+ * another process makes in the moment between the run's look and its `mv` gets the run's folder inside it, which the run
+ * then takes out again. It runs no elan, so it needs none on PATH. It is one command a line, so `.join("\n")` is the
+ * script.
  */
 export function leanToolchainInstallLines(): string[] {
   return [
@@ -85,5 +92,58 @@ export function leanToolchainInstallLines(): string[] {
     'set -- "$work/lean"/*',
     '[ "$#" = 1 ] && { [ -f "$1/bin/lean" ] || [ -f "$1/bin/lean.exe" ]; } || { echo "$archive holds no one toolchain folder with bin/lean, so nothing was installed" >&2; exit 1; }',
     '[ -e "$dest" ] || command -p mv "$1" "$dest"',
+    'if [ -e "$dest/${1##*/}" ]; then command -p rm -rf "$dest/${1##*/}"; fi',
   ];
+}
+
+/** Where elan keeps the pinned Lean toolchain, under `env`'s ELAN_HOME or the home folder's `.elan`, as elan finds it. */
+export const pinnedLeanFolder = (env: NodeJS.ProcessEnv = process.env) =>
+  join(env.ELAN_HOME || join(homedir(), ".elan"), "toolchains", elanToolchainFolder(leanToolchainPin.toolchain));
+
+/**
+ * The shell lines that let elan run only the pinned Lean toolchain, never one it would download. elan 4.4.0 downloads
+ * any toolchain it selects that isn't installed, with no checksum and no setting that turns that off
+ * (`Cfg::find_override_toolchain_or_default`, src/elan/config.rs, and `Toolchain::install_from_dist_if_not_installed`,
+ * src/elan/toolchain.rs). So these lines stop unless the pinned toolchain is installed where elan finds it, then export
+ * `ELAN_TOOLCHAIN` naming it, which elan takes before any directory override or lean-toolchain file
+ * (`Cfg::find_override`). The commands after them run lean and lake only through that toolchain.
+ */
+export function pinnedLeanLines(): string[] {
+  return [
+    `lean_home=${elanHome}/toolchains/${elanToolchainFolder(leanToolchainPin.toolchain)}`,
+    `[ -f "$lean_home/bin/lean" ] || [ -f "$lean_home/bin/lean.exe" ] || { echo "Lean ${leanToolchainPin.version} isn't where elan finds it ($lean_home), so elan didn't run and downloaded nothing: install it with PDD Kit's pinned Lean install first" >&2; exit 1; }`,
+    `ELAN_TOOLCHAIN=${leanToolchainPin.toolchain}`,
+    "export ELAN_TOOLCHAIN",
+  ];
+}
+
+/**
+ * The shell lines that stop unless the Lake package in the current folder names the pinned toolchain in its
+ * lean-toolchain, so a package that asks for another toolchain is never built with the pinned one in its place, nor
+ * handed to elan to download.
+ */
+export function pinnedLeanPackageLines(): string[] {
+  return [
+    `named="$(command -p sed -n '1s/[[:space:]]*$//p' lean-toolchain 2>/dev/null || :)"`,
+    `[ "$named" = ${leanToolchainPin.toolchain} ] || { echo "$(pwd)/lean-toolchain names \${named:-no toolchain}, not ${leanToolchainPin.toolchain}, the toolchain PDD Kit pins and checks, so elan didn't run and downloaded nothing: name ${leanToolchainPin.toolchain} there" >&2; exit 1; }`,
+  ];
+}
+
+/**
+ * The environment to run lake or lean with in the Lake package at `dir`, as `pinnedLeanLines` and
+ * `pinnedLeanPackageLines` allow it: `env` with `ELAN_TOOLCHAIN` naming the pinned toolchain. Or why elan mustn't run
+ * there: the package's lean-toolchain names another toolchain, or the pinned one isn't installed where elan finds it.
+ */
+export async function pinnedLeanEnvironment(dir: string, env: NodeJS.ProcessEnv = process.env): Promise<{ env: NodeJS.ProcessEnv } | { problem: string }> {
+  const file = join(dir, "lean-toolchain");
+  const named = (await readFile(file, "utf8").catch(() => "")).split("\n")[0]!.trimEnd();
+  if (named !== leanToolchainPin.toolchain) {
+    return { problem: `${file} names ${named || "no toolchain"}, not ${leanToolchainPin.toolchain}, the toolchain PDD Kit pins and checks, so elan didn't run and downloaded nothing: name ${leanToolchainPin.toolchain} there` };
+  }
+  const folder = pinnedLeanFolder(env);
+  const installed = async (name: string) => (await stat(join(folder, "bin", name)).catch(() => undefined))?.isFile() === true;
+  if (!await installed("lean") && !await installed("lean.exe")) {
+    return { problem: `Lean ${leanToolchainPin.version} isn't where elan finds it (${folder}), so elan didn't run and downloaded nothing: install it with PDD Kit's pinned Lean install first` };
+  }
+  return { env: { ...env, ELAN_TOOLCHAIN: leanToolchainPin.toolchain } };
 }
