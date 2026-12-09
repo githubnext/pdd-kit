@@ -190,12 +190,16 @@ test("a tool whose archives a GitHub release holds for the signed-in person is d
     await writeFile(join(bin, "gh"), [
         "#!/bin/sh",
         `echo "$*" >> ${JSON.stringify(join(root, "gh.log"))}`,
-        'if [ "$*" = "auth status --hostname github.com" ]; then [ -n "${SIGNED_IN:-}" ]; exit $?; fi',
+        'if [ "$*" = "auth status --hostname github.com --active" ]; then [ -n "${SIGNED_IN:-}" ]; exit $?; fi',
         'if [ "$1 $2" = "release download" ]; then shift 2; while [ $# -gt 0 ]; do case "$1" in -R) [ "$2" = github.com/owner/tools ] || exit 1; shift 2 ;; -p) p="$2"; shift 2 ;; -O) o="$2"; shift 2 ;; --) [ "$2" = tools-1 ] || exit 1; shift 2 ;; *) exit 2 ;; esac; done; cp "$ASSETS/$p" "$o"; exit $?; fi',
         "exit 1",
     ].join("\n"), { mode: 0o755 });
     const saved = { PATH: process.env.PATH, ASSETS: process.env.ASSETS, SIGNED_IN: process.env.SIGNED_IN };
-    process.env.PATH = `${bin}${delimiter}${process.env.PATH}`;
+    // Before it on PATH, a gh this process can't run, and a relative folder: neither is the gh the install uses.
+    const unrunnable = join(root, "unrunnable");
+    await mkdir(unrunnable);
+    await writeFile(join(unrunnable, "gh"), "#!/bin/sh\nexit 9\n", { mode: 0o644 });
+    process.env.PATH = ["relative-bin", unrunnable, bin, process.env.PATH].join(delimiter);
     process.env.ASSETS = assets;
     t.after(() => { for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } });
     const released: PinnedTool = {
@@ -213,7 +217,7 @@ test("a tool whose archives a GitHub release holds for the signed-in person is d
     });
     process.env.SIGNED_IN = "1";
     assert.equal(await readFile(join(await pinnedToolHome(released, signal()), "VERSION"), "utf8"), "1.2.3\n");
-    assert.match(await readFile(join(root, "gh.log"), "utf8"), /^auth status --hostname github\.com\nauth status --hostname github\.com\nrelease download -R github\.com\/owner\/tools -p widget-1\.2\.3-here\.zip -O \S+ -- tools-1\n$/);
+    assert.match(await readFile(join(root, "gh.log"), "utf8"), /^auth status --hostname github\.com --active\nauth status --hostname github\.com --active\nrelease download -R github\.com\/owner\/tools -p widget-1\.2\.3-here\.zip -O \S+ -- tools-1\n$/);
 
     // A URL whose parts could read as an option, a pattern, a path or another host is refused before gh runs.
     const installer = fileURLToPath(new URL("../scripts/artifact-install.mjs", import.meta.url));
