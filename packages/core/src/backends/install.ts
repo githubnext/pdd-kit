@@ -416,6 +416,8 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
   if (windows && sh === undefined) {
     throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed: its install runs its commands through Git for Windows' sh, and there is none here. Install Git for Windows, then run this again.`);
   }
+  // Windows: this process's session, which the lock file names while the processes of its commands may run.
+  const session = windows ? native.installSession() : 0;
   const folder = recordsFolder(tool);
   const path = join(folder, `${tool.version}.lock`);
   const running = join(folder, `${tool.version}.running`);
@@ -491,21 +493,18 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
   };
   /**
    * Waits until no process a command started runs: `"ended"`; or, once `deadline` passes or `waitSignal` ends the
-   * wait, ends what it can (SIGTERM, then SIGKILL halfway through `grace`) and waits `grace` more: `"stopped"` when all
-   * of it is gone then, and `"running"` when not.
+   * wait, ends what it can each time it looks (SIGTERM, then SIGKILL from halfway through `grace`), so a process
+   * started meanwhile ends too, and waits `grace` more: `"stopped"` when all of it is gone then, and `"running"` when not.
    */
   const settle = async (deadline: number, waitSignal: AbortSignal, grace = stopGraceMs): Promise<"ended" | "stopped" | "running"> => {
-    for (let stopped: number | undefined, killed = false; ;) {
+    for (let stopped: number | undefined; ;) {
       if (await none()) return stopped === undefined ? "ended" : "stopped";
       const now = Date.now();
-      if (stopped === undefined && (waitSignal.aborted || now >= deadline)) {
-        end("SIGTERM");
-        stopped = now;
-      } else if (stopped !== undefined && !killed && now - stopped >= grace / 2) {
-        end("SIGKILL");
-        killed = true;
+      if (stopped === undefined && (waitSignal.aborted || now >= deadline)) stopped = now;
+      if (stopped !== undefined) {
+        if (now - stopped >= grace) return "running";
+        end(now - stopped >= grace / 2 ? "SIGKILL" : "SIGTERM");
       }
-      if (stopped !== undefined && now - stopped >= grace) return "running";
       await sleep(settleRetryMs);
     }
   };
@@ -526,7 +525,6 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
   };
   // Windows: the lock file holds the session of an install that holds it, from when it took it until its commands'
   // processes all ended. A job's name is its session's own, so an install in another session can't see that job.
-  const session = windows ? native.installSession() : 0;
   const recorded = () => {
     const text = Buffer.alloc(16);
     const read = readSync(fd, text, 0, text.length, 0);

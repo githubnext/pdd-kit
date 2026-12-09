@@ -145,7 +145,10 @@ export declare function installJobClose(id: number): void
  */
 export declare function installJobOpen(name: string): number
 
-/** Ends every process in the install's job `id`, on Windows, without waiting for them to end; nothing elsewhere. */
+/**
+ * Ends every process in the install's job `id`, on Windows, one by one, without waiting for them to end, so the job
+ * takes the next install's commands; nothing elsewhere.
+ */
 export declare function installJobTerminate(id: number): void
 
 /**

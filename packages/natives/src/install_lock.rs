@@ -71,13 +71,14 @@ mod job {
     use std::sync::{Mutex, PoisonError};
 
     use napi::{Error, Result};
-    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::core::BOOL;
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_MORE_DATA, HANDLE};
     use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
-        QueryInformationJobObject, SetInformationJobObject, TerminateJobObject, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob, JobObjectBasicAccountingInformation, JobObjectBasicProcessIdList,
+        JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+        JOBOBJECT_BASIC_PROCESS_ID_LIST, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
-    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SET_QUOTA, PROCESS_TERMINATE};
+    use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA, PROCESS_TERMINATE};
 
     /// Each job made and not yet closed, by the id JavaScript holds. A HANDLE is a pointer, kept as an integer.
     static JOBS: Mutex<Option<HashMap<u32, usize>>> = Mutex::new(None);
@@ -150,13 +151,53 @@ mod job {
         Ok(info.ActiveProcesses)
     }
 
+    /// Ends each process in job `id`, one by one: TerminateJobObject would leave the job refusing every process put in
+    /// it after, and the next install puts its commands in this same job. Each process listed is opened, and ended only
+    /// when the process that handle names is in the job, so an id a process that ended left, used again, ends nothing else.
     pub fn terminate(id: u32) -> Result<()> {
         let job = handle(id)?;
-        // SAFETY: an open job handle.
-        if unsafe { TerminateJobObject(job, 1) } == 0 {
-            return Err(Error::from_reason(format!("can't end the processes of the install's job: {}", std::io::Error::last_os_error())));
+        let header = std::mem::offset_of!(JOBOBJECT_BASIC_PROCESS_ID_LIST, ProcessIdList);
+        let mut room = 64usize;
+        loop {
+            let size = header + room * std::mem::size_of::<usize>();
+            let mut buffer = vec![0usize; size.div_ceil(std::mem::size_of::<usize>())];
+            let list = buffer.as_mut_ptr().cast::<JOBOBJECT_BASIC_PROCESS_ID_LIST>();
+            // SAFETY: a zeroed buffer of `size` bytes, aligned for the list, which the call fills.
+            let read = unsafe { QueryInformationJobObject(job, JobObjectBasicProcessIdList, list.cast(), size as u32, std::ptr::null_mut()) };
+            // SAFETY: GetLastError right after the call; the list's counts, which the call sets even when it needs more room.
+            let (more, assigned, listed) = unsafe { (read == 0 && GetLastError() == ERROR_MORE_DATA, (*list).NumberOfAssignedProcesses as usize, (*list).NumberOfProcessIdsInList as usize) };
+            if read == 0 && !more {
+                return Err(Error::from_reason(format!("can't list the processes of the install's job: {}", std::io::Error::last_os_error())));
+            }
+            if more || listed < assigned {
+                room = assigned.max(room * 2);
+                continue;
+            }
+            // SAFETY: the call wrote `listed` ids into the buffer, which has room for them.
+            let ids = unsafe { std::slice::from_raw_parts((*list).ProcessIdList.as_ptr(), listed) };
+            for &pid in ids {
+                end(job, pid as u32);
+            }
+            return Ok(());
         }
-        Ok(())
+    }
+
+    /// Ends process `pid` when the process its handle names is in `job`.
+    fn end(job: HANDLE, pid: u32) {
+        // SAFETY: the rights TerminateProcess and IsProcessInJob need; the handle is closed below. A process that is
+        // gone already can't be opened, and there is nothing to end.
+        let process = unsafe { OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if process.is_null() {
+            return;
+        }
+        let mut inside: BOOL = 0;
+        // SAFETY: both handles are open, and `inside` is a BOOL to fill.
+        unsafe {
+            if IsProcessInJob(process, job, &mut inside) != 0 && inside != 0 {
+                TerminateProcess(process, 1);
+            }
+            CloseHandle(process);
+        }
     }
 
     pub fn close(id: u32) {
@@ -261,7 +302,8 @@ pub fn install_job_assign(id: u32, pid: u32) -> Result<()> {
     }
 }
 
-/// Ends every process in the install's job `id`, on Windows, without waiting for them to end; nothing elsewhere.
+/// Ends every process in the install's job `id`, on Windows, one by one, without waiting for them to end, so the job
+/// takes the next install's commands; nothing elsewhere.
 #[napi]
 pub fn install_job_terminate(id: u32) -> Result<()> {
     #[cfg(windows)]

@@ -695,6 +695,16 @@ test("on Windows, an install's job is the one every install of the tool opens by
         assert.equal(native.installJobActive(other), 1, "and holds the job, so it runs on");
         native.installJobTerminate(other);
         await until(() => native.installJobActive(other) === 0);
+        // Ended so, the job still takes the next install's commands.
+        const next = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60_000)"]);
+        try {
+            native.installJobAssign(other, next.pid!);
+            assert.equal(native.installJobActive(other), 1, "a process put in the job after its processes were ended");
+            native.installJobTerminate(other);
+            await until(() => native.installJobActive(other) === 0);
+        } finally {
+            next.kill();
+        }
         assert.equal(native.installSessionLive(native.installSession()), true, "this session is there");
         assert.equal(native.installSessionLive(4_000_000), false, "and one no Windows has is not");
     } finally {
