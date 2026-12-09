@@ -826,6 +826,24 @@ test("LemmaScript: //@ skip, a //@ verify that leaves a function out, and sorry,
   assert.deepEqual((await readFile(join(root, "src/a.ts"), "utf8")).split("\n")[6], "//@ verify", "the scratch copy it asks lsc about is gone and the file untouched");
 });
 
+test("LemmaScript: a file named through a link in the project has its //@ verify copy written beside the link, never in the folder the link leads to", { skip: process.platform === "win32" && "a link to a file needs privileges on Windows" }, async t => {
+  const root = await project(t, { "package.json": "{}\n", "lakefile.lean": "", "src/a.def.lean": "", "src/a.proof.lean": "" });
+  const outside = await mkdtemp(join(tmpdir(), "pdd-kit-trust-gate-outside-"));
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  await writeFile(join(outside, "a.ts"), "//@ verify\n//@ ensures \\result >= x\nexport function checked(x: number): number {\n  return x + 1;\n}\n");
+  await symlink(join(outside, "a.ts"), join(root, "src", "a.ts"), "file");
+  const fake = fakeRun({ extract: { "a.ts": { functions: [fn("checked")], externs: [] }, "a.noverify.ts": { functions: [fn("checked")], externs: [] } }, audit: { a: provedAudit("a", "checked") } });
+  const copies: { copy: string; outside: string[] }[] = [];
+  const run: Run = async (argv, cwd, env) => {
+    if (argv[0] === "lsc" && /\.pdd-kit-noverify-\d+\.ts$/.test(argv[2] ?? "")) copies.push({ copy: argv[2]!, outside: await readdir(outside) });
+    return fake(argv, cwd, env);
+  };
+  await lemmascriptTrust({ files: [join(root, "src", "a.ts")], root, auditProgram: "PddKitAudit.lean", run });
+  assert.equal(copies.length, 1, "lsc is asked about one copy without //@ verify");
+  assert.equal(dirname(copies[0]!.copy), join(root, "src"), "the copy sits beside the name the file was given");
+  assert.deepEqual(copies[0]!.outside, ["a.ts"], "nothing is written in the folder the link leads to");
+});
+
 test("LemmaScript: Lean's audit doesn't run in a Lake package whose lean-toolchain names another toolchain, or without the pinned one installed, so elan downloads nothing", async t => {
   const root = await project(t, {
     "package.json": "{}\n", "lakefile.lean": "", "lean-toolchain": "leanprover/lean4:v4.30.0\n",

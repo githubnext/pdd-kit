@@ -235,18 +235,22 @@ export type LemmascriptTrustOptions = {
 /** The trust account of `files`, as lines ending with the verdict, and whether it holds. */
 export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promise<{ text: string; ok: boolean }> {
   const run = options.run ?? spawnRun;
-  // The project and each file by its real path, as the system names it: one file named two ways (through a link, in
-  // another case, by an 8.3 name) is read once, and shown by its one path from the project's real top.
-  const real = (path: string) => {
-    try {
-      return realPathAsStored(path);
-    } catch {
-      return resolve(path);
-    }
-  };
-  const root = real(resolve(options.root));
-  const files = [...new Set(options.files.map(file => real(resolve(file))))].sort();
+  const root = resolve(options.root);
+  /** A file as the gate shows it: its path from the project's real top, the same for every way of naming it. */
   const show = (path: string) => shownPath(root, path);
+  // Each file once, however it is named (through a link, in another case, by an 8.3 name): by the first name it was given,
+  // which the tools run on and a scratch copy is written beside, so nothing is written where a link leads.
+  const named = new Map<string, string>();
+  for (const file of options.files.map(file => resolve(file)).sort()) {
+    let real: string;
+    try {
+      real = realPathAsStored(file);
+    } catch {
+      real = file;
+    }
+    if (!named.has(real)) named.set(real, file);
+  }
+  const files = [...named.values()].sort((a, b) => show(a) < show(b) ? -1 : show(a) > show(b) ? 1 : 0);
   const lines: string[] = [];
   let problems = 0;
   const fail = (line: string) => { problems++; lines.push(line); };
