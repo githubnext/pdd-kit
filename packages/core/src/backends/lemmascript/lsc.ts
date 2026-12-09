@@ -6,13 +6,13 @@
  */
 import { constants } from "node:fs";
 import { access, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { Type, type Static } from "typebox";
 import { Check, Errors } from "typebox/value";
 
 import { processFailure, runProcess } from "../../workflows/lib/processes.ts";
 import { onPath, pinnedToolHome, type PinnedTool } from "../install.ts";
-import { programOnPath } from "../path-program.ts";
+import { absolutePathFolders, programOnPath } from "../path-program.ts";
 
 /** The `lemmascript` npm release the backend is pinned to, and the commits of LemmaScript's tag and of Velvet's `lemma2` branch it needs beside it. */
 export const lscPin = {
@@ -27,8 +27,16 @@ export const lscPin = {
 /** The ts-morph the pinned lsc carries in its package, whose TypeScript compiler the soundness checks read the unit with. */
 export const lscTsMorph = "25.0.1";
 
-/** `lsc` appends a Dafny run log under .lemmascript/ unless told not to; pdd-kit never reads one. */
-const lscEnv = (): NodeJS.ProcessEnv => ({ ...process.env, LSC_RUN_LOG: "false" });
+/**
+ * `lsc`'s environment: no Dafny run log under .lemmascript/, which pdd-kit never reads, and a PATH of only its absolute
+ * folders, so the `node` its `#!/usr/bin/env node` line looks up, and anything it runs, never comes from a relative or
+ * empty entry, which names the folder it runs in.
+ */
+const lscEnv = (): NodeJS.ProcessEnv => {
+  const env: NodeJS.ProcessEnv = { ...process.env, LSC_RUN_LOG: "false" };
+  env[Object.keys(env).find(name => name.toUpperCase() === "PATH") ?? "PATH"] = absolutePathFolders(env).join(delimiter);
+  return env;
+};
 
 export type LscRun = {
   command: string;

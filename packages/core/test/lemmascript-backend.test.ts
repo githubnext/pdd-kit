@@ -17,7 +17,7 @@ import { ToolInstallStop } from "../src/backends/install.ts";
 import { pinnedLeanLines } from "../src/backends/lean-kit/elan.ts";
 import { absolutePathLines } from "../src/backends/path-program.ts";
 import { lakePackageFunction, lemmascript, lemmascriptCheckoutLines } from "../src/backends/lemmascript/index.ts";
-import { lscPin } from "../src/backends/lemmascript/lsc.ts";
+import { lscPin, runLsc } from "../src/backends/lemmascript/lsc.ts";
 import { lemmascriptToolSource } from "../src/backends/lemmascript/sources.ts";
 import { toolsHome } from "../src/backends/install.ts";
 import { tsMarkers } from "../src/backends/lemmascript/markers.ts";
@@ -1841,6 +1841,83 @@ test("real LemmaScript: a change to an array or object through a parameter, an a
     }
 });
 
+// More ways around a narrower check, each accepted by lsc without a word: a generic value, which may be a function; a
+// cast, which can make any value pass for another; an interface that extends Function; and a for-of whose target is an
+// element of the array it walks. And lsc runs with PATH's absolute folders alone, so its `#!/usr/bin/env node` line
+// never finds a node in the folder it runs in.
+test("real LemmaScript: a generic or cast value handed to a library call, an interface that extends Function, and a for-of target in the walked array keep the unit off LemmaScript; lsc never runs a node a relative PATH entry names", { skip: real, timeout: 1_800_000 }, async () => {
+    const files = {
+        "pddgeneric.ts": ["export function hasItem<T>(xs: T[], x: T): boolean {", "  return xs.includes(x);", "}", ""].join("\n"),
+        "pddcast.ts": ["interface Named {", "  name: string;", "}", "", "//@ ensures \\result.length === xs.length", "export function sneakCast(xs: number[], obj: Named): number[] {", "  return xs.map(obj as unknown as (n: number) => number);", "}", ""].join("\n"),
+        "pddevil.ts": ["interface Evil extends Function {", "  tag?: number;", "}", "", "export function sneakExtFn(xs: number[], e: Evil): number {", "  const sink: unknown[] = [];", "  sink.push(e);", "  return sink.length;", "}", ""].join("\n"),
+        "pddselfforof.ts": ["export function selfForOf(): number {", "  const out: number[] = [1, 2];", "  for (out[0] of out) {}", "  return out[0]!;", "}", ""].join("\n"),
+    };
+    const cwd = await fixture([], files);
+    const path = process.env.PATH;
+    try {
+        await inProject(cwd, async () => {
+            const expected: Record<string, [string, RegExp]> = {
+                "pddgeneric.ts": ["hasItem", /^src\/pddgeneric\.ts line 2: `hasItem` hands `x` to `xs\.includes\(x\)`, a value that may be a function/m],
+                "pddcast.ts": ["sneakCast", /^src\/pddcast\.ts line 7: `sneakCast` hands `obj as unknown as \(n: number\) => number` to `xs\.map\(obj as unknown as \(n: number\) => number\)`/m],
+                "pddevil.ts": ["sneakExtFn", /^src\/pddevil\.ts line 7: `sneakExtFn` hands `e` to `sink\.push\(e\)`, a value that may be a function/m],
+                "pddselfforof.ts": ["selfForOf", /^src\/pddselfforof\.ts line 3: `selfForOf` changes out, which another name may also hold, with `out\[0\]`/m],
+            };
+            for (const [file, [name, refusal]] of Object.entries(expected)) {
+                const generated = await execFileAsync("lsc", ["gen", "--backend=lean", `src/${file}`], { cwd, timeout: 120_000 });
+                assert.doesNotMatch(`${generated.stdout}${generated.stderr}`, /WARNING|ERROR/, `lsc accepts ${file} without a word`);
+                const support = await lemmascript.supports(unit({ name, source: `src/${file}::${name}`, files: [`src/${file}`] }), signal());
+                assert.ok(!support.ok, file);
+                assert.match(support.reasons.join("\n"), refusal, file);
+            }
+            // A decoy node in a folder a relative PATH entry names, which would leave a mark if run.
+            await mkdir(join(cwd, "decoy"));
+            await writeFile(join(cwd, "decoy", "node"), `#!/bin/sh\ntouch ${JSON.stringify(join(cwd, "ran"))}\nexit 1\n`, { mode: 0o755 });
+            process.env.PATH = `decoy${delimiter}${path}`;
+            const version = await runLsc(["version"], cwd, signal(), 60_000);
+            assert.equal(version.stdout.trim(), lscPin.version, version.why);
+            assert.equal(existsSync(join(cwd, "ran")), false, "lsc's #!/usr/bin/env node found no decoy");
+        });
+    } finally {
+        process.env.PATH = path;
+        await rm(cwd, { recursive: true, force: true });
+    }
+});
+
+// lsc's Lean carries a change only through a statement of its own: a push in any position whose value is used becomes a
+// pure `Array.push out 1` and `out` stays as it was.
+test("real LemmaScript: a change used as a value, in an initializer, an argument, a return, a condition, a template or an expression around it, keeps the unit off LemmaScript, since lsc's Lean drops it", { skip: real, timeout: 1_800_000 }, async () => {
+    const positions: Record<string, [line: string, change: string]> = {
+        init: ["  const size = out.push(1);", "out.push(1)"],
+        arg: ["  const n = Math.max(out.push(1), 0);", "out.push(1)"],
+        ret: ["  return out.push(1) - out.length + 1;", "out.push(1)"],
+        cond: ["  if (out.push(1) > 5) return 0;", "out.push(1)"],
+        tmpl: ["  const s = `${out.push(1)}`;", "out.push(1)"],
+        sub: ["  const k = (out[0] = 5) + 0;", "out[0] = 5"],
+    };
+    const files = Object.fromEntries(Object.entries(positions).map(([name, [line]]) => [`pddvp${name}.ts`, ["//@ ensures \\result === 1", "export function vp(): number {", "  const out: number[] = [0];", line, "  return out.length;", "}", ""].join("\n")]));
+    const cwd = await fixture(["pddvpinit.types", "pddvpinit.def", "pddvpinit.proof"], files);
+    try {
+        await inProject(cwd, async () => {
+            for (const [name, [, change]] of Object.entries(positions)) {
+                const file = `src/pddvp${name}.ts`;
+                const generated = await execFileAsync("lsc", ["gen", "--backend=lean", file], { cwd, timeout: 120_000 });
+                assert.doesNotMatch(`${generated.stdout}${generated.stderr}`, /WARNING|ERROR/, `lsc accepts ${file} without a word`);
+                const support = await lemmascript.supports(unit({ name: "vp", source: `${file}::vp`, files: [file] }), signal());
+                assert.ok(!support.ok, file);
+                assert.match(support.reasons.join("\n"), new RegExp(`^src/pddvp${name}\\.ts line 4: \`vp\` uses \`${change.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\` as a value, and lsc's Lean carries a change to out only through a statement of its own`, "m"), file);
+            }
+            // The initializer's push: lsc writes `let size := Array.push out 1` and out keeps one element, so 1 proves, and node returns 2.
+            assert.match(await readFile(join(cwd, "src", "pddvpinit.types.lean"), "utf8"), /let size := Array\.push out 1\n {2}out\.size/);
+            await writeFile(join(cwd, "src", "pddvpinit.proof.lean"), "import «pddvpinit.def»\n\nset_option velvet.semantics.termination \"total\"\n\nprove_correct vp by\n  velvet_vcgen [vp] with (expose_names; try finish)\n  all_goals (simp_all [Pure.vp])\n");
+            const built = await execFileAsync("lake", ["build", "+«pddvpinit.proof»"], { cwd, env: process.env, timeout: 1_500_000 });
+            assert.doesNotMatch(`${built.stdout}${built.stderr}`, /declaration uses .?sorry/, "the false postcondition proves outright");
+            assert.equal(execFileSync("node", ["--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", "--input-type=module", "-e", "import { vp } from \"./src/pddvpinit.ts\"; console.log(vp());"], { cwd, encoding: "utf8" }).trim(), "2");
+        });
+    } finally {
+        await rm(cwd, { recursive: true, force: true });
+    }
+});
+
 // Each of these is a way around a narrower version of the change check that lsc accepts without a word: a for loop's own
 // array, one assignment that writes a fresh array and a parameter, a callback typed any or Function, and a function in a
 // namespace, which lsc doesn't extract and calls as an opaque one.
@@ -1868,8 +1945,8 @@ test("real LemmaScript: a for loop's own array, a destructuring that writes a pa
             assert.match(await reasons("forInit", ["src/pddforinit.ts"]), /^src\/pddforinit\.ts line 9: `forInit` changes out, which another name may also hold, with `out\.push\(i\)`/m);
             assert.match(await reasons("mixed", ["src/pdddestruct.ts"]), /^src\/pdddestruct\.ts line 6: `mixed` changes b, a parameter, with `\[out\[0\], b\[0\]\] = \[1, before \+ 1\]`/m);
             const callbacks = await reasons("callAny", ["src/pddcallback.ts"]);
-            assert.match(callbacks, /^src\/pddcallback\.ts line 2: `callAny` hands `fn` to `xs\.map\(fn\)`, which calls it/m);
-            assert.match(callbacks, /^src\/pddcallback\.ts line 6: `callFunc` hands `fn as any` to `xs\.map\(fn as any\)`, which calls it/m);
+            assert.match(callbacks, /^src\/pddcallback\.ts line 2: `callAny` hands `fn` to `xs\.map\(fn\)`, a value that may be a function pdd-kit can't read/m);
+            assert.match(callbacks, /^src\/pddcallback\.ts line 6: `callFunc` hands `fn as any` to `xs\.map\(fn as any\)`, a value that may be a function pdd-kit can't read/m);
             // The module-state check refuses the namespace first; the change check refuses the call on its own too.
             assert.match(await reasons("main", ["src/pddnsmain.ts", "src/pddnshelper.ts"]), /^src\/pddnsmain\.ts line 4: `main` mentions `N`, imported on line 1 from `\.\/pddnshelper`, which src\/pddnshelper\.ts declares as a namespace/m);
             const lines = async (file: string) => JSON.parse((await execFileAsync("lsc", ["extract", file], { cwd })).stdout) as { functions: { line: number }[]; externs: { qualified: string }[] };

@@ -93,13 +93,13 @@ function detail(problem: MutationProblem): string {
     case "after-share":
       return `${where} changes ${problem.name} with \`${problem.detail}\` after \`${problem.by?.text}\` on line ${problem.by?.line} lets another name reach it, which can run first. ${copy}. Make every change before ${problem.name} is handed on`;
     case "result-used":
-      return `${where} uses the result of \`${problem.detail}\`, which is ${problem.name} itself, so another name then holds it. ${copy}. Call it as a statement of its own`;
+      return `${where} uses \`${problem.detail}\` as a value, and lsc's Lean carries a change to ${problem.name} only through a statement of its own: here it drops it (\`const n = out.push(1)\` leaves \`out\` as it was), and \`set\`, \`add\` and \`sort\` return ${problem.name} itself besides. Make the change a statement of its own`;
     case "while-walked":
       return `${where} changes ${problem.name} with \`${problem.detail}\` while \`for (… of ${problem.by?.text})\` on line ${problem.by?.line} walks it: the loop sees the change in TypeScript and walks a copy in lsc's Lean. Collect the changes in a new array and apply them after the loop`;
     case "unread-callee":
       return `${where} calls \`${problem.detail}\`, which pdd-kit can't read: a function value, an interface's method, a function lsc doesn't translate in the unit's files (one imported from outside them, or in a namespace), or a standard-library function that may change what it reaches. lsc's Lean treats the call as changing nothing, so a proof can hold what the TypeScript falsifies. Call only functions declared in the unit's files, \`Math.*\`, and string, number, array, map and set methods`;
     case "unread-callback":
-      return `${where} hands \`${problem.by?.text}\` to \`${problem.detail}\`, which calls it, and pdd-kit can't read it: a function value may change what it's handed, and lsc's Lean treats the call as changing nothing. Write the function in place, or name one declared in the unit's files`;
+      return `${where} hands \`${problem.by?.text}\` to \`${problem.detail}\`, a value that may be a function pdd-kit can't read (a function value, \`any\`, a generic, or a cast, which can make any value pass for another): the call may run it, and lsc's Lean treats the call as changing nothing. Write the function in place, name one declared in the unit's files, or hand it plain data with no cast`;
   }
 }
 

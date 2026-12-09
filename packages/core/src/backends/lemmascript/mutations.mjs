@@ -4,8 +4,6 @@
 
 /** The methods that change their receiver: Array's, Map's and Set's mutators, whatever the receiver's type says. */
 export const mutators = ["push", "pop", "shift", "unshift", "splice", "sort", "reverse", "fill", "copyWithin", "set", "add", "delete", "clear"];
-/** The mutators whose result is their receiver itself, so a fresh name's change through one of them must discard it. */
-export const returnsReceiver = ["sort", "reverse", "fill", "copyWithin", "set", "add"];
 /** The methods that read their receiver and return nothing that holds it: a fresh name stays unshared through them. */
 export const nonAliasing = ["includes", "indexOf", "lastIndexOf", "join", "at", "slice", "concat", "flat", "with", "toSorted", "toReversed", "get", "has"];
 /** The array, map and set methods that hand their receiver to a callback or return a live view of it: admitted as calls, they share a fresh name. */
@@ -52,7 +50,8 @@ const isLoop = (ts, node) => ts.isForStatement(node) || ts.isForInStatement(node
  * - A change (a property or element write, a compound assignment, `++`/`--`, `delete`, a destructuring or for-in/of
  *   target, each target on its own, a call of a method in `mutators`) is admitted only straight into a fresh name: one
  *   bound by `const` or `let` in its function's body, not a loop's own binding, to an object or array literal or the
- *   standard library's `new Map`/`Set`/`Array`. The result of a method in `returnsReceiver` must be discarded, the change
+ *   standard library's `new Map`/`Set`/`Array`. The change must be a statement of its own, since lsc's Lean carries a
+ *   change only through one (`const n = out.push(1)` becomes `let n := Array.push out 1`, and `out` stays), the change
  *   mustn't sit in a for-of or for-in over that name, and no use that shares the name can run before it: one that ends
  *   first, sits inside it, shares a loop with it whose body the name's binding is outside, or sits in a nested function.
  *   A use shares the name unless it reads a property or element, is a change admitted here, calls a method in
@@ -162,17 +161,24 @@ export function mutationProblems(ts, program, source, files, extracted = new Map
     visit(top);
   }
 
+  /** Whether `change`, an expression, is a statement of its own, the only form lsc's Lean carries a change through. */
+  const statement = change => {
+    const outer = outerWrapper(ts, change);
+    return Boolean(outer.parent && ts.isExpressionStatement(outer.parent));
+  };
   // Every use of each fresh name, sorted into the changes it takes, the uses that share it and the loops that walk it.
   const changeOf = use => {
     const outer = outerWrapper(ts, use);
     const parent = outer.parent;
     if (!parent || !(ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) || parent.expression !== outer) return undefined;
     const written = writes(parent);
-    if (written) return { node: written, target: parent, resultUsed: false };
+    // A for-of or for-in target is a change made on every turn of the loop, never a statement of its own: no fresh name's.
+    if (written && (ts.isForOfStatement(written) || ts.isForInStatement(written))) return undefined;
+    if (written) return { node: written, target: parent, resultUsed: !statement(written) };
     const place = outerWrapper(ts, parent);
     if (place.parent && ts.isCallExpression(place.parent) && place.parent.expression === place && mutators.includes(methodName(parent))) {
       const call = place.parent;
-      return { node: call, target: call, resultUsed: returnsReceiver.includes(methodName(parent)) && !(call.parent && ts.isExpressionStatement(call.parent)) };
+      return { node: call, target: call, resultUsed: !statement(call) };
     }
     return undefined;
   };
@@ -212,7 +218,8 @@ export function mutationProblems(ts, program, source, files, extracted = new Map
       // A share runs before the change when it ends first, sits inside the change (`out.push(out)`, `out[0] = out`), holds
       // it, shares a loop with it that the binding is outside, or sits in a nested function, which may run at any time.
       const before = name.shares.find(share => share.anywhere || share.node.getEnd() <= change.node.getStart(source) || within(share.node, change.node) || within(change.node, share.node) || sharedLoop(share.node, change.node, fn, name.declaration));
-      const walk = name.walks.find(loop => within(change.node, loop.statement));
+      // A change in the loop's head, its target say, counts too: it runs on every turn.
+      const walk = name.walks.find(loop => within(change.node, loop));
       if (change.resultUsed) report(change.node, where, "result-used", { name: name.declaration.name.text, detail: text(change.node) });
       else if (walk) report(change.node, where, "while-walked", { name: name.declaration.name.text, detail: text(change.node), by: { text: text(walk.expression), line: lineOf(walk) } });
       else if (before) report(change.node, where, "after-share", { name: name.declaration.name.text, detail: text(change.node), by: { text: text(before.node), line: lineOf(before.node) } });
@@ -236,13 +243,14 @@ export function mutationProblems(ts, program, source, files, extracted = new Map
   };
   const primitive = type => (type.flags & (ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike | ts.TypeFlags.BigIntLike)) !== 0;
   const collection = type => Boolean(checker.isArrayType?.(type) || checker.isTupleType?.(type) || collections.includes(type.getSymbol()?.getName()));
-  /** Whether the standard library's own `callee`, a property access, is a function or method on the lists. */
+  /** Whether the standard library's own `callee`, a property access, is a function or method on the lists; "pure" for one of lsc's pure calls. */
   const libraryCall = callee => {
     const object = skipWrappers(ts, callee.expression);
     const member = callee.name.text;
+    // lsc's own pure calls (its classifyCall), which call nothing they're handed.
     if (ts.isIdentifier(object) && fromLibrary(checker.getSymbolAtLocation(object))) {
-      if (object.text === "Math") return true;
-      if ((object.text === "Array" && member === "isArray") || (object.text === "String" && member === "fromCharCode")) return true;
+      if (object.text === "Math") return "pure";
+      if ((object.text === "Array" && member === "isArray") || (object.text === "String" && member === "fromCharCode")) return "pure";
     }
     if (!fromLibrary(resolved(checker.getSymbolAtLocation(callee.name)))) return false;
     const type = checker.getTypeAtLocation(object);
@@ -266,37 +274,66 @@ export function mutationProblems(ts, program, source, files, extracted = new Map
     if (!ts.isPropertyAccessExpression(callee)) return false;
     const symbol = resolved(checker.getSymbolAtLocation(callee.name));
     if ((symbol?.declarations ?? []).some(declaration => ts.isFunctionDeclaration(declaration) || ts.isVariableDeclaration(declaration))) return readable(symbol);
-    return libraryCall(callee) ? "library" : false;
+    const library = libraryCall(callee);
+    return library === "pure" ? "pure" : library ? "library" : false;
+  };
+  /** Whether `type` is one whose base types, as an interface or class declares them, are all such that `test` holds. */
+  const bases = (type, test) => {
+    const declared = type.target ?? type;
+    return (declared.objectFlags & ts.ObjectFlags.ClassOrInterface) === 0 || (checker.getBaseTypes(declared) ?? []).every(test);
   };
   /**
    * Whether no value of `type` can be called: each member, undefined and null left out, is a primitive, or an object
-   * type with properties and no call or construct signature that isn't `Function` or `Object`. `any`, `unknown`, a type
-   * parameter, `object`, `{}` and any type the check can't place may hold a function, so they can be called.
+   * type with properties and no call or construct signature that isn't `Function` or `Object` and extends neither. `any`,
+   * `unknown`, a type parameter, `object`, `{}` and any type the check can't place may hold a function, so they can be
+   * called; `seen` holds the types on the way here, so a type that leads back to itself can be called too.
    */
-  const plainData = type => {
+  const plainData = (type, seen = new Set()) => {
+    if (seen.has(type) || (type.flags & (ts.TypeFlags.TypeParameter | ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0) return false;
+    const inner = new Set([...seen, type]);
     const members = checker.getNonNullableType(type);
-    if (members.isUnion() || members.isIntersection()) return members.types.every(plainData);
+    if (members !== type && inner.has(members)) return false;
+    if (members.isUnion() || members.isIntersection()) return members.types.every(member => plainData(member, inner));
     if (primitive(members) || (members.flags & (ts.TypeFlags.EnumLike | ts.TypeFlags.ESSymbolLike | ts.TypeFlags.Void | ts.TypeFlags.Undefined | ts.TypeFlags.Null)) !== 0) return true;
     if ((members.flags & ts.TypeFlags.Object) === 0) return false;
     if (members.getCallSignatures().length > 0 || members.getConstructSignatures().length > 0) return false;
     if (["Function", "CallableFunction", "NewableFunction", "Object"].includes(members.getSymbol()?.getName())) return false;
+    if (!bases(members, base => plainData(base, inner))) return false;
     return checker.getPropertiesOfType(members).length > 0;
   };
+  /** Whether a value of `type`, a parameter's, may be called: any member has a call signature, or is `Function`, a type parameter, `any` or `unknown`. */
+  const callable = (type, seen = new Set()) => {
+    if (seen.has(type) || (type.flags & (ts.TypeFlags.TypeParameter | ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0) return true;
+    const inner = new Set([...seen, type]);
+    const members = checker.getNonNullableType(type);
+    if (members.isUnion() || members.isIntersection()) return members.types.some(member => callable(member, inner));
+    if (members.getCallSignatures().length > 0 || ["Function", "CallableFunction", "NewableFunction"].includes(members.getSymbol()?.getName())) return true;
+    return !bases(members, base => !callable(base, inner));
+  };
   /**
-   * The first argument of `call`, a standard library's, that it may call and the check can't read: anything but an arrow
-   * or function expression written in place, the name of a function the check reads, or a value no one can call. A
-   * spread passes its elements, which must be such values.
+   * The first argument of `call`, a standard library's, that it may call and the check can't read. An argument is read
+   * when it is an arrow or function expression written in place, or the name of a function the check reads; otherwise
+   * it must be a value no one can call, at a parameter of the call's signature no one would call, with no `as` or
+   * `<T>` cast, which can make any value pass for another. A spread passes its elements, which must be such values.
    */
-  const unreadCallback = call => (call.arguments ?? []).find(argument => {
-    if (ts.isSpreadElement(argument)) {
-      const element = checker.getIndexInfoOfType?.(checker.getNonNullableType(checker.getTypeAtLocation(argument.expression)), ts.IndexKind.Number)?.type;
-      return element === undefined || !plainData(element);
-    }
-    const value = skipWrappers(ts, argument);
-    if (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) return false;
-    if (ts.isIdentifier(value) && readable(checker.getSymbolAtLocation(value))) return false;
-    return !plainData(checker.getTypeAtLocation(value));
-  });
+  const unreadCallback = call => {
+    const signature = checker.getResolvedSignature(call);
+    const parameters = signature?.getParameters() ?? [];
+    return (call.arguments ?? []).find((argument, index) => {
+      if (ts.isSpreadElement(argument)) {
+        const element = checker.getIndexInfoOfType?.(checker.getNonNullableType(checker.getTypeAtLocation(argument.expression)), ts.IndexKind.Number)?.type;
+        return element === undefined || !plainData(element);
+      }
+      let value = argument;
+      while (ts.isParenthesizedExpression(value) || ts.isNonNullExpression(value)) value = value.expression;
+      if (ts.isAsExpression(value) || ts.isTypeAssertionExpression(value) || (ts.isSatisfiesExpression?.(value) ?? false)) return true;
+      if (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) return false;
+      if (ts.isIdentifier(value) && readable(checker.getSymbolAtLocation(value))) return false;
+      const parameter = parameters[Math.min(index, parameters.length - 1)];
+      if (parameter === undefined || callable(checker.getTypeOfSymbolAtLocation(parameter, call))) return true;
+      return !plainData(checker.getTypeAtLocation(value));
+    });
+  };
   for (const top of outermost) {
     const visit = node => {
       const fn = functionOf(ts, node) ?? top;

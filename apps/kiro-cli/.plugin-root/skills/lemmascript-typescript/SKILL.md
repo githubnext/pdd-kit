@@ -164,9 +164,9 @@ shows the gap:
   after the call. Where the Lean gives each name its own copy, a change through one name (a parameter, an alias, a
   callee's parameter) never reaches another name for the same object, and the proof holds what node falsifies. Change
   only an array, object, `Map` or `Set` the function makes itself (`const out: number[] = []`), straight through its own
-  name, and before it is handed to a call, stored or bound to another name. Don't use the result of `set`, `add`,
-  `sort`, `reverse`, `fill` or `copyWithin`, which is the object itself, and don't change an array while a `for … of`
-  walks it. Return a new value instead of changing a parameter. Call only functions declared in the unit's files, the
+  name, and before it is handed to a call, stored or bound to another name. Make each change a statement of its own,
+  never a value (`const n = out.push(x)`, `if (out.push(x) > 0)`): where the Lean writes `let n := Array.push out x`,
+  the change is gone. Don't change an array while a `for … of` walks it. Return a new value instead of changing a parameter. Call only functions declared in the unit's files, the
   names an `//@ extern` names, `Math.*`, `Array.isArray`, `String.fromCharCode`, and string, number, array, `Map` and
   `Set` methods, and hand those methods only a function written in place or declared in the unit. The backend refuses
   anything else and `report` prints it as `MUTATION`. It reads the unit with the TypeScript compiler of the `lsc` it

@@ -19,7 +19,6 @@ export interface MutationProblem {
 }
 
 export const mutators: readonly string[];
-export const returnsReceiver: readonly string[];
 export const nonAliasing: readonly string[];
 export const sharing: readonly string[];
 

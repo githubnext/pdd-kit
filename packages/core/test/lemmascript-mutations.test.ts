@@ -115,7 +115,7 @@ test("every way to change a field is a change: an assignment, a compound one, ++
     ]), ["12 self changes this", "17 mixed changes input", "3 writes changes p", "4 writes changes p", "5 writes changes p", "6 writes changes p", "7 writes changes p", "8 writes changes p"]);
 });
 
-test("a fresh literal may change straight through its own name until something else can reach it: a share before the change, in a loop around both, or inside it, a used result of set or add, a return that also changes it, and a change while a for-of walks it are refused", () => {
+test("a fresh literal may change straight through its own name, in a statement of its own, until something else can reach it: a share before the change, in a loop around both, or inside it, a change used as a value, and a change while a for-of walks it are refused", () => {
     // Built and then shared, built a row at a time, a stack, a count: nothing reaches them before their last change.
     assert.deepEqual(problems([
         "export function sum(xs: number[]): number {",
@@ -140,8 +140,8 @@ test("a fresh literal may change straight through its own name until something e
         "export function top(xs: number[]): number {",
         "  const s: number[] = [];",
         "  for (const x of xs) s.push(x);",
-        "  const last = s.pop();",
-        "  return (last ?? 0) + s.length + s.indexOf(1) + [...s].length;",
+        "  s.pop();",
+        "  return s.length + s.indexOf(1) + [...s].length;",
         "}",
         "export function counts(xs: string[]): Map<string, number> {",
         "  const m = new Map<string, number>();",
@@ -155,7 +155,8 @@ test("a fresh literal may change straight through its own name until something e
         "  return acc;",
         "}",
     ]), []);
-    // FORMAL-LEAD's bypasses: set and add return the map or set itself, and a return's call reads out before the push.
+    // A change used as a value: lsc's Lean carries a change only through a statement of its own, so `const n = out.push(1)`
+    // is `let n := Array.push out 1` with out left as it was; set and add return the map or set itself besides.
     assert.deepEqual(problems([
         "export function lenOf(a: number[], n: number): number {",
         "  return a.length + n;",
@@ -180,7 +181,19 @@ test("a fresh literal may change straight through its own name until something e
         "  const out: number[] = [1];",
         "  return [out, out.push(2)];",
         "}",
-    ]), ["12 setAlias result-used s", "18 returned after-share out after out@18", "22 pair after-share out after out@22", "6 mapAlias result-used m"]);
+        "export function count(): number {",
+        "  const out: number[] = [0];",
+        "  const size = out.push(1);",
+        "  return out.length + size;",
+        "}",
+        "export function cond(): number {",
+        "  const out: number[] = [];",
+        "  if (out.push(1) > 0) return out.length;",
+        "  const box = { n: 0 };",
+        "  const k = (box.n = 5);",
+        "  return k;",
+        "}",
+    ]), ["12 setAlias result-used s", "18 returned result-used out", "22 pair result-used out", "26 count result-used out", "31 cond result-used out", "33 cond result-used box", "6 mapAlias result-used m"]);
     assert.deepEqual(problems([
         "export function keep(a: number[]): number {",
         "  return a.length;",
@@ -333,6 +346,32 @@ test("FORMAL-LEAD's bypasses are refused at their root: a loop's own binding is 
     }), ["3 main unread-callee N.sneak(xs)"]);
 });
 
+test("a value handed to a standard-library call is read through no cast, its interface's bases count, a generic value may be a function, and a loop's head is a change", () => {
+    assert.deepEqual(problems([
+        "interface Named { name: string }",
+        "interface Evil extends Function { tag?: number }",
+        "export function hasItem<T>(xs: T[], x: T): boolean {",
+        "  return xs.includes(x);",
+        "}",
+        "export function cast(xs: number[], obj: Named, e: Evil): number {",
+        "  const sink: unknown[] = [];",
+        "  sink.push(e);",
+        "  return xs.map(obj as unknown as (n: number) => number).length + xs.map(obj as any).length + sink.length;",
+        "}",
+        "export function selfForOf(): number {",
+        "  const out: number[] = [1, 2];",
+        "  for (out[0] of out) {}",
+        "  return out[0]!;",
+        "}",
+    ]), [
+        "13 selfForOf changes out",
+        "4 hasItem unread-callback xs.includes(x) hands x@4",
+        "8 cast unread-callback sink.push(e) hands e@8",
+        "9 cast unread-callback xs.map(obj as any) hands obj as any@9",
+        "9 cast unread-callback xs.map(obj as unknown as (n: number) => number) hands obj as unknown as (n: number) => number@9",
+    ]);
+});
+
 test("only the functions lsc extracts are read: a node:test callback lsc leaves out is no problem, and the same code in a function lsc reads is", () => {
     const code = [
         "import { test } from \"node:test\";",
@@ -402,7 +441,7 @@ test("the check loads only the ts-morph of the lemmascript package the lsc on PA
     assert.equal(manifest.dependencies?.["ts-morph"], undefined, "ts-morph is no runtime dependency of PDD Kit's core");
 });
 
-test("lsc gen and the check both take lsc from PATH's absolute folders only: a decoy lsc a relative entry names, in the folder pdd-kit runs in or the project's, is never run or read", { skip: process.platform === "win32" ? "npm installs a shim, not a link, on Windows, so no lsc is tied to its package there" : false }, async () => {
+test("lsc gen and the check both take lsc from PATH's absolute folders only, and lsc runs with those alone: a decoy lsc a relative entry names, in the folder pdd-kit runs in or the project's, is never run or read", { skip: process.platform === "win32" ? "npm installs a shim, not a link, on Windows, so no lsc is tied to its package there" : false }, async () => {
     const root = await realpath(await mkdtemp(join(tmpdir(), "pdd-kit-lsc-decoy-")));
     const before = { cwd: process.cwd(), path: process.env.PATH };
     try {
@@ -410,7 +449,7 @@ test("lsc gen and the check both take lsc from PATH's absolute folders only: a d
         const pkg = join(root, "tools", "node_modules", "lemmascript");
         await mkdir(join(pkg, "tools", "dist"), { recursive: true });
         await writeFile(join(pkg, "package.json"), JSON.stringify({ name: "lemmascript", version: lscPin.version, bin: { lsc: "tools/dist/lsc.js" } }));
-        await writeFile(join(pkg, "tools", "dist", "lsc.js"), `#!/usr/bin/env node\nconsole.log(${JSON.stringify(lscPin.version)});\n`, { mode: 0o755 });
+        await writeFile(join(pkg, "tools", "dist", "lsc.js"), `#!/usr/bin/env node\nconsole.log(process.argv[2] === "path" ? process.env.PATH : ${JSON.stringify(lscPin.version)});\n`, { mode: 0o755 });
         await mkdir(join(root, "tools", "node_modules", "ts-morph"), { recursive: true });
         await writeFile(join(root, "tools", "node_modules", "ts-morph", "index.js"), `module.exports = require(${JSON.stringify(createRequire(import.meta.url).resolve("ts-morph"))});\n`);
         await mkdir(join(root, "tools", "bin"));
@@ -428,6 +467,9 @@ test("lsc gen and the check both take lsc from PATH's absolute folders only: a d
         process.env.PATH = ["decoy", "", join(root, "tools", "bin"), dirname(process.execPath), "/usr/bin", "/bin"].join(delimiter);
         const version = await runLsc(["version"], project, AbortSignal.timeout(60_000));
         assert.equal(version.stdout.trim(), lscPin.version, version.why);
+        // The lsc runs with PATH's absolute folders alone, so the node its `#!/usr/bin/env node` finds is no decoy either.
+        const path = await runLsc(["path"], project, AbortSignal.timeout(60_000));
+        assert.deepEqual(path.stdout.trim().split(delimiter), [join(root, "tools", "bin"), dirname(process.execPath), "/usr/bin", "/bin"]);
         assert.match(changeProblems(file, new Map([[file, undefined]]), new Set()).map(problem => problem.detail).join("\n"), /^`add` changes xs, a parameter/);
         for (const folder of [caller, project]) assert.equal(existsSync(join(folder, "ran")), false, `the decoy in ${folder} never ran`);
     } finally {
