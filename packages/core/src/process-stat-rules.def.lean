@@ -108,7 +108,7 @@ method groupFromDigits (text : String) (i : Nat) (j : Nat) returns (res : Int)
       if value ≤ 2147483647 then
         value := value * 10 + digit
       k := k + 1
-    if k < j || value < 1 || value > 2147483647 then
+    if k < j || value > 2147483647 then
       return 0
     return value
 

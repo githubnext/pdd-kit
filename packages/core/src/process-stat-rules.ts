@@ -196,7 +196,7 @@ function groupFromDigits(text: string, i: number, j: number): number {
     if (value <= 2147483647) value = value * 10 + digit;
     k = k + 1;
   }
-  if (k < j || value < 1 || value > 2147483647) return 0;
+  if (k < j || value > 2147483647) return 0;
   return value;
 }
 
