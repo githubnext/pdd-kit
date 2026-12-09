@@ -130,7 +130,7 @@
     "file": "packages/core/src/backends/verus/justify.ts",
     "symbol": "realPathAsStored",
     "count": 2,
-    "reason": "Not yet on the door: move to realPathAsStored or repositoryPath (packages/core/src/workflows/lib/repository-paths.ts)."
+    "reason": "The Verus part of the committed trust gate carries only the Verus modules, so it keeps its own copy of the door's lookup (realpathSync.native, then realpathSync)."
   },
   {
     "rule": "PI-1",
@@ -235,7 +235,7 @@
     "file": "packages/core/src/backends/lemmascript/imports.ts",
     "symbol": "resolveImport",
     "count": 1,
-    "reason": "Not yet on the folder rule: move to leavesFolder or realPathWithin (packages/core/src/leaves-folder.ts)."
+    "reason": "Whether an import specifier is relative (`./` or `../`), as TypeScript reads one: not containment, which inside() decides with the folder rule."
   },
   {
     "rule": "PI-2",
@@ -249,7 +249,7 @@
     "file": "packages/core/src/backends/source.ts",
     "symbol": "isFolderName",
     "count": 1,
-    "reason": "Not yet on the folder rule: move to leavesFolder or realPathWithin (packages/core/src/leaves-folder.ts)."
+    "reason": "A rule for one folder name under the tools home, which refuses `..` anywhere in it: not containment."
   },
   {
     "rule": "PI-2",
