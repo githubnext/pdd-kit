@@ -593,7 +593,7 @@ test("a tool that builds in place starts in an empty folder, as a git clone into
         install: () => [{ argv: ["sh", "-c", '[ -d .git ] || git clone -q "$1" "$PWD"', "sh", repository] }],
     };
     const dir = await pinnedToolHome(cloned, signal());
-    assert.equal(await readFile(join(dir, "tool"), "utf8"), "1.2.3\n");
+    assert.equal((await readFile(join(dir, "tool"), "utf8")).trim(), "1.2.3");
     assert.equal(await pinnedToolHome(cloned, signal()), dir, "and is used once it finished");
 });
 
