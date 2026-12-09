@@ -583,8 +583,10 @@ function leanToolchainInstallLines() {
  * pinned toolchain's `bin` there holds an executable `lean` and `lake` under this system's names (`lean.exe` and
  * `lake.exe` under Git for Windows). They set LAKE and LEAN to those programs' absolute paths: the commands after them
  * run `"$LAKE"` (and `"$LAKE" env "$LEAN"` where they need Lake's environment), never a `lake` or `lean` PATH names, so
- * an unusable pinned program can't fall through to another. They unset LAKE_OVERRIDE_LEAN, so Lake uses the Lean beside
- * it, put that `bin` first on PATH, for the tools the pinned lake starts itself, and export `ELAN_TOOLCHAIN` naming the
+ * an unusable pinned program can't fall through to another. They remove every spelling of each of `leanOverrides`, the
+ * variables Lake reads to pick a toolchain or a program, then set the pinned toolchain's own, as
+ * `pinnedLeanChildEnvironment` does: LAKE_OVERRIDE_LEAN false, so Lake uses the Lean beside it, LEAN and LEAN_SYSROOT the
+ * pinned lean and toolchain folder, and ELAN empty, so Lake starts no elan. They put that `bin` first on PATH, for the tools the pinned lake starts itself, and export `ELAN_TOOLCHAIN` naming the
  * toolchain, which elan takes before any directory override or lean-toolchain file (`Cfg::find_override`) should anything
  * still ask elan.
  */
@@ -597,9 +599,14 @@ function pinnedLeanLines() {
         'LAKE="$lean_bin/lake$exe"',
         'LEAN="$lean_bin/lean$exe"',
         `{ [ -f "$LAKE" ] && [ -x "$LAKE" ] && [ -f "$LEAN" ] && [ -x "$LEAN" ]; } || { command -p printf '%s\\n' "${missingLean("$lean_home")}" >&2; exit 1; }`,
-        // Lake runs a Lean other than the one beside it only when LAKE_OVERRIDE_LEAN says so (`findInstall?`, Lake's
-        // Config/InstallPath.lean at the pinned Lean).
-        "unset LAKE_OVERRIDE_LEAN",
+        // Every spelling of each variable Lake reads to pick a toolchain or a program goes (Windows reads names in any case),
+        // then the pinned toolchain's own, as pinnedLeanChildEnvironment gives them.
+        `for name in $(command -p env | command -p sed -n 's/^\\([A-Za-z_][A-Za-z0-9_]*\\)=.*/\\1/p' | command -p grep -ixE '${leanOverrides.join("|")}' || :); do unset "$name"; done`,
+        'LAKE_OVERRIDE_LEAN=false',
+        'LEAN="$lean_bin/lean$exe"',
+        'LEAN_SYSROOT="$lean_home"',
+        "ELAN=",
+        "export LAKE_OVERRIDE_LEAN LEAN LEAN_SYSROOT ELAN",
         'PATH="$lean_bin:$PATH"',
         "export PATH",
         `ELAN_TOOLCHAIN=${leanToolchainPin.toolchain}`,
@@ -622,18 +629,44 @@ function pinnedLeanPackageLines() {
         `[ "$named" = ${leanToolchainPin.toolchain} ] || { here="$(pwd | command -p tr -d '[:cntrl:]')"; if command -p printf '%s\\n' "$named" | command -p grep -Eqx '${toolchainName.source.slice(1, -1).replaceAll("\\/", "/")}'; then ${refusal(`names $named, not ${leanToolchainPin.toolchain}`)}; else ${refusal(`doesn't name ${leanToolchainPin.toolchain}`)}; fi; exit 1; }`,
     ];
 }
+/**
+ * The variables Lake reads, at the pinned Lean, to pick a toolchain or a program it runs, besides PATH, ELAN_HOME and
+ * ELAN_TOOLCHAIN: `findInstall?`, `findLeanInstall?`, `findLakeInstall?` and `findElanInstall?`, and `LeanInstall.get`'s
+ * `findAr` and `setCc`, in Lake's Config/InstallPath.lean, and `getCurl` in Util/Url.lean.
+ */
+const leanOverrides = ["LAKE_OVERRIDE_LEAN", "LEAN", "LEAN_SYSROOT", "LAKE_HOME", "ELAN", "LEAN_CC", "LEAN_AR", "CURL"];
+/**
+ * The environment for every Lean, Lake and lean-lsp process pdd-kit starts: `env` without any spelling of PATH, ELAN_HOME,
+ * ELAN_TOOLCHAIN or `leanOverrides` (Windows reads names in any case), then the pinned toolchain's own: its `bin` first
+ * on PATH, ELAN_HOME the home checked, ELAN_TOOLCHAIN naming it, LAKE_OVERRIDE_LEAN false, so Lake uses the Lean beside
+ * it, LEAN and LEAN_SYSROOT that lean and the toolchain's folder, and ELAN empty, so Lake starts no elan. With
+ * `inheriting`, for a process that gets its parent's environment as well, as lean-lsp's does through Atomic, which can
+ * only set variables, the rest of `leanOverrides` are set empty, so no parent value reaches Lake.
+ */
+function pinnedLeanChildEnvironment(env, pinned, platform = process.platform, inheriting = false) {
+    const replaced = new Set(["PATH", "ELAN_HOME", "ELAN_TOOLCHAIN", ...leanOverrides]);
+    const pathKey = Object.keys(env).find(key => key.toUpperCase() === "PATH") ?? "PATH";
+    const path = [pinned.bin, ...env[pathKey] ? [env[pathKey]] : []].join(platform === "win32" ? ";" : ":");
+    const kept = Object.fromEntries(Object.entries(env).filter(([key]) => !replaced.has(key.toUpperCase())));
+    const blank = inheriting ? Object.fromEntries(leanOverrides.map(name => [name, ""])) : {};
+    return {
+        ...kept, ...blank,
+        [pathKey]: path, ELAN_HOME: pinned.home, ELAN_TOOLCHAIN: leanToolchainPin.toolchain,
+        LAKE_OVERRIDE_LEAN: "false", LEAN: pinned.lean, LEAN_SYSROOT: pinned.folder, ELAN: "",
+    };
+}
 /** What a check says when the pinned toolchain isn't in `folder` with an executable `bin/lean` and `bin/lake`. */
 const missingLean = (folder) => `Lean ${leanToolchainPin.version} isn't where elan finds it (${folder}), so elan didn't run and downloaded nothing: install it with PDD Kit's pinned Lean install first`;
 /**
  * The pinned Lean toolchain in the elan home `env` names, by the rules `elanHomeLines` applies on `platform`: the
- * absolute paths of its own `lake` and `lean`, which every `lake` and `lake env lean` pdd-kit runs are, and `env`, without
- * LAKE_OVERRIDE_LEAN, with that toolchain's
- * `bin` first on PATH, ELAN_HOME the home checked, normalized, and ELAN_TOOLCHAIN naming the toolchain. Or why Lean
+ * absolute paths of its own `lake` and `lean`, which every `lake` and `lake env lean` pdd-kit runs are, and the
+ * environment `pinnedLeanChildEnvironment` makes from `env` for that toolchain, with ELAN_HOME the home checked,
+ * normalized. Or why Lean
  * mustn't run: the home is empty, relative on this system, or holds a control character or PATH's separator, or the
  * toolchain's `bin` doesn't hold an executable `lean` and `lake` there under this system's names. It never falls back to a
  * lake on PATH.
  */
-async function pinnedLeanInstalled(env = process.env, platform = process.platform) {
+async function pinnedLeanInstalled(env = process.env, platform = process.platform, options = {}) {
     const windows = platform === "win32";
     const paths = windows ? win32 : posix;
     const named = env.ELAN_HOME !== undefined ? "ELAN_HOME" : "HOME";
@@ -656,11 +689,7 @@ async function pinnedLeanInstalled(env = process.env, platform = process.platfor
     const runnable = async (path) => (await stat(path).catch(() => undefined))?.isFile() === true && (windows || await access(path, constants.X_OK).then(() => true, () => false));
     if (!await runnable(program("lean")) || !await runnable(program("lake")))
         return { problem: missingLean(folder) };
-    const pathKey = Object.keys(env).find(key => key.toUpperCase() === "PATH") ?? "PATH";
-    const path = [bin, ...env[pathKey] ? [env[pathKey]] : []].join(windows ? ";" : ":");
-    // Lake runs a Lean other than the one beside it only when LAKE_OVERRIDE_LEAN says so (`findInstall?`).
-    const { LAKE_OVERRIDE_LEAN: _override, ...rest } = env;
-    return { lake: program("lake"), lean: program("lean"), env: { ...rest, [pathKey]: path, ELAN_HOME: home, ELAN_TOOLCHAIN: leanToolchainPin.toolchain } };
+    return { lake: program("lake"), lean: program("lean"), env: pinnedLeanChildEnvironment(env, { home, folder, bin, lean: program("lean") }, platform, options.inheriting) };
 }
 /**
  * The environment to run lake or lean with in the Lake package at `dir`, as `pinnedLeanLines` and
@@ -668,7 +697,7 @@ async function pinnedLeanInstalled(env = process.env, platform = process.platfor
  * toolchain. Or why elan mustn't run there. Like the shell lines, it prints what the file names only when it is a
  * toolchain name, and the path with its control characters taken out.
  */
-async function pinnedLeanEnvironment(dir, env = process.env) {
+async function pinnedLeanEnvironment(dir, env = process.env, options = {}) {
     const file = (process.platform === "win32" ? win32 : posix).join(dir, "lean-toolchain");
     const named = (await readFile(file, "utf8").catch(() => "")).split("\n")[0].trimEnd();
     if (named !== leanToolchainPin.toolchain) {
@@ -676,9 +705,9 @@ async function pinnedLeanEnvironment(dir, env = process.env) {
         const says = toolchainName.test(named) ? `names ${named}, not ${leanToolchainPin.toolchain}` : `doesn't name ${leanToolchainPin.toolchain}`;
         return { problem: `${shown} ${says}, the toolchain PDD Kit pins and checks, so elan didn't run and downloaded nothing: name ${leanToolchainPin.toolchain} there` };
     }
-    return pinnedLeanInstalled(env);
+    return pinnedLeanInstalled(env, process.platform, options);
 }
-return { elanInstallLines, leanToolchainInstallLines, pinnedLeanLines, pinnedLeanPackageLines, pinnedLeanInstalled, pinnedLeanEnvironment };
+return { elanInstallLines, leanToolchainInstallLines, pinnedLeanLines, pinnedLeanPackageLines, leanOverrides, pinnedLeanChildEnvironment, pinnedLeanInstalled, pinnedLeanEnvironment };
 })();
 
 // backends/lemmascript/trust.ts

@@ -8,7 +8,7 @@ import { delimiter, join, sep } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
 
-import { elanInstallLines, leanToolchainInstallLines, pinnedLeanEnvironment, pinnedLeanInstalled, pinnedLeanLines, pinnedLeanPackageLines } from "../src/backends/lean-kit/elan.ts";
+import { elanInstallLines, leanToolchainInstallLines, pinnedLeanChildEnvironment, pinnedLeanEnvironment, pinnedLeanInstalled, pinnedLeanLines, pinnedLeanPackageLines } from "../src/backends/lean-kit/elan.ts";
 import { elanPin, leanToolchainPin } from "../src/backends/lean-kit/pins.ts";
 import { lscPin } from "../src/backends/lemmascript/lsc.ts";
 import { lemmascript } from "../src/backends/lemmascript/index.ts";
@@ -373,14 +373,17 @@ test("a pinned lake that isn't executable, or has only another system's name, st
   }
 });
 
-test("a build unsets LAKE_OVERRIDE_LEAN, so the pinned lake runs the Lean beside it", { skip: skipWithoutShell }, async () => {
+test("a build hands the pinned lake no spelling of an inherited Lake override, only the pinned toolchain's own", { skip: skipWithoutShell }, async () => {
   const root = await mkdtemp(join(tmpdir(), "pdd-kit-lean-override-"));
   try {
     const elanHome = join(root, "elan-home");
-    await fakeToolchain(elanHome, `#!/bin/sh\nprintf '%s\\n' "\${LAKE_OVERRIDE_LEAN-unset}" > "$LAKE_RAN"\n`);
+    // The pinned lake records every variable Lake reads to pick a toolchain or a program, in any spelling.
+    await fakeToolchain(elanHome, `#!/bin/sh\ncommand -p env | command -p grep -iE '^(LAKE_OVERRIDE_LEAN|LEAN|LEAN_SYSROOT|LAKE_HOME|ELAN|LEAN_CC|LEAN_AR|CURL)=' | command -p sort > "$LAKE_RAN"\n`);
     const { pkg, bin, ran } = await guardedPackage(root, "leanprover/lean4:v4.34.0\n");
-    await run("sh", ["-c", guardedBuild, "guard", pkg], { env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root, ELAN_HOME: elanHome, LAKE_RAN: ran, LAKE_OVERRIDE_LEAN: "true" } });
-    assert.equal(await readFile(ran, "utf8"), "unset\n");
+    const inherited = { LAKE_OVERRIDE_LEAN: "true", lake_override_lean: "true", Lake_Override_Lean: "true", LEAN: "/other/bin/lean", LEAN_SYSROOT: "/other", lean_sysroot: "/other", LAKE_HOME: "/other", ELAN: "/other/elan", LEAN_CC: "/other/cc", Lean_Ar: "/other/ar", CURL: "/other/curl" };
+    await run("sh", ["-c", guardedBuild, "guard", pkg], { env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root, ELAN_HOME: elanHome, LAKE_RAN: ran, ...inherited } });
+    const folder = join(elanHome, "toolchains", "leanprover--lean4---v4.34.0");
+    assert.equal(await readFile(ran, "utf8"), ["ELAN=", "LAKE_OVERRIDE_LEAN=false", `LEAN=${join(folder, "bin", "lean")}`, `LEAN_SYSROOT=${folder}`, ""].join("\n"));
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -394,10 +397,11 @@ test("pdd-kit's own Lean runs get the same answer: ELAN_HOME and ELAN_TOOLCHAIN 
     await writeFile(join(root, "lean-toolchain"), "leanprover/lean4:v4.34.0\n");
     // This system's own paths and names: the classifications below run by both systems' rules on every host.
     const hostPath = process.platform === "win32" ? "C:\\Windows\\System32" : "/usr/bin:/bin";
-    const ok = await pinnedLeanEnvironment(root, { ELAN_HOME: elanHome, ELAN_TOOLCHAIN: "other", PATH: hostPath, LAKE_OVERRIDE_LEAN: "true" });
+    const ok = await pinnedLeanEnvironment(root, { ELAN_HOME: elanHome, ELAN_TOOLCHAIN: "other", PATH: hostPath, LAKE_OVERRIDE_LEAN: "true", lake_override_lean: "true", Lake_Override_Lean: "true", LEAN_CC: "/other/cc" });
     const bin = join(elanHome, "toolchains", "leanprover--lean4---v4.34.0", "bin");
     assert.ok("env" in ok);
-    assert.deepEqual([ok.lake, ok.lean, ok.env.PATH, ok.env.ELAN_HOME, ok.env.ELAN_TOOLCHAIN, ok.env.LAKE_OVERRIDE_LEAN], [join(bin, `lake${exe}`), join(bin, `lean${exe}`), `${bin}${delimiter}${hostPath}`, elanHome, "leanprover/lean4:v4.34.0", undefined], "the pinned toolchain's own lake and lean, its bin first on PATH, the home checked and the toolchain, and no LAKE_OVERRIDE_LEAN");
+    assert.deepEqual([ok.lake, ok.lean, ok.env.PATH, ok.env.ELAN_HOME, ok.env.ELAN_TOOLCHAIN], [join(bin, `lake${exe}`), join(bin, `lean${exe}`), `${bin}${delimiter}${hostPath}`, elanHome, "leanprover/lean4:v4.34.0"], "the pinned toolchain's own lake and lean, its bin first on PATH, the home checked and the toolchain");
+    assert.deepEqual(Object.entries(ok.env).filter(([name]) => ["LAKE_OVERRIDE_LEAN", "LEAN", "LEAN_SYSROOT", "LAKE_HOME", "ELAN", "LEAN_CC", "LEAN_AR", "CURL"].includes(name.toUpperCase())).sort(), [["ELAN", ""], ["LAKE_OVERRIDE_LEAN", "false"], ["LEAN", join(bin, `lean${exe}`)], ["LEAN_SYSROOT", join(elanHome, "toolchains", "leanprover--lean4---v4.34.0")]], "no spelling of an inherited Lake override, only the pinned toolchain's own");
     const normalized = await pinnedLeanEnvironment(root, { ELAN_HOME: `${root}//elan-home/./` });
     assert.ok("env" in normalized && normalized.env.ELAN_HOME === `${elanHome}${sep}` && normalized.lake === join(bin, `lake${exe}`), "the home is checked and exported as one normalized path");
     const fromHome = await pinnedLeanEnvironment(root, { HOME: root });
@@ -405,6 +409,13 @@ test("pdd-kit's own Lean runs get the same answer: ELAN_HOME and ELAN_TOOLCHAIN 
     const missing = await pinnedLeanEnvironment(root, { ELAN_HOME: join(root, "empty") });
     assert.ok("problem" in missing && missing.problem.startsWith("Lean 4.34.0 isn't where elan finds it"));
     const relative = "isn't an absolute path on this system";
+    // The one environment every Lean, Lake and lean-lsp process gets, from a Windows environment with every spelling.
+    const pinnedToolchain = { home: "C:\\elan", folder: "C:\\elan\\toolchains\\leanprover--lean4---v4.34.0", bin: "C:\\elan\\toolchains\\leanprover--lean4---v4.34.0\\bin", lean: "C:\\elan\\toolchains\\leanprover--lean4---v4.34.0\\bin\\lean.exe" };
+    const windowsEnv = { Path: "C:\\Windows", lake_override_lean: "true", Lake_Override_Lean: "true", LAKE_OVERRIDE_LEAN: "true", lean_sysroot: "D:\\other", Elan_Home: "D:\\other", elan_toolchain: "other", Lean_CC: "D:\\cc.exe", curl: "D:\\curl.exe", KEPT: "yes" };
+    const child = pinnedLeanChildEnvironment(windowsEnv, pinnedToolchain, "win32");
+    assert.deepEqual(child, { KEPT: "yes", Path: `${pinnedToolchain.bin};C:\\Windows`, ELAN_HOME: "C:\\elan", ELAN_TOOLCHAIN: "leanprover/lean4:v4.34.0", LAKE_OVERRIDE_LEAN: "false", LEAN: pinnedToolchain.lean, LEAN_SYSROOT: pinnedToolchain.folder, ELAN: "" });
+    const inheriting = pinnedLeanChildEnvironment(windowsEnv, pinnedToolchain, "win32", true);
+    assert.deepEqual([inheriting.LAKE_HOME, inheriting.LEAN_CC, inheriting.LEAN_AR, inheriting.CURL, inheriting.LAKE_OVERRIDE_LEAN], ["", "", "", "", "false"], "a process that inherits its parent's environment gets the rest set empty");
     // On Linux and macOS, by their rules.
     for (const [env, says] of [[{ ELAN_HOME: "" }, "ELAN_HOME is set but empty"], [{ ELAN_HOME: "elan-home" }, `ELAN_HOME ${relative}`], [{ ELAN_HOME: "C:/elan-home" }, `ELAN_HOME ${relative}`], [{ ELAN_HOME: "\\\\server\\share" }, `ELAN_HOME ${relative}`], [{ ELAN_HOME: "/x/elan-home\n" }, "ELAN_HOME holds a control character"], [{ ELAN_HOME: "/x/elan-home:/usr/bin" }, "ELAN_HOME holds PATH's separator"], [{ HOME: "" }, "ELAN_HOME isn't set and HOME is empty"], [{}, "ELAN_HOME isn't set and HOME is empty"], [{ HOME: "home" }, `HOME ${relative}`]] as const) {
       const refused = await pinnedLeanInstalled(env, "linux");
