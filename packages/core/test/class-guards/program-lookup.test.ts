@@ -21,6 +21,8 @@ type Start = { node: Node; name: string; call?: Node };
 const isChildProcess = (specifier: string) => childProcess.includes(specifier);
 const isRequireOfChildProcess = (node: Node) => Node.isCallExpression(node) && node.getExpression().getText() === "require"
   && Node.isStringLiteral(node.getArguments()[0]) && isChildProcess((node.getArguments()[0] as Node & { getLiteralValue(): string }).getLiteralValue());
+/** Whether `node` is Atomic's extension API, whose `exec` starts a program by the name it is given. */
+const isExtensionApi = (node: Node | undefined) => node !== undefined && node.getType().getSymbol()?.getName() === "ExtensionAPI";
 const calledBy = (node: Node) => {
   const parent = node.getParent();
   return parent && Node.isCallExpression(parent) && parent.getExpression() === node ? parent : undefined;
@@ -29,9 +31,9 @@ const calledBy = (node: Node) => {
 /**
  * Every use outside the door of a child_process function that starts a program, however it was reached: a named or
  * aliased import, a namespace or default import, `require` bound, destructured or called on at once, or a dynamic
- * `import()` of the module, which counts as a use wherever it is. Calls count, and so does handing the function on,
- * as `promisify(execFile)` does. Atomic's `exec` counts too, unless it is given a ResolvedProgram: given a name, it
- * looks the program up as a bare-name start does.
+ * `import()` of the module, which counts as a use wherever it is, as does `export … from` it. Calls count, and so does
+ * handing the function on: `promisify(execFile)`, a local alias, an object's property or an export. Atomic's `exec`
+ * counts too, unless it is given a ResolvedProgram: given a name, it looks the program up as a bare-name start does.
  */
 function starts(project: Project): Start[] {
   const found: Start[] = [];
@@ -52,10 +54,15 @@ function starts(project: Project): Start[] {
       }
     }
     file.forEachDescendant(node => {
-      const callee = Node.isCallExpression(node) ? node.getExpression() : undefined;
-      if (callee && Node.isPropertyAccessExpression(callee) && callee.getName() === "exec" && callee.getExpression().getType().getSymbol()?.getName() === "ExtensionAPI"
-        && (node as Node & { getArguments(): Node[] }).getArguments()[0]?.getType().getAliasSymbol()?.getName() !== "ResolvedProgram") {
-        found.push({ node, name: "ExtensionAPI.exec", call: node });
+      if (Node.isPropertyAccessExpression(node) && node.getName() === "exec" && isExtensionApi(node.getExpression())) {
+        const call = calledBy(node);
+        const given = call && Node.isCallExpression(call) ? call.getArguments()[0] : undefined;
+        if (given?.getType().getAliasSymbol()?.getName() !== "ResolvedProgram") found.push({ node: call ?? node, name: "ExtensionAPI.exec", call });
+      }
+      if (Node.isVariableDeclaration(node) && Node.isObjectBindingPattern(node.getNameNode()) && isExtensionApi(node.getInitializer())) {
+        for (const element of (node.getNameNode() as Node & { getElements(): Node[] }).getElements()) {
+          if (Node.isBindingElement(element) && (element.getPropertyNameNode()?.getText() ?? element.getName()) === "exec") found.push({ node: element, name: "ExtensionAPI.exec" });
+        }
       }
       if (Node.isCallExpression(node) && node.getExpression().getKind() === ts.SyntaxKind.ImportKeyword) {
         const [first] = node.getArguments();
@@ -79,11 +86,20 @@ function starts(project: Project): Start[] {
         found.push({ node: parent, name: parent.getName(), call: calledBy(parent) });
       }
     });
+    const checker = project.getTypeChecker().compilerObject;
+    for (const declaration of file.getExportDeclarations()) {
+      const specifier = declaration.getModuleSpecifierValue();
+      if (specifier !== undefined && isChildProcess(specifier) && !declaration.isTypeOnly()) found.push({ node: declaration, name: "export … from" });
+    }
     for (const identifier of file.getDescendantsOfKind(ts.SyntaxKind.Identifier)) {
       const parent = identifier.getParent();
-      if (!parent || Node.isImportSpecifier(parent) || Node.isNamespaceImport(parent) || Node.isImportClause(parent) || Node.isBindingElement(parent) || Node.isVariableDeclaration(parent)) continue;
+      if (!parent || Node.isImportSpecifier(parent) || Node.isNamespaceImport(parent) || Node.isImportClause(parent)) continue;
+      // The name a declaration binds is no use of what it binds; its initializer, or a default, is.
+      if ((Node.isVariableDeclaration(parent) || Node.isBindingElement(parent)) && parent.getNameNode() === identifier) continue;
+      if (Node.isBindingElement(parent) && parent.getPropertyNameNode() === identifier) continue;
       if (Node.isPropertyAccessExpression(parent) && parent.getNameNode() === identifier) continue;
-      const symbol = symbolOf(identifier);
+      const symbol = Node.isShorthandPropertyAssignment(parent) ? checker.getShorthandAssignmentValueSymbol(parent.compilerNode)
+        : Node.isExportSpecifier(parent) ? checker.getExportSpecifierLocalTargetSymbol(parent.compilerNode) : symbolOf(identifier);
       if (!symbol) continue;
       const name = direct.get(symbol);
       if (name !== undefined) found.push({ node: identifier, name, call: calledBy(identifier) });
@@ -132,14 +148,26 @@ guardRule(noShell, allowlist);
 test("PL-1 finds every way of reaching child_process's starters outside the door, and nothing else", () => {
   const hits: Hit[] = plantedViolation(doorOnly, {
     "src/named.ts": 'import { execFile, spawn as start, type ChildProcess } from "node:child_process";\nimport { promisify } from "node:util";\nexport const run = () => start("git", []);\nexport const later = promisify(execFile);\nexport type Kept = ChildProcess;\n',
+    "src/handed.ts": 'import { execFileSync, fork, spawn, spawnSync } from "node:child_process";\nconst alias = spawn;\nexport const run = () => alias("git", []);\nexport const table = { spawnSync };\nexport { fork };\nexport const later = ({ start = execFileSync } = {}) => start;\n',
+    "src/reexport.ts": 'export { execSync } from "node:child_process";\nexport type { ChildProcess } from "node:child_process";\n',
     "src/namespace.ts": 'import * as cp from "child_process";\nimport other from "node:child_process";\nexport const a = () => cp.execFileSync("git");\nexport const b = () => other.fork("x.js");\nexport type C = cp.ChildProcess;\n',
     "scripts/required.mjs": 'const cp = require("node:child_process");\nconst { spawnSync: run } = require("child_process");\nexport const a = () => cp.spawn("tar");\nexport const b = () => run("git");\nexport const c = () => require("child_process").execSync("ls");\n',
     "src/dynamic.ts": 'export const load = () => import("node:child_process");\n',
-    [beside("extension.ts")]: 'import type { ResolvedProgram } from "./program-launch.ts";\ninterface ExtensionAPI { exec(command: string, args: string[]): Promise<number> }\nexport const open = (pi: ExtensionAPI, url: string) => pi.exec("xdg-open", [url]);\nexport const parse = (text: string) => /x/.exec(text);\nexport const resolved = (pi: ExtensionAPI, opener: ResolvedProgram, url: string) => pi.exec(opener, [url]);\n',
+    [beside("extension.ts")]: 'import type { ResolvedProgram } from "./program-launch.ts";\ninterface ExtensionAPI { exec(command: string, args: string[]): Promise<number> }\nexport const open = (pi: ExtensionAPI, url: string) => pi.exec("xdg-open", [url]);\nexport const parse = (text: string) => /x/.exec(text);\nexport const later = (pi: ExtensionAPI) => pi.exec;\nexport const taken = (pi: ExtensionAPI) => { const { exec } = pi; return exec; };\nexport const resolved = (pi: ExtensionAPI, opener: ResolvedProgram, url: string) => pi.exec(opener, [url]);\n',
+    "src/rebound.ts": 'import * as cp from "node:child_process";\nconst again = cp;\nexport const run = () => again.spawn("git", []);\nexport const { execFile: taken } = cp;\n',
     [door]: 'import { spawn } from "node:child_process";\nexport type ResolvedProgram = string & { readonly resolved: true };\nexport const spawnProgram = () => spawn("/bin/true", []);\n',
     "src/clean.ts": 'import type { ChildProcess } from "node:child_process";\nconst spawn = (name: string) => name;\nexport const a = (child: ChildProcess) => [spawn("x"), child.pid, { exec: 1 }.exec];\n',
-  }, 9);
+  }, 18);
   assert.deepEqual(hits.map(found => `${found.file}:${found.line} ${found.detail}`).sort(), [
+    `${beside("extension.ts")}:5 ExtensionAPI.exec`,
+    `${beside("extension.ts")}:6 ExtensionAPI.exec`,
+    "src/rebound.ts:2 child_process",
+    "src/rebound.ts:4 child_process",
+    "src/handed.ts:2 spawn",
+    "src/handed.ts:4 spawnSync",
+    "src/handed.ts:5 fork",
+    "src/handed.ts:6 execFileSync",
+    "src/reexport.ts:1 export … from",
     "src/named.ts:3 spawn",
     "src/named.ts:4 execFile",
     "src/namespace.ts:3 execFileSync",

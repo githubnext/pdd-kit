@@ -48,6 +48,7 @@ test("a command's first word starts the program a path names, from the folder th
   assert.equal(commandProgram("C:\\tools\\cc.exe", "D:\\work", {}, "win32"), "C:\\tools\\cc.exe");
   assert.equal(commandProgram("tools\\cc.exe", "D:\\work", {}, "win32"), "D:\\work\\tools\\cc.exe", "a path names a file from the folder the command runs in");
   assert.equal(commandProgram("cc", "D:\\work", { PATH: ".;tools" }, "win32"), undefined, "no drive or share folder, so nothing is started");
+  assert.equal(commandProgram("C:tools\\cc.exe", "D:\\work", {}, "win32"), undefined, "a drive with no folder names that drive's own current folder, not the command's");
 });
 
 test("a program pdd-kit starts gets an environment that keeps Windows' search out of the folder it runs in, and an unchanged one elsewhere", () => {

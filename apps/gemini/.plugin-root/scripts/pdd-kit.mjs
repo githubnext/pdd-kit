@@ -41,8 +41,8 @@ const commandInterpreter = () => {
 
 /**
  * What starts pdd-kit with `args`: Node on pdd-kit.mjs when it sits beside the command, else the command itself. A .cmd
- * file runs only through cmd.exe, which reads its own command line, so it gets one as is, each word in quotes, and a
- * word cmd could read as more than a word is refused rather than escaped.
+ * file runs only through cmd.exe, which reads its own command line, so it gets one as is, with a word in quotes only
+ * where the .cmd would split it, and a word cmd could read as more than a word is refused rather than escaped.
  */
 const invocation = (installed, args, options) => {
   const base = { cwd: projectDir, env: childEnv(), windowsHide: true, ...options };
@@ -52,7 +52,8 @@ const invocation = (installed, args, options) => {
     const words = [installed, ...args];
     const unsafe = words.find((word) => /["%!^&|<>\r\n]|\\$/.test(word));
     if (unsafe !== undefined) throw new Error(`cmd.exe could read ${JSON.stringify(unsafe)} as more than one word, so ${installed} wasn't started`);
-    return [commandInterpreter(), ["/d", "/v:off", "/s", "/c", `"${words.map((word) => `"${word}"`).join(" ")}"`], { ...base, windowsVerbatimArguments: true }];
+    const word = (text) => (text === "" || /[\s,;=]/.test(text) ? `"${text}"` : text);
+    return [commandInterpreter(), ["/d", "/v:off", "/s", "/c", `"${words.map(word).join(" ")}"`], { ...base, windowsVerbatimArguments: true }];
   }
   return [installed, args, base];
 };

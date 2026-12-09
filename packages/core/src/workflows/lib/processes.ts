@@ -26,8 +26,6 @@ export type ProcessOptions = {
   maxStdoutBytes?: number;
   /** At most this many characters of stderr are kept (the last part); the rest is dropped. Default 8,000. */
   maxStderrChars?: number;
-  /** On Windows, `command`'s arguments go to the program as they are, unquoted, for one such as cmd.exe that reads its own command line. */
-  verbatim?: boolean;
   /** Told the command's process id once it has started, for a caller that measures what it uses. */
   onSpawn?: (pid: number) => void;
 };
@@ -57,7 +55,6 @@ export function runProcess(command: readonly string[], options: ProcessOptions):
       stdio: ["pipe", "pipe", "pipe"],
       detached: ownGroup,
       windowsHide: true,
-      windowsVerbatimArguments: options.verbatim ?? false,
     });
     if (child.pid !== undefined) options.onSpawn?.(child.pid);
     const maxStdoutBytes = options.maxStdoutBytes ?? defaultMaxStdoutBytes;

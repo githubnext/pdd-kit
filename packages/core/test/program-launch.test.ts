@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { test, type TestContext } from "node:test";
 
-import { execProgram, invocation, programAt, resolveProgram, spawnProgram, spawnProgramSync, thisNode, type ResolvedProgram } from "../src/program-launch.ts";
+import { execProgram, invocation, programAt, programEnvironment, resolveProgram, spawnProgram, spawnProgramSync, thisNode, type ResolvedProgram } from "../src/program-launch.ts";
 
 const posixOnly = { skip: process.platform === "win32" && "plants POSIX shell scripts" };
 
@@ -47,11 +47,11 @@ test("a program named by a path is started only when the path is absolute on its
   assert.ok(existsSync(thisNode), "the Node that runs pdd-kit");
 });
 
-test("a .cmd or .bat file on Windows runs through Windows' own cmd.exe, each word quoted, and a word cmd could read as more than a word is refused", () => {
+test("a .cmd or .bat file on Windows runs through Windows' own cmd.exe, a word quoted only where a batch file would split it, and a word cmd could read as more than a word is refused", () => {
   const bat = programAt("C:\\Users\\Ada Lovelace\\apalache\\bin\\apalache-mc.bat", "win32");
-  assert.deepEqual(invocation(bat, ["check", "--inv=Safe", "C:\\my specs\\Spec.tla"], { ComSpec: "C:\\Windows\\system32\\cmd.exe" }, "win32"), {
+  assert.deepEqual(invocation(bat, ["check", "--inv=Safe", "C:\\my specs\\Spec.tla", ""], { ComSpec: "C:\\Windows\\system32\\cmd.exe" }, "win32"), {
     file: "C:\\Windows\\system32\\cmd.exe",
-    args: ["/d", "/v:off", "/s", "/c", '""C:\\Users\\Ada Lovelace\\apalache\\bin\\apalache-mc.bat" "check" "--inv=Safe" "C:\\my specs\\Spec.tla""'],
+    args: ["/d", "/v:off", "/s", "/c", '""C:\\Users\\Ada Lovelace\\apalache\\bin\\apalache-mc.bat" check "--inv=Safe" "C:\\my specs\\Spec.tla" """'],
     verbatim: true,
   });
   assert.equal(invocation(bat, [], { ComSpec: "cmd.exe", SystemRoot: "D:\\Win" }, "win32").file, "D:\\Win\\System32\\cmd.exe", "a ComSpec that names no drive is not used");
@@ -76,7 +76,7 @@ test("a program pdd-kit starts gets only PATH's absolute folders, so a program i
   assert.equal(path(".:bin:"), "(none)", "with no absolute folder, PATH is left out and the system's default applies");
 });
 
-test("a program is started by the path it resolved to and never through a shell", posixOnly, async t => {
+test("a program is started by the path it resolved to, never through a shell, and under the name and quoting the door gives it", posixOnly, async t => {
   const { folder, ran } = await plantedFolder(t, ["git"]);
   const env = { ...process.env, PATH: `.:${process.env.PATH ?? ""}` };
   const git = resolveProgram("git", env)!;
@@ -88,6 +88,8 @@ test("a program is started by the path it resolved to and never through a shell"
   assert.throws(() => spawnProgram(git, ["--version"], { shell: true } as never), /never starts a program through a shell/);
   assert.throws(() => spawnProgramSync(git, ["--version"], { shell: "/bin/sh" } as never), /never starts a program through a shell/);
   assert.throws(() => spawnProgramSync("git" as ResolvedProgram, ["--version"]), /only by an absolute path/, "a name cast to a program is still refused");
+  assert.throws(() => spawnProgramSync(git, ["--version"], { argv0: "sh" } as never), /argv0 isn't taken/, "a program reads its own name from argv[0], as bash does to act as sh");
+  assert.throws(() => execProgram(git, ["--version"], { windowsVerbatimArguments: true } as never, () => undefined), /windowsVerbatimArguments isn't taken/, "the door alone decides Windows' quoting");
 });
 
 test("a bash the door starts reads none of the person's startup files and no shell state from the environment, and one without --norc and --noprofile isn't started", posixOnly, async t => {
@@ -113,4 +115,17 @@ test("a bash the door starts reads none of the person's startup files and no she
     assert.throws(() => invocation(windowsBash, ["-c", "true"], {}, "win32"), /bash starts only with --norc and --noprofile/, path);
     assert.equal(invocation(windowsBash, ["--noprofile", "--norc", "-c", "true"], {}, "win32").file, windowsBash, path);
   }
+});
+
+test("on Windows a program is looked up in the PATH its child gets: of PATH's spellings, the first in sort order", posixOnly, async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "pdd-kit-path-spelling-")));
+  const before = process.cwd();
+  process.chdir(root);
+  t.after(async () => { process.chdir(before); await rm(root, { recursive: true, force: true }); });
+  // On Linux a Windows path is one file name, backslashes and all, in the current folder: enough for the lookup's stat.
+  for (const folder of ["C:\\first", "C:\\second"]) await writeFile(join(root, `${folder}\\git.exe`), "");
+  const env = { Path: "C:\\second", PATH: "C:\\first" };
+  assert.equal(resolveProgram("git", env, "win32"), "C:\\first\\git.exe");
+  const child = programEnvironment(env, "win32");
+  assert.deepEqual([child.PATH, child.Path], ["C:\\first", undefined]);
 });

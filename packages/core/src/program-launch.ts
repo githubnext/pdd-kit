@@ -56,17 +56,29 @@ const absolute = (path: string, platform: NodeJS.Platform) => platform === "win3
 export function resolveProgram(command: string, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): ResolvedProgram | undefined {
   if (absolute(command, platform)) return command as ResolvedProgram;
   if (command === "" || /[\\/]/.test(command) || (platform === "win32" && command.includes(":"))) return undefined;
-  return programOnPath(platform === "win32" ? command.replace(/\.exe$/i, "") : command, env, platform) as ResolvedProgram | undefined;
+  const path = pathName(env, platform);
+  const name = platform === "win32" ? command.replace(/\.exe$/i, "") : command;
+  return programOnPath(name, path === undefined ? {} : { [path]: env[path] }, platform) as ResolvedProgram | undefined;
+}
+
+/**
+ * The one of `env`'s spellings of PATH a program started with it gets, and the one a program is looked up in: on
+ * Windows, where PATH's name has any case, the first in sort order, as Node hands it on.
+ */
+function pathName(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string | undefined {
+  return Object.keys(env).filter(name => platform === "win32" ? name.toUpperCase() === "PATH" : name === "PATH").sort()[0];
 }
 
 /**
  * The program a command's first word names, as a command run in `cwd` starts it: an absolute path as it is, a relative
  * path such as `./gradlew` from `cwd`, which the command's caller named, and a bare name from PATH's absolute folders in
- * `env` ({@link resolveProgram}), never from `cwd`. Undefined when those folders hold none, or the path from `cwd`
- * still names no drive on Windows.
+ * `env` ({@link resolveProgram}), never from `cwd`. Undefined when those folders hold none, for a Windows path that
+ * names a drive but no folder on it (`C:tools\x.exe`), which Windows reads from that drive's own current folder rather
+ * than `cwd`, and when the path from `cwd` still names no drive.
  */
 export function commandProgram(command: string, cwd: string, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): ResolvedProgram | undefined {
   if (absolute(command, platform) || !(platform === "win32" ? /[\\/:]/.test(command) : command.includes("/"))) return resolveProgram(command, env, platform);
+  if (platform === "win32" && /^[A-Za-z]:(?![\\/])/.test(command)) return undefined;
   const path = (platform === "win32" ? win32 : posix).resolve(cwd, command);
   return absolute(path, platform) ? path as ResolvedProgram : undefined;
 }
@@ -92,15 +104,14 @@ const shellState = (name: string) => name === "BASH_ENV" || name === "SHELLOPTS"
  * The environment a program pdd-kit starts gets: PATH keeps only its absolute folders, in their order, as the shell
  * lines pdd-kit writes do (absolutePathLines), so a program the started one looks up by its bare name can't come from
  * the folder it runs in either; with none, PATH is left out and the system's own default applies. Of PATH's spellings
- * on Windows, the one Node hands a child, the first in sort order, is read and kept. A shell's startup state
+ * on Windows, the one {@link pathName} picks is read and kept, the one a program is looked up in. A shell's startup state
  * ({@link shellState}) is left out, so a shell it starts runs what it is given and nothing else. On Windows it also gets
  * {@link childEnv}'s variable, which keeps cmd.exe's lookups out of the current folder.
  */
-function programEnvironment(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): NodeJS.ProcessEnv {
+export function programEnvironment(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
   const spelled = (name: string) => platform === "win32" ? name.toUpperCase() : name;
-  const names = Object.keys(env).filter(name => spelled(name) === "PATH");
-  const kept = Object.fromEntries(Object.entries(env).filter(([name]) => !names.includes(name) && !shellState(spelled(name))));
-  const path = names.sort()[0];
+  const kept = Object.fromEntries(Object.entries(env).filter(([name]) => spelled(name) !== "PATH" && !shellState(spelled(name))));
+  const path = pathName(env, platform);
   if (path === undefined) return childEnv(kept, platform);
   const folders = absolutePathFolders({ [path]: env[path] }, platform);
   if (folders.length > 0) {
@@ -123,8 +134,10 @@ export type Invocation = { file: string; args: string[]; verbatim: boolean };
 
 /**
  * How `program` starts with `args` on `platform`: as itself, except for a .cmd or .bat file on Windows, which only
- * cmd.exe runs. cmd reads its own command line, so it gets one as is: `/d /v:off /s /c` and the whole command in quotes,
- * each word in quotes of its own. A word cmd could read as more than a word is refused rather than escaped: one with a
+ * cmd.exe runs. cmd reads its own command line, so it gets one as is: `/d /v:off /s /c` and the whole command in quotes.
+ * A word that is empty or holds a space, tab, `,`, `;` or `=`, which a batch file's own arguments split at, is in quotes
+ * of its own; any other word is as it is, since the batch file sees a word's quotes too, as in `%1`. A word cmd could
+ * read as more than a word is refused rather than escaped: one with a
  * quote, `%`, `!`, `^`, `&`, `|`, `<`, `>` or a line break, or a trailing backslash, which a program reading its
  * arguments the C runtime's way takes as escaping the closing quote. bash starts only with --norc and --noprofile as its
  * first two arguments, where no option before them can take one as its value: Debian's and Ubuntu's bash runs ~/.bashrc
@@ -143,17 +156,25 @@ export function invocation(program: ResolvedProgram, args: readonly string[], en
   if (unsafe !== undefined) {
     throw new TypeError(`cmd.exe could read ${JSON.stringify(unsafe)} as more than one word, so ${win32.basename(program)} wasn't started: a word handed to a .cmd or .bat file has no quote, %, !, ^, &, |, <, >, line break or trailing backslash`);
   }
-  return { file: commandInterpreter(env), args: ["/d", "/v:off", "/s", "/c", `"${words.map(word => `"${word}"`).join(" ")}"`], verbatim: true };
+  const word = (text: string) => text === "" || /[\s,;=]/.test(text) ? `"${text}"` : text;
+  return { file: commandInterpreter(env), args: ["/d", "/v:off", "/s", "/c", `"${words.map(word).join(" ")}"`], verbatim: true };
 }
 
-/** Options with no shell: pdd-kit never starts a program through one it doesn't name as the program. */
-type NoShell = { shell?: false };
+/** Options with no shell, no other argv[0] and no quoting of the caller's own: the door decides each. */
+type NoShell = { shell?: false; argv0?: undefined; windowsVerbatimArguments?: undefined };
 
-function prepared<Options extends { env?: NodeJS.ProcessEnv; shell?: boolean | string }>(program: ResolvedProgram, args: readonly string[], options: Options) {
+/**
+ * The options a start runs with: the caller's, with the environment {@link programEnvironment} gives, no shell, and
+ * Windows' quoting as {@link invocation} decided it. A shell, a different argv[0] or a caller's own quoting is refused,
+ * since each would change what was checked: a program reads its name from argv[0], as bash does to act as sh.
+ */
+function prepared<Options extends { env?: NodeJS.ProcessEnv; shell?: boolean | string; argv0?: string; windowsVerbatimArguments?: boolean }>(program: ResolvedProgram, args: readonly string[], options: Options): { file: string; args: string[]; options: Omit<Options, "env" | "shell" | "windowsVerbatimArguments"> & { env: NodeJS.ProcessEnv; shell: false; windowsVerbatimArguments: boolean } } {
   if (options.shell) throw new TypeError("pdd-kit never starts a program through a shell: start the shell itself as the program");
+  if (options.argv0 !== undefined) throw new TypeError("pdd-kit starts a program under its own name: argv0 isn't taken");
+  if (options.windowsVerbatimArguments !== undefined) throw new TypeError("the door decides how Windows hands a program its arguments: windowsVerbatimArguments isn't taken");
   const env = programEnvironment(options.env ?? process.env, process.platform);
   const started = invocation(program, args, env);
-  return { file: started.file, args: started.args, options: { ...options, env, shell: false, ...started.verbatim ? { windowsVerbatimArguments: true } : {} } };
+  return { file: started.file, args: started.args, options: { ...options, env, shell: false, windowsVerbatimArguments: started.verbatim } };
 }
 
 /** child_process.spawn of `program`, by its absolute path, in the environment {@link programEnvironment} gives it, never through a shell. */
