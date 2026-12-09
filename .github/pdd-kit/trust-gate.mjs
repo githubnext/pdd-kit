@@ -3877,7 +3877,9 @@ const pinnedSdkLines = [
     '[ -n "$tools" ] || tools="$HOME/.pdd-kit/tools"',
     'case "$tools" in (/*) ;; (*) tools="$PWD/$tools";; esac',
     `sdk="$tools/${palcsSdkPin.tool}/${palcsSdkPin.version}"`,
-    `listed_sdk() { grep -q '^${palcsSdkPin.version.replaceAll(".", "\\.")} '; }`,
+    // The listing read whole, as readers/dotnet-sdks.ts reads it: each line, trimmed, either blank or `<version> [<folder>]`,
+    // and one of them the pinned version's; a line that is neither means the listing isn't taken.
+    `listed_sdk() { awk '{ sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "") } $0 != "" { if ($0 !~ /^[^[:space:]]+ \\[.+\\]$/) bad = 1; else if (index($0, "${palcsSdkPin.version} ") == 1) found = 1 } END { exit !(found && !bad) }'; }`,
     `pinned_sdk() { sdks="$(${pinnedEnv} "$sdk/dotnet" --list-sdks 2>/dev/null)" && printf '%s\\n' "$sdks" | listed_sdk; }`,
 ];
 /**

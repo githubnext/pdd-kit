@@ -315,6 +315,7 @@ test("a tools folder's dotnet whose --list-sdks fails, or lists the pinned SDK o
   for (const [what, body] of [
     ["exits 1 after listing it", `echo "10.0.405 [${home}/sdk]"; exit 1`],
     ["lists it only under another DOTNET_ROOT", `[ "\${DOTNET_ROOT:-}" = "${home}" ] && { echo "10.0.404 [${home}/sdk]"; exit 0; }; echo "10.0.405 [${home}/sdk]"`],
+    ["lists it beside a line that isn't an SDK", `echo "10.0.405 [${home}/sdk]"; echo "A newer SDK is available."`],
   ] as const) {
     await mkdir(home, { recursive: true });
     await writeFile(join(home, "dotnet"), `#!/bin/sh\n[ "$1" = --list-sdks ] || exit 2\n${body}\n`);
@@ -401,4 +402,29 @@ test("dotnet --list-sdks is read whole: each SDK's version, and each line that i
   assert.deepEqual(readDotnetSdks("10.0.404 [/usr/share/dotnet/sdk]\r\n10.0.405 [/home/u/.pdd-kit/tools/dotnet-sdk/10.0.405/sdk]\n\n"), { records: ["10.0.404", "10.0.405"], unread: [] });
   assert.deepEqual(readDotnetSdks("10.0.405 [/a b/sdk]\nNo .NET SDKs were found.\n"), { records: ["10.0.405"], unread: ['"No .NET SDKs were found." isn\'t an SDK\'s version and folder'] });
   assert.deepEqual(readDotnetSdks(""), { records: [], unread: [] });
+});
+
+test("a tools folder whose --list-sdks holds a line that isn't an SDK runs palcs as its own launcher, in the shell and in runPalcs alike", { skip: skipOnWindows }, async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "pdd-kit-palcs-mixed-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { checkout, log, home } = await palcsStandIns(root);
+  // The listing holds the pinned SDK and one line the reader can't read.
+  const muxer = (await readFile(join(home, "dotnet"), "utf8")).replace(`echo "10.0.405 [${home}/sdk]";`, `echo "10.0.405 [${home}/sdk]"; echo "A newer SDK is available.";`);
+  await writeFile(join(home, "dotnet"), muxer);
+  const { palcsLines } = await import("../src/backends/pulse-csharp/setup.ts");
+  const env = { PATH: "/usr/bin:/bin", HOME: root, PDD_KIT_TOOLS_HOME: join(root, "tools") };
+  await writeFile(log, "");
+  const ran = spawnSync(posixSh, ["-c", [`d="${checkout}"`, ...palcsLines, `palcs -o "${join(root, "out")}" A.cs`].join("\n")], { cwd: root, env, encoding: "utf8" });
+  assert.equal(ran.status, 0, ran.stderr);
+  assert.equal((await readFile(log, "utf8")).trim(), `launcher -o ${join(root, "out")} A.cs`, "the shell");
+  const { runPalcs } = await import("../src/backends/pulse-csharp/palcs.ts");
+  const saved = process.env.PDD_KIT_TOOLS_HOME;
+  process.env.PDD_KIT_TOOLS_HOME = join(root, "tools");
+  try {
+    await writeFile(log, "");
+    await runPalcs(checkout, ["A.cs"], join(root, "out2"), root, new AbortController().signal);
+    assert.equal((await readFile(log, "utf8")).trim(), `launcher -o ${join(root, "out2")} A.cs`, "runPalcs");
+  } finally {
+    if (saved === undefined) delete process.env.PDD_KIT_TOOLS_HOME; else process.env.PDD_KIT_TOOLS_HOME = saved;
+  }
 });
