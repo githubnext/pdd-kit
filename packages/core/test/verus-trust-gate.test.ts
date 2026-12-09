@@ -781,11 +781,13 @@ test("pdd-kit tool verus trust with a cargo a signal stops says it was stopped, 
 // The account runs Verus with --cfg pdd_refute="<name>"; a name that isn't a Rust identifier wouldn't read as written.
 test("a refuted test whose name isn't a Rust identifier fails the account, and Verus never runs with it", async t => {
     const { crate, env, calls } = await fakeProject(t, [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }] }]);
-    await writeFile(join(crate, "src", "lib.rs"), "#[cfg(pdd_refute = \"two words\")]\nfn odd() {}\n");
+    // An empty name too, which rustc accepts; a raw string's name is read as rustc reads it, and run.
+    await writeFile(join(crate, "src", "lib.rs"), "#[cfg(pdd_refute = \"two words\")]\nfn odd() {}\n#[cfg(pdd_refute = \"\")]\nfn empty() {}\n#[cfg(pdd_refute = r#\"raw_name\"#)]\nfn raw() {}\n");
     const run = await tool(env, "trust", ["--crate", crate]);
     assert.equal(run.code, 1, run.out);
     assert.match(run.out, /REFUTE NAME "two words": a refuted test's name in #\[cfg\(pdd_refute = "<name>"\)\] must be a Rust identifier/);
-    assert.deepEqual((await calls()).filter(line => line.includes("pdd_refute")), [], "no cargo run enables it");
+    assert.match(run.out, /REFUTE NAME "": /);
+    assert.deepEqual((await calls()).filter(line => line.includes("pdd_refute")).map(line => line.replace(/^.* -- /, "")), ["--cfg pdd_refute=\"raw_name\""], "only the identifier is enabled");
 });
 
 test("with no VIR log read, a TRUSTED comment can't be judged: it is UNJUDGED, never STRAY, and the account fails for the missing log", async t => {

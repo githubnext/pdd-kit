@@ -164,6 +164,11 @@ test("Verus's check runs each refuted test the crate's code names, alone, and fa
         assert.equal((await check()).status, 125);
         await answer("verifies", "", 127);
         assert.equal((await check()).status, 127, "a cargo that can't run is no refusal of the code");
+        // A run that couldn't run, or that a signal ended, judged nothing, whatever error count it printed first.
+        await answer("verifies", rejected, 134);
+        assert.equal((await check()).status, 134);
+        await answer("verifies", rejected, 126);
+        assert.equal((await check()).status, 126);
         // The plain check failing ends it, before any refuted test runs.
         await answer("plain", rejected, 1);
         const failed = await check();
@@ -173,8 +178,41 @@ test("Verus's check runs each refuted test the crate's code names, alone, and fa
         const odd = await check();
         assert.deepEqual([odd.status, odd.calls], [1, []]);
         assert.match(odd.err, /^REFUTE NAME "two words": a refuted test's name in #\[cfg\(pdd_refute = "<name>"\)\] must be a Rust identifier/m);
-        // A crate with no refuted test gets the plain check, as it was.
+        // rustc reads a raw string and a comment between = and the string, so the check does too.
         await rm(join(dir, "src", "odd.rs"));
+        await writeFile(join(dir, "src", "lib.rs"), [
+            "#[cfg(pdd_refute = r\"raw_name\")]", "fn a() {}",
+            "#[cfg(pdd_refute = r#\"hashed_name\"#)]", "fn b() {}",
+            "#[cfg(pdd_refute = /* why */ \"after_comment\")]", "fn c() {}", "",
+        ].join("\n"));
+        await answer("plain", verified, 0);
+        for (const name of ["raw_name", "hashed_name", "after_comment"]) await answer(name, rejected, 1);
+        const forms = await check();
+        assert.equal(forms.status, 0, forms.err);
+        assert.deepEqual(forms.calls.slice(1), ["after_comment", "hashed_name", "raw_name"].map(name => `verus verify --fwd-verus-args-to roots --tests -- --cfg pdd_refute="${name}"`));
+        // An empty name, an escape, a byte string and no string at all are refused, never left out.
+        await writeFile(join(dir, "src", "odd.rs"), ["#[cfg(pdd_refute = \"\")]", "#[cfg(pdd_refute = \"a\\x62\")]", "#[cfg(pdd_refute = b\"bytes\")]", "#[cfg(pdd_refute = ident)]", "fn odd() {}", ""].join("\n"));
+        const refused = await check();
+        assert.deepEqual([refused.status, refused.calls], [1, []]);
+        for (const shown of ['""', '"\\"a\\\\x62\\""', '"b\\"bytes\\""', '"pdd_refute = ident)]"']) assert.ok(refused.err.includes(`REFUTE NAME ${shown}: `), `${shown}: ${refused.err}`);
+        await rm(join(dir, "src", "odd.rs"));
+        // A .rs link, or a folder the check can't list, stops it: neither is taken for a crate with no refuted test.
+        await symlink(join(dir, "src", "lib.rs"), join(dir, "src", "alias.rs"));
+        const linked = await check();
+        assert.deepEqual([linked.status, linked.calls], [1, []]);
+        assert.match(linked.err, /^UNREAD {5}src\/alias\.rs: it is a link, which the check doesn't follow/m);
+        await rm(join(dir, "src", "alias.rs"));
+        if (process.getuid?.() !== 0) {
+            await mkdir(join(dir, "src", "locked"));
+            await chmod(join(dir, "src", "locked"), 0o000);
+            try {
+                const locked = await check();
+                assert.deepEqual([locked.status, locked.calls], [1, []]);
+                assert.match(locked.err, /^UNREAD {5}src\/locked: the folder can't be listed/m);
+            } finally { await chmod(join(dir, "src", "locked"), 0o755); }
+            await rm(join(dir, "src", "locked"), { recursive: true });
+        }
+        // A crate with no refuted test gets the plain check, as it was.
         await writeFile(join(dir, "src", "lib.rs"), "fn plain() {}\n");
         assert.deepEqual(verus.commands.check(rustUnit({ source: "src/lib.rs::plain", files: ["src/lib.rs"] }), dir), { ...verusCheck, cwd: "." });
     } finally {

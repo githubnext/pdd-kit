@@ -1,4 +1,4 @@
-import { accessSync, constants, existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, lstatSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { cp, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { spawn } from "node:child_process";
@@ -3427,27 +3427,19 @@ async function copyBuild(build) {
     return copy;
 }
 /** Every .rs file under `dir`, skipping build output and version control. */
-function rustSourceFiles(dir) {
+async function rustSources(dir) {
     const found = [];
-    let entries;
-    try {
-        entries = readdirSync(dir, { withFileTypes: true });
-    }
-    catch {
-        return found;
-    }
-    for (const entry of entries) {
+    for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
         if ([".git", "target", "node_modules", ".lake"].includes(entry.name))
             continue;
         const path = join(dir, entry.name);
         if (entry.isDirectory())
-            found.push(...rustSourceFiles(path));
+            found.push(...await rustSources(path));
         else if (entry.name.endsWith(".rs"))
             found.push(path);
     }
     return found;
 }
-const rustSources = async (dir) => rustSourceFiles(dir);
 /**
  * The same target's account from a copy of the project in which every non-ASCII identifier has an ASCII stand-in, since
  * Verus's VIR logger panics on such an identifier; every printed line names the source's own identifiers again. The copy
@@ -4494,13 +4486,23 @@ async function langTraits(run, cwd) {
         })());
     return rustcTraits.get(toolchain);
 }
-/** The names of the refuted proof-oriented tests in `source`: each `pdd_refute = "<name>"` in its code, never in a comment. */
-function refutedTests(source) {
+/**
+ * The names of the refuted proof-oriented tests in `text`: each `pdd_refute = <literal>` in its code, never in a comment or
+ * a string, read as rustc reads it, with comments allowed between `=` and the literal. A plain string gives what is
+ * between its quotes, and a raw string (`r"…"`, `r#"…"#`) what is between its delimiters. Anything else after the `=`
+ * (an escape, another kind of literal, no literal at all) is given as written, so refuteNameProblem refuses it and nothing
+ * is left out.
+ */
+function refutedTests(text) {
+    const { code, literals } = maskRust(text);
     const names = [];
-    for (const match of source.code.matchAll(/\bpdd_refute\s*=/g)) {
-        const name = /^\s*"([^"]+)"/.exec(source.text.slice(match.index + match[0].length))?.[1];
-        if (name !== undefined)
-            names.push(name);
+    for (const match of code.matchAll(/\bpdd_refute\s*=/g)) {
+        const after = match.index + match[0].length;
+        const literal = literals.find(entry => entry.start >= after);
+        const written = literal === undefined || code.slice(after, literal.start).trim() ? undefined : text.slice(literal.start, literal.end);
+        const raw = written === undefined ? undefined : /^r(#*)"([^]*)"\1$/.exec(written);
+        const plain = written === undefined ? undefined : /^"([^"\\]*)"$/.exec(written);
+        names.push(raw?.[2] ?? plain?.[1] ?? (written ?? text.slice(match.index, text.indexOf("\n", after) < 0 ? text.length : text.indexOf("\n", after)).trim()));
     }
     return names;
 }
@@ -4512,18 +4514,6 @@ function refutedTests(source) {
 const refuteNameProblem = (name) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? undefined
     : `REFUTE NAME ${JSON.stringify(name)}: a refuted test's name in #[cfg(pdd_refute = "<name>")] must be a Rust identifier (ASCII letters, digits and _, not starting with a digit), so Verus reads --cfg pdd_refute="<name>" as written: rename it`;
 /**
- * The refuted tests the Rust of the crate at `crate` names, as the trust account reads them, each once and sorted. None
- * when the folder holds no Cargo.toml: it is no crate, so cargo checks nothing there and its files are never read.
- */
-function crateRefutes(crate) {
-    if (!existsSync(join(crate, "Cargo.toml")))
-        return [];
-    return [...new Set(rustSourceFiles(crate).flatMap(path => {
-            const text = readFileSync(path, "utf8");
-            return refutedTests({ text, code: maskRust(text).code });
-        }))].sort();
-}
-/**
  * Each proof-oriented test of the crate (a `#[test]` the verifier proves, marked `pdd_spot`) verified in every test
  * target the package has (its library's and each binary's unit tests, `--profile test`, and each integration test),
  * one at a time with `--log vir`, so the trust items in test code join the account and an `assume` there fails it as
@@ -4532,7 +4522,7 @@ function crateRefutes(crate) {
  */
 async function proofTests(crate, entry, sources, run, verusVersion, metadata) {
     const packageName = entry.name;
-    const refutes = [...new Set(sources.flatMap(refutedTests))].sort();
+    const refutes = [...new Set(sources.flatMap(source => refutedTests(source.text)))].sort();
     if (!refutes.length && !sources.some(source => /\bpdd_spot\b/.test(source.text)))
         return { lines: [], problems: [], items: [], complete: true };
     const isLib = (target) => target.kind.some(kind => kind !== "bin" && builtKinds.includes(kind));

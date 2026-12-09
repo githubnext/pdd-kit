@@ -1,6 +1,8 @@
-import { relative, resolve, sep } from "node:path";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative, resolve, sep } from "node:path";
 
 import { shellQuote } from "../../workflows/lib/processes.ts";
+import { pathFrom } from "../../workflows/lib/repository-paths.ts";
 import { unitSource } from "../layout.ts";
 import { rustupInstall } from "../rustup.ts";
 import { buildGuardLine, systemLine } from "../system.ts";
@@ -11,7 +13,7 @@ import { verusRelease, verusRustPin } from "./release.ts";
 import { commandCrate, inProject, pinnedVerus, verusSupports } from "./support.ts";
 import { verusTerms } from "./terms.ts";
 import { verusTools } from "./tools.ts";
-import { crateRefutes, refuteNameProblem, specModulePaths } from "./account.ts";
+import { refutedTests, refuteNameProblem, specModulePaths } from "./account.ts";
 import { trustGateFile, trustGateFolder } from "../trust-kit/file.ts";
 import { specQualityTools } from "../spec-quality-tools.ts";
 import { sourceTool } from "../source.ts";
@@ -64,6 +66,53 @@ export const verusCheck: Command = {
 };
 
 /**
+ * The refuted tests the Rust of the crate at `crate` names, each once and sorted, read by the trust account's own reader
+ * (refutedTests), and what kept the check from reading them all: a folder it can't list, a `.rs` entry that is no regular
+ * file, a file it can't read, and a link named `.rs` or to a folder, which it doesn't follow. Build output and version
+ * control (target, .git, node_modules, .lake) aren't read. None when the folder holds no Cargo.toml: it is no crate, so
+ * cargo checks nothing there and its files are never read.
+ */
+function crateRefutes(crate: string): { names: string[]; problems: string[] } {
+  const names = new Set<string>();
+  const problems: string[] = [];
+  if (!existsSync(join(crate, "Cargo.toml"))) return { names: [], problems };
+  const shown = (path: string) => pathFrom(crate, path) || ".";
+  const unread = (path: string, why: string) => problems.push(`UNREAD     ${shown(path)}: ${why}, so the refuted tests in it can't be read and the check doesn't run`);
+  const walk = (dir: string) => {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch (error) {
+      unread(dir, `the folder can't be listed (${error instanceof Error ? error.message : String(error)})`);
+      return;
+    }
+    for (const entry of entries) {
+      if ([".git", "target", "node_modules", ".lake"].includes(entry.name)) continue;
+      const path = join(dir, entry.name);
+      const rust = entry.name.endsWith(".rs");
+      if (entry.isDirectory()) walk(path);
+      else if (entry.isFile()) {
+        if (!rust) continue;
+        let text: string;
+        try {
+          text = readFileSync(path, "utf8");
+        } catch (error) {
+          unread(path, `the file can't be read (${error instanceof Error ? error.message : String(error)})`);
+          continue;
+        }
+        for (const name of refutedTests(text)) names.add(name);
+      } else if (entry.isSymbolicLink()) {
+        let folder = false;
+        try { folder = statSync(path).isDirectory(); } catch { folder = false; }
+        if (rust || folder) unread(path, "it is a link, which the check doesn't follow: put the file or folder itself in the crate");
+      } else if (rust) unread(path, "it is no regular file");
+    }
+  };
+  walk(crate);
+  return { names: [...names].sort(), problems };
+}
+
+/**
  * The check of a unit's crate: {@link verusCheck}, then each refuted test the crate's Rust names
  * (`#[cfg(pdd_refute = "<name>")]`, read as the trust account reads them, see crateRefutes) enabled alone, which Verus
  * must reject with a verification error, as prove's account requires. The plain check verified every other test first,
@@ -74,8 +123,8 @@ export const verusCheck: Command = {
  */
 function verusCheckFor(unit: Pick<Unit, "files">, project?: string): Command {
   const crate = commandCrate(unit, project);
-  const names = crateRefutes(resolve(project ?? process.cwd(), crate));
-  const unusable = names.map(refuteNameProblem).filter(problem => problem !== undefined);
+  const { names, problems } = crateRefutes(resolve(project ?? process.cwd(), crate));
+  const unusable = [...problems, ...names.map(refuteNameProblem).filter(problem => problem !== undefined)];
   if (unusable.length) return { argv: ["sh", "-c", `printf '%s\\n' ${unusable.map(shellQuote).join(" ")} >&2; exit 1`], cwd: crate };
   if (!names.length) return { ...verusCheck, cwd: crate };
   return {
@@ -86,10 +135,11 @@ function verusCheckFor(unit: Pick<Unit, "files">, project?: string): Command {
       ...names.flatMap(name => [
         `s=0; cargo verus verify --fwd-verus-args-to roots --tests -- --cfg ${shellQuote(`pdd_refute="${name}"`)} > "$o" 2>&1 || s=$?`,
         'cat "$o"',
-        `if ${judged}; then echo ${shellQuote(`refuted    ${name}  (Verus rejects it, as it must)`)}`,
+        // A run that couldn't run (126, 127) or ended by a signal (128 and up) judged nothing, whatever it printed first.
+        'if [ "$s" -ge 126 ]; then exit "$s"',
+        `elif ${judged}; then echo ${shellQuote(`refuted    ${name}  (Verus rejects it, as it must)`)}`,
         `elif [ "$s" -eq 0 ]; then echo ${shellQuote(`NOT REFUTED ${name}: with --cfg pdd_refute="${name}" Verus verifies it, so the contract allows the answer this test was written to rule out`)} >&2; exit 1`,
-        'elif [ "$s" -lt 126 ]; then exit 125',
-        'else exit "$s"; fi',
+        'else exit 125; fi',
       ]),
     ].join("\n")],
     cwd: crate,

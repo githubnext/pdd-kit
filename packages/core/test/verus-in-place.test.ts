@@ -743,7 +743,7 @@ test("a refuted test is named in code, never in a comment or a string elsewhere"
     t.after(() => rm(dir, { recursive: true, force: true }));
     const file = join(dir, "lib.rs");
     await writeFile(file, '//! Note: refuted tests use #[cfg(pdd_refute = "demo")].\nconst DOC: &str = "pdd_refute = \\"also_not\\"";\n#[cfg(pdd_refute = "inc_is_five")]\n#[test]\nfn refute() {}\n');
-    assert.deepEqual(refutedTests(await readSource(file)), ["inc_is_five"]);
+    assert.deepEqual(refutedTests((await readSource(file)).text), ["inc_is_five"]);
 });
 
 test("an assume, an admit or an assume_termination fails whatever TRUSTED comment sits on it, and a place Verus reports outside the sources read fails too", async t => {
