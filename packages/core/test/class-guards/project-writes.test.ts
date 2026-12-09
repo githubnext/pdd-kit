@@ -172,7 +172,11 @@ const isMkdtemp = (node: Node) => nodeCalls(node.getProject()).allocators.has(no
 
 const isTmpdir = (node: Node) => nodeCalls(node.getProject()).tmpdirs.has(node) && (node as Node & { getArguments(): Node[] }).getArguments().length === 0;
 
-/** Whether `node` reads TMPDIR, TMP or TEMP, the variables os.tmpdir() reads, from an environment, trimmed or not; or several of them, each `||` the next. */
+/**
+ * Whether `node` reads TMPDIR, TMP or TEMP, the variables os.tmpdir() reads, from this process's environment, trimmed or
+ * not; or several of them, each `||` the next. Another object's TMPDIR, such as a caller's or a configuration's, could
+ * name any folder.
+ */
 function readsTemporaryVariable(node: Node): boolean {
   let at = node;
   if (Node.isParenthesizedExpression(at)) at = at.getExpression();
@@ -181,7 +185,21 @@ function readsTemporaryVariable(node: Node): boolean {
     const callee = at.getExpression();
     if (Node.isPropertyAccessExpression(callee) && callee.getName() === "trim") at = callee.getExpression();
   }
-  return Node.isPropertyAccessExpression(at) && /^(TMPDIR|TMP|TEMP)$/.test(at.getName());
+  return Node.isPropertyAccessExpression(at) && /^(TMPDIR|TMP|TEMP)$/.test(at.getName()) && isProcessEnv(at.getExpression());
+}
+
+/**
+ * Whether `node` is `process.env`, or a `const` that holds it, where `process` is the global one: no name the code
+ * binds itself, as a variable, a parameter, an import, a function or a class.
+ */
+function isProcessEnv(node: Node): boolean {
+  const value = valueOf(node);
+  if (!Node.isPropertyAccessExpression(value) || value.getName() !== "env") return false;
+  const global = value.getExpression();
+  const binds = (declaration: Node) => !declaration.getSourceFile().isDeclarationFile() && (Node.isVariableDeclaration(declaration) || Node.isParameterDeclaration(declaration)
+    || Node.isBindingElement(declaration) || Node.isImportSpecifier(declaration) || Node.isImportClause(declaration) || Node.isNamespaceImport(declaration)
+    || Node.isFunctionDeclaration(declaration) || Node.isClassDeclaration(declaration));
+  return Node.isIdentifier(global) && global.getText() === "process" && !(global.getSymbol()?.getDeclarations() ?? []).some(binds);
 }
 
 /**
@@ -392,13 +410,27 @@ test("PW-1 finds changes by a path into folders pdd-kit doesn't own, however fs 
       "  await open(project, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));",
       "  await open(project, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_DIRECTORY ?? 0));",
       "}",
+      "export async function receivers(project: string, given: Record<string, string | undefined>) {",
+      "  const config = { TMPDIR: project };",
+      "  await made(`${config.TMPDIR || tmpdir()}/pdd-kit-c-`);",
+      "  await made(`${given.TMPDIR || tmpdir()}/pdd-kit-g-`);",
+      "  const env = process.env;",
+      "  await made(`${env.TMPDIR?.trim() || tmpdir()}/pdd-kit-e-`);",
+      "}",
+      "export async function shadowed(project: string) {",
+      "  const process = { env: { TMPDIR: project } };",
+      "  await made(`${process.env.TMPDIR || tmpdir()}/pdd-kit-s-`);",
+      "}",
     ].join("\n"),
-  }, 28);
+  }, 31);
   assert.deepEqual(hits.map(found => `${found.file}:${found.line} ${found.text}`), [
     'src/lookalikes.ts:8 writeFile(`${fake}/f`, "x")',
     'src/lookalikes.ts:10 writeFile(join(real, "f"), "x")',
     "src/lookalikes.ts:11 made(`${folder || tmpdir()}/pdd-kit-y-`)",
     "src/lookalikes.ts:13 open(project, constants.O_RDONLY | flags)",
+    "src/lookalikes.ts:19 made(`${config.TMPDIR || tmpdir()}/pdd-kit-c-`)",
+    "src/lookalikes.ts:20 made(`${given.TMPDIR || tmpdir()}/pdd-kit-g-`)",
+    "src/lookalikes.ts:26 made(`${process.env.TMPDIR || tmpdir()}/pdd-kit-s-`)",
     'src/project.ts:6 write(join(project, "plan.md"), "text")',
     "src/project.ts:7 mkdir(project, { recursive: true })",
     'src/project.ts:8 open(join(project, "x"), "w")',
