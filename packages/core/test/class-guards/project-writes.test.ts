@@ -1,0 +1,290 @@
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { Node, ts, type Project } from "ts-morph";
+
+import { callsTo, checkAllowlist, guardMessage, guardRule, hit, plantedViolation, readAllowlist, repositoryRoot, type GuardRule, type Hit } from "./support/guard.ts";
+
+const allowlist = new URL("./project-writes.allow.json", import.meta.url);
+const fsModules = ["fs", "node:fs", "fs/promises", "node:fs/promises"];
+
+/**
+ * The file system calls that change something, and which of their arguments must name a private folder for the call to
+ * be exempt: the path it changes, and for `cp`, `symlink` and `link` what it copies or links to as well, since a copy of a
+ * project's links, or a link out, in a private folder sends a later write there out of it. `copyFile` copies a file's
+ * content only.
+ */
+const changes: Record<string, readonly number[]> = Object.fromEntries([
+  ...["writeFile", "appendFile", "mkdir", "rm", "rmdir", "unlink", "chmod", "lchmod", "chown", "lchown", "utimes", "lutimes", "truncate", "createWriteStream", "mkdtemp", "mkdtempDisposable", "open"].map(name => [name, [0]] as const),
+  ...["copyFile"].map(name => [name, [1]] as const),
+  ...["rename", "cp", "symlink", "link"].map(name => [name, [0, 1]] as const),
+].flatMap(([name, paths]) => [[name, paths], [`${name}Sync`, paths]]));
+
+/** The name a call's callee was exported under: a namespace's property, or an imported or required name before its alias. */
+function exportedName(call: Node): string {
+  const callee = (call as Node & { getExpression(): Node }).getExpression();
+  if (Node.isPropertyAccessExpression(callee)) return callee.getName();
+  const declaration = callee.getSymbol()?.getDeclarations()[0];
+  if (declaration && Node.isImportSpecifier(declaration)) return declaration.getName();
+  if (declaration && Node.isBindingElement(declaration)) return declaration.getPropertyNameNode()?.getText() ?? declaration.getName();
+  return callee.getText();
+}
+
+/** Whether an `open` writes: any flags but a plain read, as a string or as `constants` bits. */
+function opensToWrite(call: Node): boolean {
+  const flags = (call as Node & { getArguments(): Node[] }).getArguments()[1];
+  if (!flags) return false;
+  const value = valueOf(flags);
+  if (Node.isStringLiteral(value) || Node.isNoSubstitutionTemplateLiteral(value)) return !/^(r|rs|sr)$/.test(value.getLiteralValue());
+  const text = value.getText();
+  return /O_(WRONLY|RDWR|CREAT|TRUNC|APPEND)/.test(text) || !/O_RDONLY/.test(text);
+}
+
+/** What an identifier names when a `const` declared it with an initializer; the expression itself otherwise. */
+function valueOf(expression: Node): Node {
+  if (!Node.isIdentifier(expression)) return expression;
+  const declaration = expression.getSymbol()?.getDeclarations().find(Node.isVariableDeclaration);
+  if (!declaration || declaration.getVariableStatement()?.getDeclarationKind() !== "const") return expression;
+  return declaration.getInitializer() ?? expression;
+}
+
+/**
+ * The folder an expression's path starts from: what `join`, a one-argument `resolve`, `normalize` or `realpath`, or a
+ * template's first part wraps, and what a local `const` arrow function returns. Not `dirname`, which leaves the folder,
+ * nor a `resolve` of several, whose later absolute argument would replace it.
+ */
+function pathRoot(expression: Node, depth = 0): Node {
+  for (let at = expression; ;) {
+    if (Node.isAwaitExpression(at) || Node.isParenthesizedExpression(at) || Node.isNonNullExpression(at) || Node.isAsExpression(at) || Node.isSatisfiesExpression(at)) {
+      at = at.getExpression();
+      continue;
+    }
+    if (Node.isCallExpression(at)) {
+      const callee = at.getExpression().getText();
+      const [first, ...rest] = at.getArguments();
+      if (first && (/(^|\.)join$/.test(callee) || (/(^|\.)(resolve|normalize|realpath|realpathSync)$/.test(callee) && rest.length === 0))) {
+        at = first;
+        continue;
+      }
+      const helper = valueOf(at.getExpression());
+      if (depth < 4 && Node.isArrowFunction(helper) && !Node.isBlock(helper.getBody())) return pathRoot(helper.getBody(), depth + 1);
+    }
+    if (Node.isTemplateExpression(at) && at.getHead().getLiteralText() === "") {
+      at = at.getTemplateSpans()[0]!.getExpression();
+      continue;
+    }
+    return at;
+  }
+}
+
+const isMkdtemp = (node: Node) => Node.isCallExpression(node) && /(^|\.)mkdtemp(Disposable)?(Sync)?$/.test(node.getExpression().getText());
+
+const isTmpdir = (node: Node) => Node.isCallExpression(node) && node.getArguments().length === 0 && /(^|\.)tmpdir$/.test(node.getExpression().getText());
+
+/**
+ * Whether a path is under a private folder `mkdtemp` made: the path is that folder, or one a const holding it names. A
+ * part joined on with `..` could leave it; scratch paths are named by pdd-kit, and the link-swap tests cover the rest.
+ */
+function underPrivateFolder(expression: Node, depth = 0): boolean {
+  const root = pathRoot(expression);
+  if (isMkdtemp(root)) return true;
+  if (depth > 6 || !Node.isIdentifier(root)) return false;
+  const value = valueOf(root);
+  return value !== root && underPrivateFolder(value, depth + 1);
+}
+
+/** Whether a `mkdtemp` prefix is in the shared temporary folder, as `tmpdir()`, or as `$TMPDIR || tmpdir()`. */
+function inTemporaryFolder(prefix: Node): boolean {
+  const root = pathRoot(prefix);
+  if (isTmpdir(root)) return true;
+  return Node.isBinaryExpression(root) && root.getOperatorToken().getKind() === ts.SyntaxKind.BarBarToken && isTmpdir(pathRoot(root.getRight()));
+}
+
+/** PW-1: a change to the file system names its path through a folder handle, unless the path is in a private temporary folder. */
+const rawWrites: GuardRule = {
+  id: "PW-1",
+  why: "a write, rename or delete pdd-kit makes in a project, or any folder it doesn't own, goes through a folder handle bound once (containedWrites, the native contained folder), so no link or rename between a check and the change can send it elsewhere",
+  fix: "change the file through containedWrites(start) or the native contained folder; a scratch folder comes from mkdtemp(join(tmpdir(), prefix)), and changes under one are exempt",
+  find: project => callsTo(project, fsModules, Object.keys(changes)).filter(call => {
+    const name = exportedName(call);
+    const args = (call as Node & { getArguments(): Node[] }).getArguments();
+    if (/^open(Sync)?$/.test(name) && !opensToWrite(call)) return false;
+    if (/^mkdtemp(Disposable)?(Sync)?$/.test(name)) return !args[0] || !inTemporaryFolder(args[0]);
+    const paths = changes[name]!.map(index => args[index]).filter(path => path !== undefined);
+    return paths.length === 0 || !paths.every(path => underPrivateFolder(path));
+  }).map(call => hit(call)),
+};
+
+/** A fixed name under a shared temporary folder, in a string pdd-kit writes, runs or prints. */
+const sharedName = /(^|[\s"'=:(<>])\/tmp\/[^\s"'`]|\$\{?TMPDIR\}?\/[\w.-]|\$env:(TEMP|TMP|TMPDIR)\\[\w.-]|%TE?MP%\\[\w.-]/;
+
+/** PW-2: every temporary file or folder is in a private folder that `mkdtemp` (or `mktemp -d` in a shell line) made. */
+const sharedTemporaryNames: GuardRule = {
+  id: "PW-2",
+  why: "a temporary file or folder lives in a private folder mkdtemp made; a fixed name in the shared temporary folder lets another local user put a link or a file there first",
+  fix: "make a private folder with mkdtemp(join(tmpdir(), prefix)), or `mktemp -d` in a shell line, and put the file in it",
+  find: project => [
+    ...callsTo(project, ["os", "node:os"], ["tmpdir"]).filter(call => !call.getFirstAncestor(ancestor => {
+      if (!isMkdtemp(ancestor)) return false;
+      const prefix = (ancestor as Node & { getArguments(): Node[] }).getArguments()[0];
+      return !!prefix && prefix.getPos() <= call.getPos() && call.getEnd() <= prefix.getEnd();
+    })).map(call => hit(call, "tmpdir() outside a mkdtemp prefix")),
+    ...project.getSourceFiles().flatMap(file => file.getDescendants().filter(node => {
+      if (Node.isStringLiteral(node) || Node.isNoSubstitutionTemplateLiteral(node)) return sharedName.test(node.getLiteralValue());
+      return (Node.isTemplateHead(node) || Node.isTemplateMiddle(node) || Node.isTemplateTail(node)) && sharedName.test(node.getText());
+    }).map(node => hit(node, "a fixed name in the shared temporary folder"))),
+  ],
+};
+
+guardRule(rawWrites, allowlist);
+guardRule(sharedTemporaryNames, allowlist);
+
+/** The native module's Rust sources (the addon's and its kernel's), and the two modules that are its only way to change files. */
+const nativeSources = (root: string) => {
+  const crate = readdirSync(root).includes("packages") ? "packages/natives" : "crates/pdd-kit-natives";
+  return { folders: [`${crate}/src`, `${crate}/kernel/src`], doors: new Set([`${crate}/src/contained.rs`, `${crate}/src/contained_dir.rs`]) };
+};
+
+/** std::fs's functions that change a file or folder, and `File`'s and `OpenOptions`' ways to open one to write. */
+const rustChanges = "write|create_dir_all|create_dir|remove_file|remove_dir_all|remove_dir|rename|copy|hard_link|set_permissions|soft_link|symlink|symlink_file|symlink_dir";
+const rustChange = new RegExp(`\\b(fs::(${rustChanges})\\b|File::(create|create_new|options)\\b|OpenOptions::new\\b|use\\s+std::fs::(\\*|\\{[^}]*\\b(${rustChanges}|\\*)\\b))`);
+
+/** Each change to the file system in `text`, a Rust file, above its tests (a `#[cfg(test)]` module, which ends its shipped code). */
+function nativeChanges(file: string, text: string): Hit[] {
+  const shipped = text.split(/^[ \t]*#\[cfg\(test\)\]/m)[0]!.split("\n");
+  const found: Hit[] = [];
+  shipped.forEach((line, index) => {
+    if (/^\s*\/\//.test(line) || !rustChange.test(line)) return;
+    const function_ = shipped.slice(0, index + 1).reverse().map(earlier => /\bfn\s+(\w+)/.exec(earlier)?.[1]).find(name => name !== undefined);
+    found.push({ file, symbol: function_ ?? "<module>", line: index + 1, text: line.trim().slice(0, 160) });
+  });
+  return found;
+}
+
+/** PW-4: the native module changes files only in its contained modules, which make every change through a folder handle. */
+const nativeWrites = {
+  id: "PW-4",
+  why: "the native module changes files only in contained.rs and contained_dir.rs, which make every change through a folder handle without following links",
+  fix: "add the change to contained.rs or contained_dir.rs, reached from a bound folder handle (cap-std's Dir, or the contained folder), never std::fs with a path",
+};
+
+test(`class guard ${nativeWrites.id}: ${nativeWrites.why}`, t => {
+  const { folders, doors } = nativeSources(repositoryRoot);
+  const hits = folders.flatMap(folder => readdirSync(join(repositoryRoot, folder), { recursive: true }).map(String).filter(file => file.endsWith(".rs"))
+    .map(file => `${folder}/${file.replaceAll("\\", "/")}`)).filter(file => !doors.has(file))
+    .flatMap(file => nativeChanges(file, readFileSync(join(repositoryRoot, file), "utf8")));
+  const { problems, allowed } = checkAllowlist(nativeWrites.id, hits, allowlist);
+  t.diagnostic(`${nativeWrites.id}: ${hits.length} hit(s) in the native module's shipped code, ${allowed} allowed`);
+  assert.equal(problems.length, 0, guardMessage(nativeWrites, problems, allowlist));
+});
+
+/**
+ * What each allowlist entry's reason starts with: the kind of folder it changes, which says why it may, or `to migrate`,
+ * a change in a project or a shared folder that waits for its move to a folder handle or a private folder. Those are the
+ * class's backlog.
+ */
+const kinds = [
+  "door: ", "scratch: ", "tools home: ", "user state: ", "work folder the person named: ", "output the person named: ",
+  "image build: ", "pdd-kit's own build: ", "message text: ", "reads the name only: ", "to migrate: ",
+];
+
+test("each project-writes allowlist entry says which kind of folder it changes, so the ones to migrate are the backlog", t => {
+  const entries = [rawWrites.id, sharedTemporaryNames.id, nativeWrites.id].flatMap(rule => readAllowlist(rule, allowlist));
+  for (const entry of entries) {
+    assert.ok(kinds.some(kind => entry.reason.startsWith(kind)), `${entry.file} ${entry.symbol} (${entry.rule}) says which kind of folder it changes, one of: ${kinds.map(kind => kind.trim()).join(", ")}`);
+  }
+  const backlog = entries.filter(entry => entry.reason.startsWith("to migrate: "));
+  t.diagnostic(`to migrate: ${backlog.reduce((sum, entry) => sum + entry.count, 0)} hit(s) in ${backlog.length} place(s)`);
+});
+
+test("PW-1 finds changes by a path into folders pdd-kit doesn't own, however fs was imported, and not those in a mkdtemp folder", () => {
+  plantedViolation(rawWrites, {
+    "src/project.ts": [
+      'import { mkdir, mkdtemp, open, rename, writeFile as write } from "node:fs/promises";',
+      'import * as fs from "node:fs";',
+      'import { constants } from "node:fs";',
+      'import { join } from "node:path";',
+      "export async function save(project: string) {",
+      '  await write(join(project, "plan.md"), "text");',
+      "  await mkdir(project, { recursive: true });",
+      '  const file = await open(join(project, "x"), "w");',
+      '  await file.writeFile("handle writes are the handle\'s");',
+      '  fs.renameSync(join(project, "a"), join(project, "b"));',
+      '  await mkdtemp(join(project, ".staging-"));',
+      "  const flags = constants.O_WRONLY | constants.O_CREAT;",
+      '  await open(join(project, "y"), flags);',
+      "}",
+      "export async function reads(project: string) {",
+      '  await open(join(project, "r"));',
+      '  await open(join(project, "r"), "r");',
+      "  await open(join(project, \"r\"), constants.O_RDONLY);",
+      "}",
+    ].join("\n"),
+    "src/scratch.ts": [
+      'import { copyFile, cp, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises";',
+      'import { tmpdir } from "node:os";',
+      'import { dirname, join, resolve } from "node:path";',
+      "export async function scratch(project: string, named: string) {",
+      '  const folder = await mkdtemp(join(tmpdir(), "pdd-kit-x-"));',
+      '  const file = join(folder, "f");',
+      "  const fileOf = (extension: string) => join(folder, `code.${extension}`);",
+      '  await writeFile(file, "ok");',
+      '  await writeFile(fileOf("ts"), "ok");',
+      '  await rename(`${folder}/a`, file);',
+      '  await copyFile(join(project, "a"), join(folder, "a"));',
+      "  await rm(folder, { recursive: true, force: true });",
+      '  await mkdtemp(join(process.env.TMPDIR || tmpdir(), "pdd-kit-y-"));',
+      "}",
+      "export async function leaves(project: string, named: string) {",
+      '  const folder = await mkdtemp(join(tmpdir(), "pdd-kit-x-"));',
+      '  let moved = await mkdtemp(join(tmpdir(), "pdd-kit-z-"));',
+      "  moved = project;",
+      '  await writeFile(join(moved, "f"), "a let can be changed to name another folder");',
+      '  await cp(project, join(folder, "copy"), { recursive: true, verbatimSymlinks: true });',
+      '  await symlink(project, join(folder, "out"));',
+      '  await writeFile(resolve(folder, named), "an absolute name replaces the folder");',
+      '  await rm(dirname(folder), { recursive: true });',
+      "}",
+    ].join("\n"),
+  }, 11);
+});
+
+test("PW-2 finds the shared temporary folder used outside mkdtemp, and fixed names in it, in code and in shell lines", () => {
+  plantedViolation(sharedTemporaryNames, {
+    "src/temporary.ts": [
+      'import { mkdtemp } from "node:fs/promises";',
+      'import { tmpdir } from "node:os";',
+      'import { join } from "node:path";',
+      'export const fixed = join(tmpdir(), "pdd-kit-fixed");',
+      'export const own = () => mkdtemp(join(tmpdir(), "pdd-kit-own-"));',
+      'export const script = "curl -fsSL https://example.com/i.sh -o /tmp/i.sh && sh /tmp/i.sh";',
+      'export const shell = `tar -xf x.tar -C "$TMPDIR/unpack"`;',
+      'export const powershell = "Expand-Archive x.zip $env:TEMP\\\\unpack";',
+      'export const private_ = "d=$(mktemp -d) && tar -xf x.tar -C \\"$d\\"";',
+    ].join("\n"),
+  }, 4);
+});
+
+test("PW-4 finds a Rust change to the file system by a path above the file's tests, and none in them", () => {
+  const text = [
+    "use std::fs;",
+    "use std::fs::{self, read_to_string, write as put};",
+    "pub fn save(path: &Path) -> std::io::Result<()> {",
+    '    fs::write(path, "x")?;',
+    "    std::fs::create_dir_all(path)?;",
+    "    let file = File::options().append(true).open(path)?;",
+    "    let text = fs::read_to_string(path)?;",
+    "    // fs::remove_file(path) in a comment changes nothing",
+    "    Ok(())",
+    "}",
+    "#[cfg(test)]",
+    "mod tests {",
+    "    #[test]",
+    '    fn writes() { std::fs::write("/tmp/x", "y").unwrap(); }',
+    "}",
+  ].join("\n");
+  const hits = nativeChanges("crates/x/src/lib.rs", text);
+  assert.deepEqual(hits.map(found => [found.symbol, found.line]), [["<module>", 2], ["save", 4], ["save", 5], ["save", 6]]);
+});
