@@ -54,10 +54,15 @@ function valueOf(expression: Node): Node {
  * The folder an expression's path starts from: what `join`, a one-argument `resolve`, `normalize` or `realpath`, or a
  * template's first part wraps, and what a local `const` arrow function returns. Not `dirname`, which leaves the folder,
  * nor a `resolve` of several, whose later absolute argument would replace it. `below` says whether every part added to
- * the folder on the way stays inside it (see staysBelow).
+ * the folder on the way keeps the path inside it (see addedText), and `named` whether one names something in it.
  */
-function pathRoot(expression: Node, depth = 0): { root: Node; below: boolean } {
+function pathRoot(expression: Node, depth = 0): { root: Node; below: boolean; named: boolean } {
   let below = true;
+  let named = false;
+  const add = (text: string | undefined) => {
+    below &&= text !== undefined && !climbs(text);
+    named ||= text !== undefined && text.split(/[\\/]/).some(part => part !== "" && part !== ".");
+  };
   for (let at = expression; ;) {
     if (Node.isAwaitExpression(at) || Node.isParenthesizedExpression(at) || Node.isNonNullExpression(at) || Node.isAsExpression(at) || Node.isSatisfiesExpression(at)) {
       at = at.getExpression();
@@ -67,7 +72,7 @@ function pathRoot(expression: Node, depth = 0): { root: Node; below: boolean } {
       const callee = at.getExpression().getText();
       const [first, ...rest] = at.getArguments();
       if (first && /(^|\.)join$/.test(callee)) {
-        below &&= rest.every(staysBelow);
+        for (const part of rest) add(addedText(part));
         at = first;
         continue;
       }
@@ -78,22 +83,23 @@ function pathRoot(expression: Node, depth = 0): { root: Node; below: boolean } {
       const helper = valueOf(at.getExpression());
       if (depth < 4 && Node.isArrowFunction(helper) && !Node.isBlock(helper.getBody())) {
         const inner = pathRoot(helper.getBody(), depth + 1);
-        return { root: inner.root, below: below && inner.below };
+        return { root: inner.root, below: below && inner.below, named: named || inner.named };
       }
     }
     if (Node.isTemplateExpression(at) && at.getHead().getLiteralText() === "") {
       const [first, ...spans] = at.getTemplateSpans();
-      // What follows the folder starts a name inside it: `${folder}/a`, never `${folder}.partial`, a sibling.
+      // What follows the folder starts a name inside it with `/`, the separator on every system: `${folder}.partial`
+      // names a sibling, and so does `${folder}\x`, where `\` is a character of a name on Linux and macOS.
       const rest = textOf([first!.getLiteral().getLiteralText(), ...spans.flatMap(span => [span.getExpression(), span.getLiteral().getLiteralText()])]);
-      below &&= rest !== undefined && (rest === "" || /^[\\/]/.test(rest)) && !climbs(rest);
+      add(rest === undefined || rest === "" || rest.startsWith("/") ? rest : undefined);
       at = first!.getExpression();
       continue;
     }
-    return { root: at, below };
+    return { root: at, below, named };
   }
 }
 
-/** Whether a path's text has a `..` part, which climbs out of the folder before it. */
+/** Whether a path's text has a `..` part, which climbs out of the folder before it, `/` or `\` separating its parts. */
 const climbs = (text: string) => text.split(/[\\/]/).includes("..");
 
 /** The text of a template's pieces, each substitution a number (written as 0, which can't make `..`); undefined when one isn't. */
@@ -108,16 +114,15 @@ function textOf(pieces: readonly (string | Node)[]): string | undefined {
 }
 
 /**
- * Whether a part joined onto a folder keeps the path inside it: text, or a template of text and numbers, with no `..`
- * part. A name only known when pdd-kit runs could hold `..`, so a path with one isn't counted inside.
+ * The text of a part joined onto a folder, when it is known before pdd-kit runs: text, or a template of text and
+ * numbers. A name only known when pdd-kit runs could hold `..`, so a path with one isn't counted inside its folder.
  */
-function staysBelow(part: Node): boolean {
+function addedText(part: Node): string | undefined {
   const value = valueOf(part);
-  if (Node.isStringLiteral(value) || Node.isNoSubstitutionTemplateLiteral(value)) return !climbs(value.getLiteralValue());
-  if (Node.isNumericLiteral(value)) return true;
-  if (!Node.isTemplateExpression(value)) return false;
-  const text = textOf([value.getHead().getLiteralText(), ...value.getTemplateSpans().flatMap(span => [span.getExpression(), span.getLiteral().getLiteralText()])]);
-  return text !== undefined && !climbs(text);
+  if (Node.isStringLiteral(value) || Node.isNoSubstitutionTemplateLiteral(value)) return value.getLiteralValue();
+  if (Node.isNumericLiteral(value)) return value.getText();
+  if (!Node.isTemplateExpression(value)) return undefined;
+  return textOf([value.getHead().getLiteralText(), ...value.getTemplateSpans().flatMap(span => [span.getExpression(), span.getLiteral().getLiteralText()])]);
 }
 
 const isMkdtemp = (node: Node) => Node.isCallExpression(node) && /(^|\.)mkdtemp(Disposable)?(Sync)?$/.test(node.getExpression().getText());
@@ -137,10 +142,14 @@ function underPrivateFolder(expression: Node, depth = 0): boolean {
   return value !== root && underPrivateFolder(value, depth + 1);
 }
 
-/** Whether a `mkdtemp` prefix is in the shared temporary folder, as `tmpdir()`, or as `$TMPDIR || tmpdir()`. */
+/**
+ * Whether a `mkdtemp` prefix names a folder in the shared temporary folder, `tmpdir()` or `$TMPDIR || tmpdir()`. mkdtemp
+ * adds its random characters to the prefix itself, so `mkdtemp(tmpdir())` would make a sibling of the temporary folder:
+ * the prefix must name something in it, as `join(tmpdir(), "pdd-kit-")` does.
+ */
 function inTemporaryFolder(prefix: Node): boolean {
-  const { root, below } = pathRoot(prefix);
-  if (!below) return false;
+  const { root, below, named } = pathRoot(prefix);
+  if (!below || !named) return false;
   if (isTmpdir(root)) return true;
   if (!Node.isBinaryExpression(root) || root.getOperatorToken().getKind() !== ts.SyntaxKind.BarBarToken) return false;
   const fallback = pathRoot(root.getRight());
@@ -301,12 +310,15 @@ test("PW-1 finds changes by a path into folders pdd-kit doesn't own, however fs 
       '  await writeFile(join(folder, named), "x");',
       '  await writeFile(`${folder}.partial`, "x");',
       '  await writeFile(`${folder}/../x`, "x");',
+      '  await writeFile(`${folder}\\\\x`, "x");',
+      "  await mkdtemp(tmpdir());",
+      '  await mkdtemp(join(tmpdir(), "."));',
       "  const nameOf = (name: string) => join(folder, `${name}.ts`);",
       '  await writeFile(nameOf("x"), "x");',
       '  await mkdtemp(join(tmpdir(), "..", "pdd-kit-w-"));',
       "}",
     ].join("\n"),
-  }, 21);
+  }, 24);
   assert.deepEqual(hits.map(found => `${found.file}:${found.line} ${found.text}`), [
     'src/project.ts:6 write(join(project, "plan.md"), "text")',
     "src/project.ts:7 mkdir(project, { recursive: true })",
@@ -327,8 +339,11 @@ test("PW-1 finds changes by a path into folders pdd-kit doesn't own, however fs 
     'src/scratch.ts:27 writeFile(join(folder, named), "x")',
     'src/scratch.ts:28 writeFile(`${folder}.partial`, "x")',
     'src/scratch.ts:29 writeFile(`${folder}/../x`, "x")',
-    'src/scratch.ts:31 writeFile(nameOf("x"), "x")',
-    'src/scratch.ts:32 mkdtemp(join(tmpdir(), "..", "pdd-kit-w-"))',
+    'src/scratch.ts:30 writeFile(`${folder}\\\\x`, "x")',
+    "src/scratch.ts:31 mkdtemp(tmpdir())",
+    'src/scratch.ts:32 mkdtemp(join(tmpdir(), "."))',
+    'src/scratch.ts:34 writeFile(nameOf("x"), "x")',
+    'src/scratch.ts:35 mkdtemp(join(tmpdir(), "..", "pdd-kit-w-"))',
   ]);
 });
 
