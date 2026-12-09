@@ -68,12 +68,13 @@ test("PI-3 finds collections of files keyed by anything but one spelling per fil
       `  const realFiles = new Map<RealPath, number>();`,
       `  const shownFiles = new Set<RepoPath | LexicalPath>();`,
       `  const anyKeyFiles = new Set<string | number>();`,
-      `  const identityFiles = new Map<RealPath | RepoPath, number>();`,
-      `  return { seenPaths, byFile, asWrittenFiles, namedFiles, fine, names, specFiles, keyed, writtenPaths, oneSpelling, realFiles, shownFiles, anyKeyFiles, identityFiles };`,
+      `  const mixedIdentityFiles = new Map<RealPath | RepoPath, number>();`,
+      `  const realOrNone = new Set<RealPath | undefined>();`,
+      `  return { seenPaths, byFile, asWrittenFiles, namedFiles, fine, names, specFiles, keyed, writtenPaths, oneSpelling, realFiles, shownFiles, anyKeyFiles, mixedIdentityFiles, realOrNone };`,
       `}`,
     ].join("\n"),
     "src/tools/elsewhere.ts": `export const files = new Set<string>();\n`,
-  }, 8);
+  }, 9);
 });
 
 test("PI-4 finds separators split, joined or rewritten outside the door", () => {
