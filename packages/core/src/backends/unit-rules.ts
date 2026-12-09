@@ -342,6 +342,12 @@ export function spotDashFirstKept(): string {
   return withoutLocation("src/a.c:-3");
 }
 
+// pdd_spot: a line range's numbers may hold a 0.
+//@ ensures \result === "src/a.c"
+export function spotZeroInRange(): string {
+  return withoutLocation("src/a.c:10");
+}
+
 // pdd_spot: an anchor to one line is cut off.
 //@ ensures \result === "src/a.c"
 export function spotOneLineAnchorCut(): string {
@@ -490,6 +496,12 @@ export function spotLeadingDigit(): string {
 //@ ensures \result === "Unit"
 export function spotNoWord(): string {
   return tlaModuleName("--");
+}
+
+// pdd_spot: a capital A is a letter like any other.
+//@ ensures \result === "AToZ"
+export function spotCapitalAKept(): string {
+  return tlaModuleName("A to Z");
 }
 
 // pdd_spot: a letter outside ASCII ends a word.

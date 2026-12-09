@@ -5,6 +5,7 @@ import {
   spotAnchorCut,
   spotAnchorWithoutSecondL,
   spotBareColonKept,
+  spotCapitalAKept,
   spotColonJoinedRange,
   spotContestNotTest,
   spotDashFirstKept,
@@ -34,6 +35,7 @@ import {
   spotTestWithoutExtension,
   spotTrailingDotNotTest,
   spotWholeFolderNames,
+  spotZeroInRange,
 } from "./unit-rules.ts";
 
 // The spot functions sit in unit-rules.ts, beside the helpers their contracts name: lsc 0.6.6 writes an imported
@@ -150,6 +152,20 @@ export function refuteDotTestNameMissed(): boolean {
 //@ ensures \result === true
 export function refuteTrailingDotIsTest(): boolean {
   return spotTrailingDotNotTest();
+}
+
+// pdd_refute: zero_ends_range
+//@ skip
+//@ ensures \result === "src/a.c:10"
+export function refuteZeroEndsRange(): string {
+  return spotZeroInRange();
+}
+
+// pdd_refute: capital_a_dropped
+//@ skip
+//@ ensures \result === "ToZ"
+export function refuteCapitalADropped(): string {
+  return spotCapitalAKept();
 }
 
 // pdd_refute: tests_folder_missed
@@ -280,6 +296,8 @@ test("spotTestSuffix", () => assert.equal(spotTestSuffix(), true));
 test("spotSpecName", () => assert.equal(spotSpecName(), true));
 test("spotDotTestName", () => assert.equal(spotDotTestName(), true));
 test("spotTrailingDotNotTest", () => assert.equal(spotTrailingDotNotTest(), false));
+test("spotZeroInRange", () => assert.equal(spotZeroInRange(), "src/a.c"));
+test("spotCapitalAKept", () => assert.equal(spotCapitalAKept(), "AToZ"));
 test("spotTestsFolder", () => assert.equal(spotTestsFolder(), true));
 test("spotSpecFolderNotTest", () => assert.equal(spotSpecFolderNotTest(), false));
 test("spotTestName", () => assert.equal(spotTestName(), true));

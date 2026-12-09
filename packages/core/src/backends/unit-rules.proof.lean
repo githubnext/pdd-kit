@@ -354,3 +354,20 @@ prove_correct spotDotTestName by
 prove_correct spotTrailingDotNotTest by
   velvet_vcgen [spotTrailingDotNotTest] with (expose_names; try finish)
   revert ensures_1; cases a <;> simp (config := { decide := true }) [Pure.isTestName, Pure.lastNameStart, Pure.lastDotIn]
+
+prove_correct spotZeroInRange by
+  velvet_vcgen [spotZeroInRange] with (expose_names; try finish)
+  obtain ⟨k, hk, ha, hc, hall⟩ := ensures_1
+  have hk' : k = 7 := first_index_unique (fun j => Pure.locationAt "src/a.c:10" j = true) _ k 7 hk (by decide) hc
+    (Or.inr (by simp (config := { decide := true }) [Pure.locationAt, Pure.locationRangeFrom]))
+    hall (by intro j hj; rcases (by omega : j = 0 ∨ j = 1 ∨ j = 2 ∨ j = 3 ∨ j = 4 ∨ j = 5 ∨ j = 6) with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide)
+  subst hk'
+  rw [ha]
+  decide
+
+prove_correct spotCapitalAKept by
+  velvet_vcgen [spotCapitalAKept] with (expose_names; try finish)
+  have hw : Pure.moduleWordsPrefix "A to Z" "A to Z".length = "AToZ" := by
+    simp (config := { decide := true }) [Pure.moduleWordsPrefix, Pure.capitalOf, JSString.slice, JSString.indexOf, JSString.indexOf.go]
+  simp (config := { decide := true }) [hw, JSString.slice] at ensures_1 ensures_2 ensures_3
+  exact ensures_3

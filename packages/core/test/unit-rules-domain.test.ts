@@ -27,10 +27,10 @@ import {
 // surrogate, so strings with one are checked here against each contract restated in JavaScript. The callers' answers are
 // also compared with the code the rules replaced, on the same strings.
 
-const pieces = ["", "a", "src/", "/", ":", "-", "#L", "L", "1", "27", "test/", "tests", "__tests__/", "test_", "_test", ".test", ".spec", ".", ".ts", "\u{1F600}", "\uD800", "\uDC00", "é", "e\u0301", " "];
+const pieces = ["", "a", "A", "src/", "/", ":", "-", "#L", "L", "0", "1", "27", "test/", "tests", "__tests__/", "test_", "_test", ".test", ".spec", ".", ".ts", "\u{1F600}", "\uD800", "\uDC00", "é", "e\u0301", " "];
 const texts = [...new Set(pieces.flatMap(a => pieces.flatMap(b => pieces.map(c => a + b + c))))];
 const nameTexts = (() => {
-  const parts = ["", "a", "Z", "9", " ", "-", "_", "é", "\u{1F600}", "\uD800", "\uDC00", "ab", "0x"];
+  const parts = ["", "a", "A", "Z", "0", "9", " ", "-", "_", "é", "\u{1F600}", "\uD800", "\uDC00", "ab", "0x"];
   return [...new Set(parts.flatMap(a => parts.flatMap(b => parts.map(c => a + b + c))))];
 })();
 const range = (n: number) => Array.from({ length: n }, (_, i) => i);
