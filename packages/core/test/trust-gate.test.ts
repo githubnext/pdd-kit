@@ -1157,6 +1157,10 @@ test("LemmaScript: each refuted SPOT is proved with its //@ skip off, in a scrat
   const before = gens();
   await whole({}, /line 24 holds `\/\/@ lean-module <name>` other than as a comment line of its own, which lsc reads as the name of the files it writes, so a copy can't be generated without writing over the test file's own generated files or changing what it states$/);
   assert.equal(gens(), before, "lsc gen never runs on a copy whose string would name the files it writes");
+  await writeFile(join(root, "src/clamp.test.ts"), spots.replace("//@ lean-module clampspots", "//@ lean-module .."));
+  await writeFile(join(root, "src/...proof.lean"), "import «...def»\n\ntheorem dots : True := trivial\n");
+  assert.equal((await gate()).ok, true);
+  assert.match(fakeRead.get([...fakeRead.keys()].filter(path => path.endsWith(".check.lean")).at(-1)!)!, /^theorem dots : True := trivial$/m, "a module named .. is lsc's ...proof.lean in the test's folder, never a file above it");
   await writeFile(join(root, "src/clamp.test.ts"), spots);
   assert.equal(await readFile(join(root, "src/clamp.def.lean"), "utf8"), "", "a file lsc says it wrote that isn't the scratch copy's stays");
   assert.deepEqual(await scratchLeft(), [], "whatever went wrong, the scratch files are gone");

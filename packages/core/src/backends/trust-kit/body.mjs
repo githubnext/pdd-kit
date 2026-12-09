@@ -1516,7 +1516,8 @@ async function refuteCheck(options) {
     // The test file's own Lean modules, and the .spec.lean and .proof.lean written for them, are named as lsc names them:
     // after its `//@ lean-module <name>` when it has one (lsc reads the first anywhere in the text), else after the file.
     const own = /\/\/@ lean-module ([A-Za-z0-9_.-]+)/.exec(source.lines.join("\n"))?.[1] ?? basename(file.replace(/\.[cm]?ts$/, ""));
-    const base = join(dirname(file), own);
+    /** One of the test file's own Lean files beside it, as lsc joins its name: `.` and `..` stay names in its folder. */
+    const ownFile = (part) => join(dirname(file), `${own}.${part}.lean`);
     const stem = `${basename(file.replace(/\.[cm]?ts$/, ""))}.pdd-kit-refute-${process.pid}-${randomBytes(6).toString("hex")}`;
     const scratch = join(dir, stem);
     const paths = { ts: `${scratch}.ts`, types: `${scratch}.types.lean`, spec: `${scratch}.spec.lean`, def: `${scratch}.def.lean`, check: `${scratch}.check.lean` };
@@ -1533,7 +1534,7 @@ async function refuteCheck(options) {
             return whole(copy.problem);
         await writeFile(paths.ts, copy.text, { flag: "wx" });
         created.push(paths.ts);
-        const spec = await readFile(`${base}.spec.lean`, "utf8").catch(() => undefined);
+        const spec = await readFile(ownFile("spec"), "utf8").catch(() => undefined);
         if (spec !== undefined) {
             await writeFile(paths.spec, spec.split("\n").map(mapped).join("\n"), { flag: "wx" });
             created.push(paths.spec);
@@ -1563,7 +1564,7 @@ async function refuteCheck(options) {
             if (built.code !== 0 || error !== undefined || other !== undefined || read.malformed)
                 return whole(`the scratch copy's ${part} doesn't build: ${error !== undefined ? `line ${error.line}: ${shown(error.text)}` : other !== undefined ? `Lean reports an error in ${shown(other.file)}: ${shown(other.text)}` : `lake lean exited ${built.code ?? "without starting"}: ${tail(built)}`}`);
         }
-        const proof = (await readFile(`${base}.proof.lean`, "utf8").catch(() => "")).replace(/\r\n/g, "\n").split("\n");
+        const proof = (await readFile(ownFile("proof"), "utf8").catch(() => "")).replace(/\r\n/g, "\n").split("\n");
         const imports = proof.filter(line => /^import\s/.test(line)).map(mapped);
         if (!imports.some(line => line.includes(`«${stem}.def»`)))
             imports.unshift(`import «${stem}.def»`);
