@@ -514,6 +514,39 @@ test("a lock is not taken over from a killed install whose next command started 
 
 test("nor when the command the waiting install read has stopped and its id now runs another process", { skip: process.platform === "linux" ? false : "this reads a process's start from Linux's /proc" }, () => handoff(true));
 
+test("nor while a process the killed install's command started runs on after that command stopped", { skip: process.platform === "win32" ? "Node ends a process's commands, and what they started, with it on Windows" : false }, async t => {
+    const tools = await online(t);
+    const counter = join(tools, "installs");
+    const keep = join(tools, "keep");
+    await writeFile(keep, "");
+    t.after(() => rm(keep, { force: true }));
+    // The install's command starts a process that runs on while `keep` ($2) is there, writing the folder, names it in
+    // `builder` ($3), then waits for it. installScript hands the script WIDGET_COUNTER, WIDGET_OVERLAP and WIDGET_MODE.
+    const script = 'echo x >> "$1"; (while [ -e "$2" ]; do echo . >> building; sleep 0.1; done) > /dev/null 2>&1 & echo $! > "$3"; wait';
+    const builder = join(tools, "builder");
+    const env: NodeJS.ProcessEnv = {
+        ...process.env, PDD_KIT_TOOLS_HOME: tools,
+        WIDGET_INSTALL_TS: pathToFileURL(fileURLToPath(new URL("../src/backends/install.ts", import.meta.url))).href,
+        WIDGET_SCRIPT: script, WIDGET_COUNTER: counter, WIDGET_OVERLAP: keep, WIDGET_MODE: builder, WIDGET_KEEP: "", WIDGET_RELOCATABLE: "false",
+    };
+    delete env.ATOMIC_OFFLINE;
+    const holder = execFile(process.execPath, ["--input-type=module", "-e", installScript], { env });
+    const ended = new Promise(done => holder.on("close", done));
+    const lock = join(tools, "widget", "1.2.3.lock.1");
+    await until(async () => (await readFile(builder, "utf8").catch(() => "")).trim() !== "" && (await readFile(join(lock, "command.json"), "utf8").catch(() => "")).includes("pid"));
+    const command = JSON.parse(await readFile(join(lock, "command.json"), "utf8")) as { pid: number };
+    holder.kill("SIGKILL");
+    await ended;
+    process.kill(command.pid, "SIGKILL");
+    await until(() => !runs(command.pid));
+    const building = Number((await readFile(builder, "utf8")).trim());
+    assert.ok(runs(building), "the process the command started runs on");
+    await assert.rejects(pinnedToolHome(widget(tools, counter, false), AbortSignal.timeout(2_000)), /aborted/, "and the lock is waited for while it does");
+    await rm(keep);
+    await until(() => !runs(building));
+    assert.match(await pinnedToolHome(widget(tools, counter, false), signal()), /1\.2\.3$/, "then taken over");
+});
+
 test("a lock whose install pdd-kit can't tell has stopped is waited for; after an hour a relocatable tool is installed over it, and one that builds in place stops and says to remove it", async t => {
     const tools = await online(t);
     const counter = join(tools, "installs");

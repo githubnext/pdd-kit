@@ -427,7 +427,9 @@ async function lockState(lock: string): Promise<LockState | undefined> {
 /**
  * Whether the install that holds the lock `state` reads is gone, so another may take the lock over: `"gone"`, `"held"`,
  * or `"unknown"` when pdd-kit can't tell. On this machine it is gone once its holder and the command it ran have both
- * stopped: neither id runs, or each one that runs started at another time than the lock says. A lock its holder
+ * stopped: neither id runs, or each one that runs started at another time than the lock says, and no process the
+ * command started runs on in its process group (see `runProcess`; on Windows, Node ends a process's commands, and what
+ * they started, with it). A lock its holder
  * refreshed within lockStaleMs is read by ids alone, and a holder that runs is never taken from, however long ago it
  * refreshed the lock. A gone lock is read again, and is gone only when it still names the same command: a holder that
  * stopped after the lock was read may have started another first. A lock from another machine, one whose processes
@@ -435,6 +437,9 @@ async function lockState(lock: string): Promise<LockState | undefined> {
  */
 async function lockAbandoned(lock: string, state: LockState): Promise<"gone" | "held" | "unknown"> {
   if (state.host !== hostname() || state.holder === undefined || state.command === "unknown") return "unknown";
+  // On Linux and macOS each command runs in a process group of its own, named by its id: a process it started that
+  // runs on after it stopped, such as a build its shell started, keeps that group, and no later process gets its id.
+  if (state.command !== undefined && process.platform !== "win32" && !running(state.command.pid) && running(-state.command.pid)) return "held";
   const named = [state.holder, ...state.command === undefined ? [] : [state.command]];
   const live = named.filter(process => running(process.pid));
   if (live.length > 0) {
