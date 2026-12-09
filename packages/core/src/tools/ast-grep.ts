@@ -7,6 +7,8 @@ import { loadNativeBinding as loadNativeModule } from "@githubnext/pdd-kit-nativ
 import { leavesFolder } from "../leaves-folder.ts";
 import { resolveProjectRoot } from "../project-root.ts";
 import { limitLine, maxSkip, validSkip } from "./ast-grep-paging.ts";
+import { blankedBytes, byteWindow } from "./byte-rules.ts";
+export { compareBytes } from "./byte-rules.ts";
 export const DEFAULT_AST_LIMIT = 50;
 const PARSE_ERROR_DISPLAY_LIMIT = 20;
 const URL_RE = /^[a-z][a-z\d+.-]*:\/\//i;
@@ -109,7 +111,8 @@ export function textOfBytes(text: string | Uint8Array, start: ByteOffset, end?: 
   const bytes = typeof text === "string"
     ? Buffer.from(text, "utf8")
     : Buffer.from(text.buffer, text.byteOffset, text.byteLength);
-  return bytes.subarray(Number(start), end === undefined ? undefined : Number(end)).toString("utf8");
+  const window = byteWindow(bytes.length, Number(start), end === undefined ? bytes.length : Number(end));
+  return bytes.subarray(window.from, window.to).toString("utf8");
 }
 
 /** The offset `count` bytes after `offset`. */
@@ -120,15 +123,10 @@ export const bytesLater = (offset: ByteOffset, count: number) => offset + BigInt
  * byte stays where it was, so offsets the native search gave for `text` hold for the result too.
  */
 export function blankBytes(text: string, ranges: readonly (readonly [ByteOffset, ByteOffset])[]): string {
-  const bytes = Buffer.from(text, "utf8");
-  for (const [start, end] of ranges) {
-    for (let at = Number(start); at < Number(end); at++) if (bytes[at] !== 0x0a && bytes[at] !== 0x0d) bytes[at] = 0x20;
-  }
-  return bytes.toString("utf8");
+  const bytes = [...Buffer.from(text, "utf8")];
+  const blanked = blankedBytes(bytes, ranges.map(([start, end]) => ({ start: Number(start), end: Number(end) })));
+  return Buffer.from(blanked).toString("utf8");
 }
-
-/** How two byte counts order, as a sort's comparator wants: negative, zero or positive. */
-export const compareBytes = (a: bigint, b: bigint): number => a < b ? -1 : a > b ? 1 : 0;
 
 interface NativeAstGrepMatch {
   path: string;

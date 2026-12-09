@@ -45,3 +45,9 @@ lean_lib McpProtocolRules where
 lean_lib AstGrepPaging where
   srcDir := "src/tools"
   roots := #[`«ast-grep-paging.types», `«ast-grep-paging.def», `«ast-grep-paging.proof», `«ast-grep-paging.test.types», `«ast-grep-paging.test.def», `«ast-grep-paging.test.proof»]
+
+-- src/tools/byte-rules.ts and its tests
+lean_lib ByteRules where
+  srcDir := "src/tools"
+  roots := #[`«byte-rules.types», `«byte-rules.def», `«byte-rules.proof», `«byte-rules.test.types», `«byte-rules.test.def»,
+    `«byte-rules.test.proof»]
