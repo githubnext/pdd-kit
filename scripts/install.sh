@@ -10,6 +10,9 @@
 set -euo pipefail
 
 readonly REPO="githubnext/pdd-kit"
+# Every gh command this installer runs speaks to github.com, where $REPO is, whatever host GH_HOST or gh's own
+# configuration names: the sign-in it checks, the release it downloads and the provenance it verifies are one host's.
+export GH_HOST=github.com
 readonly BRANCH="main"
 readonly PACKAGE_NAME="@githubnext/pdd-kit"
 readonly NODE_MIN="24.20.0"
@@ -151,7 +154,7 @@ absolute_command() {
 # with that sign-in.
 GH=""
 gh_signed_in() {
-  GH="$(absolute_command gh)" && "$GH" auth status >/dev/null 2>&1 </dev/null
+  GH="$(absolute_command gh)" && "$GH" auth status --hostname github.com >/dev/null 2>&1 </dev/null
 }
 
 # The checkout this script belongs to, when it runs from one.
@@ -248,7 +251,7 @@ download_release() {
       die "$file has no build provenance from $REPO that gh can verify. Nothing was installed."
     return
   fi
-  provenance_unchecked="$file's build provenance wasn't checked, because $why; it was checked only against its SHA-256 in release $tag's SHA256SUMS. To check its build provenance with gh 2.49 or later, signed in, run gh release download $tag -R $REPO -p $file, then gh attestation verify $file -R $REPO"
+  provenance_unchecked="$file's build provenance wasn't checked, because $why; it was checked only against its SHA-256 in release $tag's SHA256SUMS. To check its build provenance with gh 2.49 or later, signed in to github.com, run: GH_HOST=github.com gh release download $tag -R $REPO -p $file && GH_HOST=github.com gh attestation verify $file -R $REPO"
   warn "$provenance_unchecked"
 }
 

@@ -126,7 +126,7 @@ function Test-GhSignedIn {
   $ErrorActionPreference = 'Continue'
   $Programs.Gh = Find-AbsoluteCommand 'gh'
   if (-not $Programs.Gh) { return $false }
-  $null | & $Programs.Gh auth status *> $null
+  $null | & $Programs.Gh auth status --hostname github.com *> $null
   return $LASTEXITCODE -eq 0
 }
 
@@ -267,7 +267,7 @@ function Get-Release([string] $Tag, [string] $File, [string] $Into) {
     if ($LASTEXITCODE -ne 0) { Fail "$File has no build provenance from $Repo that gh can verify. Nothing was installed." }
     return
   }
-  $Programs.ProvenanceUnchecked = "$File's build provenance wasn't checked, because $why; it was checked only against its SHA-256 in release $Tag's SHA256SUMS. To check its build provenance with gh 2.49 or later, signed in, run gh release download $Tag -R $Repo -p $File, then gh attestation verify $File -R $Repo"
+  $Programs.ProvenanceUnchecked = "$File's build provenance wasn't checked, because $why; it was checked only against its SHA-256 in release $Tag's SHA256SUMS. To check its build provenance with gh 2.49 or later, signed in to github.com, run: `$env:GH_HOST = 'github.com'; gh release download $Tag -R $Repo -p $File; gh attestation verify $File -R $Repo"
   Warn $Programs.ProvenanceUnchecked
 }
 
@@ -568,13 +568,20 @@ function Install-PddKit {
 
 $code = 0
 $message = $null
+# Every gh command this installer runs speaks to github.com, where $Repo is, whatever host GH_HOST or gh's own
+# configuration names: the sign-in it checks, the release it downloads and the provenance it verifies are one host's.
+# Run as a script block, the installer shares the person's session, so GH_HOST is put back as it was.
+$ghHostBefore = $env:GH_HOST
 try {
+  $env:GH_HOST = 'github.com'
   if ($Minimal -and $AgentList) { Fail '-Minimal sets up no agent, so it takes no -Agents.' 2 }
   if ($Version -and $Version -cnotmatch $ReleaseTag) { Fail '-Version takes a release tag, such as v0.2.0.' 2 }
   $code = Install-PddKit | Select-Object -Last 1
 } catch [InstallStop] {
   $message = "error: $($_.Exception.Message)"
   $code = $_.Exception.Code
+} finally {
+  $env:GH_HOST = $ghHostBefore
 }
 # Run as a file, the installer prints why it stopped and exits with its code.
 if ($PSCommandPath) {

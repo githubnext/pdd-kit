@@ -39,9 +39,10 @@ esac`;
 /**
  * gh, signed in unless $GH_SIGNED_OUT: the latest release is $LATEST, release files come from $RELEASES/<tag>, a clone
  * copies $CHECKOUT. With $GH_OLD it has no gh attestation, as a gh before 2.49. With $GH_STATUS_FAILS it holds a sign-in
- * that gh auth status can't confirm, as when GitHub can't be reached.
+ * that gh auth status can't confirm, as when GitHub can't be reached. It refuses to run for any host but github.com.
  */
 const fakeGh = `
+[ "$GH_HOST" = github.com ] || { echo "gh ran for GH_HOST=$GH_HOST" >> "$CALLS"; exit 3; }
 case "$1 $2" in
   "auth status") [ -z "$GH_SIGNED_OUT" ] && [ -z "$GH_STATUS_FAILS" ] || exit 1 ;;
   "auth token") [ -z "$GH_SIGNED_OUT" ] || exit 1; echo fake-token ;;
@@ -275,7 +276,7 @@ test("without a gh that can check build provenance it installs the release, and 
   for (const [name, w, extra, why] of cases) {
     const { status, out } = w.inOrder([], extra);
     assert.equal(status, 0, `${name}: ${out}`);
-    const warning = `warning: pdd-kit-0.3.0-linux-x64.tar.gz's build provenance wasn't checked, because ${why}; it was checked only against its SHA-256 in release v0.3.0's SHA256SUMS. To check its build provenance with gh 2.49 or later, signed in, run gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-linux-x64.tar.gz, then gh attestation verify pdd-kit-0.3.0-linux-x64.tar.gz -R githubnext/pdd-kit`;
+    const warning = `warning: pdd-kit-0.3.0-linux-x64.tar.gz's build provenance wasn't checked, because ${why}; it was checked only against its SHA-256 in release v0.3.0's SHA256SUMS. To check its build provenance with gh 2.49 or later, signed in to github.com, run: GH_HOST=github.com gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-linux-x64.tar.gz && GH_HOST=github.com gh attestation verify pdd-kit-0.3.0-linux-x64.tar.gz -R githubnext/pdd-kit`;
     assert.equal(out.split(warning).length - 1, 2, `${name}: the warning is said twice:\n${out}`);
     assert.ok(out.trimEnd().endsWith(warning), `${name}: the warning is said last:\n${out}`);
     assert.ok(!w.calls().some(call => /^gh attestation verify .*\.tar\.gz /.test(call)), `${name}: ${w.calls().join("\n")}`);
@@ -294,6 +295,15 @@ test("a gh that holds a sign-in gh auth status can't confirm still checks build 
   assert.equal(status, 1);
   assert.match(out, /has no build provenance from githubnext\/pdd-kit that gh can verify/);
   assert.ok(!existsSync(refused.app));
+});
+
+test("every gh command speaks to github.com, whatever host GH_HOST names", { skip }, () => {
+  const w = world();
+  const { status, out } = w.inOrder([], { GH_HOST: "elsewhere.example" });
+  assert.equal(status, 0, out);
+  assert.doesNotMatch(out, /build provenance wasn't checked/);
+  assert.ok(!w.calls().some(call => call.startsWith("gh ran for GH_HOST=")), w.calls().join("\n"));
+  assert.ok(w.calls().some(call => /^gh attestation verify .*\/pdd-kit-0\.3\.0-linux-x64\.tar\.gz -R githubnext\/pdd-kit$/.test(call)), w.calls().join("\n"));
 });
 
 test("refuses a release file gh can't verify the build provenance of", { skip }, () => {
