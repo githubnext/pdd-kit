@@ -269,7 +269,9 @@ Before you start, open an issue, as [Contributing](../../CONTRIBUTING.md#before-
 
    `release-version.mjs` prints the version, such as `version=0.1.0-alpha.3`. `npm run typecheck` prints no errors, and `npm test` ends with `fail 0`.
 
-   Then try the integration in the agent. Commit your changes first: some agents copy a local marketplace from the folder's last commit, as Droid does. In the checkout, run `./scripts/install.sh --agents ID`, where `ID` is the new `id`. That installs the `pdd-kit` command for the checkout, which the launcher needs, and runs setup for the agent. Then run the entry's `check` command. This run changes the agent's real settings. To remove the trial install, use the commands in the user guide's Remove section.
+   Then try the integration in the agent. Commit your changes first: some agents copy a local marketplace from the folder's last commit, as Droid does. In the checkout, run `./scripts/install.sh --agents ID`, where `ID` is the new `id`. That installs the `pdd-kit` command for the checkout, which the launcher needs, and runs setup for the agent. Then run the entry's `check` command.
+
+   This run changes the agent's real settings. To remove the trial install, use the commands in the user guide's Remove section.
 
    Setup adds PDD Kit's folder, here your checkout, as a local marketplace. It never adds the GitHub repository. The installers pass `--agents` to setup, which checks the names, so they need no change. To try the install from GitHub before the change is on `main`, follow the agent's own docs for a marketplace from another branch.
 
