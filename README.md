@@ -94,7 +94,7 @@ On Windows, run in PowerShell:
 irm https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.ps1 | iex
 ```
 
-The installer prints each step, then one row for each agent: `installed`, `not found`, or `failed` and why. With only Claude Code on Linux, the output ends like this:
+The installer prints each step, then one row for each agent: `installed`, `not found`, or `failed` and why. With `--agents claude` on Linux, the output ends like this:
 
 ```text
 Agent        Result     Check
@@ -109,7 +109,7 @@ PDD Kit is installed in /home/you/.pdd-kit/app; the pdd-kit command is /home/you
 To remove PDD Kit, run: pdd-kit uninstall
 ```
 
-Do what the `What's left` lines say. Then run the command in each agent's `Check` column. For Claude Code, `claude plugin details pdd-kit@pdd-kit` lists the PDD Kit skills and the `pdd-kit` and `pldb` MCP servers. To check inside any agent, start it in a project and ask `Use ast_grep to list every function in src/.` The answer lists each function with its file and line.
+Do what the `What's left` lines say. Then run the command in each agent's `Check` column. For Claude Code, `claude plugin details pdd-kit@pdd-kit` lists the PDD Kit skills and the `pdd-kit` and `pldb` MCP servers. To check inside any agent, start it in a project and ask `Use ast_grep to list every function in FOLDER.` Replace `FOLDER` with the full path of a folder in the project. The answer lists each function with its file and line.
 
 For the checks of each agent, see [Verify your install](docs/reference/verifying-your-install.md). For every step and option, see [Install PDD Kit](docs/getting-started/installation.md).
 
@@ -212,12 +212,12 @@ On the plan path, you see these steps in your agent:
 
 1. **Questions.** The agent reads your code, tests and history. In the chat, it asks only what they do not settle, with choices.
 1. **The spec.** It writes the spec and SPOTs in your project, most often on your own code and tests. Two reviewers check them.
-1. **The plan.** It writes the plan in `.pdd-kit/plans/SLUG/` in your project. `SLUG` is the folder name that the agent chooses and reports. Then it asks you to review the plan. Read `plan.md`, and tell the agent what to change. To approve the plan, reply `Prove the plan.`
+1. **The plan.** It writes the plan in `.pdd-kit/plans/SLUG/` in your project. `SLUG` is the folder name that the agent chooses and reports. Then it asks you to review the plan. Read `plan.md`, and tell the agent what to change. When the plan is `ready to prove`, reply `Prove the plan.` to approve it.
 1. **The proof.** The first time a proof backend is needed, PDD Kit installs its proof tool in `~/.pdd-kit/tools`, which needs network access. Then it proves the code, and the adversaries try to break the proof.
 1. **CI.** `pdd-ship` edits your build and CI files to run the proof, with no separate question. It pushes nothing unless you ask. To skip this step, ask for a proof only.
 1. **The report.** The agent's last reply starts with the outcome: pass; blocked, with the blocker; or fail, with what is still open. Then it lists what is proved, tested and trusted, with each command that it ran and the exit code. Only a pass is a proof.
 
-The agent sets the first line of `decisions.md` in the plan folder. `Status: ready to prove` means that the plan check passed and both reviewers approved the spec. With `Status: draft`, PDD Kit proves the plan only when you ask for that plan, and the report says that the plan was not approved.
+The agent sets the first line of `decisions.md` in the plan folder, and your reply does not change it. `Status: ready to prove` means that the plan check passed and both reviewers approved the spec. With `Status: draft`, PDD Kit proves the plan only when you ask for that plan, and the report says that the plan was not approved.
 
 ### Commands
 
@@ -237,7 +237,7 @@ The following table shows what to do when the installer or setup prints a proble
 
 | The output says | Do this |
 | --- | --- |
-| `ast_grep is unavailable until PDD Kit's native module builds` | Install [Rust](https://rustup.rs) and a C compiler, which the [native module](docs/reference/glossary.md#native-module) needs. Then run the installer again. To check, run `pdd-kit setup --dry-run`. Its last line is then `ast_grep: PDD Kit's native module loads.` For other causes, see [Fix a missing native module](packages/core/docs/ast-grep.md#fix-a-missing-native-module). |
+| `ast_grep is unavailable until PDD Kit's native module builds` | Install [Rust](https://rustup.rs) and a C compiler, which the [native module](docs/reference/glossary.md#native-module) needs. Then run the installer again. To check, run `pdd-kit setup --dry-run`. Its last line is then `ast_grep: PDD Kit's native module loads.` For other causes, see [Structural source search](packages/core/docs/ast-grep.md). |
 | `… is not on PATH, and agents need pdd-kit there` | Run the command that the installer prints after this line, then open a new terminal. |
 | `not found: no claude in an absolute PATH folder`, or another agent | Install the agent, or put its command on your `PATH`. Then run `pdd-kit setup`. |
 | `failed:` and a reason, in an agent's row | Fix what the reason says, then run `pdd-kit setup` again. |
