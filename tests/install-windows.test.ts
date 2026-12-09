@@ -29,6 +29,8 @@ if (name === "gh" && args[0] === "api") {
   if (!process.env.LATEST) { console.log('{"message":"Not Found","status":"404"}'); process.exit(1); }
   console.log(process.env.LATEST);
 }
+// With GH_OLD set, gh has no attestation command, as a gh before 2.49.
+if (name === "gh" && args[0] === "attestation" && process.env.GH_OLD) process.exit(1);
 if (name === "gh" && args[0] === "release" && args[1] === "download") {
   const into = args[args.indexOf("-D") + 1];
   args.forEach((arg, at) => { if (arg === "-p") copyFileSync(join(process.env.RELEASES, args[2], args[at + 1]), join(into, args[at + 1])); });
@@ -241,6 +243,18 @@ for (const shell of ["powershell.exe", "pwsh.exe"]) {
     assert.ok(!existsSync(w.app));
   });
 }
+
+test("with a gh too old to check build provenance it installs the release, and says twice that the provenance wasn't checked, and how to check it", { skip }, () => {
+  const w = world();
+  const { status, out } = w.ps1([], { GH_OLD: "1" });
+  assert.equal(status, 0, out);
+  // PowerShell may wrap a warning at the console's width, so whitespace doesn't count.
+  const squeezed = (text: string) => text.replace(/\s+/g, "");
+  const warning = squeezed("pdd-kit-0.3.0-win32-x64.zip's build provenance wasn't checked, because this gh can't check it (gh attestation needs gh 2.49 or later); it was checked only against its SHA-256 in release v0.3.0's SHA256SUMS. To check its build provenance with gh 2.49 or later, signed in, run gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-win32-x64.zip, then gh attestation verify pdd-kit-0.3.0-win32-x64.zip -R githubnext/pdd-kit");
+  assert.equal(squeezed(out).split(warning).length - 1, 2, out);
+  assert.ok(!w.calls().some(call => /^gh attestation verify .*\.zip /.test(call)), w.calls().join("\n"));
+  assert.equal(w.pddKit(w.root, nodePath(), "--version"), "pdd-kit 0.3.0 --version");
+});
 
 test("refuses a release file whose SHA-256 doesn't match SHA256SUMS, and keeps the installed PDD Kit", { skip }, () => {
   const w = world();

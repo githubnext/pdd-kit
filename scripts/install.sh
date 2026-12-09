@@ -22,6 +22,8 @@ readonly MANAGED_APP="$HOME/.pdd-kit/app"
 readonly RELEASE_MARK=".pdd-kit-installer"
 readonly AST_GREP_MISSING="ast_grep is unavailable until PDD Kit's native module builds. It needs Rust (https://rustup.rs) and a C compiler; install them, then run this again."
 ast_grep_missing=0
+# Set by download_release when it couldn't check a release file's build provenance: the warning, said again last.
+provenance_unchecked=""
 readonly CLONE_MARK=".git/pdd-kit-installer"
 
 usage() {
@@ -213,10 +215,11 @@ release_tag() {
 }
 
 # Downloads release $1's file $2 and SHA256SUMS into folder $3, checks the file against its sum, and checks its build
-# provenance with gh when gh is signed in.
+# provenance with gh when gh is signed in and can. When it can't, it says so, why, and how to check by hand.
 download_release() {
-  local tag="$1" file="$2" into="$3"
+  local tag="$1" file="$2" into="$3" signed_in=0
   if gh_signed_in; then
+    signed_in=1
     "$GH" release download "$tag" -R "$REPO" -p "$file" -p SHA256SUMS -D "$into" --clobber </dev/null ||
       die "Could not download $file from release $tag of $REPO."
   else
@@ -230,14 +233,19 @@ download_release() {
   actual="$(sha256_of "$into/$file")"
   [ -n "$expected" ] || die "Release $tag's SHA256SUMS lists no $file."
   [ "$expected" = "$actual" ] || die "$file does not match its SHA-256 in release $tag's SHA256SUMS. Nothing was installed."
-  if [ -z "$GH" ]; then
-    return
-  elif "$GH" attestation verify --help >/dev/null 2>&1 </dev/null; then
+  local why
+  if [ "$signed_in" = 0 ]; then
+    # gh attestation verify asks GitHub's API for the attestations, which it does only signed in.
+    if [ -z "$GH" ]; then why="gh, the GitHub CLI, isn't on PATH"; else why="gh isn't signed in"; fi
+  elif ! "$GH" attestation verify --help >/dev/null 2>&1 </dev/null; then
+    why="this gh can't check it (gh attestation needs gh 2.49 or later)"
+  else
     "$GH" attestation verify "$into/$file" -R "$REPO" >/dev/null </dev/null ||
       die "$file has no build provenance from $REPO that gh can verify. Nothing was installed."
-  else
-    warn "this gh can't check build provenance (gh attestation needs gh 2.49 or later); $file was checked against its SHA-256 only."
+    return
   fi
+  provenance_unchecked="$file's build provenance wasn't checked, because $why; it was checked only against its SHA-256 in release $tag's SHA256SUMS. To check its build provenance with gh 2.49 or later, signed in, run gh release download $tag -R $REPO -p $file, then gh attestation verify $file -R $REPO"
+  warn "$provenance_unchecked"
 }
 
 # Stops unless ~/.pdd-kit, which holds the installer's copy, is a folder or not there yet: never a link to a folder
@@ -458,6 +466,7 @@ main() {
   say "To remove PDD Kit, run: pdd-kit uninstall"
   # Said again last, where a person looks once the output stops.
   [ "$ast_grep_missing" = 0 ] || warn "$AST_GREP_MISSING"
+  [ -z "$provenance_unchecked" ] || warn "$provenance_unchecked"
   return "$setup_status"
 }
 

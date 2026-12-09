@@ -104,10 +104,11 @@ function Find-AbsoluteCommand([string] $Name) {
   return $null
 }
 
-# The node.exe and the gh the installer runs, which Assert-Node and Test-GhSignedIn find, and whether the native module
-# that ast_grep uses failed to build. The functions change this one table, never a variable of their own: run as a script block (& ([scriptblock]::Create(...))), a function's $script:
+# The node.exe and the gh the installer runs, which Assert-Node and Test-GhSignedIn find, whether the native module
+# that ast_grep uses failed to build, and the warning that Get-Release couldn't check a release file's build
+# provenance. The functions change this one table, never a variable of their own: run as a script block (& ([scriptblock]::Create(...))), a function's $script:
 # scope is the caller's, not the installer's.
-$Programs = @{ Node = $null; Gh = $null; AstGrepMissing = $false }
+$Programs = @{ Node = $null; Gh = $null; AstGrepMissing = $false; ProvenanceUnchecked = $null }
 $AstGrepMissing = "ast_grep is unavailable until PDD Kit's native module builds. It needs Rust (https://rustup.rs) and the Visual Studio C++ build tools; install them, then run this again."
 
 function Assert-Node {
@@ -221,10 +222,11 @@ function Get-Sha256([string] $Path) {
 }
 
 # Downloads release $Tag's file $File and SHA256SUMS into $Into, checks the file against its sum, and checks its build
-# provenance with gh when gh is signed in.
+# provenance with gh when gh is signed in and can. When it can't, it says so, why, and how to check by hand.
 function Get-Release([string] $Tag, [string] $File, [string] $Into) {
   $ErrorActionPreference = 'Continue'
-  if (Test-GhSignedIn) {
+  $signedIn = Test-GhSignedIn
+  if ($signedIn) {
     $null | & $Programs.Gh release download $Tag -R $Repo -p $File -p SHA256SUMS -D $Into --clobber | Out-Host
     if ($LASTEXITCODE -ne 0) { Fail "Could not download $File from release $Tag of $Repo." }
   } else {
@@ -244,14 +246,21 @@ function Get-Release([string] $Tag, [string] $File, [string] $Into) {
   if (-not $expected) { Fail "Release $Tag's SHA256SUMS lists no $File." }
   $actual = Get-Sha256 (Join-Path $Into $File)
   if ($expected -ne $actual) { Fail "$File does not match its SHA-256 in release $Tag's SHA256SUMS. Nothing was installed." }
-  if (-not $Programs.Gh) { return }
-  $null | & $Programs.Gh attestation verify --help *> $null
-  if ($LASTEXITCODE -ne 0) {
-    Warn "this gh can't check build provenance (gh attestation needs gh 2.49 or later); $File was checked against its SHA-256 only."
-    return
+  if (-not $signedIn) {
+    # gh attestation verify asks GitHub's API for the attestations, which it does only signed in.
+    $why = if ($Programs.Gh) { "gh isn't signed in" } else { "gh, the GitHub CLI, isn't on PATH" }
+  } else {
+    $null | & $Programs.Gh attestation verify --help *> $null
+    if ($LASTEXITCODE -ne 0) {
+      $why = "this gh can't check it (gh attestation needs gh 2.49 or later)"
+    } else {
+      $null | & $Programs.Gh attestation verify (Join-Path $Into $File) -R $Repo *> $null
+      if ($LASTEXITCODE -ne 0) { Fail "$File has no build provenance from $Repo that gh can verify. Nothing was installed." }
+      return
+    }
   }
-  $null | & $Programs.Gh attestation verify (Join-Path $Into $File) -R $Repo *> $null
-  if ($LASTEXITCODE -ne 0) { Fail "$File has no build provenance from $Repo that gh can verify. Nothing was installed." }
+  $Programs.ProvenanceUnchecked = "$File's build provenance wasn't checked, because $why; it was checked only against its SHA-256 in release $Tag's SHA256SUMS. To check its build provenance with gh 2.49 or later, signed in, run gh release download $Tag -R $Repo -p $File, then gh attestation verify $File -R $Repo"
+  Warn $Programs.ProvenanceUnchecked
 }
 
 # Runs installed-copy.ts of the PDD Kit in $From on the copy $Copy. `record` lists everything in a copy this installer
@@ -545,6 +554,7 @@ function Install-PddKit {
   Say 'To remove PDD Kit, run: pdd-kit uninstall'
   # Said again last, where a person looks once the output stops.
   if ($Programs.AstGrepMissing) { Warn $AstGrepMissing }
+  if ($Programs.ProvenanceUnchecked) { Warn $Programs.ProvenanceUnchecked }
   return $setupCode
 }
 

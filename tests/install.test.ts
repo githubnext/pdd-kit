@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
@@ -36,9 +36,13 @@ case " $* " in
   *" ensure "*) [ -z "$NATIVE_FAILS" ] || exit 1 ;;
 esac`;
 
-/** gh, signed in: the latest release is $LATEST, release files come from $RELEASES/<tag>, a clone copies $CHECKOUT. */
+/**
+ * gh, signed in unless $GH_SIGNED_OUT: the latest release is $LATEST, release files come from $RELEASES/<tag>, a clone
+ * copies $CHECKOUT. With $GH_OLD it has no gh attestation, as a gh before 2.49.
+ */
 const fakeGh = `
 case "$1 $2" in
+  "auth status") [ -z "$GH_SIGNED_OUT" ] || exit 1 ;;
   "api repos/githubnext/pdd-kit/releases/latest")
     [ -n "$LATEST" ] || { echo '{"message":"Not Found","documentation_url":"https://docs.github.com/rest","status":"404"}'; exit 1; }
     echo "$LATEST" ;;
@@ -46,8 +50,18 @@ case "$1 $2" in
     tag="$3"; shift 3; into=""; files=""
     while [ $# -gt 0 ]; do case "$1" in -p) files="$files $2"; shift 2 ;; -D) into="$2"; shift 2 ;; *) shift ;; esac; done
     for file in $files; do cp "$RELEASES/$tag/$file" "$into/" || exit 1; done ;;
-  "attestation verify") [ "$3" = --help ] || [ -z "$ATTESTATION_FAILS" ] || exit 1 ;;
+  "attestation verify") if [ "$3" = --help ]; then [ -z "$GH_OLD" ] || exit 1; else [ -z "$ATTESTATION_FAILS" ] || exit 1; fi ;;
   "repo clone") [ -z "$CLONE_FAILS" ] || exit 1; cp -R "$CHECKOUT" "$4" && mkdir -p "$4/.git" && echo "ref: refs/heads/main" > "$4/.git/HEAD" ;;
+esac`;
+
+/** curl, as the installer runs it without a signed-in gh: GitHub's API names the latest release, $LATEST, and release files come from $RELEASES/<tag>. */
+const fakeCurl = `
+out=""; url=""
+while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; --retry) shift 2 ;; -*) shift ;; *) url="$1"; shift ;; esac; done
+case "$url" in
+  https://api.github.com/repos/githubnext/pdd-kit/releases/latest) [ -n "$LATEST" ] || exit 22; printf '  "tag_name": "%s",\\n' "$LATEST" ;;
+  https://github.com/githubnext/pdd-kit/releases/download/*) cp "$RELEASES/\${url#https://github.com/githubnext/pdd-kit/releases/download/}" "$out" || exit 22 ;;
+  *) exit 22 ;;
 esac`;
 
 /** A PDD Kit whose command records its version and arguments. */
@@ -71,9 +85,10 @@ const sha256 = (file: string) => createHash("sha256").update(readFileSync(file))
 let worlds = 0;
 /**
  * A temporary HOME, a checkout, releases v0.2.0 and v0.3.0 for linux-x64, linux-x64-musl and linux-arm64-musl, and the
- * fakes on a PATH with no real agent.
+ * fakes on a PATH with no real agent. With `gh: false` no gh is on the PATH at all: the system's folders are links to
+ * each of their programs but gh.
  */
-function world() {
+function world({ gh = true } = {}) {
   const root = join(scratch, `world-${worlds++}`);
   // A home whose path has a space and letters outside ASCII.
   const home = join(root, "home Ñ é");
@@ -92,7 +107,20 @@ function world() {
     writeFileSync(join(tag, "SHA256SUMS"), files.map(file => `${sha256(join(tag, file))}  ${file}\n`).join(""));
   }
   fakeCommand(bin, "npm", fakeNpm);
-  fakeCommand(bin, "gh", fakeGh);
+  if (gh) fakeCommand(bin, "gh", fakeGh);
+  fakeCommand(bin, "curl", fakeCurl);
+  let system = "/usr/bin:/bin";
+  if (!gh) {
+    system = join(root, "system");
+    mkdirSync(system);
+    const linked = new Set(["gh"]);
+    for (const folder of ["/usr/bin", "/bin"]) {
+      for (const name of readdirSync(folder)) {
+        if (!linked.has(name)) symlinkSync(join(folder, name), join(system, name));
+        linked.add(name);
+      }
+    }
+  }
   fakeCommand(bin, "git", `case "$*" in *"remote get-url origin") echo https://github.com/githubnext/pdd-kit.git ;; esac`);
   fakeCommand(bin, "uname", `case "$1" in -s) echo "\${FAKE_OS:-Linux}" ;; -m) echo "\${FAKE_ARCH:-x86_64}" ;; esac`);
   // musl's ldd prints its version on stderr and exits 1, as Alpine's does.
@@ -100,7 +128,7 @@ function world() {
   const calls = join(root, "calls.log");
   const env = (extra: Record<string, string> = {}) => ({
     HOME: home,
-    PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`,
+    PATH: `${bin}:${dirname(process.execPath)}:${system}`,
     CALLS: calls,
     RELEASES: releases,
     CHECKOUT: checkout,
@@ -234,6 +262,23 @@ test("refuses a release file whose SHA-256 doesn't match SHA256SUMS, and keeps t
   assert.match(out, /does not match its SHA-256/);
   assert.equal(pddKit(w, "--version"), "pdd-kit 0.2.0 --version");
   assert.deepEqual(readdir(dirname(w.app)).filter(name => name.startsWith("app.")), []);
+});
+
+test("without a gh that can check build provenance it installs the release, and says at once and again last that the provenance wasn't checked, and how to check it", { skip }, () => {
+  const cases: [string, World, Record<string, string>, string][] = [
+    ["no gh", world({ gh: false }), {}, "gh, the GitHub CLI, isn't on PATH"],
+    ["gh not signed in", world(), { GH_SIGNED_OUT: "1" }, "gh isn't signed in"],
+    ["an old gh", world(), { GH_OLD: "1" }, "this gh can't check it (gh attestation needs gh 2.49 or later)"],
+  ];
+  for (const [name, w, extra, why] of cases) {
+    const { status, out } = w.inOrder([], extra);
+    assert.equal(status, 0, `${name}: ${out}`);
+    const warning = `warning: pdd-kit-0.3.0-linux-x64.tar.gz's build provenance wasn't checked, because ${why}; it was checked only against its SHA-256 in release v0.3.0's SHA256SUMS. To check its build provenance with gh 2.49 or later, signed in, run gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-linux-x64.tar.gz, then gh attestation verify pdd-kit-0.3.0-linux-x64.tar.gz -R githubnext/pdd-kit`;
+    assert.equal(out.split(warning).length - 1, 2, `${name}: the warning is said twice:\n${out}`);
+    assert.ok(out.trimEnd().endsWith(warning), `${name}: the warning is said last:\n${out}`);
+    assert.ok(!w.calls().some(call => /^gh attestation verify .*\.tar\.gz /.test(call)), `${name}: ${w.calls().join("\n")}`);
+    assert.equal(pddKit(w, "--version"), "pdd-kit 0.3.0 --version");
+  }
 });
 
 test("refuses a release file gh can't verify the build provenance of", { skip }, () => {
