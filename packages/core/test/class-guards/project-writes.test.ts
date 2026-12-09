@@ -53,9 +53,11 @@ function valueOf(expression: Node): Node {
 /**
  * The folder an expression's path starts from: what `join`, a one-argument `resolve`, `normalize` or `realpath`, or a
  * template's first part wraps, and what a local `const` arrow function returns. Not `dirname`, which leaves the folder,
- * nor a `resolve` of several, whose later absolute argument would replace it.
+ * nor a `resolve` of several, whose later absolute argument would replace it. `below` says whether every part added to
+ * the folder on the way stays inside it (see staysBelow).
  */
-function pathRoot(expression: Node, depth = 0): Node {
+function pathRoot(expression: Node, depth = 0): { root: Node; below: boolean } {
+  let below = true;
   for (let at = expression; ;) {
     if (Node.isAwaitExpression(at) || Node.isParenthesizedExpression(at) || Node.isNonNullExpression(at) || Node.isAsExpression(at) || Node.isSatisfiesExpression(at)) {
       at = at.getExpression();
@@ -64,19 +66,58 @@ function pathRoot(expression: Node, depth = 0): Node {
     if (Node.isCallExpression(at)) {
       const callee = at.getExpression().getText();
       const [first, ...rest] = at.getArguments();
-      if (first && (/(^|\.)join$/.test(callee) || (/(^|\.)(resolve|normalize|realpath|realpathSync)$/.test(callee) && rest.length === 0))) {
+      if (first && /(^|\.)join$/.test(callee)) {
+        below &&= rest.every(staysBelow);
+        at = first;
+        continue;
+      }
+      if (first && /(^|\.)(resolve|normalize|realpath|realpathSync)$/.test(callee) && rest.length === 0) {
         at = first;
         continue;
       }
       const helper = valueOf(at.getExpression());
-      if (depth < 4 && Node.isArrowFunction(helper) && !Node.isBlock(helper.getBody())) return pathRoot(helper.getBody(), depth + 1);
+      if (depth < 4 && Node.isArrowFunction(helper) && !Node.isBlock(helper.getBody())) {
+        const inner = pathRoot(helper.getBody(), depth + 1);
+        return { root: inner.root, below: below && inner.below };
+      }
     }
     if (Node.isTemplateExpression(at) && at.getHead().getLiteralText() === "") {
-      at = at.getTemplateSpans()[0]!.getExpression();
+      const [first, ...spans] = at.getTemplateSpans();
+      // What follows the folder starts a name inside it: `${folder}/a`, never `${folder}.partial`, a sibling.
+      const rest = textOf([first!.getLiteral().getLiteralText(), ...spans.flatMap(span => [span.getExpression(), span.getLiteral().getLiteralText()])]);
+      below &&= rest !== undefined && (rest === "" || /^[\\/]/.test(rest)) && !climbs(rest);
+      at = first!.getExpression();
       continue;
     }
-    return at;
+    return { root: at, below };
   }
+}
+
+/** Whether a path's text has a `..` part, which climbs out of the folder before it. */
+const climbs = (text: string) => text.split(/[\\/]/).includes("..");
+
+/** The text of a template's pieces, each substitution a number (written as 0, which can't make `..`); undefined when one isn't. */
+function textOf(pieces: readonly (string | Node)[]): string | undefined {
+  let text = "";
+  for (const piece of pieces) {
+    if (typeof piece === "string") text += piece;
+    else if (piece.getType().isNumber() || piece.getType().isNumberLiteral()) text += "0";
+    else return undefined;
+  }
+  return text;
+}
+
+/**
+ * Whether a part joined onto a folder keeps the path inside it: text, or a template of text and numbers, with no `..`
+ * part. A name only known when pdd-kit runs could hold `..`, so a path with one isn't counted inside.
+ */
+function staysBelow(part: Node): boolean {
+  const value = valueOf(part);
+  if (Node.isStringLiteral(value) || Node.isNoSubstitutionTemplateLiteral(value)) return !climbs(value.getLiteralValue());
+  if (Node.isNumericLiteral(value)) return true;
+  if (!Node.isTemplateExpression(value)) return false;
+  const text = textOf([value.getHead().getLiteralText(), ...value.getTemplateSpans().flatMap(span => [span.getExpression(), span.getLiteral().getLiteralText()])]);
+  return text !== undefined && !climbs(text);
 }
 
 const isMkdtemp = (node: Node) => Node.isCallExpression(node) && /(^|\.)mkdtemp(Disposable)?(Sync)?$/.test(node.getExpression().getText());
@@ -84,11 +125,12 @@ const isMkdtemp = (node: Node) => Node.isCallExpression(node) && /(^|\.)mkdtemp(
 const isTmpdir = (node: Node) => Node.isCallExpression(node) && node.getArguments().length === 0 && /(^|\.)tmpdir$/.test(node.getExpression().getText());
 
 /**
- * Whether a path is under a private folder `mkdtemp` made: the path is that folder, or one a const holding it names. A
- * part joined on with `..` could leave it; scratch paths are named by pdd-kit, and the link-swap tests cover the rest.
+ * Whether a path is inside a private folder `mkdtemp` made: that folder, or one a const holding it names, with every part
+ * added on the way staying inside it.
  */
 function underPrivateFolder(expression: Node, depth = 0): boolean {
-  const root = pathRoot(expression);
+  const { root, below } = pathRoot(expression);
+  if (!below) return false;
   if (isMkdtemp(root)) return true;
   if (depth > 6 || !Node.isIdentifier(root)) return false;
   const value = valueOf(root);
@@ -97,9 +139,12 @@ function underPrivateFolder(expression: Node, depth = 0): boolean {
 
 /** Whether a `mkdtemp` prefix is in the shared temporary folder, as `tmpdir()`, or as `$TMPDIR || tmpdir()`. */
 function inTemporaryFolder(prefix: Node): boolean {
-  const root = pathRoot(prefix);
+  const { root, below } = pathRoot(prefix);
+  if (!below) return false;
   if (isTmpdir(root)) return true;
-  return Node.isBinaryExpression(root) && root.getOperatorToken().getKind() === ts.SyntaxKind.BarBarToken && isTmpdir(pathRoot(root.getRight()));
+  if (!Node.isBinaryExpression(root) || root.getOperatorToken().getKind() !== ts.SyntaxKind.BarBarToken) return false;
+  const fallback = pathRoot(root.getRight());
+  return fallback.below && isTmpdir(fallback.root);
 }
 
 /** PW-1: a change to the file system names its path through a folder handle, unless the path is in a private temporary folder. */
@@ -187,7 +232,7 @@ test(`class guard ${nativeWrites.id}: ${nativeWrites.why}`, t => {
  */
 const kinds = [
   "door: ", "scratch: ", "tools home: ", "user state: ", "work folder the person named: ", "output the person named: ",
-  "image build: ", "pdd-kit's own build: ", "message text: ", "reads the name only: ", "to migrate: ",
+  "image build: ", "pool host: ", "pdd-kit's own build: ", "message text: ", "reads the name only: ", "to migrate: ",
 ];
 
 test("each project-writes allowlist entry says which kind of folder it changes, so the ones to migrate are the backlog", t => {
@@ -199,39 +244,44 @@ test("each project-writes allowlist entry says which kind of folder it changes, 
   t.diagnostic(`to migrate: ${backlog.reduce((sum, entry) => sum + entry.count, 0)} hit(s) in ${backlog.length} place(s)`);
 });
 
-test("PW-1 finds changes by a path into folders pdd-kit doesn't own, however fs was imported, and not those in a mkdtemp folder", () => {
-  plantedViolation(rawWrites, {
+test("PW-1 finds changes by a path into folders pdd-kit doesn't own, however fs was reached, and not those inside a mkdtemp folder", () => {
+  const hits = plantedViolation(rawWrites, {
     "src/project.ts": [
       'import { mkdir, mkdtemp, open, rename, writeFile as write } from "node:fs/promises";',
       'import * as fs from "node:fs";',
-      'import { constants } from "node:fs";',
+      'import { constants, promises as fsp } from "node:fs";',
       'import { join } from "node:path";',
       "export async function save(project: string) {",
       '  await write(join(project, "plan.md"), "text");',
       "  await mkdir(project, { recursive: true });",
       '  const file = await open(join(project, "x"), "w");',
-      '  await file.writeFile("handle writes are the handle\'s");',
+      '  await file.writeFile("a handle writes where it was opened");',
       '  fs.renameSync(join(project, "a"), join(project, "b"));',
       '  await mkdtemp(join(project, ".staging-"));',
       "  const flags = constants.O_WRONLY | constants.O_CREAT;",
       '  await open(join(project, "y"), flags);',
+      '  await fs.promises.writeFile(join(project, "p"), "x");',
+      '  await fsp.appendFile(join(project, "q"), "x");',
+      '  const { rm } = await import("node:fs/promises");',
+      '  await rm(join(project, "old"), { force: true });',
       "}",
       "export async function reads(project: string) {",
       '  await open(join(project, "r"));',
       '  await open(join(project, "r"), "r");',
-      "  await open(join(project, \"r\"), constants.O_RDONLY);",
+      '  await open(join(project, "r"), constants.O_RDONLY);',
       "}",
     ].join("\n"),
     "src/scratch.ts": [
       'import { copyFile, cp, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises";',
       'import { tmpdir } from "node:os";',
       'import { dirname, join, resolve } from "node:path";',
-      "export async function scratch(project: string, named: string) {",
+      "export async function scratch(project: string) {",
       '  const folder = await mkdtemp(join(tmpdir(), "pdd-kit-x-"));',
       '  const file = join(folder, "f");',
-      "  const fileOf = (extension: string) => join(folder, `code.${extension}`);",
+      "  let files = 0;",
+      "  const fileOf = () => join(folder, `code-${files++}.ts`);",
       '  await writeFile(file, "ok");',
-      '  await writeFile(fileOf("ts"), "ok");',
+      '  await writeFile(fileOf(), "ok");',
       '  await rename(`${folder}/a`, file);',
       '  await copyFile(join(project, "a"), join(folder, "a"));',
       "  await rm(folder, { recursive: true, force: true });",
@@ -241,14 +291,45 @@ test("PW-1 finds changes by a path into folders pdd-kit doesn't own, however fs 
       '  const folder = await mkdtemp(join(tmpdir(), "pdd-kit-x-"));',
       '  let moved = await mkdtemp(join(tmpdir(), "pdd-kit-z-"));',
       "  moved = project;",
-      '  await writeFile(join(moved, "f"), "a let can be changed to name another folder");',
+      '  await writeFile(join(moved, "f"), "x");',
       '  await cp(project, join(folder, "copy"), { recursive: true, verbatimSymlinks: true });',
       '  await symlink(project, join(folder, "out"));',
-      '  await writeFile(resolve(folder, named), "an absolute name replaces the folder");',
-      '  await rm(dirname(folder), { recursive: true });',
+      '  await writeFile(resolve(folder, named), "x");',
+      "  await rm(dirname(folder), { recursive: true });",
+      '  await writeFile(join(folder, "..", "sibling.txt"), "x");',
+      '  await writeFile(join(folder, "a/../../b"), "x");',
+      '  await writeFile(join(folder, named), "x");',
+      '  await writeFile(`${folder}.partial`, "x");',
+      '  await writeFile(`${folder}/../x`, "x");',
+      "  const nameOf = (name: string) => join(folder, `${name}.ts`);",
+      '  await writeFile(nameOf("x"), "x");',
+      '  await mkdtemp(join(tmpdir(), "..", "pdd-kit-w-"));',
       "}",
     ].join("\n"),
-  }, 11);
+  }, 21);
+  assert.deepEqual(hits.map(found => `${found.file}:${found.line} ${found.text}`), [
+    'src/project.ts:6 write(join(project, "plan.md"), "text")',
+    "src/project.ts:7 mkdir(project, { recursive: true })",
+    'src/project.ts:8 open(join(project, "x"), "w")',
+    'src/project.ts:10 fs.renameSync(join(project, "a"), join(project, "b"))',
+    'src/project.ts:11 mkdtemp(join(project, ".staging-"))',
+    'src/project.ts:13 open(join(project, "y"), flags)',
+    'src/project.ts:14 fs.promises.writeFile(join(project, "p"), "x")',
+    'src/project.ts:15 fsp.appendFile(join(project, "q"), "x")',
+    'src/project.ts:17 rm(join(project, "old"), { force: true })',
+    'src/scratch.ts:20 writeFile(join(moved, "f"), "x")',
+    'src/scratch.ts:21 cp(project, join(folder, "copy"), { recursive: true, verbatimSymlinks: true })',
+    'src/scratch.ts:22 symlink(project, join(folder, "out"))',
+    'src/scratch.ts:23 writeFile(resolve(folder, named), "x")',
+    "src/scratch.ts:24 rm(dirname(folder), { recursive: true })",
+    'src/scratch.ts:25 writeFile(join(folder, "..", "sibling.txt"), "x")',
+    'src/scratch.ts:26 writeFile(join(folder, "a/../../b"), "x")',
+    'src/scratch.ts:27 writeFile(join(folder, named), "x")',
+    'src/scratch.ts:28 writeFile(`${folder}.partial`, "x")',
+    'src/scratch.ts:29 writeFile(`${folder}/../x`, "x")',
+    'src/scratch.ts:31 writeFile(nameOf("x"), "x")',
+    'src/scratch.ts:32 mkdtemp(join(tmpdir(), "..", "pdd-kit-w-"))',
+  ]);
 });
 
 test("PW-2 finds the shared temporary folder used outside mkdtemp, and fixed names in it, in code and in shell lines", () => {
