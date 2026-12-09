@@ -49,4 +49,4 @@ lean_lib AstGrepPaging where
 -- src/backends/lean-kit/marker-rules.ts and its tests
 lean_lib LeanMarkerRules where
   srcDir := "src/backends/lean-kit"
-  roots := #[`«marker-rules.types», `«marker-rules.def», `«marker-rules.test.def»]
+  roots := #[`«marker-rules.types», `«marker-rules.def», `«marker-rules.spec», `«marker-rules.proof», `«marker-rules.test.def»]

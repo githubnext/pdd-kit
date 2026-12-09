@@ -12,12 +12,16 @@ export type LexState = { depth: number; mode: number };
 /** Whether `c` is a character of `\w`: an ASCII letter, a digit or `_`. */
 //@ pure
 function isWordCharacter(c: string): boolean {
+  // Note: the call is the function itself, which the proofs of the loops that call it rely on.
+  //@ ensures \result === isWordCharacter(c)
   return c !== "" && "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_".indexOf(c) >= 0;
 }
 
 /** Whether `c` can be in a word: a character of `\w`, or `'`. */
 //@ pure
 function isNameCharacter(c: string): boolean {
+  // Note: the call is the function itself, which the proofs of the loops that call it rely on.
+  //@ ensures \result === isNameCharacter(c)
   return isWordCharacter(c) || c === "'";
 }
 
@@ -28,6 +32,8 @@ function isNameCharacter(c: string): boolean {
  */
 //@ pure
 function lexStep(state: LexState, c: string, next: string): LexState {
+  // Note: the call is the function itself, which the proofs of the loops that call it rely on.
+  //@ ensures \result === lexStep(state, c, next)
   if (state.mode === 4) return { depth: state.depth, mode: 0 };
   if (state.mode === 3) return { depth: state.depth, mode: 2 };
   if (state.mode === 2) return { depth: state.depth, mode: c === "\\" ? 3 : c === "\"" ? 0 : 2 };
@@ -56,6 +62,8 @@ export function lexStateAt(source: string, k: number): LexState {
  */
 //@ pure
 export function blankCharacter(state: LexState, c: string, next: string): string {
+  // Note: the call is the function itself, which the proofs of the loops that call it rely on.
+  //@ ensures \result === blankCharacter(state, c, next)
   if (c === "\n") return "\n";
   if (state.mode === 0 && state.depth === 0 && !(c === "/" && next === "-") && !(c === "-" && next === "-")) return c;
   if (state.mode === 2 && c === "\"") return c;
@@ -99,6 +107,8 @@ export function nameEnd(line: string, p: number): number {
 /** Whether a word starts at `p` in `line`: a letter or `_` there, after neither a word character nor `.` nor `«`. */
 //@ pure
 export function wordStartsAt(line: string, p: number): boolean {
+  // Note: the call is the function itself, which the proofs of the loops that call it rely on.
+  //@ ensures \result === wordStartsAt(line, p)
   const c = line.slice(p, p + 1);
   const before = p === 0 ? "" : line.slice(p - 1, p);
   return c !== "" && isWordCharacter(c) && "0123456789".indexOf(c) < 0 && !isNameCharacter(before) && before !== "." && before !== "«";
@@ -214,6 +224,8 @@ export function usesLocalInstance(line: string, spaces: string): boolean {
 /** Whether an option that changes what is checked or how a statement reads starts at `p` in `line`. */
 //@ pure
 function watchedOptionAt(line: string, p: number): boolean {
+  // Note: the call is the function itself, which the proofs of the loops that call it rely on.
+  //@ ensures \result === watchedOptionAt(line, p)
   return line.slice(p, p + 18) === "debug.skipKernelTC" || line.slice(p, p + 11) === "maxRecDepth" || line.slice(p, p + 12) === "autoImplicit" || line.slice(p, p + 3) === "pp." || line.slice(p, p + 7) === "linter.";
 }
 
