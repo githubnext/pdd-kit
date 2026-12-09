@@ -327,7 +327,7 @@ test("TV-3 finds a reader's result that doesn't go straight to the ledger, and s
       "  const files = ledger.records(read(text), \"a.d\", lines);",
       "  const more = ledger.records(readers.readDepfile(text), \"b.d\", lines);",
       "  const keyed = ledger[\"records\"](readers[\"readDepfile\"](text), \"c.d\", lines);",
-      "  const opaque = ledger[\"records\" as keyof TrustLedger](read(text) as never, \"d.d\", lines);",
+      "  const opaque = ledger[\"records\" as keyof TrustLedger](read(text), \"d.d\", lines);",
       "  const kept = read(text);",
       "  for (const line of kept.unread) lines.push(ledger.unread(line));",
       "  const reader = readers.readDepfile;",
