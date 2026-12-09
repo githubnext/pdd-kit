@@ -124,10 +124,13 @@ cp "$W/llvm-bin/llvm-config.exe" "$W/llvm-bin/llvm-config-20.exe"
     CXXFLAGS="-ffile-prefix-map=$(cygpath -m "$W")=/pal-build -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH" \
     CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true \
     cargo +"$RUST_TOOLCHAIN" build --release --offline --locked )
-# PAL's Pulse library, as pulse/Makefile checks it, with no make: F* checks each module's dependencies first and caches them.
-( cd "$W/pal/pulse" && for f in *.fsti *.fst; do
-    "$FSTAR_HOME/bin/fstar.exe" --cache_checked_modules --cache_dir _cache --already_cached Prims,FStar,Pulse.Nolib,Pulse.Class,Pulse.Lib,PulseCore "$f"
-  done )
+# PAL's Pulse library, checked with pulse/Makefile's F* options and with no make: F*'s own dependency rules (--dep full,
+# the .depend the Makefile includes) give the order, each module after the library's modules it depends on.
+( cd "$W/pal/pulse"
+  fstar=("$FSTAR_HOME/bin/fstar.exe" --cache_checked_modules --cache_dir _cache --already_cached Prims,FStar,Pulse.Nolib,Pulse.Class,Pulse.Lib,PulseCore)
+  "${fstar[@]}" --dep full *.fst *.fsti --output_deps_to .depend
+  order="$(node "$(cygpath -m "$here/check-order.mjs")" .depend | tr -d '\r')"
+  for f in $order; do "${fstar[@]}" "$f"; done )
 
 # --- Stage the tool folder. ---
 D="$OUT/$base"
