@@ -1562,8 +1562,11 @@ function openedFiles(dependencies, cwd) {
     const first = dependencies.replace(/\\\r?\n/g, " ").split(/\r?\n/).find(line => /(?<!\\):(?:\s|$)/.test(line)) ?? "";
     const rule = first.slice(first.search(/(?<!\\):(?:\s|$)/) + 1);
     const files = [];
+    // Make escapes a space as "\ ", a # as "\#" (each backslash before them doubled) and $ as "$$", nothing else: the other
+    // backslashes of a Windows path are the path's own, and stay.
+    const unescaped = (word) => word.replace(/\$\$/g, "$").replace(/(\\+)([ #])/g, (_, slashes, char) => "\\".repeat(slashes.length >> 1) + char);
     for (const word of rule.match(/(?:\\.|[^\s\\])+/g) ?? [])
-        files.push(resolve(cwd, word.replace(/\$\$/g, "$").replace(/\\(.)/g, "$1")));
+        files.push(resolve(cwd, unescaped(word)));
     return files;
 }
 /** `argv` as one line to print, each word quoted when it needs it. */

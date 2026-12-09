@@ -547,6 +547,9 @@ test("pulse-c: the files a compiler opened are the first rule's prerequisites, n
   const repo = resolve("/repo");
   const dependencies = "a.o: a.c pal.h \\\n  inc/b.h\n\npal.h:\n\ninc/b.h:\n";
   assert.deepEqual(openedFiles(dependencies, repo), [join(repo, "a.c"), join(repo, "pal.h"), join(repo, "inc", "b.h")]);
+  // Make's escapes come off (a space, a #, a $), and a Windows path keeps its own backslashes.
+  assert.deepEqual(openedFiles("a.o: my\\ file.h odd\\#name.h cost$$.h \\\\\\ spaced\\\\x.h\n", repo), [join(repo, "my file.h"), join(repo, "odd#name.h"), join(repo, "cost$.h"), resolve(repo, "\\ spaced\\\\x.h")]);
+  assert.deepEqual(openedFiles("a.o: C:\\Users\\RUNNER~1\\AppData\\a.c C:\\Users\\RUNNER~1\\pal.h\n", repo), [resolve(repo, "C:\\Users\\RUNNER~1\\AppData\\a.c"), resolve(repo, "C:\\Users\\RUNNER~1\\pal.h")]);
 });
 
 test("pulse-c: a build with -MP, whose dependency files name an empty rule for each header, compares and links as any other", async t => {

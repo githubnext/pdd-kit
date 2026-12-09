@@ -165,7 +165,10 @@ export function openedFiles(dependencies: string, cwd: string): string[] {
   const first = dependencies.replace(/\\\r?\n/g, " ").split(/\r?\n/).find(line => /(?<!\\):(?:\s|$)/.test(line)) ?? "";
   const rule = first.slice(first.search(/(?<!\\):(?:\s|$)/) + 1);
   const files: string[] = [];
-  for (const word of rule.match(/(?:\\.|[^\s\\])+/g) ?? []) files.push(resolve(cwd, word.replace(/\$\$/g, "$").replace(/\\(.)/g, "$1")));
+  // Make escapes a space as "\ ", a # as "\#" (each backslash before them doubled) and $ as "$$", nothing else: the other
+  // backslashes of a Windows path are the path's own, and stay.
+  const unescaped = (word: string) => word.replace(/\$\$/g, "$").replace(/(\\+)([ #])/g, (_, slashes: string, char: string) => "\\".repeat(slashes.length >> 1) + char);
+  for (const word of rule.match(/(?:\\.|[^\s\\])+/g) ?? []) files.push(resolve(cwd, unescaped(word)));
   return files;
 }
 
