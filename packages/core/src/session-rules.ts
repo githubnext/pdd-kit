@@ -1,7 +1,7 @@
 /**
- * The folders a session puts first on its shell's PATH, in order: the pinned Verus folder when it is installed where
- * only the person writes (`hasVerus`), then pdd-kit's own bin folder. The session's own folder is never one of them:
- * the rule isn't given it.
+ * The folders a session puts first on its shell's PATH, in order: the pinned Verus folder when it is installed
+ * (`hasVerus`), then pdd-kit's own bin folder. The rule isn't given the session's folder, so it derives no folder from it;
+ * where the Verus folder and the bin folder are is the caller's to choose.
  */
 export function sessionFolders(hasVerus: boolean, verusFolder: string, binFolder: string): string[] {
   // The session rule puts the pinned Verus folder first when it is installed, then pdd-kit's own bin folder, and adds no other folder to PATH
