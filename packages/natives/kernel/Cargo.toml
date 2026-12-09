@@ -7,7 +7,7 @@ publish = false
 description = "The pure functions of PDD Kit's native module, proved by Verus."
 
 [dependencies]
-vstd = "=0.0.0-2026-11-29-0413"
+vstd = "=0.0.0-2026-12-06-0432"
 
 [package.metadata.verus]
 verify = true
