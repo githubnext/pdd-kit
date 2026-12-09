@@ -5,27 +5,6 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-/**
- * One SHA-256 over a folder's files: a `<sha256>  ./<path>` line for each, in bytewise path order, what
- * `find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum` writes on Linux. It is computed here rather
- * than with sha256sum, whose lines on Windows' Git Bash read `<sha256> *./<path>`, so the folder hashes the same everywhere.
- *
- *   node sha256-tree.mjs <folder>
- */
-export async function sha256Tree(folder) {
-	const entries = [];
-	const walk = async relative => {
-		for (const entry of await readdir(join(folder, relative), { withFileTypes: true })) {
-			const path = `${relative}/${entry.name}`;
-			if (entry.isDirectory()) await walk(path);
-			else if (entry.isFile()) entries.push({ path, line: `${createHash("sha256").update(await readFile(join(folder, path))).digest("hex")}  ${path}\n` });
-			else entries.push({ path, line: `not a file  ${path}\n` });
-		}
-	};
-	await walk(".");
-	return createHash("sha256").update(entries.sort((left, right) => Buffer.compare(Buffer.from(left.path), Buffer.from(right.path))).map(entry => entry.line).join("")).digest("hex");
-}
-
 /** Whether Node runs this file as its script, by whatever path, link or letter case its command line names it. */
 const runAsScript = () => {
 	const real = path => realpathSync.native(path)[process.platform === "win32" ? "toLowerCase" : "toString"]();
@@ -36,7 +15,64 @@ const runAsScript = () => {
 	}
 };
 
-if (runAsScript()) {
+const asScript = runAsScript();
+
+// As a script, its one line of output is the digest: Node's warning that stripping types is experimental isn't for its reader.
+if (asScript) {
+	const emitWarning = process.emitWarning;
+	process.emitWarning = (warning, ...rest) => {
+		const text = typeof warning === "string" ? warning : warning?.message ?? "";
+		if (text.includes("stripTypeScriptTypes")) return;
+		return emitWarning.call(process, warning, ...rest);
+	};
+}
+
+// The rules are TypeScript, which Node won't load from under node_modules, where this script runs as a child.
+await import("../register-typescript.mjs");
+const { treeText } = await import("../src/tree-digest-rules.ts");
+
+const utf8 = new TextDecoder("utf-8", { fatal: true });
+
+/** A file name as the text it is, refusing one that isn't UTF-8: Node would read it as U+FFFD, the name of another file. */
+const nameOf = (bytes, folder) => {
+	try {
+		return utf8.decode(bytes);
+	} catch {
+		throw new Error(`sha256-tree: a name in ${JSON.stringify(folder)} isn't UTF-8, so the digest can't tell it apart from another name`);
+	}
+};
+
+/**
+ * One SHA-256 over a folder's files: a `<sha256>  ./<path>` line for each, in bytewise path order, what
+ * `find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum` writes on Linux, and a
+ * `not a file  ./<path>` line for any other entry but a folder. It is computed here rather than with sha256sum, whose
+ * lines on Windows' Git Bash read `<sha256> *./<path>`, so the folder hashes the same everywhere. A folder with a name
+ * that isn't UTF-8, or that holds a line break, is refused: its lines could read as another folder's
+ * (src/tree-digest-rules.ts decides the text).
+ *
+ *   node sha256-tree.mjs <folder>
+ */
+export async function sha256Tree(folder) {
+	const entries = [];
+	const walk = async relative => {
+		for (const entry of await readdir(join(folder, relative), { withFileTypes: true, encoding: "buffer" })) {
+			const path = `${relative}/${nameOf(entry.name, relative)}`;
+			if (entry.isDirectory()) await walk(path);
+			else if (entry.isFile()) entries.push({ path, isFile: true, digest: createHash("sha256").update(await readFile(join(folder, path))).digest("hex") });
+			else entries.push({ path, isFile: false, digest: "" });
+		}
+	};
+	await walk(".");
+	const tree = treeText(entries.sort((left, right) => Buffer.compare(Buffer.from(left.path), Buffer.from(right.path))));
+	if (!tree.ok) {
+		const broken = entries.find(entry => entry.path.includes("\n"));
+		throw new Error(`sha256-tree: ${JSON.stringify(broken?.path ?? folder)} holds a line break, so the digest can't tell it apart from two entries`);
+	}
+	return createHash("sha256").update(tree.text).digest("hex");
+}
+
+
+if (asScript) {
 	if (!process.argv[2]) {
 		console.error("usage: node sha256-tree.mjs <folder>");
 		process.exit(2);

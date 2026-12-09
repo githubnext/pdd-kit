@@ -45,3 +45,8 @@ lean_lib McpProtocolRules where
 lean_lib AstGrepPaging where
   srcDir := "src/tools"
   roots := #[`«ast-grep-paging.types», `«ast-grep-paging.def», `«ast-grep-paging.proof», `«ast-grep-paging.test.types», `«ast-grep-paging.test.def», `«ast-grep-paging.test.proof»]
+
+-- src/tree-digest-rules.ts and its tests
+lean_lib TreeDigestRules where
+  srcDir := "src"
+  roots := #[`«tree-digest-rules.types», `«tree-digest-rules.def», `«tree-digest-rules.test.def»]
