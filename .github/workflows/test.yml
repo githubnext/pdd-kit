@@ -81,7 +81,7 @@ jobs:
           if [ -x node_modules/.bin/tsc ]; then npm run typecheck; else echo "TypeScript is not installed yet; nothing to typecheck."; fi
 
       - name: Lint shell scripts
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.node == '24'
         run: |
           shopt -s nullglob
           scripts=(scripts/*.sh)
