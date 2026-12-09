@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { execFile, execFileSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, relative, sep } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
 import { closureProblems, externContracts } from "../src/backends/lemmascript/closures.ts";
@@ -18,9 +18,12 @@ import { pinnedLeanLines } from "../src/backends/lean-kit/elan.ts";
 import { absolutePathLines } from "../src/backends/path-program.ts";
 import { lakePackageFunction, lemmascript } from "../src/backends/lemmascript/index.ts";
 import { lscPin } from "../src/backends/lemmascript/lsc.ts";
+import { toolsHome } from "../src/backends/install.ts";
 import { tsMarkers } from "../src/backends/lemmascript/markers.ts";
 import { lakePackage } from "../src/backends/lemmascript/trust.ts";
 import { repositoryRoot } from "../src/plans/plan-tests.ts";
+import { clauseProblems, codeProblems, leanProblems, lscEntry, pureBuiltins, type AllowedRead } from "../src/backends/lemmascript/union-fields.mjs";
+import { unionFieldProblems } from "../src/backends/lemmascript/union-fields.ts";
 import { leanMarkers } from "../src/backends/lean-kit/markers.ts";
 import { missingSkills, registryProblems } from "../src/backends/registry-rules.ts";
 import { registry } from "../src/backends/registry.ts";
@@ -95,6 +98,404 @@ test("a TypeScript unit lsc takes resolves in place; JavaScript, an lsc refusal,
             const machine = await resolveBackend(unit({ name: "routes", source: "src/routes.ts::prepare", files: ["src/routes.ts"], subject: "state-machine" }), {}, undefined, signal());
             assert.deepEqual([machine.backend, "chosenBy" in machine && machine.chosenBy], ["tla", "fallback"], "a state machine LemmaScript refuses goes to the model its subject names");
             assert.match(machine.why, /lemmascript refused it: src\/routes\.ts line 2: `prepare` mentions `prepared`.*It goes to tla, the model its subject names\./);
+        }));
+    } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+/** The TypeScript compiler API and ts-morph the pinned lsc carries, where pdd-kit installed it, or why the tests that need them skip. */
+const lscMorph = (() => {
+    try {
+        return createRequire(lscEntry(lscPin.version, { PATH: join(toolsHome(), "lemmascript", lscPin.version, "node_modules", ".bin") }).entry)("ts-morph") as { Project: new (options: object) => { createSourceFile(name: string, text: string): unknown; getProgram(): { compilerObject: { getSourceFile(name: string): unknown } } }; ts: unknown };
+    } catch {
+        return undefined;
+    }
+})();
+const needsLsc = lscMorph === undefined ? `the pinned lsc ${lscPin.version} isn't installed in ${toolsHome()}, so the TypeScript compiler it carries isn't there` : false;
+/** The pinned lsc's builtins table, as union-fields.mjs reads it: the ids it lowers to a pure expression that keeps no reference, and every id. */
+const lscTables = (() => {
+    if (lscMorph === undefined) return { pure: [] as string[], builtins: [] as string[] };
+    const { entry, dist } = lscEntry(lscPin.version, { PATH: join(toolsHome(), "lemmascript", lscPin.version, "node_modules", ".bin") });
+    const { BUILTINS } = createRequire(entry)(join(dist, "builtins.js")) as { BUILTINS: Record<string, unknown> };
+    return { pure: pureBuiltins(BUILTINS), builtins: Object.keys(BUILTINS) };
+})();
+
+/** The union reads and bindings `codeProblems` refuses in `text`, as `line function rule`. */
+const codeRefusals = (text: string) => {
+    const project = new lscMorph!.Project({ useInMemoryFileSystem: true, compilerOptions: { strict: true, target: 99 } });
+    project.createSourceFile("/unit.ts", text);
+    const program = project.getProgram().compilerObject;
+    return codeProblems(lscMorph!.ts, program, program.getSourceFile("/unit.ts"), codeDecls, [], lscTables).map(problem => `${problem.line} ${problem.function} ${problem.rule}${problem.name ? ` ${problem.name}` : ""}${problem.field ? `.${problem.field}` : ""}`);
+};
+/** The reads `codeProblems` allows in `text`, as `function receiver union.field variant`. */
+const codeAllowed = (text: string) => {
+    const project = new lscMorph!.Project({ useInMemoryFileSystem: true, compilerOptions: { strict: true, target: 99 } });
+    project.createSourceFile("/unit.ts", text);
+    const program = project.getProgram().compilerObject;
+    const allowed: AllowedRead[] = [];
+    codeProblems(lscMorph!.ts, program, program.getSourceFile("/unit.ts"), codeDecls, allowed, lscTables);
+    return allowed.map(read => `${read.function} ${read.receiver} ${read.union}.${read.field} ${read.variant}`);
+};
+/**
+ * The Typed IR declarations lsc reports for the corpus's unions: their discriminants and variants' tags. Numbered, with
+ * a numeric tag, has none, as lsc declares none. Lookalike has none of its own, though Shape's tags are its tags; Doubled
+ * has two, so neither settles its discriminant.
+ */
+const codeDecls = [
+    { name: "Shape", kind: "discriminated-union", discriminant: "kind", variants: [{ name: "circle", fields: [] }, { name: "square", fields: [] }] },
+    { name: "Flagged", kind: "discriminated-union", discriminant: "kind", variants: [{ name: "a", fields: [] }, { name: "b", fields: [] }] },
+    { name: "Twice", kind: "discriminated-union", discriminant: "kind", variants: [{ name: "a", fields: [] }, { name: "b", fields: [] }] },
+    { name: "Doubled", kind: "discriminated-union", discriminant: "kind", variants: [{ name: "a", fields: [] }, { name: "b", fields: [] }] },
+    { name: "Doubled", kind: "discriminated-union", discriminant: "kind", variants: [{ name: "a", fields: [] }, { name: "b", fields: [] }] },
+    { name: "Machine", kind: "discriminated-union", discriminant: "kind", variants: [{ name: "on", fields: [] }, { name: "off", fields: [] }] },
+];
+const shapeType = ["export type Shape =", "  | { kind: \"circle\"; name: string; r: number }", "  | { kind: \"square\"; name: string; side: number };", ""];
+
+test("a union field is read only from a parameter or const bound once, in the true branch of a test of that name's tag: every other read or binding is named with its line and rule", { skip: needsLsc }, () => {
+    assert.deepEqual(codeRefusals(lines(...shapeType,
+        "export function label(s: Shape): string {", "  return s.name;", "}",
+        "export function shadowConst(s: Shape, other: Shape): string {", "  if (s.kind === \"square\") {", "    const s = other;", "    return s.name;", "  }", "  return \"\";", "}",
+        "export function shadowLambda(s: Shape, xs: Shape[]): boolean {", "  return s.kind === \"square\" && xs.every(s => s.name === \"\");", "}",
+        "export function reassigned(s: Shape, other: Shape): string {", "  if (s.kind === \"square\") {", "    s = other;", "    return s.name;", "  }", "  return \"\";", "}",
+        "export function forOf(s: Shape, xs: Shape[]): string {", "  if (s.kind !== \"square\") return \"\";", "  let out = \"\";", "  for (const s of xs) {", "    out = s.name;", "  }", "  return out;", "}",
+        "export function destructuredParam({ name }: Shape): string {", "  return name;", "}",
+        "export function destructured(s: Shape): string {", "  if (s.kind !== \"square\") return \"\";", "  const { name } = s;", "  return name;", "}",
+        "export function aliased(s: Shape): string {", "  const t = s;", "  return t.kind === \"square\" ? t.name : \"\";", "}",
+        "export function letBound(x: Shape): string {", "  let s = x;", "  return s.kind === \"square\" ? s.name : \"\";", "}",
+        "export function computed(s: Shape, key: \"name\"): string {", "  return s.kind === \"square\" ? s[key] : \"\";", "}",
+        "export function through(b: { s: Shape }): string {", "  return b.s.kind === \"square\" ? b.s.name : \"\";", "}",
+        "export function twoTags(s: Shape): string {", "  if (s.kind === \"square\" || s.kind === \"circle\") return s.name;", "  return \"\";", "}",
+        "export function fallsIn(s: Shape): string {", "  switch (s.kind) {", "    case \"circle\":", "    case \"square\": return s.name;", "  }", "}",
+        "export function inClosure(s: Shape, xs: number[]): string[] {", "  if (s.kind !== \"square\") return [];", "  return xs.map(n => s.name);", "}",
+        "export function loose(s: Shape): string {", "  return s.kind == \"square\" ? s.name : \"\";", "}",
+        "export function retagged(s: Shape): string {", "  if (s.kind === \"square\") {", "    s.kind = \"circle\";", "    return s.name;", "  }", "  return \"\";", "}",
+        "export function written(s: Shape): string {", "  if (s.kind !== \"square\") return \"\";", "  s.name = \"x\";", "  return s.name;", "}",
+        "export type Flagged = { kind: \"a\"; flag: true; x: number } | { kind: \"b\"; flag: true; y: number };",
+        "export function sameFlag(f: Flagged): number {", "  return f.flag === true ? (f as { x: number }).x : 0;", "}",
+        "export function noTag(s: Shape): string {", "  return s.kind === \"triangle\" as string ? s.name : \"\";", "}",
+        "export function elseNarrowed(s: Shape): string {", "  if (s.kind !== \"square\") return \"\";", "  else return s.name;", "}",
+        "export function ored(s: Shape): boolean {", "  return s.kind !== \"square\" || s.name === \"\";", "}",
+        "export function notTernary(s: Shape): string {", "  return s.kind !== \"square\" ? \"\" : s.name;", "}",
+        "export function reversed(s: Shape): string {", "  if (\"square\" === s.kind) return s.name;", "  return \"\";", "}",
+        "export function reversedEarly(s: Shape): string {", "  if (\"square\" !== s.kind) return \"\";", "  return s.name;", "}",
+        "export function looseEarly(s: Shape): string {", "  if (s.kind != \"square\") return \"\";", "  return s.name;", "}",
+        "export type Numbered = { tag: 1; a: number; x: number } | { tag: 2; a: number; y: number };",
+        "export function numbered(n: Numbered): number {", "  return n.tag === 1 ? n.a : 0;", "}",
+        "export function notCarried(s: Shape): number {", "  if (s.kind === \"square\") return (s as unknown as { r: number }).r;", "  return 0;", "}",
+        "export type Twice = { kind: \"a\"; type: \"x\"; n: number } | { kind: \"b\"; type: \"y\"; n: number };",
+        "export function otherTag(t: Twice): number {", "  return t.type === \"x\" ? t.n : 0;", "}",
+        "export type Lookalike = { kind: \"circle\"; name: string; r: number } | { kind: \"square\"; name: string; side: number };",
+        "export function lookalike(l: Lookalike): string {", "  return l.kind === \"square\" ? l.name : \"\";", "}",
+        "export type Doubled = { kind: \"a\"; v: number } | { kind: \"b\"; v: number };",
+        "export function doubled(d: Doubled): number {", "  return d.kind === \"a\" ? d.v : 0;", "}",
+    )).sort(), [
+        "6 label unnarrowed s.name",
+        "8 shadowConst shadowed s",
+        "10 shadowConst shadowed s",
+        "10 shadowConst aliased other",
+        "11 shadowConst unnarrowed s.name",
+        "15 shadowLambda shadowed s",
+        "16 shadowLambda shadowed s",
+        "16 shadowLambda unnarrowed s.name",
+        "20 reassigned reassigned s",
+        "20 reassigned aliased other",
+        "25 forOf shadowed s",
+        "28 forOf loop-variable s",
+        "28 forOf shadowed s",
+        "29 forOf unnarrowed s.name",
+        "33 destructuredParam destructured-parameter",
+        "38 destructured destructured",
+        "38 destructured aliased s",
+        "42 aliased aliased s",
+        "46 letBound not-const s",
+        "46 letBound aliased x",
+        "50 computed computed s",
+        "53 through through-expression.name",
+        "56 twoTags unnarrowed s.name",
+        "62 fallsIn unnarrowed s.name",
+        "67 inClosure unnarrowed s.name",
+        "70 loose unnarrowed s.name",
+        "74 retagged mutated s",
+        "81 written mutated s",
+        "86 sameFlag unnarrowed f.flag",
+        "86 sameFlag unnarrowed f.x",
+        "89 noTag unnarrowed s.name",
+        "93 elseNarrowed unnarrowed s.name",
+        "96 ored unnarrowed s.name",
+        "99 notTernary unnarrowed s.name",
+        "102 reversed unnarrowed s.name",
+        "107 reversedEarly unnarrowed s.name",
+        "111 looseEarly unnarrowed s.name",
+        "115 numbered unnarrowed n.tag",
+        "115 numbered unnarrowed n.a",
+        "118 notCarried unnarrowed s.r",
+        "123 otherTag unnarrowed t.type",
+        "123 otherTag unnarrowed t.n",
+        "127 lookalike unnarrowed l.kind",
+        "127 lookalike unnarrowed l.name",
+        "131 doubled unnarrowed d.kind",
+        "131 doubled unnarrowed d.v",
+    ].sort());
+    assert.deepEqual(codeRefusals(lines(...shapeType,
+        "export function ifNarrowed(s: Shape): string {", "  if (s.kind === \"square\") return s.name;", "  return \"\";", "}",
+        "export function earlyReturn(s: Shape): string {", "  if (s.kind !== \"square\") return \"\";", "  const n = s.name;", "  return n;", "}",
+        "export function switched(s: Shape): string {", "  switch (s.kind) {", "    case \"square\": return s.name;", "    case \"circle\": return s.name;", "  }", "}",
+        "export function anded(s: Shape): boolean {", "  return s.kind === \"square\" && s.name === \"\";", "}",
+        "export function ternary(s: Shape): string {", "  return s.kind === \"circle\" ? s.name : \"\";", "}",
+        "export function tag(s: Shape): string {", "  return s.kind;", "}",
+        "export function passed(s: Shape): string {", "  return tag(s);", "}",
+        "export function local(s: Shape): string {", "  const t: Shape = { kind: \"square\", name: \"x\", side: 1 };", "  return t.kind === \"square\" ? t.name : s.kind;", "}",
+    )), [], "a read narrowed on its own name, a tag read and a union passed whole are allowed");
+    assert.deepEqual(codeAllowed(lines(...shapeType,
+        "export function ifNarrowed(s: Shape): string {", "  if (s.kind === \"square\") return s.name;", "  return \"\";", "}",
+        "export function mapped(s: Shape, xs: number[]): string[] {", "  return xs.map(n => s.kind === \"circle\" ? s.name : \"\");", "}",
+    )), [
+        "ifNarrowed s Shape.name square",
+        "mapped s Shape.name circle",
+    ], "each allowed read names its outermost function, the name it reads through, lsc's declaration of the union and the variant its test picks, so lsc's Lean can be tied to it");
+});
+
+test("a call lsc treats as changing nothing, or a write into what may hold a union, refuses every union read it can run before, whatever name it was handed; a pure call or a builtin's own callback does not", { skip: needsLsc }, () => {
+    assert.ok(lscTables.pure.includes("array.includes") && lscTables.pure.includes("map.has") && lscTables.pure.includes("set.has"), "a membership test keeps no reference to what it is handed");
+    assert.ok(!lscTables.pure.includes("array.push") && !lscTables.pure.includes("array.concat") && !lscTables.pure.includes("array.with"), "push changes its array, and concat and with return one holding what they are handed");
+    const corpus = lines(...shapeType,
+        "export type Machine = { kind: \"on\"; stop: () => number; n: number } | { kind: \"off\"; n: number };",
+        "export function area(s: Shape): number {", "  return 0;", "}",
+        "export function touch(): number {", "  return 0;", "}",
+        "export function before(s: Shape): string {", "  const a = area(s);", "  if (s.kind === \"square\") return s.name + a;", "  return \"\";", "}",
+        "export function between(s: Shape): string {", "  if (s.kind === \"square\") {", "    const a = area(s);", "    return s.name;", "  }", "  return \"\";", "}",
+        "export function aliased(a: Shape, b: Shape): string {", "  if (a.kind === \"square\") {", "    const n = area(b);", "    return a.name;", "  }", "  return \"\";", "}",
+        "export function pathed(o: { u: Shape }): string {", "  if (o.u.kind === \"square\") {", "    const n = touch();", "    return o.u.kind;", "  }", "  return \"\";", "}",
+        "export function logged(s: Shape, log: { write(m: string): number }): string {", "  if (s.kind === \"square\") {", "    const n = log.write(\"x\");", "    return s.name;", "  }", "  return \"\";", "}",
+        "export function looped(s: Shape): number {", "  let t = 0;", "  for (let i = 0; i < 3; i = i + 1) {", "    if (s.kind === \"square\") t = t + s.side;", "    t = t + touch();", "  }", "  return t;", "}",
+        "export function conditioned(s: Shape): number {", "  let t = 0;", "  while (touch() < t) {", "    if (s.kind === \"square\") t = t + s.side;", "  }", "  return t;", "}",
+        "export function closure(s: Shape): string {", "  const f = (): number => area(s);", "  if (s.kind === \"square\") {", "    const a = f();", "    return s.name;", "  }", "  return \"\";", "}",
+        "export function pushed(s: Shape, xs: Shape[]): string {", "  xs.push(s);", "  if (s.kind === \"square\") return s.name;", "  return \"\";", "}",
+        "export function constructed(s: Shape, Box: new (value: Shape) => object): string {", "  const b = new Box(s);", "  if (s.kind === \"square\") return s.name;", "  return \"\";", "}",
+        "export function method(m: Machine): number {", "  if (m.kind === \"on\") {", "    const x = m.stop();", "    return m.n;", "  }", "  return 0;", "}",
+        "export function stored(s: Shape, box: { u: Shape }, xs: Shape[]): string {", "  if (s.kind === \"square\") {", "    box.u = xs[0];", "    return s.name;", "  }", "  return \"\";", "}",
+        "export function ran(s: Shape, run: (f: () => string) => string): string {", "  return run(() => s.kind === \"square\" ? s.name : \"\");", "}",
+        "export function retagged(b: { s: Shape }): void {", "  b.s.kind = \"circle\";", "}",
+        "export function after(s: Shape): string {", "  if (s.kind === \"square\") return s.name;", "  return \"x\" + area(s);", "}",
+        "export function argument(s: Shape): string {", "  if (s.kind === \"square\") return s.name + area(s);", "  return \"\";", "}",
+        "export function lambdaAfter(s: Shape, xs: number[]): string {", "  if (s.kind === \"square\") return s.name;", "  return xs.map(n => area(s)).join(\"\");", "}",
+        "export function included(s: Shape, xs: Shape[]): string {", "  const has = xs.includes(s);", "  if (s.kind === \"square\") return s.name + (has ? \"!\" : \"\");", "  return \"\";", "}",
+        "export function maxed(s: Shape): number {", "  if (s.kind === \"square\") {", "    const m = Math.max(1, 2);", "    return s.side + m;", "  }", "  return 0;", "}",
+        "export function filtered(xs: Shape[]): number {", "  return xs.filter(x => x.kind === \"circle\" && x.r > 0).length;", "}",
+        "export function counted(xs: number[], s: Shape): number {", "  let t = 0;", "  for (const x of xs) {", "    t = t + x;", "  }", "  if (s.kind === \"square\") return s.side + t;", "  return 0;", "}",
+    );
+    const refusals = (tables: { pure: string[]; builtins: string[] }) => {
+        const project = new lscMorph!.Project({ useInMemoryFileSystem: true, compilerOptions: { strict: true, target: 99 } });
+        project.createSourceFile("/unit.ts", corpus);
+        const program = project.getProgram().compilerObject;
+        return codeProblems(lscMorph!.ts, program, program.getSourceFile("/unit.ts"), codeDecls, [], tables).map(problem => `${problem.line} ${problem.function} ${problem.rule} ${problem.name}${problem.field ? `.${problem.field}` : ""}${problem.rule === "after-call" ? ` after ${problem.detail}` : ""}`).sort();
+    };
+    assert.deepEqual(refusals(lscTables), [
+        "14 before after-call s.kind after `area(s)` on line 13",
+        "14 before after-call s.name after `area(s)` on line 13",
+        "20 between after-call s.name after `area(s)` on line 19",
+        "27 aliased after-call a.name after `area(b)` on line 26",
+        "34 pathed after-call o.u.kind after `touch()` on line 33",
+        "41 logged after-call s.name after `log.write(\"x\")` on line 40",
+        "48 looped after-call s.kind after `touch()` on line 49",
+        "48 looped after-call s.side after `touch()` on line 49",
+        "56 conditioned after-call s.kind after `touch()` on line 55",
+        "56 conditioned after-call s.side after `touch()` on line 55",
+        "62 closure after-call s.kind after `area(s)` on line 61",
+        "64 closure after-call s.name after `area(s)` on line 61",
+        "70 pushed after-call s.kind after `xs.push(s)` on line 69",
+        "70 pushed after-call s.name after `xs.push(s)` on line 69",
+        "75 constructed after-call s.kind after `new Box(s)` on line 74",
+        "75 constructed after-call s.name after `new Box(s)` on line 74",
+        "81 method after-call m.n after `m.stop()` on line 80",
+        "88 stored after-call s.name after `box.u = xs[0]` on line 87",
+        "93 ran after-call s.kind after `run(() => s.kind === \"square\" ? s.name : \"\")` on line 93",
+        "93 ran after-call s.name after `run(() => s.kind === \"square\" ? s.name : \"\")` on line 93",
+        "96 retagged mutated b.s",
+    ].sort(), "a read after a call whatever it is handed (another parameter, nothing, an unrelated object's method), through a member path, in a loop holding a call after it or in its condition, after a closure making one, or in a function handed to a call that isn't a builtin, and a read after a write into what may hold a union, are refused");
+    assert.deepEqual(refusals({ pure: [], builtins: [] }).filter(problem => / (included|filtered) /.test(problem)), [
+        "112 included after-call s.kind after `xs.includes(s)` on line 111",
+        "112 included after-call s.name after `xs.includes(s)` on line 111",
+        "123 filtered after-call x.kind after `xs.filter(x => x.kind === \"circle\" && x.r > 0)` on line 123",
+        "123 filtered after-call x.r after `xs.filter(x => x.kind === \"circle\" && x.r > 0)` on line 123",
+    ], "without lsc's table, a membership test is a call like any other, and a filter is a call that runs the function it is handed");
+    const functionEffects = new Map<string, string | null>();
+    const project = new lscMorph!.Project({ useInMemoryFileSystem: true, compilerOptions: { strict: true, target: 99 } });
+    project.createSourceFile("/unit.ts", corpus);
+    const program = project.getProgram().compilerObject;
+    codeProblems(lscMorph!.ts, program, program.getSourceFile("/unit.ts"), codeDecls, [], lscTables, functionEffects);
+    assert.equal(functionEffects.get("between"), "`area(s)` on line 19", "a function's first effect is kept for its clauses");
+    assert.equal(functionEffects.get("maxed"), null, "a function whose only call is pure has none");
+});
+
+/** One type declaration of lsc's Typed IR: Shape, a discriminated union on kind. */
+const shapeDecl = { name: "Shape", kind: "discriminated-union", discriminant: "kind", variants: [{ name: "circle", fields: [{ name: "name", type: { kind: "string" } }, { name: "r", type: { kind: "int" } }] }, { name: "square", fields: [{ name: "name", type: { kind: "string" } }, { name: "side", type: { kind: "int" } }] }] };
+const shapeTy = { kind: "user", name: "Shape" };
+const sVar = { kind: "var", name: "s", ty: shapeTy };
+const field = (name: string, obj: unknown = sVar) => ({ kind: "field", obj, field: name, ty: { kind: "string" }, isDiscriminant: name === "kind" });
+const isTag = (tag: string, op = "===") => ({ kind: "binop", op, left: field("kind"), right: { kind: "str", value: tag, ty: { kind: "string" } }, ty: { kind: "bool" } });
+const isEmpty = (read: unknown) => ({ kind: "binop", op: "===", left: read, right: { kind: "str", value: "", ty: { kind: "string" } }, ty: { kind: "bool" } });
+const clauses = (name: string, ensures: unknown[]) => ({ name, params: [{ name: "s", ty: shapeTy }], requires: [], ensures, body: [] });
+
+test("a //@ clause reads a union field only after a test of that name's tag in the clause, and never quantifies over a union or rebinds its name", () => {
+    assert.deepEqual(clauseProblems([
+        clauses("bare", [isEmpty(field("name"))]),
+        clauses("implied", [{ kind: "binop", op: "==>", left: isTag("square"), right: isEmpty(field("name")) }]),
+        clauses("anded", [{ kind: "binop", op: "&&", left: isTag("square"), right: isEmpty(field("name")) }]),
+        clauses("ored", [{ kind: "binop", op: "||", left: isTag("square", "!=="), right: isEmpty(field("name")) }]),
+        clauses("conditional", [{ kind: "conditional", cond: isTag("square"), then: isEmpty(field("name")), else: { kind: "bool", value: true } }]),
+        clauses("wrongBranch", [{ kind: "binop", op: "||", left: isTag("square"), right: isEmpty(field("name")) }]),
+        clauses("forallShape", [{ kind: "binop", op: "==>", left: isTag("square"), right: { kind: "forall", var: "s", varTy: shapeTy, body: isEmpty(field("name")) } }]),
+        clauses("through", [isEmpty(field("name", { kind: "field", obj: { kind: "var", name: "b", ty: { kind: "user", name: "Box" } }, field: "s", ty: shapeTy }))]),
+        clauses("tagOnly", [isTag("square")]),
+        clauses("loose", [{ kind: "binop", op: "==>", left: isTag("square", "=="), right: isEmpty(field("name")) }]),
+        clauses("noVariant", [{ kind: "binop", op: "==>", left: isTag("triangle"), right: isEmpty(field("name")) }]),
+        clauses("notCarried", [{ kind: "binop", op: "==>", left: isTag("square"), right: isEmpty(field("r")) }]),
+    ], [shapeDecl]).map(problem => `${problem.function} ${problem.rule}${problem.name ? ` ${problem.name}` : ""}${problem.field ? `.${problem.field}` : ""}`).sort(), [
+        "bare clause-unnarrowed s.name",
+        "wrongBranch clause-unnarrowed s.name",
+        "forallShape quantifier-over-union s",
+        "forallShape quantifier-shadows s",
+        "forallShape clause-unnarrowed s.name",
+        "ored clause-unnarrowed s.name",
+        "through clause-through-expression.name",
+        "loose clause-unnarrowed s.name",
+        "notCarried clause-unnarrowed s.r",
+        "noVariant clause-unnarrowed s.name",
+    ].sort());
+    const allowed: AllowedRead[] = [];
+    const implied = clauses("implied", [{ kind: "binop", op: "==>", left: isTag("square"), right: isEmpty(field("name")) }]);
+    assert.deepEqual(clauseProblems([implied], [shapeDecl], allowed), []);
+    assert.deepEqual(allowed, [{ function: "implied", receiver: "s", union: "Shape", field: "name", variant: "square" }], "an allowed clause read names its function, the name it reads through, the union and the variant its guard picks");
+    assert.deepEqual(clauseProblems([implied], [shapeDecl, shapeDecl]).map(problem => `${problem.function} ${problem.rule} ${problem.name}.${problem.field}`), [
+        "implied clause-unnarrowed s.name",
+    ], "a union two declarations name has no discriminant a guard can test");
+    const guarded = { kind: "binop", op: "==>", left: isTag("square"), right: isEmpty(field("name")) };
+    assert.deepEqual(clauseProblems([
+        { ...clauses("ensured", [guarded]) },
+        { ...clauses("asserted", []), body: [{ kind: "assert", expr: guarded }] },
+        { ...clauses("invariant", []), body: [{ kind: "while", cond: { kind: "bool", value: true }, invariants: [guarded], body: [] }] },
+        { ...clauses("required", []), requires: [guarded] },
+        { ...clauses("clean", [guarded]) },
+        { ...clauses("unseen", [guarded]) },
+    ], [shapeDecl], [], new Map<string, string | null>([["ensured", "`touch(s)` on line 3"], ["asserted", "`touch(s)` on line 7"], ["invariant", "`touch(s)` on line 9"], ["required", "`touch(s)` on line 12"], ["clean", null]])).map(problem => `${problem.function} ${problem.rule} ${problem.name}.${problem.field} after ${problem.detail}`), [
+        "ensured clause-after-call s.kind after `touch(s)` on line 3",
+        "ensured clause-after-call s.name after `touch(s)` on line 3",
+        "asserted clause-after-call s.kind after `touch(s)` on line 7",
+        "asserted clause-after-call s.name after `touch(s)` on line 7",
+        "invariant clause-after-call s.kind after `touch(s)` on line 9",
+        "invariant clause-after-call s.name after `touch(s)` on line 9",
+        "unseen clause-after-call s.kind after a call pdd-kit couldn't find in the function's TypeScript",
+        "unseen clause-after-call s.name after a call pdd-kit couldn't find in the function's TypeScript",
+    ], "an ensures, an assert and a loop invariant hold after the body's calls, which can retag the union at runtime; a requires holds before any, and a function with no such call keeps its clauses");
+});
+
+/** A union's declaration with its variants' fields, and one field read of `s` (or of `obj`) in lsc's Lean IR, as transformModuleLean leaves them. */
+const leanUnion = (name: string, variants: Record<string, Record<string, string>>) => ({
+    name, kind: "discriminated-union", discriminant: "kind",
+    variants: Object.entries(variants).map(([variant, fields]) => ({ name: variant, fields: Object.entries(fields).map(([field, kind]) => ({ name: field, tsType: kind, type: { kind } })) })),
+});
+const leanRead = (field: string, fromUnion: string, ctor?: string, obj: unknown = { kind: "var", name: "s" }) => ({ kind: "field", obj, field, fromUnion, ...ctor === undefined ? {} : { ctor }, datatypeField: true });
+/** A read the allowlists took: of `field` from `s`, a Shape, in `fn`, under a test that picks `variant`. */
+const allowedRead = (fn: string, field: string, variant: string, receiver = "s", union = "Shape") => ({ function: fn, receiver, union, field, variant });
+const leanMethod = (name: string, body: unknown) => ({ kind: "method", name, typeParams: [], params: [], requires: [], ensures: [], decreases: null, body: [{ kind: "return", value: body }] });
+
+test("the Lean lsc generated is read too: a shared field it reads with no variant pinned, or whose type differs by variant, is named, whatever the TypeScript tested", () => {
+    const shape = leanUnion("Shape", { circle: { kind: "string", name: "string", r: "int" }, square: { kind: "string", name: "string", side: "int" } });
+    const value = leanUnion("Value", { number: { kind: "string", v: "int" }, text: { kind: "string", v: "string" } });
+    assert.deepEqual(leanProblems([
+        leanMethod("label", leanRead("name", "Shape")),
+        leanMethod("squareName", leanRead("name", "Shape", "square")),
+        leanMethod("radius", leanRead("r", "Shape")),
+        leanMethod("text", leanRead("v", "Value", "text")),
+        leanMethod("ghost", leanRead("name", "Ghost")),
+    ], [shape, value], [allowedRead("squareName", "name", "square"), allowedRead("radius", "r", "circle"), allowedRead("text", "v", "text", "s", "Value")]).map(problem => `${problem.function} ${problem.rule} ${problem.field} ${problem.reads}`), [
+        "label lean-unpinned name circle",
+        "text lean-types-differ v text",
+        "ghost lean-undeclared name ",
+    ], "a pinned read of a field the variants share with one type, and a sole carrier's read, are the variant's own");
+    assert.deepEqual(leanProblems([
+        leanMethod("squareName", leanRead("name", "Shape", "square")),
+        leanMethod("radius", leanRead("r", "Shape", "circle")),
+        leanMethod("otherName", leanRead("name", "Shape", "square")),
+        leanMethod("otherUnion", leanRead("name", "Shape", "square")),
+        leanMethod("made", leanRead("name", "Shape", "square", { kind: "app", fn: "id", args: [{ kind: "var", name: "s" }] })),
+        leanMethod("both", [leanRead("name", "Shape", "square"), leanRead("name", "Shape", "square")]),
+        leanMethod("either", leanRead("name", "Shape", "square")),
+        leanMethod("sole", leanRead("r", "Shape")),
+        leanMethod("soleOther", leanRead("r", "Shape")),
+        leanMethod("soleNone", leanRead("r", "Shape")),
+    ], [shape], [
+        allowedRead("squareName", "name", "circle"),
+        allowedRead("otherName", "name", "square", "t"),
+        allowedRead("otherUnion", "name", "square", "s", "Other"),
+        allowedRead("made", "name", "square"),
+        allowedRead("both", "name", "square"),
+        allowedRead("either", "name", "square"),
+        allowedRead("either", "name", "circle"),
+        allowedRead("sole", "r", "circle"),
+        allowedRead("soleOther", "r", "circle", "t"),
+    ]).map(problem => `${problem.function} ${problem.rule} ${problem.name ?? "-"}.${problem.field} ${problem.reads}${problem.detail ? ` (${problem.detail})` : ""}`), [
+        "squareName lean-unmatched s.name square",
+        "radius lean-unmatched s.r circle",
+        "otherName lean-unmatched s.name square",
+        "otherUnion lean-unmatched s.name square",
+        "made lean-unmatched -.name square",
+        "either lean-ambiguous s.name square (circle and square)",
+        "soleOther lean-unmatched s.r circle",
+        "soleNone lean-unmatched s.r circle",
+    ], "a pinned read, and an unpinned read of a field one variant alone carries, which lsc's Lean reads from that variant, follow the TypeScript only when the reads of their function, name, union and field all pick that variant; two of its own reads of one name in one variant are both that variant's");
+    assert.deepEqual(leanProblems([leanMethod("label", leanRead("name", "Shape", "square"))], [shape, shape], [allowedRead("label", "name", "square")]).map(problem => `${problem.function} ${problem.rule}`), [
+        "label lean-undeclared",
+    ], "a union two declarations name is one lsc's declarations don't settle");
+});
+
+test("the lsc whose pipeline is asked is the one lsc gen runs: the first runnable lsc on PATH, tied by npm's link to a lemmascript package at the pin, and no other", { skip: process.platform === "win32" ? "npm installs a shim, not a link, on Windows" : false }, async () => {
+    const root = await mkdtemp(join(tmpdir(), "pdd-kit-lsc-entry-"));
+    try {
+        /** A lemmascript package at `version` under `dir`, with its `bin` lsc.js, and `bin/lsc` linked to it as npm links it; returns the bin folder. */
+        const install = async (dir: string, version: string) => {
+            const pkg = join(root, dir, "node_modules", "lemmascript");
+            await mkdir(join(pkg, "tools", "dist"), { recursive: true });
+            await writeFile(join(pkg, "package.json"), JSON.stringify({ name: "lemmascript", version, bin: { lsc: "tools/dist/lsc.js" } }));
+            await writeFile(join(pkg, "tools", "dist", "lsc.js"), "#!/usr/bin/env node\n", { mode: 0o755 });
+            await mkdir(join(root, dir, "bin"), { recursive: true });
+            await symlink(join(pkg, "tools", "dist", "lsc.js"), join(root, dir, "bin", "lsc"));
+            return join(root, dir, "bin");
+        };
+        const pinned = await install("pinned", lscPin.version);
+        const older = await install("older", "0.6.5");
+        const shadow = join(root, "shadow");
+        await mkdir(shadow);
+        await writeFile(join(shadow, "lsc"), "not run: no execute permission\n", { mode: 0o644 });
+        const wrapper = join(root, "wrapper", "bin");
+        await mkdir(wrapper, { recursive: true });
+        await writeFile(join(wrapper, "lsc"), `#!/bin/sh\nexec node ${JSON.stringify(join(root, "pinned", "node_modules", "lemmascript", "tools", "dist", "lsc.js"))} "$@"\n`, { mode: 0o755 });
+
+        const entry = join(await realpath(join(root, "pinned")), "node_modules", "lemmascript", "tools", "dist", "lsc.js");
+        assert.deepEqual(lscEntry(lscPin.version, { PATH: [shadow, pinned].join(delimiter) }, "linux"), { entry, dist: dirname(entry) }, "a file the exec search would skip is skipped");
+        assert.throws(() => lscEntry(lscPin.version, { PATH: [older, pinned].join(delimiter) }, "linux"), { message: `the lsc on PATH, ${join(older, "lsc")}, is lemmascript 0.6.5, not ${lscPin.version}` }, "the first runnable one is the one gen runs, so a later pinned one doesn't count");
+        assert.throws(() => lscEntry(lscPin.version, { PATH: [wrapper, pinned].join(delimiter) }, "linux"), { message: `the lsc on PATH, ${join(wrapper, "lsc")}, runs ${join(await realpath(wrapper), "lsc")}, which isn't the lsc of a lemmascript package` }, "a wrapper isn't tied to a package, whatever it runs");
+        await inProject(join(root, "wrapper", "bin"), async () => assert.throws(() => lscEntry(lscPin.version, { PATH: `${delimiter}${pinned}` }, "linux"), { message: `the lsc on PATH, ${join(await realpath(wrapper), "lsc")}, runs ${join(await realpath(wrapper), "lsc")}, which isn't the lsc of a lemmascript package` }, "an empty PATH entry is the current folder, searched in its place"));
+        assert.throws(() => lscEntry(lscPin.version, { PATH: shadow }, "linux"), { message: "no runnable lsc is on PATH" });
+        assert.throws(() => lscEntry(lscPin.version, { PATH: pinned }, "win32"), { message: "on Windows the lsc command can't be tied to the lemmascript package it runs" });
+    } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("a unit whose types hold a discriminated union is refused when the pinned lsc, whose compiler and pipeline say which reads are safe, can't be asked", { skip: skipWithoutShell || needsNativeAddon }, async () => {
+    const shapeSource = lines("export type Shape = { kind: \"circle\"; name: string } | { kind: \"square\"; name: string };", "export function label(s: Shape): string {", "  return s.name;", "}");
+    const cwd = await lemmascriptProject({
+        files: { "src/shape.ts": shapeSource },
+        units: {
+            "src/clamp.ts": { report: clampReport, gen: { "src/clamp.def.lean": clampDefinition } },
+            "src/shape.ts": { report: noClauses, gen: { "src/shape.def.lean": "def label (s : Shape) : String := s.name\n" }, info: { schema: 1, typeDecls: [{ name: "Shape", kind: "discriminated-union" }], functions: [] } },
+        },
+    });
+    try {
+        await withTools(() => inProject(cwd, async () => {
+            assert.ok((await lemmascript.supports(unit(), signal())).ok, "a file whose types hold no union doesn't ask");
+            const result = await lemmascript.supports(unit({ name: "label", source: "src/shape.ts::label", files: ["src/shape.ts"] }), signal());
+            assert.ok(!result.ok);
+            assert.match(result.reasons.join("\n"), /^src\/shape\.ts: it reads a discriminated union, and the pinned lsc, whose TypeScript compiler and pipeline say which of its reads are safe, can't be asked: the lsc on PATH, .*lsc, runs .*lsc, which isn't the lsc of a lemmascript package$/);
         }));
     } finally { await rm(cwd, { recursive: true, force: true }); }
 });
@@ -887,6 +1288,90 @@ test("real LemmaScript: module-scope state keeps the unit off LemmaScript, becau
             const command = ls.commands.prove(unit({ name: "record", source: "src/pddlog.ts::record", files: ["src/pddlog.ts"] }));
             await execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 });
             assert.equal(execFileSync("node", ["-e", "const log = []; function push1(a, n) { a.push(n); } function record(n) { push1(log, n); return log.length; } console.log(record(7))"], { encoding: "utf8" }).trim(), "1");
+        });
+    } finally {
+        await rm(cwd, { recursive: true, force: true });
+    }
+});
+
+// A field two variants share, read through the union, is lsc's to get wrong: its Lean reads the field from the first
+// variant that carries it and gives the rest the default, so a postcondition node falsifies proves.
+test("real LemmaScript: a field two variants of a union carry, read without narrowing, keeps the unit off LemmaScript, because lsc accepts it and its Lean proves what the TypeScript falsifies; narrowed reads stay", { skip: real, timeout: 1_800_000 }, async () => {
+    const shape = "export type Shape =\n  | { kind: \"circle\"; name: string; r: number }\n  | { kind: \"square\"; name: string; side: number };\n";
+    const labelSource = `${shape}\n//@ requires s.kind === "square"\n//@ ensures \\result === ""\nexport function label(s: Shape): string {\n  return s.name;\n}\n`;
+    const radiusSource = `${shape}\n//@ ensures \\result === s.r\nexport function radius(s: Shape): number {\n  if (s.kind === "circle") return s.r;\n  return 0;\n}\n`;
+    const narrowedSource = [shape,
+        "//@ ensures s.kind === \"square\" ==> \\result === s.name",
+        "export function squareName(s: Shape): string {", "  if (s.kind === \"square\") return s.name;", "  return \"\";", "}", "",
+        "export function either(s: Shape): string {", "  switch (s.kind) {", "    case \"square\": return s.name;", "    case \"circle\": return s.name;", "  }", "}", "",
+        "//@ ensures \\result === (s.kind === \"square\" && s.name === \"\")",
+        "export function emptySquare(s: Shape): boolean {", "  return s.kind === \"square\" && s.name === \"\";", "}", ""].join("\n");
+    const bypassSource = [shape,
+        "export function shadowConst(s: Shape, other: Shape): string {", "  if (s.kind === \"square\") {", "    const s = other;", "    return s.name;", "  }", "  return \"\";", "}", "",
+        "export function shadowLambda(s: Shape, xs: Shape[]): boolean {", "  return s.kind === \"square\" && xs.every(s => s.name === \"\");", "}", "",
+        "export function reassigned(s: Shape, other: Shape): string {", "  if (s.kind === \"square\") {", "    s = other;", "    return s.name;", "  }", "  return \"\";", "}", "",
+        "export function forOf(s: Shape, xs: Shape[]): string {", "  if (s.kind !== \"square\") return \"\";", "  let out = \"\";", "  for (const s of xs) {", "    out = s.name;", "  }", "  return out;", "}", "",
+        "//@ ensures s.kind === \"square\" ==> forall(s: Shape, s.name === \"\")",
+        "export function quantified(s: Shape): boolean {", "  return true;", "}", "",
+        "export function destructuredParam({ name }: Shape): string {", "  return name;", "}", ""].join("\n");
+    const formsSource = [shape,
+        "export function ored(s: Shape): boolean {", "  return s.kind !== \"square\" || s.name === \"\";", "}", "",
+        "export function notTernary(s: Shape): string {", "  return s.kind !== \"square\" ? \"\" : s.name;", "}", "",
+        "export function ifElse(s: Shape): string {", "  if (s.kind !== \"square\") { return \"\"; } else { return s.name; }", "}", "",
+        "export function loose(s: Shape): string {", "  if (s.kind == \"square\") return s.name;", "  return \"\";", "}", "",
+        "export function reversed(s: Shape): string {", "  if (\"square\" === s.kind) return s.name;", "  return \"\";", "}", "",
+        "export function area(s: Shape): number {", "  return 0;", "}", "",
+        "export function called(s: Shape): string {", "  if (s.kind === \"square\") {", "    const n = area(s);", "    return s.name;", "  }", "  return \"\";", "}", "",
+        "export function soleElse(s: Shape): number {", "  if (s.kind !== \"circle\") { return 0; } else { return s.r; }", "}", "",
+        "export function paired(a: Shape, b: Shape): string {", "  if (a.kind === \"square\") {", "    const n = area(b);", "    return a.name;", "  }", "  return \"\";", "}", "",
+        "//@ ensures s.kind === \"square\" ==> s.name === \"ok\"", "export function ensured(s: Shape): number {", "  const n = area(s);", "  return 0;", "}", ""].join("\n");
+    const cwd = await fixture(["pddlabel.types", "pddlabel.def", "pddlabel.proof"], { "pddlabel.ts": labelSource, "pddradius.ts": radiusSource, "pddnarrowed.ts": narrowedSource, "pddbypass.ts": bypassSource, "pddforms.ts": formsSource });
+    const labelUnit = unit({ name: "label", source: "src/pddlabel.ts::label", files: ["src/pddlabel.ts"] });
+    try {
+        await inProject(cwd, async () => {
+            const refused = await resolveBackend(labelUnit, {}, undefined, signal());
+            assert.notEqual(refused.backend, "lemmascript");
+            assert.match(refused.why, /src\/pddlabel\.ts line 8: `label` reads name from s, a Shape, outside a test of its tag lsc narrows on\. lsc's Lean reads a field from one variant and gives the others its default/);
+            const radius = await resolveBackend(unit({ name: "radius", source: "src/pddradius.ts::radius", files: ["src/pddradius.ts"] }), {}, undefined, signal());
+            assert.notEqual(radius.backend, "lemmascript");
+            assert.match(radius.why, /src\/pddradius\.ts line 6: `radius`'s \/\/@ clause reads r from s, a Shape, with no test of its tag before it/);
+            const bypass = await lemmascript.supports(unit({ name: "shadowConst", source: "src/pddbypass.ts::shadowConst", files: ["src/pddbypass.ts"] }), signal());
+            assert.ok(!bypass.ok);
+            const said = bypass.reasons.join("\n");
+            for (const expected of [
+                /^src\/pddbypass\.ts line 7: `shadowConst` binds s more than once/m,
+                /^src\/pddbypass\.ts line 14: `shadowLambda` binds s more than once/m,
+                /^src\/pddbypass\.ts line 19: `reassigned` assigns to s, a Shape/m,
+                /^src\/pddbypass\.ts line 28: `forOf` iterates over Shape values as s/m,
+                /^src\/pddbypass\.ts line 35: `quantified`'s \/\/@ clause quantifies over Shape with forall or exists, as s/m,
+                /^src\/pddbypass\.ts line 39: `destructuredParam` destructures a Shape parameter in its signature/m,
+            ]) assert.match(said, expected);
+            const forms = await lemmascript.supports(unit({ name: "ored", source: "src/pddforms.ts::ored", files: ["src/pddforms.ts"] }), signal());
+            assert.ok(!forms.ok);
+            for (const [line, fn] of [[6, "ored"], [10, "notTernary"], [14, "ifElse"], [18, "loose"], [23, "reversed"]] as const) {
+                assert.match(forms.reasons.join("\n"), new RegExp(`^src/pddforms\\.ts line ${line}: \`${fn}\` reads name from s, a Shape, outside a test of its tag lsc narrows on`, "m"), `${fn}: a test lsc doesn't narrow on is no narrowing`);
+                assert.match(forms.reasons.join("\n"), new RegExp(`\`${fn}\`'s Lean, as lsc generated it, reads name, which circle and square carry, from circle`), `${fn}: and lsc's own Lean shows it`);
+            }
+            assert.match(forms.reasons.join("\n"), /^src\/pddforms\.ts line 34: `called` reads name from s, a Shape, after `area\(s\)` on line 33, which can run first/m, "a call between the union's test and the read can change its tag, which lsc's Lean doesn't follow");
+            assert.match(forms.reasons.join("\n"), /^src\/pddforms\.ts line 46: `paired` reads name from a, a Shape, after `area\(b\)` on line 45, which can run first/m, "a call handed another parameter can change this one's tag, since both may name one object");
+            assert.match(forms.reasons.join("\n"), /`ensured`'s clause reads kind from s, a Shape, after the body has run `area\(s\)` on line 53/, "an ensures holds after the body's calls, which can change the union at runtime");
+            assert.match(forms.reasons.join("\n"), /`soleElse`'s Lean, as lsc generated it, reads r from circle through s, and no test pdd-kit checked on s picks circle/, "lsc's Lean reads a field one variant alone carries from that variant, and no checked test picks it there");
+            const narrowed = await lemmascript.supports(unit({ name: "squareName", source: "src/pddnarrowed.ts::squareName", files: ["src/pddnarrowed.ts"] }), signal());
+            assert.ok(narrowed.ok, "an if, a switch, an ==> and an && narrow each read to its variant");
+            const report = { functions: [{ name: "label", line: 7, params: [], returnType: "string", requires: [], ensures: [], contract: [] }], externs: [] };
+            const stale = await unionFieldProblems("src/pddlabel.ts", cwd, report, new Map([[join(cwd, "src", "pddlabel.def.lean"), "-- not what lsc emits\n"]]), signal());
+            assert.match(stale.map(problem => problem.detail).join("\n"), /can't be asked: the Lean lsc gen wrote isn't what that pipeline emits \(pddlabel\.def\.lean, pddlabel\.types\.lean\), so the lsc gen ran isn't the one asked$/, "the reads are checked only in the Lean gen wrote");
+            const out: string[] = [];
+            assert.equal(await runTool("lemmascript", "report", ["src/pddlabel.ts"], { out: text => out.push(text), err: text => out.push(text) }, signal()), 0, out.join(""));
+            assert.match(out.join(""), /^UNION src\/pddlabel\.ts:8: `label` reads name from s, a Shape, outside a test of its tag lsc narrows on/m);
+
+            // lsc accepts label, and the false postcondition proves: node returns "x" for a square named "x".
+            const generated = await execFileAsync("lsc", ["gen", "--backend=lean", "src/pddlabel.ts"], { cwd, timeout: 120_000 });
+            assert.doesNotMatch(`${generated.stdout}${generated.stderr}`, /WARNING|ERROR/, "lsc accepts label without a word");
+            await writeFile(join(cwd, "src", "pddlabel.proof.lean"), "import «pddlabel.def»\n\nset_option velvet.semantics.termination \"total\"\n\nprove_correct label by\n  velvet_vcgen [label] with (expose_names; try finish)\n  all_goals (cases s <;> simp_all [Pure.label])\n");
+            const built = await execFileAsync("lake", ["build", "+«pddlabel.proof»"], { cwd, env: process.env, timeout: 1_500_000 });
+            assert.doesNotMatch(`${built.stdout}${built.stderr}`, /declaration uses .?sorry/, "the false postcondition proves outright");
+            assert.equal(execFileSync("node", ["-e", "function label(s) { return s.name; } console.log(label({ kind: \"square\", name: \"x\", side: 1 }))"], { encoding: "utf8" }).trim(), "x");
         });
     } finally {
         await rm(cwd, { recursive: true, force: true });
