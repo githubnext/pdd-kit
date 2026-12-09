@@ -2,11 +2,12 @@
 // The waiter stops just after it reads the command the lock names; the holder then starts its second command and is
 // killed, so that command runs on. The waiter must not take the lock while that command still runs. Run with no
 // argument and INSTALL_TS, the file URL of install.ts; it prints what happened as JSON. Elsewhere than Windows: there,
-// Node ends a process's commands with it.
+// Node ends a process's commands with it. With HANDOFF_REUSED=1 (Linux), the lock is older than a refresh, and the
+// waiter sees the first command's id run again, by a process that started later, as when the system gave it to another.
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -27,18 +28,34 @@ const commandRecord = path.join("widget", "1.2.3.lock.1", "command.json");
 const mark = name => writeFile(at(name), "");
 const start = (role, root) => spawn(process.execPath, [import.meta.filename, role], { env: { ...process.env, HANDOFF_DIR: root, PDD_KIT_TOOLS_HOME: root, ATOMIC_OFFLINE: "0" }, stdio: ["ignore", "ignore", "ignore"] });
 
+const reused = process.env.HANDOFF_REUSED === "1";
 const role = process.argv[2];
 if (role === "holder" || role === "waiter") {
   if (role === "waiter") {
     // It stops just after it first reads the command the lock names, until told to go on.
     const read = fs.promises.readFile;
+    const kill = process.kill;
     let first = true;
+    let seen;
+    if (reused) {
+      process.kill = function (pid, signal) {
+        return seen !== undefined && pid === seen.pid && signal === 0 ? true : kill.call(this, pid, signal);
+      };
+    }
     fs.promises.readFile = async function (file, ...rest) {
+      if (seen !== undefined && file === `/proc/${seen.pid}/stat`) {
+        const stat = await read.call(this, `/proc/${process.pid}/stat`, "utf8");
+        const at = stat.lastIndexOf(")") + 2;
+        const fields = stat.slice(at).split(" ");
+        fields[19] = String(BigInt(seen.start) + 1n);
+        return stat.slice(0, at) + fields.join(" ");
+      }
       const text = await read.call(this, file, ...rest);
       if (first && String(file).endsWith(commandRecord)) {
         first = false;
         await writeFile(at("read-command"), text);
         await until(() => exists(at("go-on")));
+        if (reused) seen = JSON.parse(text);
       }
       return text;
     };
@@ -70,8 +87,14 @@ if (role === "holder" || role === "waiter") {
   const holder = start("holder", root);
   let waiter;
   try {
-    await until(() => exists(path.join(root, "first-running")) && exists(lock));
-    const first = await json(lock);
+    const first = await until(async () => {
+      const record = await json(lock).catch(() => null);
+      return exists(path.join(root, "first-running")) && record?.pid && (!reused || record.start) && record;
+    });
+    if (reused) {
+      const old = new Date(Date.now() - 180_000);
+      await utimes(path.join(path.dirname(lock), "owner.json"), old, old);
+    }
     waiter = start("waiter", root);
     const waited = once(waiter, "exit");
     await until(async () => await json(path.join(root, "read-command")).catch(() => null));

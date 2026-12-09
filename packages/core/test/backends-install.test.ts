@@ -1,7 +1,8 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
 import { access, lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -498,14 +499,54 @@ test("a generation folder no install made, even an empty one, is never taken for
     assert.deepEqual((await readdir(join(tools, "widget"))).filter(name => name.startsWith("1.2.3.lock")), ["1.2.3.lock.2"], "it gave its lock back, and the folder no install made stays");
 });
 
-test("a lock is not taken over from a killed install whose next command started just after the waiting install read the lock", { skip: process.platform === "win32" ? "Node ends a process's commands with it on Windows" : false }, async () => {
-    const env: NodeJS.ProcessEnv = { ...process.env, INSTALL_TS: pathToFileURL(fileURLToPath(new URL("../src/backends/install.ts", import.meta.url))).href };
+/** Runs test/support/install-handoff.mjs, with the first command's id given to a later process when `reused`. */
+async function handoff(reused: boolean) {
+    const env: NodeJS.ProcessEnv = { ...process.env, INSTALL_TS: pathToFileURL(fileURLToPath(new URL("../src/backends/install.ts", import.meta.url))).href, HANDOFF_REUSED: reused ? "1" : "0" };
     delete env.ATOMIC_OFFLINE;
     const { stdout } = await execFileAsync(process.execPath, [fileURLToPath(new URL("./support/install-handoff.mjs", import.meta.url))], { env, timeout: 60_000 });
     const result = JSON.parse(stdout) as { waiterExit: number; secondRuns: boolean; ranTogether: boolean };
     assert.equal(result.secondRuns, true, "the killed install's second command still ran when the waiter went on");
     assert.equal(result.ranTogether, false, "and the waiter didn't install while it did");
     assert.notEqual(result.waiterExit, 0, "it waited until its signal ended the wait");
+}
+
+test("a lock is not taken over from a killed install whose next command started just after the waiting install read the lock", { skip: process.platform === "win32" ? "Node ends a process's commands with it on Windows" : false }, () => handoff(false));
+
+test("nor when the command the waiting install read has stopped and its id now runs another process", { skip: process.platform === "linux" ? false : "this reads a process's start from Linux's /proc" }, () => handoff(true));
+
+test("a lock whose install pdd-kit can't tell has stopped is waited for; after an hour a relocatable tool is installed over it, and one that builds in place stops and says to remove it", async t => {
+    const tools = await online(t);
+    const counter = join(tools, "installs");
+    const dead = spawn(process.execPath, ["-e", ""]);
+    await once(dead, "exit");
+    const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60_000);
+    // A lock as an install leaves it when it dies while it starts a command, and one from another machine.
+    const left = async (relocatable: boolean, host: string, command: string, age?: Date) => {
+        await rm(join(tools, "widget"), { recursive: true, force: true });
+        const lock = join(tools, "widget", "1.2.3.lock.1");
+        await mkdir(lock, { recursive: true });
+        await writeFile(join(lock, "owner.json"), `${JSON.stringify({ id: "0f0e0d0c-0b0a-4908-8706-050403020100", host, pid: dead.pid, started: twoHoursAgo.toISOString() })}\n`);
+        await writeFile(join(lock, "command.json"), command);
+        if (age) await utimes(join(lock, "owner.json"), age, age);
+        return lock;
+    };
+    for (const [host, command] of [[hostname(), '{"starting":true}\n'], [hostname(), "not json"], ["another-machine", "{}\n"]] as const) {
+        await left(false, host, command);
+        await assert.rejects(pinnedToolHome(widget(tools, counter, false), AbortSignal.timeout(2_000)), /aborted/, `waited for, while it is recent (${host}, ${command.trim()})`);
+        const lock = await left(false, host, command, twoHoursAgo);
+        await assert.rejects(pinnedToolHome(widget(tools, counter, false), signal()), (error: unknown) => {
+            assert.ok(error instanceof ToolInstallStop);
+            assert.match(error.message, /^widget 1\.2\.3 isn't installed: an install .* left its lock .*1\.2\.3\.lock\.1 1\d\d minutes ago, and a tool that builds in place isn't installed while that install may still write its folder\. If no install of it runs, remove .*1\.2\.3\.lock\.1, then run this again\.$/);
+            return true;
+        }, `a tool that builds in place isn't installed over it (${host})`);
+        assert.equal(await lines(counter), 0);
+        await rm(lock, { recursive: true });
+        assert.match(await pinnedToolHome(widget(tools, counter, false), signal()), /1\.2\.3$/, "once a person removed it, it is installed");
+        await rm(counter, { force: true });
+        await left(true, host, command, twoHoursAgo);
+        assert.match(await pinnedToolHome(widget(tools, counter, true), signal()), /1\.2\.3$/, `a relocatable tool is installed over it (${host})`);
+        await rm(counter, { force: true });
+    }
 });
 
 test("an install that no longer holds its lock stops before its next step", async t => {

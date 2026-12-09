@@ -219,7 +219,7 @@ export async function pinnedToolHome(tool: PinnedTool, signal: AbortSignal): Pro
   let target: string | undefined;
   let installed = false;
   try {
-    lock = await takeInstallLock(dir, signal);
+    lock = await takeInstallLock(dir, tool, signal);
     // The install that held the lock before this one may have installed the tool.
     if (await usable(tool, dir, signal)) {
       installed = true;
@@ -250,6 +250,7 @@ export async function pinnedToolHome(tool: PinnedTool, signal: AbortSignal): Pro
     const how = installRemedy(tool, process.platform);
     for (const command of [...unpack, ...tool.install(target)]) {
       await lock.hold(tool);
+      lock.starting();
       const run = await runProcess(command.argv, { cwd: command.cwd ? resolve(target, command.cwd) : target, timeoutMs, signal, env: { ...process.env, ...tool.env?.(target) }, onSpawn: lock.running });
       const failure = processFailure(run, timeoutMs);
       if (failure !== undefined) {
@@ -332,8 +333,12 @@ const lockCommandFile = "command.json";
 /** A process an install lock names: its id, and when it started as `processStart` says (undefined when it couldn't say). */
 type LockProcess = { pid: number; start?: string };
 
-/** A lock as another install reads it: who holds it, when the holder last refreshed it, and the processes it named. */
-type LockState = { owner: string; refreshed: number; host?: string; holder?: LockProcess; command?: LockProcess };
+/**
+ * A lock as another install reads it: who holds it, when the holder last refreshed it, and the processes it named. Its
+ * command is undefined when the holder started none, `"unknown"` when the holder was starting one, or its record can't
+ * be read, so no one can tell which process it is.
+ */
+type LockState = { owner: string; refreshed: number; host?: string; holder?: LockProcess; command?: LockProcess | "unknown" };
 
 const execFileAsync = promisify(execFile);
 
@@ -399,7 +404,16 @@ async function lockState(lock: string): Promise<LockState | undefined> {
   } finally {
     await file.close();
   }
-  const command = await readFile(join(lock, lockCommandFile), "utf8").then(text => lockProcess(JSON.parse(text)), () => undefined);
+  const command = await readFile(join(lock, lockCommandFile), "utf8").then(
+    text => {
+      try {
+        return lockProcess(JSON.parse(text)) ?? "unknown";
+      } catch {
+        return "unknown";
+      }
+    },
+    (error: NodeJS.ErrnoException) => error.code === "ENOENT" ? undefined : "unknown",
+  );
   const id = record.id;
   return {
     owner: typeof id === "string" && /^[0-9a-f-]{36}$/.test(id) ? id : `file-${ino}`,
@@ -411,37 +425,35 @@ async function lockState(lock: string): Promise<LockState | undefined> {
 }
 
 /**
- * Whether the install that holds the lock `state` reads is gone, so another may take the lock over. On this machine it
- * is gone once its holder and the command it ran have both stopped: neither id runs, or each one that runs started at
- * another time than the lock says. A lock its holder refreshed within lockStaleMs is read by ids alone, and a holder
- * that runs is never taken from, however long ago it refreshed the lock. A lock from another machine, or one whose
- * processes this system can't tell apart from later ones, is taken over only once it went lockAbandonedMs unrefreshed,
- * saying so on standard error.
+ * Whether the install that holds the lock `state` reads is gone, so another may take the lock over: `"gone"`, `"held"`,
+ * or `"unknown"` when pdd-kit can't tell. On this machine it is gone once its holder and the command it ran have both
+ * stopped: neither id runs, or each one that runs started at another time than the lock says. A lock its holder
+ * refreshed within lockStaleMs is read by ids alone, and a holder that runs is never taken from, however long ago it
+ * refreshed the lock. A gone lock is read again, and is gone only when it still names the same command: a holder that
+ * stopped after the lock was read may have started another first. A lock from another machine, one whose processes
+ * this system can't tell apart from later ones, and one whose command can't be told, are unknown.
  */
-async function lockAbandoned(lock: string, state: LockState): Promise<boolean> {
-  const age = Date.now() - state.refreshed;
-  if (state.host === hostname() && state.holder !== undefined) {
-    const live = [state.holder, state.command].filter((named): named is LockProcess => named !== undefined && running(named.pid));
-    if (live.length === 0) {
-      // The holder may have started another command after the lock was read, before it stopped: the lock is gone only
-      // when it still names the command found stopped, now that its holder can name no other.
-      const again = await lockState(lock);
-      return again !== undefined && again.owner === state.owner && again.command?.pid === state.command?.pid;
-    }
-    if (age < lockStaleMs) return false;
-    const starts = await Promise.all(live.map(named => processStart(named.pid)));
-    if (live.every((named, at) => named.start !== undefined && starts[at] !== undefined && starts[at] !== named.start)) return true;
-    if (live.some((named, at) => named.start !== undefined && starts[at] === named.start)) return false;
+async function lockAbandoned(lock: string, state: LockState): Promise<"gone" | "held" | "unknown"> {
+  if (state.host !== hostname() || state.holder === undefined || state.command === "unknown") return "unknown";
+  const named = [state.holder, ...state.command === undefined ? [] : [state.command]];
+  const live = named.filter(process => running(process.pid));
+  if (live.length > 0) {
+    if (Date.now() - state.refreshed < lockStaleMs) return "held";
+    const starts = await Promise.all(live.map(process => processStart(process.pid)));
+    if (live.some((process, at) => process.start !== undefined && starts[at] === process.start)) return "held";
+    if (!live.every((process, at) => process.start !== undefined && starts[at] !== undefined)) return "unknown";
   }
-  if (age < lockAbandonedMs) return false;
-  process.stderr.write(`pdd-kit: taking over the install lock ${lock}, which ${state.host ?? "an unknown machine"} last refreshed ${Math.round(age / 60_000)} minutes ago, since pdd-kit can't tell whether that install still runs\n`);
-  return true;
+  const again = await lockState(lock);
+  const same = (a?: LockProcess | "unknown", b?: LockProcess | "unknown") => a === b || (typeof a === "object" && typeof b === "object" && a.pid === b.pid && a.start === b.start);
+  return again !== undefined && again.owner === state.owner && same(again.command, state.command) ? "gone" : "held";
 }
 
 /** The lock of installing one tool at one version, as the install holding it uses it. */
 type InstallLock = {
   /** Stops with ToolInstallStop unless this install still holds the lock. */
   hold(tool: PinnedTool): Promise<void>;
+  /** Says in the lock that this install is starting a command; throws when it can't, so none starts unnamed. */
+  starting(): void;
   /** Names `pid`, a command this install started, in the lock, so another install waits for it to stop too. */
   running(pid: number): void;
   /** Gives the lock back, and removes what this install made beside it. */
@@ -493,10 +505,12 @@ async function generations(dir: string): Promise<{ held?: number; last?: number;
  * removing it, so no install finds one half removed. A generation whose install died stays, as everything a dead
  * install left does: each install removes only the folders it made, by their names.
  */
-async function takeInstallLock(dir: string, signal: AbortSignal): Promise<InstallLock> {
+async function takeInstallLock(dir: string, tool: PinnedTool, signal: AbortSignal): Promise<InstallLock> {
   const generation = (n: number) => `${dir}.lock.${n}`;
-  const id = randomUUID();
-  const owner = `${JSON.stringify({ id, host: hostname(), pid: process.pid, start: await (ownStart ??= processStart(process.pid)), started: new Date().toISOString() })}\n`;
+  const start = await (ownStart ??= processStart(process.pid));
+  // The id of the generation this install took last: each it takes names a new one, so none taken again after one
+  // given back is ever the install another judged gone.
+  let id = "";
   // Gives generation `n`, this install's, back: renamed aside whole, then removed.
   const giveBack = async (n: number) => {
     const away = `${dir}.lock.released-${id}`;
@@ -511,13 +525,25 @@ async function takeInstallLock(dir: string, signal: AbortSignal): Promise<Instal
   };
   // The installs holding generations `owned`, when each is gone; undefined when one isn't. A generation below the
   // highest may be held still, when an install that took the highest from an older reading died before it found that
-  // one and gave its own back. One no longer there was given back.
+  // one and gave its own back. One no longer there was given back. One pdd-kit can't tell has stopped is waited for:
+  // a relocatable tool's for lockAbandonedMs, since what such an install writes is only its own staging folder; a tool
+  // that builds in place can't be installed over an install that may still write its folder, so a person decides.
   const allGone = async (owned: number[]) => {
     const gone = new Set<string>();
     for (const n of owned) {
       const state = await lockState(generation(n));
       if (state === undefined) continue;
-      if (!await lockAbandoned(generation(n), state)) return undefined;
+      const verdict = await lockAbandoned(generation(n), state);
+      if (verdict === "held") return undefined;
+      if (verdict === "unknown") {
+        const minutes = Math.round((Date.now() - state.refreshed) / 60_000);
+        if (minutes < lockAbandonedMs / 60_000) return undefined;
+        const whose = state.host === undefined || state.host === hostname() ? "an install pdd-kit can't tell has stopped" : `an install on ${state.host}`;
+        if (!tool.relocatable) {
+          throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed: ${whose} left its lock ${generation(n)} ${minutes} minutes ago, and a tool that builds in place isn't installed while that install may still write its folder. If no install of it runs, remove ${generation(n)}, then run this again.`);
+        }
+        process.stderr.write(`pdd-kit: taking over the install lock ${generation(n)}, which ${whose} left ${minutes} minutes ago\n`);
+      }
       gone.add(state.owner);
     }
     return gone;
@@ -531,9 +557,10 @@ async function takeInstallLock(dir: string, signal: AbortSignal): Promise<Instal
     const gone = seen.young.some(n => n > (seen.held ?? 0)) ? undefined : await allGone(seen.owned);
     const next = gone === undefined ? undefined : (seen.last ?? 0) + 1;
     if (next !== undefined && await mkdir(generation(next), { mode: 0o700 }).then(() => true, () => false)) {
+      id = randomUUID();
       try {
         const named = join(generation(next), `${lockOwnerFile}.${id}`);
-        await writeFile(named, owner);
+        await writeFile(named, `${JSON.stringify({ id, host: hostname(), pid: process.pid, start, started: new Date().toISOString() })}\n`);
         await rename(named, join(generation(next), lockOwnerFile));
       } catch (error) {
         await rm(generation(next), { recursive: true, force: true, maxRetries: 5 }).catch(() => undefined);
@@ -557,6 +584,17 @@ async function takeInstallLock(dir: string, signal: AbortSignal): Promise<Instal
   refresh.unref();
   let naming = Promise.resolve();
   let commands = 0;
+  // Writes the lock's command record whole: beside its place, then renamed into it.
+  const name = (record: LockProcess | { starting: true }) => {
+    const next = join(lock, `${lockCommandFile}.${randomUUID()}`);
+    try {
+      writeFileSync(next, `${JSON.stringify(record)}\n`);
+      renameSync(next, join(lock, lockCommandFile));
+    } catch (error) {
+      rmSync(next, { force: true });
+      throw error;
+    }
+  };
   const ours = async () => (await generations(dir)).held === held && (await lockState(lock))?.owner === id;
   return {
     async hold(tool) {
@@ -564,23 +602,26 @@ async function takeInstallLock(dir: string, signal: AbortSignal): Promise<Instal
         throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed: another install took over its lock in ${dirname(dir)} while this one ran, so this one stopped. Run this again.`);
       }
     },
+    starting() {
+      commands++;
+      name({ starting: true });
+    },
     running(pid) {
       // Its id at once, as it starts; then when it started too, once the system says, unless a later command has started
-      // meanwhile. Until then, another install waits for it by its id.
-      const name = (record: LockProcess) => {
-        const next = join(lock, `${lockCommandFile}.${randomUUID()}`);
+      // meanwhile. Until then, another install waits for it by its id; one whose record says it is starting, or can't
+      // be read, can't be told stopped.
+      const record = (value: LockProcess) => {
         try {
-          writeFileSync(next, `${JSON.stringify(record)}\n`);
-          renameSync(next, join(lock, lockCommandFile));
+          name(value);
         } catch {
-          rmSync(next, { force: true });
+          // The record still says a command is starting.
         }
       };
-      const command = ++commands;
-      name({ pid });
+      const command = commands;
+      record({ pid });
       naming = naming.then(async () => {
         const start = await processStart(pid);
-        if (command === commands) name({ pid, start });
+        if (command === commands) record({ pid, start });
       }).catch(() => undefined);
     },
     async release() {

@@ -78,7 +78,7 @@ Each backend is tried at most one time, so resolution always ends. The tests are
 - Installs of one tool at one version take turns:
   - The install that runs holds a lock beside the tool's folder, `<version>.lock.<n>`. The lock names its process and the command that it runs.
   - Another install waits for the lock, then uses the copy that the first install made.
-  - An install takes the lock over only when the lock's process and its command have both stopped. For a lock from another machine, it waits until nobody has refreshed the lock for an hour.
+  - An install takes the lock over only when the lock's process and its command have both stopped. Sometimes pdd-kit can't tell, such as for a lock from another machine. Then the install waits until nobody has refreshed the lock for an hour. After that, it installs a relocatable tool, or, for a tool that builds in place, it stops and says to remove the lock.
   - A tool that builds in place, such as PAL, keeps a record beside its folder, `<version>.install.json`. Its folder is used only when the record says that its install finished, or when there is no record because an earlier pdd-kit built it. If an install that pdd-kit started died, the next install empties the folder and starts again.
   - Two `pdd-setup` runs in the same project don't take turns: the lock covers only the tools folder.
 - For PAL and `pal-csharp`, `pinnedCheckout()` first looks for a checkout. It takes the one that `PDD_KIT_PAL_HOME` or `PDD_KIT_PALCS_HOME` names, or else the one that the `pdd-setup` skill makes in `.pdd-kit/vendor/` in the project. It uses that checkout only when it is built at the pinned commit. Otherwise, it installs one into the tools folder, and sets the variable to it for the rest of the process.
