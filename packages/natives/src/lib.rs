@@ -3,9 +3,6 @@
 //! Mirrors oh-my-pi's `crates/pi-natives` layout: each native capability lives
 //! in its own module (here, structural `ast` search backed by ast-grep).
 
-#[cfg(verus_only)]
-mod verus_specs;
-
 pub mod ast;
 pub mod language;
 mod verus;

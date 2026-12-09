@@ -462,6 +462,7 @@ dependencies = [
  "napi",
  "napi-build",
  "napi-derive",
+ "pdd-kit-natives-kernel",
  "tempfile",
  "tree-sitter-astro-next",
  "tree-sitter-bash",
@@ -519,6 +520,12 @@ dependencies = [
  "tree-sitter-xml",
  "tree-sitter-yaml",
  "tree-sitter-zig",
+]
+
+[[package]]
+name = "pdd-kit-natives-kernel"
+version = "0.1.0"
+dependencies = [
  "vstd",
 ]
 

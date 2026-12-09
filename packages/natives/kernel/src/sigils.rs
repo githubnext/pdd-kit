@@ -1,0 +1,318 @@
+//! How a pattern's `$` sigils become a language's expando character, for a language whose grammar can't parse `$`
+//! where a metavariable stands. Verus proves these functions.
+
+use vstd::prelude::*;
+
+verus! {
+
+/// Where the run of `$` that holds position `i` of `q` ends: the first position at or after `i` that isn't a `$`,
+/// or the end of `q`.
+pub open spec fn run_end(q: Seq<char>, i: int) -> int
+    decreases q.len() - i,
+{
+    if 0 <= i < q.len() && q[i] == '$' { run_end(q, i + 1) } else { i }
+}
+
+/// Where the run of `$` that holds position `i` of `q` starts.
+pub open spec fn run_start(q: Seq<char>, i: int) -> int
+    decreases i,
+{
+    if 0 < i <= q.len() && q[i - 1] == '$' { run_start(q, i - 1) } else { i }
+}
+
+/// A character that, right after a run of `$`, makes the run a metavariable's sigil: an uppercase letter or `_`.
+pub open spec fn names_metavariable(c: char) -> bool {
+    ('A' <= c && c <= 'Z') || c == '_'
+}
+
+/// Whether the `$` at position `i` of `q` is a metavariable's sigil: its run comes before an uppercase letter or
+/// `_`, or the run is three `$` long, as `$$$` is.
+pub open spec fn is_sigil(q: Seq<char>, i: int) -> bool {
+    (run_end(q, i) < q.len() && names_metavariable(q[run_end(q, i)])) || run_end(q, i) - run_start(q, i) == 3
+}
+
+/// What position `i` of `q` becomes: a sigil becomes `expando`, and every other character stays.
+pub open spec fn translated(q: Seq<char>, expando: char, i: int) -> char {
+    if q[i] == '$' && is_sigil(q, i) { expando } else { q[i] }
+}
+
+proof fn lemma_run_end(q: Seq<char>, j: int, k: int)
+    requires
+        0 <= j <= k <= q.len(),
+        forall|t: int| j <= t < k ==> q[t] == '$',
+        k == q.len() || q[k] != '$',
+    ensures
+        run_end(q, j) == k,
+    decreases k - j,
+{
+    if j < k {
+        lemma_run_end(q, j + 1, k);
+    }
+}
+
+proof fn lemma_run_start(q: Seq<char>, s: int, j: int)
+    requires
+        0 <= s <= j <= q.len(),
+        forall|t: int| s <= t < j ==> q[t] == '$',
+        s == 0 || q[s - 1] != '$',
+    ensures
+        run_start(q, j) == s,
+    decreases j - s,
+{
+    if s < j {
+        lemma_run_start(q, s, j - 1);
+    }
+}
+
+/// The run of `$` that ends at `k` is written as `sigil`: each position in it translates to `sigil`.
+proof fn lemma_run_translates(q: Seq<char>, expando: char, s: int, k: int, sigil: char)
+    requires
+        0 <= s <= k <= q.len(),
+        forall|t: int| s <= t < k ==> q[t] == '$',
+        s == 0 || q[s - 1] != '$',
+        k == q.len() || q[k] != '$',
+        sigil == (if (k < q.len() && names_metavariable(q[k])) || k - s == 3 { expando } else { '$' }),
+    ensures
+        forall|t: int| s <= t < k ==> translated(q, expando, t) == sigil,
+{
+    assert forall|t: int| s <= t < k implies translated(q, expando, t) == sigil by {
+        lemma_run_end(q, t, k);
+        lemma_run_start(q, s, t);
+    }
+}
+
+/// Writes `count` copies of `sigil` at the end of `ret`.
+fn push_sigils(ret: &mut Vec<char>, sigil: char, count: usize)
+    ensures
+        final(ret)@ == old(ret)@ + Seq::new(count as nat, |_i: int| sigil),
+{
+    let ghost start = ret@;
+    let mut i: usize = 0;
+    while i < count
+        invariant
+            i <= count,
+            ret@ == start + Seq::new(i as nat, |_i: int| sigil),
+        decreases count - i,
+    {
+        ret.push(sigil);
+        i += 1;
+        assert(ret@ =~= start + Seq::new(i as nat, |_i: int| sigil));
+    }
+}
+
+/// The characters of `query` with each metavariable's `$` sigils written as `expando`. `query` is read as its
+/// sequence of characters.
+pub fn translate(expando: char, query: &str) -> (r: Vec<char>)
+    ensures
+        // A pattern keeps its length and every character but the metavariables' `$` sigils.
+        r@.len() == query@.len(),
+        // A run of `$` becomes the language's expando character exactly when it comes before an uppercase letter
+        // or `_`, or is three `$` long.
+        forall|i: int| 0 <= i < query@.len() ==> #[trigger] r@[i] == translated(query@, expando, i),
+{
+    let ghost q = query@;
+    let mut ret = Vec::with_capacity(query.len());
+    let mut dollar_count: usize = 0;
+    for c in it: query.chars()
+        invariant
+            it.seq() == q,
+            0 <= dollar_count <= it.index() <= q.len(),
+            ret@.len() == it.index() - dollar_count,
+            forall|t: int| it.index() - dollar_count <= t < it.index() ==> q[t] == '$',
+            it.index() - dollar_count == 0 || q[it.index() - dollar_count - 1] != '$',
+            forall|t: int| 0 <= t < it.index() - dollar_count ==> #[trigger] ret@[t] == translated(q, expando, t),
+    {
+        if c == '$' {
+            dollar_count += 1;
+            continue;
+        }
+        let need_replace = matches!(c, 'A'..='Z' | '_') || dollar_count == 3;
+        let sigil = if need_replace { expando } else { '$' };
+        proof {
+            let k = it.index();
+            lemma_run_translates(q, expando, k - dollar_count, k, sigil);
+        }
+        push_sigils(&mut ret, sigil, dollar_count);
+        dollar_count = 0;
+        ret.push(c);
+    }
+    let sigil = if dollar_count == 3 { expando } else { '$' };
+    proof {
+        lemma_run_translates(q, expando, q.len() - dollar_count, q.len() as int, sigil);
+    }
+    push_sigils(&mut ret, sigil, dollar_count);
+    ret
+}
+
+} // verus!
+
+#[cfg(test)]
+mod spots {
+    use super::*;
+    use vstd::pervasive::runtime_assert;
+    use vstd::string::*;
+
+    verus! {
+
+    /// pdd_spot: a $ before an uppercase letter becomes the expando.
+    #[test]
+    fn spot_sigil_before_uppercase() {
+        proof {
+            reveal_strlit("$A");
+            reveal_with_fuel(run_end, 3);
+            reveal_with_fuel(run_start, 3);
+        }
+        let r = translate('µ', "$A");
+        runtime_assert(r.len() == 2);
+        runtime_assert(r[0] == 'µ');
+        runtime_assert(r[1] == 'A');
+    }
+
+    /// pdd_refute: a $ before an uppercase letter doesn't stay a $.
+    #[cfg(pdd_refute = "sigil_before_uppercase_stays")]
+    #[test]
+    fn refute_sigil_before_uppercase_stays() {
+        proof {
+            reveal_strlit("$A");
+            reveal_with_fuel(run_end, 3);
+            reveal_with_fuel(run_start, 3);
+        }
+        let r = translate('µ', "$A");
+        runtime_assert(r[0] == '$');
+    }
+
+    /// pdd_spot: a $ before a lowercase letter stays a $.
+    #[test]
+    fn spot_dollar_before_lowercase_stays() {
+        proof {
+            reveal_strlit("$a");
+            reveal_with_fuel(run_end, 3);
+            reveal_with_fuel(run_start, 3);
+        }
+        let r = translate('µ', "$a");
+        runtime_assert(r.len() == 2);
+        runtime_assert(r[0] == '$');
+        runtime_assert(r[1] == 'a');
+    }
+
+    /// pdd_refute: a $ before a lowercase letter doesn't become the expando.
+    #[cfg(pdd_refute = "dollar_before_lowercase_becomes_expando")]
+    #[test]
+    fn refute_dollar_before_lowercase_becomes_expando() {
+        proof {
+            reveal_strlit("$a");
+            reveal_with_fuel(run_end, 3);
+            reveal_with_fuel(run_start, 3);
+        }
+        let r = translate('µ', "$a");
+        runtime_assert(r[0] == 'µ');
+    }
+
+    /// pdd_spot: three $ at the end of a pattern become the expando.
+    #[test]
+    fn spot_three_trailing_dollars() {
+        proof {
+            reveal_strlit("$$$");
+            reveal_with_fuel(run_end, 5);
+            reveal_with_fuel(run_start, 5);
+        }
+        let r = translate('µ', "$$$");
+        runtime_assert(r.len() == 3);
+        runtime_assert(r[0] == 'µ');
+        runtime_assert(r[1] == 'µ');
+        runtime_assert(r[2] == 'µ');
+    }
+
+    /// pdd_refute: the last of three trailing $ doesn't stay a $.
+    #[cfg(pdd_refute = "three_trailing_dollars_stay")]
+    #[test]
+    fn refute_three_trailing_dollars_stay() {
+        proof {
+            reveal_strlit("$$$");
+            reveal_with_fuel(run_end, 5);
+            reveal_with_fuel(run_start, 5);
+        }
+        let r = translate('µ', "$$$");
+        runtime_assert(r[2] == '$');
+    }
+
+    /// pdd_spot: two $ at the end of a pattern stay $.
+    #[test]
+    fn spot_two_trailing_dollars_stay() {
+        proof {
+            reveal_strlit("$$");
+            reveal_with_fuel(run_end, 4);
+            reveal_with_fuel(run_start, 4);
+        }
+        let r = translate('µ', "$$");
+        runtime_assert(r.len() == 2);
+        runtime_assert(r[0] == '$');
+        runtime_assert(r[1] == '$');
+    }
+
+    /// pdd_spot: four $ before a lowercase letter stay $.
+    #[test]
+    fn spot_four_dollars_before_lowercase_stay() {
+        proof {
+            reveal_strlit("$$$$x");
+            reveal_with_fuel(run_end, 6);
+            reveal_with_fuel(run_start, 6);
+        }
+        let r = translate('µ', "$$$$x");
+        runtime_assert(r.len() == 5);
+        runtime_assert(r[0] == '$');
+        runtime_assert(r[3] == '$');
+        runtime_assert(r[4] == 'x');
+    }
+
+    /// pdd_refute: four $ before a lowercase letter aren't read as a three-$ sigil.
+    #[cfg(pdd_refute = "four_dollars_become_expando")]
+    #[test]
+    fn refute_four_dollars_become_expando() {
+        proof {
+            reveal_strlit("$$$$x");
+            reveal_with_fuel(run_end, 6);
+            reveal_with_fuel(run_start, 6);
+        }
+        let r = translate('µ', "$$$$x");
+        runtime_assert(r[0] == 'µ');
+    }
+
+    /// pdd_spot: a character outside ASCII stays, the length counts characters, and a $ before _ becomes the expando.
+    #[test]
+    fn spot_unicode_kept_and_underscore_sigil() {
+        proof {
+            reveal_strlit("é$_");
+            reveal_with_fuel(run_end, 4);
+            reveal_with_fuel(run_start, 4);
+        }
+        let r = translate('µ', "é$_");
+        runtime_assert(r.len() == 3);
+        runtime_assert(r[0] == 'é');
+        runtime_assert(r[1] == 'µ');
+        runtime_assert(r[2] == '_');
+    }
+
+    /// pdd_refute: the length is not the pattern's UTF-8 bytes.
+    #[cfg(pdd_refute = "length_counts_bytes")]
+    #[test]
+    fn refute_length_counts_bytes() {
+        proof {
+            reveal_strlit("é$_");
+        }
+        let r = translate('µ', "é$_");
+        runtime_assert(r.len() == 4);
+    }
+
+    /// pdd_spot: an empty pattern stays empty.
+    #[test]
+    fn spot_empty_pattern() {
+        proof {
+            reveal_strlit("");
+        }
+        let r = translate('µ', "");
+        runtime_assert(r.len() == 0);
+    }
+
+    } // verus!
+}

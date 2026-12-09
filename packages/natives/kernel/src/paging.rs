@@ -1,0 +1,205 @@
+//! How the native `astGrep` pages its matches, which every page of results it returns relies on.
+//!
+//! `search` sorts every match, then asks `page` for the page the caller asked for. Verus proves these functions.
+
+use vstd::prelude::*;
+
+verus! {
+
+/// Where a page of `total` matches starts: at `offset`, or at the end when `offset` is past it.
+pub open spec fn page_start(total: nat, offset: nat) -> nat {
+    if offset <= total { offset } else { total }
+}
+
+/// Where a page of `limit` matches out of `total` that starts at `page_start` ends: `limit` past its start, or at the
+/// end when fewer matches remain.
+pub open spec fn page_end(total: nat, offset: nat, limit: nat) -> nat {
+    if page_start(total, offset) + limit <= total { page_start(total, offset) + limit } else { total }
+}
+
+/// The most matches one page holds: the caller's `limit`, 50 when it sets none, and never fewer than 1.
+pub fn page_size(limit: Option<u32>) -> (r: usize)
+    ensures
+        // A page holds at most limit matches; limit is at least 1, and 50 when unset
+        r >= 1,
+        limit is None ==> r == 50,
+        limit matches Some(n) ==> r == (if n == 0 { 1 } else { n as int }),
+{
+    limit.unwrap_or(50).max(1) as usize
+}
+
+/// The page of `all` that starts at `offset` and holds at most `limit` of it, whether any of `all` remains after
+/// the page, and how many `all` holds. `all` is read as the sequence of every match, in order.
+pub fn page<T>(all: Vec<T>, offset: usize, limit: usize) -> (r: (Vec<T>, bool, usize))
+    ensures
+        // A page is the slice of the ordered matches that starts at offset, clamped to the total
+        r.0@ == all@.subrange(
+            page_start(all@.len(), offset as nat) as int,
+            page_end(all@.len(), offset as nat, limit as nat) as int,
+        ),
+        // A page holds at most limit matches; limit is at least 1, and 50 when unset
+        r.0@.len() <= limit,
+        // limitReached is true exactly when matches remain after the page
+        r.1 == (page_end(all@.len(), offset as nat, limit as nat) < all@.len()),
+        // totalMatches counts the matches on every page
+        r.2 == all@.len(),
+{
+    let total = all.len();
+    let start = offset.min(total);
+    let end = start.saturating_add(limit).min(total);
+    let limit_reached = end < total;
+    let matches = all.into_iter().skip(start).take(limit).collect();
+    (matches, limit_reached, total)
+}
+
+} // verus!
+
+#[cfg(test)]
+mod spots {
+    use super::*;
+    use vstd::pervasive::runtime_assert;
+
+    verus! {
+
+    /// pdd_spot: with no limit set, a page holds 50 matches.
+    #[test]
+    fn spot_page_size_defaults_to_fifty() {
+        let r = page_size(None);
+        runtime_assert(r == 50);
+    }
+
+    /// pdd_spot: a limit of 0 still holds one match per page.
+    #[test]
+    fn spot_page_size_zero_is_one() {
+        let r = page_size(Some(0));
+        runtime_assert(r == 1);
+    }
+
+    /// pdd_spot: a limit of 7 holds 7 matches per page.
+    #[test]
+    fn spot_page_size_seven() {
+        let r = page_size(Some(7));
+        runtime_assert(r == 7);
+    }
+
+    /// pdd_refute: a limit of 0 doesn't give empty pages.
+    #[cfg(pdd_refute = "page_size_zero_is_zero")]
+    #[test]
+    fn refute_page_size_zero_is_zero() {
+        let r = page_size(Some(0));
+        runtime_assert(r == 0);
+    }
+
+    /// pdd_spot: offset 1 and limit 2 over five matches give the second and third, with matches left after them.
+    #[test]
+    fn spot_page_middle() {
+        let all: Vec<u32> = vec![10, 20, 30, 40, 50];
+        let (page, limit_reached, total) = page(all, 1, 2);
+        runtime_assert(page.len() == 2);
+        runtime_assert(page[0] == 20);
+        runtime_assert(page[1] == 30);
+        runtime_assert(limit_reached);
+        runtime_assert(total == 5);
+    }
+
+    /// pdd_refute: the page doesn't start at the first match when offset is 1.
+    #[cfg(pdd_refute = "page_ignores_offset")]
+    #[test]
+    fn refute_page_ignores_offset() {
+        let all: Vec<u32> = vec![10, 20, 30, 40, 50];
+        let (page, _limit_reached, _total) = page(all, 1, 2);
+        runtime_assert(page[0] == 10);
+    }
+
+    /// pdd_refute: limitReached isn't false while matches remain after the page.
+    #[cfg(pdd_refute = "limit_reached_false_with_more_left")]
+    #[test]
+    fn refute_limit_reached_false_with_more_left() {
+        let all: Vec<u32> = vec![10, 20, 30, 40, 50];
+        let (_page, limit_reached, _total) = page(all, 1, 2);
+        runtime_assert(!limit_reached);
+    }
+
+    /// pdd_spot: the last page holds what remains and says no matches are left.
+    #[test]
+    fn spot_page_last() {
+        let all: Vec<u32> = vec![10, 20, 30, 40, 50];
+        let (page, limit_reached, total) = page(all, 3, 4);
+        runtime_assert(page.len() == 2);
+        runtime_assert(page[0] == 40);
+        runtime_assert(page[1] == 50);
+        runtime_assert(!limit_reached);
+        runtime_assert(total == 5);
+    }
+
+    /// pdd_refute: a page never holds more than limit matches.
+    #[cfg(pdd_refute = "page_longer_than_limit")]
+    #[test]
+    fn refute_page_longer_than_limit() {
+        let all: Vec<u32> = vec![10, 20, 30, 40, 50];
+        let (page, _limit_reached, _total) = page(all, 0, 2);
+        runtime_assert(page.len() == 3);
+    }
+
+    /// pdd_spot: an offset at the end gives an empty page with nothing left.
+    #[test]
+    fn spot_page_offset_at_end() {
+        let all: Vec<u32> = vec![10, 20, 30];
+        let (page, limit_reached, total) = page(all, 3, 2);
+        runtime_assert(page.len() == 0);
+        runtime_assert(!limit_reached);
+        runtime_assert(total == 3);
+    }
+
+    /// pdd_spot: an offset past the end gives an empty page with nothing left.
+    #[test]
+    fn spot_page_offset_past_end() {
+        let all: Vec<u32> = vec![10, 20, 30];
+        let (page, limit_reached, total) = page(all, 7, 2);
+        runtime_assert(page.len() == 0);
+        runtime_assert(!limit_reached);
+        runtime_assert(total == 3);
+    }
+
+    /// pdd_refute: an offset past the end isn't read as a wrap to the first page.
+    #[cfg(pdd_refute = "offset_past_end_wraps")]
+    #[test]
+    fn refute_offset_past_end_wraps() {
+        let all: Vec<u32> = vec![10, 20, 30];
+        let (page, _limit_reached, _total) = page(all, 7, 2);
+        runtime_assert(page.len() == 2);
+    }
+
+    /// pdd_spot: the largest limit doesn't overflow: the page holds every match from the offset on.
+    #[test]
+    fn spot_page_limit_does_not_overflow() {
+        let all: Vec<u32> = vec![10, 20, 30];
+        let (page, limit_reached, total) = page(all, 1, usize::MAX);
+        runtime_assert(page.len() == 2);
+        runtime_assert(page[0] == 20);
+        runtime_assert(page[1] == 30);
+        runtime_assert(!limit_reached);
+        runtime_assert(total == 3);
+    }
+
+    /// pdd_refute: an offset plus limit past the largest number doesn't wrap round to an empty page.
+    #[cfg(pdd_refute = "limit_overflow_wraps")]
+    #[test]
+    fn refute_limit_overflow_wraps() {
+        let all: Vec<u32> = vec![10, 20, 30];
+        let (page, _limit_reached, _total) = page(all, 1, usize::MAX);
+        runtime_assert(page.len() == 0);
+    }
+
+    /// pdd_spot: no matches give an empty page with nothing left.
+    #[test]
+    fn spot_page_of_nothing() {
+        let all: Vec<u32> = Vec::new();
+        let (page, limit_reached, total) = page(all, 0, 50);
+        runtime_assert(page.len() == 0);
+        runtime_assert(!limit_reached);
+        runtime_assert(total == 0);
+    }
+
+    } // verus!
+}
