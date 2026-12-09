@@ -856,6 +856,18 @@ test("an invariant's block pairs with the entrypoint's block its link names when
   assert.deepEqual(await problems(plan({ top, model: quoting(elsewhere) })), [
     { at: titles.model, problem: "annotation-ambiguous", found: "AppliedOnce == \\A r \\in Renewals : applied[r] \\in {0, 1}" },
   ]);
+  // The same file and lines in another repository are another place.
+  const forked = checker.replace(at("models/tla/MCRenewQueue.tla"), at("models/tla/MCRenewQueue.tla").replace("/example/loans/", "/example/fork/"));
+  assert.deepEqual(await problems(plan({ top, model: quoting(forked) })), [
+    { at: titles.model, problem: "annotation-ambiguous", found: "AppliedOnce == \\A r \\in Renewals : applied[r] \\in {0, 1}" },
+  ], "a link to another repository names neither block");
+  // Azure DevOps pins its commit in `version`: the same file and lines at another commit are the same place.
+  const azure = (path: string, lines: string, pin: string) => `https://dev.azure.com/example/loans/_git/loans?path=/${path}&version=GC${pin}&line=${lines.split("-")[0]}&lineEnd=${lines.split("-")[1]}&lineStartColumn=1&lineEndColumn=1`;
+  const later = "9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a291807";
+  const azureModel = modelLines.replace(`${at("models/tla/RenewQueue.tla")}#L20-L24`, azure("models/tla/RenewQueue.tla", "20-24", commit));
+  const azureChecker = (pin: string) => checker.replace(`${at("models/tla/MCRenewQueue.tla")}#L3-L5`, azure("models/tla/MCRenewQueue.tla", "3-5", pin));
+  const azureTop = `${entrypointSpec()}\n\n${entrypointModel(`${azureModel}\n\n${azureChecker(commit)}`)}`;
+  assert.deepEqual(await problems(plan({ top: azureTop, model: quoting(azureChecker(later)) })), [], "an Azure DevOps link to the same file and lines at another commit names the same block");
 });
 
 test("a model checker's configuration beside the model is not a second model", { skip: needsNativeAddon }, async () => {

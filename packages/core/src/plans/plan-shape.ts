@@ -267,23 +267,35 @@ const paragraphs = (text: string) =>
     .filter(paragraph => paragraph);
 
 /**
- * Where a link to code points, its commit left out: the file's path, after a code host's `blob/<ref>/` or as written for
- * a relative link, and its line range, such as `models/tla/Sorted.tla#L3-L5`.
+ * Where a link to code points, its commit left out and the rest kept: the host and repository, the file and its lines.
+ * A code host's link loses only the ref after `blob/`, `src/`, `tree/` or `raw/`, an Azure DevOps link only its
+ * `version` (`GC<commit>`), and a relative link nothing but a leading `./`.
  */
 function codePlace(target: string): string {
-  const [path = "", range = ""] = target.split("#", 2);
-  const file = /\/(?:-\/)?(?:blob|src|tree|raw)\/[^/]+\/(.+)$/.exec(path)?.[1] ?? path.replace(/^\.\//, "");
-  return `${file}#${range}`;
+  if (!URL.canParse(target)) return target.replace(/^\.\//, "");
+  const url = new URL(target);
+  url.pathname = url.pathname.replace(/\/((?:-\/)?(?:blob|src|tree|raw))\/[^/]+\//i, "/$1/@/");
+  url.searchParams.delete("version");
+  url.searchParams.sort();
+  return url.href;
 }
 
-/** The places the links right before each code block of `contents` name: the links-only paragraph that ends the prose just before it. */
+/** A link to code as a message names it: the file's path and its lines, such as `models/tla/Sorted.tla#L3-L5`. */
+function shownPlace(target: string): string {
+  const [path = "", range = ""] = target.split("#", 2);
+  const azure = URL.canParse(target) ? new URL(target).searchParams.get("path")?.replace(/^\//, "") : undefined;
+  const file = azure ?? /\/(?:-\/)?(?:blob|src|tree|raw)\/[^/]+\/(.+)$/i.exec(path)?.[1] ?? path.replace(/^\.\//, "");
+  return range ? `${file}#${range}` : file;
+}
+
+/** The targets of the links right before each code block of `contents`: the links-only paragraph that ends the prose just before it. */
 function linkedPlaces(contents: readonly Block[]): Map<Block, string[]> {
   const places = new Map<Block, string[]>();
   for (const [index, block] of contents.entries()) {
     if (block.kind !== "code") continue;
     const before = contents[index - 1];
     const last = before?.kind === "text" ? paragraphs(before.text).at(-1) : undefined;
-    places.set(block, last !== undefined && linksOnly.test(last) ? linkTargets(last).map(codePlace) : []);
+    places.set(block, last !== undefined && linksOnly.test(last) ? linkTargets(last) : []);
   }
   return places;
 }
@@ -1196,9 +1208,10 @@ export async function planShapeProblems(
               // Two files may declare the same name, such as `Sorted` in a spec and its model: then the block's own link
               // picks the one whose file and lines it names, and when it names none of them, or several, nothing is picked.
               const named = code.filter((_, at) => declaring[at]!.some(name => shown.includes(name)));
-              const linked = named.length > 1 ? named.filter(candidate => places.get(candidate)!.some(place => own.get(block)!.includes(place))) : named;
+              const mine = own.get(block)!.map(codePlace);
+              const linked = named.length > 1 ? named.filter(candidate => places.get(candidate)!.some(target => mine.includes(codePlace(target)))) : named;
               if (named.length > 1 && linked.length !== 1) {
-                report(invariant.title, "annotation-ambiguous", { found: quoted(codeLine(block)), expected: [...new Set(named.flatMap(candidate => places.get(candidate)!))].join(", ") });
+                report(invariant.title, "annotation-ambiguous", { found: quoted(codeLine(block)), expected: [...new Set(named.flatMap(candidate => places.get(candidate)!.map(shownPlace)))].join(", ") });
                 break;
               }
               const source = shown.length
