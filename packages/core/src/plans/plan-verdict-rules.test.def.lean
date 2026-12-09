@@ -66,6 +66,11 @@ method spotColonAloneKept  returns (res : String)
   do
     return Pure.spotColonAloneKept 
 
+method spotColonAloneThenColon  returns (res : String)
+  ensures ensures_1: (res = ":" : Prop)
+  do
+    return Pure.spotColonAloneThenColon 
+
 method spotPlainTextNoLabel  returns (res : String)
   ensures ensures_1: (res = "" : Prop)
   do

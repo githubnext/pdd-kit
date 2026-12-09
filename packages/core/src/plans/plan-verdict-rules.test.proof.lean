@@ -99,6 +99,13 @@ prove_correct spotColonAloneKept by
     simp only [Pure.spotColonAloneKept, h]
     decide
 
+prove_correct spotColonAloneThenColon by
+  velvet_vcgen [spotColonAloneThenColon] with (expose_names; try finish)
+  all_goals
+    have h := (boldLabelText_spec "**:**:").2.1 (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+    simp only [Pure.spotColonAloneThenColon, h]
+    decide
+
 prove_correct spotPlainTextNoLabel by
   velvet_vcgen [spotPlainTextNoLabel] with (expose_names; try finish)
   all_goals

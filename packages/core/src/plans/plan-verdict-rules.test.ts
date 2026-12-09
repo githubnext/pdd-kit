@@ -90,6 +90,13 @@ export function spotColonAloneKept(): string {
 }
 test("spotColonAloneKept", () => assert.equal(spotColonAloneKept(), ":"));
 
+// pdd_spot: a colon alone in the bold, with a colon after the bold, is the label's text.
+//@ ensures \result === ":"
+export function spotColonAloneThenColon(): string {
+  return boldLabelText("**:**:");
+}
+test("spotColonAloneThenColon", () => assert.equal(spotColonAloneThenColon(), ":"));
+
 // pdd_spot: a paragraph with no bold is no label.
 //@ ensures \result === ""
 export function spotPlainTextNoLabel(): string {

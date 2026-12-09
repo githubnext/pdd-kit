@@ -75,6 +75,9 @@ def spotColonAfterAllowed  : String :=
 def spotColonAloneKept  : String :=
   boldLabelText "**:**"
 
+def spotColonAloneThenColon  : String :=
+  boldLabelText "**:**:"
+
 def spotPlainTextNoLabel  : String :=
   boldLabelText "Tests"
 
