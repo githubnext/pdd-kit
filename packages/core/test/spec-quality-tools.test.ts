@@ -1,7 +1,7 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -89,6 +89,12 @@ test("a mutant whose check exits 125, as one does when its tool can't read the m
     const again = await iterate();
     assert.deepEqual(again.run.mutants.map(mutant => [mutant.id, mutant.outcome]), first.run.mutants.map(mutant => [mutant.id, mutant.outcome]));
     assert.match(again.said, new RegExp(` ${first.run.generated} of ${first.run.generated} outcomes reused from --work's cache\\.`));
+    // An earlier pdd-kit kept each outcome without a schema, and read exit 125 as killed: none of its outcomes is reused.
+    const cache = join(scratch, "cached", "cache");
+    for (const name of await readdir(cache)) await writeFile(join(cache, name), `${JSON.stringify({ outcome: "killed" })}\n`);
+    const fresh = await iterate();
+    assert.deepEqual(fresh.run.mutants.map(mutant => [mutant.id, mutant.outcome]), first.run.mutants.map(mutant => [mutant.id, mutant.outcome]));
+    assert.match(fresh.said, / 0 of \d+ outcomes reused from --work's cache\./);
     // A check that exits 125 on the unmutated files judges nothing, so the run stops as for any other failure.
     await assert.rejects(
         mutate.run(["--kind", "code", "--check", "exit 125", "--work", join(scratch, "unread"), "--out", join(scratch, "unread.json"), "--root", root, "inc.js"], signal),

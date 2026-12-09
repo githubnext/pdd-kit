@@ -768,20 +768,24 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         const cacheDirectory = await keptFolder(join(scratch, "cache"));
         const runKey = sha256(JSON.stringify({ check, cwd: within, project: await treeDigest(snapshot), git: projectRepository === undefined ? undefined : await treeDigest(projectRepository), inputs, named: await namedFiles(check), toolchain: toolchainDigest(pins, process.env), jobs }));
         const keys = tried.map(index => sha256(`${runKey}\n${all[index]!.file}\n${sha256(applyMutant(texts.get(all[index]!.file)!, all[index]!))}`));
-        /** The outcomes a check gives the same way however many run beside it, which the cache keeps and a rerun alone never repeats. */
+        /**
+         * The outcomes a check gives the same way however many run beside it, which the cache keeps and a rerun alone never
+         * repeats. Each is kept with the report schema that names it, so an outcome an earlier pdd-kit read from the same exit
+         * status another way (125 was killed before unviable existed) is never reused.
+         */
         type Settled = "killed" | "survived" | "unviable";
         const settled = (outcome: unknown): outcome is Settled => outcome === "killed" || outcome === "survived" || outcome === "unviable";
         const reusable = new Map<number, Settled>();
         if (iterating) {
             for (const [position, key] of keys.entries()) {
-                const value = await readFile(join(cacheDirectory, `${key}.json`), "utf8").then(text => JSON.parse(text) as { outcome?: unknown }, () => undefined);
-                if (settled(value?.outcome)) reusable.set(position, value.outcome);
+                const value = await readFile(join(cacheDirectory, `${key}.json`), "utf8").then(text => JSON.parse(text) as { schema?: unknown; outcome?: unknown }, () => undefined);
+                if (value?.schema === mutationReportSchemaId && settled(value.outcome)) reusable.set(position, value.outcome);
             }
         }
         const keep = async (key: string, outcome: Settled) => {
             await mkdir(cacheDirectory, { recursive: true });
             const temporary = join(cacheDirectory, `${key}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`);
-            await writeFile(temporary, `${JSON.stringify({ outcome })}\n`);
+            await writeFile(temporary, `${JSON.stringify({ schema: mutationReportSchemaId, outcome })}\n`);
             await rename(temporary, join(cacheDirectory, `${key}.json`));
         };
         const workers = Math.max(1, Math.min(jobs, tried.length - reusable.size));
