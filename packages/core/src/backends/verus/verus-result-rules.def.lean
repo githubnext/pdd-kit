@@ -75,12 +75,7 @@ method functionResults (entries : Array FunctionEntry) returns (res : Array Func
       invariant invariant_8: (k ≤ names.size : Prop)
       invariant invariant_9: (results.size = k : Prop)
       invariant invariant_10: (∀ m : Nat, m < k → (results[m]!).name = names[m]! : Prop)
-      invariant invariant_11: (∀ m : Nat, m < entries.size → names.contains (entries[m]!).name : Prop)
-      invariant invariant_12: (∀ m : Nat, m < names.size → ∃ j : Nat, j < entries.size ∧ (entries[j]!).name = names[m]! : Prop)
-      invariant invariant_13: (∀ a : Nat, ∀ b : Nat, a < b → b < names.size → names[a]! ≠ names[b]! : Prop)
-      invariant invariant_14: (∀ m : Nat, m < names.size → verdicts.contains names[m]! : Prop)
-      invariant invariant_15: (∀ m : Nat, m < names.size → (verdicts.get! names[m]! ↔ (∀ j : Nat, j < entries.size → (entries[j]!).name = names[m]! → (entries[j]!).success)) : Prop)
-      invariant invariant_16: (∀ m : Nat, m < k → ((results[m]!).verified ↔ (∀ j : Nat, j < entries.size → (entries[j]!).name = (results[m]!).name → (entries[j]!).success)) : Prop)
+      invariant invariant_11: (∀ m : Nat, m < k → ((results[m]!).verified ↔ (∀ j : Nat, j < entries.size → (entries[j]!).name = (results[m]!).name → (entries[j]!).success)) : Prop)
       decreasing names.size - k
     do
       results := Array.push results { name := names[k]!, verified := verdicts.get! names[k]! }

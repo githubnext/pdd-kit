@@ -28,7 +28,7 @@ prove_correct functionResults by
   velvet_vcgen [functionResults] with (expose_names; try finish)
   case ensures_1 =>
     intro j hj
-    have hc := invariant_11 j hj
+    have hc := invariant_2 j (by omega)
     rw [Array.contains_iff_mem] at hc
     obtain ⟨m, hm, hmk⟩ := Array.mem_iff_getElem.mp hc
     refine ⟨m, by omega, ?_⟩

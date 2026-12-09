@@ -108,11 +108,6 @@ export function functionResults(entries: FunctionEntry[]): FunctionResult[] {
     //@ invariant k <= names.length
     //@ invariant results.length === k
     //@ invariant forall(m: nat, m < k ==> results[m].name === names[m])
-    //@ invariant forall(m: nat, m < entries.length ==> names.includes(entries[m].name))
-    //@ invariant forall(m: nat, m < names.length ==> exists(j: nat, j < entries.length && entries[j].name === names[m]))
-    //@ invariant forall(a: nat, forall(b: nat, a < b && b < names.length ==> names[a] !== names[b]))
-    //@ invariant forall(m: nat, m < names.length ==> verdicts.has(names[m]))
-    //@ invariant forall(m: nat, m < names.length ==> (verdicts.get(names[m]) <==> forall(j: nat, j < entries.length && entries[j].name === names[m] ==> entries[j].success)))
     //@ invariant forall(m: nat, m < k ==> (results[m].verified <==> forall(j: nat, j < entries.length && entries[j].name === results[m].name ==> entries[j].success)))
     //@ decreases names.length - k
     results.push({ name: names[k]!, verified: verdicts.get(names[k]!)! });
