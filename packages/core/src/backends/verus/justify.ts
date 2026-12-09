@@ -309,9 +309,9 @@ export function linkingAttributes(source: Source): { name: string; how: "applied
   });
 }
 
-/** The inline modules of masked Rust `code`, `mod <name> { … }`, each with where it starts and its braces. */
+/** The inline modules of masked Rust `code`, `mod <name> { … }`, each with where it starts, at its `pub` when it has one, and its braces. */
 function inlineModules(code: string): { name: string; at: number; open: number; close: number }[] {
-  return [...code.matchAll(/\bmod\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)\s*\{/g)].map(match => {
+  return [...code.matchAll(/(?<![A-Za-z0-9_])(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)\s*\{/g)].map(match => {
     const open = match.index! + match[0].length - 1;
     return { name: match[1]!, at: match.index!, open, close: closingBracket(code, open) };
   });
@@ -344,19 +344,29 @@ function attributesBefore(code: string, at: number): { start: number; end: numbe
 }
 
 /**
- * Whether one of an item's or a module's attributes can leave it out of the build: a `cfg`, or a `cfg_attr`, other than
- * the build-only `cfg(not(verus_keep_ghost))` and `cfg_attr(not(verus_keep_ghost), …)`, which the build always applies.
+ * Whether one of an item's or a module's attributes can leave it out of the build or move it: any `cfg` but the
+ * build-only `cfg(not(verus_keep_ghost))`, which the build always keeps, and any `cfg_attr`, whose payload, a `cfg`, a
+ * `path` or a macro, can drop, move or rewrite the item even where its condition holds.
  */
 const guarded = (inners: readonly string[]) => inners.some(inner => {
   const plain = plainAttribute(inner);
-  return /^\s*cfg(?:_attr)?\s*\(/.test(plain) && !/^\s*cfg\s*\(\s*not\s*\(\s*verus_keep_ghost\s*\)\s*\)\s*$/.test(plain) && !/^\s*cfg_attr\s*\(\s*not\s*\(\s*verus_keep_ghost\s*\)\s*,/.test(plain);
+  return /^\s*cfg_attr\s*\(/.test(plain) || (/^\s*cfg\s*\(/.test(plain) && !/^\s*cfg\s*\(\s*not\s*\(\s*verus_keep_ghost\s*\)\s*\)\s*$/.test(plain));
 });
+
+/** The `macro_rules!` bodies of masked Rust `code`, where a `mod` declares nothing until the macro is used. */
+function macroBodies(code: string): { open: number; close: number }[] {
+  return [...code.matchAll(/\bmacro_rules\s*!\s*(?:r#)?[A-Za-z_][A-Za-z0-9_]*\s*[({[]/g)].map(match => {
+    const open = match.index! + match[0].length - 1;
+    return { open, close: closingBracket(code, open) };
+  });
+}
 
 const itemHead = /^(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:const|async|unsafe|safe|default)\s+|extern(?:\s+"[^"]*")?\s+)*(?:fn|static(?:\s+mut)?|const|struct|enum|union|trait|type|mod)\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)/;
 
 /**
  * Where a linking attribute of masked Rust `code` stands: the linking attribute's name, the item it is on (one written
- * after it, or for an inner one the function or module it is written in), the inline modules around that item,
+ * after it, or for an inner one the function or module it is written in, from its `pub` or qualifiers on, so that the
+ * attributes before it are read), the inline modules around that item,
  * outermost first, whether the attribute holds a macro's `$` (`unread`), and whether the attribute, the item or one of
  * those modules is `guarded`. `item` is undefined when the item isn't one a module holds directly, by name: one in a
  * function's body or an impl, or none.
@@ -372,7 +382,7 @@ function linkingPlaces(code: string): { name: string; at: number; item: string |
     if (isInnerAttribute(code, attribute.start)) {
       const brace = enclosingBrace(code, attribute.start);
       const headStart = brace < 0 ? -1 : Math.max(code.lastIndexOf(";", brace), code.lastIndexOf("}", brace), code.lastIndexOf("{", brace - 1)) + 1;
-      const head = brace < 0 ? undefined : [...code.slice(headStart, brace).matchAll(/\b(?:fn|mod)\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)/g)].at(-1);
+      const head = brace < 0 ? undefined : [...code.slice(headStart, brace).matchAll(/(?<![A-Za-z0-9_])(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:const|async|unsafe|safe|default)\s+|extern(?:\s+"[^"]*")?\s+)*(?:fn|mod)\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)/g)].at(-1);
       itemAt = head === undefined ? attribute.start : headStart + head.index!;
       item = head?.[1];
     } else {
@@ -382,7 +392,7 @@ function linkingPlaces(code: string): { name: string; at: number; item: string |
     const around = enclosingBrace(code, itemAt);
     const inside = mods.filter(mod => mod.open < itemAt && itemAt < mod.close).sort((a, b) => a.open - b.open);
     if (around >= 0 && !mods.some(mod => mod.open === around)) item = undefined;
-    const own = isInnerAttribute(code, attribute.start) ? [] : attributesBefore(code, itemAt).map(entry => entry.inner);
+    const own = attributesBefore(code, itemAt).map(entry => entry.inner);
     return [{ name, at: attribute.start, item, modules: inside.map(mod => mod.name), unread: plain.includes("$"), guarded: guarded([attribute.inner, ...own, ...inside.flatMap(mod => attributesBefore(code, mod.at).map(entry => entry.inner))]) }];
   });
 }
@@ -390,7 +400,8 @@ function linkingPlaces(code: string): { name: string; at: number; item: string |
 /**
  * The module of each source file a crate builds, from its root file down the `mod <name>;` declarations rustc follows
  * (`<dir>/<name>.rs` or `<dir>/<name>/mod.rs`), and whether a declaration on the way can leave it out of the build. A
- * module declared with a `path` attribute isn't followed: where rustc reads it from isn't told here.
+ * declaration with a `path` attribute, on it or on an inline module around it, isn't followed, since where rustc reads
+ * it from isn't told here, and neither is one in a `macro_rules!` body, which declares nothing until the macro is used.
  */
 function moduleFiles(sources: readonly Source[], roots: readonly string[]): Map<RealPath, { modules: string[]; guarded: boolean }> {
   const real = (path: string) => realPathAsStored(path) as RealPath;
@@ -403,12 +414,15 @@ function moduleFiles(sources: readonly Source[], roots: readonly string[]): Map<
     found.set(file.path, { modules: file.modules, guarded: file.guarded });
     const source = byPath.get(file.path)!;
     const mods = inlineModules(source.code);
+    const macros = macroBodies(source.code);
     const dir = file.root || basename(file.path) === "mod.rs" ? dirname(file.path) : join(dirname(file.path), basename(file.path, ".rs"));
-    for (const declared of source.code.matchAll(/\bmod\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)\s*;/g)) {
+    for (const declared of source.code.matchAll(/(?<![A-Za-z0-9_])(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)\s*;/g)) {
       const at = declared.index!;
+      if (macros.some(body => body.open < at && at < body.close)) continue;
       const own = attributesBefore(source.code, at).map(entry => entry.inner);
-      if (own.some(inner => /^\s*path\s*=/.test(plainAttribute(inner)))) continue;
       const inside = mods.filter(mod => mod.open < at && at < mod.close).sort((a, b) => a.open - b.open);
+      const routed = [...own, ...inside.flatMap(mod => attributesBefore(source.code, mod.at).map(entry => entry.inner))];
+      if (routed.some(inner => /(?<![A-Za-z0-9_])path\s*=/.test(plainAttribute(inner)))) continue;
       const folder = join(dir, ...inside.map(mod => mod.name));
       const modules = [...file.modules, ...inside.map(mod => mod.name), declared[1]!];
       const isGuarded = file.guarded || guarded([...own, ...inside.flatMap(mod => attributesBefore(source.code, mod.at).map(entry => entry.inner))]);

@@ -596,12 +596,40 @@ test("a glue binary's every linking attribute is matched with its own TRUSTED si
             "    // TRUSTED: exported from inside its body.",
             "    #![no_mangle]",
             "}",
+            "// TRUSTED: built only for the shipped binary, where its payload drops it.",
+            "#[cfg_attr(not(verus_keep_ghost), cfg(any()))]",
+            "#[no_mangle]",
+            "pub extern \"C\" fn payload_dropped() {}",
+            "#[path = \"elsewhere\"]",
+            "mod routed {",
+            "    mod inner;",
+            "}",
+            "macro_rules! declares { () => { mod declared; } }",
+            "#[cfg(any())]",
+            "pub mod public_dead {",
+            "    // TRUSTED: never built, though the module is pub.",
+            "    #[no_mangle]",
+            "    pub extern \"C\" fn public_decoy() {}",
+            "}",
+            "#[path = \"elsewhere.rs\"]",
+            "pub(crate) mod public_routed;",
+            "#[cfg(any())]",
+            "pub extern \"C\" fn dropped_inside() {",
+            "    // TRUSTED: never built; its cfg sits before its pub.",
+            "    #![no_mangle]",
+            "}",
             "",
         ],
+        "public_routed.rs": ["// TRUSTED: rustc reads public_routed from elsewhere.rs, never this file.", "#[no_mangle]", "pub extern \"C\" fn public_routed_hook() {}", ""],
+        "routed/inner.rs": ["// TRUSTED: rustc reads routed::inner from elsewhere/inner.rs, never this file.", "#[no_mangle]", "pub extern \"C\" fn routed_hook() {}", ""],
+        "declared.rs": ["// TRUSTED: only a use of the macro would declare this module.", "#[no_mangle]", "pub extern \"C\" fn declared_hook() {}", ""],
         "ffi.rs": ["// TRUSTED: the C caller's entry.", "#[unsafe(export_name = \"entry\")]", "pub extern \"C\" fn entry() {}", ""],
         "stray.rs": ["// TRUSTED: no mod declares this file.", "#[no_mangle]", "pub extern \"C\" fn hook() {}", ""],
     };
-    for (const [name, lines] of Object.entries(files)) await writeFile(join(dir, name), lines.join("\n"));
+    for (const [name, lines] of Object.entries(files)) {
+        await mkdir(dirname(join(dir, name)), { recursive: true });
+        await writeFile(join(dir, name), lines.join("\n"));
+    }
     const sources = await Promise.all(Object.keys(files).map(name => readSource(join(dir, name))));
     const roots = [join(dir, "main.rs")];
     const built = (...lines: string[]) => unmatchedLinking(maskRust(lines.join("\n")).code, sources, roots);
@@ -633,6 +661,24 @@ test("a glue binary's every linking attribute is matched with its own TRUSTED si
     assert.deepEqual(built("mod stray {", "    #[no_mangle]", "    pub extern \"C\" fn hook() {}", "}"), [
         "#[no_mangle] on stray::hook, which no TRUSTED attribute of the sources is on (a macro may have written it: write it by hand, with its comment)",
     ], "a file no mod declares isn't part of the build");
+    assert.deepEqual(built("#[no_mangle]", "pub extern \"C\" fn payload_dropped() {}"), [
+        `#[no_mangle] on payload_dropped, whose TRUSTED attribute at ${join(dir, "main.rs")}:30 a cfg can leave out of the build, so it can't be told to be the one the build holds`,
+    ], "a build-only cfg_attr's payload can drop its item too, so it stands for nothing");
+    assert.deepEqual(built("mod routed {", "    mod inner {", "        #[no_mangle]", "        pub extern \"C\" fn routed_hook() {}", "    }", "}"), [
+        "#[no_mangle] on routed::inner::routed_hook, which no TRUSTED attribute of the sources is on (a macro may have written it: write it by hand, with its comment)",
+    ], "a module a path attribute routes elsewhere isn't read from the file it would otherwise be");
+    assert.deepEqual(built("mod declared {", "    #[no_mangle]", "    pub extern \"C\" fn declared_hook() {}", "}"), [
+        "#[no_mangle] on declared::declared_hook, which no TRUSTED attribute of the sources is on (a macro may have written it: write it by hand, with its comment)",
+    ], "a mod declared in a macro_rules! body declares nothing until the macro is used");
+    assert.deepEqual(built("pub mod public_dead {", "    #[no_mangle]", "    pub extern \"C\" fn public_decoy() {}", "}"), [
+        `#[no_mangle] on public_dead::public_decoy, whose TRUSTED attribute at ${join(dir, "main.rs")}:40 a cfg can leave out of the build, so it can't be told to be the one the build holds`,
+    ], "a pub module's cfg is read before its pub");
+    assert.deepEqual(built("pub(crate) mod public_routed {", "    #[no_mangle]", "    pub extern \"C\" fn public_routed_hook() {}", "}"), [
+        "#[no_mangle] on public_routed::public_routed_hook, which no TRUSTED attribute of the sources is on (a macro may have written it: write it by hand, with its comment)",
+    ], "a pub module's path attribute is read before its pub");
+    assert.deepEqual(built("pub extern \"C\" fn dropped_inside() {", "    #![no_mangle]", "}"), [
+        `#[no_mangle] on dropped_inside, whose TRUSTED attribute at ${join(dir, "main.rs")}:48 a cfg can leave out of the build, so it can't be told to be the one the build holds`,
+    ], "an inner attribute's item's cfg is read before its pub");
     assert.deepEqual(built("pub struct S;", "impl S {", "    #[no_mangle]", "    pub extern \"C\" fn method() {}", "}"), [
         "#[no_mangle] at line 3 of what it builds stands on no item a module holds directly, so which TRUSTED attribute stands for it can't be told",
     ], "one on an impl's method can't be placed");
