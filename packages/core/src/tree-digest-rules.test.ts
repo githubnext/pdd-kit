@@ -16,6 +16,13 @@ import {
 
 // Each refuted spot below claims a wrong answer from a spot function's proved contract, and must not prove.
 
+// pdd_refute: file_line_one_space
+//@ skip
+//@ ensures \result === "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef ./a\n"
+export function refuteFileLineOneSpace(): string {
+  return spotFileLine();
+}
+
 // pdd_refute: order_sorted_again
 //@ skip
 //@ ensures \result.text === "not a file  ./a\nnot a file  ./b\n"
@@ -49,6 +56,13 @@ export function refuteShortDigestAccepted(): TreeText {
 //@ ensures !\result.ok
 export function refuteFileRefused(): TreeText {
   return spotFileAccepted();
+}
+
+// pdd_refute: other_with_digest_accepted
+//@ skip
+//@ ensures \result.ok
+export function refuteOtherWithDigestAccepted(): TreeText {
+  return spotOtherWithDigest();
 }
 
 // pdd_refute: other_line_has_digest

@@ -144,5 +144,5 @@ method spotShortDigest  returns (res : TreeText)
 method spotOtherWithDigest  returns (res : TreeText)
   ensures ensures_1: (¬(res.ok) : Prop)
   do
-    let _t9 ← treeText #[{ path := "./l", isFile := false, digest := "0" }]
+    let _t9 ← treeText #[{ path := "./l", isFile := false, digest := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" }]
     return _t9

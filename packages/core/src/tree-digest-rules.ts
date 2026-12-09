@@ -191,8 +191,8 @@ export function spotShortDigest(): TreeText {
   return treeText([{ path: "./a", isFile: true, digest: "0123" }]);
 }
 
-// pdd_spot: an entry that isn't a regular file has no SHA-256.
+// pdd_spot: an entry that isn't a regular file has no SHA-256, not even a well-formed one.
 //@ ensures !\result.ok
 export function spotOtherWithDigest(): TreeText {
-  return treeText([{ path: "./l", isFile: false, digest: "0" }]);
+  return treeText([{ path: "./l", isFile: false, digest: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" }]);
 }
