@@ -35,9 +35,11 @@ export function pinnedRustupInit(platform: string = process.platform, arch: stri
  * wrote them. A machine `pin` has no `rustup-init` for stops them before anything is downloaded. They download it into a
  * folder mktemp makes, run it only when its SHA-256 is the one `pin` lists for that machine, and run it as rustup's own
  * install script does: `-y --no-modify-path --default-toolchain <defaultToolchain>`. Every program they run is the
- * system's own (`command -p`, and Windows' own curl under Git for Windows), never one PATH names. RUSTUP_UPDATE_ROOT names
- * a mirror in static.rust-lang.org/rustup's layout, as it does for rustup's own install script, which the checksum holds
- * to as well.
+ * system's own (`command -p`, and Windows' own curl under Git for Windows), never one PATH names, and curl reads no
+ * configuration file. RUSTUP_UPDATE_ROOT names a mirror in static.rust-lang.org/rustup's layout, as it does for rustup's
+ * own install script, which the checksum holds to as well; one with a user or password is refused, so no credential is
+ * ever on curl's command line. In a GitHub Actions job, the folder rustup installs to is added to the job's later steps'
+ * PATH (GITHUB_PATH), where `--no-modify-path` leaves it off.
  */
 export function rustupInstallLines(needs: "rustup" | "cargo", defaultToolchain: string, pin: RustupInitPin = rustupPin): string[] {
   const inits = unamePatterns.flatMap(([platform, patterns]) => {
@@ -48,6 +50,9 @@ export function rustupInstallLines(needs: "rustup" | "cargo", defaultToolchain: 
     `command -v ${needs} >/dev/null 2>&1 || (`,
     "set -eu",
     `version=${pin.version}`,
+    'root="${RUSTUP_UPDATE_ROOT:-https://static.rust-lang.org/rustup}"',
+    'authority="${root#*://}"',
+    `case "\${authority%%/*}" in *@*) echo "RUSTUP_UPDATE_ROOT names a user or password, which pdd-kit never puts on curl's command line, so nothing was installed: name a mirror that needs none" >&2; exit 1 ;; esac`,
     'system="$(command -p uname -s)-$(command -p uname -m)"',
     `case "$system" in ${inits.join(" ")} *) echo "pdd-kit pins no rustup-init of rustup $version for this machine ($system), so nothing was installed: install rustup, then run this again" >&2; exit 1 ;; esac`,
     // Git for Windows' own folders hold no curl: Windows' is the system's own there.
@@ -55,11 +60,12 @@ export function rustupInstallLines(needs: "rustup" | "cargo", defaultToolchain: 
     'work="$(command -p mktemp -d)"',
     "trap 'command -p rm -rf \"$work\"' EXIT",
     'init="$work/rustup-init$exe"',
-    `"$curl" --proto '=https,file' --tlsv1.2 -sSfL -o "$init" "\${RUSTUP_UPDATE_ROOT:-https://static.rust-lang.org/rustup}/archive/$version/$triple/rustup-init$exe"`,
+    `"$curl" --disable --proto '=https,file' --tlsv1.2 -sSfL -o "$init" "$root/archive/$version/$triple/rustup-init$exe"`,
     'sum="$(command -p sha256sum "$init" 2>/dev/null || command -p shasum -a 256 "$init")"',
     `[ "\${sum%% *}" = "$pinned" ] || { echo "rustup-init $version for $triple has SHA-256 \${sum%% *}, not the $pinned pdd-kit pins, so it didn't run" >&2; exit 1; }`,
     'command -p chmod +x "$init"',
     `"$init" -y --no-modify-path --default-toolchain ${defaultToolchain}`,
+    `if [ -n "\${GITHUB_PATH:-}" ]; then printf '%s\\n' "\${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"; fi`,
     ")",
   ];
 }

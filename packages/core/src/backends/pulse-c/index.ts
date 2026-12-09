@@ -158,7 +158,7 @@ export const palInstall: Command = {
         `git -C "$d" checkout --quiet --detach ${palPin.version}`,
         `mkdir -p "$d/target/llvm-20-bin"`,
         `for tool in clang clang++ llvm-config; do ln -sf "$(command -v "$tool-20")" "$d/target/llvm-20-bin/$tool"; done`,
-        `PATH="$(cd "$d" && pwd)/target/llvm-20-bin:$PATH" make -C "$d" rust lib`,
+        `PATH="$(cd "$d" && pwd)/target/llvm-20-bin:$PATH:\${CARGO_HOME:-$HOME/.cargo}/bin" make -C "$d" rust lib`,
     ].join("\n")],
 };
 
@@ -333,7 +333,7 @@ export const pulseC = {
         install: [
             { name: "Install the pinned F* from its release archive, checked against pdd-kit's checksum; it bundles Pulse, KaRaMeL and its Z3", run: fstarInstall, cacheKey: [fstarPin.version, fstarChecksums.archive] },
             { name: "Install Clang 20 with libclang's development packages, which PAL links", run: llvmInstall, cacheKey: ["llvm-20"] },
-            { name: "Install Rust, which builds PAL", run: rustup },
+            { name: "Install Rust, which builds PAL, where the runner has none, from rustup's pinned rustup-init, checked against pdd-kit's SHA-256", run: rustup },
             { name: "Check out PAL at its pinned commit and build it and the Palow library", run: palInstall, cacheKey: [fstarPin.version, palPin.version] },
         ],
         files: [{
