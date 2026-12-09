@@ -74,3 +74,31 @@ export interface AstGrepResult {
   /** The files with a match, on every page. */
   filesWithMatches: number
 }
+
+/**
+ * What an edit did: `text` is what the edit returned, and `refused` is set when it changed the text but the file
+ * can't be written, so nothing was written.
+ */
+export interface ContainedEdit {
+  text?: string
+  refused?: WriteRefusal
+}
+
+/**
+ * Edits the regular file `parts` names below `from` through one handle: `edit` gets its text and returns the new text,
+ * or nothing to leave it. A file that can't be written still reads, and is refused only when the edit changes it.
+ */
+export declare function editContained(from: string, parts: Array<string>, edit: (arg: string) => string | null): ContainedEdit
+
+/**
+ * Creates the file `parts` names below `from`, with every missing folder on the way, and writes `text` to it, unless
+ * something is already there under its name, even a link: false then. A folder on the way that is a link is refused.
+ */
+export declare function writeNewContained(from: string, parts: Array<string>, text: string): boolean
+
+/** Why an edit left its file as it was: the file can't be written, though it reads. */
+export interface WriteRefusal {
+  /** The system's error code as Node names it: `EACCES`, `EPERM` or `EROFS`. */
+  code: string
+  message: string
+}

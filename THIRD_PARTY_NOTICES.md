@@ -54,10 +54,12 @@ vendored. None of them is modified.
 
 ## Rust crates
 
-The native module builds on [ast-grep](https://github.com/ast-grep/ast-grep), [tree-sitter](https://github.com/tree-sitter/tree-sitter)
-and [napi-rs](https://github.com/napi-rs/napi-rs), and on the other crates that `packages/natives/Cargo.lock` lists. Each
-crate is licensed under MIT, Apache-2.0, a choice of MIT or Apache-2.0, or another permissive license (BSD, ISC, Zlib,
-CC0-1.0, Unicode-3.0 or the Unlicense). To list each crate with its license, run the following command:
+The native module builds on [ast-grep](https://github.com/ast-grep/ast-grep), [tree-sitter](https://github.com/tree-sitter/tree-sitter),
+[napi-rs](https://github.com/napi-rs/napi-rs) and [cap-std](https://github.com/bytecodealliance/cap-std), and on the other
+crates that `packages/natives/Cargo.lock` lists. Each crate is licensed under MIT, Apache-2.0, a choice of MIT or
+Apache-2.0, Apache-2.0 with the LLVM exception (cap-std and the crates it uses offer it, and `winx`, which only Windows
+builds use, has only it), or another permissive license (BSD, ISC, Zlib, CC0-1.0, Unicode-3.0 or the Unlicense). To list
+each crate with its license, run the following command:
 
 ```bash
 cargo metadata --format-version 1 --manifest-path packages/natives/Cargo.toml

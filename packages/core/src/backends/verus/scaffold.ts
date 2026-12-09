@@ -4,7 +4,8 @@ import { basename, dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 
 import { runProcess, shellQuote, tail } from "../../workflows/lib/processes.ts";
-import { editContained, linkOnTheWay, writeNewContained } from "../contained.ts";
+import { linkOnTheWay } from "../contained.ts";
+import { containedWrites, type ContainedWrites } from "../contained-writes.ts";
 import { ToolInstallStop } from "../install.ts";
 import { UsageError } from "../tool-help.ts";
 import { specModuleName } from "./account.ts";
@@ -110,9 +111,9 @@ export function rootWithSpecModule(text: string): string | undefined {
   return `${text.slice(0, cut)}\n${declaration}${text.slice(cut).startsWith("\n") ? "" : "\n"}${text.slice(cut)}`;
 }
 
-/** Writes `text` to `path` in `crate` unless something is there, and says so in `written`. */
-async function create(crate: string, path: string, text: string, written: string[]): Promise<boolean> {
-  const made = await writeNewContained(crate, path, text);
+/** Writes `text` to `path` unless something is there, and says so in `written`. */
+async function create(files: ContainedWrites, path: string, text: string, written: string[]): Promise<boolean> {
+  const made = await files.writeNew(path, text);
   if (made) written.push(path);
   return made;
 }
@@ -142,6 +143,12 @@ export async function scaffoldCrate(input: ScaffoldInput, signal: AbortSignal): 
   const name = input.name ?? basename(crate);
   if (fresh && !/^[A-Za-z][A-Za-z0-9_-]*$/.test(name)) throw new UsageError(`"${name}" isn't a Cargo package name, so nothing was written: name it with --name.`);
   if (existing !== undefined && !/^\s*\[package\]\s*$/m.test(existing)) throw new UsageError(`${manifest} is a workspace's manifest: name one of its member crates with --crate, so nothing was written.`);
+  let files: ContainedWrites;
+  try {
+    files = await containedWrites(crate);
+  } catch (error) {
+    throw new Error(`scaffold needs PDD Kit's native module, which writes a crate's files through folder handles, so nothing was written.\n${(error as Error).message}`);
+  }
 
   // The pinned Verus, found where pdd-kit looks for it or installed in its tools folder, first on PATH for `cargo verus`.
   let bundle: string;
@@ -164,11 +171,11 @@ export async function scaffoldCrate(input: ScaffoldInput, signal: AbortSignal): 
     if (made.exit_code !== 0) throw new Error([...out, `\`cargo verus new --lib\` failed (exit ${made.exit_code ?? "none"}), so nothing was written:`, tail(`${made.stdout}${made.stderr}`, 1_500)].join("\n"));
     newManifest = (await readFile(join(scratch, fresh ? name : "probe", "Cargo.toml"), "utf8")).trimStart();
     if (fresh) {
-      if (!await create(crate, manifest, `${newManifest.trimEnd()}\n`, written)) {
+      if (!await create(files, manifest, `${newManifest.trimEnd()}\n`, written)) {
         throw new Error(`${manifest} appeared while scaffold ran, so it was left as it is: run this again to set up that crate.`);
       }
-      await create(crate, join(crate, ".gitignore"), `${(await readFile(join(scratch, name, ".gitignore"), "utf8").catch(() => "/target")).trimEnd()}\n`, written);
-      await create(crate, join(crate, "src", "lib.rs"), `use vstd::prelude::*;\n\n${emptyVerus}`, written);
+      await create(files, join(crate, ".gitignore"), `${(await readFile(join(scratch, name, ".gitignore"), "utf8").catch(() => "/target")).trimEnd()}\n`, written);
+      await create(files, join(crate, "src", "lib.rs"), `use vstd::prelude::*;\n\n${emptyVerus}`, written);
     }
   } finally {
     await rm(scratch, { recursive: true, force: true });
@@ -177,7 +184,7 @@ export async function scaffoldCrate(input: ScaffoldInput, signal: AbortSignal): 
   if (vstdLine === undefined) throw new Error([...out, "`cargo verus new` wrote no vstd dependency, so nothing was changed in the crate."].join("\n"));
 
   let edited: ReturnType<typeof manifestInPlace> = { text: "", added: [], notes: [] };
-  await editContained(crate, manifest, text => {
+  await files.edit(manifest, text => {
     edited = manifestInPlace(text, vstdLine);
     return edited.added.length ? edited.text : undefined;
   });
@@ -187,9 +194,9 @@ export async function scaffoldCrate(input: ScaffoldInput, signal: AbortSignal): 
   // The crate root: the library's when there is one, since the package's binaries see its specs through their import.
   const root = [join(crate, "src", "lib.rs"), join(crate, "src", "main.rs")].find(path => existsSync(path));
   if (root === undefined) throw new Error([...out, `${crate} has neither src/lib.rs nor src/main.rs, so no spec module was added.`].join("\n"));
-  const declared = await editContained(crate, root, rootWithSpecModule);
+  const declared = await files.edit(root, rootWithSpecModule);
   if (declared !== undefined) out.push(`${root}: declared #[cfg(verus_only)] mod ${specModuleName};`);
-  if (!existsSync(join(dirname(root), specModuleName, "mod.rs"))) await create(crate, join(dirname(root), `${specModuleName}.rs`), [
+  if (!existsSync(join(dirname(root), specModuleName, "mod.rs"))) await create(files, join(dirname(root), `${specModuleName}.rs`), [
     "//! The crate's one spec module, compiled only by the verifier: the specs of outside types and functions, and the spec",
     "//! functions and lemmas several files share. Nothing here runs, and it defines no macro. Each spec here is an",
     "//! assumption: give it a `// TRUSTED: <why>` comment directly above it. A plan reuses a spec declared here and never",
