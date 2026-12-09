@@ -1,4 +1,4 @@
-import { accessSync, constants, existsSync, lstatSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { cp, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { spawn } from "node:child_process";
@@ -3427,19 +3427,27 @@ async function copyBuild(build) {
     return copy;
 }
 /** Every .rs file under `dir`, skipping build output and version control. */
-async function rustSources(dir) {
+function rustSourceFiles(dir) {
     const found = [];
-    for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+    let entries;
+    try {
+        entries = readdirSync(dir, { withFileTypes: true });
+    }
+    catch {
+        return found;
+    }
+    for (const entry of entries) {
         if ([".git", "target", "node_modules", ".lake"].includes(entry.name))
             continue;
         const path = join(dir, entry.name);
         if (entry.isDirectory())
-            found.push(...await rustSources(path));
+            found.push(...rustSourceFiles(path));
         else if (entry.name.endsWith(".rs"))
             found.push(path);
     }
     return found;
 }
+const rustSources = async (dir) => rustSourceFiles(dir);
 /**
  * The same target's account from a copy of the project in which every non-ASCII identifier has an ASCII stand-in, since
  * Verus's VIR logger panics on such an identifier; every printed line names the source's own identifiers again. The copy
@@ -4497,6 +4505,25 @@ function refutedTests(source) {
     return names;
 }
 /**
+ * Why Verus can't be run with the refuted test `name` (a `pdd_refute = "<name>"`), or undefined when it can: the name is
+ * a Rust identifier, ASCII letters, digits and _, not starting with a digit, so `--cfg pdd_refute="<name>"` reads it as
+ * written, as one argument or one shell word.
+ */
+const refuteNameProblem = (name) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? undefined
+    : `REFUTE NAME ${JSON.stringify(name)}: a refuted test's name in #[cfg(pdd_refute = "<name>")] must be a Rust identifier (ASCII letters, digits and _, not starting with a digit), so Verus reads --cfg pdd_refute="<name>" as written: rename it`;
+/**
+ * The refuted tests the Rust of the crate at `crate` names, as the trust account reads them, each once and sorted. None
+ * when the folder holds no Cargo.toml: it is no crate, so cargo checks nothing there and its files are never read.
+ */
+function crateRefutes(crate) {
+    if (!existsSync(join(crate, "Cargo.toml")))
+        return [];
+    return [...new Set(rustSourceFiles(crate).flatMap(path => {
+            const text = readFileSync(path, "utf8");
+            return refutedTests({ text, code: maskRust(text).code });
+        }))].sort();
+}
+/**
  * Each proof-oriented test of the crate (a `#[test]` the verifier proves, marked `pdd_spot`) verified in every test
  * target the package has (its library's and each binary's unit tests, `--profile test`, and each integration test),
  * one at a time with `--log vir`, so the trust items in test code join the account and an `assume` there fails it as
@@ -4530,6 +4557,11 @@ async function proofTests(crate, entry, sources, run, verusVersion, metadata) {
             problems.push(`SPOTS FAIL ${packageName} ${flags.join(" ")}: with its tests compiled, the crate doesn't verify, so a proof-oriented test's answer doesn't follow from the contracts: ${lastChars(account.output.trim(), 800)}`);
     }
     for (const name of refutes) {
+        const unusable = refuteNameProblem(name);
+        if (unusable !== undefined) {
+            problems.push(unusable);
+            continue;
+        }
         let rejected = false;
         const reported = [];
         for (const { flags } of testTargets) {

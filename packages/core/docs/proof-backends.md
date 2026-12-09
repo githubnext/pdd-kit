@@ -123,7 +123,7 @@ To run the gate, and to add it to CI, use these commands:
 
 | Command | What it does |
 | --- | --- |
-| `pdd-kit tool BACKEND trust` | Runs the gate and prints the trust account: each assumption, with its comment. It exits `1` unless the account is justified. |
+| `pdd-kit tool BACKEND trust` | Runs the gate and prints the trust account: each assumption, with its comment. It exits `1` unless the account is justified. Verus's exits `125` instead when cargo or rustc refused a target and no verification failed, so no contract was checked. |
 | `pdd-kit tool BACKEND trust-gate` | Writes `.github/pdd-kit/trust-gate.mjs`. One file serves every in-place backend in your project. Commit it. |
 | `pdd-kit tool BACKEND trust-gate --check` | Writes nothing. It exits `1` unless the committed file is current and serves the backend. |
 | `pdd-kit tool BACKEND knowledge` | Prints the CI steps for the backend: install its pinned tools, then run the gate. |
@@ -244,7 +244,7 @@ To run each gate on your machine, use these commands:
   - Each unverified `Drop` impl on a type that Verus knows.
 - Several impls at one place use `// TRUSTED(<trait>): <why>`.
 - `assume`, `admit`, and `assume_termination` always fail, in code and in tests. A hand-written `#[automatically_derived]` fails.
-- `pdd_spot` tests must verify, and each `pdd_refute` test must fail alone.
+- `pdd_spot` tests must verify, and each `pdd_refute` test must fail alone. The check does the same while planning. A refuted test's name must be a Rust identifier, so `--cfg pdd_refute="<name>"` reads it as written.
 - Build scripts that detect Verus fail, and so do specs outside the spec module.
 - The gate fails when the Verus on `PATH` is not the pinned release.
 

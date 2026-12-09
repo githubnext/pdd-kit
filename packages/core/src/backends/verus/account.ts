@@ -22,7 +22,7 @@
  */
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { accessSync, constants, existsSync, lstatSync, readdirSync, readlinkSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, statSync, type Dirent } from "node:fs";
 import { cp, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -618,16 +618,20 @@ async function copyBuild(build: BuildFolders): Promise<BuildCopy> {
 }
 
 /** Every .rs file under `dir`, skipping build output and version control. */
-async function rustSources(dir: string): Promise<string[]> {
+function rustSourceFiles(dir: string): string[] {
   const found: string[] = [];
-  for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+  let entries: Dirent[];
+  try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return found; }
+  for (const entry of entries) {
     if ([".git", "target", "node_modules", ".lake"].includes(entry.name)) continue;
     const path = join(dir, entry.name);
-    if (entry.isDirectory()) found.push(...await rustSources(path));
+    if (entry.isDirectory()) found.push(...rustSourceFiles(path));
     else if (entry.name.endsWith(".rs")) found.push(path);
   }
   return found;
 }
+
+const rustSources = async (dir: string): Promise<string[]> => rustSourceFiles(dir);
 
 /**
  * The same target's account from a copy of the project in which every non-ASCII identifier has an ASCII stand-in, since
@@ -1633,13 +1637,33 @@ export async function langTraits(run: RunCommand, cwd: string): Promise<Set<Rust
 }
 
 /** The names of the refuted proof-oriented tests in `source`: each `pdd_refute = "<name>"` in its code, never in a comment. */
-export function refutedTests(source: Source): string[] {
+export function refutedTests(source: Pick<Source, "code" | "text">): string[] {
   const names: string[] = [];
   for (const match of source.code.matchAll(/\bpdd_refute\s*=/g)) {
     const name = /^\s*"([^"]+)"/.exec(source.text.slice(match.index! + match[0].length))?.[1];
     if (name !== undefined) names.push(name);
   }
   return names;
+}
+
+/**
+ * Why Verus can't be run with the refuted test `name` (a `pdd_refute = "<name>"`), or undefined when it can: the name is
+ * a Rust identifier, ASCII letters, digits and _, not starting with a digit, so `--cfg pdd_refute="<name>"` reads it as
+ * written, as one argument or one shell word.
+ */
+export const refuteNameProblem = (name: string): string | undefined => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? undefined
+  : `REFUTE NAME ${JSON.stringify(name)}: a refuted test's name in #[cfg(pdd_refute = "<name>")] must be a Rust identifier (ASCII letters, digits and _, not starting with a digit), so Verus reads --cfg pdd_refute="<name>" as written: rename it`;
+
+/**
+ * The refuted tests the Rust of the crate at `crate` names, as the trust account reads them, each once and sorted. None
+ * when the folder holds no Cargo.toml: it is no crate, so cargo checks nothing there and its files are never read.
+ */
+export function crateRefutes(crate: string): string[] {
+  if (!existsSync(join(crate, "Cargo.toml"))) return [];
+  return [...new Set(rustSourceFiles(crate).flatMap(path => {
+    const text = readFileSync(path, "utf8");
+    return refutedTests({ text, code: maskRust(text).code });
+  }))].sort();
 }
 
 /**
@@ -1673,6 +1697,11 @@ async function proofTests(crate: string, entry: CargoPackage, sources: readonly 
     if (account.exit !== 0 || account.errors !== 0) problems.push(`SPOTS FAIL ${packageName} ${flags.join(" ")}: with its tests compiled, the crate doesn't verify, so a proof-oriented test's answer doesn't follow from the contracts: ${lastChars(account.output.trim(), 800)}`);
   }
   for (const name of refutes) {
+    const unusable = refuteNameProblem(name);
+    if (unusable !== undefined) {
+      problems.push(unusable);
+      continue;
+    }
     let rejected = false;
     const reported: string[] = [];
     for (const { flags } of testTargets) {

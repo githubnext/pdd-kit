@@ -401,6 +401,51 @@ test("mutate's own Verus check runs in the unit's crate under --root, run from a
   assert.ok(own.err.includes("the check fails on the unmutated files (exit 125)"), own.err);
 });
 
+// A refuted test is compiled out of the plain check, so a spec mutant that weakens the contract until the answer the test
+// rules out follows passed it. The check runs each refuted test alone, so such a mutant is killed.
+test("mutate's own Verus check kills a spec mutant that lets a refuted test verify", async t => {
+  const dir = await folder(t);
+  const project = join(dir, "project");
+  await mkdir(join(project, "src"), { recursive: true });
+  await writeFile(join(project, "Cargo.toml"), "[package]\nname = \"counter\"\n");
+  await writeFile(join(project, "src", "lib.rs"), [
+    "use vstd::prelude::*;",
+    "verus! {",
+    "pub fn inc(x: u64) -> (r: u64)",
+    "    requires",
+    "        x < 100,",
+    "    ensures",
+    "        r == x + 1,",
+    "{",
+    "    x + 1",
+    "}",
+    "",
+    "/// pdd_refute: one never comes back as three.",
+    "#[cfg(pdd_refute = \"inc_one_is_three\")]",
+    "#[test]",
+    "fn inc_one_is_three() { assert(inc(1) == 3); }",
+    "} // verus!",
+    "",
+  ].join("\n"));
+  // A cargo verus that verifies the crate, and rejects the refuted test only while the ensures reads r == x + 1.
+  const bin = join(dir, "bin");
+  await mkdir(bin);
+  await writeFile(join(bin, "cargo"), [
+    "#!/bin/sh",
+    'case " $* " in *pdd_refute=*) if grep -qF "r == x + 1," src/lib.rs; then echo "verification results:: 0 verified, 1 errors"; exit 1; fi;; esac',
+    'echo "verification results:: 1 verified, 0 errors"',
+    "",
+  ].join("\n"), { mode: 0o755 });
+  const out = join(dir, "out.json");
+  const ran = await withPath(bin, () => tool("verus", "mutate", "--kind", "spec", "--root", project, "--work", join(dir, "work"), "--out", out, "src/lib.rs"));
+  assert.equal(ran.code, 0, ran.err);
+  const { mutants } = JSON.parse(await readFile(out, "utf8")) as { mutants: { line: number; after: string; outcome: string }[] };
+  const ensures = mutants.filter(mutant => mutant.line === 7);
+  assert.ok(ensures.length > 0, JSON.stringify(mutants));
+  assert.deepEqual(ensures.filter(({ outcome }) => outcome !== "killed"), [], "each mutant of the ensures lets the refuted test verify, so it is killed");
+  assert.ok(mutants.some(mutant => mutant.line === 5 && mutant.outcome === "survived"), "the requires, which this cargo never reads, survives");
+});
+
 /** The mutate tool, run as `pdd-kit tool` runs it, with the backend's own command, check or prove, that `check` gives. */
 const mutateWith = (check: { line: string; cwd?: string } | ((files: readonly string[]) => { line: string; cwd?: string }), ...args: string[]) =>
   (registry.find(backend => backend.id === "verus")!.tools.mutate as BackendTool).run(args, new AbortController().signal, { command: (_, files) => typeof check === "function" ? check(files) : check });

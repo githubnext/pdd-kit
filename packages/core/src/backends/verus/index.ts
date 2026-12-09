@@ -11,7 +11,7 @@ import { verusRelease, verusRustPin } from "./release.ts";
 import { commandCrate, inProject, pinnedVerus, verusSupports } from "./support.ts";
 import { verusTerms } from "./terms.ts";
 import { verusTools } from "./tools.ts";
-import { specModulePaths } from "./account.ts";
+import { crateRefutes, refuteNameProblem, specModulePaths } from "./account.ts";
 import { trustGateFile, trustGateFolder } from "../trust-kit/file.ts";
 import { specQualityTools } from "../spec-quality-tools.ts";
 import { sourceTool } from "../source.ts";
@@ -49,16 +49,52 @@ const inCrate = (command: Command, unit: Pick<Unit, "files">, project?: string):
  * check does that can't test what it was given: no contract was checked. A dependency Verus verified first, such as vstd
  * in a fresh target folder, prints its own result with no error, so only a result with an error is a contract judged.
  */
+const checkLines = [
+  'o="$(mktemp)"',
+  "trap 'rm -f \"$o\"' EXIT",
+  's=0; cargo verus verify --fwd-verus-args-to roots --tests > "$o" 2>&1 || s=$?',
+  'cat "$o"',
+];
+
+/** Whether the run whose output is in `$o` printed a verification result that counts an error: a contract judged. */
+const judged = 'grep -Eq "verification results:: [0-9]+ verified, [1-9][0-9]* error" "$o"';
+
 export const verusCheck: Command = {
-  argv: ["sh", "-c", [
-    'o="$(mktemp)"',
-    "trap 'rm -f \"$o\"' EXIT",
-    's=0; cargo verus verify --fwd-verus-args-to roots --tests > "$o" 2>&1 || s=$?',
-    'cat "$o"',
-    'if [ "$s" -ne 0 ] && [ "$s" -lt 126 ] && ! grep -Eq "verification results:: [0-9]+ verified, [1-9][0-9]* error" "$o"; then exit 125; fi',
-    'exit "$s"',
-  ].join("\n")],
+  argv: ["sh", "-c", [...checkLines, `if [ "$s" -ne 0 ] && [ "$s" -lt 126 ] && ! ${judged}; then exit 125; fi`, 'exit "$s"'].join("\n")],
 };
+
+/**
+ * The check of a unit's crate: {@link verusCheck}, then each refuted test the crate's Rust names
+ * (`#[cfg(pdd_refute = "<name>")]`, read as the trust account reads them, see crateRefutes) enabled alone, which Verus
+ * must reject with a verification error, as prove's account requires. The plain check verified every other test first,
+ * so an error then is the refuted test's. One that verifies prints `NOT REFUTED <name>` and exits 1: the contract allows
+ * the answer it was written to rule out, which is how a spec mutant that weakens a contract until a refuted answer follows
+ * is killed. One that fails (1 to 125) with no verification error exits 125: cargo or rustc refused the crate with it
+ * compiled in, so no contract was judged. A name Verus can't be run with stops the check before anything runs.
+ */
+function verusCheckFor(unit: Pick<Unit, "files">, project?: string): Command {
+  const crate = commandCrate(unit, project);
+  const names = crateRefutes(resolve(project ?? process.cwd(), crate));
+  const unusable = names.map(refuteNameProblem).filter(problem => problem !== undefined);
+  if (unusable.length) return { argv: ["sh", "-c", `printf '%s\\n' ${unusable.map(shellQuote).join(" ")} >&2; exit 1`], cwd: crate };
+  if (!names.length) return { ...verusCheck, cwd: crate };
+  return {
+    argv: ["sh", "-c", [
+      ...checkLines,
+      `if [ "$s" -ne 0 ] && [ "$s" -lt 126 ] && ! ${judged}; then exit 125; fi`,
+      '[ "$s" -eq 0 ] || exit "$s"',
+      ...names.flatMap(name => [
+        `s=0; cargo verus verify --fwd-verus-args-to roots --tests -- --cfg ${shellQuote(`pdd_refute="${name}"`)} > "$o" 2>&1 || s=$?`,
+        'cat "$o"',
+        `if ${judged}; then echo ${shellQuote(`refuted    ${name}  (Verus rejects it, as it must)`)}`,
+        `elif [ "$s" -eq 0 ]; then echo ${shellQuote(`NOT REFUTED ${name}: with --cfg pdd_refute="${name}" Verus verifies it, so the contract allows the answer this test was written to rule out`)} >&2; exit 1`,
+        'elif [ "$s" -lt 126 ]; then exit 125',
+        'else exit "$s"; fi',
+      ]),
+    ].join("\n")],
+    cwd: crate,
+  };
+}
 
 /**
  * The plan's gate, run in the unit's crate: `pdd-kit tool verus trust` verifies the crate and checks its whole account every
@@ -253,7 +289,7 @@ export const verus = {
   ensureTool: async (cwd, signal) => { await pinnedVerus(cwd, signal); },
   setup: { pins, layout: verusLayout, install: [rustup, rustChannel, verusBundleHere], ready: verusReady },
   translators: [],
-  commands: { check: (unit, project?) => inCrate(verusCheck, unit, project), prove: (unit, project?) => inCrate(verusProveFor(unitFiles(unit, project)), unit, project) },
+  commands: { check: (unit, project?) => verusCheckFor(unit, project), prove: (unit, project?) => inCrate(verusProveFor(unitFiles(unit, project)), unit, project) },
   ci: {
     install: [
       { name: "Install rustup, where the runner has none, from its pinned rustup-init, checked against pdd-kit's SHA-256", run: rustup },
