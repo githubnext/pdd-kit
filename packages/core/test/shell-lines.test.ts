@@ -26,7 +26,8 @@ function argv(shell: string[], line: string): string[] {
 }
 
 test("each shell passes every value sh interpolates as exactly one word with its exact text, zsh included", { skip: posix }, () => {
-  assert.ok(shells.some(([program]) => program === "/bin/zsh"), "zsh is here, so its = and ~ readings are checked");
+  assert.ok(shells.length > 0);
+  if (process.platform === "darwin") assert.ok(shells.some(([program]) => program === "/bin/zsh"), "macOS has zsh, so its = and ~ readings are checked");
   for (const shell of shells) {
     for (const value of values) assert.deepEqual(argv(shell, `${sh`set -- ${value}`}`), [value], `${shell.join(" ")} ${JSON.stringify(value)}`);
     assert.deepEqual(argv(shell, `${sh`set -- ${values}`}`), values, `${shell.join(" ")}, one word per array item`);
