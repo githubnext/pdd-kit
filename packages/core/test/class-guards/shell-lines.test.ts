@@ -287,7 +287,8 @@ const bashStartupOff: GuardRule = {
 
 const allowlist = new URL("./shell-lines.allow.json", import.meta.url);
 for (const rule of [builtWithSh, oneQuoter, noReinterpreting, bashStartupOff]) guardRule(rule, allowlist);
-guardRule(bashStartupOff, allowlist, testProject);
+// The tests have their own allowlist: one rule run over two sets of files can't share one, since each run would find the other's entries stale.
+guardRule(bashStartupOff, new URL("./shell-lines.tests.allow.json", import.meta.url), testProject);
 
 const quoter = {
   "src/shell-words.ts": "export function shQuote(text: string): string { return \"'\" + text + \"'\"; }\n",
