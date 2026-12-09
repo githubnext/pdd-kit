@@ -29,22 +29,33 @@ type ShellWord = string | ShellText | ShellArgument;
 
 /**
  * Where the shell reader is. A command frame is the top level or the inside of `$(…)` or `(…)`, where the shell reads
- * words. It keeps how much of the current word's value it has read (any quoted or unquoted character, or an expansion),
- * and whether a `--` word has ended the options of the current simple command.
+ * words. Of the word it is reading, it keeps whether the word has started, its unquoted text (to tell a `--` word),
+ * whether any of it was quoted, whether it is a redirection's operand, and how many literal characters it holds since
+ * its last expansion: a parameter, a command substitution or a glob can be empty or split the word, so only literal
+ * characters after the last one keep a value from starting a word. Of the simple command, it keeps whether a `--` word
+ * ended its options.
  */
-type CommandFrame = { kind: "command"; nested: boolean; word: string; quoted: boolean; value: number; optionsEnded: boolean };
+type CommandFrame = {
+  kind: "command"; nested: boolean; started: boolean; word: string; quoted: boolean; literal: number; redirect: boolean; optionsEnded: boolean;
+};
 type Frame =
   | CommandFrame
   | { kind: "single" | "double"; owner: CommandFrame }
   | { kind: "backtick" | "comment" | "parameter" | "escape" }
   | { kind: "arithmetic"; depth: number };
 
+/** How many characters the parameter expansion `$name`, `$1` or `$@` at `text[i]` takes; a lone `$` counts as one. */
+function parameterLength(text: string, i: number): number {
+  const name = /^[A-Za-z_][A-Za-z0-9_]*|^[0-9@*#?$!-]/.exec(text.slice(i + 1));
+  return 1 + (name?.[0].length ?? 0);
+}
+
 /** A POSIX shell's reading of quotes, comments and expansions, fed the line's text piece by piece. */
 class ShellReader {
   private readonly frames: Frame[] = [this.command(false)];
 
   private command(nested: boolean): CommandFrame {
-    return { kind: "command", nested, word: "", quoted: false, value: 0, optionsEnded: false };
+    return { kind: "command", nested, started: false, word: "", quoted: false, literal: 0, redirect: false, optionsEnded: false };
   }
 
   private get top(): Frame {
@@ -62,18 +73,19 @@ class ShellReader {
   }
 
   private endWord(frame: CommandFrame) {
-    if (frame.word === "--" && !frame.quoted) frame.optionsEnded = true;
-    frame.word = "";
-    frame.quoted = false;
-    frame.value = 0;
+    if (!frame.started) return;
+    if (frame.redirect) frame.redirect = false;
+    else if (frame.word === "--" && !frame.quoted) frame.optionsEnded = true;
+    Object.assign(frame, { started: false, word: "", quoted: false, literal: 0 });
   }
 
   private endCommand(frame: CommandFrame) {
     this.endWord(frame);
+    frame.redirect = false;
     frame.optionsEnded = false;
   }
 
-  /** Opens `$(`, `$((` or `${` at `text[i]`, which is `$`; returns how many characters it read. */
+  /** Reads the expansion `$…` at `text[i]`, opening `$(`, `$((` or `${`; returns how many characters it read. */
   private expansion(text: string, i: number): number {
     if (text[i + 1] === "(" && text[i + 2] === "(") {
       this.frames.push({ kind: "arithmetic", depth: 2 });
@@ -87,7 +99,7 @@ class ShellReader {
       this.frames.push({ kind: "parameter" });
       return 2;
     }
-    return 1;
+    return parameterLength(text, i);
   }
 
   feed(text: string): void {
@@ -101,19 +113,21 @@ class ShellReader {
           break;
         case "single":
           if (c === "'") this.frames.pop();
-          else frame.owner.value++;
+          else frame.owner.literal++;
           i++;
           break;
         case "double":
           if (c === "\"") this.frames.pop();
-          else {
-            frame.owner.value++;
+          else if (c === "$") {
+            frame.owner.literal = 0;
+            i += this.expansion(text, i);
+            break;
+          } else if (c === "`") {
+            frame.owner.literal = 0;
+            this.frames.push({ kind: "backtick" });
+          } else {
+            frame.owner.literal++;
             if (c === "\\") this.frames.push({ kind: "escape" });
-            else if (c === "`") this.frames.push({ kind: "backtick" });
-            else if (c === "$") {
-              i += this.expansion(text, i);
-              break;
-            }
           }
           i++;
           break;
@@ -148,26 +162,24 @@ class ShellReader {
     }
   }
 
-  /** Reads one character, or one operator or expansion opening, at `text[i]` in a command frame; returns how many it read. */
+  /** Reads one character, or one operator or expansion, at `text[i]` in a command frame; returns how many it read. */
   private readCommand(frame: CommandFrame, text: string, i: number): number {
     const c = text[i]!;
+    const next = text[i + 1];
     if (c === "'" || c === "\"") {
-      frame.quoted = true;
+      Object.assign(frame, { started: true, quoted: true });
       this.frames.push({ kind: c === "'" ? "single" : "double", owner: frame });
     } else if (c === "\\") {
-      if (text[i + 1] !== "\n") {
-        frame.value++;
-        frame.word += "\\";
-      }
+      // A backslash before a newline joins the lines; before any other character, it makes that character literal.
+      if (next !== "\n") Object.assign(frame, { started: true, word: `${frame.word}\\`, literal: frame.literal + 1 });
       this.frames.push({ kind: "escape" });
     } else if (c === "`") {
-      frame.value++;
+      Object.assign(frame, { started: true, literal: 0 });
       this.frames.push({ kind: "backtick" });
     } else if (c === "$") {
-      frame.value++;
-      frame.word += "$";
+      Object.assign(frame, { started: true, word: `${frame.word}$`, literal: 0 });
       return this.expansion(text, i);
-    } else if (c === "#" && frame.word === "" && !frame.quoted) {
+    } else if (c === "#" && !frame.started) {
       this.frames.push({ kind: "comment" });
     } else if (c === " " || c === "\t") {
       this.endWord(frame);
@@ -179,15 +191,16 @@ class ShellReader {
     } else if (c === ")") {
       this.endCommand(frame);
       if (frame.nested) this.frames.pop();
-    } else if (c === "<" && text[i + 1] === "<") {
+    } else if (c === "<" && next === "<") {
       throw new Error("sh doesn't build here-documents: a value in one would be read as the document's text, not as a word. Pass the text through a file or printf '%s' instead.");
     } else if (c === "<" || c === ">") {
+      // A redirection: the word after it is its operand, never an option or a `--`. `>&`, `<&`, `>>`, `>|` and `<>` are one operator.
       this.endWord(frame);
-      // `>&` and `<&` duplicate a descriptor: a redirection, not the `&` that ends a command.
-      if (text[i + 1] === "&") return 2;
+      frame.redirect = true;
+      if (next === "&" || next === ">" || next === "|") return 2;
     } else {
-      frame.value++;
-      frame.word += c;
+      // A glob or a tilde can expand to a name that starts with `-`, as a parameter can.
+      Object.assign(frame, { started: true, word: frame.word + c, literal: "*?[~".includes(c) ? 0 : frame.literal + 1 });
     }
     return 1;
   }
@@ -214,7 +227,7 @@ function word(value: ShellWord, reader: ShellReader): string {
   }
   if (isShellText(value)) return value.text;
   if (isShellArgument(value)) return shQuote(value.value);
-  if (value.startsWith("-") && frame.value === 0 && !frame.optionsEnded) {
+  if (value.startsWith("-") && frame.literal === 0 && !(frame.optionsEnded && !frame.redirect)) {
     throw new Error(`The value ${JSON.stringify(value)} starts with "-", so a program would read it as an option. Put it after a "--" word, pass a path through sh.path, or mark a flag with sh.arg.`);
   }
   return shQuote(value);
@@ -225,7 +238,8 @@ function word(value: ShellWord, reader: ShellReader): string {
  * separated by spaces. A value that `sh`, `sh.raw` or `sh.path` built goes in as it is. A value goes only where the
  * shell reads a word, and the template must close every quote and expansion it opens. A string that starts with `-` is
  * refused where it would start a word, since a program would read it as an option, unless a `--` word came before it in
- * the same command.
+ * the same command. A word starts again after an expansion or a glob, which can be empty or split it, and a redirection's
+ * operand is never a `--`.
  */
 export function sh(strings: TemplateStringsArray, ...values: readonly (ShellWord | readonly ShellWord[])[]): ShellText {
   const reader = new ShellReader();

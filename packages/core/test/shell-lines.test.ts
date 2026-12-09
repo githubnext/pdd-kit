@@ -50,6 +50,13 @@ test("a value that starts with - is refused where it starts a word, unless a -- 
   assert.throws(() => sh`echo a--b ${"-x"}`, /starts with "-"/, "-- inside a word ends no options");
   assert.throws(() => sh`rm -- a; ls ${"-l"}`, /starts with "-"/, "a -- ends the options of its own command only");
   assert.throws(() => sh`echo ''${"-x"}`, /starts with "-"/, "an empty quoted word so far still starts the argument");
+  assert.throws(() => sh`check > -- ${"-x"}`, /starts with "-"/, "a -- that is a redirection's operand is a file name, not the end of options");
+  assert.throws(() => sh`check 2>-- ${"-x"}`, /starts with "-"/);
+  for (const build of [() => sh`echo $x${"-y"}`, () => sh`echo a$x${"-y"}`, () => sh`echo "$x"${"-y"}`, () => sh`echo \${x}${"-y"}`, () => sh`echo $(printf a)${"-y"}`, () => sh`echo \`printf a\`${"-y"}`, () => sh`echo *${"-y"}`, () => sh`echo ~${"-y"}`]) {
+    assert.throws(build, /starts with "-"/, `an expansion or a glob can be empty or split the word: ${build.toString()}`);
+  }
+  assert.equal(sh`echo $x/${"-y"}`.text, "echo $x/'-y'", "a literal character after the expansion keeps the value inside the word");
+  assert.equal(sh`ls 2>&1 -- ${"-l"}`.text, "ls 2>&1 -- '-l'");
   assert.equal(sh`rm -- ${"-rf"}`.text, "rm -- '-rf'");
   assert.equal(sh`rm -- a ${"-rf"}`.text, "rm -- a '-rf'");
   assert.equal(sh`ls -- 2>&1 ${"-l"}`.text, "ls -- 2>&1 '-l'", "a >& redirection doesn't end the command");
