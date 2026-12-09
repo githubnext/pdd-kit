@@ -277,21 +277,33 @@ test("setup's shell and pdd-kit's own projects name one folder for the pinned SD
   const root = await realpath(await mkdtemp(join(tmpdir(), "pdd-kit-dotnet-home-")));
   t.after(() => rm(root, { recursive: true, force: true }));
   // HOME as Node's homedir() reads it (the test's own), so the default is one folder for both.
+  // A link whose `..` leads elsewhere than its name's: link -> deep/inner, so link/.. is deep to the system and root to
+  // Node's path.resolve. Both pick by the name, never by following the link.
+  await mkdir(join(root, "deep", "inner"), { recursive: true });
+  const { symlink } = await import("node:fs/promises");
+  await symlink(join(root, "deep", "inner"), join(root, "link"));
   const cases: [string, NodeJS.ProcessEnv][] = [
     ["padded", { HOME: homedir(), PDD_KIT_TOOLS_HOME: `  ${join(root, "tools")}\t ` }],
     ["blank", { HOME: homedir(), PDD_KIT_TOOLS_HOME: " \t " }],
     ["unset", { HOME: homedir() }],
     ["relative", { HOME: homedir(), PDD_KIT_TOOLS_HOME: "tools" }],
+    ["a link before ..", { HOME: homedir(), PDD_KIT_TOOLS_HOME: `${root}/link/../tools` }],
+    ["relative . and .. and //", { HOME: homedir(), PDD_KIT_TOOLS_HOME: "./a//b/../tools/." }],
+    ["relative .. above the folder", { HOME: homedir(), PDD_KIT_TOOLS_HOME: "../tools" }],
   ];
   const cwd = process.cwd();
-  process.chdir(root);
-  try {
-    for (const [what, env] of cases) {
-      for (const command of [dotnetInstall, palcsInstall]) assert.equal(shellSdkFolder(command.argv[2]!, env, root), dotnetSdkHome(env), what);
+  // From a folder reached through the link too: Node's process.cwd() is the real folder, and so is the shell's pwd -P.
+  for (const from of [root, join(root, "link")]) {
+    process.chdir(from);
+    try {
+      for (const [what, env] of cases) {
+        for (const command of [dotnetInstall, palcsInstall]) assert.equal(shellSdkFolder(command.argv[2]!, env, from), dotnetSdkHome(env), `${what}, from ${from}`);
+      }
+    } finally {
+      process.chdir(cwd);
     }
-  } finally {
-    process.chdir(cwd);
   }
+  assert.equal(dotnetSdkHome(cases[4]![1]), join(root, "tools", "dotnet-sdk", "10.0.405"), "a link before .. is read by its name");
   assert.equal(dotnetSdkHome(cases[1]![1]), join(homedir(), ".pdd-kit", "tools", "dotnet-sdk", "10.0.405"), "a blank override is the default");
   assert.equal(dotnetSdkHome(cases[0]![1]), join(root, "tools", "dotnet-sdk", "10.0.405"), "a padded override is the folder it names");
 });

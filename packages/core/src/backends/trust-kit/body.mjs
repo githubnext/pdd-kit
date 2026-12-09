@@ -3846,7 +3846,7 @@ const sdkGlobalJson = `${JSON.stringify({ sdk: { version: palcsSdkPin.version, r
 const dotnetSdkFolder = `"\${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/${palcsSdkPin.tool}/${palcsSdkPin.version}"`;
 /**
  * Shell lines that set `sdk` to that folder as tools-home.ts's `toolsHome` makes it: PDD_KIT_TOOLS_HOME without the
- * whitespace around it, else ~/.pdd-kit/tools when it is unset or blank, and absolute from the folder the script runs in;
+ * whitespace around it, else ~/.pdd-kit/tools when it is unset or blank, and absolute and normalized as `path.resolve` makes it;
  * and define `pinned_sdk`, which succeeds when `$sdk/dotnet --list-sdks`, run with the environment a build there gets
  * (`pinnedEnv`), exits 0 and lists the pinned SDK.
  */
@@ -3856,7 +3856,10 @@ const pinnedSdkLines = [
     'tools="${tools#"${tools%%[![:space:]]*}"}"',
     'tools="${tools%"${tools##*[![:space:]]}"}"',
     '[ -n "$tools" ] || tools="$HOME/.pdd-kit/tools"',
-    'case "$tools" in (/*) ;; (*) tools="$PWD/$tools";; esac',
+    // Absolute from the real folder the script runs in, as Node's process.cwd() is, then as Node's path.resolve makes it:
+    // each empty or `.` part dropped and each `..` taking away the part before it, never by following a link.
+    'case "$tools" in (/*) ;; (*) tools="$(pwd -P)/$tools";; esac',
+    `tools="$(IFS=/; set -f; norm=""; for part in $tools; do case "$part" in ("" | .) ;; (..) norm="\${norm%/*}";; (*) norm="$norm/$part";; esac; done; printf '%s' "\${norm:-/}")"`,
     `sdk="$tools/${palcsSdkPin.tool}/${palcsSdkPin.version}"`,
     // The listing read whole, as readers/dotnet-sdks.ts reads it: each line, trimmed, either blank or `<version> [<folder>]`,
     // and one of them the pinned version's; a line that is neither means the listing isn't taken.
