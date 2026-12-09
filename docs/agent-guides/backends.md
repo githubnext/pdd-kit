@@ -107,6 +107,23 @@ The test job's "Check the committed trust gate" step fails when the copy differs
 
 The proof jobs in `.github/workflows/test.yml` run the CI steps that `node bin/pdd-kit.mjs tool BACKEND knowledge` prints for LemmaScript, Verus and TLA+. A change to those steps updates the jobs in the same pull request: copy each changed step's command into that step's `run`. `tests/ci-proof-jobs.test.ts` fails when a job differs from its backend's steps, apart from the differences that it lists with their reasons.
 
+### The install matrix
+
+The `install matrix` workflow ([`.github/workflows/install-matrix.yml`](../../.github/workflows/install-matrix.yml)) runs each backend on eight platforms: Linux with glibc and with musl, macOS and Windows, each on x64 and arm64. It runs every night and on request. A pull request that changes it runs it on its branch with `gh workflow run install-matrix.yml --ref BRANCH`. Each job starts from a fresh home and runs [`scripts/install-matrix.ts`](../../scripts/install-matrix.ts) four times:
+
+1. `install` runs the backend's ready check, and when it fails, the backend's install commands in order, as pdd-setup does. Then it lays out a small project and runs the ready check again.
+2. `prove` runs the backend's check command on a unit that it must prove.
+3. `refute` runs the check on a unit that it must refute. The check must fail and print the checker's reason.
+4. `real-tests` runs the backend's tests against the real tools, such as `PDD_KIT_REAL_PAL`. Each test must pass, and none may be skipped.
+
+The install ends in one of three states:
+
+- **Ready:** the second ready check passed.
+- **Refused:** an install command stopped with pdd-kit's message for a machine that its pins have no build for (`… for this machine (…), so nothing was installed`, or `… only, so it installs nothing here`), and the install left no tool folder: a refusal comes before anything is installed. The job passes, and its summary names the refusal.
+- **Failed:** anything else, including installs that exit 0 while the ready check still fails. The job fails.
+
+A new backend needs a cell in `cells` in `scripts/install-matrix.ts`: the project it lays out, the unit it proves, the unit it refutes with the checker's message, and its real-tool tests. `tests/install-matrix.test.ts` fails until the backend has one.
+
 ### Verus trust account
 
 [`verus/account.ts`](../../packages/core/src/backends/verus/account.ts) reads Verus's VIR log after macros, and the build's macro expansion (`-Zunpretty=expanded`, with the Rust of Verus). [`verus/justify.ts`](../../packages/core/src/backends/verus/justify.ts) matches each assumption with its `// TRUSTED:` comment. It prints `justified`, `MISSING`, or `STRAY` lines, and ends with `trust account: justified` or `trust account: NOT JUSTIFIED`.
@@ -211,7 +228,7 @@ Each backend's own checks, beside routing and the trust gate:
 
 LemmaScript translates TypeScript `//@` contracts to Lean with `lsc` (Velvet), inside the Lake project of the TypeScript package. It has three checks:
 
-- **Soundness checks (`support.ts`):** Catches four things that `lsc` accepts unsoundly: mutable closure captures, non-literal default parameters, module-scope state, and union reads outside an allowlist (`union-fields.ts`). The closure and module-state check (`closures.ts`) reads the TypeScript with the compiler of the pinned `lsc`, which parses it as `lsc` does, so it needs no native module. Also refuses array or object mutations that `lsc` does not follow and calls it cannot read (`mutations.ts`).
+- **Soundness checks (`support.ts`):** Catches four things that `lsc` accepts unsoundly: mutable closure captures, non-literal default parameters, module-scope state, and union reads outside an allowlist (`union-fields.ts`). The closure and module-state check (`closures.ts`) reads the TypeScript with the compiler of the pinned `lsc`, which parses it as `lsc` does, so it needs no native module. It also refuses a bare block that declares a name, a `for` counter named like any outer binding, and shadowing inside functions. Also refuses array or object mutations that `lsc` does not follow and calls it cannot read (`mutations.ts`).
 - **Axiom audit (`report --axioms`):** Replays the file's compiled `.olean` modules through the Lean kernel. It runs no project command.
 - **Trust gate:** Each function that `lsc extract` reads needs a `<f>.spec` theorem. That theorem states its generated `<f>.spec_triple`, proved by `prove_correct <f>`. `PddKitAudit.lean` checks it. The gate resolves imports with the TypeScript compiler of `lsc`.
 
@@ -225,7 +242,7 @@ Pulse for C proves C in place with PAL (`pal.h`). When PAL refuses a construct, 
 - **`survey` and `report`:** They run PAL on the C files, with each library's `pal_specs.h` included first (`--include`).
 - **Check, prove, and CI steps:** They fail first when a library's copy of `pal.h` is not the pinned PAL's own `test/pal.h`.
 - **`toolchain`:** It takes no C files. It finds the `fstar.exe` on `PATH`. Then it compares the SHA-256 hashes of `fstar.exe`, and of the `krml`, `krmllib`, and bundled Z3 in that F\* install, with the pins.
-- **Trust gate:** It decides only from PAL and F\* output: the modules, the intermediate representation, `source_range_info.json`, and F\* JSON messages. It allows F\* escapes only for the three target facts of PAL. A repository file must preprocess the same under PAL and under the build's `$CC`, with the `pal.h` annotations removed. A proved function with external linkage must be the only strong (`T`) object definition in `nm`.
+- **Trust gate:** It decides only from PAL and F\* output: the modules, the intermediate representation, `source_range_info.json`, and F\* JSON messages. It allows F\* escapes only for the three target facts of PAL. A repository file must preprocess the same under PAL and under the build's `$CC`, with the `pal.h` annotations removed. A proved function with external linkage must be the only strong (`T`) object definition in `nm`. An `nm` or dependency-file line the gate cannot read fails, and so does an `nm` letter that does not say what the link binds.
 
 </details>
 

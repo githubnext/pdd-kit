@@ -136,14 +136,69 @@ const isUnitPackage = (root) => /^<[a-z]+>$/.test(root);
 return { modelRoot, legacyRoot, modelFolderShell, crosscheckCommand, unitSource, isUnitPackage };
 })();
 
+// mcp/protocol-rules.ts
+const module_mcp_protocol_rules = (() => {
+/** The decisions `pdd-kit mcp` makes on plain values, kept apart from its I/O so that they are proved. */
+/** The protocol version initialize answers with: `requested` when `versions` holds it, else `versions[0]`, the newest. */
+function negotiateVersion(versions, requested) {
+    //@ requires versions.length > 0
+    // The version rule returns the client's protocol version when the server speaks it, and the server's newest version otherwise
+    //@ ensures exists(i: nat, i < versions.length && versions[i] === requested) ==> \result === requested
+    //@ ensures !exists(i: nat, i < versions.length && versions[i] === requested) ==> \result === versions[0]
+    //@ ensures exists(i: nat, i < versions.length && versions[i] === \result)
+    if (versions.includes(requested))
+        return requested;
+    return versions[0];
+}
+/**
+ * Whether a folder counts as a root folder or inside it, read from `relativePath`, what `path.relative(root, folder)`
+ * gives, and whether that is absolute. A relative path whose first segment is `..` is outside, with `/` or `\` ending
+ * the segment; a folder named `..cache` is a folder like any other.
+ */
+function insideFolder(relativePath, isAbsolute) {
+    // The roots rule counts a path as inside a root only when its path relative to that root is empty, or is relative and its first segment, up to the first / or \, isn't ..
+    //@ ensures \result ==> (relativePath === "" || (!isAbsolute && relativePath !== ".." && relativePath.indexOf("../") !== 0 && relativePath.indexOf("..\\") !== 0))
+    //@ ensures (relativePath === "" || (!isAbsolute && relativePath !== ".." && relativePath.indexOf("../") !== 0 && relativePath.indexOf("..\\") !== 0)) ==> \result
+    const start = relativePath.slice(0, 3);
+    return relativePath === "" || (!isAbsolute && relativePath !== ".." && start !== "../" && start !== "..\\");
+}
+return { negotiateVersion, insideFolder };
+})();
+
+// path-rules.ts
+const module_path_rules = (() => {
+const { insideFolder } = module_mcp_protocol_rules;
+/**
+ * A path as a repository shows it, read from `relativePath`, what `path.relative(folder, path)` gives, whether that is
+ * absolute, and the separator the system writes between names: `.` for the folder itself, undefined for a path the
+ * folder rule counts as outside it, and otherwise the same names with `/` between them.
+ */
+function fromRelative(relativePath, isAbsolute, separator) {
+    if (relativePath === "")
+        return ".";
+    if (!insideFolder(relativePath, isAbsolute))
+        return undefined;
+    let shown = "";
+    let at = 0;
+    while (at < relativePath.length) {
+        const char = relativePath.slice(at, at + 1);
+        shown = shown + (char === separator ? "/" : char);
+        at = at + 1;
+    }
+    return shown;
+}
+return { fromRelative };
+})();
+
 // workflows/lib/repository-paths.ts
 const module_workflows_lib_repository_paths = (() => {
 /**
  * Paths as a repository names them, for comparing and showing them alike on every system: the real path of a file,
  * and its path from the repository's real top with `/` between names. The trust accounts and the spec-quality gate
  * read paths through these, so a link, a name in another case, or a Windows 8.3 short name is one file to them. It
- * imports only Node's own modules, since the committed trust gate carries it.
+ * imports only Node's own modules and the pure path rules, since the committed trust gate carries it.
  */
+const { fromRelative } = module_path_rules;
 /**
  * Where `path` really is, named as its file system names it: every link followed, and each name as its folder holds it.
  * On a file system that compares names without case (macOS's APFS as it comes, Windows) or that knows Windows' 8.3
@@ -162,8 +217,9 @@ function realPathAsStored(path) {
 /**
  * `path` as the repository at `root` names it: from the repository's real top to `path`'s real path, each name as its
  * folder holds it, with `/` between names on every system. Undefined when either real path can't be read or `path`
- * is outside. Every spelling of one file (through a link, in another case on a case-blind file system, or by its
- * Windows 8.3 short name) gives one repository path, so a trust account compares and shows them alike.
+ * is outside, as the folder rule decides. Every spelling of one file (through a link, in another case on a case-blind
+ * file system, or by its Windows 8.3 short name) gives one repository path, so a trust account compares and shows
+ * them alike.
  */
 function repositoryPath(root, path) {
     let from;
@@ -173,20 +229,16 @@ function repositoryPath(root, path) {
     catch {
         return undefined;
     }
-    if (from === "")
-        return ".";
-    if (isAbsolute(from) || from.split(sep)[0] === "..")
-        return undefined;
-    return from.split(sep).join("/");
+    return fromRelative(from, isAbsolute(from), sep);
 }
 /**
  * `path` from `root` as written, no link followed, with `/` between names on every system; the path as given when it is
- * outside `root`. A tool that must not act through a link (mutate writes only to a file reached through none) names
- * files by this, never by their real path, which would name the link's target instead.
+ * outside `root`, as the folder rule decides. A tool that must not act through a link (mutate writes only to a file
+ * reached through none) names files by this, never by their real path, which would name the link's target instead.
  */
 function pathFrom(root, path) {
     const from = relative(resolve(root), resolve(path));
-    return from === "" ? "." : isAbsolute(from) || from.split(sep)[0] === ".." ? path : from.split(sep).join("/");
+    return (fromRelative(from, isAbsolute(from), sep) ?? path);
 }
 /**
  * How a trust account names `path` in what it prints: its repository path; else, for a path that isn't there to
@@ -520,9 +572,23 @@ const platformsText = (platforms) => platforms.map(platform => /^linux-[^-]+$/.t
  * the `case` patterns of `$system` each runs on, {@link patternsOf}'s for platforms. The message names every build.
  */
 const buildGuardLine = (what, builds, rows = patternsOf(builds)) => `case "$system" in ${rows.length ? `${rows.map(([, patterns]) => patterns).join(" | ")}) ;; ` : ""}*) echo "${what} has no build for this machine ($system), so nothing was installed: pdd-kit installs it on ${platformsText(builds)}" >&2; exit 1 ;; esac`;
-/** {@link systemPatterns}, the rows of the platforms in `platforms` alone, such as those a pin has a build for. */
-const patternsOf = (platforms) => systemPatterns.filter(([platform]) => platforms.includes(platform));
-return { hostPlatform, systemLineOf, systemLine, systemPatterns, platformsText, buildGuardLine, patternsOf };
+/**
+ * {@link systemPatterns}, the rows of the platforms in `platforms` alone, such as those a pin has a build for. Windows on
+ * ARM64 runs an x64 build emulated, so where `platforms` has win32-x64 and not win32-arm64, the win32-x64 row takes an
+ * ARM64 Windows too, whether its shell reads the machine as ARM64 or as x86_64 (see buildHere).
+ */
+const patternsOf = (platforms) => systemPatterns.flatMap(([platform, patterns]) => {
+    if (!platforms.includes(platform))
+        return [];
+    const arm64 = systemPatterns.find(([other]) => other === "win32-arm64")[1];
+    return [[platform, platform === "win32-x64" && !platforms.includes("win32-arm64") ? `${arm64} | ${patterns}` : patterns]];
+});
+/**
+ * The one of `platforms`, such as those a pin has a build for, whose build runs on `here`: `here` itself, else on Windows
+ * on ARM64 win32-x64, whose build it runs emulated, as {@link patternsOf}'s rows take it; undefined when none does.
+ */
+const buildHere = (platforms, here = hostPlatform()) => platforms.includes(here) ? here : here === "win32-arm64" && platforms.includes("win32-x64") ? "win32-x64" : undefined;
+return { hostPlatform, systemLineOf, systemLine, systemPatterns, platformsText, buildGuardLine, patternsOf, buildHere };
 })();
 
 // backends/unzip.ts
@@ -971,6 +1037,55 @@ const absolutePathLines = [
 return { windowsPathFolders, qualified, absolutePathFolders, programOnPath, absolutePathLines };
 })();
 
+// program-launch.ts
+const module_program_launch = (() => {
+const { absolutePathFolders, programOnPath } = module_backends_path_program;
+/**
+ * The file a launch starts for `program`, its argv[0]: as given when it names a folder, or anywhere but Windows. On
+ * Windows a bare name becomes its `.exe` in `env`'s PATH (`programOnPath`), since Windows' own search, which Node runs
+ * in the process that starts the program, looks in the folder the program runs in first. Undefined when PATH's drive or
+ * share folders hold none.
+ */
+function launchFile(program, env = process.env, platform = process.platform) {
+    if (platform !== "win32" || /[\\/:]/.test(program))
+        return program;
+    return programOnPath(program.replace(/\.exe$/i, ""), env, platform);
+}
+/** Why a launch started nothing, when `launchFile` found no file for `program`. */
+const notOnPath = (program) => `${program} isn't in any folder PATH names by its drive or share, so it wasn't started`;
+/**
+ * `env` for a program pdd-kit starts. On Windows it sets NoDefaultCurrentDirectoryInExePath, which Microsoft documents
+ * for this: a program that looks up another by its bare name, as cmd.exe does for each command of a .cmd or .bat file
+ * (`node` in npm's shims), then searches PATH only, never first the folder it runs in, which can hold a program of the
+ * same name. pdd-kit's plugin launchers and installer set it for the same reason. Its PATH keeps only the folders that
+ * name their drive or share (`absolutePathFolders`), as `launchFile` reads it: the variable keeps the search out of the
+ * folder only where PATH doesn't name it, and a relative entry names a folder wherever the program runs. Each of the two
+ * is kept once: of PATH's spellings, the one Node hands a child on Windows, the first in sort order.
+ */
+function childEnv(env = process.env, platform = process.platform) {
+    if (platform !== "win32")
+        return env;
+    const path = Object.keys(env).filter(name => name.toUpperCase() === "PATH").sort()[0];
+    const others = Object.entries(env).filter(([name]) => !["PATH", "NODEFAULTCURRENTDIRECTORYINEXEPATH"].includes(name.toUpperCase()));
+    const folders = path === undefined ? [] : absolutePathFolders({ [path]: env[path] }, platform).map(folder => folder.includes(";") ? `"${folder}"` : folder);
+    return { ...Object.fromEntries(others), ...path === undefined ? {} : { [path]: folders.join(";") }, NoDefaultCurrentDirectoryInExePath: "1" };
+}
+/**
+ * Sets {@link childEnv}'s variable in `env`, pdd-kit's own environment unless another is given. Node's own search for a
+ * program pdd-kit starts by a bare name reads it from there, so on Windows that search then skips the folder pdd-kit
+ * runs in too, and so does every program that inherits the environment. The `pdd-kit` command sets it first.
+ */
+function searchPathOnly(env = process.env, platform = process.platform) {
+    if (platform !== "win32")
+        return;
+    for (const name of Object.keys(env))
+        if (name.toUpperCase() === "NODEFAULTCURRENTDIRECTORYINEXEPATH")
+            delete env[name];
+    env.NoDefaultCurrentDirectoryInExePath = "1";
+}
+return { launchFile, notOnPath, childEnv, searchPathOnly };
+})();
+
 // backends/lemmascript/trust.ts
 const module_backends_lemmascript_trust = (() => {
 /**
@@ -984,6 +1099,7 @@ const module_backends_lemmascript_trust = (() => {
  *   generated def `<f>.spec_triple`, the theorem `prove_correct <f>` proves;
  * - a `//@ skip` (lsc leaves the statement or function out of the model), except on a whole function of a `*.test.ts`
  *   file marked `// pdd_refute: <name>`, a refuted SPOT, which no file outside the tests may import;
+ * - a refuted SPOT that Lean proves, or doesn't reach, with its `//@ skip` off (see `refuteCheck`);
  * - a `//@ verify` that leaves a function out (lsc then extracts only the functions that carry it);
  * - `sorryAx`, `native_decide`'s axioms, `@[extern]` or `@[implemented_by]` on any constant of the modules, and any axiom
  *   but Lean's three standard ones and the `<f>_spec` lsc writes for an extern;
@@ -997,10 +1113,15 @@ const { nativeAxioms, parseLeanAudit, standardAxioms } = module_backends_lean_ki
 const { legacyRoot } = module_backends_layout;
 const { blockTop, matchTrusted, readSourceText, verdict } = module_backends_trust_kit_sites;
 const { pinnedLeanEnvironment } = module_backends_lean_kit_elan;
+const { childEnv, launchFile, notOnPath } = module_program_launch;
 const { programOnPath } = module_backends_path_program;
 /** Node's own process runner, as the committed trust gate has it. */
 const spawnRun = (argv, cwd, env) => new Promise(done => {
-    const child = spawn(argv[0], argv.slice(1), { cwd, env: env ?? process.env, stdio: ["ignore", "pipe", "pipe"] });
+    const childEnvironment = childEnv(env ?? process.env);
+    const file = launchFile(argv[0], childEnvironment);
+    if (file === undefined)
+        return done({ code: null, stdout: "", stderr: notOnPath(argv[0]) });
+    const child = spawn(file, argv.slice(1), { cwd, env: childEnvironment, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", chunk => { stdout += String(chunk); });
@@ -1201,8 +1322,8 @@ async function lemmascriptTrust(options) {
         }
         extracted.set(file, report);
     }
-    /** The test files that hold a refuted SPOT, which nothing outside the tests may import. */
-    const refutedFiles = new Set();
+    /** The refuted SPOTs of each test file that holds one, which nothing outside the tests may import. */
+    const refutes = new Map();
     for (const file of files) {
         const source = sources.get(file);
         const report = extracted.get(file);
@@ -1222,8 +1343,7 @@ async function lemmascriptTrust(options) {
                 fail(`SKIP       ${show(file)}:${comment.line}  //@ skip leaves ${name === undefined ? "a statement" : `${name}`} out of what lsc verifies, whatever comment it has: verify it instead (only a refuted SPOT, a whole function of a *.test.ts marked // pdd_refute: <name>, may carry it)`);
                 continue;
             }
-            lines.push(`refuted    ${name}  ${show(file)}:${at}  a refuted SPOT, left out of every proof; check by hand that it fails without its //@ skip`);
-            refutedFiles.add(file);
+            refutes.set(file, [...refutes.get(file) ?? [], { name, at: at, skip: comment.line }]);
         }
         // //@ verify: lsc then extracts only the functions that carry it, so the rest would pass unproved.
         if (source.lines.some(line => directive("verify").test(line))) {
@@ -1270,7 +1390,7 @@ async function lemmascriptTrust(options) {
     }
     // A refuted SPOT is never code anything outside the tests uses: no other file may import its test file at all, as
     // TypeScript resolves the imports, re-exports, dynamic imports and requires of every tracked script.
-    if (refutedFiles.size) {
+    if (refutes.size) {
         const ts = needTypeScript("which files import a refuted SPOT");
         if (ts !== undefined) {
             const git = programOnPath("git");
@@ -1283,7 +1403,7 @@ async function lemmascriptTrust(options) {
                     continue;
                 for (const specifier of new Set(moduleSpecifiers(ts, importer, text))) {
                     const target = resolveWith(ts, resolutions, specifier, importer);
-                    if (target !== undefined && refutedFiles.has(target))
+                    if (target !== undefined && refutes.has(target))
                         fail(`SKIP       ${show(importer)} imports ${show(target)}, which holds a refuted SPOT: a refuted SPOT is never code anything outside the tests uses`);
                 }
             }
@@ -1337,6 +1457,13 @@ async function lemmascriptTrust(options) {
             if (why.length)
                 fail(`LEAN       ${constant.module} ${constant.kind} ${constant.user_name}: ${why.join("; ")}`);
         }
+        const refuted = refutes.get(file);
+        if (refuted !== undefined)
+            for (const result of await refuteCheck({ file, source: sources.get(file), refutes: refuted, root, pkg, lean, run, env, show, typescript }))
+                if (result.ok)
+                    lines.push(result.line);
+                else
+                    fail(result.line);
     }
     lines.push(verdict(problems));
     return { text: lines.join("\n"), ok: problems === 0 };
@@ -1360,7 +1487,328 @@ function escapes(constant, allowed, generated) {
         why.push(`@[implemented_by ${constant.implemented_by}]`);
     return why;
 }
-return { spawnRun, readExtract, lscTypeScript, importBindings, moduleSpecifiers, lakePackage, lemmascriptTrust };
+/** `text` as one line of an account: its first line, without control characters, at most 300 characters. */
+const shown = (text) => text.split("\n")[0].replace(/[\x00-\x1f\x7f]/g, "").slice(0, 300);
+/** The last lines a run printed, as one line of an account. */
+const tail = (result) => shown((result.stderr || result.stdout).trim().split("\n").slice(-3).join(" "));
+const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/**
+ * The messages about `path` in the output of `lake lean <path> -- --json`: one JSON object a line, beside lake's own log
+ * lines, which are left out. `elsewhere` holds the errors Lean reports about any other file, each with its file's name,
+ * which no account of `path` may pass over; other files' information and warnings are left out. `malformed` when a line
+ * about `path` doesn't have the shape Lean gives a message, so what Lean said can't be read.
+ */
+function leanMessages(stdout, path) {
+    const messages = [];
+    const elsewhere = [];
+    let malformed = false;
+    for (const line of stdout.split("\n")) {
+        if (!line.startsWith("{"))
+            continue;
+        let value;
+        try {
+            value = JSON.parse(line);
+        }
+        catch {
+            continue;
+        }
+        const message = value;
+        const shaped = typeof message?.severity === "string" && typeof message.pos?.line === "number" && typeof message.pos.column === "number" && typeof message.data === "string";
+        const read = shaped ? { severity: message.severity, line: message.pos.line, column: message.pos.column, text: message.data } : undefined;
+        if (message?.fileName !== path) {
+            if (typeof message?.fileName === "string" && message.severity === "error")
+                elsewhere.push({ ...read ?? { severity: "error", line: 0, column: 0, text: "" }, file: message.fileName });
+            continue;
+        }
+        if (read === undefined)
+            malformed = true;
+        else
+            messages.push(read);
+    }
+    return { messages, elsewhere, malformed };
+}
+/** A `.proof.lean`'s lines, its imports left out, as the lines it declares itself, without its `prove_correct` blocks, and each block's tactic script. */
+function proofParts(lines) {
+    const helpers = [];
+    const scripts = [];
+    for (let at = 0; at < lines.length;) {
+        const head = /^prove_correct\s+(\S+)\s+by\b[ \t]*(.*)$/.exec(lines[at]);
+        if (head === null) {
+            helpers.push(lines[at]);
+            at++;
+            continue;
+        }
+        const script = head[2].trim() === "" ? [] : [head[2]];
+        for (at++; at < lines.length && (lines[at].trim() === "" || /^\s/.test(lines[at])); at++)
+            script.push(lines[at]);
+        while (script.length && script.at(-1).trim() === "")
+            script.pop();
+        scripts.push({ name: head[1], script });
+    }
+    return { helpers, scripts };
+}
+/** `script`'s lines moved so the least indented starts at `column`. */
+function indented(script, column) {
+    const depth = Math.min(...script.filter(line => line.trim() !== "").map(line => line.length - line.trimStart().length));
+    return script.map(line => line.trim() === "" ? "" : `${" ".repeat(column)}${line.slice(depth)}`);
+}
+/** `line` with the Lean name `from`, and `Pure.from`, as `to`. */
+const renamed = (line, from, to) => line.replace(new RegExp(`(?<![\\w.'!?])${escaped(from)}(?![\\w'!?])`, "g"), to).replace(new RegExp(`(?<![\\w.'!?])Pure\\.${escaped(from)}(?![\\w'!?])`, "g"), `Pure.${to}`);
+/**
+ * The Lean the check defines before the refuted SPOTs. `pdd_kit_attempt t` runs `t` with error recovery and
+ * `errToSorry` off, and holds only when `t` closes every goal with no error logged and no `sorry` in the proof. Otherwise
+ * it puts the state and the messages back as they were and fails, so `first` tries the next attempt: some tactics
+ * (`obtain`'s term, a nested `by` with goals left) log an error and go on with a `sorry`, whatever `first` asks. An
+ * attempt that runs out of Lean's limits (recursion depth, heartbeats) fails too, as one that can't close its goals
+ * does, and each attempt, and the last step, `pdd_kit_reach`, gets the declaration's whole heartbeat budget, so one
+ * attempt's work doesn't use up the next one's.
+ */
+const attemptTactic = [
+    "open Lean Elab Tactic in",
+    "elab \"pdd_kit_attempt \" t:tactic : tactic => do",
+    "  let saved ← saveState",
+    "  let log ← Core.getMessageLog",
+    "  let goals ← getGoals",
+    "  Core.setMessageLog {}",
+    "  let ok ← withCurrHeartbeats <| tryCatchRuntimeEx",
+    "      (do",
+    "        Term.withoutErrToSorry <| withoutRecover <| evalTactic t",
+    "        let whole ← goals.allM fun goal => do return !(← instantiateMVars (.mvar goal)).hasSorry",
+    "        pure ((← getUnsolvedGoals).isEmpty && whole && !(← Core.getMessageLog).hasErrors))",
+    "      (fun _ => pure false)",
+    "  Core.setMessageLog log",
+    "  unless ok do",
+    "    saved.restore",
+    "    Core.setMessageLog log",
+    "    throwError \"pdd-kit: the attempt failed\"",
+    "open Lean Elab Tactic in",
+    "elab \"pdd_kit_reach \" t:tactic : tactic => withCurrHeartbeats (evalTactic t)",
+];
+/** The comments of `text` as TypeScript's parser reads it, by their start and end offsets: the trivia before and after each token. */
+function commentRanges(ts, file, text) {
+    const tree = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, scriptKind(ts, file));
+    const found = new Map();
+    const visit = (node) => {
+        for (const range of [...ts.getLeadingCommentRanges(text, node.pos) ?? [], ...ts.getTrailingCommentRanges(text, node.end) ?? []])
+            found.set(range.pos, range.end);
+        for (const child of node.getChildren(tree))
+            visit(child);
+    };
+    visit(tree);
+    return [...found].map(([pos, end]) => ({ pos, end }));
+}
+/**
+ * The text of the scratch copy the refuted-SPOT check generates, from the test file's `source`: the `//@ skip` lines of
+ * its refuted SPOTs (`skips`, by line) turned off, and each `//@ lean-module` directive line turned off, since lsc names
+ * the files it writes after it. Every other byte is the test file's, so lsc reads each clause as it is written. Each line
+ * it turns off must start with its directive, inside a comment as TypeScript, the compiler lsc reads with, parses the file
+ * (pdd-kit's own masking doesn't follow a template nested in another's `${}`). Or why no such copy can be made: lsc takes
+ * `//@ lean-module <name>` anywhere in the text, inside a string or a clause too, so one anywhere else would either have
+ * the copy's files written over the test file's own or, turned off, change what the test file states.
+ */
+function refuteCopy(source, skips, typescript) {
+    const text = source.lines.join("\n");
+    const starts = [];
+    for (let at = 0, index = 0; index < source.lines.length; at += source.lines[index].length + 1, index++)
+        starts.push(at);
+    let comments;
+    /** Whether column `at` of line `index` starts the line's code and lies in a comment TypeScript reads. */
+    const directive = (index, at) => {
+        const line = source.lines[index];
+        if (at !== line.length - line.trimStart().length || typescript === undefined)
+            return false;
+        comments ??= commentRanges(typescript, source.path, text);
+        const offset = starts[index] + at;
+        return comments.some(range => range.pos <= offset && offset < range.end);
+    };
+    const needs = "TypeScript's compiler, which lsc carries, isn't on PATH, so which lines are comments can't be read";
+    const lines = [];
+    for (const [index, line] of source.lines.entries()) {
+        let copy = line;
+        if (skips.has(index + 1)) {
+            const at = line.length - line.trimStart().length;
+            if (typescript === undefined)
+                return { problem: needs };
+            if (!/^\/\/@ skip\b/.test(line.slice(at)) || !directive(index, at))
+                return { problem: `line ${index + 1} holds a refuted SPOT's \`//@ skip\` that TypeScript doesn't read as a comment, so a copy with it off would change what the test file states` };
+            copy = `${line.slice(0, at)}//  skip${line.slice(at + "//@ skip".length)}`;
+        }
+        for (const match of line.matchAll(/\/\/@ lean-module [A-Za-z0-9_.-]+/g)) {
+            if (typescript === undefined)
+                return { problem: needs };
+            if (!directive(index, match.index))
+                return { problem: `line ${index + 1} holds \`//@ lean-module <name>\` other than as a comment line of its own, which lsc reads as the name of the files it writes, so a copy can't be generated without writing over the test file's own generated files or changing what it states` };
+            copy = `${copy.slice(0, match.index)}//  lean-module${copy.slice(match.index + "//@ lean-module".length)}`;
+        }
+        lines.push(copy);
+    }
+    return { text: lines.join("\n") };
+}
+/**
+ * Whether each refuted SPOT of the test file `file` fails as it must, as the account's lines, each failing the account
+ * unless `ok`. A scratch copy of the test file, beside it, has every refuted SPOT's `//@ skip` off, and every `//@
+ * lean-module` comment too, since lsc names the files it writes after it. lsc generates it, and its types, spec (the test's own
+ * `.spec.lean`, importing the copy's modules) and def build one at a time, each seeing only its own imports, as the real
+ * ones do. Then one Lean run checks every refuted SPOT: after the test's `.proof.lean` imports and declarations, without
+ * its `prove_correct` blocks, each refuted SPOT's `prove_correct` tries the attempts in turn (grind; simp with the
+ * contracts the scratch types state, and decide; each SPOT's own script, with the SPOT's name changed to the refuted
+ * one's), each through `pdd_kit_attempt`, and last runs a bare `velvet_vcgen` and fails with a marker holding a fresh
+ * random nonce. A block with no error means Lean proved it: NOT REFUTED. A block whose every error is that marker, at
+ * that `fail`, means every attempt failed where the claim was reached: refuted. Anything else, and any failure on the
+ * way, is a problem. It removes only the files it made.
+ */
+async function refuteCheck(options) {
+    const { file, source, root, pkg, lean, run, env, show } = options;
+    /** One block per refuted SPOT, however many //@ skip lines it carries. */
+    const refutes = options.refutes.filter((refute, index) => options.refutes.findIndex(other => other.name === refute.name) === index);
+    const whole = (why) => [{ ok: false, line: `PROBLEM    the refuted SPOTs of ${show(file)} can't be checked: ${why}` }];
+    const dir = dirname(file);
+    // The test file's own Lean modules, and the .spec.lean and .proof.lean written for them, are named as lsc names them:
+    // after its `//@ lean-module <name>` when it has one (lsc reads the first anywhere in the text), else after the file.
+    const own = /\/\/@ lean-module ([A-Za-z0-9_.-]+)/.exec(source.lines.join("\n"))?.[1] ?? basename(file.replace(/\.[cm]?ts$/, ""));
+    /** One of the test file's own Lean files beside it, as lsc joins its name: `.` and `..` stay names in its folder. */
+    const ownFile = (part) => join(dirname(file), `${own}.${part}.lean`);
+    const stem = `${basename(file.replace(/\.[cm]?ts$/, ""))}.pdd-kit-refute-${process.pid}-${randomBytes(6).toString("hex")}`;
+    const scratch = join(dir, stem);
+    const paths = { ts: `${scratch}.ts`, types: `${scratch}.types.lean`, spec: `${scratch}.spec.lean`, def: `${scratch}.def.lean`, check: `${scratch}.check.lean` };
+    const created = [];
+    let folder;
+    const ownModule = new RegExp(`«${escaped(own)}\\.(types|spec|def)»`, "g");
+    /** An import line with the test file's own modules named as the scratch copy's. */
+    const mapped = (line) => /^import\s/.test(line) ? line.replace(ownModule, `«${stem}.$1»`) : line;
+    try {
+        if (Object.values(paths).some(path => existsSync(path)))
+            return whole(`${show(paths.ts)} or a file named after it is already there`);
+        const copy = refuteCopy(source, new Set(options.refutes.map(refute => refute.skip)), options.typescript);
+        if ("problem" in copy)
+            return whole(copy.problem);
+        await writeFile(paths.ts, copy.text, { flag: "wx" });
+        created.push(paths.ts);
+        const spec = await readFile(ownFile("spec"), "utf8").catch(() => undefined);
+        if (spec !== undefined) {
+            await writeFile(paths.spec, spec.split("\n").map(mapped).join("\n"), { flag: "wx" });
+            created.push(paths.spec);
+        }
+        const gen = await run(["lsc", "gen", "--backend=lean", paths.ts], root, env);
+        for (const path of [paths.types, paths.def])
+            if (existsSync(path))
+                created.push(path);
+        if (gen.code !== 0)
+            return whole(`lsc gen exited ${gen.code ?? "without starting"}: ${tail(gen)}`);
+        const wrote = gen.stdout.split("\n").map(line => /^Generated: (.+)$/.exec(line.trim())?.[1]).filter(path => path !== undefined).map(path => resolve(root, path));
+        const foreign = wrote.filter(path => path !== paths.types && path !== paths.def);
+        if (foreign.length)
+            return whole(`lsc gen wrote ${foreign.map(show).join(", ")}, not only the scratch copy's own files`);
+        if (!existsSync(paths.def))
+            return whole(`lsc gen wrote no ${show(paths.def)}`);
+        folder = await mkdtemp(join(tmpdir(), "pdd-kit-refute-"));
+        const leanEnv = { ...lean.env, LEAN_PATH: folder };
+        for (const part of ["types", "spec", "def"]) {
+            const path = paths[part];
+            if (!existsSync(path))
+                continue;
+            const built = await run([lean.lake, "lean", path, "--", "-R", dir, "-o", join(folder, `${stem}.${part}.olean`), "--json"], pkg, leanEnv);
+            const read = leanMessages(built.stdout, path);
+            const error = read.messages.find(message => message.severity === "error");
+            const other = read.elsewhere[0];
+            if (built.code !== 0 || error !== undefined || other !== undefined || read.malformed)
+                return whole(`the scratch copy's ${part} doesn't build: ${error !== undefined ? `line ${error.line}: ${shown(error.text)}` : other !== undefined ? `Lean reports an error in ${shown(other.file)}: ${shown(other.text)}` : `lake lean exited ${built.code ?? "without starting"}: ${tail(built)}`}`);
+        }
+        const proof = (await readFile(ownFile("proof"), "utf8").catch(() => "")).replace(/\r\n/g, "\n").split("\n");
+        const imports = proof.filter(line => /^import\s/.test(line)).map(mapped);
+        if (!imports.some(line => line.includes(`«${stem}.def»`)))
+            imports.unshift(`import «${stem}.def»`);
+        const { helpers, scripts } = proofParts(proof.filter(line => !/^import\s/.test(line)));
+        const types = await readFile(paths.types, "utf8").catch(() => "");
+        const axioms = [...new Set([...types.matchAll(/^(?:@\[[^\]\n]*\]\s*)?axiom\s+([^\s({:]+)/gm)].map(match => match[1]))];
+        const mirrors = new Set([...types.matchAll(/^def\s+([^\s({:]+)/gm)].map(match => match[1]));
+        const nonce = randomBytes(8).toString("hex");
+        const marker = `pdd-kit refute ${nonce} unproved`;
+        const check = [...imports, ...helpers, "", ...attemptTactic, ""];
+        /** Each attempt at proving `name`: grind; simp with the contracts the scratch types state; each SPOT's own script, as `name`'s. */
+        const attemptsAt = (name) => {
+            const pure = mirrors.has(name) ? [`Pure.${name}`] : [];
+            const lemmas = [...pure, ...axioms];
+            const vcgen = `velvet_vcgen [${name}] with (expose_names; try finish)`;
+            const attempts = [
+                [vcgen, `all_goals (first | grind${pure.length ? ` | (simp only [Pure.${name}] at *; grind)` : ""})`],
+                [vcgen, `all_goals (try simp (config := { decide := true })${lemmas.length ? ` [${lemmas.join(", ")}]` : ""} at *)`, "all_goals (first | grind | decide)"],
+            ];
+            const seen = new Set(attempts.map(attempt => attempt.join("\n")));
+            for (const { name: spot, script } of scripts) {
+                if (!script.length)
+                    continue;
+                const adapted = indented(script.map(line => renamed(line, spot, name)), 0);
+                if (seen.has(adapted.join("\n")))
+                    continue;
+                seen.add(adapted.join("\n"));
+                attempts.push(adapted);
+            }
+            return attempts;
+        };
+        /** One block: `head`, then `first` over the attempts, each through pdd_kit_attempt, and last `reach` failing with the marker. Its lines, and the marker's line and column. */
+        const block = (head, attempts, reach) => {
+            const start = check.length + 1;
+            check.push(head, "  first");
+            for (const attempt of attempts)
+                check.push("    | pdd_kit_attempt (", ...indented(attempt, 8), "      )");
+            const last = `        first | done | fail ${JSON.stringify(marker)}`;
+            check.push("    | pdd_kit_reach (", ...reach.map(line => `        ${line}`), last);
+            const at = { start, line: check.length, column: last.indexOf("fail "), end: check.length + 1 };
+            check.push("      )", "");
+            return at;
+        };
+        const blocks = refutes.map(({ name }) => block(`prove_correct ${name} by`, attemptsAt(name), [`velvet_vcgen [${name}]`]));
+        // The control: a SPOT of the test, by the same attempts (its own script among them), or else True. It must prove,
+        // and `#print axioms` must then show it proved with no sorry, so the run did reach the attempts and they can succeed
+        // there: a quiet run where nothing proves is the environment's, not a refutation.
+        const spot = scripts.find(entry => entry.script.length && !refutes.some(refute => refute.name === entry.name))?.name;
+        const theorem = spot === undefined ? `pddKitControl_${nonce}` : `${spot}.spec`;
+        const control = spot === undefined ? block(`theorem ${theorem} : True := by`, [["trivial"]], []) : block(`prove_correct ${spot} by`, attemptsAt(spot), [`velvet_vcgen [${spot}]`]);
+        check.push(`#print axioms ${theorem}`, "");
+        const printed = check.length - 1;
+        await writeFile(paths.check, check.join("\n"), { flag: "wx" });
+        created.push(paths.check);
+        const ran = await run([lean.lake, "lean", paths.check, "--", "-R", dir, "--json"], pkg, leanEnv);
+        const read = leanMessages(ran.stdout, paths.check);
+        const errors = read.messages.filter(message => message.severity === "error");
+        if (read.malformed)
+            return whole("a message Lean printed about the check doesn't have the shape of one");
+        if (read.elsewhere.length)
+            return whole(`Lean reports an error in ${shown(read.elsewhere[0].file)}, not the check: ${shown(read.elsewhere[0].text)}`);
+        if ((ran.code !== 0 && ran.code !== 1) || (ran.code === 1) !== (errors.length > 0))
+            return whole(`lake lean exited ${ran.code ?? "without starting"} with ${errors.length} error(s): ${tail(ran)}`);
+        const inside = (message, at) => message.line >= at.start && message.line <= at.end;
+        const stray = errors.find(message => ![...blocks, control].some(at => inside(message, at)));
+        if (stray !== undefined)
+            return whole(`Lean reports an error outside them, in the test's own Lean the check runs again, at line ${stray.line}: ${shown(stray.text)}`);
+        const controlError = errors.find(message => inside(message, control));
+        const proved = read.messages.some(message => message.severity === "information" && message.line === printed && message.text.startsWith(`'${theorem}' `) && !message.text.includes("sorryAx"));
+        if (controlError !== undefined || !proved)
+            return whole(`the check's control, ${spot === undefined ? "True" : `the SPOT ${spot}`}, doesn't prove there${controlError === undefined ? "" : `: ${shown(controlError.text)}`}, so a refuted SPOT that doesn't prove there says nothing`);
+        const results = [];
+        refutes.forEach((refute, index) => {
+            const at = blocks[index];
+            const where = `${refute.name}  ${show(file)}:${refute.at}`;
+            const mine = errors.filter(message => inside(message, at));
+            const other = mine.find(message => message.line !== at.line || message.column !== at.column || !message.text.startsWith(`${marker}\n`) && message.text !== marker);
+            if (!mine.length)
+                results.push({ ok: false, line: `NOT REFUTED ${where}  with its //@ skip off, Lean proves it, so the contract allows the answer this refuted SPOT was written to rule out` });
+            else if (other === undefined)
+                results.push({ ok: true, line: `refuted    ${where}  Lean doesn't prove it with its //@ skip off, as it must` });
+            else
+                results.push({ ok: false, line: `PROBLEM    ${where}  with its //@ skip off, Lean didn't reach its claim: ${shown(other.text)}` });
+        });
+        return results;
+    }
+    finally {
+        for (const path of created)
+            await rm(path, { force: true });
+        if (folder !== undefined)
+            await rm(folder, { recursive: true, force: true });
+    }
+}
+return { spawnRun, readExtract, lscTypeScript, importBindings, moduleSpecifiers, lakePackage, lemmascriptTrust, attemptTactic, refuteCopy };
 })();
 
 // backends/fstar-kit/report.ts
@@ -1473,6 +1921,228 @@ function fstarEnvironmentNotes(env) {
 return { escapeReport, tacticAdmit, readFStarMessages, describeFStarOutput, escapeNames, solverOverrides, scanFStarSource, fstarEnvironmentNotes };
 })();
 
+// readers/depfile.ts
+const module_readers_depfile = (() => {
+/** Where a line's targets end: the first colon no backslash escapes with a blank or the line's end after it, so a drive letter's (`C:\`) never ends them. */
+const separator = /(?<!\\):(?:\s|$)/;
+/** One name of a rule: each character a blank or backslash doesn't end, or a backslash and the character it escapes. */
+const word = /(?:\\.|[^\s\\])+/g;
+/**
+ * The files a compiler opened, from the dependency file `-MD -MF` had it write: every prerequisite of its rule, read
+ * from `cwd`, Make's escapes undone; and each line that isn't what GCC or clang write. A `#line` directive or line marker
+ * renames lines, never what the compiler opened.
+ *
+ * GCC and clang write one rule with prerequisites, the file they compiled first, and with -MP an empty rule for each
+ * header after it ("header.h:"), which names no prerequisite. A line that isn't a rule, a rule with no target, a first
+ * rule that names nothing, a second rule with prerequisites, a backslash that escapes nothing, a `$` that isn't Make's `$$` escape, and a file
+ * with no rule at all are unread, so what the compiler opened can't be told from it.
+ */
+function readDepfile(dependencies, cwd) {
+    const unread = [];
+    const lines = dependencies.replace(/\\\r?\n/g, " ").split(/\r?\n/).filter(line => line.trim());
+    const rules = lines.filter(line => separator.test(line));
+    unread.push(...lines.filter(line => !separator.test(line)).map(line => `"${line.trim()}" isn't a rule`));
+    unread.push(...rules.filter(line => !line.slice(0, line.search(separator)).trim()).map(line => `"${line.trim()}" names no target`));
+    const [first, ...rest] = rules.map(line => line.slice(line.search(separator) + 1));
+    if (first === undefined)
+        unread.push("it holds no rule");
+    unread.push(...rest.filter(rule => rule.trim()).map(rule => `a second rule names "${rule.trim()}"`));
+    const files = [];
+    // Make escapes a space as "\ " (GCC a tab too, as "\" and the tab), a # as "\#" (each backslash before them doubled)
+    // and $ as "$$", nothing else: the other backslashes of a Windows path are the path's own, and stay. The doubled backslashes that end a name before the space
+    // after it are halved too; a prerequisite is a file, whose name never ends in a folder's backslash.
+    const unescaped = (name) => name.replace(/\$\$/g, "$").replace(/(\\+)([ \t#])/g, (_, slashes, char) => "\\".repeat(slashes.length >> 1) + char)
+        .replace(/\\+$/, slashes => "\\".repeat(slashes.length >> 1));
+    const words = first?.match(word) ?? [];
+    // GCC and clang name the file they compiled first, so a first rule that names nothing isn't one they wrote.
+    if (first !== undefined && !words.length)
+        unread.push("its first rule names no prerequisite");
+    if (first?.replace(word, "").trim())
+        unread.push(`its first rule holds "${first.replace(word, "").trim()}", a backslash that escapes nothing`);
+    for (const name of words) {
+        if (/\$(?!\$)/.test(name.replace(/\$\$/g, "")))
+            unread.push(`"${name}" holds a $ that isn't Make's $$ escape`);
+        else
+            files.push(resolve(cwd, unescaped(name)));
+    }
+    return { records: files, unread };
+}
+return { readDepfile };
+})();
+
+// readers/nm.ts
+const module_readers_nm = (() => {
+/**
+ * Readers of what an object holds, as its own bytes and `nm` say: the object's format from its first bytes, and the
+ * symbols of an `nm -P` listing (ELF and COFF) or an `nm -m` listing (Mach-O). Each reads its input whole: every line is
+ * a symbol it recognizes, a symbol that names no C function, or a line it returns as unread, on which the caller refuses
+ * rather than guess what the object defines.
+ */
+const classes = new Map([
+    ..."TDBRGSA".split("").map(letter => [letter, "strong"]),
+    ..."WVCc".split("").map(letter => [letter, "weak"]),
+    ..."Uwv".split("").map(letter => [letter, "undefined"]),
+    ..."tdbrgsa".split("").map(letter => [letter, "local"]),
+]);
+/** The letters GNU and LLVM `nm -P` print, each with what binding it tells or doesn't. */
+const letters = new Set([...classes.keys(), ..."iINnpu-?".split("")]);
+/** What the link makes of a symbol with the ELF `nm -P` letter `type`: `unknown` for every letter that doesn't tell its binding, and for any other text. */
+function symbolClass(type) {
+    return classes.get(type) ?? "unknown";
+}
+/**
+ * The `ObjectFormat` of an object, from its first bytes: ELF, Mach-O (32 or 64-bit, one architecture) or COFF; or why
+ * it can't be told. LLVM bitcode, as `-flto` writes, is refused: what such an object's link binds is decided at link
+ * time, after every object's code is merged, which no listing of one object tells.
+ */
+function objectFormat(header) {
+    const bytes = (...expected) => expected.every((byte, at) => header[at] === byte);
+    if (bytes(0x7f, 0x45, 0x4c, 0x46))
+        return { machO: false, coff: false };
+    if (bytes(0x64, 0x86) || bytes(0x64, 0xaa) || bytes(0x4c, 0x01))
+        return { machO: false, coff: true };
+    if (bytes(0xcf, 0xfa, 0xed, 0xfe) || bytes(0xce, 0xfa, 0xed, 0xfe))
+        return { machO: true, coff: false };
+    if (bytes(0x42, 0x43, 0xc0, 0xde) || bytes(0xde, 0xc0, 0x17, 0x0b))
+        return "the object is LLVM bitcode, as -flto makes, whose link is decided only when every object's code is merged: build without -flto for the trust account";
+    return `the object is in a format pdd-kit doesn't read (it starts ${[...header.slice(0, 4)].map(byte => byte.toString(16).padStart(2, "0")).join(" ")}), so what it defines can't be told`;
+}
+/**
+ * The prefix the build puts on every C name, from a probe the build's own command compiles: one function of a name no
+ * header of the repository can know, read from the listing of its object. `-fleading-underscore` and the target both
+ * decide it, so it is read, never assumed from the format; a listing that shows no such function, or one with anything
+ * but underscores before its name, tells nothing.
+ */
+function probePrefix(listing, name) {
+    const found = listing.split("\n").flatMap(line => line.trim().split(/\s+/)).filter(word => word.endsWith(name));
+    if (found.length !== 1)
+        return undefined;
+    const prefix = found[0].slice(0, -name.length);
+    return /^_{0,2}$/.test(prefix) ? prefix : undefined;
+}
+/** A symbol's C name: the compiler's prefix taken off once; one without the prefix names no C function. */
+const cName = (symbol, prefix) => !prefix ? symbol : symbol.startsWith(prefix) ? symbol.slice(prefix.length) : undefined;
+/**
+ * Each line of an `nm -P` listing, as nm prints one symbol: its name, a letter nm documents, and for a defined symbol its
+ * value and size in hex; and each line that isn't one, a name with a space in it included, or a definition with no value.
+ */
+function posixLines(listing) {
+    const entries = [];
+    const unread = [];
+    for (const line of listing.split(/\r?\n/)) {
+        if (!line.trim())
+            continue;
+        const parsed = /^(\S+) (\S)(?: ([0-9a-fA-F]+)(?: ([0-9a-fA-F]+))?)? *$/.exec(line.trimStart());
+        // Only a symbol the object needs from another one is printed without a value; a definition always has its address.
+        if (parsed === null || !letters.has(parsed[2]) || (parsed[3] === undefined && symbolClass(parsed[2]) !== "undefined"))
+            unread.push(line.trim());
+        else
+            entries.push([parsed[1], parsed[2], parsed[3]]);
+    }
+    return { entries, unread };
+}
+/** The symbols `nm -P` lists of an ELF object, by C name, and each line that isn't a symbol with a letter nm documents. */
+function posixSymbols(listing, prefix) {
+    const { entries, unread } = posixLines(listing);
+    const records = [];
+    for (const [symbol, type] of entries) {
+        const name = cName(symbol, prefix);
+        if (name !== undefined)
+            records.push({ name, type });
+    }
+    return { records, unread };
+}
+/**
+ * The symbols `nm -P` lists of a COFF object, by C name and the `nm -P` class an ELF object's symbol of the same C has,
+ * and each line it can't read. COFF has no weak definition of its own: a weak function or variable is a weak external
+ * that defaults to its body, the definition `.weak.<symbol>.<suffix>` beside it, and a weak reference is one that defaults
+ * to the absolute 0. GNU nm letters every weak external `w`, and LLVM's `W`, whatever its default. So a weak external is
+ * read by its one default, as ELF letters each: code makes it `W`, data `V`, and the absolute 0 `w`. A weak external with
+ * no default listed, two defaults, a default of another class, or an absolute one other than 0 is unread, so the account
+ * refuses rather than guess what binds. A default's name holds the symbol as the object spells it, before the prefix
+ * comes off.
+ */
+function coffSymbols(listing, prefix) {
+    const { entries, unread } = posixLines(listing);
+    const records = [];
+    for (const [symbol, type] of entries) {
+        let read = type;
+        if (/^[wWvV]$/.test(type)) {
+            const defaults = entries.filter(([name]) => name.startsWith(`.weak.${symbol}.`));
+            const [, kind = "", value = ""] = defaults.length === 1 ? defaults[0] : [];
+            read = /^[Tt]$/.test(kind) ? "W" : /^[BbDdRr]$/.test(kind) ? "V" : kind === "A" && /^0+$/.test(value) ? "w" : "";
+            if (!read) {
+                unread.push(`${symbol} ${type}, a weak external whose default ${defaults.length ? `is ${defaults.map(([name, of, at]) => `${name} ${of}${at === undefined ? "" : ` ${at}`}`).join(" and ")}` : "nm doesn't list"}`);
+                continue;
+            }
+        }
+        const name = cName(symbol, prefix);
+        if (name !== undefined)
+            records.push({ name, type: read });
+    }
+    return { records, unread };
+}
+/**
+ * Each `nm -m` label of a Mach-O definition, as the `nm -P` class an ELF object's symbol of the same C has, in the code
+ * section (`__TEXT,__text`) and in any other: a private external is a hidden one, which ELF lists as `T` too; every
+ * weak one is weak whatever else it is; and data, constant data too, is never a function. `nm -P` can't be read on
+ * Mach-O, since it prints a weak definition, an alternate entry and a resolver all as `T`.
+ */
+const machOLabels = new Map([
+    ["external", ["T", "D"]],
+    ["private external", ["T", "D"]],
+    ["weak external", ["W", "V"]],
+    ["weak private external", ["W", "V"]],
+    ["weak external automatically hidden", ["W", "V"]],
+    ["non-external", ["t", "d"]],
+    ["(was a private external) non-external", ["t", "d"]],
+]);
+/** The labels of a symbol the object needs from another one. */
+const machOUndefined = new Map([["external", "U"], ["weak external", "w"]]);
+/** The `nm -m` notes that don't change what the link binds; any other note (`[alt entry]`, `[symbol resolver]`) does. */
+const machONotes = new Set(["[no dead strip]", "[referenced dynamically]"]);
+/**
+ * The symbols `nm -m` lists of a Mach-O object, by C name and `nm -P` class, and each line with a section, label or note
+ * the table above doesn't name, or an address where nm prints none, which the account refuses on rather than guess what
+ * binds.
+ */
+function machOSymbols(listing, prefix) {
+    const records = [];
+    const unread = [];
+    for (const line of listing.split(/\r?\n/).filter(entry => entry.trim())) {
+        const parsed = /^([0-9a-fA-F]+)?\s*\(([^)]*)\)\s+(?:\(alignment [^)]*\)\s+)?(.*?)\s*(\S+)$/.exec(line);
+        if (parsed === null) {
+            unread.push(line.trim());
+            continue;
+        }
+        const [, address, where, described, symbol] = parsed;
+        // A symbol the object needs from another one has no address, and every other one has its own.
+        if ((address === undefined) !== (where === "undefined")) {
+            unread.push(`${symbol} in (${where}) ${address === undefined ? "with no address" : `at ${address}, where a symbol the object needs has none`}`);
+            continue;
+        }
+        const notes = described.match(/\[[^\]]*\]/g) ?? [];
+        const label = described.replace(/\[[^\]]*\]/g, " ").trim().replace(/\s+/g, " ");
+        const unknown = notes.find(note => !machONotes.has(note));
+        const section = /^([^,\s]+),([^,\s]+)$/.exec(where);
+        const type = unknown !== undefined ? undefined
+            : where === "undefined" ? machOUndefined.get(label)
+                : where === "common" ? (label === "external" ? "C" : undefined)
+                    : section !== null ? machOLabels.get(label)?.[where === "__TEXT,__text" ? 0 : 1]
+                        : undefined;
+        if (type === undefined) {
+            unread.push(`${symbol} in (${where}) as "${described.trim()}"`);
+            continue;
+        }
+        const name = cName(symbol, prefix);
+        if (name !== undefined)
+            records.push({ name, type });
+    }
+    return { records, unread };
+}
+return { symbolClass, objectFormat, probePrefix, posixSymbols, coffSymbols, machOSymbols };
+})();
+
 // backends/pulse-c/build.ts
 const module_backends_pulse_c_build = (() => {
 /**
@@ -1482,14 +2152,21 @@ const module_backends_pulse_c_build = (() => {
  * preprocessor and compiler, and `nm` on what it compiles. Both read a compilation database the way PAL does, the
  * nearest `compile_commands.json` or `compile_flags.txt` above the file (clang's `autoDetectFromSource`); without one,
  * the build is `$CC` (else `cc`) with `$CPPFLAGS`, `$CFLAGS` and PAL's own `-I` folders. It imports only Node's own
- * modules, since the committed trust gate carries it.
+ * modules, the nm reader and program-launch.ts (whose own import is path-program.ts), since the committed trust gate
+ * carries it.
  */
+const { childEnv, launchFile, notOnPath } = module_program_launch;
+const { coffSymbols, machOSymbols, objectFormat, posixSymbols, probePrefix } = module_readers_nm;
 /** The file PAL's command line is kept in, beside the modules PAL wrote: one argument a line, PAL's own path first, then every argument before `--outdir`. */
 const palArgvFile = "pal.argv";
-/** Runs `argv` in `cwd`, giving back its exit code and output. */
-function runCommand(argv, cwd) {
+/** Runs `argv` in `cwd` with `env`, giving back its exit code and output. */
+function runCommand(argv, cwd, env = process.env) {
     return new Promise(done => {
-        const child = spawn(argv[0], argv.slice(1), { cwd, env: process.env, stdio: ["ignore", "pipe", "pipe"] });
+        const childEnvironment = childEnv(env);
+        const file = launchFile(argv[0], childEnvironment);
+        if (file === undefined)
+            return done({ code: null, stdout: "", stderr: notOnPath(argv[0]) });
+        const child = spawn(file, argv.slice(1), { cwd, env: childEnvironment, stdio: ["ignore", "pipe", "pipe"] });
         const stdout = [];
         const stderr = [];
         child.stdout.on("data", chunk => stdout.push(chunk));
@@ -1626,145 +2303,10 @@ function buildCommand(database, includes, file, mode, cwd) {
         return { argv: [database.compiler ?? (process.env.CC || "cc"), ...database.flags, ...mode, file], cwd: database.directory };
     return { argv: [process.env.CC || "cc", ...envWords("CPPFLAGS"), ...envWords("CFLAGS"), ...includes.flatMap(dir => ["-I", dir]), ...mode, file], cwd };
 }
-/**
- * The files a compiler opened, from the dependency file `-MD -MF` had it write: every prerequisite of its rule, read
- * from `cwd`, Make's escapes undone. A `#line` directive or line marker renames lines, never what the compiler opened.
- */
-function openedFiles(dependencies, cwd) {
-    // The first rule alone: -MP adds an empty rule for each header after it ("header.h:"), which names no prerequisite.
-    const first = dependencies.replace(/\\\r?\n/g, " ").split(/\r?\n/).find(line => /(?<!\\):(?:\s|$)/.test(line)) ?? "";
-    const rule = first.slice(first.search(/(?<!\\):(?:\s|$)/) + 1);
-    const files = [];
-    // Make escapes a space as "\ " (GCC a tab too, as "\" and the tab), a # as "\#" (each backslash before them doubled)
-    // and $ as "$$", nothing else: the other backslashes of a Windows path are the path's own, and stay. The doubled backslashes that end a name before the space
-    // after it are halved too; a prerequisite is a file, whose name never ends in a folder's backslash.
-    const unescaped = (word) => word.replace(/\$\$/g, "$").replace(/(\\+)([ \t#])/g, (_, slashes, char) => "\\".repeat(slashes.length >> 1) + char)
-        .replace(/\\+$/, slashes => "\\".repeat(slashes.length >> 1));
-    for (const word of rule.match(/(?:\\.|[^\s\\])+/g) ?? [])
-        files.push(resolve(cwd, unescaped(word)));
-    return files;
-}
 /** `argv` as one line to print, each word quoted when it needs it. */
 const showCommand = (argv) => argv.map(word => /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, "'\\''")}'`).join(" ");
 /** The last lines of a command's error output, on one line. */
 const errorTail = (ran) => (ran.stderr || ran.stdout).trim().split("\n").slice(-3).join(" ");
-/**
- * The `ObjectFormat` of an object, from its first bytes: ELF, Mach-O (32 or 64-bit, one architecture) or COFF; or why
- * it can't be told. LLVM bitcode, as `-flto` writes, is refused: what such an object's link binds is decided at link
- * time, after every object's code is merged, which no listing of one object tells.
- */
-function objectFormat(header) {
-    const bytes = (...expected) => expected.every((byte, at) => header[at] === byte);
-    if (bytes(0x7f, 0x45, 0x4c, 0x46))
-        return { machO: false, coff: false };
-    if (bytes(0x64, 0x86) || bytes(0x64, 0xaa) || bytes(0x4c, 0x01))
-        return { machO: false, coff: true };
-    if (bytes(0xcf, 0xfa, 0xed, 0xfe) || bytes(0xce, 0xfa, 0xed, 0xfe))
-        return { machO: true, coff: false };
-    if (bytes(0x42, 0x43, 0xc0, 0xde) || bytes(0xde, 0xc0, 0x17, 0x0b))
-        return "the object is LLVM bitcode, as -flto makes, whose link is decided only when every object's code is merged: build without -flto for the trust account";
-    return `the object is in a format pdd-kit doesn't read (it starts ${[...header.slice(0, 4)].map(byte => byte.toString(16).padStart(2, "0")).join(" ")}), so what it defines can't be told`;
-}
-/**
- * The prefix the build puts on every C name, from a probe the build's own command compiles: one function of a name no
- * header of the repository can know, read from the listing of its object. `-fleading-underscore` and the target both
- * decide it, so it is read, never assumed from the format; a listing that shows no such function, or one with anything
- * but underscores before its name, tells nothing.
- */
-function probePrefix(listing, name) {
-    const found = listing.split("\n").flatMap(line => line.trim().split(/\s+/)).filter(word => word.endsWith(name));
-    if (found.length !== 1)
-        return undefined;
-    const prefix = found[0].slice(0, -name.length);
-    return /^_{0,2}$/.test(prefix) ? prefix : undefined;
-}
-/** A symbol's C name: the compiler's prefix taken off once; one without the prefix names no C function. */
-const cName = (symbol, prefix) => !prefix ? symbol : symbol.startsWith(prefix) ? symbol.slice(prefix.length) : undefined;
-/** The symbols `nm -P` lists of an ELF object, by C name. */
-function posixSymbols(listing, prefix) {
-    const symbols = [];
-    for (const [symbol, type] of listing.split("\n").map(line => line.trim().split(/\s+/)).filter(parts => parts.length >= 2 && parts[0])) {
-        const name = cName(symbol, prefix);
-        if (name !== undefined)
-            symbols.push({ name, type: type });
-    }
-    return symbols;
-}
-/**
- * The symbols `nm -P` lists of a COFF object, by C name and the `nm -P` class an ELF object's symbol of the same C has;
- * or why the object can't be read. COFF has no weak definition of its own: a weak function or variable is a weak
- * external that defaults to its body, the definition `.weak.<symbol>.<suffix>` beside it, and a weak reference is one
- * that defaults to the absolute 0. GNU nm letters every weak external `w`, and LLVM's `W`, whatever its default. So a
- * weak external is read by its one default, as ELF letters each: code makes it `W`, data `V`, and the absolute 0 `w`.
- * A weak external with no default listed, two defaults, a default of another class, or an absolute one other than 0
- * can't be read, so the account refuses rather than guess what binds. A default's name holds the symbol as the object
- * spells it, before the prefix comes off.
- */
-function coffSymbols(listing, prefix) {
-    const listed = listing.split("\n").map(line => line.trim().split(/\s+/)).filter((parts) => parts.length >= 2 && !!parts[0]);
-    const symbols = [];
-    for (const [symbol, type] of listed) {
-        let read = type;
-        if (/^[wWvV]$/.test(type)) {
-            const defaults = listed.filter(([name]) => name.startsWith(`.weak.${symbol}.`));
-            const [, kind = "", value = ""] = defaults.length === 1 ? defaults[0] : [];
-            read = /^[Tt]$/.test(kind) ? "W" : /^[BbDdRr]$/.test(kind) ? "V" : kind === "A" && /^0+$/.test(value) ? "w" : "";
-            if (!read)
-                return `nm -P lists ${symbol} as a weak external whose default ${defaults.length ? `is ${defaults.map(([name, of, at]) => `${name} ${of}${at === undefined ? "" : ` ${at}`}`).join(" and ")}` : "it doesn't list"}, which pdd-kit can't read as a symbol the link binds, so what it binds can't be told`;
-        }
-        const name = cName(symbol, prefix);
-        if (name !== undefined)
-            symbols.push({ name, type: read });
-    }
-    return symbols;
-}
-/**
- * Each `nm -m` label of a Mach-O definition, as the `nm -P` class an ELF object's symbol of the same C has, in the code
- * section (`__TEXT,__text`) and in any other: a private external is a hidden one, which ELF lists as `T` too; every
- * weak one is weak whatever else it is; and data, constant data too, is never a function. `nm -P` can't be read on
- * Mach-O, since it prints a weak definition, an alternate entry and a resolver all as `T`.
- */
-const machOLabels = new Map([
-    ["external", ["T", "D"]],
-    ["private external", ["T", "D"]],
-    ["weak external", ["W", "V"]],
-    ["weak private external", ["W", "V"]],
-    ["weak external automatically hidden", ["W", "V"]],
-    ["non-external", ["t", "d"]],
-    ["(was a private external) non-external", ["t", "d"]],
-]);
-/** The labels of a symbol the object needs from another one. */
-const machOUndefined = new Map([["external", "U"], ["weak external", "w"]]);
-/** The `nm -m` notes that don't change what the link binds; any other note (`[alt entry]`, `[symbol resolver]`) does. */
-const machONotes = new Set(["[no dead strip]", "[referenced dynamically]"]);
-/**
- * The symbols `nm -m` lists of a Mach-O object, by C name and `nm -P` class; or, when a line has a section, label or note
- * the table above doesn't name, why the object can't be read, so the account refuses rather than guess what binds.
- */
-function machOSymbols(listing, prefix) {
-    const symbols = [];
-    for (const line of listing.split("\n").filter(entry => entry.trim())) {
-        const parsed = /^(?:[0-9a-fA-F]+)?\s*\(([^)]*)\)\s+(?:\(alignment [^)]*\)\s+)?(.*?)\s*(\S+)$/.exec(line);
-        if (parsed === null)
-            return `nm -m prints "${line.trim()}", which pdd-kit can't read, so what the link binds can't be told`;
-        const [, where, described, symbol] = parsed;
-        const notes = described.match(/\[[^\]]*\]/g) ?? [];
-        const label = described.replace(/\[[^\]]*\]/g, " ").trim().replace(/\s+/g, " ");
-        const unknown = notes.find(note => !machONotes.has(note));
-        const section = /^([^,\s]+),([^,\s]+)$/.exec(where);
-        const type = unknown !== undefined ? undefined
-            : where === "undefined" ? machOUndefined.get(label)
-                : where === "common" ? (label === "external" ? "C" : undefined)
-                    : section !== null ? machOLabels.get(label)?.[where === "__TEXT,__text" ? 0 : 1]
-                        : undefined;
-        if (type === undefined)
-            return `nm -m lists ${symbol} in (${where}) as "${described.trim()}", which pdd-kit can't read as a symbol the link binds, so what it binds can't be told`;
-        const name = cName(symbol, prefix);
-        if (name !== undefined)
-            symbols.push({ name, type });
-    }
-    return symbols;
-}
 /**
  * The symbols of the object the build's compiler makes of `file`, by C name and `nm -P` class, compiled with the build's
  * own command into a temporary folder; or why they can't be read. The object's own format says how to list it (a
@@ -1786,6 +2328,8 @@ async function objectSymbols(file, command) {
         if (typeof format === "string")
             return { reason: format, compiled: true };
         const flag = format.machO ? "-m" : "-P";
+        // nm's listing is read as nm prints it with no locale of the user's, as every tool output pdd-kit reads is.
+        const listing = (path) => runCommand([nm, flag, path], dir, { ...process.env, LC_ALL: "C" });
         const name = `pdd_kit_probe_${randomBytes(8).toString("hex")}`;
         const source = join(dir, "probe.c");
         // Declared first, as a build that turns -Wmissing-prototypes into an error needs.
@@ -1793,15 +2337,17 @@ async function objectSymbols(file, command) {
         const probed = compile(source, join(dir, "probe.o"));
         const probe = await runCommand(probed.argv, probed.cwd);
         const probeFormat = probe.code === 0 ? await readFile(join(dir, "probe.o")).then(objectFormat, () => undefined) : undefined;
-        const probeListing = typeof probeFormat === "object" && probeFormat.machO === format.machO && probeFormat.coff === format.coff ? await runCommand([nm, flag, join(dir, "probe.o")], dir) : undefined;
+        const probeListing = typeof probeFormat === "object" && probeFormat.machO === format.machO && probeFormat.coff === format.coff ? await listing(join(dir, "probe.o")) : undefined;
         const prefix = probeListing?.code === 0 ? probePrefix(probeListing.stdout, name) : undefined;
         if (prefix === undefined)
             return { reason: `the build's command doesn't compile a probe function into an object nm ${flag} lists it in, so how it names a C function can't be told: ${showCommand(probed.argv)}${probe.code !== 0 ? ` exits ${probe.code ?? "without starting"}: ${errorTail(probe)}` : ""}`, compiled: true };
-        const listed = await runCommand([nm, flag, object], dir);
+        const listed = await listing(object);
         if (listed.code !== 0)
             return { reason: `nm ${flag} exits ${listed.code ?? "without starting"} on what ${showCommand(built.argv)} compiles: ${errorTail(listed)}`, compiled: true };
-        const symbols = format.machO ? machOSymbols(listed.stdout, prefix) : format.coff ? coffSymbols(listed.stdout, prefix) : posixSymbols(listed.stdout, prefix);
-        return typeof symbols === "string" ? { reason: symbols, compiled: true } : { prefix, symbols };
+        const read = format.machO ? machOSymbols(listed.stdout, prefix) : format.coff ? coffSymbols(listed.stdout, prefix) : posixSymbols(listed.stdout, prefix);
+        if (read.unread.length)
+            return { reason: `nm ${flag} lists ${read.unread.length === 1 ? "a line" : `${read.unread.length} lines`} pdd-kit can't read as a symbol the link binds (${read.unread.slice(0, 3).join("; ")}${read.unread.length > 3 ? "; …" : ""}), so what ${showCommand(built.argv)} compiles defines can't be told`, compiled: true };
+        return { prefix, symbols: read.records };
     }
     finally {
         await rm(dir, { recursive: true, force: true });
@@ -1821,7 +2367,7 @@ async function preprocessProbe(source, command) {
         await rm(dir, { recursive: true, force: true });
     }
 }
-return { palArgvFile, runCommand, readPalCommand, databaseCommand, palPreprocessor, buildCommand, openedFiles, showCommand, errorTail, objectFormat, probePrefix, posixSymbols, coffSymbols, machOSymbols, objectSymbols, preprocessProbe };
+return { palArgvFile, runCommand, readPalCommand, databaseCommand, palPreprocessor, buildCommand, showCommand, errorTail, objectSymbols, preprocessProbe };
 })();
 
 // backends/pulse-c/preprocessed.ts
@@ -2542,7 +3088,9 @@ const { realPathAsStored, shownPath } = module_workflows_lib_repository_paths;
 const { programOnPath } = module_backends_path_program;
 const { escapeReport, readFStarMessages, scanFStarSource, tacticAdmit } = module_backends_fstar_kit_report;
 const { matchTrusted, readSourceText, verdict } = module_backends_trust_kit_sites;
-const { buildCommand, databaseCommand, errorTail, objectSymbols, openedFiles, palArgvFile, palPreprocessor, preprocessProbe, readPalCommand, runCommand, showCommand, } = module_backends_pulse_c_build;
+const { readDepfile } = module_readers_depfile;
+const { symbolClass } = module_readers_nm;
+const { buildCommand, databaseCommand, errorTail, objectSymbols, palArgvFile, palPreprocessor, preprocessProbe, readPalCommand, runCommand, showCommand, } = module_backends_pulse_c_build;
 const { assertExpansion, assertProbeSource, differences, lineDirectives, palAnnotations, preprocessedTokens, shown, topLevelDeclarations, withBuildAssert, withLiteralKeys, withPalAssert, withoutPalAnnotations, } = module_backends_pulse_c_preprocessed;
 /** The file `pal --print-ir` is kept in, beside the modules PAL wrote. */
 const palIrFile = "pal.ir";
@@ -2682,7 +3230,7 @@ async function readBoth(file, command, cwd, expansions) {
         try {
             const ranPal = await runCommand(pal.argv, pal.cwd);
             const ranBuild = await runCommand(build.argv, build.cwd);
-            const read = (path, from) => readFile(path, "utf8").then(text => openedFiles(text, from), () => undefined);
+            const read = (path, from) => readFile(path, "utf8").then(text => readDepfile(text, from), () => undefined);
             return [ranPal, ranBuild, { pal: await read(palDependencies, pal.cwd), build: await read(buildDependencies, build.cwd) }];
         }
         finally {
@@ -2695,6 +3243,10 @@ async function readBoth(file, command, cwd, expansions) {
         return `the build's preprocessor fails on it: ${showCommand(build.argv)}: ${errorTail(buildOutput)}`;
     if (opened.pal === undefined || opened.build === undefined)
         return "a preprocessor wrote no dependency file, so the files it opened can't be read";
+    for (const [who, depfile] of [["PAL's", opened.pal], ["the build's", opened.build]]) {
+        if (depfile.unread.length)
+            return `${who} preprocessor wrote a dependency file pdd-kit can't read whole (${depfile.unread.slice(0, 3).join("; ")}), so the files it opened can't be told`;
+    }
     const key = JSON.stringify(buildCommand(database, includes, "", ["-E"], cwd));
     if (!expansions.has(key)) {
         const probe = await preprocessProbe(assertProbeSource, (probeFile, dependencies) => buildCommand(database, includes, probeFile, ["-E", "-MD", "-MF", dependencies], cwd));
@@ -2713,7 +3265,7 @@ async function readBoth(file, command, cwd, expansions) {
         read: withLiteralKeys(withPalAssert(withoutPalAnnotations(tokens))),
         build: withLiteralKeys(withBuildAssert(withoutPalAnnotations(located(preprocessedTokens(buildOutput.stdout), build.cwd)), expansions.get(key))),
         command: build,
-        opened: { pal: opened.pal, build: opened.build },
+        opened: { pal: opened.pal.records, build: opened.build.records },
     };
 }
 /** The tokens of a declaration outside every bracket: its specifiers, qualifiers and names. */
@@ -3136,10 +3688,14 @@ async function palTrust(options) {
             }
             prefixes.set(file, found.prefix);
             const types = found.symbols.filter(entry => entry.name === link.name).map(entry => entry.type);
+            // A letter that doesn't tell whether the symbol is a definition the link can bind (an indirect function, a
+            // unique global) can't be read as one or as none.
+            for (const type of types.filter(entry => symbolClass(entry) === "unknown"))
+                unread.push(`${object(file)} holds ${type} ${link.name}, which doesn't tell whether the link can bind it`);
             if (file === link.binder)
                 mine = types;
             else
-                for (const type of types.filter(entry => /^[A-TV-Z]$/.test(entry)))
+                for (const type of types.filter(entry => symbolClass(entry) === "strong" || symbolClass(entry) === "weak"))
                     definitions.push({ file, type });
         }
         if (new Set(prefixes.values()).size > 1) {
@@ -3229,8 +3785,10 @@ const palcsPin = { tool: "pal-csharp", version: "b569258c78f65366a5591f75f82b558
  * `head`, with master's `merged` merged in by tools/install-fstar.sh under a fixed identity and date, the merge it
  * checks being `commit`, and Z3 5.3.0. `fstar.exe --version` names no nightly for it, which records the commit it built
  * in tools/fstar/version.txt. `z3Builds` is the Z3 5.3.0 build for each platform, as system.ts names it, that F*'s
- * `.scripts/get_fstar_z3.sh` at `head` downloads for that build: there is none for a Linux whose C library is musl
- * (its Linux builds need glibc), so pal-csharp can't be installed there.
+ * `.scripts/get_fstar_z3.sh` at `head` downloads for that build, as pal-csharp's `make tools` runs it, with no `--kernel`
+ * or `--arch`. There is none for a Linux whose C library is musl (its Linux builds need glibc), and none for Windows:
+ * the script reads `uname -s` as Windows only under Cygwin, never under Git for Windows' sh, which pdd-kit runs, and has
+ * no ARM64 Windows build. So pal-csharp can't be installed there.
  */
 const palcsFStar = {
     version: "pal-csharp's source build of F* PR #4798",
@@ -3243,7 +3801,6 @@ const palcsFStar = {
         "linux-arm64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-arm64-glibc-2.38.zip",
         "darwin-x64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-x64-osx-13.3.zip",
         "darwin-arm64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-arm64-osx-13.3.zip",
-        "win32-x64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-x64-win.zip",
     },
 };
 /**
@@ -3352,12 +3909,17 @@ return { palcsPin, palcsFStar, palcsSdkPin, sdkGlobalJson, palcsCheckout, opamSw
 
 // backends/pulse-csharp/dotnet.ts
 const module_backends_pulse_csharp_dotnet = (() => {
+const { childEnv, launchFile, notOnPath } = module_program_launch;
 const { programOnPath } = module_backends_path_program;
 const { palcsSdkPin, sdkGlobalJson } = module_backends_pulse_csharp_setup;
 /** How to get the pinned SDK, for a refusal. */
 const sdkInstallHint = `install .NET SDK ${palcsSdkPin.version} exactly (pdd-setup does: https://dot.net/v1/dotnet-install.sh --version ${palcsSdkPin.version}) and put its dotnet on PATH`;
 const run = (argv, cwd, env) => new Promise(done => {
-    const child = spawn(argv[0], argv.slice(1), { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+    const childEnvironment = childEnv(env);
+    const file = launchFile(argv[0], childEnvironment);
+    if (file === undefined)
+        return done({ code: null, stdout: "", stderr: notOnPath(argv[0]) });
+    const child = spawn(file, argv.slice(1), { cwd, env: childEnvironment, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", chunk => { stdout += String(chunk); });
@@ -3455,6 +4017,7 @@ const module_backends_pulse_csharp_trust = (() => {
  */
 const { pathFrom, repositoryPath, shownPath } = module_workflows_lib_repository_paths;
 const { escapeReport, readFStarMessages, scanFStarSource, tacticAdmit } = module_backends_fstar_kit_report;
+const { childEnv, launchFile, notOnPath } = module_program_launch;
 const { matchTrusted, readSourceText, verdict } = module_backends_trust_kit_sites;
 const { dotnetProgram, dotnetSdk, projectSdk } = module_backends_pulse_csharp_dotnet;
 const { sdkGlobalJson } = module_backends_pulse_csharp_setup;
@@ -3645,7 +4208,11 @@ foreach (var (palTree, buildTree) in pairs)
 `;
 const escapeXml = (text) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("\"", "&quot;");
 const runIn = (argv, cwd, env = {}) => new Promise(done => {
-    const child = spawn(argv[0], argv.slice(1), { cwd, env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });
+    const childEnvironment = childEnv({ ...process.env, ...env });
+    const file = launchFile(argv[0], childEnvironment);
+    if (file === undefined)
+        return done({ code: null, stdout: "", stderr: notOnPath(argv[0]) });
+    const child = spawn(file, argv.slice(1), { cwd, env: childEnvironment, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", chunk => { stdout += String(chunk); });

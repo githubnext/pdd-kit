@@ -85,9 +85,12 @@ Everything sits in the user's own package; nothing goes in a folder of its own.
   ```
 
   A refuted SPOT, the same call with a wrong answer, is a whole function carrying `// pdd_refute: <name>` and `//@ skip`,
-  the one `//@ skip` the prove command takes; no file outside the tests may import its test file. No check runs it for
-  you, unlike Verus's: remove the `//@ skip` in a scratch copy, run prove, and see it fail, before you call the contract
-  strong enough. The check and prove commands generate and build the `<file>.test.ts` with its unit.
+  the one `//@ skip` the prove command takes; no file outside the tests may import its test file. The trust gate checks
+  each one: in a scratch copy of the test file with the refuted SPOTs' `//@ skip` off, it tries grind, `simp` with the
+  callees' contracts, and each SPOT's own proof script, and fails with `NOT REFUTED` when one proves a refuted SPOT. A
+  wrong answer that only another proof reaches still passes, so give each refuted SPOT the same call as a SPOT, whose
+  script then derives that call's answer. The check and prove commands generate and build the `<file>.test.ts` with its
+  unit.
 - **The Lake package is the TypeScript package**: `lakefile.lean` and `lean-toolchain` beside its `package.json`. Its
   `lean-toolchain` names the Lean toolchain LemmaScript pins, which `pdd-kit tool lemmascript knowledge` lists. Check,
   prove and CI stop on any other toolchain, and on an `ELAN_HOME` that is set but isn't an absolute path, so elan never
@@ -126,14 +129,15 @@ The commands build modules by name in the file's own package, the nearest folder
 it to `roots`. Don't use `lsc check` in their place: how it finds a lakefile is its own (read its source in the checkout
 `pdd-kit tool lemmascript source` makes), and the one it finds may not be the package's. `report` prints `lsc extract`'s
 functions and clauses, every `WARNING`, `claimcheck --claims-only`'s gaps, a default that isn't a literal, closures over
-what can change, functions that use module-level state, changes to arrays and objects the Lean doesn't follow and calls it
+what can change, functions that use module-level state, names declared again or in a block on its own, changes to arrays and objects the Lean doesn't follow and calls it
 can't read, union field reads the Lean gets wrong for some variant, generated files that differ from the committed ones, the trust
 annotations, the hand-written Lean's markers, and `NO PROOF` for each function without a `prove_correct`.
 
 The prove command and CI end with the trust gate: `pdd-kit tool lemmascript trust` in prove, and in CI the committed
 `.github/pdd-kit/trust-gate.mjs` with `PddKitAudit.lean` beside it, which `pdd-kit tool lemmascript trust-gate` writes. It
 fails unless every function `lsc extract` reads has a theorem `<f>.spec` stating its generated `<f>.spec_triple`, the one
-`prove_correct <f>` proves; there is no `//@ skip` but a refuted SPOT's, and no `//@ verify` that leaves a function out;
+`prove_correct <f>` proves; there is no `//@ skip` but a refuted SPOT's, no refuted SPOT that Lean proves with its
+`//@ skip` off, and no `//@ verify` that leaves a function out;
 Lean's audit of the built modules finds no constant that depends on `sorryAx`, on `native_decide`'s axioms or on any axiom
 but Lean's three and the `<f>_spec` lsc writes for an extern, and none that is `@[extern]` or `@[implemented_by]`; each
 extern `lsc` assumes is an `//@ extern` or an import carrying its own TRUSTED comment, unless it is imported from a file the
@@ -154,6 +158,12 @@ shows the gap:
 - A closure: probe one that captures a `let` that changes afterwards. If the Lean copies the value when the closure is
   made, write no closure that captures anything but a `const` bound to a primitive literal or a parameter annotated
   `number`, `string`, `boolean` or `bigint`.
+- Scopes: probe `const v = 1; { const v = 2; } return v;`, and a `for (let i …)` loop after which an outer `i` is read.
+  Where the Lean drops the block's braces, or declares the counter outside the loop, the name after the block or loop is
+  the inner one in the Lean and the outer one in node. The backend refuses a block on its own that declares a name, a
+  `for` counter named like any binding around it, and any declaration that reuses a name of a scope around it inside a
+  function: a parameter, a closure's parameter, a catch variable, a `let` or `const` in an `if` or loop body. `report`
+  prints it as `SCOPE`. Give each binding a name of its own.
 - Module state: a function may use, from the module's scope, only its functions, its types, `const`s bound to a
   primitive literal, and such functions and constants imported from the repository's own files. Take any other state as
   a parameter and return the new state: the backend refuses a unit whose functions use a module-level `let`, array,
@@ -223,7 +233,7 @@ reports its own `prove_correct`. Fix a failing goal by reading which clause or i
 
 **Attack**, as a verifier or an adversary:
 1. Run `check` and `prove` yourself. `lake build` passing is not enough: read the modules it built and that a `prove_correct` exists for each function.
-2. Run `pdd-kit tool lemmascript report <file.ts> --axioms`. Read every `WARNING`, `NO PROOF`, `DEFAULT`, `CLOSURE`, `MODULE STATE`, `MUTATION`, `UNION`, `DIFFERS` and marker line, and the axioms.
+2. Run `pdd-kit tool lemmascript report <file.ts> --axioms`. Read every `WARNING`, `NO PROOF`, `DEFAULT`, `CLOSURE`, `SCOPE`, `MODULE STATE`, `MUTATION`, `UNION`, `DIFFERS` and marker line, and the axioms.
 3. Run the TypeScript in `node` on the inputs the proof treats as impossible or special: an empty array, an index past the end, a negative index, `-7n / 2n`, `2**53`, an astral character, `NaN`. A proof that disagrees with `node` is a mistranslation.
 4. Compare each `//@` clause and SPOT with the plan's accepted commit (`git show <commit>:<the user's file>`), never with the worktree's copy.
 5. Write your own SPOTs, each with the exact answer. Negate the goal, install a violating input as a `requires` and try to prove it: a proof is the counterexample.
