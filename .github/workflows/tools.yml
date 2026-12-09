@@ -52,6 +52,18 @@ jobs:
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
     steps:
+      # A tag publishes only what main has: its commit must be on main, which takes reviewed pull requests alone. The full
+      # checkout brings every branch, origin/main included, with no credentials kept.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.ref_type == 'tag'
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: The tag's commit is on main
+        if: github.ref_type == 'tag'
+        env:
+          SHA: ${{ github.sha }}
+        run: git merge-base --is-ancestor "$SHA" origin/main || { echo "::error::$SHA isn't on main, so this tag publishes nothing"; exit 1; }
       - name: The set's tag
         id: tag
         env:
