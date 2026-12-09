@@ -29,3 +29,17 @@ for (const compiler of ["gcc", "clang"]) {
     for (const file of ["a b.c", join("my dir", "odd#name.h"), "cost$.h"]) assert.ok(opened.includes(realpathSync(join(dir, file))), `${file} is among ${opened.join(", ")}`);
   });
 }
+
+// GCC escapes a tab in a name as it does a space; clang writes the tab as it is, which make, and so the account, reads as
+// two names that don't exist, and refuses. A Windows file name can't hold a tab, and macOS's gcc is clang.
+const gnu = /Free Software Foundation/.test(spawnSync("gcc", ["--version"], { encoding: "utf8" }).stdout ?? "");
+test("pulse-c: the file with a tab in its name that GCC's own -MD dependency file names is the file it opened", { skip: process.platform === "win32" ? "a Windows file name can't hold a tab" : gnu ? false : "GCC isn't on PATH as gcc" }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pdd-kit-depfile-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(join(dir, "tab\tname.h"), "int tabbed;\n");
+  await writeFile(join(dir, "a.c"), "#include \"tab\tname.h\"\nint main(void) { return tabbed; }\n");
+  const ran = spawnSync("gcc", ["-MD", "-MF", join(dir, "a.d"), "-c", join(dir, "a.c"), "-o", join(dir, "a.o")], { cwd: dir, encoding: "utf8" });
+  assert.equal(ran.status, 0, ran.stderr);
+  const opened = openedFiles(await readFile(join(dir, "a.d"), "utf8"), dir).map(file => realpathSync(file));
+  assert.ok(opened.includes(realpathSync(join(dir, "tab\tname.h"))), `tab\\tname.h is among ${opened.join(", ")}`);
+});
