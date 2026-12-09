@@ -127,7 +127,7 @@ test("readers: nm -P lines are read whole: a line that isn't a symbol with a let
   }
 });
 
-test("readers: a Mach-O object's nm -m labels read as the classes ELF's nm -P gives the same C, and every label the table doesn't name is unread", () => {
+test("readers: a Mach-O object's nm -m labels read as the classes ELF's nm -P gives the same C, and every label the table doesn't name, a definition with no address and a needed symbol with one are unread", () => {
   const read = (line: string) => machOSymbols(line, "_");
   const rows: [string, string][] = [
     ["0000000000000000 (__TEXT,__text) external _f", "T"],
@@ -160,6 +160,10 @@ test("readers: a Mach-O object's nm -m labels read as the classes ELF's nm -P gi
     "0000000000000000 (?) external _f",
     "0000000000000000 (__TEXT,__text) constructor _f",
     "0000000000000000 (__TEXT,__text) private non-external _f",
+    "(__TEXT,__text) external _f",
+    "                 (__DATA,__data) weak external _f",
+    "(common) (alignment 2^2) external _f",
+    "0000000000000000 (undefined) external _f",
     "not nm's",
   ]) {
     const listed = read(`${line}\n0000000000000000 (__TEXT,__text) external _g`);

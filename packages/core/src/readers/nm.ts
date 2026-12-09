@@ -151,18 +151,24 @@ const machONotes = new Set(["[no dead strip]", "[referenced dynamically]"]);
 
 /**
  * The symbols `nm -m` lists of a Mach-O object, by C name and `nm -P` class, and each line with a section, label or note
- * the table above doesn't name, which the account refuses on rather than guess what binds.
+ * the table above doesn't name, or an address where nm prints none, which the account refuses on rather than guess what
+ * binds.
  */
 export function machOSymbols(listing: string, prefix: string): SymbolListing {
   const records: ObjectSymbol[] = [];
   const unread: string[] = [];
   for (const line of listing.split(/\r?\n/).filter(entry => entry.trim())) {
-    const parsed = /^(?:[0-9a-fA-F]+)?\s*\(([^)]*)\)\s+(?:\(alignment [^)]*\)\s+)?(.*?)\s*(\S+)$/.exec(line);
+    const parsed = /^([0-9a-fA-F]+)?\s*\(([^)]*)\)\s+(?:\(alignment [^)]*\)\s+)?(.*?)\s*(\S+)$/.exec(line);
     if (parsed === null) {
       unread.push(line.trim());
       continue;
     }
-    const [, where, described, symbol] = parsed as unknown as [string, string, string, string];
+    const [, address, where, described, symbol] = parsed as unknown as [string, string | undefined, string, string, string];
+    // A symbol the object needs from another one has no address, and every other one has its own.
+    if ((address === undefined) !== (where === "undefined")) {
+      unread.push(`${symbol} in (${where}) ${address === undefined ? "with no address" : `at ${address}, where a symbol the object needs has none`}`);
+      continue;
+    }
     const notes = described.match(/\[[^\]]*\]/g) ?? [];
     const label = described.replace(/\[[^\]]*\]/g, " ").trim().replace(/\s+/g, " ");
     const unknown = notes.find(note => !machONotes.has(note));

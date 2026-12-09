@@ -1485,8 +1485,8 @@ const word = /(?:\\.|[^\s\\])+/g;
  * renames lines, never what the compiler opened.
  *
  * GCC and clang write one rule with prerequisites, the file they compiled first, and with -MP an empty rule for each
- * header after it ("header.h:"), which names no prerequisite. A line that isn't a rule, a first rule that names nothing,
- * a second rule with prerequisites, a backslash that escapes nothing, a `$` that isn't Make's `$$` escape, and a file
+ * header after it ("header.h:"), which names no prerequisite. A line that isn't a rule, a rule with no target, a first
+ * rule that names nothing, a second rule with prerequisites, a backslash that escapes nothing, a `$` that isn't Make's `$$` escape, and a file
  * with no rule at all are unread, so what the compiler opened can't be told from it.
  */
 function readDepfile(dependencies, cwd) {
@@ -1494,6 +1494,7 @@ function readDepfile(dependencies, cwd) {
     const lines = dependencies.replace(/\\\r?\n/g, " ").split(/\r?\n/).filter(line => line.trim());
     const rules = lines.filter(line => separator.test(line));
     unread.push(...lines.filter(line => !separator.test(line)).map(line => `"${line.trim()}" isn't a rule`));
+    unread.push(...rules.filter(line => !line.slice(0, line.search(separator)).trim()).map(line => `"${line.trim()}" names no target`));
     const [first, ...rest] = rules.map(line => line.slice(line.search(separator) + 1));
     if (first === undefined)
         unread.push("it holds no rule");
@@ -1654,18 +1655,24 @@ const machOUndefined = new Map([["external", "U"], ["weak external", "w"]]);
 const machONotes = new Set(["[no dead strip]", "[referenced dynamically]"]);
 /**
  * The symbols `nm -m` lists of a Mach-O object, by C name and `nm -P` class, and each line with a section, label or note
- * the table above doesn't name, which the account refuses on rather than guess what binds.
+ * the table above doesn't name, or an address where nm prints none, which the account refuses on rather than guess what
+ * binds.
  */
 function machOSymbols(listing, prefix) {
     const records = [];
     const unread = [];
     for (const line of listing.split(/\r?\n/).filter(entry => entry.trim())) {
-        const parsed = /^(?:[0-9a-fA-F]+)?\s*\(([^)]*)\)\s+(?:\(alignment [^)]*\)\s+)?(.*?)\s*(\S+)$/.exec(line);
+        const parsed = /^([0-9a-fA-F]+)?\s*\(([^)]*)\)\s+(?:\(alignment [^)]*\)\s+)?(.*?)\s*(\S+)$/.exec(line);
         if (parsed === null) {
             unread.push(line.trim());
             continue;
         }
-        const [, where, described, symbol] = parsed;
+        const [, address, where, described, symbol] = parsed;
+        // A symbol the object needs from another one has no address, and every other one has its own.
+        if ((address === undefined) !== (where === "undefined")) {
+            unread.push(`${symbol} in (${where}) ${address === undefined ? "with no address" : `at ${address}, where a symbol the object needs has none`}`);
+            continue;
+        }
         const notes = described.match(/\[[^\]]*\]/g) ?? [];
         const label = described.replace(/\[[^\]]*\]/g, " ").trim().replace(/\s+/g, " ");
         const unknown = notes.find(note => !machONotes.has(note));

@@ -15,8 +15,8 @@ const word = /(?:\\.|[^\s\\])+/g;
  * renames lines, never what the compiler opened.
  *
  * GCC and clang write one rule with prerequisites, the file they compiled first, and with -MP an empty rule for each
- * header after it ("header.h:"), which names no prerequisite. A line that isn't a rule, a first rule that names nothing,
- * a second rule with prerequisites, a backslash that escapes nothing, a `$` that isn't Make's `$$` escape, and a file
+ * header after it ("header.h:"), which names no prerequisite. A line that isn't a rule, a rule with no target, a first
+ * rule that names nothing, a second rule with prerequisites, a backslash that escapes nothing, a `$` that isn't Make's `$$` escape, and a file
  * with no rule at all are unread, so what the compiler opened can't be told from it.
  */
 export function readDepfile(dependencies: string, cwd: string): Depfile {
@@ -24,6 +24,7 @@ export function readDepfile(dependencies: string, cwd: string): Depfile {
   const lines = dependencies.replace(/\\\r?\n/g, " ").split(/\r?\n/).filter(line => line.trim());
   const rules = lines.filter(line => separator.test(line));
   unread.push(...lines.filter(line => !separator.test(line)).map(line => `"${line.trim()}" isn't a rule`));
+  unread.push(...rules.filter(line => !line.slice(0, line.search(separator)).trim()).map(line => `"${line.trim()}" names no target`));
   const [first, ...rest] = rules.map(line => line.slice(line.search(separator) + 1));
   if (first === undefined) unread.push("it holds no rule");
   unread.push(...rest.filter(rule => rule.trim()).map(rule => `a second rule names "${rule.trim()}"`));
