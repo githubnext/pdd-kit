@@ -276,6 +276,33 @@ mod spots {
         runtime_assert(r[0] == 'µ');
     }
 
+    /// pdd_spot: a $ before an uppercase letter outside ASCII stays a $.
+    #[test]
+    fn spot_dollar_before_non_ascii_uppercase_stays() {
+        proof {
+            reveal_strlit("$É");
+            reveal_with_fuel(run_end, 3);
+            reveal_with_fuel(run_start, 3);
+        }
+        let r = translate('µ', "$É");
+        runtime_assert(r.len() == 2);
+        runtime_assert(r[0] == '$');
+        runtime_assert(r[1] == 'É');
+    }
+
+    /// pdd_refute: a $ before an uppercase letter outside ASCII doesn't become the expando.
+    #[cfg(pdd_refute = "dollar_before_non_ascii_uppercase_becomes_expando")]
+    #[test]
+    fn refute_dollar_before_non_ascii_uppercase_becomes_expando() {
+        proof {
+            reveal_strlit("$É");
+            reveal_with_fuel(run_end, 3);
+            reveal_with_fuel(run_start, 3);
+        }
+        let r = translate('µ', "$É");
+        runtime_assert(r[0] == 'µ');
+    }
+
     /// pdd_spot: a character outside ASCII stays, the length counts characters, and a $ before _ becomes the expando.
     #[test]
     fn spot_unicode_kept_and_underscore_sigil() {

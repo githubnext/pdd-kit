@@ -4,5 +4,6 @@
 #[cfg(verus_only)]
 mod verus_specs;
 
+pub mod contained;
 pub mod paging;
 pub mod sigils;

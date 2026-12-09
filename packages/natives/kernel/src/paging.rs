@@ -61,28 +61,28 @@ mod spots {
 
     verus! {
 
-    /// pdd_spot: with no limit set, a page holds 50 matches.
+    /// pdd_spot: with no limit set, a page's capacity is 50 matches.
     #[test]
     fn spot_page_size_defaults_to_fifty() {
         let r = page_size(None);
         runtime_assert(r == 50);
     }
 
-    /// pdd_spot: a limit of 0 still holds one match per page.
+    /// pdd_spot: a limit of 0 still gives a page a capacity of one match.
     #[test]
     fn spot_page_size_zero_is_one() {
         let r = page_size(Some(0));
         runtime_assert(r == 1);
     }
 
-    /// pdd_spot: a limit of 7 holds 7 matches per page.
+    /// pdd_spot: a limit of 7 gives a page a capacity of 7 matches.
     #[test]
     fn spot_page_size_seven() {
         let r = page_size(Some(7));
         runtime_assert(r == 7);
     }
 
-    /// pdd_refute: a limit of 0 doesn't give empty pages.
+    /// pdd_refute: a limit of 0 doesn't give a page a capacity of 0.
     #[cfg(pdd_refute = "page_size_zero_is_zero")]
     #[test]
     fn refute_page_size_zero_is_zero() {
