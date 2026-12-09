@@ -259,13 +259,15 @@ function startupFilesOff(args: readonly Node[]): boolean {
 }
 
 /**
- * SL-4: bash never starts with its startup files on. A bash that runs a command (-c) with a socket on stdin, as a Node
- * child's default stdio is, or under SSH, reads ~/.bashrc as if a remote shell started it, and a person's .bashrc can
- * change PATH or define functions for every line pdd-kit runs. A bash started as sh, and dash, never do.
+ * SL-4: bash never reads ~/.bashrc or a login profile. A bash that runs a command (-c) with a socket on stdin, as a
+ * Node child's default stdio is, or under SSH, reads ~/.bashrc as if a remote shell started it, and a person's .bashrc
+ * can change PATH or define functions for every line pdd-kit runs. A bash started as sh, and dash, never do. --norc and
+ * --noprofile don't stop BASH_ENV, which a non-interactive bash reads too: what starts a program clears it from the
+ * environment instead (the test shell helper here, the program launcher in shipped code).
  */
 const bashStartupOff: GuardRule = {
   id: "SL-4",
-  why: "a bash pdd-kit or its tests start reads no startup files: --norc and --noprofile come before its other arguments",
+  why: "a bash pdd-kit or its tests start reads no ~/.bashrc or profile: --norc and --noprofile come before its other arguments",
   fix: "run the line with sh (posixSh), or start bash as [\"bash\", \"--norc\", \"--noprofile\", …]",
   find: project => project.getSourceFiles().flatMap(file => file.getDescendants().flatMap(node => {
     // A call with bash as its program and its arguments after it, as spawn, execFile and a test's run helper take; not
@@ -273,13 +275,13 @@ const bashStartupOff: GuardRule = {
     if (Node.isCallExpression(node)) {
       const [program, args] = node.getArguments();
       if (!bashProgram.test(literal(program) ?? "") || !args || Node.isObjectLiteralExpression(args)) return [];
-      return Node.isArrayLiteralExpression(args) && startupFilesOff(args.getElements()) ? [] : [hit(node, "starts bash with its startup files on")];
+      return Node.isArrayLiteralExpression(args) && startupFilesOff(args.getElements()) ? [] : [hit(node, "starts bash able to read ~/.bashrc")];
     }
     // An argv: bash followed by an option, not a list of names such as ["bash", "shell"].
     if (Node.isArrayLiteralExpression(node)) {
       const [program, ...args] = node.getElements();
       if (!bashProgram.test(literal(program) ?? "") || !literal(args[0])?.startsWith("-")) return [];
-      return startupFilesOff(args) ? [] : [hit(node, "a bash argv with its startup files on")];
+      return startupFilesOff(args) ? [] : [hit(node, "a bash argv able to read ~/.bashrc")];
     }
     return [];
   })),

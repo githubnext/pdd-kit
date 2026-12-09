@@ -51,7 +51,9 @@ const command = (script: string, options: ShellOptions) => {
   const shell = options.shell ?? "bash";
   const vars = Object.entries(options.vars ?? {});
   for (const [name] of vars) if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw new Error(`${name} isn't a shell variable's name`);
+  // BASH_ENV names a file every non-interactive bash reads first, --norc or not.
   const env = { ...options.env ?? process.env };
+  delete env.BASH_ENV;
   for (const [name, value] of vars) env[`PDD_KIT_TEST_VAR_${name}`] = value;
   if (vars.length) env.PDD_KIT_TEST_VARS = vars.map(([name]) => name).join(" ");
   // bash with a socket on stdin, as a Node child's default is, or under SSH, reads ~/.bashrc unless told not to.
