@@ -7,6 +7,7 @@ import { test } from "node:test";
 
 import { spawnRun } from "../src/backends/lemmascript/trust.ts";
 import { runCommand } from "../src/backends/pulse-c/build.ts";
+import { shProgram } from "../src/backends/sh.ts";
 import { spawnCommand } from "../src/backends/verus/account.ts";
 import { processFailure, runProcess } from "../src/workflows/lib/processes.ts";
 import { writeStandIn } from "./support/stand-in.ts";
@@ -81,5 +82,22 @@ test("on Windows, a program started by its bare name comes from PATH's folders, 
     } finally {
         if (kept !== undefined) process.env.NoDefaultCurrentDirectoryInExePath = kept;
         rmSync(root, { recursive: true, force: true });
+    }
+});
+
+// An empty PATH names the folder a shell runs in, which Git for Windows' sh searches for a bare command, whatever
+// NoDefaultCurrentDirectoryInExePath says.
+test("on Windows, a shell started by its path with no PATH folder that names its drive or share never runs a program from the folder it runs in", { skip: process.platform === "win32" ? false : "Git for Windows' sh and Windows' PATH rules" }, async () => {
+    const sh = shProgram();
+    assert.ok(sh !== undefined, "Git for Windows' sh.exe");
+    const folder = mkdtempSync(join(tmpdir(), "pdd-kit-empty-path-"));
+    try {
+        writeFileSync(join(folder, "probe"), "#!/bin/sh\necho planted\n");
+        for (const path of [".", "tools;.", ""]) {
+            const ran = await runProcess([sh, "-c", "probe"], { cwd: folder, env: { SystemRoot: process.env.SystemRoot ?? "C:\\Windows", PATH: path }, signal: AbortSignal.timeout(60_000) });
+            assert.notEqual(ran.stdout.trim(), "planted", `PATH ${JSON.stringify(path)}: ${ran.stderr}`);
+        }
+    } finally {
+        rmSync(folder, { recursive: true, force: true });
     }
 });
