@@ -34,21 +34,42 @@ export function runnerParts(groups: readonly (readonly string[])[], total: numbe
   return parts;
 }
 
+/**
+ * The units runner `shard` of `total` proves, as the generated files that name them: each tracked `.def.lean` names the
+ * unit of the TypeScript file beside it, and one with no TypeScript file beside it stands alone, so the runners' parts
+ * together hold every tracked `.def.lean` and each just once.
+ */
+export function runnerUnits(repository: Repository, shard: number, total: number): { generated: string[]; mine: Set<string> } {
+  const tracked = new Set(repository.files);
+  const generated = repository.files.filter(file => file.endsWith(".def.lean"));
+  const unitOf = (file: string) => {
+    const source = `${file.slice(0, -".def.lean".length)}.ts`;
+    return tracked.has(source) ? source : file;
+  };
+  const units = generated.map(unitOf);
+  const part = new Set(runnerParts(unitGroups(repository, units), total)[shard - 1]);
+  return { generated, mine: new Set(generated.filter(file => part.has(unitOf(file)))) };
+}
+
+/** A runner's place, `SHARD/TOTAL`, both whole numbers from 1, with SHARD at most TOTAL; undefined for anything else. */
+export function runnerPlace(text: string): { shard: number; total: number } | undefined {
+  const match = /^(\d+)\/(\d+)$/.exec(text);
+  if (!match) return undefined;
+  const [shard, total] = [Number(match[1]), Number(match[2])];
+  return shard >= 1 && total >= 1 && shard <= total ? { shard, total } : undefined;
+}
+
 function main(argv: readonly string[]): number {
-  const [shard, total] = (argv[0] ?? "").split("/").map(Number);
-  if (!shard || !total || shard > total) {
-    console.error("usage: unit-shards.ts SHARD/TOTAL");
+  const place = runnerPlace(argv[0] ?? "");
+  if (!place) {
+    console.error("usage: unit-shards.ts SHARD/TOTAL, two whole numbers from 1 with SHARD at most TOTAL");
     return 2;
   }
   const files = execFileSync("git", ["ls-files", "-z"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).split("\0").filter(Boolean);
-  const tracked = new Set(files);
-  const generated = files.filter(file => file.endsWith(".def.lean"));
-  const units = generated.map(file => `${file.slice(0, -".def.lean".length)}.ts`).filter(unit => tracked.has(unit));
-  const repository: Repository = { files, read: path => readFileSync(path, "utf8") };
-  const mine = new Set(runnerParts(unitGroups(repository, units), total)[shard - 1]);
-  console.log(`Runner ${shard} of ${total} proves ${mine.size} of ${units.length} units:`);
-  for (const unit of mine) console.log(`  ${unit}`);
-  const others = generated.filter(file => !mine.has(`${file.slice(0, -".def.lean".length)}.ts`));
+  const { generated, mine } = runnerUnits({ files, read: path => readFileSync(path, "utf8") }, place.shard, place.total);
+  console.log(`Runner ${place.shard} of ${place.total} proves ${mine.size} of the ${generated.length} units' generated files:`);
+  for (const file of mine) console.log(`  ${file}`);
+  const others = generated.filter(file => !mine.has(file));
   if (others.length > 0) execFileSync("git", ["rm", "--cached", "--quiet", "--", ...others]);
   return 0;
 }
