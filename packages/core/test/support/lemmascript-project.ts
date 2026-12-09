@@ -38,10 +38,12 @@ export async function fakeElanHome(lake = `#!/bin/sh\nexec ${JSON.stringify(proc
   const home = await mkdtemp(join(tmpdir(), "pdd-kit-fake-elan-"));
   const bin = join(home, "toolchains", "leanprover--lean4---v4.34.0", "bin");
   await mkdir(bin, { recursive: true });
-  await writeFile(join(bin, "lean"), "#!/bin/sh\n");
-  await writeFile(join(bin, "lake"), lake);
-  await chmod(join(bin, "lean"), 0o755);
-  await chmod(join(bin, "lake"), 0o755);
+  // This system's names for them, which the checks ask for: lean.exe and lake.exe on Windows.
+  const exe = process.platform === "win32" ? ".exe" : "";
+  await writeFile(join(bin, `lean${exe}`), "#!/bin/sh\n");
+  await writeFile(join(bin, `lake${exe}`), lake);
+  await chmod(join(bin, `lean${exe}`), 0o755);
+  await chmod(join(bin, `lake${exe}`), 0o755);
   return home;
 }
 

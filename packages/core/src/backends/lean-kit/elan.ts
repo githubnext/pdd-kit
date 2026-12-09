@@ -47,9 +47,10 @@ const system = 'system="$(command -p uname -s)-$(command -p uname -m)"';
  * so a relative or empty one names a different folder in each Lake package. With no ELAN_HOME the home is HOME's `.elan`.
  * The path must be absolute by the rules of the system the script runs on: it starts with `/` on Linux and macOS; under
  * Git for Windows, `cygpath -w` gives it as Windows names it, and it starts with a drive letter and a separator, or is a
- * UNC path. They stop on an empty one, a relative one, one with a control character, which a GITHUB_PATH line can't
+ * UNC path with both a server and a share. They stop on an empty one, a relative one, one with a control character, which a GITHUB_PATH line can't
  * carry, and one with PATH's separator (`:`, or `;` on Windows), which would split the toolchain's folder on PATH, naming
- * the variable. `pinnedLeanInstalled` applies the same rules.
+ * the variable. `pinnedLeanInstalled` applies the same rules. They set `elan_dir` to the same folder as the shell's own
+ * tools spell it, for the lines after them.
  */
 function elanHomeLines(): string[] {
   const refuse = (what: string) => `{ command -p printf '%s\\n' "${what}, so elan didn't run and downloaded nothing: set ELAN_HOME to an absolute path" >&2; exit 1; }`;
@@ -58,10 +59,13 @@ function elanHomeLines(): string[] {
     'if [ -n "${ELAN_HOME+set}" ]; then elan_home="$ELAN_HOME"; named=ELAN_HOME; else elan_home="${HOME:-}"; named=HOME; fi',
     `case "$named:$elan_home" in ELAN_HOME:) ${refuse(homeRefusals.emptyElanHome)} ;; HOME:) ${refuse(homeRefusals.emptyHome)} ;; *[[:cntrl:]]*) ${refuse(`$named ${homeRefusals.control}`)} ;; esac`,
     '[ -z "$windows" ] || elan_home="$(command -p cygpath -w "$elan_home")"',
-    `case "$windows:$elan_home" in :/*:*) ${refuse(`$named ${homeRefusals.separator}`)} ;; :/*) ;; 1:*";"*) ${refuse(`$named ${homeRefusals.separator}`)} ;; 1:[A-Za-z]:[/\\\\]* | 1:\\\\\\\\?*) ;; *) ${refuse(`$named ${homeRefusals.relative}`)} ;; esac`,
+    `case "$windows:$elan_home" in :/*:*) ${refuse(`$named ${homeRefusals.separator}`)} ;; :/*) ;; 1:*";"*) ${refuse(`$named ${homeRefusals.separator}`)} ;; 1:[A-Za-z]:[/\\\\]* | 1:\\\\\\\\[!/\\\\]*[/\\\\][!/\\\\]*) ;; *) ${refuse(`$named ${homeRefusals.relative}`)} ;; esac`,
     'if [ "$named" = ELAN_HOME ]; then :; elif [ -n "$windows" ]; then elan_home="$elan_home\\.elan"; else elan_home="$elan_home/.elan"; fi',
     'ELAN_HOME="$elan_home"',
     "export ELAN_HOME",
+    // The same folder as this shell's own tools spell it, for the lines after these: under Git for Windows, cygpath -u's
+    // spelling of the one ELAN_HOME exported.
+    'if [ -n "$windows" ]; then elan_dir="$(command -p cygpath -u "$ELAN_HOME")"; else elan_dir="$ELAN_HOME"; fi',
   ];
 }
 
@@ -95,7 +99,7 @@ export function elanInstallLines(): string[] {
     'init="$work/elan/elan-init"',
     '[ -f "$init" ] || init="$init.exe"',
     '"$init" -y --default-toolchain none',
-    'bin="$ELAN_HOME/bin"',
+    'bin="$elan_dir/bin"',
     'case "$system" in MINGW* | MSYS*) bin="$(command -p cygpath -w "$bin")" ;; esac',
     `[ -z "\${GITHUB_PATH:-}" ] || command -p printf '%s\\n' "$bin" >> "$GITHUB_PATH"`,
   ];
@@ -116,7 +120,7 @@ export function leanToolchainInstallLines(): string[] {
   return [
     "set -eu",
     ...elanHomeLines(),
-    'toolchains="$ELAN_HOME/toolchains"',
+    'toolchains="$elan_dir/toolchains"',
     `dest="$toolchains/${elanToolchainFolder(leanToolchainPin.toolchain)}"`,
     'if [ -e "$dest" ]; then exit 0; fi',
     system,
@@ -142,20 +146,25 @@ export function leanToolchainInstallLines(): string[] {
  * (`Cfg::find_override_toolchain_or_default`, src/elan/config.rs, and `Toolchain::install_from_dist_if_not_installed`,
  * src/elan/toolchain.rs). So these lines settle the elan home as `elanHomeLines` does and export it, and stop unless the
  * pinned toolchain's `bin` there holds an executable `lean` and `lake` under this system's names (`lean.exe` and
- * `lake.exe` under Git for Windows). They set LAKE to that lake's absolute path: the commands after them run `"$LAKE"`,
- * never a `lake` or `lean` PATH names, so an unusable pinned lake can't fall through to another. They also put that `bin`
- * first on PATH, for the tools the pinned lake starts itself, and export `ELAN_TOOLCHAIN` naming the toolchain, which elan
- * takes before any directory override or lean-toolchain file (`Cfg::find_override`) should anything still ask elan.
+ * `lake.exe` under Git for Windows). They set LAKE and LEAN to those programs' absolute paths: the commands after them
+ * run `"$LAKE"` (and `"$LAKE" env "$LEAN"` where they need Lake's environment), never a `lake` or `lean` PATH names, so
+ * an unusable pinned program can't fall through to another. They unset LAKE_OVERRIDE_LEAN, so Lake uses the Lean beside
+ * it, put that `bin` first on PATH, for the tools the pinned lake starts itself, and export `ELAN_TOOLCHAIN` naming the
+ * toolchain, which elan takes before any directory override or lean-toolchain file (`Cfg::find_override`) should anything
+ * still ask elan.
  */
 export function pinnedLeanLines(): string[] {
   return [
     ...elanHomeLines(),
-    `lean_home="$ELAN_HOME/toolchains/${elanToolchainFolder(leanToolchainPin.toolchain)}"`,
+    `lean_home="$elan_dir/toolchains/${elanToolchainFolder(leanToolchainPin.toolchain)}"`,
     'lean_bin="$lean_home/bin"',
     'if [ -n "$windows" ]; then exe=.exe; else exe=; fi',
     'LAKE="$lean_bin/lake$exe"',
-    `{ [ -f "$LAKE" ] && [ -x "$LAKE" ] && [ -f "$lean_bin/lean$exe" ] && [ -x "$lean_bin/lean$exe" ]; } || { command -p printf '%s\\n' "${missingLean("$lean_home")}" >&2; exit 1; }`,
-    'if [ -n "$windows" ]; then lean_bin="$(command -p cygpath -u "$lean_bin")"; LAKE="$lean_bin/lake.exe"; fi',
+    'LEAN="$lean_bin/lean$exe"',
+    `{ [ -f "$LAKE" ] && [ -x "$LAKE" ] && [ -f "$LEAN" ] && [ -x "$LEAN" ]; } || { command -p printf '%s\\n' "${missingLean("$lean_home")}" >&2; exit 1; }`,
+    // Lake runs a Lean other than the one beside it only when LAKE_OVERRIDE_LEAN says so (`findInstall?`, Lake's
+    // Config/InstallPath.lean at the pinned Lean).
+    "unset LAKE_OVERRIDE_LEAN",
     'PATH="$lean_bin:$PATH"',
     "export PATH",
     `ELAN_TOOLCHAIN=${leanToolchainPin.toolchain}`,
@@ -186,7 +195,8 @@ const missingLean = (folder: string) => `Lean ${leanToolchainPin.version} isn't 
 
 /**
  * The pinned Lean toolchain in the elan home `env` names, by the rules `elanHomeLines` applies on `platform`: the
- * absolute path of its own `lake`, which every lake and `lake env lean` pdd-kit runs is, and `env` with that toolchain's
+ * absolute paths of its own `lake` and `lean`, which every `lake` and `lake env lean` pdd-kit runs are, and `env`, without
+ * LAKE_OVERRIDE_LEAN, with that toolchain's
  * `bin` first on PATH, ELAN_HOME the home checked, normalized, and ELAN_TOOLCHAIN naming the toolchain. Or why Lean
  * mustn't run: the home is empty, relative on this system, or holds a control character or PATH's separator, or the
  * toolchain's `bin` doesn't hold an executable `lean` and `lake` there under this system's names. It never falls back to a
@@ -200,9 +210,11 @@ export async function pinnedLeanInstalled(env: NodeJS.ProcessEnv = process.env, 
   const refuse = (what: string) => ({ problem: `${what}, so elan didn't run and downloaded nothing: set ELAN_HOME to an absolute path` });
   if (given === "") return refuse(named === "ELAN_HOME" ? homeRefusals.emptyElanHome : homeRefusals.emptyHome);
   if (/[\x00-\x1f\x7f]/.test(given)) return refuse(`${named} ${homeRefusals.control}`);
-  if (!(windows ? /^([A-Za-z]:[\\/]|\\\\[^\\])/.test(given) : given.startsWith("/"))) return refuse(`${named} ${homeRefusals.relative}`);
-  if (given.includes(windows ? ";" : ":")) return refuse(`${named} ${homeRefusals.separator}`);
-  const home = named === "ELAN_HOME" ? paths.normalize(given) : paths.join(given, ".elan");
+  // Fully qualified once normalized: a drive's root, or a UNC path with a server and a share, on Windows.
+  const normalized = paths.normalize(given);
+  if (!(windows ? /^([A-Za-z]:\\|\\\\[^\\]+\\[^\\]+)/.test(normalized) : normalized.startsWith("/"))) return refuse(`${named} ${homeRefusals.relative}`);
+  if (normalized.includes(windows ? ";" : ":")) return refuse(`${named} ${homeRefusals.separator}`);
+  const home = named === "ELAN_HOME" ? normalized : paths.join(normalized, ".elan");
   const folder = paths.join(home, "toolchains", elanToolchainFolder(leanToolchainPin.toolchain));
   const bin = paths.join(folder, "bin");
   const program = (name: string) => paths.join(bin, windows ? `${name}.exe` : name);
@@ -210,14 +222,16 @@ export async function pinnedLeanInstalled(env: NodeJS.ProcessEnv = process.env, 
   if (!await runnable(program("lean")) || !await runnable(program("lake"))) return { problem: missingLean(folder) };
   const pathKey = Object.keys(env).find(key => key.toUpperCase() === "PATH") ?? "PATH";
   const path = [bin, ...env[pathKey] ? [env[pathKey]] : []].join(windows ? ";" : ":");
-  return { lake: program("lake"), env: { ...env, [pathKey]: path, ELAN_HOME: home, ELAN_TOOLCHAIN: leanToolchainPin.toolchain } };
+  // Lake runs a Lean other than the one beside it only when LAKE_OVERRIDE_LEAN says so (`findInstall?`).
+  const { LAKE_OVERRIDE_LEAN: _override, ...rest } = env;
+  return { lake: program("lake"), lean: program("lean"), env: { ...rest, [pathKey]: path, ELAN_HOME: home, ELAN_TOOLCHAIN: leanToolchainPin.toolchain } };
 }
 
 /**
  * How lake or lean may run, as `pinnedLeanInstalled` and `pinnedLeanEnvironment` say: the pinned toolchain's own `lake`
- * and the environment to run it with, or why not.
+ * and `lean`, by absolute path, and the environment to run them with, or why not.
  */
-export type PinnedLean = { lake: string; env: NodeJS.ProcessEnv & { ELAN_HOME: string; ELAN_TOOLCHAIN: string } } | { problem: string };
+export type PinnedLean = { lake: string; lean: string; env: NodeJS.ProcessEnv & { ELAN_HOME: string; ELAN_TOOLCHAIN: string } } | { problem: string };
 
 /**
  * The environment to run lake or lean with in the Lake package at `dir`, as `pinnedLeanLines` and

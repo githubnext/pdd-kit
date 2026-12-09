@@ -481,7 +481,7 @@ test("pdd-kit tool lemmascript report prints lsc's functions and warnings, drift
             await writeFile(join(cwd, "fake-audit.jsonl"), `${JSON.stringify({ name: "clamp_correct", user_name: "clamp_correct", module: "«clamp.proof»", kind: "theorem", declared: true, levels: [], type: "True", value: null, type_uses: [], value_uses: [], extern: false, implemented_by: null, axioms: ["propext"] })}\n`);
             out.length = 0;
             assert.equal(await runTool("lemmascript", "report", ["src/clamp.ts", "--axioms"], { out: text => out.push(text), err: text => out.push(text) }, signal()), 0, out.join(""));
-            assert.match(out.join(""), /\$ \S+\/toolchains\/leanprover--lean4---v4\.34\.0\/bin\/lake env lean --run \S+PddKitAudit\.lean «clamp\.def» «clamp\.proof»\nexit 0\n1 constant\(s\) in «clamp\.def», «clamp\.proof»\n1 theorem\(s\) depend on no axiom beyond propext, Classical\.choice, Quot\.sound\./, "passes only existing LemmaScript modules, quoted as atomic «stem.part» names");
+            assert.match(out.join(""), /\$ \S+\/toolchains\/leanprover--lean4---v4\.34\.0\/bin\/lake env \S+\/toolchains\/leanprover--lean4---v4\.34\.0\/bin\/lean --run \S+PddKitAudit\.lean «clamp\.def» «clamp\.proof»\nexit 0\n1 constant\(s\) in «clamp\.def», «clamp\.proof»\n1 theorem\(s\) depend on no axiom beyond propext, Classical\.choice, Quot\.sound\./, "passes only existing LemmaScript modules, quoted as atomic «stem.part» names");
             out.length = 0;
             assert.equal(await runTool("lemmascript", "report", [], { out: text => out.push(text), err: text => out.push(text) }, signal()), 2);
             assert.match(out.join(""), /Name one TypeScript file/);

@@ -342,7 +342,7 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
     for (const part of leanParts) if (await readFile(`${base}.${part}.lean`).then(() => true, () => false)) modules.push(`«${basename(base)}.${part}»`);
     const lean = await pinnedLeanEnvironment(pkg, env);
     if ("problem" in lean) { fail(`PROBLEM    Lean's audit of ${show(file)} didn't run: ${lean.problem}`); continue; }
-    const audit = await run([lean.lake, "env", "lean", "--run", options.auditProgram, ...modules], pkg, lean.env);
+    const audit = await run([lean.lake, "env", lean.lean, "--run", options.auditProgram, ...modules], pkg, lean.env);
     const parsed = parseLeanAudit(audit.stdout, modules);
     if (audit.code !== 0) fail(`PROBLEM    Lean's audit of ${show(file)} exited ${audit.code ?? "without starting"}: ${(audit.stderr || "").trim().split("\n").slice(-3).join(" ")}`);
     for (const problem of parsed.problems) fail(`PROBLEM    Lean's audit of ${show(file)}: ${problem}`);

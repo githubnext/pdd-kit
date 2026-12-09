@@ -52,7 +52,8 @@ test("runLeanAudit reads the audit program's whole output and fails on a nonzero
   assert.equal(run.ok, true, run.problems.join("\n"));
   assert.deepEqual(run.constants, capturedAudit().constants);
   assert.equal(run.output, "36 constants in Probe.Macros, Probe");
-  assert.equal((await readFile(join(dir, "args.txt"), "utf8")).trim(), `env lean --run ${leanAuditProgram} Probe`);
+  // The pinned toolchain's own lean, by its absolute path: `lake env` puts the workspace's bin folders first on PATH.
+  assert.equal((await readFile(join(dir, "args.txt"), "utf8")).trim(), `env ${join(elanHome, "toolchains", "leanprover--lean4---v4.34.0", "bin", "lean")} --run ${leanAuditProgram} Probe`);
   const failed = await runLeanAudit(dir, { ...options, env: { ...process.env, ELAN_HOME: elanHome, PATH: `${bin}:${process.env.PATH}`, FAKE_EXIT: "1" } });
   assert.deepEqual([failed.ok, failed.problems], [false, ["the audit exited 1"]]);
 });
