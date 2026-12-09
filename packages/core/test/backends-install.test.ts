@@ -235,6 +235,19 @@ test("a tool in several parts installs every part into the one folder, merging t
     });
 });
 
+// On a fresh machine, neither pdd-kit's tools folder nor the folder it is in is there yet.
+test("a first install makes the tools folder and the folders on the way to it, the person's own, and installs there", async t => {
+    const tools = await online(t);
+    const home = join(tools, "fresh", "home", ".pdd-kit", "tools");
+    process.env.PDD_KIT_TOOLS_HOME = home;
+    const dir = await pinnedToolHome(tool(join(tools, "installs.log")), signal());
+    assert.equal(dir, join(home, "widget", "1.2.3"));
+    assert.equal((await readFile(join(dir, "tool"), "utf8")).trim(), "1.2.3");
+    if (process.platform !== "win32") {
+        for (const folder of [join(tools, "fresh"), home, join(home, "widget")]) assert.equal((await stat(folder)).mode & 0o777, 0o700, folder);
+    }
+});
+
 test("an offline session installs nothing and says what is missing", async t => {
     await online(t);
     process.env.ATOMIC_OFFLINE = "1";

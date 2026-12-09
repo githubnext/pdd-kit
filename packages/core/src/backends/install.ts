@@ -193,7 +193,8 @@ export async function pinnedToolHome(tool: PinnedTool, signal: AbortSignal): Pro
     throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed in ${dir}, and this session is offline (ATOMIC_OFFLINE or PI_OFFLINE is set), so pdd-kit downloads nothing: ${tool.remedy ? "run this again online" : "install it with pdd-setup, or run online"}.`);
   }
   const made = await missingFolders(dirname(dir));
-  await mkdir(dirname(dir), { recursive: true });
+  // The folders a first install makes on the way to the tool's are the person's own: no one else reads or writes them.
+  await mkdir(dirname(dir), { recursive: true, mode: 0o700 });
   const target = tool.relocatable ? `${dir}.installing-${randomBytes(6).toString("hex")}` : dir;
   const fresh = (await mkdir(target, { recursive: true })) !== undefined;
   // The folder is PDD Kit's when this install made it, or when it holds PDD Kit's mark for the tool. A repair of it in

@@ -15,8 +15,9 @@ import { unzip } from "./image-unpack.mjs";
  * the one pdd-kit pins; and only then is what it holds moved into `<into>` of `<folder>`. A folder there already, as
  * another part of the same tool makes, gets what the archive's folder of that name holds; a file two parts both hold
  * stops it. A link at `<folder>`, at `<into>` or at a folder on the way stops it before anything is moved, so nothing
- * lands where a link leads. The curl it runs is the system's own (/usr/bin, /bin, or Windows' System32), never one
- * PATH names.
+ * lands where a link leads, so give `<folder>` with its links resolved: on macOS, /var and /tmp are links into
+ * /private. `<folder>` is there already, or its parent is, which makes it. The curl it runs is the system's own
+ * (/usr/bin, /bin, or Windows' System32), never one PATH names.
  *
  *   node artifact-install.mjs <url> <sha256> <into> <folder>
  */
