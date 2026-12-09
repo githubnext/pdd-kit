@@ -720,6 +720,17 @@ test("a unit's crate is the nearest folder above its first .rs file with a [pack
     assert.throws(() => commandCrate({ files: [file] }, join(dir, "..vendored")), { message: `${file} is outside the project at ${join(dir, "..vendored")}, so the crate it's in can't be named: run this in the project's folder, or name a file inside it` });
     assert.throws(() => commandCrate({ files: ["../backend/src/lib.rs"] }, join(dir, "..vendored")), /is outside the project/);
     assert.equal(commandCrate({ files: [file] }, root), crateFolder({ files: [file] }, root), "inside, a command runs where routing says");
+    if (process.platform !== "win32") {
+        // A link in the project to a crate elsewhere: routing reads it as it always has, and a command doesn't run there.
+        const elsewhere = await mkdtemp(join(tmpdir(), "pdd-kit-crate-elsewhere-"));
+        t.after(() => rm(elsewhere, { recursive: true, force: true }));
+        await mkdir(join(elsewhere, "src"), { recursive: true });
+        await writeFile(join(elsewhere, "Cargo.toml"), "[package]\nname = \"elsewhere\"\n");
+        await symlink(elsewhere, join(dir, "vendor"));
+        assert.equal(crateFolder({ files: ["vendor/src/lib.rs"] }, dir), "vendor");
+        assert.throws(() => commandCrate({ files: ["vendor/src/lib.rs"] }, dir), { message: `vendor/src/lib.rs is outside the project at ${dir}, so the crate it's in can't be named: run this in the project's folder, or name a file inside it` });
+        assert.throws(() => commandCrate({ files: ["vendor/src/planned/new.rs"] }, dir), /is outside the project/, "a file a plan will create there too");
+    }
     if (process.platform === "win32") {
         // A drive Windows doesn't have can't be resolved at all: the file is outside, and nothing throws but the reason.
         assert.equal(crateFolder({ files: ["Q:\\nowhere\\x.rs"] }, dir), ".");

@@ -75,13 +75,24 @@ export function crateFolder(unit: Pick<Unit, "files">, project = process.cwd()):
 }
 
 /**
+ * Whether `file` is in the project's folder where the file system puts it: with every link resolved, as far as the path
+ * exists, so a file a plan will create is placed by the folders above it. A link in the project to a folder elsewhere
+ * leads outside.
+ */
+const physicallyInProject = (project: string, file: string) => {
+  const top = realPath(resolve(project));
+  const path = realPath(resolve(project, file));
+  return top !== undefined && path !== undefined && inside(top, path);
+};
+
+/**
  * `crateFolder` for a command that runs in the crate, such as the runner commands `pdd-kit tool verus knowledge` prints:
- * a unit whose Rust is outside the project stops with `outsideProject`'s reason, since no crate of the project holds it,
- * and the project root isn't its crate.
+ * a unit whose Rust is outside the project, by name or through a link to a folder elsewhere, stops with
+ * `outsideProject`'s reason, since no crate of the project holds it, and the project root isn't its crate.
  */
 export function commandCrate(unit: Pick<Unit, "files">, project = process.cwd()): string {
   const file = unit.files.find(entry => entry.endsWith(".rs"));
-  if (file !== undefined && inProject(project, file) === undefined) throw new Error(outsideProject(file, resolve(project)));
+  if (file !== undefined && (inProject(project, file) === undefined || !physicallyInProject(project, file))) throw new Error(outsideProject(file, resolve(project)));
   return crateFolder(unit, project);
 }
 
