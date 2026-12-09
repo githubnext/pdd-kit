@@ -13,7 +13,7 @@ import { palTool, pulseC } from "../src/backends/pulse-c/index.ts";
 import { fstarArchive, fstarBuilds, fstarChecksums, fstarInstallCommand } from "../src/backends/pulse-c/toolchain.ts";
 import { palcsTool, pulseCsharp } from "../src/backends/pulse-csharp/index.ts";
 import { rustupInstallLines } from "../src/backends/rustup.ts";
-import { buildGuardLine, systemLine, systemLineOf } from "../src/backends/system.ts";
+import { buildGuardLine, buildHere, patternsOf, systemLine, systemLineOf } from "../src/backends/system.ts";
 import { apalacheTool, tlaToolsTool } from "../src/backends/tla/pins.ts";
 import { verusTool } from "../src/backends/verus/bundle.ts";
 import { verusInstallLines, missingVerus } from "../src/backends/verus/account.ts";
@@ -147,6 +147,23 @@ test("a pin that gains a musl build installs it with no other change where the p
   // A family's guard lets a machine its main tool has a build for go on.
   const guard = runAs({ argv: ["sh", "-c", [systemLine, buildGuardLine("a tool", ["linux-x64-musl"]), "curl ok"].join("\n")] }, "Linux-x86_64-musl");
   assert.equal(guard.status, 7, guard.stderr);
+});
+
+test("Windows on ARM64 takes an x64 build where a pin has no ARM64 one, alike in Node and in the sh lines, whichever way its shell reads the machine", { skip: posix ? false : "an sh test" }, () => {
+  assert.equal(buildHere(["linux-x64", "win32-x64"], "win32-arm64"), "win32-x64");
+  assert.equal(buildHere(["win32-arm64", "win32-x64"], "win32-arm64"), "win32-arm64");
+  assert.equal(buildHere(["linux-x64"], "win32-arm64"), undefined);
+  assert.equal(buildHere(["darwin-x64"], "darwin-arm64"), undefined, "macOS on ARM64 takes no x64 build: its shell reads the machine as arm64");
+  assert.doesNotThrow(() => requireBuild({ tool: "pal", version: "1" }, "F* 1", Object.keys(fstarBuilds), "win32-arm64"));
+  assert.throws(() => requireBuild({ tool: "pal", version: "1" }, "F* 1", ["linux-x64"], "win32-arm64"), ToolInstallStop);
+  // A pin with an ARM64 Windows build of its own keeps it apart.
+  assert.deepEqual(patternsOf(["win32-arm64", "win32-x64"]).map(([platform]) => platform), ["win32-arm64", "win32-x64"]);
+  // F*'s pin has an x64 Windows build alone: Git for Windows' x64 shell on ARM64 reads the machine as x86_64, its ARM64
+  // shell as aarch64, and the step takes the x64 archive under each.
+  for (const system of ["MINGW64_NT-10.0-26200-ARM64-x86_64", "MINGW64_NT-10.0-26200-aarch64", "MINGW64_NT-10.0-26100-x86_64"]) {
+    const os = spawnSync("sh", ["-c", [`system='${system}'`, `case "$system" in`, ...fstarInstallCommand().argv.at(-1)!.split("\n").filter(line => /^ {2}\S.*\) os=/.test(line)), "  *) os=none ;;", "esac", 'printf "%s %s" "$os" "$a"'].join("\n")], { encoding: "utf8" });
+    assert.equal(os.stdout, `windows ${fstarBuilds["win32-x64"]!.archive}`, `${system}: ${os.stderr}`);
+  }
 });
 
 test("pdd-kit's own install of a tool that needs another stops before anything runs where that one has no build", () => {
