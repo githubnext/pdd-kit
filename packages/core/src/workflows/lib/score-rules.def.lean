@@ -20,17 +20,14 @@ method tooManyTimeouts (timedOut : Int) (mutants : Int) returns (res : Bool)
     return Pure.tooManyTimeouts timedOut mutants
 
 method fullRunProblem («partial» : Bool) (hasStop : Bool) (stopped : Stop) (generated : Int) (planned : Int) (cached : Int) (errors : Int) (timedOut : Int) (mutants : Int) returns (res : String)
-  requires require_1: (cached ≥ 0 : Prop)
-  requires require_2: (errors ≥ 0 : Prop)
-  ensures ensures_1: (res = "" → ¬(«partial») ∧ ¬(hasStop) ∧ planned = generated ∧ cached = 0 ∧ errors = 0 ∧ timedOut * 10 ≤ mutants : Prop)
-  ensures ensures_2: (¬(«partial») → ¬(hasStop) → planned = generated → cached = 0 → errors = 0 → timedOut * 10 ≤ mutants → res = "" : Prop)
-  ensures ensures_3: («partial» ∨ hasStop → stopped = Stop.survivor → res = "it is partial: it stopped at its first survivor, after " ++ toString generated ++ " of " ++ toString planned ++ " mutants; run mutate again without --sample or --budget" : Prop)
-  ensures ensures_4: («partial» ∨ hasStop → stopped = Stop.sample → res = "it is partial: it stopped at the end of its --sample, after " ++ toString generated ++ " of " ++ toString planned ++ " mutants; run mutate again without --sample or --budget" : Prop)
-  ensures ensures_5: («partial» ∨ hasStop → stopped = Stop.budget → res = "it is partial: it stopped when its --budget ran out, after " ++ toString generated ++ " of " ++ toString planned ++ " mutants; run mutate again without --sample or --budget" : Prop)
-  ensures ensures_6: (¬(«partial») → ¬(hasStop) → planned ≠ generated → res = "it ran " ++ toString generated ++ " of the " ++ toString planned ++ " mutants it chose; run mutate again without --sample or --budget" : Prop)
-  ensures ensures_7: (¬(«partial») → ¬(hasStop) → planned = generated → cached > 0 → res = "it reused " ++ toString cached ++ " outcomes from a cache, which only an iteration run reads; run mutate again without --sample or --budget" : Prop)
-  ensures ensures_8: (¬(«partial») → ¬(hasStop) → planned = generated → cached = 0 → errors > 0 → res = "" ++ toString errors ++ " of its mutants ended abnormally even run alone (a signal, or an exit status of 128 or more); make the check exit 1 to 127 when it fails, then run mutate again" : Prop)
-  ensures ensures_9: (¬(«partial») → ¬(hasStop) → planned = generated → cached = 0 → errors = 0 → timedOut * 10 > mutants → res = "too many timeouts: " ++ toString timedOut ++ " of its " ++ toString mutants ++ " mutants timed out, more than a tenth; raise the per-mutant timeout (--timeout) and run mutate again" : Prop)
+  ensures ensures_1: (¬(«partial») → ¬(hasStop) → planned = generated → cached = 0 → errors = 0 → timedOut * 10 ≤ mutants → res = "" : Prop)
+  ensures ensures_2: («partial» ∨ hasStop → stopped = Stop.survivor → res = "it is partial: it stopped at its first survivor, after " ++ toString generated ++ " of " ++ toString planned ++ " mutants; run mutate again without --sample or --budget" : Prop)
+  ensures ensures_3: («partial» ∨ hasStop → stopped = Stop.sample → res = "it is partial: it stopped at the end of its --sample, after " ++ toString generated ++ " of " ++ toString planned ++ " mutants; run mutate again without --sample or --budget" : Prop)
+  ensures ensures_4: («partial» ∨ hasStop → stopped = Stop.budget → res = "it is partial: it stopped when its --budget ran out, after " ++ toString generated ++ " of " ++ toString planned ++ " mutants; run mutate again without --sample or --budget" : Prop)
+  ensures ensures_5: (¬(«partial») → ¬(hasStop) → planned ≠ generated → res = "it ran " ++ toString generated ++ " of the " ++ toString planned ++ " mutants it chose; run mutate again without --sample or --budget" : Prop)
+  ensures ensures_6: (¬(«partial») → ¬(hasStop) → planned = generated → cached > 0 → res = "it reused " ++ toString cached ++ " outcomes from a cache, which only an iteration run reads; run mutate again without --sample or --budget" : Prop)
+  ensures ensures_7: (¬(«partial») → ¬(hasStop) → planned = generated → cached = 0 → errors > 0 → res = "" ++ toString errors ++ " of its mutants ended abnormally even run alone (a signal, or an exit status of 128 or more); make the check exit 1 to 127 when it fails, then run mutate again" : Prop)
+  ensures ensures_8: (¬(«partial») → ¬(hasStop) → planned = generated → cached = 0 → errors = 0 → timedOut * 10 > mutants → res = "too many timeouts: " ++ toString timedOut ++ " of its " ++ toString mutants ++ " mutants timed out, more than a tenth; raise the per-mutant timeout (--timeout) and run mutate again" : Prop)
   do
     return Pure.fullRunProblem «partial» hasStop stopped generated planned cached errors timedOut mutants
 
@@ -69,7 +66,7 @@ method countProblem (available : Int) (mutants : Int) (judged : Int) (unviable :
   ensures ensures_2: (available ≠ 0 → mutants > 0 → judged = 0 → res = CountProblem.«none-judged» : Prop)
   ensures ensures_3: (available ≠ 0 → ¬(mutants > 0 ∧ judged = 0) → unviable * 2 > mutants → res = CountProblem.«too-many-unviable» : Prop)
   ensures ensures_4: (available ≠ 0 → ¬(mutants > 0 ∧ judged = 0) → unviable * 2 ≤ mutants → judged < wanted → res = CountProblem.«too-few» : Prop)
-  ensures ensures_5: (res = CountProblem.none → available ≠ 0 ∧ ¬(mutants > 0 ∧ judged = 0) ∧ unviable * 2 ≤ mutants ∧ judged ≥ wanted : Prop)
+  ensures ensures_5: (available ≠ 0 → ¬(mutants > 0 ∧ judged = 0) → unviable * 2 ≤ mutants → judged ≥ wanted → res = CountProblem.none : Prop)
   do
     return Pure.countProblem available mutants judged unviable wanted
 
@@ -91,6 +88,6 @@ method standing (status : SurvivorStatus) returns (res : Standing)
 method gateStatus (gaps : Int) (problems : Int) (pending : Int) returns (res : GateStatus)
   ensures ensures_1: (res = GateStatus.pass ↔ gaps = 0 ∧ problems = 0 ∧ pending = 0 : Prop)
   ensures ensures_2: (gaps ≠ 0 ∨ problems ≠ 0 → res = GateStatus.fail : Prop)
-  ensures ensures_3: (res = GateStatus.«pending-review» ↔ gaps = 0 ∧ problems = 0 ∧ pending ≠ 0 : Prop)
+  ensures ensures_3: (gaps = 0 → problems = 0 → pending ≠ 0 → res = GateStatus.«pending-review» : Prop)
   do
     return Pure.gateStatus gaps problems pending

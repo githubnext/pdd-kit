@@ -45,8 +45,6 @@ export function tooManyTimeouts(timedOut: number, mutants: number): boolean {
 
 export function fullRunProblem(partial: boolean, hasStop: boolean, stopped: Stop, generated: number, planned: number, cached: number, errors: number, timedOut: number, mutants: number): string {
   // The full-run rule accepts a mutation report only when it isn't partial, names no stop, ran every mutant it chose, reused none from a cache, ended none abnormally and timed out at most a tenth
-  //@ requires cached >= 0 && errors >= 0
-  //@ ensures \result === "" ==> !partial && !hasStop && planned === generated && cached === 0 && errors === 0 && timedOut * 10 <= mutants
   //@ ensures !partial && !hasStop && planned === generated && cached === 0 && errors === 0 && timedOut * 10 <= mutants ==> \result === ""
   //@ ensures (partial || hasStop) && stopped === "survivor" ==> \result === "it is partial: it stopped at its first survivor, after " + generated + " of " + planned + " mutants; run mutate again without --sample or --budget"
   //@ ensures (partial || hasStop) && stopped === "sample" ==> \result === "it is partial: it stopped at the end of its --sample, after " + generated + " of " + planned + " mutants; run mutate again without --sample or --budget"
@@ -109,7 +107,7 @@ export function countProblem(available: number, mutants: number, judged: number,
   //@ ensures available !== 0 && mutants > 0 && judged === 0 ==> \result === "none-judged"
   //@ ensures available !== 0 && !(mutants > 0 && judged === 0) && unviable * 2 > mutants ==> \result === "too-many-unviable"
   //@ ensures available !== 0 && !(mutants > 0 && judged === 0) && unviable * 2 <= mutants && judged < wanted ==> \result === "too-few"
-  //@ ensures \result === "none" ==> available !== 0 && !(mutants > 0 && judged === 0) && unviable * 2 <= mutants && judged >= wanted
+  //@ ensures available !== 0 && !(mutants > 0 && judged === 0) && unviable * 2 <= mutants && judged >= wanted ==> \result === "none"
   if (available === 0) return "no-sites";
   if (mutants > 0 && judged === 0) return "none-judged";
   if (unviable * 2 > mutants) return "too-many-unviable";
@@ -142,7 +140,7 @@ export function gateStatus(gaps: number, problems: number, pending: number): Gat
   // The gate passes only with no gap, no problem and no pending claim, and fails whenever there is a gap or a problem
   //@ ensures \result === "pass" <==> gaps === 0 && problems === 0 && pending === 0
   //@ ensures gaps !== 0 || problems !== 0 ==> \result === "fail"
-  //@ ensures \result === "pending-review" <==> gaps === 0 && problems === 0 && pending !== 0
+  //@ ensures gaps === 0 && problems === 0 && pending !== 0 ==> \result === "pending-review"
   if (gaps !== 0 || problems !== 0) return "fail";
   return pending !== 0 ? "pending-review" : "pass";
 }

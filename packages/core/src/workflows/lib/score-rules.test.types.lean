@@ -56,7 +56,10 @@ inductive GateStatus where
 deriving Repr, Inhabited, DecidableEq
 
 opaque fullRunProblem («partial» : Bool) (hasStop : Bool) (stopped : Stop) (generated : Int) (planned : Int) (cached : Int) (errors : Int) (timedOut : Int) (mutants : Int) : String
-@[grind] axiom fullRunProblem_spec («partial» : Bool) (hasStop : Bool) (stopped : Stop) (generated : Int) (planned : Int) (cached : Int) (errors : Int) (timedOut : Int) (mutants : Int) : (cached ≥ 0 ∧ errors ≥ 0) → (fullRunProblem «partial» hasStop stopped generated planned cached errors timedOut mutants = "" → ¬(«partial») ∧ ¬(hasStop) ∧ planned = generated ∧ cached = 0 ∧ errors = 0 ∧ timedOut * 10 ≤ mutants) ∧ (¬(«partial») → ¬(hasStop) → planned = generated → cached = 0 → errors = 0 → timedOut * 10 ≤ mutants → fullRunProblem «partial» hasStop stopped generated planned cached errors timedOut mutants = "") ∧ («partial» ∨ hasStop → stopped = Stop.survivor → fullRunProblem «partial» hasStop stopped generated planned cached errors timedOut mutants = "it is partial: it stopped at its first survivor, after " ++ toString generated ++ " of " ++ toString planned ++ " mutants; run mutate again without --sample or --budget") ∧ («partial» ∨ hasStop → stopped = Stop.sample → fullRunProblem «partial» hasStop stopped generated planned cached errors timedOut mutants = "it is partial: it stopped at the end of its --sample, after " ++ toString generated ++ " of " ++ toString planned ++ " mutants; run mutate again without --sample or --budget") ∧ («partial» ∨ hasStop → stopped = Stop.budget → fullRunProblem «partial» hasStop stopped generated planned cached errors timedOut mutants = "it is partial: it stopped when its --budget ran out, after " ++ toString generated ++ " of " ++ toString planned ++ " mutants; run mutate again without --sample or --budget") ∧ (¬(«partial») → ¬(hasStop) → planned ≠ generated → fullRunProblem «partial» hasStop stopped generated planned cached errors timedOut mutants = "it ran " ++ toString generated ++ " of the " ++ toString planned ++ " mutants it chose; run mutate again without --sample or --budget") ∧ (¬(«partial») → ¬(hasStop) → planned = generated → cached > 0 → fullRunProblem «partial» hasStop stopped generated planned cached errors timedOut mutants = "it reused " ++ toString cached ++ " outcomes from a cache, which only an iteration run reads; run mutate again without --sample or --budget") ∧ (¬(«partial») → ¬(hasStop) → planned = generated → cached = 0 → errors > 0 → fullRunProblem «partial» hasStop stopped generated planned cached errors timedOut mutants = "" ++ toString errors ++ " of its mutants ended abnormally even run alone (a signal, or an exit status of 128 or more); make the check exit 1 to 127 when it fails, then run mutate again") ∧ (¬(«partial») → ¬(hasStop) → planned = generated → cached = 0 → errors = 0 → timedOut * 10 > mutants → fullRunProblem «partial» hasStop stopped generated planned cached errors timedOut mutants = "too many timeouts: " ++ toString timedOut ++ " of its " ++ toString mutants ++ " mutants timed out, more than a tenth; raise the per-mutant timeout (--timeout) and run mutate again")
+@[grind] axiom fullRunProblem_spec («partial» : Bool) (hasStop : Bool) (stopped : Stop) (generated : Int) (planned : Int) (cached : Int) (errors : Int) (timedOut : Int) (mutants : Int) : (¬(«partial») → ¬(hasStop) → planned = generated → cached = 0 → errors = 0 → timedOut * 10 ≤ mutants → fullRunProblem «partial» hasStop stopped generated planned cached errors timedOut mutants = "") ∧ («partial» ∨ hasStop → stopped = Stop.survivor → fullRunProblem «partial» hasStop stopped generated planned cached errors timedOut mutants = "it is partial: it stopped at its first survivor, after " ++ toString generated ++ " of " ++ toString planned ++ " mutants; run mutate again without --sample or --budget") ∧ («partial» ∨ hasStop → stopped = Stop.sample → fullRunProblem «partial» hasStop stopped generated planned cached errors timedOut mutants = "it is partial: it stopped at the end of its --sample, after " ++ toString generated ++ " of " ++ toString planned ++ " mutants; run mutate again without --sample or --budget") ∧ («partial» ∨ hasStop → stopped = Stop.budget → fullRunProblem «partial» hasStop stopped generated planned cached errors timedOut mutants = "it is partial: it stopped when its --budget ran out, after " ++ toString generated ++ " of " ++ toString planned ++ " mutants; run mutate again without --sample or --budget") ∧ (¬(«partial») → ¬(hasStop) → planned ≠ generated → fullRunProblem «partial» hasStop stopped generated planned cached errors timedOut mutants = "it ran " ++ toString generated ++ " of the " ++ toString planned ++ " mutants it chose; run mutate again without --sample or --budget") ∧ (¬(«partial») → ¬(hasStop) → planned = generated → cached > 0 → fullRunProblem «partial» hasStop stopped generated planned cached errors timedOut mutants = "it reused " ++ toString cached ++ " outcomes from a cache, which only an iteration run reads; run mutate again without --sample or --budget") ∧ (¬(«partial») → ¬(hasStop) → planned = generated → cached = 0 → errors > 0 → fullRunProblem «partial» hasStop stopped generated planned cached errors timedOut mutants = "" ++ toString errors ++ " of its mutants ended abnormally even run alone (a signal, or an exit status of 128 or more); make the check exit 1 to 127 when it fails, then run mutate again") ∧ (¬(«partial») → ¬(hasStop) → planned = generated → cached = 0 → errors = 0 → timedOut * 10 > mutants → fullRunProblem «partial» hasStop stopped generated planned cached errors timedOut mutants = "too many timeouts: " ++ toString timedOut ++ " of its " ++ toString mutants ++ " mutants timed out, more than a tenth; raise the per-mutant timeout (--timeout) and run mutate again")
+
+opaque tooManyTimeouts (timedOut : Int) (mutants : Int) : Bool
+@[grind] axiom tooManyTimeouts_spec (timedOut : Int) (mutants : Int) : (timedOut * 10 > mutants → tooManyTimeouts timedOut mutants) ∧ (timedOut * 10 ≤ mutants → ¬(tooManyTimeouts timedOut mutants))
 
 opaque requiredRuns (phase : Phase) (relation : Relation) : RequiredRuns
 @[grind] axiom requiredRuns_spec (phase : Phase) (relation : Relation) : (relation = Relation.none → ¬((requiredRuns phase relation).spec) ∧ ¬((requiredRuns phase relation).model) ∧ ¬((requiredRuns phase relation).code) ∧ ¬((requiredRuns phase relation).differential)) ∧ (relation = Relation.model ∨ relation = Relation.extraction → (requiredRuns phase relation).differential) ∧ (relation = Relation.«in-place» → ¬((requiredRuns phase relation).differential)) ∧ (phase = Phase.plan → relation = Relation.«in-place» → (requiredRuns phase relation).spec ∧ ¬((requiredRuns phase relation).model) ∧ ¬((requiredRuns phase relation).code)) ∧ (phase = Phase.plan → relation = Relation.model ∨ relation = Relation.extraction → (requiredRuns phase relation).spec ∧ (requiredRuns phase relation).model ∧ ¬((requiredRuns phase relation).code)) ∧ (phase = Phase.prove → relation = Relation.model → ¬((requiredRuns phase relation).spec) ∧ (requiredRuns phase relation).model ∧ ¬((requiredRuns phase relation).code)) ∧ (phase = Phase.prove → relation = Relation.«in-place» ∨ relation = Relation.extraction → ¬((requiredRuns phase relation).spec) ∧ ¬((requiredRuns phase relation).model) ∧ (requiredRuns phase relation).code)
@@ -71,7 +74,7 @@ opaque mutantsWanted (minimum : Int) (available : Int) (unviable : Int) : Int
 @[grind] axiom mutantsWanted_spec (minimum : Int) (available : Int) (unviable : Int) : (minimum ≥ 0) → (available - unviable ≥ minimum → mutantsWanted minimum available unviable = minimum) ∧ (available - unviable < minimum → available - unviable ≥ 0 → mutantsWanted minimum available unviable = available - unviable) ∧ (available - unviable < 0 → mutantsWanted minimum available unviable = 0)
 
 opaque countProblem (available : Int) (mutants : Int) (judged : Int) (unviable : Int) (wanted : Int) : CountProblem
-@[grind] axiom countProblem_spec (available : Int) (mutants : Int) (judged : Int) (unviable : Int) (wanted : Int) : (available = 0 → countProblem available mutants judged unviable wanted = CountProblem.«no-sites») ∧ (available ≠ 0 → mutants > 0 → judged = 0 → countProblem available mutants judged unviable wanted = CountProblem.«none-judged») ∧ (available ≠ 0 → ¬(mutants > 0 ∧ judged = 0) → unviable * 2 > mutants → countProblem available mutants judged unviable wanted = CountProblem.«too-many-unviable») ∧ (available ≠ 0 → ¬(mutants > 0 ∧ judged = 0) → unviable * 2 ≤ mutants → judged < wanted → countProblem available mutants judged unviable wanted = CountProblem.«too-few») ∧ (countProblem available mutants judged unviable wanted = CountProblem.none → available ≠ 0 ∧ ¬(mutants > 0 ∧ judged = 0) ∧ unviable * 2 ≤ mutants ∧ judged ≥ wanted)
+@[grind] axiom countProblem_spec (available : Int) (mutants : Int) (judged : Int) (unviable : Int) (wanted : Int) : (available = 0 → countProblem available mutants judged unviable wanted = CountProblem.«no-sites») ∧ (available ≠ 0 → mutants > 0 → judged = 0 → countProblem available mutants judged unviable wanted = CountProblem.«none-judged») ∧ (available ≠ 0 → ¬(mutants > 0 ∧ judged = 0) → unviable * 2 > mutants → countProblem available mutants judged unviable wanted = CountProblem.«too-many-unviable») ∧ (available ≠ 0 → ¬(mutants > 0 ∧ judged = 0) → unviable * 2 ≤ mutants → judged < wanted → countProblem available mutants judged unviable wanted = CountProblem.«too-few») ∧ (available ≠ 0 → ¬(mutants > 0 ∧ judged = 0) → unviable * 2 ≤ mutants → judged ≥ wanted → countProblem available mutants judged unviable wanted = CountProblem.none)
 
 opaque standing (status : SurvivorStatus) : Standing
 @[grind] axiom standing_spec (status : SurvivorStatus) : (standing status = Standing.cleared ↔ status = SurvivorStatus.confirmed) ∧ (standing status = Standing.pending ↔ status = SurvivorStatus.claimed) ∧ (standing status = Standing.gap ↔ status = SurvivorStatus.open ∨ status = SurvivorStatus.rejected)
@@ -80,7 +83,7 @@ opaque settledStatus (claimed : Bool) (decisions : Int) (everyConfirms : Bool) :
 @[grind] axiom settledStatus_spec (claimed : Bool) (decisions : Int) (everyConfirms : Bool) : (¬(claimed) → settledStatus claimed decisions everyConfirms = SurvivorStatus.open) ∧ (claimed → decisions = 0 → settledStatus claimed decisions everyConfirms = SurvivorStatus.claimed) ∧ (settledStatus claimed decisions everyConfirms = SurvivorStatus.confirmed ↔ claimed ∧ decisions ≠ 0 ∧ everyConfirms) ∧ (claimed → decisions ≠ 0 → ¬(everyConfirms) → settledStatus claimed decisions everyConfirms = SurvivorStatus.rejected)
 
 opaque gateStatus (gaps : Int) (problems : Int) (pending : Int) : GateStatus
-@[grind] axiom gateStatus_spec (gaps : Int) (problems : Int) (pending : Int) : (gateStatus gaps problems pending = GateStatus.pass ↔ gaps = 0 ∧ problems = 0 ∧ pending = 0) ∧ (gaps ≠ 0 ∨ problems ≠ 0 → gateStatus gaps problems pending = GateStatus.fail) ∧ (gateStatus gaps problems pending = GateStatus.«pending-review» ↔ gaps = 0 ∧ problems = 0 ∧ pending ≠ 0)
+@[grind] axiom gateStatus_spec (gaps : Int) (problems : Int) (pending : Int) : (gateStatus gaps problems pending = GateStatus.pass ↔ gaps = 0 ∧ problems = 0 ∧ pending = 0) ∧ (gaps ≠ 0 ∨ problems ≠ 0 → gateStatus gaps problems pending = GateStatus.fail) ∧ (gaps = 0 → problems = 0 → pending ≠ 0 → gateStatus gaps problems pending = GateStatus.«pending-review»)
 
 namespace Pure
 
@@ -94,15 +97,34 @@ def spotTooManyTimeoutsRefused  : String :=
 
 def spotStoppedAtSurvivorIsPartial  : String :=
   let stopped := Stop.survivor
-  fullRunProblem true true stopped 5 20 0 0 0 5
+  fullRunProblem false true stopped 5 20 0 0 0 5
+
+def spotPartialWithoutStopIsSample  : String :=
+  let stopped := Stop.sample
+  fullRunProblem true false stopped 7 20 0 0 0 7
+
+def spotStoppedAtBudgetIsPartial  : String :=
+  let stopped := Stop.budget
+  fullRunProblem false true stopped 9 20 0 0 0 9
+
+def spotShortRunRefused  : String :=
+  let stopped := Stop.sample
+  fullRunProblem false false stopped 19 20 0 0 0 19
+
+def spotOverRunRefused  : String :=
+  let stopped := Stop.sample
+  fullRunProblem false false stopped 21 20 0 0 0 21
 
 def spotCachedRunRefused  : String :=
   let stopped := Stop.sample
-  fullRunProblem false false stopped 20 20 4 0 0 20
+  fullRunProblem false false stopped 20 20 1 0 0 20
 
 def spotAbnormalEndRefused  : String :=
   let stopped := Stop.sample
   fullRunProblem false false stopped 20 20 0 1 0 20
+
+def spotTenthOfTimeoutsAllowed  : Bool :=
+  ¬(tooManyTimeouts 2 20) ∧ tooManyTimeouts 3 20
 
 def spotPlanInPlaceNeedsSpecOnly  : Bool :=
   let phase := Phase.plan
@@ -122,6 +144,12 @@ def spotProveExtractionNeedsCodeAndDifferential  : Bool :=
   let runs := requiredRuns phase relation
   ¬(runs.spec) ∧ ¬(runs.model) ∧ runs.code ∧ runs.differential
 
+def spotProveModelNeedsModelAndDifferential  : Bool :=
+  let phase := Phase.prove
+  let relation := Relation.model
+  let runs := requiredRuns phase relation
+  ¬(runs.spec) ∧ runs.model ∧ ¬(runs.code) ∧ runs.differential
+
 def spotTrustedBoundaryNeedsNothing  : Bool :=
   let phase := Phase.prove
   let relation := Relation.none
@@ -136,6 +164,27 @@ def spotFifthOfClaimsAllowed  : Bool :=
 
 def spotWantsEveryJudgeableSite  : Int :=
   mutantsWanted 20 12 2
+
+def spotJustEnoughSitesWantTheMinimum  : Int :=
+  mutantsWanted 10 12 2
+
+def spotNoJudgeableSiteWantsNone  : Int :=
+  mutantsWanted 20 2 2
+
+def spotMoreUnviableThanSitesWantsNone  : Int :=
+  mutantsWanted 20 2 3
+
+def spotZeroMinimumWantsNone  : Int :=
+  mutantsWanted 0 5 1
+
+def spotNoSitesRefused  : CountProblem :=
+  countProblem 0 3 3 0 0
+
+def spotOneUnjudgedMutantRefused  : CountProblem :=
+  countProblem 12 1 0 1 1
+
+def spotHalfUnviableAllowed  : Bool :=
+  countProblem 20 10 5 5 5 = CountProblem.none ∧ countProblem 20 10 5 5 6 = CountProblem.«too-few»
 
 def spotMostlyUnviableRefused  : CountProblem :=
   countProblem 20 10 4 6 10
@@ -156,6 +205,6 @@ def spotUnclaimedSurvivorIsGap  : Standing :=
   standing (settledStatus false 3 true)
 
 def spotGateStatuses  : Bool :=
-  gateStatus 0 0 0 = GateStatus.pass ∧ gateStatus 0 0 1 = GateStatus.«pending-review» ∧ gateStatus 0 1 1 = GateStatus.fail
+  gateStatus 0 0 0 = GateStatus.pass ∧ gateStatus 0 0 1 = GateStatus.«pending-review» ∧ gateStatus 0 1 1 = GateStatus.fail ∧ gateStatus 1 0 0 = GateStatus.fail
 
 end Pure
