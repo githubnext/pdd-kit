@@ -49,9 +49,11 @@ const references = (file: SourceFile, where: (file: SourceFile) => boolean, name
     return declaredIn(symbol, where, names) && !symbol!.getDeclarations().some(declaration => Node.isSourceFile(declaration));
   });
 
-/** Whether `symbol` is a function: declared as one, or as a variable holding an arrow function or a function expression. */
-const isFunction = (symbol: MorphSymbol | undefined) => !!symbol?.getDeclarations().some(declaration => Node.isFunctionDeclaration(declaration)
-  || (Node.isVariableDeclaration(declaration) && (Node.isArrowFunction(declaration.getInitializer()) || Node.isFunctionExpression(declaration.getInitializer()))));
+/** Whether `symbol` is a function that gives back records and unread: declared as one, or as a variable holding one. */
+const returnsUnread = (symbol: MorphSymbol | undefined) => !!symbol?.getDeclarations().some(declaration => {
+  const function_ = Node.isVariableDeclaration(declaration) ? declaration.getInitializer() : declaration;
+  return (Node.isFunctionDeclaration(function_) || Node.isArrowFunction(function_) || Node.isFunctionExpression(function_)) && function_.getReturnType().getProperty("unread") !== undefined;
+});
 
 /** The expression a name is called through: the property access it ends, or the name itself. */
 const calleeOf = (name: Node) => {
@@ -102,11 +104,10 @@ const readerUnread: GuardRule = {
   id: "TV-3",
   why: "every record a tool-output reader (readers/) couldn't read reaches the ledger as unread, one line each, never dropped, counted or folded into another reason",
   fix: "hand the reader's result straight to the ledger, `ledger.records(read(...), subject, lines)`, which records each unread line and gives back the records",
-  find: project => project.getSourceFiles().filter(file => !isReader(file)).flatMap(file => references(file, isReader).filter(name => isFunction(resolved(name))).flatMap(name => {
+  find: project => project.getSourceFiles().filter(file => !isReader(file)).flatMap(file => references(file, isReader).filter(name => returnsUnread(resolved(name))).flatMap(name => {
     const callee = calleeOf(name);
     const call = callee.getParent();
     if (!Node.isCallExpression(call) || call.getExpression() !== callee) return [hit(callee, "a reader used as a value")];
-    if (call.getReturnType().getProperty("unread") === undefined) return [];
     const through = call.getParent();
     const intoRecords = Node.isCallExpression(through) && through.getArguments()[0] === call && Node.isPropertyAccessExpression(through.getExpression())
       && declaredIn(resolved((through.getExpression() as import("ts-morph").PropertyAccessExpression).getNameNode()), isLedgerDoor, ["records"]);
@@ -176,7 +177,7 @@ test("TV-2 finds a verdict of an account's own, a call to one, and the proved de
   assert.deepEqual(hits.map(found => found.detail), ["a verdict of its own", "a verdict other than the ledger's", "the proved decision used outside the door", "the proved decision used outside the door"]);
 });
 
-test("TV-3 finds a reader's result that doesn't go straight to the ledger, and a reader used as a value, and passes one that does or a reader that gives back no unread", () => {
+test("TV-3 finds a reader's result that doesn't go straight to the ledger, and such a reader used as a value, and passes one that does or a reader that gives back no unread", () => {
   plantedViolation(readerUnread, {
     ...ledger,
     "src/readers/depfile.ts": "export function readDepfile(text: string): { records: string[]; unread: string[] } {\n  return { records: text.split(\" \"), unread: [] };\n}\nexport const isRule = (line: string): boolean => line.endsWith(\":\");\n",
@@ -192,7 +193,7 @@ test("TV-3 finds a reader's result that doesn't go straight to the ledger, and a
       "  const kept = read(text);",
       "  for (const line of kept.unread) lines.push(ledger.unread(line));",
       "  const reader = readers.readDepfile;",
-      "  if (isRule(text)) lines.push(text);",
+      "  if (isRule(text) || [text].some(isRule)) lines.push(text);",
       "  lines.push(...read(text).records, ...files, ...more, ...reader(text).records);",
       "  return lines;",
       "}",
