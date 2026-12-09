@@ -127,11 +127,13 @@ test("holds the mark functions core's installs check with, the same text but for
   assert.equal(functions(join(dirname(fileURLToPath(import.meta.url)), "..", "src", "removal-rules.ts")), functions(core));
 });
 
-// The proofs read strings as Unicode characters, and Node reads them as UTF-16 code units. Uninstall passes the rules
-// paths and folder names as the file system gives them, which on Windows can hold a lone surrogate, and a mark's bytes
-// read as latin1. No number crosses into the rules. These tests run each contract as JavaScript, finding its witness by
-// trying every split of the input, on texts where the two readings could part: astral characters, lone surrogates on
-// either side, surrogates out of order, and two spellings of é.
+// The proofs read strings as Unicode characters, and Node reads them as UTF-16 code units. The two readings agree on
+// well-formed UTF-16 with the separator / or \, which is the domain the proofs cover. A lone surrogate has no reading
+// as a Lean string, so the proofs say nothing about one. These tests sample lone surrogates on their own. They test the
+// rules on strings, not whether a system accepts such a file name end to end. No number crosses into the rules, and a
+// mark's text is read as latin1, one character per byte. Each test runs a contract as JavaScript, finding its witness
+// by trying every split of the input, on astral characters, lone surrogates on either side, surrogates out of order,
+// and two spellings of é.
 const odd = ["😀", "\uD83D", "\uDE00", "\uDE00\uD83D", "é", "e\u0301"];
 
 /** Every string `s` ends with, longest first: the only strings that can follow something to make `s`. */
