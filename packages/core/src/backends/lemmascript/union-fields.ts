@@ -27,22 +27,21 @@
  *   `name.tag !== "literal"` with no `else`. The test is strict, its discriminant (a property whose string literal
  *   differs in every member) is on the left, and its literal is exactly one member's, on the right;
  * - a discriminant read (`s.kind`) is always allowed;
- * - no call lsc doesn't lower to a pure expression, whatever it is handed, and no write into any object but an array
- *   that can't hold a union, can run before the read in execution order, tag reads and tests included: it can change
- *   the union at runtime, through this name or any other name for the same object (a record type with a field in common
- *   may name it), while lsc's Lean keeps it as it was. A loop or a
- *   nested function that holds both counts whole, and a nested function that may be called first counts. Only `Math.*`,
- *   `Array.isArray`, `String.fromCharCode` and lsc's pure builtins whose result can't hold the value (`xs.includes(s)`,
- *   `m.has(s)`, ...) are left out; a read in a callback handed to a builtin (`xs.filter(x => ...)`) doesn't count the
- *   builtin itself, whose own work writes no element's field.
+ * - every node that can run, in execution order, between the union's binding and the read is on a short allow-list of
+ *   forms that can't write: an identifier, a literal, a property read, a unary, binary, logical or conditional operator
+ *   (no assignment, `++` or `--`), a call lsc lowers to a pure expression (`Math.*`, `xs.includes(s)`, ...), a `const`
+ *   of a name, and the statements that only hold others (`if`, `switch`, `return`, a block, `while`, `for`). Anything
+ *   else, from an assignment, a destructuring, a call or `new` to a `let` or a form pdd-kit doesn't recognise, can
+ *   change the union at runtime through any name for its object while lsc's Lean keeps it as it was. A loop that holds
+ *   the read counts whole, and a branch that always returns or throws first doesn't count.
  *
  * It always refuses a union parameter destructured in its signature, any destructuring of a union, a union as a loop
  * variable, a `forall` or `exists` over a union, a quantifier that rebinds a union's name, and a clause read of a
  * union field with no `name.tag === "literal"` before it in the clause (`==>`, `&&` or the true branch of `?:`); clauses
  * come from lsc's own Typed IR, the parse it proves. It refuses a union read in a clause that holds after the body has
- * run some of it (an `ensures`, a loop invariant, an `assert`) when the function makes any such call, and a write to a
- * field of a union through any expression, its tag included. The same call rule covers a union read through a member
- * path (`o.u.kind`); a field read through one is refused anyway.
+ * run (an `ensures`, a loop invariant, an `assert`) when the body has any node outside the allow-list, and a write to a
+ * field of a union through any expression, its tag included. The allow-list covers a union read through a member path
+ * (`o.u.kind`) too; a field read through one is refused anyway.
  *
  * A union's discriminant is the one lsc's own declaration of it names: the declaration named as the union's type alias,
  * whose variants' tags are the members' literals. A union with no such declaration, or more than one, has no tag.
@@ -114,9 +113,9 @@ function detail(problem: UnionProblem): string {
     case "reassigned":
       return `${where} assigns to ${name}, a ${union}. lsc keeps the fields it read from the old value, ${proof}. Bind the new value to a const of its own`;
     case "after-call":
-      return `${where} reads ${problem.field ?? "a field"} from ${name}, a ${union}, after ${problem.detail ?? "a call"}, which can run first. lsc's Lean keeps ${name} as it was before it, but at runtime it can change ${name}, through ${name} or another name for the same object, ${proof}. Read what you need from ${name} before any call lsc doesn't lower to a pure expression and before any write into an object`;
+      return `${where} reads ${problem.field ?? "a field"} from ${name}, a ${union}, after ${problem.detail ?? "a statement"}, which can run first and isn't a simple read, a pure call or a const of one. It can change ${name} at runtime, through ${name} or another name for the same object, while lsc's Lean keeps ${name} as it was, ${proof}. Read the union's fields before any such statement`;
     case "clause-after-call":
-      return `${where}'s clause reads ${problem.field ?? "a field"} from ${name}, a ${union}, after the body has run ${problem.detail ?? "a call"}. lsc's Lean keeps ${name} as it was before it, but at runtime it can change ${name}, through ${name} or another name for the same object, so the clause can hold in Lean while the TypeScript breaks it. Read the union only in a requires, or make no such call or write in the function`;
+      return `${where}'s clause reads ${problem.field ?? "a field"} from ${name}, a ${union}, after the body has run ${problem.detail ?? "a statement"}, which isn't a simple read, a pure call or a const of one. It can change ${name} at runtime, through ${name} or another name for the same object, while lsc's Lean keeps ${name} as it was, so the clause can hold in Lean while the TypeScript breaks it. Read the union only in a requires, or keep the body to such reads`;
     case "mutated":
       return `${where} writes to a field of ${name}, a ${union}. A test of the tag holds only while the value doesn't change, and lsc's Lean doesn't follow the write, ${proof}. Build a new value and bind it to a const of its own`;
     case "not-const":

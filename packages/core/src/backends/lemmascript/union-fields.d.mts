@@ -33,8 +33,8 @@ export interface AllowedRead {
 
 export const rules: readonly UnionRule[];
 
-/** The code problems in `source`, read with `ts`, the TypeScript compiler API lsc's ts-morph carries, `program`'s checker, and lsc's Typed IR `typeDecls`: a union's one declaration there, named as its alias, names its discriminant. `lsc` holds the ids of lsc's builtins: `pure`, those that change nothing, and `builtins`, all of them. Each outermost function's first effect, or null, goes into `functionEffects`. */
-export function codeProblems(ts: unknown, program: unknown, source: unknown, typeDecls?: readonly unknown[], allowed?: AllowedRead[], lsc?: { pure: readonly string[]; builtins: readonly string[] }, functionEffects?: Map<string, string | null>): UnionProblem[];
+/** The code problems in `source`, read with `ts`, the TypeScript compiler API lsc's ts-morph carries, `program`'s checker, and lsc's Typed IR `typeDecls`: a union's one declaration there, named as its alias, names its discriminant. `lsc.pure` holds the ids of lsc's builtins that change nothing. Each outermost function's first node outside the allow-list, or null, goes into `functionEffects`. */
+export function codeProblems(ts: unknown, program: unknown, source: unknown, typeDecls?: readonly unknown[], allowed?: AllowedRead[], lsc?: { pure: readonly string[] }, functionEffects?: Map<string, string | null>): UnionProblem[];
 
 /** The clause problems in lsc's Typed IR `functions`, given the module's `typeDecls`. */
 export function clauseProblems(functions: readonly unknown[], typeDecls: readonly unknown[], allowed?: AllowedRead[], functionEffects?: ReadonlyMap<string, string | null>): UnionProblem[];

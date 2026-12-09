@@ -49,20 +49,18 @@ const outerWrapper = (ts, node) => {
  * `{ function, receiver, union, field, variant }`: its outermost function, the name it reads through, the union's
  * declaration, and the variant its test picks.
  *
- * Any call lsc doesn't lower to a pure expression can change a union's tag at runtime, through the union's name or any
- * other name for the same object, while lsc's Lean treats it as changing nothing; so can a write into any object but a
- * fresh local literal holding no existing object, written straight into, since any other name, whatever its type, may
- * refer to the union's own object. So any union read, its tag included, through a name or a member path, that such an effect can run
- * before in execution order is refused (`after-call`), naming the effect: a loop or a nested function that holds both
- * counts whole. `lsc.pure` holds the ids (`array.includes`, ...) of lsc's builtins it lowers to a pure expression whose
- * result can't hold the value; `Math.*`, `Array.isArray` and `String.fromCharCode` are pure as lsc's resolve has them.
- * `lsc.builtins` holds every builtin id: a builtin's own work writes no property of an element, so a read in a callback
- * handed to one doesn't count the builtin itself. Each outermost function's first effect, or null, is set in
+ * A union read, its tag included, through a name or a member path, is admitted only when every node that can run in
+ * execution order between the union's binding and the read is on a short allow-list of forms that can't write
+ * (`allowedNode`): any other form, an assignment, a destructuring, a call lsc doesn't lower to a pure expression, `new`,
+ * `let` or one pdd-kit doesn't recognise, can change the union at runtime through any name for its object, while lsc's
+ * Lean keeps it as it was. The refusal (`after-call`) names the node. A loop that holds the read counts whole, its
+ * `init`, condition, update and back edge included. `lsc.pure` holds the ids (`array.includes`, ...) of lsc's builtins it
+ * lowers to a pure expression whose result can't hold the value; `Math.*`, `Array.isArray` and `String.fromCharCode` are
+ * pure as lsc's resolve has them. Each outermost function's first node outside the allow-list, or null, is set in
  * `functionEffects` by its name, for the clauses that hold after the body has run.
  */
-export function codeProblems(ts, program, source, typeDecls = [], allowed = [], lsc = { pure: [], builtins: [] }, functionEffects = new Map()) {
+export function codeProblems(ts, program, source, typeDecls = [], allowed = [], lsc = { pure: [] }, functionEffects = new Map()) {
   const pureIds = new Set(lsc.pure);
-  const builtinIds = new Set(lsc.builtins);
   const checker = program.getTypeChecker();
   const found = [];
   const lineOf = node => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
@@ -179,7 +177,11 @@ export function codeProblems(ts, program, source, typeDecls = [], allowed = [], 
       if ((counts.get(binding.name.text) ?? 0) > 1) report(binding.name, binding.fn, "shadowed", { name: binding.name.text, union: unionName(binding.type) });
     }
 
-    /** The assignment, update, delete or loop that writes the field `access` names, as a destructuring target at any depth too; else undefined. */
+    /**
+     * The assignment, update or delete that writes the field `access` names, as a destructuring target at any depth too,
+     * or the target of the for-in or for-of loop that writes it each turn, which the loop holds with its body; else
+     * undefined.
+     */
     const writes = access => {
       const assignment = node => ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment;
       let place = outerWrapper(ts, access);
@@ -189,7 +191,7 @@ export function codeProblems(ts, program, source, typeDecls = [], allowed = [], 
       // default values, to the assignment or loop they are the target of.
       for (let parent = place.parent; parent; place = parent, parent = parent.parent) {
         if (assignment(parent) && parent.left === place) return parent;
-        if ((ts.isForOfStatement(parent) || ts.isForInStatement(parent)) && parent.initializer === place) return parent;
+        if ((ts.isForOfStatement(parent) || ts.isForInStatement(parent)) && parent.initializer === place) return place;
         const pattern = ts.isArrayLiteralExpression(parent) || ts.isObjectLiteralExpression(parent) || ts.isSpreadElement(parent) || ts.isSpreadAssignment(parent)
           || ts.isShorthandPropertyAssignment(parent) || (ts.isPropertyAssignment(parent) && parent.initializer === place) || ts.isParenthesizedExpression(parent);
         if (!pattern) return undefined;
@@ -232,97 +234,126 @@ export function codeProblems(ts, program, source, typeDecls = [], allowed = [], 
       return false;
     };
     /**
-     * Whether `literal` is an object or array literal holding no existing object: each field and element is a primitive
-     * value or a literal like it, nested as deep as it goes. A spread, a method, or a value of object type is not.
+     * Whether `node` is on the allow-list of forms that can't write, the only ones a union read may follow: an
+     * identifier, a literal, a property read, a unary operator but ++ and --, a binary or logical operator but an
+     * assignment, a conditional, a type wrapper, a call lsc lowers to a pure expression, a `const` of a name with an
+     * initializer, a function made but not run, and the statements that only hold others: a block, `if`, `switch` and its
+     * cases, `return`, an expression, `break`, `continue`, `throw`, `while`, `do` and `for`, whose parts are checked
+     * themselves. Anything else is refused: an assignment or update, a destructuring, any other call, `new`, `delete`,
+     * `await`, `yield`, a spread, a `let` or `var`, a `for...of` or `for...in`, an object, array or template literal, `try`,
+     * a label, and every form not named here.
      */
-    const holdsNoObject = literal => {
-      const primitive = value => {
-        const at = skipWrappers(ts, value);
-        if (ts.isObjectLiteralExpression(at) || ts.isArrayLiteralExpression(at)) return holdsNoObject(at);
-        const type = checker.getTypeAtLocation(at);
-        return !(type.flags & (ts.TypeFlags.Object | ts.TypeFlags.NonPrimitive | ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.TypeParameter | ts.TypeFlags.Intersection))
-          && !((type.flags & ts.TypeFlags.Union) && type.types.some(member => member.flags & (ts.TypeFlags.Object | ts.TypeFlags.NonPrimitive)));
-      };
-      if (ts.isArrayLiteralExpression(literal)) return literal.elements.every(element => !ts.isSpreadElement(element) && !ts.isOmittedExpression(element) && primitive(element));
-      if (!ts.isObjectLiteralExpression(literal)) return false;
-      return literal.properties.every(property =>
-        (ts.isPropertyAssignment(property) && primitive(property.initializer))
-        || (ts.isShorthandPropertyAssignment(property) && primitive(property.name)));
-    };
-    /**
-     * Whether `target`, the object a write goes into, is a fresh local literal: a name bound in this function to an object
-     * or array literal that holds no existing object, used nowhere but as the object of a property or element access, so
-     * no other name can refer to it or to anything in it.
-     * Only a write straight into that name counts: what one of its fields holds (`h.r` in `h.r.name = x`) may be any
-     * object. A write into anything else may change the very object a union name holds, whatever its type says.
-     */
-    const freshLiteral = target => {
-      const root = skipWrappers(ts, target);
-      if (!ts.isIdentifier(root)) return false;
-      const symbol = checker.getSymbolAtLocation(root);
-      const declaration = symbol?.valueDeclaration;
-      if (!declaration || !ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name) || !within(declaration, top)) return false;
-      const initializer = declaration.initializer && skipWrappers(ts, declaration.initializer);
-      if (!initializer || !holdsNoObject(initializer)) return false;
-      let fresh = true;
-      const uses = node => {
-        if (!fresh) return;
-        if (ts.isIdentifier(node) && node !== declaration.name && checker.getSymbolAtLocation(node) === symbol) {
-          const outer = outerWrapper(ts, node);
-          if (!(outer.parent && (ts.isPropertyAccessExpression(outer.parent) || ts.isElementAccessExpression(outer.parent)) && outer.parent.expression === outer)) fresh = false;
-        }
-        ts.forEachChild(node, uses);
-      };
-      uses(top);
-      return fresh;
-    };
-    /**
-     * Every effect in the outermost function, nested functions included: a call lsc doesn't lower to a pure expression,
-     * which its Lean treats as changing nothing while at runtime it can change any object it can reach, a union's tag
-     * through any name for it among them; and a write into any object but a fresh local literal. Each is `{ node, builtin }`,
-     * `builtin` for a method in lsc's builtins table, whose own work writes no property of an element.
-     */
-    const effects = [];
-    /** An effect as `` `text` on line N ``. */
-    const describeEffect = effect => {
-      const text = effect.node.getText(source).replace(/\s+/g, " ");
-      return `\`${text.length > 60 ? `${text.slice(0, 57)}...` : text}\` on line ${lineOf(effect.node)}`;
-    };
-    const collect = node => {
-      if ((ts.isCallExpression(node) && !isPure(node)) || ts.isNewExpression(node) || ts.isTaggedTemplateExpression(node)) {
-        effects.push({ node, builtin: ts.isCallExpression(node) && builtinIds.has(builtinId(node)) });
-      } else if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && writes(node) && !freshLiteral(node.expression)) {
-        effects.push({ node: writes(node), builtin: false });
+    const allowedNode = node => {
+      const kind = ts.SyntaxKind;
+      switch (node.kind) {
+        case kind.Identifier: case kind.PrivateIdentifier: case kind.ThisKeyword:
+        case kind.StringLiteral: case kind.NumericLiteral: case kind.BigIntLiteral: case kind.NoSubstitutionTemplateLiteral: case kind.RegularExpressionLiteral:
+        case kind.TrueKeyword: case kind.FalseKeyword: case kind.NullKeyword:
+        case kind.PropertyAccessExpression: case kind.ElementAccessExpression:
+        case kind.ParenthesizedExpression: case kind.AsExpression: case kind.NonNullExpression: case kind.TypeAssertionExpression: case kind.SatisfiesExpression:
+        case kind.ConditionalExpression: case kind.TypeOfExpression:
+        case kind.Block: case kind.IfStatement: case kind.ReturnStatement: case kind.ExpressionStatement: case kind.EmptyStatement:
+        case kind.SwitchStatement: case kind.CaseBlock: case kind.CaseClause: case kind.DefaultClause: case kind.BreakStatement: case kind.ContinueStatement:
+        case kind.ThrowStatement: case kind.WhileStatement: case kind.DoStatement: case kind.ForStatement:
+        case kind.ArrowFunction: case kind.FunctionExpression: case kind.FunctionDeclaration:
+        case kind.VariableStatement:
+          return true;
+        case kind.PrefixUnaryExpression: return node.operator !== kind.PlusPlusToken && node.operator !== kind.MinusMinusToken;
+        case kind.BinaryExpression: return !(node.operatorToken.kind >= kind.FirstAssignment && node.operatorToken.kind <= kind.LastAssignment);
+        case kind.CallExpression: return isPure(node);
+        case kind.VariableDeclarationList: return (node.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const;
+        case kind.VariableDeclaration: return ts.isIdentifier(node.name) && node.initializer !== undefined;
       }
-      ts.forEachChild(node, collect);
+      return ts.isTypeNode(node) || ts.isToken(node);
     };
-    collect(top);
-    {
-      const name = nameOf(ts, top);
-      const first = effects[0] && describeEffect(effects[0]);
-      functionEffects.set(name, functionEffects.get(name) ?? first ?? null);
-    }
-    /** Whether a loop, or a function nested in the outermost one, holds both `a` and `b`: it runs them again and again, in any order. */
-    const repeated = (a, b) => {
-      for (let at = a.parent; at && at !== top; at = at.parent) if ((isLoop(at) || (ts.isFunctionLike(at) && at.body)) && within(b, at)) return true;
+    /** Whether `statement` holds a `break`, `continue` or label, which may carry control out of it short of its end. */
+    const mayLeave = statement => {
+      let found = false;
+      const look = node => {
+        if (found || (ts.isFunctionLike(node) && node.body)) return;
+        if (ts.isBreakStatement(node) || ts.isContinueStatement(node) || ts.isLabeledStatement(node)) found = true;
+        else ts.forEachChild(node, look);
+      };
+      look(statement);
+      return found;
+    };
+    /** Whether `statement` always ends in a `return` or `throw`. */
+    const endsAbruptly = statement => ts.isReturnStatement(statement) || ts.isThrowStatement(statement)
+      || ((ts.isBlock(statement) || ts.isCaseClause(statement) || ts.isDefaultClause(statement)) && statement.statements.length > 0 && endsAbruptly(statement.statements[statement.statements.length - 1]))
+      || (ts.isIfStatement(statement) && statement.elseStatement !== undefined && endsAbruptly(statement.thenStatement) && endsAbruptly(statement.elseStatement));
+    /**
+     * Whether `node` sits in a branch (an `if`'s then or else, a `switch` case) that doesn't hold `read` and always leaves
+     * the function by `return` or `throw`, with no `break` or `continue` out of it: when it runs, the read doesn't.
+     */
+    const inLeavingBranch = (node, read) => {
+      for (let at = node; at && !within(read, at); at = at.parent) {
+        const parent = at.parent;
+        const branch = (parent && ts.isIfStatement(parent) && (parent.thenStatement === at || parent.elseStatement === at)) || ts.isCaseClause(at) || ts.isDefaultClause(at);
+        if (branch && !mayLeave(at) && endsAbruptly(at)) return true;
+      }
       return false;
     };
+    /** A node as `` `text` on line N ``. */
+    const describe = node => {
+      const text = node.getText(source).replace(/\s+/g, " ");
+      return `\`${text.length > 60 ? `${text.slice(0, 57)}...` : text}\` on line ${lineOf(node)}`;
+    };
     /**
-     * Whether `effect` can run before `read`, in the order the outermost function runs: when a loop or a nested function
-     * holds both; when the read sits in a function handed to the call, unless the call is a builtin, which only runs it;
-     * and when the effect ends before the read starts, even in a nested function, which may be called first. A read in
-     * the call's own arguments runs before it.
+     * The first node outside the allow-list that can run, in execution order, after the union `read` reads is bound and
+     * before the read, as `` `text` on line N ``; else undefined. `home` is the function the union is bound in, `start`
+     * its parameter or `const` declaration, or undefined for the function's entry. A node runs between when it comes
+     * after the binding and ends before the read, outside a branch that always returns or throws first; when a loop that
+     * holds the read but not the binding holds it too, since the loop's back edge runs it again before the read, its own
+     * `init`, condition and update included; and, when the read sits in a function nested in `home`, which may run at any
+     * time after it is made, anywhere in `home`'s body or around that function. A function made but not run is not
+     * looked into: its body runs only when a call, itself refused, runs it.
      */
-    const canRunBefore = (effect, read) => {
-      if (repeated(effect.node, read)) return true;
-      if (within(read, effect.node)) return (functionOf(ts, read) ?? top) !== (functionOf(ts, effect.node) ?? top) && !effect.builtin;
-      return effect.node.getEnd() <= read.getStart(source);
+    const blockerBefore = (read, start, home) => {
+      const readFn = functionOf(ts, read) ?? top;
+      const afterStart = node => start === undefined || node.getStart(source) >= start.getEnd();
+      const loopAround = node => {
+        for (let at = node.parent; at && at !== home; at = at.parent) if (isLoop(at) && within(read, at) && (start === undefined || !within(start, at))) return true;
+        return false;
+      };
+      const runsBetween = node => {
+        if (within(read, node)) {
+          if (isLoop(node) && (start === undefined || !within(start, node))) return true;
+          // Around the function the read is in, below `home`: it runs before that function does.
+          return readFn !== home && node !== readFn && within(readFn, node);
+        }
+        if (inLeavingBranch(node, read)) return false;
+        if (readFn !== home) return afterStart(node) || loopAround(node);
+        return (afterStart(node) && node.getEnd() <= read.getStart(source)) || loopAround(node);
+      };
+      let found;
+      const visit = node => {
+        if (found || ts.isTypeNode(node)) return;
+        if (node !== home && ts.isFunctionLike(node) && node.body && !within(read, node)) return;
+        if (runsBetween(node) && !allowedNode(node)) {
+          found = node;
+          return;
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(home.body ?? home);
+      return found === undefined ? undefined : describe(found);
     };
-    /** The first effect that can run before `read`, as `` `text` on line N ``, or undefined. */
-    const effectBefore = read => {
-      const effect = effects.find(candidate => canRunBefore(candidate, read));
-      return effect === undefined ? undefined : describeEffect(effect);
-    };
+    {
+      // For the clauses that hold after the body has run: the function's first node outside the allow-list, if any.
+      let first;
+      const visit = node => {
+        if (first || ts.isTypeNode(node)) return;
+        if (node !== top && ts.isFunctionLike(node) && node.body) return;
+        if (!allowedNode(node)) {
+          first = node;
+          return;
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(top.body ?? top);
+      const name = nameOf(ts, top);
+      functionEffects.set(name, functionEffects.get(name) ?? (first === undefined ? null : describe(first)));
+    }
 
     /**
      * `{ kind, key }`, kind "eq" or "ne", when `node` is `name.tag === "literal"` or `name.tag !== "literal"`, the only forms lsc 0.6.6 narrows
@@ -402,7 +433,7 @@ export function codeProblems(ts, program, source, typeDecls = [], allowed = [], 
           const parent = outer.parent;
           const union = binding.type;
           const before = parent && (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) && parent.expression === outer && !writes(parent)
-            ? effectBefore(parent) : undefined;
+            ? blockerBefore(parent, binding.name.parent, binding.fn) : undefined;
           if (parent && (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) && parent.expression === outer && writes(parent)) {
             report(parent, fn, "mutated", { name: node.text, union: unionName(union) });
           } else if (before !== undefined) {
@@ -436,7 +467,7 @@ export function codeProblems(ts, program, source, typeDecls = [], allowed = [], 
         const type = declaredType(object);
         if (isUnion(type)) {
           const field = ts.isPropertyAccessExpression(node) ? node.name.text : (ts.isStringLiteral(node.argumentExpression) ? node.argumentExpression.text : undefined);
-          const before = writes(node) ? undefined : effectBefore(node);
+          const before = writes(node) ? undefined : blockerBefore(node, undefined, top);
           if (writes(node)) report(node, functionOf(ts, node) ?? top, "mutated", { name: object.getText(source), union: unionName(type) });
           else if (before !== undefined) report(node, functionOf(ts, node) ?? top, "after-call", { name: object.getText(source), ...field === undefined ? {} : { field }, union: unionName(type), detail: before });
           else if (field === undefined || !tags(type).has(field)) report(node, functionOf(ts, node) ?? top, "through-expression", { field: field ?? "a computed key", union: unionName(type), detail: object.getText(source) });
@@ -698,17 +729,16 @@ async function pipeline(version, file) {
   lean[`${leanBase}.def.lean`] = emitLeanFile(defFile);
   const program = project.getProgram().compilerObject;
   const pure = pureBuiltins(BUILTINS);
-  const builtins = Object.keys(BUILTINS);
-  return { ts: morph.ts, program, source: program.getSourceFile(source.getFilePath()), typed, decls: [...typesFile?.decls ?? [], ...defFile.decls], lean, pure, builtins };
+  return { ts: morph.ts, program, source: program.getSourceFile(source.getFilePath()), typed, decls: [...typesFile?.decls ?? [], ...defFile.decls], lean, pure };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [version, file] = process.argv.slice(2);
   try {
-    const { ts, program, source, typed, decls, lean, pure, builtins } = await pipeline(version, resolve(file));
+    const { ts, program, source, typed, decls, lean, pure } = await pipeline(version, resolve(file));
     const allowed = [];
     const functionEffects = new Map();
-    const problems = [...codeProblems(ts, program, source, typed.typeDecls ?? [], allowed, { pure, builtins }, functionEffects), ...clauseProblems(typed.functions ?? [], typed.typeDecls ?? [], allowed, functionEffects)];
+    const problems = [...codeProblems(ts, program, source, typed.typeDecls ?? [], allowed, { pure }, functionEffects), ...clauseProblems(typed.functions ?? [], typed.typeDecls ?? [], allowed, functionEffects)];
     problems.push(...leanProblems(decls, typed.typeDecls ?? [], allowed));
     console.log(JSON.stringify({ problems, lean }));
   } catch (error) {
