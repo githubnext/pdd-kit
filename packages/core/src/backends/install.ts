@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync } from "node:fs";
 import { access, lstat, mkdir, open as openFile, readFile, rename, rm, rmdir, stat, writeFile, type FileHandle } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
@@ -288,7 +288,7 @@ export async function pinnedToolHome(tool: PinnedTool, signal: AbortSignal): Pro
     // A staging folder stays while a process a command started may still write it, and when it can't be removed, as
     // one a dead install left: no install takes it for the tool, and the lock is given back all the same.
     if (tool.relocatable && target !== undefined && lock?.quiet) await rm(target, { recursive: true, force: true, maxRetries: 5 }).catch(() => undefined);
-    lock?.release();
+    await lock?.release();
     if (!installed) {
       for (const folder of made) if (!await removeEmptyFolder(folder)) break;
     }
@@ -384,7 +384,7 @@ async function installRecord(tool: PinnedTool): Promise<"none" | "unknown" | { o
 async function writeInstallRecord(tool: PinnedTool, owned: boolean, finished: boolean): Promise<void> {
   await mkdir(recordsFolder(tool), { recursive: true, mode: 0o700 });
   const next = `${installRecordPath(tool)}.${randomUUID()}`;
-  await writeFile(next, `${JSON.stringify({ tool: tool.tool, version: tool.version, owned, finished: finished ? new Date().toISOString() : null })}\n`);
+  await writeFile(next, `${JSON.stringify({ tool: tool.tool, version: tool.version, owned, finished: finished ? new Date().toISOString() : null })}\n`, { flag: "wx" });
   await replaceFile(next, installRecordPath(tool));
 }
 
@@ -441,7 +441,7 @@ type InstallLock = {
   /** Stops with ToolInstallStop when the lock file was removed or replaced since the lock was taken. */
   check(): void;
   /** Gives the lock back. */
-  release(): void;
+  release(): Promise<void>;
 };
 
 /**
@@ -498,6 +498,11 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
     const [opened, named] = [fstatSync(fd, { bigint: true }), lstatSync(file, { bigint: true, throwIfNoEntry: false })];
     return named !== undefined && named.isFile() && opened.dev === named.dev && opened.ino === named.ino;
   };
+  /** Windows: how the name of a job an install of the lock file `fd` names begins: that file's volume and file id. */
+  const jobPrefix = (fd: number) => {
+    const { dev, ino } = fstatSync(fd, { bigint: true });
+    return `Local\\pdd-kit-install-${dev.toString(16)}-${ino.toString(16)}-`;
+  };
   /**
    * Windows: the job of the install that holds the lock, or last held it while what its commands started could still
    * run, and that install's session, from `<version>.job` in `recordsFolder`: `<session> <job name>`. `"none"` when the
@@ -531,15 +536,15 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
   let fd = -1;
   try {
     for (;;) {
+      fd = await open(path);
       if (windows) {
         const recorded = await recordedJob();
-        if (typeof recorded === "object" && recorded.session === session && held?.name !== recorded.name) {
+        if (typeof recorded === "object" && recorded.session === session && recorded.name.startsWith(jobPrefix(fd)) && held?.name !== recorded.name) {
           closeHeld();
           const found = native.installJobFind(recorded.name);
           if (found !== null) held = { name: recorded.name, id: found };
         }
       }
-      fd = await open(path);
       if (native.installLockTry(fd) && atPath(fd, path)) break;
       closeSync(fd);
       fd = -1;
@@ -609,15 +614,21 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
       if (Date.now() >= until) return false;
     }
   };
+  /** Writes `text` as `file`, whole: into a new file beside it, renamed into place, so no link at its name is followed. */
+  const record = async (file: string, text: string) => {
+    const next = `${file}.${randomUUID()}`;
+    await writeFile(next, text, { flag: "wx" });
+    await replaceFile(next, file);
+  };
   /** Says, on stderr, what this install found of an earlier one. */
   const note = (text: string) => process.stderr.write(`${tool.tool} ${tool.version}: ${text}\n`);
   let quiet = false;
   // Every step runs, so the lock file is closed whatever failed before it; the first failure is thrown then.
-  const release = () => {
+  const release = async () => {
     let failure: { error: unknown } | undefined;
-    for (const step of [() => quiet || end(), () => job !== undefined && quiet && writeFileSync(jobRecord, ""), closeJob, closeHeld, () => writers >= 0 && closeSync(writers), () => closeSync(fd)]) {
+    for (const step of [() => quiet || end(), async () => job !== undefined && quiet && await record(jobRecord, ""), closeJob, closeHeld, () => writers >= 0 && closeSync(writers), () => closeSync(fd)]) {
       try {
-        step();
+        await step();
       } catch (error) {
         failure ??= { error };
       }
@@ -634,7 +645,9 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
       quiet = await settle(Number.POSITIVE_INFINITY, signal, 0) !== "running";
     } else {
       // The job an install that held the lock recorded, with what its commands started that may still run.
-      const recorded = await recordedJob();
+      // A record names a job of this lock file, or it is one no install of it wrote.
+      const read = await recordedJob();
+      const recorded = typeof read === "object" && !read.name.startsWith(jobPrefix(fd)) ? "unknown" : read;
       if (recorded === "unknown") {
         unknown = true;
       } else if (recorded !== "none" && recorded.session !== session && native.installSessionLive(recorded.session)) {
@@ -662,29 +675,26 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
         }
         if (quiet) {
           // The job of this install's own commands: a new one, of a name no other has.
-          const { dev, ino } = fstatSync(fd, { bigint: true });
-          const name = `Local\\pdd-kit-install-${dev.toString(16)}-${ino.toString(16)}-${randomBytes(8).toString("hex")}`;
+          const name = `${jobPrefix(fd)}${randomBytes(8).toString("hex")}`;
           job = { name, id: native.installJobOpen(name).id };
-          const next = `${jobRecord}.${randomUUID()}`;
-          await writeFile(next, `${session} ${name}\n`);
-          await replaceFile(next, jobRecord);
+          await record(jobRecord, `${session} ${name}\n`);
         }
       }
     }
   } catch (error) {
-    release();
+    await release();
     throw error;
   }
   if (unknown) {
-    release();
+    await release();
     throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed: ${jobRecord}, the record of the job an earlier install of it ran its commands in, can't be read or holds what no PDD Kit install writes, so this install can't tell whether what that install started still runs, and it stopped. Once nothing of it runs, remove that file, then run this again.`);
   }
   if (elsewhere !== undefined) {
-    release();
+    await release();
     throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed: an earlier install of it, in Windows session ${elsewhere}, stopped while processes it started could still run there, and an install in this session can't see them. Run this again in that session, or once that session has ended.`);
   }
   if (!quiet) {
-    release();
+    await release();
     throw new ToolInstallStop(tool.tool, tool.version, windows
       ? `${tool.tool} ${tool.version} isn't installed: a process an earlier install of it started still ran ${jobEndWaitMs / 1000} s after this one ended it, so this one stopped. Run this again once it has ended.`
       : `${tool.tool} ${tool.version} isn't installed: a process an earlier install of it started still runs and holds ${running}, and this one stopped waiting for it to end. Run this again once it has ended; \`lsof ${running}\` names it.`);
