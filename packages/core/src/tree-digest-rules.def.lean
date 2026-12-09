@@ -3,6 +3,7 @@
   Do not edit — re-run `lsc gen` to regenerate.
 -/
 import «tree-digest-rules.spec»
+import LemmaScript.JSString
 
 set_option velvet.semantics.termination "total"
 
@@ -12,19 +13,42 @@ method isHexDigit (c : String) returns (res : Bool)
     return Pure.isHexDigit c
 
 method hasNoLineBreakFrom (s : String) (k : Nat) returns (res : Bool)
-  ensures ensures_1: (res = Pure.hasNoLineBreakFrom s k : Prop)
   do
     return Pure.hasNoLineBreakFrom s k
 
 method isHexFrom (s : String) (k : Nat) returns (res : Bool)
-  ensures ensures_1: (res = Pure.isHexFrom s k : Prop)
   do
     return Pure.isHexFrom s k
 
 method isWritable (entry : TreeEntry) returns (res : Bool)
-  ensures ensures_1: (res = Pure.isWritable entry : Prop)
   do
     return Pure.isWritable entry
+
+method checkWritable (entry : TreeEntry) returns (res : Bool)
+  ensures ensures_1: (res = Pure.isWritable entry : Prop)
+  do
+    let mut lineFree : Bool := true
+    let mut i : Nat := 0
+    while i < (entry.path).length
+      invariant invariant_1: (i ≤ (entry.path).length : Prop)
+      invariant invariant_2: (Pure.hasNoLineBreakFrom entry.path 0 = (lineFree ∧ Pure.hasNoLineBreakFrom entry.path i) : Prop)
+      decreasing (entry.path).length - i
+    do
+      if JSString.slice entry.path i (i + 1) = "\n" then
+        lineFree := false
+      i := i + 1
+    let mut hex : Bool := true
+    let mut j : Nat := 0
+    while j < (entry.digest).length
+      invariant invariant_3: (j ≤ (entry.digest).length : Prop)
+      invariant invariant_4: (Pure.isHexFrom entry.digest 0 = (hex ∧ Pure.isHexFrom entry.digest j) : Prop)
+      decreasing (entry.digest).length - j
+    do
+      let _t0 ← isHexDigit (JSString.slice entry.digest j (j + 1))
+      if !(_t0) then
+        hex := false
+      j := j + 1
+    return lineFree && (if entry.isFile then (entry.digest).length = 64 && hex else entry.digest = "")
 
 method entryLine (entry : TreeEntry) returns (res : String)
   ensures ensures_1: (res = Pure.entryLine entry : Prop)
@@ -32,7 +56,6 @@ method entryLine (entry : TreeEntry) returns (res : String)
     return Pure.entryLine entry
 
 method linesFrom (entries : Array TreeEntry) (k : Nat) returns (res : String)
-  ensures ensures_1: (res = Pure.linesFrom entries k : Prop)
   do
     return Pure.linesFrom entries k
 
@@ -51,11 +74,11 @@ method treeText (entries : Array TreeEntry) returns (res : TreeText)
       invariant invariant_3: (text ++ Pure.linesFrom entries i = Pure.linesFrom entries 0 : Prop)
       decreasing entries.size - i
     do
-      let _t0 ← isWritable entries[i]!
-      if !(_t0) then
+      let _t1 ← checkWritable entries[i]!
+      if !(_t1) then
         ok := false
-      let _t1 ← entryLine entries[i]!
-      text := text ++ _t1
+      let _t2 ← entryLine entries[i]!
+      text := text ++ _t2
       i := i + 1
     if !(ok) then
       return { ok := false, text := "" }
@@ -75,37 +98,51 @@ method spotInOrder  returns (res : TreeText)
   ensures ensures_1: (res.ok : Prop)
   ensures ensures_2: (res.text = "not a file  ./b\nnot a file  ./a\n" : Prop)
   do
-    let _t2 ← treeText #[{ path := "./b", isFile := false, digest := "" }, { path := "./a", isFile := false, digest := "" }]
-    return _t2
+    let _t3 ← treeText #[{ path := "./b", isFile := false, digest := "" }, { path := "./a", isFile := false, digest := "" }]
+    return _t3
+
+method spotSameTextSameList (other : EntryList) returns (res : TreeText)
+  requires require_1: (∀ i : Nat, i < (other.entries).size → Pure.isWritable other.entries[i]! : Prop)
+  requires require_2: (Pure.linesFrom other.entries 0 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  ./a\nnot a file  ./b\n" : Prop)
+  ensures ensures_1: ((other.entries).size = 2 : Prop)
+  ensures ensures_2: ((other.entries[0]!).path = "./a" : Prop)
+  ensures ensures_3: ((other.entries[0]!).isFile : Prop)
+  ensures ensures_4: ((other.entries[0]!).digest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" : Prop)
+  ensures ensures_5: ((other.entries[1]!).path = "./b" : Prop)
+  ensures ensures_6: (¬((other.entries[1]!).isFile) : Prop)
+  ensures ensures_7: ((other.entries[1]!).digest = "" : Prop)
+  do
+    let _t4 ← treeText #[{ path := "./a", isFile := true, digest := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" }, { path := "./b", isFile := false, digest := "" }]
+    return _t4
 
 method spotFileAccepted  returns (res : TreeText)
   ensures ensures_1: (res.ok : Prop)
   ensures ensures_2: (res.text = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  ./a\n" : Prop)
   do
-    let _t3 ← treeText #[{ path := "./a", isFile := true, digest := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" }]
-    return _t3
+    let _t5 ← treeText #[{ path := "./a", isFile := true, digest := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" }]
+    return _t5
 
 method spotLineBreak  returns (res : TreeText)
   ensures ensures_1: (¬(res.ok) : Prop)
   ensures ensures_2: (res.text = "" : Prop)
   do
-    let _t4 ← treeText #[{ path := "./a\nnot a file  ./b", isFile := false, digest := "" }]
-    return _t4
+    let _t6 ← treeText #[{ path := "./a\nnot a file  ./b", isFile := false, digest := "" }]
+    return _t6
 
 method spotUpperHex  returns (res : TreeText)
   ensures ensures_1: (¬(res.ok) : Prop)
   do
-    let _t5 ← treeText #[{ path := "./a", isFile := true, digest := "A123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" }]
-    return _t5
+    let _t7 ← treeText #[{ path := "./a", isFile := true, digest := "A123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" }]
+    return _t7
 
 method spotShortDigest  returns (res : TreeText)
   ensures ensures_1: (¬(res.ok) : Prop)
   do
-    let _t6 ← treeText #[{ path := "./a", isFile := true, digest := "0123" }]
-    return _t6
+    let _t8 ← treeText #[{ path := "./a", isFile := true, digest := "0123" }]
+    return _t8
 
 method spotOtherWithDigest  returns (res : TreeText)
   ensures ensures_1: (¬(res.ok) : Prop)
   do
-    let _t7 ← treeText #[{ path := "./l", isFile := false, digest := "0" }]
-    return _t7
+    let _t9 ← treeText #[{ path := "./l", isFile := false, digest := "0" }]
+    return _t9

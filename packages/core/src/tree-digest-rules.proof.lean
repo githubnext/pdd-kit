@@ -17,6 +17,33 @@ prove_correct isHexFrom by
 prove_correct isWritable by
   velvet_vcgen [isWritable] with finish
 
+prove_correct checkWritable by
+  velvet_vcgen [checkWritable] with (expose_names; try finish)
+  · -- Both loops are done: each flag is its check from the start.
+    rw [noBreak_done entry.path i (by omega)] at invariant_2
+    rw [hex_done entry.digest j (by omega)] at invariant_4
+    have h1 : Pure.hasNoLineBreakFrom entry.path 0 = lineFree := by
+      cases hp : Pure.hasNoLineBreakFrom entry.path 0 <;> cases lineFree <;> simp_all
+    have h2 : Pure.isHexFrom entry.digest 0 = hex := by
+      cases hp : Pure.isHexFrom entry.digest 0 <;> cases hex <;> simp_all
+    unfold Pure.isWritable
+    rw [h1, h2]
+    cases entry.isFile <;> simp
+  · -- Not a hex digit: the check from the start is refused.
+    have hd : Pure.isHexDigit (JSString.slice entry.digest (↑j) (↑j + 1)) = false := by
+      rw [← ensures_1]; simpa using if_cond
+    rw [invariant_4, hex_at _ _ h_loop hd]
+    simp
+  · -- A hex digit: the check goes on.
+    have hd : Pure.isHexDigit (JSString.slice entry.digest (↑j) (↑j + 1)) = true := by
+      rw [← ensures_1]; simpa using if_cond
+    rw [invariant_4, hex_skip _ _ h_loop hd]
+  · -- A line break: the check from the start is refused.
+    rw [invariant_2, noBreak_at _ _ h_loop if_cond]
+    simp
+  · -- Any other character: the check goes on.
+    rw [invariant_2, noBreak_skip _ _ h_loop if_cond]
+
 prove_correct entryLine by
   velvet_vcgen [entryLine] with finish
 
@@ -108,3 +135,15 @@ prove_correct spotOtherWithDigest by
     revert this
     simp only [isWritable_eq]
     decide
+
+prove_correct spotSameTextSameList by
+  velvet_vcgen [spotSameTextSameList] with (expose_names; try finish)
+  all_goals
+    -- The list given is accepted, so any accepted list with its text is it, entry by entry.
+    have hok : a.ok = true := ensures_1.mpr (by simp only [isWritable_eq]; decide)
+    obtain ⟨hsize, hfields⟩ := ensures_4 hok other require_1 (by
+      rw [require_2, ensures_2 hok, Pure.linesFrom.eq_1, Pure.linesFrom.eq_1, Pure.linesFrom.eq_1]
+      decide)
+    have h0 := hfields 0 (by decide)
+    have h1 := hfields 1 (by decide)
+    simp_all

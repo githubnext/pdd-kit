@@ -31,9 +31,13 @@ if (asScript) {
 await import("../register-typescript.mjs");
 const { treeText } = await import("../src/tree-digest-rules.ts");
 
-const utf8 = new TextDecoder("utf-8", { fatal: true });
+// ignoreBOM keeps a name's leading U+FEFF, which the decoder would otherwise drop, reading the name as another one.
+const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
-/** A file name as the text it is, refusing one that isn't UTF-8: Node would read it as U+FFFD, the name of another file. */
+/**
+ * A file name as the text it is, refusing one that isn't UTF-8: Node would read it as U+FFFD, the name of another file.
+ * On Windows, Node gives a name that isn't well-formed UTF-16 as WTF-8, which isn't UTF-8 either, so it is refused too.
+ */
 const nameOf = (bytes, folder) => {
 	try {
 		return utf8.decode(bytes);
@@ -43,12 +47,13 @@ const nameOf = (bytes, folder) => {
 };
 
 /**
- * One SHA-256 over a folder's files: a `<sha256>  ./<path>` line for each, in bytewise path order, what
- * `find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum` writes on Linux, and a
- * `not a file  ./<path>` line for any other entry but a folder. It is computed here rather than with sha256sum, whose
- * lines on Windows' Git Bash read `<sha256> *./<path>`, so the folder hashes the same everywhere. A folder with a name
- * that isn't UTF-8, or that holds a line break, is refused: its lines could read as another folder's
- * (src/tree-digest-rules.ts decides the text).
+ * One SHA-256 over a folder's files: a `<sha256>  ./<path>` line for each regular file and a `not a file  ./<path>` line
+ * for any other entry but a folder, in bytewise path order (src/tree-digest-rules.ts decides the text). A folder with a
+ * name that isn't UTF-8, or that holds a line break, is refused, since its lines could read as another folder's. It is
+ * computed here rather than with sha256sum, whose lines on Windows' Git Bash read `<sha256> *./<path>`, so the folder
+ * hashes the same everywhere. For a folder of only folders and regular files, with no backslash or carriage return in
+ * a name, it is what `find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum` writes on Linux:
+ * sha256sum escapes a name with a backslash, and some versions one with a carriage return, and find leaves out the rest.
  *
  *   node sha256-tree.mjs <folder>
  */
@@ -70,7 +75,6 @@ export async function sha256Tree(folder) {
 	}
 	return createHash("sha256").update(tree.text).digest("hex");
 }
-
 
 if (asScript) {
 	if (!process.argv[2]) {

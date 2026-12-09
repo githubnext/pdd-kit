@@ -8,6 +8,7 @@ import {
   spotLineBreak,
   spotOtherLine,
   spotOtherWithDigest,
+  spotSameTextSameList,
   spotShortDigest,
   spotUpperHex,
   type TreeText,
@@ -65,3 +66,8 @@ test("spotLineBreak", () => assert.deepEqual(spotLineBreak(), { ok: false, text:
 test("spotUpperHex", () => assert.equal(spotUpperHex().ok, false));
 test("spotShortDigest", () => assert.equal(spotShortDigest().ok, false));
 test("spotOtherWithDigest", () => assert.equal(spotOtherWithDigest().ok, false));
+test("spotSameTextSameList", () =>
+  assert.deepEqual(
+    spotSameTextSameList({ entries: [{ path: "./a", isFile: true, digest: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" }, { path: "./b", isFile: false, digest: "" }] }),
+    { ok: true, text: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  ./a\nnot a file  ./b\n" },
+  ));

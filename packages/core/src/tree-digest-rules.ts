@@ -27,7 +27,7 @@ export interface TreeText {
 /** Whether `c` is one lowercase hex digit. */
 //@ pure
 export function isHexDigit(c: string): boolean {
-  // Note: a call is the rule itself, which isHexFrom relies on.
+  // Note: a call is the rule itself, which checkWritable relies on.
   //@ ensures \result === isHexDigit(c)
   return c.length === 1 && (c >= "0" && c <= "9" || c >= "a" && c <= "f");
 }
@@ -37,8 +37,6 @@ export function isHexDigit(c: string): boolean {
 export function hasNoLineBreakFrom(s: string, k: number): boolean {
   //@ type k nat
   //@ decreases s.length - k
-  // Note: a call is the rule itself, which isWritable relies on.
-  //@ ensures \result === hasNoLineBreakFrom(s, k)
   if (k >= s.length) return true;
   if (s.slice(k, k + 1) === "\n") return false;
   return hasNoLineBreakFrom(s, k + 1);
@@ -49,8 +47,6 @@ export function hasNoLineBreakFrom(s: string, k: number): boolean {
 export function isHexFrom(s: string, k: number): boolean {
   //@ type k nat
   //@ decreases s.length - k
-  // Note: a call is the rule itself, which isWritable relies on.
-  //@ ensures \result === isHexFrom(s, k)
   if (k >= s.length) return true;
   if (!isHexDigit(s.slice(k, k + 1))) return false;
   return isHexFrom(s, k + 1);
@@ -62,9 +58,37 @@ export function isHexFrom(s: string, k: number): boolean {
  */
 //@ pure
 export function isWritable(entry: TreeEntry): boolean {
+  return hasNoLineBreakFrom(entry.path, 0) && (entry.isFile ? entry.digest.length === 64 && isHexFrom(entry.digest, 0) : entry.digest === "");
+}
+
+/**
+ * Whether `entry` can be written into the text so that it reads back as itself, as isWritable says, checked with loops
+ * rather than isWritable's recursion, so a long path never deepens the stack.
+ */
+export function checkWritable(entry: TreeEntry): boolean {
+  //@ type i nat
+  //@ type j nat
   // Note: a call is the rule itself, which treeText relies on.
   //@ ensures \result === isWritable(entry)
-  return hasNoLineBreakFrom(entry.path, 0) && (entry.isFile ? entry.digest.length === 64 && isHexFrom(entry.digest, 0) : entry.digest === "");
+  let lineFree = true;
+  let i = 0;
+  while (i < entry.path.length) {
+    //@ invariant i <= entry.path.length
+    //@ invariant hasNoLineBreakFrom(entry.path, 0) === (lineFree && hasNoLineBreakFrom(entry.path, i))
+    //@ decreases entry.path.length - i
+    if (entry.path.slice(i, i + 1) === "\n") lineFree = false;
+    i = i + 1;
+  }
+  let hex = true;
+  let j = 0;
+  while (j < entry.digest.length) {
+    //@ invariant j <= entry.digest.length
+    //@ invariant isHexFrom(entry.digest, 0) === (hex && isHexFrom(entry.digest, j))
+    //@ decreases entry.digest.length - j
+    if (!isHexDigit(entry.digest.slice(j, j + 1))) hex = false;
+    j = j + 1;
+  }
+  return lineFree && (entry.isFile ? entry.digest.length === 64 && hex : entry.digest === "");
 }
 
 /** The line `entry` adds to the text: its SHA-256, or `not a file`, then two spaces, its path and a line break. */
@@ -80,8 +104,6 @@ export function entryLine(entry: TreeEntry): string {
 export function linesFrom(entries: TreeEntry[], k: number): string {
   //@ type k nat
   //@ decreases entries.length - k
-  // Note: a call is the text itself.
-  //@ ensures \result === linesFrom(entries, k)
   if (k >= entries.length) return "";
   return entryLine(entries[k]!) + linesFrom(entries, k + 1);
 }
@@ -107,7 +129,7 @@ export function treeText(entries: TreeEntry[]): TreeText {
     //@ invariant ok <==> forall(k: nat, k < i ==> isWritable(entries[k]))
     //@ invariant text + linesFrom(entries, i) === linesFrom(entries, 0)
     //@ decreases entries.length - i
-    if (!isWritable(entries[i]!)) ok = false;
+    if (!checkWritable(entries[i]!)) ok = false;
     text = text + entryLine(entries[i]!);
     i = i + 1;
   }
@@ -135,6 +157,14 @@ export function spotOtherLine(): string {
 //@ ensures \result.ok && \result.text === "not a file  ./b\nnot a file  ./a\n"
 export function spotInOrder(): TreeText {
   return treeText([{ path: "./b", isFile: false, digest: "" }, { path: "./a", isFile: false, digest: "" }]);
+}
+
+// pdd_spot: a list the tree text accepts, whose text is a file ./a's line and then ./b's, not a file, is that list.
+//@ requires forall(i: nat, i < other.entries.length ==> isWritable(other.entries[i]))
+//@ requires linesFrom(other.entries, 0) === "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  ./a\nnot a file  ./b\n"
+//@ ensures other.entries.length === 2 && other.entries[0].path === "./a" && other.entries[0].isFile && other.entries[0].digest === "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" && other.entries[1].path === "./b" && !other.entries[1].isFile && other.entries[1].digest === ""
+export function spotSameTextSameList(other: EntryList): TreeText {
+  return treeText([{ path: "./a", isFile: true, digest: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" }, { path: "./b", isFile: false, digest: "" }]);
 }
 
 // pdd_spot: a file whose SHA-256 is 64 lowercase hex digits is written as its line.

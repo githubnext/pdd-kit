@@ -176,6 +176,38 @@ theorem isWritable_eq (e : TreeEntry) :
     · simpa [hf] using hother hf
     · simpa [hf] using hfile hf
 
+/-- A line break at `k` ends the check there, refused. -/
+theorem noBreak_at (s : String) (k : Nat) (h : k < s.length) (hb : JSString.slice s (↑k) (↑k + 1) = "\n") :
+    Pure.hasNoLineBreakFrom s k = false := by
+  rw [Pure.hasNoLineBreakFrom.eq_1]
+  simp [show ¬ k ≥ s.length by omega, hb]
+
+/-- Any other character at `k` leaves the check to the rest. -/
+theorem noBreak_skip (s : String) (k : Nat) (h : k < s.length) (hb : ¬ JSString.slice s (↑k) (↑k + 1) = "\n") :
+    Pure.hasNoLineBreakFrom s k = Pure.hasNoLineBreakFrom s (k + 1) := by
+  rw [Pure.hasNoLineBreakFrom.eq_1]
+  simp [show ¬ k ≥ s.length by omega, hb]
+
+theorem noBreak_done (s : String) (k : Nat) (h : s.length ≤ k) : Pure.hasNoLineBreakFrom s k = true := by
+  rw [Pure.hasNoLineBreakFrom.eq_1]
+  simp [show k ≥ s.length by omega]
+
+/-- A character at `k` that isn't a hex digit ends the check there, refused. -/
+theorem hex_at (s : String) (k : Nat) (h : k < s.length) (hb : Pure.isHexDigit (JSString.slice s (↑k) (↑k + 1)) = false) :
+    Pure.isHexFrom s k = false := by
+  rw [Pure.isHexFrom.eq_1]
+  simp [show ¬ k ≥ s.length by omega, hb]
+
+/-- A hex digit at `k` leaves the check to the rest. -/
+theorem hex_skip (s : String) (k : Nat) (h : k < s.length) (hb : Pure.isHexDigit (JSString.slice s (↑k) (↑k + 1)) = true) :
+    Pure.isHexFrom s k = Pure.isHexFrom s (k + 1) := by
+  rw [Pure.isHexFrom.eq_1]
+  simp [show ¬ k ≥ s.length by omega, hb]
+
+theorem hex_done (s : String) (k : Nat) (h : s.length ≤ k) : Pure.isHexFrom s k = true := by
+  rw [Pure.isHexFrom.eq_1]
+  simp [show k ≥ s.length by omega]
+
 /-- Two lines end at their first line break, so equal text splits into equal lines and equal rests. -/
 theorem split_newline : ∀ (x y r s : List Char), '\n' ∉ x → '\n' ∉ y →
     x ++ '\n' :: r = y ++ '\n' :: s → x = y ∧ r = s
