@@ -12,7 +12,7 @@ import { bundleEmitted, emittedTrustGateBody } from "../scripts/trust-gate.ts";
 import { lscTypeScript, lemmascriptTrust, type Run } from "../src/backends/lemmascript/trust.ts";
 import { lscPin } from "../src/backends/lemmascript/lsc.ts";
 import { toolsHome } from "../src/backends/install.ts";
-import { machOSymbols, posixSymbols, symbolTarget } from "../src/backends/pulse-c/build.ts";
+import { machOSymbols, openedFiles, posixSymbols, symbolTarget } from "../src/backends/pulse-c/build.ts";
 import { palTrust } from "../src/backends/pulse-c/trust.ts";
 import { palcsTrust } from "../src/backends/pulse-csharp/trust.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
@@ -523,10 +523,72 @@ test("pulse-c: a Mach-O object's symbols are read through nm -m's labels as the 
   assert.deepEqual(read("0000000000000000 (__TEXT,__text) external __f\n0000000000000044 (__TEXT,__text) external other_pay\n0000000000000000 (__TEXT,__text) non-external ltmp0"), [{ name: "_f", type: "T" }]);
   assert.deepEqual(posixSymbols("f T 0 0\n_g T 8 0\n", ""), [{ name: "f", type: "T" }, { name: "_g", type: "T" }]);
   assert.deepEqual(posixSymbols("_f T 0 0\ng T 8 0\n__h W 4 0\n", "_"), [{ name: "f", type: "T" }, { name: "_h", type: "W" }]);
-  // The compiler says what it does: Apple's clang defines __MACH__ and a _ prefix, ELF's compilers an empty one.
-  assert.deepEqual(symbolTarget("#define __MACH__ 1\n#define __USER_LABEL_PREFIX__ _\n"), { prefix: "_", machO: true });
-  assert.deepEqual(symbolTarget("#define __ELF__ 1\n#define __USER_LABEL_PREFIX__ \n"), { prefix: "", machO: false });
-  assert.match(String(symbolTarget("#define __ELF__ 1\n")), /defines no __USER_LABEL_PREFIX__/);
+  // The object's own bytes say how it names C functions, whatever the repository's macros or flags say.
+  const header = (...bytes: number[]) => Uint8Array.from(bytes);
+  assert.deepEqual(symbolTarget(header(0x7f, 0x45, 0x4c, 0x46, 2, 1)), { prefix: "", machO: false }, "ELF");
+  assert.deepEqual(symbolTarget(header(0xcf, 0xfa, 0xed, 0xfe, 12, 0)), { prefix: "_", machO: true }, "64-bit Mach-O");
+  assert.deepEqual(symbolTarget(header(0xce, 0xfa, 0xed, 0xfe, 7, 0)), { prefix: "_", machO: true }, "32-bit Mach-O");
+  assert.deepEqual(symbolTarget(header(0x64, 0x86, 3, 0)), { prefix: "", machO: false }, "x86-64 COFF");
+  assert.deepEqual(symbolTarget(header(0x64, 0xaa, 3, 0)), { prefix: "", machO: false }, "ARM64 COFF");
+  assert.deepEqual(symbolTarget(header(0x4c, 0x01, 3, 0)), { prefix: "_", machO: false }, "i386 COFF");
+  for (const [what, bytes] of [["a universal Mach-O", header(0xca, 0xfe, 0xba, 0xbe)], ["LLVM bitcode", header(0x42, 0x43, 0xc0, 0xde)], ["nothing", header()]] as const) {
+    assert.match(String(symbolTarget(bytes)), /a format pdd-kit doesn't read/, what);
+  }
+});
+
+test("pulse-c: the files a compiler opened are the first rule's prerequisites, not the empty rules -MP adds for each header", () => {
+  const dependencies = "a.o: a.c pal.h \\\n  inc/b.h\n\npal.h:\n\ninc/b.h:\n";
+  assert.deepEqual(openedFiles(dependencies, "/repo"), ["/repo/a.c", "/repo/pal.h", "/repo/inc/b.h"].map(path => join(path)));
+});
+
+test("pulse-c: a build with -MP, whose dependency files name an empty rule for each header, compares and links as any other", async t => {
+  const root = await project(t, { "pal.h": testPalHeader, "inc.h": "#include <stdint.h>\n", "a.c": "#include \"pal.h\"\n#include \"inc.h\"\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n" });
+  await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "a.c", line: 3, end: [3, 70] }]);
+  const saved = process.env.CFLAGS;
+  t.after(() => { if (saved === undefined) delete process.env.CFLAGS; else process.env.CFLAGS = saved; });
+  process.env.CFLAGS = "-MD -MP";
+  const result = await palTrust({ runs: [{ files: [join(root, "a.c")], specs: [], out: join(root, "out") }], root });
+  assert.doesNotMatch(result.text, /^DRIFT/m, result.text);
+  assert.match(result.text, /^linked {5}pay {2}a\.o holds T pay/m, result.text);
+});
+
+test("pulse-c: the gate writes no dependency file into the repository, even where the build's own flags name one there", async t => {
+  const root = await project(t, {
+    "pal.h": testPalHeader,
+    "a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n",
+    // A file the build can't compile, whose C the gate then preprocesses to see whether it names pay.
+    "b.c": "int broken(void) { return }\n",
+  });
+  await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "a.c", line: 3, end: [3, 70] }]);
+  const saved = process.env.CFLAGS;
+  t.after(() => { if (saved === undefined) delete process.env.CFLAGS; else process.env.CFLAGS = saved; });
+  process.env.CFLAGS = `-MD -MF ${join(root, "deps", "build.d")}`;
+  await mkdir(join(root, "deps"));
+  const result = await palTrust({ runs: [{ files: [join(root, "a.c")], specs: [], out: join(root, "out") }], root });
+  assert.match(result.text, /^linked {5}pay {2}a\.o holds T pay/m, result.text);
+  assert.deepEqual(await readdir(join(root, "deps")), [], "nothing in the folder the build's -MF names");
+  assert.deepEqual((await readdir(root)).filter(name => name.endsWith(".d")), [], "nothing beside the sources");
+});
+
+test("pulse-c: another C file the build compiles but whose object's symbols can't be read refuses the link, even when its C never spells the function's name", { skip: process.platform === "win32" ? "the stand-in nm is a script with a #! line" : false }, async t => {
+  const root = await project(t, {
+    "pal.h": testPalHeader,
+    "a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n",
+    // b.c's C names no pay, yet an asm label could make its object define it; its object can't be read here.
+    "b.c": "int unreadable_marker(void) { return 1; }\n",
+  });
+  await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "a.c", line: 3, end: [3, 70] }]);
+  const bin = join(root, "stand-in");
+  await mkdir(bin);
+  const nm = join(bin, "nm");
+  await writeFile(nm, `#!${process.execPath}\nconst { spawnSync } = require("node:child_process");\nconst ran = spawnSync("nm", process.argv.slice(2), { encoding: "utf8" });\nif (ran.stdout.includes("unreadable_marker")) { process.stderr.write("nm: this object can't be read\\n"); process.exit(3); }\nprocess.stdout.write(ran.stdout); process.exit(ran.status ?? 1);\n`, { mode: 0o755 });
+  await writeFile(join(bin, "package.json"), "{}\n");
+  const saved = process.env.NM;
+  t.after(() => { if (saved === undefined) delete process.env.NM; else process.env.NM = saved; });
+  process.env.NM = nm;
+  const result = await palTrust({ runs: [{ files: [join(root, "a.c")], specs: [], out: join(root, "out") }], root });
+  assert.match(result.text, /^LINK {7}pay {2}PAL proved its body in a\.c, which the link must bind, but b\.o can't be read \(nm -[Pm] exits 3 .*\), so whether it defines pay can't be told$/m, result.text);
+  assert.equal(result.ok, false);
 });
 
 test("pulse-c: the repository's root reached through a symbolic link still reads each file a compiler opened as the repository's, so a #line directive in one is refused", async t => {

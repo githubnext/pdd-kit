@@ -160,8 +160,9 @@ export function buildCommand(database: DatabaseCommand | undefined, includes: re
  * from `cwd`, Make's escapes undone. A `#line` directive or line marker renames lines, never what the compiler opened.
  */
 export function openedFiles(dependencies: string, cwd: string): string[] {
-  const joined = dependencies.replace(/\\\r?\n/g, " ");
-  const rule = joined.slice(joined.search(/(?<!\\):(?:\s|$)/) + 1);
+  // The first rule alone: -MP adds an empty rule for each header after it ("header.h:"), which names no prerequisite.
+  const first = dependencies.replace(/\\\r?\n/g, " ").split(/\r?\n/).find(line => /(?<!\\):(?:\s|$)/.test(line)) ?? "";
+  const rule = first.slice(first.search(/(?<!\\):(?:\s|$)/) + 1);
   const files: string[] = [];
   for (const word of rule.match(/(?:\\.|[^\s\\])+/g) ?? []) files.push(resolve(cwd, word.replace(/\$\$/g, "$").replace(/\\(.)/g, "$1")));
   return files;
@@ -177,16 +178,21 @@ export const errorTail = (ran: Ran) => (ran.stderr || ran.stdout).trim().split("
 export type ObjectSymbol = { name: string; type: string };
 
 /**
- * How the build's compiler names a C function in its objects, by its own predefined macros: the prefix it puts on every
- * C name (`__USER_LABEL_PREFIX__`, `_` on Apple targets and empty on ELF), and whether it writes Mach-O (`__MACH__`).
+ * How an object names a C function, by its own format: the prefix every C name has (`_` on Mach-O and on 32-bit
+ * Windows), and whether it is Mach-O, whose `nm -P` can't tell a weak definition from a strong one. It is read from the
+ * object's own bytes, so no macro or flag of the repository's can change it.
  */
 export type SymbolTarget = { prefix: string; machO: boolean };
 
-/** The build's compiler's own answer to `-dM -E` on the file it compiles, read as a `SymbolTarget`; or why it can't be. */
-export function symbolTarget(macros: string): SymbolTarget | string {
-  const prefix = /^#define __USER_LABEL_PREFIX__(?:[ \t](.*))?$/m.exec(macros);
-  if (prefix === null) return "the build's compiler defines no __USER_LABEL_PREFIX__, so how it names a C function in its objects can't be told";
-  return { prefix: (prefix[1] ?? "").trim(), machO: /^#define __MACH__\b/m.test(macros) };
+/** The `SymbolTarget` of an object, from its first bytes: ELF, Mach-O (32 or 64-bit, one architecture) or COFF; or why it can't be told. */
+export function symbolTarget(header: Uint8Array): SymbolTarget | string {
+  const bytes = (...expected: number[]) => expected.every((byte, at) => header[at] === byte);
+  if (bytes(0x7f, 0x45, 0x4c, 0x46)) return { prefix: "", machO: false };
+  if (bytes(0xcf, 0xfa, 0xed, 0xfe) || bytes(0xce, 0xfa, 0xed, 0xfe)) return { prefix: "_", machO: true };
+  // COFF, by its machine: x86-64 and ARM64 name C functions as written, i386 with a leading _.
+  if (bytes(0x64, 0x86) || bytes(0x64, 0xaa)) return { prefix: "", machO: false };
+  if (bytes(0x4c, 0x01)) return { prefix: "_", machO: false };
+  return `the object is in a format pdd-kit doesn't read (it starts ${[...header.slice(0, 4)].map(byte => byte.toString(16).padStart(2, "0")).join(" ")}), so how it names a C function can't be told`;
 }
 
 /** A symbol's C name: the compiler's prefix taken off once; one without the prefix names no C function. */
@@ -249,39 +255,45 @@ export function machOSymbols(listing: string, prefix: string): ObjectSymbol[] | 
 }
 
 /**
- * The symbols of the object the build's compiler makes of `file`, by C name and `nm -P` class, compiled with the build's
- * own command into a temporary folder; or why they can't be read. The compiler says how it names C functions; a Mach-O
- * object is read with `nm -m`, any other with `nm -P`.
+ * Why an object's symbols can't be read: the build's compiler couldn't make it (`compiled` false), or it made one whose
+ * format or `nm` output pdd-kit can't read (`compiled` true), which tells nothing of what the object defines.
  */
-export async function objectSymbols(command: (mode: readonly string[]) => FileCommand): Promise<ObjectSymbol[] | string> {
+export type ObjectProblem = { reason: string; compiled: boolean };
+
+/**
+ * The symbols of the object the build's compiler makes of `file`, by C name and `nm -P` class, compiled with the build's
+ * own command into a temporary folder; or why they can't be read. The object's own format says how it names C
+ * functions; a Mach-O object is read with `nm -m`, any other with `nm -P`.
+ */
+export async function objectSymbols(command: (mode: readonly string[]) => FileCommand): Promise<ObjectSymbol[] | ObjectProblem> {
   const dir = await mkdtemp(join(tmpdir(), "pdd-kit-object-"));
   try {
     const object = join(dir, "object.o");
-    const compile = command(["-c", "-o", object]);
+    // The dependency file a -MD or -MF of the build's own would write goes here too, never into the repository.
+    const compile = command(["-MD", "-MF", join(dir, "object.d"), "-c", "-o", object]);
     const compiled = await runCommand(compile.argv, compile.cwd);
-    if (compiled.code !== 0) return `${showCommand(compile.argv)} exits ${compiled.code ?? "without starting"}: ${errorTail(compiled)}`;
-    const ask = command(["-dM", "-E"]);
-    const macros = await runCommand(ask.argv, ask.cwd);
-    if (macros.code !== 0) return `${showCommand(ask.argv)} exits ${macros.code ?? "without starting"}, so how the build's compiler names a C function can't be told: ${errorTail(macros)}`;
-    const target = symbolTarget(macros.stdout);
-    if (typeof target === "string") return target;
+    if (compiled.code !== 0) return { reason: `${showCommand(compile.argv)} exits ${compiled.code ?? "without starting"}: ${errorTail(compiled)}`, compiled: false };
+    const target = await readFile(object).then(symbolTarget, (error: Error) => `${showCommand(compile.argv)} wrote no object pdd-kit can read: ${error.message}`);
+    if (typeof target === "string") return { reason: target, compiled: true };
     const nm = process.env.NM || "nm";
     const format = target.machO ? "-m" : "-P";
     const listed = await runCommand([nm, format, object], dir);
-    if (listed.code !== 0) return `nm ${format} exits ${listed.code ?? "without starting"} on what ${showCommand(compile.argv)} compiles: ${errorTail(listed)}`;
-    return target.machO ? machOSymbols(listed.stdout, target.prefix) : posixSymbols(listed.stdout, target.prefix);
+    if (listed.code !== 0) return { reason: `nm ${format} exits ${listed.code ?? "without starting"} on what ${showCommand(compile.argv)} compiles: ${errorTail(listed)}`, compiled: true };
+    const symbols = target.machO ? machOSymbols(listed.stdout, target.prefix) : posixSymbols(listed.stdout, target.prefix);
+    return typeof symbols === "string" ? { reason: symbols, compiled: true } : symbols;
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 }
 
-/** A preprocessor's `-E` output of a probe, `source` in a temporary folder, run by the command `command` makes for it. */
-export async function preprocessProbe(source: string, command: (file: string) => FileCommand): Promise<Ran> {
+/** A preprocessor's `-E` output of a probe, `source` in a temporary folder, run by the command `command` makes for it and the dependency file it may write. */
+export async function preprocessProbe(source: string, command: (file: string, dependencies: string) => FileCommand): Promise<Ran> {
   const dir = await mkdtemp(join(tmpdir(), "pdd-kit-probe-"));
   try {
     const probe = join(dir, "pdd_kit_probe.c");
     await writeFile(probe, source);
-    const run = command(probe);
+    // A dependency file the command's flags ask for (-MD, -MF) goes here, never where the build's own -MF names.
+    const run = command(probe, join(dir, "pdd_kit_probe.d"));
     return await runCommand(run.argv, run.cwd);
   } finally {
     await rm(dir, { recursive: true, force: true });

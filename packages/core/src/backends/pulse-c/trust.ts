@@ -54,7 +54,7 @@ import { escapeReport, readFStarMessages, scanFStarSource, tacticAdmit } from ".
 import { matchTrusted, readSourceText, verdict, type Site, type SourceText } from "../trust-kit/sites.ts";
 import {
   buildCommand, databaseCommand, errorTail, objectSymbols, openedFiles, palArgvFile, palPreprocessor, preprocessProbe, readPalCommand, runCommand, showCommand,
-  type DatabaseCommand, type FileCommand, type ObjectSymbol, type PalCommand,
+  type DatabaseCommand, type FileCommand, type ObjectProblem, type ObjectSymbol, type PalCommand,
 } from "./build.ts";
 import {
   assertExpansion, assertProbeSource, differences, lineDirectives, palAnnotations, preprocessedTokens, shown, topLevelDeclarations, withBuildAssert,
@@ -163,7 +163,7 @@ type Reading = {
 };
 
 /** The C standard a preprocessor command reads, as its `__STDC_VERSION__`. */
-async function standard(command: (file: string) => FileCommand): Promise<string> {
+async function standard(command: (file: string, dependencies: string) => FileCommand): Promise<string> {
   const probe = await preprocessProbe("pdd_kit_standard __STDC_VERSION__\n", command);
   const tokens = preprocessedTokens(probe.stdout);
   const at = tokens.findIndex(token => token.text === "pdd_kit_standard");
@@ -223,13 +223,13 @@ async function readBoth(file: string, command: PalCommand, cwd: string, expansio
   if (opened.pal === undefined || opened.build === undefined) return "a preprocessor wrote no dependency file, so the files it opened can't be read";
   const key = JSON.stringify(buildCommand(database, includes, "", ["-E"], cwd));
   if (!expansions.has(key)) {
-    const probe = await preprocessProbe(assertProbeSource, probeFile => buildCommand(database, includes, probeFile, ["-E"], cwd));
+    const probe = await preprocessProbe(assertProbeSource, (probeFile, dependencies) => buildCommand(database, includes, probeFile, ["-E", "-MD", "-MF", dependencies], cwd));
     expansions.set(key, probe.code === 0 ? assertExpansion(probe.stdout) : undefined);
   }
   const tokens = located(preprocessedTokens(palOutput.stdout), pal.cwd);
   const standards = {
-    pal: await standard(probeFile => palPreprocessor(command, database, probeFile, cwd)),
-    build: await standard(probeFile => buildCommand(database, includes, probeFile, ["-E"], cwd)),
+    pal: await standard((probeFile, dependencies) => palPreprocessor(command, database, probeFile, cwd, ["-MD", "-MF", dependencies])),
+    build: await standard((probeFile, dependencies) => buildCommand(database, includes, probeFile, ["-E", "-MD", "-MF", dependencies], cwd)),
   };
   return {
     standards,
@@ -339,14 +339,23 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
     return palHeaders.get(file)!;
   };
   const databases = new Map<string, Promise<DatabaseCommand | undefined | string>>();
-  const symbols = new Map<string, Promise<ObjectSymbol[] | string>>();
-  /** The symbols of the object the build compiles of `file`, once each. */
-  const symbolsOf = (file: string): Promise<ObjectSymbol[] | string> => {
+  /** The build's preprocessor on `file`, its dependency file, if its flags ask for one, kept out of the repository. */
+  const preprocessed = async (database: DatabaseCommand | undefined, file: string) => {
+    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-preprocessed-"));
+    try {
+      return await runCommand(buildCommand(database, [...includes], file, ["-E", "-MD", "-MF", join(dir, "deps.d")], cwd).argv, cwd);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  };
+  const symbols = new Map<string, Promise<ObjectSymbol[] | ObjectProblem>>();
+  /** The symbols of the object the build compiles of `file`, once each; a file with no build command is one it can't compile. */
+  const symbolsOf = (file: string): Promise<ObjectSymbol[] | ObjectProblem> => {
     if (!symbols.has(file)) {
       symbols.set(file, (async () => {
         if (!databases.has(file)) databases.set(file, databaseCommand(file));
         const database = await databases.get(file)!;
-        return typeof database === "string" ? database : objectSymbols(mode => buildCommand(database, [...includes], file, mode, cwd));
+        return typeof database === "string" ? { reason: database, compiled: false } : objectSymbols(mode => buildCommand(database, [...includes], file, mode, cwd));
       })());
     }
     return symbols.get(file)!;
@@ -591,15 +600,16 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
     let mine: string[] = [];
     for (const file of [...new Set([...repository, link.binder].filter(entry => entry.endsWith(".c")))]) {
       const found = await symbolsOf(file);
-      if (typeof found === "string") {
-        if (file === link.binder) {
-          unread.push(`${object(file)} can't be read (${found})`);
+      if (!Array.isArray(found)) {
+        // An object the build made but whose symbols can't be read may define anything, an asm label naming any symbol.
+        if (file === link.binder || found.compiled) {
+          unread.push(`${object(file)} can't be read (${found.reason})${file === link.binder ? "" : `, so whether it defines ${link.name} can't be told`}`);
           continue;
         }
         // A file that doesn't compile can't define the function if its preprocessed C never names it.
         const database = await (databases.get(file) ?? databaseCommand(file));
-        const named = typeof database === "string" ? undefined : await runCommand(buildCommand(database, [...includes], file, ["-E"], cwd).argv, cwd);
-        if (named?.code !== 0 || preprocessedTokens(named.stdout).some(token => token.text === link.name)) unread.push(`${show(file)} doesn't compile with the build's command, so whether it defines ${link.name} can't be read (${found})`);
+        const named = typeof database === "string" ? undefined : await preprocessed(database, file);
+        if (named?.code !== 0 || preprocessedTokens(named.stdout).some(token => token.text === link.name)) unread.push(`${show(file)} doesn't compile with the build's command, so whether it defines ${link.name} can't be read (${found.reason})`);
         continue;
       }
       const types = found.filter(entry => entry.name === link.name).map(entry => entry.type);

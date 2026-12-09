@@ -1604,8 +1604,9 @@ function buildCommand(database, includes, file, mode, cwd) {
  * from `cwd`, Make's escapes undone. A `#line` directive or line marker renames lines, never what the compiler opened.
  */
 function openedFiles(dependencies, cwd) {
-    const joined = dependencies.replace(/\\\r?\n/g, " ");
-    const rule = joined.slice(joined.search(/(?<!\\):(?:\s|$)/) + 1);
+    // The first rule alone: -MP adds an empty rule for each header after it ("header.h:"), which names no prerequisite.
+    const first = dependencies.replace(/\\\r?\n/g, " ").split(/\r?\n/).find(line => /(?<!\\):(?:\s|$)/.test(line)) ?? "";
+    const rule = first.slice(first.search(/(?<!\\):(?:\s|$)/) + 1);
     const files = [];
     for (const word of rule.match(/(?:\\.|[^\s\\])+/g) ?? [])
         files.push(resolve(cwd, word.replace(/\$\$/g, "$").replace(/\\(.)/g, "$1")));
@@ -1615,12 +1616,19 @@ function openedFiles(dependencies, cwd) {
 const showCommand = (argv) => argv.map(word => /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, "'\\''")}'`).join(" ");
 /** The last lines of a command's error output, on one line. */
 const errorTail = (ran) => (ran.stderr || ran.stdout).trim().split("\n").slice(-3).join(" ");
-/** The build's compiler's own answer to `-dM -E` on the file it compiles, read as a `SymbolTarget`; or why it can't be. */
-function symbolTarget(macros) {
-    const prefix = /^#define __USER_LABEL_PREFIX__(?:[ \t](.*))?$/m.exec(macros);
-    if (prefix === null)
-        return "the build's compiler defines no __USER_LABEL_PREFIX__, so how it names a C function in its objects can't be told";
-    return { prefix: (prefix[1] ?? "").trim(), machO: /^#define __MACH__\b/m.test(macros) };
+/** The `SymbolTarget` of an object, from its first bytes: ELF, Mach-O (32 or 64-bit, one architecture) or COFF; or why it can't be told. */
+function symbolTarget(header) {
+    const bytes = (...expected) => expected.every((byte, at) => header[at] === byte);
+    if (bytes(0x7f, 0x45, 0x4c, 0x46))
+        return { prefix: "", machO: false };
+    if (bytes(0xcf, 0xfa, 0xed, 0xfe) || bytes(0xce, 0xfa, 0xed, 0xfe))
+        return { prefix: "_", machO: true };
+    // COFF, by its machine: x86-64 and ARM64 name C functions as written, i386 with a leading _.
+    if (bytes(0x64, 0x86) || bytes(0x64, 0xaa))
+        return { prefix: "", machO: false };
+    if (bytes(0x4c, 0x01))
+        return { prefix: "_", machO: false };
+    return `the object is in a format pdd-kit doesn't read (it starts ${[...header.slice(0, 4)].map(byte => byte.toString(16).padStart(2, "0")).join(" ")}), so how it names a C function can't be told`;
 }
 /** A symbol's C name: the compiler's prefix taken off once; one without the prefix names no C function. */
 const cName = (symbol, prefix) => !prefix ? symbol : symbol.startsWith(prefix) ? symbol.slice(prefix.length) : undefined;
@@ -1683,42 +1691,41 @@ function machOSymbols(listing, prefix) {
 }
 /**
  * The symbols of the object the build's compiler makes of `file`, by C name and `nm -P` class, compiled with the build's
- * own command into a temporary folder; or why they can't be read. The compiler says how it names C functions; a Mach-O
- * object is read with `nm -m`, any other with `nm -P`.
+ * own command into a temporary folder; or why they can't be read. The object's own format says how it names C
+ * functions; a Mach-O object is read with `nm -m`, any other with `nm -P`.
  */
 async function objectSymbols(command) {
     const dir = await mkdtemp(join(tmpdir(), "pdd-kit-object-"));
     try {
         const object = join(dir, "object.o");
-        const compile = command(["-c", "-o", object]);
+        // The dependency file a -MD or -MF of the build's own would write goes here too, never into the repository.
+        const compile = command(["-MD", "-MF", join(dir, "object.d"), "-c", "-o", object]);
         const compiled = await runCommand(compile.argv, compile.cwd);
         if (compiled.code !== 0)
-            return `${showCommand(compile.argv)} exits ${compiled.code ?? "without starting"}: ${errorTail(compiled)}`;
-        const ask = command(["-dM", "-E"]);
-        const macros = await runCommand(ask.argv, ask.cwd);
-        if (macros.code !== 0)
-            return `${showCommand(ask.argv)} exits ${macros.code ?? "without starting"}, so how the build's compiler names a C function can't be told: ${errorTail(macros)}`;
-        const target = symbolTarget(macros.stdout);
+            return { reason: `${showCommand(compile.argv)} exits ${compiled.code ?? "without starting"}: ${errorTail(compiled)}`, compiled: false };
+        const target = await readFile(object).then(symbolTarget, (error) => `${showCommand(compile.argv)} wrote no object pdd-kit can read: ${error.message}`);
         if (typeof target === "string")
-            return target;
+            return { reason: target, compiled: true };
         const nm = process.env.NM || "nm";
         const format = target.machO ? "-m" : "-P";
         const listed = await runCommand([nm, format, object], dir);
         if (listed.code !== 0)
-            return `nm ${format} exits ${listed.code ?? "without starting"} on what ${showCommand(compile.argv)} compiles: ${errorTail(listed)}`;
-        return target.machO ? machOSymbols(listed.stdout, target.prefix) : posixSymbols(listed.stdout, target.prefix);
+            return { reason: `nm ${format} exits ${listed.code ?? "without starting"} on what ${showCommand(compile.argv)} compiles: ${errorTail(listed)}`, compiled: true };
+        const symbols = target.machO ? machOSymbols(listed.stdout, target.prefix) : posixSymbols(listed.stdout, target.prefix);
+        return typeof symbols === "string" ? { reason: symbols, compiled: true } : symbols;
     }
     finally {
         await rm(dir, { recursive: true, force: true });
     }
 }
-/** A preprocessor's `-E` output of a probe, `source` in a temporary folder, run by the command `command` makes for it. */
+/** A preprocessor's `-E` output of a probe, `source` in a temporary folder, run by the command `command` makes for it and the dependency file it may write. */
 async function preprocessProbe(source, command) {
     const dir = await mkdtemp(join(tmpdir(), "pdd-kit-probe-"));
     try {
         const probe = join(dir, "pdd_kit_probe.c");
         await writeFile(probe, source);
-        const run = command(probe);
+        // A dependency file the command's flags ask for (-MD, -MF) goes here, never where the build's own -MF names.
+        const run = command(probe, join(dir, "pdd_kit_probe.d"));
         return await runCommand(run.argv, run.cwd);
     }
     finally {
@@ -2578,13 +2585,13 @@ async function readBoth(file, command, cwd, expansions) {
         return "a preprocessor wrote no dependency file, so the files it opened can't be read";
     const key = JSON.stringify(buildCommand(database, includes, "", ["-E"], cwd));
     if (!expansions.has(key)) {
-        const probe = await preprocessProbe(assertProbeSource, probeFile => buildCommand(database, includes, probeFile, ["-E"], cwd));
+        const probe = await preprocessProbe(assertProbeSource, (probeFile, dependencies) => buildCommand(database, includes, probeFile, ["-E", "-MD", "-MF", dependencies], cwd));
         expansions.set(key, probe.code === 0 ? assertExpansion(probe.stdout) : undefined);
     }
     const tokens = located(preprocessedTokens(palOutput.stdout), pal.cwd);
     const standards = {
-        pal: await standard(probeFile => palPreprocessor(command, database, probeFile, cwd)),
-        build: await standard(probeFile => buildCommand(database, includes, probeFile, ["-E"], cwd)),
+        pal: await standard((probeFile, dependencies) => palPreprocessor(command, database, probeFile, cwd, ["-MD", "-MF", dependencies])),
+        build: await standard((probeFile, dependencies) => buildCommand(database, includes, probeFile, ["-E", "-MD", "-MF", dependencies], cwd)),
     };
     return {
         standards,
@@ -2699,15 +2706,25 @@ async function palTrust(options) {
         return palHeaders.get(file);
     };
     const databases = new Map();
+    /** The build's preprocessor on `file`, its dependency file, if its flags ask for one, kept out of the repository. */
+    const preprocessed = async (database, file) => {
+        const dir = await mkdtemp(join(tmpdir(), "pdd-kit-preprocessed-"));
+        try {
+            return await runCommand(buildCommand(database, [...includes], file, ["-E", "-MD", "-MF", join(dir, "deps.d")], cwd).argv, cwd);
+        }
+        finally {
+            await rm(dir, { recursive: true, force: true });
+        }
+    };
     const symbols = new Map();
-    /** The symbols of the object the build compiles of `file`, once each. */
+    /** The symbols of the object the build compiles of `file`, once each; a file with no build command is one it can't compile. */
     const symbolsOf = (file) => {
         if (!symbols.has(file)) {
             symbols.set(file, (async () => {
                 if (!databases.has(file))
                     databases.set(file, databaseCommand(file));
                 const database = await databases.get(file);
-                return typeof database === "string" ? database : objectSymbols(mode => buildCommand(database, [...includes], file, mode, cwd));
+                return typeof database === "string" ? { reason: database, compiled: false } : objectSymbols(mode => buildCommand(database, [...includes], file, mode, cwd));
             })());
         }
         return symbols.get(file);
@@ -2990,16 +3007,17 @@ async function palTrust(options) {
         let mine = [];
         for (const file of [...new Set([...repository, link.binder].filter(entry => entry.endsWith(".c")))]) {
             const found = await symbolsOf(file);
-            if (typeof found === "string") {
-                if (file === link.binder) {
-                    unread.push(`${object(file)} can't be read (${found})`);
+            if (!Array.isArray(found)) {
+                // An object the build made but whose symbols can't be read may define anything, an asm label naming any symbol.
+                if (file === link.binder || found.compiled) {
+                    unread.push(`${object(file)} can't be read (${found.reason})${file === link.binder ? "" : `, so whether it defines ${link.name} can't be told`}`);
                     continue;
                 }
                 // A file that doesn't compile can't define the function if its preprocessed C never names it.
                 const database = await (databases.get(file) ?? databaseCommand(file));
-                const named = typeof database === "string" ? undefined : await runCommand(buildCommand(database, [...includes], file, ["-E"], cwd).argv, cwd);
+                const named = typeof database === "string" ? undefined : await preprocessed(database, file);
                 if (named?.code !== 0 || preprocessedTokens(named.stdout).some(token => token.text === link.name))
-                    unread.push(`${show(file)} doesn't compile with the build's command, so whether it defines ${link.name} can't be read (${found})`);
+                    unread.push(`${show(file)} doesn't compile with the build's command, so whether it defines ${link.name} can't be read (${found.reason})`);
                 continue;
             }
             const types = found.filter(entry => entry.name === link.name).map(entry => entry.type);
