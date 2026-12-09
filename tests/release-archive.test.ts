@@ -108,3 +108,40 @@ test("prune and check don't enter a link inside vendor or the archive, such as a
   assert.throws(() => readFileSync(join(unpacked, "packages", "natives", "vendor", "grammar", "scanner.c")), "the grammar's own source goes");
   assert.equal(spawnSync(process.execPath, [script, "check", unpacked], { encoding: "utf8" }).status, 0, "a mention behind a link isn't the archive's");
 });
+
+test("compare passes two unpacked archives that differ only in their native module, and names every other difference", () => {
+  const unpacked = (name: string, module: string, files: Record<string, string>) => {
+    const folder = join(scratch, "compare", name, "pdd-kit");
+    mkdirSync(join(folder, "packages", "natives"), { recursive: true });
+    writeFileSync(join(folder, "packages", "natives", module), `${module} bytes`);
+    for (const [path, text] of Object.entries(files)) {
+      mkdirSync(join(folder, path, ".."), { recursive: true });
+      writeFileSync(join(folder, path), text);
+    }
+    return folder;
+  };
+  const compare = (a: string, b: string) => spawnSync(process.execPath, [script, "compare", a, b], { encoding: "utf8" });
+  const files = { "README.md": "PDD Kit\n", "bin/pdd-kit.mjs": "run\n" };
+  const glibc = unpacked("glibc", "pdd-kit-natives.linux-x64-gnu.node", files);
+  const musl = unpacked("musl", "pdd-kit-natives.linux-x64-musl.node", files);
+  const same = compare(glibc, musl);
+  assert.equal(same.status, 0, same.stderr);
+
+  const changed = unpacked("changed", "pdd-kit-natives.linux-x64-musl.node", { "README.md": "PDD Kit!\n", "bin/pdd-kit.mjs": "run\n", "extra.md": "more\n" });
+  const differs = compare(glibc, changed);
+  assert.equal(differs.status, 1);
+  assert.match(differs.stderr, /README\.md differs/);
+  assert.match(differs.stderr, /extra\.md is only in .*changed/);
+
+  const missing = unpacked("missing", "pdd-kit-natives.linux-x64-musl.node", { "README.md": "PDD Kit\n" });
+  assert.match(compare(glibc, missing).stderr, /bin\/pdd-kit\.mjs is only in .*glibc/);
+
+  const sameModule = unpacked("same-module", "pdd-kit-natives.linux-x64-gnu.node", files);
+  const copied = compare(glibc, sameModule);
+  assert.equal(copied.status, 1);
+  assert.match(copied.stderr, /both hold the native module pdd-kit-natives\.linux-x64-gnu\.node/);
+
+  const twoModules = unpacked("two-modules", "pdd-kit-natives.linux-x64-musl.node", files);
+  writeFileSync(join(twoModules, "packages", "natives", "pdd-kit-natives.linux-x64-gnu.node"), "gnu bytes");
+  assert.match(compare(glibc, twoModules).stderr, /holds 2 native modules, not one/);
+});

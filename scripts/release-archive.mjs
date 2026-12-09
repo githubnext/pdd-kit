@@ -7,6 +7,11 @@
 //                                                    folder, keeping their licenses
 //   node scripts/release-archive.mjs check <folder>  exits 1, naming each file, when a text file in the folder mentions
 //                                                    the release test's stand-in for gh
+//   node scripts/release-archive.mjs compare <sibling> <folder>
+//                                                    exits 1, naming each difference, unless two unpacked pdd-kit
+//                                                    folders hold the same files with the same bytes, but each its own
+//                                                    native module
+import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync, rmdirSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 
@@ -63,8 +68,37 @@ function filesUnder(folder, at = "") {
   });
 }
 
+/** A native module the release adds to an archive: one, built for the archive's platform. */
+const nativeModule = /^packages\/natives\/pdd-kit-natives\.[^/]+\.node$/;
+
+/**
+ * Why the unpacked archive `folder` doesn't hold what its sibling, the unpacked archive `sibling`, holds: each file
+ * that is only in one of them or whose bytes differ, and a native module that isn't one per archive, or is the same in
+ * both. None when they hold the same files with the same bytes, but each its own native module.
+ */
+export function archiveDifferences(sibling, folder) {
+  const read = at => {
+    const files = new Map(filesUnder(at).map(file => [file, createHash("sha256").update(readFileSync(join(at, file))).digest("hex")]));
+    return { files, modules: [...files.keys()].filter(file => nativeModule.test(file)) };
+  };
+  const a = read(sibling);
+  const b = read(folder);
+  const problems = [];
+  for (const [at, held] of [[sibling, a], [folder, b]]) {
+    if (held.modules.length !== 1) problems.push(`${at} holds ${held.modules.length} native modules, not one`);
+  }
+  for (const module of a.modules.filter(module => b.modules.includes(module))) problems.push(`${sibling} and ${folder} both hold the native module ${basename(module)}`);
+  for (const [file, digest] of a.files) {
+    if (nativeModule.test(file)) continue;
+    if (!b.files.has(file)) problems.push(`${file} is only in ${sibling}`);
+    else if (b.files.get(file) !== digest) problems.push(`${file} differs`);
+  }
+  for (const file of b.files.keys()) if (!nativeModule.test(file) && !a.files.has(file)) problems.push(`${file} is only in ${folder}`);
+  return problems;
+}
+
 if (import.meta.main) {
-  const [command, folder] = process.argv.slice(2);
+  const [command, folder, other] = process.argv.slice(2);
   if (command === "pathspecs") {
     process.stdout.write(`${archivePathspecs.join("\n")}\n`);
   } else if (command === "prune" && folder) {
@@ -94,8 +128,15 @@ if (import.meta.main) {
       console.error(`The archive mentions the release test's stand-in for gh: ${found.join("; ")}`);
       process.exit(1);
     }
+  } else if (command === "compare" && folder && other) {
+    const problems = archiveDifferences(folder, other);
+    if (problems.length) {
+      console.error(`${other} doesn't hold what ${folder} holds:\n${problems.map(problem => `  ${problem}`).join("\n")}`);
+      process.exit(1);
+    }
+    console.log(`${other} holds what ${folder} holds, but its own native module.`);
   } else {
-    console.error("Usage: node scripts/release-archive.mjs pathspecs | prune <folder> | check <folder>");
+    console.error("Usage: node scripts/release-archive.mjs pathspecs | prune <folder> | check <folder> | compare <sibling> <folder>");
     process.exit(2);
   }
 }
