@@ -7,9 +7,10 @@ import { insideFolder, negotiateVersion } from "../src/mcp/protocol-rules.ts";
 
 /**
  * The proofs read a string as Unicode characters, while JavaScript reads UTF-16 units: an astral character is one
- * character in Lean and two units here, and a lone surrogate is a unit Lean has no character for. The version rule only
- * compares whole strings, and the roots rule only compares a path's start with `..`, `/` and `\`, which no half of a
- * surrogate pair matches, so both readings agree. These tests check that Node agrees with each contract on such text.
+ * character in Lean and two units here. The version rule only compares whole strings, and the roots rule only compares a
+ * path's start with `..`, `/` and `\`, so the proof holds in Node for every string both readings can hold, astral
+ * characters included. A string with a lone surrogate isn't a Lean string; for it, these tests pin each contract as Node
+ * runs it.
  */
 const pieces = ["", ".", "..", "/", "\\", "a", "..cache", "\u{1F600}", "\uD83D", "\uDE00", ".\uD83D", "\u{1F600}."];
 
