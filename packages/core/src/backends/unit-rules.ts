@@ -226,7 +226,7 @@ export function folderSetting(paths: string[], keys: string[]): number {
   //@ ensures \result >= 0 - 1 && \result < keys.length
   //@ ensures \result >= 0 ==> folderKey(keys[\result], paths)
   //@ ensures forall(k: nat, k < keys.length && folderKey(keys[k], paths) ==> \result >= 0 && keyEnd(keys[k], keys[k].length) <= keyEnd(keys[\result], keys[\result].length))
-  //@ ensures forall(k: nat, k < keys.length && \result >= 0 && k < \result && folderKey(keys[k], paths) ==> keyEnd(keys[k], keys[k].length) < keyEnd(keys[\result], keys[\result].length))
+  //@ ensures forall(k: nat, \result >= 0 && k < \result && folderKey(keys[k], paths) ==> keyEnd(keys[k], keys[k].length) < keyEnd(keys[\result], keys[\result].length))
   let best = 0 - 1;
   let pos = 0;
   while (pos < keys.length) {
@@ -234,7 +234,7 @@ export function folderSetting(paths: string[], keys: string[]): number {
     //@ invariant best >= 0 - 1 && best < pos
     //@ invariant best >= 0 ==> folderKey(keys[best], paths)
     //@ invariant forall(k: nat, k < pos && folderKey(keys[k], paths) ==> best >= 0 && keyEnd(keys[k], keys[k].length) <= keyEnd(keys[best], keys[best].length))
-    //@ invariant forall(k: nat, k < pos && best >= 0 && k < best && folderKey(keys[k], paths) ==> keyEnd(keys[k], keys[k].length) < keyEnd(keys[best], keys[best].length))
+    //@ invariant forall(k: nat, best >= 0 && k < best && folderKey(keys[k], paths) ==> keyEnd(keys[k], keys[k].length) < keyEnd(keys[best], keys[best].length))
     //@ decreases keys.length - pos
     const key = keys[pos]!;
     if (folderKey(key, paths) && (best < 0 || keyEnd(key, key.length) > keyEnd(keys[best]!, keys[best]!.length))) best = pos;

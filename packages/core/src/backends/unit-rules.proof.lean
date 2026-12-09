@@ -173,13 +173,13 @@ prove_correct spotDeepestFolder by
   have e0 : Pure.keyEnd "lib" "lib".length = 3 := by
     simp (config := { decide := true }) [Pure.keyEnd]
   have h40 := ensures_4 0 (by decide)
-  have h50 := ensures_5 0 (by decide)
+  have h50 := ensures_5 0
   have f1 : Pure.folderKey "lib/crypto/" { toList := ["lib/crypto/sum.c"] } = true := by
     simp (config := { decide := true }) [Pure.folderKey, Pure.keyEnd, Pure.startsAnyFrom, JSString.slice]
   have e1 : Pure.keyEnd "lib/crypto/" "lib/crypto/".length = 10 := by
     simp (config := { decide := true }) [Pure.keyEnd]
   have h41 := ensures_4 1 (by decide)
-  have h51 := ensures_5 1 (by decide)
+  have h51 := ensures_5 1
   simp at ensures_1 ensures_2
   have hr : a = 0 - 1 ∨ a = 0 ∨ a = 1 := by omega
   rcases hr with rfl | rfl | rfl <;> simp [f0, e0, f1, e1] at ensures_3 h40 h50 h41 h51 ⊢
@@ -191,13 +191,13 @@ prove_correct spotWholeFolderNames by
   have e0 : Pure.keyEnd "lib/cry" "lib/cry".length = 7 := by
     simp (config := { decide := true }) [Pure.keyEnd]
   have h40 := ensures_4 0 (by decide)
-  have h50 := ensures_5 0 (by decide)
+  have h50 := ensures_5 0
   have f1 : Pure.folderKey "lib" { toList := ["lib/crypto/sum.c"] } = true := by
     simp (config := { decide := true }) [Pure.folderKey, Pure.keyEnd, Pure.startsAnyFrom, JSString.slice]
   have e1 : Pure.keyEnd "lib" "lib".length = 3 := by
     simp (config := { decide := true }) [Pure.keyEnd]
   have h41 := ensures_4 1 (by decide)
-  have h51 := ensures_5 1 (by decide)
+  have h51 := ensures_5 1
   simp at ensures_1 ensures_2
   have hr : a = 0 - 1 ∨ a = 0 ∨ a = 1 := by omega
   rcases hr with rfl | rfl | rfl <;> simp [f0, e0, f1, e1] at ensures_3 h40 h50 h41 h51 ⊢
@@ -209,13 +209,13 @@ prove_correct spotFirstOfEqualFolders by
   have e0 : Pure.keyEnd "lib/" "lib/".length = 3 := by
     simp (config := { decide := true }) [Pure.keyEnd]
   have h40 := ensures_4 0 (by decide)
-  have h50 := ensures_5 0 (by decide)
+  have h50 := ensures_5 0
   have f1 : Pure.folderKey "lib" { toList := ["lib/sum.c"] } = true := by
     simp (config := { decide := true }) [Pure.folderKey, Pure.keyEnd, Pure.startsAnyFrom, JSString.slice]
   have e1 : Pure.keyEnd "lib" "lib".length = 3 := by
     simp (config := { decide := true }) [Pure.keyEnd]
   have h41 := ensures_4 1 (by decide)
-  have h51 := ensures_5 1 (by decide)
+  have h51 := ensures_5 1
   simp at ensures_1 ensures_2
   have hr : a = 0 - 1 ∨ a = 0 ∨ a = 1 := by omega
   rcases hr with rfl | rfl | rfl <;> simp [f0, e0, f1, e1] at ensures_3 h40 h50 h41 h51 ⊢
@@ -227,13 +227,13 @@ prove_correct spotSlashesNoFolder by
   have e0 : Pure.keyEnd "/" "/".length = 0 := by
     simp (config := { decide := true }) [Pure.keyEnd]
   have h40 := ensures_4 0 (by decide)
-  have h50 := ensures_5 0 (by decide)
+  have h50 := ensures_5 0
   have f1 : Pure.folderKey "//" { toList := ["/lib/sum.c"] } = false := by
     simp (config := { decide := true }) [Pure.folderKey, Pure.keyEnd, Pure.startsAnyFrom, JSString.slice]
   have e1 : Pure.keyEnd "//" "//".length = 0 := by
     simp (config := { decide := true }) [Pure.keyEnd]
   have h41 := ensures_4 1 (by decide)
-  have h51 := ensures_5 1 (by decide)
+  have h51 := ensures_5 1
   simp at ensures_1 ensures_2
   have hr : a = 0 - 1 ∨ a = 0 ∨ a = 1 := by omega
   rcases hr with rfl | rfl | rfl <;> simp [f0, e0, f1, e1] at ensures_3 h40 h50 h41 h51 ⊢

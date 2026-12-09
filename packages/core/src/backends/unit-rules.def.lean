@@ -147,7 +147,7 @@ method folderSetting (paths : Array String) (keys : Array String) returns (res :
   ensures ensures_2: (res < keys.size : Prop)
   ensures ensures_3: (res ≥ 0 → Pure.folderKey keys[res.toNat]! paths : Prop)
   ensures ensures_4: (∀ k : Nat, k < keys.size → Pure.folderKey keys[k]! paths → res ≥ 0 ∧ Pure.keyEnd keys[k]! (keys[k]!).length ≤ Pure.keyEnd keys[res.toNat]! (keys[res.toNat]!).length : Prop)
-  ensures ensures_5: (∀ k : Nat, k < keys.size → res ≥ 0 → k < res → Pure.folderKey keys[k]! paths → Pure.keyEnd keys[k]! (keys[k]!).length < Pure.keyEnd keys[res.toNat]! (keys[res.toNat]!).length : Prop)
+  ensures ensures_5: (∀ k : Nat, res ≥ 0 → k < res → Pure.folderKey keys[k]! paths → Pure.keyEnd keys[k]! (keys[k]!).length < Pure.keyEnd keys[res.toNat]! (keys[res.toNat]!).length : Prop)
   do
     let mut best : Int := 0 - 1
     let mut pos : Nat := 0
@@ -157,7 +157,7 @@ method folderSetting (paths : Array String) (keys : Array String) returns (res :
       invariant invariant_3: (best < pos : Prop)
       invariant invariant_4: (best ≥ 0 → Pure.folderKey keys[best.toNat]! paths : Prop)
       invariant invariant_5: (∀ k : Nat, k < pos → Pure.folderKey keys[k]! paths → best ≥ 0 ∧ Pure.keyEnd keys[k]! (keys[k]!).length ≤ Pure.keyEnd keys[best.toNat]! (keys[best.toNat]!).length : Prop)
-      invariant invariant_6: (∀ k : Nat, k < pos → best ≥ 0 → k < best → Pure.folderKey keys[k]! paths → Pure.keyEnd keys[k]! (keys[k]!).length < Pure.keyEnd keys[best.toNat]! (keys[best.toNat]!).length : Prop)
+      invariant invariant_6: (∀ k : Nat, best ≥ 0 → k < best → Pure.folderKey keys[k]! paths → Pure.keyEnd keys[k]! (keys[k]!).length < Pure.keyEnd keys[best.toNat]! (keys[best.toNat]!).length : Prop)
       decreasing keys.size - pos
     do
       let key := keys[pos]!
