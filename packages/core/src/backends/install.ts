@@ -676,7 +676,13 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
         if (quiet) {
           // The job of this install's own commands: a new one, of a name no other has.
           const name = `${jobPrefix(fd)}${randomBytes(8).toString("hex")}`;
-          job = { name, id: native.installJobOpen(name).id };
+          const made = native.installJobOpen(name);
+          if (made.existed) {
+            // Not a job this install made: its commands never run in one another process holds.
+            native.installJobClose(made.id);
+            throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed: the new job ${name} its commands were to run in was there already, held by another process, so this install stopped. Run this again.`);
+          }
+          job = { name, id: made.id };
           await record(jobRecord, `${session} ${name}\n`);
         }
       }
