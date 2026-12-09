@@ -135,3 +135,21 @@ test("an entry bigger than is read whole streams to its file, its size and CRC-3
   const wrong = unpack(t, [{ name: "big.bin", content: big, deflate: true, crc: 1 }]);
   await assert.rejects(wrong.run, /the zip entry big\.bin doesn't unpack to what the archive says/);
 });
+
+// The central directory is read whole: a ZIP64 record can declare one far bigger than the file it is in, or than any
+// tool set needs, and it would be allocated first.
+test("a central directory over the size pdd-kit reads is refused before anything is allocated for it", async t => {
+  const { box, folder } = unpack(t, [{ name: "tool", content: "x" }], { zip64: true });
+  const archive = join(box, "archive.zip");
+  const bytes = readFileSync(archive);
+  // The ZIP64 end record is the 56 bytes before the 20-byte locator and the 22-byte end record: its directory size is at
+  // offset 40 in it.
+  const record = bytes.length - 22 - 20 - 56;
+  assert.equal(bytes.readUInt32LE(record), 0x06064b50);
+  bytes.writeBigUInt64LE(100n * 1024n * 1024n, record + 40);
+  writeFileSync(archive, bytes);
+  await assert.rejects(unzip(archive, folder), /the central directory of \S+archive\.zip is 104857600 bytes, over the 196651 bytes pdd-kit reads/);
+  bytes.writeBigUInt64LE(2n ** 60n, record + 40);
+  writeFileSync(archive, bytes);
+  await assert.rejects(unzip(archive, folder), /the central directory of \S+archive\.zip is \d+ bytes, over the 196651 bytes pdd-kit reads/);
+});

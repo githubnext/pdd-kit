@@ -100,6 +100,12 @@ function linkProblem(folder, relative) {
 /** The size, in bytes, up to which an entry is read and unpacked whole; a bigger one streams to its file. */
 const wholeEntry = 16 * 1024 * 1024;
 
+/** The most an archive's central directory may take: 64 MiB, far past what a tool set's largest archive needs. */
+const maxDirectory = 64 * 1024 * 1024;
+
+/** The longest a central directory header can be: 46 bytes, then a name, an extra field and a comment of 65,535 each. */
+const maxHeader = 46 + 3 * 0xffff;
+
 /** The size, in bytes, of each read of a big entry as it streams. */
 const streamChunk = 1024 * 1024;
 
@@ -186,6 +192,10 @@ export async function unzip(archive, folder) {
 		} else if (count === 0xffff || directorySize === 0xffffffff || directoryOffset === 0xffffffff) {
 			throw new Error(`${archive} says it is a ZIP64 archive, but has no ZIP64 end record`);
 		}
+		// The central directory is read whole, so it is capped before anything is allocated for it: 64 MiB, or what `count`
+		// headers at their longest can take, whichever is smaller.
+		const directoryCap = Math.min(maxDirectory, count * maxHeader);
+		if (!Number.isSafeInteger(directorySize) || directorySize > directoryCap) throw new Error(`the central directory of ${archive} is ${directorySize} bytes, over the ${directoryCap} bytes pdd-kit reads`);
 		const directory = await read(directoryOffset, directorySize);
 		mkdirSync(folder, { recursive: true });
 		let entry = 0;
