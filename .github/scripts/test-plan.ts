@@ -20,9 +20,16 @@ function documentation(path: string): boolean {
   return path.startsWith("docs/") || (!path.includes("/") && path.endsWith(".md"));
 }
 
-/** A test that reads the whole repository's code, such as a class guard, whatever it imports. */
-function scansRepository(path: string): boolean {
-  return path.includes("/class-guards/");
+/** Whether a file lists a folder's entries, as a test does that reads every file under a folder, whatever it imports. */
+function listsFolders(text: string): boolean {
+  return /\b(?:readdir|readdirSync|opendir|opendirSync|glob|globSync)\b|\bls-files\b/.test(text);
+}
+
+/** The words inside a file's string literals that look like file names, such as "./worker.ts" or "SKILL.md". */
+export function quotedMentions(text: string): Set<string> {
+  const words = new Set<string>();
+  for (const literal of text.matchAll(/(["'`])((?:\\.|(?!\1)[^\\\n])*)\1/g)) for (const word of mentions(literal[2]!)) words.add(word);
+  return words;
 }
 
 /** package.json's test script, split into node's options and the quoted globs that name every test file. */
@@ -59,6 +66,7 @@ export function specifiers(text: string): string[] {
     /\bimport\s*(["'])([^"'\n]+)\1/g,
     /\bimport\s*\(\s*(["'])([^"'\n]+)\1\s*\)/g,
     /\brequire\s*\(\s*(["'])([^"'\n]+)\1\s*\)/g,
+    /\bnew\s+URL\s*\(\s*(["'])(\.[^"'\n]*)\1\s*,\s*import\.meta\.url\s*\)/g,
   ]) for (const match of text.matchAll(pattern)) found.add(match[2]!);
   return [...found];
 }
@@ -120,9 +128,7 @@ export function graph(repository: Repository): Map<string, Set<string>> {
     const text = repository.read(path);
     const out = new Set<string>();
     for (const specifier of specifiers(text)) for (const target of resolve(path, specifier)) out.add(target);
-    for (const word of mentions(text)) {
-      for (const target of byName.get(word) ?? []) if (target !== path && (testSide(path) || !code.test(target))) out.add(target);
-    }
+    for (const word of testSide(path) ? mentions(text) : quotedMentions(text)) for (const target of byName.get(word) ?? []) if (target !== path) out.add(target);
     edges.set(path, out);
   }
   return edges;
@@ -145,7 +151,8 @@ export function dependencies(edges: ReadonlyMap<string, ReadonlySet<string>>, te
 /**
  * The tests a change can affect. Every test runs when the change touches shared ground, or a file no test reaches
  * through imports or names, since then the plan can't tell which test reads it. Otherwise each test that depends on a
- * changed file runs, and every test that scans the whole repository's code runs for any change but to the docs.
+ * changed file runs, and so does every test that lists a folder's files, such as a class guard or a check of every doc,
+ * since the plan can't tell which folders it reads.
  */
 export function affectedTests(repository: Repository, tests: readonly string[], changed: readonly string[]): Selection {
   if (changed.length === 0) return { full: true, reason: "the change lists no files" };
@@ -159,8 +166,8 @@ export function affectedTests(repository: Repository, tests: readonly string[], 
   const unread = changed.find(path => !documentation(path) && !reached.has(path));
   if (unread !== undefined) return { full: true, reason: `no test reaches ${unread} through its imports or the files it names` };
   const touched = new Set(changed);
-  const scanned = changed.some(path => !documentation(path));
-  return { full: false, tests: tests.filter(test => (scanned && scansRepository(test)) || [...reaches.get(test)!].some(path => touched.has(path))) };
+  const listing = (test: string) => [...reaches.get(test)!].some(path => testSide(path) && code.test(path) && listsFolders(repository.read(path)));
+  return { full: false, tests: tests.filter(test => listing(test) || [...reaches.get(test)!].some(path => touched.has(path))) };
 }
 
 /** How many runners share a list of test files: one per `perShard` files, at least one and at most `most`. */
@@ -182,7 +189,7 @@ function main(): void {
   const repository: Repository = { files, read: path => readFileSync(path, "utf8") };
   const tests = [...new Set(testGlobs(readFileSync("package.json", "utf8")).flatMap(pattern => globSync(pattern)))].sort();
   const selection: Selection = event === "pull_request"
-    ? affectedTests(repository, tests, paths(git("diff", "--name-only", "-z", "HEAD^1", "HEAD")))
+    ? affectedTests(repository, tests, paths(git("diff", "--name-only", "--no-renames", "-z", "HEAD^1", "HEAD")))
     : { full: true, reason: `a ${event || "local"} run tests everything` };
   const chosen = selection.full ? tests : selection.tests;
   const legs = (os: string, node: string, perShard: number, most: number) => {

@@ -20,7 +20,12 @@ const project = {
   "packages/core/src/unused.ts": `export const unused = 1;\n`,
   "packages/core/test/subset.test.ts": `import { subset } from "../src/subset.ts";\n`,
   "packages/core/test/class-guards/no-eval.test.ts": `import { scan } from "./support/guard.ts";\n`,
-  "packages/core/test/class-guards/support/guard.ts": `export const scan = 1;\n`,
+  "packages/core/test/class-guards/support/guard.ts": `export const scan = () => globSync("packages/*/src/**/*.ts");\n`,
+  "packages/core/src/worker-host.ts": `export const worker = new URL("./worker.ts", import.meta.url);\n`,
+  "packages/core/src/worker.ts": `export const work = 1;\n`,
+  "packages/core/src/runner.ts": `export const runner = ["node", join(here, "spawned.ts")];\n`,
+  "packages/core/src/spawned.ts": `export const spawned = 1;\n`,
+  "packages/core/test/worker.test.ts": `import { worker } from "../src/worker-host.ts";\nimport { runner } from "../src/runner.ts";\n`,
   "apps/skills/core/pdd-plan/references/plans.md": "plans\n",
   "packages/core/bin/pdd-kit.mjs": `import "../src/index.ts";\n`,
   "packages/core/test/shell.test.ts": `import { shell } from "../src/shell.ts";\n`,
@@ -59,8 +64,13 @@ test("a change to a file that isn't code runs the tests that name it, or that im
   assert.deepEqual(chosen(["packages/core/src/faithful-subset.json"]), ["packages/core/test/class-guards/no-eval.test.ts", "packages/core/test/subset.test.ts"]);
 });
 
-test("a change to the docs runs only the tests that name the file, and not the tests that scan the repository's code", () => {
-  assert.deepEqual(chosen(["docs/notes.md"]), []);
+test("a test that lists a folder's files, such as a class guard, runs for any change, one to the docs included", () => {
+  assert.deepEqual(chosen(["docs/notes.md"]), ["packages/core/test/class-guards/no-eval.test.ts"]);
+});
+
+test("code loads a module by new URL or names it in a string, and a test of that code depends on the module", () => {
+  assert.deepEqual(chosen(["packages/core/src/worker.ts"]), ["packages/core/test/class-guards/no-eval.test.ts", "packages/core/test/worker.test.ts"]);
+  assert.deepEqual(chosen(["packages/core/src/spawned.ts"]), ["packages/core/test/class-guards/no-eval.test.ts", "packages/core/test/worker.test.ts"]);
 });
 
 test("a change to a file no test reaches through imports or names runs every test, since the plan can't tell who reads it", () => {

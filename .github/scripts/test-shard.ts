@@ -49,19 +49,20 @@ function exactly(names: readonly string[]): string {
 }
 
 /**
- * The node --test arguments that run one runner's part of some files' top-level tests. Every test runs on exactly one
- * runner: the last one runs whatever the others don't, so a test whose name isn't a string literal still runs there.
+ * The node --test arguments that run one runner's part of some files' top-level tests. Each distinct name is given to
+ * one runner, with every file that holds a test of that name, so every test runs on exactly one runner: the last one
+ * runs whatever the others weren't given, so a test whose name isn't a string literal still runs there.
  */
 export function byName(files: ReadonlyMap<string, readonly string[]>, shard: number, total: number): string[] {
-  const named = [...files].flatMap(([file, names]) => names.map(name => ({ file, name })));
   if (total === 1) return [...files.keys()];
+  const names = [...new Set([...files.values()].flat())];
   if (shard < total) {
-    const names = new Set(part(named, shard, total).map(entry => entry.name));
-    const holding = [...files].filter(([, own]) => own.some(name => names.has(name))).map(([file]) => file);
-    return names.size === 0 ? [] : [`--test-name-pattern=${exactly([...names])}`, ...holding];
+    const mine = new Set(part(names, shard, total));
+    const holding = [...files].filter(([, own]) => own.some(name => mine.has(name))).map(([file]) => file);
+    return mine.size === 0 ? [] : [`--test-name-pattern=${exactly([...mine])}`, ...holding];
   }
-  const others = named.filter((_, index) => index % total !== total - 1).map(entry => entry.name);
-  return [...(others.length === 0 ? [] : [`--test-skip-pattern=${exactly([...new Set(others)])}`]), ...files.keys()];
+  const others = names.filter((_, index) => index % total !== total - 1);
+  return [...(others.length === 0 ? [] : [`--test-skip-pattern=${exactly(others)}`]), ...files.keys()];
 }
 
 function main(argv: readonly string[]): number {

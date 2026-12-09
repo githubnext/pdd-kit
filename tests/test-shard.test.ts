@@ -69,6 +69,13 @@ test("run by name over three runners, every top-level test of a file runs exactl
   }
 });
 
+test("a name two files share goes to one runner with both files, so neither file's test runs twice", () => {
+  const files = new Map([["a.test.ts", ["shared", "one"]], ["b.test.ts", ["shared", "two"]]]);
+  assert.deepEqual(byName(files, 1, 3), ["--test-name-pattern=^(?:shared)$", "a.test.ts", "b.test.ts"]);
+  assert.deepEqual(byName(files, 2, 3), ["--test-name-pattern=^(?:one)$", "a.test.ts"]);
+  assert.deepEqual(byName(files, 3, 3), ["--test-skip-pattern=^(?:shared|one)$", "a.test.ts", "b.test.ts"]);
+});
+
 test("run by file, a runner whose part is empty passes without running anything", () => {
   const run = spawnSync(process.execPath, [script, "--by-file", "3/3"], { encoding: "utf8", env: { ...outside, TESTS: JSON.stringify(["only.test.ts"]) } });
   assert.equal(run.status, 0, run.stderr);
