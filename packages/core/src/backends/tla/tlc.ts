@@ -29,10 +29,11 @@ export interface TlcRun {
  * nothing in the project. What TLC printed comes back whole, standard error after standard output.
  */
 export async function runTlc(spec: string, options: { cwd: string; signal: AbortSignal; config?: string; args?: readonly string[]; timeoutMs?: number; jar?: string }): Promise<TlcRun> {
-  // Absolute and physical, as TLC runs in `cwd`.
-  const meta = await realpath(await mkdtemp(join(resolve(tmpdir()), "pdd-kit-tlc-")));
-  const argv = ["java", ...javaOptions, `-Djava.io.tmpdir=${meta}`, "-cp", options.jar ?? tlaJar(), "tlc2.TLC", "-cleanup", "-metadir", join(meta, "states"), ...options.config === undefined ? [] : ["-config", options.config], ...options.args ?? [], spec];
+  const made = await mkdtemp(join(resolve(tmpdir()), "pdd-kit-tlc-"));
   try {
+    // Absolute and physical, as TLC runs in `cwd`; the folder mkdtemp made is removed whatever happens after.
+    const meta = await realpath(made);
+    const argv = ["java", ...javaOptions, `-Djava.io.tmpdir=${meta}`, "-cp", options.jar ?? tlaJar(), "tlc2.TLC", "-cleanup", "-metadir", join(meta, "states"), ...options.config === undefined ? [] : ["-config", options.config], ...options.args ?? [], spec];
     const result = await runProcess(argv, { cwd: options.cwd, signal: options.signal, ...options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs } });
     return {
       command: argv.map(shellQuote).join(" "),
@@ -41,7 +42,7 @@ export async function runTlc(spec: string, options: { cwd: string; signal: Abort
       timedOut: result.timed_out,
     };
   } finally {
-    await rm(meta, { recursive: true, force: true });
+    await rm(made, { recursive: true, force: true });
   }
 }
 
