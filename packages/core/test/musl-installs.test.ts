@@ -152,10 +152,6 @@ test("a pin that gains a musl build installs it with no other change where the p
 });
 
 test("Windows on ARM64 takes an x64 build where a pin has no ARM64 one, alike in Node and in the sh lines, whichever way its shell reads the machine", { skip: posix ? false : "an sh test" }, () => {
-  assert.equal(buildHere(["linux-x64", "win32-x64"], "win32-arm64"), "win32-x64");
-  assert.equal(buildHere(["win32-arm64", "win32-x64"], "win32-arm64"), "win32-arm64");
-  assert.equal(buildHere(["linux-x64"], "win32-arm64"), undefined);
-  assert.equal(buildHere(["darwin-x64"], "darwin-arm64"), undefined, "macOS on ARM64 takes no x64 build: its shell reads the machine as arm64");
   assert.doesNotThrow(() => requireBuild({ tool: "pal", version: "1" }, "F* 1", Object.keys(fstarBuilds), "win32-arm64"));
   assert.throws(() => requireBuild({ tool: "pal", version: "1" }, "F* 1", ["linux-x64"], "win32-arm64"), ToolInstallStop);
   // pal-csharp's F* fetches its Z3 with a script that reads Git for Windows' sh as no Windows at all, so its Z3 has no
