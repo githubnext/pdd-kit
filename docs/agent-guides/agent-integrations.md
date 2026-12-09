@@ -143,7 +143,7 @@ Before you start, open an issue, as [Contributing](../../CONTRIBUTING.md#before-
 
    Read the agent's docs or source at a release, as [AGENTS.md](../../AGENTS.md#hard-rules) asks. To see it in the agent on macOS or Linux, add a temporary server to the plugin's MCP file.
 
-   The server writes two files to a private folder, `~/.pdd-kit-probe`. One holds the folder that it starts in. The other holds only the variables whose names hold `PROJECT`, `CWD`, `WORKSPACE` or `ROOT`. It writes no other variables, because they can hold credentials. In Copilot CLI's format, the MCP file then has this shape:
+   The server makes a new private folder, `~/.pdd-kit-probe`, and stops if that folder is already there. In the folder, it writes the folder that it starts in, and the names of its environment variables. It writes no values, because a variable can hold a credential. In Copilot CLI's format, the MCP file then has this shape:
 
    ```json
    {
@@ -151,7 +151,7 @@ Before you start, open an issue, as [Contributing](../../CONTRIBUTING.md#before-
        "folder-probe": {
          "type": "stdio",
          "command": "sh",
-         "args": ["-c", "umask 077; mkdir -p \"$HOME/.pdd-kit-probe\"; pwd > \"$HOME/.pdd-kit-probe/folder\"; env | grep -E '^[A-Z_]*(PROJECT|CWD|WORKSPACE|ROOT)[A-Z_]*=' > \"$HOME/.pdd-kit-probe/variables\""]
+         "args": ["-c", "mkdir -m 700 \"$HOME/.pdd-kit-probe\" && pwd > \"$HOME/.pdd-kit-probe/folder\" && awk 'BEGIN { for (name in ENVIRON) print name }' > \"$HOME/.pdd-kit-probe/names\""]
        },
        "pldb": { "type": "streamable-http", "url": "https://pldb.kirancodes.me/mcp" }
      }
@@ -160,7 +160,7 @@ Before you start, open an issue, as [Contributing](../../CONTRIBUTING.md#before-
 
    In this format, `stdio` starts a local command, and `streamable-http` connects to a URL. Other agents name the URL type in their own way, such as `http` for Claude Code and Gemini CLI. To load the plugin before the setup entry exists, add its folder with the agent's own commands. A user guide's Install by hand section shows them, such as `copilot plugin marketplace add PDD_KIT_DIR`.
 
-   Start a session in a project, then read `~/.pdd-kit-probe/folder` and `~/.pdd-kit-probe/variables`. The agent reports that the server failed, because the command exits at once. The variables show whether the agent names the project folder in one. Then remove the temporary server, and the folder `~/.pdd-kit-probe`.
+   Start a session in a project, then read `~/.pdd-kit-probe/folder` and `~/.pdd-kit-probe/names`. The agent reports that the server failed, because the command exits at once. A name such as `COPILOT_SESSION_CWD` can name the project folder. To see its value, check the agent's docs. Or remove `~/.pdd-kit-probe`, put `printenv NAME` in place of the `awk` command, and run the probe again. Then remove the temporary server, and the folder `~/.pdd-kit-probe`.
 
    </details>
 
