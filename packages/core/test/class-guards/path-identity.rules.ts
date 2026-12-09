@@ -146,13 +146,19 @@ const oneSpelling = new Set(["real", "repository"]);
 
 /**
  * Whether `type` is a Set, ReadonlySet, Map or ReadonlyMap keyed by a string that may spell one file many ways: a plain
- * `string`, a LexicalPath, or any other string type than RealPath and RepoPath. `at` is where the type is read.
+ * `string`, a LexicalPath, any other string type than RealPath and RepoPath, or a union holding one. `at` is where the
+ * type is read.
  */
 function keyedBySpelling(type: Type, at: Node): boolean {
   const name = type.getSymbol()?.getName() ?? type.getAliasSymbol()?.getName();
   if (!name || !["Set", "ReadonlySet", "Map", "ReadonlyMap"].includes(name)) return false;
   const [key] = type.getTypeArguments();
-  if (key === undefined) return false;
+  return key !== undefined && spellsFiles(key, at);
+}
+
+/** Whether a key of type `key` may spell one file many ways, as keyedBySpelling reads it. */
+function spellsFiles(key: Type, at: Node): boolean {
+  if (key.isUnion()) return key.getUnionTypes().some(part => spellsFiles(part, at));
   if (!key.isIntersection()) return key.isString();
   if (!key.getIntersectionTypes().some(part => part.isString())) return false;
   const identity = key.getProperty("pathIdentity")?.getTypeAtLocation(at).getLiteralValue();
