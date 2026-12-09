@@ -12,10 +12,18 @@ import { shQuote } from "./shell-words.ts";
 const shellTextBrand: unique symbol = Symbol("shell text");
 const shellArgumentBrand: unique symbol = Symbol("shell argument");
 
+/**
+ * Where a word went into shell text: its offset, the value as given (for messages), and whether it starts with a `-`
+ * that a program would read as an option if the word started there.
+ */
+type Insertion = { readonly at: number; readonly shown: string; readonly dash: boolean };
+
 /** Shell text that `sh`, `sh.raw` or `sh.path` built. Another `sh` template inserts it as it is. */
 export interface ShellText {
   readonly [shellTextBrand]: true;
   readonly text: string;
+  /** Where each word was inserted, so a template that inserts this text checks each one again where it lands. */
+  readonly insertions: readonly Insertion[];
   toString(): string;
 }
 
@@ -53,6 +61,8 @@ function parameterLength(text: string, i: number): number {
 /** A POSIX shell's reading of quotes, comments and expansions, fed the line's text piece by piece. */
 class ShellReader {
   private readonly frames: Frame[] = [this.command(false)];
+  /** Where the text after the last lone `$` starts: a quote there would make it bash's `$'…'` or `$"…"`. */
+  private afterLoneDollar = -1;
 
   private command(nested: boolean): CommandFrame {
     return { kind: "command", nested, started: false, word: "", quoted: false, literal: 0, redirect: false, optionsEnded: false };
@@ -99,11 +109,31 @@ class ShellReader {
       this.frames.push({ kind: "parameter" });
       return 2;
     }
-    return parameterLength(text, i);
+    const length = parameterLength(text, i);
+    if (length === 1) this.afterLoneDollar = i + 1;
+    return length;
   }
 
-  feed(text: string): void {
-    for (let i = 0; i < text.length;) {
+  /** Checks that a word inserted at `at`, as `insertion` says, lands where the shell reads a word. */
+  private check(insertion: Insertion, at: number): void {
+    const frame = this.wordFrame();
+    if (!frame || this.afterLoneDollar === at) {
+      throw new Error(`sh puts a value only where the shell reads a word, never inside quotes, a comment, backticks, an arithmetic or parameter expansion, or right after a lone $: ${JSON.stringify(insertion.shown)}`);
+    }
+    if (insertion.dash && frame.literal === 0 && !(frame.optionsEnded && !frame.redirect)) {
+      throw new Error(`The value ${JSON.stringify(insertion.shown)} starts with "-", so a program would read it as an option. Put it after a "--" word, pass a path through sh.path, or mark a flag with sh.arg.`);
+    }
+  }
+
+  /**
+   * Reads the whole of `text`, so an operator split across two inserted pieces, such as `<` and `<`, is read as one, and
+   * checks each insertion, in offset order, where the reader stands when it reaches it.
+   */
+  read(text: string, insertions: readonly Insertion[] = []): void {
+    let next = 0;
+    for (let i = 0; ;) {
+      while (next < insertions.length && insertions[next]!.at <= i) this.check(insertions[next]!, insertions[next++]!.at);
+      if (i >= text.length) return;
       const c = text[i]!;
       const frame = this.top;
       switch (frame.kind) {
@@ -206,66 +236,54 @@ class ShellReader {
   }
 }
 
-const shellText = (text: string): ShellText => Object.freeze({ [shellTextBrand]: true as const, text, toString: () => text });
+const shellText = (text: string, insertions: readonly Insertion[] = []): ShellText =>
+  Object.freeze({ [shellTextBrand]: true as const, text, insertions: Object.freeze([...insertions]), toString: () => text });
 
 const isShellText = (value: unknown): value is ShellText => typeof value === "object" && value !== null && shellTextBrand in value;
 const isShellArgument = (value: unknown): value is ShellArgument => typeof value === "object" && value !== null && shellArgumentBrand in value;
 
-/** Text that leaves nothing open, checked as a POSIX shell reads it. */
-function balancedText(text: string): ShellText {
+/** Reads `text` whole, checking each insertion where it lands, and requires it to close everything it opens. */
+function checked(text: string, insertions: readonly Insertion[]): ShellText {
   const reader = new ShellReader();
-  reader.feed(text);
+  reader.read(text, insertions);
   if (!reader.balanced()) throw new Error(`Shell text must close every quote, expansion, comment and escape it opens: ${JSON.stringify(text)}`);
-  return shellText(text);
-}
-
-/** The text that puts `value` into the line at `reader`'s position, where the shell reads a word. */
-function word(value: ShellWord, reader: ShellReader): string {
-  const frame = reader.wordFrame();
-  if (!frame) {
-    throw new Error(`sh puts a value only where the shell reads a word, never inside quotes, a comment, backticks, or an arithmetic or parameter expansion: ${JSON.stringify(isShellText(value) ? value.text : isShellArgument(value) ? value.value : value)}`);
-  }
-  if (isShellText(value)) return value.text;
-  if (isShellArgument(value)) return shQuote(value.value);
-  if (value.startsWith("-") && frame.literal === 0 && !(frame.optionsEnded && !frame.redirect)) {
-    throw new Error(`The value ${JSON.stringify(value)} starts with "-", so a program would read it as an option. Put it after a "--" word, pass a path through sh.path, or mark a flag with sh.arg.`);
-  }
-  return shQuote(value);
+  return shellText(text, insertions);
 }
 
 /**
  * A shell line from a template. Each interpolated string becomes one quoted sh word, and each array one word per item,
- * separated by spaces. A value that `sh`, `sh.raw` or `sh.path` built goes in as it is. A value goes only where the
- * shell reads a word, and the template must close every quote and expansion it opens. A string that starts with `-` is
- * refused where it would start a word, since a program would read it as an option, unless a `--` word came before it in
- * the same command. A word starts again after an expansion or a glob, which can be empty or split it, and a redirection's
- * operand is never a `--`.
+ * separated by spaces. A value that `sh`, `sh.raw` or `sh.path` built goes in as it is. The whole line is then read as a
+ * POSIX shell reads it, so every word inserted, here or in text built before, lands where the shell reads a word, and
+ * the line must close every quote and expansion it opens. A string that starts with `-` is refused where it would start
+ * a word, since a program would read it as an option, unless a `--` word came before it in the same command. A word
+ * starts again after an expansion or a glob, which can be empty or split it, and a redirection's operand is never a `--`.
  */
 export function sh(strings: TemplateStringsArray, ...values: readonly (ShellWord | readonly ShellWord[])[]): ShellText {
-  const reader = new ShellReader();
-  let text = "";
-  const add = (piece: string) => {
-    reader.feed(piece);
-    text += piece;
-  };
-  add(strings[0]!);
+  let text = strings[0]!;
+  const insertions: Insertion[] = [];
   values.forEach((value, index) => {
     const items: readonly ShellWord[] = Array.isArray(value) ? value : [value as ShellWord];
     items.forEach((item, at) => {
-      if (at > 0) add(" ");
-      add(word(item, reader));
+      if (at > 0) text += " ";
+      if (isShellText(item)) {
+        insertions.push({ at: text.length, shown: item.text, dash: false }, ...item.insertions.map(inner => ({ ...inner, at: inner.at + text.length })));
+        text += item.text;
+      } else {
+        const word = isShellArgument(item) ? item.value : item;
+        insertions.push({ at: text.length, shown: word, dash: !isShellArgument(item) && word.startsWith("-") });
+        text += shQuote(word);
+      }
     });
-    add(strings[index + 1]!);
+    text += strings[index + 1]!;
   });
-  if (!reader.balanced()) throw new Error(`An sh template must close every quote, expansion, comment and escape it opens: ${JSON.stringify(text)}`);
-  return shellText(text);
+  return checked(text, insertions.sort((a, b) => a.at - b.at));
 }
 
 /** Shell syntax inserted as it is. It takes a literal only, which the shell-lines class guard checks at each call. */
-sh.raw = (literal: string): ShellText => balancedText(literal);
+sh.raw = (literal: string): ShellText => checked(literal, []);
 
 /** A path as an operand, quoted. A relative path that starts with `-` gets `./` before it, so no program reads it as an option. */
-sh.path = (path: string): ShellText => shellText(shQuote(path.startsWith("-") ? `./${path}` : path));
+sh.path = (path: string): ShellText => shellText(shQuote(path.startsWith("-") ? `./${path}` : path), [{ at: 0, shown: path, dash: false }]);
 
 /** A value that starts with `-` on purpose, such as a flag a caller passes on. It's still quoted. */
 sh.arg = (value: string): ShellArgument => Object.freeze({ [shellArgumentBrand]: true as const, value });

@@ -79,6 +79,11 @@ test("a value goes only where the shell reads a word: never inside quotes, a com
     () => sh`echo ${sh.raw("'")}${"x"}`,
   ]) assert.throws(build, /only where the shell reads a word|must close every/, build.toString());
   assert.throws(() => sh`cat <<EOF`, /here-documents/);
+  assert.throws(() => sh`cat <${sh.raw("<EOF")}`, /here-documents/, "an operator split across two pieces is read as one");
+  assert.throws(() => sh`echo $${"x"}`, /right after a lone \$/, "bash reads $'…' as an escaped string");
+  assert.throws(() => sh`echo ${sh.raw("$")}${sh.path("x")}`, /right after a lone \$/);
+  assert.throws(() => sh`a${sh`-- ${"-x"}`}`, /starts with "-"/, "a word built earlier is checked again where it lands: a-- ends no options");
+  assert.throws(() => sh`echo "${sh`${"x"}`}"`, /only where the shell reads a word/, "and inside quotes it isn't a word");
   for (const open of [() => sh`echo 'a`, () => sh`echo "$(x`, () => sh`echo \${x`, () => sh`echo \``, () => sh`echo \\`]) {
     assert.throws(open, /must close every/, open.toString());
   }
