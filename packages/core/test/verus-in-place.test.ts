@@ -1,7 +1,7 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { existsSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, parse, relative, sep } from "node:path";
@@ -743,6 +743,14 @@ test("a unit's crate is the nearest folder above its first .rs file with a [pack
         // A link to a folder elsewhere that isn't made yet: a file a plan will create under it lands there, not here.
         await symlink(join(linked, "not-made-yet"), join(dir, "dangling"));
         assert.throws(() => commandCrate({ files: ["dangling/src/planned.rs"] }, dir), /dangling\/src\/planned\.rs is outside the project/);
+        if (process.getuid?.() !== 0) {
+            // A folder that can't be read can't be placed: its file isn't taken for one a plan will create.
+            await mkdir(join(dir, "locked", "src"), { recursive: true });
+            await chmod(join(dir, "locked"), 0o000);
+            try {
+                assert.throws(() => commandCrate({ files: ["locked/src/lib.rs"] }, dir), /locked\/src\/lib\.rs is outside the project/);
+            } finally { await chmod(join(dir, "locked"), 0o700); }
+        }
         assert.throws(() => commandCrate({ files: ["linked/src/lib.rs"] }, dir), { message: `linked/src/lib.rs is in the crate linked, which leads outside the project at ${dir} through a link, so its commands don't run there: run this in the project's folder, or name a file of a crate inside it` });
     }
     if (process.platform === "win32") {
