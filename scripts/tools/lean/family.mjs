@@ -9,8 +9,9 @@
  *   node family.mjs unzstd <file>                writes <file> decompressed (zstd) to standard output
  *   node family.mjs git-deps <lake-manifest>     prints each git package of a Lake manifest: name, url, rev (tab-separated)
  *   node family.mjs record <stage> <inputs-file> <json>
- *                                                writes <json> (tool, version, platform, inputs, uses) as
- *                                                <stage>/pdd-kit-build.json and its inputs and uses as <inputs-file>
+ *                                                writes <json> (tool, version, platform, inputs, uses, and any
+ *                                                steps) as <stage>/pdd-kit-build.json, and its inputs, uses and
+ *                                                steps as <inputs-file>
  *   node family.mjs npm-licenses <stage>         copies every package's license files under <stage>/node_modules
  *                                                to <stage>/licenses/npm/<name>/ and lists them in LICENSES.md
  *   node family.mjs lake-licenses <stage>        the same for each Lake package under <stage>
@@ -82,7 +83,7 @@ function record(stage, inputsFile, json) {
   const entry = JSON.parse(json);
   for (const field of ["tool", "version", "inputs", "uses"]) if (!(field in entry)) fail(`record needs ${field}`);
   writeFileSync(join(stage, "pdd-kit-build.json"), `${JSON.stringify(entry, null, 2)}\n`);
-  writeFileSync(inputsFile, `${JSON.stringify({ inputs: entry.inputs, uses: entry.uses }, null, 2)}\n`);
+  writeFileSync(inputsFile, `${JSON.stringify({ inputs: entry.inputs, uses: entry.uses, ...entry.steps === undefined ? {} : { steps: entry.steps } }, null, 2)}\n`);
 }
 
 const licenseFile = /^(licen[cs]e|copying|notice|authors)([.-].*)?$/i;

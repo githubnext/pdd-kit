@@ -11,6 +11,8 @@
 # so no part's archive reaches 2 GiB:
 #   $OUT/lemmascript-lake-<commit>.part<N>/     LemmaScript and Velvet at their pinned commits, with every Lake package
 #                                               LemmaScript's manifest pins, built from source with the pinned Lean.
+#                                               LemmaScript's lakefile keeps only its core library (step
+#                                               core-library-only in pdd-kit-build.json).
 #                                               Lean writes the same olean bytes wherever it runs, so one build serves
 #                                               every platform, and nothing in it is a link.
 # It uses lean: ZIPS must hold lean-<version>-<this runner's platform>.zip, which it installs with pdd-kit's installer.
@@ -206,6 +208,11 @@ stage_lake() {
   # commit checked against the code's.
   mkdir -p "$full"
   git_at "$full/LemmaScript" https://github.com/midspiral/LemmaScript "$lsc_commit"
+  # LemmaScript's lakefile keeps only its core library, as pdd-kit's own LemmaScript checkout does: the core's checkout
+  # lines trim it, so a user's unit named like one of LemmaScript's examples (clamp.ts) builds. pdd-kit-build.json
+  # records the trim as a step.
+  node -e 'import(process.argv[1]).then(m => process.stdout.write(["set -eu", ...m.lemmascriptCheckoutLines(process.argv[2], { repository: "https://github.com/midspiral/LemmaScript", commit: process.argv[3] })].join("\n")))' \
+    "$repo/packages/core/src/backends/lemmascript/index.ts" "$full" "$lsc_commit" | sh
   git_at "$full/velvet" https://github.com/namin/velvet "$(field lemmascript.velvetCommit)"
   deps="$(family git-deps "$full/LemmaScript/lake-manifest.json")"
   found="$(printf '%s\n' "$deps" | awk -F '\t' '$1 == "mathlib" { print $3 }')"
@@ -236,7 +243,7 @@ EOF
   family lake-licenses "$full"
   family record "$full" "$work/lake.inputs.json" "$(node -e '
     const [v, inputs, lean] = process.argv.slice(1);
-    console.log(JSON.stringify({ tool: "lemmascript-lake", version: v, platform: null, inputs: JSON.parse(inputs), uses: [{ tool: "lean", version: lean }] }));
+    console.log(JSON.stringify({ tool: "lemmascript-lake", version: v, platform: null, inputs: JSON.parse(inputs), uses: [{ tool: "lean", version: lean }], steps: [{ step: "core-library-only", file: "LemmaScript/lakefile.lean" }] }));
   ' "$lsc_commit" "$inputs" "$lean_version")"
 
   rm -rf "$OUT/lemmascript-lake-$lsc_commit".part*

@@ -5,7 +5,9 @@
 #   lean               Lean checks 2 + 2 = 4 and refuses 2 + 2 = 5
 #   lemmascript        lsc translates a TypeScript function with its contract
 #   lemmascript-lake   Lake proves that function's contract against the prebuilt LemmaScript, Velvet and mathlib,
-#                      building or fetching none of them, and refuses a function whose contract is false
+#                      building or fetching none of them, and refuses a function whose contract is false. The function
+#                      is in clamp.ts, named like one of LemmaScript's examples, which builds only because the archive's
+#                      LemmaScript keeps its core library alone
 #
 # Environment: PLATFORM (the archives' platform), HOST_PLATFORM when the runner is another platform running them (such
 # as win32-arm64 running win32-x64's under emulation), and ZIPS, the folder holding lean-<version>-<platform>.zip,
@@ -104,7 +106,7 @@ project="$work/project"
 mkdir -p "$project/src" "$project/refuted" "$project/.pdd-kit"
 cp "$here/smoke/package.json" "$here/smoke/lakefile.lean" "$project/"
 printf '%s\n' "$lean_toolchain" > "$project/lean-toolchain"
-cp "$here/smoke/pddKitSmoke.ts" "$here/smoke/pddKitSmoke.proof.lean" "$project/src/"
+cp "$here/smoke/clamp.ts" "$here/smoke/clamp.proof.lean" "$project/src/"
 cp "$here/smoke/pddKitRefuted.ts" "$here/smoke/pddKitRefuted.proof.lean" "$project/refuted/"
 cp "$here/smoke/true.lean" "$here/smoke/false.lean" "$work/"
 if on_windows; then MSYS_NO_PATHCONV=1 cmd.exe /c mklink /J "$(native "$project/.pdd-kit/vendor")" "$(native "$lake_home")" >/dev/null
@@ -138,9 +140,9 @@ grep -q 'pddKitFalse\|decide' "$work/false.log" || fail "Lean refused 2 + 2 = 5 
 
 # lemmascript: lsc translates both functions with their contracts.
 cd "$project"
-offline lsc gen --backend=lean src/pddKitSmoke.ts
+offline lsc gen --backend=lean src/clamp.ts
 offline lsc gen --backend=lean refuted/pddKitRefuted.ts
-[ -f src/pddKitSmoke.def.lean ] && [ -f refuted/pddKitRefuted.def.lean ] || fail "lsc wrote no .def.lean"
+[ -f src/clamp.def.lean ] && [ -f refuted/pddKitRefuted.def.lean ] || fail "lsc wrote no .def.lean"
 
 # lemmascript-lake: the true contract proves with no prebuilt module built again, and the false one is refused.
 proved="$(date +%s)"
@@ -151,9 +153,9 @@ set -e
 grep -v -E '^(trace|  )' "$work/build.log" | grep -v 'Try these' | tail -12
 [ "$status" = 0 ] || fail "lake build exited $status"
 ! grep -q 'declaration uses .sorry.' "$work/build.log" || fail "the proof uses sorry"
-rebuilt="$(grep -E '^[^ ]+ \[[0-9]+/[0-9]+\] Built ' "$work/build.log" | grep -v -c 'pddKitSmoke\.' || true)"
-[ "$rebuilt" = 0 ] || fail "Lake built $rebuilt modules of the prebuilt packages again: $(grep -E '^[^ ]+ \[[0-9]+/[0-9]+\] Built ' "$work/build.log" | grep -v 'pddKitSmoke\.' | head -5)"
-grep -q 'Built «pddKitSmoke.proof»' "$work/build.log" || fail "Lake did not build pddKitSmoke.proof"
+rebuilt="$(grep -E '^[^ ]+ \[[0-9]+/[0-9]+\] Built ' "$work/build.log" | grep -v -c 'clamp\.' || true)"
+[ "$rebuilt" = 0 ] || fail "Lake built $rebuilt modules of the prebuilt packages again: $(grep -E '^[^ ]+ \[[0-9]+/[0-9]+\] Built ' "$work/build.log" | grep -v 'clamp\.' | head -5)"
+grep -q 'Built «clamp.proof»' "$work/build.log" || fail "Lake did not build clamp.proof"
 proof_seconds="$(( $(date +%s) - proved ))"
 if offline lake build Refuted > "$work/refuted.log" 2>&1; then fail "Lake proved clampAbove's false contract"; fi
 grep -q 'pddKitRefuted.proof' "$work/refuted.log" || fail "Lake refused the false contract somewhere else: $(tail -20 "$work/refuted.log")"

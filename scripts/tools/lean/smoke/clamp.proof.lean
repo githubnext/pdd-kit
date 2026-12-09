@@ -1,4 +1,4 @@
-import «pddKitSmoke.def»
+import «clamp.def»
 
 set_option velvet.semantics.termination "total"
 

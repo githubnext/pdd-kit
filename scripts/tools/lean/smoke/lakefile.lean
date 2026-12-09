@@ -6,7 +6,7 @@ package smoke where
 @[default_target]
 lean_lib Src where
   srcDir := "src"
-  roots := #[`«pddKitSmoke.types», `«pddKitSmoke.def», `«pddKitSmoke.proof»]
+  roots := #[`«clamp.types», `«clamp.def», `«clamp.proof»]
 lean_lib Refuted where
   srcDir := "refuted"
   roots := #[`«pddKitRefuted.types», `«pddKitRefuted.def», `«pddKitRefuted.proof»]

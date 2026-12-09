@@ -44,7 +44,7 @@ for (const file of readdirSync(dist).filter(name => name.endsWith(".zip")).sort(
   const buildName = partFile && partFile[1] !== "1" ? `pdd-kit-build.part${partFile[1]}.json` : "pdd-kit-build.json";
   const build = JSON.parse(zipEntry(path, buildName).toString("utf8"));
   // Only these optional fields of an archive's build file reach the manifest, and never over the fields computed here.
-  const optional = ["part", "parts", "glibc", "admit", "verified_on", "source_tree", "builtWith"];
+  const optional = ["part", "parts", "glibc", "admit", "verified_on", "source_tree", "builtWith", "steps"];
   const { tool, version, platform = null, inputs = [], uses = [] } = build;
   const rest = Object.fromEntries(optional.filter(key => build[key] !== undefined).map(key => [key, build[key]]));
   // A tool too big for one archive comes in parts, each named .part<N> before .zip, with part and parts in its build file.
