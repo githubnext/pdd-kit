@@ -11,7 +11,7 @@
  * The install ends in one of three states, which it keeps in <dir>/.install-matrix.json for the later steps:
  * - ready: the ready check passes after the installs and the layout.
  * - refused: an install command stopped with the refusal that pdd-kit prints on a machine it pins no build for, and the
- *   tools folder gained no folder.
+ *   tools folder gained no folder during the install.
  * - failed: anything else, also installs that exit 0 while the ready check still fails.
  * Only failed fails the step. prove, refute and real-tests need ready; after refused they say so and pass.
  */
@@ -92,14 +92,15 @@ export async function install(
 
   const before = await run(shellLine(backend.setup.ready));
   if (before.code !== 0) {
+    // A refusal must come before anything is installed: a folder that any command of this install left counts.
+    const had = await toolFolders(env);
     for (const [index, command] of backend.setup.install.entries()) {
-      const had = await toolFolders(env);
       const ran = await run(shellLine(command));
       if (ran.code === 0) continue;
       const refused = ran.out.split(/\r?\n/).find(line => refusal.test(line));
       if (refused === undefined) return outcome("failed", `install command ${index + 1} of ${backend.setup.install.length} exited ${ran.code}: ${lastLine(ran.out)}`);
       const left = [...await toolFolders(env)].filter(folder => !had.has(folder));
-      if (left.length > 0) return outcome("failed", `install command ${index + 1} refused (${refused.trim()}), but left ${left.join(", ")} in the tools folder`);
+      if (left.length > 0) return outcome("failed", `install command ${index + 1} refused (${refused.trim()}), but the install left ${left.join(", ")} in the tools folder`);
       return outcome("refused", refused.trim());
     }
   }

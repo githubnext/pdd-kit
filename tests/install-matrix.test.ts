@@ -42,12 +42,15 @@ test("install matrix: an install command that stops with pdd-kit's message for a
   assert.equal((await install(backend("exit 1", `echo '${fstar}' >&2; exit 1`), project, nothing, env)).state, "refused");
 });
 
-test("install matrix: a refusal that leaves a tool's folder behind, and a failure without pdd-kit's refusal, are failures", async t => {
+test("install matrix: a refusal after the install left a tool's folder behind, and a failure without pdd-kit's refusal, are failures", async t => {
   const { project, tools, env } = await places(t);
   const leaves = `mkdir -p '${tools}/verus/0.2026.11.29'; echo 'pdd-kit pins no bundle of Verus for this machine (Linux-x86_64), so nothing was installed' >&2; exit 1`;
   const left = await install(backend("exit 1", leaves), project, nothing, env);
   assert.equal(left.state, "failed");
-  assert.match(left.reason, /^install command 1 refused \(.*\), but left verus\/0\.2026\.11\.29 in the tools folder$/);
+  assert.match(left.reason, /^install command 1 refused \(.*\), but the install left verus\/0\.2026\.11\.29 in the tools folder$/);
+  const refusesLate = await install(backend("exit 1", `mkdir -p '${tools}/rust/1.100.0'`, "echo 'pdd-kit pins no bundle of Verus for this machine (Linux-x86_64-musl), so nothing was installed' >&2; exit 1"), project, nothing, env);
+  assert.equal(refusesLate.state, "failed", "a refusal after an earlier command installed something is no clean refusal");
+  assert.match(refusesLate.reason, /^install command 2 refused \(.*\), but the install left rust\/1\.100\.0 in the tools folder$/);
   const other = await install(backend("exit 1", "true", "echo 'there is no curl in the system'\\''s folders, so nothing was installed' >&2; exit 1"), project, nothing, env);
   assert.deepEqual([other.state, other.reason], ["failed", "install command 2 of 2 exited 1: there is no curl in the system's folders, so nothing was installed"]);
 });
