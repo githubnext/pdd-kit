@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 import { absolutePathFolders, absolutePathLines, programOnPath } from "../src/backends/path-program.ts";
-import { childEnv, launchFile } from "../src/program-launch.ts";
+import { childEnv, commandProgram } from "../src/program-launch.ts";
 import { writeStandIn } from "./support/stand-in.ts";
 
 const posixOnly = process.platform === "win32" ? "the planted programs are sh scripts" : false;
@@ -36,11 +36,18 @@ test("a program comes only from PATH's absolute folders: never a relative or emp
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test("a launch starts a program as its argv names it, except a bare name on Windows, which only PATH's drive or share folders can supply", () => {
-  assert.equal(launchFile("cc", { PATH: ".:/usr/bin" }, "linux"), "cc", "elsewhere the system's own search is kept");
-  assert.equal(launchFile("C:\\tools\\cc.exe", {}, "win32"), "C:\\tools\\cc.exe");
-  assert.equal(launchFile("tools\\cc.exe", {}, "win32"), "tools\\cc.exe", "a path names its own folder");
-  assert.equal(launchFile("cc", { PATH: ".;tools" }, "win32"), undefined, "no drive or share folder, so nothing is started");
+test("a command's first word starts the program a path names, from the folder the command runs in, and a bare name only from PATH's absolute folders, on every platform", { skip: posixOnly }, async t => {
+  const root = await mkdtemp(join(tmpdir(), "pdd-kit-launch-file-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(join(root, "tool"), planted);
+  await chmod(join(root, "tool"), 0o755);
+  assert.equal(commandProgram("tool", root, { PATH: `.::${root}` }, "linux"), join(root, "tool"));
+  assert.equal(commandProgram("tool", root, { PATH: `.:rel:` }, "linux"), undefined, "no absolute folder holds it, so nothing is started, though the folder the command runs in has one");
+  assert.equal(commandProgram("./tool", "/work/project", { PATH: root }, "linux"), "/work/project/tool", "a path names a file from the folder the command runs in");
+  assert.equal(commandProgram("/opt/tool", "/work", { PATH: root }, "darwin"), "/opt/tool");
+  assert.equal(commandProgram("C:\\tools\\cc.exe", "D:\\work", {}, "win32"), "C:\\tools\\cc.exe");
+  assert.equal(commandProgram("tools\\cc.exe", "D:\\work", {}, "win32"), "D:\\work\\tools\\cc.exe", "a path names a file from the folder the command runs in");
+  assert.equal(commandProgram("cc", "D:\\work", { PATH: ".;tools" }, "win32"), undefined, "no drive or share folder, so nothing is started");
 });
 
 test("a program pdd-kit starts gets an environment that keeps Windows' search out of the folder it runs in, and an unchanged one elsewhere", () => {

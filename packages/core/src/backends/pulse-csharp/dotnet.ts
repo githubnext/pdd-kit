@@ -1,9 +1,8 @@
-import { spawn } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { childEnv, launchFile, notOnPath } from "../../program-launch.ts";
+import { commandProgram, notOnPath, spawnProgram } from "../../program-launch.ts";
 import { programOnPath } from "../path-program.ts";
 import { palcsSdkPin, sdkGlobalJson } from "./setup.ts";
 
@@ -12,10 +11,9 @@ export const sdkInstallHint = `install .NET SDK ${palcsSdkPin.version} exactly (
 
 type Ran = { code: number | null; stdout: string; stderr: string };
 const run = (argv: readonly string[], cwd: string, env: NodeJS.ProcessEnv): Promise<Ran> => new Promise(done => {
-    const childEnvironment = childEnv(env);
-    const file = launchFile(argv[0]!, childEnvironment);
+    const file = commandProgram(argv[0]!, cwd, env);
     if (file === undefined) return done({ code: null, stdout: "", stderr: notOnPath(argv[0]!) });
-    const child = spawn(file, argv.slice(1), { cwd, env: childEnvironment, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawnProgram(file, argv.slice(1), { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", chunk => { stdout += String(chunk); });

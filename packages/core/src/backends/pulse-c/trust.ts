@@ -43,7 +43,6 @@
  *
  * It imports only Node's own modules and pdd-kit modules that do, since the committed trust gate carries it.
  */
-import { spawnSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -51,7 +50,7 @@ import { basename, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { realPathAsStored, shownPath } from "../../workflows/lib/repository-paths.ts";
-import { programOnPath } from "../path-program.ts";
+import { resolveProgram, spawnProgramSync } from "../../program-launch.ts";
 import { escapeReport, readFStarMessages, scanFStarSource, tacticAdmit } from "../fstar-kit/report.ts";
 import { matchTrusted, readSourceText, verdict, type Site, type SourceText } from "../trust-kit/sites.ts";
 import { readDepfile } from "../../readers/depfile.ts";
@@ -195,8 +194,8 @@ const buildIncludes = (command: PalCommand) => command.options.flatMap((option, 
 
 /** Every C file the git PATH's absolute folders name tracks in the repository at `root`, else every C file under it outside hidden folders. */
 async function repositoryCFiles(root: string): Promise<string[]> {
-  const git = programOnPath("git");
-  const listed = git === undefined ? undefined : spawnSync(git, ["ls-files", "-z", "--", "*.c"], { cwd: root, encoding: "utf8" });
+  const git = resolveProgram("git");
+  const listed = git === undefined ? undefined : spawnProgramSync(git, ["ls-files", "-z", "--", "*.c"], { cwd: root, encoding: "utf8" });
   if (listed?.status === 0) return listed.stdout.split("\0").filter(Boolean).map(file => resolve(root, file));
   const found: string[] = [];
   const walk = async (dir: string) => {

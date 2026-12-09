@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
@@ -7,7 +6,7 @@ import { dirname, join, resolve, sep } from "node:path";
 import { shellQuote } from "../../workflows/lib/processes.ts";
 import { linkOnTheWay } from "../contained.ts";
 import { leanAuditProgram } from "../lean-kit/audit.ts";
-import { programOnPath } from "../path-program.ts";
+import { resolveProgram, spawnProgramSync } from "../../program-launch.ts";
 import { verusGateCall } from "../verus/account.ts";
 import { verusRelease } from "../verus/release.ts";
 import { trustGateUsages } from "./main.ts";
@@ -256,9 +255,9 @@ function retiredAdvice(folder: string, servesVerus: boolean): string {
  */
 function verusCrates(folder: string): string[] {
   const top = folder.split(sep).join("/").endsWith(trustGateFolder) ? resolve(folder, "..", "..") : resolve(folder);
-  const git = programOnPath("git");
+  const git = resolveProgram("git");
   if (git === undefined) return [];
-  const listed = spawnSync(git, ["-C", top, "ls-files", "-z", "--", "Cargo.toml", "*/Cargo.toml"], { encoding: "utf8" });
+  const listed = spawnProgramSync(git, ["-C", top, "ls-files", "-z", "--", "Cargo.toml", "*/Cargo.toml"], { encoding: "utf8" });
   if (listed.status !== 0) return [];
   return listed.stdout.split("\0").filter(Boolean)
     .filter(manifest => /^\[package\.metadata\.verus\]/m.test((() => { try { return readFileSync(join(top, manifest), "utf8"); } catch { return ""; } })()))
