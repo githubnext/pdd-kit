@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -33,15 +34,32 @@ export function environmentLines(lines: readonly string[]): Map<string, string> 
 }
 
 /**
- * Runs shell steps in order, as GitHub Actions runs a job's steps: each sees the PATH entries and variables the steps
- * before it wrote to GITHUB_PATH and GITHUB_ENV. Returns the first failing step's exit status, or 0.
+ * Whether GitHub Actions takes `name` from a step's GITHUB_ENV: a plain variable name, and none it refuses or keeps for
+ * itself (NODE_OPTIONS, and the GITHUB_, RUNNER_ and ACTIONS_ variables the runner sets).
  */
-export function runSteps(steps: readonly { name: string; line: string }[], environment: NodeJS.ProcessEnv): number {
+export function acceptedName(name: string): boolean {
+  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && name.toUpperCase() !== "NODE_OPTIONS" && !/^(GITHUB|RUNNER|ACTIONS)_/i.test(name);
+}
+
+/** Whether GitHub Actions takes `folder` from a step's GITHUB_PATH: an absolute path on one line. */
+export function acceptedFolder(folder: string): boolean {
+  return /^(\/|[A-Za-z]:[\\/]|\\\\)/.test(folder) && !/[\r\n\0]/.test(folder);
+}
+
+/**
+ * Runs shell steps in order, as GitHub Actions runs a job's steps. Each step writes to GITHUB_PATH and GITHUB_ENV files
+ * of this run's own. What it writes there that GitHub Actions would take is applied to the steps after it, and then
+ * written once to `forward`'s files, the job's own, for the job's later steps; anything else stops the run. Returns the
+ * first failing step's exit status, or 0.
+ */
+export function runSteps(steps: readonly { name: string; line: string }[], environment: NodeJS.ProcessEnv, forward?: { path: string; env: string }): number {
   const own = mkdtempSync(join(tmpdir(), "ci-steps-"));
-  const githubPath = environment.GITHUB_PATH ?? join(own, "path");
-  const githubEnv = environment.GITHUB_ENV ?? join(own, "env");
+  const githubPath = join(own, "path");
+  const githubEnv = join(own, "env");
   for (const file of [githubPath, githubEnv]) appendFileSync(file, "");
   const env: NodeJS.ProcessEnv = { ...environment, GITHUB_PATH: githubPath, GITHUB_ENV: githubEnv };
+  const folders: string[] = [];
+  const variables = new Map<string, string>();
   try {
     for (const step of steps) {
       console.log(`::group::${step.name}`);
@@ -52,8 +70,30 @@ export function runSteps(steps: readonly { name: string; line: string }[], envir
         console.error(`${step.name}: exited ${run.status ?? run.signal}`);
         return run.status ?? 1;
       }
-      for (const folder of added(githubPath, before.path)) if (folder !== "") env.PATH = `${folder}${delimiter}${env.PATH ?? ""}`;
-      for (const [name, value] of environmentLines(added(githubEnv, before.env))) env[name] = value;
+      for (const folder of added(githubPath, before.path)) {
+        if (folder === "") continue;
+        if (!acceptedFolder(folder)) {
+          console.error(`${step.name} added ${JSON.stringify(folder)} to GITHUB_PATH, which isn't an absolute path on one line`);
+          return 1;
+        }
+        env.PATH = `${folder}${delimiter}${env.PATH ?? ""}`;
+        folders.push(folder);
+      }
+      for (const [name, value] of environmentLines(added(githubEnv, before.env))) {
+        if (!acceptedName(name)) {
+          console.error(`${step.name} set ${JSON.stringify(name)} in GITHUB_ENV, which GitHub Actions refuses or keeps for itself`);
+          return 1;
+        }
+        env[name] = value;
+        variables.set(name, value);
+      }
+    }
+    if (forward) {
+      appendFileSync(forward.path, folders.map(folder => `${folder}\n`).join(""));
+      for (const [name, value] of variables) {
+        const end = `END_${randomUUID().replaceAll("-", "")}`;
+        appendFileSync(forward.env, `${name}<<${end}\n${value}\n${end}\n`);
+      }
     }
     return 0;
   } finally {
@@ -68,7 +108,8 @@ function main(backendId: string | undefined): number {
     console.error(`usage: run-ci-steps.ts <backend>; backends: ${registry.map(entry => entry.id).join(", ")}`);
     return 2;
   }
-  return runSteps(backend.ci.install.map(step => ({ name: step.name, line: shellLine(step.run) })), process.env);
+  const forward = process.env.GITHUB_PATH && process.env.GITHUB_ENV ? { path: process.env.GITHUB_PATH, env: process.env.GITHUB_ENV } : undefined;
+  return runSteps(backend.ci.install.map(step => ({ name: step.name, line: shellLine(step.run) })), process.env, forward);
 }
 
 if (import.meta.main) process.exitCode = main(process.argv[2]);
