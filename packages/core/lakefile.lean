@@ -65,3 +65,9 @@ lean_lib ProcessStatRules where
 lean_lib ScoreRules where
   srcDir := "src/workflows/lib"
   roots := #[`«score-rules.types», `«score-rules.def», `«score-rules.proof», `«score-rules.test.types», `«score-rules.test.def», `«score-rules.test.proof»]
+
+-- src/backends/source-rules.ts and its tests
+lean_lib SourceRules where
+  srcDir := "src/backends"
+  roots := #[`«source-rules.types», `«source-rules.def», `«source-rules.proof», `«source-rules.test.types», `«source-rules.test.def»,
+    `«source-rules.test.proof»]
