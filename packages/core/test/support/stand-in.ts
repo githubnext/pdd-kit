@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 
@@ -93,4 +94,16 @@ export function systemFolders(): string[] {
 export function systemEnv(): Record<string, string> {
   const path = systemFolders().join(delimiter);
   return windows ? { PATH: path, SystemRoot: startEnv.SystemRoot ?? startEnv.SYSTEMROOT ?? "C:\\Windows" } : { PATH: path };
+}
+
+/**
+ * The argv that runs the command `argv` from a test: as it is, except an `sh -c <script>` on Windows, whose script is
+ * written to a file in `dir` and run from there, since the command line Windows hands sh's MSYS runtime loses the
+ * backslash of a script's `'\''`.
+ */
+export function shArgv(argv: readonly string[], dir: string): string[] {
+  if (!windows || argv[0] !== "sh" || argv[1] !== "-c" || argv.length !== 3) return [...argv];
+  const script = join(dir, `script-${randomUUID()}.sh`);
+  writeFileSync(script, argv[2]!);
+  return ["sh", script];
 }

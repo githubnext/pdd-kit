@@ -1,6 +1,6 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -339,7 +339,8 @@ test("a verus only in the project, as its .verus holds one, is never run: the co
 
 test("with no Verus pdd-kit trusts, pdd-kit tool verus trust installs the pinned release into pdd-kit's tools folder first, checksum first, as scaffold does: never cargo's own hint, and never the project's .verus", async t => {
     const { crate, env, calls } = await fakeProject(t, [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }] }], null);
-    const root = dirname(dirname(dirname(crate)));
+    // The folder fakeProject made, which removes it after the test: crate is <root>/verified/verus.
+    const root = dirname(dirname(crate));
     await writeFile(join(crate, "trusted.txt"), "external_body increment::io::lemmas::read_input\nexternal_body increment::io::read_input\n");
     const project = join(crate, ".verus", here);
     await bundleIn(project, join(root, "project-calls.log"));
@@ -356,7 +357,12 @@ test("with no Verus pdd-kit trusts, pdd-kit tool verus trust installs the pinned
     // The release installed in the tools folder, as a checked install leaves it: the account runs it, never the project's.
     await bundleIn(join(env.PDD_KIT_TOOLS_HOME!, "verus", verusRelease.version, ".verus", here), join(dirname(crate), "calls.log"));
     const run = await tool(inProject, "trust", ["--crate", crate, "--expect", join(crate, "trusted.txt")]);
-    assert.equal(verdict(run.out), `trust account: matches ${join(crate, "trusted.txt")}`, run.out);
+    if (process.platform === "win32") {
+        // On Windows cmd, PowerShell, Node and Rust each pick a verus differently, so every one PATH names is held to
+        // the trust rule: the project's fails the account for as long as it stays on PATH.
+        assert.ok(run.out.includes(`BUILD ENV PATH: verus is ${join(project, programFile("verus"))}, in a folder of the project or the temporary folder`), run.out);
+        assert.equal(verdict(run.out), `trust account: DIFFERS from ${join(crate, "trusted.txt")}`, run.out);
+    } else assert.equal(verdict(run.out), `trust account: matches ${join(crate, "trusted.txt")}`, run.out);
     assert.ok((await calls()).some(call => call.startsWith("cargo verus verify")), "the account ran Verus");
     assert.equal(await readFile(join(root, "project-calls.log"), "utf8").catch(() => ""), "", "the project's verus never ran");
 });
@@ -392,7 +398,8 @@ test("a bundle in the tools folder that isn't the pinned release, its version.js
 
 test("with no Verus pdd-kit trusts, pdd-kit tool verus trust installs the pinned release from its mirror into the tools folder, says so, and runs it; once it is there, it installs nothing and says nothing of it", async t => {
     const { crate, env, calls } = await fakeProject(t, [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }] }], null);
-    const root = dirname(dirname(dirname(crate)));
+    // The folder fakeProject made, which removes it after the test: crate is <root>/verified/verus.
+    const root = dirname(dirname(crate));
     await writeFile(join(crate, "trusted.txt"), "external_body increment::io::lemmas::read_input\nexternal_body increment::io::read_input\n");
     // A bundle of the pinned release on a mirror, and the pin naming its zip's SHA-256 for this test.
     const staged = join(root, "staged", here);
@@ -774,7 +781,9 @@ test("a crate scaffold hasn't set up is reported as not set up, with the scaffol
     const run = await tool(env, "trust", ["--crate", crate]);
     assert.equal(run.code, 1, "the gate fails");
     const real = await realpath(crate);
-    assert.ok(run.out.includes(`NOT SET UP ${real}: package increment doesn't set verify = true under [package.metadata.verus], so Verus would check nothing in it. Run pdd-kit tool verus scaffold --crate ${real}, which sets it up, then run this again.\n`), run.out);
+    // The folder as a shell word: a Windows path, with its backslashes, quoted.
+    const realWord = process.platform === "win32" ? `'${real}'` : real;
+    assert.ok(run.out.includes(`NOT SET UP ${real}: package increment doesn't set verify = true under [package.metadata.verus], so Verus would check nothing in it. Run pdd-kit tool verus scaffold --crate ${realWord}, which sets it up, then run this again.\n`), run.out);
     assert.ok(run.out.trimEnd().endsWith("\ntrust account: NOT JUSTIFIED (no VIR log was read)"), run.out);
     await commitGate(crate);
     const committed = await script(crate, ["--crate", crate], env);
@@ -786,8 +795,10 @@ test("a crate scaffold hasn't set up is reported as not set up, with the scaffol
     const quoted = await tool(env, "trust", ["--crate", spaced]);
     const word = /Run pdd-kit tool verus scaffold --crate (.+), which sets it up/.exec(quoted.out)?.[1];
     assert.ok(word !== undefined, quoted.out);
-    // The shell parses the pasted word as it would on a command line: `set --` with it makes it the one argument.
-    assert.equal((await execFileAsync("sh", ["-c", 'eval "set -- $1"; [ "$#" = 1 ] && printf %s "$1"', "sh", word!])).stdout, await realpath(spaced));
+    // The shell parses the pasted word as it would on a command line: `set --` with it makes it the one argument. It reaches
+    // the shell on its standard input, which hands it over byte for byte on Windows too.
+    const parsed = spawnSync("sh", ["-c", 'IFS= read -r word; eval "set -- $word"; [ "$#" = 1 ] && printf %s "$1"'], { input: word!, encoding: "utf8" });
+    assert.equal(parsed.stdout, await realpath(spaced), parsed.stderr);
     assert.deepEqual((await calls()).filter(call => call.startsWith("cargo verus")), [], "Verus never ran");
 });
 

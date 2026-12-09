@@ -50,10 +50,11 @@ const otherCommit = "0123456789abcdef0123456789abcdef01234567";
 /** Rust's own homes, kept when a test moves HOME, so rustup and Cargo still find their toolchains and registry. */
 const rustHomes = { RUSTUP_HOME: process.env.RUSTUP_HOME || join(homedir(), ".rustup"), CARGO_HOME: process.env.CARGO_HOME || join(homedir(), ".cargo") };
 
-/** `body` with HOME and PATH set as given, and process.env restored after. */
+/** `body` with HOME and PATH set as given, and process.env restored after. On Windows, where os.homedir() reads USERPROFILE, HOME's folder is USERPROFILE's too. */
 async function withEnv<T>(env: Record<string, string | undefined>, body: () => Promise<T>): Promise<T> {
   const saved = { ...process.env };
-  for (const [name, value] of Object.entries({ ...rustHomes, ...env })) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+  const home = process.platform === "win32" && "HOME" in env ? { USERPROFILE: env.HOME } : {};
+  for (const [name, value] of Object.entries({ ...rustHomes, ...env, ...home })) if (value === undefined) delete process.env[name]; else process.env[name] = value;
   try {
     return await body();
   } finally {
