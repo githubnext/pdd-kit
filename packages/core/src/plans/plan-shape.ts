@@ -269,8 +269,8 @@ const paragraphs = (text: string) =>
 /**
  * Where a link to code points, its commit left out and the rest kept: the host and repository, the file and its lines.
  * Only a known host's shape says where its commit is. GitHub's `/<owner>/<repo>/blob|tree|raw/<ref>/` and Bitbucket's
- * `/<owner>/<repo>/src/<ref>/`, a GitLab path's ref after `/-/blob|tree|raw/`, and an Azure DevOps link's `version`
- * (`GC<commit>`) are left out. Any other link is kept whole, its commit too, and a relative link loses only a leading
+ * `/<owner>/<repo>/src/<ref>/`, read by their host first, then on any other host a GitLab path's ref after
+ * `/-/blob|tree|raw/`, and an Azure DevOps link's `version` (`GC<commit>`) are left out. Any other link is kept whole, its commit too, and a relative link loses only a leading
  * `./`.
  */
 function codePlace(target: string): string {
@@ -279,9 +279,11 @@ function codePlace(target: string): string {
   const host = url.hostname.toLowerCase();
   const parts = url.pathname.split("/");
   const gitlab = parts.indexOf("-");
-  if (gitlab > 2 && /^(?:blob|tree|raw)$/i.test(parts[gitlab + 1] ?? "") && parts.length > gitlab + 3) parts[gitlab + 2] = "@";
-  else if (host === "github.com" && /^(?:blob|tree|raw)$/i.test(parts[3] ?? "") && parts.length > 5) parts[4] = "@";
-  else if (host === "bitbucket.org" && /^src$/i.test(parts[3] ?? "") && parts.length > 5) parts[4] = "@";
+  if (host === "github.com") {
+    if (/^(?:blob|tree|raw)$/i.test(parts[3] ?? "") && parts.length > 5) parts[4] = "@";
+  } else if (host === "bitbucket.org") {
+    if (/^src$/i.test(parts[3] ?? "") && parts.length > 5) parts[4] = "@";
+  } else if (gitlab > 2 && /^(?:blob|tree|raw)$/i.test(parts[gitlab + 1] ?? "") && parts.length > gitlab + 3) parts[gitlab + 2] = "@";
   url.pathname = parts.join("/");
   const azure = (host === "dev.azure.com" || host.endsWith(".visualstudio.com")) && url.pathname.includes("/_git/");
   if (azure) url.searchParams.delete("version");

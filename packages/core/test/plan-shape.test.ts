@@ -867,6 +867,13 @@ test("an invariant's block pairs with the entrypoint's block its link names when
     { at: titles.model, problem: "annotation-ambiguous", found: "AppliedOnce == \\A r \\in Renewals : applied[r] \\in {0, 1}" },
   ], "the owner src and another repository name neither block");
   assert.deepEqual(await problems(plan({ top: owned(top, "loans"), model: quoting(owned(checker, "loans")) })), [], "the owner src and the same repository name the block");
+  // On GitHub, a folder named `-` holding `blob` is part of the file's path, never GitLab's marker.
+  const dashed = (text: string, folder: string) => text.replaceAll("models/tla/MCRenewQueue.tla", `models/tla/-/blob/${folder}/MCRenewQueue.tla`);
+  const dashedTop = `${entrypointSpec()}\n\n${entrypointModel(`${modelLines}\n\n${dashed(checker, "first")}`)}`;
+  assert.deepEqual(await problems(plan({ top: dashedTop, model: quoting(dashed(checker, "second")) })), [
+    { at: titles.model, problem: "annotation-ambiguous", found: "AppliedOnce == \\A r \\in Renewals : applied[r] \\in {0, 1}" },
+  ], "two files under a folder named - are two places on GitHub");
+  assert.deepEqual(await problems(plan({ top: dashedTop, model: quoting(dashed(checker, "first").replace(commit, "9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a291807")) })), [], "the same file at another commit is the same place");
   // Azure DevOps pins its commit in `version`: the same file and lines at another commit are the same place.
   const azure = (path: string, lines: string, pin: string) => `https://dev.azure.com/example/loans/_git/loans?path=/${path}&version=GC${pin}&line=${lines.split("-")[0]}&lineEnd=${lines.split("-")[1]}&lineStartColumn=1&lineEndColumn=1`;
   const later = "9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a291807";
