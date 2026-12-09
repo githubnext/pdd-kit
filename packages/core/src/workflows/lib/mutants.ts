@@ -8,11 +8,11 @@
 import type { MutationKind } from "./verdicts.ts";
 
 /**
- * The comment and string syntax a file's mutants are found under, by its extension. TypeScript and C# are C-like, and each
- * also has a spec written where a comment or a string would be: LemmaScript's `//@` lines in TypeScript, and pal-csharp's
- * spec attributes in C#.
+ * The comment and string syntax a file's mutants are found under, by its extension. TypeScript, C#, C and Rust are C-like,
+ * and each also has a spec written into the code's own file: LemmaScript's `//@` lines in TypeScript, pal-csharp's spec
+ * attributes in C#, PAL's annotation macros in C, and Verus's spec in Rust.
  */
-export type MutantLanguage = "c-like" | "typescript" | "csharp" | "lean" | "tla" | "python" | "fstar";
+export type MutantLanguage = "c-like" | "typescript" | "csharp" | "c" | "rust" | "lean" | "tla" | "python" | "fstar";
 
 export interface Mutant {
     /** Stable within one file's text: `<operator>@<line>:<column>`, with a suffix when one site has several edits. */
@@ -32,7 +32,7 @@ export interface Mutant {
 }
 
 const extensions: Record<string, MutantLanguage> = {
-    rs: "c-like", c: "c-like", h: "c-like", cc: "c-like", cpp: "c-like", cs: "csharp", ts: "typescript", tsx: "c-like", js: "c-like", mjs: "c-like", cjs: "c-like", go: "c-like", java: "c-like", dfy: "c-like",
+    rs: "rust", c: "c", h: "c", cc: "c-like", cpp: "c-like", cs: "csharp", ts: "typescript", tsx: "c-like", js: "c-like", mjs: "c-like", cjs: "c-like", go: "c-like", java: "c-like", dfy: "c-like",
     lean: "lean", tla: "tla", py: "python", fst: "fstar", fsti: "fstar",
 };
 
@@ -54,7 +54,8 @@ export const codeMask = (text: string, language: MutantLanguage): boolean[] => m
 
 /**
  * The offsets of `text` that are code, as {@link codeMask} gives them, and those that are a spec written into the code's
- * own file: a LemmaScript `//@` line, from its `//@` to its end, and a pal-csharp spec attribute's string, quotes included.
+ * own file: a LemmaScript `//@` line, from its `//@` to its end; a pal-csharp spec attribute's string, quotes included;
+ * a PAL annotation macro's call ({@link markPal}); and Verus's spec ({@link markVerus}).
  */
 function masks(text: string, language: MutantLanguage): { code: boolean[]; spec: boolean[] } {
     const mask = new Array<boolean>(text.length).fill(true);
@@ -62,7 +63,7 @@ function masks(text: string, language: MutantLanguage): { code: boolean[]; spec:
     const hide = (from: number, to: number) => { for (let at = from; at < to && at < text.length; at++) mask[at] = false; };
     const mark = (from: number, to: number) => { for (let at = from; at < to && at < text.length; at++) spec[at] = true; };
     const lineComment = language === "lean" ? "--" : language === "tla" ? "\\*" : language === "python" ? "#" : "//";
-    const cLike = language === "c-like" || language === "typescript" || language === "csharp";
+    const cLike = language === "c-like" || language === "typescript" || language === "csharp" || language === "c" || language === "rust";
     const blockOpen = language === "lean" ? "/-" : language === "tla" || language === "fstar" ? "(*" : cLike ? "/*" : undefined;
     const blockClose = language === "lean" ? "-/" : language === "tla" || language === "fstar" ? "*)" : "*/";
     const nests = language === "lean" || language === "tla" || language === "fstar";
@@ -126,7 +127,163 @@ function masks(text: string, language: MutantLanguage): { code: boolean[]; spec:
         }
         at++;
     }
+    if (language === "c") markPal(text, mask, mark);
+    if (language === "rust") markVerus(text, mask, mark);
     return { code: mask, spec };
+}
+
+/**
+ * PAL's annotation macros that take arguments, as the pinned PAL's `test/pal.h` defines them: each is empty in a plain C
+ * build, so all it holds is spec. Its `_container_of` is C, not an annotation.
+ */
+const palAnnotations = /\b(?:_requires|_ensures|_preserves|_preserves_value|_same_as_old|_refine|_refines|_refine_always|_refine_uninit|_refine_value|_invariant|_decreases|_assert|_ghost_stmt|_ghost_arg|_include_pulse|_inline_pulse|_let|_let_rec|_letimpure|_type|_do_while_first|_do_while_cond)\b/g;
+
+/** Marks each call of a PAL annotation macro in `text`, from its name to its closing parenthesis. */
+function markPal(text: string, code: readonly boolean[], mark: (from: number, to: number) => void) {
+    for (const match of text.matchAll(palAnnotations)) {
+        const open = nextCode(text, code, match.index + match[0].length);
+        if (code[match.index] && text[open] === "(") mark(match.index, closeOf(text, code, open));
+    }
+}
+
+/** The clauses Verus's syntax takes after a function's signature or a loop's head, each running to the body. */
+const verusClauses = new Set(["requires", "recommends", "ensures", "default_ensures", "returns", "decreases", "invariant", "invariant_except_break", "invariant_ensures", "opens_invariants", "no_unwind"]);
+
+/**
+ * Marks Verus's spec in a Rust file: anywhere, a `#[verus_spec …]` attribute, a call of a proof macro (`proof!`,
+ * `proof_decl!`, `proof_with!`) and of a state machine macro (`state_machine!`, `tokenized_state_machine!` and the rest
+ * of the pinned Verus's state_machines_macros); and inside `verus!`, each clause, spec, proof and axiom function or
+ * constant, proof block, ghost `assert` or `assume`, ghost or tracked `let`, and `Ghost(…)` or `Tracked(…)`. What's left
+ * is the code a Rust build keeps.
+ */
+function markVerus(text: string, code: readonly boolean[], mark: (from: number, to: number) => void) {
+    for (const match of text.matchAll(/#\s*\[\s*verus_spec\b/g)) if (code[match.index]) mark(match.index, closeOf(text, code, text.indexOf("[", match.index)));
+    for (const match of text.matchAll(/\b(?:verus|proof|proof_decl|proof_with|state_machine|tokenized_state_machine|tokenized_state_machine_vstd|case_on_next|case_on_next_strong|case_on_init)!/g)) {
+        const open = nextCode(text, code, match.index + match[0].length);
+        if (!code[match.index] || !"([{".includes(text[open] ?? ")")) continue;
+        if (match[0] === "verus!") markVerusItems(text, code, mark, open + 1, closeOf(text, code, open) - 1);
+        else mark(match.index, closeOf(text, code, open));
+    }
+}
+
+/** Marks the spec {@link markVerus} names in `text` from `from` to `end`, the inside of a `verus!` call. */
+function markVerusItems(text: string, code: readonly boolean[], mark: (from: number, to: number) => void, from: number, end: number) {
+    let at = from;
+    while (at < end) {
+        const word = wordAt(text, code, at);
+        if (word === undefined) {
+            at++;
+            continue;
+        }
+        const after = at + word.length;
+        const next = nextCode(text, code, after);
+        let stop: number | undefined;
+        if (verusClauses.has(word)) stop = clauseEnd(text, code, after, end);
+        else if (word === "proof" && text[next] === "{") stop = closeOf(text, code, next);
+        else if (word === "spec" || word === "proof" || word === "axiom") {
+            const item = word === "spec" && text[next] === "(" ? nextCode(text, code, closeOf(text, code, next)) : next;
+            const kind = wordAt(text, code, item);
+            if (kind === "fn" || kind === "const") {
+                const body = clauseEnd(text, code, item + kind.length, end);
+                stop = text[body] === "{" ? closeOf(text, code, body) : text[body] === ";" ? body + 1 : body;
+            }
+        } else if ((word === "assert" || word === "assume") && text[next] !== "!") stop = statementEnd(text, code, after, end);
+        else if (word === "let" && ["ghost", "tracked"].includes(wordAt(text, code, next) ?? "")) stop = statementEnd(text, code, next, end);
+        else if ((word === "Ghost" || word === "Tracked") && text[next] === "(") stop = closeOf(text, code, next);
+        if (stop !== undefined) mark(at, stop);
+        at = Math.max(stop ?? after, after);
+    }
+}
+
+/**
+ * Where a Verus clause that starts at `from` ends: at the `{` that opens the function's or the loop's body, at a `;`, or
+ * at a bracket that closes what holds it. A block that an `if`, `else` or `match` in the clause opens is part of it.
+ */
+function clauseEnd(text: string, code: readonly boolean[], from: number, end: number): number {
+    let depth = 0;
+    let blocks = 0;
+    for (let at = from; at < end; at++) {
+        if (!code[at]) continue;
+        const char = text[at]!;
+        if (depth === 0) {
+            const word = wordAt(text, code, at);
+            if (word !== undefined) {
+                if (word === "if" || word === "match" || (word === "else" && wordAt(text, code, nextCode(text, code, at + word.length)) !== "if")) blocks++;
+                at += word.length - 1;
+                continue;
+            }
+            if (char === ";" || (char === "{" && blocks === 0)) return at;
+            if (char === "{") {
+                blocks--;
+                at = closeOf(text, code, at) - 1;
+                continue;
+            }
+        }
+        if (char === "(" || char === "[" || char === "{") depth++;
+        else if (char === ")" || char === "]" || char === "}") {
+            if (depth === 0) return at;
+            depth--;
+        }
+    }
+    return end;
+}
+
+/**
+ * Where a ghost statement that starts at `from` ends: just past its `;`, just past the block a `by` gives it, or at a
+ * bracket that closes what holds it.
+ */
+function statementEnd(text: string, code: readonly boolean[], from: number, end: number): number {
+    let depth = 0;
+    let by = false;
+    for (let at = from; at < end; at++) {
+        if (!code[at]) continue;
+        const char = text[at]!;
+        if (depth === 0) {
+            const word = wordAt(text, code, at);
+            if (word !== undefined) {
+                by ||= word === "by";
+                at += word.length - 1;
+                continue;
+            }
+            if (char === ";") return at + 1;
+            if (char === "{" && by) return closeOf(text, code, at);
+        }
+        if (char === "(" || char === "[" || char === "{") depth++;
+        else if (char === ")" || char === "]" || char === "}") {
+            if (depth === 0) return at;
+            depth--;
+        }
+    }
+    return end;
+}
+
+const isWordChar = (char: string | undefined) => char !== undefined && /[A-Za-z0-9_]/.test(char);
+
+/** The word of code that starts at `at`, or undefined when no word starts there. */
+function wordAt(text: string, code: readonly boolean[], at: number): string | undefined {
+    if (!code[at] || !isWordChar(text[at]) || isWordChar(text[at - 1])) return undefined;
+    let end = at;
+    while (isWordChar(text[end])) end++;
+    return text.slice(at, end);
+}
+
+/** The offset of the first code character at or after `from` that isn't white space, or `text.length`. */
+function nextCode(text: string, code: readonly boolean[], from: number): number {
+    let at = from;
+    while (at < text.length && (!code[at] || /\s/.test(text[at]!))) at++;
+    return at;
+}
+
+/** The offset just past the bracket that closes the one at `open`, counting only code; `text.length` when none does. */
+function closeOf(text: string, code: readonly boolean[], open: number): number {
+    let depth = 0;
+    for (let at = open; at < text.length; at++) {
+        if (!code[at]) continue;
+        const char = text[at]!;
+        if (char === "(" || char === "[" || char === "{") depth++;
+        else if ((char === ")" || char === "]" || char === "}") && --depth === 0) return at + 1;
+    }
+    return text.length;
 }
 
 /** A `'` that opens a character literal (`'a'`, `'\n'`, `'\u{1F600}'`), not a Rust lifetime or a Lean prime. */
@@ -181,6 +338,8 @@ function operators(language: MutantLanguage): Operator[] {
         case "c-like":
         case "typescript":
         case "csharp":
+        case "c":
+        case "rust":
         case "fstar":
             return [
                 swap("relational", /(?<![<>=!&|+\-*/%^])(===|!==|<=|>=|==|!=|<|>)(?![<>=])/g, { "===": ["!=="], "!==": ["==="], "<=": ["<"], ">=": [">"], "<": ["<="], ">": [">="], "==": ["!="], "!=": ["=="] }, spacedAngle),

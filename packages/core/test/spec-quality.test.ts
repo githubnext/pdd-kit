@@ -1,6 +1,7 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -78,6 +79,67 @@ test("only a TypeScript file's //@ lines and a C# file's spec attributes are its
     }
 });
 
+const fixtureSites = (path: string, kind?: "spec" | "code") => {
+    const text = readFileSync(join(import.meta.dirname, "fixtures", "mutants", path), "utf8");
+    return mutantsOf(text, mutantLanguage(path)!, kind).map(mutant => `${mutant.line}:${mutant.original}->${mutant.replacement}`);
+};
+
+test("in a C file, PAL's annotation macros are its spec: a spec run mutates only inside them, a code run only the rest", () => {
+    const spec = [
+        "5:0->1", "5:<=-><", "5:&&->||", "5:<-><=", "5:100->101", "5:100->99",
+        "6:==->!=", "6:*->+", "6:+->-", "6:1->2", "6:1->0", "6:2->3", "6:2->1",
+        "11:<=-><", "11:&&->||", "11:==->!=", "11:*->+", "11:+->-", "11:1->2", "11:1->0", "11:2->3", "11:2->1",
+        "12:-->+",
+        "17:==->!=", "17:*->+", "17:+->-", "17:1->2", "17:1->0", "17:2->3", "17:2->1",
+    ];
+    const code = ["8:0->1", "9:0->1", "10:<-><=", "14:+->-", "14:1->2", "14:1->0", "15:+->-"];
+    assert.deepEqual(fixtureSites("sum.c", "spec"), spec, "_requires, _ensures, _invariant, _decreases and _assert");
+    assert.deepEqual(fixtureSites("sum.c", "code"), code, "the C the compiler keeps");
+    assert.deepEqual([...spec, ...code].sort(), fixtureSites("sum.c").sort(), "together they are every mutant, each once");
+    assert.deepEqual([spec.length, code.length], [30, 7]);
+});
+
+test("in a Rust file, Verus's spec is its clauses, spec and proof functions, proof blocks and ghost code inside verus!", () => {
+    const spec = [
+        "6:2->3", "6:2->1", "6:*->+",
+        "10:>=->>", "10:0->1",
+        "11:>=->>",
+        "16:<-><=", "16:1000->1001", "16:1000->999",
+        "17:==->!=", "17:==->!=", "17:>->>=", "17:0->1", "17:+->-", "17:0->1",
+        "19:2->3", "19:2->1", "19:*->+",
+        "23:<=-><", "23:2->3", "23:2->1", "23:==->!=", "23:*->+",
+        "24:2->3", "24:2->1", "24:-->+",
+        "29:>=->>", "29:0->1",
+        "30:==->!=",
+    ];
+    const code = [
+        "1:*->+",
+        "20:0->1", "21:0->1",
+        "22:<-><=", "22:2->3", "22:2->1",
+        "26:+->-", "27:+->-", "27:1->2", "27:1->0",
+        "37:>->>=", "37:3->4", "37:3->2",
+        "38:&&->||", "38:!=->==", "38:7->8", "38:7->6",
+    ];
+    assert.deepEqual(fixtureSites("double.rs", "spec"), spec, "the clauses, the spec fn and the proof fn, the ghost let, the proof block and the ghost assert");
+    assert.deepEqual(fixtureSites("double.rs", "code"), code, "the exec code in verus!, and the plain Rust outside it, whose requires is a variable");
+    assert.deepEqual([...spec, ...code].sort(), fixtureSites("double.rs").sort(), "together they are every mutant, each once");
+    assert.deepEqual([spec.length, code.length], [29, 17]);
+});
+
+test("C and Rust with no spec of their own are all code to every run", () => {
+    const files = {
+        "plain.c": "int my_requires(int x) { return x > 1 && x < 9; }\n",
+        "plain.rs": "fn ensures(requires: u32) -> bool { requires > 2 }\n",
+        "runtime.rs": "verus! {\nfn check(x: u32) { assert!(x > 1); }\n}\n",
+    };
+    for (const [path, text] of Object.entries(files)) {
+        const language = mutantLanguage(path)!;
+        const all = mutantsOf(text, language);
+        assert.ok(all.length > 0, `${path} has code to mutate`);
+        for (const kind of ["spec", "code"] as const) assert.deepEqual(mutantsOf(text, language, kind), all, `${path}: a ${kind} run takes the whole file`);
+    }
+});
+
 test("TLA+ mutants swap /\\ and \\/, = and #, and drop a conjunct that isn't the head of its definition", () => {
     const spec = "Next == /\\ x < 3\n        /\\ x' = x + 1\nInv == x # 4\n";
     const all = mutantsOf(spec, "tla");
@@ -99,7 +161,7 @@ test("a file's mutants are the same every time, and a sample is seeded and keeps
     assert.deepEqual(sample, sampleMutants(all, 4, "seed"));
     assert.deepEqual(new Set(sample.map(mutant => mutant.operator)), new Set(["relational", "logical", "arithmetic", "constant"]));
     assert.deepEqual(sampleMutants(all, 100, "seed"), all, "a sample as large as the list is the list");
-    assert.equal(mutantLanguage("src/lib.rs"), "c-like");
+    assert.equal(mutantLanguage("src/lib.rs"), "rust");
     assert.equal(mutantLanguage("verified/tla/Lock/Lock.tla"), "tla");
     assert.equal(mutantLanguage("README.md"), undefined);
 });
