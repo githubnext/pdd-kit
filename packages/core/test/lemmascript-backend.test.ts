@@ -18,6 +18,7 @@ import { pinnedLeanLines } from "../src/backends/lean-kit/elan.ts";
 import { absolutePathLines } from "../src/backends/path-program.ts";
 import { lakePackageFunction, lemmascript, lemmascriptCheckoutLines } from "../src/backends/lemmascript/index.ts";
 import { lscPin } from "../src/backends/lemmascript/lsc.ts";
+import { lemmascriptToolSource } from "../src/backends/lemmascript/sources.ts";
 import { toolsHome } from "../src/backends/install.ts";
 import { tsMarkers } from "../src/backends/lemmascript/markers.ts";
 import { lakePackage } from "../src/backends/lemmascript/trust.ts";
@@ -1591,7 +1592,8 @@ async function coreOnlyCheckout(): Promise<string> {
     execFileSync("cp", ["-a", join(dirname(checkout!), "velvet"), join(vendor, "velvet")]);
     for (const args of [["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "pin"]]) execFileSync("git", ["-C", copy, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args]);
     const commit = execFileSync("git", ["-C", copy, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
-    execFileSync("/bin/sh", ["-c", ["set -eu", ...lemmascriptCheckoutLines(".", { repository: checkout!, commit })].join("\n")], { cwd: vendor });
+    // The copy is a checkout already, so the lines clone nothing: the repository they name is LemmaScript's own.
+    execFileSync("/bin/sh", ["-c", ["set -eu", ...lemmascriptCheckoutLines(".", { repository: lemmascriptToolSource.repository, commit })].join("\n")], { cwd: vendor });
     return copy;
 }
 
