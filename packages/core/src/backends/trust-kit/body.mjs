@@ -1105,7 +1105,9 @@ const module_backends_lemmascript_trust = (() => {
  *   but Lean's three standard ones and the `<f>_spec` lsc writes for an extern;
  * - an extern lsc assumes (an `opaque <f>` and its `axiom <f>_spec` in `.types.lean`) that isn't an `//@ extern` site
  *   carrying a TRUSTED comment, unless it is a function imported from a file of the repository the gate also checks,
- *   which proves it there; and any TRUSTED comment that sits on no `//@ extern`.
+ *   which proves it there; and any TRUSTED comment that sits on no `//@ extern`;
+ * - such an import whose definition gives a parameter or the result another type than the importing file's opaque (a
+ *   `//@ type` line, as `nat` for a `number`), whose axiom then holds for values the proof never covered.
  *
  * It imports only Node's own modules and pdd-kit modules that do, since the committed trust gate carries it.
  */
@@ -1130,6 +1132,14 @@ const spawnRun = (argv, cwd, env) => new Promise(done => {
     child.on("error", error => done({ code: null, stdout, stderr: `${stderr}${error.message}` }));
     child.on("close", code => done({ code, stdout, stderr }));
 });
+/** The binders of a function or extern in lsc's report: each parameter's, then the result's, with the type lsc gives it when it says (0.6.19 and later). */
+function bindersOf(entry) {
+    const params = Array.isArray(entry.params) ? entry.params : [];
+    return [
+        ...params.filter(param => typeof param?.name === "string").map(param => ({ name: param.name, ...param.type === undefined ? {} : { type: JSON.stringify(param.type) } })),
+        ...entry.returnTy === undefined ? [] : [{ name: "\\result", type: JSON.stringify(entry.returnTy) }],
+    ];
+}
 const strings = (value) => Array.isArray(value) && value.every(entry => typeof entry === "string");
 /** `lsc extract`'s report, read for what the gate needs: each function's name and each extern's names and contract. */
 function readExtract(stdout) {
@@ -1144,18 +1154,40 @@ function readExtract(stdout) {
     if (!Array.isArray(report?.functions) || !Array.isArray(report.externs))
         return "its report has no functions and externs";
     const functions = [];
+    const binders = new Map();
+    const typed = new Map();
     for (const entry of report.functions) {
         if (typeof entry?.name !== "string")
             return "a function in its report has no name";
         functions.push(entry.name);
+        const own = bindersOf(entry);
+        binders.set(entry.name, own);
+        const annotations = Array.isArray(entry.typeAnnotations) ? entry.typeAnnotations : [];
+        const names = new Set([...own.map(binder => binder.name), "\\result"]);
+        typed.set(entry.name, annotations.filter(annotation => typeof annotation?.name === "string" && typeof annotation.type === "string" && names.has(annotation.name)).map(annotation => ({ name: annotation.name, type: annotation.type })));
     }
     const externs = [];
     for (const entry of report.externs) {
         if (typeof entry?.qualified !== "string" || !strings(entry.requires) || !strings(entry.ensures))
             return "an extern in its report has no name or contract";
-        externs.push({ qualified: entry.qualified, flat: typeof entry.flat === "string" ? entry.flat : entry.qualified.replace(/\./g, "_"), requires: entry.requires, ensures: entry.ensures });
+        externs.push({ qualified: entry.qualified, flat: typeof entry.flat === "string" ? entry.flat : entry.qualified.replace(/\./g, "_"), requires: entry.requires, ensures: entry.ensures, binders: bindersOf(entry) });
     }
-    return { functions, externs };
+    return { functions, binders, typed, externs };
+}
+/**
+ * How the definition of `name` in `exporter` gives its binders other types than the opaque `extern` an importing file's
+ * Lean writes for it: each binder a `//@ type` line types, and each whose type lsc reports and differs. Nothing when they
+ * agree.
+ */
+function typedImport(extern, exporter, name) {
+    const own = exporter.binders.get(name) ?? [];
+    const typed = exporter.typed.get(name) ?? [];
+    const said = typed.map(entry => `where //@ type gives ${entry.name === "\\result" ? "its result" : `its parameter ${entry.name}`} the type ${entry.type}`);
+    const reported = own.filter(binder => !typed.some(entry => entry.name === binder.name)).flatMap(binder => {
+        const theirs = extern.binders.find(other => other.name === binder.name);
+        return binder.type !== undefined && theirs?.type !== undefined && theirs.type !== binder.type ? [`where ${binder.name === "\\result" ? "its result" : `its parameter ${binder.name}`} is ${binder.type}, not ${theirs.type} as here`] : [];
+    });
+    return [...new Set([...said, ...reported])];
 }
 /** lsc's line directive, as it reads one: `//@ <keyword>` first on its line (tools/src/extract.ts, hasLineDirective). */
 const directive = (keyword) => new RegExp(`^[ \\t]*//@ ${keyword}\\b`);
@@ -1416,7 +1448,13 @@ async function lemmascriptTrust(options) {
             const which = checkedAs !== undefined && input === undefined
                 ? `which this gate checks only as ${show(checkedAs)}, another name of that source, which reads its own imports from where that name puts it`
                 : "which no file this gate checks proves";
-            if (proved)
+            // The importing file's Lean takes the function as an opaque over its TypeScript types, and its contract as an axiom
+            // over every value of them: a binder the definition gives another type, as a //@ type line does (nat for a
+            // number), makes that axiom say what the proof never covered, which can prove anything (upstream LemmaScript#469).
+            const differs = proved ? typedImport(extern, extracted.get(input), name) : [];
+            if (differs.length)
+                fail(`IMPORT     ${show(file)}${binding === undefined ? "" : `:${binding.line}`}  imports ${extern.qualified} from ${show(input)}, ${differs.join(", ")}: lsc's opaque ${extern.flat} here takes what TypeScript declares, and its axiom ${extern.flat}_spec then holds for values the proof there never covered, which can prove anything. Drop the //@ type line and state the bound as a //@ requires, or don't import the function`);
+            else if (proved)
                 lines.push(`proved     ${extern.qualified}  imported from ${show(input)}, which this gate checks too`);
             else
                 sites.push({ label: `imported ${extern.qualified}, ${which} (lsc's opaque ${extern.flat}, assumed deterministic and pure, ${contract})`, ...binding === undefined ? {} : { source }, anchors: binding === undefined ? [] : [binding.line] });

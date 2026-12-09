@@ -781,6 +781,18 @@ test("LemmaScript: every function has the theorem prove_correct states, an //@ e
   assert.equal(passed.ok, true, passed.text);
   assert.match(passed.text, /^justified {2}\/\/@ extern roundUp \(lsc's opaque roundUp, whose contract is the axiom roundUp_spec\) {2}src\/price\.ts:7 {2}\/\/ TRUSTED: the package's rounding/m);
   assert.match(passed.text, /^proved {5}bump {2}imported from src\/bump\.ts, which this gate checks too$/m);
+  // A definition that types a parameter with //@ type: the importing file's opaque takes the TypeScript type, and its axiom
+  // then holds for values the proof never covered, which can prove anything (upstream LemmaScript#469). A local's line is no binder.
+  const importing = (bump: object, extern: object = {}) => lemmascriptTrust({ files: [join(root, "src/price.ts"), join(root, "src/bump.ts")], root, auditProgram: "PddKitAudit.lean", typescript: typescript!, run: fakeRun({ ...answers, extract: { "price.ts": { functions: [fn("total")], externs: [answers.extract["price.ts"].externs[0], { ...answers.extract["price.ts"].externs[1], ...extern }] }, "bump.ts": { functions: [{ ...fn("bump"), ...bump }], externs: [] } } }) });
+  const typed = await importing({ params: [{ name: "x", tsType: "number" }], typeAnnotations: [{ name: "x", type: "nat" }, { name: "i", type: "nat" }] });
+  assert.equal(typed.ok, false, typed.text);
+  assert.match(typed.text, /^IMPORT {5}src\/price\.ts:2 {2}imports bump from src\/bump\.ts, where \/\/@ type gives its parameter x the type nat: lsc's opaque bump here takes what TypeScript declares, and its axiom bump_spec then holds for values the proof there never covered, which can prove anything\. Drop the \/\/@ type line/m);
+  assert.doesNotMatch(typed.text, /parameter i\b/);
+  // As lsc 0.6.19 reports binders: the definition's nat against the importing file's Int.
+  const reported = await importing({ params: [{ name: "x", tsType: "number", type: { kind: "nat" } }] }, { params: [{ name: "x", tsType: "number", type: { kind: "int" } }] });
+  assert.equal(reported.ok, false, reported.text);
+  assert.match(reported.text, /^IMPORT {5}src\/price\.ts:2 {2}imports bump from src\/bump\.ts, where its parameter x is \{"kind":"nat"\}, not \{"kind":"int"\} as here: /m);
+  assert.equal((await importing({ params: [{ name: "x", tsType: "number", type: { kind: "int" } }] }, { params: [{ name: "x", tsType: "number", type: { kind: "int" } }] })).ok, true, "binders that agree are no problem");
 
   const alone = await gate(["src/price.ts"]);
   assert.match(alone.text, /^MISSING {4}imported bump, which no file this gate checks proves \(lsc's opaque bump, assumed deterministic and pure, whose contract is the axiom bump_spec\) {2}src\/price\.ts:2 /m, "an imported contract is an axiom here, proved only when its file is checked too");
