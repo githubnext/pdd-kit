@@ -96,3 +96,33 @@ export function refuteOwnPid(): boolean {
 export function refuteUnknownGroup(): boolean {
   return isSafeGroupId(200, 100, undefined);
 }
+
+// pdd_refute: highest_pid_refused
+//@ skip
+//@ ensures \result === false
+export function refuteHighestPid(): boolean {
+  const ownGroup: number | undefined = 200;
+  return isSafeGroupId(2147483647, 100, ownGroup);
+}
+
+// pdd_refute: other_group_refused
+//@ skip
+//@ ensures \result === false
+export function refuteOtherGroup(): boolean {
+  const ownGroup: number | undefined = 200;
+  return isSafeGroupId(300, 100, ownGroup);
+}
+
+// pdd_refute: init_pid_accepted
+//@ skip
+//@ ensures \result === true
+export function refuteInitPid(): boolean {
+  return isSafeGroupId(1, 100, undefined);
+}
+
+// pdd_refute: lowest_pid_refused
+//@ skip
+//@ ensures \result === false
+export function refuteLowestPid(): boolean {
+  return isSafeGroupId(2, 100, undefined);
+}
