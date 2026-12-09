@@ -19,6 +19,7 @@ function slashedPrefix(text: string, separator: string, n: number): string {
  */
 export function fromRelative(relativePath: string, isAbsolute: boolean, separator: string): string | undefined {
   //@ type at nat
+  //@ requires separator === "/" || separator === "\\"
   // A path as a repository shows it is . for the folder itself, nothing for a path the folder rule counts as outside, and otherwise its names with / for the separator
   //@ ensures relativePath === "" ==> \result === "."
   //@ ensures relativePath !== "" && !insideFolder(relativePath, isAbsolute) ==> \result === undefined

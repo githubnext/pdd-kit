@@ -12,6 +12,7 @@ method slashedPrefix (text : String) (separator : String) (n : Nat) returns (res
     return Pure.slashedPrefix text separator n
 
 method fromRelative (relativePath : String) (isAbsolute : Bool) (separator : String) returns (res : Option String)
+  requires require_1: (separator = "/" ∨ separator = "\\" : Prop)
   ensures ensures_1: (relativePath = "" → (match res with | .some _value => _value == "." | .none => false) : Prop)
   ensures ensures_2: (relativePath ≠ "" → ¬(insideFolder relativePath isAbsolute) → (match res with | .some _ => false | .none => true) : Prop)
   ensures ensures_3: (relativePath ≠ "" → insideFolder relativePath isAbsolute → (match res with | .some _value => _value == Pure.slashedPrefix relativePath separator relativePath.length | .none => false) : Prop)
