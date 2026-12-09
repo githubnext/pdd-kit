@@ -236,8 +236,6 @@ TLA+ checks protocols between several actors, and state machines that no in-plac
 
 ## Spec-quality internals
 
-<a id="spec-quality-internals"></a>
-
 - `mutate` (`workflows/lib/mutants.ts`) copies the project into `--work`, and runs `--check` on the unchanged copy. Then it runs each one-place mutant in a clean copy with its own `TMPDIR` and `CARGO_TARGET_DIR`. The worker count follows the baseline's CPU and memory. A mutant that times out or ends abnormally runs again alone.
 - It skips comments and strings, except LemmaScript `//@` annotations and pal-csharp `[Requires]` and `[Ensures]` strings. It refuses symlinks, files with more than one hard link, and files in linked dependency folders such as `node_modules`, `.venv`, `.lake/packages`, and `.pdd-kit/vendor`.
 - `--sample` and `--budget` reuse the cache in `--work`. Its key covers the project copy, the changed text, the `--input` files, the command, the environment, the pins, and `--jobs`. A full run never reads the cache.
