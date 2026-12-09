@@ -183,13 +183,6 @@
   },
   {
     "rule": "TR-1",
-    "file": "packages/core/src/backends/trust-kit/file.ts",
-    "symbol": "verusCrates",
-    "count": 1,
-    "reason": "reads git's listing; moves into a git reader under src/readers/"
-  },
-  {
-    "rule": "TR-1",
     "file": "packages/core/src/backends/verus/account.ts",
     "symbol": "buildConfigProblems",
     "count": 2,
