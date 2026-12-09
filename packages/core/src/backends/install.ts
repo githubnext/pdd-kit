@@ -333,22 +333,30 @@ const recordsFolder = (tool: Pick<PinnedTool, "tool">) => join(toolsHome(), ".pd
 const installRecordPath = (tool: Pick<PinnedTool, "tool" | "version">) => join(recordsFolder(tool), `${tool.version}.install.json`);
 
 /**
+ * The text of the record file at `file`: `"none"` only when nothing at all has that name, and `"unknown"` when the name
+ * is something else than a file, a link or a folder included, or the file can't be read.
+ */
+async function readRecord(file: string): Promise<string | "none" | "unknown"> {
+  const named = await lstat(file).then(stats => (stats.isFile() ? "file" : "unknown"), (error: NodeJS.ErrnoException) => (error.code === "ENOENT" ? "none" : "unknown"));
+  if (named !== "file") return named;
+  return readFile(file, "utf8").catch(() => "unknown" as const);
+}
+
+/**
  * The install record of `tool`, as an install writes it: `"none"` when there is no record, and `"unknown"` when it
  * can't be read, or holds anything else, another tool's or version's included.
  */
 async function installRecord(tool: PinnedTool): Promise<"none" | "unknown" | { owned: boolean; finished: boolean }> {
-  let text: string;
+  const text = await readRecord(installRecordPath(tool));
+  if (text === "none" || text === "unknown") return text;
+  let parsed: unknown;
   try {
-    text = await readFile(installRecordPath(tool), "utf8");
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ENOENT" ? "none" : "unknown";
-  }
-  let record: { tool?: unknown; version?: unknown; owned?: unknown; finished?: unknown };
-  try {
-    record = JSON.parse(text) as typeof record;
+    parsed = JSON.parse(text);
   } catch {
     return "unknown";
   }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return "unknown";
+  const record = parsed as { tool?: unknown; version?: unknown; owned?: unknown; finished?: unknown };
   const finished = record.finished === null || (typeof record.finished === "string" && !Number.isNaN(Date.parse(record.finished)));
   if (record.tool !== tool.tool || record.version !== tool.version || typeof record.owned !== "boolean" || !finished) return "unknown";
   return { owned: record.owned, finished: record.finished !== null };
@@ -479,12 +487,8 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
    * can't be read, or holds anything else.
    */
   const recordedJob = async (): Promise<"none" | "unknown" | { session: number; name: string }> => {
-    let text: string;
-    try {
-      text = await readFile(jobRecord, "utf8");
-    } catch (error) {
-      return (error as NodeJS.ErrnoException).code === "ENOENT" ? "none" : "unknown";
-    }
+    const text = await readRecord(jobRecord);
+    if (text === "none" || text === "unknown") return text;
     if (text === "") return "none";
     // Only what an install writes, byte for byte: a session number Windows can have, a job name of the form this
     // install makes, and a newline.

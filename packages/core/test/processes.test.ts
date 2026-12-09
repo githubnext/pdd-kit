@@ -7,6 +7,7 @@ import { test } from "node:test";
 
 import { shProgram } from "../src/backends/sh.ts";
 import { processFailure, runProcess } from "../src/workflows/lib/processes.ts";
+import { eventually } from "./support/eventually.ts";
 
 // A check or a proof has no wall-clock limit, so the backend tools that run one give runProcess no timeout.
 test("a command run with no timeout runs until it ends, and an abort still stops it", { skip: process.platform === "win32" ? "uses sh" : false }, async () => {
@@ -29,8 +30,10 @@ test("an abort once a command has exited, while its output is still read, signal
     }) as typeof process.kill;
     // The command exits at once; what it left behind keeps its stdout open, so its output is read a while longer.
     const stop = new AbortController();
-    const running = runProcess(["sh", "-c", "(sleep 2) & exit 0"], { cwd: process.cwd(), signal: stop.signal });
-    await new Promise(done => setTimeout(done, 300));
+    let leader = 0;
+    const running = runProcess(["sh", "-c", "(sleep 2) & exit 0"], { cwd: process.cwd(), signal: stop.signal, onSpawn: pid => { leader = pid; } });
+    // Once the command itself is gone: what it left keeps its stdout open, so runProcess still reads it.
+    await eventually(() => { try { kill.call(process, leader, 0); return false; } catch { return true; } }, { signal: t.signal });
     stop.abort(new Error("stopped by the test"));
     await assert.rejects(running, /stopped by the test/);
     assert.deepEqual(signalled, []);

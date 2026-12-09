@@ -14,6 +14,7 @@ import { loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
 
 import { installRemedy, isBuiltCheckout, onPath, pinnedCheckout, pinnedToolHome, platformOf, ToolInstallStop, toolsHome, type PinnedTool } from "../src/backends/install.ts";
 import { lscPin, lscTool } from "../src/backends/lemmascript/lsc.ts";
+import { eventually } from "./support/eventually.ts";
 import { zip } from "./support/zip.ts";
 
 const signal = () => AbortSignal.timeout(60_000);
@@ -386,7 +387,7 @@ const printed = (child: ReturnType<typeof execFile>) => new Promise<string>((don
 });
 
 const lines = async (file: string) => (await readFile(file, "utf8").catch(() => "")).split("\n").filter(Boolean).length;
-const until = async (condition: () => Promise<boolean> | boolean) => { while (!await condition()) await new Promise(done => setTimeout(done, 50)); };
+const until = (condition: () => Promise<boolean> | boolean) => eventually(condition, { signal: AbortSignal.timeout(110_000) });
 const runs = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
 /** Starts an install in a process of its own whose command waits while `keep` is there, and returns once that command runs. */
@@ -665,9 +666,12 @@ test("an install record that can't be read, or isn't one an install writes, stop
     await mkdir(join(folder, "bin"), { recursive: true });
     await writeFile(join(folder, "mine"), "someone's\n");
     const written = (fields: object) => `${JSON.stringify({ tool: "widget", version: "1.2.3", owned: true, finished: null, ...fields })}\n`;
-    for (const text of [undefined, "{", written({ version: "1.2.4" }), written({ owned: "yes" }), written({ finished: "not a time" })]) {
+    // A folder, a link to nothing (not on Windows, where making one needs a privilege), and texts no install writes.
+    const kinds = ["a folder", ...process.platform === "win32" ? [] : ["a link to nothing"], "{", "null\n", "[]\n", written({ version: "1.2.4" }), written({ owned: "yes" }), written({ finished: "not a time" })];
+    for (const text of kinds) {
         await rm(record, { recursive: true, force: true });
-        if (text === undefined) await mkdir(record, { recursive: true });
+        if (text === "a folder") await mkdir(record, { recursive: true });
+        else if (text === "a link to nothing") await symlink(join(tools, "nothing"), record);
         else await writeFile(record, text);
         await assert.rejects(pinnedToolHome(widget(tools, counter, false, "now"), signal()), (error: unknown) => {
             assert.ok(error instanceof ToolInstallStop, String(text));
