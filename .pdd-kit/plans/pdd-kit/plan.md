@@ -6500,11 +6500,11 @@ Scenario: the install script, the core's install in place, and uninstall --purge
 </details>
 
 <details>
-<summary>Scenario: a tool whose name or version holds a tab or a quote is never PDD Kit's: the core's install refuses it, and uninstall --purge never lists its folder</summary>
+<summary>Scenario: a tool whose name or version holds a tab or a quote is never PDD Kit's: the core's install refuses it, and uninstall --purge never lists its folder for removal</summary>
 
 ```gherkin
 @integration @passed
-Scenario: a tool whose name or version holds a tab or a quote is never PDD Kit's: the core's install refuses it, and uninstall --purge never lists its folder
+Scenario: a tool whose name or version holds a tab or a quote is never PDD Kit's: the core's install refuses it, and uninstall --purge never lists its folder for removal
   Given folders of verus named with a tab or a quote, and of verus at a version with a tab, each holding JSON.stringify's line as its mark
   When  the core's install in place and uninstall --purge read each
   Then  the install refuses the tool, and uninstall --purge lists none of them for removal
@@ -10944,16 +10944,30 @@ Scenario: the install script, the core's install in place, and uninstall --purge
 </details>
 
 <details>
-<summary>Scenario: a tool whose name or version holds a tab or a quote is never PDD Kit's: the core's install refuses it, and uninstall --purge never lists its folder</summary>
+<summary>Scenario: a tool whose name or version holds a tab or a quote is never PDD Kit's: the core's install refuses it, and uninstall --purge never lists its folder for removal</summary>
 
 ```gherkin
 @integration @passed
-Scenario: a tool whose name or version holds a tab or a quote is never PDD Kit's: the core's install refuses it, and uninstall --purge never lists its folder
-  Given a tool named with a tab, and one with a quote
+Scenario: a tool whose name or version holds a tab or a quote is never PDD Kit's: the core's install refuses it, and uninstall --purge never lists its folder for removal
+  Given folders of a tool named with a tab or a quote, each holding JSON.stringify's line as its mark
   When  the core's install runs
   And   uninstall --purge runs
-  Then  the install refuses each, and makes no folder and no mark
-  And   uninstall --purge lists no folder for them
+  Then  the install refuses each
+  And   uninstall --purge lists none of the folders for removal, and lists them as kept
+```
+
+</details>
+
+<details>
+<summary>Scenario: a tool whose version is outside the proved names gets no install and no mark, even with a folder of its own JSON line there</summary>
+
+```gherkin
+@integration @passed
+Scenario: a tool whose version is outside the proved names gets no install and no mark, even with a folder of its own JSON line there
+  Given a version holding a tab, a quote or a backslash
+  When  pdd-kit installs it
+  Then  the install is refused
+  And   no folder or mark is made
 ```
 
 </details>
@@ -11182,7 +11196,7 @@ flowchart LR
     p1["skip 0: matches 1-50"] --> p2["skip 50: matches 51-100"] --> p3["skip 100: matches 101-130"]
 ```
 
-**Caption:** 130 matches in three pages, each starting where the last ended, while the searched files and the query are unchanged between calls.
+**Caption:** 130 matches in three pages, each starting where the last ended, while the pattern, its options, the effective roots and the searched files, and so the ordered matches, are unchanged between calls.
 
 **Formal models**
 
@@ -11362,7 +11376,7 @@ Scenario: while the files don't change, following each skip the limit line names
 
 </details>
 
-Still open: the native page is proved by Verus and the limit line by LemmaScript, the model checks their composition with MaxSkip standing for 4294967295 (nextPageSkip_taken_by_skip_rule proves the bound at full size), and a test pages a real search end to end through both surfaces, with the napi conversion of a skip to the native u32 offset trusted; should a page say when the files changed since the first page, for example by its total? Until someone answers, the plan assumes the searched files and the query are unchanged between calls: a change to either between calls can repeat or skip a match.
+Still open: the native page is proved by Verus and the limit line by LemmaScript, with the napi conversion of a skip to the native u32 offset trusted. The model checks their composition for small bounds: keys and limit fixed, each match a distinct sort key, and at most MaxTotal matches with MaxTotal no more than MaxSkip. nextPageSkip_taken_by_skip_rule proves only that a named skip is one the skip rule takes when the total is at most 4294967295; it doesn't extend the exactly-once check to that range. A test pages a real search of 130 matches end to end through both surfaces. Should a page say when the results changed since the first page, for example by its total? Until someone answers, the plan assumes the pattern, its options, the effective roots and the searched files, and so the ordered matches, are unchanged between calls, and that the total fits a u32: a change between calls can repeat or skip a match.
 
 </details>
 
@@ -11779,7 +11793,7 @@ CI builds the shipped module with its stable rustc, while Verus checked the kern
 Each create_dir and open_dir_nofollow in enter and walk_existing, and each open_with in open_to_edit ([`contained.rs:116-129`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/src/contained.rs#L116-L129)), contained_write_new ([`contained.rs:264-276`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/src/contained.rs#L264-L276)) and contained_read ([`contained.rs:213-242`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/src/contained.rs#L213-L242)), names one entry relative to a folder handle already open, and follows no link: a symbolic link, or on Windows a name-surrogate reparse point, is refused. contained-writes.test.ts tests links, a folder swapped during an edit, a swapped bound folder and a racing swapper. → [`contained.rs:62-78`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/src/contained.rs#L62-L78)
 
 **walk_to, the napi glue around the check** *(assumed)*:
-walk_to ([`contained.rs:149-163`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/src/contained.rs#L149-L163)), which a write and an edit use, and walk_existing ([`contained.rs:168-193`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/src/contained.rs#L168-L193)), which containedRead and containedKind use, check the parts below the folder the walk already holds with first_not_one_name and cfg!(windows) before they make or open any of them, refuse with the part the check names, and then enter exactly those folders, in order, without following a link. containedKind reads the last part's kind with symlink_metadata and opens nothing ([`contained.rs:196-211`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/src/contained.rs#L196-L211)); containedRead opens it without following a link ([`contained.rs:213-242`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/src/contained.rs#L213-L242)). cfg!(windows) is true exactly in the build for Windows. Two integration tests check the write preflight on six runners, and the lookups have tests of their own ([`contained-writes.test.ts:111-159`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/test/contained-writes.test.ts#L111-L159)). → [`contained.rs:149-161`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/src/contained.rs#L149-L161)
+walk_to ([`contained.rs:149-163`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/src/contained.rs#L149-L163)), which a write and an edit use, and walk_existing ([`contained.rs:168-193`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/src/contained.rs#L168-L193)), which containedRead and containedKind use, check the parts below the folder the walk already holds with first_not_one_name and cfg!(windows) before they make or open any of them, refuse with the part the check names, and then enter exactly those folders, in order, without following a link. containedKind reads the last part's kind with symlink_metadata and doesn't open the last part ([`contained.rs:196-211`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/src/contained.rs#L196-L211)); containedRead opens it without following a link ([`contained.rs:213-242`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/src/contained.rs#L213-L242)). cfg!(windows) is true exactly in the build for Windows. Two integration tests check the write preflight on six runners, and the lookups have tests of their own ([`contained-writes.test.ts:111-159`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/test/contained-writes.test.ts#L111-L159)). → [`contained.rs:149-161`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/src/contained.rs#L149-L161)
 
 **number-is-int** *(assumed)*:
 lsc gives number Lean's unbounded Int. The caller passes only integers (typeof and Number.isInteger), and the rule's bounds also refuse NaN, which a node test pins. → [`process-group.ts:49-53`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/process-group.ts#L49-L53)
