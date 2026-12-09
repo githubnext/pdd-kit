@@ -133,7 +133,7 @@ test("the pulse-csharp trust account matches the Release build's files to what p
   await sameForEverySpelling(t, "the pulse-csharp trust account", spellings, async spelling => (await account(spelling)).text);
 });
 
-test("the LemmaScript trust account reads each file once and shows it by one path however the project is named", async t => {
+test("the LemmaScript trust account shows each file by one path however the project is named", async t => {
   const { spellings } = await spelledProject(t, {
     "package.json": "{}\n",
     "lakefile.lean": "",
@@ -144,9 +144,8 @@ test("the LemmaScript trust account reads each file once and shows it by one pat
   });
   const answers = { extract: { "bump.ts": { functions: [fn("bump")], externs: [] } }, audit: { bump: provedAudit("bump", "bump") } };
   const [created] = spellings;
-  // Each run names the file the way under test and as created, which is one file to count once.
   const account = async (spelling: Spelling) => (await lemmascriptTrust({
-    files: [spelling.file("lib/bump.ts"), created!.file("lib/bump.ts")],
+    files: [spelling.file("lib/bump.ts")],
     root: spelling.root,
     auditProgram: "PddKitAudit.lean",
     run: fakeRun(answers),

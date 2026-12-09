@@ -1300,18 +1300,26 @@ async function lemmascriptTrust(options) {
             return resolve(path);
         }
     };
-    // Each file once, however it is named (through a link, in another case, by an 8.3 name): by the first name it was given,
-    // which the tools run on and its scratch copy is written beside, as for a file named once.
+    // Each file by the one name it was given, which the tools run on and its scratch copy is written beside. Two names of one
+    // file (through a link, in another case, by an 8.3 name) are refused, never read as one: each name is a module of its
+    // own, which may be a test where the other isn't, or read its imports from elsewhere.
     const named = new Map();
-    for (const file of options.files.map(file => resolve(file)))
-        if (!named.has(identity(file)))
+    const twice = [];
+    for (const file of options.files.map(file => resolve(file))) {
+        const first = named.get(identity(file));
+        if (first === undefined)
             named.set(identity(file), file);
+        else if (first !== file)
+            twice.push([first, file]);
+    }
     const files = [...named.values()].sort((a, b) => show(a) < show(b) ? -1 : show(a) > show(b) ? 1 : 0);
     /** The name this gate reads the file at `path` by, when it is one of the files it checks, however `path` names it. */
     const checked = (path) => named.get(identity(path));
     const lines = [];
     let problems = 0;
     const fail = (line) => { problems++; lines.push(line); };
+    for (const [first, second] of twice)
+        fail(`PROBLEM    ${show(first)} is named twice, as ${first} and ${second}: name each file once, since each name is read as a module of its own`);
     const env = { ...process.env, LSC_RUN_LOG: "false" };
     const extracted = new Map();
     const sources = new Map();

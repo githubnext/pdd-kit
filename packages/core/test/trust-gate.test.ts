@@ -826,10 +826,9 @@ test("LemmaScript: //@ skip, a //@ verify that leaves a function out, and sorry,
   assert.deepEqual((await readFile(join(root, "src/a.ts"), "utf8")).split("\n")[6], "//@ verify", "the scratch copy it asks lsc about is gone and the file untouched");
 });
 
-test("LemmaScript: a file named through a link in the project, then by where it leads, has its //@ verify copy written beside the first name, the link", { skip: process.platform === "win32" && "a link to a file needs privileges on Windows" }, async t => {
+test("LemmaScript: a file named through a link in the project has its //@ verify copy written beside the link, and a file named twice, by the link and by where it leads, is refused", { skip: process.platform === "win32" && "a link to a file needs privileges on Windows" }, async t => {
   const root = await project(t, { "package.json": "{}\n", "lakefile.lean": "", "src/a.def.lean": "", "src/a.proof.lean": "" });
-  // The folder the link leads to sorts before the project's, so the first name given, not the first in order, decides.
-  const outside = await mkdtemp(join(tmpdir(), "a-pdd-kit-trust-gate-outside-"));
+  const outside = await mkdtemp(join(tmpdir(), "pdd-kit-trust-gate-outside-"));
   t.after(() => rm(outside, { recursive: true, force: true }));
   await writeFile(join(outside, "a.ts"), "//@ verify\n//@ ensures \\result >= x\nexport function checked(x: number): number {\n  return x + 1;\n}\n");
   await symlink(join(outside, "a.ts"), join(root, "src", "a.ts"), "file");
@@ -839,10 +838,13 @@ test("LemmaScript: a file named through a link in the project, then by where it 
     if (argv[0] === "lsc" && /\.pdd-kit-noverify-\d+\.ts$/.test(argv[2] ?? "")) copies.push({ copy: argv[2]!, outside: await readdir(outside) });
     return fake(argv, cwd, env);
   };
-  await lemmascriptTrust({ files: [join(root, "src", "a.ts"), join(outside, "a.ts")], root, auditProgram: "PddKitAudit.lean", run });
-  assert.equal(copies.length, 1, "one file, named twice, is asked about once without //@ verify");
-  assert.equal(dirname(copies[0]!.copy), join(root, "src"), "the copy sits beside the first name the file was given");
-  assert.deepEqual(copies[0]!.outside, ["a.ts"], "and not beside the second, in the folder the link leads to");
+  await lemmascriptTrust({ files: [join(root, "src", "a.ts")], root, auditProgram: "PddKitAudit.lean", run });
+  assert.equal(copies.length, 1, "lsc is asked about one copy without //@ verify");
+  assert.equal(dirname(copies[0]!.copy), join(root, "src"), "the copy sits beside the name the file was given");
+  assert.deepEqual(copies[0]!.outside, ["a.ts"], "and nothing is written in the folder the link leads to");
+  const twice = await lemmascriptTrust({ files: [join(root, "src", "a.ts"), join(outside, "a.ts")], root, auditProgram: "PddKitAudit.lean", run });
+  assert.equal(twice.ok, false, twice.text);
+  assert.match(twice.text, /^PROBLEM {4}src\/a\.ts is named twice, as .* and .*: name each file once, since each name is read as a module of its own$/m, twice.text);
 });
 
 test("LemmaScript: Lean's audit doesn't run in a Lake package whose lean-toolchain names another toolchain, or without the pinned one installed, so elan downloads nothing", async t => {
