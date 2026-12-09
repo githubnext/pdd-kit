@@ -20,14 +20,14 @@
   - `ast_grep` → `runAstGrep`, `validSkip`, `nextPageSkip`, `limitLine`: Searches code by its syntax tree, in 62 grammars, for agents with a PDD Kit extension and through pdd-kit mcp.
   - native `astGrep` → `ast_grep`, `page_size`, `page`, `translate`: The Rust search behind ast_grep: it walks the paths, parses each file and returns one ordered page of matches.
   - `pdd-kit tool verus scaffold` → `scaffoldCrate`, `is_one_name`, `first_not_one_name`: Adds Verus's layout and vstd dependency to a Rust crate, in place, so its code can be specified and proved.
-  - `pdd-kit-atomic`, `pdd-kit-pi`, the session-start hook → `pddKit`, `pddKit`, `session-env.mjs`: Connects PDD Kit to an agent session: the ast_grep tool, the skills, the pldb server, and the pdd-kit command on the session's PATH.
+  - `pdd-kit-atomic`, `pdd-kit-pi`, the OpenCode and Amp plugins, the session-start hook, `pdd-kit-mcp` → `pddKit`, `pddKit`, `pddKit`, `pddKit`, `session-env.mjs`, `pdd-kit-mcp`: Connects PDD Kit to an agent session: the ast_grep tool, the skills, the pldb server, and the pdd-kit command on the session's PATH.
   - `release.yml` → `release`: Builds one archive per platform from a version tag, checks and installs each, then publishes them with SHA256SUMS and build provenance.
   - `install.sh`, `pdd-kit uninstall` → `install.sh`, `runUninstall`: The installer records what it puts in its copy, and uninstall removes from the copy only what that record shows unchanged.
   - `pdd-kit tool <backend> <tool>`, `pdd-kit uninstall` → `pinnedToolHome`, `runUninstall`: An install marks the tool folder it made, and uninstall --purge removes a tool folder only by that mark.
   - `release.yml`, `install.sh` → `release`, `install.sh`: A release publishes checksums and provenance, and the installer installs an archive only when its checksum matches and, with a gh that can check attestations, its provenance too.
   - `pdd-kit mcp`, `ast_grep`, native `astGrep` → `runMcpServer`, `runAstGrep`, `ast_grep`: The MCP server, the tool and the native search together keep a roots-capable client's searches inside its roots.
-  - `ast_grep`, native `astGrep` → `runAstGrep`, `ast_grep`: The tool pages the native search's ordered matches, and its limit line names where the next page starts.
-  - `pdd-kit tool env`, `pdd-kit-atomic`, `pdd-kit-pi` → `sessionEnvironment`, `pddKit`, `pddKit`: Every agent session, with an extension or a session hook, gets its PATH from the one sessionEnvironment.
+  - `ast_grep`, native `astGrep` → `runAstGrep`, `ast_grep`, `validSkip`, `nextPageSkip`, `limitLine`: The tool pages the native search's ordered matches, and its limit line names where the next page starts.
+  - `pdd-kit tool env`, `pdd-kit-atomic`, `pdd-kit-pi`, the OpenCode plugin → `sessionEnvironment`, `pddKit`, `pddKit`, `pddKit`: Every agent session, with an extension or a session hook, gets its PATH from the one sessionEnvironment.
 
 ```mermaid
 flowchart LR
@@ -46,7 +46,7 @@ flowchart LR
 
 # Entrypoints
 
-## 1. `install.sh`, `install.ps1`, `install.cmd` → [`install.sh`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/scripts/install.sh#L1-L462), [`install.ps1`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/scripts/install.ps1#L1-L570), [`removable`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/copy-plan.ts#L31-L39), [`recordEntries`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/copy-plan.ts#L45-L68), [`planRemoval`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/copy-plan.ts#L74-L99)
+## 1. `install.sh`, `install.ps1`, `install.cmd` → [`install.sh`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/scripts/install.sh#L1-L462), [`install.ps1`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/scripts/install.ps1#L1-L570), [`removable`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/copy-plan.ts#L31-L39), [`recordEntries`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/copy-plan.ts#L45-L68), [`planRemoval`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/copy-plan.ts#L74-L99)
 
 - **Description:** Installs or updates PDD Kit's copy, its command and its agents from a checked release, or from source when no release fits the machine.
 
@@ -55,7 +55,7 @@ flowchart LR
 <details>
 <summary>Formal spec</summary>
 
-[`copy-plan.ts:45-52`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/copy-plan.ts#L45-L52)
+[`copy-plan.ts:45-52`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/copy-plan.ts#L45-L52)
 
 ```typescript
 export function recordEntries(found: Found[]): Entry[] {
@@ -68,7 +68,7 @@ export function recordEntries(found: Found[]): Entry[] {
   //@ ensures \result.length <= found.length
 ```
 
-[`copy-plan.ts:74-83`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/copy-plan.ts#L74-L83)
+[`copy-plan.ts:74-83`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/copy-plan.ts#L74-L83)
 
 ```typescript
 export function planRemoval(recorded: Map<string, string>, found: Found[]): RemovalPlan {
@@ -83,7 +83,7 @@ export function planRemoval(recorded: Map<string, string>, found: Found[]): Remo
   //@ ensures \result.remove.length + \result.keep.length === found.length
 ```
 
-[`copy-plan.ts:31-33`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/copy-plan.ts#L31-L33)
+[`copy-plan.ts:31-33`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/copy-plan.ts#L31-L33)
 
 ```typescript
 export function removable(recorded: Map<string, string>, found: Found): boolean {
@@ -110,7 +110,7 @@ flowchart LR
 
 **Formal spec**
 
-[`copy-plan.ts:45-52`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/copy-plan.ts#L45-L52)
+[`copy-plan.ts:45-52`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/copy-plan.ts#L45-L52)
 
 ```typescript
 export function recordEntries(found: Found[]): Entry[] {
@@ -206,6 +206,8 @@ Scenario: two file names that read back as the same text are one entry, as they 
 
 </details>
 
+Still open: the record leaves out only the copy's top-level .git; a .git deeper in the copy is recorded like any other folder's files. Should the record leave out a .git at any depth? Until someone answers, the plan assumes only the top-level one, as the installer has always done.
+
 </details>
 
 <details>
@@ -222,7 +224,7 @@ flowchart LR
 
 **Formal specs**
 
-[`copy-plan.ts:74-83`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/copy-plan.ts#L74-L83)
+[`copy-plan.ts:74-83`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/copy-plan.ts#L74-L83)
 
 ```typescript
 export function planRemoval(recorded: Map<string, string>, found: Found[]): RemovalPlan {
@@ -236,7 +238,7 @@ export function planRemoval(recorded: Map<string, string>, found: Found[]): Remo
   //@ ensures \result.remove.length + \result.keep.length === found.length
 ```
 
-[`copy-plan.ts:31-33`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/copy-plan.ts#L31-L33)
+[`copy-plan.ts:31-33`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/copy-plan.ts#L31-L33)
 
 ```typescript
 export function removable(recorded: Map<string, string>, found: Found): boolean {
@@ -447,7 +449,7 @@ Scenario: on Windows, refuses a ~/.pdd-kit that is a junction, and puts nothing 
 
 </details>
 
-## 2. `pdd-kit setup` → [`runSetup`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/index.ts#L75-L123)
+## 2. `pdd-kit setup` → [`runSetup`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/index.ts#L75-L123)
 
 - **Description:** Adds PDD Kit to each coding agent it finds on this machine, with that agent's own commands, or updates what it added.
 
@@ -511,7 +513,7 @@ Scenario: never takes over or removes a marketplace, server, extension, power or
 
 </details>
 
-## 3. `pdd-kit uninstall` → [`runUninstall`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/uninstall.ts#L208-L349), [`removable`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/copy-plan.ts#L31-L39), [`recordEntries`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/copy-plan.ts#L45-L68), [`planRemoval`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/copy-plan.ts#L74-L99), [`safeFolder`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/removal-rules.ts#L85-L90), [`isMarkFor`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/removal-rules.ts#L68-L78), [`foldersBetween`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/removal-rules.ts#L97-L114)
+## 3. `pdd-kit uninstall` → [`runUninstall`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/uninstall.ts#L206-L347), [`removable`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/copy-plan.ts#L31-L39), [`recordEntries`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/copy-plan.ts#L45-L68), [`planRemoval`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/copy-plan.ts#L74-L99), [`safeFolder`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/removal-rules.ts#L85-L90), [`isMarkFor`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/removal-rules.ts#L68-L78), [`foldersBetween`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/removal-rules.ts#L97-L114)
 
 - **Description:** Removes PDD Kit from each agent and from this machine, keeping anything PDD Kit can't show it made.
 
@@ -520,7 +522,7 @@ Scenario: never takes over or removes a marketplace, server, extension, power or
 <details>
 <summary>Formal spec</summary>
 
-[`copy-plan.ts:74-83`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/copy-plan.ts#L74-L83)
+[`copy-plan.ts:74-83`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/copy-plan.ts#L74-L83)
 
 ```typescript
 export function planRemoval(recorded: Map<string, string>, found: Found[]): RemovalPlan {
@@ -535,7 +537,7 @@ export function planRemoval(recorded: Map<string, string>, found: Found[]): Remo
   //@ ensures \result.remove.length + \result.keep.length === found.length
 ```
 
-[`copy-plan.ts:31-33`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/copy-plan.ts#L31-L33)
+[`copy-plan.ts:31-33`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/copy-plan.ts#L31-L33)
 
 ```typescript
 export function removable(recorded: Map<string, string>, found: Found): boolean {
@@ -543,7 +545,7 @@ export function removable(recorded: Map<string, string>, found: Found): boolean 
   //@ ensures \result === (recorded.has(found.name) && ((found.kind === "file" && recorded.get(found.name) === "sha256:" + found.digestOrTarget) || (found.kind === "link" && recorded.get(found.name) === "link:" + found.digestOrTarget)))
 ```
 
-[`removal-rules.ts:85-87`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/removal-rules.ts#L85-L87)
+[`removal-rules.ts:85-87`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/removal-rules.ts#L85-L87)
 
 ```typescript
 export function safeFolder(target: string, home: string, root: string, separator: string): boolean {
@@ -551,7 +553,7 @@ export function safeFolder(target: string, home: string, root: string, separator
   //@ ensures \result <==> (target !== root && target !== home && !exists(rest: string, home === target + separator + rest))
 ```
 
-[`removal-rules.ts:68-70`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/removal-rules.ts#L68-L70)
+[`removal-rules.ts:68-70`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/removal-rules.ts#L68-L70)
 
 ```typescript
 export function isMarkFor(text: string, tool: string, version: string): boolean {
@@ -559,7 +561,7 @@ export function isMarkFor(text: string, tool: string, version: string): boolean 
   //@ ensures \result <==> (forall(k: nat, k < tool.length ==> isNameChar(tool.slice(k, k + 1))) && forall(k: nat, k < version.length ==> isNameChar(version.slice(k, k + 1))) && exists(id: string, id.length > 0 && forall(k: nat, k < id.length ==> isIdChar(id.slice(k, k + 1))) && text === markLine(tool, version, id)))
 ```
 
-[`removal-rules.ts:97-102`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/removal-rules.ts#L97-L102)
+[`removal-rules.ts:97-102`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/removal-rules.ts#L97-L102)
 
 ```typescript
 export function foldersBetween(data: string, path: string, separator: string): string[] {
@@ -588,7 +590,7 @@ flowchart LR
 
 **Formal specs**
 
-[`copy-plan.ts:74-83`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/copy-plan.ts#L74-L83)
+[`copy-plan.ts:74-83`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/copy-plan.ts#L74-L83)
 
 ```typescript
 export function planRemoval(recorded: Map<string, string>, found: Found[]): RemovalPlan {
@@ -602,7 +604,7 @@ export function planRemoval(recorded: Map<string, string>, found: Found[]): Remo
   //@ ensures \result.remove.length + \result.keep.length === found.length
 ```
 
-[`copy-plan.ts:31-33`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/copy-plan.ts#L31-L33)
+[`copy-plan.ts:31-33`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/copy-plan.ts#L31-L33)
 
 ```typescript
 export function removable(recorded: Map<string, string>, found: Found): boolean {
@@ -725,7 +727,7 @@ flowchart LR
 
 **Formal spec**
 
-[`copy-plan.ts:74-83`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/copy-plan.ts#L74-L83)
+[`copy-plan.ts:74-83`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/copy-plan.ts#L74-L83)
 
 ```typescript
 export function planRemoval(recorded: Map<string, string>, found: Found[]): RemovalPlan {
@@ -813,7 +815,7 @@ flowchart LR
 
 **Formal spec**
 
-[`removal-rules.ts:85-87`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/removal-rules.ts#L85-L87)
+[`removal-rules.ts:85-87`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/removal-rules.ts#L85-L87)
 
 ```typescript
 export function safeFolder(target: string, home: string, root: string, separator: string): boolean {
@@ -1021,6 +1023,168 @@ Scenario: removes nothing in a ~/.pdd-kit that is a link: neither the installer'
 </details>
 
 <details>
+<summary>Uninstall --purge removes a tool folder only when the purge mark rule accepts its mark, the folder rule allows the data folder, and every folder between is a real folder</summary>
+
+```mermaid
+flowchart LR
+    t["~/.pdd-kit/tools/verus/1.0"] --> mark{"its mark accepted?"}
+    mark -- no --> keep["kept"]
+    mark -- yes --> folders{"data folder allowed, every folder between a real folder?"}
+    folders -- no --> keep
+    folders -- yes --> rm["removed"]
+```
+
+**Caption:** A tool folder goes only under its own mark, in an allowed data folder reached through real folders; anything else stays.
+
+**Tests**
+
+<details>
+<summary>Scenario: finds the same folders between as dirname did, for every path join writes</summary>
+
+```gherkin
+@integration @passed
+Scenario: finds the same folders between as dirname did, for every path join writes
+  Given data folders and paths made by path.posix.join and path.win32.join, drive and UNC roots included
+  When  foldersBetween and the old dirname loop list the folders between
+  Then  both lists are equal
+```
+
+</details>
+
+<details>
+<summary>Scenario: takes a trailing separator for no folder, as dirname did, and a doubled one for both folders it separates</summary>
+
+```gherkin
+@integration @passed
+Scenario: takes a trailing separator for no folder, as dirname did, and a doubled one for both folders it separates
+  Given /some/data/child/ and /d/a//b
+  When  foldersBetween lists the folders between
+  Then  the first gives none, as dirname, and the second gives /d/a/ and /d/a
+```
+
+</details>
+
+<details>
+<summary>Scenario: decides which folders are safe to remove as the comparison before the rule did</summary>
+
+```gherkin
+@integration @passed
+Scenario: decides which folders are safe to remove as the comparison before the rule did
+  Given 14 targets and homes, with POSIX, drive, UNC and non-BMP names
+  When  safeFolder and the old comparison decide
+  Then  they agree on each
+```
+
+</details>
+
+<details>
+<summary>Scenario: reads a mark as uninstall did before the rule, for every name the rule covers</summary>
+
+```gherkin
+@integration @passed
+Scenario: reads a mark as uninstall did before the rule, for every name the rule covers
+  Given 4 plain names and 12 texts each, laid out right and wrong
+  When  isMarkFor on the latin1 text and the old regex with byte compare decide
+  Then  they agree on each
+```
+
+</details>
+
+<details>
+<summary>Scenario: decodes each byte as latin1 to the one character of the same code</summary>
+
+```gherkin
+@integration @passed
+Scenario: decodes each byte as latin1 to the one character of the same code
+  Given each byte 0 to 255
+  When  Buffer decodes it as latin1
+  Then  it is one character of that code
+```
+
+</details>
+
+<details>
+<summary>Scenario: --purge keeps a toolchain whose name or version is outside the mark rule's names, whatever its mark says, since PDD Kit never installs one</summary>
+
+```gherkin
+@integration @passed
+Scenario: --purge keeps a toolchain whose name or version is outside the mark rule's names, whatever its mark says, since PDD Kit never installs one
+  Given tools/vérus/1.0, tools/ve<tab>rus/1.0, tools/ve"rus/1.0, tools/a\b/1.0 and tools/verus/1.0<tab>2, each marked with JSON.stringify's line
+  When  uninstall --purge --dry-run lists, and then uninstall --purge --yes runs
+  Then  none of the five is among what the list removes, and each is among what it keeps
+  And   after --purge --yes each of their marks is still there, and the installed verus is gone
+```
+
+</details>
+
+<details>
+<summary>Scenario: --purge keeps a toolchain whose tool folder became a link while it asked, and names the link</summary>
+
+```gherkin
+@integration @passed
+Scenario: --purge keeps a toolchain whose tool folder became a link while it asked, and names the link
+  Given a marked tools/verus/1.0
+  When  tools/verus becomes a link to a moved copy while uninstall asks
+  Then  the moved toolchain stays and the output names tools/verus
+```
+
+</details>
+
+<details>
+<summary>Scenario: --purge removes setup's record and the toolchains PDD Kit installed only after the person types purge, or with --yes</summary>
+
+```gherkin
+@integration @passed
+Scenario: --purge removes setup's record and the toolchains PDD Kit installed only after the person types purge, or with --yes
+  Given an installed world with a marked verus 1.0
+  When  uninstall --purge runs and the person types purge
+  Then  ~/.pdd-kit is gone
+```
+
+</details>
+
+<details>
+<summary>Scenario: keeps every file someone put in PDD Kit's folders, and a toolchain folder PDD Kit didn't mark, also with --purge</summary>
+
+```gherkin
+@integration @passed
+Scenario: keeps every file someone put in PDD Kit's folders, and a toolchain folder PDD Kit didn't mark, also with --purge
+  Given files someone put in ~/.pdd-kit and unmarked toolchain folders
+  When  uninstall runs, with and without --purge
+  Then  each of them stays
+```
+
+</details>
+
+<details>
+<summary>Scenario: --purge keeps a toolchain folder whose mark is a link, even to a mark PDD Kit wrote</summary>
+
+```gherkin
+@integration @passed
+Scenario: --purge keeps a toolchain folder whose mark is a link, even to a mark PDD Kit wrote
+  Given tools/verus/2.0 whose mark is a link to a written mark
+  When  uninstall --purge --yes runs
+  Then  verus 2.0 stays and is named
+```
+
+</details>
+
+<details>
+<summary>Scenario: --purge keeps a ~/.pdd-kit that is a link</summary>
+
+```gherkin
+@integration @passed
+Scenario: --purge keeps a ~/.pdd-kit that is a link
+  Given ~/.pdd-kit is a link
+  When  uninstall --purge --yes runs
+  Then  nothing in it is removed
+```
+
+</details>
+
+</details>
+
+<details>
 <summary>The purge mark rule accepts a tool folder's mark only when it is exactly the one line an install of that tool and version writes</summary>
 
 ```mermaid
@@ -1034,7 +1198,7 @@ flowchart LR
 
 **Formal spec**
 
-[`removal-rules.ts:68-70`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/removal-rules.ts#L68-L70)
+[`removal-rules.ts:68-70`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/removal-rules.ts#L68-L70)
 
 ```typescript
 export function isMarkFor(text: string, tool: string, version: string): boolean {
@@ -1042,7 +1206,7 @@ export function isMarkFor(text: string, tool: string, version: string): boolean 
   //@ ensures \result <==> (forall(k: nat, k < tool.length ==> isNameChar(tool.slice(k, k + 1))) && forall(k: nat, k < version.length ==> isNameChar(version.slice(k, k + 1))) && exists(id: string, id.length > 0 && forall(k: nat, k < id.length ==> isIdChar(id.slice(k, k + 1))) && text === markLine(tool, version, id)))
 ```
 
-[`removal-rules.ts:12-14`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/removal-rules.ts#L12-L14)
+[`removal-rules.ts:12-14`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/removal-rules.ts#L12-L14)
 
 ```typescript
 export function isNameChar(c: string): boolean {
@@ -1050,7 +1214,7 @@ export function isNameChar(c: string): boolean {
   //@ ensures \result <==> (c >= " " && c <= "~" && c !== "\"" && c !== "\\")
 ```
 
-[`removal-rules.ts:19-21`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/removal-rules.ts#L19-L21)
+[`removal-rules.ts:19-21`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/removal-rules.ts#L19-L21)
 
 ```typescript
 export function isIdChar(c: string): boolean {
@@ -1058,7 +1222,7 @@ export function isIdChar(c: string): boolean {
   //@ ensures \result <==> (c.length === 1 && (c >= "0" && c <= "9" || c >= "a" && c <= "f" || c === "-"))
 ```
 
-[`removal-rules.ts:58-60`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/removal-rules.ts#L58-L60)
+[`removal-rules.ts:58-60`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/removal-rules.ts#L58-L60)
 
 ```typescript
 export function markLine(tool: string, version: string, id: string): string {
@@ -1589,7 +1753,7 @@ flowchart LR
 
 **Formal spec**
 
-[`removal-rules.ts:97-102`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/removal-rules.ts#L97-L102)
+[`removal-rules.ts:97-102`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/removal-rules.ts#L97-L102)
 
 ```typescript
 export function foldersBetween(data: string, path: string, separator: string): string[] {
@@ -1750,7 +1914,7 @@ Scenario: removes nothing without --yes when no one is there to ask
 
 </details>
 
-## 4. `pdd-kit` → [`parseCommandLine`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/cli.ts#L84-L104), [`isCommandWord`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/cli-route.ts#L24-L27), [`routeLeadingWords`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/cli-route.ts#L33-L48), [`routeParsed`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/cli-route.ts#L54-L94)
+## 4. `pdd-kit` → [`parseCommandLine`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/cli.ts#L84-L104), [`isCommandWord`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/cli-route.ts#L24-L27), [`routeLeadingWords`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/cli-route.ts#L33-L48), [`routeParsed`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/cli-route.ts#L54-L94)
 
 - **Description:** Reads pdd-kit's command line and routes it to tool, mcp, setup, uninstall or help.
 
@@ -1759,7 +1923,7 @@ Scenario: removes nothing without --yes when no one is there to ask
 <details>
 <summary>Formal spec</summary>
 
-[`cli-route.ts:33-41`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/cli-route.ts#L33-L41)
+[`cli-route.ts:33-41`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/cli-route.ts#L33-L41)
 
 ```typescript
 export function routeLeadingWords(args: string[]): LeadingRoute {
@@ -1773,7 +1937,7 @@ export function routeLeadingWords(args: string[]): LeadingRoute {
   //@ ensures (args.length === 0 || (args[0] !== "tool" && args[0] !== "setup" && args[0] !== "uninstall")) && !(args.length === 2 && args[0] === "help" && (args[1] === "setup" || args[1] === "uninstall")) ==> \result === { command: "parse" }
 ```
 
-[`cli-route.ts:54-71`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/cli-route.ts#L54-L71)
+[`cli-route.ts:54-71`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/cli-route.ts#L54-L71)
 
 ```typescript
 export function routeParsed(positionals: string[], help: boolean, version: boolean): RoutedRequest {
@@ -1796,7 +1960,7 @@ export function routeParsed(positionals: string[], help: boolean, version: boole
   //@ ensures !version && positionals.length > 2 && (positionals[0] === "help" || positionals[0] === "setup" || positionals[0] === "uninstall") ==> \result === { command: "usage-error", problem: "pdd-kit help takes one command, not \"" + positionals.slice(1).join(" ") + "\"." }
 ```
 
-[`cli-route.ts:24-25`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/cli-route.ts#L24-L25)
+[`cli-route.ts:24-25`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/cli-route.ts#L24-L25)
 
 ```typescript
 export function isCommandWord(word: string): boolean {
@@ -1819,7 +1983,7 @@ flowchart LR
 
 **Formal spec**
 
-[`cli-route.ts:33-41`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/cli-route.ts#L33-L41)
+[`cli-route.ts:33-41`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/cli-route.ts#L33-L41)
 
 ```typescript
 export function routeLeadingWords(args: string[]): LeadingRoute {
@@ -1952,7 +2116,7 @@ flowchart LR
 
 **Formal spec**
 
-[`cli-route.ts:33-41`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/cli-route.ts#L33-L41)
+[`cli-route.ts:33-41`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/cli-route.ts#L33-L41)
 
 ```typescript
 export function routeLeadingWords(args: string[]): LeadingRoute {
@@ -2087,7 +2251,7 @@ flowchart LR
 
 **Formal specs**
 
-[`cli-route.ts:54-71`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/cli-route.ts#L54-L71)
+[`cli-route.ts:54-71`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/cli-route.ts#L54-L71)
 
 ```typescript
 export function routeParsed(positionals: string[], help: boolean, version: boolean): RoutedRequest {
@@ -2110,7 +2274,7 @@ export function routeParsed(positionals: string[], help: boolean, version: boole
   //@ ensures !version && positionals.length > 2 && (positionals[0] === "help" || positionals[0] === "setup" || positionals[0] === "uninstall") ==> \result === { command: "usage-error", problem: "pdd-kit help takes one command, not \"" + positionals.slice(1).join(" ") + "\"." }
 ```
 
-[`cli-route.ts:24-25`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/cli-route.ts#L24-L25)
+[`cli-route.ts:24-25`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/cli-route.ts#L24-L25)
 
 ```typescript
 export function isCommandWord(word: string): boolean {
@@ -2632,7 +2796,7 @@ Scenario: a command pdd-kit doesn't have exits 2 and says where the commands are
 
 </details>
 
-## 5. `pdd-kit tool backend` → [`resolveBackend`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/resolve.ts#L180-L221), [`subjectModel`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/route-rules.ts#L23-L32), [`inPlaceFirst`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/route-rules.ts#L35-L39), [`languageApplies`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/route-rules.ts#L42-L46), [`firstRoute`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/route-rules.ts#L53-L92), [`afterAnswer`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/route-rules.ts#L99-L125)
+## 5. `pdd-kit tool backend` → [`resolveBackend`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/resolve.ts#L180-L221), [`subjectModel`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/route-rules.ts#L23-L32), [`inPlaceFirst`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/route-rules.ts#L35-L39), [`languageApplies`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/route-rules.ts#L42-L46), [`firstRoute`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/route-rules.ts#L53-L92), [`afterAnswer`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/route-rules.ts#L99-L125)
 
 - **Description:** Names the proof backend that checks a unit of code, and why, or why none does.
 
@@ -2641,7 +2805,7 @@ Scenario: a command pdd-kit doesn't have exits 2 and says where the commands are
 <details>
 <summary>Formal spec</summary>
 
-[`route-rules.ts:53-83`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/route-rules.ts#L53-L83)
+[`route-rules.ts:53-83`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/route-rules.ts#L53-L83)
 
 ```typescript
 export function firstRoute(
@@ -2677,7 +2841,7 @@ export function firstRoute(
   //@ ensures \result.via === "none" ==> \result.backend === "" && \result.model === ""
 ```
 
-[`route-rules.ts:99-115`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/route-rules.ts#L99-L115)
+[`route-rules.ts:99-115`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/route-rules.ts#L99-L115)
 
 ```typescript
 export function afterAnswer(route: Route, ok: boolean, first: boolean, hasFallback: boolean, fallback: string, tried: string[]): Next {
@@ -2699,7 +2863,7 @@ export function afterAnswer(route: Route, ok: boolean, first: boolean, hasFallba
   //@ ensures (\result.action === "accept" || \result.action === "stop" || \result.action === "trusted") ==> \result.backend === ""
 ```
 
-[`route-rules.ts:42-44`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/route-rules.ts#L42-L44)
+[`route-rules.ts:42-44`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/route-rules.ts#L42-L44)
 
 ```typescript
 export function languageApplies(hasPlan: boolean, hasUnitSetting: boolean, subject: SubjectOrNone): boolean {
@@ -2707,7 +2871,7 @@ export function languageApplies(hasPlan: boolean, hasUnitSetting: boolean, subje
   //@ ensures \result <==> (!hasPlan && !hasUnitSetting && subject !== "protocol")
 ```
 
-[`route-rules.ts:23-29`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/route-rules.ts#L23-L29)
+[`route-rules.ts:23-29`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/route-rules.ts#L23-L29)
 
 ```typescript
 export function subjectModel(subject: SubjectOrNone): string {
@@ -2719,7 +2883,7 @@ export function subjectModel(subject: SubjectOrNone): string {
   //@ ensures subject !== "protocol" && subject !== "state-machine" ==> \result === ""
 ```
 
-[`route-rules.ts:35-37`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/route-rules.ts#L35-L37)
+[`route-rules.ts:35-37`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/route-rules.ts#L35-L37)
 
 ```typescript
 export function inPlaceFirst(subject: SubjectOrNone): boolean {
@@ -2745,7 +2909,7 @@ flowchart LR
 
 **Formal specs**
 
-[`route-rules.ts:53-83`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/route-rules.ts#L53-L83)
+[`route-rules.ts:53-83`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/route-rules.ts#L53-L83)
 
 ```typescript
 export function firstRoute(
@@ -2778,7 +2942,7 @@ export function firstRoute(
   //@ ensures \result.via === "none" ==> \result.backend === "" && \result.model === ""
 ```
 
-[`route-rules.ts:99-115`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/route-rules.ts#L99-L115)
+[`route-rules.ts:99-115`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/route-rules.ts#L99-L115)
 
 ```typescript
 export function afterAnswer(route: Route, ok: boolean, first: boolean, hasFallback: boolean, fallback: string, tried: string[]): Next {
@@ -2798,7 +2962,7 @@ export function afterAnswer(route: Route, ok: boolean, first: boolean, hasFallba
   //@ ensures (\result.action === "accept" || \result.action === "stop" || \result.action === "trusted") ==> \result.backend === ""
 ```
 
-[`route-rules.ts:42-44`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/route-rules.ts#L42-L44)
+[`route-rules.ts:42-44`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/route-rules.ts#L42-L44)
 
 ```typescript
 export function languageApplies(hasPlan: boolean, hasUnitSetting: boolean, subject: SubjectOrNone): boolean {
@@ -3058,7 +3222,7 @@ flowchart LR
 
 **Formal specs**
 
-[`route-rules.ts:53-83`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/route-rules.ts#L53-L83)
+[`route-rules.ts:53-83`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/route-rules.ts#L53-L83)
 
 ```typescript
 export function firstRoute(
@@ -3091,7 +3255,7 @@ export function firstRoute(
   //@ ensures \result.via === "none" ==> \result.backend === "" && \result.model === ""
 ```
 
-[`route-rules.ts:23-29`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/route-rules.ts#L23-L29)
+[`route-rules.ts:23-29`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/route-rules.ts#L23-L29)
 
 ```typescript
 export function subjectModel(subject: SubjectOrNone): string {
@@ -3101,7 +3265,7 @@ export function subjectModel(subject: SubjectOrNone): string {
   //@ ensures subject !== "protocol" && subject !== "state-machine" ==> \result === ""
 ```
 
-[`route-rules.ts:42-44`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/route-rules.ts#L42-L44)
+[`route-rules.ts:42-44`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/route-rules.ts#L42-L44)
 
 ```typescript
 export function languageApplies(hasPlan: boolean, hasUnitSetting: boolean, subject: SubjectOrNone): boolean {
@@ -3205,7 +3369,7 @@ flowchart LR
 
 **Formal specs**
 
-[`route-rules.ts:53-83`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/route-rules.ts#L53-L83)
+[`route-rules.ts:53-83`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/route-rules.ts#L53-L83)
 
 ```typescript
 export function firstRoute(
@@ -3238,7 +3402,7 @@ export function firstRoute(
   //@ ensures \result.via === "none" ==> \result.backend === "" && \result.model === ""
 ```
 
-[`route-rules.ts:99-115`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/route-rules.ts#L99-L115)
+[`route-rules.ts:99-115`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/route-rules.ts#L99-L115)
 
 ```typescript
 export function afterAnswer(route: Route, ok: boolean, first: boolean, hasFallback: boolean, fallback: string, tried: string[]): Next {
@@ -3258,7 +3422,7 @@ export function afterAnswer(route: Route, ok: boolean, first: boolean, hasFallba
   //@ ensures (\result.action === "accept" || \result.action === "stop" || \result.action === "trusted") ==> \result.backend === ""
 ```
 
-[`route-rules.ts:23-29`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/route-rules.ts#L23-L29)
+[`route-rules.ts:23-29`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/route-rules.ts#L23-L29)
 
 ```typescript
 export function subjectModel(subject: SubjectOrNone): string {
@@ -3268,7 +3432,7 @@ export function subjectModel(subject: SubjectOrNone): string {
   //@ ensures subject !== "protocol" && subject !== "state-machine" ==> \result === ""
 ```
 
-[`route-rules.ts:35-37`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/route-rules.ts#L35-L37)
+[`route-rules.ts:35-37`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/route-rules.ts#L35-L37)
 
 ```typescript
 export function inPlaceFirst(subject: SubjectOrNone): boolean {
@@ -3383,11 +3547,11 @@ Scenario: no plan backend, no setting for the unit, the subject is state-machine
 </details>
 
 <details>
-<summary>Scenario: no plan backend, no setting for the unit, the subject is state-machine, no language setting, the language default is pulse-csharp: the route is language-default, backend "pulse-csharp"</summary>
+<summary>Scenario: no plan or unit setting, a state machine, no language setting, language default pulse-csharp: the route is language-default, backend "pulse-csharp", model "tla"</summary>
 
 ```gherkin
 @test @proved @spotRouteStateMachineLanguageDefault
-Scenario: no plan backend, no setting for the unit, the subject is state-machine, no language setting, the language default is pulse-csharp: the route is language-default, backend "pulse-csharp"
+Scenario: no plan or unit setting, a state machine, no language setting, language default pulse-csharp: the route is language-default, backend "pulse-csharp", model "tla"
   Given no plan backend, no setting for the unit, the subject is state-machine, no language setting, the language default is pulse-csharp
   When  the routing rule picks the unit's first backend
   Then  the route is language-default, backend "pulse-csharp", model "tla"
@@ -3435,11 +3599,11 @@ Scenario: a route chosen by subject-model with model tla, on its first answer, t
 </details>
 
 <details>
-<summary>Scenario: no plan backend, no setting for the unit, the subject is state-machine, the language setting names pulse-c, no language default: the route is language-setting, backend "pulse-c", model</summary>
+<summary>Scenario: no plan or unit setting, a state machine, the language setting names pulse-c, no language default: the route is language-setting, backend "pulse-c", model "tla"</summary>
 
 ```gherkin
 @test @proved @spotRouteStateMachineLanguageSetting
-Scenario: no plan backend, no setting for the unit, the subject is state-machine, the language setting names pulse-c, no language default: the route is language-setting, backend "pulse-c", model
+Scenario: no plan or unit setting, a state machine, the language setting names pulse-c, no language default: the route is language-setting, backend "pulse-c", model "tla"
   Given no plan backend, no setting for the unit, the subject is state-machine, the language setting names pulse-c, no language default
   When  the routing rule picks the unit's first backend
   Then  the route is language-setting, backend "pulse-c", model "tla"
@@ -3528,7 +3692,7 @@ flowchart LR
 
 **Formal specs**
 
-[`route-rules.ts:53-83`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/route-rules.ts#L53-L83)
+[`route-rules.ts:53-83`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/route-rules.ts#L53-L83)
 
 ```typescript
 export function firstRoute(
@@ -3561,7 +3725,7 @@ export function firstRoute(
   //@ ensures \result.via === "none" ==> \result.backend === "" && \result.model === ""
 ```
 
-[`route-rules.ts:99-115`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/route-rules.ts#L99-L115)
+[`route-rules.ts:99-115`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/route-rules.ts#L99-L115)
 
 ```typescript
 export function afterAnswer(route: Route, ok: boolean, first: boolean, hasFallback: boolean, fallback: string, tried: string[]): Next {
@@ -3581,7 +3745,7 @@ export function afterAnswer(route: Route, ok: boolean, first: boolean, hasFallba
   //@ ensures (\result.action === "accept" || \result.action === "stop" || \result.action === "trusted") ==> \result.backend === ""
 ```
 
-[`route-rules.ts:23-29`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/route-rules.ts#L23-L29)
+[`route-rules.ts:23-29`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/route-rules.ts#L23-L29)
 
 ```typescript
 export function subjectModel(subject: SubjectOrNone): string {
@@ -3894,11 +4058,11 @@ flowchart LR
 **Tests**
 
 <details>
-<summary>Scenario: pdd-kit tool backend names the backend that takes a unit's files, by the language their extension names, with each tool's own refusal, and says how a unit nothing verifies stays a trusted</summary>
+<summary>Scenario: pdd-kit tool backend says a Rust unit that Verus refuses stays a trusted boundary with tests, and shows Verus's own refusal</summary>
 
 ```gherkin
 @integration @passed
-Scenario: pdd-kit tool backend names the backend that takes a unit's files, by the language their extension names, with each tool's own refusal, and says how a unit nothing verifies stays a trusted
+Scenario: pdd-kit tool backend says a Rust unit that Verus refuses stays a trusted boundary with tests, and shows Verus's own refusal
   Given a Rust unit that Verus refuses, src/parse.rs::parse_header
   When  pdd-kit tool backend runs on it
   Then  it says no backend verifies it and it stays a trusted boundary with tests
@@ -3908,11 +4072,11 @@ Scenario: pdd-kit tool backend names the backend that takes a unit's files, by t
 </details>
 
 <details>
-<summary>Scenario: resolution order: the plan's override, then a project setting for the unit's path, then one for its language, then the language's default, and a language no backend claims stays a trusted</summary>
+<summary>Scenario: resolution order: the plan's override, the unit's setting, the language's setting, then its default; a language no backend claims stays a trusted boundary</summary>
 
 ```gherkin
 @integration @passed
-Scenario: resolution order: the plan's override, then a project setting for the unit's path, then one for its language, then the language's default, and a language no backend claims stays a trusted
+Scenario: resolution order: the plan's override, the unit's setting, the language's setting, then its default; a language no backend claims stays a trusted boundary
   Given a Rust unit Parse in src/parse.rs, backends tla, verus (which takes it) and pulse-c, and settings mapping src/parse.rs to pulse-c and rust to tla
   When  resolveBackend runs with the plan naming verus, then with no plan, then with only the language setting, then with no settings
   Then  it picks verus by plan-override, then pulse-c by project-setting, then tla by project-setting, then verus by language-default
@@ -3935,14 +4099,14 @@ Scenario: an explicit override is never replaced silently: a refusal of the plan
 </details>
 
 <details>
-<summary>Scenario: a setting the routing rule never reaches is never read: a plan override or the unit's setting wins over an unregistered language setting, settings that aren't maps, a backend whose</summary>
+<summary>Scenario: a setting the routing rule never reaches is never read: a plan override or the unit's setting wins over unregistered or unreadable settings, backends and subjects</summary>
 
 ```gherkin
 @integration @passed
-Scenario: a setting the routing rule never reaches is never read: a plan override or the unit's setting wins over an unregistered language setting, settings that aren't maps, a backend whose
+Scenario: a setting the routing rule never reaches is never read: a plan override or the unit's setting wins over unregistered or unreadable settings, backends and subjects
   Given a Rust unit Parse, a backend verus that takes it, a backend with no languages and one whose languages getter throws, settings naming dafny for rust or holding null maps, and a unit whose subject getter throws
   When  resolveBackend runs with the plan naming verus, or with the unit's setting naming verus
-  Then  it picks verus exactly as the code at 720b426 does, with the same why
+  Then  it picks verus exactly as the code did before it read settings in the rule's order, with the same why
   And   a protocol unit goes to tla without reading the language setting or default
   And   with no override, a state machine's subject is read exactly once
 ```
@@ -4028,11 +4192,11 @@ Scenario: subject rule: a state machine in a language no backend verifies in pla
 </details>
 
 <details>
-<summary>Scenario: every subject, language and in-place answer resolves by one rule: the language's own backend when its tool accepts, TLA+ for a protocol, and for a state machine it refuses, a trusted</summary>
+<summary>Scenario: every subject, language and in-place answer resolves by one rule: the language's backend when its tool accepts, TLA+ for a protocol or a refused state machine, else a trusted boundary</summary>
 
 ```gherkin
 @integration @passed
-Scenario: every subject, language and in-place answer resolves by one rule: the language's own backend when its tool accepts, TLA+ for a protocol, and for a state machine it refuses, a trusted
+Scenario: every subject, language and in-place answer resolves by one rule: the language's backend when its tool accepts, TLA+ for a protocol or a refused state machine, else a trusted boundary
   Given every subject (and none), several languages, and an in-place backend that accepts or refuses
   When  resolveBackend runs on each
   Then  each result matches the one rule the test states
@@ -4055,7 +4219,7 @@ Scenario: subject rule: the plan's choice and the project's setting for the unit
 
 </details>
 
-## 6. `pdd-kit tool plan check` → [`checkPlan`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/plans/plan-check.ts#L35-L49)
+## 6. `pdd-kit tool plan check` → [`checkPlan`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/plans/plan-check.ts#L35-L49)
 
 - **Description:** Checks that a plan has the readable plan's shape and that its scenarios match the unit's tests.
 
@@ -4177,7 +4341,7 @@ Scenario: an invariant without its tests, their status, its formal group or its 
 
 </details>
 
-## 7. `pdd-kit tool env`, `sessionEnvironment` → [`formatSessionEnvironment`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/session.ts#L58-L68), [`sessionEnvironment`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/session.ts#L36-L46), [`shQuote`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/shell-words.ts#L156-L174), [`powershellQuote`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/shell-words.ts#L177-L195), [`shPathLine`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/shell-words.ts#L198-L214), [`powershellPathLine`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/shell-words.ts#L217-L232)
+## 7. `pdd-kit tool env`, `sessionEnvironment` → [`formatSessionEnvironment`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/session.ts#L58-L68), [`sessionEnvironment`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/session.ts#L36-L46), [`shQuote`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/shell-words.ts#L156-L174), [`powershellQuote`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/shell-words.ts#L177-L195), [`shPathLine`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/shell-words.ts#L198-L214), [`powershellPathLine`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/shell-words.ts#L217-L232)
 
 - **Description:** Gives an agent session the folders to put first on its PATH, the pinned Verus then pdd-kit's command, and prints them as shell lines.
 
@@ -4186,7 +4350,7 @@ Scenario: an invariant without its tests, their status, its formal group or its 
 <details>
 <summary>Formal spec</summary>
 
-[`shell-words.ts:156-174`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/shell-words.ts#L156-L174)
+[`shell-words.ts:156-174`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/shell-words.ts#L156-L174)
 
 ```typescript
 export function shQuote(text: string): string {
@@ -4210,7 +4374,7 @@ export function shQuote(text: string): string {
 }
 ```
 
-[`shell-words.ts:177-195`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/shell-words.ts#L177-L195)
+[`shell-words.ts:177-195`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/shell-words.ts#L177-L195)
 
 ```typescript
 export function powershellQuote(text: string): string {
@@ -4234,7 +4398,7 @@ export function powershellQuote(text: string): string {
 }
 ```
 
-[`shell-words.ts:198-214`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/shell-words.ts#L198-L214)
+[`shell-words.ts:198-214`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/shell-words.ts#L198-L214)
 
 ```typescript
 export function shPathLine(folders: string[]): string {
@@ -4256,7 +4420,7 @@ export function shPathLine(folders: string[]): string {
 }
 ```
 
-[`shell-words.ts:217-232`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/shell-words.ts#L217-L232)
+[`shell-words.ts:217-232`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/shell-words.ts#L217-L232)
 
 ```typescript
 export function powershellPathLine(folders: string[]): string {
@@ -4293,7 +4457,7 @@ flowchart LR
 
 **Formal spec**
 
-[`shell-words.ts:156-174`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/shell-words.ts#L156-L174)
+[`shell-words.ts:156-174`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/shell-words.ts#L156-L174)
 
 ```typescript
 export function shQuote(text: string): string {
@@ -4317,7 +4481,7 @@ export function shQuote(text: string): string {
 }
 ```
 
-[`shell-words.ts:45-49`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/shell-words.ts#L45-L49)
+[`shell-words.ts:45-49`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/shell-words.ts#L45-L49)
 
 ```typescript
 export function readShWord(word: string, path: string): WordReading {
@@ -4327,7 +4491,7 @@ export function readShWord(word: string, path: string): WordReading {
 }
 ```
 
-[`shell-words.ts:23-41`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/shell-words.ts#L23-L41)
+[`shell-words.ts:23-41`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/shell-words.ts#L23-L41)
 
 ```typescript
 export function readShFrom(word: string, i: number, state: number, acc: string, path: string): WordReading {
@@ -4351,7 +4515,7 @@ export function readShFrom(word: string, i: number, state: number, acc: string, 
 }
 ```
 
-[`shell-words.ts:117-123`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/shell-words.ts#L117-L123)
+[`shell-words.ts:117-123`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/shell-words.ts#L117-L123)
 
 ```typescript
 export function shQuotedPrefix(text: string, n: number): string {
@@ -4363,7 +4527,7 @@ export function shQuotedPrefix(text: string, n: number): string {
 }
 ```
 
-[`shell-words.spec.lean:131-138`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/shell-words.spec.lean#L131-L138)
+[`shell-words.spec.lean:131-138`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/shell-words.spec.lean#L131-L138)
 
 ```lean
 theorem readShWord_quote (t : String) (path : String) :
@@ -4470,7 +4634,7 @@ flowchart LR
 
 **Formal spec**
 
-[`shell-words.ts:177-195`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/shell-words.ts#L177-L195)
+[`shell-words.ts:177-195`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/shell-words.ts#L177-L195)
 
 ```typescript
 export function powershellQuote(text: string): string {
@@ -4494,7 +4658,7 @@ export function powershellQuote(text: string): string {
 }
 ```
 
-[`shell-words.ts:100-104`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/shell-words.ts#L100-L104)
+[`shell-words.ts:100-104`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/shell-words.ts#L100-L104)
 
 ```typescript
 export function readPowershellExpression(expr: string, separator: string, path: string): WordReading {
@@ -4504,7 +4668,7 @@ export function readPowershellExpression(expr: string, separator: string, path: 
 }
 ```
 
-[`shell-words.ts:75-96`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/shell-words.ts#L75-L96)
+[`shell-words.ts:75-96`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/shell-words.ts#L75-L96)
 
 ```typescript
 export function readPowershellFrom(expr: string, i: number, state: number, acc: string, separator: string, path: string): WordReading {
@@ -4531,7 +4695,7 @@ export function readPowershellFrom(expr: string, i: number, state: number, acc: 
 }
 ```
 
-[`shell-words.ts:62-66`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/shell-words.ts#L62-L66)
+[`shell-words.ts:62-66`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/shell-words.ts#L62-L66)
 
 ```typescript
 export function isPowershellQuote(c: string): boolean {
@@ -4541,7 +4705,7 @@ export function isPowershellQuote(c: string): boolean {
 }
 ```
 
-[`shell-words.ts:127-133`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/shell-words.ts#L127-L133)
+[`shell-words.ts:127-133`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/shell-words.ts#L127-L133)
 
 ```typescript
 export function powershellQuotedPrefix(text: string, n: number): string {
@@ -4553,7 +4717,7 @@ export function powershellQuotedPrefix(text: string, n: number): string {
 }
 ```
 
-[`shell-words.spec.lean:293-301`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/shell-words.spec.lean#L293-L301)
+[`shell-words.spec.lean:293-301`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/shell-words.spec.lean#L293-L301)
 
 ```lean
 theorem readPowershellExpression_quote (t separator path : String) :
@@ -4622,7 +4786,7 @@ flowchart LR
 
 **Formal specs**
 
-[`shell-words.ts:198-214`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/shell-words.ts#L198-L214)
+[`shell-words.ts:198-214`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/shell-words.ts#L198-L214)
 
 ```typescript
 export function shPathLine(folders: string[]): string {
@@ -4644,7 +4808,7 @@ export function shPathLine(folders: string[]): string {
 }
 ```
 
-[`shell-words.ts:217-232`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/shell-words.ts#L217-L232)
+[`shell-words.ts:217-232`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/shell-words.ts#L217-L232)
 
 ```typescript
 export function powershellPathLine(folders: string[]): string {
@@ -4665,7 +4829,7 @@ export function powershellPathLine(folders: string[]): string {
 }
 ```
 
-[`shell-words.ts:53-58`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/shell-words.ts#L53-L58)
+[`shell-words.ts:53-58`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/shell-words.ts#L53-L58)
 
 ```typescript
 export function readShPathLine(line: string, path: string): WordReading {
@@ -4676,7 +4840,7 @@ export function readShPathLine(line: string, path: string): WordReading {
 }
 ```
 
-[`shell-words.ts:108-113`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/shell-words.ts#L108-L113)
+[`shell-words.ts:108-113`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/shell-words.ts#L108-L113)
 
 ```typescript
 export function readPowershellPathLine(line: string, separator: string, path: string): WordReading {
@@ -4687,7 +4851,7 @@ export function readPowershellPathLine(line: string, separator: string, path: st
 }
 ```
 
-[`shell-words.ts:137-143`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/shell-words.ts#L137-L143)
+[`shell-words.ts:137-143`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/shell-words.ts#L137-L143)
 
 ```typescript
 export function shPathPrefix(folders: string[], k: number): string {
@@ -4699,7 +4863,7 @@ export function shPathPrefix(folders: string[], k: number): string {
 }
 ```
 
-[`shell-words.ts:147-153`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/shell-words.ts#L147-L153)
+[`shell-words.ts:147-153`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/shell-words.ts#L147-L153)
 
 ```typescript
 export function powershellPathPrefix(folders: string[], k: number): string {
@@ -4711,7 +4875,7 @@ export function powershellPathPrefix(folders: string[], k: number): string {
 }
 ```
 
-[`shell-words.spec.lean:374-392`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/shell-words.spec.lean#L374-L392)
+[`shell-words.spec.lean:374-392`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/shell-words.spec.lean#L374-L392)
 
 ```lean
 theorem readShPathLine_line (folders : Array String) (path : String) (h : 0 < folders.size) :
@@ -4735,7 +4899,7 @@ theorem readShPathLine_line (folders : Array String) (path : String) (h : 0 < fo
   simp (config := { decide := true }) [shRun, String.append_assoc]
 ```
 
-[`shell-words.spec.lean:462-480`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/shell-words.spec.lean#L462-L480)
+[`shell-words.spec.lean:462-480`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/shell-words.spec.lean#L462-L480)
 
 ```lean
 theorem readPowershellPathLine_line (folders : Array String) (separator path : String) (h : 0 < folders.size) :
@@ -5076,7 +5240,7 @@ Scenario: a call it can't read still exits 0, for a session hook, with a note on
 
 </details>
 
-## 8. `pdd-kit tool <backend> <tool>` → [`runTool`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/tool-cli.ts#L159-L242), [`isSafeGroupId`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/process-group-rules.ts#L7-L15), [`isMarkFor`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/tool-mark.ts#L66-L76), [`markLine`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/tool-mark.ts#L56-L60)
+## 8. `pdd-kit tool <backend> <tool>` → [`runTool`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/tool-cli.ts#L159-L242), [`isSafeGroupId`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/process-group-rules.ts#L7-L15), [`isMarkFor`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/tool-mark.ts#L66-L76), [`markLine`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/tool-mark.ts#L56-L60)
 
 - **Description:** Runs one proof backend's tool, installing its pinned toolchain first when it is missing.
 
@@ -5085,7 +5249,7 @@ Scenario: a call it can't read still exits 0, for a session hook, with a note on
 <details>
 <summary>Formal spec</summary>
 
-[`process-group-rules.ts:7-15`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/process-group-rules.ts#L7-L15)
+[`process-group-rules.ts:7-15`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/process-group-rules.ts#L7-L15)
 
 ```typescript
 export function isSafeGroupId(pid: number, ownPid: number, ownGroup: number | undefined): boolean {
@@ -5099,7 +5263,7 @@ export function isSafeGroupId(pid: number, ownPid: number, ownGroup: number | un
 }
 ```
 
-[`tool-mark.ts:66-68`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/tool-mark.ts#L66-L68)
+[`tool-mark.ts:66-68`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/tool-mark.ts#L66-L68)
 
 ```typescript
 export function isMarkFor(text: string, tool: string, version: string): boolean {
@@ -5107,7 +5271,7 @@ export function isMarkFor(text: string, tool: string, version: string): boolean 
   //@ ensures \result <==> (forall(k: nat, k < tool.length ==> isNameChar(tool.slice(k, k + 1))) && forall(k: nat, k < version.length ==> isNameChar(version.slice(k, k + 1))) && exists(id: string, id.length > 0 && forall(k: nat, k < id.length ==> isIdChar(id.slice(k, k + 1))) && text === markLine(tool, version, id)))
 ```
 
-[`tool-mark.ts:56-58`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/tool-mark.ts#L56-L58)
+[`tool-mark.ts:56-58`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/tool-mark.ts#L56-L58)
 
 ```typescript
 export function markLine(tool: string, version: string, id: string): string {
@@ -5115,7 +5279,7 @@ export function markLine(tool: string, version: string, id: string): string {
   //@ ensures \result === "{\"tool\":\"" + tool + "\",\"version\":\"" + version + "\",\"id\":\"" + id + "\"}\n"
 ```
 
-[`tool-mark.test.ts:174-181`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/tool-mark.test.ts#L174-L181)
+[`tool-mark.test.ts:174-181`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/tool-mark.test.ts#L174-L181)
 
 ```typescript
 //@ requires forall(k: nat, k < tool.length ==> isNameChar(tool.slice(k, k + 1)))
@@ -5189,7 +5353,7 @@ flowchart LR
 
 **Formal spec**
 
-[`process-group-rules.ts:7-15`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/process-group-rules.ts#L7-L15)
+[`process-group-rules.ts:7-15`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/process-group-rules.ts#L7-L15)
 
 ```typescript
 export function isSafeGroupId(pid: number, ownPid: number, ownGroup: number | undefined): boolean {
@@ -5485,7 +5649,7 @@ flowchart LR
 
 **Formal specs**
 
-[`tool-mark.ts:66-68`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/tool-mark.ts#L66-L68)
+[`tool-mark.ts:66-68`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/tool-mark.ts#L66-L68)
 
 ```typescript
 export function isMarkFor(text: string, tool: string, version: string): boolean {
@@ -5493,7 +5657,7 @@ export function isMarkFor(text: string, tool: string, version: string): boolean 
   //@ ensures \result <==> (forall(k: nat, k < tool.length ==> isNameChar(tool.slice(k, k + 1))) && forall(k: nat, k < version.length ==> isNameChar(version.slice(k, k + 1))) && exists(id: string, id.length > 0 && forall(k: nat, k < id.length ==> isIdChar(id.slice(k, k + 1))) && text === markLine(tool, version, id)))
 ```
 
-[`tool-mark.ts:56-58`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/tool-mark.ts#L56-L58)
+[`tool-mark.ts:56-58`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/tool-mark.ts#L56-L58)
 
 ```typescript
 export function markLine(tool: string, version: string, id: string): string {
@@ -5501,7 +5665,7 @@ export function markLine(tool: string, version: string, id: string): string {
   //@ ensures \result === "{\"tool\":\"" + tool + "\",\"version\":\"" + version + "\",\"id\":\"" + id + "\"}\n"
 ```
 
-[`tool-mark.ts:10-12`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/tool-mark.ts#L10-L12)
+[`tool-mark.ts:10-12`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/tool-mark.ts#L10-L12)
 
 ```typescript
 export function isNameChar(c: string): boolean {
@@ -5509,7 +5673,7 @@ export function isNameChar(c: string): boolean {
   //@ ensures \result <==> (c >= " " && c <= "~" && c !== "\"" && c !== "\\")
 ```
 
-[`tool-mark.ts:17-19`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/tool-mark.ts#L17-L19)
+[`tool-mark.ts:17-19`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/tool-mark.ts#L17-L19)
 
 ```typescript
 export function isIdChar(c: string): boolean {
@@ -6118,7 +6282,7 @@ flowchart LR
 
 **Formal specs**
 
-[`tool-mark.ts:56-58`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/tool-mark.ts#L56-L58)
+[`tool-mark.ts:56-58`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/tool-mark.ts#L56-L58)
 
 ```typescript
 export function markLine(tool: string, version: string, id: string): string {
@@ -6126,14 +6290,14 @@ export function markLine(tool: string, version: string, id: string): string {
   //@ ensures \result === "{\"tool\":\"" + tool + "\",\"version\":\"" + version + "\",\"id\":\"" + id + "\"}\n"
 ```
 
-[`tool-mark.ts:66-68`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/tool-mark.ts#L66-L68)
+[`tool-mark.ts:66-68`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/tool-mark.ts#L66-L68)
 
 ```typescript
 export function isMarkFor(text: string, tool: string, version: string): boolean {
   //@ ensures \result <==> (forall(k: nat, k < tool.length ==> isNameChar(tool.slice(k, k + 1))) && forall(k: nat, k < version.length ==> isNameChar(version.slice(k, k + 1))) && exists(id: string, id.length > 0 && forall(k: nat, k < id.length ==> isIdChar(id.slice(k, k + 1))) && text === markLine(tool, version, id)))
 ```
 
-[`tool-mark.test.ts:174-181`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/tool-mark.test.ts#L174-L181)
+[`tool-mark.test.ts:174-181`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/tool-mark.test.ts#L174-L181)
 
 ```typescript
 //@ requires forall(k: nat, k < tool.length ==> isNameChar(tool.slice(k, k + 1)))
@@ -6226,12 +6390,12 @@ Scenario: randomUUID gives an install id: lowercase hex and dashes
 
 </details>
 
-Still open: Scoped by its requires to a tool and version of printable ASCII without a quote or backslash and an install id, which every tool pdd-kit installs meets. Outside that, install.ts's unchanged old writer and check apply, and for a name holding a quote the old check refuses the mark the old writer wrote, as before.
+Still open: Scoped by its requires to a tool and version of printable ASCII without a quote or backslash and an install id, which every tool pdd-kit installs meets. Outside that domain pdd-kit installs and marks nothing: since #74 (41274279), pinnedToolHome refuses such a tool before it makes or marks a folder, an install writes only markLine's line, and both readers, install.ts's isToolMark and uninstall's markedTool, use isMarkFor alone, so no folder of such a name is PDD Kit's.
 
 </details>
 
 <details>
-<summary>An install marks a folder it makes with its mark, and repairs a folder in place as PDD Kit's only when that folder holds its mark</summary>
+<summary>An install marks a folder it makes, repairs a folder as PDD Kit's only under its mark, and installs and marks nothing for a tool whose name or version is outside the proved names</summary>
 
 ```mermaid
 flowchart LR
@@ -6271,14 +6435,27 @@ Scenario: an install into a tool's folder that was there already leaves it unmar
 </details>
 
 <details>
-<summary>Scenario: an install marks its folder with the JSON line for a plain version and for one outside the proved names, and repairs a folder under either mark</summary>
+<summary>Scenario: an install marks its folder with the JSON line for a plain version, and repairs a folder under that mark</summary>
 
 ```gherkin
 @integration @passed
-Scenario: an install marks its folder with the JSON line for a plain version and for one outside the proved names, and repairs a folder under either mark
-  Given widget at 1.2.3, and at a version holding é and a non-BMP character
+Scenario: an install marks its folder with the JSON line for a plain version, and repairs a folder under that mark
+  Given widget at 1.2.3
   When  pdd-kit installs it, then installs it again after its tool file is gone
-  Then  the folder holds the JSON line under a new id after the repair
+  Then  the folder holds the JSON line with an install id, and a new id after the repair
+```
+
+</details>
+
+<details>
+<summary>Scenario: a tool whose version is outside the proved names gets no install and no mark, even with a folder of its own JSON line there</summary>
+
+```gherkin
+@integration @passed
+Scenario: a tool whose version is outside the proved names gets no install and no mark, even with a folder of its own JSON line there
+  Given widget at a version holding é and a non-BMP character, a tab, a quote or a backslash
+  When  pdd-kit installs it, with no folder and then with a folder holding that version's JSON line as its mark
+  Then  the install is refused with nothing installed, no folder is made, and the folder and its mark stay as they were
 ```
 
 </details>
@@ -6297,11 +6474,11 @@ Scenario: a folder that was there before, with a mark laid out otherwise, stays 
 </details>
 
 <details>
-<summary>Scenario: the documented Verus install checks the zip's SHA-256 before it unpacks anything, unpacks it outside the checkout and every trusted folder, and only then moves it into pdd-kit's tools</summary>
+<summary>Scenario: the documented Verus install checks the zip's SHA-256 before it unpacks it outside the checkout, and only then moves it into pdd-kit's tools folder, marked as PDD Kit's</summary>
 
 ```gherkin
 @integration @passed
-Scenario: the documented Verus install checks the zip's SHA-256 before it unpacks anything, unpacks it outside the checkout and every trusted folder, and only then moves it into pdd-kit's tools
+Scenario: the documented Verus install checks the zip's SHA-256 before it unpacks it outside the checkout, and only then moves it into pdd-kit's tools folder, marked as PDD Kit's
   Given the Verus install script and a local release zip
   When  it installs, repairs, and finds marks pdd-kit's own install wrote and foreign ones
   Then  it marks only folders that are PDD Kit's, under a new id on repair
@@ -6318,6 +6495,19 @@ Scenario: the install script, the core's install in place, and uninstall --purge
   Given marks laid out canonically, indented, nested, inside other text, and with more in them
   When  the Verus install script, the core's install in place and uninstall --purge each read every one
   Then  all three take the same marks as PDD Kit's: only the record an install writes
+```
+
+</details>
+
+<details>
+<summary>Scenario: a tool whose name or version holds a tab or a quote is never PDD Kit's: the core's install refuses it, and uninstall --purge never lists its folder</summary>
+
+```gherkin
+@integration @passed
+Scenario: a tool whose name or version holds a tab or a quote is never PDD Kit's: the core's install refuses it, and uninstall --purge never lists its folder
+  Given folders of verus named with a tab or a quote, and of verus at a version with a tab, each holding JSON.stringify's line as its mark
+  When  the core's install in place and uninstall --purge read each
+  Then  the install refuses the tool, and uninstall --purge lists none of them for removal
 ```
 
 </details>
@@ -6366,7 +6556,7 @@ Scenario: an install that fails stops with the tool, its version, the command an
 
 </details>
 
-## 9. `pdd-kit mcp` → [`runMcpServer`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/mcp/server.ts#L138-L144), [`negotiateVersion`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/mcp/protocol-rules.ts#L4-L12), [`insideFolder`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/mcp/protocol-rules.ts#L19-L25), [`McpRootsSpec`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/models/tla/McpRoots/McpRootsSpec.tla#L37-L78)
+## 9. `pdd-kit mcp` → [`runMcpServer`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/mcp/server.ts#L138-L144), [`negotiateVersion`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/mcp/protocol-rules.ts#L4-L12), [`insideFolder`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/mcp/protocol-rules.ts#L19-L25), [`McpRootsSpec`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/models/tla/McpRoots/McpRootsSpec.tla#L37-L78)
 
 - **Description:** Serves the ast_grep tool to a coding agent over the Model Context Protocol on stdin and stdout.
 
@@ -6375,7 +6565,7 @@ Scenario: an install that fails stops with the tool, its version, the command an
 <details>
 <summary>Formal spec</summary>
 
-[`protocol-rules.ts:4-9`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/mcp/protocol-rules.ts#L4-L9)
+[`protocol-rules.ts:4-9`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/mcp/protocol-rules.ts#L4-L9)
 
 ```typescript
 export function negotiateVersion(versions: readonly string[], requested: string): string {
@@ -6386,7 +6576,7 @@ export function negotiateVersion(versions: readonly string[], requested: string)
   //@ ensures exists(i: nat, i < versions.length && versions[i] === \result)
 ```
 
-[`protocol-rules.ts:19-22`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/mcp/protocol-rules.ts#L19-L22)
+[`protocol-rules.ts:19-22`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/mcp/protocol-rules.ts#L19-L22)
 
 ```typescript
 export function insideFolder(relativePath: string, isAbsolute: boolean): boolean {
@@ -6395,7 +6585,7 @@ export function insideFolder(relativePath: string, isAbsolute: boolean): boolean
   //@ ensures (relativePath === "" || (!isAbsolute && relativePath !== ".." && relativePath.indexOf("../") !== 0 && relativePath.indexOf("..\\") !== 0)) ==> \result
 ```
 
-[`McpRootsSpec.tla:37-78`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/models/tla/McpRoots/McpRootsSpec.tla#L37-L78)
+[`McpRootsSpec.tla:37-78`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/models/tla/McpRoots/McpRootsSpec.tla#L37-L78)
 
 ```tla
 HasLatestAnswer == asked > 0 /\ heardIn[asked]
@@ -6449,7 +6639,7 @@ StdinCloseLeadsToEnd == ~stdinOpen ~> ended
 <details>
 <summary>Formal model</summary>
 
-[`McpRootsSpec.tla:37-78`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/models/tla/McpRoots/McpRootsSpec.tla#L37-L78)
+[`McpRootsSpec.tla:37-78`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/models/tla/McpRoots/McpRootsSpec.tla#L37-L78)
 
 ```tla
 HasLatestAnswer == asked > 0 /\ heardIn[asked]
@@ -6496,12 +6686,12 @@ EndsOnlyWhenHandled ==
 StdinCloseLeadsToEnd == ~stdinOpen ~> ended
 ```
 
-[`MCMcpRoots.cfg:1-19`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/models/tla/McpRoots/MCMcpRoots.cfg#L1-L19)
+[`MCMcpRoots.cfg:1-19`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/models/tla/McpRoots/MCMcpRoots.cfg#L1-L19)
 
 ```tla
 \* Constants: two calls interleave, two folders let an answer grant one and not the other, and two roots/list requests
 \* let a newer request replace an older one, so a stale answer, a replaced wait and a late answer are all reachable.
-\* Checked once with three requests, and once with three calls, for the safety properties (see the U8 fragment).
+\* Checked once with three requests, and once with three calls, for the safety properties.
 \* Fairness the temporal properties rest on: Spec's Fairness: weak fairness on each roots/list timer (Expire), each realpath of an answer's folders (Apply), each resumed call handler (Wake, Check), each search (SearchEnds: runAstGrep returns or throws), each response write (Write), and the end of runMcpServer (End); none on the client
 CONSTANTS
     Calls = {"c1", "c2"}
@@ -6520,7 +6710,7 @@ PROPERTIES
 CHECK_DEADLOCK TRUE
 ```
 
-[`McpRoots.tla:365-373`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/models/tla/McpRoots/McpRoots.tla#L365-L373)
+[`McpRoots.tla:365-373`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/models/tla/McpRoots/McpRoots.tla#L365-L373)
 
 ```tla
 Fairness ==   \* synth: the fairness the code gives
@@ -6552,7 +6742,7 @@ flowchart LR
 
 **Formal spec**
 
-[`protocol-rules.ts:4-9`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/mcp/protocol-rules.ts#L4-L9)
+[`protocol-rules.ts:4-9`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/mcp/protocol-rules.ts#L4-L9)
 
 ```typescript
 export function negotiateVersion(versions: readonly string[], requested: string): string {
@@ -6672,7 +6862,7 @@ flowchart LR
 
 **Formal spec**
 
-[`protocol-rules.ts:19-22`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/mcp/protocol-rules.ts#L19-L22)
+[`protocol-rules.ts:19-22`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/mcp/protocol-rules.ts#L19-L22)
 
 ```typescript
 export function insideFolder(relativePath: string, isAbsolute: boolean): boolean {
@@ -6681,7 +6871,7 @@ export function insideFolder(relativePath: string, isAbsolute: boolean): boolean
   //@ ensures (relativePath === "" || (!isAbsolute && relativePath !== ".." && relativePath.indexOf("../") !== 0 && relativePath.indexOf("..\\") !== 0)) ==> \result
 ```
 
-[`protocol-rules.spec.lean:51-53`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/mcp/protocol-rules.spec.lean#L51-L53)
+[`protocol-rules.spec.lean:51-53`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/mcp/protocol-rules.spec.lean#L51-L53)
 
 ```lean
 theorem indexOf_eq_zero_iff_slice (s t : String) (ht : t.toList.length = 3) :
@@ -7074,7 +7264,7 @@ sequenceDiagram
 
 **Formal models**
 
-[`McpRootsSpec.tla:37-78`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/models/tla/McpRoots/McpRootsSpec.tla#L37-L78)
+[`McpRootsSpec.tla:37-78`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/models/tla/McpRoots/McpRootsSpec.tla#L37-L78)
 
 ```tla
 HasLatestAnswer == asked > 0 /\ heardIn[asked]
@@ -7118,12 +7308,12 @@ EndsOnlyWhenHandled ==
 StdinCloseLeadsToEnd == ~stdinOpen ~> ended
 ```
 
-[`MCMcpRoots.cfg:1-19`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/models/tla/McpRoots/MCMcpRoots.cfg#L1-L19)
+[`MCMcpRoots.cfg:1-19`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/models/tla/McpRoots/MCMcpRoots.cfg#L1-L19)
 
 ```tla
 \* Constants: two calls interleave, two folders let an answer grant one and not the other, and two roots/list requests
 \* let a newer request replace an older one, so a stale answer, a replaced wait and a late answer are all reachable.
-\* Checked once with three requests, and once with three calls, for the safety properties (see the U8 fragment).
+\* Checked once with three requests, and once with three calls, for the safety properties.
 \* Fairness the temporal properties rest on: Spec's Fairness: weak fairness on each roots/list timer (Expire), each realpath of an answer's folders (Apply), each resumed call handler (Wake, Check), each search (SearchEnds: runAstGrep returns or throws), each response write (Write), and the end of runMcpServer (End); none on the client
 CONSTANTS
     Calls = {"c1", "c2"}
@@ -7142,7 +7332,7 @@ PROPERTIES
 CHECK_DEADLOCK TRUE
 ```
 
-[`McpRoots.tla:365-373`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/models/tla/McpRoots/McpRoots.tla#L365-L373)
+[`McpRoots.tla:365-373`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/models/tla/McpRoots/McpRoots.tla#L365-L373)
 
 ```tla
 Fairness ==   \* synth: the fairness the code gives
@@ -7698,7 +7888,7 @@ sequenceDiagram
 
 **Formal models**
 
-[`McpRootsSpec.tla:37-78`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/models/tla/McpRoots/McpRootsSpec.tla#L37-L78)
+[`McpRootsSpec.tla:37-78`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/models/tla/McpRoots/McpRootsSpec.tla#L37-L78)
 
 ```tla
 HasLatestAnswer == asked > 0 /\ heardIn[asked]
@@ -7742,12 +7932,12 @@ EndsOnlyWhenHandled ==
 StdinCloseLeadsToEnd == ~stdinOpen ~> ended
 ```
 
-[`MCMcpRoots.cfg:1-19`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/models/tla/McpRoots/MCMcpRoots.cfg#L1-L19)
+[`MCMcpRoots.cfg:1-19`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/models/tla/McpRoots/MCMcpRoots.cfg#L1-L19)
 
 ```tla
 \* Constants: two calls interleave, two folders let an answer grant one and not the other, and two roots/list requests
 \* let a newer request replace an older one, so a stale answer, a replaced wait and a late answer are all reachable.
-\* Checked once with three requests, and once with three calls, for the safety properties (see the U8 fragment).
+\* Checked once with three requests, and once with three calls, for the safety properties.
 \* Fairness the temporal properties rest on: Spec's Fairness: weak fairness on each roots/list timer (Expire), each realpath of an answer's folders (Apply), each resumed call handler (Wake, Check), each search (SearchEnds: runAstGrep returns or throws), each response write (Write), and the end of runMcpServer (End); none on the client
 CONSTANTS
     Calls = {"c1", "c2"}
@@ -7766,7 +7956,7 @@ PROPERTIES
 CHECK_DEADLOCK TRUE
 ```
 
-[`McpRoots.tla:365-373`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/models/tla/McpRoots/McpRoots.tla#L365-L373)
+[`McpRoots.tla:365-373`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/models/tla/McpRoots/McpRoots.tla#L365-L373)
 
 ```tla
 Fairness ==   \* synth: the fairness the code gives
@@ -8022,7 +8212,7 @@ stateDiagram-v2
 
 **Formal models**
 
-[`McpRootsSpec.tla:37-78`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/models/tla/McpRoots/McpRootsSpec.tla#L37-L78)
+[`McpRootsSpec.tla:37-78`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/models/tla/McpRoots/McpRootsSpec.tla#L37-L78)
 
 ```tla
 HasLatestAnswer == asked > 0 /\ heardIn[asked]
@@ -8066,12 +8256,12 @@ EndsOnlyWhenHandled ==
 StdinCloseLeadsToEnd == ~stdinOpen ~> ended
 ```
 
-[`MCMcpRoots.cfg:1-19`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/models/tla/McpRoots/MCMcpRoots.cfg#L1-L19)
+[`MCMcpRoots.cfg:1-19`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/models/tla/McpRoots/MCMcpRoots.cfg#L1-L19)
 
 ```tla
 \* Constants: two calls interleave, two folders let an answer grant one and not the other, and two roots/list requests
 \* let a newer request replace an older one, so a stale answer, a replaced wait and a late answer are all reachable.
-\* Checked once with three requests, and once with three calls, for the safety properties (see the U8 fragment).
+\* Checked once with three requests, and once with three calls, for the safety properties.
 \* Fairness the temporal properties rest on: Spec's Fairness: weak fairness on each roots/list timer (Expire), each realpath of an answer's folders (Apply), each resumed call handler (Wake, Check), each search (SearchEnds: runAstGrep returns or throws), each response write (Write), and the end of runMcpServer (End); none on the client
 CONSTANTS
     Calls = {"c1", "c2"}
@@ -8090,7 +8280,7 @@ PROPERTIES
 CHECK_DEADLOCK TRUE
 ```
 
-[`McpRoots.tla:365-373`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/models/tla/McpRoots/McpRoots.tla#L365-L373)
+[`McpRoots.tla:365-373`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/models/tla/McpRoots/McpRoots.tla#L365-L373)
 
 ```tla
 Fairness ==   \* synth: the fairness the code gives
@@ -8359,7 +8549,7 @@ sequenceDiagram
 
 **Formal models**
 
-[`McpRootsSpec.tla:37-78`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/models/tla/McpRoots/McpRootsSpec.tla#L37-L78)
+[`McpRootsSpec.tla:37-78`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/models/tla/McpRoots/McpRootsSpec.tla#L37-L78)
 
 ```tla
 HasLatestAnswer == asked > 0 /\ heardIn[asked]
@@ -8403,12 +8593,12 @@ EndsOnlyWhenHandled ==
 StdinCloseLeadsToEnd == ~stdinOpen ~> ended
 ```
 
-[`MCMcpRoots.cfg:1-19`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/models/tla/McpRoots/MCMcpRoots.cfg#L1-L19)
+[`MCMcpRoots.cfg:1-19`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/models/tla/McpRoots/MCMcpRoots.cfg#L1-L19)
 
 ```tla
 \* Constants: two calls interleave, two folders let an answer grant one and not the other, and two roots/list requests
 \* let a newer request replace an older one, so a stale answer, a replaced wait and a late answer are all reachable.
-\* Checked once with three requests, and once with three calls, for the safety properties (see the U8 fragment).
+\* Checked once with three requests, and once with three calls, for the safety properties.
 \* Fairness the temporal properties rest on: Spec's Fairness: weak fairness on each roots/list timer (Expire), each realpath of an answer's folders (Apply), each resumed call handler (Wake, Check), each search (SearchEnds: runAstGrep returns or throws), each response write (Write), and the end of runMcpServer (End); none on the client
 CONSTANTS
     Calls = {"c1", "c2"}
@@ -8427,7 +8617,7 @@ PROPERTIES
 CHECK_DEADLOCK TRUE
 ```
 
-[`McpRoots.tla:365-373`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/models/tla/McpRoots/McpRoots.tla#L365-L373)
+[`McpRoots.tla:365-373`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/models/tla/McpRoots/McpRoots.tla#L365-L373)
 
 ```tla
 Fairness ==   \* synth: the fairness the code gives
@@ -8630,7 +8820,7 @@ Scenario: writes nothing but JSON-RPC to stdout, negotiates the version, and ans
 
 </details>
 
-## 10. `ast_grep` → [`runAstGrep`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/tools/ast-grep.ts#L244-L263), [`validSkip`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/tools/ast-grep-paging.ts#L4-L10), [`nextPageSkip`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/tools/ast-grep-paging.ts#L12-L16), [`limitLine`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/tools/ast-grep-paging.ts#L23-L28)
+## 10. `ast_grep` → [`runAstGrep`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/tools/ast-grep.ts#L244-L263), [`validSkip`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/tools/ast-grep-paging.ts#L4-L10), [`nextPageSkip`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/tools/ast-grep-paging.ts#L12-L16), [`limitLine`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/tools/ast-grep-paging.ts#L23-L28)
 
 - **Description:** Searches code by its syntax tree, in 62 grammars, for agents with a PDD Kit extension and through pdd-kit mcp.
 
@@ -8639,7 +8829,7 @@ Scenario: writes nothing but JSON-RPC to stdout, negotiates the version, and ans
 <details>
 <summary>Formal spec</summary>
 
-[`ast-grep-paging.ts:12-14`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/tools/ast-grep-paging.ts#L12-L14)
+[`ast-grep-paging.ts:12-14`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/tools/ast-grep-paging.ts#L12-L14)
 
 ```typescript
 export function nextPageSkip(skip: number, shown: number, total: number): number {
@@ -8647,7 +8837,7 @@ export function nextPageSkip(skip: number, shown: number, total: number): number
   //@ ensures \result === skip + shown
 ```
 
-[`ast-grep-paging.ts:23-25`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/tools/ast-grep-paging.ts#L23-L25)
+[`ast-grep-paging.ts:23-25`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/tools/ast-grep-paging.ts#L23-L25)
 
 ```typescript
 export function limitLine(skip: number, shown: number, total: number): string {
@@ -8655,7 +8845,7 @@ export function limitLine(skip: number, shown: number, total: number): string {
   //@ ensures \result === "Result limit reached: matches " + decimal(skip + 1) + "-" + decimal(skip + shown) + " of " + decimal(total) + " shown. Page with skip: " + decimal(skip + shown) + ", or narrow paths."
 ```
 
-[`ast-grep-paging.ts:4-8`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/tools/ast-grep-paging.ts#L4-L8)
+[`ast-grep-paging.ts:4-8`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/tools/ast-grep-paging.ts#L4-L8)
 
 ```typescript
 export function validSkip(value: number): boolean {
@@ -8681,7 +8871,7 @@ flowchart LR
 
 **Formal specs**
 
-[`ast-grep-paging.ts:12-14`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/tools/ast-grep-paging.ts#L12-L14)
+[`ast-grep-paging.ts:12-14`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/tools/ast-grep-paging.ts#L12-L14)
 
 ```typescript
 export function nextPageSkip(skip: number, shown: number, total: number): number {
@@ -8689,7 +8879,7 @@ export function nextPageSkip(skip: number, shown: number, total: number): number
   //@ ensures \result === skip + shown
 ```
 
-[`ast-grep-paging.ts:23-25`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/tools/ast-grep-paging.ts#L23-L25)
+[`ast-grep-paging.ts:23-25`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/tools/ast-grep-paging.ts#L23-L25)
 
 ```typescript
 export function limitLine(skip: number, shown: number, total: number): string {
@@ -8697,7 +8887,7 @@ export function limitLine(skip: number, shown: number, total: number): string {
   //@ ensures \result === "Result limit reached: matches " + decimal(skip + 1) + "-" + decimal(skip + shown) + " of " + decimal(total) + " shown. Page with skip: " + decimal(skip + shown) + ", or narrow paths."
 ```
 
-[`ast-grep-paging.ts:18-21`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/tools/ast-grep-paging.ts#L18-L21)
+[`ast-grep-paging.ts:18-21`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/tools/ast-grep-paging.ts#L18-L21)
 
 ```typescript
 //@ pure
@@ -8706,7 +8896,7 @@ function decimal(value: number): string {
 }
 ```
 
-[`ast-grep-paging.proof.lean:11-16`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/tools/ast-grep-paging.proof.lean#L11-L16)
+[`ast-grep-paging.proof.lean:11-16`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/tools/ast-grep-paging.proof.lean#L11-L16)
 
 ```lean
 /-- While the native page lies inside a total that fits a u32, the next page's skip is one the skip rule takes. -/
@@ -8800,7 +8990,7 @@ flowchart LR
 
 **Formal spec**
 
-[`ast-grep-paging.ts:4-8`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/tools/ast-grep-paging.ts#L4-L8)
+[`ast-grep-paging.ts:4-8`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/tools/ast-grep-paging.ts#L4-L8)
 
 ```typescript
 export function validSkip(value: number): boolean {
@@ -8978,9 +9168,35 @@ Scenario: offers ast_grep with the native tool's name, description and parameter
 
 </details>
 
+<details>
+<summary>Scenario: the plugin registers ast_grep with the core's text and parameters</summary>
+
+```gherkin
+@integration @passed
+Scenario: the plugin registers ast_grep with the core's text and parameters
+  Given the Amp plugin
+  When  it loads
+  Then  ast_grep has the core's name, description and parameters
+```
+
 </details>
 
-## 11. native `astGrep` → [`ast_grep`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/src/ast.rs#L101-L122), [`page_size`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/kernel/src/paging.rs#L21-L29), [`page`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/kernel/src/paging.rs#L33-L53), [`translate`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/kernel/src/sigils.rs#L105-L143)
+<details>
+<summary>Scenario: OpenCode 1: ast_grep has the core's description and parameters</summary>
+
+```gherkin
+@integration @passed
+Scenario: OpenCode 1: ast_grep has the core's description and parameters
+  Given the OpenCode plugin
+  When  it loads
+  Then  ast_grep has the core's description and parameters
+```
+
+</details>
+
+</details>
+
+## 11. native `astGrep` → [`ast_grep`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/src/ast.rs#L101-L122), [`page_size`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/kernel/src/paging.rs#L21-L29), [`page`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/kernel/src/paging.rs#L33-L53), [`translate`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/kernel/src/sigils.rs#L105-L143)
 
 - **Description:** The Rust search behind ast_grep: it walks the paths, parses each file and returns one ordered page of matches.
 
@@ -8989,7 +9205,7 @@ Scenario: offers ast_grep with the native tool's name, description and parameter
 <details>
 <summary>Formal spec</summary>
 
-[`paging.rs:21-26`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/kernel/src/paging.rs#L21-L26)
+[`paging.rs:21-26`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/kernel/src/paging.rs#L21-L26)
 
 ```rust
 pub fn page_size(limit: Option<u32>) -> (r: usize)
@@ -9000,7 +9216,7 @@ pub fn page_size(limit: Option<u32>) -> (r: usize)
         limit matches Some(n) ==> r == (if n == 0 { 1 } else { n as int }),
 ```
 
-[`paging.rs:33-45`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/kernel/src/paging.rs#L33-L45)
+[`paging.rs:33-45`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/kernel/src/paging.rs#L33-L45)
 
 ```rust
 pub fn page<T>(all: Vec<T>, offset: usize, limit: usize) -> (r: (Vec<T>, bool, usize))
@@ -9018,7 +9234,7 @@ pub fn page<T>(all: Vec<T>, offset: usize, limit: usize) -> (r: (Vec<T>, bool, u
         r.2 == all@.len(),
 ```
 
-[`sigils.rs:105-109`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/kernel/src/sigils.rs#L105-L109)
+[`sigils.rs:105-109`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/kernel/src/sigils.rs#L105-L109)
 
 ```rust
 pub fn translate(expando: char, query: &str) -> (r: Vec<char>)
@@ -9045,7 +9261,7 @@ flowchart LR
 
 **Formal specs**
 
-[`paging.rs:21-26`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/kernel/src/paging.rs#L21-L26)
+[`paging.rs:21-26`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/kernel/src/paging.rs#L21-L26)
 
 ```rust
 pub fn page_size(limit: Option<u32>) -> (r: usize)
@@ -9056,7 +9272,7 @@ pub fn page_size(limit: Option<u32>) -> (r: usize)
         limit matches Some(n) ==> r == (if n == 0 { 1 } else { n as int }),
 ```
 
-[`paging.rs:33-45`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/kernel/src/paging.rs#L33-L45)
+[`paging.rs:33-45`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/kernel/src/paging.rs#L33-L45)
 
 ```rust
 pub fn page<T>(all: Vec<T>, offset: usize, limit: usize) -> (r: (Vec<T>, bool, usize))
@@ -9153,7 +9369,7 @@ flowchart LR
 
 **Formal spec**
 
-[`paging.rs:33-45`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/kernel/src/paging.rs#L33-L45)
+[`paging.rs:33-45`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/kernel/src/paging.rs#L33-L45)
 
 ```rust
 pub fn page<T>(all: Vec<T>, offset: usize, limit: usize) -> (r: (Vec<T>, bool, usize))
@@ -9168,7 +9384,7 @@ pub fn page<T>(all: Vec<T>, offset: usize, limit: usize) -> (r: (Vec<T>, bool, u
         r.2 == all@.len(),
 ```
 
-[`paging.rs:9-12`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/kernel/src/paging.rs#L9-L12)
+[`paging.rs:9-12`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/kernel/src/paging.rs#L9-L12)
 
 ```rust
 /// Where a page of `total` matches starts: at `offset`, or at the end when `offset` is past it.
@@ -9177,7 +9393,7 @@ pub open spec fn page_start(total: nat, offset: nat) -> nat {
 }
 ```
 
-[`paging.rs:14-18`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/kernel/src/paging.rs#L14-L18)
+[`paging.rs:14-18`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/kernel/src/paging.rs#L14-L18)
 
 ```rust
 /// Where a page of `limit` matches out of `total` that starts at `page_start` ends: `limit` past its start, or at the
@@ -9348,7 +9564,7 @@ flowchart LR
 
 **Formal spec**
 
-[`paging.rs:33-45`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/kernel/src/paging.rs#L33-L45)
+[`paging.rs:33-45`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/kernel/src/paging.rs#L33-L45)
 
 ```rust
 pub fn page<T>(all: Vec<T>, offset: usize, limit: usize) -> (r: (Vec<T>, bool, usize))
@@ -9363,7 +9579,7 @@ pub fn page<T>(all: Vec<T>, offset: usize, limit: usize) -> (r: (Vec<T>, bool, u
         r.2 == all@.len(),
 ```
 
-[`paging.rs:9-12`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/kernel/src/paging.rs#L9-L12)
+[`paging.rs:9-12`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/kernel/src/paging.rs#L9-L12)
 
 ```rust
 /// Where a page of `total` matches starts: at `offset`, or at the end when `offset` is past it.
@@ -9372,7 +9588,7 @@ pub open spec fn page_start(total: nat, offset: nat) -> nat {
 }
 ```
 
-[`paging.rs:14-18`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/kernel/src/paging.rs#L14-L18)
+[`paging.rs:14-18`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/kernel/src/paging.rs#L14-L18)
 
 ```rust
 /// Where a page of `limit` matches out of `total` that starts at `page_start` ends: `limit` past its start, or at the
@@ -9413,7 +9629,7 @@ flowchart LR
 
 **Formal spec**
 
-[`paging.rs:33-45`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/kernel/src/paging.rs#L33-L45)
+[`paging.rs:33-45`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/kernel/src/paging.rs#L33-L45)
 
 ```rust
 pub fn page<T>(all: Vec<T>, offset: usize, limit: usize) -> (r: (Vec<T>, bool, usize))
@@ -9620,7 +9836,7 @@ flowchart LR
 
 **Formal spec**
 
-[`sigils.rs:105-109`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/kernel/src/sigils.rs#L105-L109)
+[`sigils.rs:105-109`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/kernel/src/sigils.rs#L105-L109)
 
 ```rust
 pub fn translate(expando: char, query: &str) -> (r: Vec<char>)
@@ -9630,7 +9846,7 @@ pub fn translate(expando: char, query: &str) -> (r: Vec<char>)
         forall|i: int| 0 <= i < query@.len() ==> #[trigger] r@[i] == translated(query@, expando, i),
 ```
 
-[`sigils.rs:8-14`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/kernel/src/sigils.rs#L8-L14)
+[`sigils.rs:8-14`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/kernel/src/sigils.rs#L8-L14)
 
 ```rust
 /// Where the run of `$` that holds position `i` of `q` ends: the first position at or after `i` that isn't a `$`,
@@ -9642,7 +9858,7 @@ pub open spec fn run_end(q: Seq<char>, i: int) -> int
 }
 ```
 
-[`sigils.rs:16-21`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/kernel/src/sigils.rs#L16-L21)
+[`sigils.rs:16-21`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/kernel/src/sigils.rs#L16-L21)
 
 ```rust
 /// Where the run of `$` that holds position `i` of `q` starts.
@@ -9653,7 +9869,7 @@ pub open spec fn run_start(q: Seq<char>, i: int) -> int
 }
 ```
 
-[`sigils.rs:23-26`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/kernel/src/sigils.rs#L23-L26)
+[`sigils.rs:23-26`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/kernel/src/sigils.rs#L23-L26)
 
 ```rust
 /// A character that, right after a run of `$`, makes the run a metavariable's sigil: an ASCII letter `A` to `Z`, or `_`.
@@ -9662,7 +9878,7 @@ pub open spec fn names_metavariable(c: char) -> bool {
 }
 ```
 
-[`sigils.rs:28-32`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/kernel/src/sigils.rs#L28-L32)
+[`sigils.rs:28-32`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/kernel/src/sigils.rs#L28-L32)
 
 ```rust
 /// Whether the `$` at position `i` of `q` is a metavariable's sigil: its run comes before an ASCII letter `A` to `Z`
@@ -9672,7 +9888,7 @@ pub open spec fn is_sigil(q: Seq<char>, i: int) -> bool {
 }
 ```
 
-[`sigils.rs:34-37`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/kernel/src/sigils.rs#L34-L37)
+[`sigils.rs:34-37`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/kernel/src/sigils.rs#L34-L37)
 
 ```rust
 /// What position `i` of `q` becomes: a sigil becomes `expando`, and every other character stays.
@@ -9895,7 +10111,7 @@ Scenario: every_metavariable_form_works_in_dafny_lean_and_tlaplus
 
 </details>
 
-## 12. `pdd-kit tool verus scaffold` → [`scaffoldCrate`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/verus/scaffold.ts#L129-L223), [`is_one_name`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/kernel/src/contained.rs#L32-L58), [`first_not_one_name`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/kernel/src/contained.rs#L62-L83)
+## 12. `pdd-kit tool verus scaffold` → [`scaffoldCrate`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/verus/scaffold.ts#L129-L223), [`is_one_name`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/kernel/src/contained.rs#L32-L58), [`first_not_one_name`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/kernel/src/contained.rs#L62-L83)
 
 - **Description:** Adds Verus's layout and vstd dependency to a Rust crate, in place, so its code can be specified and proved.
 
@@ -9904,7 +10120,7 @@ Scenario: every_metavariable_form_works_in_dafny_lean_and_tlaplus
 <details>
 <summary>Formal spec</summary>
 
-[`contained.rs:32-35`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/kernel/src/contained.rs#L32-L35)
+[`contained.rs:32-35`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/kernel/src/contained.rs#L32-L35)
 
 ```rust
 pub fn is_one_name(part: &str, windows: bool) -> (r: bool)
@@ -9913,7 +10129,7 @@ pub fn is_one_name(part: &str, windows: bool) -> (r: bool)
         r == names_one_entry(part.spec_bytes(), windows),
 ```
 
-[`contained.rs:62-68`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/kernel/src/contained.rs#L62-L68)
+[`contained.rs:62-68`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/kernel/src/contained.rs#L62-L68)
 
 ```rust
 pub fn first_not_one_name(parts: &[String], windows: bool) -> (r: Option<usize>)
@@ -9943,7 +10159,7 @@ flowchart LR
 
 **Formal spec**
 
-[`contained.rs:32-35`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/kernel/src/contained.rs#L32-L35)
+[`contained.rs:32-35`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/kernel/src/contained.rs#L32-L35)
 
 ```rust
 pub fn is_one_name(part: &str, windows: bool) -> (r: bool)
@@ -9952,7 +10168,7 @@ pub fn is_one_name(part: &str, windows: bool) -> (r: bool)
         r == names_one_entry(part.spec_bytes(), windows),
 ```
 
-[`contained.rs:13-17`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/kernel/src/contained.rs#L13-L17)
+[`contained.rs:13-17`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/kernel/src/contained.rs#L13-L17)
 
 ```rust
 /// A byte that no name of one folder entry may hold: `/` and NUL everywhere, and on Windows also `\` and `:`, which
@@ -9962,7 +10178,7 @@ pub open spec fn refused_byte(byte: u8, windows: bool) -> bool {
 }
 ```
 
-[`contained.rs:19-28`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/kernel/src/contained.rs#L19-L28)
+[`contained.rs:19-28`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/kernel/src/contained.rs#L19-L28)
 
 ```rust
 /// Whether the bytes `name` name one entry of a folder: not empty, not `.` or `..`, with no refused byte, and on
@@ -10142,7 +10358,7 @@ flowchart LR
 
 **Formal spec**
 
-[`contained.rs:62-68`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/kernel/src/contained.rs#L62-L68)
+[`contained.rs:62-68`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/kernel/src/contained.rs#L62-L68)
 
 ```rust
 pub fn first_not_one_name(parts: &[String], windows: bool) -> (r: Option<usize>)
@@ -10153,7 +10369,7 @@ pub fn first_not_one_name(parts: &[String], windows: bool) -> (r: Option<usize>)
             && forall|i: int| 0 <= i < at ==> names_one_entry(encode_utf8(#[trigger] parts@[i]@), windows),
 ```
 
-[`contained.rs:19-28`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/kernel/src/contained.rs#L19-L28)
+[`contained.rs:19-28`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/kernel/src/contained.rs#L19-L28)
 
 ```rust
 /// Whether the bytes `name` name one entry of a folder: not empty, not `.` or `..`, with no refused byte, and on
@@ -10267,7 +10483,7 @@ flowchart LR
 
 **Formal spec**
 
-[`contained.rs:62-68`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/kernel/src/contained.rs#L62-L68)
+[`contained.rs:62-68`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/kernel/src/contained.rs#L62-L68)
 
 ```rust
 pub fn first_not_one_name(parts: &[String], windows: bool) -> (r: Option<usize>)
@@ -10278,7 +10494,7 @@ pub fn first_not_one_name(parts: &[String], windows: bool) -> (r: Option<usize>)
             && forall|i: int| 0 <= i < at ==> names_one_entry(encode_utf8(#[trigger] parts@[i]@), windows),
 ```
 
-[`contained.rs:19-28`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/kernel/src/contained.rs#L19-L28)
+[`contained.rs:19-28`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/kernel/src/contained.rs#L19-L28)
 
 ```rust
 /// Whether the bytes `name` name one entry of a folder: not empty, not `.` or `..`, with no refused byte, and on
@@ -10376,7 +10592,7 @@ flowchart LR
     link -- no --> yes["edited in place"]
 ```
 
-**Caption:** An edit through a linked folder is refused, and the file stays as it was. Below the folder it starts from, scaffold reads what it decides from, Cargo.toml and whether src/lib.rs, src/main.rs and src/verus_specs/mod.rs exist, and writes, all through folder handles it holds open until it finishes, so a folder swapped during a run never redirects a read or a write.
+**Caption:** An edit through a linked folder is refused, and the file stays as it was. Below the folder it starts from, scaffold reads what it decides from, Cargo.toml and whether src/lib.rs, src/main.rs and src/verus_specs/mod.rs exist, and writes, all through folder handles, and refuses a link on the way, so a folder swapped for a link never takes a read or a write outside. Each read and write walks the folders again, so two of them can see different files when the folders change between them.
 
 **Tests**
 
@@ -10396,7 +10612,7 @@ Scenario: an edit refuses a file reached through a linked folder, and a file tha
 
 </details>
 
-## 13. `pdd-kit-atomic`, `pdd-kit-pi`, the session-start hook → [`pddKit`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/apps/atomic-extension/index.ts#L34-L61), [`pddKit`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/apps/pi-extension/index.ts#L34-L63), [`session-env.mjs`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/apps/claude-code-plugin/.plugin-root/scripts/session-env.mjs#L1-L30)
+## 13. `pdd-kit-atomic`, `pdd-kit-pi`, the OpenCode and Amp plugins, the session-start hook, `pdd-kit-mcp` → [`pddKit`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/apps/atomic-extension/index.ts#L34-L61), [`pddKit`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/apps/pi-extension/index.ts#L34-L63), [`pddKit`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/apps/opencode-plugin/index.ts#L17-L38), [`pddKit`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/apps/amp-plugin/.plugin-root/index.ts#L25-L45), [`session-env.mjs`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/apps/claude-code-plugin/.plugin-root/scripts/session-env.mjs#L1-L30), [`pdd-kit-mcp`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/apps/claude-code-plugin/.plugin-root/scripts/pdd-kit-mcp#L1-L11)
 
 - **Description:** Connects PDD Kit to an agent session: the ast_grep tool, the skills, the pldb server, and the pdd-kit command on the session's PATH.
 
@@ -10440,6 +10656,19 @@ Scenario: the session-start hook appends pdd-kit tool env's exports to the agent
 
 </details>
 
+<details>
+<summary>Scenario: OpenCode 1: the shell gets pdd-kit first on PATH, once</summary>
+
+```gherkin
+@integration @passed
+Scenario: OpenCode 1: the shell gets pdd-kit first on PATH, once
+  Given the OpenCode plugin loaded
+  When  a shell starts for the session
+  Then  pdd-kit's folder comes first on PATH, once
+```
+
+</details>
+
 </details>
 
 <details>
@@ -10469,6 +10698,33 @@ Scenario: offers every PDD Kit skill, except one already installed for all agent
 
 </details>
 
+<details>
+<summary>Scenario: every core skill is registered from the plugin's own skills folder, and nothing is written at load</summary>
+
+```gherkin
+@integration @passed
+Scenario: every core skill is registered from the plugin's own skills folder, and nothing is written at load
+  Given the Amp plugin
+  When  it loads
+  Then  it registers every core skill from its own skills folder
+  And   it writes nothing
+```
+
+</details>
+
+<details>
+<summary>Scenario: OpenCode 2: setup registers ast_grep with the core's parameters, every core skill, pldb and the PATH hook</summary>
+
+```gherkin
+@integration @passed
+Scenario: OpenCode 2: setup registers ast_grep with the core's parameters, every core skill, pldb and the PATH hook
+  Given the OpenCode 2 plugin
+  When  setup runs
+  Then  it registers every core skill and pldb
+```
+
+</details>
+
 </details>
 
 <details>
@@ -10492,6 +10748,20 @@ Scenario: the package offers the research-paper server the core names
   Given the Atomic extension loaded
   When  it registers MCP servers
   Then  it registers pldb at the core's URL
+```
+
+</details>
+
+<details>
+<summary>Scenario: OpenCode 1: the config hook adds the skills folder and pldb, once, and keeps the person's own pldb</summary>
+
+```gherkin
+@integration @passed
+Scenario: OpenCode 1: the config hook adds the skills folder and pldb, once, and keeps the person's own pldb
+  Given the OpenCode plugin
+  When  its config hook runs
+  Then  it adds pldb at the core's URL, once
+  And   it keeps a pldb the person already has
 ```
 
 </details>
@@ -10527,21 +10797,21 @@ Scenario: the MCP start script runs the launcher with the Node in the first abso
 
 </details>
 
-## 14. `release.yml` → [`release`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/.github/workflows/release.yml#L1-L408)
+## 14. `release.yml` → [`release`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/.github/workflows/release.yml#L1-L436)
 
 - **Description:** Builds one archive per platform from a version tag, checks and installs each, then publishes them with SHA256SUMS and build provenance.
 
 ### Invariants
 
 <details>
-<summary>A release archive holds the tagged commit's files minus tests, CI workflows and the native module's sources, plus the built native module</summary>
+<summary>A release archive holds the tagged commit's files minus tests, CI files, the native module's sources and the proof files, plus the built native module</summary>
 
 ```mermaid
 flowchart LR
-    tag["v0.1.0-alpha.3"] --> files["git archive minus tests, workflows, natives/src"] --> add["+ pdd-kit-natives.linux-x64-gnu.node"] --> tar["pdd-kit-...-linux-x64.tar.gz"]
+    tag["v0.1.0-alpha.3"] --> files["git archive minus tests, CI files, natives sources, .pdd-kit, models, the natives kernel, Lake files, Lean proofs, proof tests"] --> add["+ pdd-kit-natives.linux-x64-gnu.node"] --> tar["pdd-kit-...-linux-x64.tar.gz"]
 ```
 
-**Caption:** Each archive is the tagged commit's shipped files plus that platform's native module.
+**Caption:** Each archive is the tagged commit's shipped files plus that platform's native module. The proof files stay out: .pdd-kit/, models/, packages/natives/kernel/, the Lake files, the generated and proof Lean files and the proof tests beside the code; a Lean file the code runs, such as PddKitAudit.lean, ships.
 
 **Tests**
 
@@ -10573,11 +10843,11 @@ flowchart LR
 **Tests**
 
 <details>
-<summary>Scenario: the v0.1.0-alpha.3 release run 48288469675 publishes five archives with SHA256SUMS and attestations</summary>
+<summary>Scenario: the v0.1.0-alpha.3 release run publishes five archives with SHA256SUMS and attestations</summary>
 
 ```gherkin
 @integration @passed
-Scenario: the v0.1.0-alpha.3 release run 48288469675 publishes five archives with SHA256SUMS and attestations
+Scenario: the v0.1.0-alpha.3 release run publishes five archives with SHA256SUMS and attestations
   Given the tag v0.1.0-alpha.3
   When  the release workflow runs
   Then  SHA256SUMS has five lines
@@ -10588,7 +10858,7 @@ Scenario: the v0.1.0-alpha.3 release run 48288469675 publishes five archives wit
 
 </details>
 
-## 15. `install.sh`, `pdd-kit uninstall` → [`install.sh`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/scripts/install.sh#L1-L462), [`runUninstall`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/uninstall.ts#L208-L349)
+## 15. `install.sh`, `pdd-kit uninstall` → [`install.sh`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/scripts/install.sh#L1-L462), [`runUninstall`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/uninstall.ts#L206-L347)
 
 - **Description:** The installer records what it puts in its copy, and uninstall removes from the copy only what that record shows unchanged.
 
@@ -10635,26 +10905,27 @@ Scenario: keeps a recorded file that changed, or one that a link took the folder
 
 </details>
 
+Still open: a record that holds a value other than a string for a regular file makes uninstall stop with a TypeError, as it always has. Should uninstall read such a record as no record? Until someone answers, the plan assumes a record holds only the strings the installer writes.
+
 </details>
 
-## 16. `pdd-kit tool <backend> <tool>`, `pdd-kit uninstall` → [`pinnedToolHome`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/install.ts#L204-L262), [`runUninstall`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/uninstall.ts#L208-L349)
+## 16. `pdd-kit tool <backend> <tool>`, `pdd-kit uninstall` → [`pinnedToolHome`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/install.ts#L194-L275), [`runUninstall`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/uninstall.ts#L206-L347)
 
 - **Description:** An install marks the tool folder it made, and uninstall --purge removes a tool folder only by that mark.
 
 ### Invariants
 
 <details>
-<summary>For a plain tool name and version, every mark an install writes is one uninstall --purge accepts, and the core's mark check and the purge rule refuse the same malformed marks</summary>
+<summary>Every mark an install writes is one uninstall --purge accepts, and a tool whose name or version the mark rule doesn't cover gets no install, no mark and no purge</summary>
 
 ```mermaid
 flowchart LR
-    w["install writes the verus 1.0 mark, a well-formed id"] --> core["core mark check"] --> yes1["accepted"]
-    w --> purge["purge mark rule"] --> yes2["accepted"]
-    v["another layout, name or version, or a malformed id"] --> core
-    v --> purge
+    w["install writes the verus 1.0 mark with markLine"] --> core["isMarkFor in the core"] --> yes1["accepted"]
+    w --> purge["isMarkFor in uninstall --purge"] --> yes2["accepted"]
+    t["a tool named with a tab or a quote"] --> no["refused: no install, no mark, never purged"]
 ```
 
-**Caption:** For plain names, both readers accept the marks an install writes and refuse the test's malformed ones. The rules check an id's form, not its value, so a mark with another well-formed id is still a mark.
+**Caption:** Both readers use the proved isMarkFor, so they accept the marks an install writes and refuse the test's malformed ones. A tool whose name holds a tab or a quote is never installed, so it never gets a mark. The rule checks an id's form, not its value.
 
 **Tests**
 
@@ -10664,10 +10935,25 @@ flowchart LR
 ```gherkin
 @integration @passed
 Scenario: the install script, the core's install in place, and uninstall --purge take the same marks as PDD Kit's, and only the record an install writes
-  Given the marks each install path writes for a plain name, and marks with another layout, name or version, or a malformed id
+  Given the marks each install path writes, and marks with another layout, name or version, or a malformed id
   When  each reader checks them
   Then  all accept the written marks
   And   none accepts the malformed ones
+```
+
+</details>
+
+<details>
+<summary>Scenario: a tool whose name or version holds a tab or a quote is never PDD Kit's: the core's install refuses it, and uninstall --purge never lists its folder</summary>
+
+```gherkin
+@integration @passed
+Scenario: a tool whose name or version holds a tab or a quote is never PDD Kit's: the core's install refuses it, and uninstall --purge never lists its folder
+  Given a tool named with a tab, and one with a quote
+  When  the core's install runs
+  And   uninstall --purge runs
+  Then  the install refuses each, and makes no folder and no mark
+  And   uninstall --purge lists no folder for them
 ```
 
 </details>
@@ -10676,7 +10962,7 @@ Still open: the two rules live in two packages, core and setup, each proved agai
 
 </details>
 
-## 17. `release.yml`, `install.sh` → [`release`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/.github/workflows/release.yml#L1-L408), [`install.sh`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/scripts/install.sh#L1-L462)
+## 17. `release.yml`, `install.sh` → [`release`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/.github/workflows/release.yml#L1-L436), [`install.sh`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/scripts/install.sh#L1-L462)
 
 - **Description:** A release publishes checksums and provenance, and the installer installs an archive only when its checksum matches and, with a gh that can check attestations, its provenance too.
 
@@ -10691,15 +10977,17 @@ sequenceDiagram
     participant I as install.sh
     R->>I: archive + SHA256SUMS + attestation
     I->>I: SHA-256 matches? If not, refuse
-    alt gh 2.49 or later
+    alt gh runs gh attestation verify
         I->>I: gh attestation verify, refuse if it fails
-    else no gh, or an older gh
+    else gh has no gh attestation
         I->>I: warn: checked against its SHA-256 only
+    else no gh
+        I->>I: checked against its SHA-256 only, with no warning
     end
     I-->>I: install, or refuse and keep the old copy
 ```
 
-**Caption:** The installer always checks the checksum before it changes anything; it checks the attestation too when gh can, and otherwise warns that it checked the SHA-256 only.
+**Caption:** The installer always checks the checksum before it changes anything. With a gh that has gh attestation, it checks the attestation too; with a gh that doesn't, it warns that it checked the SHA-256 only; with no gh, it checks the SHA-256 only and says nothing more.
 
 **Tests**
 
@@ -10722,8 +11010,8 @@ Scenario: refuses a release file whose SHA-256 doesn't match SHA256SUMS, and kee
 ```gherkin
 @integration @passed
 Scenario: refuses a release file gh can't verify the build provenance of
-  Given a release whose attestation gh 2.49 or later can't verify
-  When  install.sh runs with that gh
+  Given a release whose attestation gh can't verify
+  When  install.sh runs with a gh that has gh attestation
   Then  it refuses the archive
 ```
 
@@ -10731,7 +11019,7 @@ Scenario: refuses a release file gh can't verify the build provenance of
 
 </details>
 
-## 18. `pdd-kit mcp`, `ast_grep`, native `astGrep` → [`runMcpServer`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/mcp/server.ts#L138-L144), [`runAstGrep`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/tools/ast-grep.ts#L244-L263), [`ast_grep`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/src/ast.rs#L101-L122)
+## 18. `pdd-kit mcp`, `ast_grep`, native `astGrep` → [`runMcpServer`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/mcp/server.ts#L138-L144), [`runAstGrep`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/tools/ast-grep.ts#L244-L263), [`ast_grep`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/src/ast.rs#L101-L122)
 
 - **Description:** The MCP server, the tool and the native search together keep a roots-capable client's searches inside its roots.
 
@@ -10766,16 +11054,121 @@ Still open: the roots in force are checked by the TLA+ model and the paths by Le
 
 </details>
 
-## 19. `ast_grep`, native `astGrep` → [`runAstGrep`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/tools/ast-grep.ts#L244-L263), [`ast_grep`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/src/ast.rs#L101-L122)
+## 19. `ast_grep`, native `astGrep` → [`runAstGrep`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/tools/ast-grep.ts#L244-L263), [`ast_grep`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/src/ast.rs#L101-L122), [`validSkip`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/tools/ast-grep-paging.ts#L4-L10), [`nextPageSkip`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/tools/ast-grep-paging.ts#L12-L16), [`limitLine`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/tools/ast-grep-paging.ts#L23-L28)
 
 - **Description:** The tool pages the native search's ordered matches, and its limit line names where the next page starts.
 
-### Formal Spec
+### Formal Model
 
 <details>
-<summary>Formal spec</summary>
+<summary>Formal model</summary>
 
-Not written yet
+[`AstGrepPagingSpec.tla:18-33`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/models/tla/AstGrepPaging/AstGrepPagingSpec.tla#L18-L33)
+
+```tla
+Ascending(S) == [i \in 1..Cardinality(S) |-> CHOOSE x \in S : Cardinality({y \in S : y < x}) = i - 1]
+
+\* While the files searched don't change, paging ast_grep with each skip the limit line names shows every match exactly once, up to skip 4294967295
+ExactlyOnceInOrder ==
+    /\ Len(shown) <= Cardinality(keys)
+    /\ shown = SubSeq(Ascending(keys), 1, Len(shown))
+    /\ done /\ ~refused => Len(shown) = Cardinality(keys)
+
+\* Asking a skip again shows the page it showed before.
+StableCursor == stable
+
+\* Every skip the limit line names is one the skip rule takes, so paging never stops on a refusal.
+NamedSkipTaken == ~refused /\ skip <= MaxSkip
+
+\* Following the skips the limit line names comes to a page without one.
+PagingEnds == <>done
+```
+
+[`AstGrepPaging.tla:38-63`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/models/tla/AstGrepPaging/AstGrepPaging.tla#L38-L63)
+
+```tla
+\* page_start and page_end in natives/kernel/src/paging.rs.
+PageStart(total, offset) == IF offset <= total THEN offset ELSE total
+PageEnd(total, offset, size) ==
+    IF PageStart(total, offset) + size <= total THEN PageStart(total, offset) + size ELSE total
+
+\* page_size in natives/kernel/src/paging.rs.
+PageSize(l) == IF l = 0 THEN 1 ELSE l
+
+\* validSkip and nextPageSkip in packages/core/src/tools/ast-grep-paging.ts.
+ValidSkip(v) == v >= 0 /\ v <= MaxSkip
+NextPageSkip(s, n) == s + n
+
+Range(seq) == {seq[i] : i \in DOMAIN seq}
+
+\* The orders a walk of the files can find a set of matches in.
+Walks(S) == {w \in [1..Cardinality(S) -> S] : Range(w) = S}
+
+\* A set of keys in ascending order, as the native search sorts its matches.
+Sorted(S) == [i \in 1..Cardinality(S) |-> CHOOSE x \in S : Cardinality({y \in S : y < x}) = i - 1]
+
+\* The page the native search returns for a walk: its matches sorted, then sliced.
+Page(walk, offset, size) ==
+    LET all == Sorted(Range(walk))
+    IN SubSeq(all, PageStart(Len(all), offset) + 1, PageEnd(Len(all), offset, size))
+
+LimitReached(total, offset, size) == PageEnd(total, offset, size) < total
+```
+
+[`AstGrepPaging.tla:75-102`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/models/tla/AstGrepPaging/AstGrepPaging.tla#L75-L102)
+
+```tla
+\* The client asks for the page the limit line named (skip 0 first).
+Follow ==
+    /\ ~done
+    /\ IF ~ValidSkip(skip)
+       THEN /\ refused' = TRUE
+            /\ done' = TRUE
+            /\ UNCHANGED <<keys, limit, skip, shown, asked, stable>>
+       ELSE \E walk \in Walks(keys) :
+              LET page == Page(walk, skip, PageSize(limit))
+              IN /\ shown' = shown \o page
+                 /\ asked' = asked \cup {<<skip, page>>}
+                 /\ IF LimitReached(Cardinality(keys), skip, PageSize(limit))
+                    THEN skip' = NextPageSkip(skip, Len(page)) /\ done' = done
+                    ELSE done' = TRUE /\ skip' = skip
+                 /\ UNCHANGED <<keys, limit, stable, refused>>
+
+\* The client asks a skip it asked before again, and compares the page with the one it got then.
+AskAgain ==
+    \E s \in {a[1] : a \in asked}, walk \in Walks(keys) :
+        /\ stable' = (stable /\ <<s, Page(walk, s, PageSize(limit))>> \in asked)
+        /\ UNCHANGED <<keys, limit, skip, shown, done, asked, refused>>
+
+Next == Follow \/ AskAgain
+
+\* The client keeps following the skips the limit line names; asking again is its choice.
+Fairness == WF_vars(Follow)
+
+Spec == Init /\ [][Next]_vars /\ Fairness
+```
+
+[`MCAstGrepPaging.cfg:1-17`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/models/tla/AstGrepPaging/MCAstGrepPaging.cfg#L1-L17)
+
+```tla
+\* Constants: up to five matches, which three pages of two or five pages of one cover, and the limit arguments 0
+\* (page_size takes it as 1), 1, 2 and 3; MaxSkip, 5, stands for 4294967295, the largest skip the skip rule takes.
+\* Fairness the temporal property rests on: Spec's Fairness, weak fairness on Follow, the client asking the skip the
+\* limit line named; none on AskAgain
+CONSTANTS
+    MaxTotal = 5
+    Limits = {0, 1, 2, 3}
+    MaxSkip = 5
+SPECIFICATION Spec
+INVARIANTS
+    TypeOK
+    ExactlyOnceInOrder
+    StableCursor
+    NamedSkipTaken
+PROPERTIES
+    PagingEnds
+CHECK_DEADLOCK TRUE
+```
 
 </details>
 
@@ -10791,30 +11184,189 @@ flowchart LR
 
 **Caption:** 130 matches in three pages, each starting where the last ended.
 
-**Formal spec**
+**Formal models**
 
-Not written yet
+[`AstGrepPagingSpec.tla:18-33`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/models/tla/AstGrepPaging/AstGrepPagingSpec.tla#L18-L33)
+
+```tla
+Ascending(S) == [i \in 1..Cardinality(S) |-> CHOOSE x \in S : Cardinality({y \in S : y < x}) = i - 1]
+
+\* While the files searched don't change, paging ast_grep with each skip the limit line names shows every match exactly once, up to skip 4294967295
+ExactlyOnceInOrder ==
+    /\ Len(shown) <= Cardinality(keys)
+    /\ shown = SubSeq(Ascending(keys), 1, Len(shown))
+    /\ done /\ ~refused => Len(shown) = Cardinality(keys)
+
+\* Asking a skip again shows the page it showed before.
+StableCursor == stable
+
+\* Every skip the limit line names is one the skip rule takes, so paging never stops on a refusal.
+NamedSkipTaken == ~refused /\ skip <= MaxSkip
+
+\* Following the skips the limit line names comes to a page without one.
+PagingEnds == <>done
+```
+
+[`AstGrepPaging.tla:38-63`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/models/tla/AstGrepPaging/AstGrepPaging.tla#L38-L63)
+
+```tla
+\* page_start and page_end in natives/kernel/src/paging.rs.
+PageStart(total, offset) == IF offset <= total THEN offset ELSE total
+PageEnd(total, offset, size) ==
+    IF PageStart(total, offset) + size <= total THEN PageStart(total, offset) + size ELSE total
+
+\* page_size in natives/kernel/src/paging.rs.
+PageSize(l) == IF l = 0 THEN 1 ELSE l
+
+\* validSkip and nextPageSkip in packages/core/src/tools/ast-grep-paging.ts.
+ValidSkip(v) == v >= 0 /\ v <= MaxSkip
+NextPageSkip(s, n) == s + n
+
+Range(seq) == {seq[i] : i \in DOMAIN seq}
+
+\* The orders a walk of the files can find a set of matches in.
+Walks(S) == {w \in [1..Cardinality(S) -> S] : Range(w) = S}
+
+\* A set of keys in ascending order, as the native search sorts its matches.
+Sorted(S) == [i \in 1..Cardinality(S) |-> CHOOSE x \in S : Cardinality({y \in S : y < x}) = i - 1]
+
+\* The page the native search returns for a walk: its matches sorted, then sliced.
+Page(walk, offset, size) ==
+    LET all == Sorted(Range(walk))
+    IN SubSeq(all, PageStart(Len(all), offset) + 1, PageEnd(Len(all), offset, size))
+
+LimitReached(total, offset, size) == PageEnd(total, offset, size) < total
+```
+
+[`AstGrepPaging.tla:75-102`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/models/tla/AstGrepPaging/AstGrepPaging.tla#L75-L102)
+
+```tla
+\* The client asks for the page the limit line named (skip 0 first).
+Follow ==
+    /\ ~done
+    /\ IF ~ValidSkip(skip)
+       THEN /\ refused' = TRUE
+            /\ done' = TRUE
+            /\ UNCHANGED <<keys, limit, skip, shown, asked, stable>>
+       ELSE \E walk \in Walks(keys) :
+              LET page == Page(walk, skip, PageSize(limit))
+              IN /\ shown' = shown \o page
+                 /\ asked' = asked \cup {<<skip, page>>}
+                 /\ IF LimitReached(Cardinality(keys), skip, PageSize(limit))
+                    THEN skip' = NextPageSkip(skip, Len(page)) /\ done' = done
+                    ELSE done' = TRUE /\ skip' = skip
+                 /\ UNCHANGED <<keys, limit, stable, refused>>
+
+\* The client asks a skip it asked before again, and compares the page with the one it got then.
+AskAgain ==
+    \E s \in {a[1] : a \in asked}, walk \in Walks(keys) :
+        /\ stable' = (stable /\ <<s, Page(walk, s, PageSize(limit))>> \in asked)
+        /\ UNCHANGED <<keys, limit, skip, shown, done, asked, refused>>
+
+Next == Follow \/ AskAgain
+
+\* The client keeps following the skips the limit line names; asking again is its choice.
+Fairness == WF_vars(Follow)
+
+Spec == Init /\ [][Next]_vars /\ Fairness
+```
+
+[`MCAstGrepPaging.cfg:1-17`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/models/tla/AstGrepPaging/MCAstGrepPaging.cfg#L1-L17)
+
+```tla
+\* Constants: up to five matches, which three pages of two or five pages of one cover, and the limit arguments 0
+\* (page_size takes it as 1), 1, 2 and 3; MaxSkip, 5, stands for 4294967295, the largest skip the skip rule takes.
+\* Fairness the temporal property rests on: Spec's Fairness, weak fairness on Follow, the client asking the skip the
+\* limit line named; none on AskAgain
+CONSTANTS
+    MaxTotal = 5
+    Limits = {0, 1, 2, 3}
+    MaxSkip = 5
+SPECIFICATION Spec
+INVARIANTS
+    TypeOK
+    ExactlyOnceInOrder
+    StableCursor
+    NamedSkipTaken
+PROPERTIES
+    PagingEnds
+CHECK_DEADLOCK TRUE
+```
 
 **Tests**
 
 <details>
-<summary>Scenario: three pages show 130 matches once each</summary>
+<summary>Scenario: TLC checks ExactlyOnceInOrder over every behavior of up to five matches and the limit arguments 0 to 3: the pages shown are the first matches in order, each once</summary>
 
 ```gherkin
-@test @planned @spotPagingCoversEveryMatch
-Scenario: three pages show 130 matches once each
-  Given 130 matches ordered by path and offset, and files that don't change
-  When  ast_grep pages with each named skip
-  Then  each match shows on exactly one page
+@test @checked @ExactlyOnceInOrder
+Scenario: TLC checks ExactlyOnceInOrder over every behavior of up to five matches and the limit arguments 0 to 3: the pages shown are the first matches in order, each once
+  Given up to five matches, the limit arguments 0 to 3, and MaxSkip 5 for 4294967295
+  When  a client pages from skip 0 with each skip the limit line names, and asks any skip again
+  Then  the pages shown are the first matches in order, each once, and every match when it stops
 ```
 
 </details>
 
-Still open: the native page is proved by Verus and the limit line by LemmaScript, with the napi conversion trusted between them; does a test that pages a real search end to end need to run before this counts as checked? Until someone answers, the plan assumes it does, and the scenario stays planned.
+<details>
+<summary>Scenario: TLC checks StableCursor over every behavior of up to five matches and the limit arguments 0 to 3: a skip asked again shows the page it showed before</summary>
+
+```gherkin
+@test @checked @StableCursor
+Scenario: TLC checks StableCursor over every behavior of up to five matches and the limit arguments 0 to 3: a skip asked again shows the page it showed before
+  Given up to five matches, the limit arguments 0 to 3, and MaxSkip 5 for 4294967295
+  When  a client pages from skip 0 with each skip the limit line names, and asks any skip again
+  Then  a skip asked again shows the page it showed before
+```
 
 </details>
 
-## 20. `pdd-kit tool env`, `pdd-kit-atomic`, `pdd-kit-pi` → [`sessionEnvironment`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/session.ts#L36-L46), [`pddKit`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/apps/atomic-extension/index.ts#L34-L61), [`pddKit`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/apps/pi-extension/index.ts#L34-L63)
+<details>
+<summary>Scenario: TLC checks NamedSkipTaken over every behavior of up to five matches and the limit arguments 0 to 3: every skip the limit line names is one the skip rule takes</summary>
+
+```gherkin
+@test @checked @NamedSkipTaken
+Scenario: TLC checks NamedSkipTaken over every behavior of up to five matches and the limit arguments 0 to 3: every skip the limit line names is one the skip rule takes
+  Given up to five matches, the limit arguments 0 to 3, and MaxSkip 5 for 4294967295
+  When  a client pages from skip 0 with each skip the limit line names, and asks any skip again
+  Then  every skip the limit line names is one the skip rule takes
+```
+
+</details>
+
+<details>
+<summary>Scenario: TLC checks PagingEnds over every behavior of up to five matches and the limit arguments 0 to 3: paging comes to a page without a limit line</summary>
+
+```gherkin
+@test @checked @PagingEnds
+Scenario: TLC checks PagingEnds over every behavior of up to five matches and the limit arguments 0 to 3: paging comes to a page without a limit line
+  Given up to five matches, the limit arguments 0 to 3, and MaxSkip 5 for 4294967295
+  When  a client pages from skip 0 with each skip the limit line names, and asks any skip again
+  Then  paging comes to a page without a limit line
+```
+
+</details>
+
+<details>
+<summary>Scenario: while the files don't change, following each skip the limit line names shows every match exactly once, in order, through the tool the extensions call and through pdd-kit mcp</summary>
+
+```gherkin
+@integration @passed
+Scenario: while the files don't change, following each skip the limit line names shows every match exactly once, in order, through the tool the extensions call and through pdd-kit mcp
+  Given 130 matches of "1" in a.py, b/c.py and d.py
+  When  runAstGrep and pdd-kit mcp's ast_grep each page from skip 0 with each skip the limit line names, asking each skip twice
+  Then  the skips are 0, 50 and 100
+  And   every match shows once, in path and offset order
+  And   a skip asked again shows the same text, and the two surfaces page the same way
+```
+
+</details>
+
+Still open: the native page is proved by Verus and the limit line by LemmaScript, the model checks their composition with MaxSkip standing for 4294967295 (nextPageSkip_taken_by_skip_rule proves the bound at full size), and a test pages a real search end to end through both surfaces, with the napi conversion of a skip to the native u32 offset trusted; should a page say when the files changed since the first page, for example by its total? Until someone answers, the plan assumes the files don't change while a client pages.
+
+</details>
+
+## 20. `pdd-kit tool env`, `pdd-kit-atomic`, `pdd-kit-pi`, the OpenCode plugin → [`sessionEnvironment`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/session.ts#L36-L46), [`pddKit`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/apps/atomic-extension/index.ts#L34-L61), [`pddKit`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/apps/pi-extension/index.ts#L34-L63), [`pddKit`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/apps/opencode-plugin/index.ts#L17-L38)
 
 - **Description:** Every agent session, with an extension or a session hook, gets its PATH from the one sessionEnvironment.
 
@@ -10825,7 +11377,7 @@ Still open: the native page is proved by Verus and the limit line by LemmaScript
 
 ```mermaid
 flowchart LR
-    se["sessionEnvironment"] --> atomic["Atomic, Pi: session_start"]
+    se["sessionEnvironment"] --> atomic["Atomic, Pi: session_start; OpenCode: shell.env"]
     se --> hook["Claude Code, Droid: pdd-kit tool env hook"]
     atomic --> path["PATH: verus, pdd-kit, rest"]
     hook --> path
@@ -11152,189 +11704,183 @@ _Avoid_: assumptions list
 ## Trusted Computing Base
 
 **lsc's translation** *(assumed)*:
-LemmaScript's lsc 0.6.6 turns each proved TypeScript function into Lean with node's meaning, on the inputs each rule states. Its numbers are integers, and its strings count Lean characters, not UTF-16 code units, so a rule's proof says nothing about text outside the Basic Multilingual Plane or a non-integer number unless the rule excludes it. → [`lsc.ts:16-25`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/lemmascript/lsc.ts#L16-L25)
+LemmaScript's lsc 0.6.6 turns each proved TypeScript function into Lean with node's meaning, on the inputs each rule states. Its numbers are integers, and its strings count Lean characters, not UTF-16 code units, so a rule's proof says nothing about text outside the Basic Multilingual Plane or a non-integer number unless the rule excludes it. → [`lsc.ts:17-26`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/lemmascript/lsc.ts#L17-L26)
 
 **The command around each proved rule** *(assumed)*:
-Each entrypoint calls its proved rule with the values it reads from the file system, the command line or the client, and acts on the answer; lsc refuses each entrypoint's own file, so integration tests check that use. → [`uninstall.ts:208-349`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/uninstall.ts#L208-L349)
+Each entrypoint calls its proved rule with the values it reads from the file system, the command line or the client, and acts on the answer; lsc refuses each entrypoint's own file, so integration tests check that use. → [`uninstall.ts:206-347`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/uninstall.ts#L206-L347)
 
 **Node's path functions** *(assumed)*:
-path.relative, isAbsolute, dirname and parse(…).root return the text Node documents for the platform's separator. → [`server.ts:46-50`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/mcp/server.ts#L46-L50)
+path.relative, isAbsolute, dirname and parse(…).root return the text Node documents for the platform's separator. → [`server.ts:46-50`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/mcp/server.ts#L46-L50)
 
 **realpath, lstat and readlink** *(assumed)*:
-fs.realpath gives a path with no link in it, lstat tells a link from what it points to, and readlink gives a link's target. → [`installed-copy.ts:33-51`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/installed-copy.ts#L33-L51)
+fs.realpath gives a path with no link in it, lstat tells a link from what it points to, and readlink gives a link's target. → [`installed-copy.ts:33-51`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/installed-copy.ts#L33-L51)
 
 **SHA-256** *(assumed)*:
-The removal plan compares SHA-256 digests; an equal digest stands for unchanged bytes because SHA-256 resists second preimages. → [`installed-copy.ts:24`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/installed-copy.ts#L24-L24)
+The removal plan compares SHA-256 digests; an equal digest stands for unchanged bytes because SHA-256 resists second preimages. → [`installed-copy.ts:24`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/installed-copy.ts#L24-L24)
 
 **process.kill** *(assumed)*:
-process.kill(-pid, signal) signals the process group pid through libuv's uv_kill, and the rule's bounds keep pid inside a signed 32-bit pid_t. → [`process-group.ts:60-65`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/process-group.ts#L60-L65)
+process.kill(-pid, signal) signals the process group pid through libuv's uv_kill, and the rule's bounds keep pid inside a signed 32-bit pid_t. → [`process-group.ts:60-65`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/process-group.ts#L60-L65)
 
 
 **resolveProjectRoot and git** *(assumed)*:
-The project root a search or a plan check starts from is the folder git and the project's manifests name. → [`project-root.ts:14-44`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/project-root.ts#L14-L44)
+The project root a search or a plan check starts from is the folder git and the project's manifests name. → [`project-root.ts:14-44`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/project-root.ts#L14-L44)
 
 **The napi conversion** *(assumed)*:
-napi-rs passes ast_grep's offset, limit and the native result's numbers between TypeScript and Rust unchanged within u32. → [`ast-grep.ts:244-263`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/tools/ast-grep.ts#L244-L263)
+napi-rs passes ast_grep's offset, limit and the native result's numbers between TypeScript and Rust unchanged within u32. → [`ast-grep.ts:244-263`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/tools/ast-grep.ts#L244-L263)
 
 **The native search's libraries** *(assumed)*:
-dunce::canonicalize gives a file's real path, the ignore crate's walk lists each file under the paths once, and each tree-sitter grammar parses its language. → [`ast.rs:101-122`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/src/ast.rs#L101-L122)
+dunce::canonicalize gives a file's real path, the ignore crate's walk lists each file under the paths once, and each tree-sitter grammar parses its language. → [`ast.rs:101-122`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/src/ast.rs#L101-L122)
 
 
 
 **sh reader (readShFrom)** *(assumed)*:
-A POSIX shell removes quotes as readShFrom models it: single quotes keep every character, a backslash outside quotes keeps the next one except a newline, : is itself and "$PATH" is PATH's value. The tests check it against sh, dash and bash on every word they build that it reads: evidence on exercised words, not a proof that it equals a shell's parser. → [`shell-words.ts:23-41`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/shell-words.ts#L23-L41)
+A POSIX shell removes quotes as readShFrom models it: single quotes keep every character, a backslash outside quotes keeps the next one except a newline, : is itself and "$PATH" is PATH's value. The tests check it against sh, dash and bash on every word they build that it reads: evidence on exercised words, not a proof that it equals a shell's parser. → [`shell-words.ts:23-41`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/shell-words.ts#L23-L41)
 
 **PowerShell reader (readPowershellFrom)** *(assumed)*:
-PowerShell reads a single-quoted string as readPowershellFrom models it: ' ‘ ’ ‚ ‛ all quote, and two in a row are the second of them; a + b concatenates. The tests check it against PowerShell 7.5.4 here, and against pwsh on CI where it runs, on every expression they build: evidence on exercised expressions, not a proof that it equals PowerShell's parser. → [`shell-words.ts:75-96`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/shell-words.ts#L75-L96)
+PowerShell reads a single-quoted string as readPowershellFrom models it: ' ‘ ’ ‚ ‛ all quote, and two in a row are the second of them; a + b concatenates. The tests check it against PowerShell 7.5.4 here, and against pwsh on CI where it runs, on every expression they build: evidence on exercised expressions, not a proof that it equals PowerShell's parser. → [`shell-words.ts:75-96`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/shell-words.ts#L75-L96)
 
 **lsc-translation** *(assumed)*:
-lsc 0.6.6 translates shell-words.ts faithfully into Lean. The Lean strings are lists of Unicode characters where JavaScript's are UTF-16 code units: the quoting copies every unit that isn't one of the five BMP quote characters, which are never surrogates, so it agrees on every string. The tests compare it with the previous quoting, lone surrogates included. → [`shell-words.ts:156-232`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/shell-words.ts#L156-L232)
+lsc 0.6.6 translates shell-words.ts faithfully into Lean. The Lean strings are lists of Unicode characters where JavaScript's are UTF-16 code units: the quoting copies every unit that isn't one of the five BMP quote characters, which are never surrogates, so it agrees on every string. The tests compare it with the previous quoting, lone surrogates included. → [`shell-words.ts:156-232`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/shell-words.ts#L156-L232)
 
 **formatSessionEnvironment's variable lines** *(assumed)*:
-session.ts writes export NAME= and $env:NAME = before each quoted value; the names are pdd-kit's own (VERUS_Z3_PATH), and the tool env tests run them. → [`session.ts:58-68`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/session.ts#L58-L68)
+session.ts writes export NAME= and $env:NAME = before each quoted value; the names are pdd-kit's own (VERUS_Z3_PATH), and the tool env tests run them. → [`session.ts:58-68`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/session.ts#L58-L68)
 
 **validateSkip** *(assumed)*:
-undefined becomes 0; a value that isn't a finite number is refused before the skip rule runs; Math.floor runs only after the rule takes the raw number. → [`ast-grep.ts:330-336`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/tools/ast-grep.ts#L330-L336)
+undefined becomes 0; a value that isn't a finite number is refused before the skip rule runs; Math.floor runs only after the rule takes the raw number. → [`ast-grep.ts:330-336`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/tools/ast-grep.ts#L330-L336)
 
 **formatResult's limit guard** *(assumed)*:
-The limit line is pushed exactly when the native result's limitReached is true, with shown = matches.length and total = totalMatches. → [`ast-grep.ts:496-496`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/tools/ast-grep.ts#L496-L496)
+The limit line is pushed exactly when the native result's limitReached is true, with shown = matches.length and total = totalMatches. → [`ast-grep.ts:496-496`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/tools/ast-grep.ts#L496-L496)
 
 **native result (the bounds nextPageSkip_taken_by_skip_rule assumes)** *(assumed)*:
-page() (packages/natives/kernel/src/paging.rs, proved with Verus) returns limitReached exactly when matches remain after the page, so skip + shown < total; total <= 4294967295 holds while the real count fits a u32, since ast.rs casts it with as u32. → [`ast.rs:250-257`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/src/ast.rs#L250-L257)
+page() (packages/natives/kernel/src/paging.rs, proved with Verus) returns limitReached exactly when matches remain after the page, so skip + shown < total; total <= 4294967295 holds while the real count fits a u32, since ast.rs casts it with as u32. → [`ast.rs:250-257`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/src/ast.rs#L250-L257)
 
 **napi u32 offset** *(assumed)*:
-A JS number from 0 to 4294967295 reaches the native offset: Option<u32> unchanged. → [`ast.rs:25-25`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/src/ast.rs#L25-L25)
+A JS number from 0 to 4294967295 reaches the native offset: Option<u32> unchanged. → [`ast.rs:25-25`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/src/ast.rs#L25-L25)
 
 **lsc-translation and template rendering** *(assumed)*:
-number is Lean Int (number-is-int), and `${n}` of an integer below 1e21 in size is Lean toString n; JS renders -0 as "0". → [`ast-grep-paging.ts:18-21`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/tools/ast-grep-paging.ts#L18-L21)
+number is Lean Int (number-is-int), and `${n}` of an integer below 1e21 in size is Lean toString n; JS renders -0 as "0". → [`ast-grep-paging.ts:18-21`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/tools/ast-grep-paging.ts#L18-L21)
 
 **ast_grep and the napi conversions** *(assumed)*:
-napi passes options to search unchanged and returns search's result, or its error, as the promise. The offset arrives as a u32 and search widens it to usize; Rust's as u32 casts narrow the result's counts and byte offsets, which truncate above 4294967295 before napi sees them. → [`ast.rs:101-122`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/src/ast.rs#L101-L122)
+napi passes options to search unchanged and returns search's result, or its error, as the promise. The offset arrives as a u32 and search widens it to usize; Rust's as u32 casts narrow the result's counts and byte offsets, which truncate above 4294967295 before napi sees them. → [`ast.rs:101-122`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/src/ast.rs#L101-L122)
 
 **search** *(assumed)*:
-search reads each candidate file once, matches with ast-grep-core, sorts the matches by path, then byteStart, then byteEnd, counts the files with matches, and hands the sorted list to page. → [`ast.rs:152-260`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/src/ast.rs#L152-L260)
+search reads each candidate file once, matches with ast-grep-core, sorts the matches by path, then byteStart, then byteEnd, counts the files with matches, and hands the sorted list to page. → [`ast.rs:152-260`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/src/ast.rs#L152-L260)
 
 **push_file with dunce::canonicalize and Path::starts_with** *(assumed)*:
-canonicalize resolves every link in a path, and starts_with compares whole path components. → [`ast.rs:498-516`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/src/ast.rs#L498-L516)
+canonicalize resolves every link in a path, and starts_with compares whole path components. → [`ast.rs:498-516`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/src/ast.rs#L498-L516)
 
 **pre_process_pattern's collect into a String** *(assumed)*:
-Collecting translate's characters into a String keeps them and their order. → [`language.rs:26-28`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/src/language.rs#L26-L28)
+Collecting translate's characters into a String keeps them and their order. → [`language.rs:26-28`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/src/language.rs#L26-L28)
 
 **The compiler** *(assumed)*:
-CI builds the shipped module with its stable rustc, while Verus checked the kernel with rustc 1.100.0. The proved functions use only integer, slice and Vec operations that mean the same in both, and CI runs the kernel's tests with 1.100.0. → [`Cargo.toml:1-7`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/kernel/Cargo.toml#L1-L7)
+CI builds the shipped module with its stable rustc, while Verus checked the kernel with rustc 1.100.0. The proved functions use only integer, slice and Vec operations that mean the same in both, and CI runs the kernel's tests with 1.100.0. → [`Cargo.toml:1-7`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/kernel/Cargo.toml#L1-L7)
 
 **cap-std 4.0.3's handle-relative opens** *(assumed)*:
-Each create_dir and open_dir_nofollow in enter, and each open_with in open_to_edit (lines 104-118) and contained_write_new (lines 173-186), names one entry relative to a folder handle already open, and follows no link: a symbolic link, or on Windows a name-surrogate reparse point, is refused. contained-writes.test.ts tests links, a folder swapped during an edit, a swapped bound folder and a racing swapper. → [`contained.rs:62-78`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/src/contained.rs#L62-L78)
+Each create_dir and open_dir_nofollow in enter and walk_existing, and each open_with in open_to_edit ([`contained.rs:116-129`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/src/contained.rs#L116-L129)), contained_write_new ([`contained.rs:264-276`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/src/contained.rs#L264-L276)) and contained_read ([`contained.rs:213-242`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/src/contained.rs#L213-L242)), names one entry relative to a folder handle already open, and follows no link: a symbolic link, or on Windows a name-surrogate reparse point, is refused. contained-writes.test.ts tests links, a folder swapped during an edit, a swapped bound folder and a racing swapper. → [`contained.rs:62-78`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/src/contained.rs#L62-L78)
 
 **walk_to, the napi glue around the check** *(assumed)*:
-walk_to, for a write or an edit, and walk_existing, for containedRead and containedKind, check the parts below the folder the walk already holds with first_not_one_name and cfg!(windows) before they make or open any of them, refuse with the part the check names, and then open exactly those parts, in order. cfg!(windows) is true exactly in the build for Windows. Two integration tests of scaffold's writes check both on six runners. → [`contained.rs:149-161`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/natives/src/contained.rs#L149-L161)
+walk_to ([`contained.rs:149-163`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/src/contained.rs#L149-L163)), which a write and an edit use, and walk_existing ([`contained.rs:168-193`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/src/contained.rs#L168-L193)), which containedRead and containedKind use, check the parts below the folder the walk already holds with first_not_one_name and cfg!(windows) before they make or open any of them, refuse with the part the check names, and then enter exactly those folders, in order, without following a link. containedKind reads the last part's kind with symlink_metadata and opens nothing ([`contained.rs:196-211`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/src/contained.rs#L196-L211)); containedRead opens it without following a link ([`contained.rs:213-242`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/src/contained.rs#L213-L242)). cfg!(windows) is true exactly in the build for Windows. Two integration tests check the write preflight on six runners, and the lookups have tests of their own ([`contained-writes.test.ts:111-159`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/test/contained-writes.test.ts#L111-L159)). → [`contained.rs:149-161`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/natives/src/contained.rs#L149-L161)
 
 **number-is-int** *(assumed)*:
-lsc gives number Lean's unbounded Int. The caller passes only integers (typeof and Number.isInteger), and the rule's bounds also refuse NaN, which a node test pins. → [`process-group.ts:49-53`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/process-group.ts#L49-L53)
+lsc gives number Lean's unbounded Int. The caller passes only integers (typeof and Number.isInteger), and the rule's bounds also refuse NaN, which a node test pins. → [`process-group.ts:49-53`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/process-group.ts#L49-L53)
 
 **currentProcessGroupId** *(assumed)*:
-On Linux it reads this process's group from /proc/self/stat (parseLinuxStatPgrp, tested). Off Linux or when the read fails it is undefined, and the rule then promises nothing about the own group. → [`process-group.ts:29-36`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/process-group.ts#L29-L36)
+On Linux it reads this process's group from /proc/self/stat (parseLinuxStatPgrp, tested). Off Linux or when the read fails it is undefined, and the rule then promises nothing about the own group. → [`process-group.ts:29-36`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/process-group.ts#L29-L36)
 
 **process.pid** *(assumed)*:
-Node's PID of this process, an integer. → [`process-group.ts:49-53`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/process-group.ts#L49-L53)
+Node's PID of this process, an integer. → [`process-group.ts:49-53`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/process-group.ts#L49-L53)
 
 **Buffer.toString("latin1")** *(assumed)*:
-Reading bytes as latin1 gives one character per byte, of the same code, so a text of printable ASCII equals the bytes it came from character for character. A test checks all 256 bytes both ways. → [`install.ts:58-62`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/install.ts#L58-L62)
-
-**JSON.stringify on a plain name** *(assumed)*:
-For a tool, version and id of printable ASCII without a quote or backslash, JSON.stringify({tool, version, id}) plus a newline is markLine's line, so the proved line is the bytes installs always wrote. A test checks it for every tool pdd-kit installs. → [`install.ts:41-49`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/install.ts#L41-L49)
-
-**The mark check and writer outside the proved names** *(assumed)*:
-For a tool or version that isn't printable ASCII without a quote or backslash (no tool pdd-kit installs), install.ts keeps the old regex check and JSON.stringify writer unchanged. It is tested by installs of a version holding é and a non-BMP character, not proved. → [`install.ts:58-65`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/install.ts#L58-L65)
+Reading bytes as latin1 gives one character per byte, of the same code, so a text of printable ASCII equals the bytes it came from character for character. A test checks all 256 bytes both ways. → [`install.ts:51-54`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/install.ts#L51-L54)
 
 **randomUUID** *(assumed)*:
-node's randomUUID returns lowercase hex and dashes, so the id an install writes is an install id. A test checks 1000 of them. → [`install.ts:236-236`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/install.ts#L236-L236)
+node's randomUUID returns lowercase hex and dashes, so the id an install writes is an install id. A test checks 1000 of them. → [`install.ts:229-229`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/install.ts#L229-L229)
 
 **lsc 0.6.6's translation (lsc-translation)** *(assumed)*:
-lsc turns the TypeScript into the Lean that is proved. The rule's answer doesn't depend on how JS and Lean count non-BMP text: any text, tool or version holding a character outside printable ASCII gets false in both, as the proof and a node test show. → [`tool-mark.ts:1-76`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/tool-mark.ts#L1-L76)
+lsc turns the TypeScript into the Lean that is proved. The rule's answer doesn't depend on how JS and Lean count non-BMP text: any text, tool or version holding a character outside printable ASCII gets false in both, as the proof and a node test show. → [`tool-mark.ts:1-76`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/tool-mark.ts#L1-L76)
 
 **the walk (contents)** *(assumed)*:
-It gives each name once, the later of two that decode to the same text winning, skips the record file, reads every regular file when there is no record, makes only the copy's top-level .git a git entry, and never reads a pipe. readdirSync, lstatSync and readlinkSync are trusted. → [`installed-copy.ts:25-51`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/installed-copy.ts#L25-L51)
+It gives each name once, the later of two that decode to the same text winning, skips the record file, reads every regular file when there is no record, makes only the copy's top-level .git a git entry, and never reads a pipe. readdirSync, lstatSync and readlinkSync are trusted. → [`installed-copy.ts:25-51`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/installed-copy.ts#L25-L51)
 
 **readRecord and JSON** *(assumed)*:
-The record holds only strings, as the installer writes it; readRecord checks only that files is an object. A non-string value for a regular file makes the walk throw a TypeError, exactly as the base code did; for any other kind it never equals a string, so the entry is kept. Follow-up: read a record with a non-string value as no record. → [`installed-copy.ts:59-67`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/installed-copy.ts#L59-L67)
+The record holds only strings, as the installer writes it; readRecord checks only that files is an object. A non-string value for a regular file makes the walk throw a TypeError, exactly as the base code did; for any other kind it never equals a string, so the entry is kept. Follow-up: read a record with a non-string value as no record. → [`installed-copy.ts:59-67`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/installed-copy.ts#L59-L67)
 
 **removeCopy's deletion** *(assumed)*:
-It plans with copyPlan, then reads the record from disk again as before and decides each file with that second record: none means nothing is removed, a changed SHA-256 keeps the file (both as before), and a file the second record no longer lists is kept (base threw a TypeError there). Folders on a file's way must be folders, not links; removable is applied to what the file holds now just before unlinkSync; the record and emptied folders go last. That cleanup is outside the proved plan. → [`installed-copy.ts:112-135`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/installed-copy.ts#L112-L135)
+It plans with copyPlan, then reads the record from disk again as before and decides each file with that second record: none means nothing is removed, a changed SHA-256 keeps the file (both as before), and a file the second record no longer lists is kept (base threw a TypeError there). Folders on a file's way must be folders, not links; removable is applied to what the file holds now just before unlinkSync; the record and emptied folders go last. That cleanup is outside the proved plan. → [`installed-copy.ts:112-135`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/installed-copy.ts#L112-L135)
 
 **lsc 0.6.6 translation** *(assumed)*:
-The core only compares and joins strings, with no length, index or slice, so UTF-16 code units and Lean's scalar values agree; readdir never yields a lone surrogate. → [`copy-plan.ts:1-99`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/copy-plan.ts#L1-L99)
+The core only compares and joins strings, with no length, index or slice, so UTF-16 code units and Lean's scalar values agree; readdir never yields a lone surrogate. → [`copy-plan.ts:1-99`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/copy-plan.ts#L1-L99)
 
 **realPathAsStored** *(assumed)*:
-It returns the path as the file system names it, with links resolved and no trailing separator but a root's, or throws. safeToRemove passes both the folder and the home folder through it, so the folder rule compares two real paths. → [`programs.ts:105-111`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/programs.ts#L105-L111)
+It returns the path as the file system names it, with links resolved and no trailing separator but a root's, or throws. safeToRemove passes both the folder and the home folder through it, so the folder rule compares two real paths. → [`programs.ts:105-111`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/programs.ts#L105-L111)
 
 **parse(target).root** *(assumed)*:
-node:path's parse gives the root of target's own path: / on POSIX, the drive or UNC share root on Windows. The folder rule refuses exactly that string. → [`uninstall.ts:82-89`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/uninstall.ts#L82-L89)
+node:path's parse gives the root of target's own path: / on POSIX, the drive or UNC share root on Windows. The folder rule refuses exactly that string. → [`uninstall.ts:82-89`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/uninstall.ts#L82-L89)
 
 **the separator per platform** *(assumed)*:
-safeToRemove passes \ on win32 and / elsewhere to the folder rule, as before. A real path on that platform uses that separator. → [`uninstall.ts:91-92`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/uninstall.ts#L91-L92)
+safeToRemove passes \ on win32 and / elsewhere to the folder rule, as before. A real path on that platform uses that separator. → [`uninstall.ts:91-92`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/uninstall.ts#L91-L92)
 
 **readRegularFile and the latin1 decode** *(assumed)*:
-readRegularFile returns the bytes of a regular file of its own, never through a link. Decoding as latin1 maps each byte b to the one character U+00bb, so the text equals markLine's printable-ASCII line exactly when the bytes are that line's bytes (tested over all 256 bytes). → [`uninstall.ts:102-114`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/uninstall.ts#L102-L114)
+readRegularFile returns the bytes of a regular file of its own, never through a link. Decoding as latin1 maps each byte b to the one character U+00bb, so the text equals markLine's printable-ASCII line exactly when the bytes are that line's bytes (tested over all 256 bytes). markedTool gives every tool and version to the rule, with no other check. → [`uninstall.ts:102-112`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/uninstall.ts#L102-L112)
 
-**the old mark check for names the rule doesn't cover** *(assumed)*:
-For a tool or version name outside printable ASCII without " and \, uninstall keeps its old check: the latin1 regex for the id, then a byte compare with JSON.stringify({tool, version, id}) and a newline. Trusted and tested; no proof covers it. → [`uninstall.ts:108-110`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/uninstall.ts#L108-L110)
+**pinnedToolHome's refusal and its mark** *(assumed)*:
+pinnedToolHome, the core's install of a pinned tool, refuses a tool or version that isn't plain (printable ASCII without " or \) before it makes a folder or writes a mark, and marks a folder it installed with markLine(tool, version, randomUUID()) (line 229). The core's markLine and isMarkFor are the same text as this file's, which removal-rules.test.ts checks, and randomUUID gives lowercase hex and dashes. So the rule's 'the line an install writes' is the line the core's install writes, and a folder whose name isn't plain never has one. → [`install.ts:194-229`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/install.ts#L194-L229)
 
-**JSON.stringify for plain names** *(assumed)*:
-For a plain tool and version and an id of lowercase hex and dashes, JSON.stringify({tool, version, id}) and a newline is markLine's line, so the rule's 'the line an install writes' is the JSON an install writes. Tested on sample names; packages/core/test/tool-mark.test.ts checks every pin's name and version. → [`removal-rules.test.ts:98-106`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/test/removal-rules.test.ts#L98-L106)
+**the Verus install script's mark** *(assumed)*:
+The install script verusInstallLines prints for Verus writes {"tool":"verus","version":"<version>","id":"<id>"} and a newline, with the pinned version and an id of od's lowercase hex, which is markLine's line for that tool, version and id. tests/tool-mark.test.ts checks that the script, the core's install and uninstall --purge take the same marks. → [`account.ts:2014-2020`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/verus/account.ts#L2014-L2020)
 
 **path.join and path.sep** *(assumed)*:
-The data folder and every path --purge removes are made by this host's path.join from a data folder and readdir names, so each path is the data folder, this host's separator and names with no separator, empty name or trailing separator in them. That establishes foldersBetween's requires; the folders between are split at path.sep. → [`uninstall.ts:321-325`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/uninstall.ts#L321-L325)
+The data folder and every path --purge removes are made by this host's path.join from a data folder and readdir names, so each path is the data folder, this host's separator and names with no separator, empty name or trailing separator in them. That establishes foldersBetween's requires; the folders between are split at path.sep. → [`uninstall.ts:319-323`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/uninstall.ts#L319-L323)
 
 **lstat and realFolder on each folder between** *(assumed)*:
-The caller removes a path only when the data folder and every folder foldersBetween lists are real folders by lstat and the path is still the one listed. The proof covers which folders are listed, not the file system checks. → [`uninstall.ts:321-330`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/setup/src/uninstall.ts#L321-L330)
+The caller removes a path only when the data folder and every folder foldersBetween lists are real folders by lstat and the path is still the one listed. The proof covers which folders are listed, not the file system checks. → [`uninstall.ts:319-328`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/setup/src/uninstall.ts#L319-L328)
 
 **parseArgs (node:util)** *(assumed)*:
-Strict, with positionals allowed and boolean help (-h) and version (-v): positionals are the words that aren't options, in order, and an unknown option or a value given to --help or --version throws ERR_PARSE_ARGS_UNKNOWN_OPTION or ERR_PARSE_ARGS_INVALID_OPTION_VALUE, which cli.ts turns into its usage error. → [`cli.ts:89-101`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/cli.ts#L89-L101)
+Strict, with positionals allowed and boolean help (-h) and version (-v): positionals are the words that aren't options, in order, and an unknown option or a value given to --help or --version throws ERR_PARSE_ARGS_UNKNOWN_OPTION or ERR_PARSE_ARGS_INVALID_OPTION_VALUE, which cli.ts turns into its usage error. → [`cli.ts:89-101`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/cli.ts#L89-L101)
 
 **parseCommandLine's adapters** *(assumed)*:
-The tool, setup and uninstall routes are returned as the rule writes them, and parse goes to parseArgs. Help with no topic, which the rule writes with topic undefined, becomes { command: "help" }, the request's shape before the rule moved. → [`cli.ts:84-104`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/cli.ts#L84-L104)
+The tool, setup and uninstall routes are returned as the rule writes them, and parse goes to parseArgs. Help with no topic, which the rule writes with topic undefined, becomes { command: "help" }, the request's shape before the rule moved. → [`cli.ts:84-104`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/cli.ts#L84-L104)
 
 **runCli and bin/pdd-kit.mjs** *(assumed)*:
-runCli returns 2 for a usage error, and bin/pdd-kit.mjs sets process.exitCode to it. → [`cli.ts:110-122`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/cli.ts#L110-L122)
+runCli returns 2 for a usage error, and bin/pdd-kit.mjs sets process.exitCode to it. → [`cli.ts:110-122`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/cli.ts#L110-L122)
 
 **path.relative and path.isAbsolute** *(assumed)*:
-On two absolute paths of one platform, relative(from, to) is empty when they name the same folder, a path whose first segment is .. when to is outside from on the same root, absolute or parent-relative when they sit on different roots (a drive or UNC share), and to's segments below from otherwise. path.win32 folds case, so a Windows directory that is case-sensitive is compared case-insensitively; the filesystem's case semantics are assumed to match path.relative's. relative writes .. segments only at the start, as many as it takes to go up (../../x), and writes / on POSIX and \ on Windows, so the first segment, up to the first / or \, decides. → [`server.ts:47-50`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/mcp/server.ts#L47-L50)
+On two absolute paths of one platform, relative(from, to) is empty when they name the same folder, a path whose first segment is .. when to is outside from on the same root, absolute or parent-relative when they sit on different roots (a drive or UNC share), and to's segments below from otherwise. path.win32 folds case, so a Windows directory that is case-sensitive is compared case-insensitively; the filesystem's case semantics are assumed to match path.relative's. relative writes .. segments only at the start, as many as it takes to go up (../../x), and writes / on POSIX and \ on Windows, so the first segment, up to the first / or \, decides. → [`server.ts:47-50`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/mcp/server.ts#L47-L50)
 
 **realpath and realPathOf** *(assumed)*:
-realpath resolves every link of a path that exists. For a path that doesn't, realPathOf (#13) walks up with lstat to the nearest entry that exists, a link counting as one, reads that entry's real path, and appends the rest; when that real path can't be read (a dangling link, a loop, a folder it can't read), the path is refused. path.resolve collapses .. lexically first. This is the pure predicate at admission, not an I/O sandbox. → [`server.ts:85-108`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/mcp/server.ts#L85-L108)
+realpath resolves every link of a path that exists. For a path that doesn't, realPathOf walks up with lstat to the nearest entry that exists, a link counting as one, reads that entry's real path, and appends the rest; when that real path can't be read (a dangling link, a loop, a folder it can't read), the path is refused. path.resolve collapses .. lexically first. This is the pure predicate at admission, not an I/O sandbox. → [`server.ts:85-108`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/mcp/server.ts#L85-L108)
 
 **runAstGrep (the search)** *(assumed)*:
-A search that starts ends: it returns or throws, also when aborted, and it searches only inside the roots it is given. The model's weak fairness on SearchEnds rests on the first; the second rests on the native search's own roots check and on the proved roots rule, insideFolder. → [`server.ts:245-246`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/mcp/server.ts#L245-L246)
+A search that starts ends: it returns or throws, also when aborted, and it searches only inside the roots it is given. The model's weak fairness on SearchEnds rests on the first; the second rests on the native search's own roots check and on the proved roots rule, insideFolder. → [`server.ts:245-246`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/mcp/server.ts#L245-L246)
 
 **lstat, realpath, fileURLToPath, realPathOf and pathOutside** *(assumed)*:
-Resolving the listed roots and the call's paths returns or fails. realPathOf gives a path's real path when it exists, its nearest existing entry's real path with the rest appended when it doesn't, and undefined through a link whose target doesn't exist or that loops; pathOutside refuses a path whose real path is undefined or outside every root (the roots rule it uses, insideFolder, is proved). The model abstracts a call's path to the folder it is named in and one of seven ways it resolves (PathKinds, RealPathOf), and containment to membership. The trace replay checks the seven ways against real links on Linux. → [`server.ts:86-116`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/mcp/server.ts#L86-L116)
+Resolving the listed roots and the call's paths returns or fails. realPathOf gives a path's real path when it exists, its nearest existing entry's real path with the rest appended when it doesn't, and undefined through a link whose target doesn't exist or that loops; pathOutside refuses a path whose real path is undefined or outside every root (the roots rule it uses, insideFolder, is proved). The model abstracts a call's path to the folder it is named in and one of seven ways it resolves (PathKinds, RealPathOf), and containment to membership. The trace replay checks the seven ways against real links on Linux. → [`server.ts:86-116`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/mcp/server.ts#L86-L116)
 
 **Node's event loop and readline** *(assumed)*:
-Lines are read one at a time, in order, and a handler runs without interruption until its next await. Each model action is one such piece. → [`server.ts:333-339`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/mcp/server.ts#L333-L339)
+Lines are read one at a time, in order, and a handler runs without interruption until its next await. Each model action is one such piece. → [`server.ts:333-339`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/mcp/server.ts#L333-L339)
 
 **setTimeout (the 5-second wait)** *(assumed)*:
-A timer that is set fires, unless its answer cleared it first (weak fairness on Expire). → [`server.ts:168-175`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/mcp/server.ts#L168-L175)
+A timer that is set fires, unless its answer cleared it first (weak fairness on Expire). → [`server.ts:168-175`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/mcp/server.ts#L168-L175)
 
 **output.write (stdout)** *(assumed)*:
-"Writes" is the server's act; delivery and flushing are the transport's. Node drains stdout before the process exits. → [`server.ts:145-145`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/mcp/server.ts#L145-L145)
+"Writes" is the server's act; delivery and flushing are the transport's. Node drains stdout before the process exits. → [`server.ts:145-145`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/mcp/server.ts#L145-L145)
 
 **The client** *(assumed)*:
-It follows the MCP lifecycle: initialize before any other message, its own id for each call, cancellations only for its calls, and answers only to requests the server sent. Tool calls before initialize are outside the model. → [`McpRoots.tla:28-31`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/models/tla/McpRoots/McpRoots.tla#L28-L31)
+It follows the MCP lifecycle: initialize before any other message, its own id for each call, cancellations only for its calls, and answers only to requests the server sent. Tool calls before initialize are outside the model. → [`McpRoots.tla:28-31`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/models/tla/McpRoots/McpRoots.tla#L28-L31)
 
 **The model's fidelity** *(assumed)*:
-McpRoots is a translation of runMcpServer, tagged line by line, within the model's bounds on clients, requests and answers; the server's own steps and its 5-second timer are fair. The trace replay shows that the message traces of 127 recorded runs, the lines read and written, are traces of the model; it does not cover the folders handed to the native search, and it does not prove that every behavior of the code is one of the model's. → [`replay.mjs:1-3`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/models/tla/McpRoots/crosscheck/replay.mjs#L1-L3)
+McpRoots is a translation of runMcpServer, tagged line by line, within the model's bounds on clients, requests and answers; the server's own steps and its 5-second timer are fair. The trace replay shows that the message traces of 127 recorded runs, the lines read and written, are traces of the model; it does not cover the folders handed to the native search, and it does not prove that every behavior of the code is one of the model's. → [`replay.mjs:1-3`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/models/tla/McpRoots/crosscheck/replay.mjs#L1-L3)
 
 **choose's inputs** *(assumed)*:
-The has-flags and strings choose passes are the plan's override, unitSetting's match, the first language setting whose key normalizes to the unit's language, and defaultBackend's id; a missing one passes false and "". The subject is unit.subject or "none". choose reads the unit's setting only with no plan backend, the unit's subject (once) only when neither the plan nor the unit's setting chose, passing "none" otherwise, and the language setting and default only when languageApplies holds (the default only when no language setting matched): the order the code before the rule read them in. Passing false and "" for an unread one leaves the route unchanged, which firstRoute's iff clauses imply and the node cross-check confirms on every input. → [`resolve.ts:122-130`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/resolve.ts#L122-L130)
+The has-flags and strings choose passes are the plan's override, unitSetting's match, the first language setting whose key normalizes to the unit's language, and defaultBackend's id; a missing one passes false and "". The subject is unit.subject or "none". choose reads the unit's setting only with no plan backend, the unit's subject (once) only when neither the plan nor the unit's setting chose, passing "none" otherwise, and the language setting and default only when languageApplies holds (the default only when no language setting matched): the order the code before the rule read them in. Passing false and "" for an unread one leaves the route unchanged, which firstRoute's iff clauses imply and the node cross-check confirms on every input. → [`resolve.ts:122-130`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/resolve.ts#L122-L130)
 
 **choose's wording and registered()** *(assumed)*:
-choose maps each route.via to its chosenBy and why text, and registered() maps an id to the first registered backend with that id, throwing a BackendResolutionStop for an unregistered one. The language-default route uses defaultBackend's own object. → [`resolve.ts:135-145`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/resolve.ts#L135-L145)
+choose maps each route.via to its chosenBy and why text, and registered() maps an id to the first registered backend with that id, throwing a BackendResolutionStop for an unregistered one. The language-default route uses defaultBackend's own object. → [`resolve.ts:135-145`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/resolve.ts#L135-L145)
 
 **resolveBackend's loop** *(assumed)*:
-Each answer is backend.supports(); the loop returns on ok, calls afterAnswer with support.ok, first, whether support.fallback is set and tried, and acts on the action: stop throws, trusted returns backend null, repeat throws, model and fallback ask the next backend. first is true only for the route's own backend, which matches the old object-identity test because registered ids are unique (registryProblems checks it) and every later backend's id is outside tried, which holds the first's. Aborts and registration failures are tested, not proved. → [`resolve.ts:194-219`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/resolve.ts#L194-L219)
+Each answer is backend.supports(); the loop returns on ok, calls afterAnswer with support.ok, first, whether support.fallback is set and tried, and acts on the action: stop throws, trusted returns backend null, repeat throws, model and fallback ask the next backend. first is true only for the route's own backend, which matches the old object-identity test because registered ids are unique (registryProblems checks it) and every later backend's id is outside tried, which holds the first's. Aborts and registration failures are tested, not proved. → [`resolve.ts:194-219`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/resolve.ts#L194-L219)
 
 **subjectRule and the subject tables** *(assumed)*:
-subjectRule returns subjectModel's model ("" as undefined) and inPlaceFirst for a subject, and subjectBackends and inPlaceFirstSubjects are built from the same two functions. → [`registry-rules.ts:21-48`](https://github.com/githubnext/pdd-kit/blob/542d11d0179a11c174c01ea32c6cccb8bed5677b/packages/core/src/backends/registry-rules.ts#L21-L48)
+subjectRule returns subjectModel's model ("" as undefined) and inPlaceFirst for a subject, and subjectBackends and inPlaceFirstSubjects are built from the same two functions. → [`registry-rules.ts:21-48`](https://github.com/githubnext/pdd-kit/blob/1f1f333f14a42e5aeec5235525c2abb9088ad079/packages/core/src/backends/registry-rules.ts#L21-L48)
 
 </details>
