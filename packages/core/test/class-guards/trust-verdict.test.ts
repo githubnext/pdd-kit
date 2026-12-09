@@ -2,13 +2,14 @@
  * Class guard: a trust account says `trust account: justified` only on positive evidence for every obligation, never
  * because it noticed nothing wrong. Every account records what it had to check and what the tools' output shows in a
  * ledger (packages/core/src/backends/trust-kit/ledger.ts), and the ledger's verdict, proved in ledger-rules.ts, makes
- * the last line. These rules keep that door the only one.
+ * the last line. These rules keep that door the only one. They follow each name to the declaration it resolves to, so an
+ * alias, a namespace import or a method reached through any binding counts as what it is.
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { Node, type CallExpression, type Project, type SourceFile, type Type } from "ts-morph";
+import { Node, type SourceFile, type Symbol as MorphSymbol } from "ts-morph";
 
 import { guardRule, hit, plantedViolation, type GuardRule, type Hit } from "./support/guard.ts";
 
@@ -27,30 +28,36 @@ function literalText(node: Node): string | undefined {
   return undefined;
 }
 
-/** Whether `type` is, or is a union holding, the `Ledger` that ledger-rules.ts declares. */
-function isLedgerType(type: Type): boolean {
-  return [type, ...type.isUnion() ? type.getUnionTypes() : []].some(each => {
-    const symbol = each.getSymbol() ?? each.getAliasSymbol();
-    return symbol?.getName() === "Ledger" && symbol.getDeclarations().some(declaration => isLedgerRules(declaration.getSourceFile()));
+/** The symbol a name resolves to, through any import or re-export alias. */
+function resolved(node: Node): MorphSymbol | undefined {
+  const symbol = node.getSymbol();
+  return symbol?.isAlias() ? symbol.getAliasedSymbol() : symbol;
+}
+
+/** Whether `symbol` is declared in a file `where` accepts, under one of `names` when they are given. */
+const declaredIn = (symbol: MorphSymbol | undefined, where: (file: SourceFile) => boolean, names?: readonly string[]) =>
+  symbol !== undefined && (names === undefined || names.includes(symbol.getName())) && symbol.getDeclarations().some(declaration => where(declaration.getSourceFile()));
+
+/**
+ * Each use in `file`, outside its imports and exports, of a name that resolves, through any binding, to a declaration
+ * `where` accepts, under one of `names`: never the module itself, which a namespace import names.
+ */
+const references = (file: SourceFile, where: (file: SourceFile) => boolean, names?: readonly string[]) =>
+  file.getDescendants().filter(node => {
+    if (!Node.isIdentifier(node) || node.getFirstAncestor(up => Node.isImportDeclaration(up) || Node.isExportDeclaration(up))) return false;
+    const symbol = resolved(node);
+    return declaredIn(symbol, where, names) && !symbol!.getDeclarations().some(declaration => Node.isSourceFile(declaration));
   });
-}
 
-/** The names `file` gives the functions the ledger's door exports as `names`, by named import, aliased or not. */
-function doorNames(file: SourceFile, names: readonly string[]): Set<string> {
-  const local = new Set<string>();
-  for (const declaration of file.getImportDeclarations()) {
-    const target = declaration.getModuleSpecifierSourceFile();
-    if (target === undefined || !isLedgerDoor(target)) continue;
-    for (const named of declaration.getNamedImports()) if (names.includes(named.getName())) local.add(named.getAliasNode()?.getText() ?? named.getName());
-  }
-  return local;
-}
+/** Whether `symbol` is a function: declared as one, or as a variable holding an arrow function or a function expression. */
+const isFunction = (symbol: MorphSymbol | undefined) => !!symbol?.getDeclarations().some(declaration => Node.isFunctionDeclaration(declaration)
+  || (Node.isVariableDeclaration(declaration) && (Node.isArrowFunction(declaration.getInitializer()) || Node.isFunctionExpression(declaration.getInitializer()))));
 
-/** The calls in `file` to the door's functions `names`. */
-function doorCalls(file: SourceFile, names: readonly string[]): CallExpression[] {
-  const local = doorNames(file, names);
-  return file.getDescendants().filter((node): node is CallExpression => Node.isCallExpression(node) && Node.isIdentifier(node.getExpression()) && local.has(node.getExpression().getText()));
-}
+/** The expression a name is called through: the property access it ends, or the name itself. */
+const calleeOf = (name: Node) => {
+  const parent = name.getParent();
+  return Node.isPropertyAccessExpression(parent) && parent.getNameNode() === name ? parent : name;
+};
 
 const verdictLine = /(?:^|\n)trust account\b/;
 
@@ -65,86 +72,46 @@ const verdictText: GuardRule = {
   }).map(node => hit(node))),
 };
 
-const ledgerFields = new Set(["sources", "empty", "obligations", "evidence", "refusals", "unread", "incomplete"]);
-
-/** TV-2: no account decides a verdict of its own, and a ledger is built and read only through the door. */
+/** TV-2: no account decides a verdict of its own, and only the door uses the proved decision. */
 const verdictDoor: GuardRule = {
   id: "TV-2",
-  why: "only the ledger's verdict decides an account, and a ledger is built and read only through packages/core/src/backends/trust-kit/ledger.ts, so no account counts its own problems into a verdict",
-  fix: "call the door's functions (newLedger, source, obligation, evidence, refusal, unread, incomplete, nothingToCheck, verdict) instead of declaring a verdict or touching a ledger's fields",
-  find: project => project.getSourceFiles().flatMap(file => {
+  why: "only the ledger's verdict decides an account, and only packages/core/src/backends/trust-kit/ledger.ts uses the proved decision in ledger-rules.ts, so no account counts its own problems into a verdict or judges facts it gathered itself",
+  fix: "fill a TrustLedger (source, obligation, evidence, refusal, unread, incomplete, records, nothingToCheck) and print what its verdict() gives back",
+  find: project => project.getSourceFiles().filter(file => !isLedgerDoor(file) && !isLedgerRules(file)).flatMap(file => {
     const found: Hit[] = [];
     for (const node of file.getDescendants()) {
+      if (!inAccounts(file)) continue;
       const named = Node.isFunctionDeclaration(node) || Node.isMethodDeclaration(node) || Node.isVariableDeclaration(node) || Node.isPropertyAssignment(node) ? node : undefined;
       const declared = Node.isVariableDeclaration(named) || Node.isPropertyAssignment(named) ? named.getInitializer() : named;
       if (named?.getName() === "verdict" && (Node.isFunctionDeclaration(declared) || Node.isMethodDeclaration(declared) || Node.isArrowFunction(declared) || Node.isFunctionExpression(declared))) {
-        const name = named.getNameNode() ?? named;
-        if (!isLedgerDoor(file)) {
-          if (inAccounts(file)) found.push(hit(name, "a verdict of its own"));
-        } else if (declared.getParameters().length !== 1 || !isLedgerType(declared.getParameters()[0]!.getType())) found.push(hit(name, "the door's verdict takes something other than one Ledger"));
+        found.push(hit(named.getNameNode() ?? named, "a verdict of its own"));
       }
-      if (isLedgerDoor(file) || isLedgerRules(file)) continue;
-      if (Node.isCallExpression(node) && inAccounts(file) && Node.isIdentifier(node.getExpression())) {
-        const called = node.getExpression().getSymbol();
-        const target = called?.isAlias() ? called.getAliasedSymbol() : called;
-        if (target?.getName() === "verdict" && !target.getDeclarations().some(declaration => isLedgerDoor(declaration.getSourceFile()))) found.push(hit(node, "a verdict other than the ledger's"));
-      }
-      if (Node.isPropertyAccessExpression(node) && ledgerFields.has(node.getName()) && isLedgerType(node.getExpression().getType())) found.push(hit(node, "a ledger's field outside the door"));
-      if (Node.isObjectLiteralExpression(node)) {
-        const contextual = node.getProject().getTypeChecker().getContextualType(node);
-        if (contextual !== undefined && isLedgerType(contextual)) found.push(hit(node, "a ledger built outside the door"));
+      if (Node.isCallExpression(node)) {
+        const callee = node.getExpression();
+        const target = resolved(Node.isPropertyAccessExpression(callee) ? callee.getNameNode() : callee);
+        if (target?.getName() === "verdict" && !declaredIn(target, isLedgerDoor)) found.push(hit(node, "a verdict other than the ledger's"));
       }
     }
+    for (const node of references(file, isLedgerRules)) found.push(hit(node, "the proved decision used outside the door"));
     return found;
   }),
 };
-
-/** Whether the `unread` of a reader's result, `binding` (the variable or the destructured `unread`), is looped over into the door's unread. */
-function unreadReachesLedger(binding: Node, viaProperty: boolean, ledgerUnread: Set<string>): boolean {
-  const symbol = binding.getSymbol()?.compilerSymbol;
-  if (symbol === undefined) return false;
-  const scope = binding.getFirstAncestor(node => Node.isFunctionLikeDeclaration(node) || Node.isSourceFile(node)) ?? binding.getSourceFile();
-  return scope.getDescendants().some(node => {
-    if (!Node.isForOfStatement(node)) return false;
-    const loop = node.getExpression();
-    const over = viaProperty ? Node.isPropertyAccessExpression(loop) && loop.getName() === "unread" && loop.getExpression().getSymbol()?.compilerSymbol === symbol : Node.isIdentifier(loop) && loop.getSymbol()?.compilerSymbol === symbol;
-    return over && node.getStatement().getDescendants().some(inner => Node.isCallExpression(inner) && Node.isIdentifier(inner.getExpression()) && ledgerUnread.has(inner.getExpression().getText()));
-  });
-}
-
-/** The calls in `file` to functions a readers/ module exports, by named import, that give back records and unread. */
-function readerCalls(file: SourceFile): CallExpression[] {
-  const local = new Set<string>();
-  for (const declaration of file.getImportDeclarations()) {
-    const target = declaration.getModuleSpecifierSourceFile();
-    if (target === undefined || !isReader(target)) continue;
-    for (const named of declaration.getNamedImports()) local.add(named.getAliasNode()?.getText() ?? named.getName());
-  }
-  return file.getDescendants().filter((node): node is CallExpression => Node.isCallExpression(node) && Node.isIdentifier(node.getExpression()) && local.has(node.getExpression().getText())
-    && node.getReturnType().getProperty("unread") !== undefined);
-}
 
 /** TV-3: every record a tool-output reader couldn't read reaches the ledger as unread. */
 const readerUnread: GuardRule = {
   id: "TV-3",
   why: "every record a tool-output reader (readers/) couldn't read reaches the ledger as unread, one line each, never dropped, counted or folded into another reason",
-  fix: "bind the reader's result and loop over its unread into the door's unread: `for (const line of read.unread) lines.push(unread(ledger, line))`",
-  find: project => project.getSourceFiles().filter(file => !isReader(file)).flatMap(file => {
-    const ledgerUnread = doorNames(file, ["unread"]);
-    return readerCalls(file).filter(call => {
-      let result: Node = call;
-      while (Node.isAwaitExpression(result.getParent()) || Node.isParenthesizedExpression(result.getParent())) result = result.getParentOrThrow();
-      const declaration = result.getParent();
-      if (!Node.isVariableDeclaration(declaration) || declaration.getInitializer() !== result) return true;
-      const name = declaration.getNameNode();
-      if (Node.isIdentifier(name)) return !unreadReachesLedger(name, true, ledgerUnread);
-      if (Node.isObjectBindingPattern(name)) {
-        const element = name.getElements().find(each => (each.getPropertyNameNode()?.getText() ?? each.getName()) === "unread");
-        return element === undefined || !unreadReachesLedger(element.getNameNode(), false, ledgerUnread);
-      }
-      return true;
-    }).map(call => hit(call, "its unread doesn't reach the ledger"));
-  }),
+  fix: "hand the reader's result straight to the ledger, `ledger.records(read(...), subject, lines)`, which records each unread line and gives back the records",
+  find: project => project.getSourceFiles().filter(file => !isReader(file)).flatMap(file => references(file, isReader).filter(name => isFunction(resolved(name))).flatMap(name => {
+    const callee = calleeOf(name);
+    const call = callee.getParent();
+    if (!Node.isCallExpression(call) || call.getExpression() !== callee) return [hit(callee, "a reader used as a value")];
+    if (call.getReturnType().getProperty("unread") === undefined) return [];
+    const through = call.getParent();
+    const intoRecords = Node.isCallExpression(through) && through.getArguments()[0] === call && Node.isPropertyAccessExpression(through.getExpression())
+      && declaredIn(resolved((through.getExpression() as import("ts-morph").PropertyAccessExpression).getNameNode()), isLedgerDoor, ["records"]);
+    return intoRecords ? [] : [hit(call, "its unread doesn't go straight to the ledger")];
+  })),
 };
 
 /**
@@ -159,8 +126,8 @@ function obligationSource(sources: readonly { file: string; symbol: string }[]):
   return {
     id: "TV-4",
     why: "an account's obligations, and the word that there are none, come only from its backend's named obligation source, so no account can check less than its sources hold",
-    fix: "enumerate the obligations in the backend's obligation source, listed in packages/core/test/class-guards/trust-verdict.test.ts, and call obligation and nothingToCheck only there",
-    find: project => project.getSourceFiles().filter(file => !isLedgerDoor(file)).flatMap(file => doorCalls(file, ["obligation", "nothingToCheck"]).map(call => hit(call)))
+    fix: "enumerate the obligations in the backend's obligation source, listed in packages/core/test/class-guards/trust-verdict.test.ts, and use the ledger's obligation and nothingToCheck only there",
+    find: project => project.getSourceFiles().filter(file => !isLedgerDoor(file)).flatMap(file => references(file, isLedgerDoor, ["obligation", "nothingToCheck"]).map(node => hit(node)))
       .filter(found => !sources.some(source => source.file === found.file && source.symbol === found.symbol)),
   };
 }
@@ -189,69 +156,66 @@ test("TV-1 finds every literal that makes a `trust account` line outside the doo
   }, 4);
 });
 
-test("TV-2 finds a verdict of an account's own, a call to one, and a ledger built, written or read outside the door", () => {
+test("TV-2 finds a verdict of an account's own, a call to one, and the proved decision used outside the door, however it is imported", () => {
   const hits = plantedViolation(verdictDoor, {
     ...ledger,
     "src/backends/x/trust.ts": [
-      "import { newLedger, refusal, verdict as decideLedger } from \"../trust-kit/ledger.ts\";",
-      "import type { Ledger } from \"../trust-kit/ledger-rules.ts\";",
+      "import { TrustLedger } from \"../trust-kit/ledger.ts\";",
+      "import * as rules from \"../trust-kit/ledger-rules.ts\";",
       "export const verdict = (problems: number) => problems === 0;",
       "export const decide = (problems: number) => verdict(problems);",
-      "export function account(): number {",
-      "  const ledger = newLedger();",
-      "  ledger.empty.push(\"a.ts\");",
-      "  ledger.obligations.push({ kind: \"proof\", key: \"f\", source: \"a.ts\", where: \"a.ts:1\" });",
-      "  const forged: Ledger = { sources: [\"a.ts\"], empty: [\"a.ts\"], obligations: [], evidence: [], refusals: [], unread: [], incomplete: [] };",
-      "  const read = { unread: [\"a line\"] };",
-      "  refusal(ledger, read.unread[0]!);",
-      "  decideLedger(ledger);",
-      "  return forged.evidence.length;",
+      "export function account(): boolean {",
+      "  const ledger = new TrustLedger();",
+      "  ledger.source(\"a.ts\");",
+      "  const facts = { sources: [\"a.ts\"], empty: [\"a.ts\"], obligations: [], evidence: [], refusals: [], unread: [], incomplete: [] };",
+      "  const typed: rules.Ledger = facts;",
+      "  return ledger.verdict().justified && rules.justified(typed);",
       "}",
     ].join("\n"),
-  }, 6);
-  assert.deepEqual(hits.map(found => found.detail), ["a verdict of its own", "a verdict other than the ledger's", "a ledger's field outside the door", "a ledger's field outside the door", "a ledger built outside the door", "a ledger's field outside the door"]);
+  }, 4);
+  assert.deepEqual(hits.map(found => found.detail), ["a verdict of its own", "a verdict other than the ledger's", "the proved decision used outside the door", "the proved decision used outside the door"]);
 });
 
-test("TV-3 finds a reader's result whose unread is dropped, counted or folded into a reason, and passes one looped into the ledger or a reader that gives back no unread", () => {
+test("TV-3 finds a reader's result that doesn't go straight to the ledger, and a reader used as a value, and passes one that does or a reader that gives back no unread", () => {
   plantedViolation(readerUnread, {
     ...ledger,
     "src/readers/depfile.ts": "export function readDepfile(text: string): { records: string[]; unread: string[] } {\n  return { records: text.split(\" \"), unread: [] };\n}\nexport const isRule = (line: string): boolean => line.endsWith(\":\");\n",
     "src/backends/x/trust.ts": [
-      "import { newLedger, refusal, unread } from \"../trust-kit/ledger.ts\";",
-      "import { isRule, readDepfile } from \"../../readers/depfile.ts\";",
+      "import { TrustLedger } from \"../trust-kit/ledger.ts\";",
+      "import * as readers from \"../../readers/depfile.ts\";",
+      "import { isRule, readDepfile as read } from \"../../readers/depfile.ts\";",
       "export function account(text: string): string[] {",
-      "  const ledger = newLedger();",
+      "  const ledger = new TrustLedger();",
       "  const lines: string[] = [];",
-      "  const read = readDepfile(text);",
-      "  for (const line of read.unread) lines.push(unread(ledger, line));",
-      "  const { unread: missed } = readDepfile(text);",
-      "  for (const line of missed) lines.push(unread(ledger, line));",
-      "  const { records } = readDepfile(text);",
-      "  const folded = readDepfile(text);",
-      "  if (folded.unread.length) lines.push(refusal(ledger, `DRIFT ${folded.unread.length} unread`));",
-      "  lines.push(...readDepfile(text).records, ...records);",
+      "  const files = ledger.records(read(text), \"a.d\", lines);",
+      "  const more = ledger.records(readers.readDepfile(text), \"b.d\", lines);",
+      "  const kept = read(text);",
+      "  for (const line of kept.unread) lines.push(ledger.unread(line));",
+      "  const reader = readers.readDepfile;",
       "  if (isRule(text)) lines.push(text);",
+      "  lines.push(...read(text).records, ...files, ...more, ...reader(text).records);",
       "  return lines;",
       "}",
     ].join("\n"),
   }, 3);
 });
 
-test("TV-4 finds obligations enumerated, or none declared, outside the named obligation sources", () => {
+test("TV-4 finds obligations enumerated, or none declared, outside the named obligation sources, through any binding", () => {
   const files = {
     ...ledger,
     "src/backends/x/trust.ts": [
-      "import { newLedger, nothingToCheck, obligation as owe } from \"../trust-kit/ledger.ts\";",
-      "export function functionsToProve(names: string[]) {",
-      "  const ledger = newLedger();",
-      "  for (const name of names) owe(ledger, \"a.ts\", \"proof\", name, \"a.ts\");",
-      "  if (!names.length) nothingToCheck(ledger, \"a.ts\");",
-      "  return ledger;",
+      "import { TrustLedger } from \"../trust-kit/ledger.ts\";",
+      "export function functionsToProve(ledger: TrustLedger, names: string[]): void {",
+      "  for (const name of names) ledger.obligation(\"a.ts\", \"proof\", name, \"a.ts\");",
+      "  if (!names.length) ledger.nothingToCheck(\"a.ts\");",
       "}",
-      "export function account() {",
-      "  const ledger = functionsToProve([\"f\"]);",
-      "  owe(ledger, \"b.ts\", \"proof\", \"g\", \"b.ts\");",
-      "  nothingToCheck(ledger, \"c.ts\");",
+      "export function account(): TrustLedger {",
+      "  const ledger = new TrustLedger();",
+      "  ledger.source(\"a.ts\");",
+      "  functionsToProve(ledger, [\"f\"]);",
+      "  ledger.obligation(\"a.ts\", \"proof\", \"g\", \"a.ts\");",
+      "  const declare = ledger.nothingToCheck.bind(ledger);",
+      "  declare(\"a.ts\");",
       "  return ledger;",
       "}",
     ].join("\n"),
