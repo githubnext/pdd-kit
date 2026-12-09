@@ -1114,6 +1114,7 @@ const { legacyRoot } = module_backends_layout;
 const { blockTop, matchTrusted, readSourceText, verdict } = module_backends_trust_kit_sites;
 const { pinnedLeanEnvironment } = module_backends_lean_kit_elan;
 const { childEnv, launchFile, notOnPath } = module_program_launch;
+const { realPathAsStored, shownPath } = module_workflows_lib_repository_paths;
 const { programOnPath } = module_backends_path_program;
 /** Node's own process runner, as the committed trust gate has it. */
 const spawnRun = (argv, cwd, env) => new Promise(done => {
@@ -1287,9 +1288,19 @@ const leanParts = ["types", "def", "spec", "proof"];
 /** The trust account of `files`, as lines ending with the verdict, and whether it holds. */
 async function lemmascriptTrust(options) {
     const run = options.run ?? spawnRun;
-    const root = resolve(options.root);
-    const files = [...new Set(options.files.map(file => resolve(file)))].sort();
-    const show = (path) => relative(root, path).split(sep).join("/") || path;
+    // The project and each file by its real path, as the system names it: one file named two ways (through a link, in
+    // another case, by an 8.3 name) is read once, and shown by its one path from the project's real top.
+    const real = (path) => {
+        try {
+            return realPathAsStored(path);
+        }
+        catch {
+            return resolve(path);
+        }
+    };
+    const root = real(resolve(options.root));
+    const files = [...new Set(options.files.map(file => real(resolve(file))))].sort();
+    const show = (path) => shownPath(root, path);
     const lines = [];
     let problems = 0;
     const fail = (line) => { problems++; lines.push(line); };

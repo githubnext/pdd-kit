@@ -32,6 +32,7 @@ import { legacyRoot } from "../layout.ts";
 import { blockTop, matchTrusted, readSourceText, verdict, type Site, type SourceText } from "../trust-kit/sites.ts";
 import { pinnedLeanEnvironment } from "../lean-kit/elan.ts";
 import { childEnv, launchFile, notOnPath } from "../../program-launch.ts";
+import { realPathAsStored, shownPath } from "../../workflows/lib/repository-paths.ts";
 import { programOnPath } from "../path-program.ts";
 
 export type RunResult = { code: number | null; stdout: string; stderr: string };
@@ -234,9 +235,18 @@ export type LemmascriptTrustOptions = {
 /** The trust account of `files`, as lines ending with the verdict, and whether it holds. */
 export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promise<{ text: string; ok: boolean }> {
   const run = options.run ?? spawnRun;
-  const root = resolve(options.root);
-  const files = [...new Set(options.files.map(file => resolve(file)))].sort();
-  const show = (path: string) => relative(root, path).split(sep).join("/") || path;
+  // The project and each file by its real path, as the system names it: one file named two ways (through a link, in
+  // another case, by an 8.3 name) is read once, and shown by its one path from the project's real top.
+  const real = (path: string) => {
+    try {
+      return realPathAsStored(path);
+    } catch {
+      return resolve(path);
+    }
+  };
+  const root = real(resolve(options.root));
+  const files = [...new Set(options.files.map(file => real(resolve(file))))].sort();
+  const show = (path: string) => shownPath(root, path);
   const lines: string[] = [];
   let problems = 0;
   const fail = (line: string) => { problems++; lines.push(line); };
