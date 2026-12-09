@@ -131,11 +131,13 @@ method instanceAfterAt (line : String) (p : Nat) (keyword : String) (spaces : St
 method instanceFollows (line : String) (p : Nat) (keyword : String) (spaces : String) returns (res : Bool)
   ensures ensures_1: (res = Pure.instanceAfterAt line p keyword spaces : Prop)
   do
-    let _t5 ← spacesEnd line (p + keyword.length) spaces
-    let after := _t5
-    let _t6 ← isWordCharacter (JSString.slice line (p - 1) p)
+    let _t5 ← isWordCharacter (JSString.slice line (p - 1) p)
+    if JSString.slice line p (p + keyword.length) ≠ keyword || !(p = 0 || !(_t5)) then
+      return false
+    let _t6 ← spacesEnd line (p + keyword.length) spaces
+    let after := _t6
     let _t7 ← isWordCharacter (JSString.slice line (after + 8) (after + 9))
-    return JSString.slice line p (p + keyword.length) = keyword && (p = 0 || !(_t6)) && after > p + keyword.length && JSString.slice line after (after + 8) = "instance" && !(_t7)
+    return after > p + keyword.length && JSString.slice line after (after + 8) = "instance" && !(_t7)
 
 method usesLocalInstance (line : String) (spaces : String) returns (res : Bool)
   ensures ensures_1: (res ↔ (∃ p : Nat, p < line.length ∧ (Pure.instanceAfterAt line p "local" spaces ∨ Pure.instanceAfterAt line p "scoped" spaces)) : Prop)
@@ -166,11 +168,13 @@ method setOptionAt (line : String) (p : Nat) (spaces : String) returns (res : Bo
 method setOptionFollows (line : String) (p : Nat) (spaces : String) returns (res : Bool)
   ensures ensures_1: (res = Pure.setOptionAt line p spaces : Prop)
   do
-    let _t10 ← spacesEnd line (p + 10) spaces
-    let after := _t10
-    let _t11 ← isWordCharacter (JSString.slice line (p - 1) p)
+    let _t10 ← isWordCharacter (JSString.slice line (p - 1) p)
+    if JSString.slice line p (p + 10) ≠ "set_option" || !(p = 0 || !(_t10)) then
+      return false
+    let _t11 ← spacesEnd line (p + 10) spaces
+    let after := _t11
     let _t12 ← watchedOptionAt line after
-    return JSString.slice line p (p + 10) = "set_option" && (p = 0 || !(_t11)) && after > p + 10 && _t12
+    return after > p + 10 && _t12
 
 method usesSetOption (line : String) (spaces : String) returns (res : Bool)
   ensures ensures_1: (res ↔ (∃ p : Nat, p < line.length ∧ Pure.setOptionAt line p spaces) : Prop)

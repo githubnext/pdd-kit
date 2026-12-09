@@ -97,8 +97,10 @@ prove_correct instanceAfterAt by
 
 prove_correct instanceFollows by
   velvet_vcgen [instanceFollows] with (expose_names; try finish)
-  subst ensures_1 ensures_1_1 ensures_1_2
-  simp [Pure.instanceAfterAt, Pure.keywordAt, Bool.and_assoc]
+  all_goals
+    subst_vars
+    unfold Pure.instanceAfterAt Pure.keywordAt
+    by_cases h1 : JSString.slice line (↑p) (↑p + ↑keyword.length) = keyword <;> by_cases h2 : p = 0 <;> simp_all [Bool.and_assoc]
 
 prove_correct usesLocalInstance by
   velvet_vcgen [usesLocalInstance] with finish
@@ -111,9 +113,11 @@ prove_correct setOptionAt by
 
 prove_correct setOptionFollows by
   velvet_vcgen [setOptionFollows] with (expose_names; try finish)
-  subst_vars
-  have h10 : "set_option".length = 10 := rfl
-  simp [Pure.setOptionAt, Pure.keywordAt, Bool.and_assoc, h10]
+  all_goals
+    subst_vars
+    have h10 : "set_option".length = 10 := rfl
+    unfold Pure.setOptionAt Pure.keywordAt
+    by_cases h1 : JSString.slice line (↑p) (↑p + 10) = "set_option" <;> by_cases h2 : p = 0 <;> simp_all
 
 prove_correct usesSetOption by
   velvet_vcgen [usesSetOption] with finish

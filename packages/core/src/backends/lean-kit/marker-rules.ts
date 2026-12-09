@@ -70,7 +70,12 @@ export function blankCharacter(state: LexState, c: string, next: string): string
   return " ";
 }
 
-/** `source` with its comments and strings blanked, and every other character and every newline where it was. */
+/**
+ * `source` with its comments and strings blanked, and every other character and every newline where it was. The
+ * comments and strings are those {@link lexStep} reads: `--` line comments, nested `/-` `-/` block comments, and `"`
+ * strings with backslash escapes. A character literal such as `'"'` is read as code with a string after it, and a raw
+ * string such as `r"\"` as an ordinary string, so the scan can miss what follows either.
+ */
 export function blankLean(source: string): string {
   //@ type i nat
   // The Lean marker scan reports every watched word outside comments and strings, on the line where it appears
@@ -132,7 +137,11 @@ function wordEnd(line: string, p: number): number {
   return end;
 }
 
-/** The names in `watched` that `line` uses as words, each once, in the order they first appear. */
+/**
+ * The names in `watched` that `line` uses as words, each once, in the order they first appear. A word is what
+ * {@link wordStartsAt} and {@link nameEnd} read: ASCII letters, digits, `_` and `'`, starting with a letter or `_`, after
+ * neither one of those nor `.` nor `«`. So `Foo.sorry` and `«sorry»` don't use `sorry`, and neither does `x_sorry`.
+ */
 export function watchedWords(line: string, watched: string[]): string[] {
   //@ type i nat
   // The Lean marker scan reports every watched word outside comments and strings, on the line where it appears
@@ -200,11 +209,15 @@ export function instanceAfterAt(line: string, p: number, keyword: string, spaces
 function instanceFollows(line: string, p: number, keyword: string, spaces: string): boolean {
   //@ type p nat
   //@ ensures \result === instanceAfterAt(line, p, keyword, spaces)
+  if (line.slice(p, p + keyword.length) !== keyword || !(p === 0 || !isWordCharacter(line.slice(p - 1, p)))) return false;
   const after = spacesEnd(line, p + keyword.length, spaces);
-  return line.slice(p, p + keyword.length) === keyword && (p === 0 || !isWordCharacter(line.slice(p - 1, p))) && after > p + keyword.length && line.slice(after, after + 8) === "instance" && !isWordCharacter(line.slice(after + 8, after + 9));
+  return after > p + keyword.length && line.slice(after, after + 8) === "instance" && !isWordCharacter(line.slice(after + 8, after + 9));
 }
 
-/** Whether `line` uses a local or scoped instance, with `spaces` the characters that `\s` reads as spaces. */
+/**
+ * Whether `line` uses a local or scoped instance: `local` or `scoped`, then spaces, then the word `instance`, all on
+ * this one line, with `spaces` the characters that `\s` reads as spaces.
+ */
 export function usesLocalInstance(line: string, spaces: string): boolean {
   //@ type i nat
   // The Lean marker scan reports each local or scoped instance and each set_option that changes what is checked or how a statement reads, outside comments and strings
@@ -240,11 +253,16 @@ export function setOptionAt(line: string, p: number, spaces: string): boolean {
 function setOptionFollows(line: string, p: number, spaces: string): boolean {
   //@ type p nat
   //@ ensures \result === setOptionAt(line, p, spaces)
+  if (line.slice(p, p + 10) !== "set_option" || !(p === 0 || !isWordCharacter(line.slice(p - 1, p)))) return false;
   const after = spacesEnd(line, p + 10, spaces);
-  return line.slice(p, p + 10) === "set_option" && (p === 0 || !isWordCharacter(line.slice(p - 1, p))) && after > p + 10 && watchedOptionAt(line, after);
+  return after > p + 10 && watchedOptionAt(line, after);
 }
 
-/** Whether `line` uses a set_option that changes what is checked or how a statement reads, with `spaces` the characters that `\s` reads as spaces. */
+/**
+ * Whether `line` uses a set_option that changes what is checked or how a statement reads: `set_option`, then spaces,
+ * then an option {@link watchedOptionAt} names, all on this one line, with `spaces` the characters that `\s` reads as
+ * spaces.
+ */
 export function usesSetOption(line: string, spaces: string): boolean {
   //@ type i nat
   // The Lean marker scan reports each local or scoped instance and each set_option that changes what is checked or how a statement reads, outside comments and strings

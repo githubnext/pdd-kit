@@ -69,3 +69,8 @@ test("a string gap keeps the lines after it: the sorry on line 4 is reported on 
   assert.deepEqual(leanMarkers(source), [{ line: 4, marker: "sorry: a proof left open (sorryAx)", text: "sorry" }]);
   assert.deepEqual(regexMarkers(source), ["3 sorry theorem t : True := by"], "the regular expressions put it on line 3, with line 3's text");
 });
+
+test("a long comment is read in one pass: the sorry after 100,000 characters of comment is reported on its own line", () => {
+  const source = `-- ${"local set_option ".repeat(5000)}\n/- ${"x ".repeat(50000)} -/ sorry`;
+  assert.deepEqual(reported(source), ["2 sorry " + source.split("\n")[1]!.trim().slice(0, 160)]);
+});
