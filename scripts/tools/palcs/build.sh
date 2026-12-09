@@ -40,7 +40,7 @@ offline() {
         unshare -rn "$@"
       elif sudo -n true 2>/dev/null; then
         echo "offline in a network namespace (sudo unshare -n, back to $(id -un)): $*"
-        sudo -E unshare -n -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --clear-groups env "PATH=$PATH" "$@"
+        sudo -E unshare -n -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --clear-groups --no-new-privs -- env "PATH=$PATH" "$@"
       else
         echo "no network namespace is available here, so the build doesn't run" >&2
         return 1

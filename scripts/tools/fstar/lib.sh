@@ -195,7 +195,7 @@ run_offline() { # <command>...
 				local settings=() name
 				while IFS= read -r name; do settings+=("$name=${!name}"); done < <(compgen -e | grep -E '^(PATH|HOME|PLATFORM|OUT|ZIPS|ROW|SOURCE_DATE_EPOCH|FSTAR_[A-Z_]+|OPAM[A-Z_]+|GIT_CONFIG_[A-Z_]+)$')
 				echo "offline: the stage phase runs in a network namespace of its own (sudo unshare -n, as $(id -un))"
-				sudo -n unshare -n setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups --reset-env -- env "${settings[@]}" "$@"
+				sudo -n unshare -n setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups --no-new-privs --reset-env -- env "${settings[@]}" "$@"
 			else
 				echo "the stage phase must run without network, and neither unshare -rn nor sudo is available here" >&2
 				exit 1

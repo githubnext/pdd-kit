@@ -155,7 +155,7 @@ offline() {
         unshare -rn "$@"
       elif sudo -n unshare -n -S "$(id -u)" -G "$(id -g)" true 2>/dev/null; then
         echo "staging with no network: sudo unshare -n as $(id -un)"
-        sudo -n unshare -n -S "$(id -u)" -G "$(id -g)" env "PATH=$PATH" "HOME=$HOME" "PLATFORM=$PLATFORM" "OUT=$OUT" "$@"
+        sudo -n unshare -n -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups --no-new-privs -- env "PATH=$PATH" "HOME=$HOME" "PLATFORM=$PLATFORM" "OUT=$OUT" "$@"
       elif [ -n "${CI:-}" ]; then
         echo "neither unshare -rn nor sudo unshare -n works here, and CI stages with no network" >&2
         exit 1

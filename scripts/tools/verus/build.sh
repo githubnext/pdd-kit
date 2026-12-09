@@ -193,7 +193,7 @@ case "$PLATFORM" in
       unshare -rn env "OUT=$OUT" "PLATFORM=$PLATFORM" "ROOT=$root" bash "$here/build.sh" --build-phase "$work"
     elif sudo -n true 2>/dev/null; then
       echo "build.sh ($PLATFORM): build phase in a new network namespace (sudo unshare -n, then back to $(id -un))"
-      sudo -n unshare -n --setuid "$(id -u)" --setgid "$(id -g)" \
+      sudo -n unshare -n -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups --no-new-privs -- \
         env "HOME=$HOME" "PATH=$PATH" "OUT=$OUT" "PLATFORM=$PLATFORM" "ROOT=$root" bash "$here/build.sh" --build-phase "$work"
     else
       fail "can't start the build phase in a network namespace: neither unshare -rn nor sudo unshare -n works here"

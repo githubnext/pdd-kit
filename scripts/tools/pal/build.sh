@@ -34,8 +34,8 @@ case "$PLATFORM" in
       echo "build.sh: building with no network (unshare -rn)"
       exec unshare -rn env PHASE=build bash "$here/build-unix.sh"
     elif sudo -n unshare -n true 2>/dev/null; then
-      echo "build.sh: building with no network (sudo unshare -n, back to $(id -un))"
-      exec sudo -E unshare -n -- sudo -E -u "$(id -un)" env "PATH=$PATH" "HOME=$HOME" PHASE=build bash "$here/build-unix.sh"
+      echo "build.sh: building with no network (sudo unshare -n, back to $(id -un), with no way to gain privileges again)"
+      exec sudo -n -E unshare -n -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups --no-new-privs -- env "PATH=$PATH" "HOME=$HOME" PHASE=build bash "$here/build-unix.sh"
     fi
     echo "build.sh: neither unshare -rn nor sudo unshare -n works here, so the build doesn't run" >&2
     exit 1 ;;

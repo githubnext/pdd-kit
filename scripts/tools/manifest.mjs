@@ -72,6 +72,13 @@ for (const alias of aliases) {
   for (const entry of sources) tools.push({ ...entry, platform, alias: from });
 }
 
+// Upstream source archives the release carries unchanged, because a license asks for the source beside the binaries.
+const sources = readdirSync(dist).filter(name => /\.tar\.(gz|xz)$/.test(name)).sort().map(file => {
+  if (!servable.test(file)) problems.push(`${file}: not a name the hosts serve`);
+  const path = join(dist, file);
+  return { file, sha256: sha256(path), size: statSync(path).size };
+});
+
 // The set is exactly what the inventory names: nothing missing, nothing more.
 if (inventory) {
   const key = (tool, version, platform) => `${tool} ${version} ${platform ?? "(every platform)"}`;
@@ -82,6 +89,13 @@ if (inventory) {
   const found = new Set(tools.map(entry => key(entry.tool, entry.version, entry.platform)));
   for (const want of expected) if (!found.has(want)) problems.push(`the set has no ${want}, which the inventory names`);
   for (const have of found) if (!expected.has(have)) problems.push(`the set has ${have}, which the inventory doesn't name`);
+  const wanted = new Map((inventory.sources ?? []).map(source => [source.file, source.sha256]));
+  for (const [file, sum] of wanted) {
+    const have = sources.find(source => source.file === file);
+    if (!have) problems.push(`the set has no ${file}, the source archive the inventory names`);
+    else if (have.sha256 !== sum) problems.push(`${file} has SHA-256 ${have.sha256}, not the pinned ${sum}`);
+  }
+  for (const source of sources) if (!wanted.has(source.file)) problems.push(`the set has ${source.file}, a source archive the inventory doesn't name`);
 }
 // Every part of a tool in parts is in the set.
 for (const entry of tools.filter(entry => entry.parts !== undefined)) {
@@ -100,12 +114,6 @@ for (const entry of tools) {
   else if (!entry.source_tree || entry.source_tree !== gate.source_tree) problems.push(`${entry.file}: its source tree ${entry.source_tree ?? "(unset)"} isn't ${gate.file}'s ${gate.source_tree ?? "(unset)"}`);
 }
 
-// Upstream source archives the release carries unchanged, because a license asks for the source beside the binaries.
-const sources = readdirSync(dist).filter(name => /\.tar\.(gz|xz)$/.test(name)).sort().map(file => {
-  if (!servable.test(file)) problems.push(`${file}: not a name the hosts serve`);
-  const path = join(dist, file);
-  return { file, sha256: sha256(path), size: statSync(path).size };
-});
 if (problems.length) {
   process.stderr.write(`${problems.join("\n")}\n`);
   process.exit(1);

@@ -65,7 +65,7 @@ offline() {
     ALL_PROXY=http://127.0.0.1:9 all_proxy=http://127.0.0.1:9 "$@"
   case "$offline_mode" in
     "unshare -rn") unshare -rn "$@" ;;
-    "sudo unshare -n") sudo -n -E unshare -n -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups -- env PATH="$PATH" "$@" ;;
+    "sudo unshare -n") sudo -n -E unshare -n -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups --no-new-privs -- env PATH="$PATH" "$@" ;;
     *) "$@" ;;
   esac
 }
