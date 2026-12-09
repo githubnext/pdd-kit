@@ -639,7 +639,7 @@ test("a glue binary's every linking attribute is matched with its own TRUSTED si
     }
     const sources = await Promise.all(Object.keys(files).map(name => readSource(join(dir, name))));
     const roots = [join(dir, "main.rs")];
-    const built = (...lines: string[]) => unmatchedLinking(maskRust(lines.join("\n")).code, sources, roots);
+    const built = (...lines: string[]) => unmatchedLinking(lines.join("\n"), sources, roots);
     assert.deepEqual(built(
         "#![feature(prelude_import)]",
         "mod ffi {",
@@ -656,6 +656,9 @@ test("a glue binary's every linking attribute is matched with its own TRUSTED si
         "    #![no_mangle]",
         "}",
     ), [], "each matches its own site: a file's module, a raw spelling, the build-only module, and an inner attribute");
+    assert.deepEqual(built("mod ffi {", "    #[unsafe(export_name = \"other\")]", "    pub extern \"C\" fn entry() {}", "}"), [
+        "#[unsafe(export_name=\"other\")] on ffi::entry, which no TRUSTED attribute of the sources is on (a macro may have written it: write it by hand, with its comment)",
+    ], "an attribute matches only one with the same arguments: the symbol an export_name gives is part of it");
     assert.deepEqual(built("#[no_mangle]", "pub extern \"C\" fn generated() {}"), [
         "#[no_mangle] on generated, which no TRUSTED attribute of the sources is on (a macro may have written it: write it by hand, with its comment)",
     ], "a macro-written attribute isn't balanced by the TRUSTED one in a module the build leaves out");

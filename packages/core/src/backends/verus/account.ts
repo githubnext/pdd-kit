@@ -2463,7 +2463,7 @@ export async function trustAccount(opened: string, expectFile: string | undefine
           // Each linking attribute it builds is matched with its own TRUSTED site, never a total: a TRUSTED attribute on
           // an item the build leaves out must not stand for another one.
           const roots = target.src_path === undefined ? [join(dir, "src", "main.rs"), join(dir, "src", "lib.rs")] : [resolve(target.src_path)];
-          for (const reason of unmatchedLinking(maskRust(shipped.stdout).code, packageSources, roots)) problems.push(`LINKING ATTRIBUTES IN GLUE ${entry.name} ${flags.join(" ")}: what it builds holds ${reason}`);
+          for (const reason of unmatchedLinking(shipped.stdout, packageSources, roots)) problems.push(`LINKING ATTRIBUTES IN GLUE ${entry.name} ${flags.join(" ")}: what it builds holds ${reason}`);
         }
         continue;
       }

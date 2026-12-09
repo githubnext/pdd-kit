@@ -364,7 +364,8 @@ function macroBodies(code: string): { open: number; close: number }[] {
 const itemHead = /^(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:const|async|unsafe|safe|default)\s+|extern(?:\s+"[^"]*")?\s+)*(?:fn|static(?:\s+mut)?|const|struct|enum|union|trait|type|mod)\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)/;
 
 /**
- * Where a linking attribute of masked Rust `code` stands: the linking attribute's name, the item it is on (one written
+ * Where a linking attribute of Rust `text` stands: the linking attribute's name, its `spelled` text with its arguments
+ * (see attributeSpelling), so that one attribute matches only another with the same arguments, the item it is on (one written
  * after it, or for an inner one the function or module it is written in, from its `pub` or qualifiers on, so that the
  * attributes before it are read), the inline modules around that item,
  * outermost first, whether the attribute holds a macro's `$` (`unread`), whether it is in a `macro_rules!` body
@@ -372,7 +373,23 @@ const itemHead = /^(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:const|async|unsafe|safe|def
  * modules is `guarded`. `item` is undefined when the item isn't one a module holds directly, by name: one in a
  * function's body or an impl, or none.
  */
-function linkingPlaces(code: string): { name: string; at: number; item: string | undefined; modules: string[]; unread: boolean; inMacro: boolean; guarded: boolean }[] {
+/**
+ * The attribute between `start` and `end` of Rust `text`, as one spelling compares it with another: its literals as they
+ * are written, every other space and comment left out, and each raw identifier by its plain name. `code` is `text` with
+ * comments and literals masked, and `literals` where they are.
+ */
+function attributeSpelling(text: string, code: string, literals: readonly { start: number; end: number }[], start: number, end: number): string {
+  let spelled = "";
+  for (let at = start; at < end; at++) {
+    if (literals.some(literal => literal.start <= at && at < literal.end)) spelled += text[at];
+    else if (code.startsWith("r#", at) && /[A-Za-z_]/.test(code[at + 2] ?? "") && !/[A-Za-z0-9_]/.test(code[at - 1] ?? "")) at++;
+    else if (!/\s/.test(code[at]!)) spelled += code[at];
+  }
+  return spelled;
+}
+
+function linkingPlaces(text: string): { name: string; at: number; spelled: string; item: string | undefined; modules: string[]; unread: boolean; inMacro: boolean; guarded: boolean }[] {
+  const { code, literals } = maskRust(text);
   const mods = inlineModules(code);
   const macros = macroBodies(code);
   return attributes(code).flatMap(attribute => {
@@ -395,7 +412,7 @@ function linkingPlaces(code: string): { name: string; at: number; item: string |
     const inside = mods.filter(mod => mod.open < itemAt && itemAt < mod.close).sort((a, b) => a.open - b.open);
     if (around >= 0 && !mods.some(mod => mod.open === around)) item = undefined;
     const own = attributesBefore(code, itemAt).map(entry => entry.inner);
-    return [{ name, at: attribute.start, item, modules: inside.map(mod => mod.name), unread: plain.includes("$"), inMacro: macros.some(body => body.open < attribute.start && attribute.start < body.close), guarded: guarded([attribute.inner, ...own, ...inside.flatMap(mod => attributesBefore(code, mod.at).map(entry => entry.inner))]) }];
+    return [{ name, at: attribute.start, spelled: attributeSpelling(text, code, literals, attribute.start, attribute.end).replace(/^#!?/, "#"), item, modules: inside.map(mod => mod.name), unread: plain.includes("$"), inMacro: macros.some(body => body.open < attribute.start && attribute.start < body.close), guarded: guarded([attribute.inner, ...own, ...inside.flatMap(mod => attributesBefore(code, mod.at).map(entry => entry.inner))]) }];
   });
 }
 
@@ -438,9 +455,10 @@ function moduleFiles(sources: readonly Source[], roots: readonly string[]): Map<
 
 /**
  * The linking attributes of a glue binary's build that no TRUSTED linking attribute of its sources stands for, each as a
- * reason. `expanded` is the masked Rust code of the build's expansion, and `roots` its crate's root files. Each linking
- * attribute the build holds is matched, one to one, with a TRUSTED one of the sources by the attribute's name, the
- * modules around its item and the item's name. A `macro_rules!` body is a template on both sides: the expansion keeps
+ * reason. `expanded` is the Rust text of the build's expansion, and `roots` its crate's root files. Each linking
+ * attribute the build holds is matched, one to one, with a TRUSTED one of the sources by the attribute as it is spelled,
+ * its arguments included (an `export_name` or a `link_section` names what it does), the modules around its item and the
+ * item's name. A `macro_rules!` body is a template on both sides: the expansion keeps
  * the definition, and what each use wrote stands where the use is; a TRUSTED attribute in one stands for none, since
  * where and how often the macro is used isn't told here. One that a macro wrote, one on no item a module holds
  * directly, and one whose only match is a site that may be missing from the build or moved in it (see guarded) each
@@ -453,11 +471,11 @@ export function unmatchedLinking(expanded: string, sources: readonly Source[], r
   for (const source of sources) {
     const file = files.get(realPathAsStored(source.path) as RealPath);
     if (file === undefined) continue;
-    for (const place of linkingPlaces(source.code)) {
+    for (const place of linkingPlaces(source.text)) {
       if (place.item === undefined || place.unread || place.inMacro) continue;
       const line = itemLine(source, lineOf(source.code, place.at));
       if (!trustedBetween(source, blockTop(source, line), line).length) continue;
-      const key = `#[${place.name}] on ${[...file.modules, ...place.modules, place.item].join("::")}`;
+      const key = `${place.spelled} on ${[...file.modules, ...place.modules, place.item].join("::")}`;
       if (file.guarded || place.guarded) guardedSites.set(key, `${source.path}:${line}`);
       else listed.set(key, (listed.get(key) ?? 0) + 1);
     }
@@ -467,10 +485,10 @@ export function unmatchedLinking(expanded: string, sources: readonly Source[], r
     // A macro_rules! definition stays in the expansion; what each use of it wrote stands where the use is.
     if (place.inMacro) continue;
     if (place.item === undefined) {
-      reasons.push(`#[${place.name}] at line ${lineOf(expanded, place.at)} of what it builds stands on no item a module holds directly, so which TRUSTED attribute stands for it can't be told`);
+      reasons.push(`${place.spelled} at line ${lineOf(expanded, place.at)} of what it builds stands on no item a module holds directly, so which TRUSTED attribute stands for it can't be told`);
       continue;
     }
-    const key = `#[${place.name}] on ${[...place.modules, place.item].join("::")}`;
+    const key = `${place.spelled} on ${[...place.modules, place.item].join("::")}`;
     const left = listed.get(key) ?? 0;
     if (left > 0) listed.set(key, left - 1);
     else if (guardedSites.has(key)) reasons.push(`${key}, whose TRUSTED attribute at ${guardedSites.get(key)} a cfg can leave out of the build, so it can't be told to be the one the build holds`);
