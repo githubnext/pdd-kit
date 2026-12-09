@@ -36,11 +36,6 @@ method spotUnreachedStart  returns (res : Int)
   do
     return Pure.spotUnreachedStart 
 
-method spotNoLines  returns (res : Int)
-  ensures ensures_1: (res = 0 : Prop)
-  do
-    return Pure.spotNoLines 
-
 method spotStackedCuts  returns (res : Array Int)
   ensures ensures_1: (res.size = 3 : Prop)
   ensures ensures_2: (res[0]! = 2 : Prop)
@@ -48,21 +43,6 @@ method spotStackedCuts  returns (res : Array Int)
   ensures ensures_4: (res[2]! = 0 : Prop)
   do
     return Pure.spotStackedCuts 
-
-method spotHeldBySecondLine  returns (res : Bool)
-  ensures ensures_1: (res = true : Prop)
-  do
-    return Pure.spotHeldBySecondLine 
-
-method spotHeldByNoRun  returns (res : Bool)
-  ensures ensures_1: (res = false : Prop)
-  do
-    return Pure.spotHeldByNoRun 
-
-method spotHeldByNoLines  returns (res : Bool)
-  ensures ensures_1: (res = false : Prop)
-  do
-    return Pure.spotHeldByNoLines 
 
 method spotNoLinesCuts  returns (res : Array Int)
   ensures ensures_1: (res.size = 1 : Prop)

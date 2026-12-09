@@ -7,40 +7,25 @@ import LemmaScript.JSString
 
 set_option velvet.semantics.termination "total"
 
-method firstStarts (fits : Array (Array Bool)) (n : Int) returns (res : Array Int)
-  requires require_1: (n ≥ 0 : Prop)
-  requires require_2: (fits.size = n : Prop)
-  requires require_3: (∀ s : Nat, s < n → (fits[s]!).size = n + 1 : Prop)
-  ensures ensures_1: (res.size = n + 1 : Prop)
-  ensures ensures_2: (res[0]! = 0 : Prop)
-  ensures ensures_3: (∀ k : Nat, 0 < k → k ≤ n → res[k]! ≠ -1 → 0 ≤ res[k]! ∧ res[k]! < k ∧ res[(res[k]!).toNat]! ≠ -1 ∧ fits[(res[k]!).toNat]![k]! : Prop)
-  ensures ensures_4: (∀ k : Nat, ∀ j : Nat, j < k → k ≤ n → res[j]! ≠ -1 → fits[j]![k]! → res[k]! ≠ -1 ∧ res[k]! ≤ j : Prop)
+method readFrom («from» : Array Int) (s : Int) (row : Array Bool) returns (res : Array Int)
+  requires require_1: (0 ≤ s : Prop)
+  requires require_2: (s < «from».size : Prop)
+  requires require_3: (row.size = «from».size : Prop)
+  ensures ensures_1: (res.size = «from».size : Prop)
+  ensures ensures_2: (∀ k : Nat, k < «from».size → res[k]! = (if «from»[k]! = -1 ∧ «from»[s.toNat]! ≠ -1 ∧ s < k ∧ row[k]! then s else «from»[k]!) : Prop)
   do
-    let mut «from» : Array Int := #[0]
-    let mut e : Nat := 1
-    while e ≤ n
-      invariant invariant_1: (1 ≤ e : Prop)
-      invariant invariant_2: (e ≤ n + 1 : Prop)
-      invariant invariant_3: («from».size = e : Prop)
-      invariant invariant_4: («from»[0]! = 0 : Prop)
-      invariant invariant_5: (∀ k : Nat, 0 < k → k < e → «from»[k]! ≠ -1 → 0 ≤ «from»[k]! ∧ «from»[k]! < k ∧ «from»[(«from»[k]!).toNat]! ≠ -1 ∧ fits[(«from»[k]!).toNat]![k]! : Prop)
-      invariant invariant_6: (∀ k : Nat, ∀ j : Nat, j < k → k < e → «from»[j]! ≠ -1 → fits[j]![k]! → «from»[k]! ≠ -1 ∧ «from»[k]! ≤ j : Prop)
-      decreasing fits.size + 1 - e
+    let mut next : Array Int := #[]
+    let mut e : Nat := 0
+    while e < «from».size
+      invariant invariant_1: (e ≤ «from».size : Prop)
+      invariant invariant_2: (next.size = e : Prop)
+      invariant invariant_3: (∀ k : Nat, k < e → next[k]! = (if «from»[k]! = -1 ∧ «from»[s.toNat]! ≠ -1 ∧ s < k ∧ row[k]! then s else «from»[k]!) : Prop)
+      decreasing «from».size - e
     do
-      let mut first : Int := -1
-      let mut s : Nat := 0
-      while s < e
-        invariant invariant_7: (s ≤ e : Prop)
-        invariant invariant_8: (first = -1 → ∀ j : Nat, j < s → ¬(«from»[j]! ≠ -1 ∧ fits[j]![e]!) : Prop)
-        invariant invariant_9: (first ≠ -1 → 0 ≤ first ∧ first < s ∧ «from»[first.toNat]! ≠ -1 ∧ fits[first.toNat]![e]! ∧ (∀ j : Nat, j < first → ¬(«from»[j]! ≠ -1 ∧ fits[j]![e]!)) : Prop)
-        decreasing e - s
-      do
-        if first = -1 && «from»[s]! ≠ -1 && fits[s]![e]! then
-          first := s
-        s := s + 1
-      «from» := Array.push «from» first
+      let start := if «from»[e]! = -1 && «from»[s.toNat]! ≠ -1 && s < e && row[e]! then s else «from»[e]!
+      next := Array.push next start
       e := e + 1
-    return «from»
+    return next
 
 method cutsOf («from» : Array Int) (n : Int) returns (res : Array Int)
   requires require_1: (n ≥ 0 : Prop)
@@ -69,32 +54,6 @@ method cutsOf («from» : Array Int) (n : Int) returns (res : Array Int)
       k := «from»[k.toNat]!
       cuts := Array.push cuts k
     return cuts
-
-method anyRun (hits : Array (Array Bool)) (n : Int) returns (res : Bool)
-  requires require_1: (n ≥ 0 : Prop)
-  requires require_2: (hits.size = n : Prop)
-  requires require_3: (∀ s : Nat, s < n → (hits[s]!).size = n + 1 : Prop)
-  ensures ensures_1: (res ↔ (∃ j : Nat, ∃ k : Nat, j < k ∧ k ≤ n ∧ hits[j]![k]!) : Prop)
-  do
-    let mut found : Bool := false
-    let mut s : Nat := 0
-    while s < n
-      invariant invariant_1: (s ≤ n : Prop)
-      invariant invariant_2: (found ↔ (∃ j : Nat, ∃ k : Nat, j < s ∧ j < k ∧ k ≤ n ∧ hits[j]![k]!) : Prop)
-      decreasing hits.size - s
-    do
-      let mut e : Nat := s + 1
-      while e ≤ n
-        invariant invariant_3: (s + 1 ≤ e : Prop)
-        invariant invariant_4: (e ≤ n + 1 : Prop)
-        invariant invariant_5: (found ↔ (∃ j : Nat, ∃ k : Nat, j < s ∧ j < k ∧ k ≤ n ∧ hits[j]![k]!) ∨ (∃ k : Nat, s < k ∧ k < e ∧ hits[s]![k]!) : Prop)
-        decreasing hits.size + 1 - e
-      do
-        if hits[s]![e]! then
-          found := true
-        e := e + 1
-      s := s + 1
-    return found
 
 method bestIndex (shared : Array Int) (pool : Array Int) returns (res : Int)
   requires require_1: (shared.size = pool.size : Prop)

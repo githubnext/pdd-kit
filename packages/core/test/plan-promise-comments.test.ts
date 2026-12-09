@@ -161,8 +161,8 @@ test("Verus: a match or an if inside an ensures clause keeps the clauses after i
   assert.deepEqual(promises(signature, "rust"), [], "a signature that opens its body");
 });
 
-// The reading, splitting, holding and nearest-sentence rules are computed by the cores in promise-rules.ts. These are the loops
-// they replaced, word for word, so a run over generated comments shows each rule answers exactly as before.
+// The reading, splitting and nearest-sentence rules are computed by the cores in promise-rules.ts. These are the loops they
+// replaced, word for word, so a run over generated comments shows each rule answers exactly as before.
 function readsAsBefore(lines: readonly string[], allowed: ReadonlySet<string>): boolean {
   const reach = new Array<boolean>(lines.length + 1).fill(false);
   reach[0] = true;
@@ -193,16 +193,6 @@ function sentencesOfBefore(lines: readonly string[], allowed: ReadonlySet<string
   return runs;
 }
 
-function holdsBefore(lines: readonly string[], wanted: string): boolean {
-  const target = sentence(wanted);
-  for (let start = 0; start < lines.length; start++) {
-    for (let end = start + 1; end <= lines.length; end++) {
-      if (sentence(lines.slice(start, end).join(" ")) === target) return true;
-    }
-  }
-  return false;
-}
-
 function closestBefore(text: string, candidates: readonly string[]): string | undefined {
   const words = (value: string) => new Set(value.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
   const mine = words(text);
@@ -216,7 +206,7 @@ function closestBefore(text: string, candidates: readonly string[]): string | un
   return best?.candidate;
 }
 
-test("the reading, splitting, holding and nearest-sentence rules answer as the loops they replaced, over generated comments", () => {
+test("the reading, splitting and nearest-sentence rules answer as the loops they replaced, over generated comments", () => {
   // Words a comment's lines are made of: plain words, a closing period, spaces, and text where UTF-16 and Unicode
   // characters part ways (an astral character, each half of its surrogate pair alone, a combining accent).
   const pieces = ["a", "loan", "is", "due", "Due", "later.", ".", " ", "  ", "\t", "😀", "\uD83D", "\uDE00", "e\u0301", "é", "14", "the"];
@@ -238,8 +228,6 @@ test("the reading, splitting, holding and nearest-sentence rules answer as the l
     if (next(4) === 0) allowed.add(sentence(line()));
     assert.equal(readsAs(lines, allowed), readsAsBefore(lines, allowed), JSON.stringify({ lines, allowed: [...allowed] }));
     assert.deepEqual(sentencesOf(lines, allowed), sentencesOfBefore(lines, allowed), JSON.stringify({ lines, allowed: [...allowed] }));
-    const wanted = next(2) && lines.length ? lines.slice(next(lines.length)).join(" ") : line();
-    assert.equal(holds(lines, wanted), holdsBefore(lines, wanted), JSON.stringify({ lines, wanted }));
     const candidates = Array.from({ length: next(5) }, line);
     const text = lines.join(" ");
     assert.equal(closest(text, candidates), closestBefore(text, candidates), JSON.stringify({ text, candidates }));

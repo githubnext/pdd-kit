@@ -1,50 +1,36 @@
 /**
  * The rules a promise comment is read by, as functions of plain values. A comment's lines read as a plan's sentences
- * when they split, run by run, into sentences each of which the plan allows. The caller reads each run's text and
- * passes in, as a table, which runs read as an allowed sentence: `fits[s][e]` for the run of lines `s` to `e - 1`.
+ * when they split, run by run, into sentences each of which the plan allows. A reading goes line by line: the caller
+ * reads the runs from a line the reading reaches and passes in which of them read as an allowed sentence, `row[e]`
+ * for the run of lines `s` to `e - 1`, so only one line's runs are ever held.
  * A line's comment text is where its comment marks leave it: the caller trims the line, passes the white space it
  * reads lines with, and trims the text the cut names.
  */
 
 /**
- * The start of the first run that a reading of the lines before each boundary ends with, or -1 where no reading of
- * them splits into runs the table allows. Boundary 0 starts every reading, so it reads 0.
+ * A reading after line `s`'s runs: `from[e]` is where the reading's last run before boundary `e` starts, or -1 where
+ * it hasn't reached `e`, and `row[e]` whether the run of lines `s` to `e - 1` reads as an allowed sentence. A reading
+ * that reaches line `s` goes on through each of those runs to a boundary it hasn't reached.
  */
-export function firstStarts(fits: boolean[][], n: number): number[] {
-  //@ requires n >= 0 && fits.length === n
-  //@ requires forall(s: nat, s < n ==> fits[s].length === n + 1)
+export function readFrom(from: number[], s: number, row: boolean[]): number[] {
   //@ type e nat
-  //@ type s nat
-  //@ ensures \result.length === n + 1 && \result[0] === 0
-  // The reading rule reaches a boundary only through a run the table allows that starts at a boundary it reaches
-  //@ ensures forall(k: nat, 0 < k && k <= n && \result[k] !== -1 ==> 0 <= \result[k] && \result[k] < k && \result[\result[k]] !== -1 && fits[\result[k]][k])
-  // The reading rule reaches every boundary that a run the table allows leads to from a boundary it reaches, through the earliest such run
-  //@ ensures forall(k: nat, forall(j: nat, j < k && k <= n && \result[j] !== -1 && fits[j][k] ==> \result[k] !== -1 && \result[k] <= j))
-  const from: number[] = [0];
-  let e = 1;
-  while (e <= n) {
-    //@ invariant 1 <= e && e <= n + 1 && from.length === e && from[0] === 0
-    //@ invariant forall(k: nat, 0 < k && k < e && from[k] !== -1 ==> 0 <= from[k] && from[k] < k && from[from[k]] !== -1 && fits[from[k]][k])
-    //@ invariant forall(k: nat, forall(j: nat, j < k && k < e && from[j] !== -1 && fits[j][k] ==> from[k] !== -1 && from[k] <= j))
-    //@ decreases fits.length + 1 - e
-    let first = -1;
-    let s = 0;
-    while (s < e) {
-      //@ invariant s <= e
-      //@ invariant first === -1 ==> forall(j: nat, j < s ==> !(from[j] !== -1 && fits[j][e]))
-      //@ invariant first !== -1 ==> 0 <= first && first < s && from[first] !== -1 && fits[first][e] && forall(j: nat, j < first ==> !(from[j] !== -1 && fits[j][e]))
-      //@ decreases e - s
-      if (first === -1 && from[s] !== -1 && fits[s]![e]) first = s;
-      s = s + 1;
-    }
-    from.push(first);
+  //@ requires 0 <= s && s < from.length && row.length === from.length
+  // A reading goes on from a line only once it reaches that line, and reaches each boundary it hasn't yet through the line's allowed runs
+  //@ ensures \result.length === from.length && forall(k: nat, k < from.length ==> \result[k] === (from[k] === -1 && from[s] !== -1 && s < k && row[k] ? s : from[k]))
+  const next: number[] = [];
+  let e = 0;
+  while (e < from.length) {
+    //@ invariant e <= from.length && next.length === e && forall(k: nat, k < e ==> next[k] === (from[k] === -1 && from[s] !== -1 && s < k && row[k] ? s : from[k]))
+    //@ decreases from.length - e
+    const start = from[e]! === -1 && from[s]! !== -1 && s < e && row[e]! ? s : from[e]!;
+    next.push(start);
     e = e + 1;
   }
-  return from;
+  return next;
 }
 
 /**
- * The boundaries of the reading `firstStarts` found for all `n` lines, from the last back to the first: each one the
+ * The boundaries of the reading `readFrom` found for all `n` lines, from the last back to the first: each one the
  * start of the run that ends at the one before it.
  */
 export function cutsOf(from: number[], n: number): number[] {
@@ -63,33 +49,6 @@ export function cutsOf(from: number[], n: number): number[] {
     cuts.push(k);
   }
   return cuts;
-}
-
-/** Whether some run of `n` lines reads as the sentence the table marks: `hits[s][e]` for lines `s` to `e - 1`. */
-export function anyRun(hits: boolean[][], n: number): boolean {
-  //@ requires n >= 0 && hits.length === n
-  //@ requires forall(s: nat, s < n ==> hits[s].length === n + 1)
-  //@ type s nat
-  //@ type e nat
-  // The holding rule finds a sentence in a comment exactly when some run of its lines reads as that sentence
-  //@ ensures \result <==> exists(j: nat, exists(k: nat, j < k && k <= n && hits[j][k]))
-  let found = false;
-  let s = 0;
-  while (s < n) {
-    //@ invariant s <= n
-    //@ invariant found <==> exists(j: nat, exists(k: nat, j < s && j < k && k <= n && hits[j][k]))
-    //@ decreases hits.length - s
-    let e = s + 1;
-    while (e <= n) {
-      //@ invariant s + 1 <= e && e <= n + 1
-      //@ invariant found <==> (exists(j: nat, exists(k: nat, j < s && j < k && k <= n && hits[j][k])) || exists(k: nat, s < k && k < e && hits[s][k]))
-      //@ decreases hits.length + 1 - e
-      if (hits[s]![e]) found = true;
-      e = e + 1;
-    }
-    s = s + 1;
-  }
-  return found;
 }
 
 /**
@@ -215,7 +174,7 @@ export function commentCut(trimmed: string, style: number, closer: string, space
   //@ ensures closer === "" && style === 1 && trimmed.slice(0, 3) === "//@" ==> \result.closer === "" && exists(s: nat, 3 <= s && s <= trimmed.length && forall(k: nat, 3 <= k && k < s ==> isSpaceIn(spaces, trimmed.slice(k, k + 1))) && (s === trimmed.length || !isSpaceIn(spaces, trimmed.slice(s, s + 1))) && (\result.comment <==> trimmed.slice(s, s + 8) === "contract" && (s + 8 === trimmed.length || !isWordChar(trimmed.slice(s + 8, s + 9)))) && (\result.comment ==> \result.start === s + 8 && \result.end === trimmed.length))
   // Outside a block comment, a line comment's text is what follows its slashes and the exclamation mark after them, if there is one
   //@ ensures closer === "" && style === 1 && trimmed.slice(0, 2) === "//" && trimmed.slice(0, 3) !== "//@" ==> \result.comment && \result.end === trimmed.length && \result.closer === "" && exists(s: nat, 2 <= s && s <= trimmed.length && forall(k: nat, k < s ==> trimmed.slice(k, k + 1) === "/") && (s === trimmed.length || trimmed.slice(s, s + 1) !== "/") && \result.start === (trimmed.slice(s, s + 1) === "!" ? s + 1 : s))
-  // Outside a block comment, a line that opens one reads from after its opening stars to its closer, or to the line's end, which leaves the block open
+  // Outside a block comment, a line opening one reads from after its stars to its closer, or to the line's end, leaving the block open
   //@ ensures closer === "" && style === 1 && trimmed.slice(0, 2) === "/*" ==> \result.comment && 2 <= \result.start && \result.start <= trimmed.length && forall(k: nat, 1 <= k && k < \result.start ==> trimmed.slice(k, k + 1) === "*") && (\result.start === trimmed.length || trimmed.slice(\result.start, \result.start + 1) !== "*") && (trimmed.slice(\result.start, trimmed.length).indexOf("*/") >= 0 ==> \result.end === \result.start + trimmed.slice(\result.start, trimmed.length).indexOf("*/") && \result.closer === "") && (trimmed.slice(\result.start, trimmed.length).indexOf("*/") < 0 ==> \result.end === trimmed.length && \result.closer === "*/")
   //@ ensures closer === "" && style === 2 && trimmed.slice(0, 2) === "(*" ==> \result.comment && 2 <= \result.start && \result.start <= trimmed.length && forall(k: nat, 1 <= k && k < \result.start ==> trimmed.slice(k, k + 1) === "*") && (\result.start === trimmed.length || trimmed.slice(\result.start, \result.start + 1) !== "*") && (trimmed.slice(\result.start, trimmed.length).indexOf("*)") >= 0 ==> \result.end === \result.start + trimmed.slice(\result.start, trimmed.length).indexOf("*)") && \result.closer === "") && (trimmed.slice(\result.start, trimmed.length).indexOf("*)") < 0 ==> \result.end === trimmed.length && \result.closer === "*)")
   // Outside a block comment, a TLA+ line comment's text is what follows its backslash and stars

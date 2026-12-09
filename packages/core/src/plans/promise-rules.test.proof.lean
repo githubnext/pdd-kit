@@ -5,92 +5,6 @@ set_option velvet.semantics.termination "total"
 /-! Each SPOT is proved from the contracts of `promise-rules.ts` alone: the test module sees each function only as
 its contract, so a SPOT that proves here holds of every implementation that meets the contract. -/
 
-prove_correct spotWrappedSentenceFirst by
-  velvet_vcgen [spotWrappedSentenceFirst]
-  unfold Pure.spotWrappedSentenceFirst
-  obtain ⟨⟨_, h0⟩, hc, hd⟩ := firstStarts_spec #[#[false, true, true], #[false, false, true]] 2
-    (by decide) (by intro s hs; rcases (show s = 0 ∨ s = 1 by omega) with rfl | rfl <;> decide)
-  generalize firstStarts #[#[false, true, true], #[false, false, true]] 2 = r at *
-  have d := hd 2 0 (by omega) (by omega) (by omega) (by decide)
-  have c := hc 2 (by omega) (by omega) d.1
-  omega
-
-prove_correct spotStackedSentences by
-  velvet_vcgen [spotStackedSentences]
-  unfold Pure.spotStackedSentences
-  obtain ⟨⟨_, h0⟩, hc, hd⟩ := firstStarts_spec #[#[false, true, false], #[false, false, true]] 2
-    (by decide) (by intro s hs; rcases (show s = 0 ∨ s = 1 by omega) with rfl | rfl <;> decide)
-  generalize firstStarts #[#[false, true, false], #[false, false, true]] 2 = r at *
-  have d1 := hd 1 0 (by omega) (by omega) (by omega) (by decide)
-  have d2 := hd 2 1 (by omega) (by omega) d1.1 (by decide)
-  have c2 := hc 2 (by omega) (by omega) d2.1
-  rcases (show r[2]! = 0 ∨ r[2]! = 1 by omega) with h | h
-  · have hf := c2.2.2.2
-    rw [h] at hf
-    exact absurd hf (by decide)
-  · exact h
-
-prove_correct spotWrappedFirstLineAlone by
-  velvet_vcgen [spotWrappedFirstLineAlone]
-  unfold Pure.spotWrappedFirstLineAlone
-  obtain ⟨_, hc, _⟩ := firstStarts_spec #[#[false, false, true], #[false, false, false]] 2
-    (by decide) (by intro s hs; rcases (show s = 0 ∨ s = 1 by omega) with rfl | rfl <;> decide)
-  generalize firstStarts #[#[false, false, true], #[false, false, false]] 2 = r at *
-  by_contra hne
-  have c := hc 1 (by omega) (by omega) hne
-  have h : r[1]! = 0 := by omega
-  have hf := c.2.2.2
-  rw [h] at hf
-  exact absurd hf (by decide)
-
-prove_correct spotWrappedWhole by
-  velvet_vcgen [spotWrappedWhole]
-  unfold Pure.spotWrappedWhole
-  obtain ⟨⟨_, h0⟩, hc, hd⟩ := firstStarts_spec #[#[false, false, true], #[false, false, false]] 2
-    (by decide) (by intro s hs; rcases (show s = 0 ∨ s = 1 by omega) with rfl | rfl <;> decide)
-  generalize firstStarts #[#[false, false, true], #[false, false, false]] 2 = r at *
-  have d := hd 2 0 (by omega) (by omega) (by omega) (by decide)
-  have c := hc 2 (by omega) (by omega) d.1
-  omega
-
-prove_correct spotUnreadLine by
-  velvet_vcgen [spotUnreadLine]
-  unfold Pure.spotUnreadLine
-  obtain ⟨_, hc, _⟩ := firstStarts_spec #[#[false, true, false], #[false, false, false]] 2
-    (by decide) (by intro s hs; rcases (show s = 0 ∨ s = 1 by omega) with rfl | rfl <;> decide)
-  generalize firstStarts #[#[false, true, false], #[false, false, false]] 2 = r at *
-  by_contra hne
-  have c := hc 2 (by omega) (by omega) hne
-  have hf := c.2.2.2
-  rcases (show r[2]! = 0 ∨ r[2]! = 1 by omega) with h | h
-  · rw [h] at hf
-    exact absurd hf (by decide)
-  · rw [h] at hf
-    exact absurd hf (by decide)
-
-prove_correct spotUnreachedStart by
-  velvet_vcgen [spotUnreachedStart]
-  unfold Pure.spotUnreachedStart
-  obtain ⟨_, hc, _⟩ := firstStarts_spec #[#[false, false, false], #[false, false, true]] 2
-    (by decide) (by intro s hs; rcases (show s = 0 ∨ s = 1 by omega) with rfl | rfl <;> decide)
-  generalize firstStarts #[#[false, false, false], #[false, false, true]] 2 = r at *
-  have h1 : r[1]! = -1 := by
-    by_contra hne
-    have c := hc 1 (by omega) (by omega) hne
-    have h : r[1]! = 0 := by omega
-    have hf := c.2.2.2
-    rw [h] at hf
-    exact absurd hf (by decide)
-  by_contra hne
-  have c := hc 2 (by omega) (by omega) hne
-  have hf := c.2.2.2
-  rcases (show r[2]! = 0 ∨ r[2]! = 1 by omega) with h | h
-  · rw [h] at hf
-    exact absurd hf (by decide)
-  · have hr := c.2.2.1
-    rw [h] at hr
-    exact hr h1
-
 prove_correct spotNearBoundShare by
   velvet_vcgen [spotNearBoundShare]
   unfold Pure.spotNearBoundShare
@@ -104,11 +18,71 @@ prove_correct spotNearBoundShare by
     exact absurd this (by decide)
   · exact h
 
-prove_correct spotNoLines by
-  velvet_vcgen [spotNoLines]
-  unfold Pure.spotNoLines
-  obtain ⟨⟨_, h0⟩, _, _⟩ := firstStarts_spec #[] 0 (by decide) (by intro s hs; omega)
-  exact h0
+prove_correct spotWrappedSentenceFirst by
+  velvet_vcgen [spotWrappedSentenceFirst]
+  unfold Pure.spotWrappedSentenceFirst
+  obtain ⟨hs1, h1⟩ := readFrom_spec #[0, -1, -1] 0 #[false, true, true] (by decide)
+  generalize readFrom #[0, -1, -1] 0 #[false, true, true] = r1 at *
+  have a0 := h1 0 (by decide)
+  have a1 := h1 1 (by decide)
+  have a2 := h1 2 (by decide)
+  simp (config := { decide := true }) at a0 a1 a2
+  obtain ⟨_, h2⟩ := readFrom_spec r1 1 #[false, false, true] (by simp [hs1])
+  rw [h2 2 (by simp [hs1])]
+  simp [a0, a1, a2]
+
+prove_correct spotStackedSentences by
+  velvet_vcgen [spotStackedSentences]
+  unfold Pure.spotStackedSentences
+  obtain ⟨hs1, h1⟩ := readFrom_spec #[0, -1, -1] 0 #[false, true, false] (by decide)
+  generalize readFrom #[0, -1, -1] 0 #[false, true, false] = r1 at *
+  have a0 := h1 0 (by decide)
+  have a1 := h1 1 (by decide)
+  have a2 := h1 2 (by decide)
+  simp (config := { decide := true }) at a0 a1 a2
+  obtain ⟨_, h2⟩ := readFrom_spec r1 1 #[false, false, true] (by simp [hs1])
+  rw [h2 2 (by simp [hs1])]
+  simp [a0, a1, a2]
+
+prove_correct spotWrappedFirstLineAlone by
+  velvet_vcgen [spotWrappedFirstLineAlone]
+  unfold Pure.spotWrappedFirstLineAlone
+  obtain ⟨_, h1⟩ := readFrom_spec #[0, -1, -1] 0 #[false, false, true] (by decide)
+  rw [h1 1 (by decide)]
+  decide
+
+prove_correct spotWrappedWhole by
+  velvet_vcgen [spotWrappedWhole]
+  unfold Pure.spotWrappedWhole
+  obtain ⟨_, h1⟩ := readFrom_spec #[0, -1, -1] 0 #[false, false, true] (by decide)
+  rw [h1 2 (by decide)]
+  decide
+
+prove_correct spotUnreadLine by
+  velvet_vcgen [spotUnreadLine]
+  unfold Pure.spotUnreadLine
+  obtain ⟨hs1, h1⟩ := readFrom_spec #[0, -1, -1] 0 #[false, true, false] (by decide)
+  generalize readFrom #[0, -1, -1] 0 #[false, true, false] = r1 at *
+  have a0 := h1 0 (by decide)
+  have a1 := h1 1 (by decide)
+  have a2 := h1 2 (by decide)
+  simp (config := { decide := true }) at a0 a1 a2
+  obtain ⟨_, h2⟩ := readFrom_spec r1 1 #[false, false, false] (by simp [hs1])
+  rw [h2 2 (by simp [hs1])]
+  simp [a0, a1, a2]
+
+prove_correct spotUnreachedStart by
+  velvet_vcgen [spotUnreachedStart]
+  unfold Pure.spotUnreachedStart
+  obtain ⟨hs1, h1⟩ := readFrom_spec #[0, -1, -1] 0 #[false, false, false] (by decide)
+  generalize readFrom #[0, -1, -1] 0 #[false, false, false] = r1 at *
+  have a0 := h1 0 (by decide)
+  have a1 := h1 1 (by decide)
+  have a2 := h1 2 (by decide)
+  simp (config := { decide := true }) at a0 a1 a2
+  obtain ⟨_, h2⟩ := readFrom_spec r1 1 #[false, false, true] (by simp [hs1])
+  rw [h2 2 (by simp [hs1])]
+  simp [a0, a1, a2]
 
 prove_correct spotStackedCuts by
   velvet_vcgen [spotStackedCuts]
@@ -148,31 +122,6 @@ prove_correct spotStackedCuts by
   · exact h0
   · exact hc1
   · exact hc2
-
-prove_correct spotHeldBySecondLine by
-  velvet_vcgen [spotHeldBySecondLine]
-  unfold Pure.spotHeldBySecondLine
-  exact (anyRun_spec #[#[false, false, false], #[false, false, true]] 2 (by decide)
-    (by intro s hs; rcases (show s = 0 ∨ s = 1 by omega) with rfl | rfl <;> decide)).mpr
-    ⟨1, 2, by omega, by omega, by decide⟩
-
-prove_correct spotHeldByNoRun by
-  velvet_vcgen [spotHeldByNoRun]
-  unfold Pure.spotHeldByNoRun
-  rw [Bool.eq_false_iff]
-  intro h
-  obtain ⟨j, k, hjk, hkn, hit⟩ := (anyRun_spec #[#[false, false, false], #[false, false, false]] 2 (by decide)
-    (by intro s hs; rcases (show s = 0 ∨ s = 1 by omega) with rfl | rfl <;> decide)).mp h
-  rcases (show (j = 0 ∧ k = 1) ∨ (j = 0 ∧ k = 2) ∨ (j = 1 ∧ k = 2) by omega) with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-  all_goals exact absurd hit (by decide)
-
-prove_correct spotHeldByNoLines by
-  velvet_vcgen [spotHeldByNoLines]
-  unfold Pure.spotHeldByNoLines
-  rw [Bool.eq_false_iff]
-  intro h
-  obtain ⟨j, k, hjk, hkn, _⟩ := (anyRun_spec #[] 0 (by decide) (by intro s hs; omega)).mp h
-  omega
 
 prove_correct spotNoLinesCuts by
   velvet_vcgen [spotNoLinesCuts]

@@ -11,14 +11,11 @@ structure Cut where
   closer : String
 deriving Repr, Inhabited, DecidableEq
 
-opaque firstStarts (fits : Array (Array Bool)) (n : Int) : Array Int
-@[grind] axiom firstStarts_spec (fits : Array (Array Bool)) (n : Int) : (n ≥ 0 ∧ fits.size = n) → (∀ s : Nat, s < n → (fits[s]!).size = n + 1) → ((firstStarts fits n).size = n + 1 ∧ (firstStarts fits n)[0]! = 0) ∧ (∀ k : Nat, 0 < k → k ≤ n → (firstStarts fits n)[k]! ≠ -1 → 0 ≤ (firstStarts fits n)[k]! ∧ (firstStarts fits n)[k]! < k ∧ (firstStarts fits n)[((firstStarts fits n)[k]!).toNat]! ≠ -1 ∧ fits[((firstStarts fits n)[k]!).toNat]![k]!) ∧ (∀ k : Nat, ∀ j : Nat, j < k → k ≤ n → (firstStarts fits n)[j]! ≠ -1 → fits[j]![k]! → (firstStarts fits n)[k]! ≠ -1 ∧ (firstStarts fits n)[k]! ≤ j)
+opaque readFrom («from» : Array Int) (s : Int) (row : Array Bool) : Array Int
+@[grind] axiom readFrom_spec («from» : Array Int) (s : Int) (row : Array Bool) : (0 ≤ s ∧ s < «from».size ∧ row.size = «from».size) → ((readFrom «from» s row).size = «from».size ∧ (∀ k : Nat, k < «from».size → (readFrom «from» s row)[k]! = (if «from»[k]! = -1 ∧ «from»[s.toNat]! ≠ -1 ∧ s < k ∧ row[k]! then s else «from»[k]!)))
 
 opaque cutsOf («from» : Array Int) (n : Int) : Array Int
 @[grind] axiom cutsOf_spec («from» : Array Int) (n : Int) : (n ≥ 0 ∧ «from».size = n + 1 ∧ «from»[0]! = 0 ∧ «from»[n.toNat]! ≠ -1) → (∀ k : Nat, 0 < k → k ≤ n → «from»[k]! ≠ -1 → 0 ≤ «from»[k]! ∧ «from»[k]! < k ∧ «from»[(«from»[k]!).toNat]! ≠ -1) → ((cutsOf «from» n).size ≥ 1 ∧ (cutsOf «from» n)[0]! = n ∧ (cutsOf «from» n)[(cutsOf «from» n).size - 1]! = 0 ∧ (∀ i : Nat, i + 1 < (cutsOf «from» n).size → (cutsOf «from» n)[i + 1]! = «from»[((cutsOf «from» n)[i]!).toNat]! ∧ (cutsOf «from» n)[i + 1]! < (cutsOf «from» n)[i]!))
-
-opaque anyRun (hits : Array (Array Bool)) (n : Int) : Bool
-@[grind] axiom anyRun_spec (hits : Array (Array Bool)) (n : Int) : (n ≥ 0 ∧ hits.size = n) → (∀ s : Nat, s < n → (hits[s]!).size = n + 1) → (anyRun hits n ↔ (∃ j : Nat, ∃ k : Nat, j < k ∧ k ≤ n ∧ hits[j]![k]!))
 
 opaque bestIndex (shared : Array Int) (pool : Array Int) : Int
 @[grind] axiom bestIndex_spec (shared : Array Int) (pool : Array Int) : (shared.size = pool.size) → (∀ i : Nat, i < pool.size → pool[i]! ≥ 1 ∧ shared[i]! ≥ 0) → ((shared.size = 0 → bestIndex shared pool = -1) ∧ (shared.size > 0 → 0 ≤ bestIndex shared pool ∧ bestIndex shared pool < shared.size ∧ (∀ j : Nat, j < shared.size → shared[j]! * pool[(bestIndex shared pool).toNat]! ≤ shared[(bestIndex shared pool).toNat]! * pool[j]!) ∧ (∀ j : Nat, j < bestIndex shared pool → shared[j]! * pool[(bestIndex shared pool).toNat]! < shared[(bestIndex shared pool).toNat]! * pool[j]!)))
@@ -35,37 +32,25 @@ opaque commentCut (trimmed : String) (style : Int) (closer : String) (spaces : S
 namespace Pure
 
 def spotWrappedSentenceFirst  : Int :=
-  (firstStarts #[#[false, true, true], #[false, false, true]] 2)[2]!
+  (readFrom (readFrom #[0, -1, -1] 0 #[false, true, true]) 1 #[false, false, true])[2]!
 
 def spotStackedSentences  : Int :=
-  (firstStarts #[#[false, true, false], #[false, false, true]] 2)[2]!
+  (readFrom (readFrom #[0, -1, -1] 0 #[false, true, false]) 1 #[false, false, true])[2]!
 
 def spotWrappedFirstLineAlone  : Int :=
-  (firstStarts #[#[false, false, true], #[false, false, false]] 2)[1]!
+  (readFrom #[0, -1, -1] 0 #[false, false, true])[1]!
 
 def spotWrappedWhole  : Int :=
-  (firstStarts #[#[false, false, true], #[false, false, false]] 2)[2]!
+  (readFrom #[0, -1, -1] 0 #[false, false, true])[2]!
 
 def spotUnreadLine  : Int :=
-  (firstStarts #[#[false, true, false], #[false, false, false]] 2)[2]!
+  (readFrom (readFrom #[0, -1, -1] 0 #[false, true, false]) 1 #[false, false, false])[2]!
 
 def spotUnreachedStart  : Int :=
-  (firstStarts #[#[false, false, false], #[false, false, true]] 2)[2]!
-
-def spotNoLines  : Int :=
-  (firstStarts #[] 0)[0]!
+  (readFrom (readFrom #[0, -1, -1] 0 #[false, false, false]) 1 #[false, false, true])[2]!
 
 def spotStackedCuts  : Array Int :=
   cutsOf #[0, 0, 1] 2
-
-def spotHeldBySecondLine  : Bool :=
-  anyRun #[#[false, false, false], #[false, false, true]] 2
-
-def spotHeldByNoRun  : Bool :=
-  anyRun #[#[false, false, false], #[false, false, false]] 2
-
-def spotHeldByNoLines  : Bool :=
-  anyRun #[] 0
 
 def spotNoLinesCuts  : Array Int :=
   cutsOf #[0] 0

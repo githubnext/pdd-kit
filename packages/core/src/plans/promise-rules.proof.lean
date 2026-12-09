@@ -6,82 +6,20 @@ open PromiseRules
 set_option velvet.semantics.termination "total"
 set_option maxHeartbeats 1000000
 
-prove_correct firstStarts by
-  velvet_vcgen [firstStarts] with (expose_names)
-  all_goals (try simp only [natCast_eq_cast] at *)
+prove_correct readFrom by
+  velvet_vcgen [readFrom] with (expose_names)
   all_goals (try first | assumption | omega | (simp; done))
-  case ensures_3 =>
-    intro k hk hkn hne
-    have hke : k < e := by omega
-    exact invariant_5 k hk hke hne
-  case ensures_4 =>
-    intro k j hjk hkn hj hf
-    have hke : k < e := by omega
-    exact invariant_6 k j hjk hke hj hf
-  case termination =>
-    have h1 : (e : ℤ) ≤ n := h_loop
-    have h2 : (fits.size : ℤ) = n := require_2
-    have h3 : e < fits.size + 1 := by omega
-    exact Nat.sub_lt_sub_left h3 (Nat.lt_succ_self e)
-  case invariant_2 =>
-    have h1 : (e : ℤ) ≤ n := h_loop
-    have h3 : ((e + 1 : ℕ) : ℤ) ≤ n + 1 := by omega
-    exact h3
-  case invariant_3 => simp [invariant_3]
-  case invariant_4 => rw [push_get_lt _ _ 0 (by omega)]; exact invariant_4
-  case invariant_5 =>
-    intro k hk hke hne
-    have hs : s = e := by omega
-    by_cases hk' : k < e
-    · have hget : («from».push first)[k]! = «from»[k]! := push_get_lt _ _ k (by omega)
-      rw [hget] at hne ⊢
-      obtain ⟨h1, h2, h3, h4⟩ := invariant_5 k hk hk' hne
-      have hidx : («from»[k]!).toNat < «from».size := by omega
-      rw [push_get_lt _ _ _ hidx]
-      exact ⟨h1, h2, h3, h4⟩
-    · have hke' : k = «from».size := by omega
-      rw [push_get_eq _ _ k hke'] at hne ⊢
-      obtain ⟨h1, h2, h3, h4, _⟩ := invariant_9 hne
-      have hidx : first.toNat < «from».size := by omega
-      rw [push_get_lt _ _ _ hidx]
-      have hk_e : k = e := by omega
-      rw [hk_e]
-      exact ⟨h1, by omega, h3, h4⟩
-  case invariant_6 =>
-    intro k j hjk hke hj hf
-    have hs : s = e := by omega
-    rw [push_get_lt _ _ j (by omega)] at hj
-    by_cases hk' : k < e
+  case ensures_2 => intro k hk; exact invariant_3 k (by omega)
+  case invariant_2 => simp [invariant_2]
+  case invariant_3 =>
+    intro k hk
+    by_cases hlt : k < e
     · rw [push_get_lt _ _ k (by omega)]
-      exact invariant_6 k j hjk hk' hj hf
-    · have hk_e : k = e := by omega
-      rw [hk_e] at hf
+      exact invariant_3 k hlt
+    · have hke : k = e := by omega
+      subst hke
       rw [push_get_eq _ _ k (by omega)]
-      by_cases hf1 : first = -1
-      · exact absurd ⟨hj, hf⟩ (invariant_8 hf1 j (by omega))
-      · obtain ⟨_, _, _, _, h5⟩ := invariant_9 hf1
-        refine ⟨hf1, ?_⟩
-        by_contra hlt
-        exact h5 j (by omega) ⟨hj, hf⟩
-  case invariant_9 =>
-    intro _
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at if_cond
-    obtain ⟨⟨hf1, hs1⟩, hs2⟩ := if_cond
-    refine ⟨by omega, by omega, by simpa using hs1, by simpa using hs2, ?_⟩
-    intro j hj
-    exact invariant_8 hf1 j (by omega)
-  case invariant_8 =>
-    intro hf1 j hj
-    by_cases hjs : j < s
-    · exact invariant_8 hf1 j hjs
-    · have hj' : j = s := by omega
-      rw [hj']
-      intro ⟨h1, h2⟩
-      exact if_cond (by simp [hf1, h1, h2])
-  case invariant_9 =>
-    intro hf1
-    obtain ⟨h1, h2, h3, h4, h5⟩ := invariant_9 hf1
-    exact ⟨h1, by omega, h3, h4, h5⟩
+      simp only [Bool.and_eq_true, decide_eq_true_eq, and_assoc]
 
 prove_correct cutsOf by
   velvet_vcgen [cutsOf] with (expose_names)
@@ -127,78 +65,6 @@ prove_correct cutsOf by
       rw [hlast]
       have := hr.2.1
       exact ⟨rfl, by omega⟩
-
-prove_correct anyRun by
-  velvet_vcgen [anyRun] with (expose_names)
-  all_goals (try simp only [natCast_eq_cast] at *)
-  all_goals (try first | assumption | omega | (simp; done))
-  case ensures_1 =>
-    have h1 : (s : ℤ) ≤ n := invariant_1
-    have h2 : ¬ (s : ℤ) < n := h_done_with
-    rw [invariant_2]
-    constructor
-    · rintro ⟨j, k, _, hjk, hk, h⟩; exact ⟨j, k, hjk, hk, h⟩
-    · rintro ⟨j, k, hjk, hk, h⟩
-      have hk' : (k : ℤ) ≤ n := hk
-      exact ⟨j, k, by omega, hjk, hk, h⟩
-  case invariant_5 =>
-    rw [invariant_2]
-    constructor
-    · intro h; exact Or.inl h
-    · rintro (h | ⟨k, h1, h2, _⟩)
-      · exact h
-      · exfalso; omega
-  case termination =>
-    have h1 : (s : ℤ) < n := h_loop
-    have h2 : (hits.size : ℤ) = n := require_2
-    exact Nat.sub_lt_sub_left (by omega) (Nat.lt_succ_self s)
-  case invariant_2 =>
-    have h1 : (e : ℤ) ≤ n + 1 := invariant_4
-    have h2 : ¬ (e : ℤ) ≤ n := h_done_with
-    rw [invariant_5]
-    constructor
-    · rintro (⟨j, k, hj, hjk, hk, h⟩ | ⟨k, hsk, hke, h⟩)
-      · exact ⟨j, k, by omega, hjk, hk, h⟩
-      · exact ⟨s, k, by omega, hsk, by omega, h⟩
-    · rintro ⟨j, k, hj, hjk, hk, h⟩
-      have hk' : (k : ℤ) ≤ n := hk
-      by_cases hjs : j < s
-      · exact Or.inl ⟨j, k, hjs, hjk, hk, h⟩
-      · have hjs' : j = s := by omega
-        rw [hjs'] at hjk h
-        exact Or.inr ⟨k, hjk, by omega, h⟩
-  case termination =>
-    have h1 : (e : ℤ) ≤ n := h_loop_1
-    have h2 : (hits.size : ℤ) = n := require_2
-    exact Nat.sub_lt_sub_left (by omega) (Nat.lt_succ_self e)
-  case invariant_4 =>
-    have h1 : (e : ℤ) ≤ n := h_loop_1
-    have h3 : ((e + 1 : ℕ) : ℤ) ≤ n + 1 := by omega
-    exact h3
-  case invariant_5 =>
-    simp only [true_iff]
-    exact Or.inr ⟨e, by omega, Nat.lt_succ_self e, if_cond⟩
-  case termination =>
-    have h1 : (e : ℤ) ≤ n := h_loop_1
-    have h2 : (hits.size : ℤ) = n := require_2
-    exact Nat.sub_lt_sub_left (by omega) (Nat.lt_succ_self e)
-  case invariant_4 =>
-    have h1 : (e : ℤ) ≤ n := h_loop_1
-    have h3 : ((e + 1 : ℕ) : ℤ) ≤ n + 1 := by omega
-    exact h3
-  case invariant_5 =>
-    rw [invariant_5]
-    constructor
-    · rintro (h | ⟨k, h1, h2, h3⟩)
-      · exact Or.inl h
-      · exact Or.inr ⟨k, h1, by omega, h3⟩
-    · rintro (h | ⟨k, h1, h2, h3⟩)
-      · exact Or.inl h
-      · by_cases hke : k < e
-        · exact Or.inr ⟨k, h1, hke, h3⟩
-        · have hke' : k = e := by omega
-          rw [hke'] at h3
-          exact absurd h3 if_cond
 
 prove_correct bestIndex by
   velvet_vcgen [bestIndex] with (expose_names)

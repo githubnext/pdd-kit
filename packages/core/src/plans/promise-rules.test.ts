@@ -1,68 +1,62 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { anyRun, bestIndex, commentCut, cutsOf, firstStarts, isSpaceIn, isWordChar, type Cut } from "./promise-rules.ts";
+import { bestIndex, commentCut, cutsOf, isSpaceIn, isWordChar, readFrom, type Cut } from "./promise-rules.ts";
 
 // pdd_spot: two lines that read as one sentence together are read as that one sentence, though each reads as a sentence on its own.
 //@ ensures \result === 0
 export function spotWrappedSentenceFirst(): number {
-  return firstStarts([[false, true, true], [false, false, true]], 2)[2]!;
+  return readFrom(readFrom([0, -1, -1], 0, [false, true, true]), 1, [false, false, true])[2]!;
 }
 
 // pdd_refute: wrapped_sentence_split
 //@ skip
 //@ ensures \result === 1
 export function refuteWrappedSentenceSplit(): number {
-  return firstStarts([[false, true, true], [false, false, true]], 2)[2]!;
+  return readFrom(readFrom([0, -1, -1], 0, [false, true, true]), 1, [false, false, true])[2]!;
 }
 
 // pdd_spot: two stacked sentences are read as two, the second starting at the second line.
 //@ ensures \result === 1
 export function spotStackedSentences(): number {
-  return firstStarts([[false, true, false], [false, false, true]], 2)[2]!;
+  return readFrom(readFrom([0, -1, -1], 0, [false, true, false]), 1, [false, false, true])[2]!;
 }
 
 // pdd_spot: a sentence wrapped over two lines reads only as a whole: its first line alone reaches nothing.
 //@ ensures \result === -1
 export function spotWrappedFirstLineAlone(): number {
-  return firstStarts([[false, false, true], [false, false, false]], 2)[1]!;
+  return readFrom([0, -1, -1], 0, [false, false, true])[1]!;
 }
 
 // pdd_spot: and the two lines together reach the end.
 //@ ensures \result === 0
 export function spotWrappedWhole(): number {
-  return firstStarts([[false, false, true], [false, false, false]], 2)[2]!;
+  return readFrom([0, -1, -1], 0, [false, false, true])[2]!;
 }
 
 // pdd_spot: a line no sentence covers leaves the end unreached.
 //@ ensures \result === -1
 export function spotUnreadLine(): number {
-  return firstStarts([[false, true, false], [false, false, false]], 2)[2]!;
+  return readFrom(readFrom([0, -1, -1], 0, [false, true, false]), 1, [false, false, false])[2]!;
 }
 
 // pdd_refute: unread_line_reached
 //@ skip
 //@ ensures \result !== -1
 export function refuteUnreadLineReached(): number {
-  return firstStarts([[false, true, false], [false, false, false]], 2)[2]!;
+  return readFrom(readFrom([0, -1, -1], 0, [false, true, false]), 1, [false, false, false])[2]!;
 }
 
-// pdd_spot: a run the table allows from a line no reading reaches leaves its end unreached.
+// pdd_spot: an allowed run from a line no reading reaches leaves its end unreached.
 //@ ensures \result === -1
 export function spotUnreachedStart(): number {
-  return firstStarts([[false, false, false], [false, false, true]], 2)[2]!;
+  return readFrom(readFrom([0, -1, -1], 0, [false, false, false]), 1, [false, false, true])[2]!;
 }
 
 // pdd_refute: unreached_start_read
 //@ skip
 //@ ensures \result !== -1
 export function refuteUnreachedStartRead(): number {
-  return firstStarts([[false, false, false], [false, false, true]], 2)[2]!;
-}
-
-// pdd_spot: no lines are read as no sentences at all.
-//@ ensures \result === 0
-export function spotNoLines(): number {
-  return firstStarts([], 0)[0]!;
+  return readFrom(readFrom([0, -1, -1], 0, [false, false, false]), 1, [false, false, true])[2]!;
 }
 
 // pdd_spot: two stacked sentences are cut at the end, at the second line and at the start.
@@ -76,31 +70,6 @@ export function spotStackedCuts(): number[] {
 //@ ensures \result.length === 2
 export function refuteStackedCutsMerged(): number[] {
   return cutsOf([0, 0, 1], 2);
-}
-
-// pdd_spot: a sentence the second line holds alone is found.
-//@ ensures \result === true
-export function spotHeldBySecondLine(): boolean {
-  return anyRun([[false, false, false], [false, false, true]], 2);
-}
-
-// pdd_spot: a sentence no run of lines holds isn't found.
-//@ ensures \result === false
-export function spotHeldByNoRun(): boolean {
-  return anyRun([[false, false, false], [false, false, false]], 2);
-}
-
-// pdd_refute: held_by_no_run_found
-//@ skip
-//@ ensures \result === true
-export function refuteHeldByNoRunFound(): boolean {
-  return anyRun([[false, false, false], [false, false, false]], 2);
-}
-
-// pdd_spot: a comment with no lines holds no sentence.
-//@ ensures \result === false
-export function spotHeldByNoLines(): boolean {
-  return anyRun([], 0);
 }
 
 // pdd_spot: no lines are cut only at the start.
@@ -128,7 +97,7 @@ export function spotLargerShare(): number {
   return bestIndex([1, 3], [4, 4]);
 }
 
-// pdd_spot: shares of words a 2^26 count apart are ordered exactly: 67108862 of 67108863 beats 67108861 of 67108862.
+// pdd_spot: neighboring shares of words near 2^26 are ordered exactly: 67108862 of 67108863 beats 67108861 of 67108862.
 //@ ensures \result === 1
 export function spotNearBoundShare(): number {
   return bestIndex([67108861, 67108862], [67108862, 67108863]);
@@ -265,11 +234,7 @@ test("spotWrappedFirstLineAlone", () => assert.equal(spotWrappedFirstLineAlone()
 test("spotWrappedWhole", () => assert.equal(spotWrappedWhole(), 0));
 test("spotUnreadLine", () => assert.equal(spotUnreadLine(), -1));
 test("spotUnreachedStart", () => assert.equal(spotUnreachedStart(), -1));
-test("spotNoLines", () => assert.equal(spotNoLines(), 0));
 test("spotStackedCuts", () => assert.deepEqual(spotStackedCuts(), [2, 1, 0]));
-test("spotHeldBySecondLine", () => assert.equal(spotHeldBySecondLine(), true));
-test("spotHeldByNoRun", () => assert.equal(spotHeldByNoRun(), false));
-test("spotHeldByNoLines", () => assert.equal(spotHeldByNoLines(), false));
 test("spotNoLinesCuts", () => assert.deepEqual(spotNoLinesCuts(), [0]));
 test("spotTabIsSpace", () => assert.equal(spotTabIsSpace(), true));
 test("spotUnderscoreInWord", () => assert.equal(spotUnderscoreInWord(), true));
