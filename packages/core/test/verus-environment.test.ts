@@ -63,7 +63,8 @@ async function withEnv<T>(env: Record<string, string | undefined>, body: () => P
   }
 }
 
-const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8" });
+/** git in `cwd`, as a machine with no settings of its own runs it: a Windows one's core.autocrlf would check the host's files out with CRLF. */
+const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", ...args], { cwd, encoding: "utf8" });
 
 /** A host project with a Cargo workspace at its root, committed, and a linked worktree of it. */
 function hostWithWorktree(root: string) {
