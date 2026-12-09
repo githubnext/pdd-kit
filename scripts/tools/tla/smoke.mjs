@@ -19,7 +19,7 @@ const installer = join(root, "packages/core/scripts/artifact-install.mjs");
 const windows = process.platform === "win32";
 const timeout = 15 * 60_000;
 
-const home = mkdtempSync(join(tmpdir(), "pdd-kit-tla-smoke-"));
+const home = realpathSync.native(mkdtempSync(join(tmpdir(), "pdd-kit-tla-smoke-")));
 const tools = join(home, ".pdd-kit", "tools");
 const results = [];
 let failed = false;
@@ -49,6 +49,8 @@ const run = (argv, options) => {
 function install(file, tool, version) {
   const zip = resolve(dist, file);
   const folder = join(tools, tool, version);
+  // The installer makes only the tool's own folder, as the core does after making its parent.
+  mkdirSync(join(tools, tool), { recursive: true });
   const sha256 = createHash("sha256").update(readFileSync(zip)).digest("hex");
   const result = run([process.execPath, installer, pathToFileURL(zip).href, sha256, ".", folder], {});
   check(`install ${file}`, result.status === 0 && existsSync(folder), result.status === 0 ? `sha256 ${sha256}` : result.output.trim() || String(result.error));

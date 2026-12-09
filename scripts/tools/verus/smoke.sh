@@ -20,7 +20,7 @@ root="${ROOT:-$(git -C "$here" rev-parse --show-toplevel)}"
 ZIPS="${ZIPS:-${DIST:-}}"
 : "${ZIPS:?set ZIPS to the folder holding the packed zips}"
 ZIPS="$(cd "$ZIPS" && pwd)"
-work="$(mktemp -d)"
+work="$(cd "$(mktemp -d)" && pwd -P)"
 trap 'rm -rf "$work"' EXIT
 
 case "${HOST_PLATFORM:-$PLATFORM}" in
@@ -44,6 +44,7 @@ mkdir -p "$work/home" "$tools"
 install() {
   local tool="$1" version="$2" zip="$ZIPS/$1-$2-$PLATFORM.zip"
   [ -f "$zip" ] || fail "there is no $zip"
+  mkdir -p "$tools/$tool"
   node "$(native "$root/packages/core/scripts/artifact-install.mjs")" "file:///$(native "$zip" | sed 's|^/||')" "$(sha256 "$zip")" . "$(native "$tools/$tool/$version")"
 }
 install verus "$verus_version"
