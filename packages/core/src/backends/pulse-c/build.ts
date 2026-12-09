@@ -5,7 +5,8 @@
  * preprocessor and compiler, and `nm` on what it compiles. Both read a compilation database the way PAL does, the
  * nearest `compile_commands.json` or `compile_flags.txt` above the file (clang's `autoDetectFromSource`); without one,
  * the build is `$CC` (else `cc`) with `$CPPFLAGS`, `$CFLAGS` and PAL's own `-I` folders. It imports only Node's own
- * modules, since the committed trust gate carries it.
+ * modules, the nm reader and program-launch.ts (whose own import is path-program.ts), since the committed trust gate
+ * carries it.
  */
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -14,6 +15,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
+import { childEnv, launchFile, notOnPath } from "../../program-launch.ts";
 import { coffSymbols, machOSymbols, objectFormat, posixSymbols, probePrefix, type ObjectSymbol } from "../../readers/nm.ts";
 
 /** The file PAL's command line is kept in, beside the modules PAL wrote: one argument a line, PAL's own path first, then every argument before `--outdir`. */
@@ -24,7 +26,10 @@ export type Ran = { code: number | null; stdout: string; stderr: string };
 /** Runs `argv` in `cwd` with `env`, giving back its exit code and output. */
 export function runCommand(argv: readonly string[], cwd: string, env: NodeJS.ProcessEnv = process.env): Promise<Ran> {
   return new Promise(done => {
-    const child = spawn(argv[0]!, argv.slice(1), { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+    const childEnvironment = childEnv(env);
+    const file = launchFile(argv[0]!, childEnvironment);
+    if (file === undefined) return done({ code: null, stdout: "", stderr: notOnPath(argv[0]!) });
+    const child = spawn(file, argv.slice(1), { cwd, env: childEnvironment, stdio: ["ignore", "pipe", "pipe"] });
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
     child.stdout.on("data", chunk => stdout.push(chunk));
@@ -95,8 +100,12 @@ function shellWords(command: string): string[] {
   return words;
 }
 
-/** A compile command for one file from a compilation database: the folder it runs in, the compiler, and its flags with the file, `-c` and `-o` taken out. */
-export type DatabaseCommand = { database: string; directory: string; compiler: string | undefined; flags: string[] };
+/**
+ * A compile command for one file from a compilation database: the folder it runs in, the compiler, and its flags with the
+ * file, `-c` and `-o` taken out. `named` is how a compile_commands.json command's arguments spell the file, as written:
+ * clang names the file it compiles as those arguments do, never as the entry's "file".
+ */
+export type DatabaseCommand = { database: string; directory: string; compiler: string | undefined; flags: string[]; named?: string[] };
 
 /**
  * The command the nearest compilation database above `file` gives it, as clang's `autoDetectFromSource`, which PAL
@@ -117,7 +126,8 @@ export async function databaseCommand(file: string): Promise<DatabaseCommand | u
       const entry = mine[0]!;
       const argv = Array.isArray(entry.arguments) ? entry.arguments : shellWords(entry.command ?? "");
       const directory = resolve(dir, entry.directory ?? ".");
-      return { database: json, directory, compiler: argv[0], flags: withoutOutput(argv.slice(1), file, directory) };
+      const named = argv.slice(1).filter((word, at, words) => words[at - 1] !== "-o" && !word.startsWith("-") && resolve(directory, word) === file);
+      return { database: json, directory, compiler: argv[0], flags: withoutOutput(argv.slice(1), file, directory), named };
     }
     const flags = join(dir, "compile_flags.txt");
     if (existsSync(flags)) return { database: flags, directory: dir, compiler: undefined, flags: (await readFile(flags, "utf8")).split(/\r?\n/).filter(Boolean) };
