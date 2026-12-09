@@ -125,8 +125,8 @@ method sampledIndices (order : Array Int) (max : Int) returns (res : Array Int)
       invariant invariant_6: (∀ k : Nat, k < picked.size → 0 ≤ picked[k]! ∧ picked[k]! < i : Prop)
       invariant invariant_7: (∀ a : Nat, ∀ b : Nat, a < b → b < picked.size → picked[a]! < picked[b]! : Prop)
       invariant invariant_8: (order.size ≤ max → ∀ p : Nat, p < i → picked.contains p : Prop)
-      invariant invariant_9: (order.size > max → ∀ k : Nat, k < picked.size → ∃ j : Nat, j < order.size ∧ j < max ∧ order[j]! = picked[k]! : Prop)
-      invariant invariant_10: (order.size > max → ∀ j : Nat, j < order.size → j < max → 0 ≤ order[j]! → order[j]! < i → picked.contains order[j]! : Prop)
+      invariant invariant_9: (order.size > max → ∀ k : Nat, k < picked.size → ∃ q : Nat, q < order.size ∧ q < max ∧ order[q]! = picked[k]! : Prop)
+      invariant invariant_10: (order.size > max → ∀ q : Nat, q < order.size → q < max → 0 ≤ order[q]! → order[q]! < i → picked.contains order[q]! : Prop)
       decreasing order.size - i
     do
       if order.size ≤ max || head.contains i then

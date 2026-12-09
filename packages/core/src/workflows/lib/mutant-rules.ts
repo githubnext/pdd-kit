@@ -135,8 +135,8 @@ export function sampledIndices(order: number[], max: number): number[] {
     //@ invariant forall(k: nat, k < picked.length ==> 0 <= picked[k] && picked[k] < i)
     //@ invariant forall(a: nat, forall(b: nat, a < b && b < picked.length ==> picked[a] < picked[b]))
     //@ invariant order.length <= max ==> forall(p: nat, p < i ==> p in picked)
-    //@ invariant order.length > max ==> forall(k: nat, k < picked.length ==> exists(j: nat, j < order.length && j < max && order[j] === picked[k]))
-    //@ invariant order.length > max ==> forall(j: nat, j < order.length && j < max && 0 <= order[j] && order[j] < i ==> order[j] in picked)
+    //@ invariant order.length > max ==> forall(k: nat, k < picked.length ==> exists(q: nat, q < order.length && q < max && order[q] === picked[k]))
+    //@ invariant order.length > max ==> forall(q: nat, q < order.length && q < max && 0 <= order[q] && order[q] < i ==> order[q] in picked)
     //@ decreases order.length - i
     if (order.length <= max || head.includes(i)) picked.push(i);
   }
