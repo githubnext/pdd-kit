@@ -642,6 +642,39 @@ test("on Windows, an install that finds a job recorded that some process still h
     assert.equal(await readFile(record, "utf8"), "");
 });
 
+test("a tool that builds in place, whose install record can't be looked up, is never taken as ready: only a record that isn't there lets a folder no install touched be used", { skip: process.platform === "win32" ? "Windows says a path through a file isn't there" : false }, async t => {
+    const tools = await online(t);
+    const counter = join(tools, "installs");
+    // A built widget in its folder, and a file where PDD Kit's records of its installs would be: the record's lookup fails, not with ENOENT.
+    await mkdir(join(tools, "widget", "1.2.3", "bin"), { recursive: true });
+    await writeFile(join(tools, "widget", "1.2.3", "bin", "tool"), "1.2.3\n");
+    await mkdir(join(tools, ".pdd-kit"), { recursive: true });
+    await writeFile(join(tools, ".pdd-kit", "widget"), "");
+    await assert.rejects(pinnedToolHome(widget(tools, counter, false, "now"), signal()), /ENOTDIR|EEXIST/);
+    assert.equal(await lines(counter), 0, "and nothing was installed");
+});
+
+test("on Windows, an install that can't read the record of an earlier install's job, or finds what no install writes there, stops before it runs anything", { skip: process.platform === "win32" ? false : "the job record is Windows'" }, async t => {
+    const tools = await online(t);
+    const counter = join(tools, "installs");
+    const record = join(tools, ".pdd-kit", "widget", "1.2.3.job");
+    await mkdir(record, { recursive: true });
+    for (const kind of ["a folder", "text"]) {
+        if (kind === "text") {
+            await rm(record, { recursive: true });
+            await writeFile(record, "not a record\n");
+        }
+        await assert.rejects(pinnedToolHome(widget(tools, counter, false, "now"), signal()), (error: unknown) => {
+            assert.ok(error instanceof ToolInstallStop, kind);
+            assert.match(error.message, /^widget 1\.2\.3 isn't installed: .*1\.2\.3\.job, the record of the job an earlier install of it ran its commands in, can't be read or holds what no PDD Kit install writes, so this install can't tell whether what that install started still runs, and it stopped\. Once nothing of it runs, remove that file, then run this again\.$/, kind);
+            return true;
+        });
+    }
+    assert.equal(await lines(counter), 0, "it ran nothing");
+    await rm(record);
+    assert.match(await pinnedToolHome(widget(tools, counter, false, "now"), signal()), /1\.2\.3$/, "and with the record gone, the install goes on");
+});
+
 test("of eight installs that find a killed install's lock, one installs the tool once that install's command ends, and the others wait for it and use that copy", async t => {
     const tools = await online(t);
     const counter = join(tools, "installs");

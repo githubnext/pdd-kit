@@ -368,7 +368,10 @@ async function replaceFile(from: string, to: string): Promise<void> {
 async function usable(tool: PinnedTool, dir: string, signal: AbortSignal): Promise<boolean> {
   if (!await tool.installed(dir, signal)) return false;
   if (tool.relocatable) return true;
-  if (!await lstat(installRecordPath(tool)).then(() => true, () => false)) return true;
+  // Only a record that isn't there says no install of this PDD Kit touched the folder; one that can't be looked up
+  // says nothing, and the folder isn't taken.
+  const record = await lstat(installRecordPath(tool)).then(() => "there", (error: NodeJS.ErrnoException) => (error.code === "ENOENT" ? "none" : "unknown"));
+  if (record !== "there") return record === "none";
   return (await installRecord(tool))?.finished === true;
 }
 
@@ -453,12 +456,20 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
   };
   /**
    * Windows: the job of the install that holds the lock, or last held it while what its commands started could still
-   * run, and that install's session, from `<version>.job` in `recordsFolder`: `<session> <job name>`. Undefined when
-   * there is none.
+   * run, and that install's session, from `<version>.job` in `recordsFolder`: `<session> <job name>`. `"none"` when the
+   * file isn't there or is empty, as an install leaves it once its commands' processes all ended; `"unknown"` when it
+   * can't be read, or holds anything else.
    */
-  const recordedJob = async () => {
-    const [, number, name] = /^(\d+) (\S+)$/.exec((await readFile(jobRecord, "utf8").catch(() => "")).trim()) ?? [];
-    return number === undefined || name === undefined ? undefined : { session: Number(number), name };
+  const recordedJob = async (): Promise<"none" | "unknown" | { session: number; name: string }> => {
+    let text: string;
+    try {
+      text = (await readFile(jobRecord, "utf8")).trim();
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === "ENOENT" ? "none" : "unknown";
+    }
+    if (text === "") return "none";
+    const [, number, name] = /^(\d+) (\S+)$/.exec(text) ?? [];
+    return number === undefined || name === undefined ? "unknown" : { session: Number(number), name };
   };
   // Windows: the recorded job, which an install holds open while it waits, so that it isn't ended if its install is
   // killed meanwhile: the install that takes the lock next ends its processes and waits until none runs. It is only
@@ -479,7 +490,7 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
     for (;;) {
       if (windows) {
         const recorded = await recordedJob();
-        if (recorded !== undefined && recorded.session === session && held?.name !== recorded.name) {
+        if (typeof recorded === "object" && recorded.session === session && held?.name !== recorded.name) {
           closeHeld();
           const found = native.installJobFind(recorded.name);
           if (found !== null) held = { name: recorded.name, id: found };
@@ -572,6 +583,7 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
     if (failure !== undefined) throw failure.error;
   };
   let elsewhere: number | undefined;
+  let unknown = false;
   try {
     if (!windows) {
       // What a killed install that held the lock started and still runs, holding `running`: waited for until it ends,
@@ -580,11 +592,13 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
     } else {
       // The job an install that held the lock recorded, with what its commands started that may still run.
       const recorded = await recordedJob();
-      if (recorded !== undefined && recorded.session !== session && native.installSessionLive(recorded.session)) {
+      if (recorded === "unknown") {
+        unknown = true;
+      } else if (recorded !== "none" && recorded.session !== session && native.installSessionLive(recorded.session)) {
         elsewhere = recorded.session;
       } else {
         quiet = true;
-        if (recorded !== undefined && recorded.session === session) {
+        if (recorded !== "none" && recorded.session === session) {
           // A job this install held open while it waited, or that another waiting install holds, is that install's own:
           // its processes are ended, and waited for, at most jobEndWaitMs. A job no process held any more ended when its
           // last handle closed, and the system ended its processes then.
@@ -617,6 +631,10 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
   } catch (error) {
     release();
     throw error;
+  }
+  if (unknown) {
+    release();
+    throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed: ${jobRecord}, the record of the job an earlier install of it ran its commands in, can't be read or holds what no PDD Kit install writes, so this install can't tell whether what that install started still runs, and it stopped. Once nothing of it runs, remove that file, then run this again.`);
   }
   if (elsewhere !== undefined) {
     release();
