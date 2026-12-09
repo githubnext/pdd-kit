@@ -95,7 +95,8 @@ function world() {
   fakeCommand(bin, "gh", fakeGh);
   fakeCommand(bin, "git", `case "$*" in *"remote get-url origin") echo https://github.com/githubnext/pdd-kit.git ;; esac`);
   fakeCommand(bin, "uname", `case "$1" in -s) echo "\${FAKE_OS:-Linux}" ;; -m) echo "\${FAKE_ARCH:-x86_64}" ;; esac`);
-  fakeCommand(bin, "ldd", `[ -z "$FAKE_MUSL" ] && echo "ldd (GNU libc) 2.39" || echo "musl libc (x86_64)"`);
+  // musl's ldd prints its version on stderr and exits 1, as Alpine's does.
+  fakeCommand(bin, "ldd", `[ -z "$FAKE_MUSL" ] && echo "ldd (GNU libc) 2.39" || { echo "musl libc (x86_64)" >&2; exit 1; }`);
   const calls = join(root, "calls.log");
   const env = (extra: Record<string, string> = {}) => ({
     HOME: home,

@@ -172,7 +172,8 @@ platform_name() {
   local os arch libc=""
   case "$(uname -s)" in
     Linux)
-      if ldd --version 2>&1 | grep -qi musl; then libc=-musl; fi
+      # musl's ldd prints its version on stderr and exits 1, so its words are read, not its exit status.
+      case "$(ldd --version 2>&1 || true)" in *musl*) libc=-musl ;; esac
       os=linux
       ;;
     Darwin) os=darwin ;;
