@@ -37,7 +37,7 @@ import { createRequire } from "node:module";
 import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 
 import { programOnPath } from "../path-program.ts";
-import { externContracts } from "./closures.ts";
+import { externContracts } from "./closures.mjs";
 import { lscPin } from "./lsc.ts";
 import { mutationProblems, type ExtractedFunction, type MutationProblem } from "./mutations.mjs";
 import { lscEntry } from "./union-fields.mjs";
@@ -58,7 +58,7 @@ type Morph = {
  * Windows nothing ties them); or why there is none. It must resolve inside that package, or inside the node_modules
  * folder that holds it, where npm puts the package's own dependencies, never from a folder above them.
  */
-function lscMorph(env: NodeJS.ProcessEnv): Morph | string {
+export function lscMorph(env: NodeJS.ProcessEnv): Morph | string {
   const lsc = programOnPath("lsc", env);
   let entry: string;
   try {
