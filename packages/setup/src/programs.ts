@@ -48,7 +48,8 @@ export function trustedEnv(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): N
   const folders = windowsPathFolders(env[key] ?? "").filter(folder => absoluteFolder(folder, platform)).map(folder => folder.includes(";") ? `"${folder}"` : folder);
   const systemRoot = Object.keys(env).filter(name => name.toUpperCase() === "SYSTEMROOT").sort()[0];
   const root = systemRoot === undefined ? undefined : env[systemRoot];
-  const windows = win32.join(root !== undefined && absoluteFolder(root, platform) ? root : "C:\\Windows", "System32");
+  // A SystemRoot holding `;` or `"` would be read as more than one folder: then Windows' usual one.
+  const windows = win32.join(root !== undefined && absoluteFolder(root, platform) && !/[;"]/.test(root) ? root : "C:\\Windows", "System32");
   return { ...Object.fromEntries(others), [key]: folders.length ? folders.join(";") : windows, NoDefaultCurrentDirectoryInExePath: "1" };
 }
 

@@ -35,11 +35,14 @@ export function childEnv(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.
   return { ...Object.fromEntries(others), [path]: folders.length ? folders.join(";") : windowsFolder(env), NoDefaultCurrentDirectoryInExePath: "1" };
 }
 
-/** Windows' own programs' folder: `System32` in SystemRoot when that names its drive or share, else in `C:\Windows`. */
+/**
+ * Windows' own programs' folder: `System32` in SystemRoot when that names its drive or share and holds no `;` or `"`,
+ * which PATH would read as more than one folder, else in `C:\Windows`.
+ */
 function windowsFolder(env: NodeJS.ProcessEnv): string {
   const name = Object.keys(env).filter(key => key.toUpperCase() === "SYSTEMROOT").sort()[0];
   const root = name === undefined ? undefined : env[name];
-  return win32.join(root !== undefined && qualified(root) ? root : "C:\\Windows", "System32");
+  return win32.join(root !== undefined && qualified(root) && !/[;"]/.test(root) ? root : "C:\\Windows", "System32");
 }
 
 /**
