@@ -124,8 +124,8 @@ Before you start, open an issue, as [Contributing](../../CONTRIBUTING.md#before-
 
 1. Add the folder `apps/<agent>/`. For a marketplace plugin, put the plugin in `apps/<agent>/.plugin-root/`, in the format that the agent reads. Copy the closest plugin in [The integrations](#the-integrations), and change what the agent needs. For the Agent Plugins format, copy `apps/copilot/.plugin-root/`. A plugin root holds:
    - the manifest, such as `plugin.json`, with the `name` `pdd-kit` and the root `package.json`'s `version`;
-   - the MCP file, such as `mcp.json`, which declares `pldb` at `https://pldb.kirancodes.me/mcp`, and `pdd-kit` as step 2 says;
-   - `hooks/hooks.json`, only if the agent's session-start hooks can set environment variables for later commands, as Claude Code's and Droid's can;
+   - the MCP file, such as `mcp.json`, which declares `pldb` at `https://pldb.kirancodes.me/mcp`. Write its `pdd-kit` entry after you choose how to start it in step 2;
+   - `hooks/hooks.json`, only if the agent's session-start hooks can set environment variables for later commands, as Claude Code's and Droid's can. The hook writes to the file that the agent names in `CLAUDE_ENV_FILE`, the only variable that `session-env.mjs` reads. For an agent that uses another variable, add it in `apps/claude-code-plugin/.plugin-root/scripts/session-env.mjs`. Read the new variable first, then `CLAUDE_ENV_FILE`, as `projectDir` takes the first variable that is set;
    - `skills/` and `scripts/`, which `npm run sync:skill-copies` writes in step 5.
 
    A marketplace plugin needs no `package.json`. The Atomic, Pi, OpenCode and Amp integrations have one, for their TypeScript code.
@@ -138,6 +138,24 @@ Before you start, open an issue, as [Contributing](../../CONTRIBUTING.md#before-
    | The plugin folder, and it names no project folder | Name `scripts/pdd-kit-mcp` by path. In the instructions that the plugin gives the agent, tell it to give `ast_grep` absolute paths, as Kiro CLI's `dev.kiro/INSTRUCTIONS.md` does. | Kiro CLI |
    | A cache folder | Leave `pdd-kit` out of the MCP file. The entry's `install()` adds `pdd-kit mcp` with the agent's own command, as the Codex entry does. | Codex |
 
+   <details>
+   <summary>Find the folder where the agent starts a server</summary>
+
+   Read the agent's docs or source at a release, as [AGENTS.md](../../AGENTS.md#hard-rules) asks. To see it in the agent on macOS or Linux, add a temporary server to the plugin's MCP file. The server writes its folder and its environment to files. With `pldb`, the MCP file then has this shape:
+
+   ```json
+   {
+     "mcpServers": {
+       "folder-probe": { "type": "stdio", "command": "sh", "args": ["-c", "pwd > /tmp/mcp-folder; env > /tmp/mcp-env"] },
+       "pldb": { "type": "streamable-http", "url": "https://pldb.kirancodes.me/mcp" }
+     }
+   }
+   ```
+
+   `stdio` starts a local command, and `streamable-http` connects to a URL. To load the plugin before the setup entry exists, add its folder with the agent's own commands. A user guide's Install by hand section shows them, such as `copilot plugin marketplace add PDD_KIT_DIR`. Start a session in a project, then read `/tmp/mcp-folder` and `/tmp/mcp-env`. The agent reports that the server failed, because the command exits at once. `/tmp/mcp-env` shows whether the agent names the project folder in a variable. Remove the temporary server after.
+
+   </details>
+
 3. For an agent that installs from a marketplace, add a marketplace file. Put it at the path that the agent reads, such as `.github/plugin/marketplace.json` for Copilot CLI. Copilot CLI's file has this shape:
 
    ```json
@@ -148,8 +166,10 @@ Before you start, open an issue, as [Contributing](../../CONTRIBUTING.md#before-
    }
    ```
 
-   Claude Code, Codex and Copilot CLI then name the plugin `pdd-kit@pdd-kit`. Droid names a local marketplace after its folder instead, so setup finds it by its source.
-4. Add an entry to the `agents` list in [`packages/setup/src/agents.ts`](../../packages/setup/src/agents.ts):
+   Claude Code, Codex and Copilot CLI then name the plugin `pdd-kit@pdd-kit`. Droid names a local marketplace after its folder instead, so setup finds it by its source, the folder that the marketplace was added from. To see how a new agent names a local marketplace, add the folder with the agent's own command, then list its marketplaces, as with `copilot plugin marketplace list`.
+
+   Each marketplace file lists one plugin. The tests in step 7 read only the marketplace files that they name, and check that each lists one plugin. If the new agent reads a path that another agent already uses, such as `.agents/plugins/marketplace.json` for Codex, both agents get the same plugin root. That root must then work in both agents.
+4. Add an entry to the `agents` list in [`packages/setup/src/agents.ts`](../../packages/setup/src/agents.ts). Copy the entry of the closest agent, such as the Copilot CLI entry in the next fold. Setup's table, and the call lists in its tests, follow the order of this list. Put the entry at the end, or next to an agent of the same kind. The entry has these fields:
    - `id`: the name that `--agents` takes.
    - `label`: the agent's name in setup's table.
    - `program`: the agent's command, which setup looks for on `PATH`.
@@ -157,18 +177,71 @@ Before you start, open an issue, as [Contributing](../../CONTRIBUTING.md#before-
    - `afterwards`: the line in setup's `What's left` list, such as `Restart Copilot CLI.`
    - `platforms`: optional. The Node.js platform names that setup covers, such as `["linux", "darwin"]` for Kiro CLI. Without it, setup covers every platform.
    - `install()` and `uninstall()`: the agent's own commands. Claude Code, Codex and Copilot CLI share `addMarketplace()` and `removeMarketplace()`, which add PDD Kit's folder as the marketplace named `pdd-kit`, and remove it. Remove only what setup installed. When the agent keeps no record of where something came from, record it in setup's state, as the Kiro CLI and Amp entries do. That state is the `state` argument of `install()` and `uninstall()`, a `SetupState` that setup saves in `~/.pdd-kit/setup.json`. Add a field for the agent to `SetupState` in [`packages/setup/src/machine.ts`](../../packages/setup/src/machine.ts).
-5. A plugin that holds its own copies of the skills or the launcher goes in [`scripts/sync-skill-copies.ts`](../../scripts/sync-skill-copies.ts). Add its root to each list that applies. The Atomic, Pi and OpenCode integrations read `apps/skills/core`, so they are in no list.
+
+   <details>
+   <summary>How an entry's code works</summary>
+
+   - `install(program, machine, state)` and `uninstall(program, machine, state)` return an `Outcome`. `done(TEXT)` puts `TEXT`, such as `installed` or `nothing to remove`, in the `Result` column. `failed(WHY)` puts `failed: WHY` there, and setup then exits with status `1`.
+   - `program` is an `AgentProgram`, in `packages/setup/src/machine.ts`. It runs the agent's command from the first absolute `PATH` folder that has it, with no shell. On Windows, a `.cmd` program runs through `cmd.exe`.
+     - `program.query(...ARGS)` only reads. It runs even with `--dry-run`, and returns the status, `stdout` and `stderr`.
+     - `program.change(ARGS, { cwd, nothingThere })` changes something. It returns `true` when the command exits `0`, and prints the command's output when it fails. With `--dry-run`, it prints the command and runs nothing. `nothingThere` is a pattern for the output of a removal that found nothing to remove, which counts as done.
+   - `machine` is a `Machine`. It names PDD Kit's folder (`app`), the installed `pdd-kit` command (`command`), and the `home`, `configHome` and `dataHome` folders. It also has `platform`, `env`, `dryRun`, and `say(LINE)`, which prints a progress line.
+   - `addMarketplace()`, `removeMarketplace()`, `marketplaceHolder()` and `droidMarketplace()` are in `packages/setup/src/agents.ts`, beside the entries. `addMarketplace(program, machine, AGENT, label)` returns `undefined` when the marketplace named `pdd-kit` is in place, or an `Outcome` that stops the install. `removeMarketplace(program, machine, AGENT, label, STEPS)` runs the removal steps only when the marketplace is this PDD Kit's.
+   - These two helpers and `marketplaceHolder()` take only `"claude"`, `"codex"` and `"copilot"` as `AGENT`: the type of their `agent` parameter is `"claude" | "codex" | "copilot"`. `marketplaceHolder()` reads each of those agents' `plugin marketplace list` output in its own way, to find the folder of the marketplace named `pdd-kit`. For a new agent, add its `id` to that type in all three, and a branch to `marketplaceHolder()` that reads its list. An agent that names a local marketplace after its folder, as Droid does, needs its own lookup by source, like `droidMarketplace()`.
+
+   The Copilot CLI entry is the shortest marketplace entry:
+
+   ```ts
+   {
+     id: "copilot",
+     label: "Copilot CLI",
+     program: "copilot",
+     check: "copilot plugin list",
+     afterwards: "Restart Copilot CLI.",
+     install(program, machine) {
+       const stopped = addMarketplace(program, machine, "copilot", this.label);
+       if (stopped) return stopped;
+       return program.change(["plugin", "install", "pdd-kit@pdd-kit"]) ? done("installed") : failed("copilot plugin install failed");
+     },
+     uninstall(program, machine) {
+       return removeMarketplace(program, machine, "copilot", this.label, [
+         ["plugin", "uninstall", "pdd-kit"],
+         ["plugin", "marketplace", "remove", "pdd-kit", "--force"],
+       ]);
+     },
+   },
+   ```
+
+   </details>
+5. A plugin that holds its own copies of the skills or the launcher goes in [`scripts/sync-skill-copies.ts`](../../scripts/sync-skill-copies.ts). Add its root to each list that applies, as a path from the repository root, such as `"apps/copilot/.plugin-root"`. The Atomic, Pi and OpenCode integrations read `apps/skills/core`, so they are in no list.
    - `pluginsWithSkillCopies`: when the plugin holds copies of the skills.
    - `pluginsWithMcpLauncher`: when the plugin starts `pdd-kit mcp`, for `pdd-kit.mjs` and `pdd-kit-mcp.mjs`.
-   - `pluginsWithMcpStartScripts`: when the MCP file names `scripts/pdd-kit-mcp`, for `pdd-kit-mcp` and `pdd-kit-mcp.cmd`.
+   - `pluginsWithMcpStartScripts`: when the MCP file names `scripts/pdd-kit-mcp`, for `pdd-kit-mcp` and `pdd-kit-mcp.cmd`. These scripts start `pdd-kit-mcp.mjs`, so the plugin also goes in `pluginsWithMcpLauncher`.
    - `pluginsWithSessionHook`: when the plugin has `hooks/hooks.json`.
 
    Then run `npm run sync:skill-copies`.
 6. Run `git add` on the new files, and on the copies that `npm run sync:skill-copies` changed. `node scripts/release-version.mjs` checks each tracked `package.json`, `plugin.json` and `gemini-extension.json` under `apps/`. It fails while a `version` differs from the root `package.json`. A manifest with another file name must be added to the file names that the script lists.
 7. Add tests:
-   - For a marketplace plugin whose MCP file starts `pdd-kit mcp`, a row in the `agents` list at the top of `tests/plugins.test.ts`. Copy the Claude Code, Copilot CLI or Droid row, and set its fields. `root` is the variable that the agent sets to the plugin's folder, such as `${PLUGIN_ROOT}`. `mcpStart` is the command and its arguments in the MCP file that start `pdd-kit mcp`, such as `["node", "${PLUGIN_ROOT}/scripts/pdd-kit-mcp.mjs"]`. Set `sessionHook` to `true` when the plugin has `hooks/hooks.json`, so that the tests check the hook. The tests check each field.
-   - For another plugin, a test in `tests/config-agents.test.ts`, like the Codex, Gemini CLI and Kiro CLI tests.
-   - Setup and removal in `packages/setup/test/setup.test.ts` and `packages/setup/test/uninstall.test.ts`, and in `packages/setup/test/setup-windows.test.ts` if setup covers the agent on Windows.
+   - For a marketplace plugin whose MCP file starts `pdd-kit mcp`, a row in the `agents` list at the top of `tests/plugins.test.ts`. Copy the Claude Code, Copilot CLI or Droid row, and set its fields: `agent` (the label), `marketplace` (its path from the repository root), `manifest` and `mcp` (their paths from the plugin root), `root`, `mcpStart` and `sessionHook`. `root` is the variable that the agent sets to the plugin's folder, such as `${PLUGIN_ROOT}`. `mcpStart` is the command and its arguments in the MCP file that start `pdd-kit mcp`, such as `["node", "${PLUGIN_ROOT}/scripts/pdd-kit-mcp.mjs"]`. Set `sessionHook` to `true` when the plugin has `hooks/hooks.json`, so that the tests check the hook. The tests check each field.
+   - For another plugin, a test in `tests/config-agents.test.ts`, like the Codex, Gemini CLI and Kiro CLI tests. Such a test checks the manifest's `name`, and each server in the MCP file. For a marketplace, as for Codex, it also checks the marketplace's one plugin and its source.
+   - Setup and removal in `packages/setup/test/setup.test.ts` and `packages/setup/test/uninstall.test.ts`. Windows-only behavior, such as a `.cmd` program or a junction, goes in `packages/setup/test/setup-windows.test.ts`.
+
+   <details>
+   <summary>How the setup tests fake an agent</summary>
+
+   The tests never run a real agent. `world()` in [`packages/setup/test/world.ts`](../../packages/setup/test/world.ts) makes a temporary home, and puts one fake agent for each `program` on `PATH`. Each fake is an `sh` script in the `fakes` list. It appends each call to `calls.log`, and prints what the real agent prints for the commands that setup reads, such as `plugin marketplace list --json`.
+
+   1. Add a fake for the new `program` to `fakes`. Copy the fake of the agent whose entry you copied in step 4. To learn what the fake must print, run each read command of the entry with the real agent. For example, run `copilot plugin marketplace list --json`, and copy its output.
+   2. In `setup.test.ts`, find the tests by their names, and change them:
+      - `sets up PDD Kit for every agent on PATH with each agent's own commands`: add the new agent's calls to the expected list, in the order of the `agents` list.
+      - `a second run updates what it set up, and adds nothing twice`: add the calls of a second run.
+      - `never takes over or removes a marketplace, server, extension, power or plugin named pdd-kit from another source`: give the fake a `pdd-kit` from another folder. Check that the agent's row says `failed`, and that setup runs no change.
+   3. For a new `SetupState` field, add a test like `keeps an Amp pldb server that was there before setup` or `counts the Kiro CLI power as its own only while every file is what setup installed`.
+   4. In `uninstall.test.ts`, add the agent's removal calls to the expected list in `removes each agent's integration, the command and the installer's copy, and keeps the proof toolchains`.
+
+   The fakes are `sh` scripts, so these tests skip on Windows.
+
+   </details>
 8. Add the docs:
    - The agent's row in "What setup does for each agent" in [`README.md`](../../README.md) and in [`docs/getting-started/installation.md`](../getting-started/installation.md#what-setup-does-for-each-agent).
    - The agent's `id` in the `--agents` names in both files' option tables.
@@ -186,7 +259,9 @@ Before you start, open an issue, as [Contributing](../../CONTRIBUTING.md#before-
    npm test
    ```
 
-   `release-version.mjs` prints the version, such as `version=0.1.0-alpha.3`, and `npm test` ends with `fail 0`. Then try the integration in the agent. Run `node bin/pdd-kit.mjs setup --agents ID`, where `ID` is the new `id`, and then the entry's `check` command. This run changes the agent's real settings. To remove the trial install, use the commands in the user guide's Remove section.
+   `release-version.mjs` prints the version, such as `version=0.1.0-alpha.3`. `npm run typecheck` prints no errors, and `npm test` ends with `fail 0`. Then try the integration in the agent. In the checkout, run `./scripts/install.sh --agents ID`, where `ID` is the new `id`. That installs the `pdd-kit` command for the checkout, which the launcher needs, and runs setup for the agent. Then run the entry's `check` command. This run changes the agent's real settings. To remove the trial install, use the commands in the user guide's Remove section.
+
+   Setup adds PDD Kit's folder, here your checkout, as a local marketplace. It never adds the GitHub repository. Commit your changes first: some agents copy a local marketplace from the folder's last commit, as Droid does. The installers pass `--agents` to setup, which checks the names, so they need no change. To try the install from GitHub before the change is on `main`, follow the agent's own docs for a marketplace from another branch.
 
 ## Test an integration
 
