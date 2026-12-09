@@ -11,7 +11,7 @@ import { promisify } from "node:util";
 
 import { itemMarkPlaces, refutedTests, spawnCommand, trustAccount, trustJustified, type RunCommand } from "../src/backends/verus/account.ts";
 import { erasedPass, expandedItems, expansionDifferences, firstPass, ghostNames, implsIn, implTrait, implTraitWritten, itemHeads, placesOf, withoutGenerics } from "../src/backends/verus/expand.ts";
-import { buildOnlyAttributes, buildOnlyModules, expandedLinkingAttributes, justify, linkingAttributes, listedBuildOnlyAttributes, listedBuildOnlyModules, listedLinkingAttributes, readSource, resolveFile, traitImpls } from "../src/backends/verus/justify.ts";
+import { buildOnlyAttributes, buildOnlyModules, justify, linkingAttributes, listedBuildOnlyAttributes, listedBuildOnlyModules, readSource, resolveFile, traitImpls, unmatchedLinking } from "../src/backends/verus/justify.ts";
 import { verusRelease } from "../src/backends/verus/release.ts";
 import { maskRust } from "../src/backends/verus/rusttext.ts";
 import { UsageError } from "../src/backends/tool-help.ts";
@@ -563,35 +563,79 @@ test("an attribute links or installs its item wherever a linking attribute's nam
     assert.equal(result.missing, 7, "each needs its TRUSTED comment");
     assert.match(result.lines.join("\n"), /^MISSING {4}#\[no_mangle\] on the item here, which links or installs it outside Rust's names.* {2}lib\.rs:4 /m);
     assert.match(result.lines.join("\n"), /^MISSING {4}#\[\$a\] on the item here, whose name pdd-kit can't read.* {2}lib\.rs:15 /m);
+});
 
-    const commented = join(dir, "commented.rs");
-    await writeFile(commented, [
-        "// TRUSTED: exported for the C caller.",
-        "#[unsafe(no_mangle)]",
-        "pub extern \"C\" fn plain() {}",
-        "// TRUSTED: exported for the C caller.",
-        "#[r#no_mangle]",
-        "pub extern \"C\" fn raw() {}",
-        "// TRUSTED: exported on every target.",
-        "#[cfg_attr(all(), no_mangle)]",
-        "pub extern \"C\" fn through_cfg_attr() {}",
+test("a glue binary's every linking attribute is matched with its own TRUSTED site by its name, its modules and its item, never a total: an unmatched one, one a cfg can leave out, and one on no item a module holds are each refused", async t => {
+    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-linking-sites-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const files: Record<string, string[]> = {
+        "main.rs": [
+            "mod ffi;",
+            "// TRUSTED: the C runtime calls hook at start-up.",
+            "#[no_mangle]",
+            "pub extern \"C\" fn hook() {}",
+            "#[cfg(any())]",
+            "mod dead {",
+            "    // TRUSTED: never built; it mustn't stand for anything the build holds.",
+            "    #[no_mangle]",
+            "    pub extern \"C\" fn decoy() {}",
+            "}",
+            "#[cfg(feature = \"c\")]",
+            "mod optional {",
+            "    // TRUSTED: built with the c feature only.",
+            "    #[no_mangle]",
+            "    pub extern \"C\" fn maybe() {}",
+            "}",
+            "#[cfg(not(verus_keep_ghost))]",
+            "mod glue {",
+            "    // TRUSTED: built only for the shipped binary.",
+            "    #[r#no_mangle]",
+            "    pub extern \"C\" fn shipped() {}",
+            "}",
+            "pub extern \"C\" fn inside() {",
+            "    // TRUSTED: exported from inside its body.",
+            "    #![no_mangle]",
+            "}",
+            "",
+        ],
+        "ffi.rs": ["// TRUSTED: the C caller's entry.", "#[unsafe(export_name = \"entry\")]", "pub extern \"C\" fn entry() {}", ""],
+        "stray.rs": ["// TRUSTED: no mod declares this file.", "#[no_mangle]", "pub extern \"C\" fn hook() {}", ""],
+    };
+    for (const [name, lines] of Object.entries(files)) await writeFile(join(dir, name), lines.join("\n"));
+    const sources = await Promise.all(Object.keys(files).map(name => readSource(join(dir, name))));
+    const roots = [join(dir, "main.rs")];
+    const built = (...lines: string[]) => unmatchedLinking(maskRust(lines.join("\n")).code, sources, roots);
+    assert.deepEqual(built(
+        "#![feature(prelude_import)]",
+        "mod ffi {",
+        "    #[unsafe(export_name = \"entry\")]",
+        "    pub extern \"C\" fn entry() {}",
+        "}",
+        "#[no_mangle]",
+        "pub extern \"C\" fn hook() {}",
+        "mod glue {",
+        "    #[no_mangle]",
+        "    pub extern \"C\" fn shipped() {}",
+        "}",
         "pub extern \"C\" fn inside() {",
-        "    // TRUSTED: exported for the C caller.",
         "    #![no_mangle]",
         "}",
-        "",
-    ].join("\n"));
-    assert.equal(listedLinkingAttributes(await readSource(commented)), 1, "only one written outside its item with its plain name may stand for one in a glue binary's expansion");
-    assert.equal(expandedLinkingAttributes([
-        "#[no_mangle]",
-        "pub extern \"C\" fn raw() {}",
-        "#[unsafe(export_name = \"symbol\")]",
-        "pub extern \"C\" fn wrapped() {}",
-        "#[allow(unused_variables)]",
-        "macro_rules! forward { ($a:meta) => { #[$a] pub extern \"C\" fn forwarded() {} } }",
-        "macro_rules! named { ($n:literal) => { #[export_name = $n] pub extern \"C\" fn named() {} } }",
-        "pub extern \"C\" fn inside() { #![no_mangle] }",
-    ].join("\n")), 4, "every attribute that names a linking attribute counts, an inner one and one in a macro_rules! body too, and a #[$attr] that names none doesn't");
+    ), [], "each matches its own site: a file's module, a raw spelling, the build-only module, and an inner attribute");
+    assert.deepEqual(built("#[no_mangle]", "pub extern \"C\" fn generated() {}"), [
+        "#[no_mangle] on generated, which no TRUSTED attribute of the sources is on (a macro may have written it: write it by hand, with its comment)",
+    ], "a macro-written attribute isn't balanced by the TRUSTED one in a module the build leaves out");
+    assert.deepEqual(built("#[no_mangle]", "pub extern \"C\" fn hook() {}", "#[no_mangle]", "pub extern \"C\" fn hook() {}"), [
+        "#[no_mangle] on hook, which no TRUSTED attribute of the sources is on (a macro may have written it: write it by hand, with its comment)",
+    ], "one TRUSTED site stands for one attribute the build holds");
+    assert.deepEqual(built("mod optional {", "    #[no_mangle]", "    pub extern \"C\" fn maybe() {}", "}"), [
+        `#[no_mangle] on optional::maybe, whose TRUSTED attribute at ${join(dir, "main.rs")}:15 a cfg can leave out of the build, so it can't be told to be the one the build holds`,
+    ], "a site a cfg can leave out stands for nothing");
+    assert.deepEqual(built("mod stray {", "    #[no_mangle]", "    pub extern \"C\" fn hook() {}", "}"), [
+        "#[no_mangle] on stray::hook, which no TRUSTED attribute of the sources is on (a macro may have written it: write it by hand, with its comment)",
+    ], "a file no mod declares isn't part of the build");
+    assert.deepEqual(built("pub struct S;", "impl S {", "    #[no_mangle]", "    pub extern \"C\" fn method() {}", "}"), [
+        "#[no_mangle] at line 3 of what it builds stands on no item a module holds directly, so which TRUSTED attribute stands for it can't be told",
+    ], "one on an impl's method can't be placed");
 });
 
 test("only ghost items may be the verifier's alone: the spec module holds only ghost items however deep its modules go and re-exports nothing that runs, an impl of nothing but types and specs is ghost, and a verifier-only use is vstd's prelude or the spec module's, renaming nothing", () => {

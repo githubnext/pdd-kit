@@ -9,7 +9,7 @@
  */
 import { existsSync, realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { attributes, closingBracket, lineOf, maskRust, verusBlocks, wordEndingAt, type RustComment } from "./rusttext.ts";
 import type { TrustItem } from "./trust.ts";
@@ -309,28 +309,164 @@ export function linkingAttributes(source: Source): { name: string; how: "applied
   });
 }
 
-/**
- * How many attributes of the masked Rust `code` of a build's expansion link or install their item: each in which a
- * linking attribute's name stands as a whole word, raw identifiers read by their plain names, as linkingAttributes reads
- * them. One whose name can't be read and names none, such as a `#[$attr]` in a `macro_rules!` body, isn't counted: every
- * macro there is expanded, so it applies nowhere, and what each use of the macro expands to is counted where it stands.
- */
-export const expandedLinkingAttributes = (code: string) => attributes(code).filter(attribute => linkingName.test(plainAttribute(attribute.inner))).length;
+/** The inline modules of masked Rust `code`, `mod <name> { … }`, each with where it starts and its braces. */
+function inlineModules(code: string): { name: string; at: number; open: number; close: number }[] {
+  return [...code.matchAll(/\bmod\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)\s*\{/g)].map(match => {
+    const open = match.index! + match[0].length - 1;
+    return { name: match[1]!, at: match.index!, open, close: closingBracket(code, open) };
+  });
+}
+
+/** The brace of masked Rust `code` that `at` sits directly inside, or -1 at the top; a `verus!` call's braces hold items as their module does, so they enclose nothing. */
+function enclosingBrace(code: string, at: number): number {
+  let depth = 0;
+  for (let back = at - 1; back >= 0; back--) {
+    const char = code[back];
+    if (char === "}") depth++;
+    else if (char === "{") {
+      if (depth > 0) depth--;
+      else if (!/(?<![A-Za-z0-9_:])verus\s*!\s*$/.test(code.slice(Math.max(0, back - 32), back))) return back;
+    }
+  }
+  return -1;
+}
+
+/** The attributes of masked Rust `code` written directly before offset `at`, nearest last. */
+function attributesBefore(code: string, at: number): { start: number; end: number; inner: string }[] {
+  const found: { start: number; end: number; inner: string }[] = [];
+  let cursor = at;
+  for (const attribute of attributes(code).filter(entry => entry.end <= at).reverse()) {
+    if (code.slice(attribute.end, cursor).trim() !== "") break;
+    cursor = attribute.start;
+    found.unshift(attribute);
+  }
+  return found;
+}
 
 /**
- * How many linking attributes of `source` carry a TRUSTED comment and are written outside their item with their plain
- * name, `#[no_mangle]` or `#[unsafe(no_mangle)]`: the ones that may stand for a linking attribute in a glue binary's
- * expansion. A raw, inner or `cfg_attr` spelling, or one whose name can't be read, needs its comment all the same, but
- * stands for none, since a total can't tell which site an expanded attribute is.
+ * Whether one of an item's or a module's attributes can leave it out of the build: a `cfg`, or a `cfg_attr`, other than
+ * the build-only `cfg(not(verus_keep_ghost))` and `cfg_attr(not(verus_keep_ghost), …)`, which the build always applies.
  */
-export const listedLinkingAttributes = (source: Source) => attributes(source.code).filter(attribute => {
-  if (isInnerAttribute(source.code, attribute.start) || !/^\s*(?:unsafe\s*\(\s*)?(?:no_mangle|export_name|link_section|global_allocator|panic_handler|used)\b/.test(attribute.inner)) return false;
-  const line = itemLine(source, lineOf(source.code, attribute.start));
-  return trustedBetween(source, blockTop(source, line), line).length > 0;
-}).length;
+const guarded = (inners: readonly string[]) => inners.some(inner => {
+  const plain = plainAttribute(inner);
+  return /^\s*cfg(?:_attr)?\s*\(/.test(plain) && !/^\s*cfg\s*\(\s*not\s*\(\s*verus_keep_ghost\s*\)\s*\)\s*$/.test(plain) && !/^\s*cfg_attr\s*\(\s*not\s*\(\s*verus_keep_ghost\s*\)\s*,/.test(plain);
+});
+
+const itemHead = /^(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:const|async|unsafe|safe|default)\s+|extern(?:\s+"[^"]*")?\s+)*(?:fn|static(?:\s+mut)?|const|struct|enum|union|trait|type|mod)\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)/;
+
+/**
+ * Where a linking attribute of masked Rust `code` stands: the linking attribute's name, the item it is on (one written
+ * after it, or for an inner one the function or module it is written in), the inline modules around that item,
+ * outermost first, whether the attribute holds a macro's `$` (`unread`), and whether the attribute, the item or one of
+ * those modules is `guarded`. `item` is undefined when the item isn't one a module holds directly, by name: one in a
+ * function's body or an impl, or none.
+ */
+function linkingPlaces(code: string): { name: string; at: number; item: string | undefined; modules: string[]; unread: boolean; guarded: boolean }[] {
+  const mods = inlineModules(code);
+  return attributes(code).flatMap(attribute => {
+    const plain = plainAttribute(attribute.inner);
+    const name = linkingName.exec(plain)?.[1];
+    if (name === undefined) return [];
+    let itemAt: number;
+    let item: string | undefined;
+    if (isInnerAttribute(code, attribute.start)) {
+      const brace = enclosingBrace(code, attribute.start);
+      const headStart = brace < 0 ? -1 : Math.max(code.lastIndexOf(";", brace), code.lastIndexOf("}", brace), code.lastIndexOf("{", brace - 1)) + 1;
+      const head = brace < 0 ? undefined : [...code.slice(headStart, brace).matchAll(/\b(?:fn|mod)\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)/g)].at(-1);
+      itemAt = head === undefined ? attribute.start : headStart + head.index!;
+      item = head?.[1];
+    } else {
+      itemAt = pastAttributes(code, attribute.end);
+      item = itemHead.exec(code.slice(itemAt, itemAt + 400))?.[1];
+    }
+    const around = enclosingBrace(code, itemAt);
+    const inside = mods.filter(mod => mod.open < itemAt && itemAt < mod.close).sort((a, b) => a.open - b.open);
+    if (around >= 0 && !mods.some(mod => mod.open === around)) item = undefined;
+    const own = isInnerAttribute(code, attribute.start) ? [] : attributesBefore(code, itemAt).map(entry => entry.inner);
+    return [{ name, at: attribute.start, item, modules: inside.map(mod => mod.name), unread: plain.includes("$"), guarded: guarded([attribute.inner, ...own, ...inside.flatMap(mod => attributesBefore(code, mod.at).map(entry => entry.inner))]) }];
+  });
+}
+
+/**
+ * The module of each source file a crate builds, from its root file down the `mod <name>;` declarations rustc follows
+ * (`<dir>/<name>.rs` or `<dir>/<name>/mod.rs`), and whether a declaration on the way can leave it out of the build. A
+ * module declared with a `path` attribute isn't followed: where rustc reads it from isn't told here.
+ */
+function moduleFiles(sources: readonly Source[], roots: readonly string[]): Map<RealPath, { modules: string[]; guarded: boolean }> {
+  const real = (path: string) => realPathAsStored(path) as RealPath;
+  const byPath = new Map<RealPath, Source>(sources.map(source => [real(source.path), source]));
+  const found = new Map<RealPath, { modules: string[]; guarded: boolean }>();
+  const queue = roots.filter(root => existsSync(root)).map(real).filter(root => byPath.has(root)).map(path => ({ path, modules: [] as string[], guarded: false, root: true }));
+  while (queue.length) {
+    const file = queue.shift()!;
+    if (found.has(file.path)) continue;
+    found.set(file.path, { modules: file.modules, guarded: file.guarded });
+    const source = byPath.get(file.path)!;
+    const mods = inlineModules(source.code);
+    const dir = file.root || basename(file.path) === "mod.rs" ? dirname(file.path) : join(dirname(file.path), basename(file.path, ".rs"));
+    for (const declared of source.code.matchAll(/\bmod\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)\s*;/g)) {
+      const at = declared.index!;
+      const own = attributesBefore(source.code, at).map(entry => entry.inner);
+      if (own.some(inner => /^\s*path\s*=/.test(plainAttribute(inner)))) continue;
+      const inside = mods.filter(mod => mod.open < at && at < mod.close).sort((a, b) => a.open - b.open);
+      const folder = join(dir, ...inside.map(mod => mod.name));
+      const modules = [...file.modules, ...inside.map(mod => mod.name), declared[1]!];
+      const isGuarded = file.guarded || guarded([...own, ...inside.flatMap(mod => attributesBefore(source.code, mod.at).map(entry => entry.inner))]);
+      for (const candidate of [join(folder, `${declared[1]}.rs`), join(folder, declared[1]!, "mod.rs")]) {
+        if (existsSync(candidate) && byPath.has(real(candidate))) queue.push({ path: real(candidate), modules, guarded: isGuarded, root: false });
+      }
+    }
+  }
+  return found;
+}
+
+/**
+ * The linking attributes of a glue binary's build that no TRUSTED linking attribute of its sources stands for, each as a
+ * reason. `expanded` is the masked Rust code of the build's expansion, and `roots` its crate's root files. Each linking
+ * attribute the build holds is matched, one to one, with a TRUSTED one of the sources by the attribute's name, the
+ * modules around its item and the item's name; one that a macro wrote, one on no item a module holds directly, and one
+ * whose only match is a source site a `cfg` (other than `cfg(not(verus_keep_ghost))`) can leave out of the build, so that
+ * whether the build holds that site can't be told, each stands unmatched.
+ */
+export function unmatchedLinking(expanded: string, sources: readonly Source[], roots: readonly string[]): string[] {
+  const files = moduleFiles(sources, roots);
+  const listed = new Map<string, number>();
+  const guardedSites = new Map<string, string>();
+  for (const source of sources) {
+    const file = files.get(realPathAsStored(source.path) as RealPath);
+    if (file === undefined) continue;
+    for (const place of linkingPlaces(source.code)) {
+      if (place.item === undefined || place.unread) continue;
+      const line = itemLine(source, lineOf(source.code, place.at));
+      if (!trustedBetween(source, blockTop(source, line), line).length) continue;
+      const key = `#[${place.name}] on ${[...file.modules, ...place.modules, place.item].join("::")}`;
+      if (file.guarded || place.guarded) guardedSites.set(key, `${source.path}:${line}`);
+      else listed.set(key, (listed.get(key) ?? 0) + 1);
+    }
+  }
+  const reasons: string[] = [];
+  for (const place of linkingPlaces(expanded)) {
+    if (place.item === undefined) {
+      reasons.push(`#[${place.name}] at line ${lineOf(expanded, place.at)} of what it builds stands on no item a module holds directly, so which TRUSTED attribute stands for it can't be told`);
+      continue;
+    }
+    const key = `#[${place.name}] on ${[...place.modules, place.item].join("::")}`;
+    const left = listed.get(key) ?? 0;
+    if (left > 0) listed.set(key, left - 1);
+    else if (guardedSites.has(key)) reasons.push(`${key}, whose TRUSTED attribute at ${guardedSites.get(key)} a cfg can leave out of the build, so it can't be told to be the one the build holds`);
+    else reasons.push(`${key}, which no TRUSTED attribute of the sources is on (a macro may have written it: write it by hand, with its comment)`);
+  }
+  return reasons;
+}
 
 /** The folders whose files are never a project's own source: build output, version control, and installed packages. */
 const notSource = new Set(["target", ".git", "node_modules", ".lake"]);
+
+/**
+ * A path realPathAsStored gave, which names its file one way only: workflows/lib/repository-paths.ts's RealPath, again
+ * here, since the trust gate's Verus part carries only the Verus modules.
+ */
+type RealPath = string & { readonly pathIdentity: "real" };
 
 /**
  * Where `path` really is, named as its file system names it: every link followed, and each name as its folder holds it,

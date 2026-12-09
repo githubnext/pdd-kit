@@ -734,7 +734,7 @@ test("a binary whose own crate Verus's log shows nothing of is unverified glue, 
 
     const unlisted = await glueOutput(vir("lemmas-and-io.vir"), `${plain}#[no_mangle]\npub extern "C" fn hook() {}\n`);
     assert.match(unlisted, /^MISSING {4}#\[no_mangle\] on the item here, which links or installs it outside Rust's names/m);
-    assert.match(unlisted, /^LINKING ATTRIBUTES IN GLUE increment --bin tool: what it builds holds 1 .* and the sources hold 0 under a TRUSTED comment/m);
+    assert.match(unlisted, /^LINKING ATTRIBUTES IN GLUE increment --bin tool: what it builds holds #\[no_mangle\] on hook, which no TRUSTED attribute of the sources is on/m);
     assert.equal(verdict(unlisted), "trust account: NOT JUSTIFIED");
     const listed = await glueOutput(vir("lemmas-and-io.vir"), `${plain}// TRUSTED: the C runtime calls hook at start-up, and it does nothing.\n#[no_mangle]\npub extern "C" fn hook() {}\n`);
     assert.equal(verdict(listed), "trust account: justified", listed);

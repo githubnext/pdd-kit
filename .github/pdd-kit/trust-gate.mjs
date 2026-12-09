@@ -6116,25 +6116,166 @@ function linkingAttributes(source) {
         return found === undefined ? [] : [{ ...found, line: itemLine(source, lineOf(source.code, attribute.start)) }];
     });
 }
+/** The inline modules of masked Rust `code`, `mod <name> { … }`, each with where it starts and its braces. */
+function inlineModules(code) {
+    return [...code.matchAll(/\bmod\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)\s*\{/g)].map(match => {
+        const open = match.index + match[0].length - 1;
+        return { name: match[1], at: match.index, open, close: closingBracket(code, open) };
+    });
+}
+/** The brace of masked Rust `code` that `at` sits directly inside, or -1 at the top; a `verus!` call's braces hold items as their module does, so they enclose nothing. */
+function enclosingBrace(code, at) {
+    let depth = 0;
+    for (let back = at - 1; back >= 0; back--) {
+        const char = code[back];
+        if (char === "}")
+            depth++;
+        else if (char === "{") {
+            if (depth > 0)
+                depth--;
+            else if (!/(?<![A-Za-z0-9_:])verus\s*!\s*$/.test(code.slice(Math.max(0, back - 32), back)))
+                return back;
+        }
+    }
+    return -1;
+}
+/** The attributes of masked Rust `code` written directly before offset `at`, nearest last. */
+function attributesBefore(code, at) {
+    const found = [];
+    let cursor = at;
+    for (const attribute of attributes(code).filter(entry => entry.end <= at).reverse()) {
+        if (code.slice(attribute.end, cursor).trim() !== "")
+            break;
+        cursor = attribute.start;
+        found.unshift(attribute);
+    }
+    return found;
+}
 /**
- * How many attributes of the masked Rust `code` of a build's expansion link or install their item: each in which a
- * linking attribute's name stands as a whole word, raw identifiers read by their plain names, as linkingAttributes reads
- * them. One whose name can't be read and names none, such as a `#[$attr]` in a `macro_rules!` body, isn't counted: every
- * macro there is expanded, so it applies nowhere, and what each use of the macro expands to is counted where it stands.
+ * Whether one of an item's or a module's attributes can leave it out of the build: a `cfg`, or a `cfg_attr`, other than
+ * the build-only `cfg(not(verus_keep_ghost))` and `cfg_attr(not(verus_keep_ghost), …)`, which the build always applies.
  */
-const expandedLinkingAttributes = (code) => attributes(code).filter(attribute => linkingName.test(plainAttribute(attribute.inner))).length;
+const guarded = (inners) => inners.some(inner => {
+    const plain = plainAttribute(inner);
+    return /^\s*cfg(?:_attr)?\s*\(/.test(plain) && !/^\s*cfg\s*\(\s*not\s*\(\s*verus_keep_ghost\s*\)\s*\)\s*$/.test(plain) && !/^\s*cfg_attr\s*\(\s*not\s*\(\s*verus_keep_ghost\s*\)\s*,/.test(plain);
+});
+const itemHead = /^(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:const|async|unsafe|safe|default)\s+|extern(?:\s+"[^"]*")?\s+)*(?:fn|static(?:\s+mut)?|const|struct|enum|union|trait|type|mod)\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)/;
 /**
- * How many linking attributes of `source` carry a TRUSTED comment and are written outside their item with their plain
- * name, `#[no_mangle]` or `#[unsafe(no_mangle)]`: the ones that may stand for a linking attribute in a glue binary's
- * expansion. A raw, inner or `cfg_attr` spelling, or one whose name can't be read, needs its comment all the same, but
- * stands for none, since a total can't tell which site an expanded attribute is.
+ * Where a linking attribute of masked Rust `code` stands: the linking attribute's name, the item it is on (one written
+ * after it, or for an inner one the function or module it is written in), the inline modules around that item,
+ * outermost first, whether the attribute holds a macro's `$` (`unread`), and whether the attribute, the item or one of
+ * those modules is `guarded`. `item` is undefined when the item isn't one a module holds directly, by name: one in a
+ * function's body or an impl, or none.
  */
-const listedLinkingAttributes = (source) => attributes(source.code).filter(attribute => {
-    if (isInnerAttribute(source.code, attribute.start) || !/^\s*(?:unsafe\s*\(\s*)?(?:no_mangle|export_name|link_section|global_allocator|panic_handler|used)\b/.test(attribute.inner))
-        return false;
-    const line = itemLine(source, lineOf(source.code, attribute.start));
-    return trustedBetween(source, blockTop(source, line), line).length > 0;
-}).length;
+function linkingPlaces(code) {
+    const mods = inlineModules(code);
+    return attributes(code).flatMap(attribute => {
+        const plain = plainAttribute(attribute.inner);
+        const name = linkingName.exec(plain)?.[1];
+        if (name === undefined)
+            return [];
+        let itemAt;
+        let item;
+        if (isInnerAttribute(code, attribute.start)) {
+            const brace = enclosingBrace(code, attribute.start);
+            const headStart = brace < 0 ? -1 : Math.max(code.lastIndexOf(";", brace), code.lastIndexOf("}", brace), code.lastIndexOf("{", brace - 1)) + 1;
+            const head = brace < 0 ? undefined : [...code.slice(headStart, brace).matchAll(/\b(?:fn|mod)\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)/g)].at(-1);
+            itemAt = head === undefined ? attribute.start : headStart + head.index;
+            item = head?.[1];
+        }
+        else {
+            itemAt = pastAttributes(code, attribute.end);
+            item = itemHead.exec(code.slice(itemAt, itemAt + 400))?.[1];
+        }
+        const around = enclosingBrace(code, itemAt);
+        const inside = mods.filter(mod => mod.open < itemAt && itemAt < mod.close).sort((a, b) => a.open - b.open);
+        if (around >= 0 && !mods.some(mod => mod.open === around))
+            item = undefined;
+        const own = isInnerAttribute(code, attribute.start) ? [] : attributesBefore(code, itemAt).map(entry => entry.inner);
+        return [{ name, at: attribute.start, item, modules: inside.map(mod => mod.name), unread: plain.includes("$"), guarded: guarded([attribute.inner, ...own, ...inside.flatMap(mod => attributesBefore(code, mod.at).map(entry => entry.inner))]) }];
+    });
+}
+/**
+ * The module of each source file a crate builds, from its root file down the `mod <name>;` declarations rustc follows
+ * (`<dir>/<name>.rs` or `<dir>/<name>/mod.rs`), and whether a declaration on the way can leave it out of the build. A
+ * module declared with a `path` attribute isn't followed: where rustc reads it from isn't told here.
+ */
+function moduleFiles(sources, roots) {
+    const real = (path) => realPathAsStored(path);
+    const byPath = new Map(sources.map(source => [real(source.path), source]));
+    const found = new Map();
+    const queue = roots.filter(root => existsSync(root)).map(real).filter(root => byPath.has(root)).map(path => ({ path, modules: [], guarded: false, root: true }));
+    while (queue.length) {
+        const file = queue.shift();
+        if (found.has(file.path))
+            continue;
+        found.set(file.path, { modules: file.modules, guarded: file.guarded });
+        const source = byPath.get(file.path);
+        const mods = inlineModules(source.code);
+        const dir = file.root || basename(file.path) === "mod.rs" ? dirname(file.path) : join(dirname(file.path), basename(file.path, ".rs"));
+        for (const declared of source.code.matchAll(/\bmod\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)\s*;/g)) {
+            const at = declared.index;
+            const own = attributesBefore(source.code, at).map(entry => entry.inner);
+            if (own.some(inner => /^\s*path\s*=/.test(plainAttribute(inner))))
+                continue;
+            const inside = mods.filter(mod => mod.open < at && at < mod.close).sort((a, b) => a.open - b.open);
+            const folder = join(dir, ...inside.map(mod => mod.name));
+            const modules = [...file.modules, ...inside.map(mod => mod.name), declared[1]];
+            const isGuarded = file.guarded || guarded([...own, ...inside.flatMap(mod => attributesBefore(source.code, mod.at).map(entry => entry.inner))]);
+            for (const candidate of [join(folder, `${declared[1]}.rs`), join(folder, declared[1], "mod.rs")]) {
+                if (existsSync(candidate) && byPath.has(real(candidate)))
+                    queue.push({ path: real(candidate), modules, guarded: isGuarded, root: false });
+            }
+        }
+    }
+    return found;
+}
+/**
+ * The linking attributes of a glue binary's build that no TRUSTED linking attribute of its sources stands for, each as a
+ * reason. `expanded` is the masked Rust code of the build's expansion, and `roots` its crate's root files. Each linking
+ * attribute the build holds is matched, one to one, with a TRUSTED one of the sources by the attribute's name, the
+ * modules around its item and the item's name; one that a macro wrote, one on no item a module holds directly, and one
+ * whose only match is a source site a `cfg` (other than `cfg(not(verus_keep_ghost))`) can leave out of the build, so that
+ * whether the build holds that site can't be told, each stands unmatched.
+ */
+function unmatchedLinking(expanded, sources, roots) {
+    const files = moduleFiles(sources, roots);
+    const listed = new Map();
+    const guardedSites = new Map();
+    for (const source of sources) {
+        const file = files.get(realPathAsStored(source.path));
+        if (file === undefined)
+            continue;
+        for (const place of linkingPlaces(source.code)) {
+            if (place.item === undefined || place.unread)
+                continue;
+            const line = itemLine(source, lineOf(source.code, place.at));
+            if (!trustedBetween(source, blockTop(source, line), line).length)
+                continue;
+            const key = `#[${place.name}] on ${[...file.modules, ...place.modules, place.item].join("::")}`;
+            if (file.guarded || place.guarded)
+                guardedSites.set(key, `${source.path}:${line}`);
+            else
+                listed.set(key, (listed.get(key) ?? 0) + 1);
+        }
+    }
+    const reasons = [];
+    for (const place of linkingPlaces(expanded)) {
+        if (place.item === undefined) {
+            reasons.push(`#[${place.name}] at line ${lineOf(expanded, place.at)} of what it builds stands on no item a module holds directly, so which TRUSTED attribute stands for it can't be told`);
+            continue;
+        }
+        const key = `#[${place.name}] on ${[...place.modules, place.item].join("::")}`;
+        const left = listed.get(key) ?? 0;
+        if (left > 0)
+            listed.set(key, left - 1);
+        else if (guardedSites.has(key))
+            reasons.push(`${key}, whose TRUSTED attribute at ${guardedSites.get(key)} a cfg can leave out of the build, so it can't be told to be the one the build holds`);
+        else
+            reasons.push(`${key}, which no TRUSTED attribute of the sources is on (a macro may have written it: write it by hand, with its comment)`);
+    }
+    return reasons;
+}
 /** The folders whose files are never a project's own source: build output, version control, and installed packages. */
 const notSource = new Set(["target", ".git", "node_modules", ".lake"]);
 /**
@@ -9724,8 +9865,8 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
                     libraryItems.add(item);
             // A binary whose own crate Verus's log, read whole, shows nothing of (no function, no type, beside its library's)
             // holds no code any proof is about: it is unverified glue, trusted as a whole, and its expansions aren't compared. A
-            // library never is: other crates' proofs may rest on it. A linking attribute in
-            // what it builds still needs its TRUSTED comment, since it can change what verified code does at link or run time.
+            // library never is: other crates' proofs may rest on it. Each linking attribute in what it builds still needs a
+            // TRUSTED attribute of its own in the sources, since it can change what verified code does at link or run time.
             if (flags[0] === "--bin" && account.items !== undefined && account.verified !== undefined && [...account.verified].every(item => libraryItems.has(item))) {
                 glue.push(`unverified glue  ${entry.name} ${flags.join(" ")}  the crate ${crateNameOf(target.name)} holds no code Verus verifies (no function or type of its own in Verus's log), so what it compiles is trusted as a whole, and its build isn't compared with what the verifier compiles`);
                 const shipped = await plainExpansion(crate, entry.name, flags, run, found.metadata);
@@ -9734,10 +9875,11 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
                 else if (shipped.exit_code !== 0)
                     problems.push(`UNEXPANDED ${entry.name} ${flags.join(" ")}: the crate as it ships doesn't expand, so it doesn't build: ${lastChars(shipped.stderr.trim(), 600)}`);
                 else {
-                    const linking = expandedLinkingAttributes(maskRust(shipped.stdout).code);
-                    const listed = packageSources.reduce((sum, source) => sum + listedLinkingAttributes(source), 0);
-                    if (linking > listed)
-                        problems.push(`LINKING ATTRIBUTES IN GLUE ${entry.name} ${flags.join(" ")}: what it builds holds ${linking} #[no_mangle], #[export_name], #[link_section], #[global_allocator], #[panic_handler] or #[used], and the sources hold ${listed} under a TRUSTED comment (a macro may have written one: write it by hand, with its comment)`);
+                    // Each linking attribute it builds is matched with its own TRUSTED site, never a total: a TRUSTED attribute on
+                    // an item the build leaves out must not stand for another one.
+                    const roots = target.src_path === undefined ? [join(dir, "src", "main.rs"), join(dir, "src", "lib.rs")] : [resolve(target.src_path)];
+                    for (const reason of unmatchedLinking(maskRust(shipped.stdout).code, packageSources, roots))
+                        problems.push(`LINKING ATTRIBUTES IN GLUE ${entry.name} ${flags.join(" ")}: what it builds holds ${reason}`);
                 }
                 continue;
             }
