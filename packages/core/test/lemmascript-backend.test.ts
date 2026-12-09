@@ -1557,6 +1557,33 @@ test("real LemmaScript: an await stays a trusted boundary with lsc's own message
     }
 });
 
+// Two lsc 0.6.6 mistranslations the pinned lsc no longer makes, kept as regressions of the pin: an early return inside a
+// loop made the code after the loop run before it (upstream #411), so a false ensures proved; and `^` became Lean's power.
+test("real LemmaScript: an early return inside a loop no longer proves a false ensures, and lsc refuses ^ rather than reading it as a power", { skip: real, timeout: 1_800_000 }, async () => {
+    const files = {
+        "pddhoist.ts": ["export function counted(n: number): number {", "  //@ type n nat", "  //@ type i nat", "  //@ type x nat", "  //@ ensures \\result === 0",
+            "  let x = 0;", "  let i = 0;", "  while (i < n) {", "    //@ invariant i <= n", "    //@ done_with i === n", "    //@ decreases n - i", "    if (i > n) return 1;", "    x = x + 1;", "    i = i + 1;", "  }", "  return x;", "}", ""].join("\n"),
+        "pddpower.ts": ["//@ ensures \\result === 9", "export function power(): number {", "  return 3 ^ 2;", "}", ""].join("\n"),
+    };
+    const cwd = await fixture(["pddhoist.def", "pddhoist.proof"], files);
+    try {
+        await inProject(cwd, async () => {
+            const generated = await execFileAsync("lsc", ["gen", "--backend=lean", "src/pddhoist.ts"], { cwd, timeout: 120_000 });
+            assert.doesNotMatch(`${generated.stdout}${generated.stderr}`, /WARNING|ERROR/, "lsc accepts counted");
+            assert.doesNotMatch(await readFile(join(cwd, "src", "pddhoist.def.lean"), "utf8"), /let mut _loopRet := x/, "the code after the loop isn't read before it");
+            await writeFile(join(cwd, "src", "pddhoist.proof.lean"), "import «pddhoist.def»\n\nset_option velvet.semantics.termination \"total\"\n\nprove_correct counted by\n  velvet_vcgen [counted] with (expose_names; try finish)\n");
+            await assert.rejects(execFileAsync("lake", ["build", "+«pddhoist.proof»"], { cwd, env: process.env, timeout: 1_500_000 }), "counted's false ensures no longer proves");
+            assert.equal(execFileSync("node", ["--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", "--input-type=module", "-e", "import { counted } from \"./src/pddhoist.ts\"; console.log(counted(5));"], { cwd, encoding: "utf8" }).trim(), "5");
+            await assert.rejects(execFileAsync("lsc", ["gen", "--backend=lean", "src/pddpower.ts"], { cwd, timeout: 120_000 }), /Unsupported Lean binary operator: \^/, "lsc refuses ^, which 0.6.6 read as a power: node gives 1 for 3 ^ 2");
+            const power = await lemmascript.supports(unit({ name: "power", source: "src/pddpower.ts::power", files: ["src/pddpower.ts"] }), signal());
+            assert.ok(!power.ok);
+            assert.match(power.reasons.join("\n"), /Unsupported Lean binary operator: \^/);
+        });
+    } finally {
+        await rm(cwd, { recursive: true, force: true });
+    }
+});
+
 // The default-parameter guard is pdd-kit's, not a list of what lsc lacks: lsc accepts this function, and the Lean it
 // generates proves a postcondition the TypeScript falsifies, since the default's push never happens there.
 test("real LemmaScript: a default parameter that isn't a literal keeps the unit off LemmaScript, because lsc accepts it and its Lean proves what the TypeScript falsifies", { skip: real, timeout: 1_800_000 }, async () => {
