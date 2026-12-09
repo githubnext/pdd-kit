@@ -2,7 +2,7 @@ import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
@@ -37,18 +37,24 @@ test("a program comes only from PATH's absolute folders: never a relative or emp
 });
 
 test("a command's first word starts the program a path names, from the folder the command runs in, and a bare name only from PATH's absolute folders, on every platform", { skip: posixOnly }, async t => {
-  const root = await mkdtemp(join(tmpdir(), "pdd-kit-launch-file-"));
+  const root = await realpath(await mkdtemp(join(tmpdir(), "pdd-kit-launch-file-")));
   t.after(() => rm(root, { recursive: true, force: true }));
   await writeFile(join(root, "tool"), planted);
   await chmod(join(root, "tool"), 0o755);
   assert.equal(commandProgram("tool", root, { PATH: `.::${root}` }, "linux"), join(root, "tool"));
   assert.equal(commandProgram("tool", root, { PATH: `.:rel:` }, "linux"), undefined, "no absolute folder holds it, so nothing is started, though the folder the command runs in has one");
-  assert.equal(commandProgram("./tool", "/work/project", { PATH: root }, "linux"), "/work/project/tool", "a path names a file from the folder the command runs in");
+  assert.equal(commandProgram("./tool", root, { PATH: "/usr/bin" }, "linux"), join(root, "tool"), "a path names a file from the folder the command runs in");
   assert.equal(commandProgram("/opt/tool", "/work", { PATH: root }, "darwin"), "/opt/tool");
   assert.equal(commandProgram("C:\\tools\\cc.exe", "D:\\work", {}, "win32"), "C:\\tools\\cc.exe");
   assert.equal(commandProgram("tools\\cc.exe", "D:\\work", {}, "win32"), "D:\\work\\tools\\cc.exe", "a path names a file from the folder the command runs in");
   assert.equal(commandProgram("cc", "D:\\work", { PATH: ".;tools" }, "win32"), undefined, "no drive or share folder, so nothing is started");
   assert.equal(commandProgram("C:tools\\cc.exe", "D:\\work", {}, "win32"), undefined, "a drive with no folder names that drive's own current folder, not the command's");
+  await mkdir(join(root, "real", "sub"), { recursive: true });
+  await writeFile(join(root, "real", "tool"), planted);
+  await chmod(join(root, "real", "tool"), 0o755);
+  await symlink(join(root, "real", "sub"), join(root, "link"));
+  assert.equal(commandProgram("../tool", join(root, "link"), {}, "linux"), join(root, "real", "tool"), "the file system follows the link, then reads ..");
+  assert.equal(commandProgram("../missing/tool", join(root, "link"), {}, "linux"), undefined);
 });
 
 test("a program pdd-kit starts gets an environment that keeps Windows' search out of the folder it runs in, and an unchanged one elsewhere", () => {

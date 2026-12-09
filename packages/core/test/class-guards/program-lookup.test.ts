@@ -21,6 +21,12 @@ type Start = { node: Node; name: string; call?: Node };
 const isChildProcess = (specifier: string) => childProcess.includes(specifier);
 const isRequireOfChildProcess = (node: Node) => Node.isCallExpression(node) && node.getExpression().getText() === "require"
   && Node.isStringLiteral(node.getArguments()[0]) && isChildProcess((node.getArguments()[0] as Node & { getLiteralValue(): string }).getLiteralValue());
+/** Whether `node`'s type is the door's ResolvedProgram, declared in the door itself, not a type that only shares its name. */
+const isResolvedProgram = (node: Node | undefined) => {
+  const alias = node?.getType().getAliasSymbol();
+  return alias?.getName() === "ResolvedProgram" && alias.getDeclarations().some(declaration => hit(declaration).file === door);
+};
+
 /** Whether `node` is Atomic's extension API, whose `exec` starts a program by the name it is given. */
 const isExtensionApi = (node: Node | undefined) => node !== undefined && node.getType().getSymbol()?.getName() === "ExtensionAPI";
 const calledBy = (node: Node) => {
@@ -57,7 +63,7 @@ function starts(project: Project): Start[] {
       if (Node.isPropertyAccessExpression(node) && node.getName() === "exec" && isExtensionApi(node.getExpression())) {
         const call = calledBy(node);
         const given = call && Node.isCallExpression(call) ? call.getArguments()[0] : undefined;
-        if (given?.getType().getAliasSymbol()?.getName() !== "ResolvedProgram") found.push({ node: call ?? node, name: "ExtensionAPI.exec", call });
+        if (!isResolvedProgram(given)) found.push({ node: call ?? node, name: "ExtensionAPI.exec", call });
       }
       if (Node.isVariableDeclaration(node) && Node.isObjectBindingPattern(node.getNameNode()) && isExtensionApi(node.getInitializer())) {
         for (const element of (node.getNameNode() as Node & { getElements(): Node[] }).getElements()) {
@@ -154,11 +160,13 @@ test("PL-1 finds every way of reaching child_process's starters outside the door
     "scripts/required.mjs": 'const cp = require("node:child_process");\nconst { spawnSync: run } = require("child_process");\nexport const a = () => cp.spawn("tar");\nexport const b = () => run("git");\nexport const c = () => require("child_process").execSync("ls");\n',
     "src/dynamic.ts": 'export const load = () => import("node:child_process");\n',
     [beside("extension.ts")]: 'import type { ResolvedProgram } from "./program-launch.ts";\ninterface ExtensionAPI { exec(command: string, args: string[]): Promise<number> }\nexport const open = (pi: ExtensionAPI, url: string) => pi.exec("xdg-open", [url]);\nexport const parse = (text: string) => /x/.exec(text);\nexport const later = (pi: ExtensionAPI) => pi.exec;\nexport const taken = (pi: ExtensionAPI) => { const { exec } = pi; return exec; };\nexport const resolved = (pi: ExtensionAPI, opener: ResolvedProgram, url: string) => pi.exec(opener, [url]);\n',
+    [beside("impostor.ts")]: 'type ResolvedProgram = string & { readonly resolved: true };\ninterface ExtensionAPI { exec(command: string, args: string[]): Promise<number> }\nexport const run = (pi: ExtensionAPI, program: ResolvedProgram) => pi.exec(program, []);\n',
     "src/rebound.ts": 'import * as cp from "node:child_process";\nconst again = cp;\nexport const run = () => again.spawn("git", []);\nexport const { execFile: taken } = cp;\n',
     [door]: 'import { spawn } from "node:child_process";\nexport type ResolvedProgram = string & { readonly resolved: true };\nexport const spawnProgram = () => spawn("/bin/true", []);\n',
     "src/clean.ts": 'import type { ChildProcess } from "node:child_process";\nconst spawn = (name: string) => name;\nexport const a = (child: ChildProcess) => [spawn("x"), child.pid, { exec: 1 }.exec];\n',
-  }, 18);
+  }, 19);
   assert.deepEqual(hits.map(found => `${found.file}:${found.line} ${found.detail}`).sort(), [
+    `${beside("impostor.ts")}:3 ExtensionAPI.exec`,
     `${beside("extension.ts")}:5 ExtensionAPI.exec`,
     `${beside("extension.ts")}:6 ExtensionAPI.exec`,
     "src/rebound.ts:2 child_process",
