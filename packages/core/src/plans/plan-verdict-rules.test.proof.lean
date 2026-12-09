@@ -142,6 +142,13 @@ prove_correct spotTextAfterBoldNoLabel by
     by_contra hne
     exact absurd ((boldLabelText_spec "**Tests** of the rule").2.2.2.2 hne) (by decide)
 
+prove_correct spotUnclosedBoldNoLabel by
+  velvet_vcgen [spotUnclosedBoldNoLabel] with (expose_names; try finish)
+  all_goals
+    simp only [Pure.spotUnclosedBoldNoLabel]
+    by_contra hne
+    exact absurd ((boldLabelText_spec "**Tests").2.2.2.2 hne) (by decide)
+
 prove_correct spotFormalModelsKind by
   velvet_vcgen [spotFormalModelsKind] with (expose_names; try finish)
   all_goals
@@ -179,6 +186,12 @@ prove_correct spotOtherHeadingQuoted by
   velvet_vcgen [spotOtherHeadingQuoted] with (expose_names; try finish)
   all_goals
     simp only [Pure.spotOtherHeadingQuoted, (sectionReferenceOf_spec "Summary").2 (by decide)]
+    decide
+
+prove_correct spotEmptyHeadingQuoted by
+  velvet_vcgen [spotEmptyHeadingQuoted] with (expose_names; try finish)
+  all_goals
+    simp only [Pure.spotEmptyHeadingQuoted, (sectionReferenceOf_spec "").2 (by decide)]
     decide
 
 prove_correct spotRefutedName by

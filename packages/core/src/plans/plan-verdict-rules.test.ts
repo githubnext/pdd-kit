@@ -125,6 +125,13 @@ export function spotTextAfterBoldNoLabel(): string {
 }
 test("spotTextAfterBoldNoLabel", () => assert.equal(spotTextAfterBoldNoLabel(), ""));
 
+// pdd_spot: a bold that never closes is no label.
+//@ ensures \result === ""
+export function spotUnclosedBoldNoLabel(): string {
+  return boldLabelText("**Tests");
+}
+test("spotUnclosedBoldNoLabel", () => assert.equal(spotUnclosedBoldNoLabel(), ""));
+
 // pdd_spot: Formal models opens a model group.
 //@ ensures \result === "model"
 export function spotFormalModelsKind(): string {
@@ -173,6 +180,13 @@ export function spotOtherHeadingQuoted(): string {
   return sectionReferenceOf("Summary");
 }
 test("spotOtherHeadingQuoted", () => assert.equal(spotOtherHeadingQuoted(), "\"Summary\""));
+
+// pdd_spot: an empty heading is named in double quotes.
+//@ ensures \result === "\"\""
+export function spotEmptyHeadingQuoted(): string {
+  return sectionReferenceOf("");
+}
+test("spotEmptyHeadingQuoted", () => assert.equal(spotEmptyHeadingQuoted(), "\"\""));
 
 // pdd_spot: refuted_ starts a claim the checker must refuse.
 //@ ensures \result === true

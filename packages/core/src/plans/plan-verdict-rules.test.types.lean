@@ -90,6 +90,9 @@ def spotStarInsideNoLabel  : String :=
 def spotTextAfterBoldNoLabel  : String :=
   boldLabelText "**Tests** of the rule"
 
+def spotUnclosedBoldNoLabel  : String :=
+  boldLabelText "**Tests"
+
 def spotFormalModelsKind  : String :=
   groupKindOf "Formal models"
 
@@ -110,6 +113,9 @@ def spotNumberedHeading  : String :=
 
 def spotOtherHeadingQuoted  : String :=
   sectionReferenceOf "Summary"
+
+def spotEmptyHeadingQuoted  : String :=
+  sectionReferenceOf ""
 
 def spotRefutedName  : Bool :=
   isRefutedTestName "refuted_customer_runs_sql"

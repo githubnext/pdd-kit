@@ -91,6 +91,11 @@ method spotTextAfterBoldNoLabel  returns (res : String)
   do
     return Pure.spotTextAfterBoldNoLabel 
 
+method spotUnclosedBoldNoLabel  returns (res : String)
+  ensures ensures_1: (res = "" : Prop)
+  do
+    return Pure.spotUnclosedBoldNoLabel 
+
 method spotFormalModelsKind  returns (res : String)
   ensures ensures_1: (res = "model" : Prop)
   do
@@ -125,6 +130,11 @@ method spotOtherHeadingQuoted  returns (res : String)
   ensures ensures_1: (res = "\"Summary\"" : Prop)
   do
     return Pure.spotOtherHeadingQuoted 
+
+method spotEmptyHeadingQuoted  returns (res : String)
+  ensures ensures_1: (res = "\"\"" : Prop)
+  do
+    return Pure.spotEmptyHeadingQuoted 
 
 method spotRefutedName  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
