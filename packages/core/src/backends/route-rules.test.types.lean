@@ -47,6 +47,15 @@ opaque firstRoute (hasPlan : Bool) (plan : String) (hasUnitSetting : Bool) (unit
 opaque afterAnswer (route : Route) (ok : Bool) (first : Bool) (hasFallback : Bool) (fallback : String) (tried : Array String) : Next
 @[grind] axiom afterAnswer_spec (route : Route) (ok : Bool) (first : Bool) (hasFallback : Bool) (fallback : String) (tried : Array String) : ((afterAnswer route ok first hasFallback fallback tried).action = Action.accept ↔ ok) ∧ ((afterAnswer route ok first hasFallback fallback tried).action = Action.model ↔ ¬(ok) ∧ route.via ≠ Via.plan ∧ route.via ≠ Via.«unit-setting» ∧ first ∧ route.model ≠ "" ∧ ¬(tried.contains route.model)) ∧ ((afterAnswer route ok first hasFallback fallback tried).action = Action.model → (afterAnswer route ok first hasFallback fallback tried).backend = route.model) ∧ ((afterAnswer route ok first hasFallback fallback tried).action = Action.stop ↔ ¬(ok) ∧ (route.via = Via.plan ∨ route.via = Via.«unit-setting»)) ∧ ((afterAnswer route ok first hasFallback fallback tried).action = Action.trusted ↔ ¬(ok) ∧ route.via ≠ Via.plan ∧ route.via ≠ Via.«unit-setting» ∧ (¬(first) ∨ route.model = "") ∧ ¬(hasFallback)) ∧ ((afterAnswer route ok first hasFallback fallback tried).action = Action.fallback ↔ ¬(ok) ∧ route.via ≠ Via.plan ∧ route.via ≠ Via.«unit-setting» ∧ (¬(first) ∨ route.model = "") ∧ hasFallback ∧ ¬(tried.contains fallback)) ∧ ((afterAnswer route ok first hasFallback fallback tried).action = Action.fallback → (afterAnswer route ok first hasFallback fallback tried).backend = fallback) ∧ ((afterAnswer route ok first hasFallback fallback tried).action = Action.repeat ↔ ¬(ok) ∧ route.via ≠ Via.plan ∧ route.via ≠ Via.«unit-setting» ∧ (first ∧ route.model ≠ "" ∧ tried.contains route.model ∨ (¬(first) ∨ route.model = "") ∧ hasFallback ∧ tried.contains fallback)) ∧ ((afterAnswer route ok first hasFallback fallback tried).action = Action.repeat → first → route.model ≠ "" → (afterAnswer route ok first hasFallback fallback tried).backend = route.model) ∧ ((afterAnswer route ok first hasFallback fallback tried).action = Action.repeat → ¬(first) ∨ route.model = "" → (afterAnswer route ok first hasFallback fallback tried).backend = fallback) ∧ ((afterAnswer route ok first hasFallback fallback tried).action = Action.repeat → tried.contains (afterAnswer route ok first hasFallback fallback tried).backend) ∧ ((afterAnswer route ok first hasFallback fallback tried).action = Action.model ∨ (afterAnswer route ok first hasFallback fallback tried).action = Action.fallback → ¬(tried.contains (afterAnswer route ok first hasFallback fallback tried).backend)) ∧ ((afterAnswer route ok first hasFallback fallback tried).action = Action.accept ∨ (afterAnswer route ok first hasFallback fallback tried).action = Action.stop ∨ (afterAnswer route ok first hasFallback fallback tried).action = Action.trusted → (afterAnswer route ok first hasFallback fallback tried).backend = "")
 
+opaque subjectModel (subject : SubjectOrNone) : String
+@[grind] axiom subjectModel_spec (subject : SubjectOrNone) : (subject = SubjectOrNone.protocol → subjectModel subject = "tla") ∧ (subject = SubjectOrNone.«state-machine» → subjectModel subject = "tla") ∧ (subject ≠ SubjectOrNone.protocol → subject ≠ SubjectOrNone.«state-machine» → subjectModel subject = "")
+
+opaque languageApplies (hasPlan : Bool) (hasUnitSetting : Bool) (subject : SubjectOrNone) : Bool
+@[grind] axiom languageApplies_spec (hasPlan : Bool) (hasUnitSetting : Bool) (subject : SubjectOrNone) : (languageApplies hasPlan hasUnitSetting subject ↔ ¬(hasPlan) ∧ ¬(hasUnitSetting) ∧ subject ≠ SubjectOrNone.protocol)
+
+opaque inPlaceFirst (subject : SubjectOrNone) : Bool
+@[grind] axiom inPlaceFirst_spec (subject : SubjectOrNone) : (inPlaceFirst subject ↔ subject = SubjectOrNone.«state-machine»)
+
 namespace Pure
 
 def spotPlanWins  : String :=
@@ -100,5 +109,85 @@ def spotRepeatNamesTheFallback  : String :=
 def spotTakenIsKept  : Action :=
   let route := { backend := "verus", via := Via.plan, model := "" }
   (afterAnswer route true true false "" #["verus"]).action
+
+def spotNextSubjectModelRefusedFirstFallbackTriedVerusLemmascript  : Next :=
+  let route := { backend := "verus", via := Via.«subject-model», model := "" }
+  afterAnswer route false true true "lemmascript" #["verus", "lemmascript"]
+
+def spotRouteStateMachine  : Route :=
+  let subject := SubjectOrNone.«state-machine»
+  firstRoute false "" false "" subject false "" false ""
+
+def spotNextSubjectModelWithModelRefusedLaterFallbackTriedVerusTla  : Next :=
+  let route := { backend := "verus", via := Via.«subject-model», model := "tla" }
+  afterAnswer route false false true "lemmascript" #["verus", "tla"]
+
+def spotRouteStateMachineLanguageDefault  : Route :=
+  let subject := SubjectOrNone.«state-machine»
+  firstRoute false "" false "" subject false "" true "pulse-csharp"
+
+def spotRoutePureFunction  : Route :=
+  let subject := SubjectOrNone.«pure-function»
+  firstRoute false "" false "" subject false "" false ""
+
+def spotNextSubjectModelWithModelRefusedFirstTriedVerusTla  : Next :=
+  let route := { backend := "verus", via := Via.«subject-model», model := "tla" }
+  afterAnswer route false true false "" #["verus", "tla"]
+
+def spotNextPlanRefusedLaterTriedVerus  : Next :=
+  let route := { backend := "verus", via := Via.plan, model := "" }
+  afterAnswer route false false false "" #["verus"]
+
+def spotModelPureFunction  : String :=
+  let subject := SubjectOrNone.«pure-function»
+  subjectModel subject
+
+def spotNextSubjectModelWithModelRefusedFirstFallbackTriedVerus  : Next :=
+  let route := { backend := "verus", via := Via.«subject-model», model := "tla" }
+  afterAnswer route false true true "lemmascript" #["verus"]
+
+def spotRouteProtocolLanguageSetting  : Route :=
+  let subject := SubjectOrNone.protocol
+  firstRoute false "" false "" subject true "pulse-c" false ""
+
+def spotLanguageAppliesStateMachine  : Bool :=
+  let subject := SubjectOrNone.«state-machine»
+  languageApplies false false subject
+
+def spotRouteStateMachineLanguageSetting  : Route :=
+  let subject := SubjectOrNone.«state-machine»
+  firstRoute false "" false "" subject true "pulse-c" false ""
+
+def spotNextSubjectModelRefusedFirstTriedVerus  : Next :=
+  let route := { backend := "verus", via := Via.«subject-model», model := "" }
+  afterAnswer route false true false "" #["verus"]
+
+def spotModelProtocol  : String :=
+  let subject := SubjectOrNone.protocol
+  subjectModel subject
+
+def spotLanguageAppliesPlanStateMachine  : Bool :=
+  let subject := SubjectOrNone.«state-machine»
+  languageApplies true false subject
+
+def spotRouteUnitSettingProtocol  : Route :=
+  let subject := SubjectOrNone.protocol
+  firstRoute false "" true "lemmascript" subject false "" false ""
+
+def spotModelStateMachine  : String :=
+  let subject := SubjectOrNone.«state-machine»
+  subjectModel subject
+
+def spotInPlaceFirstProtocol  : Bool :=
+  let subject := SubjectOrNone.protocol
+  inPlaceFirst subject
+
+def spotRoutePlanProtocol  : Route :=
+  let subject := SubjectOrNone.protocol
+  firstRoute true "verus" false "" subject false "" false ""
+
+def spotNextSubjectModelWithModelRefusedLaterFallbackTriedVerusLemmascript  : Next :=
+  let route := { backend := "verus", via := Via.«subject-model», model := "tla" }
+  afterAnswer route false false true "lemmascript" #["verus", "lemmascript"]
 
 end Pure
