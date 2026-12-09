@@ -53,7 +53,7 @@ const jobs: Record<string, { backend: string; changes: Change[] }> = {
 
 /**
  * Steps every job in test.yml runs before its own, which no backend's knowledge prints, matched by their exact name. Each
- * proof job runs each of them once, first, with the same command as the test job.
+ * proof job runs each of them once, first, with the same command, in the same folder, as the test job.
  */
 const ciOnly: Record<string, string> = {
   "Check Node.js against engines": "the check that the runner's Node.js meets package.json's engines.node floor, which runs first in every job",
@@ -89,6 +89,7 @@ test("each proof job in test.yml runs its backend's own CI steps, as knowledge p
     for (const step of steps.slice(0, shared.length)) {
       const own = workflow.jobs.test?.steps.find(other => other.name === step.name);
       assert.equal(step.run, own?.run, `${name}'s "${step.name}" isn't the test job's command`);
+      assert.equal(step["working-directory"], own?.["working-directory"], `${name}'s "${step.name}" doesn't run in the test job's folder`);
     }
     const runs: Run[] = steps.slice(shared.length).map(step => ({
       run: step.run!.replace(/\n$/, ""),
