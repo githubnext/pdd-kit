@@ -47,13 +47,14 @@ const isFolder = (path: string) => {
 };
 
 /**
- * What each package publishes, read from its package.json: each folder or code file its `files` names, and each `bin`.
- * The guards read every code file there, so a new shipped root is guarded without anyone listing it.
+ * What each package publishes, read from its package.json: each folder or code file its `files` names, and each `bin`,
+ * from the repository's root. The guards read every code file there, so a new shipped root is guarded without anyone
+ * listing it.
  */
-function publishedPatterns(): string[] {
+function publishedPaths(): string[] {
   const nested = (folder: string) => existsSync(join(repositoryRoot, folder)) ? readdirSync(join(repositoryRoot, folder)).map(name => `${folder}/${name}/package.json`) : [];
   const manifests = ["package.json", ...nested("packages"), ...nested("crates")];
-  const patterns: string[] = [];
+  const paths: string[] = [];
   for (const manifest of manifests) {
     if (!existsSync(join(repositoryRoot, manifest))) continue;
     const folder = dirname(manifest);
@@ -61,12 +62,16 @@ function publishedPatterns(): string[] {
     const named = [...files, ...typeof bin === "string" ? [bin] : Object.values(bin)];
     for (const entry of named.filter(entry => !entry.startsWith("!"))) {
       const path = posix.normalize(posix.join(folder, entry)).replace(/\/$/, "");
-      if (isFolder(path)) patterns.push(`${path}/**/*.${code}`);
-      else if (/\.[cm]?[jt]s$/.test(path)) patterns.push(path);
+      if (isFolder(path) || /\.[cm]?[jt]s$/.test(path)) paths.push(path);
     }
   }
-  return patterns;
+  return paths;
 }
+
+const published = publishedPaths();
+
+/** Whether a package publishes `file`, a path from the repository's root. */
+const isPublished = (file: string) => published.some(path => file === path || file.startsWith(`${path}/`));
 
 /**
  * The production code the guards read: what the packages publish, plus code that runs in production without being
@@ -75,7 +80,7 @@ function publishedPatterns(): string[] {
  * service's machines. Tests, declarations and generated files are left out.
  */
 const shippedPatterns = [
-  ...publishedPatterns(),
+  ...published.map(path => isFolder(path) ? `${path}/**/*.${code}` : path),
   ...monorepo ? [`apps/**/*.${code}`, `apps/*/.plugin-root/**/*.${code}`, `scripts/**/*.${code}`] : [`scripts/**/*.${code}`, `deploy/**/*.${code}`],
 ];
 
@@ -92,10 +97,15 @@ const generated = new Set([
   "packages/core/src/backends/verus/trust-gate-body.mjs",
 ]);
 
-/** Left out of both projects: generated files, installed packages, workflows' generated gate, declarations, fixtures, and skills' vendored copies. */
+/**
+ * Left out of both projects: generated files, installed packages, workflows' generated gate, declarations, fixtures,
+ * skills' vendored copies, and the tool set's build scripts (scripts/tools), which run only on GitHub-hosted runners in
+ * their own staging folders, never in a user's project or on a user's machine. A package that publishes scripts/tools
+ * ships them to users, so then the guards read them like any other published code.
+ */
 const leftOut = (file: string) =>
   generated.has(file) || /(^|\/)node_modules\//.test(file) || file.startsWith(".github/") || /\.d\.[cm]?ts$/.test(file) || file.includes("/fixtures/")
-  || file.startsWith("apps/") && file.includes("/skills/");
+  || file.startsWith("apps/") && file.includes("/skills/") || file.startsWith("scripts/tools/") && !isPublished(file);
 const testFile = (file: string) => /\.test\.[cm]?[jt]s$/.test(file) || /(^|\/)tests?\//.test(file);
 
 /** The compiler options the guards read with: the repository's tsconfig, with JavaScript read too and nothing emitted. */
