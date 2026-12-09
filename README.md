@@ -94,7 +94,7 @@ On Windows, run in PowerShell:
 irm https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.ps1 | iex
 ```
 
-The installer prints each step, then one row for each agent: `installed`, `not found`, or `failed` and why. With `--agents claude` on Linux, the output ends like this:
+The installer prints each step, then one row for each agent, such as `installed`, `not found`, or `failed` and why. With `--agents claude` on Linux, the output ends like this:
 
 ```text
 Agent        Result     Check

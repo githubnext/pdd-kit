@@ -57,7 +57,7 @@ A piece of your code that PDD Kit plans and proves as one, such as a function or
 
 ## Spec
 
-The contracts that say what your code must do: what a function needs, what it promises, and what always stays true. PDD Kit writes the spec with you, and you approve it before anything is proved.
+The contracts that say what your code must do: what a function needs, what it promises, and what always stays true. PDD Kit writes the spec with you, and you approve it before the proof, unless you ask to prove a draft [plan](#plan).
 
 ## SPOT
 
@@ -90,7 +90,7 @@ A proof about the code that ships, in your own files.
 
 ## Model
 
-A separate description of how a protocol or a state machine behaves, written in TLA+. PDD Kit checks the model when it cannot prove the code [in place](#in-place). Tests tie the model to your code. In these docs, "model" never means the AI model that your agent runs.
+A separate description of how a protocol or a state machine behaves, written in TLA+. PDD Kit checks a model of a protocol between several actors, and of a state machine that no [in-place](#in-place) backend takes. Tests tie the model to your code. In these docs, "model" never means the AI model that your agent runs.
 
 ## Proved
 
