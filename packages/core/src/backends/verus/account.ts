@@ -32,7 +32,7 @@ import { hostPlatform, patternsOf, platformsText, systemLine } from "./system.ts
 import { findUnzipLines, unzipLine } from "./unzip.ts";
 import { aroundIndex, deriveEntries, derivingExpansion, readHygiene, recordFreeTokens, unmarkedOffset, type DeriveEntry, type Expansion, type HygieneRecord } from "./derives.ts";
 import { buildScriptProblem, erasedPass, expandedItems, expansionDifferences, firstPass, functionCount, ghostNames, implSelfWritten, implsIn, implTrait, implTraitWritten, itemHeads, macroDefinitions, placesOf, withoutGenerics, type ExpandedItem, type GhostScope, type ImplHead } from "./expand.ts";
-import { justify, linkingAttributePattern, listedBuildOnlyAttributes, listedBuildOnlyModules, listedLinkingAttributes, pastAttributes, readSource, realPathAsStored, resolveFile, traitImpls, type ResolvedPlaces, type Source } from "./justify.ts";
+import { expandedLinkingAttributes, justify, listedBuildOnlyAttributes, listedBuildOnlyModules, listedLinkingAttributes, pastAttributes, readSource, realPathAsStored, resolveFile, traitImpls, type ResolvedPlaces, type Source } from "./justify.ts";
 import { attributes, closingBracket, lineOf, maskRust, wordEndingAt } from "./rusttext.ts";
 import { compareTrust, describeTrustItems, trustItems, trustMatches, type TrustItem } from "./trust.ts";
 import { eachVirForm, fieldsOf, friendlyName, ghostPaths, ghostTraitPaths, isVstdPath, lastRustSegment, parentPath, pathText, printNode, readImplNames, readVirLog, rustName, VirLogError, type ImplName, type RustName, type VirFunction, type VirLog, type VirNode, type VirPathText } from "./vir.ts";
@@ -2460,7 +2460,7 @@ export async function trustAccount(opened: string, expectFile: string | undefine
         if (shipped.exit_code === 0 && !expansionPrinted(shipped.stdout)) problems.push(`UNEXPANDED ${entry.name} ${flags.join(" ")}: the plain build printed no expansion, so its linking attributes can't be counted`);
         else if (shipped.exit_code !== 0) problems.push(`UNEXPANDED ${entry.name} ${flags.join(" ")}: the crate as it ships doesn't expand, so it doesn't build: ${lastChars(shipped.stderr.trim(), 600)}`);
         else {
-          const linking = [...maskRust(shipped.stdout).code.matchAll(linkingAttributePattern)].length;
+          const linking = expandedLinkingAttributes(maskRust(shipped.stdout).code);
           const listed = packageSources.reduce((sum, source) => sum + listedLinkingAttributes(source), 0);
           if (linking > listed) problems.push(`LINKING ATTRIBUTES IN GLUE ${entry.name} ${flags.join(" ")}: what it builds holds ${linking} #[no_mangle], #[export_name], #[link_section], #[global_allocator], #[panic_handler] or #[used], and the sources hold ${listed} under a TRUSTED comment (a macro may have written one: write it by hand, with its comment)`);
         }

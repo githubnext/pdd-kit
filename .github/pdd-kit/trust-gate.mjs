@@ -5894,6 +5894,8 @@ function lineStarts(code) {
  * `core::cmp::PartialEq<Q>` is `PartialEq`, and `r#Drop` is `Drop`.
  */
 const lastSegment = (path) => path.replace(/<[^]*$/, "").trim().split("::").at(-1).trim().replace(/^r#/, "");
+/** An attribute's masked text with each raw identifier read as rustc reads it, by its plain name: `r#cfg` is `cfg`. */
+const plainAttribute = (inner) => inner.replace(/(?<![A-Za-z0-9_])r#(?=[A-Za-z_])/g, "");
 /** Whether the attribute at `start` of masked `code` is an inner one, `#![…]`, spaces allowed between `#` and `!` as rustc allows them. */
 function isInnerAttribute(code, start) {
     const inner = /#\s*!/y;
@@ -5905,7 +5907,7 @@ const externalAttribute = /^\s*verifier\s*(?:::\s*external|\(\s*external\s*\))\s
 function externalRegions(source) {
     const regions = [];
     for (const attribute of attributes(source.code)) {
-        if (!externalAttribute.test(attribute.inner))
+        if (!externalAttribute.test(plainAttribute(attribute.inner)))
             continue;
         const start = pastAttributes(source.code, attribute.end);
         let end = start;
@@ -6021,7 +6023,7 @@ function buildOnlyAttributes(source) {
     for (const attribute of attributes(source.code)) {
         if (isInnerAttribute(source.code, attribute.start) || !inVerus(source, attribute.start))
             continue;
-        const listed = /^\s*cfg_attr\s*\(\s*not\s*\(\s*verus_keep_ghost\s*\)\s*,([^]*)\)\s*$/.exec(attribute.inner);
+        const listed = /^\s*cfg_attr\s*\(\s*not\s*\(\s*verus_keep_ghost\s*\)\s*,([^]*)\)\s*$/.exec(plainAttribute(attribute.inner));
         if (!listed)
             continue;
         const payload = listed[1].trim();
@@ -6035,9 +6037,8 @@ function buildOnlyAttributes(source) {
             else if (char === "," && depth === 0)
                 comma = true;
         }
-        // A built-in attribute or derive written by its prelude path, `::core::prelude::v1::test`, is the same one, and so is
-        // one written with raw identifiers: rustc reads `r#path` as `path`.
-        const path = /^((?:::)?(?:r#)?[A-Za-z_][A-Za-z0-9_]*(?:\s*::\s*(?:r#)?[A-Za-z_][A-Za-z0-9_]*)*)/.exec(payload)?.[1]?.replace(/\s+/g, "").replace(/(^|::)r#/g, "$1").replace(/^(?:::)?(?:core|std)::prelude::(?:v1|rust_\d+)::/, "");
+        // A built-in attribute or derive written by its prelude path, `::core::prelude::v1::test`, is the same one.
+        const path = /^((?:::)?[A-Za-z_][A-Za-z0-9_]*(?:\s*::\s*[A-Za-z_][A-Za-z0-9_]*)*)/.exec(payload)?.[1]?.replace(/\s+/g, "").replace(/^(?:::)?(?:core|std)::prelude::(?:v1|rust_\d+)::/, "");
         const start = pastAttributes(source.code, attribute.end);
         const item = /^(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:const|async|unsafe|extern\s+"[^"]*")\s+)*(?:fn|struct|enum|union|trait|type|mod|static|const)\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(source.code.slice(start));
         const refused = comma || !payload || path === undefined ? "it names more than one attribute, or none"
@@ -6065,7 +6066,7 @@ function listedBuildOnlyAttributes(sources) {
 function buildOnlyModules(source) {
     const found = [];
     for (const attribute of attributes(source.code)) {
-        if (isInnerAttribute(source.code, attribute.start) || !/^\s*cfg\s*\(\s*not\s*\(\s*verus_keep_ghost\s*\)\s*\)\s*$/.test(attribute.inner))
+        if (isInnerAttribute(source.code, attribute.start) || !/^\s*cfg\s*\(\s*not\s*\(\s*verus_keep_ghost\s*\)\s*\)\s*$/.test(plainAttribute(attribute.inner)))
             continue;
         const start = pastAttributes(source.code, attribute.end);
         const item = /^(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*[;{]/.exec(source.code.slice(start));
@@ -6085,23 +6086,49 @@ function listedBuildOnlyModules(sources) {
     }
     return names;
 }
-/** An attribute that links or installs an item by other means than its name, in masked code; global, to count them. */
-const linkingAttributePattern = /#\s*\[\s*(?:unsafe\s*\(\s*)?(?:no_mangle|export_name|link_section|global_allocator|panic_handler|used)\b/g;
+const linkingName = /(?<![A-Za-z0-9_])(no_mangle|export_name|link_section|global_allocator|panic_handler|used)(?![A-Za-z0-9_])/;
+/**
+ * What an attribute's masked `inner` text links, read as rustc reads its names: the linking attribute's name, and `how`:
+ * `applied` when the attribute is that one itself (`#[no_mangle]`, `#[unsafe(no_mangle)]`), which rustc applies wherever
+ * it stands; `conditional` when the name stands elsewhere in it, as in `#[cfg_attr(<cfg>, no_mangle)]`; and `unread` for
+ * an attribute whose name this can't read, such as a macro's `#[$attr]`, which may be any attribute, so it counts too.
+ */
+function linkingOf(inner) {
+    const plain = plainAttribute(inner);
+    if (plain.includes("$") || !/^\s*(?:::\s*)?[A-Za-z_][A-Za-z0-9_]*(?:\s*::\s*[A-Za-z_][A-Za-z0-9_]*)*\s*(?:[=([{]|$)/.test(plain))
+        return { name: plain.replace(/\s+/g, " ").trim(), how: "unread" };
+    const name = linkingName.exec(plain)?.[1];
+    if (name === undefined)
+        return undefined;
+    return { name, how: new RegExp(`^\\s*(?:unsafe\\s*\\(\\s*)?${name}(?![A-Za-z0-9_])`).test(plain) ? "applied" : "conditional" };
+}
 /**
  * Each attribute of `source` that links or installs its item by other means than its name (`#[no_mangle]`,
  * `#[export_name]`, `#[link_section]`, `#[global_allocator]`, `#[panic_handler]`, `#[used]`): it can change what verified
  * code does at link or run time, so it is trust. An attribute counts wherever such a name stands in it as a whole word,
- * so one written with a raw identifier (`#[r#no_mangle]`), inside `unsafe(…)`, or applied through `cfg_attr` counts too.
- * `line` is the line of its item.
+ * so one written with a raw identifier (`#[r#no_mangle]`), inside `unsafe(…)`, applied through `cfg_attr`, or written
+ * inside its item (`#![no_mangle]` in a function's body) counts too, and so does one whose name can't be read (see
+ * linkingOf). `line` is the line of its item.
  */
 function linkingAttributes(source) {
     return attributes(source.code).flatMap(attribute => {
-        const name = /(?<![A-Za-z0-9_])(no_mangle|export_name|link_section|global_allocator|panic_handler|used)(?![A-Za-z0-9_])/.exec(attribute.inner)?.[1];
-        return name === undefined || isInnerAttribute(source.code, attribute.start) ? [] : [{ name, line: itemLine(source, lineOf(source.code, attribute.start)) }];
+        const found = linkingOf(attribute.inner);
+        return found === undefined ? [] : [{ ...found, line: itemLine(source, lineOf(source.code, attribute.start)) }];
     });
 }
-/** How many of the linking attributes of `source` carry a TRUSTED comment. */
-const listedLinkingAttributes = (source) => linkingAttributes(source).filter(found => trustedBetween(source, blockTop(source, found.line), found.line).length).length;
+/**
+ * How many attributes of the masked Rust `code` of a build's expansion link or install their item: each in which a
+ * linking attribute's name stands as a whole word, raw identifiers read by their plain names, as linkingAttributes reads
+ * them. One whose name can't be read and names none, such as a `#[$attr]` in a `macro_rules!` body, isn't counted: every
+ * macro there is expanded, so it applies nowhere, and what each use of the macro expands to is counted where it stands.
+ */
+const expandedLinkingAttributes = (code) => attributes(code).filter(attribute => linkingName.test(plainAttribute(attribute.inner))).length;
+/**
+ * How many of the linking attributes of `source` the build applies wherever they stand and carry a TRUSTED comment: the
+ * ones that may stand for a linking attribute in the build's expansion. One through `cfg_attr`, or one whose name can't
+ * be read, needs its comment all the same, but stands for none, since the build may not apply it.
+ */
+const listedLinkingAttributes = (source) => linkingAttributes(source).filter(found => found.how === "applied" && trustedBetween(source, blockTop(source, found.line), found.line).length).length;
 /** The folders whose files are never a project's own source: build output, version control, and installed packages. */
 const notSource = new Set(["target", ".git", "node_modules", ".lake"]);
 /**
@@ -6206,7 +6233,7 @@ function justify(items, sources, crate, root, files, buildScripts = [], resolved
     }
     for (const source of sources) {
         for (const attribute of attributes(source.code)) {
-            if (/^\s*automatically_derived\s*$/.test(attribute.inner)) {
+            if (/(?<![A-Za-z0-9_])automatically_derived(?![A-Za-z0-9_])/.test(plainAttribute(attribute.inner))) {
                 missing++;
                 lines.push(`HAND-WRITTEN #[automatically_derived]  ${where(source, lineOf(source.code, attribute.start))}  (Verus reads an impl marked so as a derive's own and checks it differently, so only a derive may write it)`);
             }
@@ -6218,7 +6245,7 @@ function justify(items, sources, crate, root, files, buildScripts = [], resolved
             add({ label: `external_trait_specification ${after?.[1] ?? "?"}`, source, line, item: `external_trait_specification ${after?.[1] ?? "?"} ${line}` });
         }
         for (const found of linkingAttributes(source))
-            add({ label: `#[${found.name}] on the item here, which links or installs it outside Rust's names and can change what verified code does at link or run time`, source, line: found.line, item: `linking ${found.name} ${found.line}` });
+            add({ label: found.how === "unread" ? `#[${found.name}] on the item here, whose name pdd-kit can't read, so it may link or install the item outside Rust's names and change what verified code does at link or run time` : `#[${found.name}] on the item here, which links or installs it outside Rust's names and can change what verified code does at link or run time`, source, line: found.line, item: `linking ${found.name} ${found.line}` });
         for (const found of buildOnlyModules(source))
             add({ label: `unverified build-only code: mod ${found.name}, which only the build compiles`, source, line: found.line, item: `build-only mod ${found.name} ${found.line}` });
         for (const found of buildOnlyAttributes(source)) {
@@ -9701,7 +9728,7 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
                 else if (shipped.exit_code !== 0)
                     problems.push(`UNEXPANDED ${entry.name} ${flags.join(" ")}: the crate as it ships doesn't expand, so it doesn't build: ${lastChars(shipped.stderr.trim(), 600)}`);
                 else {
-                    const linking = [...maskRust(shipped.stdout).code.matchAll(linkingAttributePattern)].length;
+                    const linking = expandedLinkingAttributes(maskRust(shipped.stdout).code);
                     const listed = packageSources.reduce((sum, source) => sum + listedLinkingAttributes(source), 0);
                     if (linking > listed)
                         problems.push(`LINKING ATTRIBUTES IN GLUE ${entry.name} ${flags.join(" ")}: what it builds holds ${linking} #[no_mangle], #[export_name], #[link_section], #[global_allocator], #[panic_handler] or #[used], and the sources hold ${listed} under a TRUSTED comment (a macro may have written one: write it by hand, with its comment)`);

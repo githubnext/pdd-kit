@@ -11,7 +11,7 @@ import { promisify } from "node:util";
 
 import { itemMarkPlaces, refutedTests, spawnCommand, trustAccount, trustJustified, type RunCommand } from "../src/backends/verus/account.ts";
 import { erasedPass, expandedItems, expansionDifferences, firstPass, ghostNames, implsIn, implTrait, implTraitWritten, itemHeads, placesOf, withoutGenerics } from "../src/backends/verus/expand.ts";
-import { buildOnlyAttributes, buildOnlyModules, justify, linkingAttributes, listedBuildOnlyAttributes, listedBuildOnlyModules, readSource, resolveFile, traitImpls } from "../src/backends/verus/justify.ts";
+import { buildOnlyAttributes, buildOnlyModules, expandedLinkingAttributes, justify, linkingAttributes, listedBuildOnlyAttributes, listedBuildOnlyModules, listedLinkingAttributes, readSource, resolveFile, traitImpls } from "../src/backends/verus/justify.ts";
 import { verusRelease } from "../src/backends/verus/release.ts";
 import { maskRust } from "../src/backends/verus/rusttext.ts";
 import { UsageError } from "../src/backends/tool-help.ts";
@@ -495,31 +495,96 @@ test("rustc reads a raw identifier as its plain name, so r#path, r#cfg and a raw
     assert.deepEqual(listedBuildOnlyAttributes([source]).map(found => found.item), ["Named", "Wire"], "only the framework's macro and the derive are taken on trust");
 });
 
-test("an attribute links or installs its item wherever a linking attribute's name stands in it as a whole word: written raw, inside unsafe(…), or through cfg_attr; an inner attribute, or a longer name, is none", async t => {
+test("every attribute check reads raw identifiers by their plain names: a raw cfg_attr or cfg of the build alone, a raw verifier::external, and a hand-written automatically_derived, raw or through cfg_attr", async t => {
+    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-raw-checks-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const file = join(dir, "lib.rs");
+    await writeFile(file, [
+        "use vstd::prelude::*;",
+        "verus! {",
+        "// TRUSTED: the framework's component macro writes the props struct.",
+        "#[r#cfg_attr(r#not(r#verus_keep_ghost), leptos::component)]",
+        "pub fn Named(count: u32) -> u32 { count }",
+        "",
+        "#[r#verifier::r#external]",
+        "impl Clone for Wire { fn clone(&self) -> Wire { Wire } }",
+        "pub struct Wire;",
+        "} // verus!",
+        "",
+        "#[r#cfg(not(verus_keep_ghost))]",
+        "mod glue;",
+        "",
+        "#[r#automatically_derived]",
+        "impl Copy for Wire {}",
+        "#[cfg_attr(all(), automatically_derived)]",
+        "impl PartialEq for Wire { fn eq(&self, _: &Wire) -> bool { true } }",
+        "",
+    ].join("\n"));
+    const source = await readSource(file);
+    assert.deepEqual(buildOnlyAttributes(source).map(found => [found.attribute, found.names, found.item, found.refused ?? null]), [["leptos::component", ["component"], "Named", null]]);
+    assert.deepEqual(buildOnlyModules(source), [{ name: "glue", line: 13 }]);
+    assert.deepEqual(traitImpls(source).map(impl => [impl.trait, impl.outside]), [["Clone", true], ["Copy", true], ["PartialEq", true]], "an impl under #[r#verifier::r#external] is one Verus skips");
+    const lines = justify([], [source], dir, dir).lines.join("\n");
+    assert.match(lines, /^HAND-WRITTEN #\[automatically_derived\] {2}lib\.rs:15/m);
+    assert.match(lines, /^HAND-WRITTEN #\[automatically_derived\] {2}lib\.rs:17/m);
+});
+
+test("an attribute links or installs its item wherever a linking attribute's name stands in it as a whole word, or when its name can't be read: written raw, spaced, inside unsafe(…), through cfg_attr, inside its item, or a macro's #[$attr]; a longer name, or one in a string, is none", async t => {
     const dir = await mkdtemp(join(tmpdir(), "pdd-kit-linking-raw-"));
     t.after(() => rm(dir, { recursive: true, force: true }));
     const file = join(dir, "lib.rs");
     await writeFile(file, [
         "#[r#no_mangle]",
         "pub extern \"C\" fn raw() {}",
-        "#[cfg_attr(all(), no_mangle)]",
+        "#[r#cfg_attr(all(), no_mangle)]",
         "pub extern \"C\" fn through_cfg_attr() {}",
         "#[unsafe(r#export_name = \"symbol\")]",
         "pub extern \"C\" fn wrapped() {}",
         "# [ used ]",
         "static KEPT: u8 = 0;",
         "#[allow(unused_variables, clippy::used_underscore_binding)]",
+        "#[doc = \"no_mangle costs $5\"]",
         "pub fn plain() {}",
-        "mod inner {",
-        "    # ! [cfg_attr(all(), no_mangle)]",
+        "pub extern \"C\" fn inside() {",
+        "    # ! [no_mangle]",
         "}",
+        "macro_rules! forward { ($a:meta) => { #[$a] pub extern \"C\" fn forwarded() {} } }",
+        "forward!(no_mangle);",
+        "macro_rules! later { ($a:meta) => { #[cfg_attr(all(), $a)] pub extern \"C\" fn later() {} } }",
+        "later!(no_mangle);",
         "",
     ].join("\n"));
     const source = await readSource(file);
-    assert.deepEqual(linkingAttributes(source).map(found => [found.name, found.line]), [["no_mangle", 2], ["no_mangle", 4], ["export_name", 6], ["used", 8]]);
+    assert.deepEqual(linkingAttributes(source).map(found => [found.name, found.how, found.line]), [
+        ["no_mangle", "applied", 2], ["no_mangle", "conditional", 4], ["export_name", "applied", 6], ["used", "applied", 8],
+        ["no_mangle", "applied", 14], ["$a", "unread", 15], ["cfg_attr(all(), $a)", "unread", 17],
+    ]);
     const result = justify([], [source], dir, dir);
-    assert.equal(result.missing, 4, "each needs its TRUSTED comment");
+    assert.equal(result.missing, 7, "each needs its TRUSTED comment");
     assert.match(result.lines.join("\n"), /^MISSING {4}#\[no_mangle\] on the item here, which links or installs it outside Rust's names.* {2}lib\.rs:4 /m);
+    assert.match(result.lines.join("\n"), /^MISSING {4}#\[\$a\] on the item here, whose name pdd-kit can't read.* {2}lib\.rs:15 /m);
+
+    const commented = join(dir, "commented.rs");
+    await writeFile(commented, [
+        "// TRUSTED: exported for the C caller.",
+        "#[r#no_mangle]",
+        "pub extern \"C\" fn raw() {}",
+        "// TRUSTED: exported on every target.",
+        "#[cfg_attr(all(), no_mangle)]",
+        "pub extern \"C\" fn through_cfg_attr() {}",
+        "",
+    ].join("\n"));
+    assert.equal(listedLinkingAttributes(await readSource(commented)), 1, "only the one the build applies wherever it stands may stand for one in the build's expansion");
+    assert.equal(expandedLinkingAttributes([
+        "#[no_mangle]",
+        "pub extern \"C\" fn raw() {}",
+        "#[unsafe(export_name = \"symbol\")]",
+        "pub extern \"C\" fn wrapped() {}",
+        "#[allow(unused_variables)]",
+        "macro_rules! forward { ($a:meta) => { #[$a] pub extern \"C\" fn forwarded() {} } }",
+        "macro_rules! named { ($n:literal) => { #[export_name = $n] pub extern \"C\" fn named() {} } }",
+        "pub extern \"C\" fn inside() { #![no_mangle] }",
+    ].join("\n")), 4, "every attribute that names a linking attribute counts, an inner one and one in a macro_rules! body too, and a #[$attr] that names none doesn't");
 });
 
 test("only ghost items may be the verifier's alone: the spec module holds only ghost items however deep its modules go and re-exports nothing that runs, an impl of nothing but types and specs is ghost, and a verifier-only use is vstd's prelude or the spec module's, renaming nothing", () => {
