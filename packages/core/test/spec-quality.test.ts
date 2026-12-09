@@ -126,6 +126,52 @@ test("in a Rust file, Verus's spec is its clauses, spec and proof functions, pro
     assert.deepEqual([spec.length, code.length], [29, 17]);
 });
 
+test("inside verus!, a clause follows a signature, a loop's head or a closure's parameters; a variable named like one is code", () => {
+    const sites = (text: string, kind?: "spec" | "code") => mutantsOf(text, mutantLanguage("lib.rs")!, kind).map(mutant => `${mutant.line}:${mutant.original}->${mutant.replacement}`);
+    const spaced = "verus ! /* the macro */ {\nfn f(x: u32) -> bool\n    requires x <= 7,\n{\n    x < 3\n}\n}\n";
+    assert.deepEqual(sites(spaced, "spec"), ["3:<=-><", "3:7->8", "3:7->6"], "verus ! with a space and a comment is verus!");
+    assert.deepEqual(sites(spaced, "code"), ["5:<-><=", "5:3->4", "5:3->2"]);
+    const variable = "verus! {\nfn g(x: u32) -> (r: bool)\n    ensures r == (x > 3 && x != 7),\n{\n    let requires = x > 3;\n    requires && x != 7\n}\n}\n";
+    assert.deepEqual(sites(variable, "spec"), ["3:==->!=", "3:>->>=", "3:3->4", "3:3->2", "3:&&->||", "3:!=->==", "3:7->8", "3:7->6"]);
+    assert.deepEqual(sites(variable, "code"), ["5:>->>=", "5:3->4", "5:3->2", "6:&&->||", "6:!=->==", "6:7->8", "6:7->6"], "a variable named requires is code");
+    const closure = [
+        "verus! {",
+        "fn h(v: u32) -> u32 {",
+        "    let invariant = v + 1;",
+        "    let add = |x: u32| -> (r: u32) requires x < 9 ensures r == x + 1 { x + 1 };",
+        "    while invariant > 2 && v < 5 invariant v < 5 { }",
+        "    add(invariant)",
+        "}",
+        "}",
+        "",
+    ].join("\n");
+    assert.deepEqual(sites(closure, "spec"), ["4:<-><=", "4:9->10", "4:9->8", "4:==->!=", "4:+->-", "4:1->2", "4:1->0", "5:<-><=", "5:5->6", "5:5->4"], "the closure's clauses and the loop's invariant");
+    assert.deepEqual(sites(closure, "code"), [
+        "3:+->-", "3:1->2", "3:1->0",
+        "4:+->-", "4:1->2", "4:1->0",
+        "5:>->>=", "5:2->3", "5:2->1", "5:&&->||", "5:<-><=", "5:5->6", "5:5->4",
+    ], "the variable named invariant, the closure's body and the loop's condition");
+});
+
+test("inside verus!, a struct literal in parentheses stays in its clause, and a field, method or variable named like a keyword is code", () => {
+    const sites = (text: string, kind?: "spec" | "code") => mutantsOf(text, mutantLanguage("lib.rs")!, kind).map(mutant => `${mutant.line}:${mutant.original}->${mutant.replacement}`);
+    const text = [
+        "verus! {",
+        "pub struct Pair { pub a: u32, pub b: u32 }",
+        "pub open spec fn check(p: Pair) -> bool recommends p == (Pair { a: 1, b: 2 }) { p.a < p.b }",
+        "fn make(x: u32, s: S) -> (r: Pair)",
+        "    ensures r == (Pair { a: x, b: x + 1 }),",
+        "{",
+        "    let returns = x + 1;",
+        "    if returns > 0 { s.invariant(returns) } else { s.assert(2) }",
+        "}",
+        "}",
+        "",
+    ].join("\n");
+    assert.deepEqual(sites(text, "spec"), ["3:==->!=", "3:1->2", "3:1->0", "3:2->3", "3:2->1", "3:<-><=", "5:==->!=", "5:+->-", "5:1->2", "5:1->0"], "the spec fn whole, and the ensures with its struct literal");
+    assert.deepEqual(sites(text, "code"), ["7:+->-", "7:1->2", "7:1->0", "8:>->>=", "8:0->1", "8:2->3", "8:2->1"], "the variable named returns, and the methods named invariant and assert");
+});
+
 test("C and Rust with no spec of their own are all code to every run", () => {
     const files = {
         "plain.c": "int my_requires(int x) { return x > 1 && x < 9; }\n",

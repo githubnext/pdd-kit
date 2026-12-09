@@ -146,40 +146,76 @@ function markPal(text: string, code: readonly boolean[], mark: (from: number, to
     }
 }
 
-/** The clauses Verus's syntax takes after a function's signature or a loop's head, each running to the body. */
-const verusClauses = new Set(["requires", "recommends", "ensures", "default_ensures", "returns", "decreases", "invariant", "invariant_except_break", "invariant_ensures", "opens_invariants", "no_unwind"]);
+/**
+ * What the pinned Verus's syntax takes after a function's signature, each part running to the body: a prover (`by`),
+ * an atomic spec (`atomically (…) { … }`), clauses, and ghost parameters (`with`).
+ */
+const signatureClauses = new Set(["by", "atomically", "requires", "recommends", "ensures", "default_ensures", "returns", "decreases", "opens_invariants", "no_unwind", "with"]);
+
+/** The clauses it takes after a loop's head (`while`, `for` or `loop`), and after a closure's parameters. */
+const loopClauses = new Set(["invariant_except_break", "invariant", "invariant_ensures", "ensures", "decreases"]);
+const closureClauses = new Set(["requires", "ensures", "opens_invariants"]);
+
+/** Verus's macros whose whole call is spec: its proof macros and the pinned Verus's state_machines_macros. */
+const verusSpecMacros = new Set(["proof", "proof_decl", "proof_with", "state_machine", "tokenized_state_machine", "tokenized_state_machine_vstd", "case_on_next", "case_on_next_strong", "case_on_init"]);
 
 /**
- * Marks Verus's spec in a Rust file: anywhere, a `#[verus_spec …]` attribute, a call of a proof macro (`proof!`,
- * `proof_decl!`, `proof_with!`) and of a state machine macro (`state_machine!`, `tokenized_state_machine!` and the rest
- * of the pinned Verus's state_machines_macros); and inside `verus!`, each clause, spec, proof and axiom function or
- * constant, proof block, ghost `assert` or `assume`, ghost or tracked `let`, and `Ghost(…)` or `Tracked(…)`. What's left
- * is the code a Rust build keeps.
+ * Marks Verus's spec in a Rust file: anywhere, a `#[verus_spec …]` attribute and a call of one of
+ * {@link verusSpecMacros}; and inside a `verus!` call, what {@link markVerusItems} names. What's left is the code a Rust
+ * build keeps. A macro's name, its `!` and its bracket may have white space and comments between them.
  */
 function markVerus(text: string, code: readonly boolean[], mark: (from: number, to: number) => void) {
-    for (const match of text.matchAll(/#\s*\[\s*verus_spec\b/g)) if (code[match.index]) mark(match.index, closeOf(text, code, text.indexOf("[", match.index)));
-    for (const match of text.matchAll(/\b(?:verus|proof|proof_decl|proof_with|state_machine|tokenized_state_machine|tokenized_state_machine_vstd|case_on_next|case_on_next_strong|case_on_init)!/g)) {
-        const open = nextCode(text, code, match.index + match[0].length);
-        if (!code[match.index] || !"([{".includes(text[open] ?? ")")) continue;
-        if (match[0] === "verus!") markVerusItems(text, code, mark, open + 1, closeOf(text, code, open) - 1);
-        else mark(match.index, closeOf(text, code, open));
+    for (let at = 0; at < text.length; at++) {
+        if (text[at] === "#" && code[at]) {
+            const bang = nextCode(text, code, at + 1);
+            const open = text[bang] === "!" ? nextCode(text, code, bang + 1) : bang;
+            if (text[open] === "[" && wordAt(text, code, nextCode(text, code, open + 1)) === "verus_spec") mark(at, closeOf(text, code, open));
+            continue;
+        }
+        const word = wordAt(text, code, at);
+        if (word === undefined) continue;
+        const bang = nextCode(text, code, at + word.length);
+        const open = nextCode(text, code, bang + 1);
+        if (text[bang] === "!" && "([{".includes(text[open] ?? ")")) {
+            if (word === "verus") markVerusItems(text, code, mark, open + 1, closeOf(text, code, open) - 1);
+            else if (verusSpecMacros.has(word)) mark(at, closeOf(text, code, open));
+        }
+        at += word.length - 1;
     }
 }
 
-/** Marks the spec {@link markVerus} names in `text` from `from` to `end`, the inside of a `verus!` call. */
+/**
+ * Marks the spec in `text` from `from` to `end`, the inside of a `verus!` call: the clauses after each function's
+ * signature, each loop's head and each closure's parameters; each spec, proof or axiom function or constant, and each
+ * `assume_specification`, whole; each `proof { … }` block; each ghost `assert(…)`, `assert forall` or `assume(…)`, with
+ * its `by` part; each `let ghost` and `let tracked`; and each `Ghost(…)` and `Tracked(…)`. The pinned Verus's keywords
+ * are names too where its syntax takes no keyword, as in `let requires = x > 3;`, `s.invariant` or `s.assert(2)`, and
+ * those stay code.
+ */
 function markVerusItems(text: string, code: readonly boolean[], mark: (from: number, to: number) => void, from: number, end: number) {
     let at = from;
     while (at < end) {
+        if (text[at] === "|" && code[at] && opensClosure(text, code, at, from)) {
+            at = closureSpec(text, code, mark, at, end);
+            continue;
+        }
         const word = wordAt(text, code, at);
-        if (word === undefined) {
-            at++;
+        if (word === undefined || follows(text, code, at, from, ".") || follows(text, code, at, from, "::")) {
+            at += word?.length ?? 1;
             continue;
         }
         const after = at + word.length;
         const next = nextCode(text, code, after);
         let stop: number | undefined;
-        if (verusClauses.has(word)) stop = clauseEnd(text, code, after, end);
-        else if (word === "proof" && text[next] === "{") stop = closeOf(text, code, next);
+        if (word === "fn") {
+            at = signatureSpec(text, code, mark, after, end);
+            continue;
+        }
+        if (word === "while" || word === "for" || word === "loop") {
+            at = headSpec(text, code, mark, word, after, end);
+            continue;
+        }
+        if (word === "proof" && text[next] === "{") stop = closeOf(text, code, next);
         else if (word === "spec" || word === "proof" || word === "axiom") {
             const item = word === "spec" && text[next] === "(" ? nextCode(text, code, closeOf(text, code, next)) : next;
             const kind = wordAt(text, code, item);
@@ -187,17 +223,166 @@ function markVerusItems(text: string, code: readonly boolean[], mark: (from: num
                 const body = clauseEnd(text, code, item + kind.length, end);
                 stop = text[body] === "{" ? closeOf(text, code, body) : text[body] === ";" ? body + 1 : body;
             }
-        } else if ((word === "assert" || word === "assume") && text[next] !== "!") stop = statementEnd(text, code, after, end);
-        else if (word === "let" && ["ghost", "tracked"].includes(wordAt(text, code, next) ?? "")) stop = statementEnd(text, code, next, end);
-        else if ((word === "Ghost" || word === "Tracked") && text[next] === "(") stop = closeOf(text, code, next);
+        } else if (word === "assume_specification" && (text[next] === "<" || text[next] === "[")) stop = statementEnd(text, code, after, end);
+        else if ((word === "assert" || word === "assume") && (text[next] === "(" || (word === "assert" && wordAt(text, code, next) === "forall"))) stop = statementEnd(text, code, after, end);
+        else if (word === "let" && ["ghost", "tracked"].includes(wordAt(text, code, next) ?? "") && !"=:".includes(text[nextCode(text, code, next + 5)] ?? "=")) {
+            stop = statementEnd(text, code, next, end);
+        } else if ((word === "Ghost" || word === "Tracked") && text[next] === "(") stop = closeOf(text, code, next);
         if (stop !== undefined) mark(at, stop);
         at = Math.max(stop ?? after, after);
     }
 }
 
 /**
+ * Marks the clauses of the function whose `fn` ends at `from`: after its name, generics and parameters, from the first
+ * of {@link signatureClauses} to the body's `{` or the `;`. Returns where scanning goes on: the body, or the `;`.
+ */
+function signatureSpec(text: string, code: readonly boolean[], mark: (from: number, to: number) => void, from: number, end: number): number {
+    let at = nextCode(text, code, from);
+    at = nextCode(text, code, at + (wordAt(text, code, at)?.length ?? 0));
+    if (text[at] === "<") at = nextCode(text, code, angleEnd(text, code, at));
+    if (text[at] !== "(") return at;
+    let depth = 0;
+    for (at = closeOf(text, code, at); at < end; at++) {
+        if (!code[at]) continue;
+        const char = text[at]!;
+        if (depth === 0) {
+            const word = wordAt(text, code, at);
+            if (word !== undefined) {
+                if (signatureClauses.has(word)) {
+                    const stop = clauseEnd(text, code, at, end);
+                    mark(at, stop);
+                    return stop;
+                }
+                at += word.length - 1;
+                continue;
+            }
+            if (char === "{" || char === ";") return at;
+        }
+        if (char === "(" || char === "[") depth++;
+        else if (char === ")" || char === "]") {
+            if (depth === 0) return at;
+            depth--;
+        }
+    }
+    return end;
+}
+
+/**
+ * Marks the clauses of the loop whose `while`, `for` or `loop` ends at `from`: from the first of {@link loopClauses}
+ * that ends its head to the body's `{`. A `while` takes its condition first and a `for` its pattern and iterator, so a
+ * word there, or one after an operator, is a name. Returns where scanning goes on: the body.
+ */
+function headSpec(text: string, code: readonly boolean[], mark: (from: number, to: number) => void, loop: string, from: number, end: number): number {
+    let depth = 0;
+    let head = loop === "loop";
+    let seenIn = loop !== "for";
+    for (let at = from; at < end; at++) {
+        if (!code[at] || /\s/.test(text[at]!)) continue;
+        const char = text[at]!;
+        if (depth === 0) {
+            const word = wordAt(text, code, at);
+            if (word !== undefined) {
+                if (head && seenIn && loopClauses.has(word) && endsOperand(text, code, at, from)) {
+                    const stop = clauseEnd(text, code, at + word.length, end);
+                    mark(at, stop);
+                    return stop;
+                }
+                seenIn ||= word === "in";
+                head = seenIn && (loop === "loop" || word !== "in");
+                at += word.length - 1;
+                continue;
+            }
+            if (char === "{" || char === ";") return at;
+            head = seenIn;
+        }
+        if (char === "(" || char === "[" || char === "{") depth++;
+        else if (char === ")" || char === "]" || char === "}") {
+            if (depth === 0) return at;
+            depth--;
+        }
+    }
+    return end;
+}
+
+/**
+ * Whether the word at `at` follows a whole operand: a `loop`'s keyword, or a name, a literal or a closing bracket, not an
+ * operator, so that a clause can start there.
+ */
+function endsOperand(text: string, code: readonly boolean[], at: number, from: number): boolean {
+    let before = at - 1;
+    while (before >= from && (!code[before] || /\s/.test(text[before]!))) before--;
+    return before < from || /[A-Za-z0-9_)\]}"']/.test(text[before]!);
+}
+
+/** Whether the code before `at`, past white space and comments back to `from`, ends with `token`: a `.` or `::` makes the word at `at` a field, a method or a path's part, never a keyword. */
+function follows(text: string, code: readonly boolean[], at: number, from: number, token: string): boolean {
+    let before = at - 1;
+    while (before >= from && (!code[before] || /\s/.test(text[before]!))) before--;
+    return before - token.length + 1 >= from && text.startsWith(token, before - token.length + 1);
+}
+
+/** Whether the `|` at `at` opens a closure's parameters: it starts an expression, not an `|` or `||` between two. */
+function opensClosure(text: string, code: readonly boolean[], at: number, from: number): boolean {
+    let before = at - 1;
+    while (before >= from && (!code[before] || /\s/.test(text[before]!))) before--;
+    if (before < from || "(,={;[:".includes(text[before]!) || (text[before] === ">" && text[before - 1] === "=")) return true;
+    let start = before + 1;
+    while (start > from && isWordChar(text[start - 1])) start--;
+    return ["move", "return"].includes(text.slice(start, before + 1));
+}
+
+/**
+ * Marks the clauses of the closure whose parameters open at `at`: after the parameters and any `->` return type, from
+ * the first of {@link closureClauses} to the body's `{`. Returns where scanning goes on: the body when there are clauses,
+ * and otherwise just past the `|`, as for a `|` that turns out to open no parameters.
+ */
+function closureSpec(text: string, code: readonly boolean[], mark: (from: number, to: number) => void, at: number, end: number): number {
+    let close = at + 1;
+    if (text[close] !== "|") {
+        for (let depth = 0; close < end; close++) {
+            if (!code[close]) continue;
+            const char = text[close]!;
+            if (char === "(" || char === "[" || char === "{") depth++;
+            else if (char === ")" || char === "]" || char === "}") depth--;
+            else if ((char === "|" || char === ";") && depth === 0) break;
+            if (depth < 0) break;
+        }
+        if (text[close] !== "|") return at + 1;
+    }
+    let next = nextCode(text, code, close + 1);
+    if (text.startsWith("->", next)) {
+        let depth = 0;
+        for (next += 2; next < end; next++) {
+            if (!code[next]) continue;
+            const char = text[next]!;
+            if (depth === 0 && (char === "{" || closureClauses.has(wordAt(text, code, next) ?? ""))) break;
+            if (char === "(" || char === "[") depth++;
+            else if (char === ")" || char === "]") depth--;
+        }
+    }
+    const word = wordAt(text, code, next);
+    if (word === undefined || !closureClauses.has(word)) return at + 1;
+    const stop = clauseEnd(text, code, next + word.length, end);
+    mark(next, stop);
+    return stop;
+}
+
+/** The offset just past the `>` that closes the generics opening at `open`, an `->` inside them left alone. */
+function angleEnd(text: string, code: readonly boolean[], open: number): number {
+    let depth = 0;
+    for (let at = open; at < text.length; at++) {
+        if (!code[at]) continue;
+        if (text[at] === "<") depth++;
+        else if (text[at] === ">" && text[at - 1] !== "-" && --depth === 0) return at + 1;
+    }
+    return text.length;
+}
+
+/**
  * Where a Verus clause that starts at `from` ends: at the `{` that opens the function's or the loop's body, at a `;`, or
- * at a bracket that closes what holds it. A block that an `if`, `else` or `match` in the clause opens is part of it.
+ * at a bracket that closes what holds it. A block that an `if`, `else`, `match` or `atomically` in the clause opens is
+ * part of it.
  */
 function clauseEnd(text: string, code: readonly boolean[], from: number, end: number): number {
     let depth = 0;
@@ -208,7 +393,7 @@ function clauseEnd(text: string, code: readonly boolean[], from: number, end: nu
         if (depth === 0) {
             const word = wordAt(text, code, at);
             if (word !== undefined) {
-                if (word === "if" || word === "match" || (word === "else" && wordAt(text, code, nextCode(text, code, at + word.length)) !== "if")) blocks++;
+                if (["if", "match", "atomically"].includes(word) || (word === "else" && wordAt(text, code, nextCode(text, code, at + word.length)) !== "if")) blocks++;
                 at += word.length - 1;
                 continue;
             }
