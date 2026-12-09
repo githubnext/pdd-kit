@@ -1,7 +1,7 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -115,7 +115,8 @@ test("palcs's build runs PATH's absolute dotnet in the checkout itself, whatever
     let stderr = "";
     child.stderr.on("data", chunk => { stderr += String(chunk); });
     assert.equal(await new Promise(done => child.on("close", done)), 0, `${shell}: ${stderr}`);
-    assert.deepEqual((await readFile(join(root, "ran-in"), "utf8")).trim().split("\n"), ["10.0.405", join(project, checkout)], shell);
+    // The shell's pwd is the folder as the system has it: macOS's temporary folder is behind a link.
+    assert.deepEqual((await readFile(join(root, "ran-in"), "utf8")).trim().split("\n"), ["10.0.405", join(await realpath(project), checkout)], shell);
     await assert.rejects(readFile(join(root, "wrong")), shell);
   }
   assert.deepEqual(JSON.parse(await readFile(join(project, checkout, "global.json"), "utf8")), { sdk: { version: "10.0.405", rollForward: "disable" } });
@@ -152,5 +153,5 @@ test("CI's file list evaluates a nested project from its own folder, where its o
   await writeFile(join(project, "Unit.csproj"), "<Project />");
   const files = await withStandIn(bin, { Items: { Compile: [{ Identity: "Unit.cs" }], Reference: [{ Identity: "Pal.Annotations" }] } }, () => csharpProjectFiles("src/Unit/Unit.csproj", root));
   assert.deepEqual(files, [join(project, "Unit.cs")], "an item without a full path is read from the project's folder");
-  assert.equal((await readFile(join(root, "msbuild-cwd"), "utf8")).trim(), project);
+  assert.equal((await readFile(join(root, "msbuild-cwd"), "utf8")).trim(), await realpath(project));
 });
