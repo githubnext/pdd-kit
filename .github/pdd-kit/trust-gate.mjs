@@ -7714,6 +7714,621 @@ function compareTrust(items, expected, file) {
     return lines;
 }
 
+// attribute-rules.ts
+/**
+ * The rules the Verus trust account reads a Rust attribute by, from its text with comments and literals masked: the
+ * attribute rustc reads, whether it links or installs its item by other means than its name, and whether one the build
+ * alone applies is taken on trust. They are apart from the I/O around them so that they are proved with LemmaScript.
+ * The proofs read strings as Unicode characters and Node reads them as UTF-16 code units; they agree on every
+ * well-formed string, and the tests check lone surrogates in Node.
+ */
+/** Whether `c` is an ASCII letter, digit or `_`, a character of an identifier's ASCII spelling. */
+//@ pure
+function isWordChar(c) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === isWordChar(c)
+    return (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9") || c === "_";
+}
+/** Whether `c` is an ASCII letter or `_`, a character an identifier's ASCII spelling may start with. */
+//@ pure
+function isIdentStart(c) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === isIdentStart(c)
+    return (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || c === "_";
+}
+/** Whether `c` is a character JavaScript's `\s` matches, the spaces the account's readings skip. */
+//@ pure
+function isSpaceChar(c) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === isSpaceChar(c)
+    return c === " " || c === "\t" || c === "\n" || c === "\v" || c === "\f" || c === "\r" || c === "\u00a0" || c === "\u1680" ||
+        (c >= "\u2000" && c <= "\u200a") || c === "\u2028" || c === "\u2029" || c === "\u202f" || c === "\u205f" || c === "\u3000" || c === "\ufeff";
+}
+/** Whether a raw identifier's `r#` starts at `j` of `text`: not after a word character, and before an identifier's start. */
+//@ pure
+function rawPrefixAt(text, j) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === rawPrefixAt(text, j)
+    //@ type j nat
+    return text.slice(j, j + 2) === "r#" && isIdentStart(text.slice(j + 2, j + 3)) && (j === 0 || !isWordChar(text.slice(j - 1, j)));
+}
+/** Whether rustc's reading keeps the character at `k` of `text`: every one but a raw identifier's `r#`. */
+//@ pure
+function keptAt(text, k) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === keptAt(text, k)
+    //@ type k nat
+    return !rawPrefixAt(text, k) && (k === 0 || !rawPrefixAt(text, k - 1));
+}
+/** The first `n` characters of `text` as rustc reads their names: each raw identifier by its plain name, `r#cfg` as `cfg`. */
+//@ pure
+function plainPrefix(text, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return "";
+    return plainPrefix(text, n - 1) + (keptAt(text, n - 1) ? text.slice(n - 1, n) : "");
+}
+/** An attribute's `text` as rustc reads its names: each raw identifier by its plain name. */
+function plainAttribute(text) {
+    //@ type k nat
+    // Note: rustc reads `r#path` as `path`, which every rule below reads the attribute by.
+    //@ ensures \result === plainPrefix(text, text.length)
+    let out = "";
+    let k = 0;
+    while (k < text.length) {
+        //@ invariant k <= text.length
+        //@ invariant out === plainPrefix(text, k)
+        //@ decreases text.length - k
+        if (keptAt(text, k))
+            out = out + text.slice(k, k + 1);
+        k = k + 1;
+    }
+    return out;
+}
+/** Whether `name` stands at `i` of `text` as a whole word: no word character just before it or just after it. */
+//@ pure
+function wordAt(text, i, name) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === wordAt(text, i, name)
+    //@ type i nat
+    return text.slice(i, i + name.length) === name && (i === 0 || !isWordChar(text.slice(i - 1, i))) && !isWordChar(text.slice(i + name.length, i + name.length + 1));
+}
+/**
+ * The name of the attribute that links or installs its item by other means than its name, `no_mangle`, `export_name`,
+ * `link_section`, `global_allocator`, `panic_handler` or `used`, that stands at `i` of `text` as a whole word, or "".
+ */
+//@ pure
+function linkingNameAt(text, i) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === linkingNameAt(text, i)
+    //@ type i nat
+    if (wordAt(text, i, "no_mangle"))
+        return "no_mangle";
+    if (wordAt(text, i, "export_name"))
+        return "export_name";
+    if (wordAt(text, i, "link_section"))
+        return "link_section";
+    if (wordAt(text, i, "global_allocator"))
+        return "global_allocator";
+    if (wordAt(text, i, "panic_handler"))
+        return "panic_handler";
+    if (wordAt(text, i, "used"))
+        return "used";
+    return "";
+}
+/** The linking attribute's name that stands first in `text` as a whole word, or "" when none does. */
+function firstLinkingName(text) {
+    //@ type i nat
+    //@ ensures \result === "" ==> forall(j: nat, j < text.length ==> linkingNameAt(text, j) === "")
+    //@ ensures \result !== "" ==> exists(j: nat, j < text.length && linkingNameAt(text, j) === \result && forall(k: nat, k < j ==> linkingNameAt(text, k) === ""))
+    let found = "";
+    let i = 0;
+    while (i < text.length) {
+        //@ invariant i <= text.length
+        //@ invariant found === "" ==> forall(j: nat, j < i ==> linkingNameAt(text, j) === "")
+        //@ invariant found !== "" ==> exists(j: nat, j < i && linkingNameAt(text, j) === found && forall(k: nat, k < j ==> linkingNameAt(text, k) === ""))
+        //@ decreases text.length - i
+        if (found === "")
+            found = linkingNameAt(text, i);
+        i = i + 1;
+    }
+    return found;
+}
+/**
+ * Whether `text` from `i` reads as an attribute's path, as `^\s*(?:::\s*)?[A-Za-z_][A-Za-z0-9_]*(?:\s*::\s*[A-Za-z_][A-Za-z0-9_]*)*\s*(?:[=([{]|$)`
+ * reads it: spaces, an optional leading `::`, identifiers joined by `::`, then the end or `=`, `(`, `[` or `{`. `state` is
+ * 0 before the path, 1 where an identifier must start, 2 inside one and 3 in the spaces after one. It reads no further
+ * than that end, so its depth is the attribute's head's.
+ */
+//@ pure
+function pathFrom(text, i, state) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === pathFrom(text, i, state)
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return state === 2 || state === 3;
+    const c = text.slice(i, i + 1);
+    if (state === 0 || state === 1) {
+        if (isSpaceChar(c))
+            return pathFrom(text, i + 1, state);
+        if (state === 0 && text.slice(i, i + 2) === "::")
+            return pathFrom(text, i + 2, 1);
+        if (isIdentStart(c))
+            return pathFrom(text, i + 1, 2);
+        return false;
+    }
+    if (state === 2 && isWordChar(c))
+        return pathFrom(text, i + 1, 2);
+    if (isSpaceChar(c))
+        return pathFrom(text, i + 1, 3);
+    if (text.slice(i, i + 2) === "::")
+        return pathFrom(text, i + 2, 1);
+    return c === "=" || c === "(" || c === "[" || c === "{";
+}
+/**
+ * Whether `text` from `i` reads as the linking attribute `name` itself, as `^\s*(?:unsafe\s*\(\s*)?<name>(?![A-Za-z0-9_])`
+ * reads the whole of it: spaces, then `name` as a whole word, or `unsafe`, spaces, `(`, spaces and `name`. `state` is 0
+ * before `name` or `unsafe`, 1 after `unsafe` and 2 after its `(`.
+ */
+//@ pure
+function appliedFrom(text, i, state, name) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === appliedFrom(text, i, state, name)
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return false;
+    if (isSpaceChar(text.slice(i, i + 1)))
+        return appliedFrom(text, i + 1, state, name);
+    if (state === 1)
+        return text.slice(i, i + 1) === "(" && appliedFrom(text, i + 1, 2, name);
+    if (wordAt(text, i, name))
+        return true;
+    return state === 0 && text.slice(i, i + 6) === "unsafe" && appliedFrom(text, i + 6, 1, name);
+}
+/** How the attribute whose masked text between its brackets is `text` links or installs its item. */
+function linkingOf(text) {
+    // An attribute that links or installs code by other means than its name is always listed as trust
+    //@ ensures \result.how === "none" ==> plainPrefix(text, text.length).indexOf("$") < 0 && forall(j: nat, j < plainPrefix(text, text.length).length ==> linkingNameAt(plainPrefix(text, text.length), j) === "")
+    // Note: what is listed, and why.
+    //@ ensures \result.how === "unread" <==> (plainPrefix(text, text.length).indexOf("$") >= 0 || !pathFrom(plainPrefix(text, text.length), 0, 0))
+    //@ ensures \result.how === "none" || \result.how === "unread" || \result.how === "applied" || \result.how === "conditional"
+    //@ ensures (\result.how === "applied" || \result.how === "conditional") ==> \result.name !== "" && exists(j: nat, j < plainPrefix(text, text.length).length && linkingNameAt(plainPrefix(text, text.length), j) === \result.name)
+    //@ ensures \result.how === "applied" <==> (\result.how !== "unread" && \result.name !== "" && appliedFrom(plainPrefix(text, text.length), 0, 0, \result.name))
+    const plain = plainAttribute(text);
+    if (plain.indexOf("$") >= 0 || !pathFrom(plain, 0, 0))
+        return { how: "unread", name: "" };
+    const name = firstLinkingName(plain);
+    if (name === "")
+        return { how: "none", name: "" };
+    return { how: appliedFrom(plain, 0, 0, name) ? "applied" : "conditional", name };
+}
+/**
+ * Where the head `cfg_attr(not(verus_keep_ghost),` of `text`, read from `i` with spaces between its tokens, ends: just
+ * after its `,`, or -1 when `text` doesn't start so. `state` counts the tokens read: `cfg_attr`, `(`, `not`, `(`,
+ * `verus_keep_ghost`, `)`, then the `,`.
+ */
+//@ pure
+function cfgAttrHeadFrom(text, i, state) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === cfgAttrHeadFrom(text, i, state)
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return 0 - 1;
+    if (isSpaceChar(text.slice(i, i + 1)))
+        return cfgAttrHeadFrom(text, i + 1, state);
+    if (state === 0 && text.slice(i, i + 8) === "cfg_attr")
+        return cfgAttrHeadFrom(text, i + 8, 1);
+    if ((state === 1 || state === 3) && text.slice(i, i + 1) === "(")
+        return cfgAttrHeadFrom(text, i + 1, state + 1);
+    if (state === 2 && text.slice(i, i + 3) === "not")
+        return cfgAttrHeadFrom(text, i + 3, 3);
+    if (state === 4 && text.slice(i, i + 16) === "verus_keep_ghost")
+        return cfgAttrHeadFrom(text, i + 16, 5);
+    if (state === 5 && text.slice(i, i + 1) === ")")
+        return cfgAttrHeadFrom(text, i + 1, 6);
+    if (state === 6 && text.slice(i, i + 1) === ",")
+        return i + 1;
+    return 0 - 1;
+}
+/** Where the first `n` characters of `text` end once the spaces at their end are left out. */
+//@ pure
+function trailingEnd(text, n) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === trailingEnd(text, n)
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return 0;
+    if (isSpaceChar(text.slice(n - 1, n)))
+        return trailingEnd(text, n - 1);
+    return n;
+}
+/** Where the spaces at `i` of `text` end: the first index from `i` that isn't a space, or the end. */
+//@ pure
+function leadingEnd(text, i) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === leadingEnd(text, i)
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return i;
+    if (isSpaceChar(text.slice(i, i + 1)))
+        return leadingEnd(text, i + 1);
+    return i;
+}
+/** `text` without the spaces at its start and end, as JavaScript's `trim` leaves it. */
+//@ pure
+function trimmed(text) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === trimmed(text)
+    return text.slice(leadingEnd(text, 0), trailingEnd(text, text.length));
+}
+/** Whether the attribute's `text` is one the build alone applies, and the attribute it applies. */
+//@ pure
+function buildOnlyOf(text) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === buildOnlyOf(text)
+    const head = cfgAttrHeadFrom(text, 0, 0);
+    const close = trailingEnd(text, text.length);
+    if (head < 0 || close - 1 < head || text.slice(close - 1, close) !== ")")
+        return { listed: false, payload: "" };
+    return { listed: true, payload: trimmed(text.slice(head, close - 1)) };
+}
+/**
+ * The attribute path that `text` from `i` starts with, as `^((?:::)?[A-Za-z_][A-Za-z0-9_]*(?:\s*::\s*[A-Za-z_][A-Za-z0-9_]*)*)`
+ * reads it, with the spaces in it left out, or "" when it starts with none. `acc` is the path read so far; `state` is 0
+ * at the start, 1 after a leading `::`, 2 inside an identifier, 3 in the spaces after one, and 4 after a `::` between
+ * identifiers and the spaces after it.
+ */
+//@ pure
+function pathReadFrom(text, i, state, acc) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === pathReadFrom(text, i, state, acc)
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return state >= 2 ? acc : "";
+    const c = text.slice(i, i + 1);
+    if (state === 0 && text.slice(i, i + 2) === "::")
+        return pathReadFrom(text, i + 2, 1, "::");
+    if (state <= 1)
+        return isIdentStart(c) ? pathReadFrom(text, i + 1, 2, acc + c) : "";
+    if (state === 2 && isWordChar(c))
+        return pathReadFrom(text, i + 1, 2, acc + c);
+    if (state === 4) {
+        if (isSpaceChar(c))
+            return pathReadFrom(text, i + 1, 4, acc);
+        return isIdentStart(c) ? pathReadFrom(text, i + 1, 2, acc + "::" + c) : acc;
+    }
+    if (isSpaceChar(c))
+        return pathReadFrom(text, i + 1, 3, acc);
+    if (text.slice(i, i + 2) === "::")
+        return pathReadFrom(text, i + 2, 4, acc);
+    return acc;
+}
+/** Whether `c` is one of the digits 0 to 9. */
+//@ pure
+function isDigit(c) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === isDigit(c)
+    return c >= "0" && c <= "9";
+}
+/**
+ * Where the prelude path `path` starts with, `^(?:::)?(?:core|std)::prelude::(?:v1|rust_\d+)::`, ends, read from `i`, or
+ * 0 when it starts with none: an attribute written by its prelude path, `::core::prelude::v1::test`, is the same one.
+ * `state` is 0 at the start, 1 after a leading `::`, 2 after `core::prelude::` or `std::prelude::` and 3 in an edition's
+ * digits.
+ */
+//@ pure
+function preludeFrom(path, i, state) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === preludeFrom(path, i, state)
+    //@ type i nat
+    //@ decreases path.length - i
+    if (i >= path.length)
+        return 0;
+    if (state === 0 && path.slice(i, i + 2) === "::")
+        return preludeFrom(path, i + 2, 1);
+    if (state <= 1 && path.slice(i, i + 15) === "core::prelude::")
+        return preludeFrom(path, i + 15, 2);
+    if (state <= 1 && path.slice(i, i + 14) === "std::prelude::")
+        return preludeFrom(path, i + 14, 2);
+    if (state === 2 && path.slice(i, i + 4) === "v1::")
+        return i + 4;
+    if (state === 2 && path.slice(i, i + 5) === "rust_" && isDigit(path.slice(i + 5, i + 6)))
+        return preludeFrom(path, i + 6, 3);
+    if (state === 3 && isDigit(path.slice(i, i + 1)))
+        return preludeFrom(path, i + 1, 3);
+    if (state === 3 && path.slice(i, i + 2) === "::")
+        return i + 2;
+    return 0;
+}
+/** The path of the attribute `payload` applies, its spaces and prelude path left out, or "" when it starts with none. */
+//@ pure
+function attributePath(payload) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === attributePath(payload)
+    const path = pathReadFrom(payload, 0, 0, "");
+    return path.slice(preludeFrom(path, 0, 0), path.length);
+}
+/**
+ * Whether `path` names one of rustc's own attributes that can drop the item or a statement (`cfg`, `test`), give a module
+ * another file (`path`), or change what the item links as or how it is laid out.
+ */
+//@ pure
+function isBuiltinAttribute(path) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === isBuiltinAttribute(path)
+    return path === "cfg" || path === "cfg_attr" || path === "path" || path === "test" || path === "bench" || path === "ignore" ||
+        path === "should_panic" || path === "automatically_derived" || path === "macro_export" || path === "proc_macro" ||
+        path === "proc_macro_derive" || path === "proc_macro_attribute" || path === "export_name" || path === "link_section" ||
+        path === "no_mangle" || path === "used" || path === "link" || path === "link_name" || path === "link_ordinal" ||
+        path === "repr" || path === "target_feature" || path === "global_allocator" || path === "panic_handler" ||
+        path === "instruction_set" || path === "naked" || path === "unsafe";
+}
+/** How deep in brackets `text` is after its first `n` characters: each `(`, `[` or `{` one deeper, each `)`, `]` or `}` one less. */
+//@ pure
+function depthAfter(text, n) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === depthAfter(text, n)
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return 0;
+    const c = text.slice(n - 1, n);
+    if (c === "(" || c === "[" || c === "{")
+        return depthAfter(text, n - 1) + 1;
+    if (c === ")" || c === "]" || c === "}")
+        return depthAfter(text, n - 1) - 1;
+    return depthAfter(text, n - 1);
+}
+/** Whether `payload` holds a `,` outside every bracket, so that it names more than one attribute. */
+function hasTopLevelComma(payload) {
+    //@ type i nat
+    //@ ensures \result <==> exists(j: nat, j < payload.length && payload.slice(j, j + 1) === "," && depthAfter(payload, j) === 0)
+    let depth = 0;
+    let comma = false;
+    let i = 0;
+    while (i < payload.length) {
+        //@ invariant i <= payload.length
+        //@ invariant depth === depthAfter(payload, i)
+        //@ invariant comma <==> exists(j: nat, j < i && payload.slice(j, j + 1) === "," && depthAfter(payload, j) === 0)
+        //@ decreases payload.length - i
+        const c = payload.slice(i, i + 1);
+        if (c === "," && depth === 0)
+            comma = true;
+        if (c === "(" || c === "[" || c === "{")
+            depth = depth + 1;
+        if (c === ")" || c === "]" || c === "}")
+            depth = depth - 1;
+        i = i + 1;
+    }
+    return comma;
+}
+/** Where the last segment of `text` from `i` starts, `start` so far: just after the last `::`, read from the left as `split` does. */
+//@ pure
+function segmentStartFrom(text, i, start) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === segmentStartFrom(text, i, start)
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return start;
+    if (text.slice(i, i + 2) === "::")
+        return segmentStartFrom(text, i + 2, i + 2);
+    return segmentStartFrom(text, i + 1, start);
+}
+/**
+ * The last segment of a trait or type written in source, as the TRUSTED comment names it: generics left out, the text
+ * after its last `::`, and a raw identifier by its plain name; `core::cmp::PartialEq<Q>` is `PartialEq`.
+ */
+//@ pure
+function lastSegment(text) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === lastSegment(text)
+    const angle = text.indexOf("<");
+    const generic = angle >= 0 ? text.slice(0, angle) : text;
+    const cut = trimmed(generic);
+    const last = trimmed(cut.slice(segmentStartFrom(cut, 0, 0), cut.length));
+    return last.slice(0, 2) === "r#" ? last.slice(2, last.length) : last;
+}
+/** The last segments of the comma-separated entries of `text` from `i`, the current one starting at `start`, the empty ones left out. */
+//@ pure
+function entryNamesFrom(text, i, start) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === entryNamesFrom(text, i, start)
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length) {
+        const lastName = lastSegment(text.slice(start, text.length));
+        return lastName === "" ? [] : [lastName];
+    }
+    if (text.slice(i, i + 1) !== ",")
+        return entryNamesFrom(text, i + 1, start);
+    const name = lastSegment(text.slice(start, i));
+    const rest = entryNamesFrom(text, i + 1, i + 1);
+    return name === "" ? rest : [name].concat(rest);
+}
+/**
+ * The names the TRUSTED comment of an item the build alone applies `payload` to must mention: for a `derive`, each trait
+ * it derives (`derive(Deserialize)` is `Deserialize`), and otherwise the last segment of the attribute's `path`.
+ */
+//@ pure
+function buildOnlyNames(payload, path) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === buildOnlyNames(payload, path)
+    const paren = payload.indexOf("(");
+    if (path === "derive" && paren >= 0 && paren < payload.length - 1 && payload.slice(payload.length - 1, payload.length) === ")") {
+        const derived = entryNamesFrom(payload.slice(paren + 1, payload.length - 1), 0, 0);
+        if (derived.length > 0)
+            return derived;
+    }
+    return [path === "" ? "?" : lastSegment(path)];
+}
+/**
+ * Why the attribute `payload`, which the build alone applies to what follows it, can't be taken on trust, or "" when it
+ * can: "several" when it names more than one attribute or none, "builtin" when it is one of rustc's own, and
+ * "statement" when it isn't on an item, so it could change a statement or an expression.
+ */
+function buildOnlyRefusal(payload, path, onItem) {
+    // A build-only attribute that is rustc's own, names several attributes or none, or isn't on an item is refused
+    //@ ensures \result === "" <==> (!exists(j: nat, j < payload.length && payload.slice(j, j + 1) === "," && depthAfter(payload, j) === 0) && payload !== "" && path !== "" && !isBuiltinAttribute(path) && onItem)
+    // Note: which refusal it is.
+    //@ ensures \result === "several" <==> (exists(j: nat, j < payload.length && payload.slice(j, j + 1) === "," && depthAfter(payload, j) === 0) || payload === "" || path === "")
+    //@ ensures \result === "builtin" <==> (!exists(j: nat, j < payload.length && payload.slice(j, j + 1) === "," && depthAfter(payload, j) === 0) && payload !== "" && path !== "" && isBuiltinAttribute(path))
+    //@ ensures \result === "statement" <==> (!exists(j: nat, j < payload.length && payload.slice(j, j + 1) === "," && depthAfter(payload, j) === 0) && payload !== "" && path !== "" && !isBuiltinAttribute(path) && !onItem)
+    if (hasTopLevelComma(payload) || payload === "" || path === "")
+        return "several";
+    if (isBuiltinAttribute(path))
+        return "builtin";
+    if (!onItem)
+        return "statement";
+    return "";
+}
+/** Whether `name` stands in `text` as a whole word, as `(?<![A-Za-z0-9_])<name>(?![A-Za-z0-9_])` finds it. */
+function mentions(text, name) {
+    //@ type i nat
+    //@ ensures \result <==> exists(j: nat, j <= text.length && wordAt(text, j, name))
+    let found = false;
+    let i = 0;
+    while (i <= text.length) {
+        //@ invariant i <= text.length + 1
+        //@ invariant found <==> exists(j: nat, j < i && wordAt(text, j, name))
+        //@ decreases text.length + 1 - i
+        if (wordAt(text, i, name))
+            found = true;
+        i = i + 1;
+    }
+    return found;
+}
+/** Whether `comment` mentions each of `names` as a whole word. */
+function mentionsAll(comment, names) {
+    //@ type k nat
+    //@ ensures \result <==> forall(j: nat, j < names.length ==> exists(i: nat, i <= comment.length && wordAt(comment, i, names[j])))
+    let all = true;
+    let k = 0;
+    while (k < names.length) {
+        //@ invariant k <= names.length
+        //@ invariant all <==> forall(j: nat, j < k ==> exists(i: nat, i <= comment.length && wordAt(comment, i, names[j])))
+        //@ decreases names.length - k
+        if (!mentions(comment, names[k]))
+            all = false;
+        k = k + 1;
+    }
+    return all;
+}
+/**
+ * Whether an attribute the build alone applies is taken on trust: it isn't refused (`refusal` is ""), and one of the
+ * TRUSTED `comments` on its item mentions each of the `names` it must.
+ */
+function takenOnTrust(refusal, comments, names) {
+    //@ type k nat
+    // A build-only attribute is taken on trust only when it isn't refused and one TRUSTED comment on its item names it
+    //@ ensures \result <==> (refusal === "" && exists(c: nat, c < comments.length && forall(j: nat, j < names.length ==> exists(i: nat, i <= comments[c].length && wordAt(comments[c], i, names[j])))))
+    if (refusal !== "")
+        return false;
+    let any = false;
+    let k = 0;
+    while (k < comments.length) {
+        //@ invariant k <= comments.length
+        //@ invariant any <==> exists(c: nat, c < k && forall(j: nat, j < names.length ==> exists(i: nat, i <= comments[c].length && wordAt(comments[c], i, names[j]))))
+        //@ decreases comments.length - k
+        if (mentionsAll(comments[k], names))
+            any = true;
+        k = k + 1;
+    }
+    return any;
+}
+// pdd_spot: rustc reads a raw identifier by its plain name.
+//@ ensures \result === "cfg(a)"
+function spotRawIdentifierPlain() {
+    return plainAttribute("r#cfg(a)");
+}
+// pdd_spot: an r# after a word character is no raw identifier's.
+//@ ensures \result === "br#x"
+function spotRawAfterWordKept() {
+    return plainAttribute("br#x");
+}
+// pdd_spot: a linking attribute written raw is the linking attribute itself.
+//@ ensures \result === "applied"
+function spotRawUsedApplied() {
+    const found = linkingOf("r#used");
+    return found.how;
+}
+// pdd_spot: a linking attribute inside unsafe(…) is the linking attribute itself.
+//@ ensures \result === "applied"
+function spotUnsafeUsedApplied() {
+    const found = linkingOf("unsafe(used)");
+    return found.how;
+}
+// pdd_spot: a linking attribute through cfg_attr is listed, though the build may not apply it.
+//@ ensures \result === "conditional"
+function spotCfgAttrUsedConditional() {
+    const found = linkingOf("cfg_attr(a,used)");
+    return found.how;
+}
+// pdd_spot: an attribute a macro's variable stands for can't be read, so it is listed.
+//@ ensures \result === "unread"
+function spotMacroVariableUnread() {
+    const found = linkingOf("$a");
+    return found.how;
+}
+// pdd_spot: a longer name that holds a linking attribute's is none.
+//@ ensures \result === "none"
+function spotUnusedNone() {
+    const found = linkingOf("unused");
+    return found.how;
+}
+// pdd_spot: the build-only head is read with spaces between its tokens, and the payload trimmed.
+//@ ensures \result === "x"
+function spotBuildOnlyPayload() {
+    return buildOnlyOf("cfg_attr( not(verus_keep_ghost) , x )").payload;
+}
+// pdd_spot: a path written by its prelude path is the attribute itself.
+//@ ensures \result === "test"
+function spotPreludePath() {
+    return attributePath("::std::prelude::v1::test");
+}
+// pdd_spot: rustc's own path attribute is refused as built in.
+//@ ensures \result === "builtin"
+function spotPathRefused() {
+    return buildOnlyRefusal("path = x", "path", true);
+}
+// pdd_spot: an attribute that names two attributes is refused.
+//@ ensures \result === "several"
+function spotTwoAttributesRefused() {
+    return buildOnlyRefusal("a, b", "a", true);
+}
+// pdd_spot: a comma inside brackets names one attribute only, and a framework's macro on an item may be trusted.
+//@ ensures \result === ""
+function spotBracketedCommaKept() {
+    return buildOnlyRefusal("x(a, b)", "x", true);
+}
+// pdd_spot: a derive names each trait it derives by its last segment, generics left out.
+//@ ensures \result.length === 2 && \result[0] === "B" && \result[1] === "C"
+function spotDeriveNames() {
+    return buildOnlyNames("derive(a::B, C<T>)", "derive");
+}
+// pdd_spot: a TRUSTED comment that names the attribute takes it on trust.
+//@ ensures \result === true
+function spotNamedTaken() {
+    return takenOnTrust("", ["// TRUSTED: x"], ["x"]);
+}
+// pdd_spot: a TRUSTED comment that doesn't name the attribute takes nothing on trust.
+//@ ensures \result === false
+function spotUnnamedNotTaken() {
+    return takenOnTrust("", ["// TRUSTED: r"], ["path"]);
+}
+// pdd_spot: a refused attribute is never taken on trust, whatever its comment says.
+//@ ensures \result === false
+function spotRefusedNotTaken() {
+    return takenOnTrust("builtin", ["// TRUSTED: path"], ["path"]);
+}
+
 // justify.ts
 /**
  * Whether every assumption a crate's proofs rest on carries its reason where it is written: a `// TRUSTED: <why>` comment
@@ -7789,13 +8404,6 @@ function lineStarts(code) {
         return low + 1;
     };
 }
-/**
- * The last path segment of a trait or type written in source, generics left out and a raw identifier read as its name:
- * `core::cmp::PartialEq<Q>` is `PartialEq`, and `r#Drop` is `Drop`.
- */
-const lastSegment = (path) => path.replace(/<[^]*$/, "").trim().split("::").at(-1).trim().replace(/^r#/, "");
-/** An attribute's masked text with each raw identifier read as rustc reads it, by its plain name: `r#cfg` is `cfg`. */
-const plainAttribute = (inner) => inner.replace(/(?<![A-Za-z0-9_])r#(?=[A-Za-z_])/g, "");
 /** Whether the attribute at `start` of masked `code` is an inner one, `#![…]`, spaces allowed between `#` and `!` as rustc allows them. */
 function isInnerAttribute(code, start) {
     const inner = /#\s*!/y;
@@ -7900,16 +8508,6 @@ function pastAttributes(code, at) {
     }
 }
 /**
- * rustc's own attributes that can drop the item or a statement (`cfg`, `test`), give a module another file (`path`), or
- * change what the item links as or how it is laid out: one the build alone applied would make what ships differ from
- * what Verus checked in a way no framework's macro needs, so none is taken on trust as a build-only attribute.
- */
-const builtinAttributes = new Set([
-    "cfg", "cfg_attr", "path", "test", "bench", "ignore", "should_panic", "automatically_derived", "macro_export", "proc_macro",
-    "proc_macro_derive", "proc_macro_attribute", "export_name", "link_section", "no_mangle", "used", "link", "link_name", "link_ordinal",
-    "repr", "target_feature", "global_allocator", "panic_handler", "instruction_set", "naked", "unsafe",
-]);
-/**
  * Each `#[cfg_attr(not(verus_keep_ghost), <attribute>)]` of `source` inside `verus!`: an attribute the build applies and
  * Verus never sees, such as a UI framework's `component` macro, which rewrites the item in the shipped build only. One
  * on an item (a function, a type, a module, a static or a const), naming one attribute that isn't rustc's own, may be
@@ -7923,39 +8521,27 @@ function buildOnlyAttributes(source) {
     for (const attribute of attributes(source.code)) {
         if (isInnerAttribute(source.code, attribute.start) || !inVerus(source, attribute.start))
             continue;
-        const listed = /^\s*cfg_attr\s*\(\s*not\s*\(\s*verus_keep_ghost\s*\)\s*,([^]*)\)\s*$/.exec(plainAttribute(attribute.inner));
-        if (!listed)
+        const listed = buildOnlyOf(plainAttribute(attribute.inner));
+        if (!listed.listed)
             continue;
-        const payload = listed[1].trim();
-        let depth = 0;
-        let comma = false;
-        for (const char of payload) {
-            if ("([{".includes(char))
-                depth++;
-            else if (")]}".includes(char))
-                depth--;
-            else if (char === "," && depth === 0)
-                comma = true;
-        }
-        // A built-in attribute or derive written by its prelude path, `::core::prelude::v1::test`, is the same one.
-        const path = /^((?:::)?[A-Za-z_][A-Za-z0-9_]*(?:\s*::\s*[A-Za-z_][A-Za-z0-9_]*)*)/.exec(payload)?.[1]?.replace(/\s+/g, "").replace(/^(?:::)?(?:core|std)::prelude::(?:v1|rust_\d+)::/, "");
+        const payload = listed.payload;
+        const path = attributePath(payload);
         const start = pastAttributes(source.code, attribute.end);
         const item = /^(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:const|async|unsafe|extern\s+"[^"]*")\s+)*(?:fn|struct|enum|union|trait|type|mod|static|const)\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(source.code.slice(start));
-        const refused = comma || !payload || path === undefined ? "it names more than one attribute, or none"
-            : !path.includes("::") && builtinAttributes.has(path) ? `#[${path}] is rustc's own attribute, not a framework's macro`
-                : item === null ? "it isn't on an item (a function, a type, a module, a static or a const), so it could change a statement or an expression"
+        const refusal = buildOnlyRefusal(payload, path, item !== null);
+        const refused = refusal === "several" ? "it names more than one attribute, or none"
+            : refusal === "builtin" ? `#[${path}] is rustc's own attribute, not a framework's macro`
+                : refusal === "statement" ? "it isn't on an item (a function, a type, a module, a static or a const), so it could change a statement or an expression"
                     : undefined;
-        const derived = path === "derive" ? /\(([^]*)\)$/.exec(payload)?.[1]?.split(",").map(lastSegment).filter(Boolean) : undefined;
-        const names = derived?.length ? derived : [path === undefined ? "?" : lastSegment(path)];
+        const names = buildOnlyNames(payload, path);
         found.push({ start: attribute.start, end: attribute.end, attribute: payload.replace(/\s+/g, " "), names, item: item?.[1] ?? "?", line: lineOf(source.code, item ? start + item[0].length - item[1].length : attribute.end), ...refused === undefined ? {} : { refused } });
     }
     return found;
 }
-const mentions = (text, name) => new RegExp(`(?<![A-Za-z0-9_])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9_])`).test(text);
 /** The build-only attributes of `sources` that aren't refused and whose item carries a TRUSTED comment naming the attribute: the ones the account takes on trust, and the expansions may differ by. */
 function listedBuildOnlyAttributes(sources) {
     return sources.flatMap(source => buildOnlyAttributes(source)
-        .filter(found => found.refused === undefined && trustedBetween(source, blockTop(source, found.line), found.line).some(comment => found.names.every(name => mentions(comment.text, name))))
+        .filter(found => takenOnTrust(found.refused === undefined ? "" : "refused", trustedBetween(source, blockTop(source, found.line), found.line).map(comment => comment.text), found.names))
         .map(found => ({ source, ...found })));
 }
 /**
@@ -7986,22 +8572,6 @@ function listedBuildOnlyModules(sources) {
     }
     return names;
 }
-const linkingName = /(?<![A-Za-z0-9_])(no_mangle|export_name|link_section|global_allocator|panic_handler|used)(?![A-Za-z0-9_])/;
-/**
- * What an attribute's masked `inner` text links, read as rustc reads its names: the linking attribute's name, and `how`:
- * `applied` when the attribute is that one itself (`#[no_mangle]`, `#[unsafe(no_mangle)]`), which rustc applies wherever
- * it stands; `conditional` when the name stands elsewhere in it, as in `#[cfg_attr(<cfg>, no_mangle)]`; and `unread` for
- * an attribute whose name this can't read, such as a macro's `#[$attr]`, which may be any attribute, so it counts too.
- */
-function linkingOf(inner) {
-    const plain = plainAttribute(inner);
-    if (plain.includes("$") || !/^\s*(?:::\s*)?[A-Za-z_][A-Za-z0-9_]*(?:\s*::\s*[A-Za-z_][A-Za-z0-9_]*)*\s*(?:[=([{]|$)/.test(plain))
-        return { name: plain.replace(/\s+/g, " ").trim(), how: "unread" };
-    const name = linkingName.exec(plain)?.[1];
-    if (name === undefined)
-        return undefined;
-    return { name, how: new RegExp(`^\\s*(?:unsafe\\s*\\(\\s*)?${name}(?![A-Za-z0-9_])`).test(plain) ? "applied" : "conditional" };
-}
 /**
  * Each attribute of `source` that links or installs its item by other means than its name (`#[no_mangle]`,
  * `#[export_name]`, `#[link_section]`, `#[global_allocator]`, `#[panic_handler]`, `#[used]`): it can change what verified
@@ -8013,7 +8583,10 @@ function linkingOf(inner) {
 function linkingAttributes(source) {
     return attributes(source.code).flatMap(attribute => {
         const found = linkingOf(attribute.inner);
-        return found === undefined ? [] : [{ ...found, line: itemLine(source, lineOf(source.code, attribute.start)) }];
+        if (found.how !== "applied" && found.how !== "conditional" && found.how !== "unread")
+            return [];
+        const name = found.how === "unread" ? plainAttribute(attribute.inner).replace(/\s+/g, " ").trim() : found.name;
+        return [{ name, how: found.how, line: itemLine(source, lineOf(source.code, attribute.start)) }];
     });
 }
 /** The inline modules of masked Rust `code`, `mod <name> { … }`, each with where it starts, at its `pub` when it has one, and its braces. */
@@ -8101,8 +8674,8 @@ function linkingPlaces(text) {
     const macros = macroBodies(code);
     return attributes(code).flatMap(attribute => {
         const plain = plainAttribute(attribute.inner);
-        const name = linkingName.exec(plain)?.[1];
-        if (name === undefined)
+        const name = firstLinkingName(plain);
+        if (name === "")
             return [];
         let itemAt;
         let item;
