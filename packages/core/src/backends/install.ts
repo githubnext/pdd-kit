@@ -326,7 +326,22 @@ async function writeInstallRecord(tool: PinnedTool, owned: boolean, finished: bo
   await mkdir(recordsFolder(tool), { recursive: true, mode: 0o700 });
   const next = `${installRecordPath(tool)}.${randomUUID()}`;
   await writeFile(next, `${JSON.stringify({ tool: tool.tool, version: tool.version, owned, finished: finished ? new Date().toISOString() : null })}\n`);
-  await rename(next, installRecordPath(tool));
+  await replaceFile(next, installRecordPath(tool));
+}
+
+/**
+ * Renames the file `from` over the file `to`, so a reader finds the old one or the new one whole. Windows refuses to
+ * replace a file while another process has it open, as an install waiting for the lock does when it reads a record, so
+ * on Windows a refusal is tried again for a while.
+ */
+async function replaceFile(from: string, to: string): Promise<void> {
+  const again = process.platform === "win32" ? ["EPERM", "EACCES", "EBUSY"] : [];
+  for (const wait of [...emptyFolderWaitsMs, undefined]) {
+    const error = await rename(from, to).then(() => undefined, (failure: NodeJS.ErrnoException) => failure);
+    if (error === undefined) return;
+    if (wait === undefined || !again.includes(error.code ?? "")) throw error;
+    await sleep(wait);
+  }
 }
 
 /**
@@ -581,7 +596,7 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
           job = { name, id: native.installJobOpen(name).id };
           const next = `${jobRecord}.${randomUUID()}`;
           await writeFile(next, `${session} ${name}\n`);
-          await rename(next, jobRecord);
+          await replaceFile(next, jobRecord);
         }
       }
     }
