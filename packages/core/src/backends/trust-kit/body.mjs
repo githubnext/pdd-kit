@@ -1477,14 +1477,17 @@ return { escapeReport, tacticAdmit, readFStarMessages, describeFStarOutput, esca
 const module_readers_depfile = (() => {
 /** Where a line's targets end: the first colon no backslash escapes with a blank or the line's end after it, so a drive letter's (`C:\`) never ends them. */
 const separator = /(?<!\\):(?:\s|$)/;
+/** One name of a rule: each character a blank or backslash doesn't end, or a backslash and the character it escapes. */
+const word = /(?:\\.|[^\s\\])+/g;
 /**
  * The files a compiler opened, from the dependency file `-MD -MF` had it write: every prerequisite of its rule, read
  * from `cwd`, Make's escapes undone; and each line that isn't what GCC or clang write. A `#line` directive or line marker
  * renames lines, never what the compiler opened.
  *
- * GCC and clang write one rule with prerequisites, and with -MP an empty rule for each header after it ("header.h:"),
- * which names no prerequisite. A line that isn't a rule, a second rule with prerequisites, a `$` that isn't Make's `$$`
- * escape, and a file with no rule at all are unread, so what the compiler opened can't be told from it.
+ * GCC and clang write one rule with prerequisites, the file they compiled first, and with -MP an empty rule for each
+ * header after it ("header.h:"), which names no prerequisite. A line that isn't a rule, a first rule that names nothing,
+ * a second rule with prerequisites, a backslash that escapes nothing, a `$` that isn't Make's `$$` escape, and a file
+ * with no rule at all are unread, so what the compiler opened can't be told from it.
  */
 function readDepfile(dependencies, cwd) {
     const unread = [];
@@ -1499,13 +1502,19 @@ function readDepfile(dependencies, cwd) {
     // Make escapes a space as "\ " (GCC a tab too, as "\" and the tab), a # as "\#" (each backslash before them doubled)
     // and $ as "$$", nothing else: the other backslashes of a Windows path are the path's own, and stay. The doubled backslashes that end a name before the space
     // after it are halved too; a prerequisite is a file, whose name never ends in a folder's backslash.
-    const unescaped = (word) => word.replace(/\$\$/g, "$").replace(/(\\+)([ \t#])/g, (_, slashes, char) => "\\".repeat(slashes.length >> 1) + char)
+    const unescaped = (name) => name.replace(/\$\$/g, "$").replace(/(\\+)([ \t#])/g, (_, slashes, char) => "\\".repeat(slashes.length >> 1) + char)
         .replace(/\\+$/, slashes => "\\".repeat(slashes.length >> 1));
-    for (const word of first?.match(/(?:\\.|[^\s\\])+/g) ?? []) {
-        if (/\$(?!\$)/.test(word.replace(/\$\$/g, "")))
-            unread.push(`"${word}" holds a $ that isn't Make's $$ escape`);
+    const words = first?.match(word) ?? [];
+    // GCC and clang name the file they compiled first, so a first rule that names nothing isn't one they wrote.
+    if (first !== undefined && !words.length)
+        unread.push("its first rule names no prerequisite");
+    if (first?.replace(word, "").trim())
+        unread.push(`its first rule holds "${first.replace(word, "").trim()}", a backslash that escapes nothing`);
+    for (const name of words) {
+        if (/\$(?!\$)/.test(name.replace(/\$\$/g, "")))
+            unread.push(`"${name}" holds a $ that isn't Make's $$ escape`);
         else
-            files.push(resolve(cwd, unescaped(word)));
+            files.push(resolve(cwd, unescaped(name)));
     }
     return { records: files, unread };
 }
@@ -1566,7 +1575,7 @@ function probePrefix(listing, name) {
 const cName = (symbol, prefix) => !prefix ? symbol : symbol.startsWith(prefix) ? symbol.slice(prefix.length) : undefined;
 /**
  * Each line of an `nm -P` listing, as nm prints one symbol: its name, a letter nm documents, and for a defined symbol its
- * value and size in hex; or `undefined` for a line that isn't one, a name with a space in it included.
+ * value and size in hex; and each line that isn't one, a name with a space in it included, or a definition with no value.
  */
 function posixLines(listing) {
     const entries = [];
@@ -1575,7 +1584,8 @@ function posixLines(listing) {
         if (!line.trim())
             continue;
         const parsed = /^(\S+) (\S)(?: ([0-9a-fA-F]+)(?: ([0-9a-fA-F]+))?)? *$/.exec(line.trimStart());
-        if (parsed === null || !letters.has(parsed[2]))
+        // Only a symbol the object needs from another one is printed without a value; a definition always has its address.
+        if (parsed === null || !letters.has(parsed[2]) || (parsed[3] === undefined && symbolClass(parsed[2]) !== "undefined"))
             unread.push(line.trim());
         else
             entries.push([parsed[1], parsed[2], parsed[3]]);

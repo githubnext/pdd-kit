@@ -64,7 +64,7 @@ test("readers: the files a compiler opened are the first rule's prerequisites, n
   assert.deepEqual(openedFiles("a.o: odd\\\\ next.h\n", repo), [resolve(repo, "odd\\"), join(repo, "next.h")]);
 });
 
-test("readers: a dependency file is read whole: a line that isn't a rule, a second rule with prerequisites, a bare $ and no rule at all are unread", () => {
+test("readers: a dependency file is read whole: a line that isn't a rule, a first rule that names nothing, a second rule with prerequisites, a backslash that escapes nothing, a bare $ and no rule at all are unread", () => {
   const repo = resolve("/repo");
   const unread = (text: string) => readDepfile(text, repo).unread;
   assert.deepEqual(unread(""), ["it holds no rule"]);
@@ -72,6 +72,12 @@ test("readers: a dependency file is read whole: a line that isn't a rule, a seco
   assert.match(unread("a.o: a.c\nnot a rule\n").join("\n"), /"not a rule" isn't a rule/);
   assert.match(unread("a.o: a.c\nb.o: b.c\n").join("\n"), /a second rule names "b\.c"/);
   assert.match(unread("a.o: a.c $(HOME)/b.h\n").join("\n"), /holds a \$ that isn't Make's \$\$ escape/);
+  // GCC and clang name the file they compiled first, and escape every backslash they don't leave a path's own.
+  assert.deepEqual(unread("a.o:\n"), ["its first rule names no prerequisite"]);
+  assert.deepEqual(unread("a.o:\npal.h:\n"), ["its first rule names no prerequisite"]);
+  assert.deepEqual(unread("a.o: a.c \\"), ["its first rule holds \"\\\", a backslash that escapes nothing"]);
+  assert.deepEqual(readDepfile("a.o: a.c b\\", repo).records, [join(repo, "a.c"), join(repo, "b")]);
+  assert.equal(readDepfile("a.o: a.c b\\", repo).unread.length, 1);
   // What a rule names is still read beside what can't be: the caller refuses on the unread line, never on a guess.
   assert.deepEqual(readDepfile("a.o: a.c\njunk\n", repo).records, [join(repo, "a.c")]);
 });

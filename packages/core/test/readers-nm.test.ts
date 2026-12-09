@@ -121,7 +121,8 @@ test("readers: nm -P lines are read whole: a line that isn't a symbol with a let
   assert.deepEqual(posixSymbols("f U         \ng U 0 0\r\nh T 1 2\r\n", ""), { records: [{ name: "f", type: "U" }, { name: "g", type: "U" }, { name: "h", type: "T" }], unread: [] });
   // A letter nm documents but whose binding it doesn't tell is read, as a symbol of unknown class.
   assert.deepEqual(posixSymbols("f i 81 11\nv u 0 4\n", "").records.map(({ type }) => symbolClass(type)), ["unknown", "unknown"]);
-  for (const line of ["f Z 0 0", "f TT 0 0", "f", "name with spaces T 0 0", "f T zz 0", "f T 0 0 0", "nm: a.o: no symbols"]) {
+  // Only a symbol the object needs from another one has no value: a definition, strong, weak or local, has its address.
+  for (const line of ["f Z 0 0", "f TT 0 0", "f", "name with spaces T 0 0", "f T zz 0", "f T 0 0 0", "nm: a.o: no symbols", "f T", "f W", "f t", "f i"]) {
     assert.deepEqual(posixSymbols(`${line}\ng T 0 0\n`, ""), { records: [{ name: "g", type: "T" }], unread: [line] }, line);
   }
 });

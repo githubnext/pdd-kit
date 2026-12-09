@@ -73,7 +73,7 @@ const cName = (symbol: string, prefix: string) => !prefix ? symbol : symbol.star
 
 /**
  * Each line of an `nm -P` listing, as nm prints one symbol: its name, a letter nm documents, and for a defined symbol its
- * value and size in hex; or `undefined` for a line that isn't one, a name with a space in it included.
+ * value and size in hex; and each line that isn't one, a name with a space in it included, or a definition with no value.
  */
 function posixLines(listing: string): { entries: [symbol: string, type: string, value: string | undefined][]; unread: string[] } {
   const entries: [string, string, string | undefined][] = [];
@@ -81,7 +81,8 @@ function posixLines(listing: string): { entries: [symbol: string, type: string, 
   for (const line of listing.split(/\r?\n/)) {
     if (!line.trim()) continue;
     const parsed = /^(\S+) (\S)(?: ([0-9a-fA-F]+)(?: ([0-9a-fA-F]+))?)? *$/.exec(line.trimStart());
-    if (parsed === null || !letters.has(parsed[2]!)) unread.push(line.trim());
+    // Only a symbol the object needs from another one is printed without a value; a definition always has its address.
+    if (parsed === null || !letters.has(parsed[2]!) || (parsed[3] === undefined && symbolClass(parsed[2]!) !== "undefined")) unread.push(line.trim());
     else entries.push([parsed[1]!, parsed[2]!, parsed[3]]);
   }
   return { entries, unread };
