@@ -92,8 +92,19 @@ test("the folder digest is the one find, sort and sha256sum give on Linux", { sk
     writeFileSync(join(root, "lib", "a.h"), "a\n");
     writeFileSync(join(root, "lib", "nested", "b.krml"), "b");
     writeFileSync(join(root, "Z top"), "");
-    const expected = execFileSync("sh", ["-c", "find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1"], { cwd: root, encoding: "utf8" }).trim();
+    const expected = execFileSync("sh", ["-c", "find . -type f -print0 | LC_ALL=C sort -z | xargs -0r sha256sum | sha256sum | cut -d' ' -f1"], { cwd: root, encoding: "utf8" }).trim();
     assert.equal(await sha256Tree(root), expected);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("an empty folder's digest is the one find, sort and sha256sum give on Linux, the SHA-256 of no lines", { skip: !posixNames }, async () => {
+  const root = mkdtempSync(join(tmpdir(), "pdd-tree-"));
+  try {
+    const expected = execFileSync("sh", ["-c", "find . -type f -print0 | LC_ALL=C sort -z | xargs -0r sha256sum | sha256sum | cut -d' ' -f1"], { cwd: root, encoding: "utf8" }).trim();
+    assert.equal(await sha256Tree(root), expected);
+    assert.equal(expected, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -104,7 +115,7 @@ test("the folder digest keeps a name's leading U+FEFF, so it hashes apart from t
   try {
     writeFileSync(join(root, "\uFEFFa"), "with a byte order mark");
     writeFileSync(join(root, "a"), "without");
-    const expected = execFileSync("sh", ["-c", "find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1"], { cwd: root, encoding: "utf8" }).trim();
+    const expected = execFileSync("sh", ["-c", "find . -type f -print0 | LC_ALL=C sort -z | xargs -0r sha256sum | sha256sum | cut -d' ' -f1"], { cwd: root, encoding: "utf8" }).trim();
     assert.equal(await sha256Tree(root), expected);
   } finally {
     rmSync(root, { recursive: true, force: true });

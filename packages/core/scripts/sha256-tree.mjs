@@ -58,7 +58,7 @@ const nameOf = (bytes, folder) => {
  * a name, at any depth, that isn't UTF-8 or that holds a line break is refused, since its lines could read as another
  * folder's. It is computed here rather than with sha256sum, whose lines on Windows' Git Bash read `<sha256> *./<path>`,
  * so the folder hashes the same everywhere. For a folder of only folders and regular files, with no backslash or carriage return in
- * a name, it is what `find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum` writes on Linux:
+ * a name, it is what `find . -type f -print0 | LC_ALL=C sort -z | xargs -0r sha256sum | sha256sum` writes on Linux:
  * sha256sum escapes a name with a backslash, and some versions one with a carriage return, and find leaves out the rest.
  *
  *   node sha256-tree.mjs <folder>
