@@ -54,6 +54,15 @@ test("the generator joins the compiled modules in import order with one import p
     assert.throws(() => joinEmitted(new Map([["a.js", "import ts from \"typescript\";\n"], ["b.js", ""]]), ["a", "b"]), /a\.js imports something trust-gate\.mjs can't carry: import ts from "typescript";/);
 });
 
+test("the generator carries a module from outside the Verus folder, named by its path from that folder, as one of the gate's own", () => {
+    const emitted = new Map([
+        ["../../words.js", "export const quote = (text) => `'${text}'`;\n"],
+        ["account.js", "import { quote } from \"../../words.js\";\nexport const line = quote(\"x\");\n"],
+    ]);
+    assert.equal(joinEmitted(emitted, ["../../words", "account"]), "\n\n// words.ts\nconst quote = (text) => `'${text}'`;\n\n// account.ts\nconst line = quote(\"x\");\n");
+    assert.throws(() => joinEmitted(emitted, ["account"]), /add \.\.\/\.\.\/words\.js to verusGateModules/);
+});
+
 test("the trust gate a Verus-only project commits imports only Node's own modules, parses, carries only Verus's code, and names the Verus release it was written for", async t => {
     const script = await verusGate();
     const imports = [...script.matchAll(/^import .* from "([^"]+)";$/gm)].map(found => found[1]);

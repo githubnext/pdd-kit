@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { createRequire } from "node:module";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, posix, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
@@ -17,20 +17,24 @@ import { verusGateBody } from "../src/backends/trust-kit/file.ts";
  */
 
 const repository = fileURLToPath(new URL("..", import.meta.url));
-/** The modules in the order each one's imports come before it. */
+/** The modules in the order each one's imports come before it, each by its path from src/backends/verus. */
 export const verusGateModules = ["platform-rules", "system", "unzip", "rusttext", "derives", "ascii", "vir", "trust", "justify", "expand", "account"];
 
 /**
- * One module from the JavaScript the compiler emitted, keyed by file name: it stops unless the files are exactly
- * `<module>.js` for each of `modules`, so a module one of them starts to import can't be left out, and reads `\r\n` as
- * `\n`, as a compiler on Windows writes it.
+ * One module from the JavaScript the compiler emitted, keyed by its path from src/backends/verus, such as `account.js`
+ * or `../../shell-words.js`: it stops unless the files are exactly `<module>.js` for each of `modules`, so a module one of
+ * them starts to import can't be left out, and reads `\r\n` as `\n`, as a compiler on Windows writes it.
  */
 export function joinEmitted(emitted: ReadonlyMap<string, string>, modules: readonly string[] = verusGateModules): string {
   const expected = modules.map(name => `${name}.js`);
   const extra = [...emitted.keys()].filter(name => !expected.includes(name));
   const missing = expected.filter(name => !emitted.has(name));
   if (extra.length || missing.length) throw new Error(`the compiler emitted ${[...emitted.keys()].sort().join(", ")}, and the Verus gate is made of ${expected.join(", ")}${extra.length ? `: add ${extra.join(", ")} to verusGateModules in the order of its imports` : ""}${missing.length ? `: ${missing.join(", ")} wasn't emitted` : ""}`);
-  const local = new RegExp(`^import .* from "\\./(${modules.join("|")})\\.js";$`);
+  /** Whether `line` imports another of the modules, named from the folder of `file`. */
+  const local = (line: string, file: string) => {
+    const found = /^import .* from "(\.\.?\/[^"]+)";$/.exec(line);
+    return !!found && expected.includes(posix.normalize(posix.join(posix.dirname(file), found[1]!)));
+  };
   const imports = new Map<string, Set<string>>();
   const bodies: string[] = [];
   for (const name of modules) {
@@ -38,10 +42,10 @@ export function joinEmitted(emitted: ReadonlyMap<string, string>, modules: reado
     for (const line of emitted.get(`${name}.js`)!.replace(/\r\n/g, "\n").split("\n")) {
       const found = /^import \{ (.+) \} from "(node:[a-z_/]+)";$/.exec(line);
       if (found) for (const binding of found[1]!.split(", ")) imports.set(found[2]!, (imports.get(found[2]!) ?? new Set()).add(binding));
-      else if (/^import /.test(line) && !local.test(line)) throw new Error(`${name}.js imports something trust-gate.mjs can't carry: ${line}`);
-      else if (!local.test(line)) lines.push(line.replace(/^export /, ""));
+      else if (/^import /.test(line) && !local(line, `${name}.js`)) throw new Error(`${name}.js imports something trust-gate.mjs can't carry: ${line}`);
+      else if (!local(line, `${name}.js`)) lines.push(line.replace(/^export /, ""));
     }
-    bodies.push(`// ${name}.ts\n${lines.join("\n").trim()}\n`);
+    bodies.push(`// ${posix.basename(name)}.ts\n${lines.join("\n").trim()}\n`);
   }
   const head = [...imports].map(([module, bindings]) => `import { ${[...bindings].sort().join(", ")} } from "${module}";`).join("\n");
   return `${head}\n\n${bodies.join("\n")}`;
@@ -54,10 +58,13 @@ export async function emittedVerusGateBody(): Promise<string> {
     await promisify(execFile)(process.execPath, [join(dirname(createRequire(import.meta.url).resolve("typescript/package.json")), "bin", "tsc"),
       "--ignoreConfig", "--noEmit", "false", "--outDir", out, "--module", "nodenext", "--target", "es2022", "--types", "node", "--newLine", "lf",
       "--allowImportingTsExtensions", "--rewriteRelativeImportExtensions", "--verbatimModuleSyntax", "--strict", "--noUncheckedIndexedAccess", "--skipLibCheck",
-      join(repository, "src/backends/verus/account.ts"),
+      "--rootDir", join(repository, "src"), join(repository, "src/backends/verus/account.ts"),
     ], { cwd: repository });
-    const names = await readdir(out);
-    return joinEmitted(new Map(await Promise.all(names.map(async name => [name, await readFile(join(out, name), "utf8")] as const))));
+    // With src/ as the root, a module outside src/backends/verus, such as src/shell-words.ts, is emitted in its own
+    // folder, so each file is keyed by its path from the Verus modules' folder.
+    const files = (await readdir(out, { recursive: true, withFileTypes: true })).filter(entry => entry.isFile()).map(entry => join(entry.parentPath, entry.name));
+    const key = (file: string) => posix.relative("backends/verus", relative(out, file).split(sep).join("/"));
+    return joinEmitted(new Map(await Promise.all(files.map(async file => [key(file), await readFile(file, "utf8")] as const))));
   } finally {
     await rm(out, { recursive: true, force: true });
   }
