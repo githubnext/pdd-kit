@@ -269,7 +269,7 @@
     "rule": "HT-3",
     "file": "packages/core/test/lemmascript-backend.test.ts",
     "symbol": "<module>",
-    "count": 16,
+    "count": 17,
     "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
   },
   {
@@ -437,7 +437,7 @@
     "rule": "HT-3",
     "file": "packages/core/test/repository-paths.test.ts",
     "symbol": "<module>",
-    "count": 2,
+    "count": 3,
     "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
   },
   {
@@ -773,6 +773,13 @@
     "rule": "HT-3",
     "file": "tests/gh-release-shim.test.ts",
     "symbol": "<module>",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "tests/install-matrix.test.ts",
+    "symbol": "places",
     "count": 1,
     "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
   },

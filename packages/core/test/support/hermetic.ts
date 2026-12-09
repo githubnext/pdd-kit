@@ -9,7 +9,7 @@
  */
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
 
 const windows = process.platform === "win32";
 
@@ -43,8 +43,9 @@ process.on("exit", () => {
  */
 export function temporary(prefix = "pdd-kit-test-"): string {
   // A prefix is the start of one name: one holding a separator would make the folder elsewhere, where exit never looks.
+  // It's put after the separator as it is, never joined: a join would read "..", "." or "" as a path out of the folder.
   if (/[\\/]/.test(prefix)) throw new Error(`temporary() takes the start of a folder's name, not a path: ${prefix}`);
-  return mkdtempSync(join(linked, prefix));
+  return mkdtempSync(`${linked}${sep}${prefix}`);
 }
 
 /**

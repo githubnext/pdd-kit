@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 
 import { home, shortSocketFolder, temporary } from "./support/hermetic.ts";
@@ -26,10 +26,11 @@ test("a test file's process gets a temporary folder of its own behind a link, be
   assert.deepEqual([folder, child, ...made].filter(path => existsSync(path)), [], "each process removed its folders when it exited");
 });
 
-test("temporary() makes a new, empty folder for each call, and refuses a prefix that is a path", () => {
-  const made = [temporary(), temporary("named-")];
+test("temporary() makes a new, empty folder for each call in the same place, whatever its prefix, and refuses a prefix that is a path", () => {
+  const made = [temporary(), temporary("named-"), temporary(".."), temporary("."), temporary("")];
   for (const folder of made) assert.deepEqual(readdirSync(folder), []);
-  assert.notEqual(made[0], made[1]);
+  assert.equal(new Set(made).size, made.length);
+  assert.deepEqual(made.map(folder => dirname(folder)), made.map(() => dirname(made[0]!)), "each folder is in this process's temporary folder");
   for (const path of ["../outside-", "nested/inside-", "..\\outside-"]) assert.throws(() => temporary(path), /takes the start of a folder's name, not a path/);
 });
 
