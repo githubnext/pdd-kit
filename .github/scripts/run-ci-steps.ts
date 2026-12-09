@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, isAbsolute, join } from "node:path";
 
 import { shellLine } from "../../packages/core/src/backends/knowledge.ts";
 import { registry } from "../../packages/core/src/backends/registry.ts";
@@ -14,7 +14,10 @@ export function added(file: string, offset: number): string[] {
   return lines.at(-1) === "" ? lines.slice(0, -1) : lines;
 }
 
-/** The variables a step wrote to GITHUB_ENV: `NAME=value` lines, and `NAME<<DELIMITER` blocks that end at DELIMITER. */
+/**
+ * The variables a step wrote to GITHUB_ENV: `NAME=value` lines, and `NAME<<DELIMITER` blocks that end at DELIMITER.
+ * Throws on any other line that isn't blank, as GitHub Actions stops on one.
+ */
 export function environmentLines(lines: readonly string[]): Map<string, string> {
   const set = new Map<string, string>();
   for (let index = 0; index < lines.length; index++) {
@@ -27,7 +30,8 @@ export function environmentLines(lines: readonly string[]): Map<string, string> 
       index = end;
     } else if (line !== "") {
       const equals = line.indexOf("=");
-      if (equals > 0) set.set(line.slice(0, equals), line.slice(equals + 1));
+      if (equals <= 0) throw new Error(`GITHUB_ENV's line ${JSON.stringify(line)} is neither NAME=value nor NAME<<DELIMITER`);
+      set.set(line.slice(0, equals), line.slice(equals + 1));
     }
   }
   return set;
@@ -41,9 +45,12 @@ export function acceptedName(name: string): boolean {
   return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && name.toUpperCase() !== "NODE_OPTIONS" && !/^(GITHUB|RUNNER|ACTIONS)_/i.test(name);
 }
 
-/** Whether GitHub Actions takes `folder` from a step's GITHUB_PATH: an absolute path on one line. */
+/**
+ * Whether a line a step added to GITHUB_PATH is one absolute folder on this system: absolute by this system's rule, on
+ * one line, and without PATH's separator, which would split it into several entries.
+ */
 export function acceptedFolder(folder: string): boolean {
-  return /^(\/|[A-Za-z]:[\\/]|\\\\)/.test(folder) && !/[\r\n\0]/.test(folder);
+  return isAbsolute(folder) && !folder.includes(delimiter) && !/[\r\n\0]/.test(folder);
 }
 
 /**
@@ -73,13 +80,20 @@ export function runSteps(steps: readonly { name: string; line: string }[], envir
       for (const folder of added(githubPath, before.path)) {
         if (folder === "") continue;
         if (!acceptedFolder(folder)) {
-          console.error(`${step.name} added ${JSON.stringify(folder)} to GITHUB_PATH, which isn't an absolute path on one line`);
+          console.error(`${step.name} added ${JSON.stringify(folder)} to GITHUB_PATH, which isn't one absolute folder on this system`);
           return 1;
         }
-        env.PATH = `${folder}${delimiter}${env.PATH ?? ""}`;
+        env.PATH = env.PATH ? `${folder}${delimiter}${env.PATH}` : folder;
         folders.push(folder);
       }
-      for (const [name, value] of environmentLines(added(githubEnv, before.env))) {
+      let set: Map<string, string>;
+      try {
+        set = environmentLines(added(githubEnv, before.env));
+      } catch (error) {
+        console.error(`${step.name}: ${(error as Error).message}`);
+        return 1;
+      }
+      for (const [name, value] of set) {
         if (!acceptedName(name)) {
           console.error(`${step.name} set ${JSON.stringify(name)} in GITHUB_ENV, which GitHub Actions refuses or keeps for itself`);
           return 1;
