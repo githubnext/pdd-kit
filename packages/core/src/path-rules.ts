@@ -12,8 +12,10 @@ function slashedPrefix(text: string, separator: string, n: number): string {
 
 /**
  * A path as a repository shows it, read from `relativePath`, what `path.relative(folder, path)` gives, whether that is
- * absolute, and the separator the system writes between names: `.` for the folder itself, undefined for a path the
- * folder rule counts as outside it, and otherwise the same names with `/` between them.
+ * absolute, and the separator the system writes between names, `/` or `\` as `path.sep` gives it: `.` for the folder
+ * itself, undefined for a path the folder rule counts as outside it, and otherwise the same names with `/` between them.
+ * The proof reads strings as Unicode characters and Node as UTF-16 code units; they agree on well-formed strings with
+ * either separator.
  */
 export function fromRelative(relativePath: string, isAbsolute: boolean, separator: string): string | undefined {
   //@ type at nat
