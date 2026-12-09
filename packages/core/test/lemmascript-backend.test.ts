@@ -523,11 +523,12 @@ test("pdd-kit tool lemmascript report run from a folder inside the unit's packag
     } finally { await rm(cwd, { recursive: true, force: true }); }
 });
 
-test("pdd-kit tool lemmascript report never runs a lake the unit's package holds, even when PATH names the working folder first", { skip: skipWithoutShell || needsNativeAddon }, async () => {
-    const cwd = await lemmascriptProject({ files: { "lake": "#!/bin/sh\necho 'Lake version from the package folder'\n" }, units: { "clamp.ts": { report: clampReport, gen: { "clamp.def.lean": clampDefinition } } } });
+test("pdd-kit tool lemmascript report never runs a lake the unit's package holds, nor a git its working folder holds, even when PATH names those folders first", { skip: skipWithoutShell || needsNativeAddon }, async () => {
+    const cwd = await lemmascriptProject({ files: { "lake": "#!/bin/sh\necho 'Lake version from the package folder'\n", "src/git": "#!/bin/sh\ntouch \"$(dirname \"$0\")/git-ran\"\nexit 1\n" }, units: { "clamp.ts": { report: clampReport, gen: { "clamp.def.lean": clampDefinition } } } });
     try {
         execFileSync("git", ["init", "-q", cwd]);
         await chmod(join(cwd, "lake"), 0o755);
+        await chmod(join(cwd, "src", "git"), 0o755);
         await withTools(() => inProject(join(cwd, "src"), async () => {
             await writeFile("lsc-fake.json", await readFile(join(cwd, "lsc-fake.json")));
             const fakes = process.env.PATH;
@@ -538,6 +539,7 @@ test("pdd-kit tool lemmascript report never runs a lake the unit's package holds
                 assert.doesNotMatch(out.join(""), /from the package folder/);
                 assert.match(out.join(""), /\nLake version 5\.0\.0 \(the fake, for leanprover\/lean4:v4\.34\.0\)\n/);
                 assert.match(out.join(""), /\n\$ \/\S*\/lake env lean --run /, "the audit runs the lake PATH's absolute folders name too");
+                assert.equal(existsSync(join(cwd, "src", "git-ran")), false, "the project's root comes from the git PATH's absolute folders name");
             } finally { process.env.PATH = fakes; }
         }));
     } finally { await rm(cwd, { recursive: true, force: true }); }

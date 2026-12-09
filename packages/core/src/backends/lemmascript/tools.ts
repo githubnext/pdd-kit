@@ -2,7 +2,6 @@ import { accessSync, constants, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { basename, delimiter, dirname, extname, isAbsolute, join, resolve } from "node:path";
 
-import { repositoryRoot } from "../../plans/plan-tests.ts";
 import { runProcess, tail } from "../../workflows/lib/processes.ts";
 import { describeAxioms } from "../lean-kit/axioms.ts";
 import { leanMarkers } from "../lean-kit/markers.ts";
@@ -35,6 +34,13 @@ function programOnPath(name: string, env: NodeJS.ProcessEnv = process.env, platf
     }
   }
   return undefined;
+}
+
+/** The project's root as the build's lake_package finds it: git's top level, asked of the git PATH's absolute folders name, else `cwd`. */
+async function projectRoot(cwd: string, signal: AbortSignal): Promise<string> {
+  const git = programOnPath("git");
+  const top = git === undefined ? undefined : await runProcess([git, "-C", cwd, "rev-parse", "--show-toplevel"], { cwd, timeoutMs: 60_000, signal });
+  return top?.exit_code === 0 && top.stdout.trim() ? top.stdout.trim() : cwd;
 }
 
 const reportHelp: ToolHelp = {
@@ -73,7 +79,7 @@ const report: BackendTool = {
     lines.push(version.ok ? `lsc ${version.stdout.trim()}${version.stdout.trim() === lscPin.version ? "" : `, not the pinned ${lscPin.version}: a different translator is a different claim`}` : `PROBLEM lsc isn't available: ${version.why}`);
     // The lake on PATH, run in the unit's own Lake package as its build is: the package the build finds from the project's
     // root, whose lean-toolchain picks the Lean.
-    const pkg = await lakePackage(file, await repositoryRoot(cwd, signal) ?? cwd);
+    const pkg = await lakePackage(file, await projectRoot(cwd, signal));
     const lake = programOnPath("lake");
     const lakeVersion = lake === undefined ? undefined : await runProcess([lake, "--version"], { cwd: pkg ?? cwd, timeoutMs: 60_000, signal });
     lines.push(lakeVersion?.exit_code === 0 ? lakeVersion.stdout.trim().split("\n")[0]! : "PROBLEM lake isn't available: lsc check would print \"Running lake build...\" and exit 1 with no message");
