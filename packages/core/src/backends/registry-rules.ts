@@ -75,8 +75,9 @@ export function isProofBackend(value: unknown): value is ProofBackend {
 
 /**
  * What is wrong with a list of backends: a repeated id, a language two backends claim, a claim that is no language key,
- * or a layout out of its place. A model backend keeps everything in its own folder, models/<id>; an in-place backend has
- * none: its spec is on the unit's own source and everything else in the unit's own crate or package.
+ * or a layout out of its place. A model backend's root is models/<id> and every place it names starts with models/<id>/;
+ * an in-place backend has no folder: its spec is on the unit's own source and every other place starts with the unit's
+ * own crate or package. Places are compared as the layout writes them, never normalized or resolved.
  */
 export function registryProblems(backends: readonly ProofBackend[]): string[] {
   return registryFaults(backends.map(backendFacts), unitSource);

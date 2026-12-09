@@ -131,7 +131,7 @@ test("registryFaults keeps its contract on ids, folders, places and claims with 
   assert.equal(checked, 2_310);
 });
 
-test("a lone surrogate begins the pair it is half of in Node, as startsWith says, and a lone surrogate's twin is outside it", () => {
+test("a lone surrogate begins the pair it is half of in Node, as startsWith says, and the other lone surrogate doesn't", () => {
   assert.equal(beginsWith("\uD800\uDC00/a", "\uD800"), true);
   assert.equal(beginsWith("\uDC00/a", "\uD800"), false);
   const backend = (place: string): BackendFacts => ({ id: "verus", inPlace: true, root: "\uD800", modelRoot: "models/verus", spec: "<source>", places: [place], claims: [] });

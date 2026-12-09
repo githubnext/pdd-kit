@@ -8,7 +8,7 @@ import { beginsWith, folderProblems, isBackendFolder, registryFaults, skillProbl
 //@ declare-type FolderFacts { name: string, exportName: string, hasIndex: boolean, exportsBackend: boolean, exportedId: string, listed: boolean }
 //@ declare-type SkillFacts { backend: string, skill: string, present: boolean }
 
-// pdd_spot: a folder beside a model backend's models/<id> whose name only begins the same is outside it.
+// pdd_spot: a place in a folder beside models/<id>, whose name only begins the same, doesn't start with models/<id>/.
 //@ ensures \result === false
 export function spotSiblingFolderOutside(): boolean {
   return beginsWith("models/tla-other/a.tla", "models/tla/");
