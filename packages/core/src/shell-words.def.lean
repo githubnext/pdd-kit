@@ -154,7 +154,7 @@ method spotShPathLineOrder  returns (res : String)
     let line := _t6
     let _t7 ← readShPathLine line "/usr/bin"
     let reading := _t7
-    return reading.text
+    return if reading.ok then reading.text else "refused"
 
 method spotPowershellPathLineOrder  returns (res : String)
   ensures ensures_1: (res = "C:/a;D:/b;C:/Windows" : Prop)
@@ -163,12 +163,58 @@ method spotPowershellPathLineOrder  returns (res : String)
     let line := _t8
     let _t9 ← readPowershellPathLine line ";" "C:/Windows"
     let reading := _t9
-    return reading.text
+    return if reading.ok then reading.text else "refused"
+
+method spotShQuoteRoundTrip  returns (res : String)
+  ensures ensures_1: (res = "a'b c" : Prop)
+  do
+    let _t10 ← shQuote "a'b c"
+    let word := _t10
+    let _t11 ← readShWord word "/p"
+    let reading := _t11
+    return if reading.ok then reading.text else "refused"
+
+method spotPowershellQuoteRoundTrip  returns (res : String)
+  ensures ensures_1: (res = "O‘Neil’s" : Prop)
+  do
+    let _t12 ← powershellQuote "O‘Neil’s"
+    let word := _t12
+    let _t13 ← readPowershellExpression word ";" "C:/x"
+    let reading := _t13
+    return if reading.ok then reading.text else "refused"
+
+method spotShPathLineOneFolder  returns (res : String)
+  ensures ensures_1: (res = "/x:/usr/bin" : Prop)
+  do
+    let _t14 ← shPathLine #["/x"]
+    let line := _t14
+    let _t15 ← readShPathLine line "/usr/bin"
+    let reading := _t15
+    return if reading.ok then reading.text else "refused"
+
+method spotPowershellPathLineOneFolder  returns (res : String)
+  ensures ensures_1: (res = "C:/x;C:/Windows" : Prop)
+  do
+    let _t16 ← powershellPathLine #["C:/x"]
+    let line := _t16
+    let _t17 ← readPowershellPathLine line ";" "C:/Windows"
+    let reading := _t17
+    return if reading.ok then reading.text else "refused"
 
 method spotShReaderRefusesSpace  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
     return Pure.spotShReaderRefusesSpace 
+
+method spotShPathLineReaderRefusesOtherLine  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    return Pure.spotShPathLineReaderRefusesOtherLine 
+
+method spotPowershellPathLineReaderRefusesOtherLine  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    return Pure.spotPowershellPathLineReaderRefusesOtherLine 
 
 method spotShReaderPath  returns (res : String)
   ensures ensures_1: (res = "x:/p" : Prop)

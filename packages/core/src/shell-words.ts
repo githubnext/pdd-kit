@@ -258,7 +258,7 @@ export function spotPowershellQuoteSmartQuote(): string {
 export function spotShPathLineOrder(): string {
   const line = shPathLine(["/a b", "/c"]);
   const reading = readShPathLine(line, "/usr/bin");
-  return reading.text;
+  return reading.ok ? reading.text : "refused";
 }
 
 // pdd_spot: PowerShell reads its PATH line as the folders first, in order, each followed by the separator, then the PATH it had.
@@ -266,13 +266,57 @@ export function spotShPathLineOrder(): string {
 export function spotPowershellPathLineOrder(): string {
   const line = powershellPathLine(["C:/a", "D:/b"]);
   const reading = readPowershellPathLine(line, ";", "C:/Windows");
-  return reading.text;
+  return reading.ok ? reading.text : "refused";
+}
+
+// pdd_spot: sh reads a quoted value with an apostrophe and a space back exactly.
+//@ ensures \result === "a'b c"
+export function spotShQuoteRoundTrip(): string {
+  const word = shQuote("a'b c");
+  const reading = readShWord(word, "/p");
+  return reading.ok ? reading.text : "refused";
+}
+
+// pdd_spot: PowerShell reads a quoted value with smart quotes back exactly.
+//@ ensures \result === "O‘Neil’s"
+export function spotPowershellQuoteRoundTrip(): string {
+  const word = powershellQuote("O‘Neil’s");
+  const reading = readPowershellExpression(word, ";", "C:/x");
+  return reading.ok ? reading.text : "refused";
+}
+
+// pdd_spot: one folder is enough for an sh PATH line.
+//@ ensures \result === "/x:/usr/bin"
+export function spotShPathLineOneFolder(): string {
+  const line = shPathLine(["/x"]);
+  const reading = readShPathLine(line, "/usr/bin");
+  return reading.ok ? reading.text : "refused";
+}
+
+// pdd_spot: one folder is enough for a PowerShell PATH line.
+//@ ensures \result === "C:/x;C:/Windows"
+export function spotPowershellPathLineOneFolder(): string {
+  const line = powershellPathLine(["C:/x"]);
+  const reading = readPowershellPathLine(line, ";", "C:/Windows");
+  return reading.ok ? reading.text : "refused";
 }
 
 // pdd_spot: the sh reader refuses an unquoted space, which a shell would split on.
 //@ ensures \result === false
 export function spotShReaderRefusesSpace(): boolean {
   return readShWord("a b", "").ok;
+}
+
+// pdd_spot: the sh PATH line reader refuses a line that sets another variable.
+//@ ensures \result === false
+export function spotShPathLineReaderRefusesOtherLine(): boolean {
+  return readShPathLine("export PATHS='/x'", "/usr/bin").ok;
+}
+
+// pdd_spot: the PowerShell PATH line reader refuses a line that sets another variable.
+//@ ensures \result === false
+export function spotPowershellPathLineReaderRefusesOtherLine(): boolean {
+  return readPowershellPathLine("$env:PATHS = '/x'", ";", "C:/Windows").ok;
 }
 
 // pdd_spot: the sh reader reads a quoted word, a colon and "$PATH" as the shell does.

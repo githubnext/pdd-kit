@@ -108,13 +108,25 @@ prove_correct spotPowershellQuoteSmartQuote by
 
 prove_correct spotShPathLineOrder by
   velvet_vcgen [spotShPathLineOrder] with (expose_names; try finish)
-  rw [ensures_1_1, (ensures_1 "/usr/bin").2]
-  decide
+  all_goals (subst ensures_1_1; simp only [(ensures_1 "/usr/bin").1, (ensures_1 "/usr/bin").2, ↓reduceIte]; decide)
 
 prove_correct spotPowershellPathLineOrder by
   velvet_vcgen [spotPowershellPathLineOrder] with (expose_names; try finish)
-  rw [ensures_1_1, (ensures_1 ";" "C:/Windows").2]
-  decide
+  all_goals (subst ensures_1_1; simp only [(ensures_1 ";" "C:/Windows").1, (ensures_1 ";" "C:/Windows").2, ↓reduceIte]; decide)
+
+prove_correct spotShQuoteRoundTrip by
+  velvet_vcgen [spotShQuoteRoundTrip] with finish
+
+prove_correct spotPowershellQuoteRoundTrip by
+  velvet_vcgen [spotPowershellQuoteRoundTrip] with finish
+
+prove_correct spotShPathLineOneFolder by
+  velvet_vcgen [spotShPathLineOneFolder] with (expose_names; try finish)
+  all_goals (subst ensures_1_1; simp only [(ensures_1 "/usr/bin").1, (ensures_1 "/usr/bin").2, ↓reduceIte]; decide)
+
+prove_correct spotPowershellPathLineOneFolder by
+  velvet_vcgen [spotPowershellPathLineOneFolder] with (expose_names; try finish)
+  all_goals (subst ensures_1_1; simp only [(ensures_1 ";" "C:/Windows").1, (ensures_1 ";" "C:/Windows").2, ↓reduceIte]; decide)
 
 prove_correct spotShReaderRefusesSpace by
   velvet_vcgen [spotShReaderRefusesSpace] with (expose_names; try finish)
@@ -125,3 +137,11 @@ prove_correct spotShReaderPath by
   velvet_vcgen [spotShReaderPath] with (expose_names; try finish)
   rw [Pure.spotShReaderPath, Pure.readShWord, readShFrom_eq]
   simp (config := { decide := true }) [shRun]
+
+prove_correct spotShPathLineReaderRefusesOtherLine by
+  velvet_vcgen [spotShPathLineReaderRefusesOtherLine] with (expose_names; try finish)
+  all_goals (simp (config := { decide := true }))
+
+prove_correct spotPowershellPathLineReaderRefusesOtherLine by
+  velvet_vcgen [spotPowershellPathLineReaderRefusesOtherLine] with (expose_names; try finish)
+  all_goals (simp (config := { decide := true }))

@@ -138,6 +138,12 @@ termination_by k
 def spotShReaderRefusesSpace  : Bool :=
   (readShWord "a b" "").ok
 
+def spotShPathLineReaderRefusesOtherLine  : Bool :=
+  (readShPathLine "export PATHS='/x'" "/usr/bin").ok
+
+def spotPowershellPathLineReaderRefusesOtherLine  : Bool :=
+  (readPowershellPathLine "$env:PATHS = '/x'" ";" "C:/Windows").ok
+
 def spotShReaderPath  : String :=
   (readShWord "'x':\"$PATH\"" "/p").text
 
