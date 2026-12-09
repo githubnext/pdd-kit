@@ -7,7 +7,7 @@ opaque validSkip (value : Int) : Bool
 @[grind] axiom validSkip_spec (value : Int) : (value > 4294967295 → ¬(validSkip value)) ∧ (value < 0 → ¬(validSkip value)) ∧ (value ≥ 0 → value ≤ 4294967295 → validSkip value)
 
 opaque nextPageSkip (skip : Int) (shown : Int) (total : Int) : Int
-@[grind] axiom nextPageSkip_spec (skip : Int) (shown : Int) (total : Int) : (nextPageSkip skip shown total = skip + shown) ∧ (skip ≥ 0 → shown ≥ 0 → skip + shown < total → total ≤ 4294967295 → nextPageSkip skip shown total ≥ 0 ∧ nextPageSkip skip shown total ≤ 4294967295)
+@[grind] axiom nextPageSkip_spec (skip : Int) (shown : Int) (total : Int) : (nextPageSkip skip shown total = skip + shown)
 
 namespace Pure
 

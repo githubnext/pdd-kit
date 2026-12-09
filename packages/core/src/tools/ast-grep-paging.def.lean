@@ -17,7 +17,6 @@ method validSkip (value : Int) returns (res : Bool)
 
 method nextPageSkip (skip : Int) (shown : Int) (total : Int) returns (res : Int)
   ensures ensures_1: (res = skip + shown : Prop)
-  ensures ensures_2: (skip ≥ 0 → shown ≥ 0 → skip + shown < total → total ≤ 4294967295 → res ≥ 0 ∧ res ≤ 4294967295 : Prop)
   do
     return Pure.nextPageSkip skip shown total
 

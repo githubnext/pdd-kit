@@ -12,8 +12,6 @@ export function validSkip(value: number): boolean {
 export function nextPageSkip(skip: number, shown: number, total: number): number {
   // When more matches remain, the limit line names the skip that starts the next page: the skip used plus the matches shown
   //@ ensures \result === skip + shown
-  // Note: while the native page lies inside a total that fits a u32, the next page's skip is one the skip rule takes.
-  //@ ensures skip >= 0 && shown >= 0 && skip + shown < total && total <= 4294967295 ==> \result >= 0 && \result <= 4294967295
   return skip + shown;
 }
 
