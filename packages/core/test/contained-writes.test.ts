@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { containedWrites } from "../src/backends/contained-writes.ts";
+import { containedWrites, type ContainedWrites } from "../src/backends/contained-writes.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
 
 const windows = process.platform === "win32";
@@ -19,15 +19,31 @@ const native = { skip: needsNativeAddon };
 /** Links `path` to the folder `target`: a symbolic link, or on Windows a junction. */
 const folderLink = (target: string, path: string) => symlink(target, path, windows ? "junction" : "dir");
 
+const bound = new WeakMap<TestContext, ContainedWrites[]>();
+
+/**
+ * A scratch folder for one test. After the test, every folder the test bound is closed first and the folder is removed
+ * after that, since Windows can't remove a folder that a handle holds without delete sharing.
+ */
 async function folder(t: TestContext): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "pdd-kit-contained-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(async () => {
+    for (const files of bound.get(t) ?? []) files.close();
+    await rm(root, { recursive: true, force: true });
+  });
   return root;
+}
+
+/** The writes below `start` for one test, closed after it, before its scratch folders are removed. */
+async function bind(t: TestContext, start: string): Promise<ContainedWrites> {
+  const files = await containedWrites(start);
+  bound.set(t, [...bound.get(t) ?? [], files]);
+  return files;
 }
 
 test("a new file is written only where nothing is: a file already there keeps its text", native, async t => {
   const root = await folder(t);
-  const files = await containedWrites(root);
+  const files = await bind(t, root);
   const path = join(root, "crate", "src", "verus_specs.rs");
   assert.equal(await files.writeNew(path, "first\n"), true);
   assert.equal(await readFile(path, "utf8"), "first\n");
@@ -40,7 +56,7 @@ test("a new file is never written through a link, even one whose target is gone"
   const target = join(root, "elsewhere.rs");
   const path = join(root, "lib.rs");
   await symlink(target, path);
-  assert.equal(await (await containedWrites(root)).writeNew(path, "text\n"), false);
+  assert.equal(await (await bind(t, root)).writeNew(path, "text\n"), false);
   assert.equal(await readlink(path), target);
   assert.equal(await lstat(target).catch(() => undefined), undefined);
 });
@@ -52,13 +68,13 @@ test("a new file is never written into a linked folder, and nothing is made wher
   const crate = join(root, "crate");
   await mkdir(crate);
   await folderLink(outside, join(crate, "src"));
-  await assert.rejects((await containedWrites(crate)).writeNew(join(crate, "src", "lib.rs"), "text\n"), /is reached through the symbolic link .*src, so nothing was written to it/);
+  await assert.rejects((await bind(t, crate)).writeNew(join(crate, "src", "lib.rs"), "text\n"), /is reached through the symbolic link .*src, so nothing was written to it/);
   assert.deepEqual(await readdir(outside), []);
 });
 
 test("an edit changes the file in place, and leaves it as it is when the edit returns nothing", native, async t => {
   const root = await folder(t);
-  const files = await containedWrites(root);
+  const files = await bind(t, root);
   const path = join(root, "Cargo.toml");
   await writeFile(path, "[package]\nname = \"shop\"\nversion = \"0.1.0\"\n");
   assert.equal(await files.edit(path, text => text.replace("0.1.0", "0.2")), "[package]\nname = \"shop\"\nversion = \"0.2\"\n");
@@ -75,7 +91,7 @@ test("an edit refuses a file reached through a linked folder, and writes nothing
   const crate = join(root, "crate");
   await mkdir(crate);
   await folderLink(join(outside, "src"), join(crate, "src"));
-  await assert.rejects((await containedWrites(crate)).edit(join(crate, "src", "lib.rs"), text => `${text}// edited\n`), /is reached through the symbolic link .*crate.src, so nothing was written to it/);
+  await assert.rejects((await bind(t, crate)).edit(join(crate, "src", "lib.rs"), text => `${text}// edited\n`), /is reached through the symbolic link .*crate.src, so nothing was written to it/);
   assert.equal(await readFile(join(outside, "src", "lib.rs"), "utf8"), "fn outside() {}\n");
 });
 
@@ -85,13 +101,13 @@ test("an edit refuses a file that is a link, and writes nothing", fileLinks, asy
   const crate = join(root, "crate");
   await mkdir(crate);
   await symlink(join(root, "outside.rs"), join(crate, "main.rs"));
-  await assert.rejects((await containedWrites(crate)).edit(join(crate, "main.rs"), text => `${text}// edited\n`), /is reached through the symbolic link .*main\.rs, so nothing was written to it/);
+  await assert.rejects((await bind(t, crate)).edit(join(crate, "main.rs"), text => `${text}// edited\n`), /is reached through the symbolic link .*main\.rs, so nothing was written to it/);
   assert.equal(await readFile(join(root, "outside.rs"), "utf8"), "fn outside() {}\n");
 });
 
 test("an edit of a file that can't be written still reads it, and fails only when it would change it", { skip: needsNativeAddon || (process.getuid?.() === 0 ? "root writes any file" : false) }, async t => {
   const root = await folder(t);
-  const files = await containedWrites(root);
+  const files = await bind(t, root);
   const path = join(root, "Cargo.toml");
   await writeFile(path, "[package]\nname = \"shop\"\n");
   await chmod(path, 0o444);
@@ -115,7 +131,7 @@ test("a folder swapped for a link while an edit runs can't redirect its write", 
   const src = join(crate, "src");
   const moved = join(crate, "src-moved");
   let swapped: Error | undefined;
-  await (await containedWrites(crate)).edit(join(src, "lib.rs"), text => {
+  await (await bind(t, crate)).edit(join(src, "lib.rs"), text => {
     // The file is open by now: swap its folder for a link to another folder, as another process could.
     try {
       renameSync(src, moved);
@@ -145,8 +161,7 @@ test("the folder the writes start from is bound once: swapping it for a link aft
   const crate = join(root, "crate");
   await mkdir(join(crate, ".git"), { recursive: true });
   await mkdir(join(crate, "src"));
-  const files = await containedWrites(crate);
-  t.after(() => files.close());
+  const files = await bind(t, crate);
   const moved = join(root, "crate-moved");
   let swapped: NodeJS.ErrnoException | undefined;
   try {
@@ -168,7 +183,7 @@ test("the folder the writes start from is bound once: swapping it for a link aft
 
 test("after close, a write fails and writes nothing", native, async t => {
   const root = await folder(t);
-  const files = await containedWrites(root);
+  const files = await bind(t, root);
   files.close();
   await assert.rejects(files.writeNew(join(root, "lib.rs"), "text\n"), /is closed, so nothing was written below it/);
   assert.deepEqual(await readdir(root), []);
@@ -199,7 +214,7 @@ test("a process swapping a folder for a link and back while files are written th
     child.kill();
     await exited;
   });
-  const files = await containedWrites(crate);
+  const files = await bind(t, crate);
   let written = 0;
   for (let at = Date.now(), index = 0; Date.now() - at < 3_000; index++) {
     const made = await files.writeNew(join(src, `file-${index}.rs`), `${index}\n`).catch(() => false);

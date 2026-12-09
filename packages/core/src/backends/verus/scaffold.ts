@@ -150,64 +150,68 @@ export async function scaffoldCrate(input: ScaffoldInput, signal: AbortSignal): 
     throw new Error(`scaffold needs PDD Kit's native module, which writes a crate's files through folder handles, so nothing was written.\n${(error as Error).message}`);
   }
 
-  // The pinned Verus, found where pdd-kit looks for it or installed in its tools folder, first on PATH for `cargo verus`.
-  let bundle: string;
-  try {
-    bundle = dirname(await pinnedVerus(crate, signal));
-  } catch (error) {
-    if (error instanceof ToolInstallStop) throw new Error(`${error.message} Nothing was written.`);
-    throw error;
-  }
   const env = process.env;
-  const release = bundleVersion(bundle);
-  const out: string[] = [`cargo-verus: ${join(bundle, "cargo-verus")}${release ? ` (Verus ${release.version})` : ", with no version.json beside it"}`];
-  const written: string[] = [];
-
-  // What the installed tool writes for a new library crate, from a scratch directory, so its vstd dependency is the one it pairs with.
-  const scratch = await mkdtemp(join(env.TMPDIR || tmpdir(), "pdd-kit-verus-new-"));
-  let newManifest: string;
+  const out: string[] = [];
   try {
-    const made = await runProcess(["cargo", "verus", "new", "--lib", fresh ? name : "probe"], { cwd: scratch, env, timeoutMs: quickTimeoutMs, signal });
-    if (made.exit_code !== 0) throw new Error([...out, `\`cargo verus new --lib\` failed (exit ${made.exit_code ?? "none"}), so nothing was written:`, tail(`${made.stdout}${made.stderr}`, 1_500)].join("\n"));
-    newManifest = (await readFile(join(scratch, fresh ? name : "probe", "Cargo.toml"), "utf8")).trimStart();
-    if (fresh) {
-      if (!await create(files, manifest, `${newManifest.trimEnd()}\n`, written)) {
-        throw new Error(`${manifest} appeared while scaffold ran, so it was left as it is: run this again to set up that crate.`);
-      }
-      await create(files, join(crate, ".gitignore"), `${(await readFile(join(scratch, name, ".gitignore"), "utf8").catch(() => "/target")).trimEnd()}\n`, written);
-      await create(files, join(crate, "src", "lib.rs"), `use vstd::prelude::*;\n\n${emptyVerus}`, written);
+    // The pinned Verus, found where pdd-kit looks for it or installed in its tools folder, first on PATH for `cargo verus`.
+    let bundle: string;
+    try {
+      bundle = dirname(await pinnedVerus(crate, signal));
+    } catch (error) {
+      if (error instanceof ToolInstallStop) throw new Error(`${error.message} Nothing was written.`);
+      throw error;
     }
+    const release = bundleVersion(bundle);
+    out.push(`cargo-verus: ${join(bundle, "cargo-verus")}${release ? ` (Verus ${release.version})` : ", with no version.json beside it"}`);
+    const written: string[] = [];
+
+    // What the installed tool writes for a new library crate, from a scratch directory, so its vstd dependency is the one it pairs with.
+    const scratch = await mkdtemp(join(env.TMPDIR || tmpdir(), "pdd-kit-verus-new-"));
+    let newManifest: string;
+    try {
+      const made = await runProcess(["cargo", "verus", "new", "--lib", fresh ? name : "probe"], { cwd: scratch, env, timeoutMs: quickTimeoutMs, signal });
+      if (made.exit_code !== 0) throw new Error([...out, `\`cargo verus new --lib\` failed (exit ${made.exit_code ?? "none"}), so nothing was written:`, tail(`${made.stdout}${made.stderr}`, 1_500)].join("\n"));
+      newManifest = (await readFile(join(scratch, fresh ? name : "probe", "Cargo.toml"), "utf8")).trimStart();
+      if (fresh) {
+        if (!await create(files, manifest, `${newManifest.trimEnd()}\n`, written)) {
+          throw new Error(`${manifest} appeared while scaffold ran, so it was left as it is: run this again to set up that crate.`);
+        }
+        await create(files, join(crate, ".gitignore"), `${(await readFile(join(scratch, name, ".gitignore"), "utf8").catch(() => "/target")).trimEnd()}\n`, written);
+        await create(files, join(crate, "src", "lib.rs"), `use vstd::prelude::*;\n\n${emptyVerus}`, written);
+      }
+    } finally {
+      await rm(scratch, { recursive: true, force: true });
+    }
+    const vstdLine = /^\s*vstd\s*=.*$/m.exec(newManifest)?.[0]?.trim();
+    if (vstdLine === undefined) throw new Error([...out, "`cargo verus new` wrote no vstd dependency, so nothing was changed in the crate."].join("\n"));
+
+    let edited: ReturnType<typeof manifestInPlace> = { text: "", added: [], notes: [] };
+    await files.edit(manifest, text => {
+      edited = manifestInPlace(text, vstdLine);
+      return edited.added.length ? edited.text : undefined;
+    });
+    if (edited.added.length) out.push(`${manifest}: added ${edited.added.join("; ")}.`);
+    out.push(...edited.notes.map(note => `note: ${note}.`));
+
+    // The crate root: the library's when there is one, since the package's binaries see its specs through their import.
+    const root = [join(crate, "src", "lib.rs"), join(crate, "src", "main.rs")].find(path => existsSync(path));
+    if (root === undefined) throw new Error([...out, `${crate} has neither src/lib.rs nor src/main.rs, so no spec module was added.`].join("\n"));
+    const declared = await files.edit(root, rootWithSpecModule);
+    if (declared !== undefined) out.push(`${root}: declared #[cfg(verus_only)] mod ${specModuleName};`);
+    if (!existsSync(join(dirname(root), specModuleName, "mod.rs"))) await create(files, join(dirname(root), `${specModuleName}.rs`), [
+      "//! The crate's one spec module, compiled only by the verifier: the specs of outside types and functions, and the spec",
+      "//! functions and lemmas several files share. Nothing here runs, and it defines no macro. Each spec here is an",
+      "//! assumption: give it a `// TRUSTED: <why>` comment directly above it. A plan reuses a spec declared here and never",
+      "//! declares one again.",
+      "use vstd::prelude::*;",
+      "",
+      emptyVerus,
+    ].join("\n"), written);
+    if (written.length) out.push(`Wrote ${written.join(", ")}.`);
+    else if (!edited.added.length && declared === undefined) out.push("Everything scaffold writes was there already.");
   } finally {
-    await rm(scratch, { recursive: true, force: true });
+    files.close();
   }
-  const vstdLine = /^\s*vstd\s*=.*$/m.exec(newManifest)?.[0]?.trim();
-  if (vstdLine === undefined) throw new Error([...out, "`cargo verus new` wrote no vstd dependency, so nothing was changed in the crate."].join("\n"));
-
-  let edited: ReturnType<typeof manifestInPlace> = { text: "", added: [], notes: [] };
-  await files.edit(manifest, text => {
-    edited = manifestInPlace(text, vstdLine);
-    return edited.added.length ? edited.text : undefined;
-  });
-  if (edited.added.length) out.push(`${manifest}: added ${edited.added.join("; ")}.`);
-  out.push(...edited.notes.map(note => `note: ${note}.`));
-
-  // The crate root: the library's when there is one, since the package's binaries see its specs through their import.
-  const root = [join(crate, "src", "lib.rs"), join(crate, "src", "main.rs")].find(path => existsSync(path));
-  if (root === undefined) throw new Error([...out, `${crate} has neither src/lib.rs nor src/main.rs, so no spec module was added.`].join("\n"));
-  const declared = await files.edit(root, rootWithSpecModule);
-  if (declared !== undefined) out.push(`${root}: declared #[cfg(verus_only)] mod ${specModuleName};`);
-  if (!existsSync(join(dirname(root), specModuleName, "mod.rs"))) await create(files, join(dirname(root), `${specModuleName}.rs`), [
-    "//! The crate's one spec module, compiled only by the verifier: the specs of outside types and functions, and the spec",
-    "//! functions and lemmas several files share. Nothing here runs, and it defines no macro. Each spec here is an",
-    "//! assumption: give it a `// TRUSTED: <why>` comment directly above it. A plan reuses a spec declared here and never",
-    "//! declares one again.",
-    "use vstd::prelude::*;",
-    "",
-    emptyVerus,
-  ].join("\n"), written);
-  if (written.length) out.push(`Wrote ${written.join(", ")}.`);
-  else if (!edited.added.length && declared === undefined) out.push("Everything scaffold writes was there already.");
-  files.close();
 
   const run = await runProcess(check, { cwd: crate, env, signal });
   const results = `${run.stdout}${run.stderr}`.split("\n").filter(line => /verification results::|^error|Finished/.test(line.trim()));
