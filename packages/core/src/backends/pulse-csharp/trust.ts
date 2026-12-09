@@ -33,7 +33,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
-import { repositoryPath, shownPath } from "../../workflows/lib/repository-paths.ts";
+import { pathFrom, repositoryPath, shownPath } from "../../workflows/lib/repository-paths.ts";
 import { escapeReport, readFStarMessages, scanFStarSource, tacticAdmit } from "../fstar-kit/report.ts";
 import { matchTrusted, readSourceText, verdict, type Site, type SourceText } from "../trust-kit/sites.ts";
 
@@ -431,7 +431,9 @@ export async function palcsTrust(options: PalcsTrustOptions): Promise<{ text: st
   if (typeof build === "string") fail(`DRIFT      ${build}, so what palcs proved can't be compared with what the build compiles`);
   else {
     lines.push(`compared   ${files.map(show).join(" ")}  as palcs reads them and as ${build.name} compiles them`);
-    if (options.project !== undefined) for (const file of build.files.filter(entry => !files.some(given => key(given) === key(entry)))) fail(`DRIFT      ${show(file)}  ${build.name} compiles it, and palcs translated it with none of the project's other files`);
+    // As written, as the compiler helper matches the Release build's trees to palcs's: a file the build reaches by another
+    // spelling (through a link) is refused, never taken for the file palcs read, which the helper doesn't compare it with.
+    if (options.project !== undefined) for (const file of build.files.filter(entry => !files.includes(entry))) fail(`DRIFT      ${pathFrom(root, file)}  ${build.name} compiles it, and palcs translated it with none of the project's other files`);
   }
   const markers = options.markers ?? await boundMarkers(options.palcs, files, root, typeof build === "string" ? undefined : build);
   if (typeof markers === "string") fail(`PROBLEM    ${markers}`);

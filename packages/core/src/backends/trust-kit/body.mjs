@@ -3073,7 +3073,7 @@ const module_backends_pulse_csharp_trust = (() => {
  *
  * It imports only Node's own modules and pdd-kit modules that do, since the committed trust gate carries it.
  */
-const { repositoryPath, shownPath } = module_workflows_lib_repository_paths;
+const { pathFrom, repositoryPath, shownPath } = module_workflows_lib_repository_paths;
 const { escapeReport, readFStarMessages, scanFStarSource, tacticAdmit } = module_backends_fstar_kit_report;
 const { matchTrusted, readSourceText, verdict } = module_backends_trust_kit_sites;
 /** The attributes whose every use is trust pal-csharp takes, each of which needs its TRUSTED comment. */
@@ -3455,9 +3455,11 @@ async function palcsTrust(options) {
         fail(`DRIFT      ${build}, so what palcs proved can't be compared with what the build compiles`);
     else {
         lines.push(`compared   ${files.map(show).join(" ")}  as palcs reads them and as ${build.name} compiles them`);
+        // As written, as the compiler helper matches the Release build's trees to palcs's: a file the build reaches by another
+        // spelling (through a link) is refused, never taken for the file palcs read, which the helper doesn't compare it with.
         if (options.project !== undefined)
-            for (const file of build.files.filter(entry => !files.some(given => key(given) === key(entry))))
-                fail(`DRIFT      ${show(file)}  ${build.name} compiles it, and palcs translated it with none of the project's other files`);
+            for (const file of build.files.filter(entry => !files.includes(entry)))
+                fail(`DRIFT      ${pathFrom(root, file)}  ${build.name} compiles it, and palcs translated it with none of the project's other files`);
     }
     const markers = options.markers ?? await boundMarkers(options.palcs, files, root, typeof build === "string" ? undefined : build);
     if (typeof markers === "string")

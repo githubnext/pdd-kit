@@ -777,6 +777,19 @@ test("pulse-csharp: what palcs proved is what the Release build compiles: each d
   assert.equal(unknown.ok, false);
 });
 
+test("pulse-csharp: a file the Release build compiles through a link to one palcs read is refused, since the compiler helper matches the build's files to palcs's as written", async t => {
+  const root = await project(t, { "Inc.cs": "using PalLang;\n\npublic static class Inc\n{\n    public static int Same(int a) => a;\n}\n" });
+  await palcsOut(root, [], { "Func_Inc_Same.fst": "module Func_Inc_Same\n" });
+  const links = await mkdtemp(join(tmpdir(), "pdd-kit-palcs-alias-"));
+  t.after(() => rm(links, { recursive: true, force: true }));
+  await symlink(root, join(links, "repository"), process.platform === "win32" ? "junction" : "dir");
+  const alias = join(links, "repository", "Inc.cs");
+  const build = { project: join(root, "Unit.csproj"), name: "the Release build of Unit.csproj", defines: "TRACE;RELEASE", langVersion: "14.0", checksOverflow: false, files: [alias], usings: "" };
+  const result = await palcsTrust({ files: [join(root, "Inc.cs")], out: join(root, "out"), root, palcs: "unused", markers: [], build, project: join(root, "Unit.csproj") });
+  assert.ok(result.text.split("\n").includes(`DRIFT      ${alias}  the Release build of Unit.csproj compiles it, and palcs translated it with none of the project's other files`), result.text);
+  assert.equal(result.ok, false);
+});
+
 /** The TypeScript compiler the pinned lsc carries, where pdd-kit installed it, or why the tests that need it skip. */
 const typescript = lscTypeScript({ PATH: join(toolsHome(), "lemmascript", lscPin.version, "node_modules", ".bin") });
 const needsTypeScript = typescript === undefined ? `the pinned lsc ${lscPin.version} isn't installed in ${toolsHome()}, so TypeScript's compiler it carries isn't there` : false;
