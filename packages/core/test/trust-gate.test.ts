@@ -1094,9 +1094,10 @@ test("LemmaScript: each refuted SPOT is proved with its //@ skip off, in a scrat
     "src/clamp.ts": "export function clamp(x: number, lo: number, hi: number): number { return x; }\n",
     "src/clamp.def.lean": "", "src/clamp.proof.lean": "",
     "src/clamp.test.ts": spots,
-    "src/clamp.test.spec.lean": "import «clamp.test.types»\n\ntheorem ghost : True := trivial\n",
+    // lsc names the test's modules, and the .spec.lean and .proof.lean written for them, after its //@ lean-module.
+    "src/clampspots.spec.lean": "import «clampspots.types»\n\ntheorem ghost : True := trivial\n",
     "src/clamp.test.def.lean": "",
-    "src/clamp.test.proof.lean": "import «clamp.test.def»\n\nset_option velvet.semantics.termination \"total\"\n\ntheorem helper : True := trivial\n\nprove_correct inside by\n  velvet_vcgen [inside]\n  simp only [Pure.inside]\n  exact clamp_spec 5 0 10\n",
+    "src/clampspots.proof.lean": "import «clampspots.def»\n\nset_option velvet.semantics.termination \"total\"\n\ntheorem helper : True := trivial\n\nprove_correct inside by\n  velvet_vcgen [inside]\n  simp only [Pure.inside]\n  exact clamp_spec 5 0 10\n",
   });
   const files = ["src/clamp.ts", "src/clamp.test.ts"];
   const answers = { extract: { "clamp.test.ts": { functions: [fn("inside")], externs: [extern("clamp", [])] }, "clamp.ts": { functions: [fn("clamp")], externs: [] } }, audit: { "clamp.test": provedAudit("clamp.test", "inside"), clamp: provedAudit("clamp", "clamp") }, files };

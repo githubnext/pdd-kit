@@ -537,9 +537,11 @@ async function refuteCheck(options: RefuteCheckOptions): Promise<{ ok: boolean; 
   const refutes = options.refutes.filter((refute, index) => options.refutes.findIndex(other => other.name === refute.name) === index);
   const whole = (why: string) => [{ ok: false, line: `PROBLEM    the refuted SPOTs of ${show(file)} can't be checked: ${why}` }];
   const dir = dirname(file);
-  const base = file.replace(/\.[cm]?ts$/, "");
-  const own = basename(base);
-  const stem = `${own}.pdd-kit-refute-${process.pid}-${randomBytes(6).toString("hex")}`;
+  // The test file's own Lean modules, and the .spec.lean and .proof.lean written for them, are named as lsc names them:
+  // after its `//@ lean-module <name>` when it has one (lsc reads the first anywhere in the text), else after the file.
+  const own = /\/\/@ lean-module ([A-Za-z0-9_.-]+)/.exec(source.lines.join("\n"))?.[1] ?? basename(file.replace(/\.[cm]?ts$/, ""));
+  const base = join(dirname(file), own);
+  const stem = `${basename(file.replace(/\.[cm]?ts$/, ""))}.pdd-kit-refute-${process.pid}-${randomBytes(6).toString("hex")}`;
   const scratch = join(dir, stem);
   const paths = { ts: `${scratch}.ts`, types: `${scratch}.types.lean`, spec: `${scratch}.spec.lean`, def: `${scratch}.def.lean`, check: `${scratch}.check.lean` };
   const created: string[] = [];
