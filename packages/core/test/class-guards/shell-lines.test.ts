@@ -247,15 +247,13 @@ const bashProgram = /(^|[\\/])bash(\.exe)?$/i;
 const literal = (node: Node | undefined): string | undefined =>
   node && (Node.isStringLiteral(node) || Node.isNoSubstitutionTemplateLiteral(node)) ? node.getLiteralValue() : undefined;
 
-/** Whether `args`, a bash's arguments, turn its startup files off: --norc and --noprofile among the options before its first other argument. */
+/**
+ * Whether `args`, a bash's arguments, turn its startup files off: its first two are --norc and --noprofile, in either
+ * order, as the program launcher requires. A later one could be an option's value or come after the script.
+ */
 function startupFilesOff(args: readonly Node[]): boolean {
-  const options: string[] = [];
-  for (const arg of args) {
-    const value = literal(arg);
-    if (value === undefined || !value.startsWith("-")) break;
-    options.push(value);
-  }
-  return options.includes("--norc") && options.includes("--noprofile");
+  const firstTwo = args.slice(0, 2).map(literal);
+  return firstTwo.includes("--norc") && firstTwo.includes("--noprofile");
 }
 
 /**
@@ -267,8 +265,8 @@ function startupFilesOff(args: readonly Node[]): boolean {
  */
 const bashStartupOff: GuardRule = {
   id: "SL-4",
-  why: "a bash pdd-kit or its tests start reads no ~/.bashrc or profile: --norc and --noprofile come before its other arguments",
-  fix: "run the line with sh (posixSh), or start bash as [\"bash\", \"--norc\", \"--noprofile\", …]",
+  why: "a bash pdd-kit or its tests start reads no ~/.bashrc or profile: its first two arguments are --norc and --noprofile",
+  fix: "run the line with sh (posixSh), or start bash as [\"bash\", \"--norc\", \"--noprofile\", …], those two first",
   find: project => project.getSourceFiles().flatMap(file => file.getDescendants().flatMap(node => {
     // A call with bash as its program and its arguments after it, as spawn, execFile and a test's run helper take; not
     // an agent's tool call such as call("bash", { command }).
@@ -346,13 +344,15 @@ test("SL-3 finds awk -v, echo -e, eval, and printf with a format that isn't a qu
   }, 5);
 });
 
-test("SL-4 finds a bash started as a call's program or an argv without --norc and --noprofile first, and leaves sh, a bash with them, lists that aren't an argv and an agent's bash tool call alone", () => {
+test("SL-4 finds a bash started as a call's program or an argv whose first two arguments aren't --norc and --noprofile, and leaves sh, a bash with them, lists that aren't an argv and an agent's bash tool call alone", () => {
   plantedViolation(bashStartupOff, {
     "src/a.ts": [
       'import { spawnSync } from "node:child_process";',
       'import { existsSync } from "node:fs";',
       'spawnSync("bash", ["-c", "echo"]);',
       'spawnSync("/bin/bash", ["-c", "echo", "--norc", "--noprofile"]);',
+      'spawnSync("bash", ["-e", "--norc", "--noprofile", "-c", "echo"]);',
+      'spawnSync("bash", ["-o", "--norc", "--noprofile", "-c", "echo"]);',
       'export const argv = ["/usr/bin/bash", "-c", "echo"];',
       'export const shells = [["/bin/bash", "--norc"], ["C:/Git/bin/BASH.EXE", "-c", "x"]];',
       'spawnSync("bash", ["--norc", "--noprofile", "-c", "echo"]);',
@@ -361,5 +361,5 @@ test("SL-4 finds a bash started as a call's program or an argv without --norc an
       'export const notArgv = [existsSync("/bin/bash"), ["bash", "shell"], ["/bin/bash", "a script"], ["bash"], call("bash", { command: "ls" })];',
       'function call(tool: string, input: object) { return [tool, input]; }',
     ].join("\n"),
-  }, 5);
+  }, 7);
 });
