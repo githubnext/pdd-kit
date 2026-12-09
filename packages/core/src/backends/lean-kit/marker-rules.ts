@@ -401,3 +401,69 @@ export function spotHiddenCharacter(): boolean {
 export function spotNoHiddenCharacter(): boolean {
   return hasHiddenCharacter("ab", "|");
 }
+
+// pdd_spot: a single minus is code, not the start of a line comment.
+//@ ensures \result === "a-b sorry"
+export function spotMinusIsCode(): string {
+  return blankLean("a-b sorry");
+}
+
+// pdd_spot: an empty string ends at its second quote, and the code after it is kept.
+//@ ensures \result === "\"\" sorry"
+export function spotEmptyStringThenCode(): string {
+  return blankLean("\"\" sorry");
+}
+
+// pdd_spot: an escaped quote doesn't end a string, so the sorry after it is blanked with the string.
+//@ ensures \result === "\"        \" x"
+export function spotEscapedQuoteStaysInString(): string {
+  return blankLean("\"a\\\"sorry\" x");
+}
+
+// pdd_spot: a watched word at the start of a line is reported.
+//@ ensures \result === true
+export function spotWordAtLineStart(): boolean {
+  return watchedWords("sorry", ["sorry"]).includes("sorry");
+}
+
+// pdd_spot: a capital letter or a digit next to a watched word makes it another word.
+//@ ensures \result === false
+export function spotLetterOrDigitBesideIsNone(): boolean {
+  return watchedWords("Xsorry 0sorry sorryX sorry0", ["sorry"]).includes("sorry");
+}
+
+// pdd_spot: a word never starts with a digit.
+//@ ensures \result === false
+export function spotDigitStartsNoWord(): boolean {
+  return watchedWords("1sorry", ["1sorry"]).includes("1sorry");
+}
+
+// pdd_spot: local instance at the end of a line is reported.
+//@ ensures \result === true
+export function spotLocalInstanceAtLineEnd(): boolean {
+  return usesLocalInstance("local instance", " ");
+}
+
+// pdd_spot: set_option debug.skipKernelTC is reported.
+//@ ensures \result === true
+export function spotSetOptionSkipKernelTC(): boolean {
+  return usesSetOption("set_option debug.skipKernelTC true", " ");
+}
+
+// pdd_spot: set_option autoImplicit is reported.
+//@ ensures \result === true
+export function spotSetOptionAutoImplicit(): boolean {
+  return usesSetOption("set_option autoImplicit false", " ");
+}
+
+// pdd_spot: a set_option of any pp. option is reported.
+//@ ensures \result === true
+export function spotSetOptionPp(): boolean {
+  return usesSetOption("set_option pp.all true", " ");
+}
+
+// pdd_spot: a set_option of any linter. option is reported.
+//@ ensures \result === true
+export function spotSetOptionLinter(): boolean {
+  return usesSetOption("set_option linter.unusedVariables false", " ");
+}

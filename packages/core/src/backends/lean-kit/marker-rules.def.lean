@@ -308,3 +308,69 @@ method spotNoHiddenCharacter  returns (res : Bool)
   do
     let _t30 ← hasHiddenCharacter "ab" "|"
     return _t30
+
+method spotMinusIsCode  returns (res : String)
+  ensures ensures_1: (res = "a-b sorry" : Prop)
+  do
+    let _t31 ← blankLean "a-b sorry"
+    return _t31
+
+method spotEmptyStringThenCode  returns (res : String)
+  ensures ensures_1: (res = "\"\" sorry" : Prop)
+  do
+    let _t32 ← blankLean "\"\" sorry"
+    return _t32
+
+method spotEscapedQuoteStaysInString  returns (res : String)
+  ensures ensures_1: (res = "\"        \" x" : Prop)
+  do
+    let _t33 ← blankLean "\"a\\\"sorry\" x"
+    return _t33
+
+method spotWordAtLineStart  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    let _t34 ← watchedWords "sorry" #["sorry"]
+    return _t34.contains "sorry"
+
+method spotLetterOrDigitBesideIsNone  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    let _t35 ← watchedWords "Xsorry 0sorry sorryX sorry0" #["sorry"]
+    return _t35.contains "sorry"
+
+method spotDigitStartsNoWord  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    let _t36 ← watchedWords "1sorry" #["1sorry"]
+    return _t36.contains "1sorry"
+
+method spotLocalInstanceAtLineEnd  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    let _t37 ← usesLocalInstance "local instance" " "
+    return _t37
+
+method spotSetOptionSkipKernelTC  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    let _t38 ← usesSetOption "set_option debug.skipKernelTC true" " "
+    return _t38
+
+method spotSetOptionAutoImplicit  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    let _t39 ← usesSetOption "set_option autoImplicit false" " "
+    return _t39
+
+method spotSetOptionPp  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    let _t40 ← usesSetOption "set_option pp.all true" " "
+    return _t40
+
+method spotSetOptionLinter  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    let _t41 ← usesSetOption "set_option linter.unusedVariables false" " "
+    return _t41

@@ -2,23 +2,34 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  spotDigitStartsNoWord,
+  spotEmptyStringThenCode,
+  spotEscapedQuoteStaysInString,
   spotHiddenCharacter,
+  spotLetterOrDigitBesideIsNone,
   spotLineCommentBlanked,
   spotLocalInstance,
+  spotLocalInstanceAtLineEnd,
   spotLocalInstancesIsNone,
   spotLongerNamesNotReported,
+  spotMinusIsCode,
   spotNestedBlockBlanked,
   spotNoHiddenCharacter,
   spotNonlocalIsNone,
   spotOpenThenSlashStaysOpen,
   spotScopedInstance,
+  spotSetOptionAutoImplicit,
+  spotSetOptionLinter,
   spotSetOptionMaxRecDepth,
   spotSetOptionNoSpaceIsNone,
+  spotSetOptionPp,
+  spotSetOptionSkipKernelTC,
   spotSetOptionTraceIsNone,
   spotStringBlanked,
   spotStringGapKeepsLine,
   spotUnusedWordNotReported,
   spotWatchedWordUsed,
+  spotWordAtLineStart,
 } from "./marker-rules.ts";
 
 // The spot functions sit in marker-rules.ts, beside the helpers the contracts name: lsc 0.6.6 writes an imported
@@ -83,6 +94,41 @@ export function refuteHiddenCharacterMissed(): boolean {
   return spotHiddenCharacter();
 }
 
+// pdd_refute: minus_starts_comment
+//@ skip
+//@ ensures \result === "a        "
+export function refuteMinusStartsComment(): string {
+  return spotMinusIsCode();
+}
+
+// pdd_refute: empty_string_runs_on
+//@ skip
+//@ ensures \result === "\"\"      "
+export function refuteEmptyStringRunsOn(): string {
+  return spotEmptyStringThenCode();
+}
+
+// pdd_refute: escaped_quote_ends_string
+//@ skip
+//@ ensures \result === "\"   sorry\" x"
+export function refuteEscapedQuoteEndsString(): string {
+  return spotEscapedQuoteStaysInString();
+}
+
+// pdd_refute: letter_or_digit_beside_reported
+//@ skip
+//@ ensures \result === true
+export function refuteLetterOrDigitBesideReported(): boolean {
+  return spotLetterOrDigitBesideIsNone();
+}
+
+// pdd_refute: pp_option_missed
+//@ skip
+//@ ensures \result === false
+export function refutePpOptionMissed(): boolean {
+  return spotSetOptionPp();
+}
+
 test("spotLineCommentBlanked", () => assert.equal(spotLineCommentBlanked(), "x         \ny"));
 test("spotNestedBlockBlanked", () => assert.equal(spotNestedBlockBlanked(), " ".repeat(21) + "x"));
 test("spotStringBlanked", () => assert.equal(spotStringBlanked(), "s := \"     \""));
@@ -100,3 +146,14 @@ test("spotSetOptionTraceIsNone", () => assert.equal(spotSetOptionTraceIsNone(), 
 test("spotSetOptionNoSpaceIsNone", () => assert.equal(spotSetOptionNoSpaceIsNone(), false));
 test("spotHiddenCharacter", () => assert.equal(spotHiddenCharacter(), true));
 test("spotNoHiddenCharacter", () => assert.equal(spotNoHiddenCharacter(), false));
+test("spotMinusIsCode", () => assert.equal(spotMinusIsCode(), "a-b sorry"));
+test("spotEmptyStringThenCode", () => assert.equal(spotEmptyStringThenCode(), "\"\" sorry"));
+test("spotEscapedQuoteStaysInString", () => assert.equal(spotEscapedQuoteStaysInString(), "\"" + " ".repeat(8) + "\" x"));
+test("spotWordAtLineStart", () => assert.equal(spotWordAtLineStart(), true));
+test("spotLetterOrDigitBesideIsNone", () => assert.equal(spotLetterOrDigitBesideIsNone(), false));
+test("spotDigitStartsNoWord", () => assert.equal(spotDigitStartsNoWord(), false));
+test("spotLocalInstanceAtLineEnd", () => assert.equal(spotLocalInstanceAtLineEnd(), true));
+test("spotSetOptionSkipKernelTC", () => assert.equal(spotSetOptionSkipKernelTC(), true));
+test("spotSetOptionAutoImplicit", () => assert.equal(spotSetOptionAutoImplicit(), true));
+test("spotSetOptionPp", () => assert.equal(spotSetOptionPp(), true));
+test("spotSetOptionLinter", () => assert.equal(spotSetOptionLinter(), true));

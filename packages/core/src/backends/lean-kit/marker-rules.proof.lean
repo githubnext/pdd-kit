@@ -282,3 +282,95 @@ prove_correct spotNoHiddenCharacter by
   have hn : ("ab" : String).length = 2 := by decide
   have hp' : p = 0 ∨ p = 1 := by omega
   rcases hp' with rfl | rfl <;> simp (config := {decide := true}) at hw
+
+prove_correct spotMinusIsCode by
+  velvet_vcgen [spotMinusIsCode] with (expose_names; try finish)
+  apply MarkerRules.eq_of_slices _ _ (by rw [ensures_1])
+  intro k hk
+  rw [ensures_1] at hk
+  rw [ensures_3 k hk]
+  have hn : ("a-b sorry" : String).length = 9 := by decide
+  have hk' : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 ∨ k = 8 := by omega
+  rcases hk' with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+    simp (config := {decide := true}) [Pure.blankCharacter, Pure.lexStateAt, Pure.lexStep, JSString.slice]
+
+prove_correct spotEmptyStringThenCode by
+  velvet_vcgen [spotEmptyStringThenCode] with (expose_names; try finish)
+  apply MarkerRules.eq_of_slices _ _ (by rw [ensures_1])
+  intro k hk
+  rw [ensures_1] at hk
+  rw [ensures_3 k hk]
+  have hn : ("\"\" sorry" : String).length = 8 := by decide
+  have hk' : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 := by omega
+  rcases hk' with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+    simp (config := {decide := true}) [Pure.blankCharacter, Pure.lexStateAt, Pure.lexStep, JSString.slice]
+
+prove_correct spotEscapedQuoteStaysInString by
+  velvet_vcgen [spotEscapedQuoteStaysInString] with (expose_names; try finish)
+  apply MarkerRules.eq_of_slices _ _ (by rw [ensures_1]; decide)
+  intro k hk
+  rw [ensures_1] at hk
+  rw [ensures_3 k hk]
+  have hn : ("\"a\\\"sorry\" x" : String).length = 12 := by decide
+  have hk' : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 ∨ k = 8 ∨ k = 9 ∨ k = 10 ∨ k = 11 := by omega
+  rcases hk' with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+    simp (config := {decide := true}) [Pure.blankCharacter, Pure.lexStateAt, Pure.lexStep, JSString.slice]
+
+prove_correct spotWordAtLineStart by
+  velvet_vcgen [spotWordAtLineStart] with (expose_names; try finish)
+  have h := ensures_1 0 (by decide)
+  simp only [show (#["sorry"] : Array String)[0]! = "sorry" from rfl] at h
+  refine h.mpr ⟨0, by decide, ?_⟩
+  simp (config := {decide := true}) [Pure.nameEnd, JSString.slice]
+
+prove_correct spotLetterOrDigitBesideIsNone by
+  velvet_vcgen [spotLetterOrDigitBesideIsNone] with (expose_names; try finish)
+  have h := ensures_1 0 (by decide)
+  simp only [show (#["sorry"] : Array String)[0]! = "sorry" from rfl] at h
+  rw [Bool.eq_false_iff]
+  intro ht
+  obtain ⟨p, hp, hw⟩ := h.mp ht
+  have hn : ("Xsorry 0sorry sorryX sorry0" : String).length = 27 := by decide
+  have hp' : p = 0 ∨ p = 1 ∨ p = 2 ∨ p = 3 ∨ p = 4 ∨ p = 5 ∨ p = 6 ∨ p = 7 ∨ p = 8 ∨ p = 9 ∨ p = 10 ∨ p = 11 ∨ p = 12 ∨ p = 13 ∨ p = 14 ∨ p = 15 ∨ p = 16 ∨ p = 17 ∨ p = 18 ∨ p = 19 ∨ p = 20 ∨ p = 21 ∨ p = 22 ∨ p = 23 ∨ p = 24 ∨ p = 25 ∨ p = 26 := by omega
+  rcases hp' with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp (config := {decide := true}) [Pure.nameEnd, JSString.slice] at hw
+
+prove_correct spotDigitStartsNoWord by
+  velvet_vcgen [spotDigitStartsNoWord] with (expose_names; try finish)
+  have h := ensures_1 0 (by decide)
+  simp only [show (#["1sorry"] : Array String)[0]! = "1sorry" from rfl] at h
+  rw [Bool.eq_false_iff]
+  intro ht
+  obtain ⟨p, hp, hw⟩ := h.mp ht
+  have hn : ("1sorry" : String).length = 6 := by decide
+  have hp' : p = 0 ∨ p = 1 ∨ p = 2 ∨ p = 3 ∨ p = 4 ∨ p = 5 := by omega
+  rcases hp' with rfl | rfl | rfl | rfl | rfl | rfl <;> simp (config := {decide := true}) at hw
+
+prove_correct spotLocalInstanceAtLineEnd by
+  velvet_vcgen [spotLocalInstanceAtLineEnd] with (expose_names; try finish)
+  have h := ensures_1
+  refine h.mpr ⟨0, by decide, ?_⟩
+  simp (config := {decide := true}) [Pure.isWordCharacter, Pure.instanceAfterAt, Pure.keywordAt, Pure.spaceEnd, JSString.slice, JSString.indexOf, JSString.indexOf.go]
+
+prove_correct spotSetOptionSkipKernelTC by
+  velvet_vcgen [spotSetOptionSkipKernelTC] with (expose_names; try finish)
+  have h := ensures_1
+  refine h.mpr ⟨0, by decide, ?_⟩
+  simp (config := {decide := true}) [Pure.keywordAt, Pure.spaceEnd, Pure.setOptionAt, Pure.watchedOptionAt, JSString.slice]
+
+prove_correct spotSetOptionAutoImplicit by
+  velvet_vcgen [spotSetOptionAutoImplicit] with (expose_names; try finish)
+  have h := ensures_1
+  refine h.mpr ⟨0, by decide, ?_⟩
+  simp (config := {decide := true}) [Pure.keywordAt, Pure.spaceEnd, Pure.setOptionAt, Pure.watchedOptionAt, JSString.slice]
+
+prove_correct spotSetOptionPp by
+  velvet_vcgen [spotSetOptionPp] with (expose_names; try finish)
+  have h := ensures_1
+  refine h.mpr ⟨0, by decide, ?_⟩
+  simp (config := {decide := true}) [Pure.keywordAt, Pure.spaceEnd, Pure.setOptionAt, Pure.watchedOptionAt, JSString.slice]
+
+prove_correct spotSetOptionLinter by
+  velvet_vcgen [spotSetOptionLinter] with (expose_names; try finish)
+  have h := ensures_1
+  refine h.mpr ⟨0, by decide, ?_⟩
+  simp (config := {decide := true}) [Pure.keywordAt, Pure.spaceEnd, Pure.setOptionAt, Pure.watchedOptionAt, JSString.slice]
