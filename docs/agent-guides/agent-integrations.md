@@ -201,7 +201,13 @@ Before you start, open an issue, as [Contributing](../../CONTRIBUTING.md#before-
      - `add(program, machine)` adds PDD Kit's folder as a marketplace. It returns `{ name }`, the name that the agent gives it, or a failure.
      - `refresh(program, name)`: optional, for an agent that copies the plugin from the marketplace, as Droid does. It brings the copy up to date.
      - `removeCommand`: optional, the command that removes another source's marketplace named `pdd-kit`. Setup quotes it when it stops for that marketplace.
-   - For an agent that names the marketplace `pdd-kit`, build `marketplace` with `namedMarketplace(READ)`, where `READ` reads the list. `jsonListing(ROOT)` reads a JSON list, as for Claude Code and Copilot CLI, and `ROOT` takes the marketplace's folder from its entry. `codexListing` reads Codex's text list. Droid names a local marketplace after its folder, so `droidMarketplace` finds it by `local:<folder>`.
+   - For an agent that names the marketplace `pdd-kit`, build `marketplace` with `namedMarketplace(READ)`:
+     - `READ(program)` reads the agent's list. It returns `{ found, root }`: whether the list has a marketplace named `pdd-kit`, and the folder that it comes from. It returns `undefined` when it cannot read the list.
+     - `jsonListing(ROOT)` is a `READ` for a JSON list. It runs `plugin marketplace list --json`, finds the entry named `pdd-kit`, and calls `ROOT(entry)` for its folder. For example, Copilot CLI's entry has a `source` such as `Local: FOLDER`.
+     - `codexListing` is a `READ` for Codex's text list, which has a row of name and folder for each marketplace.
+     - For a list in another form, write a `READ` like `codexListing`.
+   - For an agent that names a local marketplace in another way, write a whole `Marketplace`. Droid names a local marketplace after its folder, so `droidMarketplace` finds it by `local:<folder>`.
+   - `MarketplaceAgent` is an `Agent` with its `marketplace` set.
    - `addMarketplace(program, machine, this)` returns `{ name }`, the marketplace's name, or the failure that stops the install. `removeMarketplace(program, machine, this, name => STEPS)` runs the removal steps for that name, only when the marketplace is this PDD Kit's.
    - All of these are in `packages/setup/src/agents.ts`, beside the entries. The test `a new marketplace agent brings its own marketplace reader and steps, and the shared marketplace helpers need no change`, in `packages/setup/test/setup.test.ts`, builds a whole marketplace agent with its own `marketplace`.
 
