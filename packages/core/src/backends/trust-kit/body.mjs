@@ -1400,12 +1400,18 @@ async function lemmascriptTrust(options) {
             const binding = importBindings(ts, file, source.lines.join("\n")).find(entry => entry.local === head);
             const from = binding === undefined ? undefined : resolveWith(ts, resolutions, binding.specifier, file);
             const name = binding?.imported === "*" ? extern.qualified.split(".").slice(1).join(".") : binding?.imported;
-            const input = from === undefined ? undefined : checked(from);
+            const checkedAs = from === undefined ? undefined : checked(from);
+            // The import is proved by the file this gate checked only under the very name it imports: each name of one source
+            // reads its own imports from where that name puts it, so another name of it is another module of that source.
+            const input = checkedAs !== undefined && checkedAs === from ? checkedAs : undefined;
             const proved = input !== undefined && name !== undefined && name !== "default" && (extracted.get(input)?.functions.includes(name) || extracted.get(input)?.externs.some(other => other.qualified === name));
+            const which = checkedAs !== undefined && input === undefined
+                ? `which this gate checks only as ${show(checkedAs)}, another name of that source, which reads its own imports from where that name puts it`
+                : "which no file this gate checks proves";
             if (proved)
                 lines.push(`proved     ${extern.qualified}  imported from ${show(input)}, which this gate checks too`);
             else
-                sites.push({ label: `imported ${extern.qualified}, which no file this gate checks proves (lsc's opaque ${extern.flat}, assumed deterministic and pure, ${contract})`, ...binding === undefined ? {} : { source }, anchors: binding === undefined ? [] : [binding.line] });
+                sites.push({ label: `imported ${extern.qualified}, ${which} (lsc's opaque ${extern.flat}, assumed deterministic and pure, ${contract})`, ...binding === undefined ? {} : { source }, anchors: binding === undefined ? [] : [binding.line] });
         }
     }
     // A refuted SPOT is never code anything outside the tests uses: no other file may import its test file at all, as

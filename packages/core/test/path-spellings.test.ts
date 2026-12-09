@@ -158,7 +158,7 @@ test("the LemmaScript trust account reads each file once and shows it by one pat
 /** The TypeScript compiler the pinned lsc carries, where pdd-kit installed it, which the LemmaScript gate reads imports with. */
 const typescript = lscTypeScript({ PATH: join(toolsHome(), "lemmascript", lscPin.version, "node_modules", ".bin") });
 
-test("the LemmaScript trust account proves a function imported from a file it checks, however each file is named", { skip: typescript === undefined ? `the pinned lsc ${lscPin.version} isn't installed in ${toolsHome()}, so TypeScript's compiler it carries isn't there` : false }, async t => {
+test("the LemmaScript trust account proves a function imported from a file it checks, however the project is named", { skip: typescript === undefined ? `the pinned lsc ${lscPin.version} isn't installed in ${toolsHome()}, so TypeScript's compiler it carries isn't there` : false }, async t => {
   const { spellings } = await spelledProject(t, {
     "package.json": "{}\n",
     "lakefile.lean": "",
@@ -176,10 +176,10 @@ test("the LemmaScript trust account proves a function imported from a file it ch
     audit: { price: [...provedAudit("price", "total", ["propext", "bump_spec"]), record("bump_spec", "«price.types»", "axiom", { axioms: ["bump_spec"] })], bump: provedAudit("bump", "bump") },
   };
   const [created] = spellings;
-  // The importer is named the way under test and the file it imports as created, so the import TypeScript resolves
-  // names the imported file another way than the gate was given it.
+  // Both files are named the way under test, so the import TypeScript resolves names the imported file as the gate was
+  // given it, whichever way that is.
   const account = async (spelling: Spelling) => (await lemmascriptTrust({
-    files: [spelling.file("lib/price.ts"), created!.file("lib/bump.ts")],
+    files: [spelling.file("lib/price.ts"), spelling.file("lib/bump.ts")],
     root: spelling.root,
     auditProgram: "PddKitAudit.lean",
     run: fakeRun(answers),

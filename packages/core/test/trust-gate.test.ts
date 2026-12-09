@@ -1036,6 +1036,25 @@ test("LemmaScript: the refuted-SPOT check's copy changes only its //@ skip and /
   assert.deepEqual(refuteCopy(readSourceText(join(root, "src/label.test.ts"), text, "typescript"), new Set([10]), undefined), { problem: "TypeScript's compiler, which lsc carries, isn't on PATH, so which lines are comments can't be read" });
 });
 
+test("LemmaScript: an import of a file the gate checks only under another name isn't credited with its proof, since each name reads its own imports from where it puts the file", { skip: needsTypeScript || (process.platform === "win32" && "a link to a file needs privileges on Windows") }, async t => {
+  const root = await project(t, {
+    "package.json": "{}\n", "lakefile.lean": "",
+    "lib/bump.ts": "//@ ensures \\result >= x\nexport function bump(x: number): number {\n  return x + 1;\n}\n",
+    "lib/bump.def.lean": "", "lib/bump.proof.lean": "",
+    "other/price.ts": "import { bump } from \"./bump\";\n\n//@ ensures \\result >= x\nexport function total(x: number): number {\n  return bump(x);\n}\n",
+    "other/price.def.lean": "", "other/price.proof.lean": "", "other/price.types.lean": "",
+  });
+  // other/bump.ts is lib/bump.ts reached from another folder: its own imports would resolve from other/, not lib/.
+  await symlink(join(root, "lib", "bump.ts"), join(root, "other", "bump.ts"), "file");
+  const answers = {
+    extract: { "price.ts": { functions: [fn("total")], externs: [extern("bump", ["\\result >= x"])] }, "bump.ts": { functions: [fn("bump")], externs: [] } },
+    audit: { price: [...provedAudit("price", "total", ["propext", "bump_spec"]), record("bump_spec", "«price.types»", "axiom", { axioms: ["bump_spec"] })], bump: provedAudit("bump", "bump") },
+  };
+  const result = await lemmascriptTrust({ files: [join(root, "other/price.ts"), join(root, "lib/bump.ts")], root, auditProgram: "PddKitAudit.lean", run: fakeRun(answers), typescript: typescript! });
+  assert.doesNotMatch(result.text, /^proved {5}bump {2}imported from/m, result.text);
+  assert.match(result.text, /^MISSING {4}imported bump, which this gate checks only as lib\/bump\.ts, another name of that source, which reads its own imports from where that name puts it /m, result.text);
+});
+
 test("trust-gate's body is what TypeScript's compiler emits from the code `pdd-kit tool <backend> trust` runs (node scripts/trust-gate.ts writes it again)", async () => {
   assert.equal(await readFile(trustGateBody, "utf8"), await emittedTrustGateBody());
 });
