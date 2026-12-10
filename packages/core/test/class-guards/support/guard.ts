@@ -5,10 +5,13 @@
  * one package at its root (tests/class-guards/support) and one with its packages under packages/
  * (packages/core/test/class-guards/support).
  *
- * A rule finds hits in the shipped sources with ts-morph, whose type checker it may use. A hit the allowlist doesn't hold
- * fails, and so does an allowlist entry that allows more hits than remain, so the allowlist can only shrink.
+ * A rule finds hits in the shipped sources with ts-morph, whose type checker it may use. A hit fails unless the allowlist
+ * holds it or the run's base commit already had it (see `baseCommit`), so a change can't add a hit, and a rule that lands
+ * after other changes doesn't have to list each hit they brought. An allowlist entry that allows more hits than remain
+ * fails too, so the allowlist can only shrink.
  */
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, posix, relative, resolve, sep } from "node:path";
 import { test } from "node:test";
@@ -19,7 +22,10 @@ import { Node, Project, ts, type CompilerOptions, type SourceFile } from "ts-mor
 /** One place a rule found: its file from the repository's root with `/`, the declaration it sits in, its line, its code. */
 export type Hit = { file: string; symbol: string; line: number; text: string; detail?: string };
 
-/** A class rule: its id (such as `PL-1`), why the class matters, how to fix a hit, and how to find hits. */
+/**
+ * A class rule: its id (such as `PL-1`), why the class matters, how to fix a hit, and how to find hits. `find` reads only
+ * the project it's given, which may be the code as it stood at the run's base commit.
+ */
 export type GuardRule = { id: string; why: string; fix: string; find: (project: Project) => Hit[] };
 
 /** An allowlist entry: `count` hits of `rule` that `symbol` in `file` may keep for now, and why. */
@@ -135,6 +141,55 @@ export function testProject(): Project {
 
 function repositoryPath(project: Project, file: SourceFile): string {
   return relative(roots.get(project) ?? repositoryRoot, file.getFilePath()).split(sep).join("/");
+}
+
+/** Runs git in the repository and returns what it prints, or undefined when it fails. */
+function git(...args: string[]): string | undefined {
+  const run = spawnSync("git", args, { cwd: repositoryRoot, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+  return run.status === 0 ? run.stdout : undefined;
+}
+
+/**
+ * The commit a run compares its hits with: in a pull request's or merge group's run on GitHub Actions, the merge commit's
+ * first parent, which is the main it merges onto (so the checkout needs a fetch depth of 2); in any other run there, such
+ * as a push to main or the nightly run, the commit itself; elsewhere, where this branch left origin/main. Undefined when
+ * that commit isn't in the checkout, and then the allowlist alone decides.
+ */
+function baseCommit(): string | undefined {
+  const merging = ["pull_request", "pull_request_target", "merge_group"].includes(process.env.GITHUB_EVENT_NAME ?? "");
+  const named = process.env.GITHUB_ACTIONS === "true" ? merging ? "HEAD^1" : "HEAD" : git("merge-base", "HEAD", "origin/main")?.trim();
+  return named ? git("rev-parse", "--verify", "--quiet", `${named}^{commit}`)?.trim() || undefined : undefined;
+}
+
+const asOfBase = new Map<string, Project>();
+
+/**
+ * `read`'s project as it stood at `base`: each file the working tree changed since then holds its text there instead, and
+ * each file added since is left out. A file removed since has no hit to compare with, so it isn't brought back.
+ */
+function asOf(read: () => Project, base: string): Project {
+  const kind = read === testProject ? "tests" : "shipped";
+  const cached = asOfBase.get(`${base} ${kind}`);
+  if (cached) return cached;
+  const current = read();
+  const status = new Map<string, string>();
+  const changes = (git("diff", "--name-status", "--no-renames", "-z", base, "--") ?? "").split("\0");
+  for (let at = 0; at + 1 < changes.length; at += 2) {
+    const [change, path] = [changes[at], changes[at + 1]];
+    if (change && path) status.set(path, change);
+  }
+  for (const added of (git("ls-files", "--others", "--exclude-standard", "-z") ?? "").split("\0")) if (added) status.set(added, "A");
+  const project = new Project({ tsConfigFilePath: join(repositoryRoot, "tsconfig.json"), skipAddingFilesFromTsConfig: true, compilerOptions });
+  roots.set(project, repositoryRoot);
+  for (const file of current.getSourceFiles()) {
+    const path = repositoryPath(current, file);
+    const change = status.get(path);
+    if (change === "A") continue;
+    const text = change === undefined ? file.getFullText() : git("show", `${base}:${path}`);
+    if (text !== undefined) project.createSourceFile(file.getFilePath(), text, { overwrite: true });
+  }
+  asOfBase.set(`${base} ${kind}`, project);
+  return project;
 }
 
 /** The declaration `node` sits in, outermost first and joined by `.`, such as `runGit` or `Planner.attach`; `<module>` at top level. */
@@ -266,12 +321,15 @@ export function readAllowlist(rule: string, allowlist: URL): AllowEntry[] {
 }
 
 /**
- * Compares a rule's hits with its allowlist entries. It reports each hit in a file and symbol with no entry, or more hits
- * there than its entry allows (NEW), and each entry that allows more hits than remain (STALE), so the list only shrinks.
+ * Compares a rule's hits with its allowlist entries and, if given, the hits its base commit had. It reports each hit in a
+ * file and symbol beyond what its entry allows or the base had there, whichever is more (NEW), and each entry that allows
+ * more hits than remain (STALE), so the list only shrinks. `fromBase` counts the hits only the base allowed.
  */
-export function checkAllowlist(rule: string, hits: readonly Hit[], allowlist: URL): { problems: string[]; allowed: number } {
+export function checkAllowlist(rule: string, hits: readonly Hit[], allowlist: URL, base: readonly Hit[] = []): { problems: string[]; allowed: number; fromBase: number } {
   const entries = readAllowlist(rule, allowlist);
   const key = (file: string, symbol: string) => `${file}\u0000${symbol}`;
+  const before = new Map<string, number>();
+  for (const found of base) before.set(key(found.file, found.symbol), (before.get(key(found.file, found.symbol)) ?? 0) + 1);
   const allowed = new Map<string, AllowEntry>();
   for (const entry of entries) {
     assert.ok(!allowed.has(key(entry.file, entry.symbol)), `${fileURLToPath(allowlist)} has two entries for ${rule} in ${entry.file} ${entry.symbol}`);
@@ -280,8 +338,11 @@ export function checkAllowlist(rule: string, hits: readonly Hit[], allowlist: UR
   const grouped = new Map<string, Hit[]>();
   for (const found of hits) grouped.set(key(found.file, found.symbol), [...grouped.get(key(found.file, found.symbol)) ?? [], found]);
   const problems: string[] = [];
+  let fromBase = 0;
   for (const [at, found] of [...grouped].sort(([a], [b]) => a.localeCompare(b))) {
-    const count = allowed.get(at)?.count ?? 0;
+    const listed = allowed.get(at)?.count ?? 0;
+    const count = Math.max(listed, before.get(at) ?? 0);
+    fromBase += Math.max(0, Math.min(found.length, count) - listed);
     if (found.length > count) {
       for (const one of found.sort((a, b) => a.line - b.line).slice(count)) {
         problems.push(`NEW    ${rule}  ${one.file}:${one.line} in ${one.symbol}: ${one.text}${one.detail ? ` (${one.detail})` : ""}`);
@@ -296,7 +357,7 @@ export function checkAllowlist(rule: string, hits: readonly Hit[], allowlist: UR
         : `STALE  ${rule}  ${entry.file} in ${entry.symbol}: ${remaining} hit(s) remain where ${entry.count} are allowed, so lower its count to ${remaining}`);
     }
   }
-  return { problems, allowed: entries.reduce((sum, entry) => sum + entry.count, 0) };
+  return { problems, allowed: entries.reduce((sum, entry) => sum + entry.count, 0), fromBase };
 }
 
 /** What a failing rule prints: the problems, why the rule exists, how to fix a hit, and how to allow one that truly can't. */
@@ -320,9 +381,20 @@ export function guardRule(rule: GuardRule, allowlist: URL, read: (() => Project)
   const sources = `${reads.map(one => one === testProject ? "test" : "shipped").join(" and ")} sources`;
   test(`class guard ${rule.id} (${sources}): ${rule.why}`, t => {
     const hits = reads.flatMap(one => rule.find(one()));
-    const { problems, allowed } = checkAllowlist(rule.id, hits, allowlist);
-    t.diagnostic(`${rule.id}: ${hits.length} hit(s) in the ${sources}, ${allowed} allowed`);
-    assert.equal(problems.length, 0, guardMessage(rule, problems, allowlist));
+    let { problems, allowed, fromBase } = checkAllowlist(rule.id, hits, allowlist);
+    let compared = "";
+    // The base commit is read only when the allowlist alone would fail a hit, so a passing run costs nothing more.
+    if (problems.some(problem => problem.startsWith("NEW"))) {
+      const base = baseCommit();
+      if (base) {
+        ({ problems, allowed, fromBase } = checkAllowlist(rule.id, hits, allowlist, reads.flatMap(one => rule.find(asOf(one, base)))));
+        compared = `Compared with ${base.slice(0, 12)}, the run's base commit: a hit it already had is allowed, so a NEW hit is one this change adds.`;
+      } else {
+        compared = "No base commit is in this checkout, so the allowlist alone decides.";
+      }
+    }
+    t.diagnostic(`${rule.id}: ${hits.length} hit(s) in the ${sources}, ${allowed} allowed by the list${fromBase ? `, ${fromBase} more that the base commit already had` : ""}`);
+    assert.equal(problems.length, 0, [guardMessage(rule, problems, allowlist), compared].filter(Boolean).join("\n"));
   });
 }
 

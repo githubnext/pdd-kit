@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
-import { rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { copyFileSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { after, test } from "node:test";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { temporary } from "../support/hermetic.ts";
-import { callsTo, checkAllowlist, guardRule, hit, plantedProject, sourceProject, testProject, type Hit } from "./support/guard.ts";
+import { callsTo, checkAllowlist, guardRule, hit, plantedProject, repositoryRoot, sourceProject, testProject, type Hit } from "./support/guard.ts";
 
 const at = (symbol: string, line: number, file = "src/a.ts"): Hit => ({ file, symbol, line, text: "spawn(\"git\")" });
 
@@ -24,7 +25,7 @@ test("an allowlist holds exactly the hits it counts: one more is NEW, one fewer 
     { rule: "R-1", file: "src/a.ts", symbol: "attach", count: 1, reason: "moves to the door" },
     { rule: "R-2", file: "src/a.ts", symbol: "other", count: 1, reason: "another rule's entry" },
   ]);
-  assert.deepEqual(checkAllowlist("R-1", [at("runGit", 3), at("runGit", 9), at("attach", 20)], list), { problems: [], allowed: 3 });
+  assert.deepEqual(checkAllowlist("R-1", [at("runGit", 3), at("runGit", 9), at("attach", 20)], list), { problems: [], allowed: 3, fromBase: 0 });
 
   const more = checkAllowlist("R-1", [at("runGit", 3), at("runGit", 9), at("runGit", 12), at("attach", 20)], list);
   assert.deepEqual(more.problems, ["NEW    R-1  src/a.ts:12 in runGit: spawn(\"git\")"]);
@@ -36,6 +37,85 @@ test("an allowlist holds exactly the hits it counts: one more is NEW, one fewer 
   ]);
 
   assert.deepEqual(checkAllowlist("R-1", [at("fresh", 1, "src/b.ts")], await allowlist(t, [])).problems, ["NEW    R-1  src/b.ts:1 in fresh: spawn(\"git\")"]);
+});
+
+test("hits the base commit already had are allowed too, up to its count in each file and declaration, and only those", async t => {
+  const list = await allowlist(t, [{ rule: "R-1", file: "src/a.ts", symbol: "runGit", count: 1, reason: "moves to the door" }]);
+  const base = [at("runGit", 3), at("attach", 20), at("attach", 21)];
+  assert.deepEqual(checkAllowlist("R-1", [at("runGit", 3), at("attach", 20), at("attach", 24)], list, base), { problems: [], allowed: 1, fromBase: 2 });
+  assert.deepEqual(checkAllowlist("R-1", [at("runGit", 3), at("runGit", 9), at("attach", 20), at("attach", 21), at("attach", 30), at("fresh", 1, "src/b.ts")], list, base).problems, [
+    "NEW    R-1  src/a.ts:30 in attach: spawn(\"git\")",
+    "NEW    R-1  src/a.ts:9 in runGit: spawn(\"git\")",
+    "NEW    R-1  src/b.ts:1 in fresh: spawn(\"git\")",
+  ]);
+  assert.deepEqual(checkAllowlist("R-1", [], list, base).problems, ["STALE  R-1  src/a.ts in runGit: no hit remains, so remove its entry"]);
+});
+
+/**
+ * A repository holding a copy of the helper, one rule (no eval in src/) with no allowlist, and src/a.ts with one eval on
+ * main, which origin/main also names. Branch work adds a second eval.
+ */
+function scratchRepository(): { root: string; git: (...args: string[]) => string; guard: (environment: Record<string, string>) => { status: number | null; output: string } } {
+  const root = temporary("pdd-kit-class-guard-base-");
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=pdd-kit tests", "-c", "user.email=tests@example.com", "-c", "init.defaultBranch=main", "-c", "commit.gpgsign=false", ...args], { cwd: root, encoding: "utf8" });
+  const guards = join(root, "tests", "class-guards");
+  mkdirSync(join(guards, "support"), { recursive: true });
+  mkdirSync(join(root, "src"));
+  copyFileSync(fileURLToPath(new URL("./support/guard.ts", import.meta.url)), join(guards, "support", "guard.ts"));
+  writeFileSync(join(guards, "evals.test.ts"), [
+    'import { Node } from "ts-morph";',
+    'import { guardRule, hit } from "./support/guard.ts";',
+    'guardRule({ id: "EV-1", why: "no eval", fix: "parse it", find: project => project.getSourceFiles().flatMap(file => file.getDescendants()',
+    '  .filter(node => Node.isCallExpression(node) && node.getExpression().getText() === "eval").map(node => hit(node))) }, new URL("./evals.allow.json", import.meta.url));',
+    "",
+  ].join("\n"));
+  writeFileSync(join(root, "package.json"), JSON.stringify({ name: "scratch", private: true, type: "module", files: ["src/"] }));
+  writeFileSync(join(root, "tsconfig.json"), JSON.stringify({ compilerOptions: { target: "ESNext", module: "NodeNext", moduleResolution: "NodeNext", allowImportingTsExtensions: true, noEmit: true, strict: true } }));
+  writeFileSync(join(root, ".gitignore"), "node_modules\n");
+  symlinkSync(join(repositoryRoot, "node_modules"), join(root, "node_modules"), "junction");
+  writeFileSync(join(root, "src", "a.ts"), 'export const one = () => eval("1");\n');
+  git("init", "-q");
+  git("add", "-A");
+  git("commit", "-q", "-m", "base");
+  git("remote", "add", "origin", root);
+  git("fetch", "-q", "origin");
+  git("checkout", "-q", "-b", "work");
+  writeFileSync(join(root, "src", "a.ts"), 'export const one = () => eval("1");\nexport const two = () => eval("2");\n');
+  git("commit", "-q", "-am", "work");
+  const guard = (environment: Record<string, string>) => {
+    // The run is a test run of its own, not one nested in this file's, and it isn't on GitHub Actions unless `environment` says so.
+    const cleared = { GITHUB_ACTIONS: undefined, GITHUB_EVENT_NAME: undefined, NODE_TEST_CONTEXT: undefined };
+    const run = spawnSync(process.execPath, ["--test", "tests/class-guards/evals.test.ts"], { cwd: root, encoding: "utf8", env: { ...process.env, ...cleared, ...environment } });
+    return { status: run.status, output: `${run.stdout}${run.stderr}` };
+  };
+  return { root, git, guard };
+}
+
+test("a run compares its hits with its base commit: where a branch left origin/main, a pull request's or merge group's first parent, or a push's own commit", t => {
+  const { root, git, guard } = scratchRepository();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const newOnly = (run: { status: number | null; output: string }) => {
+    assert.equal(run.status, 1, run.output);
+    assert.match(run.output, /NEW {4}EV-1 {2}src\/a\.ts:2 in two: eval\("2"\)/);
+    assert.doesNotMatch(run.output, /src\/a\.ts:1 /);
+  };
+  newOnly(guard({}));
+  git("checkout", "-q", "main");
+  git("merge", "-q", "--no-ff", "-m", "merge work", "work");
+  newOnly(guard({ GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "pull_request" }));
+  newOnly(guard({ GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "merge_group" }));
+  const push = guard({ GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "push" });
+  assert.equal(push.status, 0, push.output);
+});
+
+test("with no base commit in the checkout, the allowlist alone decides", t => {
+  const { root, git, guard } = scratchRepository();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  git("remote", "remove", "origin");
+  const run = guard({});
+  assert.equal(run.status, 1, run.output);
+  assert.match(run.output, /NEW {4}EV-1 {2}src\/a\.ts:1 in one: eval\("1"\)/);
+  assert.match(run.output, /NEW {4}EV-1 {2}src\/a\.ts:2 in two: eval\("2"\)/);
 });
 
 // A rule over both the shipped code and the tests, with one allowlist holding a hit in each: the test guardRule
