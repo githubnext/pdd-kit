@@ -69,8 +69,19 @@ export class TrustLedger {
    * and `subject` before the reader's own words, added to `lines` for the account to print.
    */
   records<T>(read: { records: T[]; unread: string[] }, subject: string, lines: string[]): T[] {
-    for (const entry of read.unread) lines.push(this.unread(`UNREAD     ${subject}: ${entry}`));
-    return read.records;
+    return this.readWhole(read, subject, lines).records;
+  }
+
+  /**
+   * What a tool-output reader read, whole but for the entries it couldn't read, for a reader whose result holds more than
+   * its records: each such entry is recorded as unread, its line, `UNREAD` and `subject` before the reader's own words,
+   * added to `lines` for the account to print, and the rest of the result comes back without them, so no account can
+   * count or fold them into another reason.
+   */
+  readWhole<R extends { unread: readonly string[] }>(read: R, subject: string, lines: string[]): Omit<R, "unread"> {
+    const { unread, ...rest } = read;
+    for (const entry of unread) lines.push(this.unread(`UNREAD     ${subject}: ${entry}`));
+    return rest;
   }
 
   /**

@@ -3047,9 +3047,19 @@ class TrustLedger {
      * and `subject` before the reader's own words, added to `lines` for the account to print.
      */
     records(read, subject, lines) {
-        for (const entry of read.unread)
+        return this.readWhole(read, subject, lines).records;
+    }
+    /**
+     * What a tool-output reader read, whole but for the entries it couldn't read, for a reader whose result holds more than
+     * its records: each such entry is recorded as unread, its line, `UNREAD` and `subject` before the reader's own words,
+     * added to `lines` for the account to print, and the rest of the result comes back without them, so no account can
+     * count or fold them into another reason.
+     */
+    readWhole(read, subject, lines) {
+        const { unread, ...rest } = read;
+        for (const entry of unread)
             lines.push(this.unread(`UNREAD     ${subject}: ${entry}`));
-        return read.records;
+        return rest;
     }
     /**
      * Says that the obligation source read all of the source `name` and found nothing in it to check. Only that source
@@ -4031,7 +4041,7 @@ async function lemmascriptTrust(options) {
         }
         const refuted = refutes.get(file);
         if (refuted !== undefined) {
-            for (const result of await refuteCheck({ file, source: sources.get(file), refutes: refuted, root, pkg, lean, lsc: lsc, run, env, show, typescript })) {
+            for (const result of await refuteCheck({ file, source: sources.get(file), refutes: refuted, root, pkg, lean, lsc: lsc, run, env, show, typescript, ledger, lines: account.lines })) {
                 if (result.ok)
                     ledger.evidence("refuted", proofKey(result.name, show(file)), "Lean doesn't prove it with its //@ skip off");
                 // Lean proving a refuted SPOT is its obligation left without evidence, which the verdict counts.
@@ -4102,11 +4112,36 @@ const realPathOr = (path) => {
     }
 };
 /**
+ * The obligations of the refuted-SPOT check of `files` (refuteSpots): a `refuted` of each refuted SPOT of each test file
+ * it read whole (`refutes`), keyed as the trust account keys it. A file that isn't a test, where no refuted SPOT can be,
+ * and a test file with none hold nothing to check; a test file it couldn't read is the check's incomplete source. The
+ * lines of a file the check wasn't given come back to print.
+ */
+function refutedObligations(ledger, lines, read) {
+    for (const file of read.files) {
+        if (isTestFile(file) && !read.refutes.has(file))
+            continue;
+        const source = read.show(file);
+        const names = new Set((read.refutes.get(file) ?? []).map(refute => refute.name));
+        for (const name of names) {
+            const unknown = ledger.obligation(source, "refuted", proofKey(name, source), source);
+            if (unknown !== undefined)
+                lines.push(unknown);
+        }
+        if (!names.size) {
+            const unknown = ledger.nothingToCheck(source);
+            if (unknown !== undefined)
+                lines.push(unknown);
+        }
+    }
+}
+/**
  * The refuted SPOTs of the test files among `files`, each checked as the trust account checks it (refuteCheck), in the
- * Lake package and pinned Lean the account finds for its file: the lines, and what they came to: refuted when Lean
- * proves none, verified when it proves one (the contract allows the answer that SPOT rules out), else unattributed when
- * one couldn't be checked. A `//@ skip` on anything else is the account's to refuse, not this check's. `run` runs Lean
- * and lsc; a file with no refuted SPOT runs nothing.
+ * Lake package and pinned Lean the account finds for its file: the lines, and what they came to: verified when Lean
+ * proves one (the contract allows the answer that SPOT rules out), else refuted when the check's ledger is justified,
+ * every refuted SPOT refuted by Lean's own output and every file accounted for (refutedObligations), else unattributed.
+ * A `//@ skip` on anything else is the account's to refuse, not this check's. `run` runs Lean and lsc; a file with no
+ * refuted SPOT runs nothing.
  */
 async function refuteSpots(options) {
     const run = options.run ?? spawnRun;
@@ -4114,9 +4149,12 @@ async function refuteSpots(options) {
     const env = options.env ?? process.env;
     const show = (path) => shownPath(root, path);
     const lines = [];
+    const ledger = new TrustLedger();
     let verified = false;
-    let unattributed = false;
-    const problem = (line) => { lines.push(line); unattributed = true; };
+    const problem = (line) => { lines.push(ledger.refusal(line)); };
+    const files = [...new Set(options.files.map(file => resolve(root, file)))];
+    for (const file of files)
+        ledger.source(show(file));
     // The pinned lsc pdd-kit installed, run by this Node.js, as the trust gate runs it: never an lsc on PATH. It and the
     // TypeScript compiler it carries come from the tools home the check's own shell uses: `env`'s PDD_KIT_TOOLS_HOME, or
     // else its home's as it is (as Node's homedir() reads HOME, or USERPROFILE on Windows), a relative one resolved from
@@ -4134,14 +4172,19 @@ async function refuteSpots(options) {
         }
         return lsc;
     };
-    for (const file of options.files.map(file => resolve(root, file)).filter(isTestFile)) {
+    // Each test file, read whole: a file that isn't a test holds no refuted SPOT.
+    const read = new Map();
+    for (const file of files.filter(isTestFile)) {
         const text = await readFile(file, "utf8").catch(() => undefined);
         if (text === undefined) {
-            problem(`PROBLEM    ${show(file)} can't be read, so its refuted SPOTs can't be checked`);
+            lines.push(ledger.incomplete(`PROBLEM    ${show(file)} can't be read, so its refuted SPOTs can't be checked`));
             continue;
         }
         const source = readSourceText(file, text, "typescript");
-        const { refutes } = skipsOf(file, source);
+        read.set(file, { source, refutes: skipsOf(file, source).refutes });
+    }
+    refutedObligations(ledger, lines, { files, refutes: new Map([...read].map(([file, entry]) => [file, entry.refutes])), show });
+    for (const [file, { source, refutes }] of read) {
         if (!refutes.length)
             continue;
         const pkg = await lakePackage(file, root);
@@ -4159,15 +4202,23 @@ async function refuteSpots(options) {
             problem(`PROBLEM    the refuted SPOTs of ${show(file)} can't be checked: the pinned lsc can't run: ${entry.message}`);
             continue;
         }
-        for (const result of await refuteCheck({ file, source, refutes, root, pkg, lean, lsc: entry, run, env, show, typescript: options.typescript ?? lscTypeScript(tools) })) {
-            lines.push(result.line);
+        for (const result of await refuteCheck({ file, source, refutes, root, pkg, lean, lsc: entry, run, env, show, typescript: options.typescript ?? lscTypeScript(tools), ledger, lines })) {
+            if (result.ok)
+                ledger.evidence("refuted", proofKey(result.name, show(file)), "Lean doesn't prove it with its //@ skip off");
             if (result.verified)
                 verified = true;
-            else if (!result.ok)
-                unattributed = true;
+            // Lean proving a refuted SPOT is its obligation left without evidence, which the verdict counts.
+            if (result.ok || result.verified)
+                lines.push(result.line);
+            else
+                problem(result.line);
         }
     }
-    return { lines, outcome: verified ? "verified" : unattributed ? "unattributed" : "refuted" };
+    // The ledger's lines say why it isn't justified; when it is, every refuted SPOT's own line has said so.
+    const verdict = ledger.verdict();
+    if (!verdict.justified)
+        lines.push(...verdict.lines);
+    return { lines, outcome: verified ? "verified" : verdict.justified ? "refuted" : "unattributed" };
 }
 /** `text` as one line of an account: its first line, without control characters, at most 300 characters. */
 const shown = (text) => text.split("\n")[0].replace(/[\x00-\x1f\x7f]/g, "").slice(0, 300);
@@ -4557,11 +4608,12 @@ async function refuteCheck(options) {
         // Lean reads the header's imports of the test's own modules as the scratch copy's, and imports the copy's def when the header doesn't.
         const imports = ["types", "spec", "def"].map(part => `${own}.${part}=${stem}.${part}`);
         const commands = await run([lean.lake, "env", lean.lean, "--run", program, proveCorrectKind, reading, `${stem}.def`, ...imports], pkg, { ...leanEnv, LC_ALL: "C" });
-        const commandsRead = readLeanCommands(commands.stdout);
+        // Each line Lean printed that the reader can't read is unread on the ledger, so the account isn't justified.
+        const commandsRead = options.ledger.readWhole(readLeanCommands(commands.stdout), `Lean's reading of ${show(ownFile("proof"))}`, options.lines);
         if (commandsRead.error !== undefined)
             return whole(`Lean stops reading ${at(commandsRead.error.line)}: ${shown(commandsRead.error.text)}`);
-        if (commandsRead.unread.length || commandsRead.header === undefined || commandsRead.count !== commandsRead.records.length)
-            return whole(`Lean's reading of ${show(ownFile("proof"))}, command by command, isn't whole: ${commandsRead.unread.length ? `it printed ${shown(commandsRead.unread[0])}` : "it doesn't open with the file's header and close with the count of its commands"}`);
+        if (commandsRead.header === undefined || commandsRead.count !== commandsRead.records.length)
+            return whole(`Lean's reading of ${show(ownFile("proof"))}, command by command, isn't whole: it doesn't open with the file's header and close with the count of its commands`);
         if (commands.code !== 0)
             return whole(`Lean's reading of ${show(ownFile("proof"))}, command by command, exited ${commands.code ?? "without starting"}: ${tail(commands)}`);
         const parts = proofParts(text, commandsRead.header, `${stem}.def`, commandsRead.records);
