@@ -486,16 +486,18 @@ jobs:
           rm packages/natives/pdd-kit-natives.linux-*-musl.node
           docker run --rm --network none -e PDD_KIT_MUSL_NO_NATIVE=1 -v "$PWD:/repo" -w /repo "$IMAGE" node --test --test-force-exit --test-name-pattern "without PDD Kit's native module" packages/core/test/musl-installs.test.ts
 
-  # Five runners share the units, each proving its part with every unit that part imports, directly or through other
-  # modules, so its trust gate finds every proof they rest on. `proofs (LemmaScript)` passes only when all five pass.
+  # 20 runners share the units, each proving its part with every unit that part imports, directly or through other
+  # modules, so its trust gate finds every proof they rest on. They share them by the seconds each unit took, which
+  # .github/scripts/lemmascript-unit-times.json keeps, so no runner's part runs much longer than another's.
+  # `proofs (LemmaScript)` passes only when all of them pass.
   proofs-lemmascript:
-    name: proofs (LemmaScript, ${{ matrix.shard }}/5)
+    name: proofs (LemmaScript, ${{ matrix.shard }}/20)
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
     defaults:
       run:
         shell: bash
@@ -705,7 +707,7 @@ jobs:
       # A speed-up, not a check: the steps below find the units by `git ls-files '*.def.lean'`, so this runner's part
       # stays in git's index and the others' generated files leave it, in this checkout only.
       - name: Keep this runner's part of the units
-        run: node .github/scripts/unit-shards.ts ${{ matrix.shard }}/5
+        run: node .github/scripts/unit-shards.ts ${{ matrix.shard }}/20
 
       - name: Check that the LemmaScript backend takes each of this runner's committed units, as pdd-kit tool backend does
         run: |
@@ -719,15 +721,39 @@ jobs:
         id: touched
         run: |
           git reset -q
-          node .github/scripts/unit-shards.ts ${{ matrix.shard }}/5 --touched
+          node .github/scripts/unit-shards.ts ${{ matrix.shard }}/20 --touched
           echo "units=$(git ls-files '*.def.lean' | wc -l)" >> "$GITHUB_OUTPUT"
 
-      # A speed-up, not a check: Mathlib's own prebuilt files for the pinned commit, so the build below compiles only
-      # LemmaScript, Velvet and PDD Kit's proofs. A runner with no unit to prove builds nothing.
-      - name: Fetch Mathlib's prebuilt files
+      # A speed-up, not a check: the Lean builds of the vendored LemmaScript and Velvet and of Mathlib, as a run on main
+      # left them for these pins, so a runner restores them instead of fetching and building them again. Lake still
+      # checks each file it uses against its trace, and rebuilds any that differ. A runner with no unit to prove builds
+      # nothing.
+      - name: Restore the Lean builds of LemmaScript, Velvet and Mathlib
+        id: lean-cache
         if: steps.touched.outputs.units != '0'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .pdd-kit/vendor/LemmaScript/.lake
+            .pdd-kit/vendor/velvet/.lake
+          key: lemmascript-lake-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/core/src/backends/lemmascript/pins.ts') }}
+
+      # A speed-up, not a check: Mathlib's own prebuilt files for the pinned commit, so the build below compiles only
+      # LemmaScript, Velvet and PDD Kit's proofs. A fetch that stalls is stopped after 12 minutes and tried again, at
+      # most three times, each retry downloading every file afresh.
+      - name: Fetch Mathlib's prebuilt files
+        id: fetch
+        if: steps.touched.outputs.units != '0' && steps.lean-cache.outputs.cache-hit != 'true'
         working-directory: .pdd-kit/vendor/LemmaScript
-        run: lake exe cache get
+        timeout-minutes: 40
+        run: |
+          for attempt in 1 2 3; do
+            if [ "$attempt" = 1 ]; then get=get; else get=get!; fi
+            timeout --kill-after=30s 12m lake exe cache "$get" && exit 0
+            echo "::warning::lake exe cache $get failed or ran past 12 minutes (attempt $attempt of 3)"
+            sleep $((attempt * 20))
+          done
+          exit 1
 
       - name: 'Regenerate each committed .def.lean and fail on any difference from the committed generated files'
         run: |
@@ -841,6 +867,17 @@ jobs:
             cd "$top"
           done
           exit "$status"'
+
+      # Runs on main, nightly and by hand keep what they fetched and built for the runs after them. A pull request or
+      # a merge group only reads it, so no change can put its own build in the cache main's runs read.
+      - name: Save the Lean builds of LemmaScript, Velvet and Mathlib
+        if: ${{ !cancelled() && steps.fetch.outcome == 'success' && matrix.shard == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .pdd-kit/vendor/LemmaScript/.lake
+            .pdd-kit/vendor/velvet/.lake
+          key: lemmascript-lake-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/core/src/backends/lemmascript/pins.ts') }}
 
       - name: 'Run the committed .github/pdd-kit/trust-gate.mjs over every committed unit'
         run: |
