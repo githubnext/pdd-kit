@@ -146,7 +146,7 @@ method tripleEnd (units : Array String) («at» : Offset) returns (res : Offset)
     while scan + 2 < units.size && !(units[scan]! = units[«at»]! && units[scan + 1]! = units[«at»]! && units[scan + 2]! = units[«at»]!)
       invariant invariant_1: («at» + 3 ≤ scan : Prop)
       invariant invariant_2: (scan ≤ units.size : Prop)
-      invariant invariant_3: (∀ p : Nat, «at» + 3 ≤ p → p < scan → ¬(units[p]! = units[«at»]! ∧ units[p + 1]! = units[«at»]! ∧ units[p + 2]! = units[«at»]!) : Prop)
+      invariant invariant_3: (∀ p : Nat, «at» + 3 ≤ p → p < scan → p + 2 < units.size → ¬(units[p]! = units[«at»]! ∧ units[p + 1]! = units[«at»]! ∧ units[p + 2]! = units[«at»]!) : Prop)
       decreasing units.size - scan
     do
       scan := scan + 1
@@ -264,6 +264,7 @@ method maskSpans (units : Array String) (language : String) returns (res : MaskS
       invariant invariant_23: (0 ≤ specStringEnd → specStringEnd < units.size → ∃ j : Nat, j < specStarts.size ∧ specEnds[j]! = specStringEnd + 1 : Prop)
       invariant invariant_24: (∀ k : Nat, ∀ s : Nat, ∀ e : Nat, k < specStarts.size → s = specStarts[k]! → e = specEnds[k]! → ¬(Pure.specLineAt units s language) → «at» < e → e < units.size → specStringEnd = e - 1 : Prop)
       invariant invariant_25: (∀ k : Nat, ∀ s : Nat, ∀ e : Nat, k < specStarts.size → s = specStarts[k]! → e = specEnds[k]! → ¬(Pure.specLineAt units s language) → e < units.size → e ≤ «at» → ∃ j : Nat, j < hiddenStarts.size ∧ hiddenStarts[j]! ≤ e - 1 ∧ e - 1 < hiddenEnds[j]! : Prop)
+      invariant invariant_26: (∀ k : Nat, k < hiddenStarts.size → hiddenEnds[k]! ≤ «at» : Prop)
       decreasing units.size - «at»
     do
       if «at» = specStringEnd then
@@ -283,26 +284,26 @@ method maskSpans (units : Array String) (language : String) returns (res : MaskS
           let _t5 ← lineCommentAt units «at» language
           if _t5 then
             let _t6 ← lineEnd units «at»
-            let stop := _t6
+            let lineStop := _t6
             hiddenStarts := Array.push hiddenStarts «at»
-            hiddenEnds := Array.push hiddenEnds stop
-            «at» := stop
+            hiddenEnds := Array.push hiddenEnds lineStop
+            «at» := lineStop
           else
             let _t7 ← blockOpenAt units «at» language
             if _t7 then
               let _t8 ← blockEnd units «at» language
-              let stop := _t8
+              let blockStop := _t8
               hiddenStarts := Array.push hiddenStarts «at»
-              hiddenEnds := Array.push hiddenEnds stop
-              «at» := stop
+              hiddenEnds := Array.push hiddenEnds blockStop
+              «at» := blockStop
             else
               let _t9 ← tripleAt units «at» language
               if _t9 then
                 let _t10 ← tripleEnd units «at»
-                let stop := _t10
+                let tripleStop := _t10
                 hiddenStarts := Array.push hiddenStarts «at»
-                hiddenEnds := Array.push hiddenEnds stop
-                «at» := stop
+                hiddenEnds := Array.push hiddenEnds tripleStop
+                «at» := tripleStop
               else
                 let _t11 ← quoteAt units «at» language
                 if _t11 then
