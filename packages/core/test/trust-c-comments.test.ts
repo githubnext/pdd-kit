@@ -116,7 +116,9 @@ test("gcc and clang read inside a literal a TRUSTED comment that $, a letter pas
     [number("1\\u00e9"), { gcc: ["c23", "gnu23"], clang: ["c23", "gnu23"] }],
     [number("\\u00A91"), { gcc: [], clang: ["c23", "gnu23"] }],
   ];
-  const gcc = spawnSync("gcc", ["--version"], { encoding: "utf8" }).status === 0;
+  // macOS's gcc is Apple's clang under gcc's name, so only a gcc that says it is GNU's counts.
+  const version = spawnSync("gcc", ["--version"], { encoding: "utf8" });
+  const gcc = version.status === 0 && !/clang/i.test(version.stdout);
   for (const [text, dialects] of forged) {
     const source = `${text}int first(int x);\n`;
     // clang's raw lexer starts no comment at it; gcc, which has no raw lexer, compiles the text only with it in a literal.
