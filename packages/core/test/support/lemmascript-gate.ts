@@ -62,8 +62,8 @@ export async function fakeLakeLean(file: string, refute: FakeRefute): Promise<{ 
 
 /**
  * The fake `lake env lean --run PddKitCommands.lean <kind> <file> <module> [<import>=<module>...]`: the file's commands as
- * Lean reads the plain ones the tests write. Its header is the `import` lines before the first command, each `<import>`
- * read as its `<module>`, and `<module>` added when none is it. A `--` line and a `/- … -/` block whose lines each start
+ * Lean reads the plain ones the tests write. Its header is the `import` lines before the first command, ending with the
+ * last one's text, each `<import>` read as its `<module>`, and `<module>` added after them when none is it. A `--` line and a `/- … -/` block whose lines each start
  * at the first column are comments. After the header, a command starts at a line's first column and runs to the last line
  * before the next start that isn't blank or a comment. A line ending in ` in` chains the command that starts next.
  * `set_option`, `open` and `attribute` have their own kinds, a `prove_correct <name> by` has `<kind>` and its keyword,
@@ -91,6 +91,7 @@ export async function fakeCommands(kind: string, file: string, required: string,
   const content = (line: number) => !comment[line] && lines[line]!.trim() !== "";
   const mapping = new Map(renames.map(rename => rename.split("=") as [string, string]));
   let body = 0;
+  let end = 0;
   const renamed: { range: number[]; module: string }[] = [];
   const imported: string[] = [];
   for (; body < lines.length && (!opens(body) || /^import\s/.test(lines[body]!)); body++) {
@@ -100,8 +101,9 @@ export async function fakeCommands(kind: string, file: string, required: string,
     const column = lines[body]!.indexOf(name[1]!);
     if (mapping.has(module)) renamed.push({ range: [byte(body, column), byte(body, column + name[1]!.length)], module: mapping.get(module)! });
     imported.push(mapping.get(module) ?? module);
+    end = byte(body, lines[body]!.trimEnd().length);
   }
-  const out = [JSON.stringify({ added: !imported.includes(required), header: body < lines.length ? byte(body, 0) : Buffer.byteLength(text), renamed })];
+  const out = [JSON.stringify({ added: !imported.includes(required), header: end, renamed })];
   let parts: { kind: string; range: number[] }[] = [];
   for (let line = body; line < lines.length; line++) {
     if (!opens(line)) continue;

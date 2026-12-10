@@ -1093,7 +1093,7 @@ return { elanInstallLines, leanToolchainInstallLines, pinnedLeanLines, pinnedLea
 const module_readers_lean_commands = (() => {
 /**
  * A reader of what the LemmaScript trust account's reading of a Lean file, command by command, prints (`commandsProgram`,
- * run with `lean --run`): one JSON object a line. The first gives the file's header: the byte its commands start at, each
+ * run with `lean --run`): one JSON object a line. The first gives the file's header: the byte after its last token, each
  * import it read as another module, by its range and that module, and whether it imported one the file doesn't. Each next
  * line is a command (the commands its `in`s chain, each with its syntax kind and range, and the ranges of its arguments
  * when the reading gives them), and the last counts the commands. In their place, a line can give the error Lean reported reading the file.
@@ -1121,7 +1121,7 @@ function readLeanCommands(stdout) {
         const entry = (typeof value === "object" && value !== null ? value : {});
         const keys = Object.keys(entry).sort().join(",");
         if (keys === "added,header,renamed" && Number.isSafeInteger(entry.header) && entry.header >= 0 && Array.isArray(entry.renamed) && entry.renamed.every(isRenamed) && typeof entry.added === "boolean" && read.header === undefined && !read.records.length) {
-            read.header = { commands: entry.header, renamed: entry.renamed, added: entry.added };
+            read.header = { end: entry.header, renamed: entry.renamed, added: entry.added };
         }
         else if ((keys === "parts" || keys === "args,parts") && Array.isArray(entry.parts) && entry.parts.length && entry.parts.every(isPart)
             && (entry.args === undefined || Array.isArray(entry.args) && entry.args.every(arg => arg === null || isRange(arg))) && read.count === undefined) {
@@ -1919,9 +1919,9 @@ const carriedKinds = new Set(["Lean.Parser.Command.set_option", "Lean.Parser.Com
  * [<import>=<module>...]`. It imports what the file's header does, each `<import>` as its `<module>`, and `<module>` too
  * when the header doesn't. It then parses the file one command at a time, as Lean's frontend does: each with the
  * environment and scope the commands before it left. It elaborates every command but those of syntax kind `<kind>`, so the
- * commands after one parse with the syntax, notation and `open`s it declares. Its first JSON line gives the byte the
- * commands start at, the range of each import it read as another module, with that module, and whether it added
- * `<module>`. Each next line is a command: the commands its `in`s chain (`a in b in c` as `a`, `b` and `c`), each with
+ * commands after one parse with the syntax, notation and `open`s it declares. Its first JSON line gives the byte after
+ * the header's last token (0 when it has none), the range of each import it read as another module, with that module,
+ * and whether it added `<module>`, which it imports after the header's own. Each next line is a command: the commands its `in`s chain (`a in b in c` as `a`, `b` and `c`), each with
  * its syntax kind and the UTF-8 byte range of its source, and for a command of `<kind>` the ranges of its arguments too.
  * The last line counts the commands. The first error Lean reports reading the file, or elaborating a command it
  * elaborates, is printed in their place, with its line, and the program exits 1.
@@ -1963,7 +1963,7 @@ const commandsProgram = [
     "  if let some message := messages.toList.find? (·.severity == .error) then",
     "    IO.println (← failed message).compress",
     "    return 1",
-    "  IO.println (Json.mkObj [(\"header\", toJson start.pos.byteIdx), (\"renamed\", toJson renamed), (\"added\", toJson added)]).compress",
+    "  IO.println (Json.mkObj [(\"header\", toJson ((header.raw.getTailPos?.map (·.byteIdx)).getD 0)), (\"renamed\", toJson renamed), (\"added\", toJson added)]).compress",
     "  let mut state := Command.mkState env {} {}",
     "  let mut parser := start",
     "  let mut count := 0",
@@ -1999,13 +1999,14 @@ const commandsProgram = [
 ];
 /**
  * The test's `.proof.lean`, `text`, as the check reads it, cut where Lean's reading of its commands, `read`, says, with
- * each import Lean read as another module, `renamed`, naming that module. It keeps the header and every command but the
+ * each import Lean read as another module naming that module, and the import Lean added, `required`, after the header's
+ * own, where Lean imports it (`header`). It keeps the header and every command but the
  * `prove_correct` blocks, each whole with the commands its `in`s chain, as lines. Each block
  * gives its name, its tactic script, and the `set_option` and `open` commands that scope it, which an attempt from its
  * script carries. A block scoped by any other command is a problem, at that command's byte: Lean's tactics have no form
  * of it, so the attempt can't carry it.
  */
-function proofParts(text, renamed, read) {
+function proofParts(text, header, required, read) {
     const bytes = Buffer.from(text, "utf8");
     const slice = ([start, stop]) => bytes.subarray(start, stop).toString("utf8");
     /** The source from `range`, after spaces as wide as what comes before it on its line, so its own lines keep their columns. */
@@ -2016,10 +2017,14 @@ function proofParts(text, renamed, read) {
     const kept = [];
     const scripts = [];
     let from = 0;
-    for (const { range, module } of renamed) {
+    const edits = [
+        ...header.renamed.map(({ range, module }) => ({ range, text: `«${module}»` })),
+        ...header.added ? [{ range: [header.end, header.end], text: header.end === 0 ? `import «${required}»\n` : `\nimport «${required}»` }] : [],
+    ];
+    for (const { range, text } of edits) {
         if (range[0] < from || range[1] > bytes.length)
             return { problem: "Lean's reading of it gives imports that overlap or run past its end", at: range[0] };
-        kept.push(bytes.subarray(from, range[0]), Buffer.from(`«${module}»`, "utf8"));
+        kept.push(bytes.subarray(from, range[0]), Buffer.from(text, "utf8"));
         from = range[1];
     }
     for (const command of read) {
@@ -2231,7 +2236,7 @@ async function refuteCheck(options) {
             return whole(`Lean's reading of ${show(ownFile("proof"))}, command by command, isn't whole: ${commandsRead.unread.length ? `it printed ${shown(commandsRead.unread[0])}` : "it doesn't open with the file's header and close with the count of its commands"}`);
         if (commands.code !== 0)
             return whole(`Lean's reading of ${show(ownFile("proof"))}, command by command, exited ${commands.code ?? "without starting"}: ${tail(commands)}`);
-        const parts = proofParts(text, commandsRead.header.renamed, commandsRead.records);
+        const parts = proofParts(text, commandsRead.header, `${stem}.def`, commandsRead.records);
         if ("problem" in parts)
             return whole(`${at(Buffer.from(text, "utf8").subarray(0, parts.at).toString("utf8").split("\n").length)}: ${parts.problem}`);
         const { kept, scripts } = parts;
@@ -2240,7 +2245,7 @@ async function refuteCheck(options) {
         const mirrors = new Set([...types.matchAll(/^def\s+([^\s({:]+)/gm)].map(match => match[1]));
         const nonce = randomBytes(8).toString("hex");
         const marker = `pdd-kit refute ${nonce} unproved`;
-        const check = [...commandsRead.header.added ? [`import «${stem}.def»`] : [], ...kept, "", ...attemptTactic, ""];
+        const check = [...kept, "", ...attemptTactic, ""];
         /** Each attempt at proving `name`: grind; simp with the contracts the scratch types state; each SPOT's own script, as `name`'s, under the commands that scope that SPOT's proof. */
         const attemptsAt = (name) => {
             const pure = mirrors.has(name) ? [`Pure.${name}`] : [];
