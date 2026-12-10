@@ -2416,7 +2416,7 @@ test("a native module built from older sources stops the trust gate's writing, n
     ].join("\n"));
     const run = spawnSync(process.execPath, ["--import", pathToFileURL(older).href, fileURLToPath(new URL("../bin/pdd-kit.mjs", import.meta.url)), "tool", "lemmascript", "trust-gate", "--dir", join(dir, ".github", "pdd-kit")], { encoding: "utf8", timeout: 60_000, killSignal: "SIGKILL" });
     assert.equal(run.status, 1, `${name}: ${run.stdout}${run.stderr}`);
-    assert.match(run.stderr, new RegExp(`^lemmascript trust-gate couldn't run: reading the trust gate needs the native module built with this PDD Kit, so nothing was written\\.\\nPDD Kit's native module doesn't match this PDD Kit, as one built from older sources doesn't: its ${name} gave ${said}\\.\\nRebuild it in the PDD Kit checkout: cd ".+" && npm run build:native \\(it needs Rust, from https://rustup\\.rs, and a C compiler\\)\\.\\n$`), name);
+    assert.match(run.stderr, new RegExp(`^lemmascript trust-gate couldn't run: reading the trust gate needs the native module built with this PDD Kit, so nothing was written\\.\\nPDD Kit's native module doesn't match this PDD Kit, as one built from older sources doesn't: its ${name} gave ${said}\\.\\nRebuild it: in the PDD Kit checkout, .+, run npm run build:native \\(it needs Rust, from https://rustup\\.rs, and a C compiler\\)\\.\\n$`), name);
     assert.equal(await gateOf(dir), before, `${name}: the gate still serves lemmascript and verus`);
   }
 });

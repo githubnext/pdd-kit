@@ -621,7 +621,7 @@ const files = await containedWrites(${JSON.stringify(join(root, "new"))});
 try { await files.${lookup}(${JSON.stringify(lookup === "list" ? root : join(root, "notes.txt"))}); } catch (error) { console.log(error.constructor.name + "\\n" + error.message); } finally { files.close(); }`;
     const run = spawnSync(process.execPath, ["--import", pathToFileURL(older).href, "--input-type=module", "-e", probe], { encoding: "utf8", timeout: 60_000 });
     assert.equal(run.status, 0, `${name}: ${run.stderr}`);
-    assert.match(run.stdout, new RegExp(`^NativeModuleMismatch\\nPDD Kit's native module doesn't match this PDD Kit, as one built from older sources doesn't: its ${name} gave ${said}\\.\\nRebuild it in the PDD Kit checkout: cd ".+" && npm run build:native \\(it needs Rust, from https://rustup\\.rs, and a C compiler\\)\\.\\n$`), name);
+    assert.match(run.stdout, new RegExp(`^NativeModuleMismatch\\nPDD Kit's native module doesn't match this PDD Kit, as one built from older sources doesn't: its ${name} gave ${said}\\.\\nRebuild it: in the PDD Kit checkout, .+, run npm run build:native \\(it needs Rust, from https://rustup\\.rs, and a C compiler\\)\\.\\n$`), name);
     assert.doesNotMatch(run.stdout, /private text/, `${name}: the answer itself stays out of the message`);
   }
 });

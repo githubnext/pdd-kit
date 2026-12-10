@@ -73,7 +73,7 @@ const shapeOf = (value: unknown) => value === null ? "null" : Array.isArray(valu
 function taken<T>(name: string, takes: string, value: unknown, fits: (value: unknown) => value is T): T {
   if (fits(value)) return value;
   const fix = hasCrateSources()
-    ? `Rebuild it in the PDD Kit checkout: cd ${JSON.stringify(resolve(nativesDirectory, "..", ".."))} && ${BUILD_COMMAND} (it needs Rust, from https://rustup.rs, and a C compiler).`
+    ? `Rebuild it: in the PDD Kit checkout, ${resolve(nativesDirectory, "..", "..")}, run ${BUILD_COMMAND} (it needs Rust, from https://rustup.rs, and a C compiler).`
     : "Run PDD Kit's installer again: it installs the native module built with this PDD Kit.";
   throw new NativeModuleMismatch(`PDD Kit's native module doesn't match this PDD Kit, as one built from older sources doesn't: its ${name} gave ${shapeOf(value)}, where this PDD Kit takes ${takes}.\n${fix}`);
 }
