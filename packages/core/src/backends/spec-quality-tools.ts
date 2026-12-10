@@ -732,8 +732,10 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             try {
                 stepped = await command.step.run(tree, Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined)), stop ?? new AbortController().signal);
             } catch (error) {
-                // A step whose time ran out stops with the timeout's abort, as runProcess does: the mutant timed out.
-                if (limit?.aborted === true) return { ...result, exit_code: null, timed_out: true };
+                // A step whose time ran out rejects with the timeout's own reason, as runProcess rejects with its signal's: the
+                // mutant timed out. Only when the deadline, not the caller, aborted the step, and that abort is what it
+                // rejected with: a caller's abort, or any other error, still stops mutate.
+                if (limit?.aborted === true && stop?.reason === limit.reason && error === limit.reason) return { ...result, exit_code: null, timed_out: true };
                 throw error;
             }
             const timedOut = limit?.aborted === true;
