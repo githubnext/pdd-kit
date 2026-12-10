@@ -1,15 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { after, test } from "node:test";
+import { test } from "node:test";
 
+import { temporary } from "../packages/core/test/support/hermetic.ts";
 import { collect } from "../scripts/tools/pack-zip.mjs";
 
 // pack-zip packs each tool folder of a tool set release. A link it packs must land inside the folder, both as its
 // target reads and on disk, since an installed tool follows it.
-const scratch = mkdtempSync(join(tmpdir(), "pdd-kit-pack-zip-"));
-after(() => rmSync(scratch, { recursive: true, force: true }));
+const scratch = temporary("pdd-kit-pack-zip-");
 
 /** A tool folder with b/file, b/c/, and a folder beside it; `links` are [name, target] pairs made inside the tool folder. */
 const toolFolder = (name: string, links: [string, string][]) => {
