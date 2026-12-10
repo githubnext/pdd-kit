@@ -63,6 +63,16 @@ test("the generator carries a module from outside the Verus folder, named by its
     assert.throws(() => joinEmitted(emitted, ["account"]), /add \.\.\/\.\.\/words\.js to verusGateModules/);
 });
 
+test("the generator refuses a local import the gate's one scope can't carry exactly: a renamed, default or namespace one, a name its module doesn't declare, and a name two modules declare", () => {
+    const words = ["../../words.js", "export const quote = (text) => text;\n"] as const;
+    const account = (line: string) => new Map([words, ["account.js", `${line}\nexport const line = q("x");\n`]]);
+    for (const line of ['import { quote as q } from "../../words.js";', 'import q from "../../words.js";', 'import * as q from "../../words.js";', 'import { q } from "../../words.js";']) {
+        assert.throws(() => joinEmitted(account(line), ["../../words", "account"]), /account\.js imports something trust-gate\.mjs can't carry/, line);
+    }
+    const twice = new Map([words, ["account.js", 'import { quote } from "../../words.js";\nconst quote2 = 1;\nexport function quote() { return quote2; }\n']]);
+    assert.throws(() => joinEmitted(twice, ["../../words", "account"]), /\.\.\/\.\.\/words\.js and account\.js both declare quote/);
+});
+
 test("the trust gate a Verus-only project commits imports only Node's own modules, parses, carries only Verus's code, and names the Verus release it was written for", async t => {
     const script = await verusGate();
     const imports = [...script.matchAll(/^import .* from "([^"]+)";$/gm)].map(found => found[1]);
