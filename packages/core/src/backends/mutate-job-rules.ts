@@ -39,9 +39,12 @@ export function settledOutcome(outcome: Outcome): boolean {
   return outcome === "killed" || outcome === "survived" || outcome === "unviable";
 }
 
-/** Whether a mutant whose check gave `outcome` beside others runs again alone, when `workers` ran at once. */
+/**
+ * Whether a mutant whose check gave `outcome` runs again alone, in a run of `workers` workers. The rule reads the run's
+ * worker count, not whether another check ran beside this one: with more than one worker, any might have.
+ */
 export function rerunsAlone(workers: number, outcome: Outcome): boolean {
-  // A mutant runs again alone only when other checks ran beside it and its outcome isn't settled: it timed out or ended abnormally
+  // A mutant runs again alone only in a run of more than one worker, where others may have run beside it, and only when it timed out or ended abnormally
   //@ ensures \result <==> (workers > 1 && (outcome === "timeout" || outcome === "error"))
   return workers > 1 && !settledOutcome(outcome);
 }
@@ -68,13 +71,14 @@ export function takesNext(position: number, tried: number, stopping: boolean, st
 }
 
 /**
- * How many mutants the report lists: the run's first ones that have an outcome, in the order tried, up to the first that
- * has none, and in an iteration run up to its first survivor, which it lists.
+ * How many mutants the report lists: the first ones tried, while each has an outcome, up to the first that has none, and
+ * in an iteration run up to its first survivor, which it lists. This says which mutants the report lists, not in what
+ * order: the report then lists them by their place in the files.
  */
 export function reportedLength(outcomes: Outcome[], has: boolean[], iterating: boolean): number {
   //@ type k nat
   //@ requires has.length === outcomes.length
-  // The report lists the mutants in the order tried, each with an outcome, up to the first without one, and in an iteration run no mutant past its first survivor
+  // The report lists the longest run of the first mutants tried that have an outcome, ending at an iteration run's first survivor; this is which it lists, not their order
   //@ ensures \result >= 0 && \result <= has.length
   //@ ensures forall(j: nat, j < \result ==> has[j])
   //@ ensures \result === has.length || !has[\result] || (iterating && \result > 0 && outcomes[\result - 1] === "survived")

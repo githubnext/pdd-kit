@@ -13,7 +13,9 @@
 (*   and alone-reruns have ended, before it writes its report (phase       *)
 (*   "rerun" ends there);                                                  *)
 (* - the run "fails" when its promise rejects (phase "failed"), and        *)
-(*   "reports" when it writes its report (phase "done");                   *)
+(*   "reports" when it writes its report (phase "done"); the model takes   *)
+(*   every copy, cache and report write as succeeding, so a run that fails *)
+(*   for a failed write is outside it;                                     *)
 (* - the report is which mutants it lists, in the order tried, with their  *)
 (*   outcomes; the written report then orders them by place in the files.  *)
 (***************************************************************************)
@@ -47,12 +49,13 @@ StartsOnceWithinLimits ==
 SurvivorStopsLaterMutants ==
     [][stopAt' # stopAt => \A w \in Workers : (wst'[w] \in {"prep", "running"} /\ wpos'[w] > stopAt') => stop'[w]]_vars
 
-\* A recorded outcome changes only when the mutant runs again alone after the parallel run, and only from a timeout or an abnormal end
+\* A recorded outcome changes only after the parallel run, for the mutant the alone-rerun loop is at, and only from a timeout or an abnormal end: to its rerun's outcome, or to none when the budget leaves it no time
 OutcomesKeptButUnsettled ==
     [][\A p \in Positions : (results[p] # "none" /\ results'[p] # results[p]) =>
-          /\ phase = "rerun" /\ W > 1 /\ results[p] \notin Settled]_vars
+          /\ phase = "rerun" /\ W > 1 /\ results[p] \notin Settled
+          /\ rerunI <= Len(rerunList) /\ p = rerunList[rerunI]]_vars
 
-\* The report lists the mutants in the order tried with their outcomes, from the first, up to the first with none, the last mutant, or an iteration run's first survivor
+\* The report lists the first mutants tried, each with its outcome, up to the first with none, the last mutant, or an iteration run's first survivor
 ReportListsTheOrderedPrefix ==
     phase = "done" =>
         /\ Len(report) <= N

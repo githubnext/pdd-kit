@@ -6,7 +6,7 @@
 (* never ends on its own: only a signal ends it. The run's own steps are   *)
 (* free and fair. Each Spot* property must hold; each Refuted* property is *)
 (* a claim the intent rejects, and TLC must give a counterexample for it.  *)
-(* A story's properties are checked under the constants its configuration *)
+(* A story's properties are checked under the constants its configuration  *)
 (* names: SpecQualityJobsSpotsFull.cfg (a full run on two workers),        *)
 (* SpecQualityJobsSpotsIterating.cfg (an iteration run with a budget) and  *)
 (* SpecQualityJobsSpotsOne.cfg (one worker); a Refuted* property's second  *)
