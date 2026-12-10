@@ -23,7 +23,7 @@ import { verusSupports } from "../src/backends/verus/support.ts";
 import { fakeVerus } from "./support/fake-verus.ts";
 import { shArgv } from "./support/stand-in.ts";
 import { describeResults, jsonObjects } from "../src/backends/verus/tools.ts";
-import { accountRunner, accountTarget, accountTargetProblem, buildConfigProblems, buildEnvironment, configEntries, cutShort, judgeRefute, logDrift, missingVerus, refuteTargets, spawnCommand, trustAccount, verusBundleName, type RunCommand } from "../src/backends/verus/account.ts";
+import { accountRunner, accountTarget, accountTargetProblem, buildConfigProblems, buildEnvironment, configEntries, cutShort, judgeRefute, logDrift, missingVerus, refuteRuns, refuteTargets, spawnCommand, trustAccount, verusBundleName, type RunCommand } from "../src/backends/verus/account.ts";
 import { readVerusRun } from "../src/readers/verus-run.ts";
 import { compareTrust, describeTrustItems, trustItems, trustMatches, type TrustItem } from "../src/backends/verus/trust.ts";
 import { asciiStandIns, fromStandIns, toStandIns } from "../src/backends/verus/ascii.ts";
@@ -123,6 +123,23 @@ test("a refuted test's run in a target whose crate's name another target the run
     const read = readVerusRun(verusRunOutput({ crate: "counter", target: { name: "counter", kind: ["bin"] }, errors: [{ file: "src/main.rs", line: 3 }] }));
     assert.equal(judgeRefute({ read, truncated: false, exitCode: 1, functions: undefined }, { ...at, shared: false }, items).verdict, "rejected");
     assert.match(judgeRefute({ read, truncated: false, exitCode: 1, functions: undefined }, at, items).why, /also builds another target of the package whose crate is counter/);
+});
+
+// A run whose output the runner cut short wasn't read whole, as one holding a record that can't be read: another
+// target's rejection doesn't make the test refuted.
+test("a refuted test with a run whose output the runner cut short isn't refuted, even when another target rejects it", async () => {
+    const entry = { id: packageId("counter"), name: "counter", targets: [{ kind: ["lib"], name: "counter" }, { kind: ["test"], name: "spots" }] };
+    const workspace = resolve("/x");
+    const items = [{ name: "t", fn: "later", start: { line: 1, column: 1 }, end: { line: 5, column: 1 }, file: resolve(workspace, "src", "lib.rs") }];
+    // The library's run kept only a prefix the reader reads whole; the integration test's rejects the test inside it.
+    const run: RunCommand = async argv => argv.includes("--lib")
+        ? { exit_code: 1, stdout: verusRunOutput({ crate: "counter", errors: [{ file: "src/other.rs", line: 1 }] }), stderr: "", timed_out: false, stdout_truncated: true }
+        : { exit_code: 1, stdout: verusRunOutput({ crate: "spots", package: "counter", target: { name: "spots", kind: ["test"] }, errors: [{ file: "src/lib.rs", line: 3 }] }), stderr: "", timed_out: false };
+    const ran = await refuteRuns(workspace, entry, items, run, workspace);
+    assert.equal(ran.outcome, "unattributed", ran.problems.join("\n"));
+    assert.deepEqual(ran.lines, []);
+    assert.match(ran.problems.join("\n"), /^INCOMPLETE --lib --profile test run of t: its output was more than the runner keeps, so it wasn't read whole$/m);
+    assert.match(ran.problems.join("\n"), /^NOT REFUTED t: Verus rejects it inside the test, but the output of its --lib --profile test run couldn't be read whole/m);
 });
 
 // The runner keeps only so much of a run's output; what it cut short may have held anything, so it is no evidence.
@@ -230,7 +247,7 @@ test("Verus's check step runs each refuted test alone in each test target, and c
         await answer("verifies", `${inside(9)}error: aborting\n`, 1);
         const partly = await check();
         assert.equal(partly.exitCode, 125, partly.output);
-        assert.match(partly.output, /^NOT REFUTED verifies: Verus rejects it inside the test, but the output of its --lib --profile test run held records that can't be read/m);
+        assert.match(partly.output, /^NOT REFUTED verifies: Verus rejects it inside the test, but the output of its --lib --profile test run couldn't be read whole/m);
         await answer("verifies", inside(9), 1);
         // A refuted test only the integration test target compiles, its function named in Unicode: the library's clean
         // run doesn't declare it, so it says nothing of it, and the test target's run decides.
@@ -270,7 +287,7 @@ test("Verus's check step runs each refuted test alone in each test target, and c
         const recovered = await check();
         assert.equal(recovered.exitCode, 125, recovered.output);
         assert.match(recovered.output, /^UNREAD {5}--test spots run of in_spots: "not a record"$/m);
-        assert.match(recovered.output, /^NOT REFUTED in_spots: Verus rejects it inside the test, but the output of its --test spots run held records that can't be read/m);
+        assert.match(recovered.output, /^NOT REFUTED in_spots: Verus rejects it inside the test, but the output of its --test spots run couldn't be read whole/m);
         await elsewhere(spots({ functions: ["spots::vérifier"] }), stopped, /--test spots: the pinned Verus stops with no results when asked for a VIR log of this run \(its log can't print some names, such as a non-ASCII identifier\)/);
         await rm(join(dir, "tests"), { recursive: true });
         // A name on two refuted tests enables both at once, so Verus's error can't be told to be either's: refused, and

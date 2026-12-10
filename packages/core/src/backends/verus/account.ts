@@ -1841,8 +1841,8 @@ export async function refuteRuns(crate: string, entry: CargoPackage, items: read
       continue;
     }
     const reported: string[] = [];
-    /** The runs whose output held records that can't be read: with one, no outcome of the test's runs is taken as whole. */
-    const unreadRuns: string[] = [];
+    /** The runs whose output wasn't read whole (a record that can't be read, or cut short): with one, no outcome of the test's runs is taken as whole. */
+    const partialRuns: string[] = [];
     let found: RefuteVerdict["verdict"] | undefined;
     for (const { target, crate: crateName, flags, shared } of targets) {
       const dir = targetDir === undefined ? [] : ["--target-dir", targetDir];
@@ -1863,10 +1863,12 @@ export async function refuteRuns(crate: string, entry: CargoPackage, items: read
           await rm(logs, { recursive: true, force: true });
         }
       };
-      // Each record a run's output holds that the reader can't read is a line of its own, never dropped or folded.
+      // Each record a run's output holds that the reader can't read is a line of its own, never dropped or folded, and
+      // so is an output the runner cut short; either way the run wasn't read whole.
       const unread = (run: RefuteRun) => {
         for (const entry of run.read.unread) problems.push(`UNREAD     ${flags.join(" ")} run of ${name}: ${entry}`);
-        if (run.read.unread.length) unreadRuns.push(flags.join(" "));
+        if (run.truncated) problems.push(`INCOMPLETE ${flags.join(" ")} run of ${name}: its output was more than the runner keeps, so it wasn't read whole`);
+        if (run.read.unread.length || run.truncated) partialRuns.push(flags.join(" "));
       };
       let ran = await logged();
       unread(ran);
@@ -1887,9 +1889,9 @@ export async function refuteRuns(crate: string, entry: CargoPackage, items: read
       if (found === undefined || verdictOrder.indexOf(verdict.verdict) > verdictOrder.indexOf(found)) found = verdict.verdict;
     }
     // A rejection in one target doesn't make up for a run whose output couldn't be read whole: the test isn't refuted,
-    // as its UNREAD lines already fail the account.
-    if (found === "rejected" && unreadRuns.length) {
-      problems.push(`NOT REFUTED ${name}: Verus rejects it inside the test, but the output of its ${unreadRuns.join(", ")} run held records that can't be read (each an UNREAD line above), so its runs weren't read whole`);
+    // as its UNREAD and INCOMPLETE lines already fail the account.
+    if (found === "rejected" && partialRuns.length) {
+      problems.push(`NOT REFUTED ${name}: Verus rejects it inside the test, but the output of its ${partialRuns.join(", ")} run couldn't be read whole (an UNREAD or INCOMPLETE line above), so its runs weren't read whole`);
       found = "unattributed";
     } else if (found === "rejected") lines.push(`refuted    ${name}  (Verus rejects it, as it must)`);
     else problems.push(`NOT REFUTED ${name}: with --cfg pdd_refute="${name}" Verus rejects it inside the test in no test target (${reported.join("; ") || "the package has none"}), so the contract allows the answer this test was written to rule out, or its failure can't be told to be the test's`);

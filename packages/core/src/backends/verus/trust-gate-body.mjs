@@ -4766,8 +4766,8 @@ async function refuteRuns(crate, entry, items, run, workspace, targetDir) {
             continue;
         }
         const reported = [];
-        /** The runs whose output held records that can't be read: with one, no outcome of the test's runs is taken as whole. */
-        const unreadRuns = [];
+        /** The runs whose output wasn't read whole (a record that can't be read, or cut short): with one, no outcome of the test's runs is taken as whole. */
+        const partialRuns = [];
         let found;
         for (const { target, crate: crateName, flags, shared } of targets) {
             const dir = targetDir === undefined ? [] : ["--target-dir", targetDir];
@@ -4790,12 +4790,15 @@ async function refuteRuns(crate, entry, items, run, workspace, targetDir) {
                     await rm(logs, { recursive: true, force: true });
                 }
             };
-            // Each record a run's output holds that the reader can't read is a line of its own, never dropped or folded.
+            // Each record a run's output holds that the reader can't read is a line of its own, never dropped or folded, and
+            // so is an output the runner cut short; either way the run wasn't read whole.
             const unread = (run) => {
                 for (const entry of run.read.unread)
                     problems.push(`UNREAD     ${flags.join(" ")} run of ${name}: ${entry}`);
-                if (run.read.unread.length)
-                    unreadRuns.push(flags.join(" "));
+                if (run.truncated)
+                    problems.push(`INCOMPLETE ${flags.join(" ")} run of ${name}: its output was more than the runner keeps, so it wasn't read whole`);
+                if (run.read.unread.length || run.truncated)
+                    partialRuns.push(flags.join(" "));
             };
             let ran = await logged();
             unread(ran);
@@ -4817,9 +4820,9 @@ async function refuteRuns(crate, entry, items, run, workspace, targetDir) {
                 found = verdict.verdict;
         }
         // A rejection in one target doesn't make up for a run whose output couldn't be read whole: the test isn't refuted,
-        // as its UNREAD lines already fail the account.
-        if (found === "rejected" && unreadRuns.length) {
-            problems.push(`NOT REFUTED ${name}: Verus rejects it inside the test, but the output of its ${unreadRuns.join(", ")} run held records that can't be read (each an UNREAD line above), so its runs weren't read whole`);
+        // as its UNREAD and INCOMPLETE lines already fail the account.
+        if (found === "rejected" && partialRuns.length) {
+            problems.push(`NOT REFUTED ${name}: Verus rejects it inside the test, but the output of its ${partialRuns.join(", ")} run couldn't be read whole (an UNREAD or INCOMPLETE line above), so its runs weren't read whole`);
             found = "unattributed";
         }
         else if (found === "rejected")
