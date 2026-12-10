@@ -97,3 +97,8 @@ lean_lib PlanVerdictRules where
 lean_lib LedgerRules where
   srcDir := "src/backends/trust-kit"
   roots := #[`«ledger-rules.types», `«ledger-rules.def», `«ledger-rules.proof», `«ledger-rules.test.types», `«ledger-rules.test.def», `«ledger-rules.test.proof»]
+
+-- src/backends/lemmascript/import-rules.ts and its tests
+lean_lib ImportRules where
+  srcDir := "src/backends/lemmascript"
+  roots := #[`«import-rules.types», `«import-rules.def», `«import-rules.spec», `«import-rules.proof», `«import-rules.test.types», `«import-rules.test.spec», `«import-rules.test.def», `«import-rules.test.proof»]
