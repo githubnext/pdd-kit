@@ -187,3 +187,16 @@ test("each difference names its kind, the archive it is in, its entry, and a nat
     { what: "onlyIn", side: 1, name: "extra.md", ...none },
   ]);
 });
+
+test("a changed entry, a link under a native module's name and a module both archives hold are each named exactly", () => {
+  const gnu = "packages/natives/pdd-kit-natives.linux-x64-gnu.node";
+  const musl = "packages/natives/pdd-kit-natives.linux-x64-musl.node";
+  const a: ArchiveEntry[] = [{ name: "x", kind: "changed", mode: 0, content: "" }, { name: gnu, kind: "file", mode: 493, content: "11" }];
+  const b: ArchiveEntry[] = [{ name: gnu, kind: "file", mode: 493, content: "22" }, { name: musl, kind: "link", mode: 0, content: "11" }];
+  assert.deepEqual(archiveDifferences(a, b), [
+    { what: "changed", side: 0, name: "x", other: "", count: 0 },
+    { what: "moduleNotFile", side: 1, name: musl, other: "", count: 0 },
+    { what: "sameModule", side: 0, name: gnu, other: "", count: 0 },
+    { what: "onlyIn", side: 0, name: "x", other: "", count: 0 },
+  ]);
+});
