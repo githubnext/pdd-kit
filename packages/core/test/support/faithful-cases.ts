@@ -224,6 +224,8 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             [lines("export function f(xs: number[], i: number): number {", "  const k = i;", "  //@ requires 0 <= k && k < xs.length", "  return xs[k]!;", "}"), "element-read"],
             // A requires written inside a template is text, not a clause.
             [lines("export function f(xs: number[], i: number): number {", "  const note = `", "//@ requires 0 <= i && i < xs.length", "`;", "  return note.length + xs[i]!;", "}"), "element-read"],
+            // A record's field named length is a number like any other: it may be negative, so it bounds no index.
+            [lines("export interface R {", "  length: number;", "}", "export function f(xs: number[], r: R): number {", "  //@ requires r.length < xs.length", "  return xs[r.length]!;", "}"), "element-read"],
             // Lean's default of a string-literal union is its first member, which a comparison doesn't tell apart.
             [lines("type K = \"a\" | \"b\";", "export function f(ks: K[], i: number): boolean {", "  //@ type i nat", "  return ks[i] === \"a\";", "}"), "element-read"],
         ],
