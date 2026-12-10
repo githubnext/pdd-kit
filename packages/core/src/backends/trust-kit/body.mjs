@@ -1704,17 +1704,25 @@ function leanMessages(stdout, path) {
     }
     return { messages, elsewhere, malformed };
 }
-/** A `.proof.lean`'s lines, its imports left out, as the lines it declares itself, without its `prove_correct` blocks, and each block's tactic script. */
+/**
+ * A `.proof.lean`'s lines, its imports left out, as the lines it declares itself, without its `prove_correct` blocks, and each block's tactic script.
+ * A `set_option linter.… in` line just before a block, such as one that turns a linter off for that proof alone, belongs to the block: a linter
+ * never changes what a proof proves. Any other `set_option … in` line stays with the file's own declarations, as before, since it may change what Lean proves.
+ */
 function proofParts(lines) {
     const helpers = [];
     const scripts = [];
     for (let at = 0; at < lines.length;) {
-        const head = /^prove_correct\s+(\S+)\s+by\b[ \t]*(.*)$/.exec(lines[at]);
+        let start = at;
+        while (start < lines.length && /^set_option\s+linter\.\S+\s+(?:true|false)\s+in\s*$/.test(lines[start]))
+            start++;
+        const head = /^prove_correct\s+(\S+)\s+by\b[ \t]*(.*)$/.exec(lines[start] ?? "");
         if (head === null) {
             helpers.push(lines[at]);
             at++;
             continue;
         }
+        at = start;
         const script = head[2].trim() === "" ? [] : [head[2]];
         for (at++; at < lines.length && (lines[at].trim() === "" || /^\s/.test(lines[at])); at++)
             script.push(lines[at]);

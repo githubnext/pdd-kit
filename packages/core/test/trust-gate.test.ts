@@ -1050,6 +1050,13 @@ test("LemmaScript: each refuted SPOT is proved with its //@ skip off, in a scrat
   assert.equal((await gate()).ok, true);
   assert.match(fakeRead.get([...fakeRead.keys()].filter(path => path.endsWith(".check.lean")).at(-1)!)!, /^theorem dots : True := trivial$/m, "a module named .. is lsc's ...proof.lean in the test's folder, never a file above it");
   await writeFile(join(root, "src/clamp.test.ts"), spots);
+  await writeFile(join(root, "src/clampspots.proof.lean"), "import «clampspots.def»\n\nset_option velvet.semantics.termination \"total\"\n\ntheorem helper : True := trivial\n\nset_option maxRecDepth 1000 in\nset_option linter.unusedTactic false in\nset_option linter.unreachableTactic false in\nprove_correct inside by\n  velvet_vcgen [inside]\n  simp only [Pure.inside]\n  exact clamp_spec 5 0 10\n");
+  assert.equal((await gate()).ok, true);
+  const scoped = fakeRead.get([...fakeRead.keys()].filter(path => path.endsWith(".check.lean")).at(-1)!)!;
+  assert.doesNotMatch(scoped, /^set_option linter\.\w+ false in$/m, "the set_option linter.… in lines before a SPOT's prove_correct go with its block, never into the check with nothing after them");
+  assert.match(scoped, /^set_option maxRecDepth 1000 in$/m, "an option that can change what Lean proves is never dropped");
+  assert.match(scoped, /^ {8}simp only \[Pure\.refuted\]\n {8}exact clamp_spec 5 0 10$/m, "and that SPOT's script is still an attempt");
+  assert.match(scoped, /^theorem helper : True := trivial$/m, "a declaration of the file's own still comes along");
   assert.equal(await readFile(join(root, "src/clamp.def.lean"), "utf8"), "", "a file lsc says it wrote that isn't the scratch copy's stays");
   assert.deepEqual(await scratchLeft(), [], "whatever went wrong, the scratch files are gone");
 });
