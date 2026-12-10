@@ -1,6 +1,8 @@
 # @githubnext/pdd-kit-natives
 
-This package is the native module behind `ast_grep`. It is a Rust [napi-rs](https://napi.rs) addon that runs [ast-grep](https://ast-grep.github.io) over 62 tree-sitter grammars. napi-rs builds Rust code into a module that Node.js loads. It also writes the crate files that `pdd-kit tool verus scaffold` makes or edits. It reaches each file one folder at a time through folder handles, with [cap-std](https://github.com/bytecodealliance/cap-std), and never through a symbolic link (`src/contained.rs`). Before it makes or opens any part of a path below the folder it already holds, it checks that each part is one name in a folder, under the rules of the system it runs on, with the check that Verus proves in `kernel/src/contained.rs`.
+This package is the native module behind `ast_grep`. It is a Rust [napi-rs](https://napi.rs) addon that runs [ast-grep](https://ast-grep.github.io) over 62 tree-sitter grammars. napi-rs builds Rust code into a module that Node.js loads. It also writes the crate files that `pdd-kit tool verus scaffold` makes or edits.
+
+It reaches each file one folder at a time through folder handles, with [cap-std](https://github.com/bytecodealliance/cap-std), and never through a symbolic link (`src/contained.rs`). Before it makes or opens any path part below its held folder, it checks that each part is one valid name. Verus proves that operating-system name check in `kernel/src/contained.rs`.
 
 This page is for contributors who build or change the module. To search code, see [Structural source search](../core/docs/ast-grep.md).
 
@@ -61,7 +63,7 @@ The loader checks that a platform package carries this package's version. `scrip
 `binding.mjs` wraps the loader for the rest of PDD Kit:
 
 - `loadNativeBinding()` returns the module. When no module loads, it throws the error that names the fix.
-- `ensureNativeModule()` is what `npm run ensure` runs. It loads the module in a child process, and builds it only when no module loads. In a release, which has no Rust sources, it never builds. It prints the platform, the loader's error and what to do.
+- `ensureNativeModule()` is what `npm run ensure` runs. It loads the module in a child process, and builds it only when no module loads. In a release, which has no Rust sources, it never builds. It prints the platform, the error codes of loading the module's two places, and what to do. It never prints the loader's own text, which can name private paths.
 - `nativeModuleProblem()` returns that message, or nothing when the module loads. `pdd-kit setup` prints it as its last line.
 
 </details>
