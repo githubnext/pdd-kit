@@ -121,8 +121,8 @@ export class Secret {
 
   sameAs(other) {
     if (typeof other !== "object" || other === null || !(#value in other)) return false;
-    // UTF-16 code units, as JavaScript compares text, so lone surrogates stay apart; both padded to one length, so the
-    // time taken says nothing of where they differ or how long either is.
+    // UTF-16 code units, as JavaScript compares text, so lone surrogates stay apart. Both are padded to the longer one's
+    // length, so the time taken says nothing of where they differ; it grows with that length alone.
     const mine = Buffer.from(this.#value, "utf16le");
     const theirs = Buffer.from(other.#value, "utf16le");
     const length = Math.max(mine.length, theirs.length);
