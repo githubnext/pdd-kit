@@ -498,9 +498,6 @@ pub fn pulse_pragma_lines(source: &str) -> (r: Vec<usize>)
             assert(line == src.subrange(start as int, line_end(src, start as int)));
             assert forall|i: int| 0 <= i < end && pragma_line_at(src, i) implies found@.contains(i as usize) by {
                 if i >= start {
-                    if i > start {
-                        assert(src[i - 1] != 0x0a);
-                    }
                     assert(i == start);
                     assert(found@[found@.len() - 1] == start);
                 } else {

@@ -156,6 +156,39 @@ fn refute_extension_starts_after_the_first_dot() {
     runtime_assert(matches!(r, Some(2)));
 }
 
+/// pdd_spot: a..b has the extension b, after the second dot.
+#[test]
+fn spot_extension_starts_after_the_last_of_two_dots() {
+    proof {
+        broadcast use is_ascii_spec_bytes;
+        reveal_strlit("a..b");
+        assert("a..b"@ =~= seq!['a', '.', '.', 'b']);
+        assert(is_ascii("a..b"));
+        assert("a..b".spec_bytes() =~= seq![0x61u8, 0x2eu8, 0x2eu8, 0x62u8]);
+        assert("a..b".spec_bytes()[1] == 0x2eu8);
+        assert("a..b".spec_bytes()[2] == 0x2eu8);
+    }
+    let r = extension_start("a..b");
+    runtime_assert(matches!(r, Some(3)));
+}
+
+/// pdd_refute: a..b's extension isn't .b.
+#[cfg(pdd_refute = "extension_starts_at_the_last_of_two_dots")]
+#[test]
+fn refute_extension_starts_at_the_last_of_two_dots() {
+    proof {
+        broadcast use is_ascii_spec_bytes;
+        reveal_strlit("a..b");
+        assert("a..b"@ =~= seq!['a', '.', '.', 'b']);
+        assert(is_ascii("a..b"));
+        assert("a..b".spec_bytes() =~= seq![0x61u8, 0x2eu8, 0x2eu8, 0x62u8]);
+        assert("a..b".spec_bytes()[1] == 0x2eu8);
+        assert("a..b".spec_bytes()[2] == 0x2eu8);
+    }
+    let r = extension_start("a..b");
+    runtime_assert(matches!(r, Some(2)));
+}
+
 /// pdd_spot: .bashrc, whose one dot starts it, has no extension.
 #[test]
 fn spot_leading_dot_alone_gives_no_extension() {
