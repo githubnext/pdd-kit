@@ -7,8 +7,8 @@
  * The folder is behind a link because macOS's /var is a link to /private/var: a path a test makes there and the real
  * path a tool reports for it must compare as the same, on every machine, not only on a Mac.
  */
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 
 const windows = process.platform === "win32";
@@ -16,7 +16,13 @@ const windows = process.platform === "win32";
 // A test file's process inherits the folder its runner made here: its own goes beside that one, not inside, so a path
 // doesn't grow at each level.
 const inherited = tmpdir();
-const parent = basename(inherited) === "link" && basename(dirname(inherited)).startsWith("pdd-kit-tmp-") ? dirname(dirname(inherited)) : inherited;
+const runner = basename(inherited) === "link" && basename(dirname(inherited)).startsWith("pdd-kit-tmp-") ? dirname(dirname(inherited)) : inherited;
+/** Whether `folder`, or a folder above it, holds a git checkout's `.git`. */
+const inCheckout = (folder: string): boolean => existsSync(join(folder, ".git")) || (dirname(folder) !== folder && inCheckout(dirname(folder)));
+// A runner can keep its temporary folder inside a git checkout, as an agent's worktree does. A folder made there is the
+// checkout's, reached through this process's link, and pdd-kit reads a project in it as the checkout's: the folder goes
+// in the system's own temporary folder then, so no test's outcome hangs on where its runner keeps its own.
+const parent = inCheckout(runner) ? (windows ? join(process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"), "Temp") : "/tmp") : runner;
 const own = mkdtempSync(join(parent, "pdd-kit-tmp-"));
 const linked = join(own, "link");
 mkdirSync(join(own, "real"));

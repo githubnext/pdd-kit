@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -24,6 +24,20 @@ test("a test file's process gets a temporary folder of its own behind a link, be
   assert.ok(!child.startsWith(folder), `${child} is beside ${folder}, not inside it`);
   assert.equal(child.length, folder.length, "a path doesn't grow at each level");
   assert.deepEqual([folder, child, ...made].filter(path => existsSync(path)), [], "each process removed its folders when it exited");
+});
+
+// A runner's temporary folder can sit inside a git checkout, as one an agent keeps in its worktree does. A folder made
+// there belongs to the checkout, reached through this process's link, so pdd-kit reads a project in it as the checkout's
+// and refuses the link: a test's outcome would hang on where the runner keeps its temporary folder.
+test("a test file's process makes its temporary folder outside any git checkout, wherever its runner keeps its own", () => {
+  const checkout = temporary("pdd-kit-checkout-");
+  mkdirSync(join(checkout, ".git"));
+  const runner = join(checkout, "scratch");
+  mkdirSync(runner);
+  const env = { ...process.env, TMPDIR: runner, TEMP: runner, TMP: runner };
+  const folder = execFileSync(process.execPath, ["--import", hermetic, "-p", "require('node:os').tmpdir()"], { env, encoding: "utf8" }).trim();
+  assert.ok(!folder.startsWith(checkout), `${folder} is outside the checkout ${checkout}`);
+  for (let at = folder; dirname(at) !== at; at = dirname(at)) assert.ok(!existsSync(join(at, ".git")), `no checkout holds ${folder}: ${at} has a .git`);
 });
 
 test("temporary() makes a new, empty folder for each call in the same place, whatever its prefix, and refuses a prefix that is a path", () => {
