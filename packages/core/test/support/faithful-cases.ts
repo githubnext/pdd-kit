@@ -297,6 +297,8 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             lines("export function f(xs: number[]): number {", "  let s = 0;", "  let i = 0;", "  while (i < xs.length) {", "    //@ decreases xs.length - i", "    if (xs[i]! > 5) {", "      i = i + 2;", "    } else {", "      s = s + xs[i]!;", "      i = i + 1;", "    }", "  }", "  return s;", "}"),
             // A let that only shrinks from a length minus one stays below that length.
             lines("export function f(xs: number[]): number {", "  if (xs.length === 0) return 0;", "  let s = 0;", "  let j = xs.length - 1;", "  while (j > 0) {", "    //@ decreases j", "    s = s + xs[j]!;", "    j = j - 1;", "  }", "  return s;", "}"),
+            // A name a //@ type nat alias types is at least 0, as a Lean Nat is.
+            lines("//@ type nat", "type Offset = number;", "export function f(units: string[], at: Offset): number {", "  let end: Offset = at;", "  while (end < units.length && units[end] !== \"x\") {", "    //@ decreases units.length - end", "    end = end + 1;", "  }", "  return end;", "}"),
             // `if (b)` just after `b = E` knows what E says.
             lines("export function f(lines: string[], start: number): number {", "  //@ type start nat", "  let k = start;", "  let more = k < lines.length;", "  if (more) more = lines[k]! !== \"[\";", "  while (more) {", "    //@ decreases lines.length - k", "    k = k + 1;", "    more = k < lines.length;", "    if (more) more = lines[k]!.length > 0;", "  }", "  return k;", "}"),
             // A function that returns the element, whose ensures says it is a literal other than 0, \"\" and false: out of
@@ -342,6 +344,8 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             [lines("export function f(xs: number[], i: number): number {", "  //@ type i nat", "  let s = 0;", "  let at = i;", "  if (at < xs.length) {", "    let k = 0;", "    while (k < 3) {", "      //@ decreases 3 - k", "      if (k === 1) {", "        at = at + 5;", "      } else {", "        s = s + xs[at]!;", "      }", "      k = k + 1;", "    }", "  }", "  return s;", "}"), "element-read"],
             // A let that grows from a name is at least that name only while the name doesn't change.
             [lines("export function f(xs: number[], n: number): number {", "  let lo = n;", "  let b = lo;", "  lo = 0;", "  b = b + 1;", "  if (lo >= 0 && b < xs.length) return xs[b]!;", "  return 0;", "}"), "element-read"],
+            // An alias of number with no //@ type nat line types an integer.
+            [lines("type Offset = number;", "export function f(units: string[], at: Offset): string {", "  return at < units.length ? units[at]! : \"\";", "}"), "element-read"],
             // A let that may shrink isn't at least where it started.
             [lines("export function f(xs: number[], start: number): number {", "  //@ type start nat", "  let b = start;", "  b = b - 1;", "  if (b < xs.length) return xs[b]!;", "  return 0;", "}"), "element-read"],
             // `if (b)` knows what `b = E` says only just after it.
@@ -873,6 +877,9 @@ export const families: Record<string, Family> = {
             // A read returned as it is by a function whose ensures says it is a literal other than 0, "" and false.
             "function digits(): number[] {", "  return [7, 8, 9];", "}",
             "export function third(): number {", "  //@ ensures \\result === 9", "  return digits()[2]!;", "}",
+            // A name a //@ type nat alias types.
+            "//@ type nat", "type Offset = number;",
+            "export function lineEndAt(units: string[], at: Offset): number {", "  let end: Offset = at;", "  while (end < units.length && units[end] !== \"x\") {", "    //@ decreases units.length - end", "    end = end + 1;", "  }", "  return end;", "}",
             "type Entry = { name: string; size: number };",
             "function entries(): Entry[] {", "  return [{ name: \"a\", size: 1 }, { name: \"b\", size: 2 }];", "}",
             "export function secondName(): string {", "  //@ ensures \\result === \"b\"", "  return entries()[1]!.name;", "}",
@@ -888,6 +895,7 @@ export const families: Record<string, Family> = {
             ["startsWord", [["a", "b"], ["b"], 1]], ["startsWord", [["b", "b"], ["b"], 1]], ["startsWord", [["a"], [], 0]], ["startsWord", [["a", "b"], ["a", "b", "c"], 0]], ["startsWord", [["x", "a"], ["a"], 1]], ["startsWord", [["a", "b"], ["b"], 0]],
             ["firstFilled", [["", "", "a"], 0]], ["firstFilled", [["a"], 0]], ["firstFilled", [[], 0]], ["firstFilled", [["", ""], 1]], ["firstFilled", [["", "b"], 5]],
             ["third", []], ["secondName", []],
+            ["lineEndAt", [["a", "x"], 0]], ["lineEndAt", [["a", "b"], 1]], ["lineEndAt", [[], 0]], ["lineEndAt", [["x"], 0]], ["lineEndAt", [["a", "b", "x"], 2]], ["lineEndAt", [["a"], 3]],
         ] as Call[]),
     },
     "optionals": {

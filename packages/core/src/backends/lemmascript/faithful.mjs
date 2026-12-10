@@ -446,6 +446,9 @@ function factsAt(context, fn, node, query) {
     const match = /^(\S+)\s+nat\b/.exec(text);
     if (match) facts.push({ a: "0", b: `v:${match[1]}`, c: 0 });
   }
+  // A name a `//@ type nat` alias types is a Lean Nat too: a parameter as callers give it, and a binding whose every
+  // value the natural-number checks show is at least 0.
+  for (const name of aliasNames(context, fn)) facts.push({ a: "0", b: `v:${name}`, c: 0 });
   // Declarations: a const's value, a const array literal's length, and a let that only grows or only shrinks.
   const declarations = [];
   const walk = at => {
