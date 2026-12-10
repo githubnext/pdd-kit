@@ -27,6 +27,10 @@ SpotReturnedIsFinished == \A p \in Procs : pc[p] = "done" /\ alive[p] => folder 
 \* An install that gave the lock back, or stopped, holds nothing: not the lock, a descriptor of W or a job.
 SpotReleasedHoldsNothing == \A p \in Procs : pc[p] \in {"done", "stopped"} => ~holdsM[p] /\ ~ownW[p] /\ ~handle[p]
 
+\* Windows: a job is recorded only while an install holds the lock, or once one was killed or gave up, which leaves its
+\* job's record for the next install to find.
+SpotRecordOnlyWhileHeldOrLeft == recorded => \E q \in Procs : holdsM[q] \/ pc[q] = "stopped" \/ ~alive[q]
+
 \* An install holds the lock from the drain until it gives the lock back.
 SpotRunningHoldsLock == \A p \in Procs : alive[p] /\ pc[p] \in {"acquired", "run", "child", "drain", "publish", "release", "abandon"} => holdsM[p]
 

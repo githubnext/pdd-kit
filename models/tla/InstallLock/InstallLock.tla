@@ -191,10 +191,10 @@ Abandon(p) ==
   /\ CloseHandle(p)
   /\ UNCHANGED <<alive, recorded, folder, ran>>
 
-\* The install's process is killed at any step: the system gives its lock and its own descriptor of W back, and on
-\* Windows closes its handle of the job.
+\* The install's process is killed at any step, also once it returned or stopped: the system gives its lock and its own
+\* descriptor of W back, and on Windows closes its handle of the job.
 Crash(p) ==
-  /\ alive[p] /\ pc[p] \notin {"done", "stopped"}
+  /\ alive[p]
   /\ alive' = [alive EXCEPT ![p] = FALSE]
   /\ holdsM' = [holdsM EXCEPT ![p] = FALSE]
   /\ ownW' = [ownW EXCEPT ![p] = FALSE]
