@@ -11,21 +11,38 @@ import { realPathAsStored } from "../workflows/lib/repository-paths.ts";
  * the outer repository's link, which the walk down then refuses. With none, there is no top.
  */
 export async function repositoryTop(path: string): Promise<string | undefined> {
-  let top: string | undefined;
-  let linked: string | undefined;
+  return (await repositoryTopFound(path))?.path;
+}
+
+/** A folder as found, and which folder it was then: its device and file number, `device:number`, following a link at it. */
+export type FoundFolder = { path: string; identity: string };
+
+/** The identity of the folder at `path` as found now, following a link at it, as binding it does. */
+export async function identityOf(path: string): Promise<string> {
+  const found = await stat(path, { bigint: true });
+  return `${found.dev}:${found.ino}`;
+}
+
+/**
+ * {@link repositoryTop}, with which folder each candidate was when the walk took it, read at that moment: binding the top
+ * later can then check that it binds that folder and not one put at its path since.
+ */
+export async function repositoryTopFound(path: string): Promise<FoundFolder | undefined> {
+  let top: FoundFolder | undefined;
+  let linked: FoundFolder | undefined;
   let linkAbove = false;
   for (let at = resolve(path); ; at = dirname(at)) {
-    const found = await lstat(at).catch(() => undefined);
+    const found = await lstat(at, { bigint: true }).catch(() => undefined);
     const link = found?.isSymbolicLink() === true;
     if (found !== undefined && await stat(join(at, ".git")).then(() => true, () => false)) {
-      if (top === undefined && !link) top = at;
+      if (top === undefined && !link) top = { path: at, identity: `${found.dev}:${found.ino}` };
       else if (top !== undefined && linkAbove) {
-        top = at;
+        top = { path: at, identity: link ? await identityOf(at) : `${found.dev}:${found.ino}` };
         linkAbove = false;
-      } else if (top === undefined) linked = at;
+      } else if (top === undefined) linked = { path: at, identity: await identityOf(at) };
     }
     // A link strictly above the top: the top's own link, the user's way into their checkout, isn't one.
-    if (link && top !== undefined && top !== at) linkAbove = true;
+    if (link && top !== undefined && top.path !== at) linkAbove = true;
     if (dirname(at) === at) return top ?? linked;
   }
 }

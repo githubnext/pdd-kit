@@ -3,7 +3,7 @@ import { dirname, relative, resolve, sep } from "node:path";
 
 import { BUILD_COMMAND, hasCrateSources, loadNativeBinding, nativesDirectory } from "@githubnext/pdd-kit-natives/binding";
 
-import { repositoryTop } from "./contained.ts";
+import { identityOf, repositoryTopFound, type FoundFolder } from "./contained.ts";
 
 /** Writes for the files pdd-kit makes, edits or removes in one folder the user named, and the lookups that decide them. */
 export type ContainedWrites = {
@@ -90,11 +90,11 @@ const isEntries = (value: unknown): value is { name: string; kind: (typeof entry
  * `folder`, or when it doesn't exist yet, the nearest folder above it that does. Only a missing folder moves the search
  * up: any other error, such as one that can't be read, is thrown as it is.
  */
-async function nearestExisting(folder: string): Promise<string> {
+async function nearestExisting(folder: string): Promise<FoundFolder> {
   for (let at = folder; ; at = dirname(at)) {
     try {
       await lstat(at);
-      return at;
+      return { path: at, identity: await identityOf(at) };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT" || dirname(at) === at) throw error;
     }
@@ -112,7 +112,7 @@ async function nearestExisting(folder: string): Promise<string> {
  * NativeModuleMissing}, before anything is written, when the native module doesn't load.
  */
 export async function containedWrites(start: string): Promise<ContainedWrites> {
-  return await bound(async () => await repositoryTop(start) ?? await nearestExisting(dirname(resolve(start))));
+  return await bound(async () => await repositoryTopFound(start) ?? await nearestExisting(dirname(resolve(start))));
 }
 
 /**
@@ -121,19 +121,25 @@ export async function containedWrites(start: string): Promise<ContainedWrites> {
  * this once. Rejects with {@link NativeModuleMissing} when the native module doesn't load.
  */
 export async function containedFolder(folder: string): Promise<ContainedWrites> {
-  return await bound(async () => await repositoryTop(folder) ?? resolve(folder));
+  return await bound(async () => await repositoryTopFound(folder) ?? { path: resolve(folder), identity: await identityOf(resolve(folder)) });
 }
 
 /** The handles below the folder `top` gives, bound once. */
-async function bound(top: () => Promise<string>): Promise<ContainedWrites> {
+async function bound(top: () => Promise<FoundFolder>): Promise<ContainedWrites> {
   let native: Awaited<ReturnType<typeof loadNativeBinding>>;
   try {
     native = await loadNativeBinding();
   } catch (error) {
     throw new NativeModuleMissing((error as Error).message);
   }
-  const from = await top();
+  const { path: from, identity } = await top();
   const folder = await native.containedOpen(from);
+  // The folder is bound by its path, after a wait for a thread: it must still be the folder that was found there, or a
+  // folder put at the path since would be the one every write walks from.
+  if (native.containedIdentity(folder) !== identity) {
+    native.containedClose(folder);
+    throw new Error(`${from} changed between finding it and binding it, so nothing was read or written below it.`);
+  }
   const parts = (path: string) => relative(from, resolve(path)).split(sep).filter(Boolean);
   return {
     writeNew: async (path, text) => native.containedWriteNew(folder, parts(path), text),
