@@ -5,7 +5,6 @@ import { isAbsolute, relative, resolve, sep, win32 } from "node:path";
 import { Type, type Static, type TSchema } from "typebox";
 import { Check, Errors } from "typebox/value";
 
-import { containedWrites, type ContainedWrites } from "../../backends/contained-writes.ts";
 import { leavesFolder } from "../../leaves-folder.ts";
 import { mutantLanguage, mutantsOf } from "./mutants.ts";
 import { pathFrom, shownPath } from "./repository-paths.ts";
@@ -289,11 +288,21 @@ export interface SpecQualityJudgement {
     summary: string[];
 }
 
+/**
+ * Binds the folder a file is reached from, the repository of `start` or else the folder it sits in, and reads the
+ * regular files below it through folder handles: undefined for a file that isn't there, and an error for a link on the
+ * way, anything but a regular file, or text that isn't UTF-8. The backends hand the gate `containedWrites`; it is the
+ * only way the gate reads a report's files.
+ */
+export type ContainedFiles = (start: string) => Promise<{ read(path: string): Promise<string | undefined>; close(): void }>;
+
 export interface JudgeInput {
     /** plan: a verifier judges the plan's spec; prove: an adversary judges the finished proof. */
     phase: "plan" | "prove";
     /** The worktree the files are in: every report must be about this project's current files. */
     cwd: string;
+    /** How the gate reads the files a report names. */
+    contained: ContainedFiles;
     units: readonly GatedUnit[];
     reports: readonly UnitRuns[];
     /** The plan's spec files: a spec run must mutate only these, a model run none of them, and a code run's check reads them. Empty skips those checks. */
@@ -359,16 +368,16 @@ export async function readReport(path: string): Promise<{ mutation: MutationRepo
  * names twice, mutated and as an input, is read once and both records are compared with that one text. The texts read
  * come back with the problems, so the gate reads those files no more.
  */
-async function stale(cwd: string, files: readonly { path: string; sha256: string }[], outside: ReadonlySet<string>): Promise<{ changed: string[]; read: Map<string, string> }> {
+async function stale(contained: ContainedFiles, cwd: string, files: readonly { path: string; sha256: string }[], outside: ReadonlySet<string>): Promise<{ changed: string[]; read: Map<string, string> }> {
     const changed: string[] = [];
     const read = new Map<string, string>();
-    const folders: ContainedWrites[] = [];
+    const folders: Awaited<ReturnType<ContainedFiles>>[] = [];
     const bind = async (start: string) => {
-        const folder = await containedWrites(start);
+        const folder = await contained(start);
         folders.push(folder);
         return folder;
     };
-    let project: Promise<ContainedWrites> | undefined;
+    let project: ReturnType<ContainedFiles> | undefined;
     const once = new Map<string, Promise<string | Error | undefined>>();
     try {
         for (const file of files) {
@@ -482,7 +491,7 @@ export async function judgeSpecQuality(input: JudgeInput): Promise<SpecQualityJu
             let counted = 0;
             for (const { report, path, claims } of ofKind) {
                 reports.push(path);
-                const { changed, read } = await stale(input.cwd, [...report.files, ...report.inputs], planned);
+                const { changed, read } = await stale(input.contained, input.cwd, [...report.files, ...report.inputs], planned);
                 // A report counts only whole: none of a stale report's files is read again, by any name.
                 if (changed.length) {
                     problems.push(`${unit.name}: the ${kind} mutation report ${path} is stale: ${changed.join("; ")}.`);
@@ -585,7 +594,7 @@ export async function judgeSpecQuality(input: JudgeInput): Promise<SpecQualityJu
                     const unhashed = (unit.files ?? []).filter(file => !hashedPaths.has(inProject(input.cwd, file)));
                     if (unhashed.length) problems.push(`${unit.name}: the differential report ${run.report} doesn't hash ${unhashed.join(", ")}, the unit's real code, so an edit to it would go unseen; name it in the manifest's files.`);
                 }
-                const { changed } = await stale(input.cwd, [report.manifest, ...report.files], planned);
+                const { changed } = await stale(input.contained, input.cwd, [report.manifest, ...report.files], planned);
                 if (changed.length) problems.push(`${unit.name}: the differential report ${run.report} is stale: ${changed.join("; ")}.`);
                 const minimum = report.mode === "replay" ? thresholds.replayCases : thresholds.differentialCases;
                 if (report.errors.length) problems.push(`${unit.name}: the differential run didn't finish cleanly: ${report.errors.slice(0, 3).join("; ")}.`);

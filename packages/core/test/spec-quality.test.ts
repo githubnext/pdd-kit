@@ -8,6 +8,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { test } from "node:test";
 
+import { containedWrites } from "../src/backends/contained-writes.ts";
 import type { Resolution } from "../src/backends/types.ts";
 import { verusRust } from "../src/backends/verus/release.ts";
 import { applyMutant, codeMask, mutantLanguage, mutantsOf, sampleMutants, sourceTokens } from "../src/workflows/lib/mutants.ts";
@@ -610,7 +611,7 @@ const cited: Evidence = { check: "mutation", unit: "Increment", claim: "ran", co
 
 async function judge(cwd: string, scratch: string, reports: UnitRuns[], patch: Partial<JudgeInput> = {}) {
     return await judgeSpecQuality({
-        phase: "plan", scratch, cwd, units: [{ name: "Increment", relation: "model", tests: 1 }], reports, specFiles: [qualityFiles.spec], ...patch,
+        phase: "plan", scratch, cwd, contained: containedWrites, units: [{ name: "Increment", relation: "model", tests: 1 }], reports, specFiles: [qualityFiles.spec], ...patch,
     });
 }
 
@@ -919,9 +920,9 @@ test("after a proof an in-place unit needs only code mutants, a trusted boundary
     const { cwd, scratch } = await project();
     const code = join(scratch, "code.json");
     await writeFile(code, JSON.stringify(await mutationReport(cwd, "code", [qualityFiles.model], { survived: 1 })));
-    const result = await judgeSpecQuality({ phase: "prove", cwd, units: [{ name: "Increment", relation: "in-place", tests: 0 }, { name: "Raw", relation: null, tests: 0 }], reports: [{ unit: "Increment", mutation: [{ report: code }], differential: [] }], specFiles: [qualityFiles.spec] });
+    const result = await judgeSpecQuality({ contained: containedWrites, phase: "prove", cwd, units: [{ name: "Increment", relation: "in-place", tests: 0 }, { name: "Raw", relation: null, tests: 0 }], reports: [{ unit: "Increment", mutation: [{ report: code }], differential: [] }], specFiles: [qualityFiles.spec] });
     assert.deepEqual(result.problems, []);
-    const unnamed = await judgeSpecQuality({ phase: "prove", cwd, units: [{ name: "Increment", relation: "in-place", tests: 0 }], reports: [{ unit: "Increment", mutation: [{ report: code }], differential: [] }], specFiles: [] });
+    const unnamed = await judgeSpecQuality({ contained: containedWrites, phase: "prove", cwd, units: [{ name: "Increment", relation: "in-place", tests: 0 }], reports: [{ unit: "Increment", mutation: [{ report: code }], differential: [] }], specFiles: [] });
     assert.deepEqual(unnamed.problems, [`Increment: the code mutation run ${code} is judged with no spec file named, so the gate can't tell when the spec its check reads changes; name the spec files (--spec).`], "a code run judged with no spec files named never passes");
     assert.match(result.gaps[0]!, /code mutant .* survived .*: nothing the run checked noticed it, so the spec doesn't pin that behavior\.$/);
     assert.deepEqual(result.summary, ["Increment: code mutants: 20 of 21 killed, 1 survived, score 95%"]);
@@ -931,16 +932,16 @@ test("after a proof an in-place unit needs only code mutants, a trusted boundary
     await writeFile(join(cwd, proof), "theorem increment_spec : IncrementSpec increment := by sorry\n");
     const proved = join(scratch, "code-proved.json");
     await writeFile(proved, JSON.stringify(await mutationReport(cwd, "code", [qualityFiles.model], { inputs: [qualityFiles.spec, proof] })));
-    const proving = { phase: "prove" as const, cwd, units: [{ name: "Increment", relation: "in-place" as const, tests: 0 }], reports: [{ unit: "Increment", mutation: [{ report: proved }], differential: [] }], specFiles: [qualityFiles.spec], proofFiles: [proof] };
+    const proving = { contained: containedWrites, phase: "prove" as const, cwd, units: [{ name: "Increment", relation: "in-place" as const, tests: 0 }], reports: [{ unit: "Increment", mutation: [{ report: proved }], differential: [] }], specFiles: [qualityFiles.spec], proofFiles: [proof] };
     assert.equal((await judgeSpecQuality(proving)).status, "pass");
     await writeFile(join(cwd, proof), "theorem increment_spec : IncrementSpec increment := by simp [increment]\n");
     assert.deepEqual((await judgeSpecQuality(proving)).problems, [`Increment: the code mutation report ${proved} is stale: ${proof} changed since the run.`], "editing the proof after a code mutation run makes its report stale");
     await writeFile(proved, JSON.stringify(await mutationReport(cwd, "code", [qualityFiles.model], { inputs: [qualityFiles.spec] })));
     assert.deepEqual((await judgeSpecQuality(proving)).problems, [`Increment: the code mutation run ${proved} doesn't name ${proof} with --input, though its check reads it.`]);
 
-    const lost = await judgeSpecQuality({ phase: "prove", cwd, units: [{ name: "Lost", relation: undefined, tests: 0 }], reports: [], specFiles: [] });
+    const lost = await judgeSpecQuality({ contained: containedWrites, phase: "prove", cwd, units: [{ name: "Lost", relation: undefined, tests: 0 }], reports: [], specFiles: [] });
     assert.deepEqual({ status: lost.status, problems: lost.problems }, { status: "fail", problems: ["Lost: no backend resolution names this unit, so the gate can't tell which runs it needs."] });
-    const nothing = await judgeSpecQuality({ phase: "plan", cwd, units: [], reports: [], specFiles: [] });
+    const nothing = await judgeSpecQuality({ contained: containedWrites, phase: "plan", cwd, units: [], reports: [], specFiles: [] });
     assert.deepEqual({ status: nothing.status, problems: nothing.problems }, { status: "fail", problems: ["No unit to judge: the gate passes only units whose runs it read."] });
 });
 
@@ -957,7 +958,7 @@ test("a proof in a folder whose name starts with `..` is named inside the projec
     report.inputs.push({ path: outside, sha256: createHash("sha256").update(await readFile(outside)).digest("hex") });
     const proved = join(scratch, "code-dots.json");
     await writeFile(proved, JSON.stringify(report));
-    const proving = { phase: "prove" as const, cwd, units: [{ name: "Increment", relation: "in-place" as const, tests: 0 }], reports: [{ unit: "Increment", mutation: [{ report: proved }], differential: [] }], specFiles: [qualityFiles.spec], proofFiles: [inside, named] };
+    const proving = { contained: containedWrites, phase: "prove" as const, cwd, units: [{ name: "Increment", relation: "in-place" as const, tests: 0 }], reports: [{ unit: "Increment", mutation: [{ report: proved }], differential: [] }], specFiles: [qualityFiles.spec], proofFiles: [inside, named] };
     assert.deepEqual((await judgeSpecQuality(proving)).problems, []);
     report.inputs = report.inputs.filter(file => file.path !== inside);
     await writeFile(proved, JSON.stringify(report));
@@ -1122,7 +1123,7 @@ test("after a proof a model run's check is the prove command too, so it must nam
     const differential = join(scratch, "differential.json");
     await writeFile(differential, JSON.stringify(await differentialReport(cwd)));
     const runs = [{ unit: "Increment", mutation: [{ report: model }], differential: [{ report: differential }] }];
-    const proving = { phase: "prove" as const, cwd, units: [{ name: "Increment", relation: "model" as const, tests: 1 }], reports: runs, specFiles: [qualityFiles.spec], proofFiles: [proof] };
+    const proving = { contained: containedWrites, phase: "prove" as const, cwd, units: [{ name: "Increment", relation: "model" as const, tests: 1 }], reports: runs, specFiles: [qualityFiles.spec], proofFiles: [proof] };
     await writeFile(model, JSON.stringify(await mutationReport(cwd, "model", [qualityFiles.model])));
     assert.deepEqual((await judgeSpecQuality(proving)).problems, [`Increment: the model mutation run ${model} doesn't name ${qualityFiles.spec}, ${proof} with --input, though its check reads them.`]);
     await writeFile(model, JSON.stringify(await mutationReport(cwd, "model", [qualityFiles.model], { inputs: [qualityFiles.manifest, qualityFiles.model, qualityFiles.spec, proof] })));

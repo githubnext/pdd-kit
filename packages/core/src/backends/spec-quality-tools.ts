@@ -16,6 +16,7 @@ import {
 } from "../workflows/lib/spec-quality.ts";
 import { pathFrom, realPathAsStored } from "../workflows/lib/repository-paths.ts";
 import { equivalenceReviewSchema, type EquivalenceReview } from "../workflows/lib/verdicts.ts";
+import { containedWrites } from "./contained-writes.ts";
 import { programOnPath } from "./path-program.ts";
 import { posixSh, shArgv } from "./sh.ts";
 import { UsageError, type ToolHelp } from "./tool-help.ts";
@@ -1259,7 +1260,7 @@ const gate = (relation: ArtifactRelation["kind"]): BackendGate => ({
         }
         const scratch = optionValue(args, "--scratch");
         const judgement = await judgeSpecQuality({
-            phase, cwd: root, units: [{ name: unit, relation: chosen as ArtifactRelation["kind"], tests, files: optionValues(args, "--source").map(file => pathFrom(root, resolve(root, file))) }], reports: [runs],
+            phase, cwd: root, contained: containedWrites, units: [{ name: unit, relation: chosen as ArtifactRelation["kind"], tests, files: optionValues(args, "--source").map(file => pathFrom(root, resolve(root, file))) }], reports: [runs],
             specFiles: optionValues(args, "--spec").map(file => pathFrom(root, resolve(root, file))),
             spotFiles: optionValues(args, "--spot").map(file => pathFrom(root, resolve(root, file))),
             proofFiles: optionValues(args, "--proof").map(file => pathFrom(root, resolve(root, file))), ...scratch === undefined ? {} : { scratch: resolve(root, scratch) }, reviews,
