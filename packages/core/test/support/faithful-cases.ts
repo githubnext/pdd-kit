@@ -782,6 +782,8 @@ export const clauseCases: Record<string, { admits: string[]; refuses: string[] }
             lines("export function f(xs: number[], idx: number[]): boolean {", "  //@ requires forall(k: nat, k < idx.length ==> 0 <= idx[k] && idx[k] < xs.length)", "  //@ ensures \\result <==> forall(k: nat, k < idx.length ==> xs[idx[k]] !== 3)", "  return idx.every(i => xs[i] !== 3);", "}"),
             lines("export function f(xs: number[]): number[] {", "  //@ ensures forall(k: nat, k < \\result.length ==> 0 <= \\result[k] && \\result[k] < xs.length)", "  //@ ensures forall(m: nat, m < \\result.length ==> xs[\\result[m]] === 3)", "  return xs.length > 0 && xs[0] === 3 ? [0] : [];", "}"),
             lines("export function f(xs: number[], idx: number[]): boolean {", "  //@ ensures \\result ==> forall(k: nat, k < idx.length ==> 0 <= idx[k] && idx[k] < xs.length)", "  //@ ensures \\result ==> forall(k: nat, k < idx.length ==> xs[idx[k]] > 0)", "  return idx.length === 0;", "}"),
+            // ... at a name of the clause the read's index doesn't name, where another fact ties the two.
+            lines("export function f(xs: number[], idx: number[]): boolean {", "  //@ requires forall(k: nat, k < idx.length ==> 0 <= idx[k] && idx[k] < xs.length)", "  //@ ensures \\result <==> forall(k: nat, forall(s: nat, k < idx.length && s === idx[k] ==> xs[s] > 0))", "  return true;", "}"),
         ],
         refuses: [
             // A record's field named length is a number like any other: it bounds no index, and may be negative.
@@ -892,6 +894,7 @@ export const clauseFamily = {
         "export function allPicked(xs: number[], idx: number[]): boolean {",
         "  //@ ensures \\result ==> forall(k: nat, k < idx.length ==> 0 <= idx[k] && idx[k] < xs.length)",
         "  //@ ensures \\result ==> forall(k: nat, k < idx.length ==> xs[idx[k]] > 0)",
+        "  //@ ensures \\result ==> forall(k: nat, k < idx.length ==> forall(s: nat, s < 10 ==> (s === idx[k] ==> xs[s] > 0)))",
         "  //@ type k nat",
         "  let ok = true;",
         "  for (let k = 0; k < idx.length; k++) {",
@@ -940,6 +943,7 @@ export const clauseFamily = {
         ...([[[1, 2], [0, 1]], [[1, 0], [1]], [[5], [0 - 1]], [[5], [3]], [[], []]] as [number[], number[]][]).flatMap(([xs, idx]) => [
             { fn: "allPicked", ensures: 1, args: [xs, idx], node: (r: unknown) => !r || idx.every(k => 0 <= k && k < xs.length) },
             { fn: "allPicked", ensures: 2, args: [xs, idx], node: (r: unknown) => !r || idx.every(k => xs[k]! > 0) },
+            { fn: "allPicked", ensures: 3, args: [xs, idx], node: (r: unknown) => !r || idx.every(k => k < 0 || k >= 10 || xs[k]! > 0) },
         ]),
         ...[[], ["a"], ["b", "a"], ["b", "c"], ["c", "b", "a"]].flatMap(xs => [
             { fn: "firstA", ensures: 1, args: [xs], node: (r: unknown) => { const spot = r as { at: number; ok: boolean }; return !spot.ok || (0 <= spot.at && spot.at < xs.length && xs[spot.at] === "a"); } },

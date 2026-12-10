@@ -1210,8 +1210,8 @@ function methodCall(context, call) {
 // (the left of `==>` or `&&`, a quantifier's bound), by the function's requires, and by the other clauses of its group
 // (the ensures together, a loop's invariants together), which the proof holds all at once. A path of fields and of
 // elements at linear indices (`backends[j].claims`) is a term, and its length one too. A clause of the group or a
-// requires of the form `forall(x, guard ==> body)`, or `outer ==> forall(x, guard ==> body)`, gives its body at each name
-// a read reads, where the guard and the outer guard hold of that name. A type that names a number type is read as that
+// requires of the form `forall(x, guard ==> body)`, or `outer ==> forall(x, guard ==> body)`, gives its body at each number
+// name of the clause a read is in, where the guard and the outer guard hold of that name. A type that names a number type is read as that
 // type, as lsc's `abbrev` does. `decreases` is a measure, read only while the loop runs, and isn't checked.
 
 /** An IR expression as `term + constant`, or nothing. */
@@ -1287,10 +1287,11 @@ function irFacts(e, truth) {
   return left && right ? comparisonFacts(left, right, e.op, truth) : [];
 }
 
-/** The names an IR expression reads that lsc types as numbers: the names a schema can be read at. */
+/** The names an IR expression reads or binds that lsc types as numbers: the names a schema can be read at. */
 function irNumberNames(e, names = new Set()) {
   if (!e || typeof e !== "object") return names;
   if (e.kind === "var" && ["nat", "int"].includes(e.ty?.kind)) names.add(e.name);
+  if ((e.kind === "forall" || e.kind === "exists") && ["nat", "int"].includes(e.varTy?.kind)) names.add(e.var);
   for (const [key, value] of Object.entries(e)) {
     if (key === "ty" || key === "varTy") continue;
     for (const child of Array.isArray(value) ? value : [value]) if (child && typeof child === "object") irNumberNames(child, names);
@@ -1359,15 +1360,15 @@ function clauseFacts(clause) {
 }
 
 /**
- * The facts the schemas among `facts` give at the names `e` reads: a schema's body, read at a name, where its guard holds
- * of that name, by the plain facts, and the name is a natural number when the schema's is.
+ * The facts the schemas among `facts` give at the number names of the clause `e` is read in: a schema's body, read at a
+ * name, where its guard holds of that name, by the plain facts, and the name is a natural number when the schema's is.
  */
-function instances(e, facts) {
+function instances(names, facts) {
   const plain = facts.filter(fact => !fact.schema);
   const schemas = facts.filter(fact => fact.schema);
   if (!schemas.length) return [];
   const found = [];
-  for (const name of irNumberNames(e)) {
+  for (const name of names) {
     for (const { schema } of schemas) {
       const inner = irGuard(irRename(schema.guard, schema.name, name));
       const guard = inner && (schema.outer ? [...irGuard(schema.outer), ...inner] : inner);
@@ -1697,9 +1698,10 @@ export function clauseProblems(info, subset, pin) {
   let intTrees = new WeakMap();
   const inClause = (clause, facts) => {
     const found = [];
+    const names = irNumberNames(clause);
     walkClause(clause, undefined, facts, (e, parent, facts) => {
-      // A read's index may be bounded by a schema of the group or the requires, read at the names the index reads.
-      const at = [...facts.filter(fact => !fact.schema), ...e.kind === "index" ? instances(e, facts) : []];
+      // A read's index may be bounded by a schema of the group or the requires, read at a number name of the clause.
+      const at = [...facts.filter(fact => !fact.schema), ...e.kind === "index" ? instances(names, facts) : []];
       for (const entry of entries) {
         const verdict = clauseRules[entry.id](e, parent, (a, b) => {
           const terms = [...new Set([a, b])].filter(term => term !== "0");
