@@ -148,6 +148,9 @@ export const describeTrustItems = (items: readonly TrustItem[]): string[] =>
 /** The line `trust --expect` ends with when Verus's trust account is exactly the list of trusted pieces. */
 export const trustMatches = (file: string) => `trust account: matches ${printedPath(file)}`;
 
+/** The line `trust --expect` ends with when Verus's trust account isn't the list of trusted pieces, or wasn't read. */
+export const trustDiffers = (file: string) => `trust account: DIFFERS from ${printedPath(file)}`;
+
 /**
  * Verus's account of what it trusts, compared with a trust list, as the earlier layout keeps one beside its crate: one
  * `<id> <path>` per line, such as `external_body app::io::read_input`, blank lines and `#` comments ignored, each path
@@ -187,6 +190,6 @@ export function compareTrust(items: readonly TrustItem[], expected: string, file
     else if (!item.ignored && !taken.get(`${item.id} ${item.path}`)) lines.push(`NOT LISTED ${key}  ${where}${listed.has(key) ? `  (the list names it ${listed.get(key)} time(s), and Verus keeps ${pieces.get(key)!.size} item(s) of this name apart: name it once for each)` : ""}`);
   }
   for (const [key, count] of left) if (count > 0) lines.push(`LISTED BUT NOT FOUND ${key}  (the list names it${listed.get(key)! > count ? ` ${listed.get(key)} time(s), more than the ${listed.get(key)! - count} item(s) of this name Verus has` : ", and Verus doesn't trust it under that name"})`);
-  lines.push(lines.length === 1 ? trustMatches(file) : `trust account: DIFFERS from ${printedPath(file)}`);
+  lines.push(lines.length === 1 ? trustMatches(file) : trustDiffers(file));
   return lines;
 }

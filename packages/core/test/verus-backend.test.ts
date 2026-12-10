@@ -1838,3 +1838,26 @@ test("the Verus account prints a source file whose name holds a control characte
     ]);
     assert.equal(trustMatches("trusted\u009b.txt"), "trust account: matches \"trusted\\u009b.txt\"");
 });
+
+test("an account that stops before it reads a VIR log prints the trust list it was given quoted, with the control in its name escaped", { skip: process.platform === "win32" ? "a name with a control character is a POSIX name" : false }, async t => {
+    const dir = temporary("pdd-kit-account-controls-");
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const crate = join(dir, "crate");
+    await mkdir(join(crate, "src"), { recursive: true });
+    await writeFile(join(crate, "Cargo.toml"), '[package]\nname = "probe"\nversion = "0.1.0"\n');
+    await writeFile(join(crate, "src", "lib.rs"), "");
+    // No verus anywhere the account looks: on PATH, in Cargo's home, or in pdd-kit's tools folder.
+    const saved = { PATH: process.env.PATH, CARGO_HOME: process.env.CARGO_HOME, PDD_KIT_TOOLS_HOME: process.env.PDD_KIT_TOOLS_HOME };
+    Object.assign(process.env, { PATH: ["/usr/bin", "/bin"].join(delimiter), CARGO_HOME: join(dir, "cargo-home"), PDD_KIT_TOOLS_HOME: join(dir, "tools") });
+    try {
+        const account = await trustAccount(crate, join(crate, "trusted\u001b[2J.txt"), spawnCommand, verusRelease);
+        assert.equal(account.matches, false);
+        assert.match(account.lines.at(-1)!, /^trust account: DIFFERS from "[^"]*trusted\\u001b\[2J\.txt"$/);
+        assert.doesNotMatch(account.lines.join("\n"), /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
+    } finally {
+        for (const [key, value] of Object.entries(saved)) {
+            if (value === undefined) Reflect.deleteProperty(process.env, key);
+            else Object.assign(process.env, { [key]: value });
+        }
+    }
+});
