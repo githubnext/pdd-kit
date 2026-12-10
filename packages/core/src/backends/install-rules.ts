@@ -313,7 +313,7 @@ export function spotFolders(): boolean[] {
   return answers;
 }
 
-// pdd_spot: a pin's names are portable, com10 included; a Windows device name in any case, with or without an extension, a trailing dot, a colon, a trailing space and a capital aren't.
+// pdd_spot: a pin's names are portable, com10 included; a Windows device name in either case, with or without an extension, a trailing dot, a colon, a trailing space and a capital aren't.
 //@ ensures \result.length === 17
 //@ ensures \result[0] === true
 //@ ensures \result[1] === false
@@ -333,7 +333,7 @@ export function spotFolders(): boolean[] {
 //@ ensures \result[15] === false
 //@ ensures \result[16] === true
 export function spotPortableNames(): boolean[] {
-  let answers = [isPortableName("verus"), isPortableName("NUL"), isPortableName("0.2026.11.29.f823b28"), isPortableName("nul.txt"), isPortableName("v4.34.0"), isPortableName("COM1"), isPortableName("pal-csharp"), isPortableName("1.2."), isPortableName("x+y_z"), isPortableName("a:b"), isPortableName("com10"), isPortableName("x "), isPortableName("lean4"), isPortableName("Widget"), isPortableName("tla2tools"), isPortableName("lpt9"), isPortableName("apalache")];
+  let answers = [isPortableName("verus"), isPortableName("prn"), isPortableName("0.2026.11.29.f823b28"), isPortableName("nul.txt"), isPortableName("v4.34.0"), isPortableName("COM1"), isPortableName("pal-csharp"), isPortableName("1.2."), isPortableName("x+y_z"), isPortableName("a:b"), isPortableName("com10"), isPortableName("x "), isPortableName("lean4"), isPortableName("Widget"), isPortableName("tla2tools"), isPortableName("lpt9"), isPortableName("apalache")];
   return answers;
 }
 

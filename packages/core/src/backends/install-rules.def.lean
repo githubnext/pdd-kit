@@ -223,7 +223,7 @@ method spotPortableNames  returns (res : Array Bool)
   ensures ensures_18: (res[16]! = true : Prop)
   do
     let _t18 ← isPortableName "verus"
-    let _t19 ← isPortableName "NUL"
+    let _t19 ← isPortableName "prn"
     let _t20 ← isPortableName "0.2026.11.29.f823b28"
     let _t21 ← isPortableName "nul.txt"
     let _t22 ← isPortableName "v4.34.0"
