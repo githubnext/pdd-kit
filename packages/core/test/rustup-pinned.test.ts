@@ -240,6 +240,33 @@ test("Verus's channel step puts the cargo beside a rustup on PATH without it, su
   }
 });
 
+test("Verus's channel step puts a cargo's folder on a CI job's PATH only as one entry: one whose name ends in a line break, holds one or holds a colon is refused", { skip: process.platform === "win32" && "links a rustup as Homebrew does" }, () => {
+  // GITHUB_PATH is read line by line and each line joins PATH, so a line break in the folder's name writes more than one
+  // line, a colon splits it in PATH, and a line break at its end, which a shell's $(…) drops, names another folder.
+  for (const name of ["bin\n", "b\nin", "b:in"]) {
+    const root = temporary("pdd-kit-rustup-entry-");
+    try {
+      const keg = join(root, "Cellar", name);
+      mkdirSync(keg, { recursive: true });
+      for (const program of ["rustup", "cargo"]) writeFileSync(join(keg, program), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+      // The folder the name would read as without its line break, with a cargo of its own.
+      mkdirSync(join(root, "Cellar", "bin"), { recursive: true });
+      writeFileSync(join(root, "Cellar", "bin", "cargo"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+      const linked = join(root, "bin");
+      mkdirSync(linked);
+      symlinkSync(join(keg, "rustup"), join(linked, "rustup"));
+      const githubPath = join(root, "github-path");
+      writeFileSync(githubPath, "");
+      const ran = spawnSync("/bin/sh", verus.setup.install[1]!.argv.slice(1), { encoding: "utf8", env: { PATH: linked, HOME: root, GITHUB_PATH: githubPath } });
+      assert.equal(ran.status, 1, `${JSON.stringify(name)}: ${ran.stderr}`);
+      assert.match(ran.stderr, /can't be one PATH entry: it isn't absolute, or its name holds a control character or a colon/, JSON.stringify(name));
+      assert.equal(readFileSync(githubPath, "utf8"), "", `${JSON.stringify(name)}: nothing goes on the job's PATH`);
+    } finally {
+      removeTestFolder(root);
+    }
+  }
+});
+
 test("every rustup install pdd-kit runs, prints or writes into CI is the pinned, checked rustup-init, never rustup's install script from sh.rustup.rs", () => {
   const commands = [...verus.setup.install, ...pulseC.setup.install, ...verus.ci.install.map(step => step.run), ...pulseC.ci.install.map(step => step.run), ...verusTool.install("")];
   const text = JSON.stringify(commands);
