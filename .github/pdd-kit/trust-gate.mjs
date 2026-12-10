@@ -2315,32 +2315,51 @@ async function leanModules(file) {
     return modules;
 }
 /**
- * Why each Lake package's build of the given files' modules failed, by package: Lean's audit reads a module's .olean as the
- * last build left it, never its source, so each package's modules are built first, with one `lake build` of them all,
- * and a build that fails, or that reports a declaration using sorry (Lake replays the warnings of modules it doesn't
- * rebuild), leaves its files unaudited. A package whose pinned Lean can't be found is left to the audit, which says so.
+ * Each file's proof, built, or the line refusing it. Lean's audit reads a module's .olean as the last build left it,
+ * never its source, so each file's Lake package and modules are found once, each package's modules are built with one
+ * `lake build` of them all, and a file's proof is credited only when that build exited 0 and reported no declaration
+ * that uses sorry (Lake replays the warnings of modules it doesn't rebuild). The audit then reads exactly those modules,
+ * in that package, with that Lean. The files are taken not to change while the gate runs.
  */
-async function unbuiltPackages(files, root, run, env) {
-    const modules = new Map();
+async function buildProofs(files, root, run, env, show) {
+    const proofs = new Map();
+    const packages = new Map();
     for (const file of files) {
         const pkg = await lakePackage(file, root);
-        if (pkg !== undefined)
-            modules.set(pkg, [...modules.get(pkg) ?? [], ...await leanModules(file)]);
-    }
-    const unbuilt = new Map();
-    for (const [pkg, names] of modules) {
-        const lean = names.length ? await pinnedLeanEnvironment(pkg, env) : undefined;
-        if (lean === undefined || "problem" in lean)
+        if (pkg === undefined) {
+            proofs.set(file, { problem: `PROBLEM    ${show(file)} has no Lake package (no lakefile beside its package.json), so Lean's audit can't read its proof` });
             continue;
-        const build = await run([lean.lake, "build", ...names.map(name => `+${name}`)], pkg, lean.env);
-        const output = `${build.stdout}\n${build.stderr}`;
-        const error = output.split("\n").find(line => /^error\b/.test(line.trim()));
-        if (build.code !== 0)
-            unbuilt.set(pkg, `exited ${build.code ?? "without starting"}: ${error === undefined ? tail(build) : shown(error.trim())}`);
-        else if (/declaration uses .?sorry/.test(output))
-            unbuilt.set(pkg, "reports a declaration that uses sorry");
+        }
+        if (!packages.has(pkg)) {
+            const lean = await pinnedLeanEnvironment(pkg, env);
+            packages.set(pkg, "problem" in lean ? { problem: lean.problem } : { lean, files: [] });
+        }
+        const plan = packages.get(pkg);
+        if ("problem" in plan)
+            proofs.set(file, { problem: `PROBLEM    Lean's audit of ${show(file)} didn't run: ${plan.problem}` });
+        else
+            plan.files.push({ file, modules: await leanModules(file) });
     }
-    return unbuilt;
+    for (const [pkg, plan] of packages) {
+        if ("problem" in plan)
+            continue;
+        const modules = [...new Set(plan.files.flatMap(entry => entry.modules))];
+        let why;
+        if (modules.length) {
+            const build = await run([plan.lean.lake, "build", ...modules.map(name => `+${name}`)], pkg, plan.lean.env);
+            const output = `${build.stdout}\n${build.stderr}`;
+            const error = output.split("\n").find(line => /^error\b/.test(line.trim()));
+            if (build.code !== 0)
+                why = `exited ${build.code ?? "without starting"}: ${error === undefined ? tail(build) : shown(error.trim())}`;
+            else if (/declaration uses .?sorry/.test(output))
+                why = "reports a declaration that uses sorry";
+        }
+        for (const { file, modules: built } of plan.files) {
+            proofs.set(file, why === undefined ? { pkg, lean: plan.lean, modules: built }
+                : { problem: `PROBLEM    Lean's audit of ${show(file)} didn't run: lake build of its Lake package's modules ${why}, and the audit would read the .olean files an earlier build left` });
+        }
+    }
+    return proofs;
 }
 /**
  * `work` on each of `items`, at most `jobs` at once (a whole number from 1; anything else is 1), with its results in the
@@ -2574,30 +2593,20 @@ async function lemmascriptTrust(options) {
     // declare the opaque functions its code file defines, so the two can't load into one environment. The builds come
     // first, one package at a time; then the files' runs go side by side, at most `jobs` at once, and their lines come out
     // in the files' order.
-    const unbuilt = await unbuiltPackages(files.filter(file => extracted.has(file)), root, run, env);
+    const proofs = await buildProofs(files.filter(file => extracted.has(file)), root, run, env, show);
     const accounts = await eachAtMost(files, options.jobs ?? 1, async (file) => {
         const account = { lines: [], problems: 0 };
         const failed = (line) => { account.problems++; account.lines.push(line); };
         const report = extracted.get(file);
-        if (report === undefined)
+        const proof = proofs.get(file);
+        if (report === undefined || proof === undefined)
             return account;
-        const pkg = await lakePackage(file, root);
-        if (pkg === undefined) {
-            failed(`PROBLEM    ${show(file)} has no Lake package (no lakefile beside its package.json), so Lean's audit can't read its proof`);
+        if ("problem" in proof) {
+            failed(proof.problem);
             return account;
         }
+        const { pkg, lean, modules } = proof;
         const base = file.replace(/\.[cm]?ts$/, "");
-        const modules = await leanModules(file);
-        const lean = await pinnedLeanEnvironment(pkg, env);
-        if ("problem" in lean) {
-            failed(`PROBLEM    Lean's audit of ${show(file)} didn't run: ${lean.problem}`);
-            return account;
-        }
-        const why = unbuilt.get(pkg);
-        if (why !== undefined) {
-            failed(`PROBLEM    Lean's audit of ${show(file)} didn't run: lake build of its Lake package's modules ${why}, and the audit would read the .olean files an earlier build left`);
-            return account;
-        }
         const audit = await run([lean.lake, "env", lean.lean, "--run", options.auditProgram, ...modules], pkg, lean.env);
         const parsed = parseLeanAudit(audit.stdout, modules);
         if (audit.code !== 0)
