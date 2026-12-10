@@ -307,20 +307,33 @@ export function setupCommand(command: Command): Command {
 /**
  * Runs `argv` in this process's folder while holding the install lock of `tool` at `version`, the lock pdd-kit's own
  * install of that tool takes, and waits as that install does for what the command leaves running. Its output is passed
- * on; the result is its exit status.
+ * on; the result is its exit status. It stops with ToolInstallStop, whatever the command's status, when `tool` or
+ * `version` isn't a single plain file name, when `signal` ends the command or the wait for what it started, and when
+ * the lock file was removed or replaced while it ran.
  */
 export async function runUnderInstallLock(tool: string, version: string, argv: readonly string[], signal: AbortSignal): Promise<number> {
-  const pin: PinnedTool = { tool, version, installed: async () => false, install: () => [], hosts: [], relocatable: true };
-  if (!plainTool(pin)) {
-    throw new ToolInstallStop(tool, version, `${JSON.stringify(tool)} ${JSON.stringify(version)}: an install lock is named only by a tool name and version of printable ASCII without " or a tab.`);
+  // Both name the lock's folder and file under the tools folder: a separator or a `..` would put them elsewhere.
+  if (![tool, version].every(name => /^[A-Za-z0-9][A-Za-z0-9._+-]*$/.test(name))) {
+    throw new ToolInstallStop(tool, version, `${JSON.stringify(tool)} ${JSON.stringify(version)}: an install lock is named only by a tool name and version of letters, digits, ., _, + and -, starting with a letter or digit.`);
   }
+  const pin: PinnedTool = { tool, version, installed: async () => false, install: () => [], hosts: [], relocatable: true };
   const lock = await takeInstallLock(pin, signal, async () => false);
   if (lock === "installed") return 0;
+  const stopped = () => new ToolInstallStop(tool, version, `${tool} ${version}'s install was stopped (${signal.reason instanceof Error ? signal.reason.message : String(signal.reason)}) before it and what it started had ended, so it isn't known to be done. Run it again.`);
   try {
-    const { result } = await lock.run(argv, { cwd: process.cwd(), signal, env: process.env, maxStderrChars: 1_000_000 });
+    let ran: Awaited<ReturnType<InstallLock["run"]>>;
+    try {
+      ran = await lock.run(argv, { cwd: process.cwd(), signal, env: process.env, maxStderrChars: 1_000_000 });
+    } catch (error) {
+      if (signal.aborted) throw stopped();
+      throw error;
+    }
+    const { result, ended } = ran;
     process.stdout.write(result.stdout);
     process.stderr.write(result.stderr);
     if (result.error !== undefined) process.stderr.write(`${argv[0]} didn't run: ${result.error}\n`);
+    if (signal.aborted || !ended) throw stopped();
+    lock.check();
     return result.exit_code ?? 1;
   } finally {
     await lock.release();

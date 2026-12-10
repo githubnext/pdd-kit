@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 
+import { runUnderInstallLock, ToolInstallStop } from "../src/backends/install.ts";
 import { backendSetupKnowledge } from "../src/backends/knowledge.ts";
 import { fstarChecksums, fstarPin } from "../src/backends/pulse-c/toolchain.ts";
 import { registry } from "../src/backends/registry.ts";
@@ -97,4 +98,49 @@ test("pdd-setup's PAL install, run again while it builds in the project, waits f
     assert.equal(overlapping(readFileSync(log, "utf8")), false, `the second build starts only once the first has ended:\n${readFileSync(log, "utf8")}`);
     const builds = new Set(readFileSync(join(project, ".pdd-kit/vendor/pal/target/lib/libpal.a"), "utf8").trim().split("\n").map(entry => entry.split(" ")[1]));
     assert.equal(builds.size, 1, "the library is one build's");
+});
+
+/** A tools folder of its own for this test, as `PDD_KIT_TOOLS_HOME`, and the previous one again after. */
+function toolsFolder(t: TestContext): string {
+    const tools = temporary("pdd-kit-setup-tools-");
+    const saved = process.env.PDD_KIT_TOOLS_HOME;
+    process.env.PDD_KIT_TOOLS_HOME = tools;
+    t.after(() => {
+        if (saved === undefined) delete process.env.PDD_KIT_TOOLS_HOME;
+        else process.env.PDD_KIT_TOOLS_HOME = saved;
+    });
+    return tools;
+}
+
+test("an install command whose wait for a process it started is stopped ends in ToolInstallStop, though the command itself exited 0", { skip: process.platform === "win32" ? "on Windows the wait is the job's, which backends-install's tests cover" : false }, async t => {
+    const root = toolsFolder(t);
+    const done = join(root, "done");
+    const pid = join(root, "pid");
+    const stop = new AbortController();
+    // The process it leaves running holds what the install waits for: the command's descriptor 3.
+    const running = runUnderInstallLock("widget", "1.2.3", ["sh", "-c", `sleep 60 >/dev/null 2>&1 & echo $! > ${JSON.stringify(pid)}; : > ${JSON.stringify(done)}; exit 0`], stop.signal);
+    t.after(() => {
+        try {
+            process.kill(Number(readFileSync(pid, "utf8")));
+        } catch {
+            // It has ended already.
+        }
+    });
+    await eventually(() => existsSync(done), { signal: t.signal });
+    stop.abort(new Error("stopped by the test"));
+    await assert.rejects(running, ToolInstallStop);
+});
+
+test("an install command that removes its tool's lock file while it runs ends in ToolInstallStop, though it exited 0", { skip: process.platform === "win32" ? "Windows keeps a locked file in place" : false }, async t => {
+    const tools = toolsFolder(t);
+    const lockFile = join(tools, ".pdd-kit", "widget", "1.2.3.lock");
+    await assert.rejects(runUnderInstallLock("widget", "1.2.3", ["sh", "-c", `rm -f ${JSON.stringify(lockFile)}; exit 0`], AbortSignal.timeout(60_000)), ToolInstallStop);
+});
+
+test("an install lock named by a path, an empty name or a dot is refused before any lock file is made", async t => {
+    const tools = toolsFolder(t);
+    for (const [tool, version] of [["../widget", "1"], ["widget", "../1"], ["a/b", "1"], ["a\\b", "1"], [".", "1"], ["..", "1"], ["widget", ""]] as const) {
+        await assert.rejects(runUnderInstallLock(tool, version, [process.execPath, "-e", ""], AbortSignal.timeout(60_000)), ToolInstallStop, `${tool} ${version}`);
+    }
+    assert.equal(existsSync(join(tools, ".pdd-kit")), false, "no lock folder was made");
 });
