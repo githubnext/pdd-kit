@@ -7,6 +7,8 @@
 (* - a mutant "starts" when a worker takes it to prepare (wst becomes      *)
 (*   "prep"), and its check "starts" when runProcess spawns it (wst        *)
 (*   becomes "running"); a cached mutant never starts;                     *)
+(* - a rerun "begins" when the alone-rerun loop refreshes tree 1 to run a  *)
+(*   mutant again (rerunning becomes TRUE);                                *)
 (* - a survivor's stop is "published" once its outcome is in the cache     *)
 (*   (stopAt moves to it);                                                 *)
 (* - the run's "last look" for the caller's cancel comes once its checks   *)
@@ -23,9 +25,9 @@ EXTENDS Naturals, Sequences
 
 CONSTANTS W, N, Cached, CachedOutcome, Iterating, Budgeted, Fixed
 
-VARIABLES next, wst, wpos, stop, results, stopAt, timeUp, cancelled, phase, rerunList, rerunI, started, treeWork, report
+VARIABLES next, wst, wpos, stop, results, stopAt, timeUp, cancelled, phase, rerunList, rerunI, started, treeWork, report, rerunning
 
-vars == <<next, wst, wpos, stop, results, stopAt, timeUp, cancelled, phase, rerunList, rerunI, started, treeWork, report>>
+vars == <<next, wst, wpos, stop, results, stopAt, timeUp, cancelled, phase, rerunList, rerunI, started, treeWork, report, rerunning>>
 
 Workers == 1..W
 Positions == 0..(N - 1)
@@ -39,11 +41,12 @@ RefreshesOnlyFree == \A w \in Workers : Starts(w) => ~treeWork[w]
 RerunsAfterWorkers == phase \in {"rerun", "report", "done"} => \A w \in Workers : wst[w] = "done" /\ ~treeWork[w]
 TreeFreeBeforeRefresh == [][RefreshesOnlyFree]_vars /\ []RerunsAfterWorkers
 
-\* Each mutant starts at most once in the parallel run, none after a published survivor before it, the budget or a cancel, and no check starts once a signal for it fired
+\* Each mutant starts at most once in the parallel run, none after a published survivor before it, the budget or a cancel; no check starts once a signal for it fired; and no rerun begins after the budget or a cancel
 StartsWithinLimits ==
-    \A w \in Workers :
+    /\ \A w \in Workers :
         /\ Starts(w) => (wpos'[w] \notin started /\ wpos'[w] < stopAt /\ ~timeUp /\ ~cancelled)
         /\ ChecksStart(w) => (~stop[w] /\ ~timeUp /\ ~cancelled)
+    /\ (~rerunning /\ rerunning') => (~timeUp /\ ~cancelled)
 StartsOnceWithinLimits == [][StartsWithinLimits]_vars
 
 \* A survivor's published stop reaches every worker then preparing or checking a later mutant
@@ -74,8 +77,8 @@ FailsOnlyWhenCancelled == phase = "failed" => cancelled /\ report = <<>>
 \* A run the caller cancels before its last look fails and writes no report, even when no check was running to reject
 CancelledRunWritesNoReport == [](cancelled /\ phase \in {"parallel", "rerun"} => [](phase # "done"))
 
-\* Every run ends, by writing its report or failing, and a failed one leaves no worker working in a tree
+\* Every run ends, by writing its report or failing, and a failed one leaves no worker working in a tree and no rerun under way
 RunEnds ==
     /\ <>(phase \in {"done", "failed"})
-    /\ phase = "failed" ~> \A w \in Workers : wst[w] = "done" /\ ~treeWork[w]
+    /\ phase = "failed" ~> (\A w \in Workers : wst[w] = "done" /\ ~treeWork[w]) /\ ~rerunning
 =============================================================================

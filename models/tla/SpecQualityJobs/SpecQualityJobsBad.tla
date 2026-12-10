@@ -15,9 +15,9 @@ EXTENDS Naturals, Sequences
 CONSTANTS W, N, Cached, CachedOutcome, Iterating, Budgeted, Fixed
 
 VARIABLES next, wst, wpos, stop, results, stopAt, timeUp, cancelled, phase, rerunList, rerunI, started, treeWork, report,
-          story, spc
+          rerunning, story, spc
 
-vars == <<next, wst, wpos, stop, results, stopAt, timeUp, cancelled, phase, rerunList, rerunI, started, treeWork, report>>
+vars == <<next, wst, wpos, stop, results, stopAt, timeUp, cancelled, phase, rerunList, rerunI, started, treeWork, report, rerunning>>
 badVars == <<vars, story, spc>>
 
 Intended == INSTANCE SpecQualityJobsSpec
@@ -33,7 +33,7 @@ Ended == [w \in 1..W |-> "done"]
 
 Start == [next |-> 0, wst |-> [w \in 1..W |-> "idle"], wpos |-> [w \in 1..W |-> 0], stop |-> [w \in 1..W |-> FALSE],
           results |-> R(X, X, X), stopAt |-> N + W + 1, timeUp |-> FALSE, cancelled |-> FALSE, phase |-> "parallel",
-          rerunList |-> <<>>, rerunI |-> 1, started |-> {}, treeWork |-> [w \in 1..W |-> FALSE], report |-> <<>>]
+          rerunList |-> <<>>, rerunI |-> 1, started |-> {}, treeWork |-> [w \in 1..W |-> FALSE], report |-> <<>>, rerunning |-> FALSE]
 \* Every worker done, in the alone-rerun loop at its first position.
 Rerun(r) == [Start EXCEPT !.next = N + W, !.wst = Ended, !.results = r, !.phase = "rerun", !.rerunList = <<0, 1, 2>>, !.started = 0..(N - 1)]
 Done(r, rep) == [Rerun(r) EXCEPT !.phase = "done", !.report = rep]
@@ -66,8 +66,11 @@ BadTrace(s) ==
                                          !.started = {0, 1}, !.treeWork = <<FALSE, TRUE>>],
                                         [Start EXCEPT !.next = 2, !.wst = <<"idle", "running">>, !.wpos = <<0, 1>>, !.results = R(S, X, X),
                                          !.started = {0, 1}, !.treeWork = <<FALSE, TRUE>>, !.stopAt = 0]>>
+      [] s = "rerunAfterCancel" -> <<[Rerun(R(T, K, K)) EXCEPT !.cancelled = TRUE], [Rerun(R(T, K, K)) EXCEPT !.cancelled = TRUE, !.rerunning = TRUE]>>
+      [] s = "rerunAfterBudget" -> <<[Rerun(R(T, K, K)) EXCEPT !.timeUp = TRUE], [Rerun(R(T, K, K)) EXCEPT !.timeUp = TRUE, !.rerunning = TRUE]>>
+      [] s = "failedRerunStays" -> <<[Rerun(R(T, K, K)) EXCEPT !.phase = "failed", !.cancelled = TRUE, !.rerunning = TRUE]>>
       [] s = "fullRun" -> <<Start, Rerun(R(K, S, K)), [Rerun(R(K, S, K)) EXCEPT !.phase = "report"], Done(R(K, S, K), <<K, S, K>>)>>
-      [] s = "rerunFixed" -> <<Rerun(R(T, K, K)), [Rerun(R(K, K, K)) EXCEPT !.rerunI = 2], [Rerun(R(K, K, K)) EXCEPT !.rerunI = 4, !.phase = "report"],
+      [] s = "rerunFixed" -> <<Rerun(R(T, K, K)), [Rerun(R(T, K, K)) EXCEPT !.rerunning = TRUE], [Rerun(R(K, K, K)) EXCEPT !.rerunI = 2], [Rerun(R(K, K, K)) EXCEPT !.rerunI = 4, !.phase = "report"],
                                [Done(R(K, K, K), <<K, K, K>>) EXCEPT !.rerunI = 4]>>
       [] s = "budgetDropped" -> <<[Rerun(R(T, K, K)) EXCEPT !.timeUp = TRUE], [Rerun(R(X, K, K)) EXCEPT !.timeUp = TRUE, !.phase = "report"],
                                   [Done(R(X, K, K), <<>>) EXCEPT !.timeUp = TRUE]>>
@@ -79,7 +82,8 @@ BadCases ==
     ELSE IF Iterating THEN {"reportPastSurvivor", "survivorMissesLater"}
     ELSE {"lastOutcomeChanged", "settledRerun", "otherThanCurrent", "droppedWithBudgetLeft", "reportDiffers", "reportListsNone",
           "reportShort", "failedWithReport", "failedUncancelled", "cancelledReports", "failedWorkerStays", "neverEnds", "startsTwice",
-          "startAfterCancel", "checkAfterStop", "refreshWhileChecking", "rerunBeforeWorkersEnd"}
+          "startAfterCancel", "checkAfterStop", "refreshWhileChecking", "rerunBeforeWorkersEnd", "rerunAfterCancel", "rerunAfterBudget",
+          "failedRerunStays"}
 GoodCases ==
     IF W = 1 THEN {}
     ELSE IF Iterating THEN {"iterationStopped"}
@@ -88,11 +92,11 @@ GoodCases ==
 Is(st) ==
     /\ next = st.next /\ wst = st.wst /\ wpos = st.wpos /\ stop = st.stop /\ results = st.results /\ stopAt = st.stopAt
     /\ timeUp = st.timeUp /\ cancelled = st.cancelled /\ phase = st.phase /\ rerunList = st.rerunList /\ rerunI = st.rerunI
-    /\ started = st.started /\ treeWork = st.treeWork /\ report = st.report
+    /\ started = st.started /\ treeWork = st.treeWork /\ report = st.report /\ rerunning = st.rerunning
 Becomes(st) ==
     /\ next' = st.next /\ wst' = st.wst /\ wpos' = st.wpos /\ stop' = st.stop /\ results' = st.results /\ stopAt' = st.stopAt
     /\ timeUp' = st.timeUp /\ cancelled' = st.cancelled /\ phase' = st.phase /\ rerunList' = st.rerunList /\ rerunI' = st.rerunI
-    /\ started' = st.started /\ treeWork' = st.treeWork /\ report' = st.report
+    /\ started' = st.started /\ treeWork' = st.treeWork /\ report' = st.report /\ rerunning' = st.rerunning
 
 BadStep == spc < Len(BadTrace(story)) /\ Becomes(BadTrace(story)[spc + 1]) /\ spc' = spc + 1 /\ UNCHANGED story
 BadSpec == story \in BadCases \cup GoodCases /\ spc = 1 /\ Is(BadTrace(story)[1]) /\ [][BadStep]_badVars /\ WF_badVars(BadStep)
@@ -117,6 +121,9 @@ RefutedSpecFullStartsTwice == [][story = "startsTwice" => Intended!StartsWithinL
 RefutedSpecFullStartAfterCancel == [][story = "startAfterCancel" => Intended!StartsWithinLimits]_badVars
 RefutedSpecFullCheckAfterStop == [][story = "checkAfterStop" => Intended!StartsWithinLimits]_badVars
 RefutedSpecFullRefreshWhileChecking == [][story = "refreshWhileChecking" => Intended!RefreshesOnlyFree]_badVars
+RefutedSpecFullRerunAfterCancel == [][story = "rerunAfterCancel" => Intended!StartsWithinLimits]_badVars
+RefutedSpecFullRerunAfterBudget == [][story = "rerunAfterBudget" => Intended!StartsWithinLimits]_badVars
+RefutedSpecFullFailedRerunStays == story = "failedRerunStays" => Intended!RunEnds
 RefutedSpecFullRerunBeforeWorkersEnd == [](story = "rerunBeforeWorkersEnd" => Intended!RerunsAfterWorkers)
 
 \* An iteration run on two workers.

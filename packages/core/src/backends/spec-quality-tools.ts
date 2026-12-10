@@ -941,6 +941,8 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
                 for (const position of reportedPositions()) {
                     if (position > stopAt) break;
                     if (!rerunsAlone(workers, results.get(position)!.outcome)) continue;
+                    // After the caller cancels, no rerun copies a tree or writes a mutant for a run that already failed.
+                    signal.throwIfAborted();
                     const result = timeUp.signal.aborted ? undefined : await runMutant(1, position, timeUp.signal);
                     if (result === undefined) {
                         results.delete(position);

@@ -21,12 +21,12 @@
 (*   its leader has exited, after killing the group when a signal fired; a *)
 (*   process a check leaves running outside its group is outside the       *)
 (*   model;                                                                *)
-(* - each worker step here is code between two awaits, which Node runs     *)
-(*   whole: it runs one callback at a time, and a signal's handler between *)
-(*   them. An alone-rerun's several awaits are one step (RerunRun,         *)
-(*   RerunCut or RerunCancelled), as no worker runs then: the budget's     *)
-(*   timer and the caller's cancel, the only events that can come between, *)
-(*   are the steps' alternatives;                                          *)
+(* - each step here is code between two awaits, which Node runs whole: it  *)
+(*   runs one callback at a time, and a signal's handler between them. A   *)
+(*   rerun alone is two steps: RerunBegin, from the loop's look for a      *)
+(*   cancel through its tree's refresh to its check's start, and RerunRun, *)
+(*   RerunCut or RerunCancelled, which settle it; the budget's timer and   *)
+(*   the caller's cancel come between them, and no worker runs then;       *)
 (* - every tree copy, cache write and report write succeeds: one that      *)
 (*   fails rejects the run, which the model leaves out, so its runs fail   *)
 (*   only when cancelled.                                                  *)
@@ -43,7 +43,7 @@ CONSTANTS
     CachedOutcome, \* their outcomes, each killed, survived or unviable
     Iterating,  \* --sample or --budget: the run stops at its first survivor
     Budgeted,   \* --budget: a timer stops the run
-    Fixed       \* FALSE: the run before a worker stopped taking mutants at the caller's cancel, and before its last look
+    Fixed       \* FALSE: the run before a worker or a rerun stopped at the caller's cancel, and before its last look
 
 Workers == 1..W
 Positions == 0..(N - 1)
@@ -68,9 +68,10 @@ VARIABLES
     rerunI,     \* where that loop is
     started,    \* every position a worker began to prepare, in the parallel phase
     treeWork,   \* each tree: whether a refresh or a check is working in it
-    report      \* the report's outcomes, in the order tried, once written
+    report,     \* the report's outcomes, in the order tried, once written
+    rerunning   \* a rerun alone is under way in tree 1: from its tree's refresh until its check settles
 
-vars == <<next, wst, wpos, stop, results, stopAt, timeUp, cancelled, phase, rerunList, rerunI, started, treeWork, report>>
+vars == <<next, wst, wpos, stop, results, stopAt, timeUp, cancelled, phase, rerunList, rerunI, started, treeWork, report, rerunning>>
 
 \* takesNext: a worker takes a mutant only while one is left, before an iteration run's first published survivor,
 \* within the budget and before the run is cancelled.
@@ -110,6 +111,7 @@ Init ==
     /\ started = {}
     /\ treeWork = [w \in Workers |-> FALSE]
     /\ report = <<>>
+    /\ rerunning = FALSE
 
 \* A worker asks for a mutant: it takes the cursor's position and moves the cursor on. One it can't take ends its loop;
 \* a cached one is recorded and published at once, with no cache write; any other it starts to prepare in its tree.
@@ -129,7 +131,7 @@ Take(w) ==
                     /\ started' = started \cup {next}
                     /\ treeWork' = [treeWork EXCEPT ![w] = TRUE]
                     /\ UNCHANGED <<results, stopAt>>
-    /\ UNCHANGED <<timeUp, cancelled, phase, rerunList, rerunI, report>>
+    /\ UNCHANGED <<timeUp, cancelled, phase, rerunList, rerunI, report, rerunning>>
 
 \* The tree is fresh and the mutant written; runProcess starts the check unless a signal already fired: the caller's
 \* cancel makes it throw and the run reject, a stop or the budget ends the mutant with no outcome.
@@ -145,7 +147,7 @@ Spawn(w) ==
                     /\ UNCHANGED phase
                ELSE /\ wst' = [wst EXCEPT ![w] = "running"]
                     /\ UNCHANGED <<treeWork, phase>>
-    /\ UNCHANGED <<next, wpos, stop, results, stopAt, timeUp, cancelled, rerunList, rerunI, started, report>>
+    /\ UNCHANGED <<next, wpos, stop, results, stopAt, timeUp, cancelled, rerunList, rerunI, started, report, rerunning>>
 
 \* The check settles on its own, no signal for it having fired: its outcome is recorded. A killed, survived or unviable
 \* one is then written to the cache, before it is published; any other has nothing to publish.
@@ -154,14 +156,14 @@ End(w, o) ==
     /\ results' = [results EXCEPT ![wpos[w]] = o]
     /\ wst' = [wst EXCEPT ![w] = IF o \in Settled THEN "keeping" ELSE "idle"]
     /\ treeWork' = [treeWork EXCEPT ![w] = FALSE]
-    /\ UNCHANGED <<next, wpos, stop, stopAt, timeUp, cancelled, phase, rerunList, rerunI, started, report>>
+    /\ UNCHANGED <<next, wpos, stop, stopAt, timeUp, cancelled, phase, rerunList, rerunI, started, report, rerunning>>
 
 \* The cache write is done: the outcome is published, and the worker asks again.
 Publish(w) ==
     /\ wst[w] = "keeping"
     /\ Publication(wpos[w], results[wpos[w]])
     /\ wst' = [wst EXCEPT ![w] = "idle"]
-    /\ UNCHANGED <<next, wpos, results, timeUp, cancelled, phase, rerunList, rerunI, started, treeWork, report>>
+    /\ UNCHANGED <<next, wpos, results, timeUp, cancelled, phase, rerunList, rerunI, started, treeWork, report, rerunning>>
 
 \* A signal fired before the check settled: runProcess kills the check's process group and settles once its leader has
 \* exited. A stop or the budget ends the mutant with no outcome; the caller's cancel rejects, and the run with it.
@@ -173,18 +175,18 @@ Killed(w) ==
                /\ phase' = IF phase = "done" THEN "done" ELSE "failed"
           ELSE /\ wst' = [wst EXCEPT ![w] = "idle"]
                /\ UNCHANGED phase
-    /\ UNCHANGED <<next, wpos, stop, results, stopAt, timeUp, cancelled, rerunList, rerunI, started, report>>
+    /\ UNCHANGED <<next, wpos, stop, results, stopAt, timeUp, cancelled, rerunList, rerunI, started, report, rerunning>>
 
 \* The budget's timer, which the run clears once its reruns and its last look for a cancel are over.
 Budget ==
     /\ Budgeted /\ ~timeUp /\ phase \in {"parallel", "rerun"}
     /\ timeUp' = TRUE
-    /\ UNCHANGED <<next, wst, wpos, stop, results, stopAt, cancelled, phase, rerunList, rerunI, started, treeWork, report>>
+    /\ UNCHANGED <<next, wst, wpos, stop, results, stopAt, cancelled, phase, rerunList, rerunI, started, treeWork, report, rerunning>>
 
 Cancel ==
     /\ ~cancelled /\ phase \notin {"done", "failed"}
     /\ cancelled' = TRUE
-    /\ UNCHANGED <<next, wst, wpos, stop, results, stopAt, timeUp, phase, rerunList, rerunI, started, treeWork, report>>
+    /\ UNCHANGED <<next, wst, wpos, stop, results, stopAt, timeUp, phase, rerunList, rerunI, started, treeWork, report, rerunning>>
 
 \* Every worker's loop returned: Promise.all resolves, and the alone-rerun loop takes the reported positions. With one
 \* worker it reruns none (rerunsAlone), and the run goes straight to its last look for a cancel.
@@ -193,13 +195,13 @@ AllDone ==
     /\ phase' = "rerun"
     /\ rerunList' = [i \in 1..ReportedLength(results) |-> i - 1]
     /\ rerunI' = 1
-    /\ UNCHANGED <<next, wst, wpos, stop, results, stopAt, timeUp, cancelled, started, treeWork, report>>
+    /\ UNCHANGED <<next, wst, wpos, stop, results, stopAt, timeUp, cancelled, started, treeWork, report, rerunning>>
 
-\* One step of the alone-rerun loop, before the caller cancels. Past its list or stopAt the loop ends, and the run's last
-\* look finds no cancel: it writes its report. A settled outcome is skipped. With the budget spent the mutant loses its
-\* outcome, and the loop ends.
+\* One step of the alone-rerun loop, while no rerun is under way and before the caller cancels. Past its list or stopAt
+\* the loop ends, and the run's last look finds no cancel: it writes its report. A settled outcome is skipped. With the
+\* budget spent, the next mutant to rerun loses its outcome, and the loop ends.
 RerunStep ==
-    /\ phase = "rerun" /\ (Fixed => ~cancelled)
+    /\ phase = "rerun" /\ ~rerunning /\ (Fixed => ~cancelled)
     /\ IF rerunI > Len(rerunList) \/ rerunList[rerunI] > stopAt
           THEN /\ phase' = "report" /\ UNCHANGED <<results, rerunI>>
           ELSE LET p == rerunList[rerunI] IN
@@ -207,32 +209,42 @@ RerunStep ==
                   THEN /\ rerunI' = rerunI + 1 /\ UNCHANGED <<results, phase>>
                ELSE /\ timeUp
                     /\ results' = [results EXCEPT ![p] = None] /\ phase' = "report" /\ UNCHANGED rerunI
-    /\ UNCHANGED <<next, wst, wpos, stop, stopAt, timeUp, cancelled, rerunList, started, treeWork, report>>
+    /\ UNCHANGED <<next, wst, wpos, stop, stopAt, timeUp, cancelled, rerunList, started, treeWork, report, rerunning>>
 
-\* A mutant runs again alone, in tree 1, within the budget: its new outcome is recorded, cached and published.
-RerunRun(o) ==
-    /\ phase = "rerun" /\ ~cancelled /\ ~timeUp
+\* A rerun begins, within the budget and before the caller cancels: runMutant refreshes tree 1, writes the mutant and
+\* starts its check. Before the fix, a rerun began after the caller's cancel too.
+RerunBegin ==
+    /\ phase = "rerun" /\ ~rerunning /\ (Fixed => ~cancelled) /\ ~timeUp
     /\ rerunI <= Len(rerunList)
+    /\ LET p == rerunList[rerunI] IN p <= stopAt /\ Reruns(results[p])
+    /\ rerunning' = TRUE
+    /\ UNCHANGED <<next, wst, wpos, stop, results, stopAt, timeUp, cancelled, phase, rerunList, rerunI, started, treeWork, report>>
+
+\* The rerun's check settles on its own, no signal for it having fired: its new outcome is recorded, cached and published.
+RerunRun(o) ==
+    /\ phase = "rerun" /\ rerunning /\ ~cancelled /\ ~timeUp
     /\ LET p == rerunList[rerunI] IN
-       /\ p <= stopAt /\ Reruns(results[p])
        /\ results' = [results EXCEPT ![p] = o]
        /\ Publication(p, o)
     /\ rerunI' = rerunI + 1
+    /\ rerunning' = FALSE
     /\ UNCHANGED <<next, wst, wpos, timeUp, cancelled, phase, rerunList, started, treeWork, report>>
 
-\* A rerun the budget stops while it runs ends with no outcome, and the loop with it.
+\* The budget stops the rerun under way: its mutant has no outcome, and the loop ends.
 RerunCut ==
-    /\ phase = "rerun" /\ ~cancelled /\ timeUp /\ rerunI <= Len(rerunList)
-    /\ LET p == rerunList[rerunI] IN p <= stopAt /\ Reruns(results[p]) /\ results' = [results EXCEPT ![p] = None]
+    /\ phase = "rerun" /\ rerunning /\ ~cancelled /\ timeUp
+    /\ results' = [results EXCEPT ![rerunList[rerunI]] = None]
     /\ phase' = "report"
+    /\ rerunning' = FALSE
     /\ UNCHANGED <<next, wst, wpos, stop, stopAt, timeUp, cancelled, rerunList, rerunI, started, treeWork, report>>
 
-\* The caller cancelled before the run's last look: a rerun's runProcess rejects, or the look itself throws, and the run
-\* rejects with no report. Before the fix, only a rerun's runProcess did.
+\* The caller cancelled before the run's last look: the next rerun's check for a cancel, the rerun under way's
+\* runProcess, or the last look itself throws, and the run rejects with no report, once the rerun's check has ended.
+\* Before the fix, only a rerun under way did.
 RerunCancelled ==
-    /\ phase = "rerun" /\ cancelled
-    /\ Fixed \/ (~timeUp /\ rerunI <= Len(rerunList) /\ rerunList[rerunI] <= stopAt /\ Reruns(results[rerunList[rerunI]]))
+    /\ phase = "rerun" /\ cancelled /\ (Fixed \/ rerunning)
     /\ phase' = "failed"
+    /\ rerunning' = FALSE
     /\ UNCHANGED <<next, wst, wpos, stop, results, stopAt, timeUp, cancelled, rerunList, rerunI, started, treeWork, report>>
 
 \* The report: the reported prefix's outcomes, in the order tried. A cancel from here on doesn't stop it.
@@ -240,19 +252,19 @@ Report ==
     /\ phase = "report"
     /\ report' = [i \in 1..ReportedLength(results) |-> results[i - 1]]
     /\ phase' = "done"
-    /\ UNCHANGED <<next, wst, wpos, stop, results, stopAt, timeUp, cancelled, rerunList, rerunI, started, treeWork>>
+    /\ UNCHANGED <<next, wst, wpos, stop, results, stopAt, timeUp, cancelled, rerunList, rerunI, started, treeWork, rerunning>>
 
 WorkerStep(w) == Take(w) \/ Spawn(w) \/ Killed(w) \/ Publish(w) \/ \E o \in Outcomes : End(w, o)
 
 Next ==
     \/ \E w \in Workers : WorkerStep(w)
-    \/ Budget \/ Cancel \/ AllDone \/ RerunStep \/ (\E o \in Outcomes : RerunRun(o)) \/ RerunCut \/ RerunCancelled \/ Report
+    \/ Budget \/ Cancel \/ AllDone \/ RerunStep \/ RerunBegin \/ (\E o \in Outcomes : RerunRun(o)) \/ RerunCut \/ RerunCancelled \/ Report
 
 Fairness ==
     /\ \A w \in Workers : WF_vars(Take(w)) /\ WF_vars(Spawn(w)) /\ WF_vars(Killed(w)) /\ WF_vars(Publish(w))
                           /\ WF_vars(\E o \in Outcomes : End(w, o))
-    /\ WF_vars(AllDone) /\ WF_vars(RerunStep) /\ WF_vars(\E o \in Outcomes : RerunRun(o)) /\ WF_vars(RerunCancelled)
-    /\ WF_vars(Report)
+    /\ WF_vars(AllDone) /\ WF_vars(RerunStep) /\ WF_vars(RerunBegin) /\ WF_vars(\E o \in Outcomes : RerunRun(o))
+    /\ WF_vars(RerunCut) /\ WF_vars(RerunCancelled) /\ WF_vars(Report)
 
 Spec == Init /\ [][Next]_vars /\ Fairness
 =============================================================================

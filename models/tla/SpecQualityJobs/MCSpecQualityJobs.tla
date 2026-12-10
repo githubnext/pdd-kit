@@ -16,6 +16,7 @@ TypeOK ==
     /\ phase \in {"parallel", "rerun", "report", "done", "failed"}
     /\ started \subseteq Positions
     /\ treeWork \in [Workers -> BOOLEAN]
+    /\ rerunning \in BOOLEAN
 
 Intended == INSTANCE SpecQualityJobsSpec
 

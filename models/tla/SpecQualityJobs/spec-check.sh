@@ -2,9 +2,9 @@
 # The SpecQualityJobs spec's check, for spec and model mutation testing and for reviewers. It exits 0 only when all of
 # these hold:
 # - TLC passes every configuration in models/tla/SpecQualityJobs, each with the module of its name, as CI runs them;
-# - with Fixed = FALSE, the run before a worker stopped taking mutants at the caller's cancel and before its last look,
-#   TLC gives a counterexample for StartsOnceWithinLimits, for CancelledRunWritesNoReport and for the SPOT
-#   SpotCancelBetweenChecksFails;
+# - with Fixed = FALSE, the run before a worker or a rerun stopped at the caller's cancel and before its last look,
+#   TLC gives a counterexample for StartsOnceWithinLimits, for CancelledRunWritesNoReport and for the SPOTs
+#   SpotCancelBetweenChecksFails and SpotCancelBeforeRerunFails;
 # - TLC gives a counterexample for every refuted SPOT in SpecQualityJobsSpots.tla, under the constants of the Spots
 #   configuration its second word names (RefutedFull* under SpecQualityJobsSpotsFull.cfg);
 # - TLC gives a counterexample for every RefutedSpec* property of SpecQualityJobsBad.tla, a broken behavior that one
@@ -37,7 +37,7 @@ for cfg in "$here"/*.cfg; do
   run PASS "$work/$base.cfg" "$base.tla" "$base" &
   throttle
 done
-for name in StartsOnceWithinLimits CancelledRunWritesNoReport SpotCancelBetweenChecksFails; do
+for name in StartsOnceWithinLimits CancelledRunWritesNoReport SpotCancelBetweenChecksFails SpotCancelBeforeRerunFails; do
   echo "BeforeFix$name" >> "$work/expected"
   case "$name" in Spot*) from=SpecQualityJobsSpotsFull spec=SpecQualityJobsSpots.tla ;; *) from=MCSpecQualityJobsFull spec=MCSpecQualityJobs.tla ;; esac
   { sed -n '/^CONSTANTS/,/^SPECIFICATION/p' "$here/$from.cfg" | sed 's/Fixed = TRUE/Fixed = FALSE/'; printf 'PROPERTY %s\nCHECK_DEADLOCK FALSE\n' "$name"; } > "$work/BeforeFix$name.cfg"

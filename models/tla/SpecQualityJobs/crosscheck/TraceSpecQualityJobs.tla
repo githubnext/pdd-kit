@@ -30,8 +30,8 @@ StoppedReason(reported, survivors, budgetOut) ==
 
 Observe(e) ==
     CASE e.k = "start" -> \E w \in Workers : w = e.w /\ wpos[w] = e.p /\ Spawn(w) /\ wst'[w] = "running" /\ UNCHANGED <<sent, pending>>
-      [] e.k = "rerun" -> /\ e.w = 1 /\ phase = "rerun" /\ ~cancelled /\ ~timeUp /\ ~pending
-                          /\ rerunI <= Len(rerunList) /\ rerunList[rerunI] = e.p /\ e.p <= stopAt /\ Reruns(results[e.p])
+      [] e.k = "rerun" -> /\ e.w = 1 /\ phase = "rerun" /\ rerunning /\ ~cancelled /\ ~timeUp /\ ~pending
+                          /\ rerunList[rerunI] = e.p
                           /\ pending' = TRUE /\ UNCHANGED <<vars, sent>>
       [] e.k = "cancel" -> sent' = TRUE /\ UNCHANGED <<vars, pending>>
       [] e.k = "report" -> /\ Report
@@ -44,13 +44,14 @@ Observe(e) ==
 \* The budget's timer fires only once every entry logged before the budget could have run out is read.
 BudgetMayFire == i = Len(Log) \/ Log[i + 1].late
 
-\* The run's steps no log line shows. A rerun's check settles or is cut only once its start is logged.
+\* The run's steps no log line shows. A rerun's check settles with an outcome only once its start is logged; the budget
+\* or a cancel can end a rerun before its check starts.
 Unobserved ==
     \/ /\ \/ \E w \in Workers : Take(w) \/ Publish(w) \/ Killed(w) \/ (\E o \in Outcomes : End(w, o)) \/ (Spawn(w) /\ wst'[w] # "running")
-          \/ AllDone \/ (RerunStep /\ ~pending) \/ (sent /\ Cancel) \/ (BudgetMayFire /\ Budget)
+          \/ AllDone \/ RerunStep \/ RerunBegin \/ (sent /\ Cancel) \/ (BudgetMayFire /\ Budget)
        /\ UNCHANGED pending
-    \/ RerunCancelled /\ pending' = FALSE
-    \/ pending /\ ((\E o \in Outcomes : RerunRun(o)) \/ RerunCut) /\ pending' = FALSE
+    \/ (RerunCancelled \/ RerunCut) /\ pending' = FALSE
+    \/ pending /\ (\E o \in Outcomes : RerunRun(o)) /\ pending' = FALSE
 
 TraceInit == Init /\ i = 0 /\ sent = FALSE /\ pending = FALSE
 
