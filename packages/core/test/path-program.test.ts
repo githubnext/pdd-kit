@@ -12,7 +12,7 @@ import { absolutePathFolders, absolutePathLines, programOnPath } from "../src/ba
 import { posixPathText, readPosixFrom, readWindowsFrom, trimmed, windowsPathFolders, windowsPathText } from "../src/backends/path-folders.ts";
 import { qualified } from "../src/backends/path-program.ts";
 import { shProgram } from "../src/backends/sh.ts";
-import { childEnv, commandProgram, launchArgs, programEnvironment } from "../src/program-launch.ts";
+import { childEnv, commandProgram, launchArgs, programAt, programEnvironment, spawnProgramSync } from "../src/program-launch.ts";
 import { writeStandIn } from "./support/stand-in.ts";
 
 const posixOnly = process.platform === "win32" ? "the planted programs are sh scripts" : false;
@@ -76,7 +76,9 @@ test("on Windows, the sh pdd-kit selects gets an sh -c script whole, and runs it
   const env = { ...process.env, pdd_kit_sh_script: "echo another" };
   const launch = process.platform === "win32" ? launchArgs(sh, args, env) : launchArgs(gitSh, args, { ...env, ...git }, "win32", atGit);
   assert.deepEqual(Object.keys(launch.env).filter(name => name.toUpperCase() === "PDD_KIT_SH_SCRIPT"), ["PDD_KIT_SH_SCRIPT"], "Windows reads a variable's name in any case: the script's is the only one");
-  const ran = spawnSync(sh, launch.args, { encoding: "utf8", env: launch.env });
+  // Started through the door every program starts by: on Windows it hands the script over itself, as launchArgs does
+  // above; elsewhere it starts this system's sh with what Git for Windows' sh would get.
+  const ran = process.platform === "win32" ? spawnProgramSync(programAt(sh), args, { encoding: "utf8", env }) : spawnProgramSync(programAt(sh), launch.args, { encoding: "utf8", env: launch.env });
   assert.equal(ran.stderr, "");
   assert.equal(ran.stdout, "name\na b\nc\nunset\na\\\\b\n");
   assert.equal(ran.status, 7);

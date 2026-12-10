@@ -18,7 +18,7 @@ import { sourceTool } from "../source.ts";
 import { trustGateFile, trustGateFolder } from "../trust-kit/file.ts";
 import { databaseCopyScript, databaseSameScript, databaseScript, palArgvFile } from "./build.ts";
 import { palIrFile } from "./trust.ts";
-import { palLlvmMajor, palLlvmPackages, palLlvmReady } from "./llvm.ts";
+import { palLlvmAptKey, palLlvmMajor, palLlvmPackages, palLlvmReady } from "./llvm.ts";
 import { pulseCSources } from "./sources.ts";
 
 /** A library's one spec header, beside its C: annotated prototypes of the outside functions its files call, preincluded for verification only. */
@@ -191,10 +191,13 @@ export const pulseCLayout = {
 } as const satisfies ProjectLayout;
 
 /**
- * The platforms pulse-c installs on: those the pinned F* has a build for (`fstarBuilds`) where PAL's Clang install
- * works, that is a Linux, where {@link llvmInstall} installs Clang from apt.
+ * The F* builds pulse-c installs: those of the pinned F* (`fstarBuilds`) for a platform where PAL's Clang install works,
+ * that is a Linux, where {@link llvmInstall} installs Clang from apt.
  */
-const pulseCPlatforms = Object.keys(fstarBuilds).filter(platform => platform.startsWith("linux-"));
+const pulseCBuilds = Object.fromEntries(Object.entries(fstarBuilds).filter(([platform]) => platform.startsWith("linux-")));
+
+/** The platforms pulse-c installs on: those of {@link pulseCBuilds}. */
+const pulseCPlatforms = Object.keys(pulseCBuilds);
 
 /** pulse-c's toolchain, as its refusal names it. */
 const pulseCToolchain = `pulse-c's toolchain (F* ${fstarPin.version}, and Clang ${palLlvmMajor} from apt)`;
@@ -203,9 +206,10 @@ const pulseCToolchain = `pulse-c's toolchain (F* ${fstarPin.version}, and Clang 
  * Installs the pinned F* from its release archive, which must have the sha256 pdd-kit pins for it (`fstarChecksums`), and
  * holds the `fstar.exe`, `krml`, krmllib and Z3 it pins. It's pulse-c's first install, so on a machine pulse-c doesn't
  * install on (see pulseCPlatforms), such as Windows, where F* has a build but Clang has no apt, it stops first, before
- * anything is downloaded.
+ * anything is downloaded. It picks the archive from pulse-c's builds alone, so a later look at the machine that says
+ * otherwise, such as a uname on PATH, finds no archive for it either and stops there.
  */
-const fstarInstall = fstarInstallCommand(fstarBuilds, [systemProgramLine, systemLine, buildGuardLine(pulseCToolchain, pulseCPlatforms)]);
+const fstarInstall = fstarInstallCommand(pulseCBuilds, [systemProgramLine, systemLine, buildGuardLine(pulseCToolchain, pulseCPlatforms)]);
 
 /**
  * Installs Clang 23 and the LLVM and libclang development packages PAL links ({@link palLlvmPackages}), unless they are
@@ -586,7 +590,7 @@ const pins: readonly ToolPin[] = [
     { tool: "fstar", version: fstarPin.version, source: `${fstarArchive}, sha256 ${fstarChecksums.archive}` },
     { tool: "z3", version: fstarPin.z3, source: `bundled with the F* release, the version its --z3version defaults to; sha256 ${fstarChecksums.z3}` },
     karamelPin,
-    { tool: "clang", version: `${palLlvmMajor}.x with libclang-${palLlvmMajor}-dev, libclang-cpp${palLlvmMajor}-dev and llvm-config`, source: "the distribution's own apt packages, else https://apt.llvm.org's llvm.sh" },
+    { tool: "clang", version: `${palLlvmMajor}.x with libclang-${palLlvmMajor}-dev, libclang-cpp${palLlvmMajor}-dev and llvm-config`, source: `the distribution's own apt packages, else https://apt.llvm.org's archive, signed by the key with sha256 ${palLlvmAptKey.sha256}` },
     { tool: "rust", version: "stable, crates pinned by PAL's Cargo.lock", source: "https://rustup.rs" },
 ];
 
