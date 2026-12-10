@@ -33,6 +33,12 @@ export type ProcessOptions = {
   maxStderrChars?: number;
   /** Told the command's process id once it has started, for a caller that measures what it uses. */
   onSpawn?: (pid: number) => void;
+  /**
+   * Told, as the call settles, whether it resolves or rejects, that a timeout or abort couldn't be seen to end every
+   * process the command started (on Windows, why its job didn't): what they hold, such as the command's folder, may
+   * still be in use.
+   */
+  onLeftRunning?: (why: string) => void;
   /** File descriptors of this process the command gets as well, as its descriptors 3, 4 and on. */
   inherit?: readonly number[];
   /**
@@ -94,7 +100,6 @@ function started(file: ResolvedProgram, args: readonly string[], options: Proces
     });
     // Its standard streams are pipes, the descriptors it is also given after them.
     const [stdin, stdoutStream, stderrStream] = [child.stdin!, child.stdout!, child.stderr!];
-    if (child.pid !== undefined) options.onSpawn?.(child.pid);
     const maxStdoutBytes = options.maxStdoutBytes ?? defaultMaxStdoutBytes;
     const maxStderrChars = Math.max(0, options.maxStderrChars ?? stderrKept);
     const stdoutChunks: Buffer[] = [];
@@ -119,6 +124,8 @@ function started(file: ResolvedProgram, args: readonly string[], options: Proces
         noJob = `Windows wouldn't put it in a job of its own: ${(error as Error).message}`;
       }
     }
+    // Only once its job holds it: a caller's callback can't run before.
+    if (child.pid !== undefined) options.onSpawn?.(child.pid);
     // While a Windows command's job ends what it holds, the call doesn't settle, though the command has exited: what it
     // started may hold its folder until then, and whether its job ended it is part of the result.
     let treePending = false;
@@ -215,6 +222,7 @@ function started(file: ResolvedProgram, args: readonly string[], options: Proces
       clearTimeout(graceTimer);
       options.signal.removeEventListener("abort", onAbort);
       stopReading();
+      if (leftRunning !== undefined) options.onLeftRunning?.(leftRunning);
       if (gateFailure) return reject(gateFailure.error);
       if (options.signal.aborted) return reject(options.signal.reason);
       const stdout = Buffer.concat(stdoutChunks).toString("utf8");

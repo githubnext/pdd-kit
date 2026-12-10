@@ -446,10 +446,12 @@ const gib = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
  * version they can't test (the backend's own check does when its tool refuses to read the mutated files, so no contract
  * judged the mutant), killed when it exited with any other failure status of its own (1 to 127), timeout when the
  * per-mutant limit ended it, and error when it ended any other way (a signal, an exit status of 128 or more, or a command
- * that couldn't start), which says nothing about the mutant.
+ * that couldn't start), which says nothing about the mutant. A check whose timeout couldn't be seen to end what it
+ * started is an error too: what it left running may have read the next mutant's files.
  */
 const outcomeOf = (result: ProcessResult): ReportedMutant["outcome"] =>
-    result.timed_out ? "timeout"
+    result.left_running !== undefined ? "error"
+        : result.timed_out ? "timeout"
         : result.error !== undefined || result.exit_code === null || result.exit_code >= 128 ? "error"
             : result.exit_code === 0 ? "survived" : result.exit_code === 125 ? "unviable" : "killed";
 
@@ -720,7 +722,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
                 if (target !== null && !inside(real, target) && !shared.some(folder => inside(folder, target))) throw new Error(linkOutOfCopy(pathFrom(tree, join(tree, link))));
             }
             if (projectRepository !== undefined) {
-                const folder = join(scratch, `git-${worker}`);
+                const folder = folderOf("git", worker);
                 await rm(folder, { recursive: true, force: true });
                 await cp(projectRepository, folder, { recursive: true });
                 await writeFile(join(tree, ".git"), `gitdir: ${folder.split(sep).join("/")}\n`);
@@ -804,14 +806,19 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         if (bin !== undefined) await ownPddKit(bin);
         const within = optionValue(args, "--cwd") ?? ".";
         const started = new Date().toISOString();
-        const treeOf = (worker: number) => join(scratch, `tree-${worker}`);
+        // A worker whose check left processes running, which may still hold its tree, temporary folder and git folder, goes
+        // on in new ones, never in what they hold.
+        const retired = new Map<number, number>();
+        const folderOf = (kind: string, worker: number) => join(scratch, `${kind}-${worker}${retired.has(worker) ? `-${retired.get(worker)}` : ""}`);
+        const retire = (worker: number) => { retired.set(worker, (retired.get(worker) ?? 0) + 1); };
+        const treeOf = (worker: number) => folderOf("tree", worker);
         /**
          * The environment worker `worker`'s check `command` runs in: a TMPDIR emptied for each check, and a CARGO_TARGET_DIR
          * that keeps Rust's builds between that worker's runs of that check, in this run and later ones in --work, and no
          * other check's, which could leave there what this one reads: its name holds the check's own digest.
          */
         const workerEnv = async (worker: number, mutant: string, command: OwnCheck | undefined) => {
-            const temporary = join(scratch, `tmp-${worker}`);
+            const temporary = folderOf("tmp", worker);
             await rm(temporary, { recursive: true, force: true });
             await mkdir(temporary, { recursive: true });
             const builds = `cargo-${worker}-${sha256(JSON.stringify(command === undefined ? ["given", within, given] : ["own", command.line])).slice(0, 12)}`;
@@ -889,7 +896,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
                 await mutated.close();
             }
             try {
-                const result = await runCheck(worker, own.get(mutant.file), { timeoutMs: perMutant, signal: AbortSignal.any([signal, stop]), env: await workerEnv(worker, mutant.id, own.get(mutant.file)) });
+                const result = await runCheck(worker, own.get(mutant.file), { timeoutMs: perMutant, signal: AbortSignal.any([signal, stop]), env: await workerEnv(worker, mutant.id, own.get(mutant.file)), onLeftRunning: () => retire(worker) });
                 return { outcome: outcomeOf(result), cached: false };
             } catch (error) {
                 if (signal.aborted || !stop.aborted) throw error;
