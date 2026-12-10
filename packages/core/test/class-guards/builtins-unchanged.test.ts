@@ -113,12 +113,23 @@ function writerTaken(node: Node): boolean {
 }
 
 /**
- * Whether `text`, run as code, hands back the global object from a sloppy-mode function: `return` and `this`, with
- * spaces or `(` between them once comments are blanked, and `this` not followed on its line by a name (which reads as
- * prose: "return this value"). Comments are blanked in one pass from the left, as a parser reads them, so a `/*` inside
- * a line comment opens nothing; blanking them first keeps the pattern free of nested repetition.
+ * Whether `text`, run as code, hands back the global object from a sloppy-mode function: the tokens `return`, any
+ * number of `(`, then `this`, read with TypeScript's own scanner, so comments, strings and every line terminator are
+ * read as JavaScript reads them. A `this` followed on its line by a name reads as prose ("return this value").
  */
-const returnsThis = (text: string) => /\breturn\b[\s(]*this\b(?![ \t]*[A-Za-z0-9_$])/.test(text.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, " "));
+function returnsThis(text: string): boolean {
+  const scanner = ts.createScanner(ts.ScriptTarget.ESNext, true, ts.LanguageVariant.Standard, text);
+  const tokens: { kind: ts.SyntaxKind; lineBreak: boolean }[] = [];
+  for (let kind = scanner.scan(); kind !== ts.SyntaxKind.EndOfFileToken; kind = scanner.scan()) tokens.push({ kind, lineBreak: scanner.hasPrecedingLineBreak() });
+  return tokens.some((token, index) => {
+    if (token.kind !== ts.SyntaxKind.ReturnKeyword) return false;
+    let at = index + 1;
+    while (tokens[at]?.kind === ts.SyntaxKind.OpenParenToken) at++;
+    if (tokens[at]?.kind !== ts.SyntaxKind.ThisKeyword) return false;
+    const next = tokens[at + 1];
+    return !(next && !next.lineBreak && next.kind === ts.SyntaxKind.Identifier);
+  });
+}
 
 /**
  * The text string expression `node` builds from its literal parts: a string or template literal, a template with its
@@ -213,6 +224,11 @@ test("BI-1 finds writes to a built-in, assignments to a global, and code text re
       "export const interpolated = `return ${\"\"}this`;",
       "export const joined = \"return \" + \"this\";",
       "export const lineComments = \"return (\\n // /*\\n this // */\\n)\";",
+      "export const urlInString = \"const u = \\\"http://a\\\"; return this;\";",
+      "export const slashesInString = \"'//'; return this;\";",
+      "export const commentInStrings = \"'/*'; return this; '*/';\";",
+      "export const carriageReturn = \"return (// comment\\rthis)\";",
+      "export const lineSeparator = \"return (// comment\\u2028this)\";",
       "",
     ].join("\n"),
     "types/node.d.ts": "declare var process: { env: Record<string, string | undefined>; exitCode?: number };\ndeclare var global: typeof globalThis;\n",
@@ -235,12 +251,12 @@ test("BI-1 finds writes to a built-in, assignments to a global, and code text re
       "export const called = constructor.x() + Object.assign({}, { a: 1 }).a;",
       "",
     ].join("\n"),
-  }, 31);
+  }, 36);
   const at = (file: string, lines: number[]) => lines.map(line => `src/${file}:${line}`);
   assert.deepEqual(hits.map(found => `${found.file}:${found.line}`).sort(), [
     ...at("globals.ts", [1, 2]),
     ...at("members.ts", [1, 10, 2, 3, 4, 5, 6, 7, 8, 9]),
     ...at("reflective.ts", [1, 10, 11, 12, 2, 3, 4, 5, 6, 8, 9]),
-    ...at("text.ts", [1, 2, 3, 4, 5, 6, 7, 8]),
+    ...at("text.ts", [1, 10, 11, 12, 13, 2, 3, 4, 5, 6, 7, 8, 9]),
   ]);
 });
