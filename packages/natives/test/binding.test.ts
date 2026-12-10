@@ -101,7 +101,7 @@ describe("missingModuleMessage", () => {
         "from https://someone:ghp_secret@npm.example.com/a/b.tgz?X-Amz-Signature=sig_secret#frag_secret" +
         " and https://cdn.example.com/x.node\u0085?token=tok_secret and TOKEN=env_secret \u001b[31mred\u001b[0m\u2028more\u202e GLIBC_2.38",
     );
-    assert.equal(line, "Load errors: Cannot find module '…/x.node' or …/y.node from https://npm.example.com/… and https://cdn.example.com/… and TOKEN=*** red more GLIBC_2.38");
+    assert.equal(line, "Load errors: Cannot find module '…/x.node' or …/y.node from https://… and https://cdn.example.com/… and TOKEN=*** red more GLIBC_2.38");
   });
 
   test("shortens a path with spaces in it whole, quoted or not, and a web address whose query a line break or a control character splits off", () => {
@@ -126,6 +126,19 @@ describe("missingModuleMessage", () => {
     assert.equal(
       loadErrorsLine(home, `with KEY_FILE=${secret} and --prefix=/opt/x in ${dotted}`),
       "Load errors: with KEY_FILE=*** and --prefix=*** in …/x.node",
+    );
+  });
+
+  test("hides a name=value's whole value first, a quoted path or a web address among them, and drops a web address's host unless it is plain", () => {
+    const home = process.platform === "win32" ? "C:\\Users\\pat" : "/home/pat";
+    const shared = process.platform === "win32" ? "C:\\Program Files\\Shared Example\\x.node" : "/opt/Shared Example/x.node";
+    assert.equal(
+      loadErrorsLine(
+        home,
+        `KEY='${shared}' URL=https://user:pw@npm.example.com/x?t=1 BARE=https://npm.example.com/x then https://${"u".repeat(300)}:pw@npm.example.com/x` +
+          " and https://user@p@ss@npm.example.com/x and https://npm.example.com:8443/x",
+      ),
+      "Load errors: KEY=*** URL=*** BARE=*** then https://… and https://… and https://npm.example.com:8443/…",
     );
   });
 
