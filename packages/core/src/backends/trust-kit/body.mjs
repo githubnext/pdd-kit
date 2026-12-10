@@ -3,7 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { access, mkdir, mkdtemp, open, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { homedir, tmpdir } from "node:os";
+import { availableParallelism, homedir, tmpdir, totalmem } from "node:os";
 import { basename, delimiter, dirname, extname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -1572,6 +1572,23 @@ async function lakePackage(file, root) {
     return await hasLakefile(legacy) ? legacy : undefined;
 }
 const leanParts = ["types", "def", "spec", "proof"];
+/** As many Lean runs as the machine has cores for, and 4 GiB of memory each, at least one. */
+function defaultJobs() {
+    return Math.max(1, Math.min(availableParallelism(), Math.floor(totalmem() / 2 ** 32)));
+}
+/** `work` on each of `items`, at most `jobs` at once, with its results in the items' order. */
+async function eachAtMost(items, jobs, work) {
+    const results = [];
+    let next = 0;
+    const worker = async () => {
+        while (next < items.length) {
+            const index = next++;
+            results[index] = await work(items[index]);
+        }
+    };
+    await Promise.all(Array.from({ length: Math.max(1, Math.min(jobs, items.length)) }, worker));
+    return results;
+}
 /** The trust account of `files`, as lines ending with the verdict, and whether it holds. */
 async function lemmascriptTrust(options) {
     const run = options.run ?? spawnRun;
@@ -1750,16 +1767,19 @@ async function lemmascriptTrust(options) {
     const trust = matchTrusted(sites, [...sources.values()], () => true, root);
     lines.push(...trust.lines);
     problems += trust.problems;
-    // Lean's own account of each file's built modules, one file at a time: a SPOT file's types declare the opaque
-    // functions its code file defines, so the two can't load into one environment.
-    for (const file of files) {
+    // Lean's own account of each file's built modules, one file at a time in each Lean run: a SPOT file's types declare
+    // the opaque functions its code file defines, so the two can't load into one environment. The files' runs go side by
+    // side, at most `jobs` at once, and their lines come out in the files' order.
+    const accounts = await eachAtMost(files, options.jobs ?? defaultJobs(), async (file) => {
+        const account = { lines: [], problems: 0 };
+        const failed = (line) => { account.problems++; account.lines.push(line); };
         const report = extracted.get(file);
         if (report === undefined)
-            continue;
+            return account;
         const pkg = await lakePackage(file, root);
         if (pkg === undefined) {
-            fail(`PROBLEM    ${show(file)} has no Lake package (no lakefile beside its package.json), so Lean's audit can't read its proof`);
-            continue;
+            failed(`PROBLEM    ${show(file)} has no Lake package (no lakefile beside its package.json), so Lean's audit can't read its proof`);
+            return account;
         }
         const base = file.replace(/\.[cm]?ts$/, "");
         const modules = [];
@@ -1768,15 +1788,15 @@ async function lemmascriptTrust(options) {
                 modules.push(`«${basename(base)}.${part}»`);
         const lean = await pinnedLeanEnvironment(pkg, env);
         if ("problem" in lean) {
-            fail(`PROBLEM    Lean's audit of ${show(file)} didn't run: ${lean.problem}`);
-            continue;
+            failed(`PROBLEM    Lean's audit of ${show(file)} didn't run: ${lean.problem}`);
+            return account;
         }
         const audit = await run([lean.lake, "env", lean.lean, "--run", options.auditProgram, ...modules], pkg, lean.env);
         const parsed = parseLeanAudit(audit.stdout, modules);
         if (audit.code !== 0)
-            fail(`PROBLEM    Lean's audit of ${show(file)} exited ${audit.code ?? "without starting"}: ${(audit.stderr || "").trim().split("\n").slice(-3).join(" ")}`);
+            failed(`PROBLEM    Lean's audit of ${show(file)} exited ${audit.code ?? "without starting"}: ${(audit.stderr || "").trim().split("\n").slice(-3).join(" ")}`);
         for (const problem of parsed.problems)
-            fail(`PROBLEM    Lean's audit of ${show(file)}: ${problem}`);
+            failed(`PROBLEM    Lean's audit of ${show(file)}: ${problem}`);
         const byName = new Map(parsed.constants.map(constant => [constant.name, constant]));
         /** The axioms lsc writes for the externs it assumes, as `<module>\0<name>`. */
         const generated = new Set(report.externs.filter(extern => extern.requires.length || extern.ensures.length).map(extern => `«${basename(base)}.types»\0${extern.flat}_spec`));
@@ -1784,24 +1804,29 @@ async function lemmascriptTrust(options) {
             const theorem = byName.get(`${name}.spec`);
             const triple = byName.get(`${name}.spec_triple`);
             if (theorem?.kind === "theorem" && triple?.kind === "def" && parsed.states.get(theorem.name) === triple.name)
-                lines.push(`proved     ${name}  ${show(file)}  ${theorem.module} proves ${name}.spec, the generated ${name}.spec_triple`);
+                account.lines.push(`proved     ${name}  ${show(file)}  ${theorem.module} proves ${name}.spec, the generated ${name}.spec_triple`);
             else
-                fail(`NO PROOF   ${name}  ${show(file)}  no theorem ${name}.spec states the generated ${name}.spec_triple: write prove_correct ${name} in its .proof.lean`);
+                failed(`NO PROOF   ${name}  ${show(file)}  no theorem ${name}.spec states the generated ${name}.spec_triple: write prove_correct ${name} in its .proof.lean`);
         }
         const names = new Set([...generated].map(entry => entry.split("\0")[1]));
         const allowed = (axiom) => standardAxioms.includes(axiom) || names.has(axiom);
         for (const constant of parsed.constants) {
             const why = escapes(constant, allowed, generated);
             if (why.length)
-                fail(`LEAN       ${constant.module} ${constant.kind} ${constant.user_name}: ${why.join("; ")}`);
+                failed(`LEAN       ${constant.module} ${constant.kind} ${constant.user_name}: ${why.join("; ")}`);
         }
         const refuted = refutes.get(file);
         if (refuted !== undefined)
             for (const result of await refuteCheck({ file, source: sources.get(file), refutes: refuted, root, pkg, lean, run, env, show, typescript }))
                 if (result.ok)
-                    lines.push(result.line);
+                    account.lines.push(result.line);
                 else
-                    fail(result.line);
+                    failed(result.line);
+        return account;
+    });
+    for (const account of accounts) {
+        lines.push(...account.lines);
+        problems += account.problems;
     }
     lines.push(verdict(problems));
     return { text: lines.join("\n"), ok: problems === 0 };
