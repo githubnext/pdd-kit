@@ -1693,12 +1693,12 @@ function walkClause(e, parent, facts, visit) {
       return;
     }
     case "optChain": {
-      // A step is no expression of its own: lsc reads it on the value before it (the object's, when it is there) as the
-      // field read, element read or call it would be on that value, so each is read as that, of a value written `?.`,
-      // which no fact names. An element read of it is then never shown in range. Its index or arguments are read as
-      // any other expressions.
+      // A step is no expression of its own: lsc reads it on the value before it (the object's, when it is there, nullish
+      // or optional) as the field read, element read or call it would be on that value, so each is read as that, of a
+      // value written `?.`, which no fact names. An element read of it is then never shown in range. Its index or
+      // arguments are read as any other expressions.
       down(e.obj);
-      let value = { kind: "var", name: "?.", ty: e.obj.ty.kind === "nullish" ? e.obj.ty.inner : e.obj.ty };
+      let value = { kind: "var", name: "?.", ty: e.obj.ty.kind === "nullish" || e.obj.ty.kind === "optional" ? e.obj.ty.inner : e.obj.ty };
       for (const step of e.chain) {
         if (step.kind === "field") value = { kind: "field", obj: value, field: step.name, ty: step.ty };
         else if (step.kind === "index") value = { kind: "index", obj: value, idx: step.idx, ty: step.ty };

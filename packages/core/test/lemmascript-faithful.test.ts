@@ -261,6 +261,13 @@ test("an optional chain's index step in a clause is an element read of the value
     const nat = { kind: "nat" };
     const less = { kind: "binop", op: "-", left: { kind: "var", name: "n", ty: nat }, right: { kind: "num", value: 1, ty: nat }, ty: nat };
     assert.ok(clauseProblems(clause(chain({ kind: "index", idx: less, ty: maybe(int) })), faithfulSubset, faithfulSubset.lsc).some(problem => problem.construct === "clause-subtraction"));
+    // An optional receiver, as lsc keeps one with `fromNullish`, is unwrapped as a nullish one is: an array's element and a
+    // string's character read on it are refused too.
+    const optional = (inner: object, extra: object = {}) => ({ kind: "optional", inner, ...extra });
+    for (const [ty, construct] of [[optional({ kind: "array", elem: int }, { fromNullish: true }), "clause-element-read"], [optional({ kind: "string" }), "clause-element-read"]] as const) {
+        const read = { kind: "optChain", obj: { kind: "var", name: "xs", ty }, chain: [{ kind: "index", idx: zero, ty: maybe(int) }], ty: maybe(int) };
+        assert.deepEqual(clauseProblems(clause(read), faithfulSubset, faithfulSubset.lsc).map(problem => problem.construct), [construct], JSON.stringify(ty));
+    }
     // A field's or a call's step reads no element.
     assert.deepEqual(clauseProblems(clause(chain({ kind: "field", name: "length", ty: int })), faithfulSubset, faithfulSubset.lsc), []);
     assert.deepEqual(clauseProblems(clause(chain({ kind: "call", args: [zero], ty: int, callKind: "method" })), faithfulSubset, faithfulSubset.lsc), []);
