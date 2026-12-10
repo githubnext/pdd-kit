@@ -37,7 +37,7 @@ import { registry } from "../src/backends/registry.ts";
 import { resolveBackend } from "../src/backends/resolve.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import type { ProofBackend, Unit } from "../src/backends/types.ts";
-import { calls, clampDefinition, clampReport, clampSource, fakeLscPackage, fakeTools, inProject, lemmascriptProject, type FakeUnit } from "./support/lemmascript-project.ts";
+import { calls, clampDefinition, clampReport, clampSource, fakeElanHome, fakeLscPackage, fakeTools, inProject, lemmascriptProject, type FakeUnit } from "./support/lemmascript-project.ts";
 import { unitSource } from "../src/backends/layout.ts";
 import { pddKitShim } from "./support/pdd-kit-shim.ts";
 import { writeTrustGate } from "../src/backends/trust-kit/file.ts";
@@ -931,7 +931,7 @@ test("setup pins LemmaScript and installs lsc, Lean and the two checkouts; the r
 
     assert.match(ls.ci.steps[0]!.run.argv[2]!, /git diff --exit-code -- '\*\.types\.lean' '\*\.def\.lean'/);
     assert.match(ls.ci.steps[1]!.run.argv[2]!, /grep -Eq "declaration uses \.\?sorry"/);
-    assert.match(ls.ci.steps[1]!.run.argv[2]!, /for g in \$\(git ls-files '\*\.def\.lean'\); do f="\$\(lean_unit "\$g"\)"; \[ -z "\$f" \] \|\| set -- "\$@" "\$f"; done\nfor pkg in \$\(for f in "\$@"; do lake_package "\$f"; done \| sort -u\); do[\s\S]*\( cd "\$pkg"\nnamed=[^\n]*\n[^\n]*lean-toolchain names[^\n]*\nout="\$\("\$LAKE" build \$mods 2>&1\)"/, "CI builds every committed unit's modules, wherever its TypeScript lives, in its package's Lake package");
+    assert.match(ls.ci.steps[1]!.run.argv[2]!, /lean_all="\$\(lean_defs\)"\nset --\nIFS="\$lean_nl"; set -f\nfor g in \$lean_all; do IFS="\$lean_ifs"; set \+f; f="\$\(lean_unit "\$g"\)"; \[ -z "\$f" \] \|\| set -- "\$@" "\$f"; done\nIFS="\$lean_ifs"; set \+f\nlean_pkgs="\$\(for f in "\$@"; do lake_package "\$f"; done \| sort -u\)"\nIFS="\$lean_nl"; set -f\nfor pkg in \$lean_pkgs; do[\s\S]*\( cd "\$pkg"\nnamed=[^\n]*\n[^\n]*lean-toolchain names[^\n]*\nout="\$\("\$LAKE" build \$mods 2>&1\)"/, "CI builds every committed unit's modules, wherever its TypeScript lives, in its package's Lake package");
     assert.ok(ls.ci.steps.every(step => !step.run.argv.join(" ").includes("pdd-kit ")), "CI needs no pdd-kit command");
     assert.deepEqual(ls.translators[0]!.run(unit(), "out").argv, ["lsc", "gen", "--backend=lean", "src/clamp.ts"]);
 });
@@ -1553,7 +1553,43 @@ test("a unit's Lean files are named as lsc names them, after the first //@ lean-
         assert.equal(shell("lean_unit src/ctsnamed.def.lean"), "src/other.cts", "a renamed .cts file");
         assert.equal(shell("lean_unit src/named.def.lean"), "", "no file is named named, though named.ts has that stem: its //@ lean-module names it renamed");
         fails("lean_unit src/dup.def.lean", /^src\/dup\.def\.lean is named for both src\/dupa\.ts and src\/dupb\.ts: give one of them a \/\/@ lean-module of its own$/m, "two files named for one .def.lean stop the step");
-        fails("lean_unit src/nl/a.def.lean", /a source git tracks in src\/nl has a line break in its name/, "a tracked source the step can't keep whole stops it");
+        fails("lean_unit src/nl/a.def.lean", /a path git tracks has a line break in it, which the step cannot keep whole/, "a tracked source the step can't keep whole stops it");
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+});
+
+test("the build and gate CI steps find every committed unit, in a folder whose name holds a space or a non-ASCII letter, by the name its //@ lean-module gives it, and stop when git can't list the committed .def.lean files", { skip: skipWithoutShell }, async () => {
+    const dir = temporary("pdd-kit-ci-units-");
+    try {
+        const files: Record<string, string> = {
+            "package.json": "{}\n", "lakefile.lean": "", "lean-toolchain": "leanprover/lean4:v4.34.0\n",
+            "src/my dir/named.ts": "//@ lean-module renamed\nexport function f(): number { return 1; }\n", "src/my dir/renamed.def.lean": "", "src/my dir/renamed.proof.lean": "",
+            "src/ünï/plain.ts": "export function g(): number { return 2; }\n", "src/ünï/plain.def.lean": "",
+            // A stand-in gate that names what it was given, one argument a line.
+            ".github/pdd-kit/trust-gate.mjs": "for (const arg of process.argv.slice(2)) console.log(`gate: ${arg}`);\n",
+        };
+        for (const [path, text] of Object.entries(files)) {
+            await mkdir(dirname(join(dir, path)), { recursive: true });
+            await writeFile(join(dir, path), text);
+        }
+        execFileSync("git", ["init", "-q"], { cwd: dir });
+        execFileSync("git", ["add", "-A"], { cwd: dir });
+        // A stand-in lake that names the modules each build asks for.
+        const elan = await fakeElanHome("#!/bin/sh\nprintf 'lake: %s\\n' \"$*\"\n");
+        const step = (name: RegExp) => ls.ci.steps.find(entry => name.test(entry.name))!.run;
+        const run = (command: { argv: readonly string[] }, env: NodeJS.ProcessEnv = {}) => execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd: dir, env: { ...process.env, ELAN_HOME: elan, ...env } }).then(result => ({ code: 0, out: `${result.stdout}${result.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
+        const built = await run(step(/^Build every committed unit/));
+        assert.equal(built.code, 0, built.out);
+        assert.match(built.out, /^lake: build \+«renamed\.def» \+«renamed\.proof» \+«plain\.def»$|^lake: build \+«plain\.def» \+«renamed\.def» \+«renamed\.proof»$/m, "one build of both units' modules, under the names lsc gives them");
+        const gated = await run(step(/^Run the committed/));
+        assert.equal(gated.code, 0, gated.out);
+        assert.ok(gated.out.includes("gate: src/my dir/named.ts\n") && gated.out.includes("gate: src/ünï/plain.ts\n"), `the gate is given each unit's TypeScript file whole:\n${gated.out}`);
+        for (const name of [/^Build every committed unit/, /^Run the committed/]) {
+            const blind = await run(step(name), { GIT_DIR: join(dir, "no-such-git") });
+            assert.notEqual(blind.code, 0, blind.out);
+            assert.match(blind.out, /the committed \.def\.lean files can not be listed whole, so which units there are is unknown/, "git failing to list them stops the step, rather than finding no unit");
+        }
     } finally {
         await rm(dir, { recursive: true, force: true });
     }

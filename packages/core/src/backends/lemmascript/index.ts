@@ -193,14 +193,14 @@ const checkouts: Command = {
 const smoke = "//@ ensures \\result === x + 1\nexport function smoke(x: number): number {\n  return x + 1;\n}\n";
 
 /**
- * The script `lean_unit` runs under Node to list the sources beside a `.def.lean`: git's own NUL-separated list of the
- * files it tracks in the folder named by its one argument, matched literally, kept to the folder's own `.ts`, `.mts` and
- * `.cts` files, one a line, a file of the repository's root, and any path starting with `-`, as `./<path>`, so no path
- * reads as an option (the folder it's given may start `./`, which git's own paths don't). A name's own
- * leading U+FEFF is kept. It exits 2, listing nothing, when git fails, when its list doesn't end each name with a NUL,
- * when a name isn't UTF-8, or when a source's name holds a line break, since the shell reads one path a line.
+ * The script the steps run under Node to list what git tracks, one path a line, each whole: with `defs`, every committed
+ * `.def.lean`; with `sources <folder>`, the folder's own `.ts`, `.mts` and `.cts` files (the folder matched literally,
+ * after any leading `./`, which git's own paths don't have). A file of the repository's root among the sources, and any
+ * path starting with `-`, comes as `./<path>`, so no path reads as an option; a name's own leading U+FEFF is kept. It
+ * reads `git ls-files -z` record by record and exits 2, listing nothing, when git fails, when a record has no NUL, or when
+ * a path it lists isn't UTF-8 or holds a line break, since the steps read one path a line.
  */
-const listSources = String.raw`const cp = require("node:child_process"); let dir = process.argv[1]; while (dir.startsWith("./")) dir = dir.slice(2); if (dir === "") dir = "."; const r = cp.spawnSync("git", ["ls-files", "-z", "--", ":(literal)" + dir], { maxBuffer: 1 << 30 }); if (r.error || r.status !== 0) { process.stderr.write("git ls-files failed in " + dir + "\n"); process.exit(2); } const out = r.stdout; const prefix = dir === "." ? "" : dir + "/"; const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }); const found = []; for (let at = 0; at < out.length;) { const end = out.indexOf(0, at); if (end < 0) { process.stderr.write("git ls-files ended a name without a NUL in " + dir + "\n"); process.exit(2); } let name; try { name = utf8.decode(out.subarray(at, end)); } catch { process.stderr.write("a name git tracks in " + dir + " is not UTF-8\n"); process.exit(2); } at = end + 1; if (!name.startsWith(prefix)) continue; const rest = name.slice(prefix.length); if (rest.includes("/") || !/[.](ts|mts|cts)$/.test(rest)) continue; if (/[\n]/.test(name)) { process.stderr.write("a source git tracks in " + dir + " has a line break in its name, which the step cannot keep whole\n"); process.exit(2); } found.push(dir === "." || name.startsWith("-") ? "./" + name : name); } process.stdout.write(found.map(name => name + "\n").join(""));`;
+const listTracked = String.raw`const cp = require("node:child_process"); const mode = process.argv[1]; let dir = process.argv[2] === undefined ? "." : process.argv[2]; while (dir.startsWith("./")) dir = dir.slice(2); if (dir === "") dir = "."; const sources = mode === "sources"; const r = cp.spawnSync("git", sources ? ["ls-files", "-z", "--", ":(literal)" + dir] : ["ls-files", "-z"], { maxBuffer: 1 << 30 }); if (r.error || r.status !== 0) { process.stderr.write("git ls-files failed in " + dir + "\n"); process.exit(2); } const out = r.stdout; const prefix = sources && dir !== "." ? dir + "/" : ""; const loose = new TextDecoder("utf-8"); const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }); const found = []; for (let at = 0; at < out.length;) { const end = out.indexOf(0, at); if (end < 0) { process.stderr.write("git ls-files ended a name without a NUL\n"); process.exit(2); } const raw = out.subarray(at, end); at = end + 1; const seen = loose.decode(raw); const rest = seen.startsWith(prefix) ? seen.slice(prefix.length) : undefined; if (rest === undefined || (sources ? rest.includes("/") || !/[.](ts|mts|cts)$/.test(rest) : !rest.endsWith(".def.lean"))) continue; let name; try { name = utf8.decode(raw); } catch { process.stderr.write("a path git tracks is not UTF-8, so the step cannot name it\n"); process.exit(2); } if (/[\r\n]/.test(name)) { process.stderr.write("a path git tracks has a line break in it, which the step cannot keep whole\n"); process.exit(2); } found.push(name.startsWith("-") || (sources && dir === ".") ? "./" + name : name); } process.stdout.write(found.map(name => name + "\n").join(""));`;
 
 /**
  * Shell functions that name a unit's Lean files as lsc does, the twin of `leanBase` (lean-modules.ts):
@@ -209,7 +209,8 @@ const listSources = String.raw`const cp = require("node:child_process"); let dir
  * `lean_unit <x.def.lean>` prints the one `.ts`, `.mts` or `.cts` file git tracks in its folder (a dot-prefixed one
  * included) whose `lean_base` is `x`, nothing when none is, and fails, naming both, when two are. Each reads a path
  * that starts with `-` as `./<path>`, so no command takes it for an option. It lists them with
- * `listSources`, so each path stays whole and the folder matches literally, and fails when that list can't be read whole.
+ * `listTracked`, so each path stays whole and the folder matches literally, and fails when that list can't be read whole.
+ * `lean_defs` lists every committed `.def.lean` the same way.
  */
 export const leanBaseFunctions = [
   "lean_base() {",
@@ -220,7 +221,7 @@ export const leanBaseFunctions = [
   "lean_unit() {",
   `  case "$1" in -*) set -- "./$1" ;; esac`,
   '  lean_want="$(basename "$1" .def.lean)"',
-  `  lean_list="$(node -e '${listSources}' "$(dirname "$1")")" || { printf '%s\\n' "the sources beside $1 can not be listed whole, so which one it is named for is unknown" >&2; return 1; }`,
+  `  lean_list="$(node -e '${listTracked}' sources "$(dirname "$1")")" || { printf '%s\\n' "the sources beside $1 can not be listed whole, so which one it is named for is unknown" >&2; return 1; }`,
   `  printf '%s\\n' "$lean_list" | {`,
   "    lean_found=",
   "    while IFS= read -r lean_ts; do",
@@ -233,6 +234,13 @@ export const leanBaseFunctions = [
   `    [ -z "$lean_found" ] || printf '%s\\n' "$lean_found"`,
   "  }",
   "}",
+  "lean_defs() {",
+  `  node -e '${listTracked}' defs || { printf '%s\\n' "the committed .def.lean files can not be listed whole, so which units there are is unknown" >&2; return 1; }`,
+  "}",
+  // The steps split a list of paths only at line breaks, with globbing off, so each path stays whole.
+  'lean_ifs="$IFS"',
+  "lean_nl='",
+  "'",
 ];
 
 /**
@@ -399,7 +407,14 @@ const regenerate: Command = {
     ...absolutePathLines,
     ...pinnedLscLines,
     ...leanBaseFunctions,
-    "git ls-files '*.def.lean' | while read -r generated; do source=\"$(lean_unit \"$generated\")\"; [ ! -f \"$source\" ] || lsc gen --backend=lean \"$source\"; done",
+    'lean_all="$(lean_defs)"',
+    'IFS="$lean_nl"; set -f',
+    'for generated in $lean_all; do',
+    '  IFS="$lean_ifs"; set +f',
+    '  source="$(lean_unit "$generated")"',
+    '  [ -z "$source" ] || [ ! -f "$source" ] || lsc gen --backend=lean "$source"',
+    "done",
+    'IFS="$lean_ifs"; set +f',
     "git diff --exit-code -- '*.types.lean' '*.def.lean'",
   ].join("\n")],
 };
@@ -414,9 +429,15 @@ const buildStrict: Command = {
     "status=0",
     // Each unit's TypeScript file, found here, in this shell, so a .def.lean two files are named for stops the step, and
     // kept whole as a positional parameter.
+    'lean_all="$(lean_defs)"',
     "set --",
-    "for g in $(git ls-files '*.def.lean'); do f=\"$(lean_unit \"$g\")\"; [ -z \"$f\" ] || set -- \"$@\" \"$f\"; done",
-    "for pkg in $(for f in \"$@\"; do lake_package \"$f\"; done | sort -u); do",
+    'IFS="$lean_nl"; set -f',
+    'for g in $lean_all; do IFS="$lean_ifs"; set +f; f="$(lean_unit "$g")"; [ -z "$f" ] || set -- "$@" "$f"; done',
+    'IFS="$lean_ifs"; set +f',
+    'lean_pkgs="$(for f in "$@"; do lake_package "$f"; done | sort -u)"',
+    'IFS="$lean_nl"; set -f',
+    "for pkg in $lean_pkgs; do",
+    '  IFS="$lean_ifs"; set +f',
     '  mods=""',
     '  for f in "$@"; do',
     '    [ "$(lake_package "$f")" = "$pkg" ] || continue',
@@ -427,6 +448,7 @@ const buildStrict: Command = {
   ) || status=1`,
     '  cd "$top"',
     "done",
+    'IFS="$lean_ifs"; set +f',
     'exit "$status"',
   ].join("\n")],
 };
@@ -439,8 +461,11 @@ const trustGateStep: Command = {
     ...pinnedLeanLines(),
     ...lakePackageFunction,
     ...leanBaseFunctions,
+    'lean_all="$(lean_defs)"',
     "set --",
-    "for g in $(git ls-files '*.def.lean'); do f=\"$(lean_unit \"$g\")\"; [ ! -f \"$f\" ] || set -- \"$@\" \"$f\"; done",
+    'IFS="$lean_nl"; set -f',
+    'for g in $lean_all; do IFS="$lean_ifs"; set +f; f="$(lean_unit "$g")"; [ -z "$f" ] || [ ! -f "$f" ] || set -- "$@" "$f"; done',
+    'IFS="$lean_ifs"; set +f',
     `for f in "$@"; do (${['cd "$(lake_package "$f")"', ...pinnedLeanPackageLines()].join("\n")}\n); done`,
     `[ "$#" = 0 ] || node ${trustGateFolder}/${trustGateFile} lemmascript --audit ${trustGateFolder}/${auditProgramFile} "$@"`,
   ].join("\n")],
