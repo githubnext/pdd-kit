@@ -1,12 +1,14 @@
 // Where a comment, a literal, a lifetime or a label, and a number end in Rust source, as mutants.ts's scanner groups the
 // text into tokens to keep its mutants out of comments and literals. These are token boundaries, not Rust's rules of what
 // is valid: a raw string with more than the 255 `#`s rustc takes is still one literal here, and `'1` is still a lifetime.
-// mutants.ts hands in the text's UTF-16 code units, one string each, and three tables over the same offsets that it
-// reads from Unicode: `nameAt`, whether a name's character (`XID_Continue`) starts at an offset; `startAt`, whether a name
-// can start there (`_` or `XID_Start`); and `wide`, whether the character there takes two units. The proof reads the units
-// as strings it compares only with ASCII literals, and the tables as booleans: what Unicode puts in them is trusted. This
-// file only decides, so LemmaScript proves it (rust-lex-rules.proof.lean). Each reader gives the offset just past what it
-// reads, or `at` itself when nothing of its kind starts at `at`.
+// mutants.ts hands in the text as `units`, an ASCII string as long as the text in UTF-16 code units: each unit that is
+// ASCII as itself, and each other as `~`. No reader compares a unit with `~`, or with anything but an ASCII literal. With
+// it come three tables over the same offsets, strings of 0s and 1s that mutants.ts reads from Unicode: `nameAt`, whether a
+// name's character (`XID_Continue`) starts at an offset; `startAt`, whether a name can start there (`_` or `XID_Start`);
+// and `wide`, whether the character there takes two units. Each takes a byte per unit. LemmaScript's string model is
+// JavaScript's on ASCII strings, so the proof's offsets are the text's UTF-16 offsets; what Unicode puts in the tables is
+// trusted. This file only decides, so LemmaScript proves it (rust-lex-rules.proof.lean). Each reader gives the offset just
+// past what it reads, or `at` itself when nothing of its kind starts at `at`.
 //
 // The functions marked "a rule" restate a reader as plain recursion. The contracts use them; mutants.ts never calls them.
 
@@ -15,15 +17,15 @@
 type Offset = number;
 
 /** The unit at `at`, or "" past the end. */
-function unitAt(units: string[], at: number): string {
+function unitAt(units: string, at: number): string {
   //@ type at nat
-  return at < units.length ? units.slice(at, at + 1)[0]! : "";
+  return units.slice(at, at + 1);
 }
 
-/** Whether the table holds true at `at`; false past its end. */
-function flagAt(flags: boolean[], at: number): boolean {
+/** Whether the table holds a 1 at `at`; false past its end. */
+function flagAt(flags: string, at: number): boolean {
   //@ type at nat
-  return at < flags.length ? flags.slice(at, at + 1)[0]! : false;
+  return flags.slice(at, at + 1) === "1";
 }
 
 /** Whether `u` is one of the digits 0 to 9. */
@@ -38,13 +40,13 @@ function isDigitRun(u: string, hex: boolean): boolean {
 }
 
 /** Whether a name's character ends just before `at`: the character of two units before it when they are one, else the unit before it. */
-function nameEndsBefore(nameAt: boolean[], wide: boolean[], at: number): boolean {
+function nameEndsBefore(nameAt: string, wide: string, at: number): boolean {
   //@ type at nat
   return at >= 2 && flagAt(wide, at - 2) ? flagAt(nameAt, at - 2) : at >= 1 && flagAt(nameAt, at - 1);
 }
 
 /** A rule: the first newline from `at` on, or the end. */
-function lineEndFrom(units: string[], at: number): Offset {
+function lineEndFrom(units: string, at: number): Offset {
   //@ type at nat
   //@ decreases units.length - at
   if (at >= units.length) return units.length;
@@ -53,7 +55,7 @@ function lineEndFrom(units: string[], at: number): Offset {
 }
 
 /** A rule: just past the `*` and `/` that bring a block comment `depth` deep back to 0, reading from `scan`, or the end. */
-function blockEndFrom(units: string[], scan: number, depth: number): Offset {
+function blockEndFrom(units: string, scan: number, depth: number): Offset {
   //@ type scan nat
   //@ type depth nat
   //@ decreases units.length - scan
@@ -70,7 +72,7 @@ function blockEndFrom(units: string[], scan: number, depth: number): Offset {
  * A rule: just past the first `quote` from `scan` on that no backslash escapes, or, unless `lines`, just past the first
  * newline; or the end.
  */
-function quotedEndFrom(units: string[], scan: number, quote: string, lines: boolean): Offset {
+function quotedEndFrom(units: string, scan: number, quote: string, lines: boolean): Offset {
   //@ type scan nat
   //@ decreases units.length - scan
   if (scan >= units.length) return units.length;
@@ -80,7 +82,7 @@ function quotedEndFrom(units: string[], scan: number, quote: string, lines: bool
 }
 
 /** A rule: how many `#`s follow one another from `from` on. */
-function hashesFrom(units: string[], from: number): Offset {
+function hashesFrom(units: string, from: number): Offset {
   //@ type from nat
   //@ decreases units.length - from
   if (from >= units.length || unitAt(units, from) !== "#") return 0;
@@ -88,7 +90,7 @@ function hashesFrom(units: string[], from: number): Offset {
 }
 
 /** Whether the `n` units from `from` on are all `#`. */
-function allHashes(units: string[], from: number, n: number): boolean {
+function allHashes(units: string, from: number, n: number): boolean {
   //@ type from nat
   //@ type n nat
   //@ decreases n
@@ -97,7 +99,7 @@ function allHashes(units: string[], from: number, n: number): boolean {
 }
 
 /** A rule: just past the first `"` and `hashes` `#`s from `j` on, or the end. */
-function rawCloseFrom(units: string[], j: number, hashes: number): Offset {
+function rawCloseFrom(units: string, j: number, hashes: number): Offset {
   //@ type j nat
   //@ type hashes nat
   //@ decreases units.length - j
@@ -107,7 +109,7 @@ function rawCloseFrom(units: string[], j: number, hashes: number): Offset {
 }
 
 /** A rule: the end of the run of units from `at` on that go on a number's digits (see {@link isDigitRun}). */
-function digitsEndFrom(units: string[], at: number, hex: boolean): Offset {
+function digitsEndFrom(units: string, at: number, hex: boolean): Offset {
   //@ type at nat
   //@ decreases units.length - at
   if (at >= units.length || !isDigitRun(unitAt(units, at), hex)) return at;
@@ -115,7 +117,7 @@ function digitsEndFrom(units: string[], at: number, hex: boolean): Offset {
 }
 
 /** A rule: just past the name that starts at `at`, read a character at a time, or `at` when no name's character is there. */
-function nameEndFrom(nameAt: boolean[], wide: boolean[], at: number): Offset {
+function nameEndFrom(nameAt: string, wide: string, at: number): Offset {
   //@ type at nat
   //@ decreases nameAt.length - at
   if (at >= nameAt.length || !flagAt(nameAt, at)) return at;
@@ -124,7 +126,7 @@ function nameEndFrom(nameAt: boolean[], wide: boolean[], at: number): Offset {
 }
 
 /** Where a raw string's `#`s start when `r`, `br` or `cr` is at `at`, or `at` when none is. */
-function rawHashStart(units: string[], at: number): Offset {
+function rawHashStart(units: string, at: number): Offset {
   //@ type at nat
   if (unitAt(units, at) === "r") return at + 1;
   if ((unitAt(units, at) === "b" || unitAt(units, at) === "c") && unitAt(units, at + 1) === "r") return at + 2;
@@ -132,7 +134,7 @@ function rawHashStart(units: string[], at: number): Offset {
 }
 
 /** How many units the quote that opens a string, byte or C string, or char or byte literal at `at` takes, or 0. */
-function quoteWidth(units: string[], at: number): Offset {
+function quoteWidth(units: string, at: number): Offset {
   //@ type at nat
   if ((unitAt(units, at) === "b" || unitAt(units, at) === "c") && unitAt(units, at + 1) === "\"") return 2;
   if (unitAt(units, at) === "\"") return 1;
@@ -142,7 +144,7 @@ function quoteWidth(units: string[], at: number): Offset {
 }
 
 /** A rule: the comment that starts at `at`, as {@link rustCommentEnd} reads it. */
-function commentRule(units: string[], at: number): Offset {
+function commentRule(units: string, at: number): Offset {
   //@ type at nat
   if (unitAt(units, at) === "/" && unitAt(units, at + 1) === "/") return lineEndFrom(units, at);
   if (unitAt(units, at) === "/" && unitAt(units, at + 1) === "*") return blockEndFrom(units, at + 2, 1);
@@ -150,7 +152,7 @@ function commentRule(units: string[], at: number): Offset {
 }
 
 /** A rule: the literal that starts at `at`, as {@link rustLiteralEnd} reads it. */
-function literalRule(units: string[], nameAt: boolean[], wide: boolean[], at: number): Offset {
+function literalRule(units: string, nameAt: string, wide: string, at: number): Offset {
   //@ type at nat
   if (nameEndsBefore(nameAt, wide, at)) return at;
   const start = rawHashStart(units, at);
@@ -160,6 +162,13 @@ function literalRule(units: string[], nameAt: boolean[], wide: boolean[], at: nu
   if (quote === 0) return at;
   const opener = at + quote - 1;
   if (unitAt(units, opener) === "\"") return quotedEndFrom(units, opener + 1, "\"", true);
+  return charRule(units, wide, at, opener);
+}
+
+/** A rule: the char or byte literal whose `'` is at `opener`, as {@link charEnd} reads it. */
+function charRule(units: string, wide: string, at: number, opener: number): Offset {
+  //@ type at nat
+  //@ type opener nat
   if (unitAt(units, opener + 1) === "\\") return quotedEndFrom(units, opener + 1, "'", false);
   const width = flagAt(wide, opener + 1) ? 2 : 1;
   if (unitAt(units, opener + 1 + width) === "'" && unitAt(units, opener + 1) !== "\n") return opener + 2 + width;
@@ -167,7 +176,7 @@ function literalRule(units: string[], nameAt: boolean[], wide: boolean[], at: nu
 }
 
 /** A rule: the lifetime or label that starts at `at`, as {@link rustLifetimeEnd} reads it. */
-function lifetimeRule(units: string[], nameAt: boolean[], wide: boolean[], at: number): Offset {
+function lifetimeRule(units: string, nameAt: string, wide: string, at: number): Offset {
   //@ type at nat
   if (unitAt(units, at) !== "'") return at;
   const name = unitAt(units, at + 1) === "r" && unitAt(units, at + 2) === "#" && flagAt(nameAt, at + 3) ? at + 3 : at + 1;
@@ -176,34 +185,55 @@ function lifetimeRule(units: string[], nameAt: boolean[], wide: boolean[], at: n
 }
 
 /** A rule: where an exponent whose `e` or `E` is at `e` ends: past its sign, if any, and its digits. */
-function exponentRule(units: string[], e: number): Offset {
+function exponentRule(units: string, e: number): Offset {
   //@ type e nat
   if (unitAt(units, e + 1) === "+" || unitAt(units, e + 1) === "-") return digitsEndFrom(units, e + 2, false);
   return digitsEndFrom(units, e + 1, false);
 }
 
+/**
+ * A rule: where a number whose digit run ends at `digits` ends before any suffix, as {@link fractionEnd} reads it: past a
+ * fraction when a `.` follows that starts neither a range nor a name, with its digits and exponent if digits follow it;
+ * else past an exponent; else at `digits`.
+ */
+function fractionRule(units: string, startAt: string, digits: number): Offset {
+  //@ type digits nat
+  if (unitAt(units, digits) === "." && unitAt(units, digits + 1) !== "." && !flagAt(startAt, digits + 1)) {
+    if (!isDigit(unitAt(units, digits + 1))) return digits + 1;
+    const stop = digitsEndFrom(units, digits + 1, false);
+    if (unitAt(units, stop) === "e" || unitAt(units, stop) === "E") return exponentRule(units, stop);
+    return stop;
+  }
+  if (unitAt(units, digits) === "e" || unitAt(units, digits) === "E") return exponentRule(units, digits);
+  return digits;
+}
+
+/**
+ * A rule: where the digit run of the number whose first digit is at `at` ends, as {@link integerEnd} reads it: after
+ * `0b` or `0o`, after `0x` taking hex digits too, else from the unit after the first digit.
+ */
+function integerRule(units: string, at: number): Offset {
+  //@ type at nat
+  if (unitAt(units, at) === "0" && (unitAt(units, at + 1) === "b" || unitAt(units, at + 1) === "o")) return digitsEndFrom(units, at + 2, false);
+  if (unitAt(units, at) === "0" && unitAt(units, at + 1) === "x") return digitsEndFrom(units, at + 2, true);
+  return digitsEndFrom(units, at + 1, false);
+}
+
 /** A rule: the number that starts at `at`, as {@link rustNumberEnd} reads it. */
-function numberRule(units: string[], nameAt: boolean[], startAt: boolean[], wide: boolean[], at: number): Offset {
+function numberRule(units: string, nameAt: string, startAt: string, wide: string, at: number): Offset {
   //@ type at nat
   if (!isDigit(unitAt(units, at))) return at;
-  const binary = unitAt(units, at) === "0" && (unitAt(units, at + 1) === "b" || unitAt(units, at + 1) === "o");
-  const hex = unitAt(units, at) === "0" && unitAt(units, at + 1) === "x";
-  const digits = binary || hex ? digitsEndFrom(units, at + 2, hex) : digitsEndFrom(units, at + 1, false);
-  const fraction = unitAt(units, digits) === "." && unitAt(units, digits + 1) !== "." && !flagAt(startAt, digits + 1);
-  const exponent = !fraction && (unitAt(units, digits) === "e" || unitAt(units, digits) === "E");
-  const fractionEnd = isDigit(unitAt(units, digits + 1)) ? digitsEndFrom(units, digits + 1, false) : digits + 1;
-  const fractionExponent = isDigit(unitAt(units, digits + 1)) && (unitAt(units, fractionEnd) === "e" || unitAt(units, fractionEnd) === "E");
-  const stop = fraction ? (fractionExponent ? exponentRule(units, fractionEnd) : fractionEnd) : exponent ? exponentRule(units, digits) : digits;
+  const stop = fractionRule(units, startAt, integerRule(units, at));
   return flagAt(startAt, stop) ? nameEndFrom(nameAt, wide, stop) : stop;
 }
 
 /** The first newline from `at` on, or the end. */
-function lineEnd(units: string[], at: number): Offset {
+function lineEnd(units: string, at: number): Offset {
   //@ type at nat
   //@ type end nat
   //@ ensures \result === lineEndFrom(units, at)
   let end = at;
-  while (end < units.length && units.slice(end, end + 1)[0] !== "\n") {
+  while (end < units.length && units.slice(end, end + 1) !== "\n") {
     //@ invariant at <= end
     //@ invariant lineEndFrom(units, end) === lineEndFrom(units, at)
     //@ decreases units.length - end
@@ -213,7 +243,7 @@ function lineEnd(units: string[], at: number): Offset {
 }
 
 /** Just past the `*` and `/` that close the block comment whose `/*` is at `at`, block comments nesting, or the end. */
-function blockEnd(units: string[], at: number): Offset {
+function blockEnd(units: string, at: number): Offset {
   //@ type at nat
   //@ type scan nat
   //@ type depth nat
@@ -243,7 +273,7 @@ function blockEnd(units: string[], at: number): Offset {
 }
 
 /** Just past the first `quote` from `from` on that no backslash escapes, or, unless `lines`, just past the first newline; or the end. */
-function quotedEnd(units: string[], from: number, quote: string, lines: boolean): Offset {
+function quotedEnd(units: string, from: number, quote: string, lines: boolean): Offset {
   //@ type from nat
   //@ type scan nat
   //@ ensures \result === quotedEndFrom(units, from, quote, lines)
@@ -265,12 +295,12 @@ function quotedEnd(units: string[], from: number, quote: string, lines: boolean)
 }
 
 /** How many `#`s follow one another from `from` on. */
-function hashCount(units: string[], from: number): Offset {
+function hashCount(units: string, from: number): Offset {
   //@ type from nat
   //@ type n nat
   //@ ensures \result === hashesFrom(units, from)
   let n = 0;
-  while (from + n < units.length && units.slice(from + n, from + n + 1)[0] === "#") {
+  while (from + n < units.length && units.slice(from + n, from + n + 1) === "#") {
     //@ invariant hashesFrom(units, from) === n + hashesFrom(units, from + n)
     //@ decreases units.length - (from + n)
     n = n + 1;
@@ -279,7 +309,7 @@ function hashCount(units: string[], from: number): Offset {
 }
 
 /** Just past the first `"` and `hashes` `#`s from `j` on, or the end. */
-function rawClose(units: string[], j: number, hashes: number): Offset {
+function rawClose(units: string, j: number, hashes: number): Offset {
   //@ type j nat
   //@ type hashes nat
   //@ type scan nat
@@ -299,7 +329,7 @@ function rawClose(units: string[], j: number, hashes: number): Offset {
 }
 
 /** The end of the run of units from `at` on that go on a number's digits. */
-function digitsEnd(units: string[], at: number, hex: boolean): Offset {
+function digitsEnd(units: string, at: number, hex: boolean): Offset {
   //@ type at nat
   //@ type end nat
   //@ ensures \result === digitsEndFrom(units, at, hex)
@@ -316,7 +346,7 @@ function digitsEnd(units: string[], at: number, hex: boolean): Offset {
 }
 
 /** Just past the name that starts at `at`, read a character at a time, or `at` when no name's character is there. */
-function nameEnd(nameAt: boolean[], wide: boolean[], at: number): Offset {
+function nameEnd(nameAt: string, wide: string, at: number): Offset {
   //@ type at nat
   //@ type end nat
   //@ ensures \result === nameEndFrom(nameAt, wide, at)
@@ -334,7 +364,7 @@ function nameEnd(nameAt: boolean[], wide: boolean[], at: number): Offset {
 }
 
 /** Where an exponent whose `e` or `E` is at `e` ends: past its sign, if any, and its digits. */
-function exponentEnd(units: string[], e: number): Offset {
+function exponentEnd(units: string, e: number): Offset {
   //@ type e nat
   //@ ensures \result === exponentRule(units, e)
   if (unitAt(units, e + 1) === "+" || unitAt(units, e + 1) === "-") return digitsEnd(units, e + 2, false);
@@ -342,10 +372,47 @@ function exponentEnd(units: string[], e: number): Offset {
 }
 
 /**
+ * The end of the char or byte literal that opened at `at`, its `'` at `opener`, or `at` when none does: an escape runs to
+ * its quote or past its line's end, and one character, of one unit or two, needs a `'` after it.
+ */
+function charEnd(units: string, wide: string, at: number, opener: number): Offset {
+  //@ type at nat
+  //@ type opener nat
+  //@ ensures \result === charRule(units, wide, at, opener)
+  if (unitAt(units, opener + 1) === "\\") return quotedEnd(units, opener + 1, "'", false);
+  const width = flagAt(wide, opener + 1) ? 2 : 1;
+  if (unitAt(units, opener + 1 + width) === "'" && unitAt(units, opener + 1) !== "\n") return opener + 2 + width;
+  return at;
+}
+
+/** Where the digit run of the number whose first digit is at `at` ends (see {@link integerRule}). */
+function integerEnd(units: string, at: number): Offset {
+  //@ type at nat
+  //@ ensures \result === integerRule(units, at)
+  if (unitAt(units, at) === "0" && (unitAt(units, at + 1) === "b" || unitAt(units, at + 1) === "o")) return digitsEnd(units, at + 2, false);
+  if (unitAt(units, at) === "0" && unitAt(units, at + 1) === "x") return digitsEnd(units, at + 2, true);
+  return digitsEnd(units, at + 1, false);
+}
+
+/** Where a number whose digit run ends at `digits` ends before any suffix (see {@link fractionRule}). */
+function fractionEnd(units: string, startAt: string, digits: number): Offset {
+  //@ type digits nat
+  //@ ensures \result === fractionRule(units, startAt, digits)
+  if (unitAt(units, digits) === "." && unitAt(units, digits + 1) !== "." && !flagAt(startAt, digits + 1)) {
+    if (!isDigit(unitAt(units, digits + 1))) return digits + 1;
+    const stop = digitsEnd(units, digits + 1, false);
+    if (unitAt(units, stop) === "e" || unitAt(units, stop) === "E") return exponentEnd(units, stop);
+    return stop;
+  }
+  if (unitAt(units, digits) === "e" || unitAt(units, digits) === "E") return exponentEnd(units, digits);
+  return digits;
+}
+
+/**
  * The end of the comment that starts at `at`, or `at` when none does. A line or doc comment runs to its line's end, not
  * taking the newline; block comments nest, and one left open runs to the end.
  */
-export function rustCommentEnd(units: string[], at: number): Offset {
+export function rustCommentEnd(units: string, at: number): Offset {
   //@ type at nat
   // A line comment ends at its line's end, and block comments nest, one left open running to the end
   //@ ensures \result === commentRule(units, at)
@@ -362,7 +429,7 @@ export function rustCommentEnd(units: string[], at: number): Offset {
  * only before an escape or before one character, of one unit or two, and a `'`. An escaped one runs to its quote, a
  * backslash taking the next unit with it, a newline too; an unescaped newline ends it, taken with it; or it runs to the end.
  */
-export function rustLiteralEnd(units: string[], nameAt: boolean[], wide: boolean[], at: number): Offset {
+export function rustLiteralEnd(units: string, nameAt: string, wide: string, at: number): Offset {
   //@ type at nat
   //@ type hashes nat
   // A raw string ends at its quote and hashes, a string at its unescaped quote, either at the end if left open; a quote opens a char only before an escape or one character and a quote
@@ -378,10 +445,7 @@ export function rustLiteralEnd(units: string[], nameAt: boolean[], wide: boolean
   if (quote === 0) return at;
   const opener = at + quote - 1;
   if (unitAt(units, opener) === "\"") return quotedEnd(units, opener + 1, "\"", true);
-  if (unitAt(units, opener + 1) === "\\") return quotedEnd(units, opener + 1, "'", false);
-  const width = flagAt(wide, opener + 1) ? 2 : 1;
-  if (unitAt(units, opener + 1 + width) === "'" && unitAt(units, opener + 1) !== "\n") return opener + 2 + width;
-  return at;
+  return charEnd(units, wide, at, opener);
 }
 
 /**
@@ -389,7 +453,7 @@ export function rustLiteralEnd(units: string[], nameAt: boolean[], wide: boolean
  * in `&'a T` or `'outer: loop`, the run raw (`'r#a`) when a name's character follows the `r#`. The run's first character
  * needn't be one that can start a name, so `'1` is one too. mutants.ts reads a literal first, so a char literal is never one.
  */
-export function rustLifetimeEnd(units: string[], nameAt: boolean[], wide: boolean[], at: number): Offset {
+export function rustLifetimeEnd(units: string, nameAt: string, wide: string, at: number): Offset {
   //@ type at nat
   // A quote and a run of name's characters is a lifetime or a label, raw after r#, whether or not its first can start a name
   //@ ensures \result === lifetimeRule(units, nameAt, wide, at)
@@ -407,79 +471,65 @@ export function rustLifetimeEnd(units: string[], nameAt: boolean[], wide: boolea
  * `1.5f64`, `0.5real`). So the run of `1ab.5` stops at `a`, and the number is `1ab`, its suffix `ab`. This needn't be
  * where rustc's lexer ends a number: `0x.1` is one number here, while rustc's ends an empty hex number before the dot.
  */
-export function rustNumberEnd(units: string[], nameAt: boolean[], startAt: boolean[], wide: boolean[], at: number): Offset {
+export function rustNumberEnd(units: string, nameAt: string, startAt: string, wide: string, at: number): Offset {
   //@ type at nat
-  //@ type stop nat
   // A number runs over its base prefix, digit run, fraction, exponent and any name after them as its suffix, never a range's dots or a method's name
   //@ ensures \result === numberRule(units, nameAt, startAt, wide, at)
   if (!isDigit(unitAt(units, at))) return at;
-  let stop = at;
-  if (unitAt(units, at) === "0" && (unitAt(units, at + 1) === "b" || unitAt(units, at + 1) === "o")) stop = digitsEnd(units, at + 2, false);
-  else if (unitAt(units, at) === "0" && unitAt(units, at + 1) === "x") stop = digitsEnd(units, at + 2, true);
-  else stop = digitsEnd(units, at + 1, false);
-  if (unitAt(units, stop) === "." && unitAt(units, stop + 1) !== "." && !flagAt(startAt, stop + 1)) {
-    if (isDigit(unitAt(units, stop + 1))) {
-      stop = digitsEnd(units, stop + 1, false);
-      if (unitAt(units, stop) === "e" || unitAt(units, stop) === "E") stop = exponentEnd(units, stop);
-    } else {
-      stop = stop + 1;
-    }
-  } else if (unitAt(units, stop) === "e" || unitAt(units, stop) === "E") {
-    stop = exponentEnd(units, stop);
-  }
+  const stop = fractionEnd(units, startAt, integerEnd(units, at));
   if (flagAt(startAt, stop)) return nameEnd(nameAt, wide, stop);
   return stop;
 }
 
-// Each SPOT below passes empty tables where no name's character and no character of two units matters: a table reads
-// false past its end. The two units of an astral character stand as "d83d" and "de00", which no reader compares.
+// Each SPOT below passes the units as mutants.ts does, an astral character's two as `~~`, and empty tables where no
+// name's character and no character of two units matters: a table reads false past its end.
 
 // pdd_spot: a line comment runs to its line's end and stops before the newline: in `//a`, a newline and `b`, at unit 3.
 //@ ensures \result === 3
 export function spotLineCommentStopsBeforeItsNewline(): Offset {
-  return rustCommentEnd(["/", "/", "a", "\n", "b"], 0);
+  return rustCommentEnd("//a\nb", 0);
 }
 
 // pdd_spot: block comments nest: `/*/**/*/x` closes at the `*/` that matches its opener, unit 8, not at the inner one.
 //@ ensures \result === 8
 export function spotBlockCommentsNest(): Offset {
-  return rustCommentEnd(["/", "*", "/", "*", "*", "/", "*", "/", "x"], 0);
+  return rustCommentEnd("/*/**/*/x", 0);
 }
 
 // pdd_spot: a block comment left open runs to the end, and the `*` of its own `/*` doesn't close it: `/*/ x` ends at unit 5.
 //@ ensures \result === 5
 export function spotOpenBlockCommentRunsToTheEnd(): Offset {
-  return rustCommentEnd(["/", "*", "/", " ", "x"], 0);
+  return rustCommentEnd("/*/ x", 0);
 }
 
 // pdd_spot: a slash before anything but a slash or a star opens no comment.
 //@ ensures \result === 0
 export function spotSlashOpensNoComment(): Offset {
-  return rustCommentEnd(["/", " ", "/", "/"], 0);
+  return rustCommentEnd("/ //", 0);
 }
 
 // pdd_spot: a raw string runs past a plain quote inside it to the quote and hash that close it: `r#"a"b"#x` ends at unit 8.
 //@ ensures \result === 8
 export function spotRawStringClosesAtItsHashes(): Offset {
-  return rustLiteralEnd(["r", "#", "\"", "a", "\"", "b", "\"", "#", "x"], [], [], 0);
+  return rustLiteralEnd("r#\"a\"b\"#x", "", "", 0);
 }
 
 // pdd_spot: a raw string with two hashes runs past a quote and one hash: `r##"a"#b"##x` ends at unit 11.
 //@ ensures \result === 11
 export function spotRawStringNeedsAllItsHashes(): Offset {
-  return rustLiteralEnd(["r", "#", "#", "\"", "a", "\"", "#", "b", "\"", "#", "#", "x"], [], [], 0);
+  return rustLiteralEnd("r##\"a\"#b\"##x", "", "", 0);
 }
 
 // pdd_spot: a raw string's opening quote may be 259 units past its `r`, so `r`, 258 `#`s and an open quote run to the end,
 // unit 260; with 259 `#`s the quote is 260 units past it and no literal starts.
 //@ ensures \result === [260, 0]
 export function spotRawQuoteWithin260(): Offset[] {
-  const h16 = ["#", "#", "#", "#", "#", "#", "#", "#", "#", "#", "#", "#", "#", "#", "#", "#"];
-  const h64 = [...h16, ...h16, ...h16, ...h16];
-  const h256 = [...h64, ...h64, ...h64, ...h64];
+  const h16 = "################";
+  const h64 = h16 + h16 + h16 + h16;
+  const h256 = h64 + h64 + h64 + h64;
   return [
-    rustLiteralEnd(["r", ...h256, "#", "#", "\""], [], [], 0),
-    rustLiteralEnd(["r", ...h256, "#", "#", "#", "\""], [], [], 0),
+    rustLiteralEnd("r" + h256 + "##\"", "", "", 0),
+    rustLiteralEnd("r" + h256 + "###\"", "", "", 0),
   ];
 }
 
@@ -487,25 +537,25 @@ export function spotRawQuoteWithin260(): Offset[] {
 //@ ensures \result === [5, 6, 0]
 export function spotByteAndCRawStrings(): Offset[] {
   return [
-    rustLiteralEnd(["b", "r", "\"", "a", "\"", "x"], [], [], 0),
-    rustLiteralEnd(["c", "r", "#", "\"", "\"", "#", "x"], [], [], 0),
-    rustLiteralEnd(["r", "b", "\"", "a", "\""], [], [], 0),
+    rustLiteralEnd("br\"a\"x", "", "", 0),
+    rustLiteralEnd("cr#\"\"#x", "", "", 0),
+    rustLiteralEnd("rb\"a\"", "", "", 0),
   ];
 }
 
 // pdd_spot: a string runs past an escaped quote and over a line to its own quote: `"a\"b`, a newline and `c"x` end at unit 8.
 //@ ensures \result === 8
 export function spotStringRunsOverEscapesAndLines(): Offset {
-  return rustLiteralEnd(["\"", "a", "\\", "\"", "b", "\n", "c", "\"", "x"], [], [], 0);
+  return rustLiteralEnd("\"a\\\"b\nc\"x", "", "", 0);
 }
 
 // pdd_spot: `b"x"` and `c"x"` are strings to unit 4, and a string left open, `"ab`, runs to the end, unit 3.
 //@ ensures \result === [4, 4, 3]
 export function spotByteAndCStrings(): Offset[] {
   return [
-    rustLiteralEnd(["b", "\"", "x", "\"", " "], [], [], 0),
-    rustLiteralEnd(["c", "\"", "x", "\"", " "], [], [], 0),
-    rustLiteralEnd(["\"", "a", "b"], [], [], 0),
+    rustLiteralEnd("b\"x\" ", "", "", 0),
+    rustLiteralEnd("c\"x\" ", "", "", 0),
+    rustLiteralEnd("\"ab", "", "", 0),
   ];
 }
 
@@ -513,9 +563,9 @@ export function spotByteAndCStrings(): Offset[] {
 //@ ensures \result === [3, 4, 0]
 export function spotCharAndByteLiterals(): Offset[] {
   return [
-    rustLiteralEnd(["'", "a", "'", " "], [], [], 0),
-    rustLiteralEnd(["b", "'", "a", "'", " "], [], [], 0),
-    rustLiteralEnd(["c", "'", "a", "'"], [], [], 0),
+    rustLiteralEnd("'a' ", "", "", 0),
+    rustLiteralEnd("b'a' ", "", "", 0),
+    rustLiteralEnd("c'a'", "", "", 0),
   ];
 }
 
@@ -523,8 +573,8 @@ export function spotCharAndByteLiterals(): Offset[] {
 //@ ensures \result === [4, 4]
 export function spotEscapedCharStopsAtItsLine(): Offset[] {
   return [
-    rustLiteralEnd(["'", "\\", "'", "'", " "], [], [], 0),
-    rustLiteralEnd(["'", "\\", "x", "\n", "y", "'"], [], [], 0),
+    rustLiteralEnd("'\\'' ", "", "", 0),
+    rustLiteralEnd("'\\x\ny'", "", "", 0),
   ];
 }
 
@@ -532,63 +582,62 @@ export function spotEscapedCharStopsAtItsLine(): Offset[] {
 //@ ensures \result === [4, 0]
 export function spotWideCharIsOneCharacter(): Offset[] {
   return [
-    rustLiteralEnd(["'", "d83d", "de00", "'"], [], [false, true, false, false], 0),
-    rustLiteralEnd(["'", "a", "b", "'"], [], [], 0),
+    rustLiteralEnd("'~~'", "", "0100", 0),
+    rustLiteralEnd("'ab'", "", "", 0),
   ];
 }
 
 // pdd_spot: a quote before a newline and a quote is no char literal.
 //@ ensures \result === 0
 export function spotNewlineIsNoChar(): Offset {
-  return rustLiteralEnd(["'", "\n", "'"], [], [], 0);
+  return rustLiteralEnd("'\n'", "", "", 0);
 }
 
 // pdd_spot: no literal starts just after a name's character, `a"x"` at unit 1, nor after an astral one, `𝑥"x"` at unit 2; after an emoji one does, to unit 5.
 //@ ensures \result === [1, 2, 5]
 export function spotNoLiteralAfterAName(): Offset[] {
   return [
-    rustLiteralEnd(["a", "\"", "x", "\""], [true, false, true, false], [], 1),
-    rustLiteralEnd(["d835", "dc65", "\"", "x", "\""], [true, false, false, true, false], [true, false, false, false, false], 2),
-    rustLiteralEnd(["d83d", "de00", "\"", "x", "\""], [false, false, false, true, false], [true, false, false, false, false], 2),
+    rustLiteralEnd("a\"x\"", "1010", "", 1),
+    rustLiteralEnd("~~\"x\"", "10010", "10000", 2),
+    rustLiteralEnd("~~\"x\"", "00010", "10000", 2),
   ];
 }
 
 // pdd_spot: a quote and a name is a lifetime or a label: `'ab:` ends at unit 3.
 //@ ensures \result === 3
 export function spotLifetime(): Offset {
-  return rustLifetimeEnd(["'", "a", "b", ":"], [false, true, true, false], [], 0);
+  return rustLifetimeEnd("'ab:", "0110", "", 0);
 }
 
 // pdd_spot: `'r#a` is a raw lifetime to unit 4, `'r#+` the lifetime `'r` to unit 2, and a quote before a space no lifetime.
 //@ ensures \result === [4, 2, 0]
 export function spotRawLifetime(): Offset[] {
   return [
-    rustLifetimeEnd(["'", "r", "#", "a", " "], [false, true, false, true, false], [], 0),
-    rustLifetimeEnd(["'", "r", "#", "+"], [false, true, false, false], [], 0),
-    rustLifetimeEnd(["'", " ", "a"], [false, false, true], [], 0),
+    rustLifetimeEnd("'r#a ", "01010", "", 0),
+    rustLifetimeEnd("'r#+", "0100", "", 0),
+    rustLifetimeEnd("' a", "001", "", 0),
   ];
 }
 
 // pdd_spot: a number runs over every digit and `_`: `1234567890_;` ends at unit 11.
 //@ ensures \result === 11
 export function spotDecimalDigits(): Offset {
-  return rustNumberEnd(["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "_", ";"], [], [], [], 0);
+  return rustNumberEnd("1234567890_;", "", "", "", 0);
 }
 
 // pdd_spot: a hexadecimal number runs over every hex digit and stops at `g`: `0x0123456789abcdefABCDEF_g` ends at unit 25.
 //@ ensures \result === 25
 export function spotHexDigits(): Offset {
-  return rustNumberEnd(["0", "x", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f", "A", "B", "C", "D",
-    "E", "F", "_", "g"], [], [], [], 0);
+  return rustNumberEnd("0x0123456789abcdefABCDEF_g", "", "", "", 0);
 }
 
 // pdd_spot: `0b12;` and `0o7;` take their digits, to units 4 and 3, and a decimal number stops before a hex letter: `1ab.5` is `1ab`.
 //@ ensures \result === [4, 3, 3]
 export function spotBasePrefixes(): Offset[] {
   return [
-    rustNumberEnd(["0", "b", "1", "2", ";"], [], [], [], 0),
-    rustNumberEnd(["0", "o", "7", ";"], [], [], [], 0),
-    rustNumberEnd(["1", "a", "b", ".", "5"], [true, true, true, false, true], [false, true, true, false, false], [], 0),
+    rustNumberEnd("0b12;", "", "", "", 0),
+    rustNumberEnd("0o7;", "", "", "", 0),
+    rustNumberEnd("1ab.5", "11101", "01100", "", 0),
   ];
 }
 
@@ -596,11 +645,11 @@ export function spotBasePrefixes(): Offset[] {
 //@ ensures \result === [3, 2, 1, 1, 1]
 export function spotFractions(): Offset[] {
   return [
-    rustNumberEnd(["1", ".", "5", ";"], [], [], [], 0),
-    rustNumberEnd(["2", ".", " "], [], [], [], 0),
-    rustNumberEnd(["1", ".", ".", "3"], [], [], [], 0),
-    rustNumberEnd(["1", ".", "m", "a", "x"], [true, false, true, true, true], [false, false, true, true, true], [], 0),
-    rustNumberEnd(["2", ".", "_", "x"], [true, false, true, true], [false, false, true, true], [], 0),
+    rustNumberEnd("1.5;", "", "", "", 0),
+    rustNumberEnd("2. ", "", "", "", 0),
+    rustNumberEnd("1..3", "", "", "", 0),
+    rustNumberEnd("1.max", "10111", "00111", "", 0),
+    rustNumberEnd("2._x", "1011", "0011", "", 0),
   ];
 }
 
@@ -608,9 +657,9 @@ export function spotFractions(): Offset[] {
 //@ ensures \result === [4, 6, 2]
 export function spotExponents(): Offset[] {
   return [
-    rustNumberEnd(["1", "e", "-", "3", ";"], [], [], [], 0),
-    rustNumberEnd(["1", ".", "5", "E", "+", "2"], [], [], [], 0),
-    rustNumberEnd(["1", "e", ";"], [], [], [], 0),
+    rustNumberEnd("1e-3;", "", "", "", 0),
+    rustNumberEnd("1.5E+2", "", "", "", 0),
+    rustNumberEnd("1e;", "", "", "", 0),
   ];
 }
 
@@ -618,8 +667,8 @@ export function spotExponents(): Offset[] {
 //@ ensures \result === [4, 6]
 export function spotSuffixes(): Offset[] {
   return [
-    rustNumberEnd(["1", "u", "3", "2"], [true, true, true, true], [false, true, false, false], [], 0),
-    rustNumberEnd(["1", ".", "5", "f", "6", "4", ";"], [true, false, true, true, true, true, false], [false, false, false, true, false, false, false], [], 0),
+    rustNumberEnd("1u32", "1111", "0100", "", 0),
+    rustNumberEnd("1.5f64;", "1011110", "0001000", "", 0),
   ];
 }
 
@@ -627,7 +676,7 @@ export function spotSuffixes(): Offset[] {
 //@ ensures \result === [0, 0]
 export function spotNoDigitNoNumber(): Offset[] {
   return [
-    rustNumberEnd(["a", "1"], [true, true], [true, false], [], 0),
-    rustNumberEnd([".", "5"], [false, true], [], [], 0),
+    rustNumberEnd("a1", "11", "10", "", 0),
+    rustNumberEnd(".5", "01", "", "", 0),
   ];
 }

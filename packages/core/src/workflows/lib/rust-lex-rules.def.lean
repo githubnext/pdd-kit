@@ -3,14 +3,15 @@
   Do not edit — re-run `lsc gen` to regenerate.
 -/
 import «rust-lex-rules.spec»
+import LemmaScript.JSString
 
 set_option velvet.semantics.termination "total"
 
-method unitAt (units : Array String) («at» : Nat) returns (res : String)
+method unitAt (units : String) («at» : Nat) returns (res : String)
   do
     return Pure.unitAt units «at»
 
-method flagAt (flags : Array Bool) («at» : Nat) returns (res : Bool)
+method flagAt (flags : String) («at» : Nat) returns (res : Bool)
   do
     return Pure.flagAt flags «at»
 
@@ -22,93 +23,105 @@ method isDigitRun (u : String) (hex : Bool) returns (res : Bool)
   do
     return Pure.isDigitRun u hex
 
-method nameEndsBefore (nameAt : Array Bool) (wide : Array Bool) («at» : Nat) returns (res : Bool)
+method nameEndsBefore (nameAt : String) (wide : String) («at» : Nat) returns (res : Bool)
   do
     return Pure.nameEndsBefore nameAt wide «at»
 
-method lineEndFrom (units : Array String) («at» : Nat) returns (res : Offset)
+method lineEndFrom (units : String) («at» : Nat) returns (res : Offset)
   do
     return Pure.lineEndFrom units «at»
 
-method blockEndFrom (units : Array String) (scan : Nat) (depth : Nat) returns (res : Offset)
+method blockEndFrom (units : String) (scan : Nat) (depth : Nat) returns (res : Offset)
   do
     return Pure.blockEndFrom units scan depth
 
-method quotedEndFrom (units : Array String) (scan : Nat) (quote : String) (lines : Bool) returns (res : Offset)
+method quotedEndFrom (units : String) (scan : Nat) (quote : String) (lines : Bool) returns (res : Offset)
   do
     return Pure.quotedEndFrom units scan quote lines
 
-method hashesFrom (units : Array String) («from» : Nat) returns (res : Offset)
+method hashesFrom (units : String) («from» : Nat) returns (res : Offset)
   do
     return Pure.hashesFrom units «from»
 
-method allHashes (units : Array String) («from» : Nat) (n : Nat) returns (res : Bool)
+method allHashes (units : String) («from» : Nat) (n : Nat) returns (res : Bool)
   do
     return Pure.allHashes units «from» n
 
-method rawCloseFrom (units : Array String) (j : Nat) (hashes : Nat) returns (res : Offset)
+method rawCloseFrom (units : String) (j : Nat) (hashes : Nat) returns (res : Offset)
   do
     return Pure.rawCloseFrom units j hashes
 
-method digitsEndFrom (units : Array String) («at» : Nat) (hex : Bool) returns (res : Offset)
+method digitsEndFrom (units : String) («at» : Nat) (hex : Bool) returns (res : Offset)
   do
     return Pure.digitsEndFrom units «at» hex
 
-method nameEndFrom (nameAt : Array Bool) (wide : Array Bool) («at» : Nat) returns (res : Offset)
+method nameEndFrom (nameAt : String) (wide : String) («at» : Nat) returns (res : Offset)
   do
     return Pure.nameEndFrom nameAt wide «at»
 
-method rawHashStart (units : Array String) («at» : Nat) returns (res : Offset)
+method rawHashStart (units : String) («at» : Nat) returns (res : Offset)
   do
     return Pure.rawHashStart units «at»
 
-method quoteWidth (units : Array String) («at» : Nat) returns (res : Offset)
+method quoteWidth (units : String) («at» : Nat) returns (res : Offset)
   do
     return Pure.quoteWidth units «at»
 
-method commentRule (units : Array String) («at» : Nat) returns (res : Offset)
+method commentRule (units : String) («at» : Nat) returns (res : Offset)
   do
     return Pure.commentRule units «at»
 
-method literalRule (units : Array String) (nameAt : Array Bool) (wide : Array Bool) («at» : Nat) returns (res : Offset)
+method literalRule (units : String) (nameAt : String) (wide : String) («at» : Nat) returns (res : Offset)
   do
     return Pure.literalRule units nameAt wide «at»
 
-method lifetimeRule (units : Array String) (nameAt : Array Bool) (wide : Array Bool) («at» : Nat) returns (res : Offset)
+method charRule (units : String) (wide : String) («at» : Nat) (opener : Nat) returns (res : Offset)
+  do
+    return Pure.charRule units wide «at» opener
+
+method lifetimeRule (units : String) (nameAt : String) (wide : String) («at» : Nat) returns (res : Offset)
   do
     return Pure.lifetimeRule units nameAt wide «at»
 
-method exponentRule (units : Array String) (e : Nat) returns (res : Offset)
+method exponentRule (units : String) (e : Nat) returns (res : Offset)
   do
     return Pure.exponentRule units e
 
-method numberRule (units : Array String) (nameAt : Array Bool) (startAt : Array Bool) (wide : Array Bool) («at» : Nat) returns (res : Offset)
+method fractionRule (units : String) (startAt : String) (digits : Nat) returns (res : Offset)
+  do
+    return Pure.fractionRule units startAt digits
+
+method integerRule (units : String) («at» : Nat) returns (res : Offset)
+  do
+    return Pure.integerRule units «at»
+
+method numberRule (units : String) (nameAt : String) (startAt : String) (wide : String) («at» : Nat) returns (res : Offset)
   do
     return Pure.numberRule units nameAt startAt wide «at»
 
-method lineEnd (units : Array String) («at» : Nat) returns (res : Offset)
+method lineEnd (units : String) («at» : Nat) returns (res : Offset)
   ensures ensures_1: (res = Pure.lineEndFrom units «at» : Prop)
   do
     let mut «end» : Nat := «at»
-    while «end» < units.size && (units.extract «end» («end» + 1))[0]! ≠ "\n"
+    while «end» < units.length && JSString.slice units «end» («end» + 1) ≠ "\n"
       invariant invariant_1: («at» ≤ «end» : Prop)
       invariant invariant_2: (Pure.lineEndFrom units «end» = Pure.lineEndFrom units «at» : Prop)
-      decreasing units.size - «end»
+      decreasing units.length - «end»
     do
       «end» := «end» + 1
-    return if «end» < units.size then «end» else units.size
+    return if «end» < units.length then «end» else units.length
 
-method blockEnd (units : Array String) («at» : Nat) returns (res : Offset)
+method blockEnd (units : String) («at» : Nat) returns (res : Offset)
   ensures ensures_1: (res = Pure.blockEndFrom units («at» + 2) 1 : Prop)
   do
     let mut depth : Nat := 1
     let mut scan : Nat := «at» + 2
     let mut «open» : Bool := true
-    while «open» && scan < units.size
+    while «open» && scan < units.length
       invariant invariant_1: (depth ≥ 1 : Prop)
       invariant invariant_2: («open» → Pure.blockEndFrom units scan depth = Pure.blockEndFrom units («at» + 2) 1 : Prop)
       invariant invariant_3: (¬(«open») → scan = Pure.blockEndFrom units («at» + 2) 1 : Prop)
-      decreasing units.size - scan
+      decreasing units.length - scan
     do
       let _t0 ← unitAt units (scan + 1)
       let next := _t0
@@ -126,17 +139,17 @@ method blockEnd (units : Array String) («at» : Nat) returns (res : Offset)
             depth := depth - 1
         else
           scan := scan + 1
-    return if «open» then units.size else scan
+    return if «open» then units.length else scan
 
-method quotedEnd (units : Array String) («from» : Nat) (quote : String) (lines : Bool) returns (res : Offset)
+method quotedEnd (units : String) («from» : Nat) (quote : String) (lines : Bool) returns (res : Offset)
   ensures ensures_1: (res = Pure.quotedEndFrom units «from» quote lines : Prop)
   do
     let mut scan : Nat := «from»
     let mut closed : Bool := false
-    while !(closed) && scan < units.size
+    while !(closed) && scan < units.length
       invariant invariant_1: (¬(closed) → Pure.quotedEndFrom units scan quote lines = Pure.quotedEndFrom units «from» quote lines : Prop)
       invariant invariant_2: (closed → scan = Pure.quotedEndFrom units «from» quote lines : Prop)
-      decreasing units.size + 1 - scan
+      decreasing units.length + 1 - scan
     do
       let _t3 ← unitAt units scan
       let unit := _t3
@@ -145,29 +158,29 @@ method quotedEnd (units : Array String) («from» : Nat) (quote : String) (lines
         scan := scan + 1
       else
         scan := if unit = "\\" then scan + 2 else scan + 1
-    return if closed then scan else units.size
+    return if closed then scan else units.length
 
-method hashCount (units : Array String) («from» : Nat) returns (res : Offset)
+method hashCount (units : String) («from» : Nat) returns (res : Offset)
   ensures ensures_1: (res = Pure.hashesFrom units «from» : Prop)
   do
     let mut n : Nat := 0
-    while «from» + n < units.size && (units.extract («from» + n) («from» + n + 1))[0]! = "#"
+    while «from» + n < units.length && JSString.slice units («from» + n) («from» + n + 1) = "#"
       invariant invariant_1: (Pure.hashesFrom units «from» = n + Pure.hashesFrom units («from» + n) : Prop)
-      decreasing units.size - («from» + n)
+      decreasing units.length - («from» + n)
     do
       n := n + 1
     return n
 
-method rawClose (units : Array String) (j : Nat) (hashes : Nat) returns (res : Offset)
+method rawClose (units : String) (j : Nat) (hashes : Nat) returns (res : Offset)
   ensures ensures_1: (res = Pure.rawCloseFrom units j hashes : Prop)
   do
     let mut scan : Nat := j
     let mut closed : Bool := false
-    while !(closed) && scan < units.size
+    while !(closed) && scan < units.length
       invariant invariant_1: (j ≤ scan : Prop)
       invariant invariant_2: (¬(closed) → Pure.rawCloseFrom units scan hashes = Pure.rawCloseFrom units j hashes : Prop)
       invariant invariant_3: (closed → scan + 1 + hashes = Pure.rawCloseFrom units j hashes : Prop)
-      decreasing units.size - scan + (if closed then 0 else 1)
+      decreasing units.length - scan + (if closed then 0 else 1)
     do
       let _t4 ← unitAt units scan
       let mut _branch0 : Bool := _t4 = "\""
@@ -178,17 +191,17 @@ method rawClose (units : Array String) (j : Nat) (hashes : Nat) returns (res : O
         closed := true
       else
         scan := scan + 1
-    return if closed then scan + 1 + hashes else units.size
+    return if closed then scan + 1 + hashes else units.length
 
-method digitsEnd (units : Array String) («at» : Nat) (hex : Bool) returns (res : Offset)
+method digitsEnd (units : String) («at» : Nat) (hex : Bool) returns (res : Offset)
   ensures ensures_1: (res = Pure.digitsEndFrom units «at» hex : Prop)
   do
     let mut «end» : Nat := «at»
     let mut going : Bool := true
-    while going && «end» < units.size
+    while going && «end» < units.length
       invariant invariant_1: (going → Pure.digitsEndFrom units «end» hex = Pure.digitsEndFrom units «at» hex : Prop)
       invariant invariant_2: (¬(going) → «end» = Pure.digitsEndFrom units «at» hex : Prop)
-      decreasing units.size - «end» + (if going then 1 else 0)
+      decreasing units.length - «end» + (if going then 1 else 0)
     do
       let _t7 ← unitAt units «end»
       let _t6 ← isDigitRun _t7 hex
@@ -198,15 +211,15 @@ method digitsEnd (units : Array String) («at» : Nat) (hex : Bool) returns (res
         going := false
     return «end»
 
-method nameEnd (nameAt : Array Bool) (wide : Array Bool) («at» : Nat) returns (res : Offset)
+method nameEnd (nameAt : String) (wide : String) («at» : Nat) returns (res : Offset)
   ensures ensures_1: (res = Pure.nameEndFrom nameAt wide «at» : Prop)
   do
     let mut «end» : Nat := «at»
     let mut going : Bool := true
-    while going && «end» < nameAt.size
+    while going && «end» < nameAt.length
       invariant invariant_1: (going → Pure.nameEndFrom nameAt wide «end» = Pure.nameEndFrom nameAt wide «at» : Prop)
       invariant invariant_2: (¬(going) → «end» = Pure.nameEndFrom nameAt wide «at» : Prop)
-      decreasing nameAt.size - «end» + (if going then 1 else 0)
+      decreasing nameAt.length - «end» + (if going then 1 else 0)
     do
       let _t8 ← flagAt nameAt «end»
       if !(_t8) then
@@ -219,7 +232,7 @@ method nameEnd (nameAt : Array Bool) (wide : Array Bool) («at» : Nat) returns 
           «end» := «end» + 1
     return «end»
 
-method exponentEnd (units : Array String) (e : Nat) returns (res : Offset)
+method exponentEnd (units : String) (e : Nat) returns (res : Offset)
   ensures ensures_1: (res = Pure.exponentRule units e : Prop)
   do
     let _t10 ← unitAt units (e + 1)
@@ -233,323 +246,343 @@ method exponentEnd (units : Array String) (e : Nat) returns (res : Offset)
     let _t13 ← digitsEnd units (e + 1) false
     return _t13
 
-method rustCommentEnd (units : Array String) («at» : Nat) returns (res : Offset)
-  ensures ensures_1: (res = Pure.commentRule units «at» : Prop)
+method charEnd (units : String) (wide : String) («at» : Nat) (opener : Nat) returns (res : Offset)
+  ensures ensures_1: (res = Pure.charRule units wide «at» opener : Prop)
   do
-    let _t14 ← unitAt units «at»
-    let mut _branch2 : Bool := _t14 = "/"
+    let _t14 ← unitAt units (opener + 1)
+    if _t14 = "\\" then
+      let _t15 ← quotedEnd units (opener + 1) "'" false
+      return _t15
+    let _t16 ← flagAt wide (opener + 1)
+    let width := if _t16 then 2 else 1
+    let _t17 ← unitAt units (opener + 1 + width)
+    let mut _branch2 : Bool := _t17 = "'"
     if _branch2 then
-      let _t15 ← unitAt units («at» + 1)
-      _branch2 := _t15 = "/"
+      let _t18 ← unitAt units (opener + 1)
+      _branch2 := _t18 ≠ "\n"
     if _branch2 then
-      let _t16 ← lineEnd units «at»
-      return _t16
-    let _t17 ← unitAt units «at»
-    let mut _branch3 : Bool := _t17 = "/"
-    if _branch3 then
-      let _t18 ← unitAt units («at» + 1)
-      _branch3 := _t18 = "*"
-    if _branch3 then
-      let _t19 ← blockEnd units «at»
-      return _t19
-    return «at»
-
-method rustLiteralEnd (units : Array String) (nameAt : Array Bool) (wide : Array Bool) («at» : Nat) returns (res : Offset)
-  ensures ensures_1: (res = Pure.literalRule units nameAt wide «at» : Prop)
-  do
-    let _t20 ← nameEndsBefore nameAt wide «at»
-    if _t20 then
-      return «at»
-    let _t21 ← rawHashStart units «at»
-    let start := _t21
-    if start > «at» then
-      let _t22 ← hashCount units start
-      let hashes := _t22
-      let mut _branch4 : Bool := start + hashes < «at» + 260
-      if _branch4 then
-        let _t23 ← unitAt units (start + hashes)
-        _branch4 := _t23 = "\""
-      if _branch4 then
-        let _t24 ← rawClose units (start + hashes + 1) hashes
-        return _t24
-    let _t25 ← quoteWidth units «at»
-    let quote := _t25
-    if quote = 0 then
-      return «at»
-    let opener := «at» + quote - 1
-    let _t26 ← unitAt units opener
-    if _t26 = "\"" then
-      let _t27 ← quotedEnd units (opener + 1) "\"" true
-      return _t27
-    let _t28 ← unitAt units (opener + 1)
-    if _t28 = "\\" then
-      let _t29 ← quotedEnd units (opener + 1) "'" false
-      return _t29
-    let _t30 ← flagAt wide (opener + 1)
-    let width := if _t30 then 2 else 1
-    let _t31 ← unitAt units (opener + 1 + width)
-    let mut _branch5 : Bool := _t31 = "'"
-    if _branch5 then
-      let _t32 ← unitAt units (opener + 1)
-      _branch5 := _t32 ≠ "\n"
-    if _branch5 then
       return opener + 2 + width
     return «at»
 
-method rustLifetimeEnd (units : Array String) (nameAt : Array Bool) (wide : Array Bool) («at» : Nat) returns (res : Offset)
-  ensures ensures_1: (res = Pure.lifetimeRule units nameAt wide «at» : Prop)
+method integerEnd (units : String) («at» : Nat) returns (res : Offset)
+  ensures ensures_1: (res = Pure.integerRule units «at» : Prop)
   do
-    let _t33 ← unitAt units «at»
-    if _t33 ≠ "'" then
-      return «at»
-    let _t34 ← unitAt units («at» + 1)
-    let mut _branch6 : Bool := _t34 = "r"
+    let _t19 ← unitAt units «at»
+    let mut _branch4 : Bool := _t19 = "0"
+    if _branch4 then
+      let _t20 ← unitAt units («at» + 1)
+      let mut _branch3 : Bool := _t20 = "b"
+      if !(_branch3) then
+        let _t21 ← unitAt units («at» + 1)
+        _branch3 := _t21 = "o"
+      _branch4 := _branch3
+    if _branch4 then
+      let _t22 ← digitsEnd units («at» + 2) false
+      return _t22
+    let _t23 ← unitAt units «at»
+    let mut _branch5 : Bool := _t23 = "0"
+    if _branch5 then
+      let _t24 ← unitAt units («at» + 1)
+      _branch5 := _t24 = "x"
+    if _branch5 then
+      let _t25 ← digitsEnd units («at» + 2) true
+      return _t25
+    let _t26 ← digitsEnd units («at» + 1) false
+    return _t26
+
+method fractionEnd (units : String) (startAt : String) (digits : Nat) returns (res : Offset)
+  ensures ensures_1: (res = Pure.fractionRule units startAt digits : Prop)
+  do
+    let _t27 ← unitAt units digits
+    let mut _branch6 : Bool := _t27 = "."
     if _branch6 then
-      let _t35 ← unitAt units («at» + 2)
-      _branch6 := _t35 = "#"
+      let _t28 ← unitAt units (digits + 1)
+      _branch6 := _t28 ≠ "."
     let mut _branch7 : Bool := _branch6
     if _branch7 then
-      let _t36 ← flagAt nameAt («at» + 3)
-      _branch7 := _t36
-    let name := if _branch7 then «at» + 3 else «at» + 1
-    let _t37 ← flagAt nameAt name
-    if !(_t37) then
-      return «at»
-    let _t38 ← nameEnd nameAt wide name
-    return _t38
+      let _t29 ← flagAt startAt (digits + 1)
+      _branch7 := !(_t29)
+    if _branch7 then
+      let _t31 ← unitAt units (digits + 1)
+      let _t30 ← isDigit _t31
+      if !(_t30) then
+        return digits + 1
+      let _t32 ← digitsEnd units (digits + 1) false
+      let stop := _t32
+      let _t33 ← unitAt units stop
+      let mut _branch8 : Bool := _t33 = "e"
+      if !(_branch8) then
+        let _t34 ← unitAt units stop
+        _branch8 := _t34 = "E"
+      if _branch8 then
+        let _t35 ← exponentEnd units stop
+        return _t35
+      return stop
+    let _t36 ← unitAt units digits
+    let mut _branch9 : Bool := _t36 = "e"
+    if !(_branch9) then
+      let _t37 ← unitAt units digits
+      _branch9 := _t37 = "E"
+    if _branch9 then
+      let _t38 ← exponentEnd units digits
+      return _t38
+    return digits
 
-method rustNumberEnd (units : Array String) (nameAt : Array Bool) (startAt : Array Bool) (wide : Array Bool) («at» : Nat) returns (res : Offset)
+method rustCommentEnd (units : String) («at» : Nat) returns (res : Offset)
+  ensures ensures_1: (res = Pure.commentRule units «at» : Prop)
+  do
+    let _t39 ← unitAt units «at»
+    let mut _branch10 : Bool := _t39 = "/"
+    if _branch10 then
+      let _t40 ← unitAt units («at» + 1)
+      _branch10 := _t40 = "/"
+    if _branch10 then
+      let _t41 ← lineEnd units «at»
+      return _t41
+    let _t42 ← unitAt units «at»
+    let mut _branch11 : Bool := _t42 = "/"
+    if _branch11 then
+      let _t43 ← unitAt units («at» + 1)
+      _branch11 := _t43 = "*"
+    if _branch11 then
+      let _t44 ← blockEnd units «at»
+      return _t44
+    return «at»
+
+method rustLiteralEnd (units : String) (nameAt : String) (wide : String) («at» : Nat) returns (res : Offset)
+  ensures ensures_1: (res = Pure.literalRule units nameAt wide «at» : Prop)
+  do
+    let _t45 ← nameEndsBefore nameAt wide «at»
+    if _t45 then
+      return «at»
+    let _t46 ← rawHashStart units «at»
+    let start := _t46
+    if start > «at» then
+      let _t47 ← hashCount units start
+      let hashes := _t47
+      let mut _branch12 : Bool := start + hashes < «at» + 260
+      if _branch12 then
+        let _t48 ← unitAt units (start + hashes)
+        _branch12 := _t48 = "\""
+      if _branch12 then
+        let _t49 ← rawClose units (start + hashes + 1) hashes
+        return _t49
+    let _t50 ← quoteWidth units «at»
+    let quote := _t50
+    if quote = 0 then
+      return «at»
+    let opener := «at» + quote - 1
+    let _t51 ← unitAt units opener
+    if _t51 = "\"" then
+      let _t52 ← quotedEnd units (opener + 1) "\"" true
+      return _t52
+    let _t53 ← charEnd units wide «at» opener
+    return _t53
+
+method rustLifetimeEnd (units : String) (nameAt : String) (wide : String) («at» : Nat) returns (res : Offset)
+  ensures ensures_1: (res = Pure.lifetimeRule units nameAt wide «at» : Prop)
+  do
+    let _t54 ← unitAt units «at»
+    if _t54 ≠ "'" then
+      return «at»
+    let _t55 ← unitAt units («at» + 1)
+    let mut _branch13 : Bool := _t55 = "r"
+    if _branch13 then
+      let _t56 ← unitAt units («at» + 2)
+      _branch13 := _t56 = "#"
+    let mut _branch14 : Bool := _branch13
+    if _branch14 then
+      let _t57 ← flagAt nameAt («at» + 3)
+      _branch14 := _t57
+    let name := if _branch14 then «at» + 3 else «at» + 1
+    let _t58 ← flagAt nameAt name
+    if !(_t58) then
+      return «at»
+    let _t59 ← nameEnd nameAt wide name
+    return _t59
+
+method rustNumberEnd (units : String) (nameAt : String) (startAt : String) (wide : String) («at» : Nat) returns (res : Offset)
   ensures ensures_1: (res = Pure.numberRule units nameAt startAt wide «at» : Prop)
   do
-    let _t40 ← unitAt units «at»
-    let _t39 ← isDigit _t40
-    if !(_t39) then
+    let _t61 ← unitAt units «at»
+    let _t60 ← isDigit _t61
+    if !(_t60) then
       return «at»
-    let mut stop : Nat := «at»
-    let _t41 ← unitAt units «at»
-    let mut _branch9 : Bool := _t41 = "0"
-    if _branch9 then
-      let _t42 ← unitAt units («at» + 1)
-      let mut _branch8 : Bool := _t42 = "b"
-      if !(_branch8) then
-        let _t43 ← unitAt units («at» + 1)
-        _branch8 := _t43 = "o"
-      _branch9 := _branch8
-    if _branch9 then
-      stop ← digitsEnd units («at» + 2) false
-    else
-      let _t44 ← unitAt units «at»
-      let mut _branch10 : Bool := _t44 = "0"
-      if _branch10 then
-        let _t45 ← unitAt units («at» + 1)
-        _branch10 := _t45 = "x"
-      if _branch10 then
-        stop ← digitsEnd units («at» + 2) true
-      else
-        stop ← digitsEnd units («at» + 1) false
-    let _t46 ← unitAt units stop
-    let mut _branch11 : Bool := _t46 = "."
-    if _branch11 then
-      let _t47 ← unitAt units (stop + 1)
-      _branch11 := _t47 ≠ "."
-    let mut _branch12 : Bool := _branch11
-    if _branch12 then
-      let _t48 ← flagAt startAt (stop + 1)
-      _branch12 := !(_t48)
-    if _branch12 then
-      let _t50 ← unitAt units (stop + 1)
-      let _t49 ← isDigit _t50
-      if _t49 then
-        stop ← digitsEnd units (stop + 1) false
-        let _t51 ← unitAt units stop
-        let mut _branch13 : Bool := _t51 = "e"
-        if !(_branch13) then
-          let _t52 ← unitAt units stop
-          _branch13 := _t52 = "E"
-        if _branch13 then
-          stop ← exponentEnd units stop
-      else
-        stop := stop + 1
-    else
-      let _t53 ← unitAt units stop
-      let mut _branch14 : Bool := _t53 = "e"
-      if !(_branch14) then
-        let _t54 ← unitAt units stop
-        _branch14 := _t54 = "E"
-      if _branch14 then
-        stop ← exponentEnd units stop
-    let _t55 ← flagAt startAt stop
-    if _t55 then
-      let _t56 ← nameEnd nameAt wide stop
-      return _t56
+    let _t63 ← integerEnd units «at»
+    let _t62 ← fractionEnd units startAt _t63
+    let stop := _t62
+    let _t64 ← flagAt startAt stop
+    if _t64 then
+      let _t65 ← nameEnd nameAt wide stop
+      return _t65
     return stop
 
 method spotLineCommentStopsBeforeItsNewline  returns (res : Offset)
   ensures ensures_1: (res = 3 : Prop)
   do
-    let _t57 ← rustCommentEnd #["/", "/", "a", "\n", "b"] 0
-    return _t57
+    let _t66 ← rustCommentEnd "//a\nb" 0
+    return _t66
 
 method spotBlockCommentsNest  returns (res : Offset)
   ensures ensures_1: (res = 8 : Prop)
   do
-    let _t58 ← rustCommentEnd #["/", "*", "/", "*", "*", "/", "*", "/", "x"] 0
-    return _t58
+    let _t67 ← rustCommentEnd "/*/**/*/x" 0
+    return _t67
 
 method spotOpenBlockCommentRunsToTheEnd  returns (res : Offset)
   ensures ensures_1: (res = 5 : Prop)
   do
-    let _t59 ← rustCommentEnd #["/", "*", "/", " ", "x"] 0
-    return _t59
+    let _t68 ← rustCommentEnd "/*/ x" 0
+    return _t68
 
 method spotSlashOpensNoComment  returns (res : Offset)
   ensures ensures_1: (res = 0 : Prop)
   do
-    let _t60 ← rustCommentEnd #["/", " ", "/", "/"] 0
-    return _t60
+    let _t69 ← rustCommentEnd "/ //" 0
+    return _t69
 
 method spotRawStringClosesAtItsHashes  returns (res : Offset)
   ensures ensures_1: (res = 8 : Prop)
   do
-    let _t61 ← rustLiteralEnd #["r", "#", "\"", "a", "\"", "b", "\"", "#", "x"] #[] #[] 0
-    return _t61
+    let _t70 ← rustLiteralEnd "r#\"a\"b\"#x" "" "" 0
+    return _t70
 
 method spotRawStringNeedsAllItsHashes  returns (res : Offset)
   ensures ensures_1: (res = 11 : Prop)
   do
-    let _t62 ← rustLiteralEnd #["r", "#", "#", "\"", "a", "\"", "#", "b", "\"", "#", "#", "x"] #[] #[] 0
-    return _t62
+    let _t71 ← rustLiteralEnd "r##\"a\"#b\"##x" "" "" 0
+    return _t71
 
 method spotRawQuoteWithin260  returns (res : Array Offset)
   ensures ensures_1: (res = #[260, 0] : Prop)
   do
-    let mut h16 : Array String := #["#", "#", "#", "#", "#", "#", "#", "#", "#", "#", "#", "#", "#", "#", "#", "#"]
-    let mut h64 : Array String := h16 ++ h16 ++ h16 ++ h16
-    let mut h256 : Array String := h64 ++ h64 ++ h64 ++ h64
-    let _t63 ← rustLiteralEnd (#["r"] ++ h256 ++ #["#", "#", "\""]) #[] #[] 0
-    let _t64 ← rustLiteralEnd (#["r"] ++ h256 ++ #["#", "#", "#", "\""]) #[] #[] 0
-    return #[_t63, _t64]
+    let h16 := "################"
+    let h64 := h16 ++ h16 ++ h16 ++ h16
+    let h256 := h64 ++ h64 ++ h64 ++ h64
+    let _t72 ← rustLiteralEnd ("r" ++ h256 ++ "##\"") "" "" 0
+    let _t73 ← rustLiteralEnd ("r" ++ h256 ++ "###\"") "" "" 0
+    return #[_t72, _t73]
 
 method spotByteAndCRawStrings  returns (res : Array Offset)
   ensures ensures_1: (res = #[5, 6, 0] : Prop)
   do
-    let _t65 ← rustLiteralEnd #["b", "r", "\"", "a", "\"", "x"] #[] #[] 0
-    let _t66 ← rustLiteralEnd #["c", "r", "#", "\"", "\"", "#", "x"] #[] #[] 0
-    let _t67 ← rustLiteralEnd #["r", "b", "\"", "a", "\""] #[] #[] 0
-    return #[_t65, _t66, _t67]
+    let _t74 ← rustLiteralEnd "br\"a\"x" "" "" 0
+    let _t75 ← rustLiteralEnd "cr#\"\"#x" "" "" 0
+    let _t76 ← rustLiteralEnd "rb\"a\"" "" "" 0
+    return #[_t74, _t75, _t76]
 
 method spotStringRunsOverEscapesAndLines  returns (res : Offset)
   ensures ensures_1: (res = 8 : Prop)
   do
-    let _t68 ← rustLiteralEnd #["\"", "a", "\\", "\"", "b", "\n", "c", "\"", "x"] #[] #[] 0
-    return _t68
+    let _t77 ← rustLiteralEnd "\"a\\\"b\nc\"x" "" "" 0
+    return _t77
 
 method spotByteAndCStrings  returns (res : Array Offset)
   ensures ensures_1: (res = #[4, 4, 3] : Prop)
   do
-    let _t69 ← rustLiteralEnd #["b", "\"", "x", "\"", " "] #[] #[] 0
-    let _t70 ← rustLiteralEnd #["c", "\"", "x", "\"", " "] #[] #[] 0
-    let _t71 ← rustLiteralEnd #["\"", "a", "b"] #[] #[] 0
-    return #[_t69, _t70, _t71]
+    let _t78 ← rustLiteralEnd "b\"x\" " "" "" 0
+    let _t79 ← rustLiteralEnd "c\"x\" " "" "" 0
+    let _t80 ← rustLiteralEnd "\"ab" "" "" 0
+    return #[_t78, _t79, _t80]
 
 method spotCharAndByteLiterals  returns (res : Array Offset)
   ensures ensures_1: (res = #[3, 4, 0] : Prop)
   do
-    let _t72 ← rustLiteralEnd #["'", "a", "'", " "] #[] #[] 0
-    let _t73 ← rustLiteralEnd #["b", "'", "a", "'", " "] #[] #[] 0
-    let _t74 ← rustLiteralEnd #["c", "'", "a", "'"] #[] #[] 0
-    return #[_t72, _t73, _t74]
+    let _t81 ← rustLiteralEnd "'a' " "" "" 0
+    let _t82 ← rustLiteralEnd "b'a' " "" "" 0
+    let _t83 ← rustLiteralEnd "c'a'" "" "" 0
+    return #[_t81, _t82, _t83]
 
 method spotEscapedCharStopsAtItsLine  returns (res : Array Offset)
   ensures ensures_1: (res = #[4, 4] : Prop)
   do
-    let _t75 ← rustLiteralEnd #["'", "\\", "'", "'", " "] #[] #[] 0
-    let _t76 ← rustLiteralEnd #["'", "\\", "x", "\n", "y", "'"] #[] #[] 0
-    return #[_t75, _t76]
+    let _t84 ← rustLiteralEnd "'\\'' " "" "" 0
+    let _t85 ← rustLiteralEnd "'\\x\ny'" "" "" 0
+    return #[_t84, _t85]
 
 method spotWideCharIsOneCharacter  returns (res : Array Offset)
   ensures ensures_1: (res = #[4, 0] : Prop)
   do
-    let _t77 ← rustLiteralEnd #["'", "d83d", "de00", "'"] #[] #[false, true, false, false] 0
-    let _t78 ← rustLiteralEnd #["'", "a", "b", "'"] #[] #[] 0
-    return #[_t77, _t78]
+    let _t86 ← rustLiteralEnd "'~~'" "" "0100" 0
+    let _t87 ← rustLiteralEnd "'ab'" "" "" 0
+    return #[_t86, _t87]
 
 method spotNewlineIsNoChar  returns (res : Offset)
   ensures ensures_1: (res = 0 : Prop)
   do
-    let _t79 ← rustLiteralEnd #["'", "\n", "'"] #[] #[] 0
-    return _t79
+    let _t88 ← rustLiteralEnd "'\n'" "" "" 0
+    return _t88
 
 method spotNoLiteralAfterAName  returns (res : Array Offset)
   ensures ensures_1: (res = #[1, 2, 5] : Prop)
   do
-    let _t80 ← rustLiteralEnd #["a", "\"", "x", "\""] #[true, false, true, false] #[] 1
-    let _t81 ← rustLiteralEnd #["d835", "dc65", "\"", "x", "\""] #[true, false, false, true, false] #[true, false, false, false, false] 2
-    let _t82 ← rustLiteralEnd #["d83d", "de00", "\"", "x", "\""] #[false, false, false, true, false] #[true, false, false, false, false] 2
-    return #[_t80, _t81, _t82]
+    let _t89 ← rustLiteralEnd "a\"x\"" "1010" "" 1
+    let _t90 ← rustLiteralEnd "~~\"x\"" "10010" "10000" 2
+    let _t91 ← rustLiteralEnd "~~\"x\"" "00010" "10000" 2
+    return #[_t89, _t90, _t91]
 
 method spotLifetime  returns (res : Offset)
   ensures ensures_1: (res = 3 : Prop)
   do
-    let _t83 ← rustLifetimeEnd #["'", "a", "b", ":"] #[false, true, true, false] #[] 0
-    return _t83
+    let _t92 ← rustLifetimeEnd "'ab:" "0110" "" 0
+    return _t92
 
 method spotRawLifetime  returns (res : Array Offset)
   ensures ensures_1: (res = #[4, 2, 0] : Prop)
   do
-    let _t84 ← rustLifetimeEnd #["'", "r", "#", "a", " "] #[false, true, false, true, false] #[] 0
-    let _t85 ← rustLifetimeEnd #["'", "r", "#", "+"] #[false, true, false, false] #[] 0
-    let _t86 ← rustLifetimeEnd #["'", " ", "a"] #[false, false, true] #[] 0
-    return #[_t84, _t85, _t86]
+    let _t93 ← rustLifetimeEnd "'r#a " "01010" "" 0
+    let _t94 ← rustLifetimeEnd "'r#+" "0100" "" 0
+    let _t95 ← rustLifetimeEnd "' a" "001" "" 0
+    return #[_t93, _t94, _t95]
 
 method spotDecimalDigits  returns (res : Offset)
   ensures ensures_1: (res = 11 : Prop)
   do
-    let _t87 ← rustNumberEnd #["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "_", ";"] #[] #[] #[] 0
-    return _t87
+    let _t96 ← rustNumberEnd "1234567890_;" "" "" "" 0
+    return _t96
 
 method spotHexDigits  returns (res : Offset)
   ensures ensures_1: (res = 25 : Prop)
   do
-    let _t88 ← rustNumberEnd #["0", "x", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f", "A", "B", "C", "D", "E", "F", "_", "g"] #[] #[] #[] 0
-    return _t88
+    let _t97 ← rustNumberEnd "0x0123456789abcdefABCDEF_g" "" "" "" 0
+    return _t97
 
 method spotBasePrefixes  returns (res : Array Offset)
   ensures ensures_1: (res = #[4, 3, 3] : Prop)
   do
-    let _t89 ← rustNumberEnd #["0", "b", "1", "2", ";"] #[] #[] #[] 0
-    let _t90 ← rustNumberEnd #["0", "o", "7", ";"] #[] #[] #[] 0
-    let _t91 ← rustNumberEnd #["1", "a", "b", ".", "5"] #[true, true, true, false, true] #[false, true, true, false, false] #[] 0
-    return #[_t89, _t90, _t91]
+    let _t98 ← rustNumberEnd "0b12;" "" "" "" 0
+    let _t99 ← rustNumberEnd "0o7;" "" "" "" 0
+    let _t100 ← rustNumberEnd "1ab.5" "11101" "01100" "" 0
+    return #[_t98, _t99, _t100]
 
 method spotFractions  returns (res : Array Offset)
   ensures ensures_1: (res = #[3, 2, 1, 1, 1] : Prop)
   do
-    let _t92 ← rustNumberEnd #["1", ".", "5", ";"] #[] #[] #[] 0
-    let _t93 ← rustNumberEnd #["2", ".", " "] #[] #[] #[] 0
-    let _t94 ← rustNumberEnd #["1", ".", ".", "3"] #[] #[] #[] 0
-    let _t95 ← rustNumberEnd #["1", ".", "m", "a", "x"] #[true, false, true, true, true] #[false, false, true, true, true] #[] 0
-    let _t96 ← rustNumberEnd #["2", ".", "_", "x"] #[true, false, true, true] #[false, false, true, true] #[] 0
-    return #[_t92, _t93, _t94, _t95, _t96]
+    let _t101 ← rustNumberEnd "1.5;" "" "" "" 0
+    let _t102 ← rustNumberEnd "2. " "" "" "" 0
+    let _t103 ← rustNumberEnd "1..3" "" "" "" 0
+    let _t104 ← rustNumberEnd "1.max" "10111" "00111" "" 0
+    let _t105 ← rustNumberEnd "2._x" "1011" "0011" "" 0
+    return #[_t101, _t102, _t103, _t104, _t105]
 
 method spotExponents  returns (res : Array Offset)
   ensures ensures_1: (res = #[4, 6, 2] : Prop)
   do
-    let _t97 ← rustNumberEnd #["1", "e", "-", "3", ";"] #[] #[] #[] 0
-    let _t98 ← rustNumberEnd #["1", ".", "5", "E", "+", "2"] #[] #[] #[] 0
-    let _t99 ← rustNumberEnd #["1", "e", ";"] #[] #[] #[] 0
-    return #[_t97, _t98, _t99]
+    let _t106 ← rustNumberEnd "1e-3;" "" "" "" 0
+    let _t107 ← rustNumberEnd "1.5E+2" "" "" "" 0
+    let _t108 ← rustNumberEnd "1e;" "" "" "" 0
+    return #[_t106, _t107, _t108]
 
 method spotSuffixes  returns (res : Array Offset)
   ensures ensures_1: (res = #[4, 6] : Prop)
   do
-    let _t100 ← rustNumberEnd #["1", "u", "3", "2"] #[true, true, true, true] #[false, true, false, false] #[] 0
-    let _t101 ← rustNumberEnd #["1", ".", "5", "f", "6", "4", ";"] #[true, false, true, true, true, true, false] #[false, false, false, true, false, false, false] #[] 0
-    return #[_t100, _t101]
+    let _t109 ← rustNumberEnd "1u32" "1111" "0100" "" 0
+    let _t110 ← rustNumberEnd "1.5f64;" "1011110" "0001000" "" 0
+    return #[_t109, _t110]
 
 method spotNoDigitNoNumber  returns (res : Array Offset)
   ensures ensures_1: (res = #[0, 0] : Prop)
   do
-    let _t102 ← rustNumberEnd #["a", "1"] #[true, true] #[true, false] #[] 0
-    let _t103 ← rustNumberEnd #[".", "5"] #[false, true] #[] #[] 0
-    return #[_t102, _t103]
+    let _t111 ← rustNumberEnd "a1" "11" "10" "" 0
+    let _t112 ← rustNumberEnd ".5" "01" "" "" 0
+    return #[_t111, _t112]

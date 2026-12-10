@@ -56,11 +56,20 @@ prove_correct commentRule by
 prove_correct literalRule by
   velvet_vcgen [literalRule]
 
+prove_correct charRule by
+  velvet_vcgen [charRule]
+
 prove_correct lifetimeRule by
   velvet_vcgen [lifetimeRule]
 
 prove_correct exponentRule by
   velvet_vcgen [exponentRule]
+
+prove_correct integerRule by
+  velvet_vcgen [integerRule]
+
+prove_correct fractionRule by
+  velvet_vcgen [fractionRule]
 
 prove_correct numberRule by
   velvet_vcgen [numberRule]
@@ -68,12 +77,12 @@ prove_correct numberRule by
 prove_correct lineEnd by
   velvet_vcgen [lineEnd, unitAt, flagAt, isDigit, isDigitRun, nameEndsBefore, allHashes, rawHashStart, quoteWidth] with (expose_names; try finish)
   · rw [← invariant_2]
-    by_cases h : «end» < units.size
-    · simp only [extract_get0, Bool.and_eq_true, decide_eq_true_eq, not_and, Decidable.not_not] at h_done_with
-      rw [ite_eq_left h, lineEndFrom_nl units «end» h (by rw [unitAt_of_lt units _ h]; exact h_done_with h)]
+    by_cases h : «end» < units.length
+    · simp only [Bool.and_eq_true, decide_eq_true_eq, not_and, Decidable.not_not] at h_done_with
+      rw [ite_eq_left h, lineEndFrom_nl units «end» h (by exact h_done_with h)]
     · rw [ite_eq_right h, lineEndFrom_ge units «end» (by omega)]
-  · simp only [extract_get0, Bool.and_eq_true, decide_eq_true_eq] at h_loop
-    rw [← invariant_2, lineEndFrom_step units «end» h_loop.1 (by rw [unitAt_of_lt units _ h_loop.1]; exact h_loop.2)]
+  · simp only [Bool.and_eq_true, decide_eq_true_eq] at h_loop
+    rw [← invariant_2, lineEndFrom_step units «end» h_loop.1 (by exact h_loop.2)]
 
 prove_correct blockEnd by
   velvet_vcgen [blockEnd, unitAt, flagAt, isDigit, isDigitRun, nameEndsBefore, allHashes, rawHashStart, quoteWidth] with (expose_names; try finish)
@@ -98,7 +107,7 @@ prove_correct quotedEnd by
   velvet_vcgen [quotedEnd, unitAt, flagAt, isDigit, isDigitRun, nameEndsBefore, allHashes, rawHashStart, quoteWidth] with (expose_names; try finish)
   · by_cases hc : closed = true
     · rw [ite_eq_left hc]; exact invariant_2 hc
-    · have hs : units.size ≤ scan := by cases closed <;> simp at h_done_with hc ⊢; omega
+    · have hs : units.length ≤ scan := by cases closed <;> simp at h_done_with hc ⊢; omega
       rw [ite_eq_right hc, ← invariant_1 hc, quotedEndFrom_ge units _ _ _ hs]
   · intro _
     simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h_loop
@@ -112,15 +121,15 @@ prove_correct quotedEnd by
 
 prove_correct hashCount by
   velvet_vcgen [hashCount, unitAt, flagAt, isDigit, isDigitRun, nameEndsBefore, allHashes, rawHashStart, quoteWidth] with (expose_names; try finish)
-  · simp only [extract_get0, Bool.and_eq_true, decide_eq_true_eq, not_and] at h_done_with
+  · simp only [Bool.and_eq_true, decide_eq_true_eq, not_and] at h_done_with
     have hz : Pure.hashesFrom units («from» + n) = 0 := by
       apply hashesFrom_stop
-      by_cases hp : «from» + n < units.size
-      · right; rw [unitAt_of_lt units _ hp]; exact h_done_with hp
+      by_cases hp : «from» + n < units.length
+      · right; exact h_done_with hp
       · left; omega
     ((try unfold Offset at *); omega)
-  · simp only [extract_get0, Bool.and_eq_true, decide_eq_true_eq] at h_loop
-    rw [invariant_1, hashesFrom_step units («from» + n) h_loop.1 (by rw [unitAt_of_lt units _ h_loop.1]; exact h_loop.2),
+  · simp only [Bool.and_eq_true, decide_eq_true_eq] at h_loop
+    rw [invariant_1, hashesFrom_step units («from» + n) h_loop.1 (by exact h_loop.2),
       show «from» + (n + 1) = «from» + n + 1 by omega]
     ((try unfold Offset at *); omega)
 
@@ -128,7 +137,7 @@ prove_correct rawClose by
   velvet_vcgen [rawClose, unitAt, flagAt, isDigit, isDigitRun, nameEndsBefore, allHashes, rawHashStart, quoteWidth] with (expose_names; try finish)
   · by_cases hc : closed = true
     · rw [ite_eq_left hc]; exact invariant_3 hc
-    · have hs : units.size ≤ scan := by cases closed <;> simp at h_done_with hc ⊢; omega
+    · have hs : units.length ≤ scan := by cases closed <;> simp at h_done_with hc ⊢; omega
       rw [ite_eq_right hc, ← invariant_2 hc, rawCloseFrom_ge units _ _ hs]
   · intro _
     simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h_loop if_cond
@@ -143,7 +152,7 @@ prove_correct rawClose by
 prove_correct digitsEnd by
   velvet_vcgen [digitsEnd, unitAt, flagAt, isDigit, isDigitRun, nameEndsBefore, allHashes, rawHashStart, quoteWidth] with (expose_names; try finish)
   · by_cases hg : going = true
-    · have hs : units.size ≤ «end» := by cases going <;> simp at h_done_with hg ⊢; omega
+    · have hs : units.length ≤ «end» := by cases going <;> simp at h_done_with hg ⊢; omega
       rw [← invariant_1 hg, digitsEndFrom_stop units _ _ (Or.inl hs)]
     · exact invariant_2 hg
   · intro hg
@@ -156,7 +165,7 @@ prove_correct digitsEnd by
 prove_correct nameEnd by
   velvet_vcgen [nameEnd, unitAt, flagAt, isDigit, isDigitRun, nameEndsBefore, allHashes, rawHashStart, quoteWidth] with (expose_names; try finish)
   · by_cases hg : going = true
-    · have hs : nameAt.size ≤ «end» := by cases going <;> simp at h_done_with hg ⊢; omega
+    · have hs : nameAt.length ≤ «end» := by cases going <;> simp at h_done_with hg ⊢; omega
       rw [← invariant_1 hg, nameEndFrom_stop nameAt wide _ (Or.inl hs)]
     · exact invariant_2 hg
   · intro _
@@ -173,21 +182,33 @@ prove_correct exponentEnd by
   velvet_vcgen [exponentEnd, unitAt, flagAt, isDigit, isDigitRun, nameEndsBefore, allHashes, rawHashStart, quoteWidth] with (expose_names; try finish)
   all_goals (subst_vars; unfold Pure.exponentRule; simp_all)
 
+prove_correct charEnd by
+  velvet_vcgen [charEnd, unitAt, flagAt, isDigit, isDigitRun, nameEndsBefore, allHashes, rawHashStart, quoteWidth] with expose_names
+  all_goals (subst_vars; unfold Pure.charRule; simp_all)
+
+prove_correct integerEnd by
+  velvet_vcgen [integerEnd, unitAt, flagAt, isDigit, isDigitRun, nameEndsBefore, allHashes, rawHashStart, quoteWidth] with expose_names
+  all_goals (subst_vars; unfold Pure.integerRule; simp_all)
+
+prove_correct fractionEnd by
+  velvet_vcgen [fractionEnd, unitAt, flagAt, isDigit, isDigitRun, nameEndsBefore, allHashes, rawHashStart, quoteWidth] with expose_names
+  all_goals (subst_vars; unfold Pure.fractionRule; simp_all)
+
 prove_correct rustCommentEnd by
   velvet_vcgen [rustCommentEnd, unitAt, flagAt, isDigit, isDigitRun, nameEndsBefore, allHashes, rawHashStart, quoteWidth] with (expose_names; try finish)
   all_goals (subst_vars; unfold Pure.commentRule; simp_all)
 
 prove_correct rustLiteralEnd by
-  velvet_vcgen [rustLiteralEnd, unitAt, flagAt, isDigit, isDigitRun, nameEndsBefore, allHashes, rawHashStart, quoteWidth] with (expose_names; try finish)
-  all_goals (subst_vars; unfold Pure.literalRule; try simp_all)
+  velvet_vcgen [rustLiteralEnd, unitAt, flagAt, isDigit, isDigitRun, nameEndsBefore, allHashes, rawHashStart, quoteWidth] with expose_names
+  all_goals (subst_vars; unfold Pure.literalRule; simp_all)
 
 prove_correct rustLifetimeEnd by
   velvet_vcgen [rustLifetimeEnd, unitAt, flagAt, isDigit, isDigitRun, nameEndsBefore, allHashes, rawHashStart, quoteWidth] with (expose_names; try finish)
   all_goals (subst_vars; unfold Pure.lifetimeRule; try simp_all)
 
 prove_correct rustNumberEnd by
-  velvet_vcgen [rustNumberEnd, unitAt, flagAt, isDigit, isDigitRun, nameEndsBefore, allHashes, rawHashStart, quoteWidth] with (expose_names; try finish)
-  all_goals (subst_vars; unfold Pure.numberRule; try simp_all)
+  velvet_vcgen [rustNumberEnd, unitAt, flagAt, isDigit, isDigitRun, nameEndsBefore, allHashes, rawHashStart, quoteWidth] with expose_names
+  all_goals (subst_vars; unfold Pure.numberRule; simp_all)
 
 prove_correct spotLineCommentStopsBeforeItsNewline by
   velvet_vcgen [spotLineCommentStopsBeforeItsNewline, unitAt, flagAt, isDigit, isDigitRun, nameEndsBefore, allHashes, rawHashStart, quoteWidth] with (expose_names; try finish)

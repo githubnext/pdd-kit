@@ -142,15 +142,24 @@ function tokenize(text: string, comment: (at: number) => number | undefined, lit
 
 /**
  * Rust's tokens, by the rules of Rust's lexer, and the offsets that are code: all but comments and literals. Where each
- * comment, literal, lifetime or label, and number ends is rust-lex-rules.ts's to decide, on the text's UTF-16 code units
- * and three tables read here from Unicode: whether a name's character starts at an offset, whether a name can start
- * there, and whether the character there takes two units.
+ * comment, literal, lifetime or label, and number ends is rust-lex-rules.ts's to decide. It reads the text as an ASCII
+ * string as long as the text in UTF-16 code units, each unit that isn't ASCII as `~`, and three tables read here from
+ * Unicode, each a string of 0s and 1s over the same offsets: whether a name's character starts at an offset, whether a
+ * name can start there, and whether the character there takes two units. Each takes one byte per offset.
  */
 function lexRust(text: string): { code: boolean[]; tokens: Token[] } {
-    const units = text.split("");
-    const nameAt = units.map((_, at) => nameCharAt(text, at));
-    const startAt = units.map((_, at) => nameStartAt(text, at));
-    const wide = units.map((_, at) => text.codePointAt(at)! > 0xffff);
+    const ascii = Buffer.alloc(text.length);
+    const name = Buffer.alloc(text.length, "0");
+    const start = Buffer.alloc(text.length, "0");
+    const two = Buffer.alloc(text.length, "0");
+    for (let at = 0; at < text.length; at++) {
+        const unit = text.charCodeAt(at);
+        ascii[at] = unit < 0x80 ? unit : 0x7e;
+        if (nameCharAt(text, at)) name[at] = 0x31;
+        if (nameStartAt(text, at)) start[at] = 0x31;
+        if (text.codePointAt(at)! > 0xffff) two[at] = 0x31;
+    }
+    const [units, nameAt, startAt, wide] = [ascii, name, start, two].map(bytes => bytes.toString("latin1")) as [string, string, string, string];
     const found = (end: number, at: number) => (end > at ? end : undefined);
     const tokens = tokenize(
         text,

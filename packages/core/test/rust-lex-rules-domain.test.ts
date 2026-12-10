@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 
 import { rustCommentEnd, rustLifetimeEnd, rustLiteralEnd, rustNumberEnd } from "../src/workflows/lib/rust-lex-rules.ts";
 import { codeMask, sourceTokens } from "../src/workflows/lib/mutants.ts";
 
-// The proof of rust-lex-rules.ts reads the text as an array of units, one string each, and mutants.ts hands it the
-// text's UTF-16 code units (`text.split("")`), with three tables it reads from Unicode for each offset: whether a name's
-// character starts there, whether a name can start there, and whether the character there takes two units. So the proof
-// and Node read the same units, an astral character as two and a lone surrogate as one, compared only with ASCII
-// literals. This test runs the readers in Node against the Rust lexer they replaced, kept below as it was on main, at
+// The proof of rust-lex-rules.ts reads the text as an ASCII string as long as the text in UTF-16 code units, which
+// mutants.ts builds with each unit that isn't ASCII as `~`, and three tables of 0s and 1s it reads from Unicode for each
+// offset: whether a name's character starts there, whether a name can start there, and whether the character there takes
+// two units. LemmaScript's string model is JavaScript's on ASCII strings, so the proof and Node read the same offsets, an
+// astral character as two and a lone surrogate as one, and the readers compare units only with ASCII literals. This test runs the readers in Node against the Rust lexer they replaced, kept below as it was on main, at
 // every offset of text built from astral and combining characters, lone and out-of-order surrogates, line breaks,
 // escapes, raw string prefixes and hashes, and number parts; and it lexes whole texts both ways.
 
@@ -133,12 +134,14 @@ function oldLex(text: string): { code: boolean[]; tokens: Token[] } {
   return { code, tokens };
 }
 
-/** The proved readers at every offset of `text`, with the tables built as mutants.ts builds them. */
+/** The proved readers at every offset of `text`, with the units and tables built as mutants.ts builds them. */
 function newReaders(text: string) {
-  const units = text.split("");
-  const nameAt = units.map((_, at) => nameCharAt(text, at));
-  const startAt = units.map((_, at) => text[at] === "_" || /\p{XID_Start}/u.test(String.fromCodePoint(text.codePointAt(at)!)));
-  const wide = units.map((_, at) => text.codePointAt(at)! > 0xffff);
+  const offsets = [...Array(text.length).keys()];
+  const table = (holds: (at: number) => boolean) => offsets.map(at => (holds(at) ? "1" : "0")).join("");
+  const units = offsets.map(at => (text.charCodeAt(at) < 0x80 ? text[at]! : "~")).join("");
+  const nameAt = table(at => nameCharAt(text, at));
+  const startAt = table(at => text[at] === "_" || /\p{XID_Start}/u.test(String.fromCodePoint(text.codePointAt(at)!)));
+  const wide = table(at => text.codePointAt(at)! > 0xffff);
   const found = (end: number, at: number) => (end > at ? end : undefined);
   return {
     comment: (at: number) => found(rustCommentEnd(units, at), at),
@@ -202,4 +205,12 @@ test("a long run of #s after an r, a raw string's long body and a long lifetime 
   const raw = `r${"#".repeat(250)}"${"\"#".repeat(500_000)}"${"#".repeat(250)}`;
   assert.deepEqual(sourceTokens(raw, "rust"), [{ kind: "literal", start: 0, end: raw.length }]);
   assert.deepEqual(sourceTokens(`'${"a".repeat(500_000)}`, "rust"), [{ kind: "lifetime", start: 0, end: 500_001 }]);
+});
+
+test("a Rust file with a 4 MiB comment masks in a 128 MB heap, since the readers' text and tables take a byte per code unit", () => {
+  const mutants = new URL("../src/workflows/lib/mutants.ts", import.meta.url).href;
+  // The comment's 4,194,308 code units, then a function whose 15 code units of tokens are code.
+  const script = `import { codeMask } from ${JSON.stringify(mutants)};\nconst text = "/*" + "x".repeat(4 * 1024 * 1024) + "*/\\nfn f() -> u32 { 1 + 2 }\\n";\nif (codeMask(text, "rust").filter(Boolean).length !== 15) process.exit(1);`;
+  const run = spawnSync(process.execPath, ["--max-old-space-size=128", "--input-type=module", "--eval", script], { encoding: "utf8" });
+  assert.equal(run.status, 0, run.stderr.slice(-2000));
 });
