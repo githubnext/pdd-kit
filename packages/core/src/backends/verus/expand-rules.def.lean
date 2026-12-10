@@ -230,7 +230,7 @@ method useTreePaths (tree : String) returns (res : Array String)
           if prefixes.size = 1 then
             stopped := true
           else
-            prefixes := prefixes.extract 0 (prefixes.size - 1)
+            prefixes := if prefixes.size > 0 then prefixes.extract 0 (prefixes.size - 1) else prefixes
       else
         segment := segment ++ c
       i := i + 1

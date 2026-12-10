@@ -17391,7 +17391,7 @@ function useTreePaths(tree) {
     // Note: the reading that runs.
     //@ ensures \result === pathsFrom(tree, 0, [""], "")
     const paths = [];
-    let prefixes = [""];
+    const prefixes = [""];
     let segment = "";
     let stopped = false;
     let i = 0;
@@ -17415,7 +17415,7 @@ function useTreePaths(tree) {
                 if (prefixes.length === 1)
                     stopped = true;
                 else
-                    prefixes = prefixes.slice(0, prefixes.length - 1);
+                    prefixes.pop();
             }
         }
         else
