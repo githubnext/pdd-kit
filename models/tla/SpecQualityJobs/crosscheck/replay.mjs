@@ -10,13 +10,13 @@ import { spawn } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { workerCount } from "../../../../packages/core/src/backends/mutate-job-rules.ts";
+import { mutantLanguage, mutantOrder, runMutants } from "../../../../packages/core/src/workflows/lib/mutants.ts";
 import { exitCodeOf, plannedVerdicts, runVerdict, savedRunProblem, settingsProblem, summaryLine, tlaEntry, wholeSetting } from "./verdict.mjs";
 
 const here = import.meta.dirname;
 const root = resolve(here, "../../../..");
 const pddKit = join(root, "bin", "pdd-kit.mjs");
-const { mutantLanguage, mutantOrder, runMutants } = await import(join(root, "packages", "core", "src", "workflows", "lib", "mutants.ts"));
-const { workerCount } = await import(join(root, "packages", "core", "src", "backends", "mutate-job-rules.ts"));
 const seed = process.env.PDD_SEED ?? "1";
 const cases = wholeSetting(process.env.PDD_CASES, 100, 0);
 const parallel = wholeSetting(process.env.PDD_PARALLEL, 4, 1);
