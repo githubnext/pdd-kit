@@ -55,10 +55,23 @@ prove_correct auditLineKind by
   all_goals
     have hp : Pure.isStatesPair pairKeys pairShapes pairTexts = a :=
       Bool.eq_iff_iff.mpr (by rw [ensures_1]; simp [Pure.isStatesPair])
+    rw [hp]
+  · -- A states pair for a theorem not stated before.
     have ht : Pure.statedTheorem pairKeys pairTexts = a_1 := by
       rw [ensures_1_1, Pure.statedTheorem]
       by_cases h : pairKeys.size = 2 ∧ pairTexts.size = 2 <;> simp_all
-    rw [hp, ht]
-    revert if_cond_2
+    rw [ht]
+    revert if_cond_2 if_cond_3 if_cond_4
     generalize stated.contains a_1 = c
     cases a <;> cases c <;> simp
+  · -- A states pair for a theorem stated before.
+    have ht : Pure.statedTheorem pairKeys pairTexts = a_1 := by
+      rw [ensures_1_1, Pure.statedTheorem]
+      by_cases h : pairKeys.size = 2 ∧ pairTexts.size = 2 <;> simp_all
+    rw [ht]
+    revert if_cond_4
+    generalize stated.contains a_1 = c
+    cases c <;> simp
+  · -- No states pair.
+    revert if_cond_3
+    cases a <;> simp

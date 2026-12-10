@@ -109,9 +109,15 @@ method auditLineKind (keys : Array String) (shapes : Array String) (texts : Arra
       return "module"
     if keys.size = 1 && keys[0]! = "constants" && shapes[0]! = "integer" && !(counted) then
       return "count"
-    let _t3 ← isStatesPair pairKeys pairShapes pairTexts
-    let _t4 ← statedTheorem pairKeys pairTexts
-    if keys.size = 1 && keys[0]! = "states" && _t3 && !(stated.contains _t4) then
+    let mut _branch0 : Bool := keys.size = 1 && keys[0]! = "states"
+    if _branch0 then
+      let _t3 ← isStatesPair pairKeys pairShapes pairTexts
+      _branch0 := _t3
+    let mut _branch1 : Bool := _branch0
+    if _branch1 then
+      let _t4 ← statedTheorem pairKeys pairTexts
+      _branch1 := !(stated.contains _t4)
+    if _branch1 then
       return "states"
     let _t5 ← isAuditRecord keys shapes texts
     if _t5 then
