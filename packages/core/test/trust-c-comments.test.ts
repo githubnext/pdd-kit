@@ -75,7 +75,7 @@ test("a C source's line comments are comments in every dialect clang reads, prep
   const folder = temporary("pdd-kit-c-comments-");
   const stds = cDialects.map(dialect => clangStd(dialect.std, folder));
   let recorded = 0;
-  for (const text of seededTexts(4242, 150, [...pieces, "#", "??=", "#define X \\\n", "\n", "\n", "// c", "// c"], 12)) {
+  for (const text of seededTexts(4242, 150, [...pieces, "#", "%:", "??=", "#define X \\\n", "\n", "\n", "// c", "// c"], 12)) {
     // A comment runs to the newline that ends it, or to the text's end: where its text ends so on its line is where it starts.
     const lineStarts = [0];
     for (let index = 0; index < text.length; index++) {
@@ -94,6 +94,17 @@ test("a C source's line comments are comments in every dialect clang reads, prep
       const comments = clangLineComments(text, std, folder);
       for (const start of starts) assert.ok(comments.includes(start), JSON.stringify([std, text, start]));
     }
+  }
+  assert.ok(recorded > 25, `only ${recorded} comments recorded: the texts hardly test the reading`);
+});
+
+test("a C preprocessor line opened by %:, the digraph of #, reads as one opened by #: the same line comments, on the same lines", () => {
+  const read = (text: string) => maskSource(text, "c").comments.map(comment => ({ line: comment.line, text: comment.text.replaceAll("%:", "#") }));
+  let recorded = 0;
+  for (const text of seededTexts(1995, 400, [...pieces, "#", "#", "#define X \\\n", "/* b */", "\n", "// c"], 12)) {
+    const comments = read(text);
+    recorded += comments.length;
+    assert.deepEqual(read(text.replaceAll("#", "%:")), comments, JSON.stringify(text));
   }
   assert.ok(recorded > 25, `only ${recorded} comments recorded: the texts hardly test the reading`);
 });

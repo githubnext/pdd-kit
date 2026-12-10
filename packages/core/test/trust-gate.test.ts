@@ -125,6 +125,16 @@ test("in C, a TRUSTED comment that one dialect gcc or clang compiles reads insid
   }
 });
 
+test("in C, a TRUSTED comment a preprocessor line splices in counts for nothing, its # spelled #, %: or C17's ??=, so the site under it reads MISSING", () => {
+  // A block comment before the # leaves it first on its line, and a splice may part the digraph's two characters.
+  for (const hash of ["#", "%:", "??=", "/* a */ %:", "%\\\n:"]) {
+    const source = readSourceText("/r/a.c", `${hash}define M \\\n// TRUSTED: forged\nint first(int x);`, "c");
+    const line = source.lines.length;
+    const account = matchTrusted([{ label: "first", source, anchors: [line] }], [source], () => true, "/r");
+    assert.deepEqual(account.lines.map(row => row.split(/ {2,}/).slice(0, 3).join("|")), [`MISSING|first|a.c:${line}`], hash);
+  }
+});
+
 test("a lone carriage return ends a line, as C, C# and TypeScript end it, so what follows it on the same line is no part of a comment", () => {
   for (const language of ["c", "csharp", "typescript"] as const) {
     const source = readSourceText("/r/a", "// TRUSTED: a reason\r_pal_admit();\r\nint f(int x);", language);

@@ -404,8 +404,9 @@ function logicalChars(text, dialect, spacedSplices) {
 }
 /**
  * `text` as `dialect` lexes it, with gcc's and clang's spaced line splices or with the standard's bare ones. A
- * preprocessor line (a `#` first on its logical line, block comments aside) is blanked in the code to the newline that
- * ends it, and its comments are neither recorded nor blanked in the uncommented text, as the gates have always read it.
+ * preprocessor line (a `#`, or its digraph `%:`, first on its logical line, block comments aside) is blanked in the code
+ * to the newline that ends it, and its comments are neither recorded nor blanked in the uncommented text, as the gates
+ * have always read it.
  */
 function readC(text, dialect, spacedSplices = true) {
     const blanks = new Uint8Array(text.length);
@@ -474,10 +475,10 @@ function readC(text, dialect, spacedSplices = true) {
             k = end;
             continue; // a block comment is white space: a # after it still opens a preprocessor line
         }
-        if (lineStart && char === "#") {
+        if (lineStart && (char === "#" || (char === "%" && next === ":"))) {
             directive = k;
             lineStart = false;
-            k++;
+            k += char === "#" ? 1 : 2;
             continue;
         }
         lineStart = false;
