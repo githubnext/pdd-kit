@@ -98,6 +98,15 @@ test("a C source's line comments are comments in every dialect clang reads, prep
   assert.ok(recorded > 25, `only ${recorded} comments recorded: the texts hardly test the reading`);
 });
 
+test("a large C source masks in a small heap, since the readings of its dialects are agreed one at a time", () => {
+  const sites = new URL("../src/backends/trust-kit/sites.ts", import.meta.url).href;
+  const line = "#define M(x) ((x) + 1) // c\nconst char *s = \"// a\"; int f(int x); // TRUSTED: b\n";
+  // About two million UTF-16 code units, masked under a 64 MB heap.
+  const script = `import { maskSource } from ${JSON.stringify(sites)};\nconst text = ${JSON.stringify(line)}.repeat(25000);\nif (maskSource(text, "c").code.length !== text.length) process.exit(1);`;
+  const run = spawnSync(process.execPath, ["--max-old-space-size=64", "--input-type=module", "--eval", script], { encoding: "utf8" });
+  assert.equal(run.status, 0, run.stderr.slice(-2000));
+});
+
 test("a C source's masked texts keep its length one UTF-16 code unit at a time, astral characters and lone surrogates among them", () => {
   const text = "char *s = \"\u{1F600}\"; // TRUSTED: past an astral character\nchar t = '\uD800'; /* \u{1F600} */ int f(void);";
   const { code, uncommented, comments } = maskSource(text, "c");

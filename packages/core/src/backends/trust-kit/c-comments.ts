@@ -19,8 +19,12 @@ export const cDialects: CDialect[] = [
   { std: "gnu23", trigraphs: false, rawStrings: true, digitSeparators: true },
 ];
 
-/** One dialect's reading: per character, whether the code blanks it and whether the uncommented text does; and each line comment, from its first slash to the newline that ends it. */
-export type CReading = { code: boolean[]; comment: boolean[]; comments: { start: number; end: number }[] };
+/** In a reading's `blanks`, the bit that says the code blanks a character, and the bit that says the uncommented text does. */
+const blankCode = 1;
+const blankComment = 2;
+
+/** One dialect's reading: per UTF-16 code unit, which texts blank it (`blankCode`, `blankComment`); and each line comment, from its first slash to the newline that ends it, in the order they start. */
+export type CReading = { blanks: Uint8Array; comments: { start: number; end: number }[] };
 
 const trigraphs: Record<string, string> = { "=": "#", "/": "\\", "'": "^", "(": "[", ")": "]", "!": "|", "<": "{", ">": "}", "-": "~" };
 const identifierChar = (char: string | undefined) => char !== undefined && /[A-Za-z0-9_]/.test(char);
@@ -35,9 +39,16 @@ const newlineWidth = (text: string, index: number) => text[index] === "\r" ? (te
  * doesn't: `spacedSplices` says which. `at[k]` is where logical character k starts in `text`, and `at[chars.length]` is
  * the text's length.
  */
-function logicalChars(text: string, dialect: CDialect, spacedSplices: boolean): { chars: string[]; at: number[] } {
-  const chars: string[] = [];
-  const at: number[] = [];
+function logicalChars(text: string, dialect: CDialect, spacedSplices: boolean): { chars: string; at: Uint32Array } {
+  // The logical text is the text's own runs between what phases 1 and 2 replace, so it takes no more than one copy.
+  const runs: string[] = [];
+  let copied = 0;
+  const replace = (from: number, to: number, by: string) => {
+    runs.push(text.slice(copied, from), by);
+    copied = to;
+  };
+  const at = new Uint32Array(text.length + 1);
+  let count = 0;
   let index = 0;
   while (index < text.length) {
     const replaced = dialect.trigraphs && text.startsWith("??", index) ? trigraphs[text[index + 2] ?? ""] : undefined;
@@ -47,16 +58,20 @@ function logicalChars(text: string, dialect: CDialect, spacedSplices: boolean): 
       let after = index + width;
       if (spacedSplices) while (text[after] === " " || text[after] === "\t" || text[after] === "\v" || text[after] === "\f") after++;
       if (newlineWidth(text, after) > 0) {
+        replace(index, after + newlineWidth(text, after), "");
         index = after + newlineWidth(text, after);
         continue;
       }
     }
-    chars.push(newlineWidth(text, index) > 0 ? "\n" : char);
-    at.push(index);
-    index += newlineWidth(text, index) || width;
+    at[count++] = index;
+    const newline = newlineWidth(text, index);
+    if (replaced !== undefined) replace(index, index + width, replaced);
+    else if (newline > 0 && text[index] !== "\n") replace(index, index + newline, "\n");
+    index += newline || width;
   }
-  at.push(text.length);
-  return { chars, at };
+  runs.push(text.slice(copied));
+  at[count] = text.length;
+  return { chars: runs.join(""), at: at.subarray(0, count + 1) };
 }
 
 /**
@@ -65,15 +80,13 @@ function logicalChars(text: string, dialect: CDialect, spacedSplices: boolean): 
  * ends it, and its comments are neither recorded nor blanked in the uncommented text, as the gates have always read it.
  */
 export function readC(text: string, dialect: CDialect, spacedSplices = true): CReading {
-  const code = new Array<boolean>(text.length).fill(false);
-  const comment = new Array<boolean>(text.length).fill(false);
+  const blanks = new Uint8Array(text.length);
   const comments: { start: number; end: number }[] = [];
   const { chars, at } = logicalChars(text, dialect, spacedSplices);
   const blank = (from: number, to: number, isComment: boolean) => {
     for (let index = from; index < to; index++) {
       if (text[index] === "\n" || text[index] === "\r") continue;
-      code[index] = true;
-      if (isComment) comment[index] = true;
+      blanks[index]! |= isComment ? blankCode | blankComment : blankCode;
     }
   };
   // Where the contents of a literal that opened just before `k` on `quote` end, at its closing quote, or at the newline
@@ -132,7 +145,7 @@ export function readC(text: string, dialect: CDialect, spacedSplices = true): CR
       continue;
     }
     lineStart = false;
-    const raw = dialect.rawStrings && !identifierChar(chars[k - 1]) ? /^(?:u8|u|U|L)?R"([^ ()\\\t\n\v\f]{0,16})\(/.exec(chars.slice(k, k + 24).join("")) : null;
+    const raw = dialect.rawStrings && !identifierChar(chars[k - 1]) ? /^(?:u8|u|U|L)?R"([^ ()\\\t\n\v\f]{0,16})\(/.exec(chars.slice(k, k + 24)) : null;
     if (raw !== null) {
       // A raw string undoes phases 1 and 2: it ends at the first `)delimiter"` in the text as written.
       const quote = at[k + raw[0].indexOf("\"")]!;
@@ -164,7 +177,30 @@ export function readC(text: string, dialect: CDialect, spacedSplices = true): CR
     k++;
   }
   endDirective(text.length);
-  return { code, comment, comments };
+  return { blanks, comments };
+}
+
+/** The comments of `agreed` that `reading` records too, from the same slash to the same newline; both lists in the order they start. */
+function agreedComments(agreed: { start: number; end: number }[], reading: { start: number; end: number }[]): { start: number; end: number }[] {
+  let next = 0;
+  return agreed.filter(({ start, end }) => {
+    while (next < reading.length && reading[next]!.start < start) next++;
+    return next < reading.length && reading[next]!.start === start && reading[next]!.end === end;
+  });
+}
+
+/** `text` with each UTF-16 code unit whose `blanks` have `bit` blanked to a space, run by run. */
+function blankedText(text: string, blanks: Uint8Array, bit: number): string {
+  const runs: string[] = [];
+  let index = 0;
+  while (index < text.length) {
+    const blanked = (blanks[index]! & bit) !== 0;
+    let end = index + 1;
+    while (end < text.length && ((blanks[end]! & bit) !== 0) === blanked) end++;
+    runs.push(blanked ? " ".repeat(end - index) : text.slice(index, end));
+    index = end;
+  }
+  return runs.join("");
 }
 
 /**
@@ -175,17 +211,22 @@ export function readC(text: string, dialect: CDialect, spacedSplices = true): CR
  * reading reads it from the same slash to the same newline.
  */
 export function maskC(text: string): { code: string; uncommented: string; comments: { line: number; text: string }[] } {
-  const readings = cDialects.flatMap(dialect => [readC(text, dialect, true), readC(text, dialect, false)]);
-  // One UTF-16 code unit at a time, as the readings index the text.
-  const blanked = (blank: (reading: CReading) => boolean[]) => Array.from({ length: text.length }, (_, index) => readings.every(reading => blank(reading)[index]) ? " " : text[index]!).join("");
-  const code = blanked(reading => reading.code);
-  const uncommented = blanked(reading => reading.comment);
-  // Each reading's comments by where they start and end, so the intersection takes one pass over each.
-  const keyed = readings.map(reading => new Set(reading.comments.map(({ start, end }) => `${start}:${end}`)));
-  const agreed = readings[0]!.comments.filter(({ start, end }) => keyed.every(keys => keys.has(`${start}:${end}`)));
+  // The readings are agreed one at a time, so only the one being read is held beside what they agree on so far: a byte
+  // per UTF-16 code unit, however many dialects there are.
+  const blanks = new Uint8Array(text.length).fill(blankCode | blankComment);
+  let agreed: { start: number; end: number }[] | undefined;
+  for (const dialect of cDialects) {
+    for (const spacedSplices of [true, false]) {
+      const reading = readC(text, dialect, spacedSplices);
+      for (let index = 0; index < text.length; index++) blanks[index]! &= reading.blanks[index]!;
+      agreed = agreed === undefined ? reading.comments : agreedComments(agreed, reading.comments);
+    }
+  }
+  const code = blankedText(text, blanks, blankCode);
+  const uncommented = blankedText(text, blanks, blankComment);
   let line = 1;
   let counted = 0;
-  const comments = agreed.map(({ start, end }) => {
+  const comments = agreed!.map(({ start, end }) => {
     for (; counted < start; counted++) if (text[counted] === "\r" || (text[counted] === "\n" && text[counted - 1] !== "\r")) line++;
     return { line, text: text.slice(start, end) };
   });
