@@ -112,7 +112,7 @@ export function faithfulAssumptionsIn(file: string, folder = lscHome()): { line:
     const program = lscProgram(morph, path);
     const source = program.getSourceFile(path);
     if (source === undefined) return [];
-    return assumptionLines(faithfulAssumptions(morph.ts, program, source, faithfulSubset, { version: lscPin.version, commit: lscPin.commit }));
+    return assumptionMessages(faithfulAssumptions(morph.ts, program, source, faithfulSubset, { version: lscPin.version, commit: lscPin.commit }));
   } catch {
     return [];
   }
@@ -122,7 +122,7 @@ export function faithfulAssumptionsIn(file: string, folder = lscHome()): { line:
  * Assumptions as a door prints them: one for each source line and the annotations it rests on, however many nodes of
  * the line rest on them (an assignment and the subtraction it holds), named by the first.
  */
-export function assumptionLines(assumptions: readonly FaithfulAssumption[]): { line: number; detail: string }[] {
+export function assumptionMessages(assumptions: readonly FaithfulAssumption[]): { line: number; detail: string }[] {
   const seen = new Set<string>();
   const lines: { line: number; detail: string }[] = [];
   for (const assumption of assumptions) {

@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import { Project, ts } from "ts-morph";
 
-import { assumptionLines, faithfulSubset } from "../src/backends/lemmascript/faithful.ts";
+import { assumptionMessages, faithfulSubset } from "../src/backends/lemmascript/faithful.ts";
 import { clauseEvidenceProblems, clauseProblems, conjunctCount, faithfulAssumptions, faithfulProblems, type FaithfulSubset } from "../src/backends/lemmascript/faithful.mjs";
 import { lscPin } from "../src/backends/lemmascript/lsc.ts";
 import { clauseCases, entryCases, families, handWritten, regressionRows } from "./support/faithful-cases.ts";
@@ -104,7 +104,7 @@ test("an admission that rests on //@ requires or a callee's //@ ensures is an as
     const oneLine = "export function f(xs: number[], i: number): number {\n  //@ type i nat\n  //@ requires 1 <= i && i <= xs.length\n  return xs[i - 1]!;\n}\n";
     assert.deepEqual(problems(oneLine), []);
     assert.deepEqual(assumptions(oneLine), ["4 requires 1 <= i && i <= xs.length", "4 requires 1 <= i && i <= xs.length"]);
-    assert.deepEqual(assumptionLines(found(oneLine)).map(line => line.line), [4]);
+    assert.deepEqual(assumptionMessages(found(oneLine)).map(line => line.line), [4]);
     const guardOnly = "export function f(xs: number[], i: number): number {\n  if (0 <= i && i < xs.length) return xs[i]!;\n  return 0;\n}\n";
     assert.deepEqual(problems(guardOnly), []);
     assert.deepEqual(assumptions(guardOnly), []);
