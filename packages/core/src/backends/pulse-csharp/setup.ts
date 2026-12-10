@@ -174,10 +174,10 @@ const opamBinary = (platform: keyof typeof opamPin.binaries) => opamPin.binaries
  * The lines that put opam in ~/.local/bin and on PATH where there is none: `opamPin`'s binary for the machine they run
  * on, read from `uname` and, on Linux, its C library (systemLine). A machine `opamPin` has no binary for stops them
  * before anything is downloaded, and so does a folder named ~/.local/bin/opam. They download it with the system's own
- * curl (`command -p`), reading no curl configuration file (`--disable`, which curl takes only as its first argument),
- * over https, into a new file beside where it goes; check its SHA-256 with the system's own tools; and only when it is
- * the one `opamPin` lists, rename it to ~/.local/bin/opam with the system's own perl, /usr/bin/perl on Linux and macOS
- * alike, by its path: macOS's sh, bash 3.2, looks `command -p -v` up in PATH. Its rename is rename(2)'s, which replaces a
+ * curl (`command -p curl`, never `command -p -v`, which macOS's sh, bash 3.2, looks up in PATH), reading no curl
+ * configuration file (`--disable`, which curl takes only as its first argument), over https, into a new file beside
+ * where it goes; check its SHA-256 with the system's own tools; and only when it is the one `opamPin` lists, rename it
+ * to ~/.local/bin/opam with the system's own perl, /usr/bin/perl on Linux and macOS alike, by its path. Its rename is rename(2)'s, which replaces a
  * file of that name whole and fails on a folder there, as `mv` doesn't: `mv` moves a file into a folder. perl runs with
  * an empty environment and no sitecustomize.pl (`/usr/bin/env -i`, `-f`), so no PERL5OPT, library path or startup file
  * of the caller's runs any code.
@@ -186,14 +186,13 @@ const opamLines = [
     "if ! command -v opam >/dev/null 2>&1; then",
     systemLine,
     sh`case "$system" in (Linux-x86_64) url=${opamBinary("linux-x64").url} pinned=${opamBinary("linux-x64").sha256} ;; (Linux-aarch64 | Linux-arm64) url=${opamBinary("linux-arm64").url} pinned=${opamBinary("linux-arm64").sha256} ;; (Darwin-x86_64) url=${opamBinary("darwin-x64").url} pinned=${opamBinary("darwin-x64").sha256} ;; (Darwin-arm64) url=${opamBinary("darwin-arm64").url} pinned=${opamBinary("darwin-arm64").sha256} ;; (*) printf '%s (%s)%s\\n' ${`opam ${opamPin.version} has no build for this machine`} "$system" ${`, so nothing was installed: pdd-kit installs it on ${platformsText(Object.keys(opamPin.binaries))}. Install opam yourself, then run this again`} >&2; exit 1 ;; esac`.text,
-    `curl="$(command -p -v curl)" || { echo "there is no curl in the system's folders, so opam was not installed" >&2; exit 1; }`,
     `[ -x /usr/bin/perl ] || { echo "there is no /usr/bin/perl, which installs opam by its exact name, so opam was not installed" >&2; exit 1; }`,
     'bin="$HOME/.local/bin"',
     `[ ! -d "$bin/opam" ] || { printf '%s is a folder, so opam was not installed there\\n' "$bin/opam" >&2; exit 1; }`,
     'command -p mkdir -p "$bin"',
     'new="$(command -p mktemp "$bin/.opam.XXXXXX")"',
     `trap 'command -p rm -f "$new"' EXIT`,
-    `"$curl" --disable --proto '=https' --tlsv1.2 -sSfL -o "$new" "$url"`,
+    `command -p curl --disable --proto '=https' --tlsv1.2 -sSfL -o "$new" "$url"`,
     'sum="$(command -p sha256sum "$new" 2>/dev/null || command -p shasum -a 256 "$new")"',
     `[ "\${sum%% *}" = "$pinned" ] || { printf '%s has SHA-256 %s, not the %s pdd-kit pins, so it was not installed\\n' "$url" "\${sum%% *}" "$pinned" >&2; exit 1; }`,
     'command -p chmod +x "$new"',
