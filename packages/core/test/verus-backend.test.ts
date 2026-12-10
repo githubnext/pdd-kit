@@ -1879,3 +1879,27 @@ test("an account that refuses the verus on PATH in a folder whose name holds a c
     assert.match(refused.fix, /^Take "\/\S*\/ring\\u0007ing\) bin" off PATH, and install Verus /);
     assert.doesNotMatch(`${refused.why}\n${refused.fix}`, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
 });
+
+test("the account's environment refusals print each path and each variable's value quoted, with a control in it escaped", { skip: process.platform === "win32" ? "a name with a control character is a POSIX name" : false }, async t => {
+    const dir = realpathSync(temporary("pdd-kit-env-controls-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const crate = join(dir, "crate");
+    // A verus in a folder of the project named with a bell, first on PATH, and variables whose values hold one.
+    const bin = join(crate, "ring\u0007ing");
+    await mkdir(bin, { recursive: true });
+    await writeFile(join(bin, "verus"), "#!/bin/sh\n", { mode: 0o755 });
+    await mkdir(join(crate, "cargo\u0007home"));
+    const environment = buildEnvironment(crate, verusRelease.version, {
+        PATH: [bin, "/usr/bin", "/bin"].join(delimiter),
+        PDD_KIT_TOOLS_HOME: join(dir, "tools"),
+        CARGO_HOME: join(crate, "cargo\u0007home"),
+        RUSTC: "/opt/ru\u001b[2Jstc",
+        VERUS_Z3_PATH: "/opt/z\u00073",
+    }, "linux");
+    const said = environment.problems.join("\n");
+    assert.match(said, /BUILD ENV PATH: verus is "[^"]*ring\\u0007ing\/verus", in a folder of the project or the temporary folder, .* take "[^"]*ring\\u0007ing" off PATH/);
+    assert.match(said, /BUILD ENV CARGO_HOME="[^"]*cargo\\u0007home" is a folder of the project/);
+    assert.match(said, /BUILD ENV RUSTC="\/opt\/ru\\u001b\[2Jstc": cargo runs it in place of rustc/);
+    assert.match(said, /BUILD ENV VERUS_Z3_PATH="\/opt\/z\\u00073" isn't the Z3 of the Verus on PATH/);
+    assert.doesNotMatch(said, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
+});
