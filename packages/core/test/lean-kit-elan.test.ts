@@ -9,8 +9,8 @@ import { test } from "node:test";
 import { promisify } from "node:util";
 
 import { systemLine } from "../src/backends/system.ts";
-import { findUnzipLines, unzipLine } from "../src/backends/unzip.ts";
-import { elanInstallLines, leanToolchainInstallLines, pinnedLeanChildEnvironment, pinnedLeanEnvironment, pinnedLeanInstalled, pinnedLeanLines, pinnedLeanPackageLines } from "../src/backends/lean-kit/elan.ts";
+import { findUnzipLines, unzipLine } from "../src/backends/unzip-rules.ts";
+import { elanInstallLines, leanToolchainInstallLines, pinnedLeanEnvironment, pinnedLeanInstalled, pinnedLeanLines, pinnedLeanPackageLines } from "../src/backends/lean-kit/elan.ts";
 import { elanPin, leanToolchainPin } from "../src/backends/lean-kit/pins.ts";
 import { lscPin } from "../src/backends/lemmascript/lsc.ts";
 import { lemmascript } from "../src/backends/lemmascript/index.ts";
@@ -28,7 +28,7 @@ test("setup and CI install the pinned elan from its release archive, checked by 
   assert.ok(script.includes(releases), "it downloads from the pinned release");
   assert.doesNotMatch(script, /elan-init\.sh|raw\.githubusercontent|master/, "never elan's unpinned installer script");
   assert.ok(script.indexOf("not the $pinned pdd-kit pins") < script.indexOf("tar -xzf"), "the checksum is checked before anything is unpacked");
-  assert.ok(script.includes(`${findUnzipLines.join("\n")}\n`) && script.includes(`*.zip) ${unzipLine('"$work/$archive"', '"$work/elan"')} ;;`), "Windows' zip is unpacked as the Verus install unpacks its own: unzip, else Windows' tar.exe, else a stop naming both");
+  assert.ok(script.includes(`${findUnzipLines().join("\n")}\n`) && script.includes(`*.zip) ${unzipLine('"$work/$archive"', '"$work/elan"')} ;;`), "Windows' zip is unpacked as the Verus install unpacks its own: unzip, else Windows' tar.exe, else a stop naming both");
   assert.match(script, /"\$curl" --disable --proto '=https' --tlsv1\.2 /, "curl reads no configuration file: --disable is its first argument");
   assert.deepEqual(lemmascript.ci.install.map(step => step.run.argv[0]), ["/bin/sh", "/bin/sh", "/bin/sh", "/bin/sh"]);
   assert.equal(lemmascript.ci.install[1]!.run, lemmascript.setup.install[1]);
@@ -45,7 +45,7 @@ test("setup and CI install the pinned Lean toolchain from its release zip, check
   }
   assert.ok(script.includes(`https://github.com/leanprover/lean4/releases/download/v${leanToolchainPin.version}/$archive`));
   assert.ok(script.indexOf("not the $pinned pdd-kit pins") < script.indexOf("unzip"), "the checksum is checked before anything is unpacked");
-  assert.ok(script.includes(`${findUnzipLines.join("\n")}\n${unzipLine('"$work/$archive"', '"$work/lean"')}\n`), "the zip is unpacked as the Verus install unpacks its own: unzip, else Windows' tar.exe, else a stop naming both");
+  assert.ok(script.includes(`${findUnzipLines().join("\n")}\n${unzipLine('"$work/$archive"', '"$work/lean"')}\n`), "the zip is unpacked as the Verus install unpacks its own: unzip, else Windows' tar.exe, else a stop naming both");
   assert.equal(lemmascript.ci.install[2]!.run, lemmascript.setup.install[2]);
   for (const command of [...lemmascript.setup.install, ...lemmascript.ci.install.map(step => step.run)]) {
     assert.doesNotMatch(command.argv.join(" "), /elan toolchain install|elan-init\.sh/, "no unpinned download");
@@ -499,11 +499,6 @@ test("pdd-kit's own Lean runs get the same answer: ELAN_HOME and ELAN_TOOLCHAIN 
     const missing = await pinnedLeanEnvironment(root, { ELAN_HOME: join(root, "empty") });
     assert.ok("problem" in missing && missing.problem.startsWith("Lean 4.34.0 isn't where elan finds it"));
     const relative = "isn't an absolute path on this system";
-    // The one environment every Lean and Lake process gets, from a Windows environment with every spelling.
-    const pinnedToolchain = { home: "C:\\elan", folder: "C:\\elan\\toolchains\\leanprover--lean4---v4.34.0", bin: "C:\\elan\\toolchains\\leanprover--lean4---v4.34.0\\bin", lean: "C:\\elan\\toolchains\\leanprover--lean4---v4.34.0\\bin\\lean.exe" };
-    const windowsEnv = { Path: "C:\\Windows", lake_override_lean: "true", Lake_Override_Lean: "true", LAKE_OVERRIDE_LEAN: "true", lean_sysroot: "D:\\other", Elan_Home: "D:\\other", elan_toolchain: "other", Lean_CC: "D:\\cc.exe", curl: "D:\\curl.exe", KEPT: "yes" };
-    const child = pinnedLeanChildEnvironment(windowsEnv, pinnedToolchain, "win32");
-    assert.deepEqual(child, { KEPT: "yes", Path: `${pinnedToolchain.bin};C:\\Windows`, ELAN_HOME: "C:\\elan", ELAN_TOOLCHAIN: "leanprover/lean4:v4.34.0", LAKE_OVERRIDE_LEAN: "false", LEAN: pinnedToolchain.lean, LEAN_SYSROOT: pinnedToolchain.folder, ELAN: "" });
     // On Linux and macOS, by their rules.
     for (const [env, says] of [[{ ELAN_HOME: "" }, "ELAN_HOME is set but empty"], [{ ELAN_HOME: "elan-home" }, `ELAN_HOME ${relative}`], [{ ELAN_HOME: "C:/elan-home" }, `ELAN_HOME ${relative}`], [{ ELAN_HOME: "\\\\server\\share" }, `ELAN_HOME ${relative}`], [{ ELAN_HOME: "/x/elan-home\n" }, "ELAN_HOME holds a control character"], [{ ELAN_HOME: "/x/elan-home:/usr/bin" }, "ELAN_HOME holds PATH's separator"], [{ HOME: "" }, "ELAN_HOME isn't set and HOME is empty"], [{}, "ELAN_HOME isn't set and HOME is empty"], [{ HOME: "home" }, `HOME ${relative}`]] as const) {
       const refused = await pinnedLeanInstalled(env, "linux");

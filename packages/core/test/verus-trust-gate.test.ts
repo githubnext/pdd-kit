@@ -3,8 +3,7 @@ import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { cp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { basename, delimiter, dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -82,6 +81,16 @@ test("each module keeps its own names in the joined gate: a global another modul
     assert.equal(await run(`${join("const label = \"words\";\nexport const first = label;\n", "import { first } from \"../../words.js\";\nconst label = \"account\";\nexport const result = `${first}/${label}`;\n")}\nexport const result = verusGateModule.result;`), "words/account", "a name two modules declare");
 });
 
+test("the generator refuses a name one scope of the joined gate declares twice, where a function body would keep the last one without a word", () => {
+    const words = ["../../words.js", "export const quote = (text) => text;\n"] as const;
+    const account = (text: string) => joinEmitted(new Map([words, ["account.js", text]]), ["../../words", "account"]);
+    assert.throws(() => account("export function line() { return 1; }\nfunction line() { return 2; }\n"), /module_backends_verus_account's scope declares line twice/);
+    assert.throws(() => account('import { quote } from "../../words.js";\nfunction quote() { return "mine"; }\nexport const line = quote("x");\n'), /module_backends_verus_account's scope declares quote twice/);
+    // A var in a block belongs to the scope around the block; one in a function of its own doesn't.
+    assert.throws(() => account("export function line() { return 1; }\nfor (const step of [1]) { if (step) { var line = step; } }\n"), /module_backends_verus_account's scope declares line twice/);
+    assert.doesNotThrow(() => account("export function line() { var line = 2; return line; }\nexport const other = () => { var line = 3; return line; };\n"));
+});
+
 test("the generator refuses what it can't carry exactly: an import other than by name, a module listed after its importer, a name it doesn't export, a re-export, an export list, a default and a name of the gate's own", () => {
     const words = ["../../words.js", "export const quote = (text) => text;\n"] as const;
     const account = (text: string, modules = ["../../words", "account"]) => joinEmitted(new Map([words, ["account.js", text]]), modules);
@@ -151,7 +160,7 @@ const vir = (name: string) => join(fixtures, "vir", name);
  */
 async function fakeProject(t: TestContext, packages: readonly FakePackage[], verusVersion: string | null = verusRelease.version): Promise<{ crate: string; env: Record<string, string>; calls: () => Promise<string[]> }> {
     // The real path, as the account names the crate and the verus on PATH: on macOS the temporary folder is behind a link.
-    const root = await mkdtemp(join(await realpath(tmpdir()), "pdd-kit-verus-gate-crate-"));
+    const root = await realpath(temporary("pdd-kit-verus-gate-crate-"));
     t.after(() => rm(root, { recursive: true, force: true }));
     const crate = join(root, "verified", "verus");
     await mkdir(join(crate, "src"), { recursive: true });
@@ -217,8 +226,8 @@ async function fakeProject(t: TestContext, packages: readonly FakePackage[], ver
     // The stand-ins name their files themselves: the account runs every command in an environment of its own. The Z3 is
     // the one beside this verus, as the account requires, never one an earlier real-Verus test named in this process.
     // The account's temporary folder is TMPDIR's, or on Windows TEMP's.
-    const temporary = join(root, "tmp");
-    const env = { PATH: [bin, dirname(process.execPath), ...systemFolders()].join(delimiter), PDD_KIT_TOOLS_HOME: join(root, "tools"), RUSTUP_HOME: join(root, "rustup"), TMPDIR: temporary, ...process.platform === "win32" ? { TEMP: temporary, TMP: temporary } : {}, VERUS_Z3_PATH: verusVersion === null ? "" : join(bin, programFile("z3")) };
+    const accountTemporary = join(root, "tmp");
+    const env = { PATH: [bin, dirname(process.execPath), ...systemFolders()].join(delimiter), PDD_KIT_TOOLS_HOME: join(root, "tools"), RUSTUP_HOME: join(root, "rustup"), TMPDIR: accountTemporary, ...process.platform === "win32" ? { TEMP: accountTemporary, TMP: accountTemporary } : {}, VERUS_Z3_PATH: verusVersion === null ? "" : join(bin, programFile("z3")) };
     return { crate, env, calls: async () => (await readFile(calls, "utf8").catch(() => "")).split("\n").filter(Boolean) };
 }
 
@@ -866,6 +875,7 @@ test("a refuted test whose name isn't a Rust identifier fails the account, and V
 // an error count beside a success, a run a signal ended, an error elsewhere or in another file, rejects nothing. A
 // `let pdd_refute` is a variable, never a refuted test.
 test("a refuted test is refuted only by a failing run whose own target's error points inside it, and only its own #[cfg] on a #[test] names one", async t => {
+    const windowsRun = process.platform === "win32";
     const { crate, env } = await fakeProject(t, [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }] }]);
     await writeFile(join(crate, "src", "lib.rs"), [
         "#[cfg(pdd_refute = \"rejected\")]", "#[test]", "fn a() { assert(false); }",
@@ -880,7 +890,7 @@ test("a refuted test is refuted only by a failing run whose own target's error p
     // Verus's error, at a line of a file, the span the assertion's, as the pinned Verus prints it with --output-json.
     const errorAt = (line: number, file = "src/lib.rs") => verusRunOutput({ crate: "increment", errors: [{ file, line, column: 10, endColumn: 23 }] });
     await writeFile(join(crate, "refutes.json"), JSON.stringify({
-        rejected: { out: errorAt(3), exit: 1 }, passes_with_errors: { out: errorAt(6), exit: 0 }, interrupted: { out: errorAt(9), exit: 0, signal: true },
+        rejected: { out: errorAt(3), exit: 1 }, passes_with_errors: { out: errorAt(6), exit: 0 }, interrupted: windowsRun ? { out: errorAt(9), exit: 127 } : { out: errorAt(9), exit: 0, signal: true },
         elsewhere: { out: errorAt(16), exit: 1 }, other_file: { out: errorAt(15, "other/src/lib.rs"), exit: 1 },
         // A clean run whose VIR log declares the test's function verifies it; one that declares only a function of its
         // name elsewhere says nothing of it.
@@ -891,7 +901,10 @@ test("a refuted test is refuted only by a failing run whose own target's error p
     assert.equal(run.code, 1, run.out);
     assert.match(run.out, /^refuted {4}rejected {2}/m);
     assert.match(run.out, /^NOT REFUTED passes_with_errors: [^\n]*the run exits 0 with 1 error/m);
-    assert.match(run.out, /^NOT REFUTED interrupted: [^\n]*the run was stopped by a signal/m);
+    // A run that judged nothing, though its error points inside the test, is never credited: on POSIX one a signal ended;
+    // on Windows, which has no signals (a process another ends exits with a code of the ender's choosing, such as 1, as a
+    // failure does), one that couldn't run.
+    assert.match(run.out, windowsRun ? /^NOT REFUTED interrupted: [^\n]*the run exited 127, a program that couldn't run/m : /^NOT REFUTED interrupted: [^\n]*the run was stopped by a signal/m);
     assert.match(run.out, /^NOT REFUTED elsewhere: [^\n]*none of them inside the refuted test/m);
     assert.match(run.out, /^NOT REFUTED other_file: [^\n]*none of them inside the refuted test/m);
     assert.match(run.out, /^NOT REFUTED verified: [^\n]*\(--lib --profile test: Verus verifies it\)/m);

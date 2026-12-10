@@ -17,6 +17,7 @@ import {
 import { pathFrom, realPathAsStored } from "../workflows/lib/repository-paths.ts";
 import { equivalenceReviewSchema, type EquivalenceReview } from "../workflows/lib/verdicts.ts";
 import { containedFolder } from "./contained-writes.ts";
+import { checkOutcome, reportedLength, rerunsAlone, stoppedReason, takesNext, workerCount } from "./mutate-job-rules.ts";
 import { programOnPath } from "./path-program.ts";
 import { posixSh, shArgv } from "./sh.ts";
 import { UsageError, type ToolHelp } from "./tool-help.ts";
@@ -179,9 +180,23 @@ async function keptFolder(folder: string): Promise<string> {
     return folder;
 }
 
-/** A fresh copy of the snapshot at `tree`, so what one check leaves there never reaches the next. */
+/**
+ * A fresh copy of the snapshot at `tree`, so what one check leaves there never reaches the next. On Windows a folder
+ * can't go while a handle on it is open, as one a check just ended may hold for a moment more: the whole removal is
+ * tried again up to 6 times, 100 ms, then 200 ms, … 600 ms apart, 2.1 s in all however deep the busy entry, before
+ * mutate stops. Node's own retries are per entry, and a parent's restart them under it, so they aren't used.
+ */
 async function freshTree(snapshot: string, tree: string): Promise<void> {
-    await rm(tree, { recursive: true, force: true });
+    for (let attempt = 1; ; attempt++) {
+        try {
+            await rm(tree, { recursive: true, force: true });
+            break;
+        } catch (error) {
+            const code = (error as NodeJS.ErrnoException).code;
+            if (attempt > 6 || (code !== "EBUSY" && code !== "EPERM" && code !== "ENOTEMPTY")) throw error;
+            await new Promise(resolve => setTimeout(resolve, attempt * 100));
+        }
+    }
     await cp(snapshot, tree, { recursive: true, verbatimSymlinks: true });
     await ownFolder(tree);
 }
@@ -190,7 +205,20 @@ async function freshTree(snapshot: string, tree: string): Promise<void> {
 const outsideCopy = (cwd: string) => `the backend's own check runs in ${cwd}, which isn't a folder inside the project's copy, so it would check files mutate never changed: pass --check with a command of your own.`;
 
 /** What mutate makes in --work, each removed and made again: the project must never be among them. */
-const madeInWork = /^(snapshot|tree-\d+|tmp-\d+|cargo-\d+(-[0-9a-f]{12})?|git|git-\d+|bin|cache)$/;
+const madeInWork = /^(snapshot|tree-\d+(-\d+)?|tmp-\d+(-\d+)?|cargo-\d+(-\d+)?(-[0-9a-f]{12})?|git|git-\d+(-\d+)?|bin|cache|in-use-\d+-\d+)$/;
+
+/**
+ * The folders each worker goes on in, as a run in --work `scratch` starts: for each in-use-<worker>-<k> file an earlier
+ * run left there, the worker's folders numbered k may still be in use, so it goes on in those after the last such k.
+ */
+async function workerFolders(scratch: string): Promise<Map<number, number>> {
+    const next = new Map<number, number>();
+    for (const name of await readdir(scratch)) {
+        const match = /^in-use-(\d+)-(\d+)$/.exec(name);
+        if (match !== null) next.set(Number(match[1]), Math.max(next.get(Number(match[1])) ?? 0, Number(match[2]) + 1));
+    }
+    return next;
+}
 
 /** Whether `path` is `directory` or inside it; a name that merely starts with two dots, such as `..dep.js`, is inside. */
 const inside = (directory: string, path: string) => {
@@ -446,12 +474,11 @@ const gib = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
  * version they can't test (the backend's own check does when its tool refuses to read the mutated files, so no contract
  * judged the mutant), killed when it exited with any other failure status of its own (1 to 127), timeout when the
  * per-mutant limit ended it, and error when it ended any other way (a signal, an exit status of 128 or more, or a command
- * that couldn't start), which says nothing about the mutant.
+ * that couldn't start), which says nothing about the mutant. A check whose timeout couldn't be seen to end what it
+ * started is an error too: what it left running may have read the next mutant's files.
  */
 const outcomeOf = (result: ProcessResult): ReportedMutant["outcome"] =>
-    result.timed_out ? "timeout"
-        : result.error !== undefined || result.exit_code === null || result.exit_code >= 128 ? "error"
-            : result.exit_code === 0 ? "survived" : result.exit_code === 125 ? "unviable" : "killed";
+    checkOutcome(result.left_running !== undefined, result.timed_out, result.error !== undefined || result.exit_code === null, result.exit_code ?? 0);
 
 const usage = `Usage: pdd-kit tool <backend> mutate --kind {spec|model|code} --work <dir> --out <report.json> [--check '<command>' [--cwd <dir>]] [--input <file>]… [--root <dir>] [--max <n>] [--seed <seed>] [--timeout <seconds>] [--jobs <n>] [--sample <n> | --budget <seconds>] <file>…`;
 
@@ -706,6 +733,21 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
          * very tree, since a link that stays inside the snapshot can lead out of a tree copied from it; and the tree gets a
          * fresh copy of the project's git.
          */
+        const heldCheck = async (worker: number, command: OwnCheck | undefined, options: Omit<Parameters<typeof runProcess>[1], "cwd">) => {
+            // Made before the check starts anything, and removed only once nothing it started is known to run on in its
+            // process group or job: a check that left processes running, stopped or ending by itself, or a run that ends
+            // before it can tell, leaves it, and the worker goes on in new folders, in this run and every later one in
+            // --work. A process that left both, which runProcess can't see, isn't counted.
+            const inUse = join(scratch, `in-use-${worker}-${generation.get(worker) ?? 0}`);
+            await writeFile(inUse, "", { flag: "wx" });
+            let leftRunning = false;
+            try {
+                return await runCheck(worker, command, { ...options, onLeftRunning: why => { leftRunning = true; options.onLeftRunning?.(why); } });
+            } finally {
+                if (leftRunning) generation.set(worker, (generation.get(worker) ?? 0) + 1);
+                else await rm(inUse, { force: true });
+            }
+        };
         const runCheck = async (worker: number, command: OwnCheck | undefined, options: Omit<Parameters<typeof runProcess>[1], "cwd">) => {
             const tree = treeOf(worker);
             if (command === undefined) return await runProcess(shell(given!), { ...options, cwd: join(tree, within) });
@@ -720,7 +762,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
                 if (target !== null && !inside(real, target) && !shared.some(folder => inside(folder, target))) throw new Error(linkOutOfCopy(pathFrom(tree, join(tree, link))));
             }
             if (projectRepository !== undefined) {
-                const folder = join(scratch, `git-${worker}`);
+                const folder = folderOf("git", worker);
                 await rm(folder, { recursive: true, force: true });
                 await cp(projectRepository, folder, { recursive: true });
                 await writeFile(join(tree, ".git"), `gitdir: ${folder.split(sep).join("/")}\n`);
@@ -741,7 +783,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             const stop = limit === undefined ? options.signal : options.signal === undefined ? limit : AbortSignal.any([options.signal, limit]);
             let stepped;
             try {
-                stepped = await command.step.run(tree, Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined)), stop ?? new AbortController().signal);
+                stepped = await command.step.run(tree, Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined)), stop ?? new AbortController().signal, options.onLeftRunning);
             } catch (error) {
                 // A caller's abort, whenever it came, cancels the run, as runMutant handles a rejection. A step whose time ran
                 // out rejects with the timeout's own reason, as runProcess rejects with its signal's: the mutant timed out,
@@ -804,17 +846,21 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         if (bin !== undefined) await ownPddKit(bin);
         const within = optionValue(args, "--cwd") ?? ".";
         const started = new Date().toISOString();
-        const treeOf = (worker: number) => join(scratch, `tree-${worker}`);
+        // A worker whose check left processes running, which may still hold or write its tree, temporary folder, git folder
+        // and Cargo build folder, goes on in new ones, never in what they hold (heldCheck's in-use file).
+        const generation = await workerFolders(scratch);
+        const folderOf = (kind: string, worker: number) => join(scratch, `${kind}-${worker}${generation.get(worker) ? `-${generation.get(worker)}` : ""}`);
+        const treeOf = (worker: number) => folderOf("tree", worker);
         /**
          * The environment worker `worker`'s check `command` runs in: a TMPDIR emptied for each check, and a CARGO_TARGET_DIR
          * that keeps Rust's builds between that worker's runs of that check, in this run and later ones in --work, and no
          * other check's, which could leave there what this one reads: its name holds the check's own digest.
          */
         const workerEnv = async (worker: number, mutant: string, command: OwnCheck | undefined) => {
-            const temporary = join(scratch, `tmp-${worker}`);
+            const temporary = folderOf("tmp", worker);
             await rm(temporary, { recursive: true, force: true });
             await mkdir(temporary, { recursive: true });
-            const builds = `cargo-${worker}-${sha256(JSON.stringify(command === undefined ? ["given", within, given] : ["own", command.line])).slice(0, 12)}`;
+            const builds = `cargo-${worker}${generation.get(worker) ? `-${generation.get(worker)}` : ""}-${sha256(JSON.stringify(command === undefined ? ["given", within, given] : ["own", command.line])).slice(0, 12)}`;
             return { ...process.env, TMPDIR: temporary, TEMP: temporary, TMP: temporary, CARGO_TARGET_DIR: await keptFolder(join(scratch, builds)), PDD_KIT_MUTANT: mutant };
         };
         // Each distinct check once on the unmutated files, each in a fresh tree as a mutant's is, so none reads what another
@@ -824,7 +870,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         const loads: CheckLoad[] = [];
         for (const command of given === undefined ? checks : [undefined]) {
             await freshTree(snapshot, treeOf(1));
-            const measure = await measured(async onSpawn => runCheck(1, command, { signal, env: await workerEnv(1, "", command), onSpawn }));
+            const measure = await measured(async onSpawn => heldCheck(1, command, { signal, env: await workerEnv(1, "", command), onSpawn }));
             const { result } = measure;
             if (result.exit_code !== 0) {
                 throw new Error([`the check fails on the unmutated files (exit ${result.exit_code ?? "by signal"}), so no mutant can be judged. Fix the check first.`, `$ ${command?.line ?? given!}`, tail(`${result.stdout}${result.stderr}`, 4_000)].join("\n"));
@@ -865,32 +911,41 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             await writeFile(temporary, `${JSON.stringify({ schema: mutationReportSchemaId, outcome })}\n`);
             await rename(temporary, join(cacheDirectory, `${key}.json`));
         };
-        const workers = Math.max(1, Math.min(jobs, tried.length - reusable.size));
+        const workers = workerCount(jobs, tried.length, reusable.size);
 
         type Result = { outcome: ReportedMutant["outcome"]; cached: boolean };
-        const clean = (result: Result) => settled(result.outcome);
         /**
          * One mutant's check on a fresh copy of the snapshot, the mutated file written anew so it is never a link; undefined
          * when `stop` ended it: a mutant after an iteration run's first survivor, or one running when its budget ran out.
          */
         const runMutant = async (worker: number, position: number, stop: AbortSignal): Promise<Result | undefined> => {
+            // A caller's abort stops a mutant before mutate touches its tree, and after each wait on the way to writing it
+            // (the copy's mode, its removal, the new file's opening), so a run cancelled as it turns to the next mutant, or
+            // to one it runs again alone, writes no mutant, whenever those file system calls finish.
+            signal.throwIfAborted();
             const mutant = all[tried[position]!]!;
             const tree = treeOf(worker);
             await freshTree(snapshot, tree);
             const path = join(tree, mutant.file);
             // The snapshot's mode, which the tree's copy has, so a mutated script stays as executable as the file it mutates.
             const { mode } = await lstat(join(snapshot, mutant.file));
+            signal.throwIfAborted();
             await rm(path, { force: true });
+            signal.throwIfAborted();
             const mutated = await open(path, "wx");
             try {
+                signal.throwIfAborted();
                 await mutated.writeFile(applyMutant(texts.get(mutant.file)!, mutant));
                 await mutated.chmod(mode & 0o777);
             } finally {
                 await mutated.close();
             }
             try {
-                const result = await runCheck(worker, own.get(mutant.file), { timeoutMs: perMutant, signal: AbortSignal.any([signal, stop]), env: await workerEnv(worker, mutant.id, own.get(mutant.file)) });
-                return { outcome: outcomeOf(result), cached: false };
+                // A check, or its backend's step, whose time ran out while what it started may still run says nothing of the
+                // mutant, as outcomeOf's left_running does. One that ended by itself is judged by its exit all the same.
+                let leftRunning = false;
+                const result = await heldCheck(worker, own.get(mutant.file), { timeoutMs: perMutant, signal: AbortSignal.any([signal, stop]), env: await workerEnv(worker, mutant.id, own.get(mutant.file)), onLeftRunning: () => { leftRunning = true; } });
+                return { outcome: leftRunning && result.timed_out ? "error" : outcomeOf(result), cached: false };
             } catch (error) {
                 if (signal.aborted || !stop.aborted) throw error;
                 return undefined;
@@ -911,7 +966,8 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         };
         const timer = deadline === undefined ? undefined : setTimeout(() => timeUp.abort(), Math.max(0, deadline - Date.now()));
         const worker = async (index: number) => {
-            for (let position = next++; position < tried.length && position < stopAt && !timeUp.signal.aborted; position = next++) {
+            // After the caller cancels, no worker takes another mutant, so none copies a tree or writes a mutant for a run that already failed.
+            for (let position = next++; takesNext(position, tried.length, stopAt !== Number.POSITIVE_INFINITY, stopAt, timeUp.signal.aborted, signal.aborted); position = next++) {
                 const reused = reusable.get(position);
                 if (reused !== undefined) {
                     await record(position, { outcome: reused, cached: true });
@@ -929,12 +985,9 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         };
         /** What the report lists: the mutants in the order tried, up to the first that didn't run and, when iterating, the first survivor. */
         const reportedPositions = () => {
-            const positions: number[] = [];
-            for (let position = 0; position < tried.length && results.has(position); position++) {
-                positions.push(position);
-                if (iterating && results.get(position)!.outcome === "survived") break;
-            }
-            return positions;
+            const has = tried.map((_, position) => results.has(position));
+            const outcomes = tried.map((_, position) => results.get(position)?.outcome ?? "error");
+            return Array.from({ length: reportedLength(outcomes, has, iterating) }, (_, position) => position);
         };
         let rerun = 0;
         try {
@@ -944,7 +997,9 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             if (workers > 1) {
                 for (const position of reportedPositions()) {
                     if (position > stopAt) break;
-                    if (clean(results.get(position)!)) continue;
+                    if (!rerunsAlone(workers, results.get(position)!.outcome)) continue;
+                    // After the caller cancels, no rerun copies a tree or writes a mutant for a run that already failed.
+                    signal.throwIfAborted();
                     const result = timeUp.signal.aborted ? undefined : await runMutant(1, position, timeUp.signal);
                     if (result === undefined) {
                         results.delete(position);
@@ -954,6 +1009,9 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
                     await record(position, result);
                 }
             }
+            // The caller's cancel fails the run whenever it came before this point, even while no check ran to reject it,
+            // so a cancelled run writes no report. A cancel that comes after it leaves the report to be written.
+            signal.throwIfAborted();
         } finally {
             clearTimeout(timer);
         }
@@ -970,7 +1028,8 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         const killed = reported.filter(mutant => mutant.outcome === "killed").length + timedOut.length;
         // Partial when a mutant the run chose has no outcome: an iteration run that stopped at a survivor, its --sample or its --budget.
         const partial = reported.length < order.length;
-        const stopped = !partial ? undefined : survivors.length ? "survivor" : timeUp.signal.aborted ? "budget" : "sample";
+        const reason = stoppedReason(reported.length, order.length, survivors.length, timeUp.signal.aborted);
+        const stopped = reason === "none" ? undefined : reason;
         const report: MutationReport = {
             schema: mutationReportSchemaId, kind, root, files: relativeFiles.map(path => ({ path, sha256: sha256(texts.get(path)!) })), inputs,
             check, seed, available: all.length, generated: reported.length, killed, timed_out: timedOut.length, unviable: unviable.length,

@@ -7,9 +7,8 @@ import { basename, delimiter, join, relative } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { platformOf } from "../src/backends/install.ts";
-import { fstarBuilds } from "../src/backends/pulse-c/toolchain.ts";
-import { hostPlatform } from "../src/backends/system.ts";
+import { platformOf, ToolInstallStop } from "../src/backends/install.ts";
+import { palTool } from "../src/backends/pulse-c/index.ts";
 import { verusBundleName, verusInstallLines } from "../src/backends/verus/account.ts";
 import { verus, verusRelease } from "../src/backends/verus/index.ts";
 import { repositoryRoot } from "../src/plans/plan-tests.ts";
@@ -92,6 +91,17 @@ async function programsEverywhere(t: TestContext, names: readonly string[]) {
   return { planted, standIns, ran, started, env: { NODE_OPTIONS: `--import=${pathToFileURL(marker).href}` } };
 }
 
+/** Whether PAL installs on this machine: its install stops, before anything runs, on a platform pulse-c doesn't install on. */
+function palInstalls(): boolean {
+  try {
+    palTool.install("pal");
+    return true;
+  } catch (error) {
+    if (error instanceof ToolInstallStop) return false;
+    throw error;
+  }
+}
+
 test("no pdd-kit command, run in a project that holds a program of every name pdd-kit starts with the project on PATH every way, runs one of them, though each looks a program up", { timeout: 900_000 }, async t => {
   const { planted, standIns, ran, started, env: marking } = await programsEverywhere(t, startedNames);
   const home = await realpath(temporary("pdd-kit-planted-home-"));
@@ -120,16 +130,18 @@ test("no pdd-kit command, run in a project that holds a program of every name pd
   };
   const pddKit = join(repository, "packages", "core", "bin", "pdd-kit.mjs");
   // Each run, and what shows it reached a lookup on Linux and macOS: the stand-ins it started, the pinned lsc among them,
-  // or the refusal of one it found nowhere. On Windows, where the backends' steps differ, a stand-in or that refusal,
-  // whichever it was.
+  // or the refusal of one it found nowhere. On Windows, where the backends' steps differ, a stand-in or a refusal,
+  // whichever it was: the launch's, or the install's for a command its job gate finds no program file for, such as PAL's
+  // sh where no Git for Windows is beside the git on PATH. A stand-in Node can't start as itself, such as java.exe given
+  // -version, which Node reads as a bad option of its own before the marker runs, shows in what the run says by its path.
   // A run whose tools folder lacks the pinned lsc installs it, so it looks npm up; the others reach the pinned lsc. On
   // Windows the install runs npm's own npm-cli.js with this Node.js, which looks nothing up, so that run is elsewhere only.
   const noLsc = { PDD_KIT_TOOLS_HOME: join(home, "tools-without-lsc") };
   const runs: [string[], string[] | RegExp, NodeJS.ProcessEnv?][] = [
     [[pddKit, "tool", "backend", "a.ts::f"], ["lsc"]],
     ...process.platform === "win32" ? [] : [[[pddKit, "tool", "backend", "a.ts::f"], ["npm"], noLsc] as [string[], string[], NodeJS.ProcessEnv]],
-    // Where PAL's F* has no build, pdd-kit refuses the C unit before it looks anything up.
-    ...hostPlatform() in fstarBuilds ? [[[pddKit, "tool", "backend", "a.c::f"], ["sh"]] as [string[], string[]]] : [],
+    // Where pulse-c doesn't install, such as Windows, pdd-kit refuses the C unit before it looks anything up.
+    ...palInstalls() ? [[[pddKit, "tool", "backend", "a.c::f"], ["sh"]] as [string[], string[]]] : [],
     [[pddKit, "tool", "backend", "src/lib.rs::f"], ["node"]],
     [[pddKit, "tool", "lemmascript", "trust", "a.ts"], ["git", "lsc"]],
     [[pddKit, "tool", "lemmascript", "report", "a.ts"], ["lsc"]],
@@ -144,7 +156,8 @@ test("no pdd-kit command, run in a project that holds a program of every name pd
     const output = `${run.stdout}${run.stderr}`;
     assert.equal(run.error, undefined, `${what}: ${run.error?.message}`);
     assert.deepEqual(startedNames.filter(ran), [], `${what} ran a program the project holds:\n${output}`);
-    if (process.platform === "win32") assert.ok(started().size > 0 || /isn't in any absolute folder of PATH/.test(output), `${what} looked no program up:\n${output}`);
+    const named = startedNames.some(name => output.toLowerCase().includes(`${join(standIns, name)}.exe`.toLowerCase()));
+    if (process.platform === "win32") assert.ok(started().size > 0 || named || /isn't in any absolute folder of PATH|is no program file PATH names/.test(output), `${what} looked no program up:\n${output}`);
     else if (reached instanceof RegExp) assert.match(output, reached, what);
     else assert.deepEqual(reached.filter(name => !started().has(name)), [], `${what} started ${[...started()].join(", ") || "nothing"}:\n${output}`);
   }
