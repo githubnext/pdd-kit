@@ -4,7 +4,7 @@
 // can take the same runs and leave the same disk (TraceSetupProtocol.tla).
 // Prints one line per trace, then the summary {"cases", "edge_cases", "disagreements", "examples"}.
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, constants, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -98,6 +98,24 @@ function run(w, command, args) {
   return { signal: ran.signal, out: `${ran.stdout}${ran.stderr}` };
 }
 
+/**
+ * The bytes of `path` when it is a regular file, read through one open that refuses a link where the host can, and
+ * O_NONBLOCK so a FIFO can't hold it; undefined for anything else.
+ */
+function regularFile(path) {
+  let fd;
+  try {
+    fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  } catch {
+    return undefined;
+  }
+  try {
+    return fstatSync(fd).isFile() ? readFileSync(fd) : undefined;
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /** Whether two trees hold the same names, kinds, file bytes and link targets. */
 function sameTree(a, b) {
   const sa = lstatSync(a, { throwIfNoEntry: false });
@@ -110,7 +128,9 @@ function sameTree(a, b) {
     const nb = readdirSync(b).sort();
     return na.length === nb.length && na.every((n, k) => n === nb[k] && sameTree(join(a, n), join(b, n)));
   }
-  return sa.isFile() && sb.isFile() && readFileSync(a).equals(readFileSync(b));
+  const fa = regularFile(a);
+  const fb = regularFile(b);
+  return fa !== undefined && fb !== undefined && fa.equals(fb);
 }
 
 const readJson = (path) => {
