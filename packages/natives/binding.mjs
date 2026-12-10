@@ -168,18 +168,24 @@ const LOAD_ERRORS_LIMIT = 500;
 const ABSOLUTE = /(^|[^\w.~@-])((?:[A-Za-z]:)?[\\/]|~[\\/])/;
 
 /**
+ * What marks a part this function shortened, until it shows as …: a private-use character, which it first takes out of
+ * the loader's text, so no text the loader wrote passes for one it shortened.
+ */
+const SHORTENED = "\uE000";
+
+/**
  * The load errors as a message shows them, for a person who may paste the message into an issue. It shortens what can
  * be private, as well as it can, on the text as the loader wrote it, before anything splits it: the home folder to `~`,
  * each web address to its scheme and host, and each quoted path to its last name. Then it makes it one line, each
- * terminal escape and each Unicode control, format and line-separator character a space, and shortens each other
- * absolute path, with the words after it that go on with it, to its last name, and each name=value to name=***. It shows
- * at most LOAD_ERRORS_LIMIT characters, cut between two characters.
+ * terminal escape and each Unicode control, format, line-separator and private-use character a space, hides the value
+ * of each name=value, and shortens each other absolute path to its last name: both take the words after them that go
+ * on with the path. It shows at most LOAD_ERRORS_LIMIT characters, cut between two characters.
  */
 function shownLoadErrors(text) {
-	const words = withoutHome(text)
+	const words = withoutHome(text.replace(/\p{Co}/gu, " "))
 		// A web address runs to the next space, tab, quote or bracket: whatever else follows it in the loader's text, a line
 		// break or a control character among them, may be its query or fragment.
-		.replace(/([a-z][a-z0-9+.-]*):\/\/(?:[^@/?#\s]*@)?([^/?#@\s'"`<>()]*)[^ \t'"`<>()]*/gi, "$1://$2/…")
+		.replace(/([a-z][a-z0-9+.-]*):\/\/(?:[^@/?#\s]*@)?([^/?#@\s'"`<>()]*)[^ \t'"`<>()]*/gi, `$1://$2/${SHORTENED}`)
 		.replace(/(['"`])([^'"`]*)\1/g, (_, quote, inside) => `${quote}${shownPath(inside)}${quote}`)
 		.replace(/(?:\u001b\[|\u009b)[0-9;?]*[ -\/]*[@-~]/g, " ")
 		.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ")
@@ -188,25 +194,36 @@ function shownLoadErrors(text) {
 	const shown = [];
 	for (let at = 0; at < words.length; at++) {
 		const word = words[at];
-		const absolute = ABSOLUTE.exec(word);
-		if (absolute !== null && !word.includes("…")) {
-			// An absolute path can hold spaces: the words after it that hold a separator go on with it.
-			let end = at;
-			while (end + 1 < words.length && /[\\/]/.test(words[end + 1]) && !words[end + 1].includes("…") && !ABSOLUTE.test(words[end + 1])) end++;
+		if (word.includes(SHORTENED)) {
+			shown.push(word);
+			continue;
+		}
+		const equals = word.indexOf("=");
+		const absolute = ABSOLUTE.exec(equals >= 0 ? word.slice(equals + 1) : word);
+		// An absolute path can hold spaces: the words after it that hold a separator go on with it.
+		let end = at;
+		if (absolute !== null) {
+			while (end + 1 < words.length && /[\\/]/.test(words[end + 1]) && !words[end + 1].includes(SHORTENED) && !words[end + 1].includes("=") && !ABSOLUTE.test(words[end + 1])) end++;
+		}
+		if (equals >= 0) {
+			// The name stays, the whole value goes: a value can be a secret, or a path, spaces and all.
+			const name = word.slice(0, equals);
+			const shortened = ABSOLUTE.exec(name);
+			shown.push(`${shortened === null ? name : `${name.slice(0, shortened.index + shortened[1].length)}${lastName(name)}`}=***`);
+		} else if (absolute !== null) {
 			const path = words.slice(at, end + 1).join(" ");
 			shown.push(`${path.slice(0, absolute.index + absolute[1].length)}${lastName(path)}`);
-			at = end;
 		} else {
-			const equals = word.indexOf("=");
-			shown.push(equals >= 0 ? `${word.slice(0, equals)}=***` : word);
+			shown.push(word);
 		}
+		at = end;
 	}
-	const characters = Array.from(shown.join(" "));
+	const characters = Array.from(shown.join(" ").replaceAll(SHORTENED, "…"));
 	return characters.length > LOAD_ERRORS_LIMIT ? `${characters.slice(0, LOAD_ERRORS_LIMIT - 1).join("")}…` : characters.join("");
 }
 
-/** `path` as …/ and its last name, which is what follows its last separator. */
-const lastName = path => `…/${path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1)}`;
+/** `path` as … and its last name, which is what follows its last separator. */
+const lastName = path => `${SHORTENED}/${path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1)}`;
 
 /** A quoted path's text as shown: an absolute path as its last name; anything else, a relative path among them, as it is. */
 const shownPath = inside => (/^(?:(?:[A-Za-z]:)?[\\/]|~[\\/])/.test(inside) ? lastName(inside) : inside);

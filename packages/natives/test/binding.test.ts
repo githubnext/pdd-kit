@@ -119,6 +119,16 @@ describe("missingModuleMessage", () => {
     );
   });
 
+  test("hides the whole value of a name=value, a path among them, and shortens a path that holds a … as any other", () => {
+    const home = process.platform === "win32" ? "C:\\Users\\pat" : "/home/pat";
+    const secret = process.platform === "win32" ? "D:\\Secret Vault\\key" : "/srv/secret vault/key";
+    const dotted = process.platform === "win32" ? "D:\\private\\…\\x.node" : "/srv/private/…/x.node";
+    assert.equal(
+      loadErrorsLine(home, `with KEY_FILE=${secret} and --prefix=/opt/x in ${dotted}`),
+      "Load errors: with KEY_FILE=*** and --prefix=*** in …/x.node",
+    );
+  });
+
   test("writes the home folder ~ only where a path starts with it, never inside another path", () => {
     const home = process.platform === "win32" ? "C:\\u" : "/home/u";
     const other = process.platform === "win32" ? "D:\\mnt\\u" : "/mnt/home/u";
