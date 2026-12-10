@@ -1,7 +1,7 @@
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { accessSync, closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
-import { access, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { access, link, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path";
@@ -2843,6 +2843,53 @@ function execProgramSync(program, args, options = {}) {
 return { notOnPath, childEnv, searchPathOnly, resolveProgram, commandProgram, programAt, thisNode, programEnvironment, invocation, spawnProgram, spawnProgramSync, execProgram, execProgramSync };
 })();
 
+// backends/new-file.ts
+const module_backends_new_file = (() => {
+/**
+ * The errors of a hard link that a volume without them gives: EPERM (Linux's FAT), ENOTSUP and EOPNOTSUPP, ENOSYS,
+ * EXDEV, and EISDIR, which Node reports for Windows' ERROR_INVALID_FUNCTION (FAT and exFAT). The image unpacker reads
+ * them the same way.
+ */
+const noHardLink = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV", "EISDIR"]);
+/**
+ * Writes `data` as a new file named `path`, never through what already has that name. It writes the file first in a
+ * folder of its own, made beside `path`, under a name no one can know before, and then gives it its name with a hard
+ * link, which makes a new name or fails, never following or replacing what is there. A file made exclusively in its
+ * place ("wx") would instead be made, on Windows, where a dangling link of its name leads; and on Windows the folder's
+ * mode keeps no other account out, so the name inside it is random too.
+ *
+ * It fails, with a message that says why without naming the file, when the name is taken, and when `path`'s volume
+ * can't make hard links, as FAT can't; it never falls back to writing in place. Once the file has its name, it is the
+ * caller's and the call resolves: a failure to remove the folder it wrote in first leaves only that folder behind.
+ */
+async function writeNewFile(path, data) {
+    const folder = join(dirname(path), `.pdd-kit-new-${randomBytes(8).toString("hex")}`);
+    // Made exclusively, so the folder is this call's own: a name already taken is never written into, or removed.
+    await mkdir(folder, { mode: 0o700 });
+    try {
+        const staged = join(folder, randomBytes(8).toString("hex"));
+        await writeFile(staged, data, { flag: "wx" });
+        try {
+            await link(staged, path);
+        }
+        catch (error) {
+            const code = error.code;
+            if (code === "EEXIST")
+                throw new Error("something already has its name");
+            if (code !== undefined && noHardLink.has(code))
+                throw new Error(`its volume must support hard links, which pdd-kit makes the file with (${code})`);
+            throw error;
+        }
+    }
+    finally {
+        // Its own folder only: a failure to remove it never changes whether the file got its name, which is what the call
+        // says, and never hides why it didn't.
+        await rm(folder, { recursive: true, force: true }).catch(() => undefined);
+    }
+}
+return { writeNewFile };
+})();
+
 // leaves-folder.ts
 const module_leaves_folder = (() => {
 const { insideFolder } = module_mcp_protocol_rules;
@@ -3046,6 +3093,7 @@ const { pinnedLeanEnvironment } = module_backends_lean_kit_elan;
 const { readLeanCommands } = module_readers_lean_commands;
 const { commandProgram, notOnPath, resolveProgram, spawnProgram } = module_program_launch;
 const { realPathAsStored, shownPath } = module_workflows_lib_repository_paths;
+const { writeNewFile } = module_backends_new_file;
 const { lscHome, lscPackage } = module_backends_lemmascript_lsc_package;
 const { lscPin } = module_backends_lemmascript_pins;
 /** Node's own process runner, as the committed trust gate has it. */
@@ -3539,29 +3587,26 @@ async function lemmascriptTrust(options) {
         // //@ verify: lsc then extracts only the functions that carry it, so the rest would pass unproved.
         if (source.lines.some(line => directive("verify").test(line))) {
             // The copy goes beside the file, where lsc reads the file's imports and settings from, under a name no one can know
-            // before. Opening it with "wx" is what makes it the check's own: from then on it is removed, however the write or
-            // lsc goes; a refused open leaves whatever was there. The name doesn't hold the file's, so a file whose name is near
-            // the system's limit still has room for its copy.
+            // before. writeNewFile makes it a new file, never written through what has its name, so once it is written it is
+            // the check's own, and removed however lsc goes; a refused write leaves whatever was there. The name doesn't hold
+            // the file's, so a file whose name is near the system's limit still has room for its copy.
             const copy = join(dirname(file), `.pdd-kit-noverify-${randomBytes(8).toString("hex")}.ts`);
-            const owned = await open(copy, "wx");
-            try {
+            const unwritten = await writeNewFile(copy, source.lines.map(line => line.replace(/^([ \t]*)\/\/@ verify\b/, "$1//  verify")).join("\n")).then(() => undefined, (error) => error.message);
+            if (unwritten !== undefined)
+                fail(`PROBLEM    ${show(file)} has //@ verify, and its copy without it can't be written beside it (${unwritten}), so what it leaves out can't be read`);
+            else
                 try {
-                    await owned.writeFile(source.lines.map(line => line.replace(/^([ \t]*)\/\/@ verify\b/, "$1//  verify")).join("\n"));
+                    const all = await run([process.execPath, lsc, "extract", copy], root, env);
+                    const every = all.code === 0 ? readExtract(all.stdout) : "it failed";
+                    if (typeof every === "string")
+                        fail(`PROBLEM    ${show(file)} has //@ verify, and lsc extract without it ${every}, so what it leaves out can't be read`);
+                    else
+                        for (const left of every.functions.filter(name => !report.functions.includes(name)))
+                            fail(`VERIFY     ${show(file)}: //@ verify leaves ${left} out of what lsc verifies: verify every function, or move it out of the file`);
                 }
                 finally {
-                    await owned.close();
+                    await rm(copy, { force: true });
                 }
-                const all = await run([process.execPath, lsc, "extract", copy], root, env);
-                const every = all.code === 0 ? readExtract(all.stdout) : "it failed";
-                if (typeof every === "string")
-                    fail(`PROBLEM    ${show(file)} has //@ verify, and lsc extract without it ${every}, so what it leaves out can't be read`);
-                else
-                    for (const left of every.functions.filter(name => !report.functions.includes(name)))
-                        fail(`VERIFY     ${show(file)}: //@ verify leaves ${left} out of what lsc verifies: verify every function, or move it out of the file`);
-            }
-            finally {
-                await rm(copy, { force: true });
-            }
         }
         // Each extern lsc assumes: an //@ extern site with its TRUSTED comment, or a function a checked file proves.
         const placed = externSites(source);
@@ -4121,10 +4166,14 @@ async function refuteCheck(options) {
     const own = /\/\/@ lean-module ([A-Za-z0-9_.-]+)/.exec(source.lines.join("\n"))?.[1] ?? basename(file.replace(/\.[cm]?ts$/, ""));
     /** One of the test file's own Lean files beside it, as lsc joins its name: `.` and `..` stay names in its folder. */
     const ownFile = (part) => join(dirname(file), `${own}.${part}.lean`);
-    const stem = `${basename(file.replace(/\.[cm]?ts$/, ""))}.pdd-kit-refute-${process.pid}-${randomBytes(6).toString("hex")}`;
+    // The scratch files' name doesn't hold the test file's, so a file whose name is near the system's limit still has room
+    // for them. Each one the check writes is a new file, never written through what has its name (writeNewFile).
+    const stem = `pdd-kit-refute-${process.pid}-${randomBytes(6).toString("hex")}`;
     const scratch = join(dir, stem);
     const paths = { ts: `${scratch}.ts`, types: `${scratch}.types.lean`, spec: `${scratch}.spec.lean`, def: `${scratch}.def.lean`, check: `${scratch}.check.lean` };
     const created = [];
+    /** Writes `text` as the new scratch file `path`, or says why it can't. */
+    const placed = (path, text) => writeNewFile(path, text).then(() => undefined, (error) => `${show(path)} can't be written: ${error.message}`);
     const folder = await mkdtemp(join(tmpdir(), "pdd-kit-refute-"));
     const ownModule = new RegExp(`«${escaped(own)}\\.(types|spec|def)»`, "g");
     /** An import line with the test file's own modules named as the scratch copy's. */
@@ -4137,12 +4186,16 @@ async function refuteCheck(options) {
             return whole(copy.problem);
         const spec = await readFile(ownFile("spec"), "utf8").catch(() => undefined);
         if (spec !== undefined) {
-            await writeFile(paths.spec, spec.split("\n").map(mapped).join("\n"), { flag: "wx" });
+            const unwritten = await placed(paths.spec, spec.split("\n").map(mapped).join("\n"));
+            if (unwritten !== undefined)
+                return whole(unwritten);
             created.push(paths.spec);
         }
         // The copy is there only while its own lsc gen runs, alone; lake builds what lsc wrote, never the copy.
         const gen = await inTurn(async () => {
-            await writeFile(paths.ts, copy.text, { flag: "wx" });
+            const unwritten = await placed(paths.ts, copy.text);
+            if (unwritten !== undefined)
+                return { unwritten };
             try {
                 return await run([process.execPath, lsc, "gen", "--backend=lean", paths.ts], root, env);
             }
@@ -4154,6 +4207,8 @@ async function refuteCheck(options) {
                         created.push(path);
             }
         });
+        if ("unwritten" in gen)
+            return whole(gen.unwritten);
         if (gen.code !== 0)
             return whole(`lsc gen exited ${gen.code ?? "without starting"}: ${tail(gen)}`);
         const wrote = gen.stdout.split("\n").map(line => /^Generated: (.+)$/.exec(line.trim())?.[1]).filter(path => path !== undefined).map(path => resolve(root, path));
@@ -4247,7 +4302,9 @@ async function refuteCheck(options) {
         const control = spot === undefined ? block(`theorem ${theorem} : True := by`, [{ scope: [], script: ["trivial"] }], []) : block(`prove_correct ${spot} by`, attemptsAt(spot), [`velvet_vcgen [${spot}]`]);
         check.push(`#print axioms ${theorem}`, "");
         const printed = check.length - 1;
-        await writeFile(paths.check, check.join("\n"), { flag: "wx" });
+        const unwritten = await placed(paths.check, check.join("\n"));
+        if (unwritten !== undefined)
+            return whole(unwritten);
         created.push(paths.check);
         const ran = await run([lean.lake, "lean", paths.check, "--", "-R", dir, "--json"], pkg, leanEnv);
         const read = leanMessages(ran.stdout, paths.check);
@@ -6677,30 +6734,94 @@ function databaseLookup(given) {
     // The file as a database names it: absolute, with no . or .. part, as ./-name.c has one.
     const file = resolve(given);
     for (let dir = dirname(file);; dir = dirname(dir)) {
-        const json = join(dir, "compile_commands.json");
-        if (existsSync(json)) {
-            let entries;
-            try {
-                entries = JSON.parse(readFileSync(json, "utf8"));
-            }
-            catch (error) {
-                return json + " can't be read: " + (error instanceof Error ? error.message : String(error));
-            }
-            const mine = (Array.isArray(entries) ? entries : []).filter(entry => typeof entry.file === "string" && resolve(entry.directory ?? dir, entry.file) === file);
-            if (mine.length !== 1)
-                return json + " has " + (mine.length ? "more than one entry" : "no entry") + " for " + file + ", so PAL has no single command for it";
-            const entry = mine[0];
-            const argv = Array.isArray(entry.arguments) ? entry.arguments : shellWords(entry.command ?? "");
-            return databaseEntry(json, resolve(dir, entry.directory ?? "."), argv[0] ?? "", argv.slice(1), file);
+        for (const name of ["compile_commands.json", "compile_flags.txt"]) {
+            const path = join(dir, name);
+            if (!existsSync(path))
+                continue;
+            const read = databaseText(path);
+            return typeof read === "string" ? databaseIn(path, read, file) : path + " " + read.problem;
         }
-        // One flag a line, as clang's FixedCompilationDatabase reads it: split at each line feed, the whitespace around each
-        // trimmed, a blank line left out. Its program is "clang-tool", with no driver mode of its own, and the file follows.
-        const flags = join(dir, "compile_flags.txt");
-        if (existsSync(flags))
-            return databaseEntry(flags, dir, undefined, readFileSync(flags, "utf8").split("\n").map(line => line.replace(/^[ \t\n\v\f\r]+|[ \t\n\v\f\r]+$/g, "")).filter(Boolean), file);
         if (dirname(dir) === dir)
             return undefined;
     }
+}
+/** The most bytes a compilation database pdd-kit reads may hold: one past it is refused, never read into memory. */
+const databaseLimit = 256 * 1024 * 1024;
+/**
+ * The bytes of the compilation database at `path`, with its status after they were read, or why they can't be read:
+ * through one open file that waits on no writer (a FIFO opens at once), only when that file is a regular one, only when
+ * it holds at most `databaseLimit` bytes, and only when nothing wrote it while it was read. So a database that isn't a
+ * file never blocks the reading, and one too large is never read whole.
+ */
+function databaseBytes(path) {
+    let fd;
+    try {
+        fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    }
+    catch (error) {
+        return { problem: "can't be opened: " + (error instanceof Error ? error.message : String(error)) };
+    }
+    try {
+        const before = fstatSync(fd, { bigint: true });
+        if (!before.isFile())
+            return { problem: "isn't a regular file, so it can't be read as a compilation database" };
+        if (before.size > BigInt(databaseLimit))
+            return { problem: "holds " + before.size + " bytes, more than the " + databaseLimit + " a compilation database may hold" };
+        // One byte more than the file held, so a file that grows as it is read is seen to.
+        const bytes = Buffer.alloc(Number(before.size) + 1);
+        let read = 0;
+        while (read < bytes.length) {
+            const count = readSync(fd, bytes, read, bytes.length - read, null);
+            if (count === 0)
+                break;
+            read += count;
+        }
+        const after = fstatSync(fd, { bigint: true });
+        if (BigInt(read) !== before.size || after.size !== before.size || after.mtimeNs !== before.mtimeNs)
+            return { problem: "was written while it was read" };
+        return { bytes: bytes.subarray(0, read), stat: after };
+    }
+    catch (error) {
+        // A file whose status or bytes the system can't give (EIO, a file gone from under its descriptor) is one refused.
+        return { problem: "can't be read: " + (error instanceof Error ? error.message : String(error)) };
+    }
+    finally {
+        try {
+            closeSync(fd);
+        }
+        catch {
+            // What was read, or why not, is already decided; a descriptor that won't close changes neither.
+        }
+    }
+}
+/** The text of the compilation database at `path`, read as `databaseBytes` reads it, or why it can't be read. */
+function databaseText(path) {
+    const read = databaseBytes(path);
+    return "problem" in read ? read : read.bytes.toString("utf8");
+}
+/**
+ * The command the compilation database at `path`, which holds `text`, gives the absolute `file`, or why it gives none:
+ * a compile_commands.json's one entry for it, or compile_flags.txt's flags.
+ */
+function databaseIn(path, text, file) {
+    const dir = dirname(path);
+    // One flag a line, as clang's FixedCompilationDatabase reads it: split at each line feed, the whitespace around each
+    // trimmed, a blank line left out. Its program is "clang-tool", with no driver mode of its own, and the file follows.
+    if (basename(path) === "compile_flags.txt")
+        return databaseEntry(path, dir, undefined, text.split("\n").map(line => line.replace(/^[ \t\n\v\f\r]+|[ \t\n\v\f\r]+$/g, "")).filter(Boolean), file);
+    let entries;
+    try {
+        entries = JSON.parse(text);
+    }
+    catch (error) {
+        return path + " can't be read: " + (error instanceof Error ? error.message : String(error));
+    }
+    const mine = (Array.isArray(entries) ? entries : []).filter(entry => typeof entry.file === "string" && resolve(entry.directory ?? dir, entry.file) === file);
+    if (mine.length !== 1)
+        return path + " has " + (mine.length ? "more than one entry" : "no entry") + " for " + file + ", so PAL has no single command for it";
+    const entry = mine[0];
+    const argv = Array.isArray(entry.arguments) ? entry.arguments : shellWords(entry.command ?? "");
+    return databaseEntry(path, resolve(dir, entry.directory ?? "."), argv[0] ?? "", argv.slice(1), file);
 }
 /**
  * The one input of the one compiler job in what clang's driver prints for `-###`, spelled as the command's words name
@@ -6729,22 +6850,27 @@ function compiledInput(printed) {
  * command compiles (`compiledInput`), and exits 2 unless it is PAL's input, spelled as PAL spells it, named by one word.
  */
 const databaseScript = () => [
-    'const { existsSync, readFileSync } = require("node:fs");',
+    'const { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync } = require("node:fs");',
+    "const databaseLimit = " + databaseLimit + ";",
     'const { spawnSync } = require("node:child_process");',
-    'const { dirname, join, resolve } = require("node:path");',
+    'const { basename, dirname, join, resolve } = require("node:path");',
     shellWords.toString(),
     withoutOutput.toString(),
     driverMode.toString(),
     programTarget.toString(),
     palSpelled.toString(),
     databaseEntry.toString(),
+    databaseIn.toString(),
+    databaseBytes.toString(),
+    databaseText.toString(),
     databaseLookup.toString(),
     compiledInput.toString(),
-    "const found = databaseLookup(process.argv[2]);",
+    // Given a database and the check's own copy of it, the copy is read in its place, and no other database is looked for.
+    "const [file, input, clang, database, copy] = process.argv.slice(2);",
+    "const found = database === undefined ? databaseLookup(file) : databaseIn(database, readFileSync(copy, \"utf8\"), resolve(file));",
     'if (typeof found === "string") { console.error(found); process.exit(2); }',
     // A command the reader can't rebuild as clang reads it stops here, before any clang runs on it or any flag of it is printed.
-    'if (found !== undefined && found.problem !== undefined) { console.error(found.database + "\'s command for " + process.argv[2] + " can\'t be read as PAL reads it: " + found.problem); process.exit(2); }',
-    "const [input, clang] = process.argv.slice(3);",
+    'if (found !== undefined && found.problem !== undefined) { console.error(found.database + "\'s command for " + file + " can\'t be read as PAL reads it: " + found.problem); process.exit(2); }',
     "if (input !== undefined && found !== undefined && found.words !== undefined) {",
     '  const ran = spawnSync(clang, [...found.mode === undefined ? [] : [found.mode], "-###", "-fsyntax-only", ...found.words], { cwd: found.directory, encoding: "utf8" });',
     '  const driven = ran.status === 0 ? compiledInput((ran.stdout ?? "") + (ran.stderr ?? "")) : { problem: clang + " -### exits " + (ran.status ?? ran.error) + ": " + ((ran.stderr ?? "").trim().split("\\n").pop() ?? "") };',
@@ -6754,6 +6880,49 @@ const databaseScript = () => [
     'const lines = found === undefined ? [] : [found.directory, found.mode ?? "", ...found.flags, ...found.after === undefined ? [] : ["--", ...found.after]];',
     'if (lines.some(line => line.includes("\\n"))) { console.error(found.database + " has a flag with a line break, which a line can\'t hold"); process.exit(2); }',
     'process.stdout.write(lines.map(line => line + "\\n").join(""));',
+].join("\n");
+/** The lines every database script starts with: Node.js's own modules, and `databaseBytes` with its limit. */
+const databaseReading = () => [
+    'const { closeSync, constants, fstatSync, openSync, readFileSync, readSync, writeFileSync } = require("node:fs");',
+    "const databaseLimit = " + databaseLimit + ";",
+    databaseBytes.toString(),
+];
+/**
+ * The script that copies a compilation database, its first argument, into the check's own file, its second, read once
+ * as `databaseBytes` reads it, with the file's identity beside the copy in `.id` (its device, inode, size and
+ * modification time, as the open file had them) and in `.path` the path as Node.js was given it, which on Windows is
+ * the native one the shell translated, so the database is opened by the same path each time.
+ */
+const databaseCopyScript = () => [
+    ...databaseReading(),
+    "const [path, copy] = process.argv.slice(2);",
+    "const found = databaseBytes(path);",
+    'if ("problem" in found) { console.error(path + " " + found.problem); process.exit(2); }',
+    'writeFileSync(copy, found.bytes, { flag: "wx", mode: 0o600 });',
+    'writeFileSync(copy + ".id", [found.stat.dev, found.stat.ino, found.stat.size, found.stat.mtimeNs].join(" ") + "\\n", { flag: "wx", mode: 0o600 });',
+    'writeFileSync(copy + ".path", path, { flag: "wx", mode: 0o600 });',
+].join("\n");
+/**
+ * The script that says whether each compilation database the check read, one a line of its first argument, the k-th
+ * copied to `<second argument>/k`, is still the very file the check read: read as the copy was, by the path its copy was
+ * taken from (`k.path`), with the same bytes and the same device, inode, size and modification time. Each that isn't
+ * prints why.
+ */
+const databaseSameScript = () => [
+    ...databaseReading(),
+    "const [list, folder] = process.argv.slice(2);",
+    "let changed = false;",
+    'readFileSync(list, "utf8").split("\\n").filter(Boolean).forEach((_, index) => {',
+    '  const copy = folder + "/" + (index + 1);',
+    '  const path = readFileSync(copy + ".path", "utf8");',
+    "  const found = databaseBytes(path);",
+    '  const why = "problem" in found ? "it " + found.problem'
+        + ' : !found.bytes.equals(readFileSync(copy)) ? "its bytes differ from the ones the check read"'
+        + ' : [found.stat.dev, found.stat.ino, found.stat.size, found.stat.mtimeNs].join(" ") !== readFileSync(copy + ".id", "utf8").trim() ? "it is another file, or the same one written again (its device, inode, size or modification time differ)"'
+        + " : undefined;",
+    '  if (why !== undefined) { console.error(path + " isn\'t the file pulse-c\'s check read: " + why); changed = true; }',
+    "});",
+    "process.exit(changed ? 2 : 0);",
 ].join("\n");
 /**
  * The file the driver of the clang PAL is built with compiles for a compilation database's command, as PAL's ClangTool
@@ -6894,7 +7063,7 @@ async function preprocessProbe(source, command) {
         await rm(dir, { recursive: true, force: true });
     }
 }
-return { palArgvFile, runCommand, readPalCommand, databaseCommand, databaseLookup, databaseScript, driverInput, palPreprocessor, palAst, buildCommand, showCommand, errorTail, objectSymbols, preprocessProbe };
+return { palArgvFile, runCommand, readPalCommand, databaseCommand, databaseLookup, databaseLimit, databaseBytes, databaseText, databaseIn, databaseScript, databaseCopyScript, databaseSameScript, driverInput, palPreprocessor, palAst, buildCommand, showCommand, errorTail, objectSymbols, preprocessProbe };
 })();
 
 // backends/pulse-c/preprocessed.ts
@@ -8826,7 +8995,10 @@ const palcsPin = { tool: "pal-csharp", version: "b569258c78f65366a5591f75f82b558
  * in tools/fstar/version.txt. `z3Builds` is the Z3 5.3.0 build for each platform, as system.ts names it, that F*'s
  * `.scripts/get_fstar_z3.sh` at `head` downloads for that build, as pal-csharp's `make tools` runs it, with no `--kernel`
  * or `--arch`: the release asset's `url` and its `sha256`, as the release lists it, and the SHA-256 of the `bin/z3` in it
- * (`z3`). The script checks neither, so palcsInstall checks the `bin/z3` make tools leaves in tools/fstar/lib/fstar.
+ * (`z3`). `z3Downloads` are the other files that script downloads in make tools there: the Z3s F*'s own build runs with
+ * (4.8.5, 4.13.3 and 4.15.3, the x64 4.8.5 on ARM64 too) and Z3 5.3.0's license, beside its Linux x64 wheel. The script
+ * checks none of them, so palcsInstall runs make tools with a curl that keeps each only when its SHA-256 is the pinned
+ * one, and checks the `bin/z3` make tools leaves in tools/fstar/lib/fstar.
  * There is none for a Linux whose C library is musl (its Linux builds need glibc), and none for Windows: the script
  * reads `uname -s` as Windows only under Cygwin, never under Git for Windows' sh, which pdd-kit runs, and has no ARM64
  * Windows build. So pal-csharp can't be installed there.
@@ -8859,13 +9031,75 @@ const palcsFStar = {
             z3: "001ead70f37fe61180213352b1887bab7ff3ac642a36082063d08827d1d80e0c",
         },
     },
+    z3Downloads: [
+        { url: "https://github.com/Z3Prover/z3/releases/download/Z3-4.8.5/z3-4.8.5-x64-ubuntu-16.04.zip", sha256: "53ec8466bc33cbf099b3322ca46770e9fa742e81f0e8433a720746ac0f617c7d" },
+        { url: "https://github.com/Z3Prover/z3/releases/download/Z3-4.8.5/z3-4.8.5-x64-osx-10.14.2.zip", sha256: "c99b9d128f40efa8de1e1068aca11c097823715c099439de0d1b91f53ff18c77" },
+        { url: "https://github.com/Z3Prover/z3/releases/download/z3-4.13.3/z3-4.13.3-x64-glibc-2.35.zip", sha256: "32c7377026733c9d7b33c21cd77a68f50ba682367207b031a6bfd80140a8722f" },
+        { url: "https://github.com/Z3Prover/z3/releases/download/z3-4.13.3/z3-4.13.3-arm64-glibc-2.34.zip", sha256: "5bc5fd2c501445970de3b13d5699ff601ff51d3e496cb15ce67d7ee2a4a93b03" },
+        { url: "https://github.com/Z3Prover/z3/releases/download/z3-4.13.3/z3-4.13.3-x64-osx-13.7.zip", sha256: "8d4103854c0b7a59a27ae206d5d0f0fca48b65dbbe4fd1c13eed396d75da092f" },
+        { url: "https://github.com/Z3Prover/z3/releases/download/z3-4.13.3/z3-4.13.3-arm64-osx-13.7.zip", sha256: "2b2c6e23ff5488722bc93002e04c6d6f60d621af9d345f2e05a8691b40280e53" },
+        { url: "https://github.com/Z3Prover/z3/releases/download/z3-4.15.3/z3-4.15.3-x64-glibc-2.39.zip", sha256: "94549c5e31a75b9c543fe6eea8f32927054765c2e92e696d2d6dde0eedf348a1" },
+        { url: "https://github.com/Z3Prover/z3/releases/download/z3-4.15.3/z3-4.15.3-arm64-glibc-2.34.zip", sha256: "78b383374905a20af7f38cb3e8e9e8e38c5cb3d23a8c2fbf8f54ff4b41a9c605" },
+        { url: "https://github.com/Z3Prover/z3/releases/download/z3-4.15.3/z3-4.15.3-x64-osx-13.7.6.zip", sha256: "82df675b8b7c4af2e7d8ef94056fcd6fb626198e2855d976134c878f243c96a0" },
+        { url: "https://github.com/Z3Prover/z3/releases/download/z3-4.15.3/z3-4.15.3-arm64-osx-13.7.6.zip", sha256: "941659417b5464a361c49089658509f3118a0c3e8d4f8a1dc999f8b5cd1f3c71" },
+        { url: "https://raw.githubusercontent.com/Z3Prover/z3/z3-5.3.0/LICENSE.txt", sha256: "e617cad2ab9347e3129c2b171e87909332174e17961c5c3412d0799469111337" },
+    ],
+};
+/**
+ * What pdd-kit's own build of {@link palcsFStar} starts from: opam's release binary for each platform it builds on, with
+ * the SHA-256 pdd-kit took of it (the release lists none), the opam-repository commit every package resolves from, and
+ * the OCaml F* is compiled with, the one F*'s own builds use.
+ */
+const palcsFStarBuild = {
+    opam: {
+        version: "2.3.0",
+        sha256: {
+            "linux-x64": "324e78e3f33efeba279aacf9f9610cfec7b2df7d7e0e1640f75f09de85f96cc9",
+            "linux-arm64": "c363d070b1771b6830c6806eb9fd5ff1a54d0fe97bf389cd2dff20b6d203b2ad",
+            "darwin-arm64": "b35efa25668996f8df807b57b571aaccb5a6f78395cbefd32a3860df6d3eef39",
+            "darwin-x64": "9cf6031b599c862f0a0886f2b0354bb80cd8cad21a349c7894e55fac54209c83",
+            "win32-x64": "925e7059ae6e5aefae729dd8ea66cd92b21450b50d8e6564d185443e41c1cd84",
+        },
+    },
+    opamRepository: { url: "https://github.com/ocaml/opam-repository.git", commit: "2c0f4dd84bac53aa1843680ea8b083b78acdb0fc" },
+    ocaml: "5.3.0",
+};
+/**
+ * The .NET runtime palcs runs on in pdd-kit's own tool set: Microsoft.NETCore.App 10.0.16 from Microsoft's archive for each
+ * platform. `sha512` is the digest the release's releases.json lists
+ * (https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json), and `sha256` is the same file's.
+ */
+const dotnetRuntimePin = {
+    tool: "dotnet-runtime",
+    version: "10.0.16",
+    source: "https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json",
+    archives: {
+        "linux-x64": { url: "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.16/dotnet-runtime-10.0.16-linux-x64.tar.gz", sha256: "44eba45968ab7c657bb4eed34de8833c0e682703ab86d0748bb837f0e349f123", sha512: "b4cd850a1a2e35254220372ee825feca202df3f51d869c14e7b98ea348ee125c3bbc4f6fa41270f73041d3a167cac2010f148aa2e3070c7791eeb75ad706265d" },
+        "linux-arm64": { url: "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.16/dotnet-runtime-10.0.16-linux-arm64.tar.gz", sha256: "219cce608c7d8d1c80190c6417a7ebb92cd8889fab6c709bab765707fc8c580a", sha512: "b49e0acb2ec8c0c0d47b10d7aaef4d400f3bf621823bf3522e589fa3ffe2afd2728a1b8405ef5bc2df6ff5d04ec77389878bc0c0e351d2fe07bfac6e1b8895c7" },
+        "darwin-arm64": { url: "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.16/dotnet-runtime-10.0.16-osx-arm64.tar.gz", sha256: "fa832935df78a4fc7888645bc7adf7fa6ec402acb94b3b032e32d74904409b52", sha512: "33373e33c543962c02936761c1f5f0fa766896b503f878bc4b6bcb153175f1595e2788c40a9c8592bfc338cfc13080189668cc9b97dba396d8370dee1ba727f7" },
+        "darwin-x64": { url: "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.16/dotnet-runtime-10.0.16-osx-x64.tar.gz", sha256: "d8ff8ec4cf6d5b55f30a144e24b6127a0fcf14ba1a0f88eeee29a6c1fe1288d2", sha512: "d0ee2807121728e01e0520f8e87c6cec3f0b450c86e6ceb41e52b73df2a02cf5f13d9845f7c2df0085ae93346710c4de12c91ddafe079d336f5ce78b9a2fa5cb" },
+        "win32-x64": { url: "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.16/dotnet-runtime-10.0.16-win-x64.zip", sha256: "d1259eddbd6dcbceee3ec848373bbd22dffc49961807fea1912e2da29ce61e74", sha512: "49d59abed15d08c1369a9b8b4441dc472ef95a915d38c0c1090d0b2d6b5fa9e430cf4e6a410629afeab54dac4b3b0d102ebcdc07ae3930f5954dcf8fe0c30858" },
+        "win32-arm64": { url: "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.16/dotnet-runtime-10.0.16-win-arm64.zip", sha256: "ffb9ec249a03cbbc6dcd3218b1815c597c19a279ee18211a27e6cf99d199b3e1", sha512: "e72917884cf40bc236d201797916dda0d0f40a1f753163affaecd9b022f115f27bf37fa1e2d44a294370ff27c4233c1c8ef669c5ccf1ef781ef5b498cbf04caf" },
+    },
 };
 /**
  * The .NET SDK pdd-kit's own .NET projects build with (palcs, the trust account's TrustMarkers program, the il tool's stock
  * build, and the tool set's palcs), pinned in each one's global.json with no roll-forward. A user's own project builds
  * with whatever SDK its own global.json selects.
  */
-const palcsSdkPin = { tool: "dotnet-sdk", version: "10.0.405", source: "https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json" };
+const palcsSdkPin = {
+    tool: "dotnet-sdk",
+    version: "10.0.405",
+    source: "https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json",
+    // Microsoft's archive of the SDK for each platform pal-csharp installs on (see palcsGuard): `sha512` is the digest
+    // releases.json lists for it, and `sha256` is the same file's, which dotnetInstall checks before it unpacks it.
+    archives: {
+        "linux-x64": { url: "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-linux-x64.tar.gz", sha256: "503f51433c556f1e9c7dacfd2f30d0c77fa4a4d0d9fb0d80859255a15f7fd56f", sha512: "04194d97c08e371b9a91fa0617ad23dc6b228d3f7c776201c01af1433d569f95f3f30c88c6617c3bbc70f54eb8b4c4333a8b02bdb3ec80fb684dce54e2a37da5" },
+        "linux-arm64": { url: "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-linux-arm64.tar.gz", sha256: "3b0d8c79e3d1344218bc998a5e6bef2024a6d033826d246911a23d810097af69", sha512: "edd11c67120c01ca567547f5eaf018fbff6dad7f3bf09b2528b81f4e52c99aec931be3a486552578b988937ef3fabf7a097e9d9fdc91473c79503ae3cee8d7bb" },
+        "darwin-x64": { url: "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-osx-x64.tar.gz", sha256: "760e29533f567fcf68635b7dcfb3518d268e2e1465986a50ce0a8f0a05a68610", sha512: "7bfabbb3225bf94932bbc22e2bd736b4198c4411845de25e0f20c890acc018d3748932e243110a378d328e4fef46869e484d74078b180fbf596f5ded22db77e5" },
+        "darwin-arm64": { url: "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-osx-arm64.tar.gz", sha256: "e9a9245d260d7d1b988906d5758749454d2b1448fd3cabee219cf753eedcec32", sha512: "4930fde3d05c805ea811953d18fdad639dc5b06d865a24a5cbfa19552ec136b5cd30795d73c9cac5df4ec7e3f8c9236df154d2edb3ee3adbee0156f674cf4543" },
+    },
+};
 /** The global.json pdd-kit writes in each .NET project of its own: `palcsSdkPin`'s SDK, and no other. */
 const sdkGlobalJson = `${JSON.stringify({ sdk: { version: palcsSdkPin.version, rollForward: "disable" } })}\n`;
 /** Where pdd-setup and CI install the pinned SDK, as a shell word, for messages: its own folder in pdd-kit's tools folder, one per tool and version. */
@@ -8919,6 +9153,30 @@ const palcsLines = [
     'palcs() { if [ -n "$palcs_dotnet" ]; then "$palcs_dotnet" "$d/src/Pal.Tool/bin/Debug/net10.0/palcs.dll" "$@"; else "$d/src/Pal.Tool/bin/Debug/net10.0/palcs" "$@"; fi; }',
 ];
 /**
+ * Every NuGet package restoring pal-csharp's palcs at `palcsPin` brings in, with the SHA-256 of its .nupkg from
+ * api.nuget.org. A build of palcs for pdd-kit's tool set stops unless it restores exactly these.
+ */
+const palcsPackages = [
+    { id: "microsoft.bcl.asyncinterfaces", version: "8.0.0", sha256: "f5a5a68b03092ab2abf68843d4a4aea25dfbcbe8dd0f13c625cb779b6fc1927c" },
+    { id: "microsoft.codeanalysis.analyzers", version: "3.11.0", sha256: "850da5e84e8f3b89bb8be66c7c5944c7ef7752c2cfa38218df00e4346d75fd2c" },
+    { id: "microsoft.codeanalysis.common", version: "4.14.0", sha256: "9deff3c47dc6aa8181e0e7a69c4f28244946e666a2fbfebb01268aab098bd811" },
+    { id: "microsoft.codeanalysis.csharp", version: "4.14.0", sha256: "e4cce3dd791860b9300d6875eebd4d11749b5f0c166103e23a6912325828d496" },
+    { id: "microsoft.netcore.platforms", version: "1.1.0", sha256: "15e338d24b5c39b4099389cc612841eb51ff13c07bb4829f97d39b27420e7023" },
+    { id: "netstandard.library", version: "2.0.3", sha256: "3eb87644f79bcffb3c0331dbdac3c7837265f2cdf58a7bfd93e431776f77c9ba" },
+    { id: "system.buffers", version: "4.5.1", sha256: "c30b3dd2c7e2f4cee4b823d692fd42118309b42ab1f5007f923d329a5b0d6b12" },
+    { id: "system.collections.immutable", version: "9.0.0", sha256: "fbaab954c7a87396e6e1616ca15ea705703d755e696bf3b8c96fa039d8bcc9a7" },
+    { id: "system.memory", version: "4.5.5", sha256: "10f43da352a29fb2b3188e4edd4dcf5100194c8b526e4f61fe2e2b5623775a22" },
+    { id: "system.numerics.vectors", version: "4.4.0", sha256: "6ae5d02b67e52ff2699c1feb11c01c526e2f60c09830432258e0809486aabb65" },
+    { id: "system.numerics.vectors", version: "4.5.0", sha256: "a9d49320581fda1b4f4be6212c68c01a22cdf228026099c20a8eabefcf90f9cf" },
+    { id: "system.reflection.metadata", version: "9.0.0", sha256: "6af1166dc0a1ed7829b127ac9d1dff4a0c568bfe82e4ec6347cf497ff49f4634" },
+    { id: "system.runtime.compilerservices.unsafe", version: "4.5.3", sha256: "96764c52a44ee1161151e48ef07489f72047a851cb55b99e9f01d6908536d1a9" },
+    { id: "system.runtime.compilerservices.unsafe", version: "6.0.0", sha256: "6c41b53e70e9eee298cff3a02ce5acdd15b04125589be0273f0566026720a762" },
+    { id: "system.text.encoding.codepages", version: "7.0.0", sha256: "782293570ba60f4e7564472825c0d54469c8180b04bcaa5f1f7c9d2a5b87c66a" },
+    { id: "system.text.encodings.web", version: "8.0.0", sha256: "21442442457da68d4b0b442caab8a5ab03733ef9dcfb8795beafa10afabc7ef1" },
+    { id: "system.text.json", version: "8.0.5", sha256: "c8ac68e78c39a1d593ea73ebb9456c697e77a0f45efa02b31af2e79f1b703faf" },
+    { id: "system.threading.tasks.extensions", version: "4.5.4", sha256: "a304a963cc0796c5179f9c6b7d8022bbce3b2fa7c029eb6196f631f7b462d678" },
+];
+/**
  * The lines that stop pal-csharp's install first, before it downloads anything, on a machine its Z3 has no build for
  * (see palcsFStar), such as a Linux whose C library is musl.
  */
@@ -8946,20 +9204,12 @@ const pins = [
     { tool: "fstar", version: palcsFStar.commit, source: "pal-csharp's tools/fstar-source.txt: FStarLang/FStar PR #4798 merged with master, built by make tools with its own libraries' proofs admitted (ADMIT=1), as F*'s release builds are" },
     { tool: "z3", version: palcsFStar.z3, source: "pal-csharp's tools/fstar-source.txt" },
 ];
+/** Microsoft's archive of the pinned SDK for `platform` (see palcsSdkPin). */
+const sdkArchive = (platform) => palcsSdkPin.archives[platform];
 /**
- * Microsoft's .NET install script at a commit of dotnet/install-scripts, by its SHA-256: what dotnetInstall downloads,
- * checks and runs. It's the script https://dot.net/v1/dotnet-install.sh serves at that commit.
- */
-const dotnetInstallScript = {
-    tool: "dotnet-install.sh",
-    version: "5147e32300a8e908f5d737c8cff63a76b4b63531",
-    source: "https://raw.githubusercontent.com/dotnet/install-scripts/5147e32300a8e908f5d737c8cff63a76b4b63531/src/dotnet-install.sh",
-    sha256: "082f7685e156738a1b2e2ed8381a621870d4ce8e8c59278034556f05c186eb2e",
-};
-/**
- * The .NET SDK pdd-kit pins (`palcsSdkPin`), for setup and CI alike, through Microsoft's install script when that exact
- * SDK isn't installed: the first of pal-csharp's installs, so on a machine its Z3 has no build for it stops first (see
- * palcsGuard). It goes into its own folder in pdd-kit's tools folder (`dotnetSdkFolder`), where palcs's build and
+ * The .NET SDK pdd-kit pins (`palcsSdkPin`), for setup and CI alike, from Microsoft's archive of it for the machine, when
+ * that exact SDK isn't installed: the archive is checked against its pinned SHA-256 before it's unpacked. It's the first
+ * of pal-csharp's installs, so on a machine its Z3 has no build for it stops first (see palcsGuard). It goes into its own folder in pdd-kit's tools folder (`dotnetSdkFolder`), where palcs's build and
  * pdd-kit's own .NET projects take it from, never onto PATH: a system dotnet without it can stay first there.
  */
 const dotnetInstall = {
@@ -8969,15 +9219,15 @@ const dotnetInstall = {
             ...pinnedSdkLines,
             "pinned_sdk && exit 0",
             `sdks="$(command dotnet --list-sdks 2>/dev/null)" && printf '%s\\n' "$sdks" | listed_sdk && exit 0`,
-            // Microsoft's script at the pinned commit, in a file of this run's own, run only when it has the pinned SHA-256,
-            // and asked for the pinned SDK and no other.
-            sh `url=${dotnetInstallScript.source} pinned=${dotnetInstallScript.sha256}`.text,
-            'script="$(mktemp)"',
-            `trap 'rm -f "$script"' EXIT`,
-            'curl -fsSL "$url" -o "$script" || exit 1',
-            'sum="$(system_run sha256sum "$script" 2>/dev/null || system_run shasum -a 256 "$script")"',
+            // Microsoft's archive of the pinned SDK for this machine, in a file of this run's own, unpacked into the pinned
+            // folder only when it has the pinned SHA-256.
+            sh `case "$system" in (Linux-x86_64) url=${sdkArchive("linux-x64").url} pinned=${sdkArchive("linux-x64").sha256} ;; (Linux-aarch64 | Linux-arm64) url=${sdkArchive("linux-arm64").url} pinned=${sdkArchive("linux-arm64").sha256} ;; (Darwin-x86_64) url=${sdkArchive("darwin-x64").url} pinned=${sdkArchive("darwin-x64").sha256} ;; (Darwin-arm64) url=${sdkArchive("darwin-arm64").url} pinned=${sdkArchive("darwin-arm64").sha256} ;; (*) printf '%s (%s)\\n' ${`.NET SDK ${palcsSdkPin.version} has no archive pdd-kit pins for this machine`} "$system" >&2; exit 1 ;; esac`.text,
+            'archive="$(system_run mktemp)"',
+            `trap 'system_run rm -f "$archive"' EXIT`,
+            'curl -fsSL "$url" -o "$archive" || exit 1',
+            'sum="$(system_run sha256sum "$archive" 2>/dev/null || system_run shasum -a 256 "$archive")" || sum=""',
             `[ "\${sum%% *}" = "$pinned" ] || { printf '%s has SHA-256 %s, not the %s pdd-kit pins, so the .NET SDK was not installed\\n' "$url" "\${sum%% *}" "$pinned" >&2; exit 1; }`,
-            `bash "$script" --version ${palcsSdkPin.version} --install-dir "$sdk" --no-path`,
+            'system_run mkdir -p "$sdk" && system_run tar -xzf "$archive" -C "$sdk"',
         ].join("\n")],
 };
 /**
@@ -9055,8 +9305,38 @@ const ocamlInstall = {
             `opam install --switch ${opamSwitch} --yes --confirm-level=unsafe-yes ${opamPackages.join(" ")}`,
         ].join("\n")],
 };
+/**
+ * The curl make tools runs with, first on PATH: a Z3 file F*'s get_fstar_z3.sh asks for, from Z3's releases or its
+ * repository, is downloaded only when palcsFStar pins it, by the curl `pdd_kit_curl` names (PATH's, from before make
+ * tools), and kept only when its SHA-256 is the pinned one: else it's removed, and curl fails, before anything unpacks
+ * it. Any other address, such as one of opam's, goes to that curl as it is.
+ */
+const z3Curl = [
+    "#!/bin/sh",
+    systemProgramLine,
+    `[ -n "\${pdd_kit_curl:-}" ] || { echo "there is no curl on PATH, which downloads Z3 for F*'s build" >&2; exit 1; }`,
+    'url=""',
+    'out=""',
+    'prev=""',
+    'for arg in "$@"; do',
+    '    [ "$prev" != -o ] || out="$arg"',
+    '    case "$arg" in (https://github.com/Z3Prover/*|https://raw.githubusercontent.com/Z3Prover/*) url="$arg" ;; esac',
+    '    prev="$arg"',
+    "done",
+    '[ -n "$url" ] || exec "$pdd_kit_curl" "$@"',
+    'case "$url" in',
+    ...[...Object.values(palcsFStar.z3Builds), ...palcsFStar.z3Downloads].map(file => sh `(${file.url}) pinned=${file.sha256} ;;`.text),
+    `(*) printf '%s is a Z3 file pdd-kit doesn'"'"'t pin, so it wasn'"'"'t downloaded\\n' "$url" >&2; exit 1 ;;`,
+    "esac",
+    `[ -n "$out" ] || { printf '%s was asked for with no -o, so it wasn'"'"'t downloaded\\n' "$url" >&2; exit 1; }`,
+    '"$pdd_kit_curl" "$@" || exit',
+    'sum="$(system_run sha256sum "$out" 2>/dev/null || system_run shasum -a 256 "$out" 2>/dev/null)" || sum=""',
+    `[ "\${sum%% *}" = "$pinned" ] || { system_run rm -f "$out"; printf '%s has SHA-256 %s, not the %s pdd-kit pins, so it was removed before anything unpacked it\\n' "$url" "\${sum%% *}" "$pinned" >&2; exit 1; }`,
+];
 /** The SHA-256 of the `bin/z3` in pal-csharp's Z3 build for `platform` (see palcsFStar). */
 const z3Pinned = (platform) => palcsFStar.z3Builds[platform].z3;
+/** git's variables that name a repository or its config, as `git rev-parse --local-env-vars` lists them. */
+const gitRepositoryVariables = ["GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE", "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX", "GIT_SHALLOW_FILE", "GIT_COMMON_DIR"];
 /** pal-csharp at its pinned commit under .pdd-kit/vendor/pal-csharp, its F* built from source (`make tools`, about 35 minutes on a 4-core runner, and nothing when it is already built there), `palcs` (`dotnet build Pal.slnx`) and its Pulse library (`make lib`). */
 const palcsInstall = {
     argv: [posixSh, "-c", [
@@ -9068,7 +9348,7 @@ const palcsInstall = {
             `d=${palcsCheckout}`,
             // git reads the repository these name, wherever the folder it runs in is (git rev-parse --local-env-vars lists them):
             // none of them reaches git here.
-            "unset GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_DIR GIT_WORK_TREE GIT_IMPLICIT_WORK_TREE GIT_GRAFT_FILE GIT_INDEX_FILE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE GIT_PREFIX GIT_SHALLOW_FILE GIT_COMMON_DIR",
+            sh `unset ${gitRepositoryVariables}`.text,
             // Every write below goes into the checkout: none of the folders on the way to it, or to what git and F*'s install
             // write there, is a link that could take a write elsewhere.
             `stop_at_links() { for p in .pdd-kit .pdd-kit/vendor "$d" "$d/.git" "$d/tools" "$d/tools/fstar" "$d/tools/fstar/bin" "$d/tools/fstar/bin/fstar.exe" "$d/tools/fstar/version.txt" "$d/tools/fstar-src"; do if [ -L "$p" ]; then printf '%s is a link, so the install stopped before it wrote anything through it\\n' "$p" >&2; exit 1; fi; done; }`,
@@ -9077,11 +9357,14 @@ const palcsInstall = {
             `[ ! -e "$d/.git" ] || [ -d "$d/.git" ] || { printf '%s is not a folder, so the install stopped before git wrote through it\\n' "$d/.git" >&2; exit 1; }`,
             // A repository made in place, not a clone, so a tools/fstar that CI restored from its cache into the folder first
             // stays: git ignores it, and a clone refuses a folder that isn't empty.
-            `[ -d "$d/.git" ] || { git init --quiet "$d" && git -C "$d" remote add origin https://github.com/FStarLang/pal-csharp; }`,
-            // The repository git finds there is the checkout's own: its work tree is the checkout, and its git folder and
-            // common folder are the checkout's .git, so no core.worktree or commondir file takes git's writes elsewhere.
-            `git_own() { top="$(cd "$PWD/$d" && pwd -P)" && [ "$(git -C "$d" rev-parse --show-toplevel)" = "$top" ] && [ "$(git -C "$d" rev-parse --absolute-git-dir)" = "$top/.git" ] && [ "$(cd "$PWD/$d" && cd "$(git rev-parse --git-common-dir)" && pwd -P)" = "$top/.git" ]; }`,
-            `git_own || { printf '%s is not a git repository of its own, so the install stopped before git wrote to it\\n' "$d" >&2; exit 1; }`,
+            `[ -d "$d/.git" ] || git init --quiet "$d"`,
+            // The repository git finds in a folder is the folder's own: its work tree is the folder, and its git folder and
+            // common folder are the folder's .git, so no core.worktree, commondir or .git file takes git's writes elsewhere.
+            // Every path is absolute, so CDPATH plays no part: git's relative common folder is read from the folder's own path,
+            // as `--path-format=absolute` (git 2.31 on) would print it.
+            `git_own() { top="$(cd "$PWD/$1" && pwd -P)" && common="$(git -C "$PWD/$1" rev-parse --git-common-dir)" && case "$common" in (/*) ;; (*) common="$PWD/$1/$common" ;; esac && [ "$(git -C "$PWD/$1" rev-parse --show-toplevel)" = "$top" ] && [ "$(git -C "$PWD/$1" rev-parse --absolute-git-dir)" = "$top/.git" ] && [ "$(cd "$common" && pwd -P)" = "$top/.git" ] || { printf '%s is not a git repository of its own, so the install stopped before git wrote to it\\n' "$1" >&2; exit 1; }; }`,
+            'git_own "$d"',
+            `git -C "$d" remote get-url origin >/dev/null 2>&1 || git -C "$d" remote add origin https://github.com/FStarLang/pal-csharp`,
             `git -C "$d" fetch --quiet origin ${palcsPin.version}`,
             `git -C "$d" checkout --quiet --detach ${palcsPin.version}`,
             ...fstarBuiltLines,
@@ -9093,10 +9376,13 @@ const palcsInstall = {
             "if ! fstar_built; then",
             `eval "$(opam env --switch ${opamSwitch} --set-switch)"`,
             "fi",
-            // FSTAR_SRC, which would name another build folder, is unset after opam's environment, which could set it.
+            // FSTAR_SRC, which would name another build folder, and git's variables are unset after opam's environment, which
+            // could set them; and the F* source repository install-fstar.sh builds in again is the folder's own.
             "unset FSTAR_SRC",
+            sh `unset ${gitRepositoryVariables}`.text,
             // opam's environment rewrites PATH: keep only its absolute folders again before anything else runs.
             ...absolutePathLines,
+            '[ ! -e "$d/tools/fstar-src/.git" ] || git_own "$d/tools/fstar-src"',
             // pal-csharp's F* build makes a merge commit with a fixed identity and date, so `fstar.exe --version` names the
             // pinned result; it runs without the user's global or system git configuration, which could sign the merge and
             // change its hash.
@@ -9108,7 +9394,18 @@ const palcsInstall = {
             // `-W tools/install-fstar.sh` (which make never passes to the makes it starts) has it run install-fstar.sh each
             // time, which decides by the pinned commit: it builds nothing when F* at the pin is there, and the pinned F* when it
             // isn't.
-            'FSTAR_OPAM_DEPS=1 OPAMCONFIRMLEVEL=unsafe-yes GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 ADMIT=1 make -C "$d" -W tools/install-fstar.sh tools',
+            // F*'s get_fstar_z3.sh downloads Z3 in make tools, for F*'s own build and for tools/fstar, with no check of its
+            // own: make tools runs with z3Curl first on PATH, which keeps a Z3 file only when it's the one pdd-kit pins.
+            systemProgramLine,
+            'pdd_kit_curl="$(command -v curl || :)"',
+            "export pdd_kit_curl",
+            'z3_curl="$(system_run mktemp -d)"',
+            `trap 'system_run rm -rf "$z3_curl"' EXIT`,
+            `system_run cat > "$z3_curl/curl" <<'PDD_KIT_Z3_CURL'`,
+            ...z3Curl,
+            "PDD_KIT_Z3_CURL",
+            'system_run chmod +x "$z3_curl/curl"',
+            'PATH="$z3_curl:$PATH" FSTAR_OPAM_DEPS=1 OPAMCONFIRMLEVEL=unsafe-yes GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 ADMIT=1 make -C "$d" -W tools/install-fstar.sh tools',
             `fstar_built || { echo "pal-csharp's F* in $d/tools/fstar isn't the pinned build after make tools, so nothing more was installed" >&2; exit 1; }`,
             // palcs builds with the pinned SDK alone: its global.json in the checkout, read from there, by the pinned folder's
             // dotnet when it has that SDK. pal-csharp doesn't track global.json, so a checkout can hold a link of that name.
@@ -9148,7 +9445,7 @@ const palcsSmoke = {
             `for f in "$w"/out/*.fsti "$w"/out/*.fst; do [ -e "$f" ] || continue; "$d/tools/fstar/bin/fstar.exe" --cache_checked_modules --cache_dir "$w/cache" --already_cached Prims,FStar,Pulse,Pulse.Main,Pulse.Nolib,Pulse.Class,Pulse.Lib,PulseCore --include "$d/pulse" --include "$d/pulse/_cache" --include "$w/out" "$f"; done`,
         ].join("\n")],
 };
-return { palcsPin, palcsFStar, palcsSdkPin, sdkGlobalJson, dotnetSdkFolder, palcsLines, palcsCheckout, opamSwitch, palcsPaths, pins, dotnetInstallScript, dotnetInstall, opamPin, ocamlInstall, palcsInstall, palcsSmoke };
+return { palcsPin, palcsFStar, palcsFStarBuild, dotnetRuntimePin, palcsSdkPin, sdkGlobalJson, dotnetSdkFolder, palcsLines, palcsPackages, palcsCheckout, opamSwitch, palcsPaths, pins, dotnetInstall, opamPin, ocamlInstall, palcsInstall, palcsSmoke };
 })();
 
 // backends/pulse-csharp/dotnet.ts
@@ -9157,9 +9454,9 @@ const { commandProgram, notOnPath, spawnProgram } = module_program_launch;
 const { readDotnetSdks } = module_readers_dotnet_sdks;
 const { programOnPath } = module_backends_path_program;
 const { toolsHome } = module_backends_tools_home;
-const { dotnetInstallScript, dotnetSdkFolder, palcsSdkPin, sdkGlobalJson } = module_backends_pulse_csharp_setup;
+const { dotnetSdkFolder, palcsSdkPin, sdkGlobalJson } = module_backends_pulse_csharp_setup;
 /** How to get the pinned SDK, for a refusal. */
-const sdkInstallHint = `install .NET SDK ${palcsSdkPin.version} exactly (pdd-setup does: ${dotnetInstallScript.source} --version ${palcsSdkPin.version} --install-dir ${dotnetSdkFolder}, the folder pdd-kit takes it from, once the script has SHA-256 ${dotnetInstallScript.sha256}), or put a dotnet that has it on PATH`;
+const sdkInstallHint = `install .NET SDK ${palcsSdkPin.version} exactly (pdd-setup does: it unpacks Microsoft's archive of that SDK, which ${palcsSdkPin.source} lists, into ${dotnetSdkFolder}, the folder pdd-kit takes it from, once the archive has the SHA-256 pdd-kit pins), or put a dotnet that has it on PATH`;
 /** The folder pdd-setup installs the pinned SDK in (setup.ts's `dotnetSdkFolder`): its own in pdd-kit's tools folder. */
 const dotnetSdkHome = (env = process.env) => resolve(toolsHome(env), palcsSdkPin.tool, palcsSdkPin.version);
 /**

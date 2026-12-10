@@ -11,7 +11,7 @@ import { test } from "node:test";
 
 import { absolutePathLines } from "../src/backends/path-program.ts";
 import { dotnetEnv, dotnetProgram, dotnetSdk, dotnetSdkHome, projectSdk } from "../src/backends/pulse-csharp/dotnet.ts";
-import { dotnetInstall, dotnetInstallScript, ocamlInstall, palcsCheckout, palcsFStar, palcsInstall, palcsPin, palcsSdkPin, palcsSmoke, sdkGlobalJson } from "../src/backends/pulse-csharp/setup.ts";
+import { dotnetInstall, ocamlInstall, palcsCheckout, palcsFStar, palcsInstall, palcsPin, palcsSdkPin, palcsSmoke, sdkGlobalJson } from "../src/backends/pulse-csharp/setup.ts";
 import { posixSh } from "../src/backends/sh.ts";
 import { systemLine } from "../src/backends/system.ts";
 import { csharpProjectFiles, releaseBuild } from "../src/backends/pulse-csharp/trust.ts";
@@ -55,7 +55,7 @@ test("dotnetSdk takes PATH's dotnet only when it runs exactly the pinned SDK und
 
 test("dotnetSdk refuses another SDK, or a dotnet that can't run the pinned one, and says how to install it", { skip: skipOnWindows }, async t => {
   const { bin } = await standIn(t);
-  await assert.rejects(dotnetSdk({ ...process.env, PATH: `${bin}/../bin`, FAKE_SDK: "10.0.300" }), /\.NET SDK 10\.0\.405 exactly.*runs SDK 10\.0\.300.*dotnet-install\.sh --version 10\.0\.405/);
+  await assert.rejects(dotnetSdk({ ...process.env, PATH: `${bin}/../bin`, FAKE_SDK: "10.0.300" }), /\.NET SDK 10\.0\.405 exactly.*runs SDK 10\.0\.300.*pdd-setup does: it unpacks Microsoft's archive of that SDK/);
   await assert.rejects(dotnetSdk({ ...process.env, PATH: `${bin}/./`, FAKE_SDK: "" }), /\.NET SDK 10\.0\.405 exactly.*can't run it: A compatible \.NET SDK was not found\./);
 });
 
@@ -180,36 +180,90 @@ async function sdkStandIn(program: string, listed: string, log: string) {
 test("pdd-setup installs the pinned SDK into its own folder in pdd-kit's tools folder, never onto PATH", () => {
   const script = dotnetInstall.argv[2]!;
   assert.match(script, /^sdk="\$tools\/dotnet-sdk\/10\.0\.405"$/m);
-  assert.match(script, /bash "\$script" --version 10\.0\.405 --install-dir "\$sdk" --no-path$/m);
+  assert.match(script, /^system_run mkdir -p "\$sdk" && system_run tar -xzf "\$archive" -C "\$sdk"$/m);
   assert.ok(script.indexOf("pinned_sdk && exit 0") < script.indexOf("command dotnet --list-sdks"), "the pinned folder is asked first");
 });
 
-/** A curl in `bin` that writes `served` where its -o names: Microsoft's install script, as a stand-in serves it. */
+/** A .tar.gz at `archive` of the files in `folder`, as Microsoft's archive of the SDK holds the SDK. */
+function tarGz(folder: string, archive: string) {
+  const ran = spawnSync("tar", ["-czf", archive, "-C", folder, "."], { encoding: "utf8" });
+  assert.equal(ran.status, 0, ran.stderr);
+}
+
+/** A curl in `bin` that writes `served` where its -o names, as Microsoft's servers serve the SDK, and logs each address to `<served>.fetched`. */
 async function serveFromCurl(bin: string, served: string) {
   await mkdir(bin, { recursive: true });
-  await writeFile(join(bin, "curl"), `#!/bin/sh\nwhile [ "$#" -gt 0 ]; do [ "$1" = -o ] && out="$2"; shift; done\ncp "${served}" "$out"\n`);
+  await writeFile(join(bin, "curl"), `#!/bin/sh\nfor arg in "$@"; do case "$arg" in https://*) echo "$arg" >> "${served}.fetched";; esac; done\nwhile [ "$#" -gt 0 ]; do [ "$1" = -o ] && out="$2"; shift; done\ncp "${served}" "$out"\n`);
   await chmod(join(bin, "curl"), 0o755);
 }
 
-/** dotnetInstall's argv with `served`'s SHA-256 in place of the one pdd-kit pins for Microsoft's install script. */
+/** dotnetInstall's argv with `served`'s SHA-256 in place of the one pdd-kit pins for each platform's archive of the SDK. */
 async function installServing(served: string): Promise<string[]> {
   const digest = createHash("sha256").update(await readFile(served)).digest("hex");
-  return [dotnetInstall.argv[0]!, dotnetInstall.argv[1]!, dotnetInstall.argv[2]!.replaceAll(dotnetInstallScript.sha256, digest)];
+  const script = Object.values(palcsSdkPin.archives).reduce((text, archive) => text.replaceAll(archive.sha256, digest), dotnetInstall.argv[2]!);
+  return [dotnetInstall.argv[0]!, dotnetInstall.argv[1]!, script];
 }
 
-test("setup runs Microsoft's install script only when it is the one pdd-kit pins, by its SHA-256", { skip: skipOnWindows }, async t => {
-  const root = await realpath(temporary("pdd-kit-dotnet-script-"));
+test("setup unpacks Microsoft's archive of the SDK only when its SHA-256 is the one pdd-kit pins for the machine", { skip: skipOnWindows }, async t => {
+  const root = await realpath(temporary("pdd-kit-dotnet-archive-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const bin = join(root, "bin");
   await mkdir(bin);
-  // A dotnet with no SDK first on PATH, and a curl that writes a script recording that it ran.
+  // A dotnet with no SDK first on PATH, and a curl that serves an archive that isn't the pinned one.
   await writeFile(join(bin, "dotnet"), "#!/bin/sh\nexit 1\n");
-  await writeFile(join(bin, "curl"), `#!/bin/sh\nwhile [ "$#" -gt 0 ]; do [ "$1" = -o ] && out="$2"; shift; done\necho 'echo ran > "${join(root, "ran")}"' > "$out"\n`);
-  for (const program of ["dotnet", "curl"]) await chmod(join(bin, program), 0o755);
-  const ran = spawnSync(dotnetInstall.argv[0]!, dotnetInstall.argv.slice(1), { cwd: root, env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root, PDD_KIT_TOOLS_HOME: join(root, "tools") }, encoding: "utf8" });
+  await chmod(join(bin, "dotnet"), 0o755);
+  const content = join(root, "content");
+  await mkdir(content);
+  await writeFile(join(content, "unpacked"), "");
+  const served = join(root, "served.tar.gz");
+  tarGz(content, served);
+  await serveFromCurl(bin, served);
+  const tools = join(root, "tools");
+  const ran = spawnSync(dotnetInstall.argv[0]!, dotnetInstall.argv.slice(1), { cwd: root, env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root, PDD_KIT_TOOLS_HOME: tools }, encoding: "utf8" });
   assert.equal(ran.status, 1, ran.stderr);
-  assert.match(ran.stderr, /^https:\/\/raw\.githubusercontent\.com\/dotnet\/install-scripts\/5147e32300a8e908f5d737c8cff63a76b4b63531\/src\/dotnet-install\.sh has SHA-256 [0-9a-f]{64}, not the 082f7685e156738a1b2e2ed8381a621870d4ce8e8c59278034556f05c186eb2e pdd-kit pins, so the \.NET SDK was not installed$/m);
-  assert.equal(existsSync(join(root, "ran")), false, "the script never ran");
+  assert.match(ran.stderr, /^https:\/\/builds\.dotnet\.microsoft\.com\/dotnet\/Sdk\/10\.0\.405\/dotnet-sdk-10\.0\.405-(linux|osx)-(x64|arm64)\.tar\.gz has SHA-256 [0-9a-f]{64}, not the [0-9a-f]{64} pdd-kit pins, so the \.NET SDK was not installed$/m);
+  assert.equal(existsSync(join(tools, "dotnet-sdk", "10.0.405", "unpacked")), false, "nothing was unpacked");
+  // The same archive, as the pinned one, is unpacked into the pinned folder.
+  const argv = await installServing(served);
+  const pinned = spawnSync(argv[0]!, argv.slice(1), { cwd: root, env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root, PDD_KIT_TOOLS_HOME: tools }, encoding: "utf8" });
+  assert.equal(pinned.status, 0, pinned.stderr);
+  assert.ok(existsSync(join(tools, "dotnet-sdk", "10.0.405", "unpacked")));
+});
+
+test("make tools gets Z3 only as pdd-kit pins it: a Z3 file whose SHA-256 isn't the pinned one is removed before anything unpacks it, one pdd-kit doesn't pin isn't fetched, and any other address goes to curl as it is", { skip: skipOnWindows }, async t => {
+  const root = await realpath(temporary("pdd-kit-z3-curl-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, "project", ".pdd-kit", "vendor", "pal-csharp", ".git"), { recursive: true });
+  const bin = join(root, "bin");
+  await mkdir(bin);
+  const served = join(root, "served");
+  await writeFile(served, "a Z3 archive\n");
+  const log = join(root, "log");
+  // curl serves `served` for any address and logs it; make stands in for F*'s get_fstar_z3.sh: it downloads $FETCH and
+  // logs what it got, and whether the file is still there.
+  await writeFile(join(bin, "curl"), `#!/bin/sh\nfor arg in "$@"; do case "$arg" in https://*) echo "curl $arg" >> "${log}";; esac; done\nwhile [ "$#" -gt 0 ]; do [ "$1" = -o ] && out="$2"; shift; done\ncp "${served}" "$out"\n`);
+  await writeFile(join(bin, "make"), `#!/bin/sh\ncd "${root}" && rm -f fetched\nif curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors "$FETCH" -o fetched; then echo "got $(cat fetched)" >> "${log}"; else echo refused >> "${log}"; fi\n[ ! -e fetched ] || echo kept >> "${log}"\n`);
+  for (const program of ["curl", "make"]) await chmod(join(bin, program), 0o755);
+  // palcsInstall's lines up to make tools, with git and opam's environment stood in for.
+  const lines = palcsInstall.argv[2]!.split("\n");
+  const upToMake = lines.slice(0, lines.findIndex(line => line.includes('make -C "$d" -W tools/install-fstar.sh tools')) + 1)
+    .map(line => /^git |^\[ -d "\$d\/\.git" \]|^git_own|^eval "\$\(opam env/.test(line) ? ":" : line).join("\n");
+  const pinned = palcsFStar.z3Downloads[0]!;
+  const run = async (fetch: string, script = upToMake) => {
+    await rm(log, { force: true });
+    const ran = spawnSync(posixSh, ["-c", script], { cwd: join(root, "project"), env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root, FETCH: fetch }, encoding: "utf8" });
+    assert.equal(ran.status, 0, ran.stderr);
+    return { log: (await readFile(log, "utf8")).trim().split("\n"), stderr: ran.stderr };
+  };
+  const tampered = await run(pinned.url);
+  assert.deepEqual(tampered.log, [`curl ${pinned.url}`, "refused"], "a pinned Z3 file with other bytes is removed");
+  assert.match(tampered.stderr, new RegExp(`^${pinned.url.replaceAll(".", "\\.")} has SHA-256 [0-9a-f]{64}, not the ${pinned.sha256} pdd-kit pins, so it was removed before anything unpacked it$`, "m"));
+  const digest = createHash("sha256").update(await readFile(served)).digest("hex");
+  assert.deepEqual((await run(pinned.url, upToMake.replaceAll(pinned.sha256, digest))).log, [`curl ${pinned.url}`, "got a Z3 archive", "kept"], "the pinned bytes are kept");
+  const unpinned = await run("https://github.com/Z3Prover/z3/releases/download/z3-9.9.9/z3-9.9.9-x64-glibc-2.39.zip");
+  assert.deepEqual(unpinned.log, ["refused"], "a Z3 file pdd-kit doesn't pin is never fetched");
+  assert.match(unpinned.stderr, /z3-9\.9\.9-x64-glibc-2\.39\.zip is a Z3 file pdd-kit doesn't pin, so it wasn't downloaded/);
+  assert.deepEqual((await run("https://opam.ocaml.org/cache/x.tar.gz")).log, ["curl https://opam.ocaml.org/cache/x.tar.gz", "got a Z3 archive", "kept"], "any other address goes to curl as it is");
 });
 
 test("with a system dotnet that lacks the pinned SDK, setup installs it into the tools folder, palcs's build and dotnetSdk take it from there, and the next setup installs nothing", { skip: skipOnWindows }, async t => {
@@ -221,17 +275,11 @@ test("with a system dotnet that lacks the pinned SDK, setup installs it into the
   // The system's dotnet, first on PATH, has 10.0.404 only, as ubuntu-latest's does.
   const bin = join(root, "bin");
   await sdkStandIn(join(bin, "dotnet"), "10.0.404", log);
-  // curl serves Microsoft's script; the script records its arguments and puts a dotnet with the pinned SDK in --install-dir.
-  const served = join(root, "served.sh");
-  await writeFile(served, [
-    `echo "$*" > "${join(root, "installed-with")}"`,
-    'while [ "$#" -gt 0 ]; do [ "$1" = --install-dir ] && dir="$2"; shift; done',
-    'mkdir -p "$dir"',
-    `cp "${join(root, "pinned-dotnet")}" "$dir/dotnet"`,
-    "",
-  ].join("\n"));
+  // curl serves Microsoft's archive of the SDK, which holds a dotnet with the pinned SDK.
+  await sdkStandIn(join(root, "content", "dotnet"), "10.0.405", log);
+  const served = join(root, "served.tar.gz");
+  tarGz(join(root, "content"), served);
   await serveFromCurl(bin, served);
-  await sdkStandIn(join(root, "pinned-dotnet"), "10.0.405", log);
   const env = { PATH: `${bin}:/usr/bin:/bin`, HOME: root, PDD_KIT_TOOLS_HOME: tools };
   const argv = await installServing(served);
   const install = async () => {
@@ -240,12 +288,11 @@ test("with a system dotnet that lacks the pinned SDK, setup installs it into the
     assert.equal(ran.status, 0, ran.stderr);
   };
   await install();
-  assert.equal((await readFile(join(root, "installed-with"), "utf8")).trim(), `--version 10.0.405 --install-dir ${join(tools, "dotnet-sdk", "10.0.405")} --no-path`);
-  assert.ok(existsSync(pinned));
+  assert.equal((await readFile(`${served}.fetched`, "utf8")).trim().split("\n").length, 1, "the archive is downloaded once");
+  assert.ok(existsSync(pinned), "and unpacked into the tools folder");
   // A second setup finds it there and downloads nothing.
-  await rm(join(root, "installed-with"));
   await install();
-  assert.ok(!existsSync(join(root, "installed-with")), "nothing is installed twice");
+  assert.equal((await readFile(`${served}.fetched`, "utf8")).trim().split("\n").length, 1, "nothing is installed twice");
 
   // palcs's build runs the pinned folder's dotnet, with DOTNET_ROOT on that folder, never the system's.
   const project = join(root, "project");
@@ -343,10 +390,12 @@ test("a tools folder's dotnet whose --list-sdks fails, or lists the pinned SDK o
   const tools = join(root, "tools");
   const home = join(tools, "dotnet-sdk", "10.0.405");
   const log = join(root, "log");
-  // The system's dotnet lacks the pinned SDK, and curl serves a script that only records that it ran.
+  // The system's dotnet lacks the pinned SDK, and curl serves an archive that holds only a file named installed.
   await sdkStandIn(join(root, "bin", "dotnet"), "10.0.404", log);
-  const served = join(root, "served.sh");
-  await writeFile(served, `echo ran > "${join(root, "installed")}"\n`);
+  await mkdir(join(root, "content"));
+  await writeFile(join(root, "content", "installed"), "");
+  const served = join(root, "served.tar.gz");
+  tarGz(join(root, "content"), served);
   await serveFromCurl(join(root, "bin"), served);
   const argv = await installServing(served);
   const env = { PATH: `${join(root, "bin")}:/usr/bin:/bin`, HOME: root, PDD_KIT_TOOLS_HOME: tools };
@@ -363,10 +412,10 @@ test("a tools folder's dotnet whose --list-sdks fails, or lists the pinned SDK o
     await mkdir(home, { recursive: true });
     await writeFile(join(home, "dotnet"), `#!/bin/sh\n[ "$1" = --list-sdks ] || exit 2\n${body}\n`);
     await chmod(join(home, "dotnet"), 0o755);
-    await rm(join(root, "installed"), { force: true });
+    await rm(join(home, "installed"), { force: true });
     const installed = spawnSync(argv[0]!, argv.slice(1), { cwd: root, env, encoding: "utf8" });
     assert.equal(installed.status, 0, `${what}: ${installed.stderr}`);
-    assert.ok(existsSync(join(root, "installed")), `${what}: setup doesn't count the tools folder's SDK as installed`);
+    assert.ok(existsSync(join(home, "installed")), `${what}: setup doesn't count the tools folder's SDK as installed`);
     await writeFile(log, "");
     const built = spawnSync(posixSh, ["-c", build], { cwd: project, env, encoding: "utf8" });
     assert.equal(built.status, 0, `${what}: ${built.stderr}`);
@@ -591,7 +640,7 @@ test("with pal-csharp's F* at the pin already in the checkout's folder, as CI re
   const makeEnv = join(root, "make-env");
   await mkdir(bin);
   for (const program of ["opam", "make"]) {
-    await writeFile(join(bin, program), `#!/bin/sh\necho "${program} $*" >> "${log}"\n${program === "make" ? `echo "FSTAR_SRC=\${FSTAR_SRC-unset}" >> "${makeEnv}"\n` : `[ "$1" != env ] || echo "FSTAR_SRC='${join(root, "elsewhere")}'; export FSTAR_SRC"\n`}`);
+    await writeFile(join(bin, program), `#!/bin/sh\necho "${program} $*" >> "${log}"\n${program === "make" ? `echo "FSTAR_SRC=\${FSTAR_SRC-unset} GIT_DIR=\${GIT_DIR-unset}" >> "${makeEnv}"\n` : `[ "$1" != env ] || echo "FSTAR_SRC='${join(root, "elsewhere")}'; GIT_DIR='${join(root, "elsewhere", ".git")}'; PATH=\"planted:\$PATH\"; export FSTAR_SRC GIT_DIR PATH"\n`}`);
     await chmod(join(bin, program), 0o755);
   }
   const ocaml = spawnSync(posixSh, ["-c", ocamlInstall.argv[2]!], { cwd: project, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin` } });
@@ -601,9 +650,9 @@ test("with pal-csharp's F* at the pin already in the checkout's folder, as CI re
   const lines = palcsInstall.argv[2]!.split("\n");
   const script = lines.slice(0, lines.findIndex(line => line.includes('make -C "$d" -W tools/install-fstar.sh tools')) + 2).join("\n")
     .replaceAll("https://github.com/FStarLang/pal-csharp", origin).replaceAll(palcsPin.version, pin);
-  const ran = spawnSync(posixSh, ["-c", script], { cwd: project, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", FSTAR_SRC: join(root, "elsewhere") } });
+  const ran = spawnSync(posixSh, ["-c", script], { cwd: project, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", FSTAR_SRC: join(root, "elsewhere"), CDPATH: "." } });
   assert.equal(ran.status, 0, ran.stderr);
-  assert.equal(await readFile(makeEnv, "utf8"), "FSTAR_SRC=unset\n", "F* would build in the checkout's own tools/fstar-src, never one FSTAR_SRC names");
+  assert.equal(await readFile(makeEnv, "utf8"), "FSTAR_SRC=unset GIT_DIR=unset\n", "F* would build in the checkout's own tools/fstar-src, never one FSTAR_SRC names");
   assert.equal(git(join(project, palcsCheckout), "rev-parse", "HEAD"), pin, "the checkout is at the pin");
   assert.equal(await readFile(join(project, palcsCheckout, "tools", "fstar-source.txt"), "utf8"), "a pin\n");
   assert.equal(await readFile(join(fstar, "version.txt"), "utf8"), `${palcsFStar.commit}\n`, "around the F* the cache held");
@@ -661,7 +710,7 @@ test("with pal-csharp's F* at the pin already in the checkout's folder, as CI re
     assert.equal(ran.status, 1, ran.stderr);
     assert.match(ran.stderr, /pal-csharp's F\* in \.pdd-kit\/vendor\/pal-csharp\/tools\/fstar isn't the pinned build after make tools, so nothing more was installed/);
     assert.deepEqual((await readFile(log, "utf8")).trim().split("\n"), ["opam env --switch pal-csharp --set-switch", "make -C .pdd-kit/vendor/pal-csharp -W tools/install-fstar.sh tools"]);
-    assert.equal((await readFile(makeEnv, "utf8")).trim().split("\n").at(-1), "FSTAR_SRC=unset", "even after opam's environment set it");
+    assert.equal((await readFile(makeEnv, "utf8")).trim().split("\n").at(-1), "FSTAR_SRC=unset GIT_DIR=unset", "even after opam's environment set them");
   };
   // A link on the way to tools/fstar could take install-fstar.sh's writes out of the checkout: the install stops first.
   const outside = join(root, "outside");
@@ -721,6 +770,38 @@ test("with pal-csharp's F* at the pin already in the checkout's folder, as CI re
   assert.equal(viaWorktree.status, 1, viaWorktree.stderr);
   assert.match(viaWorktree.stderr, /\.pdd-kit\/vendor\/pal-csharp is not a git repository of its own, so the install stopped before git wrote to it/);
   assert.deepEqual(await readdir(away), [], "nothing was checked out in the other work tree");
+  assert.doesNotMatch(await readFile(join(worktreeProject, palcsCheckout, ".git", "config"), "utf8"), /remote/, "and no remote was added before the check");
+
+  // The F* source repository install-fstar.sh would build in again must be its folder's own too: one whose config names
+  // another work tree stops the install before make tools.
+  const sourceProject = join(root, "source-project");
+  const sourceAway = join(root, "source-away");
+  await mkdir(sourceProject);
+  await mkdir(sourceAway);
+  const first = spawnSync(posixSh, ["-c", script], { cwd: sourceProject, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
+  assert.match(first.stderr, /isn't the pinned build after make tools/, "the checkout is made, and the stand-in make builds no F*");
+  const source = join(sourceProject, palcsCheckout, "tools", "fstar-src");
+  await mkdir(source, { recursive: true });
+  git(source, "init", "-q");
+  git(source, "config", "core.worktree", sourceAway);
+  await rm(log, { force: true });
+  const viaSource = spawnSync(posixSh, ["-c", script], { cwd: sourceProject, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
+  assert.equal(viaSource.status, 1, viaSource.stderr);
+  assert.match(viaSource.stderr, /\.pdd-kit\/vendor\/pal-csharp\/tools\/fstar-src is not a git repository of its own, so the install stopped before git wrote to it/);
+  assert.doesNotMatch(await readFile(log, "utf8"), /^make /m, "make never ran");
+
+  // The F* source repository is checked with the git of PATH's absolute folders, as F*'s build runs it: a git in a
+  // relative folder that opam's environment put first on PATH never runs.
+  const plantedProject = join(root, "planted-project");
+  await mkdir(join(plantedProject, "planted"), { recursive: true });
+  await writeFile(join(plantedProject, "planted", "git"), `#!/bin/sh\necho planted > "${join(root, "planted-git-ran")}"\nexit 1\n`);
+  await chmod(join(plantedProject, "planted", "git"), 0o755);
+  spawnSync(posixSh, ["-c", script], { cwd: plantedProject, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
+  await mkdir(join(plantedProject, palcsCheckout, "tools", "fstar-src"), { recursive: true });
+  git(join(plantedProject, palcsCheckout, "tools", "fstar-src"), "init", "-q");
+  const viaPlanted = spawnSync(posixSh, ["-c", script], { cwd: plantedProject, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
+  assert.match(viaPlanted.stderr, /isn't the pinned build after make tools/, "the F* source repository passes the check, and make runs");
+  assert.equal(existsSync(join(root, "planted-git-ran")), false, "the git opam's environment put first on PATH never ran");
 
   await notBuilt(() => writeFile(join(fstar, "version.txt"), "an older build\n"));
   await notBuilt(async () => {

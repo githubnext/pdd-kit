@@ -7,10 +7,10 @@ import { commandProgram, notOnPath, spawnProgram } from "../../program-launch.ts
 import { readDotnetSdks } from "../../readers/dotnet-sdks.ts";
 import { programOnPath } from "../path-program.ts";
 import { toolsHome } from "../tools-home.ts";
-import { dotnetInstallScript, dotnetSdkFolder, palcsSdkPin, sdkGlobalJson } from "./setup.ts";
+import { dotnetSdkFolder, palcsSdkPin, sdkGlobalJson } from "./setup.ts";
 
 /** How to get the pinned SDK, for a refusal. */
-export const sdkInstallHint = `install .NET SDK ${palcsSdkPin.version} exactly (pdd-setup does: ${dotnetInstallScript.source} --version ${palcsSdkPin.version} --install-dir ${dotnetSdkFolder}, the folder pdd-kit takes it from, once the script has SHA-256 ${dotnetInstallScript.sha256}), or put a dotnet that has it on PATH`;
+export const sdkInstallHint = `install .NET SDK ${palcsSdkPin.version} exactly (pdd-setup does: it unpacks Microsoft's archive of that SDK, which ${palcsSdkPin.source} lists, into ${dotnetSdkFolder}, the folder pdd-kit takes it from, once the archive has the SHA-256 pdd-kit pins), or put a dotnet that has it on PATH`;
 
 /** The folder pdd-setup installs the pinned SDK in (setup.ts's `dotnetSdkFolder`): its own in pdd-kit's tools folder. */
 export const dotnetSdkHome = (env: NodeJS.ProcessEnv = process.env) => resolve(toolsHome(env), palcsSdkPin.tool, palcsSdkPin.version);

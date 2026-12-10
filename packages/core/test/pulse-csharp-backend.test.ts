@@ -126,7 +126,7 @@ test("setup pins pal-csharp and its F*, builds both from the pinned commit, and 
     assert.ok(script.includes('GIT_CONFIG_NOSYSTEM=1 ADMIT=1 make -C "$d" -W tools/install-fstar.sh tools'), "F*'s own libraries are built with their proofs admitted, as F*'s release builds are");
     assert.ok(script.includes(`"$d" '{"sdk":{"version":"10.0.405","rollForward":"disable"}}' || exit 1`), "palcs's global.json pins the SDK with no roll-forward");
     assert.ok(script.includes('(cd "$d" && export MSBUILDDISABLENODEREUSE=1 UseSharedCompilation=false && command "$dotnet" build Pal.slnx)'), "palcs builds in its checkout, with the dotnet program and not a shell function, and leaves no MSBuild node or compiler server running, which the install would wait for");
-    assert.ok(dotnetInstall.argv[2]!.includes('index($0, "10.0.405 ") == 1') && dotnetInstall.argv[2]!.endsWith('bash "$script" --version 10.0.405 --install-dir "$sdk" --no-path'), "setup and CI install exactly the pinned SDK, never the newest of a channel");
+    assert.ok(dotnetInstall.argv[2]!.includes('index($0, "10.0.405 ") == 1') && dotnetInstall.argv[2]!.endsWith('system_run mkdir -p "$sdk" && system_run tar -xzf "$archive" -C "$sdk"'), "setup and CI install exactly the pinned SDK, never the newest of a channel");
     assert.match(script, /^make -C "\$d" lib$/m, "pal-csharp's Pulse library is checked, with no proof admitted");
     assert.match(script, /GIT_CONFIG_GLOBAL=\/dev\/null GIT_CONFIG_NOSYSTEM=1/, "F*'s merge commit is made without the user's git configuration, so it has the pinned hash");
     assert.equal(csharp.setup.ready, palcsSmoke);
@@ -178,15 +178,36 @@ test("a [Lemma] without [Conditional(\"PAL\")] fails the check and CI before pal
     }
 });
 
-test("the [Lemma] check reads attributes as C# does: a fake [Conditional(\"PAL\")] in a comment, on another member, or under another symbol fails, and one in a multi-line attribute list passes", { skip: skipOnWindows }, async () => {
+test("the [Lemma] check reads attributes as C# does: a fake [Conditional(\"PAL\")] in a comment, a string, on another member or under another symbol fails, and a [Lemma] after a literal is seen", { skip: skipOnWindows }, async () => {
     const folder = join(fixtures, "pulse-csharp", "lemmas");
     const { readdir } = await import("node:fs/promises");
     const files = (await readdir(folder)).filter(name => name.endsWith(".cs")).sort();
-    assert.ok(files.length >= 14);
+    assert.ok(files.length >= 48);
     for (const name of files) {
         const run = await execFileAsync("awk", [lemmaConditionalAwk, join(folder, name)]).then(() => 0, (error: { code: number }) => error.code);
         assert.equal(run, name.startsWith("ok_") ? 0 : 1, name);
     }
+});
+
+test("the [Lemma] check refuses an interpolated string it can't read, naming the file and line, and reads a preprocessor line as no literal", { skip: skipOnWindows }, async () => {
+    const folder = join(fixtures, "pulse-csharp", "lemmas");
+    const file = join(folder, "bad_interpolated_hole_over_lines.cs");
+    const out: string = await execFileAsync("awk", [lemmaConditionalAwk, file]).then(() => "", (error: { code: number; stdout: string }) => { assert.equal(error.code, 1); return error.stdout; });
+    assert.ok(out.split("\n").includes(`${file}:1: an interpolated string with a hole this check cannot follow (it runs past the line, holds a comment or does not close), which this check does not read; move the expression out of the string`), out);
+    const region = join(folder, "bad_region_verbatim.cs");
+    const read: string = await execFileAsync("awk", [lemmaConditionalAwk, region]).then(() => "", (error: { code: number; stdout: string }) => error.stdout);
+    assert.deepEqual(read.split("\n").filter(Boolean), [`${region}:2: a [Lemma] without [Conditional("PAL")], so a normal build keeps every call to it`]);
+});
+
+test("the [Lemma] check reads a file with CRLF line ends as C# does: a raw PAL over several lines is the conditional, and a lemma without it is reported", { skip: skipOnWindows }, async () => {
+    const folder = temporary("pdd-kit-lemma-crlf-");
+    const passes = join(folder, "raw.cs");
+    const fails = join(folder, "missing.cs");
+    await writeFile(passes, "[Lemma]\r\n[Conditional(\"\"\"\r\n    PAL\r\n    \"\"\")]\r\npublic static void L() {}\r\n");
+    await writeFile(fails, "[Lemma]\r\n[Conditional(\"PAL\")]\r\npublic static void L() {}\r\n[Lemma]\r\npublic static void M() {}\r\n");
+    await execFileAsync("awk", [lemmaConditionalAwk, passes], { env: { ...process.env, LC_ALL: "C" } });
+    const out: string = await execFileAsync("awk", [lemmaConditionalAwk, fails], { env: { ...process.env, LC_ALL: "C" } }).then(() => "", (error: { code: number; stdout: string }) => error.stdout);
+    assert.deepEqual(out.split("\n").filter(Boolean), [`${fails}:4: a [Lemma] without [Conditional("PAL")], so a normal build keeps every call to it`]);
 });
 
 test("CI installs pal-csharp and, for each project that references Pal.Annotations, checks every [Lemma] is erased from a normal build and verifies the files MSBuild compiles for it, failing on a C# file naming PalLang that no such project compiles", () => {
@@ -220,6 +241,25 @@ test("the C# scan names trust markers however they are spelled, the PAL symbol, 
         [7, "the PAL symbol"], [7, "a preprocessor conditional or definition"],
         [8, "hidden or non-ASCII whitespace character"], [9, "hidden or non-ASCII whitespace character"],
     ], "a hidden character in a comment counts too: trojan source hides in them");
+});
+
+test("the C# scan reads verbatim, interpolated and raw strings as C# does, so a literal never hides a marker and each line keeps its number", () => {
+    const scan = (lines: string[]) => csharpMarkers(lines.join("\n")).filter(marker => marker.marker.startsWith("Assume") || marker.marker.startsWith("Admit")).map(marker => [marker.line, marker.marker.split(" (")[0]]);
+    // In a verbatim string a backslash is itself, so @"C:\" ends at its second quote.
+    assert.deepEqual(scan(["var p = @\"C:\\\"; var u = \"//\"; Pal.Assume(false);"]), [[1, "Assume"]]);
+    assert.deepEqual(scan(["var p = $@\"C:\\{x}\\\"; var u = \"//\"; Pal.Assume(false);"]), [[1, "Assume"]]);
+    // A raw string ends only at as many quotes as opened it.
+    assert.deepEqual(scan(["var p = \"\"\"a\"b\"\"\"; var u = \"//\"; Pal.Assume(false);"]), [[1, "Assume"]]);
+    // A block comment over several lines keeps them.
+    assert.deepEqual(scan(["/* one", " two */", "[Admit] void F() {}"]), [[3, "Admit"]]);
+});
+
+test("the C# scan ends a line at \\r\\n and at a lone \\r as at \\n, as the trust gates do, so a line comment ends with its line and each marker keeps its line and its text", () => {
+    for (const newline of ["\r\n", "\r"]) {
+        const markers = csharpMarkers(["// one", "#if PAL", "[Admit] void F() {}", "#endif"].join(newline));
+        assert.deepEqual(markers.map(marker => [marker.line, marker.text]), [[2, "#if PAL"], [2, "#if PAL"], [3, "[Admit] void F() {}"]], JSON.stringify(newline));
+        assert.ok(markers.some(marker => marker.line === 2 && marker.marker.startsWith("a preprocessor conditional")), JSON.stringify(newline));
+    }
 });
 
 test("pdd-kit tool pulse-csharp report prints palcs's diagnostics, F*'s messages and the markers in the C#", { skip: skipOnWindows }, async t => {
