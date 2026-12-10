@@ -16,6 +16,8 @@ const seed = process.env.PDD_SEED ?? "1";
 const cases = Number(process.env.PDD_CASES ?? "30");
 const parallel = Number(process.env.PDD_PARALLEL ?? "4");
 // PDD_RECORDED names a file of logs an earlier run saved with PDD_SAVE, so a model mutant replays the same runs.
+// PDD_RECORD_ONLY records the runs and replays none: coverage.mjs runs it so, with NODE_V8_COVERAGE in its environment.
+const recordOnly = process.env.PDD_RECORD_ONLY === "1";
 const saved = process.env.PDD_RECORDED && existsSync(process.env.PDD_RECORDED) ? JSON.parse(readFileSync(process.env.PDD_RECORDED, "utf8")) : undefined;
 
 const pluginRoot = (name) => (existsSync(join(root, "apps", name, ".plugin-root")) ? join(root, "apps", name, ".plugin-root") : join(root, "apps", name));
@@ -296,6 +298,7 @@ try {
     try {
       const log = saved?.[script.name] ?? record(script);
       logs[script.name] = log;
+      if (recordOnly) return;
       const verdict = await replay(script.name, log);
       console.log(`${script.name}: ${verdict} (${log.length - 1} steps, ${log.filter(entry => entry.killed !== "none").length} killed)`);
       if (verdict !== "agrees") {
@@ -318,3 +321,4 @@ try {
 }
 if (errors.length) console.log(`errors: ${errors.join("; ")}`);
 console.log(JSON.stringify({ cases: generated.length, edge_cases: edges.length, disagreements: disagreements + errors.length, examples }));
+if (recordOnly && errors.length) process.exitCode = 1;
