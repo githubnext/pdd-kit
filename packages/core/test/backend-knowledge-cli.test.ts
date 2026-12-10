@@ -3,6 +3,7 @@ import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { setupCommand } from "../src/backends/install.ts";
 import { shellLine } from "../src/backends/knowledge.ts";
 import { registry } from "../src/backends/registry.ts";
 import { runTool, toolUsage } from "../src/backends/tool-cli.ts";
@@ -26,7 +27,11 @@ test("pdd-kit tool <backend> knowledge prints the backend's setup and shipping k
         assert.ok(out.startsWith(`<backend id="${backend.id}" title="${backend.title}">`), `${backend.id}: ${out.slice(0, 120)}`);
         for (const skill of backend.skills) assert.ok(out.includes(skill), `${backend.id} names its skill ${skill}`);
         assert.ok(out.includes(`Ready check, which must exit 0 before you rely on any result: \`${shellLine(backend.setup.ready)}\``), `${backend.id}: its ready check`);
-        for (const command of backend.setup.install) assert.ok(out.includes(`\`${shellLine(command)}\``), `${backend.id}: install ${shellLine(command).slice(0, 60)}`);
+        for (const command of backend.setup.install) {
+            assert.ok(out.includes(`\`${shellLine(setupCommand(command))}\``), `${backend.id}: install ${shellLine(command).slice(0, 60)}`);
+            // An install command that names the tool it installs runs holding that tool's install lock.
+            if (command.lock !== undefined) assert.match(shellLine(setupCommand(command)), new RegExp(`^node \\S*install-lock\\.mjs ${command.lock.tool} ${command.lock.version} -- `), `${backend.id}: ${command.lock.tool}'s install takes its lock`);
+        }
         for (const pin of backend.setup.pins) assert.ok(out.includes(`${pin.tool} ${pin.version}`), `${backend.id}: pins ${pin.tool}`);
         assert.ok(out.includes(`root ${backend.setup.layout.root}`), `${backend.id}: its layout`);
         for (const step of [...backend.ci.install, ...backend.ci.steps]) assert.ok(out.includes(`${step.name}: \`${shellLine(step.run)}\``), `${backend.id}: CI ${step.name}`);

@@ -310,7 +310,7 @@ const rustup: Command = rustupInstall("rustup", "none", [systemProgramLine, syst
  * bound. Nothing in the crate names it, so the crate's own build keeps its toolchain. It runs the rustup on PATH, else the
  * one {@link rustup} just installed, which `--no-modify-path` leaves off PATH.
  */
-const rustChannel: Command = { argv: ["sh", "-c", `r="$(command -v rustup || echo "\${CARGO_HOME:-$HOME/.cargo}/bin/rustup")" && "$r" toolchain install ${verusChannel} && "$r" component add rust-src --toolchain ${verusChannel} && { "$r" default >/dev/null 2>&1 || "$r" default ${verusChannel}; }`], timeoutMs: 30 * 60_000 };
+const rustChannel: Command = { argv: ["sh", "-c", `r="$(command -v rustup || echo "\${CARGO_HOME:-$HOME/.cargo}/bin/rustup")" && "$r" toolchain install ${verusChannel} && "$r" component add rust-src --toolchain ${verusChannel} && { "$r" default >/dev/null 2>&1 || "$r" default ${verusChannel}; }`], timeoutMs: 30 * 60_000, lock: { tool: "rust", version: verusChannel } };
 
 const pins: readonly ToolPin[] = [
   { tool: "verus", version: verusRelease.version, source: "https://github.com/verus-lang/verus/releases" },

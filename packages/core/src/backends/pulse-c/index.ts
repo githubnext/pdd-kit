@@ -177,7 +177,7 @@ export const pulseCLayout = {
 } as const satisfies ProjectLayout;
 
 /** Installs the pinned F* from its release archive, which must have the sha256 pdd-kit pins for it (`fstarChecksums`), and holds the `fstar.exe`, `krml`, krmllib and Z3 it pins. */
-const fstarInstall = fstarInstallCommand();
+const fstarInstall: Command = { ...fstarInstallCommand(), lock: { tool: "fstar", version: fstarPin.version } };
 
 /**
  * Installs Clang 23 and the LLVM and libclang development packages PAL links ({@link palLlvmPackages}), unless they are
@@ -231,6 +231,7 @@ const home = `\${PDD_KIT_PAL_HOME:-${palCheckout}}`;
  * `clang++-23` and `llvm-config-23` first, and the links keep a plain `clang` on PATH from mixing in).
  */
 export const palInstall: Command = {
+    lock: palPin,
     argv: ["sh", "-c", [
         "set -eu",
         `d="${home}"`,

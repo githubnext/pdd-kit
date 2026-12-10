@@ -137,6 +137,7 @@ export const pins: readonly ToolPin[] = [
  * pdd-kit's own .NET projects take it from, never onto PATH: a system dotnet without it can stay first there.
  */
 export const dotnetInstall: Command = {
+    lock: palcsSdkPin,
     argv: [posixSh, "-c", [
         ...palcsGuard,
         ...absolutePathLines,
@@ -166,6 +167,7 @@ const fstarBuiltLines = [
  * nothing where pal-csharp's F* at the pin is already built (see fstarBuiltLines), which needs no OCaml.
  */
 export const ocamlInstall: Command = {
+    lock: { tool: "ocaml", version: "5.3.0" },
     argv: [posixSh, "-c", [
         "set -eu",
         sh`d=${palcsCheckout}`.text,
@@ -181,6 +183,7 @@ export const ocamlInstall: Command = {
 
 /** pal-csharp at its pinned commit under .pdd-kit/vendor/pal-csharp, its F* built from source (`make tools`, about 35 minutes on a 4-core runner, and nothing when it is already built there), `palcs` (`dotnet build Pal.slnx`) and its Pulse library (`make lib`). */
 export const palcsInstall: Command = {
+    lock: palcsPin,
     argv: [posixSh, "-c", [
         "set -eu",
         // Every program below comes from PATH's absolute folders, so after the cd into the checkout a `dotnet` there never
