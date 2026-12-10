@@ -516,7 +516,8 @@ test("a write is refused for a part that isn't one name before any folder on its
   const root = await folder(t);
   // The native module itself: contained-writes.ts resolves each path first, and `resolve` removes a .. inside it.
   const addon = await loadNativeBinding();
-  const bound = await addon.containedOpen(root);
+  const found = await stat(root, { bigint: true });
+  const bound = await addon.containedOpen(root, `${found.dev}:${found.ino}`);
   try {
     await assert.rejects(addon.containedWriteNew(bound, ["made", "..", "lib.rs"], "text\n"), /"\.\." isn't one name in a folder/);
   } finally {

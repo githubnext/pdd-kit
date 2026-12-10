@@ -1,4 +1,5 @@
 import { lstat, stat } from "node:fs/promises";
+import type { BigIntStats } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
 import { realPathAsStored } from "../workflows/lib/repository-paths.ts";
@@ -24,8 +25,17 @@ export async function identityOf(path: string): Promise<string> {
 }
 
 /**
+ * The identity of `path` as `found`, its `lstat`, saw it: its own, or for a link, which binding follows, where the link
+ * leads now. Undefined for a link that leads nowhere.
+ */
+export async function observedIdentity(path: string, found: BigIntStats): Promise<string | undefined> {
+  return found.isSymbolicLink() ? await identityOf(path).catch(() => undefined) : `${found.dev}:${found.ino}`;
+}
+
+/**
  * {@link repositoryTop}, with which folder each candidate was when the walk took it, read at that moment: binding the top
- * later can then check that it binds that folder and not one put at its path since.
+ * later can then check that it binds that folder and not one put at its path since. A candidate is read again after its
+ * .git is checked, and must be the same folder: one swapped while the walk looked is refused, never taken as the top.
  */
 export async function repositoryTopFound(path: string): Promise<FoundFolder | undefined> {
   let top: FoundFolder | undefined;
@@ -34,12 +44,15 @@ export async function repositoryTopFound(path: string): Promise<FoundFolder | un
   for (let at = resolve(path); ; at = dirname(at)) {
     const found = await lstat(at, { bigint: true }).catch(() => undefined);
     const link = found?.isSymbolicLink() === true;
-    if (found !== undefined && await stat(join(at, ".git")).then(() => true, () => false)) {
-      if (top === undefined && !link) top = { path: at, identity: `${found.dev}:${found.ino}` };
+    const identity = found === undefined ? undefined : await observedIdentity(at, found);
+    if (identity !== undefined && await stat(join(at, ".git")).then(() => true, () => false)) {
+      const again = await lstat(at, { bigint: true }).then(seen => observedIdentity(at, seen), () => undefined);
+      if (again !== identity) throw new Error(`${at} changed while its repository was found, so nothing was read or written below it.`);
+      if (top === undefined && !link) top = { path: at, identity };
       else if (top !== undefined && linkAbove) {
-        top = { path: at, identity: link ? await identityOf(at) : `${found.dev}:${found.ino}` };
+        top = { path: at, identity };
         linkAbove = false;
-      } else if (top === undefined) linked = { path: at, identity: await identityOf(at) };
+      } else if (top === undefined) linked = { path: at, identity };
     }
     // A link strictly above the top: the top's own link, the user's way into their checkout, isn't one.
     if (link && top !== undefined && top.path !== at) linkAbove = true;

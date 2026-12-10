@@ -3,7 +3,7 @@ import { dirname, relative, resolve, sep } from "node:path";
 
 import { BUILD_COMMAND, hasCrateSources, loadNativeBinding, nativesDirectory } from "@githubnext/pdd-kit-natives/binding";
 
-import { identityOf, repositoryTopFound, type FoundFolder } from "./contained.ts";
+import { identityOf, observedIdentity, repositoryTopFound, type FoundFolder } from "./contained.ts";
 
 /** Writes for the files pdd-kit makes, edits or removes in one folder the user named, and the lookups that decide them. */
 export type ContainedWrites = {
@@ -93,8 +93,10 @@ const isEntries = (value: unknown): value is { name: string; kind: (typeof entry
 async function nearestExisting(folder: string): Promise<FoundFolder> {
   for (let at = folder; ; at = dirname(at)) {
     try {
-      await lstat(at);
-      return { path: at, identity: await identityOf(at) };
+      // The folder's identity is the one this observation saw: its own, or where a link at it leads.
+      const identity = await observedIdentity(at, await lstat(at, { bigint: true }));
+      if (identity === undefined) throw Object.assign(new Error(`${at} is a link that leads nowhere`), { code: "ENOENT" });
+      return { path: at, identity };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT" || dirname(at) === at) throw error;
     }
@@ -133,13 +135,9 @@ async function bound(top: () => Promise<FoundFolder>): Promise<ContainedWrites> 
     throw new NativeModuleMissing((error as Error).message);
   }
   const { path: from, identity } = await top();
-  const folder = await native.containedOpen(from);
-  // The folder is bound by its path, after a wait for a thread: it must still be the folder that was found there, or a
-  // folder put at the path since would be the one every write walks from.
-  if (native.containedIdentity(folder) !== identity) {
-    native.containedClose(folder);
-    throw new Error(`${from} changed between finding it and binding it, so nothing was read or written below it.`);
-  }
+  // The folder is bound by its path, after a wait for a thread: the open checks, on its own thread, that the handle is
+  // still the folder that was found there, or a folder put at the path since would be the one every write walks from.
+  const folder = await native.containedOpen(from, identity);
   const parts = (path: string) => relative(from, resolve(path)).split(sep).filter(Boolean);
   return {
     writeNew: async (path, text) => native.containedWriteNew(folder, parts(path), text),

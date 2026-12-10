@@ -829,15 +829,21 @@ fn remove_now(folder: u32, parts: &[String]) -> Result<bool> {
 }
 
 /// Binds the folder at `from`, following a link the person made to it, if any, this once, and returns the number the
-/// writes below it name it by.
+/// writes below it name it by. `found` is the folder found there, as `device:number`: the folder opened must be it.
 #[napi(js_name = "containedOpen", ts_return_type = "Promise<number>")]
-pub fn contained_open(from: String) -> AsyncTask<OffThread<u32>> {
-    OffThread::task(move || open_now(from))
+pub fn contained_open(from: String, found: String) -> AsyncTask<OffThread<u32>> {
+    OffThread::task(move || open_now(from, &found))
 }
 
-/// [`contained_open`], on the thread it runs on.
-fn open_now(from: String) -> Result<u32> {
+/// [`contained_open`], on the thread it runs on. The folder opened must be `found`, the folder found at `from` as
+/// `device:number` (as [`contained_identity`] gives it), or it is let go and the binding refused: a folder put at the
+/// path since it was found is never bound.
+fn open_now(from: String, found: &str) -> Result<u32> {
     let root = Dir::open_ambient_dir(&from, ambient_authority()).map_err(|error| failure(Path::new(&from), error))?;
+    let opened = root.dir_metadata().map_err(|error| failure(Path::new(&from), error))?;
+    if format!("{}:{}", opened.dev(), opened.ino()) != found {
+        return Err(Error::from_reason(format!("{from} changed between finding it and binding it, so nothing was read or written below it.")));
+    }
     let folder = NEXT.fetch_add(1, Ordering::Relaxed);
     BOUND.lock().unwrap_or_else(PoisonError::into_inner).insert(folder, Bound { root, path: PathBuf::from(from) });
     Ok(folder)
