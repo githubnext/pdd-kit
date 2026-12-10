@@ -36,7 +36,7 @@ import { buildScriptProblem, erasedPass, expandedItems, expansionDifferences, fi
 import { justify, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttributes, readSource, realPathAsStored, resolveFile, traitImpls, unmatchedLinking, type ResolvedPlaces, type Source } from "./justify.ts";
 import { closingBracket, lineOf } from "./rust-text-rules.ts";
 import { attributes, maskRust, wordEndingAt } from "./rusttext.ts";
-import { readVerusRun, type VerusRun } from "../../readers/verus-run.ts";
+import { readVerusDocuments, readVerusRun, type VerusDocument, type VerusRun } from "../../readers/verus-run.ts";
 import { compareTrust, describeTrustItems, trustItems, trustMatches, type TrustItem } from "./trust.ts";
 import { TrustLedger } from "../../trust/ledger.ts";
 import { eachVirForm, fieldsOf, friendlyName, ghostPaths, ghostTraitPaths, isVstdPath, lastRustSegment, parentPath, pathText, printNode, readImplNames, readVirLog, rustName, VirLogError, type ImplName, type RustName, type VirFunction, type VirLog, type VirNode, type VirPathText } from "./vir.ts";
@@ -89,7 +89,7 @@ export async function cargoPackages(crate: string, run: RunCommand, graph: boole
  * One crate target's account from Verus's VIR log: the lines to print, the trusted items and what else fails it
  * (`problems`), or why the log can't be read.
  */
-type TargetAccount = { lines: string[]; items?: TrustItem[]; implNames?: ReadonlyMap<VirPathText, ImplName>; ghost?: Set<RustName>; ghostTraits?: Set<RustName>; verified?: Set<string>; vir?: VirFacts; problems?: string[]; unreadable?: string; exit: number | null; errors?: number; output: string };
+type TargetAccount = { lines: string[]; documents?: VerusDocument[]; items?: TrustItem[]; implNames?: ReadonlyMap<VirPathText, ImplName>; ghost?: Set<RustName>; ghostTraits?: Set<RustName>; verified?: Set<string>; vir?: VirFacts; problems?: string[]; unreadable?: string; exit: number | null; errors?: number; output: string };
 
 /**
  * What Verus's log says of a crate's trait impls, to be matched with the impls the build compiles: the last segment of
@@ -237,18 +237,25 @@ const crateNameOf = (target: string) => target.replace(/-/g, "_");
  * counting only that crate's own items, with where rustc places each trait impl (`--log impl-names`). `project` is the
  * project the crate belongs to (see projectRootOf).
  */
-async function targetAccount(crate: string, packageName: string, crateName: string, flags: readonly string[], run: RunCommand, verusVersion: string, target: string, verusArgs: readonly string[] = [], project = projectRootOf(crate), metadata?: CargoMetadata): Promise<TargetAccount> {
+async function targetAccount(ledger: TrustLedger, crate: string, packageName: string, crateName: string, flags: readonly string[], run: RunCommand, verusVersion: string, target: string, verusArgs: readonly string[] = [], project = projectRootOf(crate), metadata?: CargoMetadata): Promise<TargetAccount> {
   // Verus empties its log directory at the start of every invocation, so each crate target gets a run and a directory of its own.
   // Every `cargo clean -p` here runs with no time limit: it waits for cargo's lock on a target directory another build
   // holds, and one cut short leaves the crate fresh, so Verus wouldn't run and the account would fail for nothing.
   const logs = await mkdtemp(join(tmpdir(), "pdd-kit-verus-vir-"));
   try {
     await run(["cargo", "clean", "-p", packageName, "--target-dir", target], { cwd: crate });
-    const command = ["cargo", "verus", "verify", "--target-dir", target, "--fwd-verus-args-to", "roots", "-p", packageName, ...flags, "--", ...verusArgs, "--log", "vir", "--log", "impl-names", "--log-dir", logs];
-    const result = await run(command, { cwd: crate });
+    // Only the target's own crate, the root, gets `--output-json`: its JSON document, on standard output, is the one Verus
+    // writes of the target, whatever a crate it depends on prints of its own.
+    const command = ["cargo", "verus", "verify", "--target-dir", target, "--fwd-verus-args-to", "roots", "-p", packageName, ...flags, "--", ...verusArgs, "--output-json", "--log", "vir", "--log", "impl-names", "--log-dir", logs];
+    // In the C locale, as the reader reads what the tools print.
+    const result = await run(command, { cwd: crate, env: { LC_ALL: "C" } });
     const output = `${result.stdout}${result.stderr}`;
-    const outcome = { exit: result.exit_code, output, ...verificationErrors(output) === undefined ? {} : { errors: verificationErrors(output)! } };
     const lines = [`$ ${command.join(" ")}   (in ${crate})`, `exit ${result.exit_code ?? "none"}${result.timed_out ? ", timed out" : ""}`];
+    // Verus's JSON document of the target's crate, read whole from standard output: a line it can't read is unread.
+    const documents = ledger.records(readVerusDocuments(result.stdout), `${packageName} ${flags.join(" ")}'s output`, lines);
+    // The errors Verus counted: in the plain lines of the crates it depends on, and in the target's own document.
+    const counted = [verificationErrors(output), ...documents.map(document => document.errors)].filter((count): count is number => count !== undefined);
+    const outcome = { exit: result.exit_code, output, documents, ...counted.length ? { errors: counted.reduce((sum, count) => sum + count, 0) } : {} };
     const text = await readFile(join(logs, "crate.vir"), "utf8").catch(() => undefined);
     if (text === undefined) return { ...outcome, lines: [...lines, "Verus wrote no VIR log, so nothing was read. Last output:", lastChars(output, 1_500)], unreadable: "no log" };
     try {
@@ -638,7 +645,7 @@ async function rustSources(dir: string): Promise<string[]> {
  * Verus's VIR logger panics on such an identifier; every printed line names the source's own identifiers again. The copy
  * is of the crate's build (see buildFolders), so `#[path]` modules and path dependencies come along.
  */
-async function renamedAccount(crate: string, packageName: string, crateName: string, flags: readonly string[], run: RunCommand, verusVersion: string, metadata: CargoMetadata): Promise<TargetAccount | undefined> {
+async function renamedAccount(ledger: TrustLedger, crate: string, packageName: string, crateName: string, flags: readonly string[], run: RunCommand, verusVersion: string, metadata: CargoMetadata): Promise<TargetAccount | undefined> {
   const build = buildFolders(crate, metadata);
   const sources = (await Promise.all(build.folders.map(rustSources))).flat();
   const texts = await Promise.all(sources.map(path => readFile(path, "utf8")));
@@ -648,10 +655,10 @@ async function renamedAccount(crate: string, packageName: string, crateName: str
   try {
     for (const [index, path] of sources.entries()) await writeFile(copy.at(path), toStandIns(texts[index]!, standIns));
     // One target directory for every renamed copy of this crate, so what the tool prints names no temporary folder.
-    const account = await targetAccount(copy.at(crate), packageName, crateName, flags, run, verusVersion, `${accountTarget(crate, metadata)}-ascii`, [], copy.at(projectRootOf(crate)));
+    const account = await targetAccount(ledger, copy.at(crate), packageName, crateName, flags, run, verusVersion, `${accountTarget(crate, metadata)}-ascii`, [], copy.at(projectRootOf(crate)));
     const back = <Text extends string>(text: Text): Text => fromStandIns(copy.original(text), standIns) as Text;
     return {
-      exit: account.exit, output: account.output, ...account.errors === undefined ? {} : { errors: account.errors },
+      exit: account.exit, output: account.output, ...account.errors === undefined ? {} : { errors: account.errors }, ...account.documents === undefined ? {} : { documents: account.documents },
       lines: [`Verus's VIR log could not be read for ${packageName}, and its sources have ${standIns.size} non-ASCII identifier(s) (${[...standIns.keys()].join(", ")}), which this Verus's --log vir didn't get past. Read instead from a copy in which each has an ASCII stand-in; every name below is mapped back:`, ...account.lines.map(back)],
       ...account.items === undefined ? {} : { items: account.items.map(item => ({ ...item, path: back(item.path), file: back(item.file), detail: back(item.detail) })) },
       ...account.ghost === undefined ? {} : { ghost: new Set([...account.ghost].map(back)) },
@@ -1917,7 +1924,7 @@ export const refuteNameProblem = (name: string): string | undefined => /^[A-Za-z
  * anywhere; and each refuted one (`#[cfg(pdd_refute = "<name>")]`, off by default) enabled alone, which Verus must
  * reject in some test target: a refuted test that verifies means the contract allows an answer it was meant to rule out.
  */
-async function proofTests(crate: string, entry: CargoPackage, sources: readonly Source[], run: RunCommand, verusVersion: string, metadata: CargoMetadata): Promise<{ lines: string[]; problems: string[]; items: TrustItem[]; complete: boolean }> {
+async function proofTests(ledger: TrustLedger, crate: string, entry: CargoPackage, sources: readonly Source[], run: RunCommand, verusVersion: string, metadata: CargoMetadata): Promise<{ lines: string[]; problems: string[]; items: TrustItem[]; complete: boolean }> {
   const packageName = entry.name;
   const refuted = sources.map(source => ({ source, ...refutedItems(source.text) }));
   const unsupported = refuted.flatMap(({ source, unsupported: lines }) => lines.map(line => `REFUTE FORM ${source.path} ${line}`));
@@ -1936,7 +1943,7 @@ async function proofTests(crate: string, entry: CargoPackage, sources: readonly 
   const items: TrustItem[] = [];
   let complete = true;
   for (const { name, flags } of testTargets) {
-    const account = await targetAccount(crate, packageName, name, flags, run, verusVersion, accountTarget(crate, metadata), [], projectRootOf(crate), metadata);
+    const account = await targetAccount(ledger, crate, packageName, name, flags, run, verusVersion, accountTarget(crate, metadata), [], projectRootOf(crate), metadata);
     lines.push(...account.lines);
     problems.push(...account.problems ?? []);
     if (account.items === undefined) complete = false;
@@ -2616,8 +2623,9 @@ function compilersItemsOf(items: readonly TrustItem[], implNames: ReadonlyMap<Vi
 
 /**
  * The obligation of one library or binary target the account runs Verus on, its source: `verified`, which only Verus's
- * own count of what it verified, with no error, from a run that exits 0 with its log read, is evidence of. A run that
- * prints no count proves nothing, whatever its exit status.
+ * own JSON document of the target's crate (`--output-json`, which the root alone is given), of the entire crate, a
+ * success with no error, from a run that exits 0 with its log read, is evidence of. A run with no such document proves
+ * nothing, whatever its exit status and whatever a crate it depends on prints.
  */
 function targetObligation(ledger: TrustLedger, target: string): string | undefined {
   ledger.source(target);
@@ -2715,15 +2723,19 @@ export async function trustAccount(opened: string, expectFile: string | undefine
       const label = `${entry.name} ${flags.join(" ")}`;
       const unknownTarget = targetObligation(ledger, label);
       if (unknownTarget !== undefined) lines.push(unknownTarget);
-      let account = await targetAccount(crate, entry.name, crateNameOf(target.name), flags, run, verusVersion, accountTarget(crate, found.metadata), [], projectRootOf(crate), found.metadata);
-      if (account.unreadable !== undefined) account = await renamedAccount(crate, entry.name, crateNameOf(target.name), flags, run, verusVersion, found.metadata) ?? account;
+      let account = await targetAccount(ledger, crate, entry.name, crateNameOf(target.name), flags, run, verusVersion, accountTarget(crate, found.metadata), [], projectRootOf(crate), found.metadata);
+      if (account.unreadable !== undefined) account = await renamedAccount(ledger, crate, entry.name, crateNameOf(target.name), flags, run, verusVersion, found.metadata) ?? account;
       lines.push(...account.lines);
       problems.push(...account.problems ?? []);
       // The crate must verify: a log Verus wrote before it failed is no account of verified code, and Verus writes none
       // for a crate it refuses before its solver runs.
       if ((account.errors ?? 0) === 0 && account.exit !== null && account.exit > 0 && account.exit < 126) refusedTargets++;
       if ((account.errors ?? 0) > 0) failedTargets++;
-      if (account.exit === 0 && account.errors === 0 && account.items !== undefined) ledger.evidence("verified", label, `Verus's run of ${label}`);
+      // Verus's own account of the target is the one document its run writes, the root's: of the entire crate, a success
+      // with no error. A run whose standard output can't be read whole, or holds no such document, proves nothing.
+      const document = account.documents?.length === 1 ? account.documents[0] : undefined;
+      if (document !== undefined && !document.entire) problems.push(`PARTIAL    ${label}: Verus verified only part of the crate (a --verify-* flag), so its results say nothing of the rest`);
+      if (account.exit === 0 && account.items !== undefined && document !== undefined && document.entire && document.success && document.errors === 0 && !document.virError) ledger.evidence("verified", label, `Verus's run of ${label}`);
       if (account.exit !== 0 || (account.errors ?? 0) > 0) problems.push(`NOT VERIFIED ${entry.name} ${flags.join(" ")}: cargo verus verify exits ${account.exit ?? "with no code"}${account.errors === undefined ? "" : ` with ${account.errors} verification error(s)`}${account.items === undefined ? "" : ", so its log accounts for code Verus didn't verify"}: ${lastChars(account.output.trim(), 600)}`);
       if (account.items === undefined) complete = false;
       else own.push(...account.items);
@@ -2893,7 +2905,7 @@ export async function trustAccount(opened: string, expectFile: string | undefine
         for (const match of source.code.matchAll(/#\s*\[\s*verifier\s*(?:::|\()\s*external_trait_specification\b/g)) problems.push(`OUTSIDE THE SPEC MODULE external_trait_specification  ${relative(dir, source.path).split(sep).join("/")}:${source.code.slice(0, match.index).split("\n").length}  (a spec of code outside verus! goes in ${relative(dir, join(specDir, `${specModuleName}.rs`)).split(sep).join("/")}, the one place for it)`);
       }
     }
-    const tests = await proofTests(dir, entry, packageSources, run, verusVersion, found.metadata);
+    const tests = await proofTests(ledger, dir, entry, packageSources, run, verusVersion, found.metadata);
     lines.push(...tests.lines);
     problems.push(...tests.problems);
     if (!tests.complete) complete = false;
