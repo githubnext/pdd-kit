@@ -46,11 +46,18 @@ prove_correct trustLine by
 
 prove_correct spotPinnedChannel by
   velvet_vcgen [spotPinnedChannel] with expose_names
-  all_goals rfl
+  all_goals
+    have h : JSString.indexOf "1.100.0-x86_64-unknown-linux-gnu" "-" = 7 := by rfl
+    rw [h] at ensures_2
+    rw [ensures_2 (by omega)]
+    rfl
 
 prove_correct spotChannelWithoutDash by
   velvet_vcgen [spotChannelWithoutDash] with expose_names
-  all_goals rfl
+  all_goals
+    have h : JSString.indexOf "nightly" "-" = -1 := by rfl
+    rw [h] at ensures_1
+    exact ensures_1 (by omega)
 
 prove_correct spotRustFilesInOrder by
   velvet_vcgen [spotRustFilesInOrder] with expose_names
@@ -62,36 +69,40 @@ prove_correct spotNoRustFiles by
 
 prove_correct spotSkipped by
   velvet_vcgen [spotSkipped] with expose_names
-  all_goals rfl
+  all_goals (simp (config := { decide := true }) at * <;> simp_all)
 
 prove_correct spotWalkedAndRead by
   velvet_vcgen [spotWalkedAndRead] with expose_names
-  all_goals rfl
+  all_goals (simp (config := { decide := true }) at * <;> simp_all)
 
-prove_correct spotLinks by
-  velvet_vcgen [spotLinks] with expose_names
-  all_goals rfl
+prove_correct spotLinksStatted by
+  velvet_vcgen [spotLinksStatted] with expose_names
+  all_goals (simp (config := { decide := true }) at * <;> simp_all)
+
+prove_correct spotLinkSteps by
+  velvet_vcgen [spotLinkSteps] with expose_names
+  all_goals (simp (config := { decide := true }) at * <;> simp_all)
 
 prove_correct spotOtherEntries by
   velvet_vcgen [spotOtherEntries] with expose_names
-  all_goals rfl
+  all_goals (simp (config := { decide := true }) at * <;> simp_all)
 
 prove_correct spotUnreadableFails by
   velvet_vcgen [spotUnreadableFails] with expose_names
-  all_goals rfl
+  all_goals (simp (config := { decide := true }) at *; simp_all)
 
 prove_correct spotNoRefutedTestPasses by
   velvet_vcgen [spotNoRefutedTestPasses] with expose_names
-  all_goals rfl
+  all_goals (simp (config := { decide := true }) at *; simp_all)
 
 prove_correct spotNoPackageUnjudged by
   velvet_vcgen [spotNoPackageUnjudged] with expose_names
-  all_goals rfl
+  all_goals (simp (config := { decide := true }) at *; simp_all)
 
 prove_correct spotOutcomes by
   velvet_vcgen [spotOutcomes] with expose_names
-  all_goals rfl
+  all_goals (simp (config := { decide := true }) at * <;> simp_all)
 
 prove_correct spotTrustLines by
   velvet_vcgen [spotTrustLines] with expose_names
-  all_goals (unfold Pure.spotTrustLines Pure.trustLine; simp only [ite_true, Bool.false_eq_true, ite_false, String.reduceAppend, and_self, decide_true])
+  all_goals (simp (config := { decide := true }) at * <;> simp_all)

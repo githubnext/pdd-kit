@@ -149,100 +149,145 @@ export function trustLine(hasFiles: boolean): string {
   return "if [ -s trusted.txt ]; then pdd-kit tool verus trust --crate . --expect trusted.txt; else pdd-kit tool verus trust --crate ." + (hasFiles ? " --files \"$files\"" : "") + "; fi";
 }
 
-// The spot functions: exact answers, each proved from the contracts above alone, and each run by
-// backend-rules.test.ts, which holds their refuted twins. They sit here, beside the pure functions the contracts
-// name, so the contracts never have to be carried into another module.
+// The spot functions: exact answers, each proved from the rules' contracts alone, and each run by backend-rules.test.ts,
+// which holds their refuted twins. They sit here, beside the pure functions the contracts name, so the contracts never
+// have to be carried into another module. Each holds the rules' answers in a `let`, which lsc translates as a step of a
+// method, so its proof sees each rule only through the rule's contract, never its body: a spot fails to prove when a
+// contract stops forcing its answer.
 
 // pdd_spot: the pinned toolchain's channel is its version.
 //@ ensures \result === "1.100.0"
 export function spotPinnedChannel(): string {
-  return channelOf("1.100.0-x86_64-unknown-linux-gnu");
+  let channel = channelOf("1.100.0-x86_64-unknown-linux-gnu");
+  return channel;
 }
 
 // pdd_spot: a toolchain name with no dash is its own channel.
 //@ ensures \result === "nightly"
 export function spotChannelWithoutDash(): string {
-  return channelOf("nightly");
+  let channel = channelOf("nightly");
+  return channel;
 }
 
 // pdd_spot: only the Rust files reach the gate, in the unit's order, a file named .rs included.
-//@ ensures \result.length === 3 && \result[0] === "src/lib.rs" && \result[1] === ".rs" && \result[2] === "src/b.rs"
+//@ ensures \result.length === 3
+//@ ensures \result[0] === "src/lib.rs"
+//@ ensures \result[1] === ".rs"
+//@ ensures \result[2] === "src/b.rs"
 export function spotRustFilesInOrder(): string[] {
   const files = ["src/lib.rs", "Cargo.toml", ".rs", "src/a.rsx", "rs", "src/b.rs"];
-  return rustFiles(files);
+  let found = rustFiles(files);
+  return found;
 }
 
 // pdd_spot: a unit with no Rust file hands the gate none.
 //@ ensures \result.length === 0
 export function spotNoRustFiles(): string[] {
   const files = ["README.md", "build.rsx"];
-  return rustFiles(files);
+  let found = rustFiles(files);
+  return found;
 }
 
 // pdd_spot: build output and version control are skipped, whatever kind of entry each is, a link included.
-//@ ensures \result === true
-export function spotSkipped(): boolean {
+//@ ensures \result.length === 4
+//@ ensures \result[0] === "skip"
+//@ ensures \result[1] === "skip"
+//@ ensures \result[2] === "skip"
+//@ ensures \result[3] === "skip"
+export function spotSkipped(): EntryStep[] {
   const dir: EntryKind = "folder";
   const regular: EntryKind = "file";
   const symlink: EntryKind = "link";
-  return entryStep("target", dir) === "skip" && entryStep(".git", regular) === "skip" && entryStep("node_modules", symlink) === "skip" && entryStep(".lake", dir) === "skip";
+  let steps = [entryStep("target", dir), entryStep(".git", regular), entryStep("node_modules", symlink), entryStep(".lake", dir)];
+  return steps;
 }
 
 // pdd_spot: a folder is walked, a regular .rs file read, and any other regular file passed by.
-//@ ensures \result === true
-export function spotWalkedAndRead(): boolean {
+//@ ensures \result.length === 3
+//@ ensures \result[0] === "walk"
+//@ ensures \result[1] === "read"
+//@ ensures \result[2] === "pass"
+export function spotWalkedAndRead(): EntryStep[] {
   const dir: EntryKind = "folder";
   const regular: EntryKind = "file";
-  return entryStep("src", dir) === "walk" && entryStep("lib.rs", regular) === "read" && entryStep("Cargo.toml", regular) === "pass";
+  let steps = [entryStep("src", dir), entryStep("lib.rs", regular), entryStep("Cargo.toml", regular)];
+  return steps;
 }
 
-// pdd_spot: each link not skipped is statted; one named .rs, or one to a folder, is refused, and one to anything else passed by.
-//@ ensures \result === true
-export function spotLinks(): boolean {
+// pdd_spot: each link not skipped is statted, whatever its name.
+//@ ensures \result.length === 2
+//@ ensures \result[0] === "statLink"
+//@ ensures \result[1] === "statLink"
+export function spotLinksStatted(): EntryStep[] {
   const symlink: EntryKind = "link";
-  return entryStep("lib.rs", symlink) === "statLink" && entryStep("notes.txt", symlink) === "statLink" && linkStep("lib.rs", false) === "refuseLink" && linkStep("shared", true) === "refuseLink" && linkStep("notes.txt", false) === "pass";
+  let steps = [entryStep("lib.rs", symlink), entryStep("notes.txt", symlink)];
+  return steps;
+}
+
+// pdd_spot: a statted link named .rs, or one to a folder, is refused, and one to anything else passed by.
+//@ ensures \result.length === 3
+//@ ensures \result[0] === "refuseLink"
+//@ ensures \result[1] === "refuseLink"
+//@ ensures \result[2] === "pass"
+export function spotLinkSteps(): LinkStep[] {
+  let steps = [linkStep("lib.rs", false), linkStep("shared", true), linkStep("notes.txt", false)];
+  return steps;
 }
 
 // pdd_spot: a .rs entry that is no regular file is refused; any other such entry is passed by.
-//@ ensures \result === true
-export function spotOtherEntries(): boolean {
+//@ ensures \result.length === 2
+//@ ensures \result[0] === "refuseOther"
+//@ ensures \result[1] === "pass"
+export function spotOtherEntries(): EntryStep[] {
   const special: EntryKind = "other";
-  return entryStep("pipe.rs", special) === "refuseOther" && entryStep("socket", special) === "pass";
+  let steps = [entryStep("pipe.rs", special), entryStep("socket", special)];
+  return steps;
 }
 
 // pdd_spot: a test the checks can't read fails the step, whatever else it found.
 //@ ensures \result === "fail"
 export function spotUnreadableFails(): StepVerdict {
   const rejected: RefuteOutcome = "refuted";
-  return stepVerdict(1, 3, true, true, rejected);
+  let verdict = stepVerdict(1, 3, true, true, rejected);
+  return verdict;
 }
 
 // pdd_spot: a crate with no refuted test passes at once.
 //@ ensures \result === "pass"
 export function spotNoRefutedTestPasses(): StepVerdict {
   const accepted: RefuteOutcome = "verified";
-  return stepVerdict(0, 0, false, false, accepted);
+  let verdict = stepVerdict(0, 0, false, false, accepted);
+  return verdict;
 }
 
 // pdd_spot: cargo naming no package at the crate leaves the step unjudged.
 //@ ensures \result === "unjudged"
 export function spotNoPackageUnjudged(): StepVerdict {
   const rejected: RefuteOutcome = "refuted";
-  return stepVerdict(0, 2, true, false, rejected);
+  let verdict = stepVerdict(0, 1, true, false, rejected);
+  return verdict;
 }
 
 // pdd_spot: each outcome of the runs gives its verdict.
-//@ ensures \result === true
-export function spotOutcomes(): boolean {
+//@ ensures \result.length === 4
+//@ ensures \result[0] === "pass"
+//@ ensures \result[1] === "fail"
+//@ ensures \result[2] === "unjudged"
+//@ ensures \result[3] === "interrupted"
+export function spotOutcomes(): StepVerdict[] {
   const rejected: RefuteOutcome = "refuted";
   const accepted: RefuteOutcome = "verified";
   const unclear: RefuteOutcome = "unattributed";
   const stopped: RefuteOutcome = "interrupted";
-  return stepVerdict(0, 2, true, true, rejected) === "pass" && stepVerdict(0, 2, true, true, accepted) === "fail" && stepVerdict(0, 2, true, true, unclear) === "unjudged" && stepVerdict(0, 2, true, true, stopped) === "interrupted";
+  let verdicts = [stepVerdict(0, 1, true, true, rejected), stepVerdict(0, 1, true, true, accepted), stepVerdict(0, 1, true, true, unclear), stepVerdict(0, 1, true, true, stopped)];
+  return verdicts;
 }
 
 // pdd_spot: the prove line names the unit's files only when it has some.
-//@ ensures \result === true
-export function spotTrustLines(): boolean {
-  return trustLine(true) === "if [ -s trusted.txt ]; then pdd-kit tool verus trust --crate . --expect trusted.txt; else pdd-kit tool verus trust --crate . --files \"$files\"; fi" && trustLine(false) === "if [ -s trusted.txt ]; then pdd-kit tool verus trust --crate . --expect trusted.txt; else pdd-kit tool verus trust --crate .; fi";
+//@ ensures \result.length === 2
+//@ ensures \result[0] === "if [ -s trusted.txt ]; then pdd-kit tool verus trust --crate . --expect trusted.txt; else pdd-kit tool verus trust --crate . --files \"$files\"; fi"
+//@ ensures \result[1] === "if [ -s trusted.txt ]; then pdd-kit tool verus trust --crate . --expect trusted.txt; else pdd-kit tool verus trust --crate .; fi"
+export function spotTrustLines(): string[] {
+  let lines = [trustLine(true), trustLine(false)];
+  return lines;
 }

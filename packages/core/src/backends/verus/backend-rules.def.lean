@@ -80,12 +80,16 @@ method trustLine (hasFiles : Bool) returns (res : String)
 method spotPinnedChannel  returns (res : String)
   ensures ensures_1: (res = "1.100.0" : Prop)
   do
-    return Pure.spotPinnedChannel
+    let _t1 ← channelOf "1.100.0-x86_64-unknown-linux-gnu"
+    let mut channel : String := _t1
+    return channel
 
 method spotChannelWithoutDash  returns (res : String)
   ensures ensures_1: (res = "nightly" : Prop)
   do
-    return Pure.spotChannelWithoutDash
+    let _t2 ← channelOf "nightly"
+    let mut channel : String := _t2
+    return channel
 
 method spotRustFilesInOrder  returns (res : Array String)
   ensures ensures_1: (res.size = 3 : Prop)
@@ -94,57 +98,131 @@ method spotRustFilesInOrder  returns (res : Array String)
   ensures ensures_4: (res[2]! = "src/b.rs" : Prop)
   do
     let mut files : Array String := #["src/lib.rs", "Cargo.toml", ".rs", "src/a.rsx", "rs", "src/b.rs"]
-    let _t1 ← rustFiles files
-    return _t1
+    let _t3 ← rustFiles files
+    let mut found : Array String := _t3
+    return found
 
 method spotNoRustFiles  returns (res : Array String)
   ensures ensures_1: (res.size = 0 : Prop)
   do
     let mut files : Array String := #["README.md", "build.rsx"]
-    let _t2 ← rustFiles files
-    return _t2
+    let _t4 ← rustFiles files
+    let mut found : Array String := _t4
+    return found
 
-method spotSkipped  returns (res : Bool)
-  ensures ensures_1: (res = true : Prop)
+method spotSkipped  returns (res : Array EntryStep)
+  ensures ensures_1: (res.size = 4 : Prop)
+  ensures ensures_2: (res[0]! = EntryStep.skip : Prop)
+  ensures ensures_3: (res[1]! = EntryStep.skip : Prop)
+  ensures ensures_4: (res[2]! = EntryStep.skip : Prop)
+  ensures ensures_5: (res[3]! = EntryStep.skip : Prop)
   do
-    return Pure.spotSkipped
+    let dir := EntryKind.folder
+    let regular := EntryKind.file
+    let symlink := EntryKind.link
+    let _t5 ← entryStep "target" dir
+    let _t6 ← entryStep ".git" regular
+    let _t7 ← entryStep "node_modules" symlink
+    let _t8 ← entryStep ".lake" dir
+    let mut steps : Array EntryStep := #[_t5, _t6, _t7, _t8]
+    return steps
 
-method spotWalkedAndRead  returns (res : Bool)
-  ensures ensures_1: (res = true : Prop)
+method spotWalkedAndRead  returns (res : Array EntryStep)
+  ensures ensures_1: (res.size = 3 : Prop)
+  ensures ensures_2: (res[0]! = EntryStep.walk : Prop)
+  ensures ensures_3: (res[1]! = EntryStep.read : Prop)
+  ensures ensures_4: (res[2]! = EntryStep.pass : Prop)
   do
-    return Pure.spotWalkedAndRead
+    let dir := EntryKind.folder
+    let regular := EntryKind.file
+    let _t9 ← entryStep "src" dir
+    let _t10 ← entryStep "lib.rs" regular
+    let _t11 ← entryStep "Cargo.toml" regular
+    let mut steps : Array EntryStep := #[_t9, _t10, _t11]
+    return steps
 
-method spotLinks  returns (res : Bool)
-  ensures ensures_1: (res = true : Prop)
+method spotLinksStatted  returns (res : Array EntryStep)
+  ensures ensures_1: (res.size = 2 : Prop)
+  ensures ensures_2: (res[0]! = EntryStep.statLink : Prop)
+  ensures ensures_3: (res[1]! = EntryStep.statLink : Prop)
   do
-    return Pure.spotLinks
+    let symlink := EntryKind.link
+    let _t12 ← entryStep "lib.rs" symlink
+    let _t13 ← entryStep "notes.txt" symlink
+    let mut steps : Array EntryStep := #[_t12, _t13]
+    return steps
 
-method spotOtherEntries  returns (res : Bool)
-  ensures ensures_1: (res = true : Prop)
+method spotLinkSteps  returns (res : Array LinkStep)
+  ensures ensures_1: (res.size = 3 : Prop)
+  ensures ensures_2: (res[0]! = LinkStep.refuseLink : Prop)
+  ensures ensures_3: (res[1]! = LinkStep.refuseLink : Prop)
+  ensures ensures_4: (res[2]! = LinkStep.pass : Prop)
   do
-    return Pure.spotOtherEntries
+    let _t14 ← linkStep "lib.rs" false
+    let _t15 ← linkStep "shared" true
+    let _t16 ← linkStep "notes.txt" false
+    let mut steps : Array LinkStep := #[_t14, _t15, _t16]
+    return steps
+
+method spotOtherEntries  returns (res : Array EntryStep)
+  ensures ensures_1: (res.size = 2 : Prop)
+  ensures ensures_2: (res[0]! = EntryStep.refuseOther : Prop)
+  ensures ensures_3: (res[1]! = EntryStep.pass : Prop)
+  do
+    let special := EntryKind.other
+    let _t17 ← entryStep "pipe.rs" special
+    let _t18 ← entryStep "socket" special
+    let mut steps : Array EntryStep := #[_t17, _t18]
+    return steps
 
 method spotUnreadableFails  returns (res : StepVerdict)
   ensures ensures_1: (res = StepVerdict.fail : Prop)
   do
-    return Pure.spotUnreadableFails
+    let rejected := RefuteOutcome.refuted
+    let _t19 ← stepVerdict 1 3 true true rejected
+    let mut verdict : StepVerdict := _t19
+    return verdict
 
 method spotNoRefutedTestPasses  returns (res : StepVerdict)
   ensures ensures_1: (res = StepVerdict.pass : Prop)
   do
-    return Pure.spotNoRefutedTestPasses
+    let accepted := RefuteOutcome.verified
+    let _t20 ← stepVerdict 0 0 false false accepted
+    let mut verdict : StepVerdict := _t20
+    return verdict
 
 method spotNoPackageUnjudged  returns (res : StepVerdict)
   ensures ensures_1: (res = StepVerdict.unjudged : Prop)
   do
-    return Pure.spotNoPackageUnjudged
+    let rejected := RefuteOutcome.refuted
+    let _t21 ← stepVerdict 0 1 true false rejected
+    let mut verdict : StepVerdict := _t21
+    return verdict
 
-method spotOutcomes  returns (res : Bool)
-  ensures ensures_1: (res = true : Prop)
+method spotOutcomes  returns (res : Array StepVerdict)
+  ensures ensures_1: (res.size = 4 : Prop)
+  ensures ensures_2: (res[0]! = StepVerdict.pass : Prop)
+  ensures ensures_3: (res[1]! = StepVerdict.fail : Prop)
+  ensures ensures_4: (res[2]! = StepVerdict.unjudged : Prop)
+  ensures ensures_5: (res[3]! = StepVerdict.interrupted : Prop)
   do
-    return Pure.spotOutcomes
+    let rejected := RefuteOutcome.refuted
+    let accepted := RefuteOutcome.verified
+    let unclear := RefuteOutcome.unattributed
+    let stopped := RefuteOutcome.interrupted
+    let _t22 ← stepVerdict 0 1 true true rejected
+    let _t23 ← stepVerdict 0 1 true true accepted
+    let _t24 ← stepVerdict 0 1 true true unclear
+    let _t25 ← stepVerdict 0 1 true true stopped
+    let mut verdicts : Array StepVerdict := #[_t22, _t23, _t24, _t25]
+    return verdicts
 
-method spotTrustLines  returns (res : Bool)
-  ensures ensures_1: (res = true : Prop)
+method spotTrustLines  returns (res : Array String)
+  ensures ensures_1: (res.size = 2 : Prop)
+  ensures ensures_2: (res[0]! = "if [ -s trusted.txt ]; then pdd-kit tool verus trust --crate . --expect trusted.txt; else pdd-kit tool verus trust --crate . --files \"$files\"; fi" : Prop)
+  ensures ensures_3: (res[1]! = "if [ -s trusted.txt ]; then pdd-kit tool verus trust --crate . --expect trusted.txt; else pdd-kit tool verus trust --crate .; fi" : Prop)
   do
-    return Pure.spotTrustLines
+    let _t26 ← trustLine true
+    let _t27 ← trustLine false
+    let mut lines : Array String := #[_t26, _t27]
+    return lines
