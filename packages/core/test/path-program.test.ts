@@ -10,6 +10,7 @@ import { pathToFileURL } from "node:url";
 
 import { absolutePathFolders, absolutePathLines, programOnPath } from "../src/backends/path-program.ts";
 import { childEnv, commandProgram } from "../src/program-launch.ts";
+import { temporary } from "./support/hermetic.ts";
 import { writeStandIn } from "./support/stand-in.ts";
 
 const posixOnly = process.platform === "win32" ? "the planted programs are sh scripts" : false;
@@ -37,7 +38,7 @@ test("a program comes only from PATH's absolute folders: never a relative or emp
 });
 
 test("a command's first word starts the program a path names, from the folder the command runs in, and a bare name only from PATH's absolute folders, on every platform", { skip: posixOnly }, async t => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "pdd-kit-launch-file-")));
+  const root = await realpath(temporary("pdd-kit-launch-file-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   await writeFile(join(root, "tool"), planted);
   await chmod(join(root, "tool"), 0o755);

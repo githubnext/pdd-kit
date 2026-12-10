@@ -1,17 +1,17 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { chmod, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, realpath, rm, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { test, type TestContext } from "node:test";
 
 import { repositoryRoot } from "../src/plans/plan-tests.ts";
+import { temporary } from "./support/hermetic.ts";
 
 const posixOnly = { skip: process.platform === "win32" && "plants POSIX shell scripts" };
 
 /** A project folder holding a program for each of `names`, each of which leaves a file named `ran-<name>` when it runs. */
 async function plantedFolder(t: TestContext, names: readonly string[]) {
-  const folder = await realpath(await mkdtemp(join(tmpdir(), "pdd-kit-planted-")));
+  const folder = await realpath(temporary("pdd-kit-planted-"));
   t.after(() => rm(folder, { recursive: true, force: true }));
   for (const name of names) {
     const program = join(folder, name);

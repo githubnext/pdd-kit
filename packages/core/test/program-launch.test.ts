@@ -1,17 +1,17 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { test, type TestContext } from "node:test";
 
 import { execProgram, invocation, programAt, programEnvironment, resolveProgram, spawnProgram, spawnProgramSync, thisNode, type ResolvedProgram } from "../src/program-launch.ts";
+import { temporary } from "./support/hermetic.ts";
 
 const posixOnly = { skip: process.platform === "win32" && "plants POSIX shell scripts" };
 
 /** A project folder holding a program for each of `names`, each of which leaves a file `ran-<name>` beside it when it runs. */
 async function plantedFolder(t: TestContext, names: readonly string[]) {
-  const folder = await realpath(await mkdtemp(join(tmpdir(), "pdd-kit-planted-")));
+  const folder = await realpath(temporary("pdd-kit-planted-"));
   t.after(() => rm(folder, { recursive: true, force: true }));
   for (const name of names) {
     await writeFile(join(folder, name), `#!/bin/sh\n: > "$(dirname "$0")/ran-${name}"\necho planted\n`);
@@ -118,7 +118,7 @@ test("a bash the door starts reads none of the person's startup files and no she
 });
 
 test("on Windows a program is looked up in the PATH its child gets: of PATH's spellings, the first in sort order", posixOnly, async t => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "pdd-kit-path-spelling-")));
+  const root = await realpath(temporary("pdd-kit-path-spelling-"));
   const before = process.cwd();
   process.chdir(root);
   t.after(async () => { process.chdir(before); await rm(root, { recursive: true, force: true }); });
