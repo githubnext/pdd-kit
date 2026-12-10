@@ -1799,9 +1799,11 @@ const module_backends_lemmascript_trust = (() => {
  * LemmaScript's trust gate, which the prove command runs through `pdd-kit tool lemmascript trust` and CI through the
  * committed trust gate: what the proofs of a set of TypeScript files assume is what `lsc` and Lean say they assume, and
  * each assumption carries its own `// TRUSTED: <why>` comment. For each file it reads `lsc extract` (the functions lsc
- * takes into its model and the externs it assumes) and Lean's audit of the built modules (PddKitAudit.lean, which
- * replays every constant through the kernel), and fails on
+ * takes into its model and the externs it assumes) and Lean's audit of its modules (PddKitAudit.lean, which replays
+ * every constant through the kernel), after `lake build` of them in their Lake package, and fails on
  *
+ * - a build that fails or reports a declaration that uses sorry: the audit reads each module's .olean as the last build
+ *   left it, never its source, so a proof edited since would be audited as it was;
  * - a function lsc extracts with no theorem `<f>.spec` whose statement Lean's kernel finds definitionally equal to the
  *   generated def `<f>.spec_triple`, the theorem `prove_correct <f>` proves;
  * - a `//@ skip` (lsc leaves the statement or function out of the model), except on a whole function of a `*.test.ts`
@@ -2135,6 +2137,43 @@ async function lakePackage(file, root) {
     return await hasLakefile(legacy) ? legacy : undefined;
 }
 const leanParts = ["types", "def", "spec", "proof"];
+/** The Lean modules beside the TypeScript file `file`, by name: each of its `.types`, `.def`, `.spec` and `.proof` files there is. */
+async function leanModules(file) {
+    const base = file.replace(/\.[cm]?ts$/, "");
+    const modules = [];
+    for (const part of leanParts)
+        if (await readFile(`${base}.${part}.lean`).then(() => true, () => false))
+            modules.push(`«${basename(base)}.${part}»`);
+    return modules;
+}
+/**
+ * Why each Lake package's build of the given files' modules failed, by package: Lean's audit reads a module's .olean as the
+ * last build left it, never its source, so each package's modules are built first, with one `lake build` of them all,
+ * and a build that fails, or that reports a declaration using sorry (Lake replays the warnings of modules it doesn't
+ * rebuild), leaves its files unaudited. A package whose pinned Lean can't be found is left to the audit, which says so.
+ */
+async function unbuiltPackages(files, root, run, env) {
+    const modules = new Map();
+    for (const file of files) {
+        const pkg = await lakePackage(file, root);
+        if (pkg !== undefined)
+            modules.set(pkg, [...modules.get(pkg) ?? [], ...await leanModules(file)]);
+    }
+    const unbuilt = new Map();
+    for (const [pkg, names] of modules) {
+        const lean = names.length ? await pinnedLeanEnvironment(pkg, env) : undefined;
+        if (lean === undefined || "problem" in lean)
+            continue;
+        const build = await run([lean.lake, "build", ...names.map(name => `+${name}`)], pkg, lean.env);
+        const output = `${build.stdout}\n${build.stderr}`;
+        const error = output.split("\n").find(line => /^error\b/.test(line.trim()));
+        if (build.code !== 0)
+            unbuilt.set(pkg, `exited ${build.code ?? "without starting"}: ${error === undefined ? tail(build) : shown(error.trim())}`);
+        else if (/declaration uses .?sorry/.test(output))
+            unbuilt.set(pkg, "reports a declaration that uses sorry");
+    }
+    return unbuilt;
+}
 /**
  * `work` on each of `items`, at most `jobs` at once (a whole number from 1; anything else is 1), with its results in the
  * items' order. When one item's work throws, no more start, and it throws that error once the work already started has
@@ -2363,9 +2402,11 @@ async function lemmascriptTrust(options) {
     const trust = matchTrusted(sites, [...sources.values()], () => true, root);
     lines.push(...trust.lines);
     problems += trust.problems;
-    // Lean's own account of each file's built modules, one file at a time in each Lean run: a SPOT file's types declare
-    // the opaque functions its code file defines, so the two can't load into one environment. The files' runs go side by
-    // side, at most `jobs` at once, and their lines come out in the files' order.
+    // Lean's own account of each file's modules, built first, one file at a time in each Lean run: a SPOT file's types
+    // declare the opaque functions its code file defines, so the two can't load into one environment. The builds come
+    // first, one package at a time; then the files' runs go side by side, at most `jobs` at once, and their lines come out
+    // in the files' order.
+    const unbuilt = await unbuiltPackages(files.filter(file => extracted.has(file)), root, run, env);
     const accounts = await eachAtMost(files, options.jobs ?? 1, async (file) => {
         const account = { lines: [], problems: 0 };
         const failed = (line) => { account.problems++; account.lines.push(line); };
@@ -2378,13 +2419,15 @@ async function lemmascriptTrust(options) {
             return account;
         }
         const base = file.replace(/\.[cm]?ts$/, "");
-        const modules = [];
-        for (const part of leanParts)
-            if (await readFile(`${base}.${part}.lean`).then(() => true, () => false))
-                modules.push(`«${basename(base)}.${part}»`);
+        const modules = await leanModules(file);
         const lean = await pinnedLeanEnvironment(pkg, env);
         if ("problem" in lean) {
             failed(`PROBLEM    Lean's audit of ${show(file)} didn't run: ${lean.problem}`);
+            return account;
+        }
+        const why = unbuilt.get(pkg);
+        if (why !== undefined) {
+            failed(`PROBLEM    Lean's audit of ${show(file)} didn't run: lake build of its Lake package's modules ${why}, and the audit would read the .olean files an earlier build left`);
             return account;
         }
         const audit = await run([lean.lake, "env", lean.lean, "--run", options.auditProgram, ...modules], pkg, lean.env);
