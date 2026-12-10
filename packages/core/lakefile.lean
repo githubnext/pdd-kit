@@ -59,7 +59,7 @@ lean_lib LedgerRules where
 -- src/workflows/lib/mask-rules.ts and its tests
 lean_lib MaskRules where
   srcDir := "src/workflows/lib"
-  roots := #[`«mask-rules.types», `«mask-rules.def», `«mask-rules.test.def»]
+  roots := #[`«mask-rules.types», `«mask-rules.def», `«mask-rules.proof», `«mask-rules.test.def»]
 
 -- src/mcp/protocol-rules.ts and its tests
 lean_lib McpProtocolRules where

@@ -20,18 +20,21 @@ export interface MaskSpans {
 /** Whether the unit at `at` is `unit`. */
 //@ pure
 function unitIs(units: string[], at: number, unit: string): boolean {
+  //@ ensures \result === unitIs(units, at, unit)
   return 0 <= at && at < units.length && units[at] === unit;
 }
 
 /** Whether the units from `at` spell the two units `first` and `second`. */
 //@ pure
 function pairAt(units: string[], at: number, first: string, second: string): boolean {
+  //@ ensures \result === pairAt(units, at, first, second)
   return unitIs(units, at, first) && unitIs(units, at + 1, second);
 }
 
 /** Whether the unit at `at` is a hexadecimal digit. */
 //@ pure
 function hexAt(units: string[], at: number): boolean {
+  //@ ensures \result === hexAt(units, at)
   return unitIs(units, at, "0") || unitIs(units, at, "1") || unitIs(units, at, "2") || unitIs(units, at, "3") || unitIs(units, at, "4")
     || unitIs(units, at, "5") || unitIs(units, at, "6") || unitIs(units, at, "7") || unitIs(units, at, "8") || unitIs(units, at, "9")
     || unitIs(units, at, "a") || unitIs(units, at, "b") || unitIs(units, at, "c") || unitIs(units, at, "d") || unitIs(units, at, "e")
@@ -42,6 +45,7 @@ function hexAt(units: string[], at: number): boolean {
 /** Whether a unit is at `at` and it ends no line: anything but `\n`, `\r`, U+2028 and U+2029, as a regex's `.` reads. */
 //@ pure
 function lineUnitAt(units: string[], at: number): boolean {
+  //@ ensures \result === lineUnitAt(units, at)
   return 0 <= at && at < units.length && !unitIs(units, at, "\n") && !unitIs(units, at, "\r") && !unitIs(units, at, "\u2028")
     && !unitIs(units, at, "\u2029");
 }
@@ -52,6 +56,7 @@ function lineUnitAt(units: string[], at: number): boolean {
  */
 //@ pure
 function charLiteralAt(units: string[], at: number): boolean {
+  //@ ensures \result === charLiteralAt(units, at)
   return (unitIs(units, at + 1, "\\") && (
     (unitIs(units, at + 2, "u") && unitIs(units, at + 3, "{") && hexAt(units, at + 4) && (
       pairAt(units, at + 5, "}", "'")
@@ -69,24 +74,28 @@ function charLiteralAt(units: string[], at: number): boolean {
 /** Whether `language` reads `/*` block comments and backtick strings: TypeScript, C# and the other C-like languages. */
 //@ pure
 function cLike(language: string): boolean {
+  //@ ensures \result === cLike(language)
   return language === "c-like" || language === "typescript" || language === "csharp";
 }
 
 /** Whether `language`'s block comments nest: Lean's `/-`, and TLA+'s and F*'s `(*`. */
 //@ pure
 function nests(language: string): boolean {
+  //@ ensures \result === nests(language)
   return language === "lean" || language === "tla" || language === "fstar";
 }
 
 /** Whether a LemmaScript `//@` is at `at`, in TypeScript. */
 //@ pure
 function specLineAt(units: string[], at: number, language: string): boolean {
+  //@ ensures \result === specLineAt(units, at, language)
   return language === "typescript" && pairAt(units, at, "/", "/") && unitIs(units, at + 2, "@");
 }
 
 /** Whether `language`'s line comment opens at `at`: `--` in Lean, `\*` in TLA+, `#` in Python, `//` otherwise. */
 //@ pure
 function lineCommentAt(units: string[], at: number, language: string): boolean {
+  //@ ensures \result === lineCommentAt(units, at, language)
   return (language === "lean" && pairAt(units, at, "-", "-")) || (language === "tla" && pairAt(units, at, "\\", "*"))
     || (language === "python" && unitIs(units, at, "#"))
     || (language !== "lean" && language !== "tla" && language !== "python" && pairAt(units, at, "/", "/"));
@@ -95,6 +104,7 @@ function lineCommentAt(units: string[], at: number, language: string): boolean {
 /** Whether `language`'s block comment opens at `at`: `/-` in Lean, `(*` in TLA+ and F*, `/*` in C-like languages. */
 //@ pure
 function blockOpenAt(units: string[], at: number, language: string): boolean {
+  //@ ensures \result === blockOpenAt(units, at, language)
   return (language === "lean" && pairAt(units, at, "/", "-")) || ((language === "tla" || language === "fstar") && pairAt(units, at, "(", "*"))
     || (cLike(language) && pairAt(units, at, "/", "*"));
 }
@@ -102,6 +112,7 @@ function blockOpenAt(units: string[], at: number, language: string): boolean {
 /** Whether `language`'s block comment closes at `at`: `-/` in Lean, `*)` in TLA+ and F*, `*\/` otherwise. */
 //@ pure
 function blockCloseAt(units: string[], at: number, language: string): boolean {
+  //@ ensures \result === blockCloseAt(units, at, language)
   return (language === "lean" && pairAt(units, at, "-", "/")) || ((language === "tla" || language === "fstar") && pairAt(units, at, "*", ")"))
     || (language !== "lean" && language !== "tla" && language !== "fstar" && pairAt(units, at, "*", "/"));
 }
@@ -109,6 +120,7 @@ function blockCloseAt(units: string[], at: number, language: string): boolean {
 /** Whether a Python triple-quoted string opens at `at`, with `"""` or `'''`. */
 //@ pure
 function tripleAt(units: string[], at: number, language: string): boolean {
+  //@ ensures \result === tripleAt(units, at, language)
   return language === "python" && ((pairAt(units, at, "\"", "\"") && unitIs(units, at + 2, "\""))
     || (pairAt(units, at, "'", "'") && unitIs(units, at + 2, "'")));
 }
@@ -119,6 +131,7 @@ function tripleAt(units: string[], at: number, language: string): boolean {
  */
 //@ pure
 function quoteAt(units: string[], at: number, language: string): boolean {
+  //@ ensures \result === quoteAt(units, at, language)
   return unitIs(units, at, "\"") || (cLike(language) && unitIs(units, at, "`"))
     || (unitIs(units, at, "'") && (language === "python" || language === "typescript" || charLiteralAt(units, at)));
 }
@@ -126,6 +139,7 @@ function quoteAt(units: string[], at: number, language: string): boolean {
 /** Whether a comment, a string or a LemmaScript `//@` opens at `at`. */
 //@ pure
 function opensAt(units: string[], at: number, language: string): boolean {
+  //@ ensures \result === opensAt(units, at, language)
   return specLineAt(units, at, language) || lineCommentAt(units, at, language) || blockOpenAt(units, at, language)
     || tripleAt(units, at, language) || quoteAt(units, at, language);
 }
@@ -147,11 +161,29 @@ function lineEnd(units: string[], at: Offset): Offset {
 }
 
 /**
+ * A rule: where a block comment ends when `scan` is inside it at nesting `depth`: just past the close that brings it to
+ * depth 0, or at the end when none does. A comment nests only where `language`'s comments do.
+ */
+//@ pure
+function blockRule(units: string[], language: string, scan: number, depth: number): number {
+  //@ ensures \result === blockRule(units, language, scan, depth)
+  //@ type scan nat
+  //@ type depth nat
+  //@ decreases units.length - scan
+  return scan >= units.length ? scan
+    : depth === 0 ? scan
+    : nests(language) && blockOpenAt(units, scan, language) ? blockRule(units, language, scan + 2, depth + 1)
+    : blockCloseAt(units, scan, language) ? blockRule(units, language, scan + 2, depth - 1)
+    : blockRule(units, language, scan + 1, depth);
+}
+
+/**
  * The offset just past the block comment that opens at `at`: past the close that brings it back to depth 0 where comments
  * nest, past its first close where they don't, or the end when it isn't closed.
  */
 function blockEnd(units: string[], at: Offset, language: string): Offset {
   //@ requires blockOpenAt(units, at, language)
+  //@ ensures \result === blockRule(units, language, at + 2, 1)
   //@ ensures at + 2 <= \result && \result <= units.length
   //@ ensures \result < units.length ==> blockCloseAt(units, \result - 2, language)
   //@ ensures !nests(language) ==> forall(p: nat, at + 2 <= p && p + 2 < \result ==> !blockCloseAt(units, p, language))
@@ -159,6 +191,7 @@ function blockEnd(units: string[], at: Offset, language: string): Offset {
   let scan: Offset = at + 2;
   while (scan < units.length && depth > 0) {
     //@ invariant at + 2 <= scan && scan <= units.length
+    //@ invariant blockRule(units, language, scan, depth) === blockRule(units, language, at + 2, 1)
     //@ invariant depth === 0 ==> blockCloseAt(units, scan - 2, language)
     //@ invariant !nests(language) ==> depth === 1 || depth === 0
     //@ invariant !nests(language) && depth === 1 ==> forall(p: nat, at + 2 <= p && p < scan ==> !blockCloseAt(units, p, language))
@@ -181,7 +214,7 @@ function blockEnd(units: string[], at: Offset, language: string): Offset {
 function tripleEnd(units: string[], at: Offset): Offset {
   //@ requires at + 3 <= units.length
   //@ ensures at + 3 <= \result && \result <= units.length
-  //@ ensures \result < units.length ==> units[\result - 3] === units[at] && units[\result - 2] === units[at] && units[\result - 1] === units[at]
+  //@ ensures \result < units.length ==> at + 6 <= \result && units[\result - 3] === units[at] && units[\result - 2] === units[at] && units[\result - 1] === units[at]
   //@ ensures forall(p: nat, at + 3 <= p && p + 3 < \result ==> !(units[p] === units[at] && units[p + 1] === units[at] && units[p + 2] === units[at]))
   let scan: Offset = at + 3;
   while (scan + 2 < units.length && !(units[scan] === units[at] && units[scan + 1] === units[at] && units[scan + 2] === units[at])) {
@@ -196,6 +229,7 @@ function tripleEnd(units: string[], at: Offset): Offset {
 /** How many backslashes come just before `at`, no further back than `from`: a unit is escaped when the count is odd. */
 //@ pure
 function backslashesBefore(units: string[], from: number, at: number): number {
+  //@ ensures \result === backslashesBefore(units, from, at)
   //@ type from nat
   //@ type at nat
   //@ decreases at - from
@@ -208,6 +242,7 @@ function backslashesBefore(units: string[], from: number, at: number): number {
  */
 //@ pure
 function stopsAt(units: string[], open: Offset, at: Offset): boolean {
+  //@ ensures \result === stopsAt(units, open, at)
   return open < units.length && at < units.length
     && (units[at] === units[open] || (units[open] !== "`" && units[at] === "\n"));
 }
@@ -235,6 +270,7 @@ function quoteEnd(units: string[], at: Offset): Offset {
 /** Whether a unit is JavaScript white space, as a regex's `\s` reads it. */
 //@ pure
 function spaceAt(units: string[], at: number): boolean {
+  //@ ensures \result === spaceAt(units, at)
   return unitIs(units, at, "\t") || unitIs(units, at, "\n") || unitIs(units, at, "\u000b") || unitIs(units, at, "\f") || unitIs(units, at, "\r")
     || unitIs(units, at, " ") || unitIs(units, at, "\u00a0") || unitIs(units, at, "\u1680") || unitIs(units, at, "\u2000")
     || unitIs(units, at, "\u2001") || unitIs(units, at, "\u2002") || unitIs(units, at, "\u2003") || unitIs(units, at, "\u2004")
@@ -243,72 +279,85 @@ function spaceAt(units: string[], at: number): boolean {
     || unitIs(units, at, "\u202f") || unitIs(units, at, "\u205f") || unitIs(units, at, "\u3000") || unitIs(units, at, "\ufeff");
 }
 
-/** Whether a `[` or a `,`, then only white space, comes just before `start`, no further back than `low`. */
-function bracketBefore(units: string[], start: Offset, low: Offset): boolean {
-  //@ ensures \result ==> exists(p: nat, low <= p && p < start && (units[p] === "[" || units[p] === ",") && forall(q: nat, p < q && q < start ==> spaceAt(units, q)))
-  let p: Offset = start;
-  let more = p > low && spaceAt(units, p - 1);
-  while (more) {
-    //@ invariant p <= start
-    //@ invariant more ==> p > low && spaceAt(units, p - 1)
-    //@ invariant forall(q: nat, p <= q && q < start ==> spaceAt(units, q))
-    //@ decreases p
-    p = p - 1;
-    more = p > low && spaceAt(units, p - 1);
-  }
-  return p > low && (unitIs(units, p - 1, "[") || unitIs(units, p - 1, ","));
+/** Whether a `[` or a `,` comes just before `start`, with only white space after it, no further back than `low`. */
+//@ pure
+function bracketBefore(units: string[], low: number, start: number): boolean {
+  //@ ensures \result === bracketBefore(units, low, start)
+  //@ type low nat
+  //@ type start nat
+  //@ decreases start
+  return start > low ? (spaceAt(units, start - 1) ? bracketBefore(units, low, start - 1)
+    : unitIs(units, start - 1, "[") || unitIs(units, start - 1, ",")) : false;
 }
 
 /** Whether `name` ends just before `end`, no further back than `low`, with a `[` or a `,` before it. */
-function namedBefore(units: string[], end: Offset, low: Offset, name: string): boolean {
-  return end >= low + name.length && units.slice(end - name.length, end).join("") === name && bracketBefore(units, end - name.length, low);
+//@ pure
+function namedBefore(units: string[], low: number, end: number, name: string): boolean {
+  //@ ensures \result === namedBefore(units, low, end, name)
+  //@ type low nat
+  //@ type end nat
+  return end >= low + name.length && units.slice(end - name.length, end).join("") === name
+    && bracketBefore(units, low, end - name.length);
+}
+
+/** Whether a spec attribute's name, `Requires`, `Ensures`, `Invariant`, `LoopInvariant` or `Decreases`, ends just before `end`. */
+//@ pure
+function attributeNamedBefore(units: string[], low: number, end: number): boolean {
+  //@ ensures \result === attributeNamedBefore(units, low, end)
+  //@ type low nat
+  //@ type end nat
+  return namedBefore(units, low, end, "Requires") || namedBefore(units, low, end, "Ensures")
+    || namedBefore(units, low, end, "Invariant") || namedBefore(units, low, end, "LoopInvariant")
+    || namedBefore(units, low, end, "Decreases");
+}
+
+/** Whether a spec attribute's `(` comes just before `end`, with only white space after it, no further back than `low`. */
+//@ pure
+function attributeOpenBefore(units: string[], low: number, end: number): boolean {
+  //@ ensures \result === attributeOpenBefore(units, low, end)
+  //@ type low nat
+  //@ type end nat
+  //@ decreases end
+  return end > low ? (spaceAt(units, end - 1) ? attributeOpenBefore(units, low, end - 1)
+    : unitIs(units, end - 1, "(") && attributeNamedBefore(units, low, end - 1)) : false;
 }
 
 /**
  * Whether the `"` at `at` opens a pal-csharp spec attribute's string, as in `[Requires("x > 0")]`: within the 60 units
  * before it, a `[` or a `,`, a spec attribute's name, a `(` and then only white space.
  */
-function specAttributeBefore(units: string[], at: Offset): boolean {
-  //@ requires at <= units.length
-  //@ ensures \result ==> exists(p: nat, p < at && units[p] === "(" && forall(q: nat, p < q && q < at ==> spaceAt(units, q)))
-  const low: Offset = at >= 60 ? at - 60 : 0;
-  let end: Offset = at;
-  let more = end > low && spaceAt(units, end - 1);
-  while (more) {
-    //@ invariant end <= at
-    //@ invariant more ==> end > low && spaceAt(units, end - 1)
-    //@ invariant forall(q: nat, end <= q && q < at ==> spaceAt(units, q))
-    //@ decreases end
-    end = end - 1;
-    more = end > low && spaceAt(units, end - 1);
-  }
-  if (end <= low || !unitIs(units, end - 1, "(")) return false;
-  return namedBefore(units, end - 1, low, "Requires") || namedBefore(units, end - 1, low, "Ensures")
-    || namedBefore(units, end - 1, low, "Invariant") || namedBefore(units, end - 1, low, "LoopInvariant")
-    || namedBefore(units, end - 1, low, "Decreases");
+//@ pure
+function specAttributeBefore(units: string[], at: number): boolean {
+  //@ ensures \result === specAttributeBefore(units, at)
+  //@ type at nat
+  return at >= 60 ? attributeOpenBefore(units, at - 60, at) : attributeOpenBefore(units, 0, at);
 }
 
 /**
  * The comments and strings of `units`, a file's text as UTF-16 code units, in `language`, read left to right: each
  * comment or string runs from its opener to its closer, or to the end when it isn't closed. A spec written in the code's
  * own file stays code: a LemmaScript `//@` line hides only its `//@`, and a pal-csharp spec attribute's string only its
- * quotes.
+ * quotes, or its opening quote and the line break that ends it when it isn't closed on its line. A spec span starts at
+ * one of those markers, where the scanner hid it.
  */
 export function maskSpans(units: string[], language: string): MaskSpans {
+  // Each comment and string is hidden from its opener through its close, or to the end, and no opener is left in code; a //@ line or a C# spec string hides only its markers
   //@ ensures \result.hiddenStarts.length === \result.hiddenEnds.length && \result.specStarts.length === \result.specEnds.length
   //@ ensures forall(k: nat, k < \result.hiddenStarts.length ==> 0 <= \result.hiddenStarts[k] && \result.hiddenStarts[k] < \result.hiddenEnds[k] && \result.hiddenEnds[k] <= units.length)
   //@ ensures forall(k: nat, k + 1 < \result.hiddenStarts.length ==> \result.hiddenEnds[k] <= \result.hiddenStarts[k + 1])
   //@ ensures forall(p: nat, p < units.length && forall(k: nat, k < \result.hiddenStarts.length ==> p < \result.hiddenStarts[k] || \result.hiddenEnds[k] <= p) ==> !opensAt(units, p, language))
-  //@ ensures forall(k: nat, k < \result.hiddenStarts.length ==> opensAt(units, \result.hiddenStarts[k], language) || (language === "csharp" && unitIs(units, \result.hiddenStarts[k], "\"") && \result.hiddenEnds[k] === \result.hiddenStarts[k] + 1))
+  //@ ensures forall(k: nat, k < \result.hiddenStarts.length ==> opensAt(units, \result.hiddenStarts[k], language) || exists(j: nat, j < \result.specStarts.length && \result.specStarts[j] < \result.hiddenStarts[k] && \result.specEnds[j] === \result.hiddenStarts[k] + 1))
   //@ ensures forall(k: nat, k < \result.hiddenStarts.length && specLineAt(units, \result.hiddenStarts[k], language) ==> \result.hiddenEnds[k] === \result.hiddenStarts[k] + 3)
-  //@ ensures forall(k: nat, k < \result.hiddenStarts.length && !specLineAt(units, \result.hiddenStarts[k], language) && lineCommentAt(units, \result.hiddenStarts[k], language) ==> (\result.hiddenEnds[k] === units.length || units[\result.hiddenEnds[k]] === "\n") && forall(p: nat, \result.hiddenStarts[k] <= p && p < \result.hiddenEnds[k] ==> units[p] !== "\n"))
-  //@ ensures forall(k: nat, k < \result.hiddenStarts.length && !specLineAt(units, \result.hiddenStarts[k], language) && !lineCommentAt(units, \result.hiddenStarts[k], language) && blockOpenAt(units, \result.hiddenStarts[k], language) ==> \result.hiddenStarts[k] + 2 <= \result.hiddenEnds[k] && (\result.hiddenEnds[k] < units.length ==> blockCloseAt(units, \result.hiddenEnds[k] - 2, language)) && (!nests(language) ==> forall(p: nat, \result.hiddenStarts[k] + 2 <= p && p + 2 < \result.hiddenEnds[k] ==> !blockCloseAt(units, p, language))))
-  //@ ensures forall(k: nat, k < \result.hiddenStarts.length && !specLineAt(units, \result.hiddenStarts[k], language) && !lineCommentAt(units, \result.hiddenStarts[k], language) && !blockOpenAt(units, \result.hiddenStarts[k], language) && tripleAt(units, \result.hiddenStarts[k], language) ==> \result.hiddenStarts[k] + 3 <= \result.hiddenEnds[k] && (\result.hiddenEnds[k] < units.length ==> units[\result.hiddenEnds[k] - 1] === units[\result.hiddenStarts[k]] && units[\result.hiddenEnds[k] - 2] === units[\result.hiddenStarts[k]] && units[\result.hiddenEnds[k] - 3] === units[\result.hiddenStarts[k]]))
-  //@ ensures forall(k: nat, forall(s: nat, forall(e: nat, k < \result.hiddenStarts.length && s === \result.hiddenStarts[k] && e === \result.hiddenEnds[k] && !specLineAt(units, s, language) && !lineCommentAt(units, s, language) && !blockOpenAt(units, s, language) && !tripleAt(units, s, language) ==> forall(q: nat, s < q && q + 1 < e && backslashesBefore(units, s + 1, q) % 2 === 0 ==> !stopsAt(units, s, q)) && (e < units.length ==> (s + 1 < e && stopsAt(units, s, e - 1) && backslashesBefore(units, s + 1, e - 1) % 2 === 0) || (language === "csharp" && unitIs(units, s, "\"") && e === s + 1)))))
-  //@ ensures forall(k: nat, k < \result.specStarts.length ==> 0 <= \result.specStarts[k] && \result.specStarts[k] < \result.specEnds[k] && \result.specEnds[k] <= units.length && (specLineAt(units, \result.specStarts[k], language) || (language === "csharp" && unitIs(units, \result.specStarts[k], "\""))))
+  //@ ensures forall(k: nat, forall(s: nat, forall(e: nat, k < \result.hiddenStarts.length && s === \result.hiddenStarts[k] && e === \result.hiddenEnds[k] && !specLineAt(units, s, language) && lineCommentAt(units, s, language) ==> (e === units.length || units[e] === "\n") && forall(p: nat, s <= p && p < e ==> units[p] !== "\n"))))
+  //@ ensures forall(k: nat, forall(s: nat, forall(e: nat, k < \result.hiddenStarts.length && s === \result.hiddenStarts[k] && e === \result.hiddenEnds[k] && !specLineAt(units, s, language) && !lineCommentAt(units, s, language) && blockOpenAt(units, s, language) ==> e === blockRule(units, language, s + 2, 1) && s + 2 <= e && (e < units.length ==> blockCloseAt(units, e - 2, language)) && (!nests(language) ==> forall(p: nat, s + 2 <= p && p + 2 < e ==> !blockCloseAt(units, p, language))))))
+  //@ ensures forall(k: nat, forall(s: nat, forall(e: nat, k < \result.hiddenStarts.length && s === \result.hiddenStarts[k] && e === \result.hiddenEnds[k] && !specLineAt(units, s, language) && !lineCommentAt(units, s, language) && !blockOpenAt(units, s, language) && tripleAt(units, s, language) ==> s + 3 <= e && (e < units.length ==> s + 6 <= e && units[e - 3] === units[s] && units[e - 2] === units[s] && units[e - 1] === units[s]) && forall(p: nat, s + 3 <= p && p + 3 < e ==> !(units[p] === units[s] && units[p + 1] === units[s] && units[p + 2] === units[s])))))
+  //@ ensures forall(k: nat, forall(s: nat, forall(e: nat, k < \result.hiddenStarts.length && s === \result.hiddenStarts[k] && e === \result.hiddenEnds[k] && !specLineAt(units, s, language) && !lineCommentAt(units, s, language) && !blockOpenAt(units, s, language) && !tripleAt(units, s, language) && quoteAt(units, s, language) && !exists(j: nat, j < \result.specStarts.length && \result.specStarts[j] < s && \result.specEnds[j] === s + 1) && language === "csharp" && unitIs(units, s, "\"") && specAttributeBefore(units, s) ==> e === s + 1 && exists(j: nat, j < \result.specStarts.length && \result.specStarts[j] === s))))
+  //@ ensures forall(k: nat, forall(s: nat, forall(e: nat, k < \result.hiddenStarts.length && s === \result.hiddenStarts[k] && e === \result.hiddenEnds[k] && !specLineAt(units, s, language) && !lineCommentAt(units, s, language) && !blockOpenAt(units, s, language) && !tripleAt(units, s, language) && quoteAt(units, s, language) && !exists(j: nat, j < \result.specStarts.length && \result.specStarts[j] < s && \result.specEnds[j] === s + 1) && !(language === "csharp" && unitIs(units, s, "\"") && specAttributeBefore(units, s)) ==> forall(q: nat, s < q && q + 1 < e && backslashesBefore(units, s + 1, q) % 2 === 0 ==> !stopsAt(units, s, q)) && (e < units.length ==> s + 1 < e && stopsAt(units, s, e - 1) && backslashesBefore(units, s + 1, e - 1) % 2 === 0))))
+  //@ ensures forall(k: nat, k < \result.specStarts.length ==> 0 <= \result.specStarts[k] && \result.specStarts[k] < \result.specEnds[k] && \result.specEnds[k] <= units.length && exists(j: nat, j < \result.hiddenStarts.length && \result.hiddenStarts[j] === \result.specStarts[k]))
+  //@ ensures forall(k: nat, forall(s: nat, k < \result.specStarts.length && s === \result.specStarts[k] ==> specLineAt(units, s, language) || (language === "csharp" && unitIs(units, s, "\"") && specAttributeBefore(units, s))))
   //@ ensures forall(k: nat, k + 1 < \result.specStarts.length ==> \result.specStarts[k] < \result.specStarts[k + 1])
   //@ ensures forall(k: nat, k < \result.hiddenStarts.length && specLineAt(units, \result.hiddenStarts[k], language) ==> exists(j: nat, j < \result.specStarts.length && \result.specStarts[j] === \result.hiddenStarts[k]))
-  //@ ensures forall(k: nat, k < \result.specStarts.length && specLineAt(units, \result.specStarts[k], language) ==> (\result.specEnds[k] === units.length || units[\result.specEnds[k]] === "\n") && forall(p: nat, \result.specStarts[k] <= p && p < \result.specEnds[k] ==> units[p] !== "\n"))
+  //@ ensures forall(k: nat, forall(s: nat, forall(e: nat, k < \result.specStarts.length && s === \result.specStarts[k] && e === \result.specEnds[k] && specLineAt(units, s, language) ==> (e === units.length || units[e] === "\n") && forall(p: nat, s <= p && p < e ==> units[p] !== "\n"))))
   //@ ensures forall(k: nat, forall(s: nat, forall(e: nat, k < \result.specStarts.length && s === \result.specStarts[k] && e === \result.specEnds[k] && !specLineAt(units, s, language) ==> forall(q: nat, s < q && q + 1 < e && backslashesBefore(units, s + 1, q) % 2 === 0 ==> !stopsAt(units, s, q)) && (e < units.length ==> s + 1 < e && stopsAt(units, s, e - 1) && backslashesBefore(units, s + 1, e - 1) % 2 === 0))))
   const hiddenStarts: number[] = [];
   const hiddenEnds: number[] = [];
@@ -317,6 +366,26 @@ export function maskSpans(units: string[], language: string): MaskSpans {
   let at: Offset = 0;
   let specStringEnd = 0 - 1;
   while (at < units.length) {
+    //@ invariant at <= units.length
+    //@ invariant hiddenStarts.length === hiddenEnds.length && specStarts.length === specEnds.length
+    //@ invariant forall(k: nat, k < hiddenStarts.length ==> 0 <= hiddenStarts[k] && hiddenStarts[k] < hiddenEnds[k] && hiddenEnds[k] <= at)
+    //@ invariant forall(k: nat, k + 1 < hiddenStarts.length ==> hiddenEnds[k] <= hiddenStarts[k + 1])
+    //@ invariant forall(p: nat, p < at && forall(k: nat, k < hiddenStarts.length ==> p < hiddenStarts[k] || hiddenEnds[k] <= p) ==> !opensAt(units, p, language))
+    //@ invariant forall(k: nat, k < hiddenStarts.length ==> opensAt(units, hiddenStarts[k], language) || exists(j: nat, j < specStarts.length && specStarts[j] < hiddenStarts[k] && specEnds[j] === hiddenStarts[k] + 1))
+    //@ invariant forall(k: nat, k < hiddenStarts.length && specLineAt(units, hiddenStarts[k], language) ==> hiddenEnds[k] === hiddenStarts[k] + 3)
+    //@ invariant forall(k: nat, forall(s: nat, forall(e: nat, k < hiddenStarts.length && s === hiddenStarts[k] && e === hiddenEnds[k] && !specLineAt(units, s, language) && lineCommentAt(units, s, language) ==> (e === units.length || units[e] === "\n") && forall(p: nat, s <= p && p < e ==> units[p] !== "\n"))))
+    //@ invariant forall(k: nat, forall(s: nat, forall(e: nat, k < hiddenStarts.length && s === hiddenStarts[k] && e === hiddenEnds[k] && !specLineAt(units, s, language) && !lineCommentAt(units, s, language) && blockOpenAt(units, s, language) ==> e === blockRule(units, language, s + 2, 1) && s + 2 <= e && (e < units.length ==> blockCloseAt(units, e - 2, language)) && (!nests(language) ==> forall(p: nat, s + 2 <= p && p + 2 < e ==> !blockCloseAt(units, p, language))))))
+    //@ invariant forall(k: nat, forall(s: nat, forall(e: nat, k < hiddenStarts.length && s === hiddenStarts[k] && e === hiddenEnds[k] && !specLineAt(units, s, language) && !lineCommentAt(units, s, language) && !blockOpenAt(units, s, language) && tripleAt(units, s, language) ==> s + 3 <= e && (e < units.length ==> s + 6 <= e && units[e - 3] === units[s] && units[e - 2] === units[s] && units[e - 1] === units[s]) && forall(p: nat, s + 3 <= p && p + 3 < e ==> !(units[p] === units[s] && units[p + 1] === units[s] && units[p + 2] === units[s])))))
+    //@ invariant forall(k: nat, forall(s: nat, forall(e: nat, k < hiddenStarts.length && s === hiddenStarts[k] && e === hiddenEnds[k] && !specLineAt(units, s, language) && !lineCommentAt(units, s, language) && !blockOpenAt(units, s, language) && !tripleAt(units, s, language) && quoteAt(units, s, language) && !exists(j: nat, j < specStarts.length && specStarts[j] < s && specEnds[j] === s + 1) && language === "csharp" && unitIs(units, s, "\"") && specAttributeBefore(units, s) ==> e === s + 1 && exists(j: nat, j < specStarts.length && specStarts[j] === s))))
+    //@ invariant forall(k: nat, forall(s: nat, forall(e: nat, k < hiddenStarts.length && s === hiddenStarts[k] && e === hiddenEnds[k] && !specLineAt(units, s, language) && !lineCommentAt(units, s, language) && !blockOpenAt(units, s, language) && !tripleAt(units, s, language) && quoteAt(units, s, language) && !exists(j: nat, j < specStarts.length && specStarts[j] < s && specEnds[j] === s + 1) && !(language === "csharp" && unitIs(units, s, "\"") && specAttributeBefore(units, s)) ==> forall(q: nat, s < q && q + 1 < e && backslashesBefore(units, s + 1, q) % 2 === 0 ==> !stopsAt(units, s, q)) && (e < units.length ==> s + 1 < e && stopsAt(units, s, e - 1) && backslashesBefore(units, s + 1, e - 1) % 2 === 0))))
+    //@ invariant forall(k: nat, k < specStarts.length ==> 0 <= specStarts[k] && specStarts[k] < at && specStarts[k] < specEnds[k] && specEnds[k] <= units.length && exists(j: nat, j < hiddenStarts.length && hiddenStarts[j] === specStarts[k]))
+    //@ invariant forall(k: nat, forall(s: nat, k < specStarts.length && s === specStarts[k] ==> specLineAt(units, s, language) || (language === "csharp" && unitIs(units, s, "\"") && specAttributeBefore(units, s))))
+    //@ invariant forall(k: nat, k + 1 < specStarts.length ==> specStarts[k] < specStarts[k + 1])
+    //@ invariant forall(k: nat, k < hiddenStarts.length && specLineAt(units, hiddenStarts[k], language) ==> exists(j: nat, j < specStarts.length && specStarts[j] === hiddenStarts[k]))
+    //@ invariant forall(k: nat, forall(s: nat, forall(e: nat, k < specStarts.length && s === specStarts[k] && e === specEnds[k] && specLineAt(units, s, language) ==> (e === units.length || units[e] === "\n") && forall(p: nat, s <= p && p < e ==> units[p] !== "\n"))))
+    //@ invariant forall(k: nat, forall(s: nat, forall(e: nat, k < specStarts.length && s === specStarts[k] && e === specEnds[k] && !specLineAt(units, s, language) ==> forall(q: nat, s < q && q + 1 < e && backslashesBefore(units, s + 1, q) % 2 === 0 ==> !stopsAt(units, s, q)) && (e < units.length ==> s + 1 < e && stopsAt(units, s, e - 1) && backslashesBefore(units, s + 1, e - 1) % 2 === 0))))
+    //@ invariant 0 <= specStringEnd ==> language === "csharp" && (specStringEnd < units.length ==> unitIs(units, specStringEnd, "\"") || unitIs(units, specStringEnd, "\n"))
+    //@ invariant 0 <= specStringEnd && specStringEnd < units.length ==> exists(j: nat, j < specStarts.length && specEnds[j] === specStringEnd + 1)
     //@ decreases units.length - at
     if (at === specStringEnd) {
       hiddenStarts.push(at);
@@ -386,11 +455,11 @@ export function spotSpecLineIsSpecToItsEnd(): number {
   return spans.specEnds[0]!;
 }
 
-// pdd_spot: in TypeScript, a `"` and a `/*` inside a single-quoted string are part of the one string.
-//@ ensures \result === 1
-export function spotSingleQuotedStringIsOneSpan(): number {
+// pdd_spot: in TypeScript, a single-quoted string runs past a `"` and a `/*` inside it to its own quote, so it ends at unit 5.
+//@ ensures \result === 5
+export function spotSingleQuotedStringRunsToItsQuote(): number {
   const spans = maskSpans(["'", "\"", "/", "*", "'", "x"], "typescript");
-  return spans.hiddenStarts.length;
+  return spans.hiddenEnds[0]!;
 }
 
 // pdd_spot: an escaped quote doesn't close a string: `"\""` is one string, four units long.
@@ -407,9 +476,30 @@ export function spotBlockCommentClosesAtItsFirstClose(): number {
   return spans.hiddenEnds[0]!;
 }
 
-// pdd_spot: a Python triple-quoted string runs to its closing triple, unit 7, past a `#` inside it.
-//@ ensures \result === 7
-export function spotTripleQuotedStringRunsToItsClose(): number {
-  const spans = maskSpans(["'", "'", "'", "#", "'", "'", "'", "#"], "python");
+// pdd_spot: a Lean block comment nests: `/-/--/-/` closes at the `-/` that matches its opener, unit 8, not the inner one.
+//@ ensures \result === 8
+export function spotNestedCommentClosesAtItsMatch(): number {
+  const spans = maskSpans(["/", "-", "/", "-", "-", "/", "-", "/", "x"], "lean");
   return spans.hiddenEnds[0]!;
+}
+
+// pdd_spot: a Python triple-quoted string closes at its first closing triple, unit 7, past a `#` inside it.
+//@ ensures \result === 7
+export function spotTripleQuotedStringClosesAtItsFirstTriple(): number {
+  const spans = maskSpans(["'", "'", "'", "#", "'", "'", "'", "#", "'", "'", "'"], "python");
+  return spans.hiddenEnds[0]!;
+}
+
+// pdd_spot: in C#, an ordinary string is no spec.
+//@ ensures \result === 0
+export function spotOrdinaryCSharpStringIsNoSpec(): number {
+  const spans = maskSpans(["\"", "x", "\""], "csharp");
+  return spans.specStarts.length;
+}
+
+// pdd_spot: in C#, the string of a spec attribute such as `[Requires("x")]` is one spec span.
+//@ ensures \result === 1
+export function spotAttributeStringIsSpec(): number {
+  const spans = maskSpans(["[", "R", "e", "q", "u", "i", "r", "e", "s", "(", "\"", "x", "\"", ")", "]"], "csharp");
+  return spans.specStarts.length;
 }

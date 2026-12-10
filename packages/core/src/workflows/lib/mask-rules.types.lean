@@ -56,6 +56,22 @@ def quoteAt (units : Array String) («at» : Int) (language : String) : Bool :=
 def opensAt (units : Array String) («at» : Int) (language : String) : Bool :=
   specLineAt units «at» language ∨ lineCommentAt units «at» language ∨ blockOpenAt units «at» language ∨ tripleAt units «at» language ∨ quoteAt units «at» language
 
+def blockRule (units : Array String) (language : String) (scan : Nat) (depth : Nat) : Int :=
+  if scan ≥ units.size then
+    scan
+  else
+    if depth = 0 then
+      scan
+    else
+      if nests language ∧ blockOpenAt units scan language then
+        blockRule units language (scan + 2) (depth + 1)
+      else
+        if blockCloseAt units scan language then
+          blockRule units language (scan + 2) (depth - 1)
+        else
+          blockRule units language (scan + 1) depth
+termination_by units.size - scan
+
 def backslashesBefore (units : Array String) («from» : Nat) («at» : Nat) : Int :=
   if «at» > «from» then
     if units[«at» - 1]! = "\\" then
@@ -71,5 +87,37 @@ def stopsAt (units : Array String) («open» : Offset) («at» : Offset) : Bool 
 
 def spaceAt (units : Array String) («at» : Int) : Bool :=
   unitIs units «at» "	" ∨ unitIs units «at» "\n" ∨ unitIs units «at» "" ∨ unitIs units «at» "" ∨ unitIs units «at» "" ∨ unitIs units «at» " " ∨ unitIs units «at» " " ∨ unitIs units «at» " " ∨ unitIs units «at» " " ∨ unitIs units «at» " " ∨ unitIs units «at» " " ∨ unitIs units «at» " " ∨ unitIs units «at» " " ∨ unitIs units «at» " " ∨ unitIs units «at» " " ∨ unitIs units «at» " " ∨ unitIs units «at» " " ∨ unitIs units «at» " " ∨ unitIs units «at» " " ∨ unitIs units «at» " " ∨ unitIs units «at» " " ∨ unitIs units «at» " " ∨ unitIs units «at» " " ∨ unitIs units «at» "　" ∨ unitIs units «at» "﻿"
+
+def bracketBefore (units : Array String) (low : Nat) (start : Nat) : Bool :=
+  if start > low then
+    if spaceAt units (start - 1) then
+      bracketBefore units low (start - 1)
+    else
+      unitIs units (start - 1) "[" ∨ unitIs units (start - 1) ","
+  else
+    false
+termination_by start
+
+def namedBefore (units : Array String) (low : Nat) («end» : Nat) (name : String) : Bool :=
+  «end» ≥ low + name.length ∧ (String.intercalate "" (units.extract («end» - name.length) «end»).toList) = name ∧ bracketBefore units low («end» - name.length)
+
+def attributeNamedBefore (units : Array String) (low : Nat) («end» : Nat) : Bool :=
+  namedBefore units low «end» "Requires" ∨ namedBefore units low «end» "Ensures" ∨ namedBefore units low «end» "Invariant" ∨ namedBefore units low «end» "LoopInvariant" ∨ namedBefore units low «end» "Decreases"
+
+def attributeOpenBefore (units : Array String) (low : Nat) («end» : Nat) : Bool :=
+  if «end» > low then
+    if spaceAt units («end» - 1) then
+      attributeOpenBefore units low («end» - 1)
+    else
+      unitIs units («end» - 1) "(" ∧ attributeNamedBefore units low («end» - 1)
+  else
+    false
+termination_by «end»
+
+def specAttributeBefore (units : Array String) («at» : Nat) : Bool :=
+  if «at» ≥ 60 then
+    attributeOpenBefore units («at» - 60) «at»
+  else
+    attributeOpenBefore units 0 «at»
 
 end Pure

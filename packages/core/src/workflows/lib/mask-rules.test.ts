@@ -2,13 +2,16 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  spotAttributeStringIsSpec,
   spotBlockCommentClosesAtItsFirstClose,
   spotEscapedQuoteStaysInTheString,
   spotLineCommentStopsAtLineEnd,
-  spotSingleQuotedStringIsOneSpan,
+  spotNestedCommentClosesAtItsMatch,
+  spotOrdinaryCSharpStringIsNoSpec,
+  spotSingleQuotedStringRunsToItsQuote,
   spotSpecLineHidesItsMarker,
   spotSpecLineIsSpecToItsEnd,
-  spotTripleQuotedStringRunsToItsClose,
+  spotTripleQuotedStringClosesAtItsFirstTriple,
 } from "./mask-rules.ts";
 
 // The spot functions sit in mask-rules.ts, beside the helpers maskSpans' contract names: lsc writes an imported
@@ -18,10 +21,13 @@ import {
 test("spotLineCommentStopsAtLineEnd", () => assert.equal(spotLineCommentStopsAtLineEnd(), 4));
 test("spotSpecLineHidesItsMarker", () => assert.equal(spotSpecLineHidesItsMarker(), 3));
 test("spotSpecLineIsSpecToItsEnd", () => assert.equal(spotSpecLineIsSpecToItsEnd(), 4));
-test("spotSingleQuotedStringIsOneSpan", () => assert.equal(spotSingleQuotedStringIsOneSpan(), 1));
+test("spotSingleQuotedStringRunsToItsQuote", () => assert.equal(spotSingleQuotedStringRunsToItsQuote(), 5));
 test("spotEscapedQuoteStaysInTheString", () => assert.equal(spotEscapedQuoteStaysInTheString(), 4));
 test("spotBlockCommentClosesAtItsFirstClose", () => assert.equal(spotBlockCommentClosesAtItsFirstClose(), 6));
-test("spotTripleQuotedStringRunsToItsClose", () => assert.equal(spotTripleQuotedStringRunsToItsClose(), 7));
+test("spotNestedCommentClosesAtItsMatch", () => assert.equal(spotNestedCommentClosesAtItsMatch(), 8));
+test("spotTripleQuotedStringClosesAtItsFirstTriple", () => assert.equal(spotTripleQuotedStringClosesAtItsFirstTriple(), 7));
+test("spotOrdinaryCSharpStringIsNoSpec", () => assert.equal(spotOrdinaryCSharpStringIsNoSpec(), 0));
+test("spotAttributeStringIsSpec", () => assert.equal(spotAttributeStringIsSpec(), 1));
 
 // pdd_refute: line_comment_runs_to_the_end
 //@ skip
@@ -44,11 +50,11 @@ export function refuteSpecLineSpecPastItsEnd(): number {
   return spotSpecLineIsSpecToItsEnd();
 }
 
-// pdd_refute: double_quote_opens_inside_single_quotes
+// pdd_refute: double_quote_closes_a_single_quoted_string
 //@ skip
 //@ ensures \result === 2
-export function refuteDoubleQuoteOpensInsideSingleQuotes(): number {
-  return spotSingleQuotedStringIsOneSpan();
+export function refuteDoubleQuoteClosesASingleQuotedString(): number {
+  return spotSingleQuotedStringRunsToItsQuote();
 }
 
 // pdd_refute: escaped_quote_closes_the_string
@@ -65,9 +71,30 @@ export function refuteCLikeBlockCommentsNest(): number {
   return spotBlockCommentClosesAtItsFirstClose();
 }
 
-// pdd_refute: hash_in_triple_quotes_opens_a_comment
+// pdd_refute: lean_comment_closes_at_the_inner_close
 //@ skip
-//@ ensures \result === 3
-export function refuteHashInTripleQuotesOpensAComment(): number {
-  return spotTripleQuotedStringRunsToItsClose();
+//@ ensures \result === 6
+export function refuteLeanCommentClosesAtTheInnerClose(): number {
+  return spotNestedCommentClosesAtItsMatch();
+}
+
+// pdd_refute: triple_quoted_string_runs_to_the_last_triple
+//@ skip
+//@ ensures \result === 11
+export function refuteTripleQuotedStringRunsToTheLastTriple(): number {
+  return spotTripleQuotedStringClosesAtItsFirstTriple();
+}
+
+// pdd_refute: ordinary_csharp_string_is_spec
+//@ skip
+//@ ensures \result === 1
+export function refuteOrdinaryCSharpStringIsSpec(): number {
+  return spotOrdinaryCSharpStringIsNoSpec();
+}
+
+// pdd_refute: attribute_string_is_no_spec
+//@ skip
+//@ ensures \result === 0
+export function refuteAttributeStringIsNoSpec(): number {
+  return spotAttributeStringIsSpec();
 }
