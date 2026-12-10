@@ -3,7 +3,6 @@
  * SPOT template, and the readers of F*'s output (`report.ts`). It
  * exports no backend: each Pulse backend pins its own F*.
  */
-import { maskSource } from "../trust-kit/sites.ts";
 import type { Unit } from "../types.ts";
 
 export { describeFStarOutput, escapeNames, escapeReport, fstarEnvironmentNotes, readFStarMessages, scanFStarSource, solverOverrides, tacticAdmit, type FStarMessage } from "./report.ts";
@@ -31,14 +30,3 @@ export const pulseSpotTemplate = (unit: Unit) => [
     "  (out = <the expected output>)",
     "}",
 ].join("\n");
-
-/**
- * `text` with its comments blanked to spaces, every newline and every other character where it was, as the trust gates
- * read `language` (`maskSource`). A C source is read as every C dialect gcc and clang lex, and a character counts as
- * comment only where all of them read it so; a C# source is read with its verbatim, interpolated and raw strings. So a
- * literal never hides code from a scan, a quote never runs past its line, and each line keeps its number.
- */
-export function withoutCComments(text: string, language: "c" | "csharp"): string {
-    return maskSource(text, language).uncommented;
-}
-

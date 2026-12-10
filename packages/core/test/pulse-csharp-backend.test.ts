@@ -233,6 +233,14 @@ test("the C# scan reads verbatim, interpolated and raw strings as C# does, so a 
     assert.deepEqual(scan(["/* one", " two */", "[Admit] void F() {}"]), [[3, "Admit"]]);
 });
 
+test("the C# scan ends a line at \\r\\n and at a lone \\r as at \\n, as the trust gates do, so a line comment ends with its line and each marker keeps its line and its text", () => {
+    for (const newline of ["\r\n", "\r"]) {
+        const markers = csharpMarkers(["// one", "#if PAL", "[Admit] void F() {}", "#endif"].join(newline));
+        assert.deepEqual(markers.map(marker => [marker.line, marker.text]), [[2, "#if PAL"], [2, "#if PAL"], [3, "[Admit] void F() {}"]], JSON.stringify(newline));
+        assert.ok(markers.some(marker => marker.line === 2 && marker.marker.startsWith("a preprocessor conditional")), JSON.stringify(newline));
+    }
+});
+
 test("pdd-kit tool pulse-csharp report prints palcs's diagnostics, F*'s messages and the markers in the C#", { skip: skipOnWindows }, async t => {
     const { project } = await fakes(t);
     const file = await csFile(project, "src/Inc.cs", "using PalLang;\npublic static class Counter\n{\n    [Admit]\n    [Ensures(\"Result == x + 7\")]\n    public static int Inc(int x) => x + 1;\n#if TRACE\n#endif\n}\n", {
