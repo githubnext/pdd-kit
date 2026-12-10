@@ -2397,7 +2397,7 @@ test("the shell lines before a command's first lsc run the pinned package in pdd
         try {
             const run = await runLsc(["version"], root, AbortSignal.timeout(60_000));
             assert.equal(run.ok, false);
-            assert.match(run.why ?? "", /^could not start: lemmascript 0\.6\.6 isn't installed as PDD Kit installs it in .*: its package-lock\.json isn't there/);
+            assert.match(run.why ?? "", new RegExp(`^could not start: lemmascript ${lscPin.version.replaceAll(".", "\\.")} isn't installed as PDD Kit installs it in .*: its package-lock\\.json isn't there`));
         } finally {
             if (saved === undefined) delete process.env.PDD_KIT_TOOLS_HOME;
             else process.env.PDD_KIT_TOOLS_HOME = saved;
