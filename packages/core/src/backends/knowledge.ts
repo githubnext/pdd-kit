@@ -1,4 +1,4 @@
-import { shellQuote as quote } from "../workflows/lib/processes.ts";
+import { shellQuote as quote } from "../shell-lines.ts";
 import { asUnit } from "./resolve.ts";
 import type { Ci, Command, ProofBackend } from "./types.ts";
 

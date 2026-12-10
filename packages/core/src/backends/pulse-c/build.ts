@@ -17,7 +17,7 @@ import { dirname, join, resolve } from "node:path";
 import { commandProgram, notOnPath, spawnProgram } from "../../program-launch.ts";
 import { coffSymbols, machOSymbols, objectFormat, posixSymbols, probePrefix, type ObjectSymbol } from "../../readers/nm.ts";
 import { palLlvmLinks, palLlvmMajor } from "./llvm.ts";
-import { shellQuote } from "../../workflows/lib/processes.ts";
+import { shellQuote } from "../../shell-lines.ts";
 
 /** The file PAL's command line is kept in, beside the modules PAL wrote: one argument a line, PAL's own path first, then every argument before `--outdir`. */
 export const palArgvFile = "pal.argv";
