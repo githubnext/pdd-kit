@@ -105,7 +105,7 @@ test("palcs's build runs PATH's absolute dotnet in the checkout itself, whatever
   // palcsInstall's own lines, with what needs the network or opam stood in for: git and make do nothing, and opam's
   // environment puts the checkout first on PATH, as a relative folder.
   const script = palcsInstall.argv[2]!.split("\n").map(line =>
-    /^git |^\[ -d "\$d\/\.git" \]|make -C "\$d"/.test(line) ? ":"
+    /^git |^\[ -d "\$d\/\.git" \]|make -C "\$d"|^fstar_built \|\|/.test(line) ? ":"
       : line.startsWith('eval "$(opam env') ? `PATH="${checkout}:$PATH"`
         : line.replace('"$dotnet" build Pal.slnx', '"$dotnet" --version > "$OLDPWD/../ran-in"; pwd >> "$OLDPWD/../ran-in"')).join("\n");
   const { spawn } = await import("node:child_process");
@@ -224,7 +224,7 @@ test("with a system dotnet that lacks the pinned SDK, setup installs it into the
   const checkout = join(project, ".pdd-kit", "vendor", "pal-csharp");
   await mkdir(join(checkout, ".git"), { recursive: true });
   const script = palcsInstall.argv[2]!.split("\n").map(line =>
-    /^git |^\[ -d "\$d\/\.git" \]|make -C "\$d"|^eval "\$\(opam env/.test(line) ? ":" : line).join("\n");
+    /^git |^\[ -d "\$d\/\.git" \]|make -C "\$d"|^fstar_built \|\||^eval "\$\(opam env/.test(line) ? ":" : line).join("\n");
   await writeFile(log, "");
   const { spawnSync } = await import("node:child_process");
   const built = spawnSync(posixSh, ["-c", script], { cwd: project, env, encoding: "utf8" });
@@ -255,7 +255,7 @@ test("a tools folder whose dotnet lacks the pinned SDK is passed over for PATH's
   const checkout = join(project, ".pdd-kit", "vendor", "pal-csharp");
   await mkdir(join(checkout, ".git"), { recursive: true });
   const script = palcsInstall.argv[2]!.split("\n").map(line =>
-    /^git |^\[ -d "\$d\/\.git" \]|make -C "\$d"|^eval "\$\(opam env/.test(line) ? ":" : line).join("\n");
+    /^git |^\[ -d "\$d\/\.git" \]|make -C "\$d"|^fstar_built \|\||^eval "\$\(opam env/.test(line) ? ":" : line).join("\n");
   await writeFile(log, "");
   const { spawnSync } = await import("node:child_process");
   const built = spawnSync(posixSh, ["-c", script], { cwd: project, env, encoding: "utf8" });
@@ -324,7 +324,7 @@ test("a tools folder's dotnet whose --list-sdks fails, or lists the pinned SDK o
   const checkout = join(project, ".pdd-kit", "vendor", "pal-csharp");
   await mkdir(join(checkout, ".git"), { recursive: true });
   const build = palcsInstall.argv[2]!.split("\n").map(line =>
-    /^git |^\[ -d "\$d\/\.git" \]|make -C "\$d"|^eval "\$\(opam env/.test(line) ? ":" : line).join("\n");
+    /^git |^\[ -d "\$d\/\.git" \]|make -C "\$d"|^fstar_built \|\||^eval "\$\(opam env/.test(line) ? ":" : line).join("\n");
   for (const [what, body] of [
     ["exits 1 after listing it", `echo "10.0.405 [${home}/sdk]"; exit 1`],
     ["lists it only under another DOTNET_ROOT", `[ "\${DOTNET_ROOT:-}" = "${home}" ] && { echo "10.0.404 [${home}/sdk]"; exit 0; }; echo "10.0.405 [${home}/sdk]"`],
@@ -478,9 +478,9 @@ test("with pal-csharp's F* at the pin already in the checkout's folder, as CI re
   const ocaml = spawnSync(posixSh, ["-c", ocamlInstall.argv[2]!], { cwd: project, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin` } });
   assert.equal(ocaml.status, 0, ocaml.stderr);
   assert.equal(existsSync(log), false, "OCaml's install does nothing, and opam never runs");
-  // palcsInstall's lines up to F*'s build, with pal-csharp's address and pin the local repository's.
+  // palcsInstall's lines up to F*'s build and its check, with pal-csharp's address and pin the local repository's.
   const lines = palcsInstall.argv[2]!.split("\n");
-  const script = lines.slice(0, lines.findIndex(line => line.includes('make -C "$d" tools')) + 1).join("\n")
+  const script = lines.slice(0, lines.findIndex(line => line.includes('make -C "$d" tools')) + 2).join("\n")
     .replaceAll("https://github.com/FStarLang/pal-csharp", origin).replaceAll(palcsPin.version, pin);
   const ran = spawnSync(posixSh, ["-c", script], { cwd: project, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
   assert.equal(ran.status, 0, ran.stderr);
@@ -488,4 +488,15 @@ test("with pal-csharp's F* at the pin already in the checkout's folder, as CI re
   assert.equal(await readFile(join(project, palcsCheckout, "tools", "fstar-source.txt"), "utf8"), "a pin\n");
   assert.equal(await readFile(join(fstar, "version.txt"), "utf8"), `${palcsFStar.commit}\n`, "around the F* the cache held");
   assert.deepEqual((await readFile(log, "utf8")).trim().split("\n"), ["make -C .pdd-kit/vendor/pal-csharp tools"], "make tools runs, and finds F* built; opam never runs");
+
+  // An F* that isn't the pinned build, newer than everything make compares it with, as a stale cache or an older
+  // install can leave: OCaml's install goes on, and palcsInstall removes the executable, so make runs install-fstar.sh;
+  // when make leaves no pinned build, as the stand-in doesn't, it stops before anything else is built.
+  await writeFile(join(fstar, "version.txt"), "an older build\n");
+  await rm(log);
+  const stale = spawnSync(posixSh, ["-c", script], { cwd: project, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
+  assert.equal(stale.status, 1, stale.stderr);
+  assert.match(stale.stderr, /pal-csharp's F\* in \.pdd-kit\/vendor\/pal-csharp\/tools\/fstar isn't the pinned build after make tools, so nothing more was installed/);
+  assert.equal(existsSync(join(fstar, "bin", "fstar.exe")), false, "the F* that isn't the pinned build is gone");
+  assert.deepEqual((await readFile(log, "utf8")).trim().split("\n"), ["opam env --switch pal-csharp --set-switch", "make -C .pdd-kit/vendor/pal-csharp tools"]);
 });

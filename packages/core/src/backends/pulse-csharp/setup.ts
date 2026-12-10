@@ -193,9 +193,11 @@ export const palcsInstall: Command = {
         `git -C "$d" fetch --quiet origin ${palcsPin.version}`,
         `git -C "$d" checkout --quiet --detach ${palcsPin.version}`,
         ...fstarBuiltLines,
-        // OCaml is needed only to build F*.
+        // OCaml is needed only to build F*. make decides by timestamps, so an F* that isn't the pinned build goes first: then
+        // make runs install-fstar.sh, which builds the pinned one.
         "if ! fstar_built; then",
         `eval "$(opam env --switch ${opamSwitch} --set-switch)"`,
+        'command -p rm -f "$d/tools/fstar/bin/fstar.exe"',
         "fi",
         // opam's environment rewrites PATH: keep only its absolute folders again before anything else runs.
         ...absolutePathLines,
@@ -207,6 +209,7 @@ export const palcsInstall: Command = {
         // F* team builds its release and nightly binaries (`make package ADMIT=1`): those libraries are trusted as F*
         // ships them. Every proof of the project's own, and of pal-csharp's Pulse library (`make lib`), is still checked.
         'FSTAR_OPAM_DEPS=1 OPAMCONFIRMLEVEL=unsafe-yes GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 ADMIT=1 make -C "$d" tools',
+        `fstar_built || { echo "pal-csharp's F* in $d/tools/fstar isn't the pinned build after make tools, so nothing more was installed" >&2; exit 1; }`,
         // palcs builds with the pinned SDK alone: its global.json in the checkout, read from there, by the pinned folder's
         // dotnet when it has that SDK.
         `printf '%s\\n' '${sdkGlobalJson.trim()}' > "$d/global.json"`,
