@@ -1,8 +1,7 @@
-import { spawn } from "node:child_process";
-
-import { childEnv, launchFile, notOnPath } from "../../program-launch.ts";
+import { commandProgram, notOnPath, spawnProgram } from "../../program-launch.ts";
 import { stopChildProcessGroup } from "../../process-group.ts";
-import { shQuote } from "../../shell-words.ts";
+
+export { shellQuote } from "../../shell-lines.ts";
 
 /** What one finished command did: its exit code (null when killed), its output, and whether its timeout killed it. */
 export type ProcessResult = {
@@ -28,8 +27,6 @@ export type ProcessOptions = {
   maxStdoutBytes?: number;
   /** At most this many characters of stderr are kept (the last part); the rest is dropped. Default 8,000. */
   maxStderrChars?: number;
-  /** On Windows, `command`'s arguments go to the program as they are, unquoted, for one such as cmd.exe that reads its own command line. */
-  verbatim?: boolean;
   /** Told the command's process id once it has started, for a caller that measures what it uses. */
   onSpawn?: (pid: number) => void;
   /** File descriptors of this process the command gets as well, as its descriptors 3, 4 and on. */
@@ -58,18 +55,15 @@ export function runProcess(command: readonly string[], options: ProcessOptions):
   options.signal.throwIfAborted();
   const [program, ...args] = command;
   if (!program) return Promise.resolve({ exit_code: null, stdout: "", stderr: "", timed_out: false, error: "empty command" });
-  const env = childEnv(options.env ?? process.env);
-  const file = launchFile(program, env);
+  const file = commandProgram(program, options.cwd, options.env ?? process.env);
   if (file === undefined) return Promise.resolve({ exit_code: null, stdout: "", stderr: "", timed_out: false, error: notOnPath(program) });
   return new Promise((resolve, reject) => {
-    const child = spawn(file, args, {
+    const child = spawnProgram(file, args, {
       cwd: options.cwd,
-      env,
+      env: options.env ?? process.env,
       stdio: ["pipe", "pipe", "pipe", ...options.inherit ?? []],
       detached: ownGroup,
       windowsHide: true,
-      shell: false,
-      windowsVerbatimArguments: options.verbatim ?? false,
     });
     // Its standard streams are pipes, the descriptors it is also given after them.
     const [stdin, stdoutStream, stderrStream] = [child.stdin!, child.stdout!, child.stderr!];
@@ -191,8 +185,3 @@ export function processFailure(result: ProcessResult, timeoutMs?: number): strin
 
 /** The last `length` characters of `text`, where a failing command says why. */
 export const tail = (text: string, length = 4_000) => text.length > length ? text.slice(-length) : text;
-
-const plainWord = /^[\w@%+=:,./-]+$/;
-
-/** `word` for a POSIX shell: as it is when every character is plain, otherwise quoted by the proved `shQuote`. */
-export const shellQuote = (word: string) => plainWord.test(word) ? word : shQuote(word);

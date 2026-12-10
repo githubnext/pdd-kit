@@ -4,10 +4,13 @@
  * above it (and, in C#, the attribute lines among them), and every TRUSTED comment sits on one. Where several sites
  * share one block of comments, as two attributes of one member do, the block holds one TRUSTED comment for each.
  * Nothing here parses a language: it reads which characters are comments, literals and code, enough to find comment
- * blocks and to keep a comment or a string from faking or hiding one. It imports only Node's own modules, since the
- * committed trust gate carries it.
+ * blocks and to keep a comment or a string from faking or hiding one. A C source is read as every C dialect gcc and
+ * clang lex alike (c-comments.ts). It imports only Node's own modules and pdd-kit modules that do, since the committed
+ * trust gate carries it.
  */
 import { shownPath } from "../../workflows/lib/repository-paths.ts";
+import { maskC } from "./c-comments.ts";
+import { anchorIndex, blockStart, commentOnlyLine, isTrustedText, quotedEnd, siteOrder, siteStanding, strayComments, strayInSource } from "./site-rules.ts";
 
 export type Language = "typescript" | "c" | "csharp";
 
@@ -16,23 +19,18 @@ export type LineComment = { line: number; text: string };
 
 /**
  * A source file as the gates read it: its lines, the same lines with comments and the contents of string and character
- * literals blanked (C's preprocessor lines blanked too), with only the comments blanked, its line comments, and the
- * lines that hold only attributes.
+ * literals blanked (C's preprocessor lines blanked too), with only the comments blanked, its line comments, the lines
+ * that hold only attributes, and whether each line (`inBlock[k]` for line k + 1) is one a block of comments holds: a
+ * comment-only line or an attribute line.
  */
-export type SourceText = { path: string; language: Language; lines: string[]; code: string[]; uncommented: string[]; comments: LineComment[]; attributeOnly: Set<number> };
+export type SourceText = { path: string; language: Language; lines: string[]; code: string[]; uncommented: string[]; comments: LineComment[]; attributeOnly: Set<number>; inBlock: boolean[] };
 
-/** Where a quoted literal that opens at `at` (on `quote`) ends, past its closing quote, a backslash escaping the next character. */
-function quotedEnd(text: string, at: number, quote: string): number {
-  let end = at + 1;
-  while (end < text.length && text[end] !== quote && !(quote !== "`" && text[end] === "\n")) end += text[end] === "\\" ? 2 : 1;
-  return Math.min(end + 1, text.length);
-}
-
-/** A C or C# character literal: one character or escape sequence between quotes. */
+/** A C# character literal: one character or escape sequence between quotes. */
 const charLiteral = /^'(?:\\(?:x[0-9A-Fa-f]{1,4}|u[0-9A-Fa-f]{4}|[0-7]{1,3}|[^\n])|[^\\'\n])'/;
 
 /** `text` with comments and literal contents blanked to spaces (newlines kept), the same with only the comments blanked, and its line comments. */
 export function maskSource(text: string, language: Language): { code: string; uncommented: string; comments: LineComment[] } {
+  if (language === "c") return maskC(text);
   const out = text.split("");
   const plain = text.split("");
   const comments: LineComment[] = [];
@@ -70,7 +68,7 @@ export function maskSource(text: string, language: Language): { code: string; un
       const close = text.indexOf("*/", at + 2);
       end = close < 0 ? text.length : close + 2;
       blank(at, end, true);
-    } else if (language !== "typescript" && startOfLine && char === "#") {
+    } else if (language === "csharp" && startOfLine && char === "#") {
       // A preprocessor line, with its backslash continuations: none of it is code the gates read.
       end = at;
       while (end < text.length && !(text[end] === "\n" && text[end - 1] !== "\\" && !(text[end - 1] === "\r" && text[end - 2] === "\\"))) end++;
@@ -91,8 +89,7 @@ export function maskSource(text: string, language: Language): { code: string; un
       end = quotedEnd(text, at, char);
       blank(at + 1, end - 1);
     } else if (char === "'" && charLiteral.test(text.slice(at, at + 16))) {
-      // In C and C#, a quote opens a literal only when one closes it a character or an escape later: in the Pulse text
-      // of an annotation, `x'` and `'a` are names.
+      // In C#, a quote opens a literal only when one closes it a character or an escape later.
       end = at + charLiteral.exec(text.slice(at, at + 16))![0].length;
       blank(at + 1, end - 1);
     } else {
@@ -160,25 +157,28 @@ function attributeOnlyLines(code: string): Set<number> {
 }
 
 export function readSourceText(path: string, text: string, language: Language): SourceText {
-  const normalized = text.replace(/\r\n/g, "\n");
-  const { code, uncommented, comments } = maskSource(normalized, language);
-  return { path, language, lines: normalized.split("\n"), code: code.split("\n"), uncommented: uncommented.split("\n"), comments, attributeOnly: language === "csharp" ? attributeOnlyLines(code) : new Set() };
+  // C, C# and TypeScript all end a line at \r\n and at a lone \r, as at \n, so the lines are the ones the tools count.
+  const normalize = (written: string) => written.replace(/\r\n?/g, "\n");
+  const normalized = normalize(text);
+  // C is masked as written, since clang reads \n\r after a backslash as one newline; the masks keep every \r and \n
+  // where the text has it, so they split into the same lines.
+  const masked = language === "c" ? maskSource(text, language) : maskSource(normalized, language);
+  const code = language === "c" ? normalize(masked.code) : masked.code;
+  const uncommented = language === "c" ? normalize(masked.uncommented) : masked.uncommented;
+  const comments = language === "c" ? masked.comments.map(comment => ({ line: comment.line, text: normalize(comment.text) })) : masked.comments;
+  const lines = normalized.split("\n");
+  const codeLines = code.split("\n");
+  const attributeOnly = language === "csharp" ? attributeOnlyLines(code) : new Set<number>();
+  const inBlock = lines.map((line, index) => commentOnlyLine(codeLines[index] ?? "", line) || attributeOnly.has(index + 1));
+  return { path, language, lines, code: codeLines, uncommented: uncommented.split("\n"), comments, attributeOnly, inBlock };
 }
 
-const trustedComment = /^\/\/\s*TRUSTED:\s*\S/;
-export const isTrusted = (comment: LineComment) => trustedComment.test(comment.text.trim());
-
-/** Whether line `line` of `source` holds a comment and no code. */
-const commentOnly = (source: SourceText, line: number) => (source.code[line - 1] ?? "").trim() === "" && (source.lines[line - 1] ?? "").trim() !== "";
+export const isTrusted = (comment: LineComment) => isTrustedText(comment.text);
 
 /** The first line of the comments (and, in C#, attribute lines) directly above `line`; a blank line or code ends them. `line` itself when there are none. */
 export function blockTop(source: SourceText, line: number): number {
-  let top = line;
-  for (let at = line - 1; at >= 1; at--) {
-    if (!commentOnly(source, at) && !source.attributeOnly.has(at)) break;
-    top = at;
-  }
-  return top;
+  if (line <= 1 || line > source.inBlock.length + 1) return line;
+  return blockStart(source.inBlock, line);
 }
 
 /** The TRUSTED comments of `source` from line `top` to line `line`, inclusive. */
@@ -216,7 +216,7 @@ export function matchTrusted(sites: readonly Site[], sources: readonly SourceTex
       continue;
     }
     const source = site.source;
-    const line = site.anchors.find(anchor => trustedBetween(source, blockTop(source, anchor), anchor).length) ?? site.anchors[0]!;
+    const line = site.anchors[anchorIndex(site.anchors.map(anchor => trustedBetween(source, blockTop(source, anchor), anchor).length))]!;
     const top = blockTop(source, line);
     const key = `${source.path}\0${top}`;
     const group = groups.get(key) ?? { source, top, bottom: line, sites: [] };
@@ -227,27 +227,28 @@ export function matchTrusted(sites: readonly Site[], sources: readonly SourceTex
   const claimed = new Set<LineComment>();
   for (const group of [...groups.values()].sort((a, b) => a.source.path.localeCompare(b.source.path) || a.top - b.top)) {
     const comments = trustedBetween(group.source, group.top, group.bottom);
-    group.sites.sort((a, b) => Number(a.optional) - Number(b.optional) || a.line - b.line);
+    group.sites.sort((a, b) => siteOrder(a.optional, a.line, b.optional, b.line));
     const required = group.sites.filter(site => !site.optional).length;
     for (const comment of comments.slice(0, group.sites.length)) claimed.add(comment);
     for (const [index, site] of group.sites.entries()) {
-      const comment = comments[index];
-      if (comment !== undefined) lines.push(`justified  ${site.label}  ${where(group.source, site.line, root)}  ${comment.text.trim()}`);
-      else if (!site.optional) {
+      const standing = siteStanding(index, site.optional, comments.length);
+      if (standing === "justified") lines.push(`justified  ${site.label}  ${where(group.source, site.line, root)}  ${comments[index]!.text.trim()}`);
+      else if (standing === "MISSING") {
         problems++;
         lines.push(`MISSING    ${site.label}  ${where(group.source, site.line, root)}  (${comments.length ? `${required} assumptions share the comments above it and only ${comments.length} TRUSTED comment(s) sit there: each needs its own` : "no \"// TRUSTED: <why>\" in the comments directly above it"})`);
       }
     }
-    for (const extra of comments.slice(group.sites.length)) {
+    for (const extra of comments.slice(comments.length - strayComments(group.sites.length, comments.length))) {
       problems++;
       claimed.add(extra);
       lines.push(`STRAY      ${where(group.source, extra.line, root)}  "${extra.text.trim()}" is one TRUSTED comment more than the ${group.sites.length} assumption(s) it sits above`);
     }
   }
   for (const source of sources) {
-    if (!owned(source.path)) continue;
+    const mine = owned(source.path);
+    if (!mine) continue;
     for (const comment of source.comments) {
-      if (!isTrusted(comment) || claimed.has(comment)) continue;
+      if (!strayInSource(mine, isTrusted(comment), claimed.has(comment))) continue;
       problems++;
       lines.push(`STRAY      ${where(source, comment.line, root)}  "${comment.text.trim()}" sits on nothing the tool takes on trust`);
     }
