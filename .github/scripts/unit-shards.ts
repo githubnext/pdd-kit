@@ -54,6 +54,7 @@ export function gateTargets(ts: Ts, repository: Repository, top: string = proces
     }
     const found: string[] = [];
     const missed: string[] = [];
+    if (computedLoads(ts, at, repository.read(file)) > 0) missed.push("a module named at run time");
     for (const specifier of moduleSpecifiers(ts, at, repository.read(file))) {
       const resolved = ts.resolveModuleName(specifier, at, chosen, host).resolvedModule?.resolvedFileName;
       const path = resolved === undefined ? workspaceFile(specifier) : inRepository(resolved);
@@ -64,6 +65,24 @@ export function gateTargets(ts: Ts, repository: Repository, top: string = proces
     return found;
   };
   return Object.assign(targets, { unresolved: (file: string) => { if (!unresolved.has(file)) targets(file); return unresolved.get(file)!; } });
+}
+
+/** How many `import(…)` and `require(…)` calls in a file name their module by anything but a literal. */
+function computedLoads(ts: Ts, file: string, text: string): number {
+  const tree = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  const kind = ts.SyntaxKind;
+  let count = 0;
+  const visit = (node: { kind: number; [key: string]: unknown }) => {
+    if (node.kind === kind.CallExpression) {
+      const callee = node.expression as { kind: number; text?: string };
+      const first = (node.arguments as { kind: number }[] | undefined)?.[0];
+      const loads = callee.kind === kind.ImportKeyword || (callee.kind === kind.Identifier && callee.text === "require");
+      if (loads && first !== undefined && first.kind !== kind.StringLiteral && first.kind !== kind.NoSubstitutionTemplateLiteral) count++;
+    }
+    ts.forEachChild(node as never, visit as never);
+  };
+  visit(tree as never);
+  return count;
 }
 
 /** Each tracked TypeScript or JavaScript file's import targets. */
@@ -107,20 +126,9 @@ export function runnerParts(groups: readonly (readonly string[])[], total: numbe
 }
 
 /** Each tracked `.def.lean`'s unit: the TypeScript file beside it, or with none, the `.def.lean` itself. */
-function unitOf(tracked: ReadonlySet<string>, file: string, modules: ReadonlyMap<string, string> = new Map()): string {
-  const stem = file.slice(0, -".def.lean".length);
-  return tracked.has(`${stem}.ts`) ? `${stem}.ts` : modules.get(stem) ?? file;
-}
-
-/** The TypeScript file that names each generated stem with its `//@ lean-module`, as lsc names the files it writes. */
-function leanModules(repository: Repository): Map<string, string> {
-  const modules = new Map<string, string>();
-  for (const file of repository.files) {
-    if (!/\.[cm]?ts$/.test(file)) continue;
-    const module = /^\s*\/\/@ lean-module ([A-Za-z0-9_.-]+)/m.exec(repository.read(file))?.[1];
-    if (module !== undefined) modules.set(`${file.slice(0, file.lastIndexOf("/") + 1)}${module}`, file);
-  }
-  return modules;
+function unitOf(tracked: ReadonlySet<string>, file: string): string {
+  const source = `${file.slice(0, -".def.lean".length)}.ts`;
+  return tracked.has(source) ? source : file;
 }
 
 /**
@@ -134,13 +142,12 @@ function leanModules(repository: Repository): Map<string, string> {
 export function runnerUnits(repository: Repository, shard: number, total: number, targets: Targets, changed?: readonly Change[], checkers: readonly string[] = []): { generated: string[]; mine: Set<string>; why: string } {
   const tracked = new Set(repository.files);
   const generated = repository.files.filter(file => file.endsWith(".def.lean"));
-  const modules = leanModules(repository);
-  const units = generated.map(file => unitOf(tracked, file, modules));
+  const units = generated.map(file => unitOf(tracked, file));
   let groups = unitGroups(repository, units, targets);
   let why = "every unit";
   if (changed !== undefined) {
     const orphan = units.find(unit => unit.endsWith(".def.lean"));
-    const everything = provesEverything(changed) ?? checkerChange(repository, targets, changed, checkers) ?? (orphan === undefined ? undefined : `${orphan} names no TypeScript file the change could be read against`);
+    const everything = provesEverything(changed) ?? checkerChange(repository, targets, changed, checkers) ?? (orphan === undefined ? undefined : `${orphan} has no TypeScript file beside it, which the steps below check its source by, so the change can't be read against it`);
     if (everything !== undefined) why = `every unit: ${everything}`;
     else {
       const touched = touchedUnits(repository, units, changed.map(change => change.path), targets);
@@ -152,7 +159,7 @@ export function runnerUnits(repository: Repository, shard: number, total: number
     }
   }
   const part = new Set(runnerParts(groups, total)[shard - 1]);
-  return { generated, mine: new Set(generated.filter(file => part.has(unitOf(tracked, file, modules)))), why };
+  return { generated, mine: new Set(generated.filter(file => part.has(unitOf(tracked, file)))), why };
 }
 
 /**
@@ -205,8 +212,8 @@ export function provesEverything(changed: readonly Change[]): string | undefined
 }
 
 /**
- * The units a change touches: a unit whose own files changed, its TypeScript file or a Lean file named after it or
- * after its `//@ lean-module`; a unit whose TypeScript imports, however deep, reach a changed file, since lsc reads what
+ * The units a change touches: a unit whose own files changed, its TypeScript file or a Lean file named after it; a
+ * unit whose TypeScript imports, however deep, reach a changed file, since lsc reads what
  * a unit imports; a unit a changed file imports; and, however deep, a unit whose Lean files import a touched unit's
  * Lean modules. A string, why every unit is touched, when a changed Lean file is named after no unit.
  */
@@ -216,8 +223,6 @@ export function touchedUnits(repository: Repository, units: readonly string[], c
   const owner = new Map<string, { unit: string; stem: string }>();
   for (const unit of units) {
     const stems = [unit.replace(/\.[cm]?ts$/, "").replace(/\.def\.lean$/, "")];
-    const module = unit.endsWith(".ts") ? /\/\/@ lean-module ([A-Za-z0-9_.-]+)/.exec(repository.read(unit))?.[1] : undefined;
-    if (module !== undefined) stems.push(`${unit.slice(0, unit.lastIndexOf("/") + 1)}${module}`);
     for (const file of repository.files) {
       if (!file.endsWith(".lean")) continue;
       for (const stem of stems) if (file.startsWith(`${stem}.`) && stem.length > (owner.get(file)?.stem.length ?? -1)) owner.set(file, { unit, stem });
@@ -246,16 +251,46 @@ export function touchedUnits(repository: Repository, units: readonly string[], c
   for (const [file, { unit }] of owner) modules.set(file.slice(file.lastIndexOf("/") + 1, -".lean".length), unit);
   const leanImporters = new Map<string, Set<string>>();
   for (const [file, { unit }] of owner) {
-    for (const match of repository.read(file).matchAll(/^import\s+(.+)$/gm)) {
-      for (const name of match[1]!.split(/\s+/).map(word => word.replace(/^«|»$/g, ""))) {
-        const imported = modules.get(name);
-        if (imported !== undefined && imported !== unit) leanImporters.set(imported, (leanImporters.get(imported) ?? new Set()).add(unit));
-      }
+    const header = leanHeaderImports(repository.read(file));
+    if (header === undefined) return `${file}'s header can't be read for its imports`;
+    for (const name of header) {
+      const imported = modules.get(name);
+      if (imported !== undefined && imported !== unit) leanImporters.set(imported, (leanImporters.get(imported) ?? new Set()).add(unit));
     }
   }
   const next = [...touched];
   while (next.length > 0) for (const importer of leanImporters.get(next.pop()!) ?? []) if (!touched.has(importer)) { touched.add(importer); next.push(importer); }
   return touched;
+}
+
+/**
+ * The modules a Lean file's header imports, as Lean reads one: after any blank lines, comments, `module` and `prelude`,
+ * each `import`, indented or not, with any of `public`, `private` and `meta` before it and `all` after it, until the
+ * first other command. Undefined when a line of the file that reads as an import falls outside that, so what it imports
+ * can't be told.
+ */
+export function leanHeaderImports(text: string): string[] | undefined {
+  // Block comments nest in Lean; each becomes a space, so what follows stays on its line.
+  let plain = "";
+  let depth = 0;
+  for (let at = 0; at < text.length; at++) {
+    if (text.startsWith("/-", at)) { depth++; at++; plain += " "; continue; }
+    if (depth > 0 && text.startsWith("-/", at)) { depth--; at++; continue; }
+    plain += depth > 0 ? (text[at] === "\n" ? "\n" : "") : text[at];
+  }
+  const names: string[] = [];
+  const lines = plain.split("\n").map(line => line.replace(/--.*$/, "").trim());
+  const statement = /^(?:(?:public|private|meta)\s+)*import\s+(?:all\s+)?([^\s]+(?:\s+[^\s]+)*)$/;
+  let index = 0;
+  for (; index < lines.length; index++) {
+    const line = lines[index]!;
+    if (line === "" || line === "module" || line === "prelude") continue;
+    const match = statement.exec(line);
+    if (match === null) break;
+    names.push(...match[1]!.split(/\s+/).map(word => word.replace(/^«|»$/g, "")));
+  }
+  if (lines.slice(index).some(line => /^(?:(?:public|private|meta)\s+)*import\b/.test(line))) return undefined;
+  return names;
 }
 
 /**
