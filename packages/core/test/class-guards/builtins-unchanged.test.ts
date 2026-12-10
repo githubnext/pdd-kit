@@ -115,9 +115,10 @@ function writerTaken(node: Node): boolean {
 /**
  * Whether `text`, run as code, hands back the global object from a sloppy-mode function: `return` and `this`, with
  * spaces or `(` between them once comments are blanked, and `this` not followed on its line by a name (which reads as
- * prose: "return this value"). Blanking comments first keeps the pattern free of nested repetition.
+ * prose: "return this value"). Comments are blanked in one pass from the left, as a parser reads them, so a `/*` inside
+ * a line comment opens nothing; blanking them first keeps the pattern free of nested repetition.
  */
-const returnsThis = (text: string) => /\breturn\b[\s(]*this\b(?![ \t]*[A-Za-z0-9_$])/.test(text.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/\/\/[^\n]*/g, " "));
+const returnsThis = (text: string) => /\breturn\b[\s(]*this\b(?![ \t]*[A-Za-z0-9_$])/.test(text.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, " "));
 
 /**
  * The text string expression `node` builds from its literal parts: a string or template literal, a template with its
@@ -211,6 +212,7 @@ test("BI-1 finds writes to a built-in, assignments to a global, and code text re
       "export const parenthesized = \"return(this);\";",
       "export const interpolated = `return ${\"\"}this`;",
       "export const joined = \"return \" + \"this\";",
+      "export const lineComments = \"return (\\n // /*\\n this // */\\n)\";",
       "",
     ].join("\n"),
     "types/node.d.ts": "declare var process: { env: Record<string, string | undefined>; exitCode?: number };\ndeclare var global: typeof globalThis;\n",
@@ -233,12 +235,12 @@ test("BI-1 finds writes to a built-in, assignments to a global, and code text re
       "export const called = constructor.x() + Object.assign({}, { a: 1 }).a;",
       "",
     ].join("\n"),
-  }, 30);
+  }, 31);
   const at = (file: string, lines: number[]) => lines.map(line => `src/${file}:${line}`);
   assert.deepEqual(hits.map(found => `${found.file}:${found.line}`).sort(), [
     ...at("globals.ts", [1, 2]),
     ...at("members.ts", [1, 10, 2, 3, 4, 5, 6, 7, 8, 9]),
     ...at("reflective.ts", [1, 10, 11, 12, 2, 3, 4, 5, 6, 8, 9]),
-    ...at("text.ts", [1, 2, 3, 4, 5, 6, 7]),
+    ...at("text.ts", [1, 2, 3, 4, 5, 6, 7, 8]),
   ]);
 });
