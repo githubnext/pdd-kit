@@ -196,8 +196,8 @@ const smoke = "//@ ensures \\result === x + 1\nexport function smoke(x: number):
  * Shell functions that name a unit's Lean files as lsc does, the twin of `leanBase` (lean-modules.ts):
  * `lean_base <file>` prints `<folder>/<name>`, where name is the first `//@ lean-module <name>` anywhere in the file's
  * text, or else the file's name without a final `.ts` (so `x.mts` keeps its extension, as lsc names it);
- * `lean_unit <x.def.lean>` prints the one `.ts`, `.mts` or `.cts` file beside it whose `lean_base` is `x`, nothing when
- * none is, and fails, naming both, when two are.
+ * `lean_unit <x.def.lean>` prints the one `.ts`, `.mts` or `.cts` file git tracks beside it (a dot-prefixed one
+ * included) whose `lean_base` is `x`, nothing when none is, and fails, naming both, when two are.
  */
 export const leanBaseFunctions = [
   "lean_base() {",
@@ -207,7 +207,8 @@ export const leanBaseFunctions = [
   "lean_unit() {",
   '  lean_want="$(basename "$1" .def.lean)"',
   "  lean_found=",
-  '  for lean_ts in "$(dirname "$1")"/*.ts "$(dirname "$1")"/*.mts "$(dirname "$1")"/*.cts; do',
+  '  lean_dir="$(dirname "$1")"',
+  `  for lean_ts in $(git ls-files -- ":(glob)$lean_dir/*.ts" ":(glob)$lean_dir/*.mts" ":(glob)$lean_dir/*.cts"); do`,
   '    [ -f "$lean_ts" ] || continue',
   '    lean_b="$(lean_base "$lean_ts")"',
   `    [ "\${lean_b##*/}" = "$lean_want" ] || continue`,
@@ -395,11 +396,12 @@ const buildStrict: Command = {
     ...leanBaseFunctions,
     "top=\"$(pwd)\"",
     "status=0",
-    "for pkg in $(for g in $(git ls-files '*.def.lean'); do f=\"$(lean_unit \"$g\")\"; [ -z \"$f\" ] || lake_package \"$f\"; done | sort -u); do",
+    // Each unit's TypeScript file, found here, in this shell, so a .def.lean two files are named for stops the step.
+    'units=""',
+    "for g in $(git ls-files '*.def.lean'); do f=\"$(lean_unit \"$g\")\"; [ -z \"$f\" ] || units=\"$units $f\"; done",
+    "for pkg in $(for f in $units; do lake_package \"$f\"; done | sort -u); do",
     '  mods=""',
-    "  for g in $(git ls-files '*.def.lean'); do",
-    '    f="$(lean_unit "$g")"',
-    '    [ -n "$f" ] || continue',
+    "  for f in $units; do",
     '    [ "$(lake_package "$f")" = "$pkg" ] || continue',
     ...addModules.map(line => `    ${line}`),
     "  done",

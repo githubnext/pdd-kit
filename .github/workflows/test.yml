@@ -774,7 +774,8 @@ jobs:
           lean_unit() {
             lean_want="$(basename "$1" .def.lean)"
             lean_found=
-            for lean_ts in "$(dirname "$1")"/*.ts "$(dirname "$1")"/*.mts "$(dirname "$1")"/*.cts; do
+            lean_dir="$(dirname "$1")"
+            for lean_ts in $(git ls-files -- ":(glob)$lean_dir/*.ts" ":(glob)$lean_dir/*.mts" ":(glob)$lean_dir/*.cts"); do
               [ -f "$lean_ts" ] || continue
               lean_b="$(lean_base "$lean_ts")"
               [ "${lean_b##*/}" = "$lean_want" ] || continue
@@ -842,7 +843,8 @@ jobs:
           lean_unit() {
             lean_want="$(basename "$1" .def.lean)"
             lean_found=
-            for lean_ts in "$(dirname "$1")"/*.ts "$(dirname "$1")"/*.mts "$(dirname "$1")"/*.cts; do
+            lean_dir="$(dirname "$1")"
+            for lean_ts in $(git ls-files -- ":(glob)$lean_dir/*.ts" ":(glob)$lean_dir/*.mts" ":(glob)$lean_dir/*.cts"); do
               [ -f "$lean_ts" ] || continue
               lean_b="$(lean_base "$lean_ts")"
               [ "${lean_b##*/}" = "$lean_want" ] || continue
@@ -853,11 +855,11 @@ jobs:
           }
           top="$(pwd)"
           status=0
-          for pkg in $(for g in $(git ls-files '\''*.def.lean'\''); do f="$(lean_unit "$g")"; [ -z "$f" ] || lake_package "$f"; done | sort -u); do
+          units=""
+          for g in $(git ls-files '\''*.def.lean'\''); do f="$(lean_unit "$g")"; [ -z "$f" ] || units="$units $f"; done
+          for pkg in $(for f in $units; do lake_package "$f"; done | sort -u); do
             mods=""
-            for g in $(git ls-files '\''*.def.lean'\''); do
-              f="$(lean_unit "$g")"
-              [ -n "$f" ] || continue
+            for f in $units; do
               [ "$(lake_package "$f")" = "$pkg" ] || continue
               b="$(lean_base "$f")"
               for part in types def spec proof; do [ ! -e "$b.$part.lean" ] || mods="$mods +«$(basename "$b").${part}»"; done
@@ -931,7 +933,8 @@ jobs:
           lean_unit() {
             lean_want="$(basename "$1" .def.lean)"
             lean_found=
-            for lean_ts in "$(dirname "$1")"/*.ts "$(dirname "$1")"/*.mts "$(dirname "$1")"/*.cts; do
+            lean_dir="$(dirname "$1")"
+            for lean_ts in $(git ls-files -- ":(glob)$lean_dir/*.ts" ":(glob)$lean_dir/*.mts" ":(glob)$lean_dir/*.cts"); do
               [ -f "$lean_ts" ] || continue
               lean_b="$(lean_base "$lean_ts")"
               [ "${lean_b##*/}" = "$lean_want" ] || continue
