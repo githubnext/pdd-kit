@@ -17,9 +17,9 @@
 //! name is reached through [`nt`] instead: opened by `NtCreateFile` relative to its folder's handle, as itself, and
 //! judged by the handle it opened.
 //!
-//! Every lookup and write but an edit runs on a thread of libuv's pool ([`OffThread`]), so a slow volume, or a replace
-//! that waits for its file to reach the disk, never holds up JavaScript. An edit runs where it is called, since the
-//! change it makes is JavaScript's.
+//! Binding a folder, and every lookup and write but an edit, runs on a thread of libuv's pool ([`OffThread`]), so a slow
+//! volume, or a replace that waits for its file to reach the disk, never holds up JavaScript. An edit runs where it is
+//! called, since the change it makes is JavaScript's.
 
 use std::collections::BTreeMap;
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -830,8 +830,13 @@ fn remove_now(folder: u32, parts: &[String]) -> Result<bool> {
 
 /// Binds the folder at `from`, following a link the person made to it, if any, this once, and returns the number the
 /// writes below it name it by.
-#[napi(js_name = "containedOpen")]
-pub fn contained_open(from: String) -> Result<u32> {
+#[napi(js_name = "containedOpen", ts_return_type = "Promise<number>")]
+pub fn contained_open(from: String) -> AsyncTask<OffThread<u32>> {
+    OffThread::task(move || open_now(from))
+}
+
+/// [`contained_open`], on the thread it runs on.
+fn open_now(from: String) -> Result<u32> {
     let root = Dir::open_ambient_dir(&from, ambient_authority()).map_err(|error| failure(Path::new(&from), error))?;
     let folder = NEXT.fetch_add(1, Ordering::Relaxed);
     BOUND.lock().unwrap_or_else(PoisonError::into_inner).insert(folder, Bound { root, path: PathBuf::from(from) });

@@ -1,5 +1,4 @@
-import { existsSync } from "node:fs";
-import { lstat } from "node:fs/promises";
+import { lstat, stat } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
 import { realPathAsStored } from "../workflows/lib/repository-paths.ts";
@@ -18,7 +17,7 @@ export async function repositoryTop(path: string): Promise<string | undefined> {
   for (let at = resolve(path); ; at = dirname(at)) {
     const found = await lstat(at).catch(() => undefined);
     const link = found?.isSymbolicLink() === true;
-    if (found !== undefined && existsSync(join(at, ".git"))) {
+    if (found !== undefined && await stat(join(at, ".git")).then(() => true, () => false)) {
       if (top === undefined && !link) top = at;
       else if (top !== undefined && linkAbove) {
         top = at;

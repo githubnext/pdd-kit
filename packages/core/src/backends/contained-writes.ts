@@ -133,7 +133,7 @@ async function bound(top: () => Promise<string>): Promise<ContainedWrites> {
     throw new NativeModuleMissing((error as Error).message);
   }
   const from = await top();
-  const folder = native.containedOpen(from);
+  const folder = await native.containedOpen(from);
   const parts = (path: string) => relative(from, resolve(path)).split(sep).filter(Boolean);
   return {
     writeNew: async (path, text) => native.containedWriteNew(folder, parts(path), text),

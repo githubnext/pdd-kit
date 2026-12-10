@@ -127,7 +127,7 @@ export declare function containedList(folder: number, parts: Array<string>): Pro
  * Binds the folder at `from`, following a link the person made to it, if any, this once, and returns the number the
  * writes below it name it by.
  */
-export declare function containedOpen(from: string): number
+export declare function containedOpen(from: string): Promise<number>
 
 /**
  * The UTF-8 text of the regular file `parts` names below bound folder `folder`, read through the same handles a write
