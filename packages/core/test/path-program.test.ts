@@ -1,16 +1,15 @@
+import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 import { absolutePathFolders, absolutePathLines, programOnPath } from "../src/backends/path-program.ts";
 import { childEnv, commandProgram } from "../src/program-launch.ts";
-import { temporary } from "./support/hermetic.ts";
 import { writeStandIn } from "./support/stand-in.ts";
 
 const posixOnly = process.platform === "win32" ? "the planted programs are sh scripts" : false;
@@ -18,7 +17,7 @@ const searchesFolderFirst = process.platform === "win32" ? false : "Windows' sea
 const planted = "#!/bin/sh\ntouch \"$(dirname \"$0\")/planted-ran\"\nexit 1\n";
 
 test("a program comes only from PATH's absolute folders: never a relative or empty entry, a file that can't run, or a folder of its name", { skip: posixOnly }, async () => {
-  const root = await mkdtemp(join(tmpdir(), "pdd-kit-path-program-"));
+  const root = temporary("pdd-kit-path-program-");
   try {
     for (const folder of ["rel", "plain", "folder/tool", "runs", "later"]) await mkdir(join(root, folder), { recursive: true });
     for (const path of ["tool", "rel/tool", "runs/tool", "later/tool"]) {
@@ -80,7 +79,7 @@ test("a program pdd-kit starts gets an environment that keeps Windows' search ou
 });
 
 test("on Windows, once the pdd-kit command has set its environment, a program it starts by a bare name never comes from the folder it runs in", { skip: searchesFolderFirst }, async () => {
-  const root = await mkdtemp(join(tmpdir(), "pdd-kit-search-path-only-"));
+  const root = temporary("pdd-kit-search-path-only-");
   try {
     for (const folder of ["project", "bin"]) await mkdir(join(root, folder));
     writeStandIn(join(root, "project", "probe"), "#!/bin/sh\necho planted\n");
@@ -101,7 +100,7 @@ test("on Windows, once the pdd-kit command has set its environment, a program it
 const windowsOnly = process.platform === "win32" ? false : "Windows finds a program by its name with .exe, and looks in the folder a command runs in first";
 
 test("on Windows, a program comes only from PATH's drive or share folders: never the folder the command runs in, a relative or drive-relative entry, a file without .exe, or a folder of its name", { skip: windowsOnly }, async () => {
-  const root = await mkdtemp(join(tmpdir(), "pdd-kit-path-program-"));
+  const root = temporary("pdd-kit-path-program-");
   try {
     for (const folder of ["rel", "plain", join("folder", "tool.exe"), "runs", "later"]) await mkdir(join(root, folder), { recursive: true });
     for (const path of ["tool.exe", join("rel", "tool.exe"), join("runs", "tool.exe"), join("later", "tool.exe")]) await writeFile(join(root, path), "");
@@ -126,7 +125,7 @@ test("on Windows, a PATH folder counts only when it names its drive or share, wh
 });
 
 test("the shell lines keep only PATH's absolute folders, in order, and stop before anything runs when none is left", { skip: posixOnly }, async () => {
-  const root = await mkdtemp(join(tmpdir(), "pdd-kit-path-lines-"));
+  const root = temporary("pdd-kit-path-lines-");
   try {
     const spaced = join(root, "a b");
     await mkdir(spaced);
