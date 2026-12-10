@@ -217,6 +217,20 @@ export function refuteOneMutantLeftOneWorker(): number {
   return workerCount(4, 3, 2);
 }
 
+// pdd_spot: three jobs for three mutants left run three workers.
+//@ ensures \result === 3
+export function spotJobsEqualMutants(): number {
+  return workerCount(3, 3, 0);
+}
+test("spotJobsEqualMutants", () => assert.equal(spotJobsEqualMutants(), 3));
+
+// pdd_refute: jobs_equal_to_mutants_run_one
+//@ skip
+//@ ensures \result === 1
+export function refuteJobsEqualMutants(): number {
+  return workerCount(3, 3, 0);
+}
+
 // pdd_spot: two jobs for ten mutants run two workers.
 //@ ensures \result === 2
 export function spotWorkersJobs(): number {

@@ -89,6 +89,9 @@ def spotOneJobOneWorker  : Int :=
 def spotOneMutantLeftOneWorker  : Int :=
   workerCount 4 3 2
 
+def spotJobsEqualMutants  : Int :=
+  workerCount 3 3 0
+
 def spotWorkersJobs  : Int :=
   workerCount 2 10 0
 

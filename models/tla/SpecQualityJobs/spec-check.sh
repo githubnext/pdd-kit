@@ -11,11 +11,16 @@
 #   property of SpecQualityJobsSpec must reject, under the Spots configuration its third word names, and every property
 #   accepts the good behaviors there (SpotSpecAcceptsGood, under the Full and Iterating configurations).
 # Needs java on PATH. Runs pdd-kit's own TLC wrapper, which installs the pinned TLA+ tools. At most SPEC_CHECK_PARALLEL
-# TLC runs (default 2) go at once, each on one worker with a 2 GB heap and its own Java temporary folder, where TLC
+# TLC runs (a whole number from 1 to 16, default 2) go at once, each on one worker with a 2 GB heap and its own Java temporary folder, where TLC
 # unpacks its standard modules.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../.." && pwd)
+limit=${SPEC_CHECK_PARALLEL:-2}
+case "$limit" in
+  ''|*[!0-9]*) echo "SPEC_CHECK_PARALLEL must be a whole number from 1 to 16, not '$limit': nothing ran" >&2; exit 2 ;;
+esac
+if [ "$limit" -lt 1 ] || [ "$limit" -gt 16 ]; then echo "SPEC_CHECK_PARALLEL must be a whole number from 1 to 16, not '$limit': nothing ran" >&2; exit 2; fi
 work=$(mktemp -d) || exit 1
 trap 'rm -rf "$work"' EXIT
 cp "$here"/*.tla "$here"/*.cfg "$work"/
@@ -26,7 +31,6 @@ run() {
   if [ "$verdict" = "$expected" ]; then echo "ok $name: $verdict" > "$work/result-$name"
   else echo "FAIL $name: expected $expected, got $verdict" > "$work/result-$name"; fi
 }
-limit=${SPEC_CHECK_PARALLEL:-2}
 running=0
 throttle() {
   running=$((running + 1))

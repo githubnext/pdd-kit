@@ -175,3 +175,10 @@ prove_correct spotLeftRunningIsError by
   velvet_vcgen [spotLeftRunningIsError] with (expose_names; try finish)
   unfold Pure.spotLeftRunningIsError
   grind
+
+prove_correct spotJobsEqualMutants by
+  velvet_vcgen [spotJobsEqualMutants] with (expose_names; try finish)
+  unfold Pure.spotJobsEqualMutants
+  have h := workerCount_spec 3 3 0
+  simp at h
+  omega

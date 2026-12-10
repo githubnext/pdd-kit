@@ -86,6 +86,11 @@ method spotOneMutantLeftOneWorker  returns (res : Int)
   do
     return Pure.spotOneMutantLeftOneWorker
 
+method spotJobsEqualMutants  returns (res : Int)
+  ensures ensures_1: (res = 3 : Prop)
+  do
+    return Pure.spotJobsEqualMutants
+
 method spotWorkersJobs  returns (res : Int)
   ensures ensures_1: (res = 2 : Prop)
   do
