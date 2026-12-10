@@ -6,6 +6,7 @@ import { basename, delimiter, dirname, join, relative, resolve, sep } from "node
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
+import { firstSet } from "../packages/core/src/agent-variable-rules.ts";
 import { temporary } from "../packages/core/test/support/hermetic.ts";
 import { agentVariablesModule, agentVariablesScript, coreSkillNames, coreSkillsDir, launcherDir, launcherScripts, mcpLauncher, mcpStartScripts, plugins, pluginsWithMcpLauncher, pluginsWithMcpStartScripts, pluginsWithSessionHook, pluginsWithSkillCopies, repoRoot, sessionHookScripts } from "../scripts/sync-skill-copies.ts";
 
@@ -418,6 +419,22 @@ test("the launcher's table of agent variables comes from the plugin entries, in 
   assert.equal(readFileSync(table, "utf8").replace(/\r\n/g, "\n"), agentVariablesModule());
   const { projectDirVariables, envFileVariables } = await import(pathToFileURL(table).href);
   assert.deepEqual([projectDirVariables, envFileVariables], [["CLAUDE_PROJECT_DIR", "COPILOT_SESSION_CWD"], ["CLAUDE_ENV_FILE"]]);
+});
+
+test("the launcher takes the project folder as the proved rule does: the first agent variable set to a non-empty value, else the folder it runs in", async () => {
+  const { projectDirVariables } = await import(pathToFileURL(join(repoRoot, launcherDir, agentVariablesScript)).href);
+  const launcher = pathToFileURL(join(repoRoot, launcherDir, "pdd-kit.mjs")).href;
+  const here = realpathSync(scratch("runs here"));
+  // Each variable unset, empty, or set to a folder of its own, in every combination.
+  let combinations: (string | undefined)[][] = [[]];
+  for (const name of projectDirVariables as string[]) combinations = combinations.flatMap(prefix => [undefined, "", `/project/${name}`].map(value => [...prefix, value]));
+  for (const values of combinations) {
+    const env: Record<string, string> = { PATH: process.env.PATH ?? "" };
+    (projectDirVariables as string[]).forEach((name, index) => { if (values[index] !== undefined) env[name] = values[index]; });
+    const result = spawnSync(process.execPath, ["--input-type=module", "-e", `process.stdout.write((await import(${JSON.stringify(launcher)})).projectDir)`], { cwd: here, encoding: "utf8", env });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, firstSet(values.map(value => value ?? ""), here), JSON.stringify(values));
+  }
 });
 
 test("a new agent's plugin entry alone gives the launcher and the session hook its project-folder and env-file variables", { skip: posix ? false : "the hook writes sh exports on macOS and Linux" }, () => {
