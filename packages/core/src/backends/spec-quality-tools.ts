@@ -738,7 +738,8 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
                 if (limit?.aborted === true && stop?.reason === limit.reason && error === limit.reason) return { ...result, exit_code: null, timed_out: true };
                 throw error;
             }
-            const timedOut = limit?.aborted === true;
+            // Timed out only when the deadline won the signal the step ran under: a caller's abort that came first never is.
+            const timedOut = limit?.aborted === true && stop?.reason === limit.reason;
             return { ...result, exit_code: timedOut ? null : stepped.exitCode, timed_out: timedOut, stdout: `${result.stdout}${stepped.output}` };
         };
         const texts = new Map<string, string>();
