@@ -37,7 +37,7 @@ const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 /**
  * A file name as the text it is, refusing one that isn't UTF-8: Node would read it as U+FFFD, the name of another file.
  * On Windows, Node gives a name that isn't well-formed UTF-16 as WTF-8, which isn't UTF-8 either, so it is refused too.
- * A name with a line break is refused as well, whatever it names, so no name the walk meets can read as two lines.
+ * A name with an LF (`\n`) is refused as well, whatever it names, so no name the walk meets can read as two lines.
  */
 const nameOf = (bytes, folder) => {
 	let name;
@@ -46,7 +46,7 @@ const nameOf = (bytes, folder) => {
 	} catch {
 		throw new Error(`sha256-tree: a name in ${JSON.stringify(folder)} isn't UTF-8, so the digest can't tell it apart from another name`);
 	}
-	if (name.includes("\n")) throw new Error(`sha256-tree: ${JSON.stringify(`${folder}/${name}`)} holds a line break, so the digest can't tell it apart from two entries`);
+	if (name.includes("\n")) throw new Error(`sha256-tree: ${JSON.stringify(`${folder}/${name}`)} holds an LF (\\n), so the digest can't tell it apart from two entries`);
 	return name;
 };
 
@@ -55,7 +55,7 @@ const nameOf = (bytes, folder) => {
  * for any other entry but a folder, in bytewise path order (src/tree-digest-rules.ts decides the text). So it stands for
  * the entries it records: each one's path, whether it is a regular file, and a regular file's bytes. A folder, an empty
  * one included, is not recorded, nor is the kind or the contents of an entry that isn't a regular file. A folder holding
- * a name, at any depth, that isn't UTF-8 or that holds a line break is refused, since its lines could read as another
+ * a name, at any depth, that isn't UTF-8 or that holds an LF (`\n`) is refused, since its lines could read as another
  * folder's. It is computed here rather than with sha256sum, whose lines on Windows' Git Bash read `<sha256> *./<path>`,
  * so the folder hashes the same everywhere. For a folder of only folders and regular files, with no backslash or carriage return in
  * a name, it is what `find . -type f -print0 | LC_ALL=C sort -z | xargs -0r sha256sum | sha256sum` writes on Linux:

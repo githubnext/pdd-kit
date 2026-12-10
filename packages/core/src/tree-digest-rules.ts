@@ -32,7 +32,7 @@ export function isHexDigit(c: string): boolean {
   return c.length === 1 && (c >= "0" && c <= "9" || c >= "a" && c <= "f");
 }
 
-/** Whether `s`, from its character at `k` on, holds no line break. */
+/** Whether `s`, from its character at `k` on, holds no LF (`\n`). */
 //@ pure
 export function hasNoLineBreakFrom(s: string, k: number): boolean {
   //@ type k nat
@@ -53,7 +53,7 @@ export function isHexFrom(s: string, k: number): boolean {
 }
 
 /**
- * Whether `entry` can be written into the text so that it reads back as itself: its path holds no line break, and a
+ * Whether `entry` can be written into the text so that it reads back as itself: its path holds no LF (`\n`), and a
  * file's SHA-256 is 64 lowercase hex digits, while any other entry has none.
  */
 //@ pure
@@ -91,7 +91,7 @@ export function checkWritable(entry: TreeEntry): boolean {
   return lineFree && (entry.isFile ? entry.digest.length === 64 && hex : entry.digest === "");
 }
 
-/** The line `entry` adds to the text: its SHA-256, or `not a file`, then two spaces, its path and a line break. */
+/** The line `entry` adds to the text: its SHA-256, or `not a file`, then two spaces, its path and an LF (`\n`). */
 //@ pure
 export function entryLine(entry: TreeEntry): string {
   // Note: a call is the line itself, which treeText and the spot functions below rely on.
@@ -115,7 +115,7 @@ export function linesFrom(entries: TreeEntry[], k: number): string {
  */
 export function treeText(entries: TreeEntry[]): TreeText {
   //@ type i nat
-  // The tree text is the line of each entry in the order given, and it is refused when a path holds a line break or a file's SHA-256 isn't 64 lowercase hex digits
+  // The tree text is the line of each entry in the order given, and it is refused when a path holds a line feed or a file's SHA-256 isn't 64 lowercase hex digits
   //@ ensures \result.ok <==> forall(i: nat, i < entries.length ==> isWritable(entries[i]))
   //@ ensures \result.ok ==> \result.text === linesFrom(entries, 0)
   //@ ensures !\result.ok ==> \result.text === ""
@@ -141,7 +141,7 @@ export function treeText(entries: TreeEntry[]): TreeText {
 // contract into a test module with those helpers unqualified and without their module, so it can't build there.
 // tree-digest-rules.test.ts runs each one, and claims a wrong answer from each in a refuted spot.
 
-// pdd_spot: a file's line is its SHA-256, two spaces, its path and a line break.
+// pdd_spot: a file's line is its SHA-256, two spaces, its path and an LF (`\n`).
 //@ ensures \result === "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  ./a\n"
 export function spotFileLine(): string {
   return entryLine({ path: "./a", isFile: true, digest: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" });
@@ -173,7 +173,7 @@ export function spotFileAccepted(): TreeText {
   return treeText([{ path: "./a", isFile: true, digest: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" }]);
 }
 
-// pdd_spot: a path that holds a line break is refused, since its line would read as two.
+// pdd_spot: a path that holds an LF (`\n`) is refused, since its line would read as two.
 //@ ensures !\result.ok && \result.text === ""
 export function spotLineBreak(): TreeText {
   return treeText([{ path: "./a\nnot a file  ./b", isFile: false, digest: "" }]);

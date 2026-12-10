@@ -122,23 +122,23 @@ test("the folder digest keeps a name's leading U+FEFF, so it hashes apart from t
   }
 });
 
-test("the folder digest refuses a name with a line break, which would read as two entries", { skip: !posixNames }, async () => {
+test("the folder digest refuses a name with an LF, which would read as two entries", { skip: !posixNames }, async () => {
   const root = mkdtempSync(join(tmpdir(), "pdd-tree-"));
   try {
     const folder = join(root, `a\n${sums}  .`);
     mkdirSync(folder);
     writeFileSync(join(folder, "b"), "x");
-    await assert.rejects(sha256Tree(root), /line break/);
+    await assert.rejects(sha256Tree(root), /holds an LF/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test("the folder digest refuses a line break in any name it walks, an empty folder's included", { skip: !posixNames }, async () => {
+test("the folder digest refuses an LF in any name it walks, an empty folder's included", { skip: !posixNames }, async () => {
   const root = mkdtempSync(join(tmpdir(), "pdd-tree-"));
   try {
     mkdirSync(join(root, "a\nb"));
-    await assert.rejects(sha256Tree(root), /line break/);
+    await assert.rejects(sha256Tree(root), /holds an LF/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
