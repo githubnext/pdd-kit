@@ -737,13 +737,14 @@ function spanRule(chars, at) {
         return { end: at + charLiteralLength(chars, at), comment: false, lineComment: false };
     return { end: at, comment: false, lineComment: false };
 }
-/** How many newlines `chars` holds from `from` up to `to`. */
+/** How many newlines `chars` holds from `from` up to `to`: none when `to` comes before `from`. */
 function newlinesBetween(chars, from, to) {
     //@ type from nat
     //@ type to nat
     //@ type k nat
     //@ type count nat
     //@ ensures from <= to ==> \result + newlinesBefore(chars, from) === newlinesBefore(chars, to)
+    //@ ensures to < from ==> \result === 0
     if (to < from)
         return 0;
     let count = 0;
@@ -1386,7 +1387,12 @@ function spotEscapedLineBreaks() {
     return [charLiteralLength(["'", "\\", "\u2028", "'"], 0), charLiteralLength(["'", "\\", "\u2029", "'"], 0),
         charLiteralLength(["'", "\\", "\n", "'"], 0), charLiteralLength(["'", "\\", "\r", "'"], 0), charLiteralLength(["'", "\\", "t", "'"], 0)];
 }
-return { charAt, isAsciiWordChar, isHexDigit, newlinesBefore, hexDigitsFrom, charLiteralLength, opensComment, startsNothing, lineEndFrom, blockEndFrom, closeQuoteFrom, hashesFrom, allHashes, rawCloseFrom, rawPrefixEnd, rawEndRule, opensByteLiteral, spanRule, newlinesBetween, lineCommentEnd, blockCommentEnd, quotedEnd, hashRun, rawStringEnd, spanEndAt, rustSpans, opensBracket, closesBracket, bracketDepth, closeRule, closingBracket, newlinesBeforeText, lineOf, wordBefore, isJsSpace, spacesFrom, skipSpaces, verusOpenRule, verusOpenAt, attributeOpenRule, attributeOpenAt, verusBlocks, attributeRanges, spotNestedComment, spotLineCommentEnd, spotRawStringHashes, spotEscapedQuote, spotCharLiteral, spotLifetimeIsCode, spotUnicodeEscapeChar, spotHexEscapeChar, spotByteRawString, spotCRawString, spotCString, spotByteChar, spotIdentifierEndingInR, spotByteString, spotUnclosedString, spotPlainCodeNoSpans, spotStringSpanEnd, spotStringOnSecondLine, spotClosingBracket, spotUnclosedBracket, spotThirdLine, spotWordBefore, spotWordWithDigit, spotVerusOpen, spotVerusOpenAcrossSpaces, spotVerusInsideWord, spotAttributeOpen, spotOuterBlockOnly, spotTwoAttributes, spotOuterBlockRange, spotAttributeRanges, spotAsciiWordChars, spotHexDigits, spotEscapedLineBreaks };
+// pdd_spot: a range that ends before it starts holds no newlines.
+//@ ensures \result === 0
+function spotNewlinesBetweenReversed() {
+    return newlinesBetween(["\n", "\n"], 2, 0);
+}
+return { charAt, isAsciiWordChar, isHexDigit, newlinesBefore, hexDigitsFrom, charLiteralLength, opensComment, startsNothing, lineEndFrom, blockEndFrom, closeQuoteFrom, hashesFrom, allHashes, rawCloseFrom, rawPrefixEnd, rawEndRule, opensByteLiteral, spanRule, newlinesBetween, lineCommentEnd, blockCommentEnd, quotedEnd, hashRun, rawStringEnd, spanEndAt, rustSpans, opensBracket, closesBracket, bracketDepth, closeRule, closingBracket, newlinesBeforeText, lineOf, wordBefore, isJsSpace, spacesFrom, skipSpaces, verusOpenRule, verusOpenAt, attributeOpenRule, attributeOpenAt, verusBlocks, attributeRanges, spotNestedComment, spotLineCommentEnd, spotRawStringHashes, spotEscapedQuote, spotCharLiteral, spotLifetimeIsCode, spotUnicodeEscapeChar, spotHexEscapeChar, spotByteRawString, spotCRawString, spotCString, spotByteChar, spotIdentifierEndingInR, spotByteString, spotUnclosedString, spotPlainCodeNoSpans, spotStringSpanEnd, spotStringOnSecondLine, spotClosingBracket, spotUnclosedBracket, spotThirdLine, spotWordBefore, spotWordWithDigit, spotVerusOpen, spotVerusOpenAcrossSpaces, spotVerusInsideWord, spotAttributeOpen, spotOuterBlockOnly, spotTwoAttributes, spotOuterBlockRange, spotAttributeRanges, spotAsciiWordChars, spotHexDigits, spotEscapedLineBreaks, spotNewlinesBetweenReversed };
 })();
 
 // rusttext.ts
@@ -2505,12 +2511,15 @@ function identifierAt(text, masked, startChars, partChars, i, inside, s) {
         return i === s || identifierAt(text, masked, startChars, partChars, i + 1, true, s);
     return identifierAt(text, masked, startChars, partChars, i + 1, false, s);
 }
-/** Just past the identifier code points of `text` from `j` on; `parts` is the set of `partChars`. */
+/**
+ * Just past the identifier code points of `text` from `j` on, `parts` being the set of `partChars`. A `j` past the text's
+ * end gives the text's end, as partEnd does.
+ */
 function partEndAt(text, masked, parts, partChars, j) {
     //@ type j nat
     //@ type end nat
-    // Note: what it gives when `parts` isn't `partChars` is its own, so it has no requires and a caller can bound its result.
     //@ ensures forall(x: string, parts.has(x) === partChars.includes(x)) ==> \result === partEnd(text, masked, partChars, j)
+    //@ ensures j >= text.length ==> \result === text.length
     if (j >= text.length)
         return text.length;
     let end = j;
@@ -2804,7 +2813,14 @@ function spotTwoEntriesRoundTrip() {
     const written = toStandInPoints(["é", " ", "未"], [false, false, false], ["é", "未", "p"], ["é", "未", "p", "0", "1"], [["é"], ["未"]], index, [["p", "0"], ["p", "1"]]);
     return readBack(written, ["é", "未", "p", "0", "1"], [["é"], ["未"]], [["p", "0"], ["p", "1"]]);
 }
-return { startsAt, continuesAt, identifierPointAt, pointSet, partEnd, identifierAt, partEndAt, samePointsFrom, entryFrom, occursFrom, wholeAt, replacedFrom, readBackFrom, standInFrom, samePoints, entryAt, wholeWordAt, replaceWhole, readBack, toStandInPoints, spotStandInReplaces, spotLiteralKept, spotLongerIdentifierKept, spotReadBack, spotPartOfLongerKept, spotRoundTrip, spotTwoEntries, spotTwoEntriesRoundTrip };
+// pdd_spot: a start past the text's end gives the text's end.
+//@ ensures \result === 1
+function spotPartEndAtPastEnd() {
+    const parts = new Set();
+    parts.add("a");
+    return partEndAt(["a"], [false], parts, ["a"], 2);
+}
+return { startsAt, continuesAt, identifierPointAt, pointSet, partEnd, identifierAt, partEndAt, samePointsFrom, entryFrom, occursFrom, wholeAt, replacedFrom, readBackFrom, standInFrom, samePoints, entryAt, wholeWordAt, replaceWhole, readBack, toStandInPoints, spotStandInReplaces, spotLiteralKept, spotLongerIdentifierKept, spotReadBack, spotPartOfLongerKept, spotRoundTrip, spotTwoEntries, spotTwoEntriesRoundTrip, spotPartEndAtPastEnd };
 })();
 
 // ascii.ts

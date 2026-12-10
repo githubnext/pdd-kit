@@ -81,6 +81,7 @@ method spanRule (chars : Array String) («at» : Nat) returns (res : SpanEnd)
 
 method newlinesBetween (chars : Array String) («from» : Nat) («to» : Nat) returns (res : Offset)
   ensures ensures_1: («from» ≤ «to» → res + Pure.newlinesBefore chars «from» = Pure.newlinesBefore chars «to» : Prop)
+  ensures ensures_2: («to» < «from» → res = 0 : Prop)
   do
     if «to» < «from» then
       return 0
@@ -687,3 +688,9 @@ method spotEscapedLineBreaks  returns (res : Array Offset)
   ensures ensures_1: (res = #[0, 0, 0, 0, 4] : Prop)
   do
     return Pure.spotEscapedLineBreaks
+
+method spotNewlinesBetweenReversed  returns (res : Offset)
+  ensures ensures_1: (res = 0 : Prop)
+  do
+    let _t64 ← newlinesBetween #["\n", "\n"] 2 0
+    return _t64

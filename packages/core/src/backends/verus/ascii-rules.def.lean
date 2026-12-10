@@ -42,6 +42,7 @@ method identifierAt (text : Array String) (masked : Array Bool) (startChars : Ar
 
 method partEndAt (text : Array String) (masked : Array Bool) (parts : Std.HashSet String) (partChars : Array String) (j : Nat) returns (res : Offset)
   ensures ensures_1: ((∀ x : String, parts.contains x = partChars.contains x) → res = Pure.partEnd text masked partChars j : Prop)
+  ensures ensures_2: (j ≥ text.size → res = text.size : Prop)
   do
     if j ≥ text.size then
       return text.size
@@ -279,3 +280,11 @@ method spotTwoEntriesRoundTrip  returns (res : Array String)
     let mut written : Array String := _t14
     let _t15 ← readBack written #["é", "未", "p", "0", "1"] #[#["é"], #["未"]] #[#["p", "0"], #["p", "1"]]
     return _t15
+
+method spotPartEndAtPastEnd  returns (res : Offset)
+  ensures ensures_1: (res = 1 : Prop)
+  do
+    let mut parts : Std.HashSet String := ∅
+    parts := parts.insert "a"
+    let _t16 ← partEndAt #["a"] #[false] parts #["a"] 2
+    return _t16

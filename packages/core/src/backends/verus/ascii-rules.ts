@@ -69,12 +69,15 @@ export function identifierAt(text: string[], masked: boolean[], startChars: stri
   return identifierAt(text, masked, startChars, partChars, i + 1, false, s);
 }
 
-/** Just past the identifier code points of `text` from `j` on; `parts` is the set of `partChars`. */
+/**
+ * Just past the identifier code points of `text` from `j` on, `parts` being the set of `partChars`. A `j` past the text's
+ * end gives the text's end, as partEnd does.
+ */
 export function partEndAt(text: string[], masked: boolean[], parts: Set<string>, partChars: string[], j: number): Offset {
   //@ type j nat
   //@ type end nat
-  // Note: what it gives when `parts` isn't `partChars` is its own, so it has no requires and a caller can bound its result.
   //@ ensures forall(x: string, parts.has(x) === partChars.includes(x)) ==> \result === partEnd(text, masked, partChars, j)
+  //@ ensures j >= text.length ==> \result === text.length
   if (j >= text.length) return text.length;
   let end = j;
   let more = true;
@@ -367,4 +370,12 @@ export function spotTwoEntriesRoundTrip(): string[] {
   index.set("未", 1);
   const written = toStandInPoints(["é", " ", "未"], [false, false, false], ["é", "未", "p"], ["é", "未", "p", "0", "1"], [["é"], ["未"]], index, [["p", "0"], ["p", "1"]]);
   return readBack(written, ["é", "未", "p", "0", "1"], [["é"], ["未"]], [["p", "0"], ["p", "1"]]);
+}
+
+// pdd_spot: a start past the text's end gives the text's end.
+//@ ensures \result === 1
+export function spotPartEndAtPastEnd(): Offset {
+  const parts = new Set<string>();
+  parts.add("a");
+  return partEndAt(["a"], [false], parts, ["a"], 2);
 }

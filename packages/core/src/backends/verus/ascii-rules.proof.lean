@@ -233,6 +233,9 @@ prove_correct toStandInPoints by
     simp only [Array.append_assoc]
   all_goals assumption
 
+prove_correct spotPartEndAtPastEnd by
+  velvet_vcgen [spotPartEndAtPastEnd] with (expose_names; try finish)
+
 prove_correct spotStandInReplaces by
   velvet_vcgen [spotStandInReplaces] with (expose_names; try finish)
   all_goals first

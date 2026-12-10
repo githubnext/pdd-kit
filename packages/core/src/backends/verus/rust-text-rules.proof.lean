@@ -522,6 +522,9 @@ prove_correct attributeRanges by
       subst this; omega
   all_goals assumption
 
+prove_correct spotNewlinesBetweenReversed by
+  velvet_vcgen [spotNewlinesBetweenReversed] with (expose_names; try finish)
+
 prove_correct spotNestedComment by
   velvet_vcgen [spotNestedComment] with (expose_names; try finish)
   all_goals (subst_vars; decide +kernel)
