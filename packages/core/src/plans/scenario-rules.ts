@@ -74,7 +74,7 @@ export function scenarioKeyword(text: string, start: number, end: number): numbe
 }
 
 /**
- * How the trimmed line `text[start, end)` of a Gherkin block reads: `comment` (it starts with `#`), `tags` (with `@`),
+ * How the trimmed line `text[start, end)` of a Gherkin block reads, `other` when it is empty: `comment` (it starts with `#`), `tags` (with `@`),
  * `feature` (with `Feature:`), `scenario` (with `Scenario:`, `Scenario Outline:`, `Scenario Template:` or `Example:`, and
  * no line break after the keyword's spaces), or `other`.
  */
@@ -85,10 +85,11 @@ export function lineKind(text: string, start: number, end: number): string {
   //@ ensures \result === lineKind(text, start, end)
   //@ ensures \result === "comment" || \result === "tags" || \result === "feature" || \result === "scenario" || \result === "other"
   // A Gherkin line is a comment when it starts with #, a tag line with @, a Feature with Feature:, and a scenario with its keyword and no line break after it.
-  //@ ensures \result === "comment" <==> text.slice(start, start + 1) === "#"
-  //@ ensures \result === "tags" <==> text.slice(start, start + 1) === "@"
+  //@ ensures \result === "comment" <==> start < end && text.slice(start, start + 1) === "#"
+  //@ ensures \result === "tags" <==> start < end && text.slice(start, start + 1) === "@"
   //@ ensures \result === "feature" <==> holdsAt(text, start, "Feature:") && start + 8 <= end
   //@ ensures \result === "scenario" <==> !holdsAt(text, start, "Feature:") && scenarioKeyword(text, start, end) > 0 && lineBreakAt(text, trimmedStart(text, start + scenarioKeyword(text, start, end), end), end) === end
+  if (start >= end) return "other";
   const first = text.slice(start, start + 1);
   if (first === "#") return "comment";
   if (first === "@") return "tags";
@@ -370,14 +371,38 @@ export function spotTagLine(): string[] {
   return lineTags("@a\t@@b c  @", 0, 11);
 }
 
-// pdd_spot: a scenario's test names are its own tags but its evidence tags.
+// pdd_spot: a scenario's test names are its own tags but its evidence tags: test, each status, each empirical test's kind and each computer use test's tool.
 //@ ensures \result.length === 2 && \result[0] === "spot_x" && \result[1] === "other"
 export function spotTestNames(): string[] {
-  return testNamesOf(["spot_x", "test", "proved", "unit", "other", "tmux"]);
+  return testNamesOf(["test", "proved", "checked", "refuted", "planned", "spot_x", "passed", "failed", "unit", "integration", "property", "differential", "agent-browser", "agent-desktop", "other", "herdr", "tmux"]);
+}
+
+// pdd_spot: a later Feature line with no tags above it clears the earlier Feature's tags.
+//@ ensures \result.titles.length === 1 && \result.tags[0].length === 0 && \result.own[0].length === 0
+export function spotSecondFeature(): GherkinScenarios {
+  return readScenarios("@f\nFeature: x\nFeature: y\nScenario: s");
+}
+
+// pdd_spot: Feature: needs no space after its colon, and Feature with no colon is another line, which drops the tags above it.
+//@ ensures \result.titles.length === 1 && \result.tags[0].length === 1 && \result.tags[0][0] === "a" && \result.own[0].length === 0
+export function spotFeatureColon(): GherkinScenarios {
+  return readScenarios("@a\nFeature:x\n@b\nFeature\nScenario: s");
+}
+
+// pdd_spot: a keyword needs its colon inside the line, and an empty line is no comment.
+//@ ensures \result.length === 4 && \result[0] === "other" && \result[1] === "other" && \result[2] === "other" && \result[3] === "scenario"
+export function spotKeywordBounds(): string[] {
+  return [lineKind("Scenario x", 0, 10), lineKind("Scenario:", 0, 8), lineKind("#x", 0, 0), lineKind("Scenario:", 0, 9)];
 }
 
 // pdd_spot: a link's target stops at its first ), # or space, and a link with no target before one is none.
 //@ ensures \result.length === 2 && \result[0] === "x.ts" && \result[1] === "y"
 export function spotLinkTargets(): string[] {
   return linkTargetsOf("[a](x.ts#L1) [b](y z) ](#z) ]()");
+}
+
+// pdd_spot: a target holds a ]( inside it whole, stops at a tab, and closes at its ).
+//@ ensures \result.length === 3 && \result[0] === "x](y" && \result[1] === "x" && \result[2] === "z.ts"
+export function spotLinkTargetEdges(): string[] {
+  return linkTargetsOf("[a](x](y)) [a](x\ty) [c](z.ts)");
 }

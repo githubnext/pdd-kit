@@ -40,8 +40,8 @@ method scenarioKeyword (text : String) (start : Nat) («end» : Nat) returns (re
 method lineKind (text : String) (start : Nat) («end» : Nat) returns (res : String)
   ensures ensures_1: (res = Pure.lineKind text start «end» : Prop)
   ensures ensures_2: (res = "comment" ∨ res = "tags" ∨ res = "feature" ∨ res = "scenario" ∨ res = "other" : Prop)
-  ensures ensures_3: (res = "comment" ↔ JSString.slice text start (start + 1) = "#" : Prop)
-  ensures ensures_4: (res = "tags" ↔ JSString.slice text start (start + 1) = "@" : Prop)
+  ensures ensures_3: (res = "comment" ↔ start < «end» ∧ JSString.slice text start (start + 1) = "#" : Prop)
+  ensures ensures_4: (res = "tags" ↔ start < «end» ∧ JSString.slice text start (start + 1) = "@" : Prop)
   ensures ensures_5: (res = "feature" ↔ Pure.holdsAt text start "Feature:" ∧ start + 8 ≤ «end» : Prop)
   ensures ensures_6: (res = "scenario" ↔ ¬(Pure.holdsAt text start "Feature:") ∧ Pure.scenarioKeyword text start «end» > 0 ∧ Pure.lineBreakAt text (Pure.trimmedStart text (start + Pure.scenarioKeyword text start «end») «end») «end» = «end» : Prop)
   do
@@ -260,13 +260,48 @@ method spotTestNames  returns (res : Array String)
   ensures ensures_2: (res[0]! = "spot_x" : Prop)
   ensures ensures_3: (res[1]! = "other" : Prop)
   do
-    let _t15 ← testNamesOf #["spot_x", "test", "proved", "unit", "other", "tmux"]
+    let _t15 ← testNamesOf #["test", "proved", "checked", "refuted", "planned", "spot_x", "passed", "failed", "unit", "integration", "property", "differential", "agent-browser", "agent-desktop", "other", "herdr", "tmux"]
     return _t15
+
+method spotSecondFeature  returns (res : GherkinScenarios)
+  ensures ensures_1: ((res.titles).size = 1 : Prop)
+  ensures ensures_2: ((res.tags[0]!).size = 0 : Prop)
+  ensures ensures_3: ((res.own[0]!).size = 0 : Prop)
+  do
+    let _t16 ← readScenarios "@f\nFeature: x\nFeature: y\nScenario: s"
+    return _t16
+
+method spotFeatureColon  returns (res : GherkinScenarios)
+  ensures ensures_1: ((res.titles).size = 1 : Prop)
+  ensures ensures_2: ((res.tags[0]!).size = 1 : Prop)
+  ensures ensures_3: (res.tags[0]![0]! = "a" : Prop)
+  ensures ensures_4: ((res.own[0]!).size = 0 : Prop)
+  do
+    let _t17 ← readScenarios "@a\nFeature:x\n@b\nFeature\nScenario: s"
+    return _t17
+
+method spotKeywordBounds  returns (res : Array String)
+  ensures ensures_1: (res.size = 4 : Prop)
+  ensures ensures_2: (res[0]! = "other" : Prop)
+  ensures ensures_3: (res[1]! = "other" : Prop)
+  ensures ensures_4: (res[2]! = "other" : Prop)
+  ensures ensures_5: (res[3]! = "scenario" : Prop)
+  do
+    return Pure.spotKeywordBounds
 
 method spotLinkTargets  returns (res : Array String)
   ensures ensures_1: (res.size = 2 : Prop)
   ensures ensures_2: (res[0]! = "x.ts" : Prop)
   ensures ensures_3: (res[1]! = "y" : Prop)
   do
-    let _t16 ← linkTargetsOf "[a](x.ts#L1) [b](y z) ](#z) ]()"
-    return _t16
+    let _t18 ← linkTargetsOf "[a](x.ts#L1) [b](y z) ](#z) ]()"
+    return _t18
+
+method spotLinkTargetEdges  returns (res : Array String)
+  ensures ensures_1: (res.size = 3 : Prop)
+  ensures ensures_2: (res[0]! = "x](y" : Prop)
+  ensures ensures_3: (res[1]! = "x" : Prop)
+  ensures ensures_4: (res[2]! = "z.ts" : Prop)
+  do
+    let _t19 ← linkTargetsOf "[a](x](y)) [a](x	y) [c](z.ts)"
+    return _t19

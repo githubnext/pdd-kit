@@ -58,21 +58,24 @@ def scenarioKeyword (text : String) (start : Nat) («end» : Nat) : Nat :=
           0
 
 def lineKind (text : String) (start : Nat) («end» : Nat) : String :=
-  let first := JSString.slice text start (start + 1)
-  if first = "#" then
-    "comment"
+  if start ≥ «end» then
+    "other"
   else
-    if first = "@" then
-      "tags"
+    let first := JSString.slice text start (start + 1)
+    if first = "#" then
+      "comment"
     else
-      if holdsAt text start "Feature:" ∧ start + 8 ≤ «end» then
-        "feature"
+      if first = "@" then
+        "tags"
       else
-        let keyword := scenarioKeyword text start «end»
-        if keyword = 0 ∨ lineBreakAt text (trimmedStart text (start + keyword) «end») «end» < «end» then
-          "other"
+        if holdsAt text start "Feature:" ∧ start + 8 ≤ «end» then
+          "feature"
         else
-          "scenario"
+          let keyword := scenarioKeyword text start «end»
+          if keyword = 0 ∨ lineBreakAt text (trimmedStart text (start + keyword) «end») «end» < «end» then
+            "other"
+          else
+            "scenario"
 
 def titleOf (text : String) (start : Nat) («end» : Nat) : String :=
   JSString.slice text (trimmedStart text (start + scenarioKeyword text start «end») «end») «end»
@@ -158,5 +161,8 @@ def targetsFrom (text : String) («at» : Nat) (found : Array String) : Array St
     else
       targetsFrom text («at» + 1) found
 termination_by text.length - «at»
+
+def spotKeywordBounds  : Array String :=
+  #[lineKind "Scenario x" 0 10, lineKind "Scenario:" 0 8, lineKind "#x" 0 0, lineKind "Scenario:" 0 9]
 
 end Pure

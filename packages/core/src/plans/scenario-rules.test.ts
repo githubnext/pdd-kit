@@ -2,10 +2,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  spotFeatureColon,
+  spotKeywordBounds,
   spotLineBreakInTitle,
+  spotLinkTargetEdges,
   spotLinkTargets,
   spotOutline,
   spotScenarioTags,
+  spotSecondFeature,
   spotStepDropsTags,
   spotTagLine,
   spotTestNames,
@@ -42,3 +46,7 @@ test("spotOutline", () => assert.deepEqual(spotOutline().titles, ["o", "t"]));
 test("spotTagLine", () => assert.deepEqual(spotTagLine(), ["a", "@b", "c", ""]));
 test("spotTestNames", () => assert.deepEqual(spotTestNames(), ["spot_x", "other"]));
 test("spotLinkTargets", () => assert.deepEqual(spotLinkTargets(), ["x.ts", "y"]));
+test("spotLinkTargetEdges", () => assert.deepEqual(spotLinkTargetEdges(), ["x](y", "x", "z.ts"]));
+test("spotSecondFeature", () => assert.deepEqual(spotSecondFeature(), { titles: ["s"], tags: [[]], own: [[]] }));
+test("spotFeatureColon", () => assert.deepEqual(spotFeatureColon(), { titles: ["s"], tags: [["a"]], own: [[]] }));
+test("spotKeywordBounds", () => assert.deepEqual(spotKeywordBounds(), ["other", "other", "other", "scenario"]));
