@@ -1092,7 +1092,7 @@ test("pulse-c's own check reads a header found only through a compilation databa
   await writeFile(join(project, "compile_commands.json"), JSON.stringify([{ directory: join(project, "build"), file: join(project, "src", "ring.c"), arguments: ["cc", "-I", "../gen", "-include", join(project, "src", "ring.c"), "-c", join(project, "src", "other.c")] }]));
   const operand = run();
   assert.notEqual(operand.status, 0, "an -include that names the file is never the file it compiles");
-  assert.match(operand.stderr, /compiles \S*src\/other\.c, and PAL translates none of a file/);
+  assert.match(operand.stderr, /compiles \S*src[\\/]other\.c, and PAL translates none of a file/);
   await writeFile(join(project, "compile_commands.json"), JSON.stringify([{ directory: join(project, "build"), file: join(project, "src", "ring.c"), arguments: ["cc", "-I", "../gen", "-include", join(project, "src", "ring.c"), "-c", join(project, "src", "ring.c")] }]));
   const twice = run();
   assert.notEqual(twice.status, 0, "a file named by an option's operand too can't be taken out of the command alone");
