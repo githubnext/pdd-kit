@@ -188,7 +188,7 @@ const pending: Record<string, { count: number; rows: readonly string[] }> = {
     "packages/core/src/backends/verus/ascii-rules.ts": { count: 5, rows: ["LF-C2", "LF-C3"] },
     "packages/core/src/backends/verus/attribute-rules.ts": { count: 10, rows: ["LF-C1", "LF-C3"] },
     "packages/core/src/backends/verus/derive-rules.ts": { count: 14, rows: ["LF-C1", "LF-C2", "LF-C3"] },
-    "packages/core/src/backends/verus/expand-rules.ts": { count: 13, rows: ["LF-C1", "LF-C2", "LF-C3", "LF-C5", "LF-C8"] },
+    "packages/core/src/backends/verus/expand-rules.ts": { count: 12, rows: ["LF-C1", "LF-C2", "LF-C3", "LF-C5", "LF-C8"] },
     "packages/core/src/backends/verus/rust-text-rules.test.ts": { count: 3, rows: ["LF-C2"] },
     "packages/core/src/backends/verus/rust-text-rules.ts": { count: 4, rows: ["LF-C1", "LF-C2", "LF-C3"] },
     "packages/core/src/plans/commit-link-rules.ts": { count: 1, rows: ["LF-C1", "LF-C3"] },

@@ -385,6 +385,23 @@ function pureMarked(ts, fn, source) {
     .some(range => range.kind === ts.SyntaxKind.SingleLineCommentTrivia && /^\/\/@\s*pure\s*$/.test(source.text.slice(range.pos, range.end).trim())));
 }
 
+/**
+ * Whether `loop` can be left other than by its condition turning false: by a `break` that leaves it, or by a labeled
+ * `break` or `continue`, which may name a loop around it. A `return` or `throw` leaves the function, so nothing after the
+ * loop runs then; a `break` of a loop or switch inside it leaves only that.
+ */
+function leavesEarly(ts, loop) {
+  let found = false;
+  const walk = (at, nested) => {
+    if (found || ts.isFunctionLike(at)) return;
+    if ((ts.isBreakStatement(at) && (at.label !== undefined || !nested)) || (ts.isContinueStatement(at) && at.label !== undefined)) found = true;
+    const inner = nested || ts.isIterationStatement(at, false) || ts.isSwitchStatement(at);
+    ts.forEachChild(at, child => walk(child, inner));
+  };
+  walk(loop.statement, false);
+  return found;
+}
+
 /** The `//@ invariant` lines of `loop`, as lsc reads them: the line comments leading the first statement of its body. */
 function loopInvariants(ts, loop, source) {
   const body = loop.statement;
@@ -625,6 +642,13 @@ function factsAt(context, fn, node, query) {
       for (const statement of parent.statements) {
         if (statement === child) break;
         if (ts.isIfStatement(statement) && exits(ts, statement.thenStatement) && statement.elseStatement === undefined) guarded(conditionFacts(ts, statement.expression, false), statement);
+        // A loop left only by its condition: right after it the condition is false and its `//@ invariant` lines hold,
+        // each until something it names is written.
+        else if ((ts.isWhileStatement(statement) || ts.isForStatement(statement)) && !leavesEarly(ts, statement)) {
+          const condition = statement.expression ?? statement.condition;
+          if (condition !== undefined) guarded(conditionFacts(ts, condition, false), statement);
+          for (const text of loopInvariants(ts, statement, source)) guarded(annotationFacts(ts, text).map(fact => ({ ...fact, from: { kind: "invariant", text } })), statement);
+        }
       }
     }
   }
