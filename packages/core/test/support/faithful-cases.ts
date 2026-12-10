@@ -285,6 +285,23 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             lines("export function f(xs: number[]): number {", "  let s = 0;", "  for (let i = 0; i < xs.length; i++) {", "    //@ decreases xs.length - i", "    s = s + xs[i]!;", "  }", "  return s;", "}"),
             lines("function within(n: number): number {", "  //@ ensures 0 <= \\result && \\result < 3", "  if (n < 0) return 0;", "  if (n > 2) return 2;", "  return n;", "}",
                 "export function f(n: number): number {", "  const xs = [1, 2, 3];", "  const k = within(n);", "  return xs[k]!;", "}"),
+            // An element of a slice, at a literal index below where the slice ends and below the array's length.
+            lines("export function f(xs: string[], i: number): string {", "  //@ type i nat", "  return i < xs.length ? xs.slice(i, i + 1)[0]! : \"\";", "}"),
+            // A while condition's && chain bounds the reads to its right, and a let that only grows from a name stays at
+            // least that name.
+            lines("export function f(xs: string[], start: number): number {", "  //@ type start nat", "  let end = start;", "  while (end < xs.length && xs.slice(end, end + 1)[0] !== \"x\") {", "    //@ decreases xs.length - end", "    end = end + 1;", "  }", "  return end;", "}"),
+            // An index that adds two names is bounded by what is known of each.
+            lines("export function f(text: string[], word: string[], p: number, j: number): boolean {", "  //@ type p nat", "  //@ type j nat", "  return p + j < text.length && j < word.length && text[p + j]! === word[j]!;", "}"),
+            lines("export function f(text: string[], word: string[], p: number): boolean {", "  //@ type p nat", "  if (word.length === 0 || p + word.length > text.length) return false;", "  return p === 0 || text[p - 1]! !== word[0]!;", "}"),
+            // A change in the other branch of an if doesn't reach a read in this one.
+            lines("export function f(xs: number[]): number {", "  let s = 0;", "  let i = 0;", "  while (i < xs.length) {", "    //@ decreases xs.length - i", "    if (xs[i]! > 5) {", "      i = i + 2;", "    } else {", "      s = s + xs[i]!;", "      i = i + 1;", "    }", "  }", "  return s;", "}"),
+            // A let that only shrinks from a length minus one stays below that length.
+            lines("export function f(xs: number[]): number {", "  if (xs.length === 0) return 0;", "  let s = 0;", "  let j = xs.length - 1;", "  while (j > 0) {", "    //@ decreases j", "    s = s + xs[j]!;", "    j = j - 1;", "  }", "  return s;", "}"),
+            // `if (b)` just after `b = E` knows what E says.
+            lines("export function f(lines: string[], start: number): number {", "  //@ type start nat", "  let k = start;", "  let more = k < lines.length;", "  if (more) more = lines[k]! !== \"[\";", "  while (more) {", "    //@ decreases lines.length - k", "    k = k + 1;", "    more = k < lines.length;", "    if (more) more = lines[k]!.length > 0;", "  }", "  return k;", "}"),
+            // A function that returns the element, whose ensures says it is a literal other than 0, \"\" and false: out of
+            // range, Lean's default isn't that literal, so no proof of it reads out of range.
+            lines("function g(): number[] {", "  return [1, 2, 3];", "}", "export function f(): number {", "  //@ ensures \\result === 3", "  return g()[2]!;", "}"),
         ],
         refuses: [
             // The other way round: a function type's parameter of an array type doesn't make a record's length a length.
@@ -308,8 +325,34 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             [lines("export function f(xs: number[], i: number): number {", "  const note = `", "//@ requires 0 <= i && i < xs.length", "`;", "  return note.length + xs[i]!;", "}"), "element-read"],
             // A record's field named length is a number like any other: it may be negative, so it bounds no index.
             [lines("export interface R {", "  length: number;", "}", "export function f(xs: number[], r: R): number {", "  //@ requires r.length < xs.length", "  return xs[r.length]!;", "}"), "element-read"],
+            // A slice's element past where the slice ends, past the array's end, or at a start that may be negative.
+            [lines("export function f(xs: string[], i: number): string {", "  //@ type i nat", "  return i < xs.length ? xs.slice(i, i + 1)[1]! : \"\";", "}"), "element-read"],
+            [lines("export function f(xs: string[], i: number): string {", "  //@ type i nat", "  return i <= xs.length ? xs.slice(i, i + 1)[0]! : \"\";", "}"), "element-read"],
+            [lines("export function f(xs: string[], i: number): string {", "  return i < xs.length ? xs.slice(i, i + 1)[0]! : \"\";", "}"), "element-read"],
+            // A conjunct bounds only what is to its right.
+            [lines("export function f(xs: string[], i: number): boolean {", "  //@ type i nat", "  return xs.slice(i, i + 1)[0] === \"\" && i < xs.length;", "}"), "element-read"],
+            // A sum is bounded below only when both its names are, and only until one of them changes.
+            [lines("export function f(text: string[], p: number, j: number): string {", "  //@ type p nat", "  return p + j < text.length ? text[p + j]! : \"\";", "}"), "element-read"],
+            [lines("export function f(text: string[], p: number, j: number): string {", "  //@ type p nat", "  //@ type j nat", "  let k = j;", "  if (p + k < text.length) {", "    k = k + 1;", "    return text[p + k]!;", "  }", "  return \"\";", "}"), "element-read"],
+            // A change in the same branch, before the read, reaches it.
+            [lines("export function f(xs: number[]): number {", "  let s = 0;", "  let i = 0;", "  while (i < xs.length) {", "    //@ decreases xs.length - i", "    if (xs[i]! > 5) {", "      i = i + 2;", "      s = s + xs[i]!;", "    } else {", "      i = i + 1;", "    }", "  }", "  return s;", "}"), "element-read"],
+            // A change in the other branch reaches a read in a later turn of a loop the fact is outside of.
+            [lines("export function f(xs: number[], i: number): number {", "  //@ type i nat", "  let s = 0;", "  let at = i;", "  if (at < xs.length) {", "    let k = 0;", "    while (k < 3) {", "      //@ decreases 3 - k", "      if (k === 1) {", "        at = at + 5;", "      } else {", "        s = s + xs[at]!;", "      }", "      k = k + 1;", "    }", "  }", "  return s;", "}"), "element-read"],
+            // A let that grows from a name is at least that name only while the name doesn't change.
+            [lines("export function f(xs: number[], n: number): number {", "  let lo = n;", "  let b = lo;", "  lo = 0;", "  b = b + 1;", "  if (lo >= 0 && b < xs.length) return xs[b]!;", "  return 0;", "}"), "element-read"],
+            // A let that may shrink isn't at least where it started.
+            [lines("export function f(xs: number[], start: number): number {", "  //@ type start nat", "  let b = start;", "  b = b - 1;", "  if (b < xs.length) return xs[b]!;", "  return 0;", "}"), "element-read"],
+            // `if (b)` knows what `b = E` says only just after it.
+            [lines("export function f(lines: string[], k: number): string {", "  //@ type k nat", "  let more = k < lines.length;", "  let at = k;", "  at = at + 1;", "  if (more) return lines[at]!;", "  return \"\";", "}"), "element-read"],
+            [lines("export function f(lines: string[], k: number): string {", "  //@ type k nat", "  let at = k;", "  let more = at < lines.length;", "  at = at + 1;", "  if (more) return lines[at]!;", "  return \"\";", "}"), "element-read"],
+            // An ensures of 0, \"\" or false is what Lean's default gives out of range; and an ensures says nothing of a read
+            // the function doesn't return as it is.
+            [lines("function g(): number[] {", "  return [1, 2, 3];", "}", "export function f(): number {", "  //@ ensures \\result === 0", "  return g()[5]!;", "}"), "element-read"],
+            [lines("function g(): boolean[] {", "  return [true];", "}", "export function f(): boolean {", "  //@ ensures \\result === false", "  return g()[3]!;", "}"), "element-read"],
+            [lines("function g(): number[] {", "  return [1, 2, 3];", "}", "export function f(): number {", "  //@ ensures \\result === 4", "  return g()[5]! + 1;", "}"), "element-read"],
             // Lean's default of a string-literal union is its first member, which a comparison doesn't tell apart.
             [lines("type K = \"a\" | \"b\";", "export function f(ks: K[], i: number): boolean {", "  //@ type i nat", "  return ks[i] === \"a\";", "}"), "element-read"],
+            [lines("type K = \"a\" | \"b\";", "export function f(ks: K[]): K {", "  //@ ensures \\result === \"b\"", "  return ks[4]!;", "}"), "element-read"],
         ],
     },
     "non-null": {
@@ -805,10 +848,36 @@ export const families: Record<string, Family> = {
             "export function last(xs: number[]): number {", "  if (xs.length > 0) return xs[xs.length - 1]!;", "  return -1;", "}",
             "export function step(n: number): number {", "  const steps = [1, 2, 5, 10];", "  const k = n <= 0 ? 0 : n >= 3 ? 3 : n;", "  return steps[k]!;", "}",
             "export function below(xs: number[]): boolean {", "  if (xs.length > 0) return xs[0]! - 3 < 0;", "  return false;", "}",
+            // An element of a slice at a literal index.
+            "export function charAt(xs: string[], i: number): string {", "  //@ type i nat", "  return i < xs.length ? xs.slice(i, i + 1)[0]! : \"\";", "}",
+            // A while condition's && chain. (A loop's measure is a Lean Nat, so its counter is typed nat.)
+            "export function scanTo(xs: string[], start: number): number {", "  //@ type start nat", "  //@ type end nat", "  let end = start;", "  while (end < xs.length && xs.slice(end, end + 1)[0] !== \"x\") {", "    //@ decreases xs.length - end", "    end = end + 1;", "  }", "  return end;", "}",
+            // Sums of two names, from conditions and from an early return.
+            "export function occursAt(text: string[], word: string[], p: number, j: number): boolean {", "  //@ type p nat", "  //@ type j nat", "  return p + j < text.length && j < word.length && text[p + j]! === word[j]!;", "}",
+            "export function startsWord(text: string[], word: string[], p: number): boolean {", "  //@ type p nat", "  if (word.length === 0 || p + word.length > text.length) return false;", "  return p === 0 || text[p - 1]! !== word[0]!;", "}",
+            // A change in the other branch of an if.
+            "export function skipBig(xs: number[]): number {", "  //@ type i nat", "  let s = 0;", "  let i = 0;", "  while (i < xs.length) {", "    //@ decreases xs.length - i", "    if (xs[i]! > 5) {", "      i = i + 2;", "    } else {", "      s = s + xs[i]!;", "      i = i + 1;", "    }", "  }", "  return s;", "}",
+            // Lets that only grow or only shrink from where they start.
+            "export function afterStart(xs: number[], start: number): number {", "  //@ type start nat", "  let at = start;", "  if (xs.length > 3) at = at + 2;", "  at = at + 1;", "  return at < xs.length ? xs[at]! : -1;", "}",
+            "export function beforeEnd(xs: number[], k: number): number {", "  //@ requires k < xs.length", "  let at = k;", "  if (xs.length > 2) at--;", "  if (k > 3) at--;", "  return at >= 0 ? xs[at]! : -1;", "}",
+            "export function sumDown(xs: number[]): number {", "  //@ type j nat", "  if (xs.length === 0) return 0;", "  let s = 0;", "  let j = xs.length - 1;", "  while (j > 0) {", "    //@ decreases j", "    s = s + xs[j]!;", "    j = j - 1;", "  }", "  return s;", "}",
+            // `if (b)` just after `b = E`.
+            "export function firstFilled(lines: string[], start: number): number {", "  //@ type start nat", "  //@ type k nat", "  let k = start;", "  let more = k < lines.length;", "  if (more) more = lines[k]! === \"\";", "  while (more) {", "    //@ decreases lines.length - k", "    k = k + 1;", "    more = k < lines.length;", "    if (more) more = lines[k]! === \"\";", "  }", "  return k;", "}",
+            // A read returned as it is by a function whose ensures says it is a literal other than 0, "" and false.
+            "function digits(): number[] {", "  return [7, 8, 9];", "}",
+            "export function third(): number {", "  //@ ensures \\result === 9", "  return digits()[2]!;", "}",
         ),
         calls: [[], [4], [4, -2], [1, 2, 3], [9, 8, 7, 6]].flatMap((xs, i) => [
             ...(xs.length ? [["elementAt", [xs, xs.length - 1]] as Call] : []),
             ["first", [i % 2 ? ["tool", "x"] : xs.map(String)]], ["notSet", [xs.map(x => x > 3), i]], ["last", [xs]], ["step", [i - 2]], ["step", [i + 1]], ["below", [xs]],
+            ["skipBig", [xs.concat(i * 3)]], ["sumDown", [xs]], ["afterStart", [xs, i % 3]], ...(xs.length ? [["beforeEnd", [xs, xs.length - 1]], ["beforeEnd", [xs, 0]]] as Call[] : []),
+        ] as Call[]).concat([
+            ["charAt", [["a", "b"], 0]], ["charAt", [["a", "b"], 1]], ["charAt", [["a", "b"], 2]], ["charAt", [[], 0]], ["charAt", [["é", "x", "y"], 5]],
+            ["scanTo", [["a", "x"], 0]], ["scanTo", [["a", "b"], 0]], ["scanTo", [["x"], 1]], ["scanTo", [[], 0]], ["scanTo", [["a", "b", "x"], 1]], ["scanTo", [["a"], 4]],
+            ["occursAt", [["a", "b", "c"], ["b", "c"], 1, 0]], ["occursAt", [["a", "b", "c"], ["b", "c"], 1, 1]], ["occursAt", [["a", "b", "c"], ["b", "c"], 2, 1]], ["occursAt", [[], ["a"], 0, 0]], ["occursAt", [["a"], [], 0, 0]], ["occursAt", [["a", "b"], ["a", "b"], 0, 3]],
+            ["startsWord", [["a", "b"], ["b"], 1]], ["startsWord", [["b", "b"], ["b"], 1]], ["startsWord", [["a"], [], 0]], ["startsWord", [["a", "b"], ["a", "b", "c"], 0]], ["startsWord", [["x", "a"], ["a"], 1]], ["startsWord", [["a", "b"], ["b"], 0]],
+            ["firstFilled", [["", "", "a"], 0]], ["firstFilled", [["a"], 0]], ["firstFilled", [[], 0]], ["firstFilled", [["", ""], 1]], ["firstFilled", [["", "b"], 5]],
+            ["third", []],
         ] as Call[]),
     },
     "optionals": {
