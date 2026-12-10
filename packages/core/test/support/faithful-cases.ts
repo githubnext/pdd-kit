@@ -330,6 +330,8 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             [lines("export function f(xs: string[], i: number): string {", "  return i < xs.length ? xs.slice(i, i + 1)[0]! : \"\";", "}"), "element-read"],
             // A conjunct bounds only what is to its right.
             [lines("export function f(xs: string[], i: number): boolean {", "  //@ type i nat", "  return xs.slice(i, i + 1)[0] === \"\" && i < xs.length;", "}"), "element-read"],
+            // A record's field named length may be negative, so a sum that adds it has no lower bound from it.
+            [lines("export interface R {", "  length: number;", "}", "export function f(xs: string[], r: R, p: number): string {", "  //@ type p nat", "  return p + r.length < xs.length ? xs[p + r.length]! : \"\";", "}"), "element-read"],
             // A sum is bounded below only when both its names are, and only until one of them changes.
             [lines("export function f(text: string[], p: number, j: number): string {", "  //@ type p nat", "  return p + j < text.length ? text[p + j]! : \"\";", "}"), "element-read"],
             [lines("export function f(text: string[], p: number, j: number): string {", "  //@ type p nat", "  //@ type j nat", "  let k = j;", "  if (p + k < text.length) {", "    k = k + 1;", "    return text[p + k]!;", "  }", "  return \"\";", "}"), "element-read"],
