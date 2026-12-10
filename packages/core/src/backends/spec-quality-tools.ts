@@ -728,7 +728,14 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             if (left !== undefined && left <= 0) return { ...result, exit_code: null, timed_out: true };
             const limit = left === undefined ? undefined : AbortSignal.timeout(left);
             const stop = limit === undefined ? options.signal : options.signal === undefined ? limit : AbortSignal.any([options.signal, limit]);
-            const stepped = await command.step.run(tree, Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined)), stop ?? new AbortController().signal);
+            let stepped;
+            try {
+                stepped = await command.step.run(tree, Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined)), stop ?? new AbortController().signal);
+            } catch (error) {
+                // A step whose time ran out stops with the timeout's abort, as runProcess does: the mutant timed out.
+                if (limit?.aborted === true) return { ...result, exit_code: null, timed_out: true };
+                throw error;
+            }
             const timedOut = limit?.aborted === true;
             return { ...result, exit_code: timedOut ? null : stepped.exitCode, timed_out: timedOut, stdout: `${result.stdout}${stepped.output}` };
         };
