@@ -9051,6 +9051,15 @@ function repositoryRoot() {
     const top = git === undefined ? undefined : spawnProgramSync(git, ["rev-parse", "--show-toplevel"], { encoding: "utf8" });
     return top?.status === 0 && top.stdout.trim() ? top.stdout.trim() : process.cwd();
 }
+/** Whether the files at `a` and `b` both read, with the same bytes. */
+function sameBytes(a, b) {
+    try {
+        return readFileSync(a).equals(readFileSync(b));
+    }
+    catch {
+        return false;
+    }
+}
 /** Runs the gate `args` name, `auditProgram` being PddKitAudit.lean unless `--audit` names another, and gives back what to print and the exit code. */
 async function trustGate(args, auditProgram) {
     const [backend, ...rest] = args;
@@ -9082,6 +9091,10 @@ async function trustGate(args, auditProgram) {
             words.splice(audit, 2);
         if (program === undefined)
             return refused(backend, "--audit needs the audit program, PddKitAudit.lean.");
+        // --audit names the program Lean's audit runs, so it must be the one this gate carries, byte for byte: a file of the
+        // unit given there, as when the program is left out before the files, would be run as the audit and checked as nothing.
+        if (audit >= 0 && !sameBytes(resolve(program), auditProgram))
+            return refused(backend, `--audit ${program} isn't the audit program this gate carries, PddKitAudit.lean, so Lean's audit would run something else: give .github/pdd-kit/PddKitAudit.lean there, or leave --audit out.`);
         const option = words.find(word => word.startsWith("--"));
         if (option !== undefined)
             return refused(backend, `trust-gate lemmascript has no option ${option}.`);

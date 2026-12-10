@@ -174,7 +174,8 @@ export async function trustGateScript(backends: ReadonlySet<GateBackend>): Promi
     ...verus ? [`else if (backend === "verus") process.exitCode = await verusGate.checkTrust(rest, ${JSON.stringify({ version: verusRelease.version, sha256: verusRelease.sha256 })});`] : [],
     `else if (${kit ? `served.includes(backend) || (backend === "pulse-csharp-files" && served.includes("pulse-csharp"))` : "false"}) {`,
     ...kit ? [
-      `  const gateResult = await kitGate.trustGate(process.argv.slice(2), decodeURIComponent(new URL("./${auditProgramFile}", import.meta.url).pathname));`,
+      // The audit program beside the gate, as a path of this system: a file URL's path holds a drive's letter after a `/` on Windows.
+      `  const gateResult = await kitGate.trustGate(process.argv.slice(2), decodeURIComponent(new URL("./${auditProgramFile}", import.meta.url).pathname).replace(/^\\/(?=[A-Za-z]:)/, ""));`,
       "  if (gateResult.exitCode === 2) console.error(gateResult.text);",
       "  else console.log(gateResult.text);",
       "  process.exitCode = gateResult.exitCode;",

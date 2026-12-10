@@ -1484,6 +1484,26 @@ test("LemmaScript: a file named through a link in the project has its //@ verify
   assert.match(twice.text, /^PROBLEM {4}src\/a\.ts is named twice, as .* and .*: name each file once, since each name is read as a module of its own$/m, twice.text);
 });
 
+test("LemmaScript: the gate refuses an --audit that isn't the audit program it carries, so the unit's own files given there, with the program left out, fail before anything runs", async t => {
+  const root = await project(t, {
+    "package.json": "{}\n", "lakefile.lean": "",
+    "src/a.ts": "//@ ensures \\result >= x\nexport function a(x: number): number {\n  return x + 1;\n}\n",
+    "src/a.test.ts": "import { a } from \"./a\";\n",
+    "PddKitAudit.lean": "def main : IO Unit := pure ()\n",
+    "copy/PddKitAudit.lean": "def main : IO Unit := pure ()\n",
+  });
+  const program = join(root, "PddKitAudit.lean");
+  // The form some runs used: the unit's files after --audit, which takes the first as the audit program.
+  const wrong = await trustGate(["lemmascript", "--root", root, "--audit", join(root, "src/a.ts"), join(root, "src/a.test.ts")], program);
+  assert.equal(wrong.exitCode, 2, wrong.text);
+  assert.match(wrong.text, /^--audit .*src\/a\.ts isn't the audit program this gate carries, PddKitAudit\.lean, so Lean's audit would run something else: give \.github\/pdd-kit\/PddKitAudit\.lean there, or leave --audit out\.\n/, wrong.text);
+  const missing = await trustGate(["lemmascript", "--root", root, "--audit", join(root, "nowhere.lean"), join(root, "src/a.ts")], program);
+  assert.equal(missing.exitCode, 2, missing.text);
+  // A copy of the program, byte for byte, is the program: the gate goes on to check the files.
+  const same = await trustGate(["lemmascript", "--root", root, "--audit", join(root, "copy/PddKitAudit.lean"), join(root, "src/a.ts")], program);
+  assert.notEqual(same.exitCode, 2, same.text);
+});
+
 test("LemmaScript: Lean's audit doesn't run in a Lake package whose lean-toolchain names another toolchain, or without the pinned one installed, so elan downloads nothing", async t => {
   const root = await project(t, {
     "package.json": "{}\n", "lakefile.lean": "", "lean-toolchain": "leanprover/lean4:v4.30.0\n",

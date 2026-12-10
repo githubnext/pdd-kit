@@ -9076,6 +9076,15 @@ function repositoryRoot() {
     const top = git === undefined ? undefined : spawnProgramSync(git, ["rev-parse", "--show-toplevel"], { encoding: "utf8" });
     return top?.status === 0 && top.stdout.trim() ? top.stdout.trim() : process.cwd();
 }
+/** Whether the files at `a` and `b` both read, with the same bytes. */
+function sameBytes(a, b) {
+    try {
+        return readFileSync(a).equals(readFileSync(b));
+    }
+    catch {
+        return false;
+    }
+}
 /** Runs the gate `args` name, `auditProgram` being PddKitAudit.lean unless `--audit` names another, and gives back what to print and the exit code. */
 async function trustGate(args, auditProgram) {
     const [backend, ...rest] = args;
@@ -9107,6 +9116,10 @@ async function trustGate(args, auditProgram) {
             words.splice(audit, 2);
         if (program === undefined)
             return refused(backend, "--audit needs the audit program, PddKitAudit.lean.");
+        // --audit names the program Lean's audit runs, so it must be the one this gate carries, byte for byte: a file of the
+        // unit given there, as when the program is left out before the files, would be run as the audit and checked as nothing.
+        if (audit >= 0 && !sameBytes(resolve(program), auditProgram))
+            return refused(backend, `--audit ${program} isn't the audit program this gate carries, PddKitAudit.lean, so Lean's audit would run something else: give .github/pdd-kit/PddKitAudit.lean there, or leave --audit out.`);
         const option = words.find(word => word.startsWith("--"));
         if (option !== undefined)
             return refused(backend, `trust-gate lemmascript has no option ${option}.`);
@@ -17436,7 +17449,7 @@ else if (backend === "--help" || backend === "-h") {
 }
 else if (backend === "verus") process.exitCode = await verusGate.checkTrust(rest, {"version":"0.2026.11.29.f823b28","sha256":{"linux-x64":"1cb9ec46bb68674a46697f1abb50b2471eda7bd91604cc5fca616821678acb16","linux-arm64":"04d4734090552428266cf1b15435f0b604603c4b9ec02dbb1dd1120e62bc3e09","darwin-arm64":"ba1f2414ad310b244e5ce69d92346cce69f63d03a3ebb74e452f5e064335e45d","darwin-x64":"41e7fc6f9b479404c2b62eaaa3ba3ea818e0b5aa7841afb51cafc5419f2d989c","win32-x64":"40e564b0cb5d2407185a1f0a8c5598734ca2c13878284b53b055fe9cc13002e4","win32-arm64":"8d693ef5bcbd53623bf91251f98807dd63fa3f30a5b9e6555f43ddf71877e34e"}});
 else if (served.includes(backend) || (backend === "pulse-csharp-files" && served.includes("pulse-csharp"))) {
-  const gateResult = await kitGate.trustGate(process.argv.slice(2), decodeURIComponent(new URL("./PddKitAudit.lean", import.meta.url).pathname));
+  const gateResult = await kitGate.trustGate(process.argv.slice(2), decodeURIComponent(new URL("./PddKitAudit.lean", import.meta.url).pathname).replace(/^\/(?=[A-Za-z]:)/, ""));
   if (gateResult.exitCode === 2) console.error(gateResult.text);
   else console.log(gateResult.text);
   process.exitCode = gateResult.exitCode;

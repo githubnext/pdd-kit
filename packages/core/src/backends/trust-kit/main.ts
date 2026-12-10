@@ -14,6 +14,7 @@
  * justified`, 1 when it doesn't, and 2 on a mistake in its arguments. `--help` or `-h`, alone or right after the
  * backend, prints how to call it, for that backend or for every one, and returns 0; anywhere else it is a mistake.
  */
+import { readFileSync } from "node:fs";
 import { isAbsolute, resolve, sep } from "node:path";
 
 import { lemmascriptTrust } from "../lemmascript/trust.ts";
@@ -45,6 +46,15 @@ function repositoryRoot(): string {
   return top?.status === 0 && top.stdout.trim() ? top.stdout.trim() : process.cwd();
 }
 
+/** Whether the files at `a` and `b` both read, with the same bytes. */
+function sameBytes(a: string, b: string): boolean {
+  try {
+    return readFileSync(a).equals(readFileSync(b));
+  } catch {
+    return false;
+  }
+}
+
 /** Runs the gate `args` name, `auditProgram` being PddKitAudit.lean unless `--audit` names another, and gives back what to print and the exit code. */
 export async function trustGate(args: readonly string[], auditProgram: string): Promise<{ text: string; exitCode: number }> {
   const [backend, ...rest] = args;
@@ -70,6 +80,9 @@ export async function trustGate(args: readonly string[], auditProgram: string): 
     const program = audit >= 0 ? words[audit + 1] : auditProgram;
     if (audit >= 0) words.splice(audit, 2);
     if (program === undefined) return refused(backend, "--audit needs the audit program, PddKitAudit.lean.");
+    // --audit names the program Lean's audit runs, so it must be the one this gate carries, byte for byte: a file of the
+    // unit given there, as when the program is left out before the files, would be run as the audit and checked as nothing.
+    if (audit >= 0 && !sameBytes(resolve(program), auditProgram)) return refused(backend, `--audit ${program} isn't the audit program this gate carries, PddKitAudit.lean, so Lean's audit would run something else: give .github/pdd-kit/PddKitAudit.lean there, or leave --audit out.`);
     const option = words.find(word => word.startsWith("--"));
     if (option !== undefined) return refused(backend, `trust-gate lemmascript has no option ${option}.`);
     if (!words.length) return refused(backend, "trust-gate lemmascript needs the .ts files to check.");
