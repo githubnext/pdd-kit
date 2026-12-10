@@ -394,20 +394,20 @@ test("mutate takes a file and an --input in a folder whose name starts with `..`
     } finally { await rm(outside, { force: true }); }
 });
 
-// A check that left processes running, in this run or an earlier one in --work, may have left them holding a worker's
-// folders: that worker goes on in new ones, which retired.json in --work names for every later run.
-test("a worker whose folders an earlier run in --work left to processes still running goes on in new ones, and a retired.json mutate can't read stops it", async () => {
+// A check holds its worker's folders from before it starts until it is known to have ended everything it started: an
+// in-use-<worker>-<k> file in --work says so. A run that finds one left behind, by a check whose processes may still
+// run or by a run that ended first, goes on in that worker's next folders.
+test("a check runs while an in-use file in --work holds its worker's folders, removed once the check has ended all it started; a run that finds one left goes on in that worker's next folders", async () => {
     const { root, scratch } = await project("");
-    const log = join(scratch, "folders.log");
-    await writeFile(join(root, "check.mjs"), `import { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(log)}, process.cwd() + "\\n");\n`);
     const work = join(scratch, "work");
+    const log = join(scratch, "folders.log");
+    await writeFile(join(root, "check.mjs"), `import { appendFileSync, existsSync } from "node:fs";\nimport { basename } from "node:path";\nappendFileSync(${JSON.stringify(log)}, basename(process.cwd()) + " " + existsSync(${JSON.stringify(join(work, "in-use-1-2"))}) + "\\n");\n`);
     await mkdir(work);
-    await writeFile(join(work, "retired.json"), "{\"1\": 2}\n");
+    await writeFile(join(work, "in-use-1-1"), "");
     await run(root, scratch, "work", ["--jobs", "1", "--max", "2"]);
-    const folders = (await readFile(log, "utf8")).trim().split("\n");
-    assert.ok(folders.length > 0 && folders.every(folder => basename(folder) === "tree-1-2"), folders.join("\n"));
-    await writeFile(join(work, "retired.json"), "[1, 2]\n");
-    await assert.rejects(run(root, scratch, "work", ["--jobs", "1", "--max", "2"]), /retired\.json doesn't list which workers' folders an earlier run left processes running in/);
+    const lines = (await readFile(log, "utf8")).trim().split("\n");
+    assert.ok(lines.length > 1 && lines.every(line => line === "tree-1-2 true"), lines.join("\n"));
+    assert.deepEqual((await readdir(work)).filter(name => name.startsWith("in-use-")), ["in-use-1-1"]);
 });
 
 test("a mutated script keeps its mode, so a check that runs it directly can still run it", posix, async () => {

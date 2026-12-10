@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { constants, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { constants, existsSync } from "node:fs";
 import { cp, lstat, mkdir, open, readdir, readFile, readlink, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { availableParallelism, cpus, homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -190,35 +190,19 @@ async function freshTree(snapshot: string, tree: string): Promise<void> {
 const outsideCopy = (cwd: string) => `the backend's own check runs in ${cwd}, which isn't a folder inside the project's copy, so it would check files mutate never changed: pass --check with a command of your own.`;
 
 /** What mutate makes in --work, each removed and made again: the project must never be among them. */
-const madeInWork = /^(snapshot|tree-\d+(-\d+)?|tmp-\d+(-\d+)?|cargo-\d+(-\d+)?(-[0-9a-f]{12})?|git|git-\d+(-\d+)?|bin|cache|retired\.json)$/;
-
-/** The file in --work naming each worker whose folders a check left processes running in, and how many times. */
-const retiredFile = "retired.json";
+const madeInWork = /^(snapshot|tree-\d+(-\d+)?|tmp-\d+(-\d+)?|cargo-\d+(-\d+)?(-[0-9a-f]{12})?|git|git-\d+(-\d+)?|bin|cache|in-use-\d+-\d+)$/;
 
 /**
- * The workers `retiredFile` in `scratch` names, each with how many times its folders were left to processes a check
- * left running, in this run or an earlier one in --work; none when there is no such file. A file that isn't such a list
- * stops mutate, since it can't tell which folders may still be in use.
+ * The folders each worker goes on in, as a run in --work `scratch` starts: for each in-use-<worker>-<k> file an earlier
+ * run left there, the worker's folders numbered k may still be in use, so it goes on in those after the last such k.
  */
-function retiredWorkers(scratch: string): Map<number, number> {
-    let text: string;
-    try {
-        text = readFileSync(join(scratch, retiredFile), "utf8");
-    } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") return new Map();
-        throw error;
+async function workerFolders(scratch: string): Promise<Map<number, number>> {
+    const next = new Map<number, number>();
+    for (const name of await readdir(scratch)) {
+        const match = /^in-use-(\d+)-(\d+)$/.exec(name);
+        if (match !== null) next.set(Number(match[1]), Math.max(next.get(Number(match[1])) ?? 0, Number(match[2]) + 1));
     }
-    let read: unknown;
-    try {
-        read = JSON.parse(text);
-    } catch {
-        read = undefined;
-    }
-    const entries = typeof read === "object" && read !== null && !Array.isArray(read) ? Object.entries(read) : undefined;
-    if (entries === undefined || !entries.every(([worker, times]) => /^[1-9]\d{0,5}$/.test(worker) && Number.isSafeInteger(times) && (times as number) > 0)) {
-        throw new Error(`${join(scratch, retiredFile)} doesn't list which workers' folders an earlier run left processes running in, so mutate can't tell which may still be in use: once nothing of that run runs, remove it, or choose another --work.`);
-    }
-    return new Map(entries.map(([worker, times]) => [Number(worker), times as number]));
+    return next;
 }
 
 /** Whether `path` is `directory` or inside it; a name that merely starts with two dots, such as `..dep.js`, is inside. */
@@ -737,6 +721,20 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
          * very tree, since a link that stays inside the snapshot can lead out of a tree copied from it; and the tree gets a
          * fresh copy of the project's git.
          */
+        const heldCheck = async (worker: number, command: OwnCheck | undefined, options: Omit<Parameters<typeof runProcess>[1], "cwd">) => {
+            // Made before the check starts anything, and removed only once it is known to have ended all it started: a check
+            // that left processes running, or a run that ends before it can tell, leaves it, and the worker goes on in new
+            // folders, in this run and every later one in --work.
+            const inUse = join(scratch, `in-use-${worker}-${generation.get(worker) ?? 0}`);
+            await writeFile(inUse, "", { flag: "wx" });
+            let leftRunning = false;
+            try {
+                return await runCheck(worker, command, { ...options, onLeftRunning: why => { leftRunning = true; options.onLeftRunning?.(why); } });
+            } finally {
+                if (leftRunning) generation.set(worker, (generation.get(worker) ?? 0) + 1);
+                else await rm(inUse, { force: true });
+            }
+        };
         const runCheck = async (worker: number, command: OwnCheck | undefined, options: Omit<Parameters<typeof runProcess>[1], "cwd">) => {
             const tree = treeOf(worker);
             if (command === undefined) return await runProcess(shell(given!), { ...options, cwd: join(tree, within) });
@@ -836,16 +834,9 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         const within = optionValue(args, "--cwd") ?? ".";
         const started = new Date().toISOString();
         // A worker whose check left processes running, which may still hold or write its tree, temporary folder, git folder
-        // and Cargo build folder, goes on in new ones, never in what they hold: in this run, and in a later one in --work,
-        // which reads retired.json, written through a file of its own renamed into place.
-        const retired = retiredWorkers(scratch);
-        const folderOf = (kind: string, worker: number) => join(scratch, `${kind}-${worker}${retired.has(worker) ? `-${retired.get(worker)}` : ""}`);
-        const retire = (worker: number) => {
-            retired.set(worker, (retired.get(worker) ?? 0) + 1);
-            const temporary = join(scratch, `${retiredFile}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`);
-            writeFileSync(temporary, `${JSON.stringify(Object.fromEntries(retired))}\n`, { flag: "wx" });
-            renameSync(temporary, join(scratch, retiredFile));
-        };
+        // and Cargo build folder, goes on in new ones, never in what they hold (heldCheck's in-use file).
+        const generation = await workerFolders(scratch);
+        const folderOf = (kind: string, worker: number) => join(scratch, `${kind}-${worker}${generation.get(worker) ? `-${generation.get(worker)}` : ""}`);
         const treeOf = (worker: number) => folderOf("tree", worker);
         /**
          * The environment worker `worker`'s check `command` runs in: a TMPDIR emptied for each check, and a CARGO_TARGET_DIR
@@ -856,7 +847,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             const temporary = folderOf("tmp", worker);
             await rm(temporary, { recursive: true, force: true });
             await mkdir(temporary, { recursive: true });
-            const builds = `cargo-${worker}${retired.has(worker) ? `-${retired.get(worker)}` : ""}-${sha256(JSON.stringify(command === undefined ? ["given", within, given] : ["own", command.line])).slice(0, 12)}`;
+            const builds = `cargo-${worker}${generation.get(worker) ? `-${generation.get(worker)}` : ""}-${sha256(JSON.stringify(command === undefined ? ["given", within, given] : ["own", command.line])).slice(0, 12)}`;
             return { ...process.env, TMPDIR: temporary, TEMP: temporary, TMP: temporary, CARGO_TARGET_DIR: await keptFolder(join(scratch, builds)), PDD_KIT_MUTANT: mutant };
         };
         // Each distinct check once on the unmutated files, each in a fresh tree as a mutant's is, so none reads what another
@@ -866,7 +857,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         const loads: CheckLoad[] = [];
         for (const command of given === undefined ? checks : [undefined]) {
             await freshTree(snapshot, treeOf(1));
-            const measure = await measured(async onSpawn => runCheck(1, command, { signal, env: await workerEnv(1, "", command), onSpawn }));
+            const measure = await measured(async onSpawn => heldCheck(1, command, { signal, env: await workerEnv(1, "", command), onSpawn }));
             const { result } = measure;
             if (result.exit_code !== 0) {
                 throw new Error([`the check fails on the unmutated files (exit ${result.exit_code ?? "by signal"}), so no mutant can be judged. Fix the check first.`, `$ ${command?.line ?? given!}`, tail(`${result.stdout}${result.stderr}`, 4_000)].join("\n"));
@@ -934,7 +925,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
                 // A check, or its backend's step, that left processes running says nothing of the mutant, as outcomeOf's
                 // left_running does, whatever else it says.
                 let leftRunning = false;
-                const result = await runCheck(worker, own.get(mutant.file), { timeoutMs: perMutant, signal: AbortSignal.any([signal, stop]), env: await workerEnv(worker, mutant.id, own.get(mutant.file)), onLeftRunning: () => { leftRunning = true; retire(worker); } });
+                const result = await heldCheck(worker, own.get(mutant.file), { timeoutMs: perMutant, signal: AbortSignal.any([signal, stop]), env: await workerEnv(worker, mutant.id, own.get(mutant.file)), onLeftRunning: () => { leftRunning = true; } });
                 return { outcome: leftRunning ? "error" : outcomeOf(result), cached: false };
             } catch (error) {
                 if (signal.aborted || !stop.aborted) throw error;

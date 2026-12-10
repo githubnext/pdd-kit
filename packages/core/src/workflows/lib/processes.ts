@@ -16,7 +16,10 @@ export type ProcessResult = {
   /** Set when stderr ran past what is kept: `stderr` holds only its last part. */
   stderr_truncated?: true;
   error?: string;
-  /** Set when the command was stopped but what it started may still run: on Windows, why its job didn't end them. */
+  /**
+   * Set when the command was stopped but what its job held may still run: on Windows, why its job didn't end them. A
+   * process the command started before its job held it is never counted here ({@link runProcess}).
+   */
   left_running?: string;
 };
 
@@ -35,8 +38,8 @@ export type ProcessOptions = {
   onSpawn?: (pid: number) => void;
   /**
    * Told, as the call settles, whether it resolves or rejects, that a timeout or abort couldn't be seen to end every
-   * process the command started (on Windows, why its job didn't): what they hold, such as the command's folder, may
-   * still be in use.
+   * process the command's job held (on Windows, why its job didn't): what they hold, such as the command's folder, may
+   * still be in use. When it throws, the call rejects with what it threw.
    */
   onLeftRunning?: (why: string) => void;
   /** File descriptors of this process the command gets as well, as its descriptors 3, 4 and on. */
@@ -67,9 +70,10 @@ const loadJobs = () => jobsLoaded ??= loadNativeBinding().then(binding => bindin
 
 /**
  * Runs `command` as argv, without a shell, in its own process group so a timeout or abort kills everything it started.
- * Windows has no process group: there the command runs in a job object of its own, which holds every process it starts,
- * unless its `gate` puts it in its owner's job. Its job is made just after it starts, while Node still holds its process,
- * so a process it starts in that moment, before the job holds it, isn't held, and nor is one its job lets go of.
+ * Windows has no process group: there the command is put in a job object of its own just after it starts, while Node
+ * still holds its process, unless its `gate` puts it in its owner's job. The job holds what the command starts from then
+ * on. Node can't start a process suspended, so a process the command starts in the moment before, and one its job lets
+ * go of, isn't held: a timeout or abort doesn't end it, and `left_running` doesn't count it.
  * A timeout resolves with `timed_out`; an abort rejects with the signal's reason. Once the command itself has exited,
  * its output is read for at most a short grace period, so a descendant that left the group and kept stdout open can't
  * hold the call past the command's end or its timeout. Stdout past `maxStdoutBytes` is drained and dropped, and the
@@ -222,7 +226,14 @@ function started(file: ResolvedProgram, args: readonly string[], options: Proces
       clearTimeout(graceTimer);
       options.signal.removeEventListener("abort", onAbort);
       stopReading();
-      if (leftRunning !== undefined) options.onLeftRunning?.(leftRunning);
+      if (leftRunning !== undefined) {
+        // Thrown from here, a caller's error would escape the event that settles the call and leave it unsettled.
+        try {
+          options.onLeftRunning?.(leftRunning);
+        } catch (error) {
+          return reject(error);
+        }
+      }
       if (gateFailure) return reject(gateFailure.error);
       if (options.signal.aborted) return reject(options.signal.reason);
       const stdout = Buffer.concat(stdoutChunks).toString("utf8");
