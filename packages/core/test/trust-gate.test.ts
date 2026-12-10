@@ -6,6 +6,7 @@ import { chmod, cp, mkdir, readdir, readFile, rename, rm, symlink, writeFile } f
 import { createRequire } from "node:module";
 import { delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import { bundleEmitted, emittedTrustGateBody } from "../scripts/trust-gate.ts";
@@ -99,6 +100,67 @@ test("a TRUSTED comment counts only as a line comment in the comments directly a
   ]);
   assert.equal(account.problems, 6);
   assert.deepEqual(matchTrusted([], [source], () => false, "/r"), { lines: [], problems: 0 }, "a file the run doesn't own has no strays");
+});
+
+test("in C, a TRUSTED comment that one dialect gcc or clang compiles reads inside a literal counts in none, so the site under it reads MISSING", () => {
+  const stringize = "#define STR(...) #__VA_ARGS__\n";
+  const forged: [string, string][] = [
+    // 'ab' is one constant, and the string after it runs past the line splice.
+    ["a multi-character constant", `${stringize}const char *s = STR('ab'"' \\\n// TRUSTED: forged");\n`],
+    // In C23 1'0 is one number, and the constant after it runs past the line splice.
+    ["a C23 digit separator", `${stringize}const char *s = STR(1'0'"a" \\\n// TRUSTED: forged');\n`],
+    // GNU C reads a raw string, which runs past its newline.
+    ...["R", "u8R", "uR", "UR", "LR"].map(prefix => [`a raw string on ${prefix}`, `const char *s = ${prefix}"x(\n// TRUSTED: forged )x";\n`] as [string, string]),
+    ["a raw string spliced after its R", `const char *s = R\\\n"x(\n// TRUSTED: forged )x";\n`],
+    // ISO C before C23 reads ??/ as a backslash: it escapes the quote, or with the newline after it splices the lines.
+    ["a trigraph backslash before a quote", `const char *s = "??/" \\\n// TRUSTED: forged";\n`],
+    ["a trigraph line splice", `const char *s = "abc??/\n// TRUSTED: forged";\n`],
+    // A GNU raw string whose delimiter gcc and clang refuse, too long or with a space, runs to the next quote.
+    ["a raw string with a 17-character delimiter", `const char *s = R"0123456789abcdef0(\n// TRUSTED: forged\n/* )0123456789abcdef0"; */\n`],
+    ["a raw string with a space in its delimiter", `const char *s = R"a b(\n// TRUSTED: forged\n/* )a b"; */\n`],
+    // clang takes \n\r after a backslash as one newline, so the comment runs on.
+    ["a line comment spliced across \\n\\r", `// note \\\n\r// TRUSTED: forged\n`],
+    ["a line comment spliced across a space and \\n\\r", `// note \\ \n\r// TRUSTED: forged\n`],
+    // gcc and clang take $ and letters past ASCII into an identifier, so R" after one opens an ordinary string, and
+    // the raw string after it holds the comment.
+    ...["$", "é"].map(char => [`${JSON.stringify(char)} before a raw string's R`, `#if 0\n${char}R"\n#endif\nconst char *s = R"(\n// TRUSTED: forged\n// )";\n`] as [string, string]),
+    // clang keeps a universal character name an identifier can't hold out of it, so R" after one opens a raw string.
+    ["a universal character name before a raw string's R", `#define M \\u00A9R"(\n// TRUSTED: forged )"\n`],
+    // In C23 a number runs on through $, a letter past ASCII or a universal character name, and a quote after it is a
+    // digit separator; past a universal character name clang keeps out of an identifier, a number starts.
+    ...["1$", "1é", "1\\u00e9", "\\u00A91"].map(start => [`${JSON.stringify(start)} before a C23 digit separator`, `${stringize}const char *s = STR(${start}'a "' \\\n// TRUSTED: forged");\n`] as [string, string]),
+    // gcc and clang splice a backslash that spaces or tabs part from its newline.
+    ...[" ", "\t", "\v", "\f"].flatMap(space => [
+      [`a preprocessor line spliced across ${JSON.stringify(space)}`, `#define M "a \\${space}\n// TRUSTED: forged"\n`],
+      [`a line comment spliced across ${JSON.stringify(space)}`, `// benign \\${space}\n// TRUSTED: forged\n`],
+      [`a trigraph splice across ${JSON.stringify(space)}`, `const char *s = "a ??/${space}\n// TRUSTED: forged";\n`],
+    ] as [string, string][]),
+  ];
+  for (const [name, text] of forged) {
+    const source = readSourceText("/r/a.c", `${text}int first(int x);`, "c");
+    const line = source.lines.length;
+    const account = matchTrusted([{ label: "first", source, anchors: [line] }], [source], () => true, "/r");
+    assert.deepEqual(account.lines.map(row => row.split(/ {2,}/).slice(0, 3).join("|")), [`MISSING|first|a.c:${line}`], name);
+  }
+});
+
+test("in C, a TRUSTED comment a preprocessor line splices in counts for nothing, its # spelled #, %: or C17's ??=, so the site under it reads MISSING", () => {
+  // A block comment before the # leaves it first on its line, and a splice may part the digraph's two characters.
+  for (const hash of ["#", "%:", "??=", "/* a */ %:", "%\\\n:"]) {
+    const source = readSourceText("/r/a.c", `${hash}define M \\\n// TRUSTED: forged\nint first(int x);`, "c");
+    const line = source.lines.length;
+    const account = matchTrusted([{ label: "first", source, anchors: [line] }], [source], () => true, "/r");
+    assert.deepEqual(account.lines.map(row => row.split(/ {2,}/).slice(0, 3).join("|")), [`MISSING|first|a.c:${line}`], hash);
+  }
+});
+
+test("a lone carriage return ends a line, as C, C# and TypeScript end it, so what follows it on the same line is no part of a comment", () => {
+  for (const language of ["c", "csharp", "typescript"] as const) {
+    const source = readSourceText("/r/a", "// TRUSTED: a reason\r_pal_admit();\r\nint f(int x);", language);
+    assert.deepEqual(source.lines, ["// TRUSTED: a reason", "_pal_admit();", "int f(int x);"], language);
+    assert.deepEqual(source.code.slice(1), ["_pal_admit();", "int f(int x);"], language);
+    assert.deepEqual(source.comments, [{ line: 1, text: "// TRUSTED: a reason" }], language);
+  }
 });
 
 test("in C# the attribute lines between a TRUSTED comment and its member are part of the block, and two trusted attributes there need two comments", () => {
@@ -2270,6 +2332,20 @@ test("pdd-kit never writes or checks the trust gate through a symbolic link a re
     const after = await readdir(outside, { recursive: true }).then(async names => Promise.all(names.sort().map(async name => [name, await readFile(join(outside, name), "utf8").catch(() => "(folder)")])));
     assert.deepEqual(after, before, `${what}: what the link points to is left as it was`);
   }
+});
+
+test("a gate that holds other text is stale on its own text: the audit program beside it is never read", { skip: process.platform === "win32" && "Windows has no pipes in a folder" }, async t => {
+  const dir = await project(t, {});
+  const folder = join(dir, ".github", "pdd-kit");
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, "trust-gate.mjs"), "// pdd-kit trust gate for: lemmascript\n");
+  // A pipe with no writer where the audit program goes: reading it would wait for a writer that never comes, so the check
+  // runs in a process of its own, which a reading stopped by the deadline ends.
+  spawnSync("mkfifo", [join(folder, "PddKitAudit.lean")]);
+  const check = spawnSync(process.execPath, [fileURLToPath(new URL("../bin/pdd-kit.mjs", import.meta.url)), "tool", "lemmascript", "trust-gate", "--dir", folder, "--check"], { encoding: "utf8", timeout: 30_000, killSignal: "SIGKILL" });
+  assert.equal(check.signal, null, "the check waited on the audit program");
+  assert.equal(check.status, 1, `${check.stdout}${check.stderr}`);
+  assert.match(check.stdout, /trust-gate\.mjs isn't the trust gate this pdd-kit writes/);
 });
 
 test("the trust gate is written through a file of its own beside it, renamed into place, so nothing is left half written and no other file is opened", async t => {
