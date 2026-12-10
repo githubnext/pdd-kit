@@ -17,7 +17,7 @@ import { sourceTool } from "../source.ts";
 import { trustGateFile, trustGateFolder } from "../trust-kit/file.ts";
 import { databaseScript, palArgvFile } from "./build.ts";
 import { palIrFile } from "./trust.ts";
-import { palLlvmPackages, palLlvmReady } from "./llvm.ts";
+import { palLlvmMajor, palLlvmPackages, palLlvmReady } from "./llvm.ts";
 import { pulseCSources } from "./sources.ts";
 
 /** A library's one spec header, beside its C: annotated prototypes of the outside functions its files call, preincluded for verification only. */
@@ -180,12 +180,13 @@ export const pulseCLayout = {
 const fstarInstall = fstarInstallCommand();
 
 /**
- * Installs Clang 20 and the LLVM and libclang development packages PAL links ({@link palLlvmPackages}), unless they are
- * there and work ({@link palLlvmReady}). They come from the distribution's own apt packages, after an apt-get update when apt has no
- * candidate for them yet: apt.llvm.org has no archive for a release newer than its list, such as Ubuntu 26.04 (resolute),
- * where its llvm.sh adds a source apt can't read. Only when the distribution has none does llvm.sh add apt.llvm.org's
- * archive. When that fails, the apt sources and key it added are removed, and the command stops naming Clang 20, what
- * failed and apt.llvm.org.
+ * Installs Clang 23 and the LLVM and libclang development packages PAL links ({@link palLlvmPackages}), unless they are
+ * there and work ({@link palLlvmReady}). They come from the distribution's own apt packages when it has them, after an
+ * apt-get update when apt has no candidate for them yet. Only when the distribution has none does apt.llvm.org's llvm.sh
+ * add apt.llvm.org's archive for this release (Ubuntu 26.04 among them), as PAL's own CI installs Clang 23. The packages
+ * are pinned by their major version only: apt.llvm.org replaces each build in place, and apt checks what it installs
+ * against the signing key llvm.sh adds. When that fails, the apt sources and key it added are removed, and the command
+ * stops naming Clang 23, what failed and apt.llvm.org.
  */
 export const llvmInstall: Command = {
     argv: ["sh", "-c", [
@@ -193,19 +194,19 @@ export const llvmInstall: Command = {
         `! ${palLlvmReady} 2>/dev/null || exit 0`,
         'candidate() { apt-get install --simulate $p >/dev/null 2>&1; }',
         "if candidate || { sudo apt-get update; candidate; }; then exec sudo apt-get install -y $p; fi",
-        `fail() { echo "Clang 20 isn't installed: apt has no $p here, and $1. That install downloads from apt.llvm.org: allow it, or install those packages, then run this again." >&2; exit 1; }`,
+        `fail() { echo "Clang 23 isn't installed: apt has no $p here, and $1. That install downloads from apt.llvm.org: allow it, or install those packages, then run this again." >&2; exit 1; }`,
         `eval "$(apt-config shell parts Dir::Etc::sourceparts/d list Dir::Etc::sourcelist/f keys Dir::Etc::trustedparts/d)" && [ -d "\${parts:-}" ] || fail "apt-config can't say where apt's sources are, so apt.llvm.org's llvm.sh can't add its own"`,
         'w="$(mktemp -d)"',
         "trap 'rm -rf \"$w\"' EXIT",
         'ls -A "$parts" >"$w/sources"',
         '[ ! -e "$list" ] || cp "$list" "$w/list"',
         'key="${keys}apt.llvm.org.asc"; [ ! -e "$key" ] || key=',
-        'curl -fsSL https://apt.llvm.org/llvm.sh -o "$w/llvm.sh" && sudo bash "$w/llvm.sh" 20 && sudo apt-get install -y $p && exit 0',
+        'curl -fsSL https://apt.llvm.org/llvm.sh -o "$w/llvm.sh" && sudo bash "$w/llvm.sh" 23 && sudo apt-get install -y $p && exit 0',
         "s=$?",
         'for f in "$parts"*; do ! grep -qs apt.llvm.org "$f" || grep -qxF "${f##*/}" "$w/sources" || sudo rm -f "$f"; done',
         '[ ! -e "$w/list" ] || cmp -s "$list" "$w/list" || sudo cp "$w/list" "$list"',
         '[ -z "$key" ] || sudo rm -f "$key"',
-        `fail "installing them with apt.llvm.org's llvm.sh 20 failed (exit $s), so the apt sources and key it added are removed"`,
+        `fail "installing them with apt.llvm.org's llvm.sh 23 failed (exit $s), so the apt sources and key it added are removed"`,
     ].join("\n")],
 };
 const rustup: Command = rustupInstall("cargo", "stable");
@@ -216,7 +217,8 @@ const home = `\${PDD_KIT_PAL_HOME:-${palCheckout}}`;
 /**
  * Clones PAL at its pinned commit under .pdd-kit/vendor/pal, or into PDD_KIT_PAL_HOME when that is set, and builds `pal` and the Palow library's checked files.
  * PAL's build script runs `clang++` and `llvm-config` by those names and needs both from one LLVM, so the build sees
- * Clang 20's under them, from a directory of links in the checkout's git-ignored target/.
+ * Clang 23's under them, from a directory of links in the checkout's git-ignored target/ (PAL's build.rs asks
+ * `clang++-23` and `llvm-config-23` first, and the links keep a plain `clang` on PATH from mixing in).
  */
 export const palInstall: Command = {
     argv: ["sh", "-c", [
@@ -225,9 +227,9 @@ export const palInstall: Command = {
         `[ -d "$d/.git" ] || git clone https://github.com/FStarLang/pal "$d"`,
         `git -C "$d" fetch --quiet origin ${palPin.version}`,
         `git -C "$d" checkout --quiet --detach ${palPin.version}`,
-        `mkdir -p "$d/target/llvm-20-bin"`,
-        `for tool in clang clang++ llvm-config; do ln -sf "$(command -v "$tool-20")" "$d/target/llvm-20-bin/$tool"; done`,
-        `PATH="$(cd "$d" && pwd)/target/llvm-20-bin:$PATH:\${CARGO_HOME:-$HOME/.cargo}/bin" make -C "$d" rust lib`,
+        `mkdir -p "$d/target/llvm-23-bin"`,
+        `for tool in clang clang++ llvm-config; do ln -sf "$(command -v "$tool-23")" "$d/target/llvm-23-bin/$tool"; done`,
+        `PATH="$(cd "$d" && pwd)/target/llvm-23-bin:$PATH:\${CARGO_HOME:-$HOME/.cargo}/bin" make -C "$d" rust lib`,
     ].join("\n")],
 };
 
@@ -363,7 +365,7 @@ const namedAsGiven = [
     'cc=""',
     "pal_clang() {",
     '    [ -z "$cc" ] || return 0',
-    '    cc="$d/target/llvm-20-bin/clang"; [ -x "$cc" ] || cc=clang-20',
+    '    cc="$d/target/llvm-23-bin/clang"; [ -x "$cc" ] || cc=clang-23',
     `    case "$cc" in (/*) ;; (*/*) cc="$(cd -P -- "\${cc%/*}" && pwd -P)/\${cc##*/}";; (*) cc="$(on_path "$cc")" || fail "no folder PATH names by its absolute path holds $cc, the clang PAL is built with, so pulse-c's check can't run PAL's preprocessor or driver";; esac`,
     "}",
     // Node.js, in $nodejs, from PATH's absolute folders only, never a node a relative PATH entry finds in the project;
@@ -495,7 +497,7 @@ const pins: readonly ToolPin[] = [
     { tool: "fstar", version: fstarPin.version, source: `${fstarArchive}, sha256 ${fstarChecksums.archive}` },
     { tool: "z3", version: fstarPin.z3, source: `bundled with the F* release, the version its --z3version defaults to; sha256 ${fstarChecksums.z3}` },
     karamelPin,
-    { tool: "clang", version: "20.x with libclang-20-dev, libclang-cpp20-dev and llvm-config", source: "the distribution's own apt packages, else https://apt.llvm.org's llvm.sh" },
+    { tool: "clang", version: `${palLlvmMajor}.x with libclang-${palLlvmMajor}-dev, libclang-cpp${palLlvmMajor}-dev and llvm-config`, source: "the distribution's own apt packages, else https://apt.llvm.org's llvm.sh" },
     { tool: "rust", version: "stable, crates pinned by PAL's Cargo.lock", source: "https://rustup.rs" },
 ];
 
@@ -595,7 +597,7 @@ export const pulseC = {
     ci: {
         install: [
             { name: "Install the pinned F* from its release archive, checked against pdd-kit's checksum; it bundles Pulse, KaRaMeL and its Z3", run: fstarInstall, cacheKey: [fstarPin.version, fstarChecksums.archive] },
-            { name: "Install Clang 20 with libclang's development packages, which PAL links", run: llvmInstall, cacheKey: ["llvm-20"] },
+            { name: `Install Clang ${palLlvmMajor} with libclang's development packages, which PAL links`, run: llvmInstall, cacheKey: [`llvm-${palLlvmMajor}`] },
             { name: "Install Rust, which builds PAL, where the runner has none, from rustup's pinned rustup-init, checked against pdd-kit's SHA-256", run: rustup },
             { name: "Check out PAL at its pinned commit and build it and the Palow library", run: palInstall, cacheKey: [fstarPin.version, palPin.version] },
         ],
