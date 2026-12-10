@@ -769,7 +769,7 @@ jobs:
           lsc() { node "$lsc_entry" "$@"; }
           lean_base() {
             case "$1" in -*) set -- "./$1" ;; esac
-            lean_name="$(grep -o -e '\''//@ lean-module [A-Za-z0-9_.-][A-Za-z0-9_.-]*'\'' -- "$1" 2>/dev/null | head -n 1)"
+            lean_name="$(grep -a -o -e '\''//@ lean-module [A-Za-z0-9_.-][A-Za-z0-9_.-]*'\'' -- "$1" 2>/dev/null | head -n 1)"
             if [ -n "$lean_name" ]; then printf '\''%s/%s\n'\'' "$(dirname "$1")" "${lean_name#//@ lean-module }"; else printf '\''%s\n'\'' "${1%.ts}"; fi
           }
           lean_unit() {
@@ -855,7 +855,7 @@ jobs:
           }
           lean_base() {
             case "$1" in -*) set -- "./$1" ;; esac
-            lean_name="$(grep -o -e '\''//@ lean-module [A-Za-z0-9_.-][A-Za-z0-9_.-]*'\'' -- "$1" 2>/dev/null | head -n 1)"
+            lean_name="$(grep -a -o -e '\''//@ lean-module [A-Za-z0-9_.-][A-Za-z0-9_.-]*'\'' -- "$1" 2>/dev/null | head -n 1)"
             if [ -n "$lean_name" ]; then printf '\''%s/%s\n'\'' "$(dirname "$1")" "${lean_name#//@ lean-module }"; else printf '\''%s\n'\'' "${1%.ts}"; fi
           }
           lean_unit() {
@@ -895,13 +895,14 @@ jobs:
             for f in "$@"; do
               [ "$(lake_package "$f")" = "$pkg" ] || continue
               b="$(lean_base "$f")"
-              for part in types def spec proof; do [ ! -e "$b.$part.lean" ] || mods="$mods +«$(basename "$b").${part}»"; done
+              for part in types def spec proof; do [ ! -e "$b.$part.lean" ] || mods="$mods$lean_nl+«$(basename "$b").${part}»"; done
             done
             echo "== $pkg"
             ( cd "$pkg"
           named="$(system_run sed -n '\''1s/[[:space:]]*$//p'\'' lean-toolchain 2>/dev/null || :)"
           [ "$named" = leanprover/lean4:v4.34.0 ] || { here="$(pwd | system_run tr -d '\''[:cntrl:]'\'')"; if printf '\''%s\n'\'' "$named" | system_run grep -Eqx '\''leanprover/lean4:v[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?'\''; then printf '\''%s\n'\'' "$here/lean-toolchain names $named, not leanprover/lean4:v4.34.0, the toolchain PDD Kit pins and checks, so elan didn'\''t run and downloaded nothing: name leanprover/lean4:v4.34.0 there" >&2; else printf '\''%s\n'\'' "$here/lean-toolchain doesn'\''t name leanprover/lean4:v4.34.0, the toolchain PDD Kit pins and checks, so elan didn'\''t run and downloaded nothing: name leanprover/lean4:v4.34.0 there" >&2; fi; exit 1; }
-          out="$("$LAKE" build $mods 2>&1)" && status=0 || status=$?
+          IFS="$lean_nl"; set -f; set -- $mods; IFS="$lean_ifs"; set +f
+          out="$("$LAKE" build "$@" 2>&1)" && status=0 || status=$?
           printf "%s\n" "$out"
           [ "$status" -eq 0 ] || exit "$status"
           if printf "%s\n" "$out" | grep -Eq "declaration uses .?sorry"; then echo "a declaration uses sorry" >&2; exit 1; fi
@@ -962,7 +963,7 @@ jobs:
           }
           lean_base() {
             case "$1" in -*) set -- "./$1" ;; esac
-            lean_name="$(grep -o -e '\''//@ lean-module [A-Za-z0-9_.-][A-Za-z0-9_.-]*'\'' -- "$1" 2>/dev/null | head -n 1)"
+            lean_name="$(grep -a -o -e '\''//@ lean-module [A-Za-z0-9_.-][A-Za-z0-9_.-]*'\'' -- "$1" 2>/dev/null | head -n 1)"
             if [ -n "$lean_name" ]; then printf '\''%s/%s\n'\'' "$(dirname "$1")" "${lean_name#//@ lean-module }"; else printf '\''%s\n'\'' "${1%.ts}"; fi
           }
           lean_unit() {

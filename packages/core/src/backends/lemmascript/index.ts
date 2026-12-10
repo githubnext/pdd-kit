@@ -7,6 +7,7 @@ import { elanPin, leanToolchainPin } from "../lean-kit/pins.ts";
 import { legacyRoot, unitSource } from "../layout.ts";
 import { absolutePathLines } from "../path-program.ts";
 import { posixSh } from "../sh.ts";
+import { sh } from "../../shell-lines.ts";
 import type { CheckStep, Command, ProjectLayout, ProofBackend, ToolPin, Translator, Unit } from "../types.ts";
 import { lscInstallLines, lscPin, pinnedLsc, pinnedLscLines } from "./lsc.ts";
 import { lemmascriptSupports } from "./support.ts";
@@ -215,13 +216,14 @@ const listTracked = String.raw`const cp = require("node:child_process"); const m
 export const leanBaseFunctions = [
   "lean_base() {",
   `  case "$1" in -*) set -- "./$1" ;; esac`,
-  `  lean_name="$(grep -o -e '//@ lean-module [A-Za-z0-9_.-][A-Za-z0-9_.-]*' -- "$1" 2>/dev/null | head -n 1)"`,
+  // -a: a file grep would call binary (a NUL, a byte the locale can't read) is still read as text, as lsc reads it.
+  `  lean_name="$(grep -a -o -e '//@ lean-module [A-Za-z0-9_.-][A-Za-z0-9_.-]*' -- "$1" 2>/dev/null | head -n 1)"`,
   `  if [ -n "$lean_name" ]; then printf '%s/%s\\n' "$(dirname "$1")" "\${lean_name#//@ lean-module }"; else printf '%s\\n' "\${1%.ts}"; fi`,
   "}",
   "lean_unit() {",
   `  case "$1" in -*) set -- "./$1" ;; esac`,
   '  lean_want="$(basename "$1" .def.lean)"',
-  `  lean_list="$(node -e '${listTracked}' sources "$(dirname "$1")")" || { printf '%s\\n' "the sources beside $1 can not be listed whole, so which one it is named for is unknown" >&2; return 1; }`,
+  sh`  lean_list="$(node -e ${listTracked} sources "$(dirname "$1")")" || { printf '%s\\n' "the sources beside $1 can not be listed whole, so which one it is named for is unknown" >&2; return 1; }`.text,
   `  printf '%s\\n' "$lean_list" | {`,
   "    lean_found=",
   "    while IFS= read -r lean_ts; do",
@@ -235,7 +237,7 @@ export const leanBaseFunctions = [
   "  }",
   "}",
   "lean_defs() {",
-  `  node -e '${listTracked}' defs || { printf '%s\\n' "the committed .def.lean files can not be listed whole, so which units there are is unknown" >&2; return 1; }`,
+  sh`  node -e ${listTracked} defs || { printf '%s\\n' "the committed .def.lean files can not be listed whole, so which units there are is unknown" >&2; return 1; }`.text,
   "}",
   // The steps split a list of paths only at line breaks, with globbing off, so each path stays whole.
   'lean_ifs="$IFS"',
@@ -251,7 +253,8 @@ export const leanBaseFunctions = [
  */
 const addModules = [
   'b="$(lean_base "$f")"',
-  'for part in types def spec proof; do [ ! -e "$b.$part.lean" ] || mods="$mods +«$(basename "$b").${part}»"; done',
+  // One target a line: a module whose name holds a space stays one target (see `buildTargets`).
+  'for part in types def spec proof; do [ ! -e "$b.$part.lean" ] || mods="$mods$lean_nl+«$(basename "$b").${part}»"; done',
 ];
 
 /**
@@ -272,10 +275,13 @@ export const lakePackageFunction = [
   "}",
 ];
 
+/** Shell lines that make `$mods`, one target a line, the positional parameters, so lake is given each target whole. */
+const buildTargets = 'IFS="$lean_nl"; set -f; set -- $mods; IFS="$lean_ifs"; set +f';
+
 /** The pinned lake's `lake build` of `$mods` in the Lake package `$pkg`, failing on `declaration uses sorry` when `strict`. */
 const buildModules = (strict: boolean) => {
-  const build = '"$LAKE" build $mods';
-  return ['cd "$pkg"', ...pinnedLeanPackageLines(), ...(strict ? lakeBuildWithoutSorry(build).split("\n") : [build])];
+  const build = '"$LAKE" build "$@"';
+  return ['cd "$pkg"', ...pinnedLeanPackageLines(), buildTargets, ...(strict ? lakeBuildWithoutSorry(build).split("\n") : [build])];
 };
 
 /**
@@ -444,7 +450,7 @@ const buildStrict: Command = {
     ...addModules.map(line => `    ${line}`),
     "  done",
     '  echo "== $pkg"',
-    `  ( ${["cd \"$pkg\"", ...pinnedLeanPackageLines(), ...lakeBuildWithoutSorry('"$LAKE" build $mods').split("\n")].join("\n")}
+    `  ( ${["cd \"$pkg\"", ...pinnedLeanPackageLines(), buildTargets, ...lakeBuildWithoutSorry('"$LAKE" build "$@"').split("\n")].join("\n")}
   ) || status=1`,
     '  cd "$top"',
     "done",
