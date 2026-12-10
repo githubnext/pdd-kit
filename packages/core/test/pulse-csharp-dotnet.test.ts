@@ -105,7 +105,7 @@ test("palcs's build runs PATH's absolute dotnet in the checkout itself, whatever
   // palcsInstall's own lines, with what needs the network or opam stood in for: git and make do nothing, and opam's
   // environment puts the checkout first on PATH, as a relative folder.
   const script = palcsInstall.argv[2]!.split("\n").map(line =>
-    /^git |^\[ -d "\$d\/\.git" \]|make -C "\$d"|^fstar_built \|\|/.test(line) ? ":"
+    /^git |^\[ -d "\$d\/\.git" \]|make -C "\$d"|^fstar_built \|\||^git_own/.test(line) ? ":"
       : line.startsWith('eval "$(opam env') ? `PATH="${checkout}:$PATH"`
         : line.replace('"$dotnet" build Pal.slnx', '"$dotnet" --version > "$OLDPWD/../ran-in"; pwd >> "$OLDPWD/../ran-in"')).join("\n");
   const { spawn } = await import("node:child_process");
@@ -224,7 +224,7 @@ test("with a system dotnet that lacks the pinned SDK, setup installs it into the
   const checkout = join(project, ".pdd-kit", "vendor", "pal-csharp");
   await mkdir(join(checkout, ".git"), { recursive: true });
   const script = palcsInstall.argv[2]!.split("\n").map(line =>
-    /^git |^\[ -d "\$d\/\.git" \]|make -C "\$d"|^fstar_built \|\||^eval "\$\(opam env/.test(line) ? ":" : line).join("\n");
+    /^git |^\[ -d "\$d\/\.git" \]|make -C "\$d"|^fstar_built \|\||^git_own|^eval "\$\(opam env/.test(line) ? ":" : line).join("\n");
   await writeFile(log, "");
   const { spawnSync } = await import("node:child_process");
   const built = spawnSync(posixSh, ["-c", script], { cwd: project, env, encoding: "utf8" });
@@ -255,7 +255,7 @@ test("a tools folder whose dotnet lacks the pinned SDK is passed over for PATH's
   const checkout = join(project, ".pdd-kit", "vendor", "pal-csharp");
   await mkdir(join(checkout, ".git"), { recursive: true });
   const script = palcsInstall.argv[2]!.split("\n").map(line =>
-    /^git |^\[ -d "\$d\/\.git" \]|make -C "\$d"|^fstar_built \|\||^eval "\$\(opam env/.test(line) ? ":" : line).join("\n");
+    /^git |^\[ -d "\$d\/\.git" \]|make -C "\$d"|^fstar_built \|\||^git_own|^eval "\$\(opam env/.test(line) ? ":" : line).join("\n");
   await writeFile(log, "");
   const { spawnSync } = await import("node:child_process");
   const built = spawnSync(posixSh, ["-c", script], { cwd: project, env, encoding: "utf8" });
@@ -324,7 +324,7 @@ test("a tools folder's dotnet whose --list-sdks fails, or lists the pinned SDK o
   const checkout = join(project, ".pdd-kit", "vendor", "pal-csharp");
   await mkdir(join(checkout, ".git"), { recursive: true });
   const build = palcsInstall.argv[2]!.split("\n").map(line =>
-    /^git |^\[ -d "\$d\/\.git" \]|make -C "\$d"|^fstar_built \|\||^eval "\$\(opam env/.test(line) ? ":" : line).join("\n");
+    /^git |^\[ -d "\$d\/\.git" \]|make -C "\$d"|^fstar_built \|\||^git_own|^eval "\$\(opam env/.test(line) ? ":" : line).join("\n");
   for (const [what, body] of [
     ["exits 1 after listing it", `echo "10.0.405 [${home}/sdk]"; exit 1`],
     ["lists it only under another DOTNET_ROOT", `[ "\${DOTNET_ROOT:-}" = "${home}" ] && { echo "10.0.404 [${home}/sdk]"; exit 0; }; echo "10.0.405 [${home}/sdk]"`],
@@ -544,6 +544,28 @@ test("with pal-csharp's F* at the pin already in the checkout's folder, as CI re
   assert.equal(viaGitfile.status, 1, viaGitfile.stderr);
   assert.match(viaGitfile.stderr, /\.pdd-kit\/vendor\/pal-csharp\/\.git is not a folder, so the install stopped before git wrote through it/);
   assert.equal(await readFile(join(other, ".git", "config"), "utf8"), config, "the other repository has no remote added");
+
+  // git's own variables naming another repository don't reach it: git writes the checkout's own .git.
+  const envProject = join(root, "env-project");
+  await mkdir(envProject);
+  const viaEnv = spawnSync(posixSh, ["-c", script], { cwd: envProject, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_DIR: join(other, ".git"), GIT_WORK_TREE: other, GIT_COMMON_DIR: join(other, ".git") } });
+  assert.match(viaEnv.stderr, /isn't the pinned build after make tools/, "it reaches F*'s build, which the stand-in make doesn't do");
+  assert.equal(git(join(envProject, palcsCheckout), "rev-parse", "HEAD"), pin, "the checkout's own repository is at the pin");
+  assert.equal(await readFile(join(other, ".git", "config"), "utf8"), config, "and the other repository is as it was");
+  assert.deepEqual(await readdir(other), [".git"]);
+
+  // A .git folder whose config names another work tree isn't the checkout's own repository: the install stops before git
+  // writes to it.
+  const worktreeProject = join(root, "worktree-project");
+  const away = join(root, "away");
+  await mkdir(join(worktreeProject, palcsCheckout), { recursive: true });
+  await mkdir(away);
+  git(join(worktreeProject, palcsCheckout), "init", "-q");
+  git(join(worktreeProject, palcsCheckout), "config", "core.worktree", away);
+  const viaWorktree = spawnSync(posixSh, ["-c", script], { cwd: worktreeProject, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
+  assert.equal(viaWorktree.status, 1, viaWorktree.stderr);
+  assert.match(viaWorktree.stderr, /\.pdd-kit\/vendor\/pal-csharp is not a git repository of its own, so the install stopped before git wrote to it/);
+  assert.deepEqual(await readdir(away), [], "nothing was checked out in the other work tree");
 
   await notBuilt(() => writeFile(join(fstar, "version.txt"), "an older build\n"));
   await notBuilt(async () => {

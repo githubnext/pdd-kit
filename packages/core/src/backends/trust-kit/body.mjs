@@ -8667,6 +8667,9 @@ const palcsInstall = {
             ...absolutePathLines,
             "unset CDPATH",
             `d=${palcsCheckout}`,
+            // git reads the repository these name, wherever the folder it runs in is (git rev-parse --local-env-vars lists them):
+            // none of them reaches git here.
+            "unset GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_DIR GIT_WORK_TREE GIT_IMPLICIT_WORK_TREE GIT_GRAFT_FILE GIT_INDEX_FILE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE GIT_PREFIX GIT_SHALLOW_FILE GIT_COMMON_DIR",
             // Every write below goes into the checkout: none of the folders on the way to it, or to what git and F*'s install
             // write there, is a link that could take a write elsewhere.
             `stop_at_links() { for p in .pdd-kit .pdd-kit/vendor "$d" "$d/.git" "$d/tools" "$d/tools/fstar" "$d/tools/fstar/bin" "$d/tools/fstar/bin/fstar.exe" "$d/tools/fstar/version.txt" "$d/tools/fstar-src"; do if [ -L "$p" ]; then printf '%s is a link, so the install stopped before it wrote anything through it\\n' "$p" >&2; exit 1; fi; done; }`,
@@ -8676,6 +8679,10 @@ const palcsInstall = {
             // A repository made in place, not a clone, so a tools/fstar that CI restored from its cache into the folder first
             // stays: git ignores it, and a clone refuses a folder that isn't empty.
             `[ -d "$d/.git" ] || { git init --quiet "$d" && git -C "$d" remote add origin https://github.com/FStarLang/pal-csharp; }`,
+            // The repository git finds there is the checkout's own: its work tree is the checkout, and its git folder and
+            // common folder are the checkout's .git, so no core.worktree or commondir file takes git's writes elsewhere.
+            `git_own() { top="$(cd "$PWD/$d" && pwd -P)" && [ "$(git -C "$d" rev-parse --show-toplevel)" = "$top" ] && [ "$(git -C "$d" rev-parse --absolute-git-dir)" = "$top/.git" ] && [ "$(cd "$PWD/$d" && cd "$(git rev-parse --git-common-dir)" && pwd -P)" = "$top/.git" ]; }`,
+            `git_own || { printf '%s is not a git repository of its own, so the install stopped before git wrote to it\\n' "$d" >&2; exit 1; }`,
             `git -C "$d" fetch --quiet origin ${palcsPin.version}`,
             `git -C "$d" checkout --quiet --detach ${palcsPin.version}`,
             ...fstarBuiltLines,
