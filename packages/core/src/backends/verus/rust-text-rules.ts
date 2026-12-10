@@ -211,8 +211,8 @@ export function newlinesBetween(chars: string[], from: number, to: number): Offs
   //@ type to nat
   //@ type k nat
   //@ type count nat
-  //@ requires from <= to
-  //@ ensures \result + newlinesBefore(chars, from) === newlinesBefore(chars, to)
+  //@ ensures from <= to ==> \result + newlinesBefore(chars, from) === newlinesBefore(chars, to)
+  if (to < from) return 0;
   let count = 0;
   let k = from;
   while (k < to) {

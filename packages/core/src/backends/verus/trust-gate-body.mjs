@@ -743,8 +743,9 @@ function newlinesBetween(chars, from, to) {
     //@ type to nat
     //@ type k nat
     //@ type count nat
-    //@ requires from <= to
-    //@ ensures \result + newlinesBefore(chars, from) === newlinesBefore(chars, to)
+    //@ ensures from <= to ==> \result + newlinesBefore(chars, from) === newlinesBefore(chars, to)
+    if (to < from)
+        return 0;
     let count = 0;
     let k = from;
     while (k < to) {
@@ -2508,15 +2509,16 @@ function identifierAt(text, masked, startChars, partChars, i, inside, s) {
 function partEndAt(text, masked, parts, partChars, j) {
     //@ type j nat
     //@ type end nat
-    //@ requires j <= text.length
-    //@ requires forall(x: string, parts.has(x) === partChars.includes(x))
-    //@ ensures \result === partEnd(text, masked, partChars, j)
+    // Note: what it gives when `parts` isn't `partChars` is its own, so it has no requires and a caller can bound its result.
+    //@ ensures forall(x: string, parts.has(x) === partChars.includes(x)) ==> \result === partEnd(text, masked, partChars, j)
+    if (j >= text.length)
+        return text.length;
     let end = j;
     let more = true;
     while (more && end < text.length) {
         //@ invariant j <= end && end <= text.length
-        //@ invariant partEnd(text, masked, partChars, end) === partEnd(text, masked, partChars, j)
-        //@ invariant !more ==> end === partEnd(text, masked, partChars, j)
+        //@ invariant forall(x: string, parts.has(x) === partChars.includes(x)) ==> partEnd(text, masked, partChars, end) === partEnd(text, masked, partChars, j)
+        //@ invariant forall(x: string, parts.has(x) === partChars.includes(x)) ==> (!more ==> end === partEnd(text, masked, partChars, j))
         //@ decreases text.length - end + (more ? 1 : 0)
         if (end < masked.length && !masked.slice(end, end + 1)[0] && parts.has(text.slice(end, end + 1)[0]))
             end = end + 1;
@@ -2570,7 +2572,7 @@ function replacedFrom(text, partChars, word, name, p, skip) {
     if (skip > 0)
         return replacedFrom(text, partChars, word, name, p + 1, skip - 1);
     if (wholeAt(text, partChars, word, p))
-        return [...name, ...replacedFrom(text, partChars, word, name, p + 1, word.length - 1)];
+        return [...name, ...replacedFrom(text, partChars, word, name, p + 1, word.length > 0 ? word.length - 1 : 0)];
     return [text[p], ...replacedFrom(text, partChars, word, name, p + 1, 0)];
 }
 /** A rule: `text` with each whole stand-in, from entry `k` on in turn, read as its name. */
@@ -2600,7 +2602,7 @@ function standInFrom(text, masked, startChars, partChars, names, standIns, i, sk
     const e = partEnd(text, masked, partChars, i + 1);
     const k = entryFrom(names, text.slice(i, e), 0);
     const piece = k < names.length && k < standIns.length ? standIns.slice(k, k + 1)[0] : text.slice(i, e);
-    return [...piece, ...standInFrom(text, masked, startChars, partChars, names, standIns, i + 1, e - i - 1)];
+    return [...piece, ...standInFrom(text, masked, startChars, partChars, names, standIns, i + 1, e > i ? e - i - 1 : 0)];
 }
 /** Whether `a` and `b` are the same code points. */
 function samePoints(a, b) {

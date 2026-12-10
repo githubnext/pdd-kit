@@ -80,9 +80,10 @@ method spanRule (chars : Array String) («at» : Nat) returns (res : SpanEnd)
     return Pure.spanRule chars «at»
 
 method newlinesBetween (chars : Array String) («from» : Nat) («to» : Nat) returns (res : Offset)
-  requires require_1: («from» ≤ «to» : Prop)
-  ensures ensures_1: (res + Pure.newlinesBefore chars «from» = Pure.newlinesBefore chars «to» : Prop)
+  ensures ensures_1: («from» ≤ «to» → res + Pure.newlinesBefore chars «from» = Pure.newlinesBefore chars «to» : Prop)
   do
+    if «to» < «from» then
+      return 0
     let mut count : Nat := 0
     let mut k : Nat := «from»
     while k < «to»
