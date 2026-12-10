@@ -1229,8 +1229,10 @@ async function refuteCheck(options: RefuteCheckOptions): Promise<{ ok: boolean; 
     // Lean reads the header's imports of the test's own modules as the scratch copy's, and imports the copy's def when the header doesn't.
     const imports = (["types", "spec", "def"] as const).map(part => `${own}.${part}=${stem}.${part}`);
     const commands = await run([lean.lake, "env", lean.lean, "--run", program, proveCorrectKind, reading, `${stem}.def`, ...imports], pkg, { ...leanEnv, LC_ALL: "C" });
-    // Each line Lean printed that the reader can't read is unread on the ledger, so the account isn't justified.
+    // Each line Lean printed that the reader can't read is unread on the ledger, so the account isn't justified, and a
+    // reading in part is no input for the check: a SPOT Lean then proves would say nothing.
     const commandsRead = options.ledger.readWhole(readLeanCommands(commands.stdout), `Lean's reading of ${show(ownFile("proof"))}`, options.lines);
+    if (!commandsRead.complete) return whole(`Lean's reading of ${show(ownFile("proof"))}, command by command, isn't whole: it printed the UNREAD lines above`);
     if (commandsRead.error !== undefined) return whole(`Lean stops reading ${at(commandsRead.error.line)}: ${shown(commandsRead.error.text)}`);
     if (commandsRead.header === undefined || commandsRead.count !== commandsRead.records.length) return whole(`Lean's reading of ${show(ownFile("proof"))}, command by command, isn't whole: it doesn't open with the file's header and close with the count of its commands`);
     if (commands.code !== 0) return whole(`Lean's reading of ${show(ownFile("proof"))}, command by command, exited ${commands.code ?? "without starting"}: ${tail(commands)}`);

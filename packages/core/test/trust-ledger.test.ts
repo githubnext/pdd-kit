@@ -106,10 +106,13 @@ test("a reader's whole result comes through the ledger but for what it couldn't 
   ledger.evidence("refuted", "r", "Lean");
   const lines: string[] = [];
   const read = ledger.readWhole({ header: { end: 7 }, records: ["c"], count: 1, error: undefined, unread: ["not a command record"] }, "Lean's reading of a.proof.lean", lines);
-  assert.deepEqual(read, { header: { end: 7 }, records: ["c"], count: 1, error: undefined }, "the rest of the result comes back whole, without its unread entries");
+  assert.deepEqual(read, { header: { end: 7 }, records: ["c"], count: 1, error: undefined, complete: false }, "the rest of the result comes back whole, without its unread entries, and says the reading wasn't complete");
   assert.ok(!("unread" in read));
   assert.deepEqual(lines, ["UNREAD     Lean's reading of a.proof.lean: not a command record"]);
   assert.deepEqual(ledger.verdict(), { lines: ["trust account: 1 problem(s): read the lines above"], justified: false });
+  const clean: string[] = [];
+  assert.equal(ledger.readWhole({ records: ["c"], unread: [] }, "Lean's reading of b.proof.lean", clean).complete, true, "complete exactly when nothing was unread");
+  assert.deepEqual(clean, []);
   const twin = new TrustLedger();
   const twinLines: string[] = [];
   twin.records({ records: ["c"], unread: ["not a command record"] }, "Lean's reading of a.proof.lean", twinLines);

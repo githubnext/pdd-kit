@@ -76,12 +76,13 @@ export class TrustLedger {
    * What a tool-output reader read, whole but for the entries it couldn't read, for a reader whose result holds more than
    * its records: each such entry is recorded as unread, its line, `UNREAD` and `subject` before the reader's own words,
    * added to `lines` for the account to print, and the rest of the result comes back without them, so no account can
-   * count or fold them into another reason.
+   * count or fold them into another reason, with `complete`, whether there was none: a caller that must not build on a
+   * reading in part stops on it.
    */
-  readWhole<R extends { unread: readonly string[] }>(read: R, subject: string, lines: string[]): Omit<R, "unread"> {
+  readWhole<R extends { unread: readonly string[] }>(read: R, subject: string, lines: string[]): Omit<R, "unread"> & { complete: boolean } {
     const { unread, ...rest } = read;
     for (const entry of unread) lines.push(this.unread(`UNREAD     ${subject}: ${entry}`));
-    return rest;
+    return { ...rest, complete: unread.length === 0 };
   }
 
   /**

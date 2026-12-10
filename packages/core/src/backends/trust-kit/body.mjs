@@ -3028,13 +3028,14 @@ class TrustLedger {
      * What a tool-output reader read, whole but for the entries it couldn't read, for a reader whose result holds more than
      * its records: each such entry is recorded as unread, its line, `UNREAD` and `subject` before the reader's own words,
      * added to `lines` for the account to print, and the rest of the result comes back without them, so no account can
-     * count or fold them into another reason.
+     * count or fold them into another reason, with `complete`, whether there was none: a caller that must not build on a
+     * reading in part stops on it.
      */
     readWhole(read, subject, lines) {
         const { unread, ...rest } = read;
         for (const entry of unread)
             lines.push(this.unread(`UNREAD     ${subject}: ${entry}`));
-        return rest;
+        return { ...rest, complete: unread.length === 0 };
     }
     /**
      * Says that the obligation source read all of the source `name` and found nothing in it to check. Only that source
@@ -4583,8 +4584,11 @@ async function refuteCheck(options) {
         // Lean reads the header's imports of the test's own modules as the scratch copy's, and imports the copy's def when the header doesn't.
         const imports = ["types", "spec", "def"].map(part => `${own}.${part}=${stem}.${part}`);
         const commands = await run([lean.lake, "env", lean.lean, "--run", program, proveCorrectKind, reading, `${stem}.def`, ...imports], pkg, { ...leanEnv, LC_ALL: "C" });
-        // Each line Lean printed that the reader can't read is unread on the ledger, so the account isn't justified.
+        // Each line Lean printed that the reader can't read is unread on the ledger, so the account isn't justified, and a
+        // reading in part is no input for the check: a SPOT Lean then proves would say nothing.
         const commandsRead = options.ledger.readWhole(readLeanCommands(commands.stdout), `Lean's reading of ${show(ownFile("proof"))}`, options.lines);
+        if (!commandsRead.complete)
+            return whole(`Lean's reading of ${show(ownFile("proof"))}, command by command, isn't whole: it printed the UNREAD lines above`);
         if (commandsRead.error !== undefined)
             return whole(`Lean stops reading ${at(commandsRead.error.line)}: ${shown(commandsRead.error.text)}`);
         if (commandsRead.header === undefined || commandsRead.count !== commandsRead.records.length)
