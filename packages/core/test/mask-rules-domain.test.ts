@@ -11,7 +11,7 @@ import { codeMask, type MutantLanguage } from "../src/workflows/lib/mutants.ts";
 // characters, lone and out-of-order surrogates, line terminators, escapes and every language's openers and closers.
 // The intended differences: in TypeScript and JavaScript a single-quoted string is a string, as `"…"` is, a regular
 // expression is hidden like one, and a template literal's `${…}` is code. The regular expressions and template literals
-// are read here as the other pdd-kit repository's mutants.ts reads them, so the two decide every `/`, backtick and `}` alike.
+// are read here by an independent implementation of the same rule, so the two must decide every `/`, backtick and `}` alike.
 
 const specAttribute = /(?:\[|,)\s*(?:Requires|Ensures|Invariant|LoopInvariant|Decreases)\(\s*$/;
 
@@ -362,7 +362,7 @@ test("in TypeScript a quote or a comment opener inside single quotes stays in th
   assert.equal(code.slice(text.indexOf("'"), text.lastIndexOf("'") + 1).some(Boolean), false, "the whole string is masked");
 });
 
-test("a template literal's text, ${ and } are hidden and its ${…} code isn't, as the other repository's scanner reads them", () => {
+test("a template literal's text, ${ and } are hidden and its ${…} code isn't, as the reference scanner reads them", () => {
   const cases = [
     "const s = `x ${a || b}`;", "const s = `a || b ${c}`; p && q", "`${f({ k: a }) || b} ${c && d} e || f`",
     "`a ${b ? `c ${d || e} f && g` : h && i} j || k`", "`${'}' || a} ${x /* } */ && y}`", "`${/}/.test(a) || b}`",
