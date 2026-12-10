@@ -317,6 +317,9 @@ test("a Lean toolchain is read the ways elan names one, at the pinned commit whe
   assert.deepEqual([fork.repository, fork.key, fork.commit, fork.tag], ["https://github.com/myfork/lean4", "myfork-lean4-v4.34.0", undefined, "v4.34.0"]);
   assert.equal(sourceCheckout(fork).version, "myfork-lean4-v4.34.0");
   assert.equal(leanToolchainSource("leanprover/lean4-nightly:nightly-2026-11-01")!.repository, "https://github.com/leanprover/lean4-nightly");
+  // Forks whose owner, name and tag join to the same text with - are still kept apart, each in a folder of its own.
+  const joined = ["a-b/c:v1", "a/b-c:v1", "a/b:c-v1"].map(toolchain => sourceCheckout(leanToolchainSource(toolchain)!).version);
+  assert.deepEqual(joined, ["a--b-c-v1", "a-b--c-v1", "a-b-c--v1"]);
 });
 
 test("the source tool's description and the knowledge printout name it for every backend", async () => {

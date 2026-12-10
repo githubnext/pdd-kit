@@ -4,6 +4,13 @@ import { leanToolchainPin } from "./pins.ts";
 const officialLean = "leanprover/lean4";
 
 /**
+ * The folder a fork's source is checked out to: its owner, name and tag joined by `-`, each `-` within a part written
+ * twice. No part starts with `-`, since each is one folder name, so a single `-` only ever joins two parts and two forks
+ * never share a folder: `a-b/c` and `a/b-c` at `v1` are `a--b-c-v1` and `a-b--c-v1`.
+ */
+const forkFolder = (repository: string, tag: string) => [...repository.split("/"), tag].map(part => part.replaceAll("-", "--")).join("-");
+
+/**
  * A toolchain as a lean-toolchain file or elan names it, as the repository and tag it checks out: `leanprover/lean4:v4.34.0`,
  * a fork's `<owner>/<repo>:<tag>`, or a bare `v4.34.0` (or `4.34.0`, alone or after the repository) that elan reads as that
  * release's tag. A channel (`stable`, `nightly`, `beta`) names no version until elan resolves it, so it is undefined, like
@@ -35,7 +42,7 @@ export function leanToolchainSource(toolchain: string): ToolSource | undefined {
     title: repository === officialLean ? "Lean" : `Lean (${repository})`,
     repository: `https://github.com/${repository}`,
     version: tag,
-    ...repository === officialLean ? {} : { key: `${repository.replace("/", "-")}-${tag}` },
+    ...repository === officialLean ? {} : { key: forkFolder(repository, tag) },
     ...pinned ? { commit: leanToolchainPin.commit } : { tag },
     skip: ["stage0"],
     places: [
