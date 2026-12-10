@@ -2186,10 +2186,12 @@ test("LemmaScript: each refuted SPOT is proved with its //@ skip off, in a scrat
   assert.equal(passed.ok, true, passed.text);
   assert.match(passed.text, new RegExp(`^refuted {4}${where("refuted", 13)}Lean doesn't prove it with its //@ skip off, as it must$`, "m"));
   assert.match(passed.text, new RegExp(`^refuted {4}${where("refutedToo", 20)}Lean doesn't prove it with its //@ skip off, as it must$`, "m"));
-  assert.equal(runs.filter(argv => argv[0] === "lsc" && argv[1] === "gen").length, 1, "one lsc gen for the file's two refuted SPOTs");
+  // The soundness checks run lsc gen on each file too; the refuted SPOTs' run is on the scratch copy.
+  const refuteGen = (argv: string[]) => argv[0] === "lsc" && argv[1] === "gen" && /pdd-kit-refute/.test(argv[3] ?? "");
+  assert.equal(runs.filter(refuteGen).length, 1, "one lsc gen for the file's two refuted SPOTs");
   assert.equal(runs.filter(argv => argv[1] === "lean" && argv[2]!.endsWith(".check.lean")).length, 1, "one Lean run checks them both");
   assert.deepEqual(runs.filter(argv => argv[1] === "lean" && !argv[2]!.endsWith(".check.lean")).map(argv => argv[2]!.split(".").slice(-2, -1)[0]), ["types", "spec", "def"], "the scratch modules build one at a time, in order");
-  const scratch = runs.find(argv => argv[0] === "lsc" && argv[1] === "gen")![3]!;
+  const scratch = runs.find(refuteGen)![3]!;
   assert.match(scratch, /src[\\/]pdd-kit-refute-\d+-[0-9a-f]{12}\.ts$/, "the scratch copy is named apart from the test file, beside it");
   const copy = fakeRead.get(scratch)!.split("\n");
   assert.deepEqual([copy[1], copy[10], copy[17]], ["//  lean-module clampspots", "//  skip", "//  skip"], "the copy has the refuted SPOTs' //@ skip off, and lsc's //@ lean-module, which names the files it writes");
@@ -2280,7 +2282,7 @@ test("LemmaScript: each refuted SPOT is proved with its //@ skip off, in a scrat
   await whole({ blocks: { refuted: "proves", refutedToo: "proves" }, exit: 1 }, /lake lean exited 1 with 0 error\(s\)/);
   await whole({ extraGenerated: "src/clamp.def.lean" }, /lsc gen wrote src\/clamp\.def\.lean, not only the scratch copy's own files$/);
   await writeFile(join(root, "src/clamp.test.ts"), spots.replace("\"//@ lean-module\"", "\"//@ lean-module clamp\""));
-  const gens = () => runs.filter(argv => argv[0] === "lsc" && argv[1] === "gen").length;
+  const gens = () => runs.filter(refuteGen).length;
   const before = gens();
   await whole({}, /line 24 holds `\/\/@ lean-module <name>` other than as a comment line of its own, which lsc reads as the name of the files it writes, so a copy can't be generated without writing over the test file's own generated files or changing what it states$/);
   assert.equal(gens(), before, "lsc gen never runs on a copy whose string would name the files it writes");
