@@ -77,6 +77,11 @@ lean_lib DriftRules where
   srcDir := "src/backends/lemmascript"
   roots := #[`«drift-rules.types», `«drift-rules.def», `«drift-rules.proof», `«drift-rules.test.def»]
 
+-- src/backends/verus/expand-rules.ts and its tests
+lean_lib ExpandRules where
+  srcDir := "src/backends/verus"
+  roots := #[`«expand-rules.types», `«expand-rules.def», `«expand-rules.spec», `«expand-rules.proof», `«expand-rules.test.types», `«expand-rules.test.def»]
+
 -- src/backends/trust-kit/gate-file-rules.ts and its tests
 lean_lib GateFileRules where
   srcDir := "src/backends/trust-kit"
@@ -215,6 +220,11 @@ lean_lib ScaffoldRules where
   srcDir := "src/backends/verus"
   roots := #[`«scaffold-rules.types», `«scaffold-rules.def», `«scaffold-rules.spec», `«scaffold-rules.proof», `«scaffold-rules.test.def»]
 
+-- src/plans/scenario-rules.ts and its tests
+lean_lib ScenarioRules where
+  srcDir := "src/plans"
+  roots := #[`«scenario-rules.types», `«scenario-rules.def», `«scenario-rules.spec», `«scenario-rules.proof», `«scenario-rules.test.def»]
+
 -- src/workflows/lib/score-rules.ts and its tests
 lean_lib ScoreRules where
   srcDir := "src/workflows/lib"
@@ -241,6 +251,11 @@ lean_lib SubsectionRules where
   srcDir := "src/plans"
   roots := #[`«subsection-rules.types», `«subsection-rules.def», `«subsection-rules.spec», `«subsection-rules.proof», `«subsection-rules.test.def»]
 
+-- src/backends/tla/tla-backend-rules.ts and its tests
+lean_lib TlaBackendRules where
+  srcDir := "src/backends/tla"
+  roots := #[`«tla-backend-rules.types», `«tla-backend-rules.def», `«tla-backend-rules.spec», `«tla-backend-rules.proof», `«tla-backend-rules.test.def»]
+
 -- src/backends/tla/tlc-config-rules.ts and its tests
 lean_lib TlcConfigRules where
   srcDir := "src/backends/tla"
@@ -251,6 +266,11 @@ lean_lib TlcConfigRules where
 lean_lib ToolMark where
   srcDir := "src/backends"
   roots := #[`«tool-mark.types», `«tool-mark.def», `«tool-mark.spec», `«tool-mark.proof», `«tool-mark.test.types», `«tool-mark.test.def», `«tool-mark.test.proof»]
+
+-- src/backends/lean-kit/toolchain-rules.ts and its tests
+lean_lib ToolchainRules where
+  srcDir := "src/backends/lean-kit"
+  roots := #[`«toolchain-rules.types», `«toolchain-rules.def», `«toolchain-rules.spec», `«toolchain-rules.proof», `«toolchain-rules.test.types», `«toolchain-rules.test.spec», `«toolchain-rules.test.def», `«toolchain-rules.test.proof»]
 
 -- src/tree-digest-rules.ts and its tests
 lean_lib TreeDigestRules where
