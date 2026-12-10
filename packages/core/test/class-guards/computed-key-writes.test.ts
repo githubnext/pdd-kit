@@ -71,7 +71,7 @@ const literalKey = (key: Node) => Node.isStringLiteral(key) || Node.isNumericLit
 /** The element access in `target`'s chain whose key is computed and whose receiver has no type (any or unknown), if one. */
 function untypedComputedAccess(target: Node): Node | undefined {
   for (let at: Node = target; ;) {
-    if (Node.isParenthesizedExpression(at) || Node.isNonNullExpression(at) || Node.isAsExpression(at) || Node.isTypeAssertion(at)) at = at.getExpression();
+    if (Node.isParenthesizedExpression(at) || Node.isNonNullExpression(at) || Node.isAsExpression(at) || Node.isTypeAssertion(at) || Node.isSatisfiesExpression(at)) at = at.getExpression();
     else if (Node.isPropertyAccessExpression(at)) at = at.getExpression();
     else if (Node.isElementAccessExpression(at)) {
       const key = at.getArgumentExpression();
@@ -117,6 +117,7 @@ test("CK-1 finds a write through a computed key on a value with no type: an assi
       "  for (anyValue[k] of [9]) {}",
       "  for (anyValue[k] in {}) {}",
       "  delete anyValue[k];",
+      "  ((x as any)[k] satisfies object).floor = value;",
       "}",
     ].join("\n"),
     "src/untyped.mjs": "export function set(target, key, value) { target[key] = value; }\n",
@@ -139,5 +140,5 @@ test("CK-1 finds a write through a computed key on a value with no type: an assi
       "  delete counts[k];",
       "}",
     ].join("\n"),
-  }, 16);
+  }, 17);
 });
