@@ -14,8 +14,10 @@ const clang = spawnSync("clang", ["--version"], { encoding: "utf8" }).status ===
 const skip = clang ? false : "clang isn't installed";
 
 /** The name clang takes for a dialect: C23's is c2x before clang 18. */
-function clangStd(std: string): string {
-  const probe = spawnSync("clang", ["-cc1", "-dump-raw-tokens", `-std=${std}`, "-x", "c", "/dev/null"], { encoding: "utf8" });
+function clangStd(std: string, folder: string): string {
+  const file = join(folder, "empty.c");
+  writeFileSync(file, "");
+  const probe = spawnSync("clang", ["-cc1", "-dump-raw-tokens", `-std=${std}`, file], { encoding: "utf8" });
   return probe.status === 0 ? std : std.replace("23", "2x");
 }
 
@@ -62,7 +64,7 @@ test("in each C dialect, the reading records a line comment exactly where clang'
   const folder = mkdtempSync(join(tmpdir(), "pdd-kit-c-comments-"));
   try {
     for (const dialect of cDialects) {
-      const std = clangStd(dialect.std);
+      const std = clangStd(dialect.std, folder);
       for (const text of seededTexts(20261210, 60, pieces, 12)) {
         const read = readC(text, dialect).comments.map(comment => comment.start);
         assert.deepEqual(read, clangLineComments(text, std, folder), JSON.stringify([dialect.std, text]));
@@ -76,7 +78,7 @@ test("in each C dialect, the reading records a line comment exactly where clang'
 test("a C source's line comments are comments in every dialect clang reads, preprocessor lines and trigraphs among them", { skip }, () => {
   const folder = mkdtempSync(join(tmpdir(), "pdd-kit-c-comments-"));
   try {
-    const stds = cDialects.map(dialect => clangStd(dialect.std));
+    const stds = cDialects.map(dialect => clangStd(dialect.std, folder));
     let recorded = 0;
     for (const text of seededTexts(4242, 150, [...pieces, "#", "??=", "#define X \\\n", "\n", "\n", "// c", "// c"], 12)) {
       // A comment runs to the newline that ends it, or to the text's end: where its text ends so on its line is where it starts.
