@@ -56,8 +56,11 @@ method mergeUnread (first : Array UnreadContracts) (second : Array UnreadContrac
     do
       let entry := second[j]!
       let _t0 ← namesContracts first first.size entry.contracts
-      let _t1 ← namesContracts second j entry.contracts
-      if !(_t0) && !(_t1) then
+      let mut _branch0 : Bool := !(_t0)
+      if _branch0 then
+        let _t1 ← namesContracts second j entry.contracts
+        _branch0 := !(_t1)
+      if _branch0 then
         merged := Array.push merged entry
       j := j + 1
     return merged

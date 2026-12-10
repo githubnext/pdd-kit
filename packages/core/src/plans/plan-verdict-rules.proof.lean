@@ -64,7 +64,7 @@ prove_correct mergeUnread by
     have ns : ∀ n < j, ¬ s[n]!.contracts = s[j]!.contracts := by
       intro n hn he
       have h1 := ensures_1_1.mpr ⟨n, by exact_mod_cast hn, he⟩
-      simp [h1] at if_cond
+      simp [h1] at if_cond_1
     by_cases hkm : k < merged.size
     · rw [push_getElem!_lt _ _ (by omega : m < merged.size), push_getElem!_lt _ _ hkm]
       exact invariant_6 k hk1 hkm m hm
@@ -84,7 +84,7 @@ prove_correct mergeUnread by
     have ns : ∀ n < j, ¬ s[n]!.contracts = s[j]!.contracts := by
       intro n hn hc
       have h1 := ensures_1_1.mpr ⟨n, by exact_mod_cast hn, hc⟩
-      simp [h1] at if_cond
+      simp [h1] at if_cond_1
     by_cases hkm : k < merged.size
     · rw [push_getElem!_lt _ _ hkm] at he
       rw [push_getElem!_lt _ _ (by omega : m < merged.size)]
@@ -108,7 +108,7 @@ prove_correct mergeUnread by
       subst hij'
       cases b1
       · cases b2
-        · simp at if_cond
+        · simp at if_cond_1
         · obtain ⟨n, hn, hc⟩ := ensures_1_1.mp rfl
           obtain ⟨k, hk, he⟩ := invariant_4 n (by exact_mod_cast hn)
           exact ⟨k, hk, by rw [he, hc]⟩

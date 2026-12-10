@@ -9,159 +9,159 @@ set_option velvet.semantics.termination "total"
 method spotUnexplainedNameFails  returns (res : String)
   ensures ensures_1: (res = "fails" : Prop)
   do
-    return Pure.spotUnexplainedNameFails 
+    return Pure.spotUnexplainedNameFails
 
 method spotProblemFailsEvenUnread  returns (res : String)
   ensures ensures_1: (res = "fails" : Prop)
   do
-    return Pure.spotProblemFailsEvenUnread 
+    return Pure.spotProblemFailsEvenUnread
 
 method spotUnreadContractUnchecked  returns (res : String)
   ensures ensures_1: (res = "unchecked" : Prop)
   do
-    return Pure.spotUnreadContractUnchecked 
+    return Pure.spotUnreadContractUnchecked
 
 method spotUnreadTestsUnchecked  returns (res : String)
   ensures ensures_1: (res = "unchecked" : Prop)
   do
-    return Pure.spotUnreadTestsUnchecked 
+    return Pure.spotUnreadTestsUnchecked
 
 method spotAllReadPasses  returns (res : String)
   ensures ensures_1: (res = "passes" : Prop)
   do
-    return Pure.spotAllReadPasses 
+    return Pure.spotAllReadPasses
 
 method spotSharedContractNamedOnce  returns (res : Int)
   ensures ensures_1: (res = 1 : Prop)
   do
-    return Pure.spotSharedContractNamedOnce 
+    return Pure.spotSharedContractNamedOnce
 
 method spotSecondCheckContractNamed  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotSecondCheckContractNamed 
+    return Pure.spotSecondCheckContractNamed
 
 method spotFirstReasonKept  returns (res : String)
   ensures ensures_1: (res = "earlier" : Prop)
   do
-    return Pure.spotFirstReasonKept 
+    return Pure.spotFirstReasonKept
 
 method spotNewContractsInOrder  returns (res : String)
   ensures ensures_1: (res = "b" : Prop)
   do
-    return Pure.spotNewContractsInOrder 
+    return Pure.spotNewContractsInOrder
 
 method spotBoldTests  returns (res : String)
   ensures ensures_1: (res = "Tests" : Prop)
   do
-    return Pure.spotBoldTests 
+    return Pure.spotBoldTests
 
 method spotColonInsideDropped  returns (res : String)
   ensures ensures_1: (res = "Formal spec" : Prop)
   do
-    return Pure.spotColonInsideDropped 
+    return Pure.spotColonInsideDropped
 
 method spotColonAfterAllowed  returns (res : String)
   ensures ensures_1: (res = "Formal models" : Prop)
   do
-    return Pure.spotColonAfterAllowed 
+    return Pure.spotColonAfterAllowed
 
 method spotColonAloneKept  returns (res : String)
   ensures ensures_1: (res = ":" : Prop)
   do
-    return Pure.spotColonAloneKept 
+    return Pure.spotColonAloneKept
 
 method spotColonAloneThenColon  returns (res : String)
   ensures ensures_1: (res = ":" : Prop)
   do
-    return Pure.spotColonAloneThenColon 
+    return Pure.spotColonAloneThenColon
 
 method spotPlainTextNoLabel  returns (res : String)
   ensures ensures_1: (res = "" : Prop)
   do
-    return Pure.spotPlainTextNoLabel 
+    return Pure.spotPlainTextNoLabel
 
 method spotStarInsideNoLabel  returns (res : String)
   ensures ensures_1: (res = "" : Prop)
   do
-    return Pure.spotStarInsideNoLabel 
+    return Pure.spotStarInsideNoLabel
 
 method spotTextAfterBoldNoLabel  returns (res : String)
   ensures ensures_1: (res = "" : Prop)
   do
-    return Pure.spotTextAfterBoldNoLabel 
+    return Pure.spotTextAfterBoldNoLabel
 
 method spotUnclosedBoldNoLabel  returns (res : String)
   ensures ensures_1: (res = "" : Prop)
   do
-    return Pure.spotUnclosedBoldNoLabel 
+    return Pure.spotUnclosedBoldNoLabel
 
 method spotFormalModelsKind  returns (res : String)
   ensures ensures_1: (res = "model" : Prop)
   do
-    return Pure.spotFormalModelsKind 
+    return Pure.spotFormalModelsKind
 
 method spotLowerTestsNoKind  returns (res : String)
   ensures ensures_1: (res = "" : Prop)
   do
-    return Pure.spotLowerTestsNoKind 
+    return Pure.spotLowerTestsNoKind
 
 method spotTwoSpecsLabel  returns (res : String)
   ensures ensures_1: (res = "Formal specs" : Prop)
   do
-    return Pure.spotTwoSpecsLabel 
+    return Pure.spotTwoSpecsLabel
 
 method spotOneModelLabel  returns (res : String)
   ensures ensures_1: (res = "Formal model" : Prop)
   do
-    return Pure.spotOneModelLabel 
+    return Pure.spotOneModelLabel
 
 method spotTestsLabel  returns (res : String)
   ensures ensures_1: (res = "Tests" : Prop)
   do
-    return Pure.spotTestsLabel 
+    return Pure.spotTestsLabel
 
 method spotNumberedHeading  returns (res : String)
   ensures ensures_1: (res = "§2.1 Entrypoint" : Prop)
   do
-    return Pure.spotNumberedHeading 
+    return Pure.spotNumberedHeading
 
 method spotOtherHeadingQuoted  returns (res : String)
   ensures ensures_1: (res = "\"Summary\"" : Prop)
   do
-    return Pure.spotOtherHeadingQuoted 
+    return Pure.spotOtherHeadingQuoted
 
 method spotEmptyHeadingQuoted  returns (res : String)
   ensures ensures_1: (res = "\"\"" : Prop)
   do
-    return Pure.spotEmptyHeadingQuoted 
+    return Pure.spotEmptyHeadingQuoted
 
 method spotRefutedName  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotRefutedName 
+    return Pure.spotRefutedName
 
 method spotCapitalRefutedNotRefuted  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotCapitalRefutedNotRefuted 
+    return Pure.spotCapitalRefutedNotRefuted
 
 method spotCamelSpotName  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotCamelSpotName 
+    return Pure.spotCamelSpotName
 
 method spotDigitSpotName  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotDigitSpotName 
+    return Pure.spotDigitSpotName
 
 method spotSpotlessNotName  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotSpotlessNotName 
+    return Pure.spotSpotlessNotName
 
 method spotRefutedTestName  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotRefutedTestName 
+    return Pure.spotRefutedTestName
