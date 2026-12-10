@@ -73,3 +73,42 @@ export function summaryLine({ recordOnly, cases, edgeCases, recorded, verdicts, 
   if (verdicts.length === 0) return JSON.stringify({ replayed: 0, errors });
   return JSON.stringify({ cases, edge_cases: edgeCases, disagreements: disagreementCount(verdicts), examples });
 }
+
+/** The events a run of `script` logs on the client's side, in order: its initialize, each notification, call, answer, error and re-initialize. A cancel depends on timing, so it isn't counted. */
+function clientEvents(script) {
+  const events = [{ k: "init", roots: script.roots }];
+  let calls = 0;
+  for (const step of script.steps) {
+    if (step.k === "notify") events.push({ k: "notify" });
+    else if (step.k === "call") events.push({ k: "call", c: `c${++calls}`, valid: step.valid, t: step.t, pk: step.pk ?? (step.t === "out" ? "outside" : "inside") });
+    else if (step.k === "error") events.push({ k: "error", r: step.r });
+    else if (step.k === "answer") events.push({ k: "answer", r: step.r, folders: step.folders });
+    else if (step.k === "reinit") events.push({ k: "init", roots: step.roots });
+  }
+  return events;
+}
+
+const clientKinds = new Set(["init", "notify", "call", "error", "answer"]);
+
+/**
+ * Why `saved`, a run PDD_RECORDED holds for `script`, can't be replayed, or "" when it is a whole run of that scenario:
+ * the server exited 0, the log has the client's events the scenario gives in order, and it has the close and ends with
+ * the end a finished recording logs. An empty or partial log, or another scenario's, is refused rather than judged.
+ */
+export function savedRunProblem(saved, script) {
+  if (saved === null || typeof saved !== "object" || !Array.isArray(saved.log)) return "it holds no log of events";
+  if (saved.code !== 0) return "its server didn't exit 0";
+  if (!Number.isSafeInteger(saved.calls) || saved.calls < 0 || !Number.isSafeInteger(saved.requests) || saved.requests < -1) return "it doesn't count its calls and requests";
+  const log = saved.log;
+  // A finished recording logs the client's close, then whatever the server still answered, then the end.
+  const ends = log.at(-1)?.k === "end" && log.slice(0, -1).some(event => event?.k === "close");
+  if (!ends) return "its log doesn't end with the close and the end a finished recording logs";
+  const logged = JSON.stringify(log.filter(event => event !== null && typeof event === "object" && clientKinds.has(event.k)));
+  if (logged !== JSON.stringify(clientEvents(script))) return "its log doesn't have the client's events this scenario gives";
+  return "";
+}
+
+/** The settings that can't go together: a recording-only run records afresh, so it can't take saved runs too. "" when they can. */
+export function settingsProblem({ recordOnly, recorded }) {
+  return recordOnly && recorded !== undefined ? "PDD_RECORD_ONLY records afresh and PDD_RECORDED replays saved runs, so they can't be set together" : "";
+}

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { disagreementCount, disagreementsFrom, replayPasses, traceVerdict } from "../src/backends/tla/replay-rules.ts";
-import { exitCodeOf, plannedVerdicts, runVerdict, summaryLine, tlcResult, verdictOf, wholeSetting } from "../../../models/tla/McpRoots/crosscheck/verdict.mjs";
+import { exitCodeOf, plannedVerdicts, runVerdict, savedRunProblem, settingsProblem, summaryLine, tlcResult, verdictOf, wholeSetting } from "../../../models/tla/McpRoots/crosscheck/verdict.mjs";
 import { runTool } from "../src/backends/tool-cli.ts";
 import { temporary } from "./support/hermetic.ts";
 
@@ -121,5 +121,54 @@ test("the McpRoots harness counts a planned trace that gave no verdict as an err
     assert.equal(run.status, 2, `${JSON.stringify(env)}: ${run.stderr}`);
     assert.match(run.stderr, /nothing ran/, JSON.stringify(env));
     assert.equal(run.stdout, "", JSON.stringify(env));
+  }
+});
+
+test("a saved run is replayed only when it is a whole run of its scenario: its server exited 0, the client's events are the scenario's, and it ends", () => {
+  const script = { roots: true, steps: [{ k: "call", valid: true, t: "f1" }, { k: "answer", r: 1, folders: ["f1"] }, { k: "cancel", c: "c1" }, { k: "close" }] };
+  const log = [{ k: "init", roots: true }, { k: "request", r: 1 }, { k: "call", c: "c1", valid: true, t: "f1", pk: "inside" }, { k: "answer", r: 1, folders: ["f1"] }, { k: "close" }, { k: "response", c: "c1", kind: "result" }, { k: "end" }];
+  const whole = JSON.parse(JSON.stringify({ log, code: 0, calls: 1, requests: 1 }));
+  assert.equal(savedRunProblem(whole, script), "");
+  assert.match(savedRunProblem({ ...whole, log: [] }, script), /end/, "an empty log");
+  assert.match(savedRunProblem({ ...whole, log: log.slice(0, 4) }, script), /end/, "a log cut short");
+  assert.match(savedRunProblem({ ...whole, log: [{ k: "init", roots: true }, { k: "close" }, { k: "end" }] }, script), /client's events/, "a log without the scenario's call");
+  assert.match(savedRunProblem({ ...whole, log: [{ k: "init", roots: false }, ...log.slice(1)] }, script), /client's events/, "another scenario's opening");
+  assert.match(savedRunProblem({ ...whole, code: 1 }, script), /exit 0/);
+  assert.match(savedRunProblem({ log, code: 0 }, script), /count/);
+  assert.match(savedRunProblem(undefined, script), /no log/);
+  assert.equal(settingsProblem({ recordOnly: true, recorded: undefined }), "");
+  assert.equal(settingsProblem({ recordOnly: false, recorded: "saved.json" }), "");
+  assert.match(settingsProblem({ recordOnly: true, recorded: "saved.json" }), /can't be set together/);
+});
+
+test("with an actual saved recording, McpRoots' harness refuses to record and replay at once, refuses a saved run with no events, and its coverage records afresh", { timeout: 600_000 }, () => {
+  const crosscheck = join(import.meta.dirname, "..", "..", "..", "models", "tla", "McpRoots", "crosscheck");
+  const folder = temporary("pdd-kit-replay-saved-");
+  const saved = join(folder, "saved.json");
+  const node = (script: string, env: Record<string, string>) => spawnSync(process.execPath, [join(crosscheck, script)], { cwd: crosscheck, env: { ...process.env, PDD_CASES: "0", PDD_PARALLEL: "4", ...env }, encoding: "utf8", timeout: 300_000 });
+  try {
+    const recorded = node("replay.mjs", { PDD_RECORD_ONLY: "1", PDD_SAVE: saved });
+    assert.equal(recorded.status, 0, recorded.stderr);
+    const runs = JSON.parse(readFileSync(saved, "utf8")) as Record<string, { log: unknown[] }>;
+    assert.ok(Object.keys(runs).length > 0 && Object.values(runs).every(run => run.log.length > 2), "the recording saved a run of each trace, with its events");
+
+    const both = node("replay.mjs", { PDD_RECORD_ONLY: "1", PDD_RECORDED: saved });
+    assert.equal(both.status, 2, both.stderr);
+    assert.match(both.stderr, /can't be set together: nothing ran/);
+    assert.equal(both.stdout, "");
+
+    const hollow = join(folder, "hollow.json");
+    writeFileSync(hollow, JSON.stringify(Object.fromEntries(Object.keys(runs).map(name => [name, { log: [], code: 0, calls: 0, requests: 0 }]))));
+    const replayed = node("replay.mjs", { PDD_RECORDED: hollow });
+    assert.equal(replayed.status, 1, replayed.stdout);
+    const summary = JSON.parse(replayed.stdout.trim().split("\n").at(-1)!) as { disagreements: number };
+    assert.equal(summary.disagreements, Object.keys(runs).length, "every saved run with no events is an error, never judged");
+
+    const coverage = node("coverage.mjs", { PDD_RECORDED: saved });
+    assert.equal(coverage.status, 0, coverage.stderr);
+    const percent = Number(/([0-9.]+)%\s*$/.exec(coverage.stdout)?.[1]);
+    assert.ok(percent > 0, `coverage ran the server afresh, not the saved runs: ${coverage.stdout}`);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
   }
 });

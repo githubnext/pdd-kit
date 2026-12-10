@@ -10,7 +10,7 @@ import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 
 import { disagreementCount, replayPasses } from "../../../../packages/core/src/backends/tla/replay-rules.ts";
-import { exitCodeOf, plannedVerdicts, runVerdict, summaryLine, wholeSetting } from "./verdict.mjs";
+import { exitCodeOf, plannedVerdicts, runVerdict, savedRunProblem, settingsProblem, summaryLine, wholeSetting } from "./verdict.mjs";
 
 const here = import.meta.dirname;
 const root = resolve(here, "../../../..");
@@ -32,6 +32,11 @@ if (recordedFile !== undefined && !existsSync(recordedFile)) {
 }
 const replaying = recordedFile !== undefined;
 const recordOnly = process.env.PDD_RECORD_ONLY === "1";
+const clash = settingsProblem({ recordOnly, recorded: recordedFile });
+if (clash) {
+  console.error(`${clash}: nothing ran`);
+  process.exit(2);
+}
 const saved = replaying ? JSON.parse(readFileSync(recordedFile, "utf8")) : undefined;
 
 function random(text) {
@@ -347,6 +352,8 @@ try {
   await pool(all, parallel, async script => {
     try {
       if (replaying && saved[script.name] === undefined) throw new Error(`${recordedFile} holds no run of this trace`);
+      const problem = replaying ? savedRunProblem(saved[script.name], script) : "";
+      if (problem) throw new Error(`${recordedFile}'s run of this trace can't be replayed: ${problem}`);
       const recorded = replaying ? saved[script.name] : await record(script);
       logs[script.name] = recorded;
       if (recordOnly) return;

@@ -14,3 +14,7 @@ export function plannedVerdicts(verdicts: string[], planned: number): string[];
 export function exitCodeOf(run: { recordOnly: boolean; verdicts: string[]; errors: number }): number;
 /** The harness's last line: a replay's summary, or a recording-only line the differential refuses. */
 export function summaryLine(run: { recordOnly: boolean; cases: number; edgeCases: number; recorded: number; verdicts: string[]; errors: number; examples: unknown[] }): string;
+/** Why a saved run can't be replayed for `script`, or "" when it is a whole run of that scenario. */
+export function savedRunProblem(saved: unknown, script: { roots: unknown; steps: { k: string; [field: string]: unknown }[] }): string;
+/** Why the harness's settings can't go together, or "". */
+export function settingsProblem(settings: { recordOnly: boolean; recorded: string | undefined }): string;
