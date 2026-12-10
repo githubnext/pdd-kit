@@ -557,6 +557,9 @@ const comparedWith = (ts, node) => {
   return ts.isStringLiteral(other) || ts.isNoSubstitutionTemplateLiteral(other) || ts.isNumericLiteral(other) || other.kind === ts.SyntaxKind.TrueKeyword || other.kind === ts.SyntaxKind.FalseKeyword ? other : undefined;
 };
 
+/** Whether `node`'s type is number, string or boolean itself, whose default in Lean is 0, "" or false. */
+const plainType = (context, node) => ["number", "string", "boolean"].includes(context.checker.typeToString(context.typeOf(node)));
+
 /** Lean's default for a literal's type, which an out-of-range read gives: 0, "" or false. */
 const isLeanDefault = (ts, literal) => (ts.isNumericLiteral(literal) && Number(literal.text) === 0) || ((ts.isStringLiteral(literal) || ts.isNoSubstitutionTemplateLiteral(literal)) && literal.text === "") || literal.kind === ts.SyntaxKind.FalseKeyword;
 
@@ -782,7 +785,9 @@ const rules = {
     if (inRange(context, node.argumentExpression, node.expression)) return { walk: [node.expression, node.argumentExpression] };
     // Past the end, Lean's read gives the default, which a test for truth or a literal tells apart as JavaScript's
     // undefined would be; a negative index is no such read, since Lean reads it as element 0.
-    const nonNegative = inRange(context, node.argumentExpression, undefined);
+    // Only for an element that is a number, a string or a boolean itself: Lean's default of a string-literal union is
+    // its first member, which a test for truth or a literal doesn't tell apart.
+    const nonNegative = inRange(context, node.argumentExpression, undefined) && plainType(context, read);
     if (nonNegative && is.boolean(read) && testedOnly(ts, read)) return { walk: [node.expression, node.argumentExpression] };
     const literal = nonNegative && comparedWith(ts, read);
     if (literal && !isLeanDefault(ts, literal)) return { walk: [node.expression, node.argumentExpression] };

@@ -212,6 +212,8 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             [lines("export function f(xs: number[], i: number): number {", "  const k = i;", "  //@ requires 0 <= k && k < xs.length", "  return xs[k]!;", "}"), "element-read"],
             // A requires written inside a template is text, not a clause.
             [lines("export function f(xs: number[], i: number): number {", "  const note = `", "//@ requires 0 <= i && i < xs.length", "`;", "  return note.length + xs[i]!;", "}"), "element-read"],
+            // Lean's default of a string-literal union is its first member, which a comparison doesn't tell apart.
+            [lines("type K = \"a\" | \"b\";", "export function f(ks: K[], i: number): boolean {", "  //@ type i nat", "  return ks[i] === \"a\";", "}"), "element-read"],
         ],
     },
     "non-null": {
@@ -332,6 +334,10 @@ export const regressionRows: Record<string, Row> = {
     "a bitwise operator": {
         source: lines("export function f(a: number): number {", "  return a ^ 1;", "}"),
         call: ["f", [4]], atPin: "fails", failsWith: "Unsupported Lean binary operator: ^", refusedBy: "BinaryExpression",
+    },
+    "an element of a string-literal union out of range, compared with its first member": {
+        source: lines("type K = \"a\" | \"b\";", "export function f(ks: K[], i: number): boolean {", "  //@ type i nat", "  return ks[i] === \"a\";", "}"),
+        call: ["f", [[], 5]], atPin: "diverges", refusedBy: "element-read",
     },
     "an array changed through another name": {
         source: lines("function add(xs: number[]): void {", "  xs.push(1);", "}", "export function f(): number {", "  const xs: number[] = [];", "  add(xs);", "  return xs.length;", "}"),
