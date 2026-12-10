@@ -931,7 +931,7 @@ test("setup pins LemmaScript and installs lsc, Lean and the two checkouts; the r
 
     assert.match(ls.ci.steps[0]!.run.argv[2]!, /git diff --exit-code -- '\*\.types\.lean' '\*\.def\.lean'/);
     assert.match(ls.ci.steps[1]!.run.argv[2]!, /grep -Eq "declaration uses \.\?sorry"/);
-    assert.match(ls.ci.steps[1]!.run.argv[2]!, /for g in \$\(git ls-files '\*\.def\.lean'\); do f="\$\(lean_unit "\$g"\)"; \[ -z "\$f" \] \|\| units="\$units \$f"; done\nfor pkg in \$\(for f in \$units; do lake_package "\$f"; done \| sort -u\); do[\s\S]*\( cd "\$pkg"\nnamed=[^\n]*\n[^\n]*lean-toolchain names[^\n]*\nout="\$\("\$LAKE" build \$mods 2>&1\)"/, "CI builds every committed unit's modules, wherever its TypeScript lives, in its package's Lake package");
+    assert.match(ls.ci.steps[1]!.run.argv[2]!, /for g in \$\(git ls-files '\*\.def\.lean'\); do f="\$\(lean_unit "\$g"\)"; \[ -z "\$f" \] \|\| set -- "\$@" "\$f"; done\nfor pkg in \$\(for f in "\$@"; do lake_package "\$f"; done \| sort -u\); do[\s\S]*\( cd "\$pkg"\nnamed=[^\n]*\n[^\n]*lean-toolchain names[^\n]*\nout="\$\("\$LAKE" build \$mods 2>&1\)"/, "CI builds every committed unit's modules, wherever its TypeScript lives, in its package's Lake package");
     assert.ok(ls.ci.steps.every(step => !step.run.argv.join(" ").includes("pdd-kit ")), "CI needs no pdd-kit command");
     assert.deepEqual(ls.translators[0]!.run(unit(), "out").argv, ["lsc", "gen", "--backend=lean", "src/clamp.ts"]);
 });
@@ -1503,6 +1503,7 @@ test("a unit's Lean files are named as lsc names them, after the first //@ lean-
             ["dupa.ts", "//@ lean-module dup\n", "dup"],
             ["dupb.ts", "//@ lean-module dup\n", "dup"],
             [".hidden.ts", "export function f(): number { return 1; }\n", ".hidden"],
+            ["my named.ts", "//@ lean-module spaced\n", "spaced"],
         ];
         await mkdir(join(dir, "src"));
         for (const [name, text] of cases) await writeFile(join(dir, "src", name), text);
@@ -1512,14 +1513,21 @@ test("a unit's Lean files are named as lsc names them, after the first //@ lean-
             assert.deepEqual(base, { dir: join(dir, "src"), name: expected }, name);
             assert.equal(leanFile(base, "proof"), join(dir, "src", `${expected}.proof.lean`), name);
             assert.equal(leanModule(base, "def"), `«${expected}.def»`, name);
-            assert.equal(shell(`lean_base src/${name}`), `src/${expected}`, `lean_base names ${name}'s files as leanBase does`);
+            assert.equal(shell(`lean_base 'src/${name}'`), `src/${expected}`, `lean_base names ${name}'s files as leanBase does`);
         }
+        // A folder whose name is a glob is only itself: src/[x] is not src/x.
+        await mkdir(join(dir, "src", "[x]"));
+        await mkdir(join(dir, "src", "x"));
+        await writeFile(join(dir, "src", "[x]", "a.ts"), "export const a = 1;\n");
+        await writeFile(join(dir, "src", "x", "b.ts"), "//@ lean-module a\n");
         // lean_unit reads the sources git tracks: an untracked stand-in named like plain.ts would otherwise make it ambiguous.
         execFileSync("git", ["init", "-q"], { cwd: dir });
         execFileSync("git", ["add", "-A"], { cwd: dir });
         await writeFile(join(dir, "src", "standin.ts"), "//@ lean-module plain\n");
         assert.equal(shell("lean_unit src/plain.def.lean"), "src/plain.ts", "an untracked file is no unit's source");
         assert.equal(shell("lean_unit src/.hidden.def.lean"), "src/.hidden.ts", "a dot-prefixed source");
+        assert.equal(shell("lean_unit src/spaced.def.lean"), "src/my named.ts", "a source whose name holds a space, whole");
+        assert.equal(shell("lean_unit 'src/[x]/a.def.lean'"), "src/[x]/a.ts", "the folder matched literally, not as a glob that src/x matches too");
         assert.equal(shell("lean_unit src/renamed.def.lean"), "src/named.ts", "the file whose //@ lean-module names the .def.lean");
         assert.equal(shell("lean_unit src/...def.lean"), "src/dots.ts");
         assert.equal(shell("lean_unit src/module.mts.def.lean"), "src/module.mts", "an .mts file, named with its extension, as lsc names it");

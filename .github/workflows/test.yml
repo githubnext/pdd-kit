@@ -773,16 +773,20 @@ jobs:
           }
           lean_unit() {
             lean_want="$(basename "$1" .def.lean)"
-            lean_found=
             lean_dir="$(dirname "$1")"
-            for lean_ts in $(git ls-files -- ":(glob)$lean_dir/*.ts" ":(glob)$lean_dir/*.mts" ":(glob)$lean_dir/*.cts"); do
-              [ -f "$lean_ts" ] || continue
-              lean_b="$(lean_base "$lean_ts")"
-              [ "${lean_b##*/}" = "$lean_want" ] || continue
-              [ -z "$lean_found" ] || { printf '\''%s\n'\'' "$1 is named for both $lean_found and $lean_ts: give one of them a //@ lean-module of its own" >&2; return 1; }
-              lean_found="$lean_ts"
-            done
-            [ -z "$lean_found" ] || printf '\''%s\n'\'' "$lean_found"
+            if [ "$lean_dir" = . ]; then lean_prefix=; else lean_prefix="$lean_dir/"; fi
+            git ls-files -z -- ":(literal)$lean_dir" | tr '\''\000'\'' '\''\n'\'' | {
+              lean_found=
+              while IFS= read -r lean_ts; do
+                case "$lean_ts" in "$lean_prefix"*/*) continue ;; "$lean_prefix"*.ts | "$lean_prefix"*.mts | "$lean_prefix"*.cts) ;; *) continue ;; esac
+                [ -f "$lean_ts" ] || continue
+                lean_b="$(lean_base "$lean_ts")"
+                [ "${lean_b##*/}" = "$lean_want" ] || continue
+                [ -z "$lean_found" ] || { printf '\''%s\n'\'' "$1 is named for both $lean_found and $lean_ts: give one of them a //@ lean-module of its own" >&2; exit 1; }
+                lean_found="$lean_ts"
+              done
+              [ -z "$lean_found" ] || printf '\''%s\n'\'' "$lean_found"
+            }
           }
           git ls-files '\''*.def.lean'\'' | while read -r generated; do source="$(lean_unit "$generated")"; [ ! -f "$source" ] || lsc gen --backend=lean "$source"; done
           git diff --exit-code -- '\''*.types.lean'\'' '\''*.def.lean'\'''
@@ -842,24 +846,28 @@ jobs:
           }
           lean_unit() {
             lean_want="$(basename "$1" .def.lean)"
-            lean_found=
             lean_dir="$(dirname "$1")"
-            for lean_ts in $(git ls-files -- ":(glob)$lean_dir/*.ts" ":(glob)$lean_dir/*.mts" ":(glob)$lean_dir/*.cts"); do
-              [ -f "$lean_ts" ] || continue
-              lean_b="$(lean_base "$lean_ts")"
-              [ "${lean_b##*/}" = "$lean_want" ] || continue
-              [ -z "$lean_found" ] || { printf '\''%s\n'\'' "$1 is named for both $lean_found and $lean_ts: give one of them a //@ lean-module of its own" >&2; return 1; }
-              lean_found="$lean_ts"
-            done
-            [ -z "$lean_found" ] || printf '\''%s\n'\'' "$lean_found"
+            if [ "$lean_dir" = . ]; then lean_prefix=; else lean_prefix="$lean_dir/"; fi
+            git ls-files -z -- ":(literal)$lean_dir" | tr '\''\000'\'' '\''\n'\'' | {
+              lean_found=
+              while IFS= read -r lean_ts; do
+                case "$lean_ts" in "$lean_prefix"*/*) continue ;; "$lean_prefix"*.ts | "$lean_prefix"*.mts | "$lean_prefix"*.cts) ;; *) continue ;; esac
+                [ -f "$lean_ts" ] || continue
+                lean_b="$(lean_base "$lean_ts")"
+                [ "${lean_b##*/}" = "$lean_want" ] || continue
+                [ -z "$lean_found" ] || { printf '\''%s\n'\'' "$1 is named for both $lean_found and $lean_ts: give one of them a //@ lean-module of its own" >&2; exit 1; }
+                lean_found="$lean_ts"
+              done
+              [ -z "$lean_found" ] || printf '\''%s\n'\'' "$lean_found"
+            }
           }
           top="$(pwd)"
           status=0
-          units=""
-          for g in $(git ls-files '\''*.def.lean'\''); do f="$(lean_unit "$g")"; [ -z "$f" ] || units="$units $f"; done
-          for pkg in $(for f in $units; do lake_package "$f"; done | sort -u); do
+          set --
+          for g in $(git ls-files '\''*.def.lean'\''); do f="$(lean_unit "$g")"; [ -z "$f" ] || set -- "$@" "$f"; done
+          for pkg in $(for f in "$@"; do lake_package "$f"; done | sort -u); do
             mods=""
-            for f in $units; do
+            for f in "$@"; do
               [ "$(lake_package "$f")" = "$pkg" ] || continue
               b="$(lean_base "$f")"
               for part in types def spec proof; do [ ! -e "$b.$part.lean" ] || mods="$mods +«$(basename "$b").${part}»"; done
@@ -932,16 +940,20 @@ jobs:
           }
           lean_unit() {
             lean_want="$(basename "$1" .def.lean)"
-            lean_found=
             lean_dir="$(dirname "$1")"
-            for lean_ts in $(git ls-files -- ":(glob)$lean_dir/*.ts" ":(glob)$lean_dir/*.mts" ":(glob)$lean_dir/*.cts"); do
-              [ -f "$lean_ts" ] || continue
-              lean_b="$(lean_base "$lean_ts")"
-              [ "${lean_b##*/}" = "$lean_want" ] || continue
-              [ -z "$lean_found" ] || { printf '\''%s\n'\'' "$1 is named for both $lean_found and $lean_ts: give one of them a //@ lean-module of its own" >&2; return 1; }
-              lean_found="$lean_ts"
-            done
-            [ -z "$lean_found" ] || printf '\''%s\n'\'' "$lean_found"
+            if [ "$lean_dir" = . ]; then lean_prefix=; else lean_prefix="$lean_dir/"; fi
+            git ls-files -z -- ":(literal)$lean_dir" | tr '\''\000'\'' '\''\n'\'' | {
+              lean_found=
+              while IFS= read -r lean_ts; do
+                case "$lean_ts" in "$lean_prefix"*/*) continue ;; "$lean_prefix"*.ts | "$lean_prefix"*.mts | "$lean_prefix"*.cts) ;; *) continue ;; esac
+                [ -f "$lean_ts" ] || continue
+                lean_b="$(lean_base "$lean_ts")"
+                [ "${lean_b##*/}" = "$lean_want" ] || continue
+                [ -z "$lean_found" ] || { printf '\''%s\n'\'' "$1 is named for both $lean_found and $lean_ts: give one of them a //@ lean-module of its own" >&2; exit 1; }
+                lean_found="$lean_ts"
+              done
+              [ -z "$lean_found" ] || printf '\''%s\n'\'' "$lean_found"
+            }
           }
           set --
           for g in $(git ls-files '\''*.def.lean'\''); do f="$(lean_unit "$g")"; [ ! -f "$f" ] || set -- "$@" "$f"; done

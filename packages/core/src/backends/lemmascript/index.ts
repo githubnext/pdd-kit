@@ -196,8 +196,10 @@ const smoke = "//@ ensures \\result === x + 1\nexport function smoke(x: number):
  * Shell functions that name a unit's Lean files as lsc does, the twin of `leanBase` (lean-modules.ts):
  * `lean_base <file>` prints `<folder>/<name>`, where name is the first `//@ lean-module <name>` anywhere in the file's
  * text, or else the file's name without a final `.ts` (so `x.mts` keeps its extension, as lsc names it);
- * `lean_unit <x.def.lean>` prints the one `.ts`, `.mts` or `.cts` file git tracks beside it (a dot-prefixed one
- * included) whose `lean_base` is `x`, nothing when none is, and fails, naming both, when two are.
+ * `lean_unit <x.def.lean>` prints the one `.ts`, `.mts` or `.cts` file git tracks in its folder (a dot-prefixed one
+ * included) whose `lean_base` is `x`, nothing when none is, and fails, naming both, when two are. It reads git's list as
+ * NUL-separated paths, one a line, and matches the folder literally, so a space or a glob character in a path is only
+ * itself; a path with a newline in it is beyond it.
  */
 export const leanBaseFunctions = [
   "lean_base() {",
@@ -206,16 +208,20 @@ export const leanBaseFunctions = [
   "}",
   "lean_unit() {",
   '  lean_want="$(basename "$1" .def.lean)"',
-  "  lean_found=",
   '  lean_dir="$(dirname "$1")"',
-  `  for lean_ts in $(git ls-files -- ":(glob)$lean_dir/*.ts" ":(glob)$lean_dir/*.mts" ":(glob)$lean_dir/*.cts"); do`,
-  '    [ -f "$lean_ts" ] || continue',
-  '    lean_b="$(lean_base "$lean_ts")"',
-  `    [ "\${lean_b##*/}" = "$lean_want" ] || continue`,
-  `    [ -z "$lean_found" ] || { printf '%s\\n' "$1 is named for both $lean_found and $lean_ts: give one of them a //@ lean-module of its own" >&2; return 1; }`,
-  '    lean_found="$lean_ts"',
-  "  done",
-  `  [ -z "$lean_found" ] || printf '%s\\n' "$lean_found"`,
+  `  if [ "$lean_dir" = . ]; then lean_prefix=; else lean_prefix="$lean_dir/"; fi`,
+  `  git ls-files -z -- ":(literal)$lean_dir" | tr '\\000' '\\n' | {`,
+  "    lean_found=",
+  "    while IFS= read -r lean_ts; do",
+  '      case "$lean_ts" in "$lean_prefix"*/*) continue ;; "$lean_prefix"*.ts | "$lean_prefix"*.mts | "$lean_prefix"*.cts) ;; *) continue ;; esac',
+  '      [ -f "$lean_ts" ] || continue',
+  '      lean_b="$(lean_base "$lean_ts")"',
+  `      [ "\${lean_b##*/}" = "$lean_want" ] || continue`,
+  `      [ -z "$lean_found" ] || { printf '%s\\n' "$1 is named for both $lean_found and $lean_ts: give one of them a //@ lean-module of its own" >&2; exit 1; }`,
+  '      lean_found="$lean_ts"',
+  "    done",
+  `    [ -z "$lean_found" ] || printf '%s\\n' "$lean_found"`,
+  "  }",
   "}",
 ];
 
@@ -396,12 +402,13 @@ const buildStrict: Command = {
     ...leanBaseFunctions,
     "top=\"$(pwd)\"",
     "status=0",
-    // Each unit's TypeScript file, found here, in this shell, so a .def.lean two files are named for stops the step.
-    'units=""',
-    "for g in $(git ls-files '*.def.lean'); do f=\"$(lean_unit \"$g\")\"; [ -z \"$f\" ] || units=\"$units $f\"; done",
-    "for pkg in $(for f in $units; do lake_package \"$f\"; done | sort -u); do",
+    // Each unit's TypeScript file, found here, in this shell, so a .def.lean two files are named for stops the step, and
+    // kept whole as a positional parameter.
+    "set --",
+    "for g in $(git ls-files '*.def.lean'); do f=\"$(lean_unit \"$g\")\"; [ -z \"$f\" ] || set -- \"$@\" \"$f\"; done",
+    "for pkg in $(for f in \"$@\"; do lake_package \"$f\"; done | sort -u); do",
     '  mods=""',
-    "  for f in $units; do",
+    '  for f in "$@"; do',
     '    [ "$(lake_package "$f")" = "$pkg" ] || continue',
     ...addModules.map(line => `    ${line}`),
     "  done",
