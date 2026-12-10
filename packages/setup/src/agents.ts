@@ -2,7 +2,7 @@ import { lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSy
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { AgentProgram, type Machine, type SetupState, sha256 } from "./machine.ts";
+import { AgentProgram, type Machine, type SetupState, sha256, writeState } from "./machine.ts";
 import { addStep, type Holder, keptPlugins, listsOurPlugin, namedHolder, removeStep } from "./marketplace-rules.ts";
 import { present, readRegularFile, realPath } from "./programs.ts";
 
@@ -254,13 +254,23 @@ function folderFingerprint(folder: string): string {
 
 /**
  * Who holds Kiro CLI's pdd-kit power. Kiro CLI copies a power and keeps no record of where it came from, and anyone can
- * copy any files there, so setup's own power is the one whose every file is exactly what setup's last install left.
+ * copy any files there, so setup's own power is the one whose every file is exactly what setup's last install left, or
+ * the one setup claimed before it ran `kiro-cli powers install` and was stopped before it read what that installed.
+ * Setup takes such a power as its own and records its fingerprint; a claim with no power left is dropped.
  */
 function kiroHolder(machine: Machine, state: SetupState): Holder {
   const folder = kiroPower(machine);
-  if (!present(folder)) return "none";
+  if (!present(folder)) {
+    if (!machine.dryRun) delete state.kiroPending;
+    return "none";
+  }
   try {
-    return state.kiroPower === folderFingerprint(folder) ? "ours" : "other";
+    const fingerprint = folderFingerprint(folder);
+    if (state.kiroPending && !machine.dryRun) {
+      state.kiroPower = fingerprint;
+      delete state.kiroPending;
+    }
+    return state.kiroPower === fingerprint || state.kiroPending ? "ours" : "other";
   } catch {
     return "other";
   }
@@ -481,16 +491,27 @@ export const agents: readonly Agent[] = [
       if (kiroHolder(machine, state) === "other") {
         return failed("Kiro CLI already has a power named pdd-kit that setup didn't install; remove it with `kiro-cli powers uninstall pdd-kit`, then run setup again");
       }
-      // Kiro CLI copies a power, so every run installs it again, which updates the copy.
+      // Kiro CLI copies a power, so every run installs it again, which updates the copy. Setup's claim is saved first,
+      // so a run stopped before setup reads the new copy's fingerprint still leaves a power that is setup's.
+      if (!machine.dryRun) {
+        state.kiroPending = true;
+        writeState(machine, state);
+      }
       if (!program.change(["powers", "install", pluginRoot(machine, "kiro-cli")])) return failed("kiro-cli powers install failed");
-      if (!machine.dryRun) state.kiroPower = folderFingerprint(kiroPower(machine));
+      if (!machine.dryRun) {
+        state.kiroPower = folderFingerprint(kiroPower(machine));
+        delete state.kiroPending;
+      }
       return done("installed");
     },
     uninstall(program, machine, state) {
       switch (kiroHolder(machine, state)) {
         case "ours":
           if (!program.change(["powers", "uninstall", "pdd-kit"])) return failed("kiro-cli powers uninstall failed");
-          if (!machine.dryRun) delete state.kiroPower;
+          if (!machine.dryRun) {
+            delete state.kiroPower;
+            delete state.kiroPending;
+          }
           return done("removed");
         case "none":
           return done("nothing to remove");
@@ -551,9 +572,17 @@ export const agents: readonly Agent[] = [
         }
       }
       // A plugin can't add an MCP server, so pldb goes into Amp's settings; setup leaves a pldb that was there already.
+      // Setup's record that the server is its own is saved before Amp adds it, so a run stopped in between still leaves a
+      // server uninstall removes.
       if (ampPldb(machine) === undefined) {
-        if (!program.change(["mcp", "add", "pldb", pldbUrl])) return failed("amp mcp add failed");
-        if (!machine.dryRun) state.ampPldb = true;
+        if (!machine.dryRun) {
+          state.ampPldb = true;
+          writeState(machine, state);
+        }
+        if (!program.change(["mcp", "add", "pldb", pldbUrl])) {
+          if (!machine.dryRun) delete state.ampPldb;
+          return failed("amp mcp add failed");
+        }
       }
       return done("installed");
     },
@@ -566,6 +595,9 @@ export const agents: readonly Agent[] = [
       if (state.ampPldb && ampPldb(machine)?.url === pldbUrl) {
         if (!program.change(["mcp", "remove", "pldb"])) return failed("amp mcp remove failed");
         if (!machine.dryRun) delete state.ampPldb;
+      } else if (state.ampPldb && ampPldb(machine) === undefined && !machine.dryRun) {
+        // A record of a server that is gone, such as one setup saved before a run stopped ahead of `amp mcp add`.
+        delete state.ampPldb;
       }
       return done("removed");
     },

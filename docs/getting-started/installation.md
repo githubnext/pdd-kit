@@ -184,6 +184,7 @@ In the following table, [`PDD_KIT_DIR`](../reference/glossary.md#pdd_kit_dir) is
 Setup updates what it added before. Run `pdd-kit setup` again in these cases:
 
 - You installed another agent.
+- Setup stopped partway, for example because you closed the terminal. The next run finishes what it started.
 - You want to add or update PDD Kit in some agents only. Run `pdd-kit setup --agents claude,codex`. Setup then changes only those agents, and leaves the others as they are.
 
 To see what setup would change, run `pdd-kit setup --dry-run`.
@@ -208,6 +209,8 @@ pdd-kit uninstall
 ```
 
 Uninstall first lists what it removes, with sizes, and what it keeps. Then you type `yes` to confirm. After the uninstall, restart your agents.
+
+If uninstall stops partway, for example because you closed the terminal, run `pdd-kit uninstall` again. If it stopped after it removed the `pdd-kit` command, run the installer again, then `pdd-kit uninstall`.
 
 Uninstall removes these items:
 

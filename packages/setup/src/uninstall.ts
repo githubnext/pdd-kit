@@ -23,7 +23,8 @@ export const uninstallHelp = [
     "Uninstall removes what PDD Kit's installer and `pdd-kit setup` put in place: each agent's PDD Kit integration, the",
     "pdd-kit command, and the files the installer put in ~/.pdd-kit/app. It never removes a plugin, file or setting they",
     "didn't put there, or a file that changed since; it names each one it keeps, and keeps the folders that hold them.",
-    "Your plans stay in your projects.",
+    "Your plans stay in your projects. If uninstall stops after it removed the pdd-kit command, run PDD Kit's installer",
+    "again, then pdd-kit uninstall, to finish.",
   ].join("\n"),
   [
     "With --purge it also removes setup's record and each proof toolchain PDD Kit installed in ~/.pdd-kit/tools. It keeps",
@@ -307,52 +308,58 @@ export async function runUninstall(args: readonly string[], io: UninstallIo, env
     io.err(`Uninstall couldn't take ${now.pathEntry} off your PATH, so it kept the pdd-kit command. Run pdd-kit uninstall again, or remove that folder from your PATH in Settings > Environment variables.\n`);
     return 1;
   }
-  for (const file of now.files) rmSync(file, { force: true });
-  if (platform === "win32") for (const folder of [join(machine.command, ".."), join(machine.command, "..", "..")]) removeIfEmpty(folder);
-  // What was kept, by path: the installer's copy and the data folder are read again, as the command was.
-  const kept: string[] = linkedData && !purge ? [linkedData] : [];
-  // Only the copy the list showed goes: one that another install put there while uninstall asked stays.
-  if (now.app !== undefined) {
-    if (mine.app === undefined) kept.push(`  ${now.app}: another install put it there while uninstall asked\n`);
-    else if (shownCopy === undefined) kept.push(`  ${now.app}: the installer that made it kept no record of the files it put there\n`);
-    else if (identity(now.app, recordFile(now.app)) !== shownCopy || !safeToRemove(now.app, machine)) kept.push(`  ${now.app}: another install replaced it while uninstall asked\n`);
-    else kept.push(keptLines(now.app, removeCopy(now.app).kept));
-  }
-  if (purge && present(data)) {
-    if (safeToRemove(data, machine)) {
-      // Only what the list showed goes, and only while it still is what the list said: anything that became PDD Kit's
-      // while uninstall asked stays.
-      const plan = purgePlan(data, now.app !== undefined);
-      // Checked just before each one goes: the folders on its way are folders, not links, and it is the one listed. Each
-      // path is the data folder and names joined by this host's path.join, so its folders are split at this host's separator.
-      const listed = (path: string) =>
-        [data, ...foldersBetween(data, path, sep)].every(realFolder) && shownPurge.get(path) !== undefined && shownPurge.get(path) === purgedIdentity(path);
-      const left = [...plan.keep];
-      for (const path of plan.remove) {
-        if (listed(path)) rmSync(path, { recursive: true, force: true });
-        else left.push(path);
-      }
-      if (left.length) kept.push(keptLines(data, left.map(path => path.slice(data.length + 1))));
-      const tools = join(data, "tools");
-      if (present(tools) && safeToRemove(tools, machine)) {
-        for (const inner of entries(tools)) if (inner.isDirectory() && inner.name !== installRecords) removeIfEmpty(join(tools, inner.name));
-        const records = join(tools, installRecords);
-        if (entries(tools).every(inner => inner.name === installRecords) && present(records) && safeToRemove(records, machine)) rmSync(records, { recursive: true, force: true });
-      }
-      for (const folder of [tools, data]) removeIfEmpty(folder);
-    } else {
-      problems.push(`kept ${data}: it is a link, or not a folder, so uninstall removes nothing in it. Replace it with a folder, or remove what you don't need in it yourself.`);
+  // From here on the pdd-kit command is gone, so a run that stops can only be finished with the installer's command again.
+  try {
+    for (const file of now.files) rmSync(file, { force: true });
+    if (platform === "win32") for (const folder of [join(machine.command, ".."), join(machine.command, "..", "..")]) removeIfEmpty(folder);
+    // What was kept, by path: the installer's copy and the data folder are read again, as the command was.
+    const kept: string[] = linkedData && !purge ? [linkedData] : [];
+    // Only the copy the list showed goes: one that another install put there while uninstall asked stays.
+    if (now.app !== undefined) {
+      if (mine.app === undefined) kept.push(`  ${now.app}: another install put it there while uninstall asked\n`);
+      else if (shownCopy === undefined) kept.push(`  ${now.app}: the installer that made it kept no record of the files it put there\n`);
+      else if (identity(now.app, recordFile(now.app)) !== shownCopy || !safeToRemove(now.app, machine)) kept.push(`  ${now.app}: another install replaced it while uninstall asked\n`);
+      else kept.push(keptLines(now.app, removeCopy(now.app).kept));
     }
-  }
-  if (kept.join("")) {
-    const remove = platform === "win32" ? "Remove-Item -Recurse -Force <path>" : "rm -rf <path>";
-    io.out(`\nKept what PDD Kit didn't put there, or what changed since. Remove what you don't need with ${remove}:\n${kept.join("")}`);
-  }
-  if (problems.length) {
-    io.err(`${problems.map(problem => `  ${problem}`).join("\n")}\n`);
+    if (purge && present(data)) {
+      if (safeToRemove(data, machine)) {
+        // Only what the list showed goes, and only while it still is what the list said: anything that became PDD Kit's
+        // while uninstall asked stays.
+        const plan = purgePlan(data, now.app !== undefined);
+        // Checked just before each one goes: the folders on its way are folders, not links, and it is the one listed. Each
+        // path is the data folder and names joined by this host's path.join, so its folders are split at this host's separator.
+        const listed = (path: string) =>
+          [data, ...foldersBetween(data, path, sep)].every(realFolder) && shownPurge.get(path) !== undefined && shownPurge.get(path) === purgedIdentity(path);
+        const left = [...plan.keep];
+        for (const path of plan.remove) {
+          if (listed(path)) rmSync(path, { recursive: true, force: true });
+          else left.push(path);
+        }
+        if (left.length) kept.push(keptLines(data, left.map(path => path.slice(data.length + 1))));
+        const tools = join(data, "tools");
+        if (present(tools) && safeToRemove(tools, machine)) {
+          for (const inner of entries(tools)) if (inner.isDirectory() && inner.name !== installRecords) removeIfEmpty(join(tools, inner.name));
+          const records = join(tools, installRecords);
+          if (entries(tools).every(inner => inner.name === installRecords) && present(records) && safeToRemove(records, machine)) rmSync(records, { recursive: true, force: true });
+        }
+        for (const folder of [tools, data]) removeIfEmpty(folder);
+      } else {
+        problems.push(`kept ${data}: it is a link, or not a folder, so uninstall removes nothing in it. Replace it with a folder, or remove what you don't need in it yourself.`);
+      }
+    }
+    if (kept.join("")) {
+      const remove = platform === "win32" ? "Remove-Item -Recurse -Force <path>" : "rm -rf <path>";
+      io.out(`\nKept what PDD Kit didn't put there, or what changed since. Remove what you don't need with ${remove}:\n${kept.join("")}`);
+    }
+    if (problems.length) {
+      io.err(`${problems.map(problem => `  ${problem}`).join("\n")}\n`);
+      return 1;
+    }
+    io.out(`\nPDD Kit is removed.${purge ? "" : present(join(data, "tools")) ? ` The proof toolchains stay in ${join(data, "tools")}.` : ""}\n`);
+    return 0;
+  } catch (error) {
+    io.err(`\nUninstall stopped after it removed the pdd-kit command: ${(error as Error).message}\nRun PDD Kit's installer again, then pdd-kit uninstall, to finish.\n`);
     return 1;
   }
-  io.out(`\nPDD Kit is removed.${purge ? "" : present(join(data, "tools")) ? ` The proof toolchains stay in ${join(data, "tools")}.` : ""}\n`);
-  return 0;
 }
 

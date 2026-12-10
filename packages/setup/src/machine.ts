@@ -10,7 +10,12 @@ import { runProgram, type Ran } from "./programs.ts";
 export interface SetupState {
   /** A fingerprint of every file of the Kiro CLI power setup installed: Kiro CLI keeps no record of a power's source. */
   kiroPower?: string;
-  /** Whether setup added Amp's pldb MCP server, rather than finding one there already. */
+  /**
+   * Setup's claim on Kiro CLI's power named pdd-kit, saved before it runs `kiro-cli powers install` and dropped once it
+   * has the installed power's fingerprint: a run stopped in between leaves a power that is setup's, with no fingerprint.
+   */
+  kiroPending?: boolean;
+  /** Whether setup added Amp's pldb MCP server, rather than finding one there already; saved before it adds it. */
   ampPldb?: boolean;
 }
 
