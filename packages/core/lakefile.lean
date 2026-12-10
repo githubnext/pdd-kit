@@ -66,11 +66,6 @@ lean_lib PlatformRules where
   srcDir := "src/backends/verus"
   roots := #[`«platform-rules.types», `«platform-rules.def», `«platform-rules.proof», `«platform-rules.test.types», `«platform-rules.test.def», `«platform-rules.test.proof»]
 
--- src/backends/verus/verus-result-rules.ts and its tests
-lean_lib VerusResultRules where
-  srcDir := "src/backends/verus"
-  roots := #[`«verus-result-rules.types», `«verus-result-rules.def», `«verus-result-rules.proof», `«verus-result-rules.test.def»]
-
 -- src/process-group-rules.ts and its tests
 lean_lib ProcessGroupRules where
   srcDir := "src"
@@ -117,3 +112,8 @@ lean_lib ToolMark where
 lean_lib UnitRules where
   srcDir := "src/backends"
   roots := #[`«unit-rules.types», `«unit-rules.def», `«unit-rules.spec», `«unit-rules.proof», `«unit-rules.test.def»]
+
+-- src/backends/verus/verus-result-rules.ts and its tests
+lean_lib VerusResultRules where
+  srcDir := "src/backends/verus"
+  roots := #[`«verus-result-rules.types», `«verus-result-rules.def», `«verus-result-rules.proof», `«verus-result-rules.test.def»]
