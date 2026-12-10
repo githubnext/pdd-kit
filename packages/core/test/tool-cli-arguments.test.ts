@@ -440,7 +440,8 @@ test("mutate's own Verus check kills a spec mutant that lets a refuted test veri
   await writeFile(join(dir, "crate.vir"), verusLog([{ path: "counter::inc", file: "src/lib.rs", line: 3 }, { path: "counter::inc_one_is_three", file: "src/lib.rs", line: 15 }]));
   const cargo = [
     "#!/bin/sh",
-    `if [ "$1" = metadata ]; then printf '{"packages":[{"id":"${packageId("counter")}","name":"counter","manifest_path":"%s/Cargo.toml","targets":[{"kind":["lib"],"name":"counter"}]}],"workspace_root":"%s"}\\n' "$PWD" "$PWD"; exit 0; fi`,
+    // The folder as cargo names it: on Windows, where Git's sh names it /c/…, the Windows way, which pwd -W gives.
+    `if [ "$1" = metadata ]; then d="$(pwd -W 2>/dev/null || printf '%s\\n' "$PWD")"; printf '{"packages":[{"id":"${packageId("counter")}","name":"counter","manifest_path":"%s/Cargo.toml","targets":[{"kind":["lib"],"name":"counter"}]}],"workspace_root":"%s"}\\n' "$d" "$d"; exit 0; fi`,
     // Verus writes its VIR log in --log-dir.
     `logs=""; last=""; for a; do [ "$last" = --log-dir ] && logs="$a"; last="$a"; done; [ -z "$logs" ] || cp ${JSON.stringify(join(dir, "crate.vir"))} "$logs/crate.vir"`,
     `case " $* " in *pdd_refute=*) if grep -qF "r == x + 1," src/lib.rs; then cat ${JSON.stringify(join(dir, "rejected.out"))}; exit 1; else cat ${JSON.stringify(join(dir, "verified.out"))}; exit 0; fi;; esac`,
