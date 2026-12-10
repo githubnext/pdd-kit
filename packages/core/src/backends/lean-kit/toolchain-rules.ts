@@ -88,7 +88,7 @@ export function pinnedSettings(pathName: string, path: string, bin: string, home
   //@ ensures \result[5].name === "LEAN_SYSROOT" && \result[5].value === folder
   //@ ensures \result[6].name === "ELAN" && \result[6].value === ""
   // Note: so no variable the environment keeps is a spelling of one these set.
-  //@ ensures forall(k: nat, 1 <= k && k < 7 ==> replacedName(\result[k].name))
+  //@ ensures replacedName(\result[1].name) && replacedName(\result[2].name) && replacedName(\result[3].name) && replacedName(\result[4].name) && replacedName(\result[5].name) && replacedName(\result[6].name)
   const separator = windows ? ";" : ":";
   const joined = path === "" ? bin : bin + separator + path;
   return [
@@ -159,9 +159,9 @@ export function isReleaseNumber(t: string): boolean {
   // The tag rule writes a bare release number with a v before it, keeps every other version as written, and refuses a channel, which names no version
   //@ ensures \result <==> exists(p: nat, exists(q: nat, exists(r: nat, 0 < p && p + 1 < q && q + 1 < r && r <= t.length && forall(k: nat, k < p ==> isDigit(t.slice(k, k + 1))) && t.slice(p, p + 1) === "." && forall(k: nat, p < k && k < q ==> isDigit(t.slice(k, k + 1))) && t.slice(q, q + 1) === "." && forall(k: nat, q < k && k < r ==> isDigit(t.slice(k, k + 1))) && (r === t.length || (t.slice(r, r + 3) === "-rc" && r + 3 < t.length && forall(k: nat, r + 3 <= k && k < t.length ==> isDigit(t.slice(k, k + 1))))))))
   const major = digitsEnd(t, 0);
-  if (major === 0 || major >= t.length || t.slice(major, major + 1) !== ".") return false;
+  if (major === 0 || t.slice(major, major + 1) !== ".") return false;
   const minor = digitsEnd(t, major + 1);
-  if (minor === major + 1 || minor >= t.length || t.slice(minor, minor + 1) !== ".") return false;
+  if (minor === major + 1 || t.slice(minor, minor + 1) !== ".") return false;
   const patch = digitsEnd(t, minor + 1);
   if (patch === minor + 1) return false;
   if (patch === t.length) return true;
@@ -184,9 +184,10 @@ export function toolchainTag(version: string): ToolchainTag {
   return { ok: tag !== "stable" && tag !== "nightly" && tag !== "beta", tag: tag };
 }
 
-// The spot functions sit here, beside the helpers the rules' contracts name (replacedName, leanOverrides and
-// isReleaseNumber): lsc writes an imported function's contract into another module with those helpers unqualified and
-// without their module, so a spot in toolchain-rules.test.ts can't build. The refuted spots there call these.
+// The spot functions of the rules whose contracts name a helper (replacedName, leanOverrides and isReleaseNumber) sit
+// here: lsc writes an imported function's contract into another module with those helpers unqualified and without
+// their module, so such a spot in toolchain-rules.test.ts can't build. The refuted spots there call these. The parts
+// rule's contract names none, so its spots are in toolchain-rules.test.ts, proved from its contract alone.
 
 // pdd_spot: a variable Lake doesn't read is kept.
 //@ ensures \result === true
@@ -313,36 +314,6 @@ export function spotDatedNightly(): boolean {
   return toolchainTag("nightly-2026-11-01").ok;
 }
 
-// pdd_spot: a toolchain splits at its first colon, and the version keeps every later one.
-//@ ensures \result === "v4.34.0:x"
-export function spotSplitsAtFirstColon(): string {
-  return toolchainParts("leanprover/lean4:v4.34.0:x").version;
-}
-
-// pdd_spot: a toolchain with no colon is Lean's own repository.
-//@ ensures \result === "leanprover"
-export function spotNoColonIsLean(): string {
-  return toolchainParts("v4.34.0").owner;
-}
-
-// pdd_spot: a fork's owner is its own.
-//@ ensures \result === "myfork"
-export function spotForkOwner(): string {
-  return toolchainParts("myfork/lean4:v4.34.0").owner;
-}
-
-// pdd_spot: a repository with two slashes is no toolchain.
-//@ ensures \result === false
-export function spotTwoSlashes(): boolean {
-  return toolchainParts("a/b/c:v4.34.0").ok;
-}
-
-// pdd_spot: a repository with no slash is no toolchain.
-//@ ensures \result === false
-export function spotNoSlash(): boolean {
-  return toolchainParts("lean4:v4.34.0").ok;
-}
-
 // pdd_spot: on Linux and macOS the toolchain's bin comes first on a nonempty PATH, before it, after a colon.
 //@ ensures \result === "/lean/bin:/usr/bin:/bin"
 export function spotPathFirstOnPosix(): string {
@@ -367,14 +338,3 @@ export function spotLeanSysroot(): string {
   return pinnedSettings("PATH", "/usr/bin", "/lean/bin", "/elan", "leanprover/lean4:v4.34.0", "/lean/bin/lean", "/lean", false)[5]!.value;
 }
 
-// pdd_spot: the parts rule splits around one slash even when the owner and the name are empty; the caller refuses them as folder names.
-//@ ensures \result === true
-export function spotEmptyOwnerSplits(): boolean {
-  return toolchainParts("/:v4.34.0").ok;
-}
-
-// pdd_spot: a colon that starts the name splits there too, and the version is everything after it.
-//@ ensures \result === "v4.34.0"
-export function spotVersionAfterLeadingColon(): string {
-  return toolchainParts(":v4.34.0").version;
-}

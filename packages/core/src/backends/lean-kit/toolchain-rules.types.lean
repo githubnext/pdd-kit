@@ -63,11 +63,11 @@ termination_by s.length - p
 
 def isReleaseNumber (t : String) : Bool :=
   let major := digitsEnd t 0
-  if major = 0 ∨ major ≥ t.length ∨ JSString.slice t major (major + 1) ≠ "." then
+  if major = 0 ∨ JSString.slice t major (major + 1) ≠ "." then
     false
   else
     let minor := digitsEnd t (major + 1)
-    if minor = major + 1 ∨ minor ≥ t.length ∨ JSString.slice t minor (minor + 1) ≠ "." then
+    if minor = major + 1 ∨ JSString.slice t minor (minor + 1) ≠ "." then
       false
     else
       let patch := digitsEnd t (minor + 1)
@@ -122,21 +122,6 @@ def spotChannel  : Bool :=
 def spotDatedNightly  : Bool :=
   (toolchainTag "nightly-2026-11-01").ok
 
-def spotSplitsAtFirstColon  : String :=
-  (toolchainParts "leanprover/lean4:v4.34.0:x").version
-
-def spotNoColonIsLean  : String :=
-  (toolchainParts "v4.34.0").owner
-
-def spotForkOwner  : String :=
-  (toolchainParts "myfork/lean4:v4.34.0").owner
-
-def spotTwoSlashes  : Bool :=
-  (toolchainParts "a/b/c:v4.34.0").ok
-
-def spotNoSlash  : Bool :=
-  (toolchainParts "lean4:v4.34.0").ok
-
 def spotPathFirstOnPosix  : String :=
   ((pinnedSettings "PATH" "/usr/bin:/bin" "/lean/bin" "/elan" "leanprover/lean4:v4.34.0" "/lean/bin/lean" "/lean" false)[0]!).value
 
@@ -148,11 +133,5 @@ def spotLeanProgram  : String :=
 
 def spotLeanSysroot  : String :=
   ((pinnedSettings "PATH" "/usr/bin" "/lean/bin" "/elan" "leanprover/lean4:v4.34.0" "/lean/bin/lean" "/lean" false)[5]!).value
-
-def spotEmptyOwnerSplits  : Bool :=
-  (toolchainParts "/:v4.34.0").ok
-
-def spotVersionAfterLeadingColon  : String :=
-  (toolchainParts ":v4.34.0").version
 
 end Pure

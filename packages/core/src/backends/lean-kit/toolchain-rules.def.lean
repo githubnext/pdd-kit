@@ -68,7 +68,12 @@ method pinnedSettings (pathName : String) (path : String) (bin : String) (home :
   ensures ensures_15: ((res[5]!).value = folder : Prop)
   ensures ensures_16: ((res[6]!).name = "ELAN" : Prop)
   ensures ensures_17: ((res[6]!).value = "" : Prop)
-  ensures ensures_18: (∀ k : Nat, 1 ≤ k → k < 7 → Pure.replacedName (res[k]!).name : Prop)
+  ensures ensures_18: (Pure.replacedName (res[1]!).name : Prop)
+  ensures ensures_19: (Pure.replacedName (res[2]!).name : Prop)
+  ensures ensures_20: (Pure.replacedName (res[3]!).name : Prop)
+  ensures ensures_21: (Pure.replacedName (res[4]!).name : Prop)
+  ensures ensures_22: (Pure.replacedName (res[5]!).name : Prop)
+  ensures ensures_23: (Pure.replacedName (res[6]!).name : Prop)
   do
     return Pure.pinnedSettings pathName path bin home toolchain lean folder windows
 
@@ -217,31 +222,6 @@ method spotDatedNightly  returns (res : Bool)
   do
     return Pure.spotDatedNightly
 
-method spotSplitsAtFirstColon  returns (res : String)
-  ensures ensures_1: (res = "v4.34.0:x" : Prop)
-  do
-    return Pure.spotSplitsAtFirstColon
-
-method spotNoColonIsLean  returns (res : String)
-  ensures ensures_1: (res = "leanprover" : Prop)
-  do
-    return Pure.spotNoColonIsLean
-
-method spotForkOwner  returns (res : String)
-  ensures ensures_1: (res = "myfork" : Prop)
-  do
-    return Pure.spotForkOwner
-
-method spotTwoSlashes  returns (res : Bool)
-  ensures ensures_1: (res = false : Prop)
-  do
-    return Pure.spotTwoSlashes
-
-method spotNoSlash  returns (res : Bool)
-  ensures ensures_1: (res = false : Prop)
-  do
-    return Pure.spotNoSlash
-
 method spotPathFirstOnPosix  returns (res : String)
   ensures ensures_1: (res = "/lean/bin:/usr/bin:/bin" : Prop)
   do
@@ -261,13 +241,3 @@ method spotLeanSysroot  returns (res : String)
   ensures ensures_1: (res = "/lean" : Prop)
   do
     return Pure.spotLeanSysroot
-
-method spotEmptyOwnerSplits  returns (res : Bool)
-  ensures ensures_1: (res = true : Prop)
-  do
-    return Pure.spotEmptyOwnerSplits
-
-method spotVersionAfterLeadingColon  returns (res : String)
-  ensures ensures_1: (res = "v4.34.0" : Prop)
-  do
-    return Pure.spotVersionAfterLeadingColon

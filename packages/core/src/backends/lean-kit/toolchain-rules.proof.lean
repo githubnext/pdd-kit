@@ -27,8 +27,6 @@ prove_correct pathIndex by
 
 prove_correct pinnedSettings by
   velvet_vcgen [pinnedSettings] with (expose_names; try finish)
-  all_goals (try intro k h1 h2; try (have : k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 := by omega
-                                     rcases this with rfl | rfl | rfl | rfl | rfl | rfl))
   all_goals (try intros)
   all_goals simp_all (config := { decide := true }) [Pure.pinnedSettings, Pure.replacedName, Pure.leanOverrides]
 
@@ -153,26 +151,6 @@ prove_correct spotDatedNightly by
   velvet_vcgen [spotDatedNightly] with (expose_names; try finish)
   simp (config := { decide := true }) [Pure.spotDatedNightly, Pure.toolchainTag, Pure.isReleaseNumber, Pure.digitsEnd, JSString.slice]
 
-prove_correct spotSplitsAtFirstColon by
-  velvet_vcgen [spotSplitsAtFirstColon] with (expose_names; try finish)
-  decide
-
-prove_correct spotNoColonIsLean by
-  velvet_vcgen [spotNoColonIsLean] with (expose_names; try finish)
-  decide
-
-prove_correct spotForkOwner by
-  velvet_vcgen [spotForkOwner] with (expose_names; try finish)
-  decide
-
-prove_correct spotTwoSlashes by
-  velvet_vcgen [spotTwoSlashes] with (expose_names; try finish)
-  decide
-
-prove_correct spotNoSlash by
-  velvet_vcgen [spotNoSlash] with (expose_names; try finish)
-  decide
-
 prove_correct spotPathFirstOnPosix by
   velvet_vcgen [spotPathFirstOnPosix] with (expose_names; try finish)
   decide
@@ -189,10 +167,3 @@ prove_correct spotLeanSysroot by
   velvet_vcgen [spotLeanSysroot] with (expose_names; try finish)
   decide
 
-prove_correct spotEmptyOwnerSplits by
-  velvet_vcgen [spotEmptyOwnerSplits] with (expose_names; try finish)
-  decide
-
-prove_correct spotVersionAfterLeadingColon by
-  velvet_vcgen [spotVersionAfterLeadingColon] with (expose_names; try finish)
-  decide

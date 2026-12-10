@@ -254,6 +254,13 @@ theorem digitsEnd_eq (s : String) (p q : Nat) (hpq : p ≤ q) (hq : q ≤ s.leng
   · exact h
   · exact absurd (digitsEnd_digits s p q hpq h) (hs (by omega))
 
+/-- A one-character slice that reads `.` starts inside the text: past its end a slice is empty. -/
+theorem dot_lt_length (t : String) (m : Nat) (h : JSString.slice t m (m + 1) = ".") : m < t.length := by
+  by_contra hm
+  rw [slice_of_nonneg _ _ _ (by omega) (by omega)] at h
+  have hd : t.toList.drop m = [] := List.drop_eq_nil_of_le (by simp [String.length_toList]; omega)
+  simp [hd] at h
+
 theorem dot_not_digit : ¬ Pure.isDigit "." = true := by decide
 
 /-- The first character of a slice that reads `-rc` is `-`, which isn't a digit. -/
@@ -287,14 +294,16 @@ theorem release_iff (t : String) : Pure.isReleaseNumber t = true ↔
     have c0 := digitsEnd_ge t (Pure.digitsEnd t (Pure.digitsEnd t 0 + 1) + 1)
     split_ifs at h with h1 h2 h3 h4
     all_goals (try simp only at h)
-    all_goals simp only [not_or, ne_eq, not_not, ge_iff_le, not_le] at h1 h2
+    all_goals simp only [not_or, ne_eq, not_not] at h1 h2
+    all_goals have l1 := dot_lt_length t _ h1.2
+    all_goals have l2 := dot_lt_length t _ h2.2
     all_goals have cl := digitsEnd_le t (Pure.digitsEnd t (Pure.digitsEnd t 0 + 1) + 1) (by omega)
-    · exact ⟨_, _, _, by omega, by omega, by omega, cl, fun k hk => digitsEnd_digits t 0 k (by omega) hk, h1.2.2,
-        fun k _ hk2 => digitsEnd_digits t _ k (by omega) hk2, h2.2.2,
+    · exact ⟨_, _, _, by omega, by omega, by omega, cl, fun k hk => digitsEnd_digits t 0 k (by omega) hk, h1.2,
+        fun k _ hk2 => digitsEnd_digits t _ k (by omega) hk2, h2.2,
         fun k _ hk2 => digitsEnd_digits t _ k (by omega) hk2, Or.inl h4⟩
     · simp only [decide_eq_true_eq] at h
-      exact ⟨_, _, _, by omega, by omega, by omega, cl, fun k hk => digitsEnd_digits t 0 k (by omega) hk, h1.2.2,
-        fun k _ hk2 => digitsEnd_digits t _ k (by omega) hk2, h2.2.2,
+      exact ⟨_, _, _, by omega, by omega, by omega, cl, fun k hk => digitsEnd_digits t 0 k (by omega) hk, h1.2,
+        fun k _ hk2 => digitsEnd_digits t _ k (by omega) hk2, h2.2,
         fun k _ hk2 => digitsEnd_digits t _ k (by omega) hk2,
         Or.inr ⟨h.1, h.2.1, fun k hk1 hk2 => digitsEnd_digits t _ k hk1 (by omega)⟩⟩
   · rintro ⟨p, q, r, hp, hq, hr, hl, d1, s1, d2, s2, d3, tail⟩
@@ -309,8 +318,8 @@ theorem release_iff (t : String) : Pure.isReleaseNumber t = true ↔
       · exact rc_not_digit t r h.1
     unfold Pure.isReleaseNumber
     simp only [e1, e2, e3]
-    rw [ite_eq_right_of_eq_false _ _ (eq_false (by simp only [not_or]; refine ⟨by omega, by omega, by simp [s1]⟩))]
-    rw [ite_eq_right_of_eq_false _ _ (eq_false (by simp only [not_or]; refine ⟨by omega, by omega, by simp [s2]⟩))]
+    rw [ite_eq_right_of_eq_false _ _ (eq_false (by simp only [not_or]; refine ⟨by omega, by simp [s1]⟩))]
+    rw [ite_eq_right_of_eq_false _ _ (eq_false (by simp only [not_or]; refine ⟨by omega, by simp [s2]⟩))]
     rw [ite_eq_right_of_eq_false _ _ (eq_false (by omega))]
     rcases tail with h | h
     · simp [h]

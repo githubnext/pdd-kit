@@ -10,17 +10,13 @@ import {
   spotDropsToolchainVariable,
   spotElanEmpty,
   spotElanHome,
-  spotEmptyOwnerSplits,
   spotFirstPath,
-  spotForkOwner,
   spotKeepsLongerName,
   spotKeepsOtherVariable,
   spotLeanProgram,
   spotLeanSysroot,
   spotNamesPinnedToolchain,
-  spotNoColonIsLean,
   spotNoPath,
-  spotNoSlash,
   spotOverrideLeanOff,
   spotPathAloneWhenEmpty,
   spotPathFirstOnPosix,
@@ -28,16 +24,70 @@ import {
   spotPathKeepsSpelling,
   spotRcWithoutNumber,
   spotReleaseCandidate,
-  spotSplitsAtFirstColon,
   spotTaggedRelease,
   spotTwoParts,
-  spotTwoSlashes,
-  spotVersionAfterLeadingColon,
+  toolchainParts,
 } from "./toolchain-rules.ts";
 
-// The spot functions sit in toolchain-rules.ts, beside the helpers the rules' contracts name: lsc writes an imported
+// Most spot functions sit in toolchain-rules.ts, beside the helpers their rules' contracts name: lsc writes an imported
 // function's contract into this module with those helpers unqualified and without their module, so it can't build
-// here. Each refuted spot below claims a wrong answer from a spot function's proved contract, and must not prove.
+// here. Each refuted spot below claims a wrong answer from a spot function's proved contract, and must not prove. The
+// parts rule's contract names no helper, so its spots are here, and Lean proves them from that contract alone.
+
+// pdd_spot: a toolchain splits at its first colon, and the version keeps every later one.
+//@ ensures \result === "v4.34.0:x"
+export function spotSplitsAtFirstColon(): string {
+  return toolchainParts("leanprover/lean4:v4.34.0:x").version;
+}
+
+// pdd_spot: a toolchain with no colon is Lean's own repository.
+//@ ensures \result === "leanprover"
+export function spotNoColonIsLean(): string {
+  return toolchainParts("v4.34.0").owner;
+}
+
+// pdd_spot: a fork's owner is its own.
+//@ ensures \result === "myfork"
+export function spotForkOwner(): string {
+  return toolchainParts("myfork/lean4:v4.34.0").owner;
+}
+
+// pdd_spot: a repository with two slashes is no toolchain.
+//@ ensures \result === false
+export function spotTwoSlashes(): boolean {
+  return toolchainParts("a/b/c:v4.34.0").ok;
+}
+
+// pdd_spot: a repository with no slash is no toolchain.
+//@ ensures \result === false
+export function spotNoSlash(): boolean {
+  return toolchainParts("lean4:v4.34.0").ok;
+}
+
+// pdd_spot: the parts rule splits around one slash even when the owner and the name are empty; the caller refuses them as folder names.
+//@ ensures \result === true
+export function spotEmptyOwnerSplits(): boolean {
+  return toolchainParts("/:v4.34.0").ok;
+}
+
+// pdd_spot: a colon that starts the name splits there too, and the version is everything after it.
+//@ ensures \result === "v4.34.0"
+export function spotVersionAfterLeadingColon(): string {
+  return toolchainParts(":v4.34.0").version;
+}
+
+// pdd_spot: a colon that starts the name leaves an empty repository, which is no owner and name around a slash.
+//@ ensures \result === false
+export function spotLeadingColonNoRepository(): boolean {
+  return toolchainParts(":v4.34.0").ok;
+}
+
+// pdd_refute: leading_colon_read_as_a_repository
+//@ skip
+//@ ensures \result === true
+export function refuteLeadingColonNoRepository(): boolean {
+  return spotLeadingColonNoRepository();
+}
 
 // pdd_refute: other_variable_dropped
 //@ skip
@@ -280,3 +330,4 @@ test("spotLeanProgram", () => assert.equal(spotLeanProgram(), "/lean/bin/lean"))
 test("spotLeanSysroot", () => assert.equal(spotLeanSysroot(), "/lean"));
 test("spotEmptyOwnerSplits", () => assert.equal(spotEmptyOwnerSplits(), true));
 test("spotVersionAfterLeadingColon", () => assert.equal(spotVersionAfterLeadingColon(), "v4.34.0"));
+test("spotLeadingColonNoRepository", () => assert.equal(spotLeadingColonNoRepository(), false));
