@@ -10,10 +10,26 @@ package «pdd-kit-core» where
   -- A name a theorem's statement doesn't declare is an error, never a silent variable that weakens the statement.
   leanOptions := #[⟨`autoImplicit, false⟩, ⟨`relaxedAutoImplicit, false⟩]
 
+-- src/backends/lemmascript/annotation-rules.ts and its tests
+lean_lib AnnotationRules where
+  srcDir := "src/backends/lemmascript"
+  roots := #[`«annotation-rules.types», `«annotation-rules.def», `«annotation-rules.spec», `«annotation-rules.proof», `«annotation-rules.test.def»]
+
 -- src/tools/ast-grep-paging.ts and its tests
 lean_lib AstGrepPaging where
   srcDir := "src/tools"
   roots := #[`«ast-grep-paging.types», `«ast-grep-paging.def», `«ast-grep-paging.proof», `«ast-grep-paging.test.types», `«ast-grep-paging.test.def», `«ast-grep-paging.test.proof»]
+
+-- src/backends/verus/attribute-rules.ts and its tests
+lean_lib AttributeRules where
+  srcDir := "src/backends/verus"
+  roots := #[`«attribute-rules.types», `«attribute-rules.def», `«attribute-rules.spec», `«attribute-rules.proof», `«attribute-rules.test.def»]
+
+-- src/tools/byte-rules.ts and its tests
+lean_lib ByteRules where
+  srcDir := "src/tools"
+  roots := #[`«byte-rules.types», `«byte-rules.def», `«byte-rules.proof», `«byte-rules.test.types», `«byte-rules.test.def»,
+    `«byte-rules.test.proof»]
 
 -- src/cli-route.ts and its tests
 lean_lib CliRoute where
@@ -35,9 +51,9 @@ lean_lib LeanMarkerRules where
   srcDir := "src/backends/lean-kit"
   roots := #[`«marker-rules.types», `«marker-rules.def», `«marker-rules.spec», `«marker-rules.proof», `«marker-rules.test.def»]
 
--- src/backends/trust-kit/ledger-rules.ts and its tests
+-- src/trust/ledger-rules.ts and its tests
 lean_lib LedgerRules where
-  srcDir := "src/backends/trust-kit"
+  srcDir := "src/trust"
   roots := #[`«ledger-rules.types», `«ledger-rules.def», `«ledger-rules.proof», `«ledger-rules.test.types», `«ledger-rules.test.def», `«ledger-rules.test.proof»]
 
 -- src/mcp/protocol-rules.ts and its tests
@@ -64,6 +80,11 @@ lean_lib OptionRules where
 lean_lib OutlineRules where
   srcDir := "src/plans"
   roots := #[`«outline-rules.types», `«outline-rules.def», `«outline-rules.spec», `«outline-rules.proof», `«outline-rules.test.def»]
+
+-- src/backends/path-folders.ts and its tests
+lean_lib PathFolders where
+  srcDir := "src/backends"
+  roots := #[`«path-folders.types», `«path-folders.def», `«path-folders.spec», `«path-folders.proof», `«path-folders.test.def»]
 
 -- src/path-rules.ts and its tests
 lean_lib PathRules where
@@ -133,6 +154,11 @@ lean_lib ToolMark where
 lean_lib TreeDigestRules where
   srcDir := "src"
   roots := #[`«tree-digest-rules.types», `«tree-digest-rules.def», `«tree-digest-rules.spec», `«tree-digest-rules.proof», `«tree-digest-rules.test.def»]
+
+-- src/backends/lemmascript/ts-marker-rules.ts and its tests
+lean_lib TsMarkerRules where
+  srcDir := "src/backends/lemmascript"
+  roots := #[`«ts-marker-rules.types», `«ts-marker-rules.def», `«ts-marker-rules.spec», `«ts-marker-rules.proof», `«ts-marker-rules.test.def»]
 
 -- src/backends/unit-rules.ts and its tests
 lean_lib UnitRules where
