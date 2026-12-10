@@ -19,7 +19,7 @@
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { accessSync, closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
-import { access, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { access, link, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path";
@@ -2868,6 +2868,53 @@ function execProgramSync(program, args, options = {}) {
 return { notOnPath, childEnv, searchPathOnly, resolveProgram, commandProgram, programAt, thisNode, programEnvironment, invocation, spawnProgram, spawnProgramSync, execProgram, execProgramSync };
 })();
 
+// backends/new-file.ts
+const module_backends_new_file = (() => {
+/**
+ * The errors of a hard link that a volume without them gives: EPERM (Linux's FAT), ENOTSUP and EOPNOTSUPP, ENOSYS,
+ * EXDEV, and EISDIR, which Node reports for Windows' ERROR_INVALID_FUNCTION (FAT and exFAT). The image unpacker reads
+ * them the same way.
+ */
+const noHardLink = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV", "EISDIR"]);
+/**
+ * Writes `data` as a new file named `path`, never through what already has that name. It writes the file first in a
+ * folder of its own, made beside `path`, under a name no one can know before, and then gives it its name with a hard
+ * link, which makes a new name or fails, never following or replacing what is there. A file made exclusively in its
+ * place ("wx") would instead be made, on Windows, where a dangling link of its name leads; and on Windows the folder's
+ * mode keeps no other account out, so the name inside it is random too.
+ *
+ * It fails, with a message that says why without naming the file, when the name is taken, and when `path`'s volume
+ * can't make hard links, as FAT can't; it never falls back to writing in place. Once the file has its name, it is the
+ * caller's and the call resolves: a failure to remove the folder it wrote in first leaves only that folder behind.
+ */
+async function writeNewFile(path, data) {
+    const folder = join(dirname(path), `.pdd-kit-new-${randomBytes(8).toString("hex")}`);
+    // Made exclusively, so the folder is this call's own: a name already taken is never written into, or removed.
+    await mkdir(folder, { mode: 0o700 });
+    try {
+        const staged = join(folder, randomBytes(8).toString("hex"));
+        await writeFile(staged, data, { flag: "wx" });
+        try {
+            await link(staged, path);
+        }
+        catch (error) {
+            const code = error.code;
+            if (code === "EEXIST")
+                throw new Error("something already has its name");
+            if (code !== undefined && noHardLink.has(code))
+                throw new Error(`its volume must support hard links, which pdd-kit makes the file with (${code})`);
+            throw error;
+        }
+    }
+    finally {
+        // Its own folder only: a failure to remove it never changes whether the file got its name, which is what the call
+        // says, and never hides why it didn't.
+        await rm(folder, { recursive: true, force: true }).catch(() => undefined);
+    }
+}
+return { writeNewFile };
+})();
+
 // leaves-folder.ts
 const module_leaves_folder = (() => {
 const { insideFolder } = module_mcp_protocol_rules;
@@ -3071,6 +3118,7 @@ const { pinnedLeanEnvironment } = module_backends_lean_kit_elan;
 const { readLeanCommands } = module_readers_lean_commands;
 const { commandProgram, notOnPath, resolveProgram, spawnProgram } = module_program_launch;
 const { realPathAsStored, shownPath } = module_workflows_lib_repository_paths;
+const { writeNewFile } = module_backends_new_file;
 const { lscHome, lscPackage } = module_backends_lemmascript_lsc_package;
 const { lscPin } = module_backends_lemmascript_pins;
 /** Node's own process runner, as the committed trust gate has it. */
@@ -3564,29 +3612,26 @@ async function lemmascriptTrust(options) {
         // //@ verify: lsc then extracts only the functions that carry it, so the rest would pass unproved.
         if (source.lines.some(line => directive("verify").test(line))) {
             // The copy goes beside the file, where lsc reads the file's imports and settings from, under a name no one can know
-            // before. Opening it with "wx" is what makes it the check's own: from then on it is removed, however the write or
-            // lsc goes; a refused open leaves whatever was there. The name doesn't hold the file's, so a file whose name is near
-            // the system's limit still has room for its copy.
+            // before. writeNewFile makes it a new file, never written through what has its name, so once it is written it is
+            // the check's own, and removed however lsc goes; a refused write leaves whatever was there. The name doesn't hold
+            // the file's, so a file whose name is near the system's limit still has room for its copy.
             const copy = join(dirname(file), `.pdd-kit-noverify-${randomBytes(8).toString("hex")}.ts`);
-            const owned = await open(copy, "wx");
-            try {
+            const unwritten = await writeNewFile(copy, source.lines.map(line => line.replace(/^([ \t]*)\/\/@ verify\b/, "$1//  verify")).join("\n")).then(() => undefined, (error) => error.message);
+            if (unwritten !== undefined)
+                fail(`PROBLEM    ${show(file)} has //@ verify, and its copy without it can't be written beside it (${unwritten}), so what it leaves out can't be read`);
+            else
                 try {
-                    await owned.writeFile(source.lines.map(line => line.replace(/^([ \t]*)\/\/@ verify\b/, "$1//  verify")).join("\n"));
+                    const all = await run([process.execPath, lsc, "extract", copy], root, env);
+                    const every = all.code === 0 ? readExtract(all.stdout) : "it failed";
+                    if (typeof every === "string")
+                        fail(`PROBLEM    ${show(file)} has //@ verify, and lsc extract without it ${every}, so what it leaves out can't be read`);
+                    else
+                        for (const left of every.functions.filter(name => !report.functions.includes(name)))
+                            fail(`VERIFY     ${show(file)}: //@ verify leaves ${left} out of what lsc verifies: verify every function, or move it out of the file`);
                 }
                 finally {
-                    await owned.close();
+                    await rm(copy, { force: true });
                 }
-                const all = await run([process.execPath, lsc, "extract", copy], root, env);
-                const every = all.code === 0 ? readExtract(all.stdout) : "it failed";
-                if (typeof every === "string")
-                    fail(`PROBLEM    ${show(file)} has //@ verify, and lsc extract without it ${every}, so what it leaves out can't be read`);
-                else
-                    for (const left of every.functions.filter(name => !report.functions.includes(name)))
-                        fail(`VERIFY     ${show(file)}: //@ verify leaves ${left} out of what lsc verifies: verify every function, or move it out of the file`);
-            }
-            finally {
-                await rm(copy, { force: true });
-            }
         }
         // Each extern lsc assumes: an //@ extern site with its TRUSTED comment, or a function a checked file proves.
         const placed = externSites(source);
@@ -4146,10 +4191,14 @@ async function refuteCheck(options) {
     const own = /\/\/@ lean-module ([A-Za-z0-9_.-]+)/.exec(source.lines.join("\n"))?.[1] ?? basename(file.replace(/\.[cm]?ts$/, ""));
     /** One of the test file's own Lean files beside it, as lsc joins its name: `.` and `..` stay names in its folder. */
     const ownFile = (part) => join(dirname(file), `${own}.${part}.lean`);
-    const stem = `${basename(file.replace(/\.[cm]?ts$/, ""))}.pdd-kit-refute-${process.pid}-${randomBytes(6).toString("hex")}`;
+    // The scratch files' name doesn't hold the test file's, so a file whose name is near the system's limit still has room
+    // for them. Each one the check writes is a new file, never written through what has its name (writeNewFile).
+    const stem = `pdd-kit-refute-${process.pid}-${randomBytes(6).toString("hex")}`;
     const scratch = join(dir, stem);
     const paths = { ts: `${scratch}.ts`, types: `${scratch}.types.lean`, spec: `${scratch}.spec.lean`, def: `${scratch}.def.lean`, check: `${scratch}.check.lean` };
     const created = [];
+    /** Writes `text` as the new scratch file `path`, or says why it can't. */
+    const placed = (path, text) => writeNewFile(path, text).then(() => undefined, (error) => `${show(path)} can't be written: ${error.message}`);
     const folder = await mkdtemp(join(tmpdir(), "pdd-kit-refute-"));
     const ownModule = new RegExp(`«${escaped(own)}\\.(types|spec|def)»`, "g");
     /** An import line with the test file's own modules named as the scratch copy's. */
@@ -4162,12 +4211,16 @@ async function refuteCheck(options) {
             return whole(copy.problem);
         const spec = await readFile(ownFile("spec"), "utf8").catch(() => undefined);
         if (spec !== undefined) {
-            await writeFile(paths.spec, spec.split("\n").map(mapped).join("\n"), { flag: "wx" });
+            const unwritten = await placed(paths.spec, spec.split("\n").map(mapped).join("\n"));
+            if (unwritten !== undefined)
+                return whole(unwritten);
             created.push(paths.spec);
         }
         // The copy is there only while its own lsc gen runs, alone; lake builds what lsc wrote, never the copy.
         const gen = await inTurn(async () => {
-            await writeFile(paths.ts, copy.text, { flag: "wx" });
+            const unwritten = await placed(paths.ts, copy.text);
+            if (unwritten !== undefined)
+                return { unwritten };
             try {
                 return await run([process.execPath, lsc, "gen", "--backend=lean", paths.ts], root, env);
             }
@@ -4179,6 +4232,8 @@ async function refuteCheck(options) {
                         created.push(path);
             }
         });
+        if ("unwritten" in gen)
+            return whole(gen.unwritten);
         if (gen.code !== 0)
             return whole(`lsc gen exited ${gen.code ?? "without starting"}: ${tail(gen)}`);
         const wrote = gen.stdout.split("\n").map(line => /^Generated: (.+)$/.exec(line.trim())?.[1]).filter(path => path !== undefined).map(path => resolve(root, path));
@@ -4272,7 +4327,9 @@ async function refuteCheck(options) {
         const control = spot === undefined ? block(`theorem ${theorem} : True := by`, [{ scope: [], script: ["trivial"] }], []) : block(`prove_correct ${spot} by`, attemptsAt(spot), [`velvet_vcgen [${spot}]`]);
         check.push(`#print axioms ${theorem}`, "");
         const printed = check.length - 1;
-        await writeFile(paths.check, check.join("\n"), { flag: "wx" });
+        const unwritten = await placed(paths.check, check.join("\n"));
+        if (unwritten !== undefined)
+            return whole(unwritten);
         created.push(paths.check);
         const ran = await run([lean.lake, "lean", paths.check, "--", "-R", dir, "--json"], pkg, leanEnv);
         const read = leanMessages(ran.stdout, paths.check);
@@ -8980,6 +9037,43 @@ const palcsFStar = {
     },
 };
 /**
+ * What pdd-kit's own build of {@link palcsFStar} starts from: opam's release binary for each platform it builds on, with
+ * the SHA-256 pdd-kit took of it (the release lists none), the opam-repository commit every package resolves from, and
+ * the OCaml F* is compiled with, the one F*'s own builds use.
+ */
+const palcsFStarBuild = {
+    opam: {
+        version: "2.3.0",
+        sha256: {
+            "linux-x64": "324e78e3f33efeba279aacf9f9610cfec7b2df7d7e0e1640f75f09de85f96cc9",
+            "linux-arm64": "c363d070b1771b6830c6806eb9fd5ff1a54d0fe97bf389cd2dff20b6d203b2ad",
+            "darwin-arm64": "b35efa25668996f8df807b57b571aaccb5a6f78395cbefd32a3860df6d3eef39",
+            "darwin-x64": "9cf6031b599c862f0a0886f2b0354bb80cd8cad21a349c7894e55fac54209c83",
+            "win32-x64": "925e7059ae6e5aefae729dd8ea66cd92b21450b50d8e6564d185443e41c1cd84",
+        },
+    },
+    opamRepository: { url: "https://github.com/ocaml/opam-repository.git", commit: "2c0f4dd84bac53aa1843680ea8b083b78acdb0fc" },
+    ocaml: "5.3.0",
+};
+/**
+ * The .NET runtime palcs runs on in pdd-kit's own tool set: Microsoft.NETCore.App 10.0.16 from Microsoft's archive for each
+ * platform. `sha512` is the digest the release's releases.json lists
+ * (https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json), and `sha256` is the same file's.
+ */
+const dotnetRuntimePin = {
+    tool: "dotnet-runtime",
+    version: "10.0.16",
+    source: "https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json",
+    archives: {
+        "linux-x64": { url: "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.16/dotnet-runtime-10.0.16-linux-x64.tar.gz", sha256: "44eba45968ab7c657bb4eed34de8833c0e682703ab86d0748bb837f0e349f123", sha512: "b4cd850a1a2e35254220372ee825feca202df3f51d869c14e7b98ea348ee125c3bbc4f6fa41270f73041d3a167cac2010f148aa2e3070c7791eeb75ad706265d" },
+        "linux-arm64": { url: "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.16/dotnet-runtime-10.0.16-linux-arm64.tar.gz", sha256: "219cce608c7d8d1c80190c6417a7ebb92cd8889fab6c709bab765707fc8c580a", sha512: "b49e0acb2ec8c0c0d47b10d7aaef4d400f3bf621823bf3522e589fa3ffe2afd2728a1b8405ef5bc2df6ff5d04ec77389878bc0c0e351d2fe07bfac6e1b8895c7" },
+        "darwin-arm64": { url: "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.16/dotnet-runtime-10.0.16-osx-arm64.tar.gz", sha256: "fa832935df78a4fc7888645bc7adf7fa6ec402acb94b3b032e32d74904409b52", sha512: "33373e33c543962c02936761c1f5f0fa766896b503f878bc4b6bcb153175f1595e2788c40a9c8592bfc338cfc13080189668cc9b97dba396d8370dee1ba727f7" },
+        "darwin-x64": { url: "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.16/dotnet-runtime-10.0.16-osx-x64.tar.gz", sha256: "d8ff8ec4cf6d5b55f30a144e24b6127a0fcf14ba1a0f88eeee29a6c1fe1288d2", sha512: "d0ee2807121728e01e0520f8e87c6cec3f0b450c86e6ceb41e52b73df2a02cf5f13d9845f7c2df0085ae93346710c4de12c91ddafe079d336f5ce78b9a2fa5cb" },
+        "win32-x64": { url: "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.16/dotnet-runtime-10.0.16-win-x64.zip", sha256: "d1259eddbd6dcbceee3ec848373bbd22dffc49961807fea1912e2da29ce61e74", sha512: "49d59abed15d08c1369a9b8b4441dc472ef95a915d38c0c1090d0b2d6b5fa9e430cf4e6a410629afeab54dac4b3b0d102ebcdc07ae3930f5954dcf8fe0c30858" },
+        "win32-arm64": { url: "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.16/dotnet-runtime-10.0.16-win-arm64.zip", sha256: "ffb9ec249a03cbbc6dcd3218b1815c597c19a279ee18211a27e6cf99d199b3e1", sha512: "e72917884cf40bc236d201797916dda0d0f40a1f753163affaecd9b022f115f27bf37fa1e2d44a294370ff27c4233c1c8ef669c5ccf1ef781ef5b498cbf04caf" },
+    },
+};
+/**
  * The .NET SDK pdd-kit's own .NET projects build with (palcs, the trust account's TrustMarkers program, the il tool's stock
  * build, and the tool set's palcs), pinned in each one's global.json with no roll-forward. A user's own project builds
  * with whatever SDK its own global.json selects.
@@ -9036,6 +9130,30 @@ const palcsLines = [
     ...pinnedSdkLines,
     'if pinned_sdk; then palcs_dotnet="$sdk/dotnet"; else palcs_dotnet=""; fi',
     'palcs() { if [ -n "$palcs_dotnet" ]; then "$palcs_dotnet" "$d/src/Pal.Tool/bin/Debug/net10.0/palcs.dll" "$@"; else "$d/src/Pal.Tool/bin/Debug/net10.0/palcs" "$@"; fi; }',
+];
+/**
+ * Every NuGet package restoring pal-csharp's palcs at `palcsPin` brings in, with the SHA-256 of its .nupkg from
+ * api.nuget.org. A build of palcs for pdd-kit's tool set stops unless it restores exactly these.
+ */
+const palcsPackages = [
+    { id: "microsoft.bcl.asyncinterfaces", version: "8.0.0", sha256: "f5a5a68b03092ab2abf68843d4a4aea25dfbcbe8dd0f13c625cb779b6fc1927c" },
+    { id: "microsoft.codeanalysis.analyzers", version: "3.11.0", sha256: "850da5e84e8f3b89bb8be66c7c5944c7ef7752c2cfa38218df00e4346d75fd2c" },
+    { id: "microsoft.codeanalysis.common", version: "4.14.0", sha256: "9deff3c47dc6aa8181e0e7a69c4f28244946e666a2fbfebb01268aab098bd811" },
+    { id: "microsoft.codeanalysis.csharp", version: "4.14.0", sha256: "e4cce3dd791860b9300d6875eebd4d11749b5f0c166103e23a6912325828d496" },
+    { id: "microsoft.netcore.platforms", version: "1.1.0", sha256: "15e338d24b5c39b4099389cc612841eb51ff13c07bb4829f97d39b27420e7023" },
+    { id: "netstandard.library", version: "2.0.3", sha256: "3eb87644f79bcffb3c0331dbdac3c7837265f2cdf58a7bfd93e431776f77c9ba" },
+    { id: "system.buffers", version: "4.5.1", sha256: "c30b3dd2c7e2f4cee4b823d692fd42118309b42ab1f5007f923d329a5b0d6b12" },
+    { id: "system.collections.immutable", version: "9.0.0", sha256: "fbaab954c7a87396e6e1616ca15ea705703d755e696bf3b8c96fa039d8bcc9a7" },
+    { id: "system.memory", version: "4.5.5", sha256: "10f43da352a29fb2b3188e4edd4dcf5100194c8b526e4f61fe2e2b5623775a22" },
+    { id: "system.numerics.vectors", version: "4.4.0", sha256: "6ae5d02b67e52ff2699c1feb11c01c526e2f60c09830432258e0809486aabb65" },
+    { id: "system.numerics.vectors", version: "4.5.0", sha256: "a9d49320581fda1b4f4be6212c68c01a22cdf228026099c20a8eabefcf90f9cf" },
+    { id: "system.reflection.metadata", version: "9.0.0", sha256: "6af1166dc0a1ed7829b127ac9d1dff4a0c568bfe82e4ec6347cf497ff49f4634" },
+    { id: "system.runtime.compilerservices.unsafe", version: "4.5.3", sha256: "96764c52a44ee1161151e48ef07489f72047a851cb55b99e9f01d6908536d1a9" },
+    { id: "system.runtime.compilerservices.unsafe", version: "6.0.0", sha256: "6c41b53e70e9eee298cff3a02ce5acdd15b04125589be0273f0566026720a762" },
+    { id: "system.text.encoding.codepages", version: "7.0.0", sha256: "782293570ba60f4e7564472825c0d54469c8180b04bcaa5f1f7c9d2a5b87c66a" },
+    { id: "system.text.encodings.web", version: "8.0.0", sha256: "21442442457da68d4b0b442caab8a5ab03733ef9dcfb8795beafa10afabc7ef1" },
+    { id: "system.text.json", version: "8.0.5", sha256: "c8ac68e78c39a1d593ea73ebb9456c697e77a0f45efa02b31af2e79f1b703faf" },
+    { id: "system.threading.tasks.extensions", version: "4.5.4", sha256: "a304a963cc0796c5179f9c6b7d8022bbce3b2fa7c029eb6196f631f7b462d678" },
 ];
 /**
  * The lines that stop pal-csharp's install first, before it downloads anything, on a machine its Z3 has no build for
@@ -9244,7 +9362,7 @@ const palcsSmoke = {
             `for f in "$w"/out/*.fsti "$w"/out/*.fst; do [ -e "$f" ] || continue; "$d/tools/fstar/bin/fstar.exe" --cache_checked_modules --cache_dir "$w/cache" --already_cached Prims,FStar,Pulse,Pulse.Main,Pulse.Nolib,Pulse.Class,Pulse.Lib,PulseCore --include "$d/pulse" --include "$d/pulse/_cache" --include "$w/out" "$f"; done`,
         ].join("\n")],
 };
-return { palcsPin, palcsFStar, palcsSdkPin, sdkGlobalJson, dotnetSdkFolder, palcsLines, palcsCheckout, opamSwitch, palcsPaths, pins, dotnetInstall, opamPin, ocamlInstall, palcsInstall, palcsSmoke };
+return { palcsPin, palcsFStar, palcsFStarBuild, dotnetRuntimePin, palcsSdkPin, sdkGlobalJson, dotnetSdkFolder, palcsLines, palcsPackages, palcsCheckout, opamSwitch, palcsPaths, pins, dotnetInstall, opamPin, ocamlInstall, palcsInstall, palcsSmoke };
 })();
 
 // backends/pulse-csharp/dotnet.ts
