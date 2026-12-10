@@ -434,26 +434,28 @@ function close(facts, query = []) {
   const terms = [...new Set(facts.flatMap(fact => [fact.a, fact.b]).concat("0", ...query))];
   const index = new Map(terms.map((term, i) => [term, i]));
   const n = terms.length;
-  const d = Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => (i === j ? 0 : Infinity)));
+  // The bound on terms[i] - terms[j], at i * n + j: 0 for a term and itself, Infinity (none) for the rest at first.
+  const d = new Float64Array(n * n).fill(Infinity);
+  for (let i = 0; i < n; i++) d[i * n + i] = 0;
   const apply = () => {
-    for (let k = 0; k < n; k++) for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (d[i][k] + d[k][j] < d[i][j]) d[i][j] = d[i][k] + d[k][j];
+    for (let k = 0; k < n; k++) for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (d[i * n + k] + d[k * n + j] < d[i * n + j]) d[i * n + j] = d[i * n + k] + d[k * n + j];
   };
   for (const fact of facts) if (!fact.ne) {
     const [i, j] = [index.get(fact.a), index.get(fact.b)];
-    d[i][j] = Math.min(d[i][j], fact.c);
+    d[i * n + j] = Math.min(d[i * n + j], fact.c);
   }
   apply();
   let refined = false;
   for (const fact of facts) if (fact.ne) {
     const [i, j] = [index.get(fact.a), index.get(fact.b)];
-    if (-d[j][i] === fact.c) { d[j][i] = -(fact.c + 1); refined = true; }
-    if (d[i][j] === fact.c) { d[i][j] = fact.c - 1; refined = true; }
+    if (-d[j * n + i] === fact.c) { d[j * n + i] = -(fact.c + 1); refined = true; }
+    if (d[i * n + j] === fact.c) { d[i * n + j] = fact.c - 1; refined = true; }
   }
   if (refined) apply();
   return (a, b) => {
     if (a === b) return 0;
     const [i, j] = [index.get(a), index.get(b)];
-    return i === undefined || j === undefined ? Infinity : d[i][j];
+    return i === undefined || j === undefined ? Infinity : d[i * n + j];
   };
 }
 

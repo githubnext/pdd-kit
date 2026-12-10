@@ -253,10 +253,10 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
 
 /**
  * One mistranslation: the smallest TypeScript that shows it, the call Node and Lean answer differently (or the same,
- * once a pin fixes it), what the pinned lsc does now (`diverges`, `agrees`, or `fails` when its Lean doesn't build),
- * the check that refuses it (the faithful subset's entry, or another soundness check's name) and the upstream issue.
+ * once a pin fixes it), what the pinned lsc does now (`diverges`, `agrees`, or `fails` when it refuses the file or its
+ * Lean doesn't build, with the error lsc or Lean reports, `failsWith`), the check that refuses it (the faithful subset's entry, or another soundness check's name) and the upstream issue.
  */
-export type Row = { source: string; call?: Call; leanArgs?: string; atPin: "diverges" | "agrees" | "fails"; refusedBy: string; upstream?: string };
+export type Row = { source: string; call?: Call; leanArgs?: string; atPin: "diverges" | "agrees" | "fails"; failsWith?: string; refusedBy: string; upstream?: string };
 
 export const regressionRows: Record<string, Row> = {
     "a field two union variants carry, read with no narrowing": {
@@ -310,7 +310,7 @@ export const regressionRows: Record<string, Row> = {
     },
     "a bitwise operator": {
         source: lines("export function f(a: number): number {", "  return a ^ 1;", "}"),
-        call: ["f", [4]], atPin: "fails", refusedBy: "BinaryExpression",
+        call: ["f", [4]], atPin: "fails", failsWith: "Unsupported Lean binary operator: ^", refusedBy: "BinaryExpression",
     },
     "an array changed through another name": {
         source: lines("function add(xs: number[]): void {", "  xs.push(1);", "}", "export function f(): number {", "  const xs: number[] = [];", "  add(xs);", "  return xs.length;", "}"),
@@ -504,33 +504,43 @@ export const handWritten = ["statements", "loops", "functions", "constants", "re
 
 /**
  * The calls of the families whose Lean, as the pinned lsc writes it, doesn't build, each as its function and arguments
- * (JSON). The differential test holds the list exact: a call that stops answering, or starts, changes it.
+ * (JSON), with the error Lean reports in its program. The differential test holds the list exact: a call that stops
+ * answering, or starts, changes it, and so does one whose program fails for another reason.
  */
-export const notBuilt: Record<string, string[]> = {
+export const notBuilt: Record<string, { error: string; calls: string[] }> = {
     // A conditional with a length on one side and an integer on the other, and a string plus a computed number: lsc
     // writes Lean whose types don't meet, which Lean refuses.
-    arithmetic: [
-        "g7(11, 9, \"\", \"\", true, true)",
-        "g7(14, 12, \"--\", \"hello world\", false, false)",
-        "g7(-39, 30, \"a-b\", \"\", false, false)",
-    ],
-    logic: [
-        "g0(-6, 17, \"ab\", \"é\", false, true)",
-        "g0(-40, -2, \"a-b\", \"x\\\\y\", false, false)",
-        "g0(7, 7, \"\", \"é\", false, false)",
-    ],
-    strings: [
-        "g1(4, 39, \"b\", \"aé\", true, true)",
-        "g1(16, -40, \"abc\", \"a\\\"b\", false, false)",
-        "g1(-35, -3, \"x\\\\y\", \"..\", false, true)",
-        "g3(-32, 13, \"--\", \"ab\", true, false)",
-        "g3(-10, 40, \"a-b\", \"\", false, true)",
-        "g3(32, 1, \"\", \"hello world\", true, false)",
-        "g4(-34, 21, \"a\", \"--\", true, true)",
-        "g4(10, -29, \"a-b\", \"☃x\", false, false)",
-        "g4(24, 33, \"b\", \"☃x\", false, false)",
-        "g5(-25, -11, \"hello world\", \"é\", true, false)",
-        "g5(31, -2, \"x\\\\y\", \"é\", false, true)",
-        "g5(-11, 31, \"\", \"a\", true, true)",
-    ],
+    arithmetic: {
+        error: "Type mismatch",
+        calls: [
+            "g7(11, 9, \"\", \"\", true, true)",
+            "g7(14, 12, \"--\", \"hello world\", false, false)",
+            "g7(-39, 30, \"a-b\", \"\", false, false)",
+        ],
+    },
+    logic: {
+        error: "Application type mismatch",
+        calls: [
+            "g0(-6, 17, \"ab\", \"é\", false, true)",
+            "g0(-40, -2, \"a-b\", \"x\\\\y\", false, false)",
+            "g0(7, 7, \"\", \"é\", false, false)",
+        ],
+    },
+    strings: {
+        error: "failed to synthesize instance of type class",
+        calls: [
+            "g1(4, 39, \"b\", \"aé\", true, true)",
+            "g1(16, -40, \"abc\", \"a\\\"b\", false, false)",
+            "g1(-35, -3, \"x\\\\y\", \"..\", false, true)",
+            "g3(-32, 13, \"--\", \"ab\", true, false)",
+            "g3(-10, 40, \"a-b\", \"\", false, true)",
+            "g3(32, 1, \"\", \"hello world\", true, false)",
+            "g4(-34, 21, \"a\", \"--\", true, true)",
+            "g4(10, -29, \"a-b\", \"☃x\", false, false)",
+            "g4(24, 33, \"b\", \"☃x\", false, false)",
+            "g5(-25, -11, \"hello world\", \"é\", true, false)",
+            "g5(31, -2, \"x\\\\y\", \"é\", false, true)",
+            "g5(-11, 31, \"\", \"a\", true, true)",
+        ],
+    },
 };

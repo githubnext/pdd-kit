@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { spawnSync, type SpawnSyncOptions } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
+import { lscHome, lscPackage } from "../src/backends/lemmascript/lsc-package.ts";
+import { lscPin } from "../src/backends/lemmascript/pins.ts";
+import { temporary } from "./support/hermetic.ts";
 import { families, notBuilt, regressionRows, type Call, type Value } from "./support/faithful-cases.ts";
 
 /**
@@ -17,21 +19,50 @@ import { families, notBuilt, regressionRows, type Call, type Value } from "./sup
  * so the subset is looked at again; a row whose mistranslation a pin fixed stays refused until a pull request of its
  * own admits it.
  *
- * It needs the pinned lsc and lake on PATH, and a LemmaScript checkout at the pin whose library is built:
- * PDD_KIT_REAL_LEMMASCRIPT=1, and PDD_KIT_LEMMASCRIPT_CHECKOUT naming the checkout. The proofs-lemmascript CI job runs
- * it after it builds the proofs.
+ * It needs the pinned lsc where pdd-kit installs it (the entry the CLI runs, checked the same way), lake on PATH, and a
+ * LemmaScript checkout at the pinned commit whose library is built: PDD_KIT_REAL_LEMMASCRIPT=1, and
+ * PDD_KIT_LEMMASCRIPT_CHECKOUT naming the checkout. The proofs-lemmascript CI job runs it after it builds the proofs.
+ * A tool that can't start, is stopped or times out fails the test: that is the harness failing, never evidence.
  */
 
-const subset = JSON.parse(await readFile(new URL("../src/backends/lemmascript/faithful-subset.json", import.meta.url), "utf8")) as { lsc: { version: string }; entries: { id: string; family: string }[]; minimumCases: number };
+const subset = JSON.parse(await readFile(new URL("../src/backends/lemmascript/faithful-subset.json", import.meta.url), "utf8")) as { lsc: { version: string; commit: string }; entries: { id: string; family: string }[]; minimumCases: number };
 const checkout = process.env.PDD_KIT_LEMMASCRIPT_CHECKOUT;
 // Asked for and unable to run is a failure, never a skip: a CI job that sets the variable must run the evidence.
 const skip = process.env.PDD_KIT_REAL_LEMMASCRIPT === "1" ? false : "set PDD_KIT_REAL_LEMMASCRIPT=1 to run Node against the pinned lsc's Lean";
 
-/** Fails unless the pinned lsc and a LemmaScript checkout are here. */
+/** Runs a tool to its end. One that can't start, is stopped by a signal or times out throws: the harness failed. */
+function tool(command: string, args: readonly string[], options: SpawnSyncOptions & { timeout: number }): { status: number; stdout: string; stderr: string } {
+    const result = spawnSync(command, args, { maxBuffer: 1 << 28, ...options, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    const shown = `${basename(command)} ${args.join(" ")}`;
+    if (result.error !== undefined) throw new Error(`${shown} didn't run to its end, so the harness failed: ${result.error.message}`);
+    if (result.status === null) throw new Error(`${shown} was stopped by ${result.signal ?? "a signal"}, so the harness failed`);
+    return { status: result.status, stdout: result.stdout as string, stderr: result.stderr as string };
+}
+
+/** The pinned lsc's entry, as the CLI runs it: the lemmascript package pdd-kit installs, checked by lscPackage. */
+const lscEntry = () => lscPackage(lscPin.version, lscHome()).entry;
+
+/** Runs the pinned lsc with `args` in `cwd`. */
+const lsc = (args: readonly string[], cwd: string, timeout = 300_000) => tool(process.execPath, [lscEntry(), ...args], { cwd, timeout, env: { ...process.env, LSC_RUN_LOG: "false" } });
+
+/**
+ * Fails unless the evidence is made by the translator the subset was checked against: the pinned lsc's entry, at the
+ * version and commit faithful-subset.json records, and a LemmaScript checkout at that commit whose tracked files are
+ * its own (setup writes lakefile.lean).
+ */
 function needTools() {
+    assert.deepEqual({ version: subset.lsc.version, commit: subset.lsc.commit }, { version: lscPin.version, commit: lscPin.commit }, "faithful-subset.json was checked against another lsc than the pinned one");
     assert.ok(checkout && existsSync(join(checkout, "LemmaScript")), "PDD_KIT_LEMMASCRIPT_CHECKOUT names no LemmaScript checkout");
-    const version = execFileSync("lsc", ["version"], { encoding: "utf8", timeout: 60_000 }).trim();
-    assert.equal(version, subset.lsc.version, `lsc ${version} is on PATH, not ${subset.lsc.version}, the version faithful-subset.json was checked against`);
+    const version = lsc(["version"], checkout, 60_000);
+    assert.equal(version.status, 0, `the pinned lsc's version didn't print: ${version.stderr}`);
+    assert.equal(version.stdout.trim(), lscPin.version, `the pinned lsc's entry prints version ${version.stdout.trim()}, not ${lscPin.version}`);
+    const git = (...args: string[]) => {
+        const ran = tool("git", ["-c", "submodule.recurse=false", "-C", checkout, ...args], { timeout: 60_000 });
+        assert.equal(ran.status, 0, `git ${args.join(" ")} in the LemmaScript checkout failed: ${ran.stderr}`);
+        return ran.stdout.trim();
+    };
+    assert.equal(git("rev-parse", "HEAD"), lscPin.commit, `the LemmaScript checkout isn't at ${lscPin.commit}, the commit of lsc ${lscPin.version}'s tag`);
+    assert.equal(git("diff", "--ignore-submodules=all", "--name-only", "HEAD", "--", ":(exclude)lakefile.lean"), "", `the LemmaScript checkout's tracked files differ from ${lscPin.commit}`);
 }
 
 // ── Values: as Lean writes them, and as Lean prints them ─────────────────────────────────────────────────────────────
@@ -143,7 +174,7 @@ type Answer = { node: unknown; lean?: unknown; leanError?: string };
  * answer after a marker. Returns each call's two answers, by program and call, and what failed to generate.
  */
 async function run(programs: readonly Program[]): Promise<{ answers: Map<string, Answer[]>; generation: Map<string, string> }> {
-    const root = await mkdtemp(join(tmpdir(), "pdd-kit-faithful-"));
+    const root = temporary("pdd-kit-faithful-");
     try {
         const imports = new Set<string>(["import LemmaScript"]);
         const bodies: string[] = [];
@@ -152,7 +183,7 @@ async function run(programs: readonly Program[]): Promise<{ answers: Map<string,
         for (const [index, program] of programs.entries()) {
             const folder = join(root, `p${index}`);
             const file = program.file ?? "case.ts";
-            execFileSync("mkdir", ["-p", folder]);
+            await mkdir(folder, { recursive: true });
             for (const [name, text] of Object.entries(program.files ?? {})) await writeFile(join(folder, name), text);
             await writeFile(join(folder, file), program.source);
             const module = await import(pathToFileURL(join(folder, file)).href) as Record<string, (...args: unknown[]) => unknown>;
@@ -163,15 +194,17 @@ async function run(programs: readonly Program[]): Promise<{ answers: Map<string,
                     return { node: `throws ${error instanceof Error ? error.constructor.name : "a value"}` };
                 }
             }));
-            try {
-                execFileSync("lsc", ["gen", "--backend=lean", file], { cwd: folder, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 300_000 });
-            } catch (error) {
-                generation.set(program.name, String((error as { stderr?: string }).stderr ?? error).trim());
+            const generated = lsc(["gen", "--backend=lean", file], folder);
+            if (generated.status !== 0) {
+                // A refusal is lsc's own ERROR line; a crash, or a failure with nothing said, is the harness failing.
+                const said = `${generated.stderr}\n${generated.stdout}`.trim();
+                if (!/^ERROR: /m.test(said) || /^\s+at /m.test(said)) throw new Error(`lsc gen failed on ${program.name} with no ERROR line of its own, so the harness failed:\n${said.slice(-2000)}`);
+                generation.set(program.name, said);
                 continue;
             }
             const stem = basename(file, ".ts");
-            const generated = [`${stem}.types.lean`, `${stem}.def.lean`].filter(name => existsSync(join(folder, name)));
-            const text = (await Promise.all(generated.map(name => readFile(join(folder, name), "utf8")))).join("\n");
+            const written = [`${stem}.types.lean`, `${stem}.def.lean`].filter(name => existsSync(join(folder, name)));
+            const text = (await Promise.all(written.map(name => readFile(join(folder, name), "utf8")))).join("\n");
             const kept: string[] = [];
             for (const line of text.split("\n")) {
                 if (/^import /.test(line)) { if (!line.includes(`«${stem}.`)) imports.add(line.trim()); }
@@ -191,12 +224,8 @@ async function run(programs: readonly Program[]): Promise<{ answers: Map<string,
             if (open) ranges.set(Number(open[1]), [number + 1, Infinity]);
             if (close) ranges.get(Number(close[1]))![1] = number + 1;
         });
-        let output: string;
-        try {
-            output = execFileSync("lake", ["env", "lean", lean], { cwd: checkout, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 1_800_000, maxBuffer: 1 << 28 });
-        } catch (error) {
-            output = `${(error as { stdout?: string }).stdout ?? ""}\n${(error as { stderr?: string }).stderr ?? ""}`;
-        }
+        const ran = tool("lake", ["env", "lean", lean], { cwd: checkout!, timeout: 1_800_000 });
+        const output = `${ran.stdout}\n${ran.stderr}`;
         const printed = new Map<string, string>();
         for (const line of output.split("\n")) {
             const match = /^@@(\d+:\d+) (.*)$/.exec(line);
@@ -204,14 +233,29 @@ async function run(programs: readonly Program[]): Promise<{ answers: Map<string,
         }
         // Lean that printed nothing at all didn't run: that is the harness failing, not evidence.
         if (printed.size === 0) throw new Error(`Lean answered no call, so the harness failed:\n${output.slice(-2000)}`);
-        const errors = output.split("\n").map(line => /^.*Faithful\.lean:(\d+):\d+: error(.*)$/.exec(line)).filter(match => match !== null).map(match => ({ line: Number(match[1]), text: match[2]!.trim() }));
+        // Lean's errors, each where it is in the generated file: an error anywhere else, or a failed run with none, is the
+        // harness failing.
+        const errors = output.split("\n").filter(line => /: error\b/.test(line)).map(line => {
+            const match = /^(.*):(\d+):\d+: error:?(.*)$/.exec(line);
+            if (match === null || match[1] !== lean) throw new Error(`Lean reported an error outside the generated file, so the harness failed: ${line}`);
+            return { line: Number(match[2]), text: match[3]!.trim() };
+        });
+        if (ran.status !== 0 && errors.length === 0) throw new Error(`Lean failed with no error in the generated file, so the harness failed:\n${output.slice(-2000)}`);
         for (const [index, program] of programs.entries()) {
+            // lsc refused it, so it has no Lean to answer: the caller reads the refusal.
+            if (generation.has(program.name)) continue;
             const list = answers.get(program.name)!;
             for (const [call, answer] of list.entries()) {
                 const text = printed.get(`${index}:${call}`);
                 const [from, to] = ranges.get(index) ?? [0, 0];
-                if (text === undefined || text === "<none>") answer.leanError = text ?? errors.find(error => error.line >= from && error.line <= to)?.text ?? "no output";
-                else answer.lean = readRepr(text);
+                if (text === "<none>") answer.leanError = text;
+                else if (text !== undefined) answer.lean = readRepr(text);
+                else {
+                    // A call with no answer is one only an error in its own program explains.
+                    const error = errors.find(found => found.line >= from && found.line <= to);
+                    if (error === undefined) throw new Error(`Lean gave ${program.name}'s call ${call} no answer and its program no error, so the harness failed`);
+                    answer.leanError = error.text;
+                }
             }
         }
         return { answers, generation };
@@ -253,7 +297,8 @@ function differences(program: Program, answers: readonly Answer[]): string[] {
 function buildLibrary() {
     needTools();
     const modules = readdirSync(join(checkout!, "LemmaScript")).filter(name => name.endsWith(".lean")).map(name => `LemmaScript.${basename(name, ".lean")}`);
-    execFileSync("lake", ["build", "LemmaScript", ...modules], { cwd: checkout, stdio: "ignore", timeout: 3_600_000 });
+    const built = tool("lake", ["build", "LemmaScript", ...modules], { cwd: checkout!, timeout: 3_600_000 });
+    assert.equal(built.status, 0, `the LemmaScript checkout's library didn't build:\n${`${built.stdout}\n${built.stderr}`.slice(-2000)}`);
 }
 
 test("Node and the pinned lsc's Lean answer every call of every differential family the same", { skip, timeout: 3_600_000 }, async t => {
@@ -269,10 +314,16 @@ test("Node and the pinned lsc's Lean answer every call of every differential fam
     // listed, so a family's evidence never shrinks unseen.
     const answered = (family: string) => (answers.get(family) ?? []).filter(answer => answer.leanError === undefined).length;
     for (const [name] of Object.entries(families)) t.diagnostic(`${name}: ${answered(name)} of ${answers.get(name)!.length} calls answered by Lean`);
-    const unbuilt: Record<string, string[]> = {};
+    const unbuilt: Record<string, { error: string; calls: string[] }> = {};
     for (const [name, family] of Object.entries(families)) {
-        const calls = family.calls.filter((_, index) => answers.get(name)![index]!.leanError !== undefined).map(callKey);
-        if (calls.length) unbuilt[name] = calls;
+        const failed = family.calls.flatMap((call, index) => {
+            const error = answers.get(name)![index]!.leanError;
+            return error === undefined ? [] : [{ call: callKey(call), error }];
+        });
+        if (!failed.length) continue;
+        // Each unbuilt call's program fails with the error listed for its family, so a failure of another kind shows.
+        const expected = notBuilt[name]?.error ?? "";
+        unbuilt[name] = { error: failed.every(({ error }) => expected !== "" && error.includes(expected)) ? expected : failed.map(({ error }) => error).join("; "), calls: failed.map(({ call }) => call) };
     }
     assert.deepEqual(unbuilt, notBuilt);
     for (const entry of subset.entries) assert.ok(answered(entry.family) >= subset.minimumCases, `${entry.id}'s family ${entry.family} had only ${answered(entry.family)} calls answered by Lean`);
@@ -283,10 +334,14 @@ test("each regression row's mistranslation is what it records at the pinned lsc"
     const rows = Object.entries(regressionRows).filter(([, row]) => row.call !== undefined);
     const programs = rows.map(([name, row]) => ({ name, source: row.source, calls: [row.call!], ...row.leanArgs === undefined ? {} : { leanArgs: row.leanArgs } }));
     const { answers, generation } = await run(programs);
+    // A row that fails records the error lsc or Lean reports, so a failure of another kind shows.
     const observed = Object.fromEntries(programs.map(program => {
-        if (generation.has(program.name)) return [program.name, "fails"];
+        const row = regressionRows[program.name]!;
+        const failsWith = (error: string) => row.failsWith !== undefined && error.includes(row.failsWith) ? row.failsWith : error;
+        if (generation.has(program.name)) return [program.name, { atPin: "fails", failsWith: failsWith(generation.get(program.name)!) }];
         const [answer] = answers.get(program.name)!;
-        return [program.name, answer!.leanError !== undefined && answer!.leanError !== "<none>" ? "fails" : differences(program, [answer!]).length ? "diverges" : "agrees"];
+        if (answer!.leanError !== undefined && answer!.leanError !== "<none>") return [program.name, { atPin: "fails", failsWith: failsWith(answer!.leanError) }];
+        return [program.name, { atPin: differences(program, [answer!]).length ? "diverges" : "agrees" }];
     }));
-    assert.deepEqual(observed, Object.fromEntries(rows.map(([name, row]) => [name, row.atPin])));
+    assert.deepEqual(observed, Object.fromEntries(rows.map(([name, row]) => [name, row.failsWith === undefined ? { atPin: row.atPin } : { atPin: row.atPin, failsWith: row.failsWith }])));
 });

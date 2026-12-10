@@ -127,6 +127,7 @@ const pending: Record<string, number> = {
     "packages/core/src/workflows/lib/mask-rules.ts": 30,
     "packages/core/src/workflows/lib/mutant-rules.test.ts": 14,
     "packages/core/src/workflows/lib/mutant-rules.ts": 7,
+    "packages/core/src/workflows/lib/rust-lex-rules.ts": 4,
 };
 
 test("every LemmaScript unit of this repository is inside the faithful subset, or waits on a listed rewrite", () => {
