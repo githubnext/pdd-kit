@@ -14,6 +14,7 @@ import { accessorProblemsIn, plainDataAssumption } from "./accessors.ts";
 import { closureProblems } from "./closures.ts";
 import { defaultProblems } from "./defaults.ts";
 import { changeProblems } from "./mutations.ts";
+import type { ExtractedFunction } from "./mutations.mjs";
 import { declaresUnion, unionFieldProblems } from "./union-fields.ts";
 import { driftOf, generateLean, lscExtract, lscPin, pinnedLsc, runLsc } from "./lsc.ts";
 import { tsMarkers } from "./markers.ts";
@@ -76,16 +77,26 @@ const report: BackendTool = {
       if (!extracts.has(file)) extracts.set(file, await lscExtract(file, cwd, signal));
       return extracts.get(file)!;
     };
+    // The functions lsc extracts from each file of the unit, which the check reads, once for the whole report: one lsc
+    // run at a time, each file once, however many files the unit holds.
+    const translated = new Map<string, readonly ExtractedFunction[]>();
+    for (const file of unit) {
+      const extracted = await extractOf(file);
+      translated.set(file, "problem" in extracted ? [] : extracted.report.functions);
+    }
     for (const [index, shown] of names.entries()) {
       if (names.length > 1) lines.push(`== ${shown}`);
-      lines.push(...await reportFile(named[index]!, shown, unit, extractOf, args.includes("--axioms"), cwd, signal));
+      lines.push(...await reportFile(named[index]!, shown, unit, translated, extractOf, args.includes("--axioms"), cwd, signal));
     }
     return lines.join("\n");
   },
 };
 
-/** The report on one file of `unit`, the files the backend's check reads together, after the lsc version line. */
-async function reportFile(file: string, shown: string, unit: readonly string[], extractOf: (file: string) => ReturnType<typeof lscExtract>, axioms: boolean, cwd: string, signal: AbortSignal): Promise<string[]> {
+/**
+ * The report on one file of `unit`, the files the backend's check reads together, after the lsc version line, with
+ * `translated` the functions lsc extracts from each of them.
+ */
+async function reportFile(file: string, shown: string, unit: readonly string[], translated: ReadonlyMap<string, readonly ExtractedFunction[]>, extractOf: (file: string) => ReturnType<typeof lscExtract>, axioms: boolean, cwd: string, signal: AbortSignal): Promise<string[]> {
   const lines: string[] = [];
   // The pinned toolchain's own lake, run in the unit's own Lake package as its build is: the package the build finds from
   // the project's root, whose lean-toolchain must name that toolchain (see pinnedLeanEnvironment). Never a lake on PATH.
@@ -128,11 +139,7 @@ async function reportFile(file: string, shown: string, unit: readonly string[], 
   for (const problem of accessorProblemsIn(file, unit)) lines.push(`ACCESSOR ${shown}${problem.line === undefined ? "" : `:${problem.line}`}: ${problem.detail}`);
   lines.push(`ASSUMES ${plainDataAssumption}.`);
   for (const problem of await closureProblems(file, signal, { root: cwd, unit })) lines.push(problem.kind === "unreadable" ? `CLOSURE ${shown}: ${problem.detail}` : `${problem.kind === "closure" ? "CLOSURE" : problem.kind === "scope" ? "SCOPE" : "MODULE STATE"} ${shown}:${problem.line}: ${problem.detail}`);
-  // The functions lsc extracts from each file of the unit, which the check reads: a call to one it leaves out is refused.
-  const translated = new Map(await Promise.all(unit.map(async other => {
-    const report = await extractOf(other);
-    return [other, "problem" in report ? [] : report.report.functions] as const;
-  })));
+  // A call to a function lsc leaves out of a file of the unit is refused.
   for (const problem of changeProblems(file, translated, new Set("problem" in extracted ? [] : extracted.report.externs.map(entry => entry.qualified)))) lines.push(`MUTATION ${shown}${problem.line === undefined ? "" : `:${problem.line}`}: ${problem.detail}`);
 
   const base = join(dirname(file), basename(file, extname(file)));
