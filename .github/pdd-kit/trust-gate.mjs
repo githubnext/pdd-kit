@@ -2916,7 +2916,13 @@ const lscPin = {
 };
 /** The ts-morph the pinned lsc carries in its package, whose TypeScript compiler the soundness checks read the unit with. */
 const lscTsMorph = "25.0.1";
-return { lscPin, lscTsMorph };
+/**
+ * The SHA-256 of lsc-lock.json, npm's lockfile for the pinned lemmascript package and every package it pulls in, each with
+ * its integrity hash: pdd-kit installs lsc with `npm ci` from it, so the whole tree is the reviewed one, and a changed
+ * dependency is a changed pin.
+ */
+const lscLock = { sha256: "433bb60d0d3aa58e1fef08fc820f450a535f4c3d518973a58a7165668aaa4ce1" };
+return { lscPin, lscTsMorph, lscLock };
 })();
 
 // backends/lemmascript/lsc-package.ts
@@ -2930,7 +2936,7 @@ const module_backends_lemmascript_lsc_package = (() => {
 const { leavesFolder } = module_leaves_folder;
 const { realPathAsStored } = module_workflows_lib_repository_paths;
 const { toolsHome } = module_backends_tools_home;
-const { lscPin } = module_backends_lemmascript_pins;
+const { lscLock, lscPin } = module_backends_lemmascript_pins;
 /** The folder pdd-kit installs the pinned lemmascript package in, as it lays out each tool: `lemmascript/<version>` in its tools folder. */
 const lscHome = (env = process.env) => join(toolsHome(env), "lemmascript", lscPin.version);
 /** Why lemmascript `version` in `folder` can't be run, as `lscPackage` and `lscPackageScript` both say it. */
@@ -2944,8 +2950,9 @@ function inside(folder, path) {
  * The lemmascript package at `version` that pdd-kit installed in `given`, spelled as Node.js resolves it: its `lsc` entry (`entry`), the folder of its
  * compiled pipeline (`dist`), and the ts-morph file its entry loads (`morph`). Links are followed, and each must stay
  * where it belongs: the package inside `folder`, its entry a file inside the package, ts-morph inside `folder`, where npm
- * installs the package's own dependencies. Anything else throws, saying what is wrong where; a folder that is there but
- * isn't the pinned package is never passed over for another lsc.
+ * installs the package's own dependencies; and the folder's package-lock.json the lockfile pdd-kit pins (`lscLock`), so
+ * every package lsc loads is the reviewed one. Anything else throws, saying what is wrong where; a folder that is there
+ * but isn't the pinned package is never passed over for another lsc.
  */
 function lscPackage(version, given) {
     // The folder as Node.js spells it, absolute and with no `.` or `..` left, before any link in it is followed: the
@@ -2993,6 +3000,15 @@ function lscPackage(version, given) {
     }
     if (!inside(home, morph))
         stop(`lsc would load ts-morph from ${morph}, outside the folder`);
+    let lock = "";
+    try {
+        lock = createHash("sha256").update(readFileSync(join(home, "package-lock.json"))).digest("hex");
+    }
+    catch {
+        stop("its package-lock.json isn't there, so what it pulls in wasn't installed from the lockfile PDD Kit pins");
+    }
+    if (lock !== lscLock.sha256)
+        stop(`its package-lock.json has SHA-256 ${lock}, not ${lscLock.sha256}, the lockfile PDD Kit pins, so what it pulls in may be other packages`);
     return { entry, dist: dirname(entry), morph };
 }
 /**
@@ -3007,6 +3023,7 @@ const lscHomeSource = `require("node:path").resolve((process.env.PDD_KIT_TOOLS_H
  * message to standard error and exits 1. A test holds the two to the same verdicts and words.
  */
 const lscPackageScript = [
+    'const { createHash } = require("node:crypto");',
     'const { readFileSync, realpathSync, statSync } = require("node:fs");',
     'const { createRequire } = require("node:module");',
     'const { isAbsolute, join, relative, resolve } = require("node:path");',
@@ -3030,6 +3047,8 @@ const lscPackageScript = [
     'if (!inside(pkg, entry) || !statSync(entry).isFile()) stop("its lsc command, " + bin + ", isn\'t a file inside the package");',
     'let morph = ""; try { morph = stored(createRequire(entry).resolve("ts-morph")); } catch { stop("lsc\'s ts-morph can\'t be found from it"); }',
     'if (!inside(home, morph)) stop("lsc would load ts-morph from " + morph + ", outside the folder");',
+    'let lock = ""; try { lock = createHash("sha256").update(readFileSync(join(home, "package-lock.json"))).digest("hex"); } catch { stop("its package-lock.json isn\'t there, so what it pulls in wasn\'t installed from the lockfile PDD Kit pins"); }',
+    `if (lock !== ${JSON.stringify(lscLock.sha256)}) stop("its package-lock.json has SHA-256 " + lock + ", not ${lscLock.sha256}, the lockfile PDD Kit pins, so what it pulls in may be other packages");`,
     "process.stdout.write(entry);",
 ].join("\n");
 return { lscHome, lscPackage, lscHomeSource, lscPackageScript };

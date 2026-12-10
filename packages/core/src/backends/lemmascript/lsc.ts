@@ -15,7 +15,9 @@ import { processFailure, runProcess, shellQuote } from "../../workflows/lib/proc
 import { installRemedy, pinnedToolHome, ToolInstallStop, type PinnedTool } from "../install.ts";
 import { absolutePathFolders } from "../path-program.ts";
 import { systemProgramLine } from "../system.ts";
+import { trustGateFolder } from "../trust-kit/file.ts";
 import { lscHome, lscHomeSource, lscPackage, lscPackageScript } from "./lsc-package.ts";
+import { lscLockFile, lscLockName, lscLockScript } from "./lsc-lock.ts";
 import { lscPin, lscTsMorph } from "./pins.ts";
 
 export { lscPin, lscTsMorph };
@@ -104,7 +106,7 @@ export async function runLsc(args: readonly string[], cwd: string, signal: Abort
 }
 
 /** npm's arguments that install the pinned lemmascript package into the folder it runs in. */
-const npmInstallArgs = ["install", "--prefix", ".", "--no-save", "--no-audit", "--no-fund", `lemmascript@${lscPin.version}`];
+const npmInstallArgs = ["ci", "--no-audit", "--no-fund"];
 
 /**
  * The command pdd-kit's own install of the pinned lsc runs on `platform`: `npm`, except on Windows. There npm is a .cmd
@@ -123,8 +125,8 @@ export function lscInstallCommand(platform: NodeJS.Platform = process.platform, 
 export const lscTool: PinnedTool = {
   tool: "lemmascript",
   version: lscPin.version,
-  // Installed only as `lscPackage` takes it, the package every run of lsc and every check read, so a folder it refuses is
-  // installed again rather than taken.
+  // Installed only as `lscPackage` takes it, the package every run of lsc and every check read, the pinned lockfile
+  // included, so a folder it refuses is installed again rather than taken.
   installed: async dir => {
     try {
       lscPackage(lscPin.version, dir);
@@ -133,22 +135,74 @@ export const lscTool: PinnedTool = {
       return false;
     }
   },
-  install: () => [lscInstallCommand()],
+  // The lockfile and its package.json first, checked against the pin, then `npm ci` installs exactly the tree it names.
+  install: () => [{ argv: [process.execPath, "-e", lscLockScript, "--", lscLockFile, "."] }, lscInstallCommand()],
   hosts: ["registry.npmjs.org"],
   relocatable: true,
 };
 
+/**
+ * A script for `node -e <script> -- <folder>` that makes a new folder beside `folder`, under a name no other folder has
+ * (`mkdtemp`, readable by its owner alone, as install.ts makes a tool's folders), and prints its path.
+ */
+const lscStageScript = [
+  'const { mkdirSync, mkdtempSync } = require("node:fs");',
+  "const home = process.argv[1];",
+  'mkdirSync(require("node:path").dirname(home), { recursive: true, mode: 0o700 });',
+  'process.stdout.write(mkdtempSync(home + ".new-"));',
+].join("\n");
 
-export const lscInstallLines: readonly string[] = [
-  systemProgramLine,
-  // The folder as Node.js finds it, as lscHome does (lscHomeSource): absolute, so cd looks nothing up in CDPATH, and
-  // with no `.` or `..` left, so mkdir and cd, which follow a link before a `..` differently, reach the one folder.
-  `lsc_home="$(node -e ${shellQuote(`process.stdout.write(${lscHomeSource})`)})"`,
-  'case "$(system_run uname -s)" in MINGW* | MSYS* | CYGWIN*) lsc_home="$(system_run cygpath -u -- "$lsc_home")" ;; esac',
-  'mkdir -p -- "$lsc_home"',
-  'cd -- "$lsc_home"',
-  ["npm", ...npmInstallArgs].join(" "),
-];
+/**
+ * A script for `node -e <script> -- <new> <folder>` that renames the folder `new` to exactly `folder`, as install.ts's
+ * moveInto does: when a folder is there, it is renamed aside first and removed after. A rename never moves a folder into
+ * another one, so when another install puts a folder at `folder` meanwhile, the rename fails and leaves both alone.
+ */
+const lscPublishScript = [
+  'const { randomBytes } = require("node:crypto");',
+  'const { renameSync, rmSync } = require("node:fs");',
+  "const [stage, home] = process.argv.slice(1);",
+  "try { renameSync(stage, home); } catch {",
+  '  const stale = home + ".stale-" + randomBytes(6).toString("hex");',
+  "  try { renameSync(home, stale); } catch {}",
+  "  try { renameSync(stage, home); } finally { rmSync(stale, { recursive: true, force: true }); }",
+  "}",
+].join("\n");
+
+/**
+ * Shell lines that install the pinned lemmascript package where pdd-kit installs it for itself (`lscTool`), from the
+ * lockfile at `lock`, a path from the folder they run in. They install in a new folder beside the tools folder's, which
+ * they make themselves under a name no other folder has: check the lockfile against the pin, write it and its
+ * package.json there, and run `npm ci`. Only when that succeeds do they rename the folder to exactly the tools folder's,
+ * so an install that stops part way never leaves the pinned lockfile beside another tree, which every reader of the
+ * package would take. They remove no folder they didn't make, but the old install they replace.
+ */
+function lscInstallLinesFrom(lock: string): readonly string[] {
+  return [
+    systemProgramLine,
+    // The folder as Node.js finds it, as lscHome does (lscHomeSource): absolute, so cd looks nothing up in CDPATH, and
+    // with no `.` or `..` left, so Node.js and cd, which follow a link before a `..` differently, reach the one folder.
+    `lsc_home="$(node -e ${shellQuote(`process.stdout.write(${lscHomeSource})`)})"`,
+    // The lockfile as Node.js spells its path, which it reads after the cd.
+    `lsc_lock="$(node -e ${shellQuote('process.stdout.write(require("node:path").resolve(process.argv[1]))')} -- ${shellQuote(lock)})"`,
+    // The new folder, made before anything removes it; the shell names it as Node.js does, but on Windows' POSIX layers.
+    `lsc_new="$(node -e ${shellQuote(lscStageScript)} -- "$lsc_home")"`,
+    'lsc_stage="$lsc_new"',
+    'case "$(system_run uname -s)" in MINGW* | MSYS* | CYGWIN*) lsc_stage="$(system_run cygpath -u -- "$lsc_new")" ;; esac',
+    'trap \'rm -rf -- "$lsc_stage"\' EXIT',
+    'cd -- "$lsc_stage"',
+    // Checked against the pin and written there with its package.json, so `npm ci` installs exactly the tree it names.
+    `node -e ${shellQuote(lscLockScript)} -- "$lsc_lock" .`,
+    ["npm", ...npmInstallArgs].join(" "),
+    'cd -- "$lsc_stage/.."',
+    `node -e ${shellQuote(lscPublishScript)} -- "$lsc_new" "$lsc_home"`,
+  ];
+}
+
+/** The install lines CI runs, from the copy of the lockfile the trust gate writes beside it, which a project commits. */
+export const lscInstallLines: readonly string[] = lscInstallLinesFrom(`${trustGateFolder}/${lscLockName}`);
+
+/** The install lines setup runs on this machine, from the lockfile this pdd-kit ships, so a project needs no trust gate first. */
+export const lscSetupInstallLines: readonly string[] = lscInstallLinesFrom(lscLockFile);
 
 /**
  * Shell lines, after `absolutePathLines`, that make `lsc` in the lines after them a shell function running the pinned

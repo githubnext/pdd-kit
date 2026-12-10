@@ -8,7 +8,8 @@ import { legacyRoot, unitSource } from "../layout.ts";
 import { absolutePathLines } from "../path-program.ts";
 import { posixSh } from "../sh.ts";
 import type { CheckStep, Command, ProjectLayout, ProofBackend, ToolPin, Translator, Unit } from "../types.ts";
-import { lscInstallLines, lscPin, pinnedLsc, pinnedLscLines } from "./lsc.ts";
+import { lscInstallLines, lscPin, lscSetupInstallLines, pinnedLsc, pinnedLscLines } from "./lsc.ts";
+import { lscLockName } from "./lsc-lock.ts";
 import { lemmascriptSupports } from "./support.ts";
 import { lemmascriptTerms } from "./terms.ts";
 import { lemmascriptTools } from "./tools.ts";
@@ -180,6 +181,7 @@ export function lemmascriptCheckoutLines(vendor: string, lemmascript: { reposito
 }
 
 const lscInstall: Command = { argv: [posixSh, "-c", ["set -eu", ...absolutePathLines, ...lscInstallLines].join("\n")] };
+const lscSetupInstall: Command = { argv: [posixSh, "-c", ["set -eu", ...absolutePathLines, ...lscSetupInstallLines].join("\n")] };
 const elan: Command = { argv: [posixSh, "-c", elanInstallLines().join("\n")] };
 const toolchain: Command = { argv: [posixSh, "-c", leanToolchainInstallLines().join("\n")] };
 const checkouts: Command = {
@@ -424,7 +426,7 @@ export const lemmascript = {
   languages: ["javascript"],
   supports: (unit, signal, cwd?: string) => lemmascriptSupports(unit, cwd ?? process.cwd(), signal),
   ensureTool: (_cwd, signal) => pinnedLsc(signal),
-  setup: { pins, layout: lemmascriptLayout, install: [lscInstall, elan, toolchain, checkouts], ready },
+  setup: { pins, layout: lemmascriptLayout, install: [lscSetupInstall, elan, toolchain, checkouts], ready },
   translators: [lsc],
   commands: { check: unit => generateAndBuild(unit, false), checkStep: unit => refutedSpotsStep(unit), prove: unit => generateAndBuild(unit, true) },
   ci: {
@@ -444,6 +446,11 @@ export const lemmascript = {
         path: `${trustGateFolder}/${auditProgramFile}`,
         write: { argv: ["pdd-kit", "tool", "lemmascript", "trust-gate"] },
         describe: "Lean's audit program, which the trust gate runs in each Lake package to list every constant's axioms and replay it through Lean's kernel; the same command writes it beside the trust gate",
+      },
+      {
+        path: `${trustGateFolder}/${lscLockName}`,
+        write: { argv: ["pdd-kit", "tool", "lemmascript", "trust-gate"] },
+        describe: "npm's lockfile for the pinned lemmascript package and every package it pulls in, each with its integrity hash, which CI's install checks against the pin and installs lsc from with `npm ci`; the same command writes it beside the trust gate",
       },
     ],
     steps: [

@@ -2088,7 +2088,7 @@ test("pdd-kit tool <backend> trust-gate adds its backend to the one trust gate (
   assert.match((await writeGate(dir, "pulse-csharp")).out, /^Rewrote .*trust-gate\.mjs for pulse-c, pulse-csharp\./);
   assert.equal((await writeGate(dir, "pulse-c", "--check")).code, 0, "and still serves pulse-c");
   assert.equal((await writeGate(dir, "lemmascript", "--check")).code, 1);
-  assert.match((await writeGate(dir, "lemmascript")).out, /^Rewrote .*trust-gate\.mjs and .*PddKitAudit\.lean for lemmascript, pulse-c, pulse-csharp\./);
+  assert.match((await writeGate(dir, "lemmascript")).out, /^Rewrote .*trust-gate\.mjs, .*PddKitAudit\.lean and .*lemmascript-lock\.json for lemmascript, pulse-c, pulse-csharp\./);
   assert.equal(await readFile(join(dir, ".github", "pdd-kit", "PddKitAudit.lean"), "utf8"), await readFile(new URL("../src/backends/lean-kit/PddKitAudit.lean", import.meta.url), "utf8"));
   assert.match((await writeGate(dir, "pulse-c")).out, /is the current trust gate for lemmascript, pulse-c, pulse-csharp\./);
   await writeFile(join(dir, ".github", "pdd-kit", "trust-gate.mjs"), (await gateOf(dir)).replace("trust account: justified", "trust account: agrees"));
@@ -2351,7 +2351,7 @@ test("a gate that holds other text is stale on its own text: the audit program b
 test("the trust gate is written through a file of its own beside it, renamed into place, so nothing is left half written and no other file is opened", async t => {
   const dir = await project(t, { ".git/HEAD": "ref: refs/heads/main\n" });
   assert.equal((await writeGate(dir, "lemmascript")).code, 0);
-  assert.deepEqual((await readdir(join(dir, ".github", "pdd-kit"))).sort(), ["PddKitAudit.lean", "trust-gate.mjs"], "no temporary file is left");
+  assert.deepEqual((await readdir(join(dir, ".github", "pdd-kit"))).sort(), ["PddKitAudit.lean", "lemmascript-lock.json", "trust-gate.mjs"], "no temporary file is left");
   assert.equal((await writeGate(dir, "lemmascript", "--check")).code, 0);
 });
 

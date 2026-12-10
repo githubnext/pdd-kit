@@ -4,6 +4,7 @@
  * read the unit with, so what they read is what lsc ran. It imports only Node's own modules and pdd-kit modules that do,
  * since the committed trust gate carries it.
  */
+import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
@@ -11,7 +12,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { leavesFolder } from "../../leaves-folder.ts";
 import { realPathAsStored } from "../../workflows/lib/repository-paths.ts";
 import { toolsHome } from "../tools-home.ts";
-import { lscPin } from "./pins.ts";
+import { lscLock, lscPin } from "./pins.ts";
 
 /** The folder pdd-kit installs the pinned lemmascript package in, as it lays out each tool: `lemmascript/<version>` in its tools folder. */
 export const lscHome = (env: NodeJS.ProcessEnv = process.env) => join(toolsHome(env), "lemmascript", lscPin.version);
@@ -29,8 +30,9 @@ function inside(folder: string, path: string): boolean {
  * The lemmascript package at `version` that pdd-kit installed in `given`, spelled as Node.js resolves it: its `lsc` entry (`entry`), the folder of its
  * compiled pipeline (`dist`), and the ts-morph file its entry loads (`morph`). Links are followed, and each must stay
  * where it belongs: the package inside `folder`, its entry a file inside the package, ts-morph inside `folder`, where npm
- * installs the package's own dependencies. Anything else throws, saying what is wrong where; a folder that is there but
- * isn't the pinned package is never passed over for another lsc.
+ * installs the package's own dependencies; and the folder's package-lock.json the lockfile pdd-kit pins (`lscLock`), so
+ * every package lsc loads is the reviewed one. Anything else throws, saying what is wrong where; a folder that is there
+ * but isn't the pinned package is never passed over for another lsc.
  */
 export function lscPackage(version: string, given: string): { entry: string; dist: string; morph: string } {
   // The folder as Node.js spells it, absolute and with no `.` or `..` left, before any link in it is followed: the
@@ -69,6 +71,13 @@ export function lscPackage(version: string, given: string): { entry: string; dis
     stop("lsc's ts-morph can't be found from it");
   }
   if (!inside(home, morph)) stop(`lsc would load ts-morph from ${morph}, outside the folder`);
+  let lock = "";
+  try {
+    lock = createHash("sha256").update(readFileSync(join(home, "package-lock.json"))).digest("hex");
+  } catch {
+    stop("its package-lock.json isn't there, so what it pulls in wasn't installed from the lockfile PDD Kit pins");
+  }
+  if (lock !== lscLock.sha256) stop(`its package-lock.json has SHA-256 ${lock}, not ${lscLock.sha256}, the lockfile PDD Kit pins, so what it pulls in may be other packages`);
   return { entry, dist: dirname(entry), morph };
 }
 
@@ -85,6 +94,7 @@ export const lscHomeSource = `require("node:path").resolve((process.env.PDD_KIT_
  * message to standard error and exits 1. A test holds the two to the same verdicts and words.
  */
 export const lscPackageScript = [
+  'const { createHash } = require("node:crypto");',
   'const { readFileSync, realpathSync, statSync } = require("node:fs");',
   'const { createRequire } = require("node:module");',
   'const { isAbsolute, join, relative, resolve } = require("node:path");',
@@ -108,5 +118,7 @@ export const lscPackageScript = [
   'if (!inside(pkg, entry) || !statSync(entry).isFile()) stop("its lsc command, " + bin + ", isn\'t a file inside the package");',
   'let morph = ""; try { morph = stored(createRequire(entry).resolve("ts-morph")); } catch { stop("lsc\'s ts-morph can\'t be found from it"); }',
   'if (!inside(home, morph)) stop("lsc would load ts-morph from " + morph + ", outside the folder");',
+  'let lock = ""; try { lock = createHash("sha256").update(readFileSync(join(home, "package-lock.json"))).digest("hex"); } catch { stop("its package-lock.json isn\'t there, so what it pulls in wasn\'t installed from the lockfile PDD Kit pins"); }',
+  `if (lock !== ${JSON.stringify(lscLock.sha256)}) stop("its package-lock.json has SHA-256 " + lock + ", not ${lscLock.sha256}, the lockfile PDD Kit pins, so what it pulls in may be other packages");`,
   "process.stdout.write(entry);",
 ].join("\n");
