@@ -4,11 +4,10 @@
 (* returns has, and stories the model must allow. Each Spot* invariant     *)
 (* must hold. Each Refuted* invariant is a claim the intent rejects, and   *)
 (* TLC must give a counterexample for it: Refuted* over Spec shows a story *)
-(* can happen, RefutedWindows* on Windows alone; RefutedNoDrain* over      *)
-(* NoDrainSpec shows the drains are what keep the guarantees; and          *)
-(* RefutedNoKillOnClose* (Windows, KillOnClose FALSE) shows the guarantee  *)
-(* on Windows rests on a job's processes writing nothing once its last     *)
-(* handle has closed.                                                      *)
+(* can happen; RefutedNoDrain* over NoDrainSpec shows the drains are what  *)
+(* keep the guarantees; and RefutedNoKillOnClose* (Windows, KillOnClose    *)
+(* FALSE) shows the guarantee on Windows rests on a job's processes        *)
+(* writing nothing once its last handle has closed.                        *)
 (***************************************************************************)
 EXTENDS InstallLock
 
@@ -46,6 +45,10 @@ SpotGoneJobStaysGone == [][\A j \in Procs : ~JobThere(j) /\ pc[j] # "acquired" =
 \* An install gives up only while what its command started still runs: settle's wait found some of it at its deadline.
 SpotGivesUpOnlyWhileRunning == [][\A p \in Procs : pc[p] = "drain" /\ pc'[p] = "grace" => cmd[p]]_vars
 
+\* The release of an install whose wait answered "running" keeps the record as it is, even when the last of what its
+\* command started has ended since: it follows settle's answer, not what runs at release.
+SpotRunningAnswerKeepsRecord == [][\A p \in Procs : pc[p] = "abandon" /\ pc'[p] = "stopped" => recorded' = recorded]_vars
+
 \* An install holds the lock from the drain until it gives the lock back.
 SpotRunningHoldsLock == \A p \in Procs : alive[p] /\ pc[p] \in {"acquired", "run", "child", "drain", "grace", "publish", "release", "abandon", "abandonquiet"} => holdsM[p]
 
@@ -62,9 +65,9 @@ RefutedEveryReturnRan == \A p \in Procs : pc[p] = "done" /\ alive[p] => ran[p]
 \* before the drain, while what a killed install, or one that gave up, started may still run.
 RefutedLockTakenOnlyWhenQuiet == \A p \in Procs : holdsM[p] => \A q \in Procs \ {p} : ~cmd[q]
 
-\* Windows: an install that stopped leaves no record of its job once nothing of it runs: refuted, since a stop is
-\* released by settle's answer, "running", and the last of its processes may end between that answer and the release.
-RefutedWindowsStopLeavesNoRecordOnceQuiet == \A p \in Procs : pc[p] = "stopped" /\ ~cmd[p] => recorded # p
+\* An install whose wait answered "running" has some of what its command started still running until its release:
+\* refuted, since the last of it may end between that answer and the release.
+RefutedRunningAnswerRunsUntilRelease == \A p \in Procs : pc[p] = "abandon" => cmd[p]
 
 \* The lock without its drains: an install runs once it holds the lock, and publishes once its command's own process exits.
 AcquiredNoDrain(p) ==
