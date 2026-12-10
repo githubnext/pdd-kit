@@ -50,7 +50,7 @@ const sha256 = async (file) => {
 async function inputs(platform) {
   if (!platforms.includes(platform)) fail(`unknown platform ${platform}: one of ${platforms.join(", ")}`);
   const { leanToolchainPin, elanPin, elanToolchainFolder } = await import(pathToFileURL(join(repo, "packages/core/src/backends/lean-kit/pins.ts")).href);
-  const { lscPin } = await import(pathToFileURL(join(repo, "packages/core/src/backends/lemmascript/lsc.ts")).href);
+  const { lscPin } = await import(pathToFileURL(join(repo, "packages/core/src/backends/lemmascript/pins.ts")).href);
   if (lscPin.lean !== leanToolchainPin.toolchain) fail(`LemmaScript pins ${lscPin.lean}, but the Lean pin is ${leanToolchainPin.toolchain}`);
   // An archive from its release's own download folder, as the pins and lean-kit/elan.ts name it.
   const archive = (release, pinned) => {

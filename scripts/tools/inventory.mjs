@@ -17,7 +17,7 @@ const { palPin } = await load("pulse-c/pal.ts");
 const { palcsPin, palcsFStar, dotnetRuntimePin } = await load("pulse-csharp/setup.ts");
 const { tlaToolsPin, apalachePin, javaRuntimePin } = await load("tla/pins.ts");
 const { leanToolchainPin } = await load("lean-kit/pins.ts");
-const { lscPin } = await load("lemmascript/lsc.ts");
+const { lscPin } = await load("lemmascript/pins.ts");
 
 const all = ["linux-x64", "linux-arm64", "darwin-arm64", "darwin-x64", "win32-x64", "win32-arm64"];
 const unixAndWindows = ["linux-x64", "linux-arm64", "darwin-arm64", "darwin-x64", "win32-x64"];

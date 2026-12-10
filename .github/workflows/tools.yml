@@ -26,6 +26,7 @@ on:
       - .github/workflows/tools-family.yml
       - scripts/tools/**
       - packages/core/src/backends/verus/release.ts
+      - packages/core/src/backends/lemmascript/pins.ts
       - packages/core/src/backends/lemmascript/lsc.ts
       - packages/core/src/backends/lean-kit/pins.ts
       - packages/core/src/backends/pulse-c/pal.ts
