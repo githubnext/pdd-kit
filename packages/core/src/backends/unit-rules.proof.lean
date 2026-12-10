@@ -50,8 +50,7 @@ prove_correct anchorRunsFrom by
 
 prove_correct locationStartsAt by
   velvet_vcgen [locationStartsAt] with (expose_names; try finish)
-  rw [ensures_1, ensures_1_1, Pure.locationAt]
-  simp
+  all_goals (rw [Pure.locationAt]; simp_all)
 
 prove_correct withoutLocation by
   velvet_vcgen [withoutLocation] with (expose_names; try finish)
@@ -181,19 +180,9 @@ prove_correct moduleWordsPrefix by
 
 prove_correct tlaModuleName by
   velvet_vcgen [tlaModuleName] with (expose_names; try finish)
-  · rw [moduleWordsPrefix_zero]
-  · rw [invariant_2, moduleWordsPrefix_succ, ensures_1_2, ← ensures_1]
-    simp only [if_cond, Bool.true_eq_false, ↓reduceIte]
-    have : pos = 0 ∨ Pure.isModuleChar (JSString.slice name (↑pos - 1) ↑pos) = false := by
-      rw [← ensures_1_1]; cases a_1 <;> simp_all
-    simp [this]
-  · rw [invariant_2, moduleWordsPrefix_succ, ← ensures_1]
-    simp only [if_cond, Bool.true_eq_false, ↓reduceIte]
-    have : ¬ (pos = 0 ∨ Pure.isModuleChar (JSString.slice name (↑pos - 1) ↑pos) = false) := by
-      rw [← ensures_1_1]; cases a_1 <;> simp_all
-    simp [this]
-  · rw [invariant_2, moduleWordsPrefix_succ, ← ensures_1]
-    simp [if_cond]
+  all_goals first
+    | rw [moduleWordsPrefix_zero]
+    | (rw [invariant_2, moduleWordsPrefix_succ]; simp_all)
 
 prove_correct spotLineRangeCut by
   velvet_vcgen [spotLineRangeCut] with (expose_names; try finish)
@@ -370,7 +359,7 @@ prove_correct spotNoWord by
   velvet_vcgen [spotNoWord] with (expose_names; try finish)
   have hw : Pure.moduleWordsPrefix "--" "--".length = "" := by
     simp (config := { decide := true }) [Pure.moduleWordsPrefix]
-  simp (config := { decide := true }) [hw, Pure.isLocationDigit, JSString.indexOf, JSString.indexOf.go, JSString.slice] at ensures_1 ensures_2 ensures_3
+  simp (config := { decide := true }) [hw, Pure.isLocationDigit, JSString.indexOf, JSString.slice] at ensures_1 ensures_2 ensures_3
   exact ensures_1
 
 prove_correct spotNonAsciiSplits by

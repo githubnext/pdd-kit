@@ -40,14 +40,28 @@ theorem first_index_unique (P : Nat → Prop) (n k₁ k₂ : Nat) (h₁ : k₁ �
 /-- How many UTF-16 code units a character takes: one up to U+FFFF, two past it. -/
 def codeUnits (c : Char) : Int := if c.val ≤ 0xFFFF then 1 else 2
 
+/-- `JSString.slice` from a natural index to an end that isn't negative, as the generated code calls it. -/
+theorem slice_nat (w : String) (i : Nat) (j : Int) (hj : 0 ≤ j) :
+    JSString.slice w i j = String.ofList ((w.toList.drop i).take (j.toNat - i)) := by
+  have hi0 : ¬ ((i : Int) < 0) := by omega
+  have hj0 : ¬ (j < 0) := by omega
+  simp only [JSString.slice, hi0, hj0, ↓reduceIte]
+  congr 1
+  rcases Nat.le_total i w.length with h | h
+  · have hlo : (min (w.length : Int) (i : Int)).toNat = i := by omega
+    rw [hlo, List.take_eq_take_iff, List.length_drop, String.length_toList]
+    omega
+  · have hlo : (min (w.length : Int) (i : Int)).toNat = w.length := by omega
+    rw [hlo, List.drop_eq_nil_of_le (Nat.le_of_eq String.length_toList),
+      List.drop_eq_nil_of_le (by rw [String.length_toList]; exact h)]
+    simp
+
 theorem slice_prev (t : String) (n : Nat) :
     JSString.slice t (↑(n + 1) - 1) (↑(n + 1)) = String.ofList (t.toList[n]?.toList) := by
   have h : ((↑(n + 1) : Int) - 1) = ↑n := by omega
-  rw [h]
-  simp only [JSString.slice]
-  have h2 : ((↑(n + 1) : Int).toNat - (n : Int).toNat) = 1 := by omega
+  rw [h, slice_nat t n _ (by omega)]
+  have h2 : ((↑(n + 1) : Int).toNat - n) = 1 := by omega
   rw [h2, List.take_one, List.head?_drop]
-  simp
 
 theorem unitWidth_char (c : Char) : Pure.unitWidth (String.ofList [c]) = codeUnits c := by
   have h : (String.ofList [c] > "\uFFFF") ↔ ¬ c.val ≤ 0xFFFF := by

@@ -172,4 +172,3 @@ test("an exact setting reads the settings' own keys, enumerable or not, as Objec
   assert.deepEqual(unitSetting(unit, units), oldUnitSetting(unit, units));
   assert.deepEqual(unitSetting(unit, units), { key: "u", backend: "backend1" });
 });
-

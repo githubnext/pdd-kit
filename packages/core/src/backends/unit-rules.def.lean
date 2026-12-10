@@ -74,10 +74,16 @@ method anchorRunsFrom (text : String) (start : Nat) returns (res : Bool)
 method locationStartsAt (text : String) (i : Nat) returns (res : Bool)
   ensures ensures_1: (res = Pure.locationAt text i : Prop)
   do
-    let _t2 ← rangeRunsFrom text (i + 1)
-    let range := JSString.slice text i (i + 1) = ":" && _t2
-    let _t3 ← anchorRunsFrom text (i + 2)
-    let anchor := JSString.slice text i (i + 2) = "#L" && _t3
+    let mut _branch0 : Bool := JSString.slice text i (i + 1) = ":"
+    if _branch0 then
+      let _t2 ← rangeRunsFrom text (i + 1)
+      _branch0 := _t2
+    let range := _branch0
+    let mut _branch1 : Bool := JSString.slice text i (i + 2) = "#L"
+    if _branch1 then
+      let _t3 ← anchorRunsFrom text (i + 2)
+      _branch1 := _t3
+    let anchor := _branch1
     return range || anchor
 
 method withoutLocation (text : String) returns (res : String)
@@ -91,8 +97,11 @@ method withoutLocation (text : String) returns (res : String)
       invariant invariant_3: (∀ j : Nat, j < pos → j < cut → ¬(Pure.locationAt text j) : Prop)
       decreasing text.length - pos
     do
-      let _t4 ← locationStartsAt text pos
-      if cut = text.length && _t4 then
+      let mut _branch2 : Bool := cut = text.length
+      if _branch2 then
+        let _t4 ← locationStartsAt text pos
+        _branch2 := _t4
+      if _branch2 then
         cut := pos
       pos := pos + 1
     return JSString.slice text 0 cut
@@ -195,8 +204,11 @@ method firstMentioned (text : String) (paths : Array String) returns (res : Int)
       invariant invariant_5: (∀ j : Nat, j < pos → found < 0 ∨ j < found → ¬(Pure.mentionsFrom text paths[j]! 0) : Prop)
       decreasing paths.size - pos
     do
-      let _t7 ← mentions text paths[pos]!
-      if found < 0 && _t7 then
+      let mut _branch3 : Bool := found < 0
+      if _branch3 then
+        let _t7 ← mentions text paths[pos]!
+        _branch3 := _t7
+      if _branch3 then
         found := pos
       pos := pos + 1
     return found
@@ -318,9 +330,15 @@ method folderSetting (paths : Array String) (keys : Array String) returns (res :
     do
       let key := keys[pos]!
       let _t11 ← isFolderKey key paths
-      let _t12 ← keyWidthOf key
-      let _t13 ← keyWidthOf keys[best.toNat]!
-      if _t11 && (best < 0 || _t12 > _t13) then
+      let mut _branch5 : Bool := _t11
+      if _branch5 then
+        let mut _branch4 : Bool := best < 0
+        if !(_branch4) then
+          let _t12 ← keyWidthOf key
+          let _t13 ← keyWidthOf keys[best.toNat]!
+          _branch4 := _t12 > _t13
+        _branch5 := _branch4
+      if _branch5 then
         best := pos
       pos := pos + 1
     return best
@@ -354,8 +372,11 @@ method tlaModuleName (name : String) returns (res : String)
       let c := JSString.slice name pos (pos + 1)
       let _t14 ← isModuleChar c
       if _t14 then
-        let _t15 ← isModuleChar (JSString.slice name (pos - 1) pos)
-        if pos = 0 || !(_t15) then
+        let mut _branch6 : Bool := pos = 0
+        if !(_branch6) then
+          let _t15 ← isModuleChar (JSString.slice name (pos - 1) pos)
+          _branch6 := !(_t15)
+        if _branch6 then
           let _t16 ← capitalOf c
           words := words ++ _t16
         else
