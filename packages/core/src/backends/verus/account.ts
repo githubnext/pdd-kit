@@ -55,6 +55,8 @@ export type CommandResult = { exit_code: number | null; stdout: string; stderr: 
 export type RunCommand = (argv: readonly string[], options: { cwd: string; timeoutMs?: number; env?: Readonly<Record<string, string>>; clean?: boolean }) => Promise<CommandResult>;
 
 const quickTimeoutMs = 120_000;
+/** How long a command's output is read once it has exited, for a process it started that may still hold its output open. */
+const outputGraceMs = 1_000;
 const builtKinds = ["lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"];
 const lastChars = (text: string, length: number) => text.length > length ? text.slice(-length) : text;
 
@@ -3016,17 +3018,41 @@ export const spawnCommand: RunCommand = (argv, options) => new Promise(done => {
   const stdout: Buffer[] = [];
   const stderr: Buffer[] = [];
   let timedOut = false;
+  let exited: { code: number | null } | undefined;
+  let grace: ReturnType<typeof setTimeout> | undefined;
+  let settled = false;
+  const ended = { stdout: false, stderr: false };
   const timer = options.timeoutMs === undefined ? undefined : setTimeout(() => {
     timedOut = true;
-    child.kill("SIGKILL");
+    // Once the command has exited, what holds its output is a process it started, which killing it wouldn't end.
+    if (exited === undefined) child.kill("SIGKILL");
+    else finish(exited.code);
   }, options.timeoutMs);
   child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
   child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
+  child.stdout.on("end", () => { ended.stdout = true; });
+  child.stderr.on("end", () => { ended.stderr = true; });
+  // Output a process the command started still held open when reading stopped is cut short.
   const finish = (code: number | null, error?: Error) => {
+    if (settled) return;
+    settled = true;
     clearTimeout(timer);
-    done({ exit_code: code, stdout: Buffer.concat(stdout).toString("utf8"), stderr: `${Buffer.concat(stderr).toString("utf8")}${error ? error.message : ""}`, timed_out: timedOut, ...error === undefined ? {} : { error: error.message } });
+    clearTimeout(grace);
+    child.stdout.destroy();
+    child.stderr.destroy();
+    const cut = error === undefined && exited !== undefined;
+    done({
+      exit_code: code, stdout: Buffer.concat(stdout).toString("utf8"), stderr: `${Buffer.concat(stderr).toString("utf8")}${error ? error.message : ""}`, timed_out: timedOut,
+      ...cut && !ended.stdout ? { stdout_truncated: true as const } : {}, ...cut && !ended.stderr ? { stderr_truncated: true as const } : {},
+      ...error === undefined ? {} : { error: error.message },
+    });
   };
   child.on("error", error => finish(null, error));
+  // Once the command has exited, its output is read for a short grace only.
+  child.on("exit", code => {
+    exited = { code };
+    grace = setTimeout(() => finish(code), outputGraceMs);
+  });
   child.on("close", code => finish(code));
 });
 

@@ -18,6 +18,8 @@ export type ProcessResult = {
    * process it started held it: `stdout` may lack what came after.
    */
   stdout_open?: true;
+  /** The same of stderr: `stderr` may lack what came after. */
+  stderr_open?: true;
   /** Set when stderr ran past what is kept: `stderr` holds only its last part. */
   stderr_truncated?: true;
   error?: string;
@@ -129,6 +131,7 @@ function started(file: ResolvedProgram, args: readonly string[], options: Proces
     let exitCode: number | null | undefined;
     let graceTimer: NodeJS.Timeout | undefined;
     let stdoutEnded = false;
+    let stderrEnded = false;
     let leftRunning: string | undefined;
     // On Windows, the command's job, made now, while Node still holds the command's process; or why there is none.
     const live = jobs instanceof Error ? undefined : jobs;
@@ -211,6 +214,7 @@ function started(file: ResolvedProgram, args: readonly string[], options: Proces
       stdoutChunks.push(kept);
       stdoutBytes += kept.length;
     });
+    stderrStream.on("end", () => { stderrEnded = true; });
     stderrStream.setEncoding("utf8").on("data", (chunk: string) => {
       stderr += chunk;
       if (stderr.length > maxStderrChars) {
@@ -307,6 +311,7 @@ function started(file: ResolvedProgram, args: readonly string[], options: Proces
         timed_out: timedOut,
         ...(stdoutTruncated ? { stdout_truncated: true as const } : {}),
         ...(exitCode !== undefined && !timedOut && !stdoutEnded ? { stdout_open: true as const } : {}),
+        ...(exitCode !== undefined && !timedOut && !stderrEnded ? { stderr_open: true as const } : {}),
         ...(stderrTruncated ? { stderr_truncated: true as const } : {}),
         ...(spawnError ? { error: spawnError } : {}),
         ...(leftRunning ? { left_running: leftRunning } : {}),

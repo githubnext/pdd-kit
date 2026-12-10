@@ -6566,6 +6566,8 @@ const { eachVirForm, fieldsOf, friendlyName, ghostPaths, ghostTraitPaths, isVstd
  * so every `P.<extension>` any of them may add, in the crate's folder or anywhere on PATH, is one such file.
  */
 const quickTimeoutMs = 120_000;
+/** How long a command's output is read once it has exited, for a process it started that may still hold its output open. */
+const outputGraceMs = 1_000;
 const builtKinds = ["lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"];
 const lastChars = (text, length) => text.length > length ? text.slice(-length) : text;
 async function cargoMetadata(crate, run, graph) {
@@ -9672,17 +9674,44 @@ const spawnCommand = (argv, options) => new Promise(done => {
     const stdout = [];
     const stderr = [];
     let timedOut = false;
+    let exited;
+    let grace;
+    let settled = false;
+    const ended = { stdout: false, stderr: false };
     const timer = options.timeoutMs === undefined ? undefined : setTimeout(() => {
         timedOut = true;
-        child.kill("SIGKILL");
+        // Once the command has exited, what holds its output is a process it started, which killing it wouldn't end.
+        if (exited === undefined)
+            child.kill("SIGKILL");
+        else
+            finish(exited.code);
     }, options.timeoutMs);
     child.stdout.on("data", (chunk) => stdout.push(chunk));
     child.stderr.on("data", (chunk) => stderr.push(chunk));
+    child.stdout.on("end", () => { ended.stdout = true; });
+    child.stderr.on("end", () => { ended.stderr = true; });
+    // Output a process the command started still held open when reading stopped is cut short.
     const finish = (code, error) => {
+        if (settled)
+            return;
+        settled = true;
         clearTimeout(timer);
-        done({ exit_code: code, stdout: Buffer.concat(stdout).toString("utf8"), stderr: `${Buffer.concat(stderr).toString("utf8")}${error ? error.message : ""}`, timed_out: timedOut, ...error === undefined ? {} : { error: error.message } });
+        clearTimeout(grace);
+        child.stdout.destroy();
+        child.stderr.destroy();
+        const cut = error === undefined && exited !== undefined;
+        done({
+            exit_code: code, stdout: Buffer.concat(stdout).toString("utf8"), stderr: `${Buffer.concat(stderr).toString("utf8")}${error ? error.message : ""}`, timed_out: timedOut,
+            ...cut && !ended.stdout ? { stdout_truncated: true } : {}, ...cut && !ended.stderr ? { stderr_truncated: true } : {},
+            ...error === undefined ? {} : { error: error.message },
+        });
     };
     child.on("error", error => finish(null, error));
+    // Once the command has exited, its output is read for a short grace only.
+    child.on("exit", code => {
+        exited = { code };
+        grace = setTimeout(() => finish(code), outputGraceMs);
+    });
     child.on("close", code => finish(code));
 });
 /** How the committed gate is called for Verus. */

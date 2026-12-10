@@ -20,9 +20,9 @@ const accountMaxStderrChars = 16 * 1024 * 1024;
 
 /** pdd-kit's own process runner, stopped by `signal`, for the code this tool shares with the committed trust-gate.mjs. */
 const runIn = (signal: AbortSignal): RunCommand => async (argv, options) => {
-  const { stdout_open, ...result } = await runProcess(argv, { ...options, maxStderrChars: accountMaxStderrChars, env: options.clean ? { ...options.env } : { ...process.env, ...options.env }, signal });
-  // Standard output a process the command started still held open when reading stopped is cut short too.
-  return stdout_open ? { ...result, stdout_truncated: true } : result;
+  const { stdout_open, stderr_open, ...result } = await runProcess(argv, { ...options, maxStderrChars: accountMaxStderrChars, env: options.clean ? { ...options.env } : { ...process.env, ...options.env }, signal });
+  // Output a process the command started still held open when reading stopped is cut short too.
+  return { ...result, ...stdout_open ? { stdout_truncated: true } : {}, ...stderr_open ? { stderr_truncated: true } : {} };
 };
 
 /** Puts the pinned Verus first on this process's PATH when one is installed where `installedPinnedVerus` looks, so `cargo verus` finds it (see useVerus). */

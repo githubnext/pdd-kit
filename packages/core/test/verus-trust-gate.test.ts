@@ -671,6 +671,16 @@ test("in place: Verus's own results of the target's crate, of the entire crate, 
     assert.doesNotMatch(unlinked.out, /^UNPROVED|^PARTIAL/m, unlinked.out);
 });
 
+// The committed gate's runner reads a command's output for a short grace once the command has exited, as the tool's does: a
+// process it started that holds stdout or stderr open past that cuts the output short, and never holds the run.
+test("the gate's runner stops reading a command's output soon after the command exits, and says which stream a process it started still held open", { skip: process.platform === "win32" ? "sh's background jobs are POSIX's" : false }, async () => {
+    // Had it waited for the stream to close, it would have read it whole: a stream marked cut short is one it stopped reading.
+    const seen = (result: Awaited<ReturnType<typeof spawnCommand>>) => ({ exit: result.exit_code, out: result.stdout, stdout: result.stdout_truncated, stderr: result.stderr_truncated, timedOut: result.timed_out });
+    assert.deepEqual(seen(await spawnCommand(["sh", "-c", "echo out; (sleep 5) & exit 0"], { cwd: process.cwd() })), { exit: 0, out: "out\n", stdout: true, stderr: true, timedOut: false });
+    assert.deepEqual(seen(await spawnCommand(["sh", "-c", "echo out; exec >&-; (sleep 5) & exit 0"], { cwd: process.cwd(), timeoutMs: 3_000 })), { exit: 0, out: "out\n", stdout: undefined, stderr: true, timedOut: false });
+    assert.deepEqual(seen(await spawnCommand(["sh", "-c", "echo out"], { cwd: process.cwd() })), { exit: 0, out: "out\n", stdout: undefined, stderr: undefined, timedOut: false });
+});
+
 // The tool exits 125 where the gate exits 1 when cargo refused the crate before Verus verified anything: mutate counts
 // such a mutant unviable, and CI's step fails on either.
 test("pdd-kit tool verus trust and the committed gate exit 0 exactly when the account is justified or matches its list, 1 when it isn't or can't be read (the tool 125 when cargo refused the crate), and 2 when --crate isn't a folder", async t => {
