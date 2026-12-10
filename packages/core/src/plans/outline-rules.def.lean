@@ -20,8 +20,11 @@ method runFrom (text : String) (start : Nat) (kind : Int) returns (res : Count)
   ensures ensures_1: (res = Pure.classRun text start kind : Prop)
   do
     let mut i : Nat := start
-    let _t0 ← inClass (JSString.slice text i (i + 1)) kind
-    let mut going : Bool := i < text.length && _t0
+    let mut _branch0 : Bool := i < text.length
+    if _branch0 then
+      let _t0 ← inClass (JSString.slice text i (i + 1)) kind
+      _branch0 := _t0
+    let mut going : Bool := _branch0
     while going
       invariant invariant_1: (start ≤ i : Prop)
       invariant invariant_2: (going = (i < text.length ∧ Pure.inClass (JSString.slice text i (i + 1)) kind) : Prop)
@@ -29,8 +32,11 @@ method runFrom (text : String) (start : Nat) (kind : Int) returns (res : Count)
       decreasing text.length - i
     do
       i := i + 1
-      let _t1 ← inClass (JSString.slice text i (i + 1)) kind
-      going := i < text.length && _t1
+      let mut _branch1 : Bool := i < text.length
+      if _branch1 then
+        let _t1 ← inClass (JSString.slice text i (i + 1)) kind
+        _branch1 := _t1
+      going := _branch1
     return { n := i - start }
 
 method referenceLength (text : String) («at» : Nat) returns (res : Count)
@@ -114,9 +120,9 @@ method quotedRunAt (line : String) (v : Nat) returns (res : Count)
     return _t8
 
 method noTag  returns (res : TagReading)
-  ensures ensures_1: (res = Pure.noTag  : Prop)
+  ensures ensures_1: (res = Pure.noTag : Prop)
   do
-    return Pure.noTag 
+    return Pure.noTag
 
 method attributesFrom (line : String) («at» : Nat) (name : String) (names : Array String) (values : Array String) returns (res : TagReading)
   do
@@ -137,9 +143,12 @@ method readTag (line : String) returns (res : TagReading)
     let _t9 ← runFrom line 0 3
     let leading := _t9
     let s := leading.n
-    let _t10 ← inClass (JSString.slice line (s + 1) (s + 2)) 2
-    if JSString.slice line s (s + 1) ≠ "<" || !(_t10) then
-      let _t11 ← noTag 
+    let mut _branch2 : Bool := JSString.slice line s (s + 1) ≠ "<"
+    if !(_branch2) then
+      let _t10 ← inClass (JSString.slice line (s + 1) (s + 2)) 2
+      _branch2 := !(_t10)
+    if _branch2 then
+      let _t11 ← noTag
       return _t11
     let _t12 ← runFrom line (s + 2) 4
     let nameRun := _t12
@@ -219,7 +228,7 @@ method readTag (line : String) returns (res : TagReading)
     if done then
       let _t22 ← tagRead ok name names values selfClosing (JSString.slice line restFrom line.length)
       return _t22
-    let _t23 ← noTag 
+    let _t23 ← noTag
     return _t23
 
 method spotDecodeNamed  returns (res : String)

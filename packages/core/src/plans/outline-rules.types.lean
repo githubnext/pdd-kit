@@ -154,7 +154,7 @@ def noTag  : TagReading :=
 
 def attributesFrom (line : String) («at» : Nat) (name : String) (names : Array String) (values : Array String) : TagReading :=
   if «at» ≥ line.length then
-    noTag 
+    noTag
   else
     let p := «at» + (classRun line «at» 3).n
     if JSString.slice line p (p + 2) = "/>" then
@@ -164,7 +164,7 @@ def attributesFrom (line : String) («at» : Nat) (name : String) (names : Array
         { ok := true, name := name, names := names, values := values, selfClosing := false, rest := JSString.slice line (p + 1) line.length }
       else
         if ¬(inClass (JSString.slice line p (p + 1)) 5) then
-          noTag 
+          noTag
         else
           let e := p + 1 + (classRun line (p + 1) 6).n
           let attrName := JSString.slice line p e
@@ -177,7 +177,7 @@ def attributesFrom (line : String) («at» : Nat) (name : String) (names : Array
             if quote = "\"" ∨ quote = "'" then
               let close := v + 1 + (quotedRun line v).n
               if close ≥ line.length then
-                noTag 
+                noTag
               else
                 attributesFrom line (close + 1) name (names ++ #[attrName]) (values ++ #[decodedFrom (JSString.slice line (v + 1) close) 0])
             else
@@ -188,14 +188,14 @@ termination_by line.length - «at»
 def tagOf (line : String) : TagReading :=
   let s := (classRun line 0 3).n
   if JSString.slice line s (s + 1) ≠ "<" ∨ ¬(inClass (JSString.slice line (s + 1) (s + 2)) 2) then
-    noTag 
+    noTag
   else
     let e := s + 2 + (classRun line (s + 2) 4).n
     attributesFrom line e (JSString.slice line (s + 1) e) #[] #[]
 
 def tagRead (ok : Bool) (name : String) (names : Array String) (values : Array String) (selfClosing : Bool) (rest : String) : TagReading :=
   if ¬(ok) then
-    noTag 
+    noTag
   else
     { ok := true, name := name, names := names, values := values, selfClosing := selfClosing, rest := rest }
 

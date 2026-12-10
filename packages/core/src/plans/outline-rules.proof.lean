@@ -13,17 +13,18 @@ prove_correct classRun by
 
 prove_correct runFrom by
   velvet_vcgen [runFrom] with (expose_names; try finish)
-  · have h0 : (Pure.classRun text i kind).n = 0 :=
-      classRun_stop text i kind (by rw [← invariant_2]; exact h_done_with)
-    have hn : (Pure.classRun text start kind).n = i - start := by omega
-    rcases hc : Pure.classRun text start kind with ⟨m⟩
-    rw [hc] at hn
-    simp only at hn
-    simp [hn]
-  · have hg : i < text.length ∧ Pure.inClass (JSString.slice text i (i + 1)) kind = true := by
-      rw [← invariant_2]; exact h_loop
-    have hs := classRun_step text i kind hg.1 hg.2
-    omega
+  all_goals first
+    | (have hg : i < text.length ∧ Pure.inClass (JSString.slice text i (i + 1)) kind = true := by
+         rw [← invariant_2]; exact h_loop
+       have hs := classRun_step text i kind hg.1 hg.2
+       omega)
+    | (have h0 : (Pure.classRun text i kind).n = 0 :=
+         classRun_stop text i kind (by rw [← invariant_2]; exact h_done_with)
+       have hn : (Pure.classRun text start kind).n = i - start := by omega
+       rcases hc : Pure.classRun text start kind with ⟨m⟩
+       rw [hc] at hn
+       simp only at hn
+       simp [hn])
 
 prove_correct referenceLength by
   velvet_vcgen [referenceLength] with finish
@@ -80,12 +81,14 @@ prove_correct readTag by
   all_goals first
     | (rw [Pure.tagOf]; simp_all; done)
     | (intro _; rw [Pure.tagOf]; simp_all; done)
+    | (have hend : line.length ≤ «at» := Nat.le_of_not_lt h_done_with
+       rw [← invariant_2 if_cond_2, Pure.attributesFrom]
+       simp only [hend, ↓reduceIte])
     | (have hnd : ¬ done = true := fun h => by have := invariant_3 h; omega
        intro _
        rw [← invariant_2 hnd]
        conv => rhs; rw [Pure.attributesFrom]
        simp_all [Pure.tagRead]; done)
-    | (rw [← invariant_2 (by assumption), Pure.attributesFrom]; simp_all)
     | (have hnd : ¬ done = true := fun h => by have := invariant_3 h; omega
        intro _
        rw [← invariant_2 hnd]
