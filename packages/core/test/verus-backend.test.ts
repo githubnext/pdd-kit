@@ -1825,3 +1825,16 @@ test("the account builds in the target folder of the crate's workspace, as cargo
     delete process.env.CARGO_TARGET_DIR;
     assert.equal(placed(join(workspace, "kernel"), {}), join(workspace, "kernel", "target"), "with no workspace in cargo's report, the crate's own target");
 });
+
+test("the Verus account prints a source file whose name holds a control character quoted, with the control escaped, in each line that names it", () => {
+    const item = (file: string): TrustItem => ({ id: "external_body", path: "app::io::read_input" as VirPathText, file, line: 3, assumption: false, ignored: false, detail: "" });
+    const clearing = item("src/io\u001b[2J.rs");
+    assert.equal(describeTrustItems([clearing])[0]!.trimEnd(), "trusted    external_body  app::io::read_input  \"src/io\\u001b[2J.rs\":3");
+    const compared = compareTrust([clearing, { ...item("src/bell\u0007.rs"), path: "app::io::write_output" as VirPathText }], "external_body app::io::read_input\n", "trusted\u009b.txt");
+    assert.deepEqual(compared, [
+        "--- the trusted items compared with \"trusted\\u009b.txt\", the plan's trusted pieces",
+        "NOT LISTED external_body app::io::write_output  \"src/bell\\u0007.rs\":3",
+        "trust account: DIFFERS from \"trusted\\u009b.txt\"",
+    ]);
+    assert.equal(trustMatches("trusted\u009b.txt"), "trust account: matches \"trusted\\u009b.txt\"");
+});
