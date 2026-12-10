@@ -16652,9 +16652,9 @@ function documentOf(value) {
  * - Verus's plain `verification results:: N verified, M errors` line for a crate it wasn't given that flag for, such as
  *   vstd, and blank lines.
  * Every other line, a record of another reason, and a record or document that doesn't hold what it must, is unread,
- * named in the words the caller prints.
+ * named in the words the caller prints. `quiet` is the reasons of the records read as saying nothing.
  */
-function readVerusRun(stdout) {
+function readVerusRun(stdout, quiet = quietReasons) {
     const diagnostics = [];
     const documents = [];
     const unread = [];
@@ -16695,7 +16695,7 @@ function readVerusRun(stdout) {
             unread.push(`"${line.length > 200 ? `${line.slice(0, 200)}…` : line}"`);
             continue;
         }
-        if (quietReasons.has(record.reason))
+        if (quiet.has(record.reason))
             continue;
         if (record.reason !== "compiler-message") {
             unread.push(`a cargo record of reason "${record.reason}"`);
@@ -16710,13 +16710,13 @@ function readVerusRun(stdout) {
     return { records: { diagnostics, documents }, unread };
 }
 /**
- * The standard output of a plain `cargo verus verify -- --output-json` run, whose root alone is given `--output-json`,
- * read whole: Verus's JSON document of each crate it was given the flag for, the root's, over many lines from a line
- * `{` to a line `}`, and the plain `verification results:: N verified, M errors` lines of the crates it depends on. A
- * cargo record or any other line, which a plain run's standard output never holds, is unread.
+ * The standard output of a plain `cargo verus verify -- --output-json` run, whose root package's crates alone are given
+ * `--output-json`, read whole: Verus's JSON document of each crate it was given the flag for, over many lines from a
+ * line `{` to a line `}`, and the plain `verification results:: N verified, M errors` lines of the crates of other
+ * packages. A cargo record of any reason or any other line, which a plain run's standard output never holds, is unread.
  */
 function readVerusDocuments(stdout) {
-    const read = readVerusRun(stdout);
+    const read = readVerusRun(stdout, new Set());
     return { records: read.records.documents, unread: [...read.unread, ...read.records.diagnostics.map(diagnostic => `a cargo compiler-message, which a plain run never prints there: ${diagnostic.message.slice(0, 200)}`)] };
 }
 return { readVerusRun, readVerusDocuments };
@@ -17150,8 +17150,8 @@ async function targetAccount(ledger, crate, packageName, crateName, flags, run, 
     const logs = await mkdtemp(join(tmpdir(), "pdd-kit-verus-vir-"));
     try {
         await run(["cargo", "clean", "-p", packageName, "--target-dir", target], { cwd: crate });
-        // Only the target's own crate, the root, gets `--output-json`: its JSON document, on standard output, is the one Verus
-        // writes of the target, whatever a crate it depends on prints of its own.
+        // Only the crates of the target's package, the root, get `--output-json`: each writes its JSON document on standard
+        // output, whatever a crate of another package prints of its own.
         const command = ["cargo", "verus", "verify", "--target-dir", target, "--fwd-verus-args-to", "roots", "-p", packageName, ...flags, "--", ...verusArgs, "--output-json", "--log", "vir", "--log", "impl-names", "--log-dir", logs];
         // In the C locale, as the reader reads what the tools print.
         const result = await run(command, { cwd: crate, env: { LC_ALL: "C" } });
@@ -17164,7 +17164,7 @@ async function targetAccount(ledger, crate, packageName, crateName, flags, run, 
             lines.push(ledger.incomplete(`INCOMPLETE ${packageName} ${flags.join(" ")}: its standard output was more than the runner keeps, so Verus's results for it can't be read whole`));
             documents.length = 0;
         }
-        // The errors Verus counted: in the plain lines of the crates it depends on, and in the target's own document.
+        // The errors Verus counted: in the plain lines of the crates of other packages, and in the documents of the package's.
         const counted = [verificationErrors(output), ...documents.map(document => document.errors)].filter((count) => count !== undefined);
         const outcome = { exit: result.exit_code, output, documents, ...counted.length ? { errors: counted.reduce((sum, count) => sum + count, 0) } : {} };
         const text = await readFile(join(logs, "crate.vir"), "utf8").catch(() => undefined);
@@ -19655,9 +19655,10 @@ function compilersItemsOf(items, implNames, compilers, crate, root) {
 }
 /**
  * The obligation of one library or binary target the account runs Verus on, its source: `verified`, which only Verus's
- * own JSON document of the target's crate (`--output-json`, which the root alone is given), of the entire crate, a
- * success with no error, from a run that exits 0 with its log read, is evidence of. A run with no such document proves
- * nothing, whatever its exit status and whatever a crate it depends on prints.
+ * own JSON documents of the crates of the target's package the run builds (`--output-json`, which the root package's
+ * crates alone are given), one for each, each of the entire crate, a success with no error, from a run that exits 0
+ * with its log read, are evidence of. A run without them proves nothing, whatever its exit status and whatever a crate
+ * of another package prints.
  */
 function targetObligation(ledger, target) {
     ledger.source(target);
@@ -19766,12 +19767,16 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
                 refusedTargets++;
             if ((account.errors ?? 0) > 0)
                 failedTargets++;
-            // Verus's own account of the target is the one document its run writes, the root's: of the entire crate, a success
-            // with no error. A run whose standard output can't be read whole, or holds no such document, proves nothing.
-            const document = account.documents?.length === 1 ? account.documents[0] : undefined;
-            if (document !== undefined && !document.entire)
-                problems.push(`PARTIAL    ${label}: Verus verified only part of the crate (a --verify-* flag), so its results say nothing of the rest`);
-            if (account.exit === 0 && account.items !== undefined && document !== undefined && document.entire && document.success && document.errors === 0 && !document.virError)
+            // Verus's own account of the target is in the documents its run writes, one for each crate of the package it builds:
+            // the target's, and before a binary's, its package's library's, which the binary depends on. A document names no
+            // crate and the crates may finish in either order, so each must be of the entire crate, a success with no error, and
+            // there must be exactly as many as crates: then the target's is one of them. A run whose standard output can't be
+            // read whole, or holds any other documents, proves nothing.
+            const documents = account.documents ?? [];
+            const crates = flags[0] === "--bin" && (entry.targets ?? []).some(isLibrary) ? 2 : 1;
+            if (documents.some(each => !each.entire))
+                problems.push(`PARTIAL    ${label}: Verus verified only part of a crate (a --verify-* flag), so its results say nothing of the rest`);
+            if (account.exit === 0 && account.items !== undefined && documents.length === crates && documents.every(each => each.entire && each.success && each.errors === 0 && !each.virError))
                 ledger.evidence("verified", label, `Verus's run of ${label}`);
             if (account.exit !== 0 || (account.errors ?? 0) > 0)
                 problems.push(`NOT VERIFIED ${entry.name} ${flags.join(" ")}: cargo verus verify exits ${account.exit ?? "with no code"}${account.errors === undefined ? "" : ` with ${account.errors} verification error(s)`}${account.items === undefined ? "" : ", so its log accounts for code Verus didn't verify"}: ${lastChars(account.output.trim(), 600)}`);

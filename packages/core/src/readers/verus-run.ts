@@ -58,9 +58,9 @@ function documentOf(value: unknown): VerusDocument | undefined {
  * - Verus's plain `verification results:: N verified, M errors` line for a crate it wasn't given that flag for, such as
  *   vstd, and blank lines.
  * Every other line, a record of another reason, and a record or document that doesn't hold what it must, is unread,
- * named in the words the caller prints.
+ * named in the words the caller prints. `quiet` is the reasons of the records read as saying nothing.
  */
-export function readVerusRun(stdout: string): VerusRun {
+export function readVerusRun(stdout: string, quiet: ReadonlySet<string> = quietReasons): VerusRun {
   const diagnostics: CargoDiagnostic[] = [];
   const documents: VerusDocument[] = [];
   const unread: string[] = [];
@@ -96,7 +96,7 @@ export function readVerusRun(stdout: string): VerusRun {
       unread.push(`"${line.length > 200 ? `${line.slice(0, 200)}…` : line}"`);
       continue;
     }
-    if (quietReasons.has(record.reason)) continue;
+    if (quiet.has(record.reason)) continue;
     if (record.reason !== "compiler-message") {
       unread.push(`a cargo record of reason "${record.reason}"`);
       continue;
@@ -109,12 +109,12 @@ export function readVerusRun(stdout: string): VerusRun {
 }
 
 /**
- * The standard output of a plain `cargo verus verify -- --output-json` run, whose root alone is given `--output-json`,
- * read whole: Verus's JSON document of each crate it was given the flag for, the root's, over many lines from a line
- * `{` to a line `}`, and the plain `verification results:: N verified, M errors` lines of the crates it depends on. A
- * cargo record or any other line, which a plain run's standard output never holds, is unread.
+ * The standard output of a plain `cargo verus verify -- --output-json` run, whose root package's crates alone are given
+ * `--output-json`, read whole: Verus's JSON document of each crate it was given the flag for, over many lines from a
+ * line `{` to a line `}`, and the plain `verification results:: N verified, M errors` lines of the crates of other
+ * packages. A cargo record of any reason or any other line, which a plain run's standard output never holds, is unread.
  */
 export function readVerusDocuments(stdout: string): { records: VerusDocument[]; unread: string[] } {
-  const read = readVerusRun(stdout);
+  const read = readVerusRun(stdout, new Set());
   return { records: read.records.documents, unread: [...read.unread, ...read.records.diagnostics.map(diagnostic => `a cargo compiler-message, which a plain run never prints there: ${diagnostic.message.slice(0, 200)}`)] };
 }

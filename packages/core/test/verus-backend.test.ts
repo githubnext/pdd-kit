@@ -24,7 +24,7 @@ import { fakeVerus } from "./support/fake-verus.ts";
 import { shArgv } from "./support/stand-in.ts";
 import { describeResults, jsonObjects } from "../src/backends/verus/tools.ts";
 import { accountRunner, accountTarget, accountTargetProblem, buildConfigProblems, buildEnvironment, configEntries, cutShort, judgeRefute, logDrift, missingVerus, refuteRuns, refuteTargets, spawnCommand, trustAccount, verusBundleName, type RunCommand } from "../src/backends/verus/account.ts";
-import { readVerusRun } from "../src/readers/verus-run.ts";
+import { readVerusDocuments, readVerusRun } from "../src/readers/verus-run.ts";
 import { compareTrust, describeTrustItems, trustItems, trustMatches, type TrustItem } from "../src/backends/verus/trust.ts";
 import { asciiStandIns, fromStandIns, toStandIns } from "../src/backends/verus/ascii.ts";
 import { friendlyName, parseVir, printNode, readImplNames, readVirLog, readVirPath, VirLogError, type VirPathText } from "../src/backends/verus/vir.ts";
@@ -141,6 +141,12 @@ test("a refuted test with a run whose output the runner cut short isn't refuted,
     assert.deepEqual(ran.lines, []);
     assert.match(ran.problems.join("\n"), /^INCOMPLETE --lib --profile test run of t: its output was more than the runner keeps, so it wasn't read whole$/m);
     assert.match(ran.problems.join("\n"), /^NOT REFUTED t: Verus rejects it inside the test, but the output of its --lib --profile test run couldn't be read whole/m);
+});
+
+// A plain run's standard output holds Verus's documents and plain lines alone: a cargo record there, of any reason, isn't
+// what the reader knows it to hold.
+test("a plain Verus run's output read for its documents leaves each cargo record in it unread, a build-finished one too", () => {
+    assert.deepEqual(readVerusDocuments('{"reason":"build-finished","success":true}\nverification results:: 1 verified, 0 errors\n'), { records: [], unread: ['a cargo record of reason "build-finished"'] });
 });
 
 // The runner keeps only so much of a run's output; what it cut short may have held anything, so it is no evidence.

@@ -135,10 +135,11 @@ test("the trust gate a Verus-only project commits imports only Node's own module
 
 /**
  * A target of a stand-in crate: the log real Verus wrote that its `cargo verus verify` hands over, or none, as when Verus
- * stops before writing one; `quiet` when its run hands over the log and exits 0 but writes no results, and `partial`
- * when its results are of part of the crate, as under a `--verify-*` flag.
+ * stops before writing one; `quiet` when its run hands over the log and exits 0 but writes no results, `partial`
+ * when its results are of part of the crate, as under a `--verify-*` flag, and `lone` when a binary's run writes its
+ * library's results alone.
  */
-type FakeTarget = { kind: "lib" | "bin"; name: string; log?: string; src?: string; quiet?: boolean; partial?: boolean };
+type FakeTarget = { kind: "lib" | "bin"; name: string; log?: string; src?: string; quiet?: boolean; partial?: boolean; lone?: boolean };
 /** A package as `cargo metadata` lists it; `metadata` is its [package.metadata] table, null when it has none. */
 type FakePackage = { name: string; targets: FakeTarget[]; metadata?: unknown };
 
@@ -197,9 +198,10 @@ async function fakeProject(t: TestContext, packages: readonly FakePackage[], ver
         // A target with no log is one rustc refused, after Verus verified vstd, as it does first in a fresh target folder.
         "  if (!target?.log) { console.error('verification results:: 2357 verified, 0 errors'); console.error(`error: could not compile \\`${name}\\``); process.exit(101); }",
         "  copyFileSync(target.log, require('node:path').join(args[args.indexOf('--log-dir') + 1], 'crate.vir'));",
-        // The root's results: its JSON document on standard output, as `--output-json` writes it, else Verus's plain line.
+        // The root package's results: each crate's JSON document on standard output, as `--output-json` writes it, else
+        // Verus's plain line. A binary's run builds the package's library too, which writes its own document.
         "  if (target.quiet) {}",
-        "  else if (args.includes('--output-json')) console.log(JSON.stringify({ 'func-details': {}, 'verification-results': { 'encountered-error': false, 'encountered-vir-error': false, ...target.partial ? {} : { success: true }, verified: 1, errors: 0, 'is-verifying-entire-crate': !target.partial } }, null, 2));",
+        "  else if (args.includes('--output-json')) for (const last of !lib && !target.lone && packages.find(p => p.name === name).targets.some(t => t.kind === 'lib') ? [false, true] : [true]) console.log(JSON.stringify({ 'func-details': {}, 'verification-results': { 'encountered-error': false, 'encountered-vir-error': false, ...last && target.partial ? {} : { success: true }, verified: 1, errors: 0, 'is-verifying-entire-crate': !(last && target.partial) } }, null, 2));",
         "  else console.error('verification results:: 1 verified, 0 errors');",
         "} else if (args[0] === 'verus') console.error('verification results:: 1 verified, 0 errors');",
     ].join("\n"));
@@ -613,7 +615,7 @@ test("in place, with no trust list: the tool and the committed script decide ali
     assert.equal(run.code, 1);
 });
 
-test("in place: Verus's own results of the target's crate, of the entire crate, are the evidence that a target was verified, so a run that writes its log and exits 0 but no results, or results of part of the crate, leaves the target unproved, where the account was justified", async t => {
+test("in place: Verus's own results of the target's crate, of the entire crate, are the evidence that a target was verified, so a run that writes its log and exits 0 but no results, results of part of the crate, or a binary's run with its library's results alone, leaves the target unproved, where the account was justified", async t => {
     const { crate, env } = await fakeProject(t, [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir"), quiet: true }] }]);
     // The log's two assumptions, at src/io.rs:7 and src/io.rs:15, each with its TRUSTED comment.
     await writeFile(join(crate, "src", "io.rs"), [
@@ -628,7 +630,7 @@ test("in place: Verus's own results of the target's crate, of the entire crate, 
     // Results of part of the crate, with no error, are no evidence of the rest: the target stays unproved, and refused.
     await writeFile(join(crate, "..", "..", "packages.json"), JSON.stringify([{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir"), partial: true }] }]));
     const partial = await tool(env, "trust", ["--crate", crate]);
-    assert.match(partial.out, /^PARTIAL {4}increment --lib: Verus verified only part of the crate/m, partial.out);
+    assert.match(partial.out, /^PARTIAL {4}increment --lib: Verus verified only part of a crate/m, partial.out);
     assert.match(partial.out, /^UNPROVED {3}increment --lib {2}verified increment --lib: /m, partial.out);
     assert.equal(partial.code, 1, partial.out);
     await writeFile(join(crate, "..", "..", "packages.json"), JSON.stringify([{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }] }]));
@@ -642,6 +644,20 @@ test("in place: Verus's own results of the target's crate, of the entire crate, 
     assert.match(cut.lines.join("\n"), /^INCOMPLETE increment --lib: its standard output was more than the runner keeps/m, cut.lines.join("\n"));
     assert.match(cut.lines.join("\n"), /^UNPROVED {3}increment --lib {2}verified increment --lib: /m, cut.lines.join("\n"));
     assert.equal(cut.matches, false);
+    // A binary's run writes its library's results too, so its library's alone are no evidence of the binary,
+    // and a binary's results of part of its crate, beside its library's whole ones, are no evidence of it either.
+    const withBinary = (binary: Partial<FakeTarget>) => JSON.stringify([{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }, { kind: "bin", name: "tool", src: "src/lib.rs", log: vir("lemmas-and-io.vir"), ...binary }] }]);
+    await writeFile(join(crate, "..", "..", "packages.json"), withBinary({ lone: true }));
+    const lone = await tool(env, "trust", ["--crate", crate]);
+    assert.match(lone.out, /^UNPROVED {3}increment --bin tool {2}verified increment --bin tool: /m, lone.out);
+    assert.doesNotMatch(lone.out, /^UNPROVED {3}increment --lib/m, lone.out);
+    await writeFile(join(crate, "..", "..", "packages.json"), withBinary({ partial: true }));
+    const partialBinary = await tool(env, "trust", ["--crate", crate]);
+    assert.match(partialBinary.out, /^PARTIAL {4}increment --bin tool: /m, partialBinary.out);
+    assert.match(partialBinary.out, /^UNPROVED {3}increment --bin tool {2}verified increment --bin tool: /m, partialBinary.out);
+    await writeFile(join(crate, "..", "..", "packages.json"), withBinary({}));
+    const both = await tool(env, "trust", ["--crate", crate]);
+    assert.doesNotMatch(both.out, /^UNPROVED|^PARTIAL/m, both.out);
 });
 
 // The tool exits 125 where the gate exits 1 when cargo refused the crate before Verus verified anything: mutate counts
