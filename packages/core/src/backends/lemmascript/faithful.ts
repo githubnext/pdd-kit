@@ -35,7 +35,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { clauseEvidenceProblems, clauseProblems, faithfulAssumptions, faithfulProblems, type FaithfulSubset } from "./faithful.mjs";
+import { clauseEvidenceProblems, clauseProblems, faithfulAssumptions, faithfulProblems, type FaithfulAssumption, type FaithfulSubset } from "./faithful.mjs";
 import { lscHome } from "./lsc-package.ts";
 import { lscPin, runLsc, type lscExtract } from "./lsc.ts";
 import { lscMorph, lscProgram } from "./mutations.ts";
@@ -112,8 +112,24 @@ export function faithfulAssumptionsIn(file: string, folder = lscHome()): { line:
     const program = lscProgram(morph, path);
     const source = program.getSourceFile(path);
     if (source === undefined) return [];
-    return faithfulAssumptions(morph.ts, program, source, faithfulSubset, { version: lscPin.version, commit: lscPin.commit }).map(assumption => ({ line: assumption.line, detail: `${assumption.detail} (faithful subset: ${assumption.construct})` }));
+    return assumptionLines(faithfulAssumptions(morph.ts, program, source, faithfulSubset, { version: lscPin.version, commit: lscPin.commit }));
   } catch {
     return [];
   }
+}
+
+/**
+ * Assumptions as a door prints them: one for each source line and the annotations it rests on, however many nodes of
+ * the line rest on them (an assignment and the subtraction it holds), named by the first.
+ */
+export function assumptionLines(assumptions: readonly FaithfulAssumption[]): { line: number; detail: string }[] {
+  const seen = new Set<string>();
+  const lines: { line: number; detail: string }[] = [];
+  for (const assumption of assumptions) {
+    const key = JSON.stringify([assumption.line, assumption.annotations.map(annotation => [annotation.kind, annotation.text, annotation.callee ?? ""])]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    lines.push({ line: assumption.line, detail: `${assumption.detail} (faithful subset: ${assumption.construct})` });
+  }
+  return lines;
 }
