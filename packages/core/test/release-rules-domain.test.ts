@@ -3,6 +3,7 @@ import { basename, posix } from "node:path";
 import { test } from "node:test";
 
 import {
+  allDigitsTo,
   type ArchiveDifference,
   type ArchiveEntry,
   archiveDifferences,
@@ -94,6 +95,13 @@ function sequence(seed: number): (n: number) => number {
 
 const astral = ["\u{1F600}", "\u{10000}", "\u{1D7CE}"];
 const lone = ["\uD800", "\uDFFF", "\uDC00\uD800"];
+
+test("a text has no n digits when it has fewer than n characters, though the version rule never asks past its end", () => {
+  assert.equal(allDigitsTo("5", 2), false);
+  assert.equal(allDigitsTo("", 1), false);
+  assert.equal(allDigitsTo("55", 2), true);
+  assert.equal(allDigitsTo("5x", 1), true);
+});
 
 test("the version and tag rules take what the earlier patterns took, on named versions and thousands of built ones", () => {
   const named = ["0.0.0", "0.2.0", "10.20.30", "0.2.0-rc.1", "1.0.0-alpha.1.2", "1.0.0-0", "1.0.0-00", "01.0.0", "0.01.0", "0.0.01", "0.2", "0.2.0.1",
