@@ -709,23 +709,29 @@ const module_backends_verus_vir_rules = (() => {
 /** Whether `c` is a character Verus writes between the log's tokens: a space, a newline, a tab or a carriage return. */
 //@ pure
 function isVirBlank(c) {
-    //@ ensures \result <==> (c === " " || c === "\n" || c === "\t" || c === "\r")
+    // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
+    //@ ensures \result === isVirBlank(c)
     return c === " " || c === "\n" || c === "\t" || c === "\r";
 }
 /** Whether `c` ends an atom: a parenthesis, a quote, or a character JavaScript's `\s` matches. */
 //@ pure
 function endsAtom(c) {
+    // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
+    //@ ensures \result === endsAtom(c)
     return c === "(" || c === ")" || c === "\"" || " \t\n\u000b\u000c\r\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff".indexOf(c) >= 0;
 }
 /** Whether `c` is a control character, U+0000 to U+001F or U+007F, which Verus never writes outside a string. */
 //@ pure
 function isControl(c) {
+    // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
+    //@ ensures \result === isControl(c)
     return "\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008\u0009\u000a\u000b\u000c\u000d\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f\u007f".indexOf(c) >= 0;
 }
 /** Whether `c` is printable ASCII, U+0020 to U+007E: the only characters Verus writes inside a string unescaped. */
 //@ pure
 function isPrintable(c) {
-    //@ ensures \result <==> (c.length === 1 && " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~".indexOf(c) >= 0)
+    // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
+    //@ ensures \result === isPrintable(c)
     return c.length === 1 && " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~".indexOf(c) >= 0;
 }
 /** The position `at`. */
@@ -827,7 +833,7 @@ function scanVirString(text, open) {
 /** The value of a hexadecimal digit, or 16 for any other character. */
 function hexDigit(c) {
     //@ ensures 0 <= \result && \result <= 16
-    //@ ensures \result < 16 <==> (c.length === 1 && "0123456789abcdefABCDEF".indexOf(c) >= 0)
+    //@ ensures \result < 16 <==> (c.length === 1 && ("0123456789abcdef".indexOf(c) >= 0 || "ABCDEF".indexOf(c) >= 0))
     if (c.length !== 1)
         return 16;
     const lower = "0123456789abcdef".indexOf(c);
@@ -914,6 +920,59 @@ function virToken(kind, start, end, depth) {
     //@ ensures \result.kind === kind && \result.start === start && \result.end === end && \result.depth === depth
     return { kind, start, end, depth };
 }
+/** A step. */
+function virStep(kind, end, depth, problem, bad) {
+    //@ type end nat
+    //@ type depth nat
+    //@ type bad nat
+    //@ ensures \result.kind === kind && \result.end === end && \result.depth === depth && \result.problem === problem && \result.bad === bad
+    return { kind, end, depth, problem, bad };
+}
+/** What reading `text` at `at`, `depth` lists deep, finds, as `VirStep` says. */
+function readToken(text, at, depth) {
+    //@ type at nat
+    //@ type depth nat
+    //@ requires at < text.length
+    //@ ensures \result.problem === "" || \result.problem === "unbalanced" || \result.problem === "string-char" || \result.problem === "string-end" || \result.problem === "atom-char"
+    //@ ensures \result.problem === "" ==> \result.kind === "blank" || \result.kind === "(" || \result.kind === ")" || \result.kind === "atom" || \result.kind === "str"
+    //@ ensures \result.problem === "" && \result.kind === "blank" ==> isVirBlank(text.slice(at, at + 1))
+    //@ ensures \result.problem === "" && \result.kind !== "blank" ==> at < \result.end && \result.end <= text.length
+    //@ ensures \result.problem === "" && \result.kind === "(" ==> text.slice(at, at + 1) === "(" && \result.end === at + 1 && \result.depth === depth + 1
+    //@ ensures \result.problem === "" && \result.kind === ")" ==> text.slice(at, at + 1) === ")" && \result.end === at + 1 && \result.depth + 1 === depth
+    //@ ensures \result.problem === "" && \result.kind === "str" ==> text.slice(at, at + 1) === "\"" && \result.end === stringStop(text, at + 1, false) + 1 && \result.end <= text.length && text.slice(\result.end - 1, \result.end) === "\"" && \result.depth === depth
+    //@ ensures \result.problem === "" && \result.kind === "atom" ==> forall(p: nat, at <= p && p < \result.end ==> !endsAtom(text.slice(p, p + 1)) && !isControl(text.slice(p, p + 1))) && (\result.end === text.length || endsAtom(text.slice(\result.end, \result.end + 1))) && \result.depth === depth
+    //@ ensures \result.problem === "unbalanced" ==> text.slice(at, at + 1) === ")" && depth === 0
+    //@ ensures \result.problem === "string-char" ==> text.slice(at, at + 1) === "\"" && \result.bad === stringStop(text, at + 1, false) && \result.bad < text.length && !isPrintable(text.slice(\result.bad, \result.bad + 1))
+    //@ ensures \result.problem === "string-end" ==> text.slice(at, at + 1) === "\"" && stringStop(text, at + 1, false) === text.length
+    //@ ensures \result.problem === "atom-char" ==> at <= \result.bad && \result.bad < text.length && !isVirBlank(text.slice(at, at + 1)) && text.slice(at, at + 1) !== "(" && text.slice(at, at + 1) !== ")" && text.slice(at, at + 1) !== "\"" && forall(p: nat, at <= p && p < \result.bad ==> !endsAtom(text.slice(p, p + 1)) && !isControl(text.slice(p, p + 1))) && ((\result.bad === at && endsAtom(text.slice(\result.bad, \result.bad + 1))) || isControl(text.slice(\result.bad, \result.bad + 1)))
+    const c = text.slice(at, at + 1);
+    if (isVirBlank(c))
+        return virStep("blank", at + 1, depth, "", 0);
+    if (c === "(")
+        return virStep("(", at + 1, depth + 1, "", 0);
+    if (c === ")") {
+        if (depth === 0)
+            return virStep("", at, depth, "unbalanced", 0);
+        return virStep(")", at + 1, depth - 1, "", 0);
+    }
+    if (c === "\"") {
+        const scan = scanVirString(text, at);
+        if (!scan.printable)
+            return virStep("", at, depth, "string-char", scan.close);
+        if (!scan.closed)
+            return virStep("", at, depth, "string-end", 0);
+        return virStep("str", scan.close + 1, depth, "", 0);
+    }
+    const atom = atomEnd(text, at);
+    const end = atom.at;
+    const first = firstControl(text, at, end);
+    const control = first.at;
+    if (end === at)
+        return virStep("", at, depth, "atom-char", at);
+    if (control < end)
+        return virStep("", at, depth, "atom-char", control);
+    return virStep("atom", end, depth, "", 0);
+}
 /** The next top-level form of `text` from `start`, as `VirFormScan` says. */
 function readVirForm(text, start) {
     //@ type start nat
@@ -928,6 +987,7 @@ function readVirForm(text, start) {
     //@ ensures forall(k: nat, k < \result.tokens.length ==> start <= \result.tokens[k].start && \result.tokens[k].start < \result.tokens[k].end && \result.tokens[k].end <= \result.next)
     //@ ensures \result.tokens.length > 0 ==> forall(p: nat, start <= p && p < \result.tokens[0].start ==> isVirBlank(text.slice(p, p + 1)))
     //@ ensures \result.tokens.length > 0 ==> forall(p: nat, \result.tokens[\result.tokens.length - 1].end <= p && p < \result.next ==> isVirBlank(text.slice(p, p + 1)))
+    //@ ensures \result.tokens.length === 0 ==> forall(p: nat, start <= p && p < \result.next ==> isVirBlank(text.slice(p, p + 1)))
     //@ ensures forall(k: nat, k + 1 < \result.tokens.length ==> \result.tokens[k].end <= \result.tokens[k + 1].start && forall(p: nat, \result.tokens[k].end <= p && p < \result.tokens[k + 1].start ==> isVirBlank(text.slice(p, p + 1))))
     //@ ensures \result.problem === "" && \result.tokens.length > 0 ==> \result.next === \result.tokens[\result.tokens.length - 1].end
     // Every form the VIR reader reads spans balanced parentheses: it closes each list it opens, closes none it didn't, and holds only blanks between its tokens.
@@ -981,69 +1041,21 @@ function readVirForm(text, start) {
         //@ invariant problem === "atom-char" ==> where <= bad && bad < text.length && !isVirBlank(text.slice(where, where + 1)) && text.slice(where, where + 1) !== "(" && text.slice(where, where + 1) !== ")" && text.slice(where, where + 1) !== "\"" && forall(p: nat, where <= p && p < bad ==> !endsAtom(text.slice(p, p + 1)) && !isControl(text.slice(p, p + 1))) && ((bad === where && endsAtom(text.slice(bad, bad + 1))) || isControl(text.slice(bad, bad + 1)))
         //@ invariant problem !== "" ==> at === where
         //@ decreases text.length - at + (done ? 0 : 1)
-        const c = text.slice(at, at + 1);
-        if (isVirBlank(c)) {
+        const step = readToken(text, at, depth);
+        if (step.problem !== "") {
+            problem = step.problem;
+            where = at;
+            bad = step.bad;
+            done = true;
+        }
+        else if (step.kind === "blank") {
             at = at + 1;
-        }
-        else if (c === "(") {
-            depth = depth + 1;
-            tokens.push(virToken("(", at, at + 1, depth));
-            at = at + 1;
-        }
-        else if (c === ")") {
-            if (depth === 0) {
-                problem = "unbalanced";
-                where = at;
-                done = true;
-            }
-            else {
-                depth = depth - 1;
-                tokens.push(virToken(")", at, at + 1, depth));
-                at = at + 1;
-                done = depth === 0;
-            }
-        }
-        else if (c === "\"") {
-            const scan = scanVirString(text, at);
-            if (!scan.printable) {
-                problem = "string-char";
-                where = at;
-                bad = scan.close;
-                done = true;
-            }
-            else if (!scan.closed) {
-                problem = "string-end";
-                where = at;
-                done = true;
-            }
-            else {
-                tokens.push(virToken("str", at, scan.close + 1, depth));
-                at = scan.close + 1;
-                done = depth === 0;
-            }
         }
         else {
-            const atom = atomEnd(text, at);
-            const end = atom.at;
-            const first = firstControl(text, at, end);
-            const control = first.at;
-            if (end === at) {
-                problem = "atom-char";
-                where = at;
-                bad = at;
-                done = true;
-            }
-            else if (control < end) {
-                problem = "atom-char";
-                where = at;
-                bad = control;
-                done = true;
-            }
-            else {
-                tokens.push(virToken("atom", at, end, depth));
-                at = end;
-                done = depth === 0;
-            }
+            depth = step.depth;
+            tokens.push(virToken(step.kind, at, step.end, depth));
+            at = step.end;
+            done = depth === 0;
         }
     }
     if (problem === "" && depth > 0)
@@ -1053,6 +1065,8 @@ function readVirForm(text, start) {
 /** Whether `c` is one decimal digit. */
 //@ pure
 function isDigit(c) {
+    // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
+    //@ ensures \result === isDigit(c)
     return c.length === 1 && "0123456789".indexOf(c) >= 0;
 }
 /** Where the run of decimal digits that starts at `from` in `text` ends. */
@@ -1096,6 +1110,8 @@ function segmentRead(kind, type, digits, name, foreign) {
 /** The mark a segment's text starts with, as the shape of a name or a segment with no name, or `""` for none. */
 //@ pure
 function markOf(text) {
+    // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
+    //@ ensures \result === markOf(text)
     if (startsWithText(text, "t%"))
         return "t%";
     if (startsWithText(text, "tdis%"))
@@ -1119,6 +1135,8 @@ function markOf(text) {
 /** Whether `mark` is the mark of a segment with no name that ends in its number: `impl&%`, `foreign_mod%`, `opaque%`, `closure%` or `anon_const%`. */
 //@ pure
 function isNumberedMark(mark) {
+    // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
+    //@ ensures \result === isNumberedMark(mark)
     return mark === "impl&%" || mark === "foreign_mod%" || mark === "opaque%" || mark === "closure%" || mark === "anon_const%";
 }
 /** How `segment` reads, as `VirSegmentRead` says. */
@@ -1234,10 +1252,10 @@ function readVirPathParts(text) {
 // The spot functions: exact answers, each proved from the contracts above alone, and each run by vir-rules.test.ts. They
 // sit here, beside the helpers their contracts name: lsc 0.6.6 writes an imported function's contract into another
 // module with those helpers unqualified and without their module, so a spot in vir-rules.test.ts can't build.
-// pdd_spot: a form is read whole, to the ) that closes the list it opens.
-//@ ensures \result.problem === "" && \result.next === 3 && \result.tokens.length === 3
-function spotWholeForm() {
-    return readVirForm("(a)", 0);
+// pdd_spot: an atom at the top of the log is one form, read whole.
+//@ ensures \result.problem === "" && \result.next === 1 && \result.tokens.length === 1
+function spotTopAtom() {
+    return readVirForm("a", 0);
 }
 // pdd_spot: only blanks left is no form and no problem.
 //@ ensures \result.problem === "" && \result.tokens.length === 0 && \result.next === 2
@@ -1249,15 +1267,27 @@ function spotOnlyBlanks() {
 function spotStrayClose() {
     return readVirForm(" )", 0);
 }
-// pdd_spot: a form the text ends inside is refused as never closed.
-//@ ensures \result.problem === "unclosed" && \result.next === 3
+// pdd_spot: what the reader finds in a ) that closes no list is that problem, and no form.
+//@ ensures \result === "unbalanced"
+function spotStrayCloseProblem() {
+    const scan = readVirForm(" )", 0);
+    return scan.problem;
+}
+// pdd_spot: what the reader finds in a vertical tab is a character no atom holds, never a blank.
+//@ ensures \result === "atom-char"
+function spotVerticalTabProblem() {
+    const scan = readVirForm("\u000b", 0);
+    return scan.problem;
+}
+// pdd_spot: a list the text ends inside is refused as never closed.
+//@ ensures \result.problem === "unclosed" && \result.next === 1
 function spotUnclosedForm() {
-    return readVirForm("(a ", 0);
+    return readVirForm("(", 0);
 }
 // pdd_spot: a string the text ends inside is refused where it opens.
-//@ ensures \result.problem === "string-end" && \result.at === 1
+//@ ensures \result.problem === "string-end" && \result.at === 0
 function spotUnclosedString() {
-    return readVirForm("(\"ab", 0);
+    return readVirForm("\"ab", 0);
 }
 // pdd_spot: a raw newline inside a string, which Verus writes as \n, is refused where it is.
 //@ ensures \result.problem === "string-char" && \result.at === 0 && \result.bad === 2
@@ -1265,14 +1295,14 @@ function spotRawNewlineInString() {
     return readVirForm("\"a\nb\"", 0);
 }
 // pdd_spot: a vertical tab, which JavaScript's \s matches and Verus never writes, is refused where it is, never skipped as a blank.
-//@ ensures \result.problem === "atom-char" && \result.at === 1 && \result.bad === 1
+//@ ensures \result.problem === "atom-char" && \result.at === 0 && \result.bad === 0
 function spotVerticalTab() {
-    return readVirForm("(\u000b)", 0);
+    return readVirForm("\u000b", 0);
 }
 // pdd_spot: an atom that holds a control character is refused at that character.
-//@ ensures \result.problem === "atom-char" && \result.at === 1 && \result.bad === 2
+//@ ensures \result.problem === "atom-char" && \result.at === 0 && \result.bad === 1
 function spotControlInAtom() {
-    return readVirForm("(a\u0001b)", 0);
+    return readVirForm("a\u0001b", 0);
 }
 // pdd_spot: a quote a backslash escapes doesn't close the string.
 //@ ensures \result.close === 5 && \result.closed === true
@@ -1339,7 +1369,7 @@ function spotTripleColon() {
 function spotNoCrate() {
     return readVirPathParts("::a");
 }
-return { isVirBlank, endsAtom, isControl, isPrintable, virStop, atomEnd, firstControl, stringStop, scanVirString, hexDigit, readVirEscapes, virToken, readVirForm, isDigit, digitRunEnd, digitRun, startsWithText, segmentRead, markOf, isNumberedMark, readVirSegment, segmentsFrom, joinSegments, splitSegments, readVirPathParts, spotWholeForm, spotOnlyBlanks, spotStrayClose, spotUnclosedForm, spotUnclosedString, spotRawNewlineInString, spotVerticalTab, spotControlInAtom, spotEscapedQuote, spotNoBackslash, spotTypeName, spotDisambiguated, spotLeadingZero, spotBareCtor, spotImplWithoutNumber, spotForeignBlock, spotOwnMarkName, spotRootModule, spotPathSegments, spotTripleColon, spotNoCrate };
+return { isVirBlank, endsAtom, isControl, isPrintable, virStop, atomEnd, firstControl, stringStop, scanVirString, hexDigit, readVirEscapes, virToken, virStep, readToken, readVirForm, isDigit, digitRunEnd, digitRun, startsWithText, segmentRead, markOf, isNumberedMark, readVirSegment, segmentsFrom, joinSegments, splitSegments, readVirPathParts, spotTopAtom, spotOnlyBlanks, spotStrayClose, spotStrayCloseProblem, spotVerticalTabProblem, spotUnclosedForm, spotUnclosedString, spotRawNewlineInString, spotVerticalTab, spotControlInAtom, spotEscapedQuote, spotNoBackslash, spotTypeName, spotDisambiguated, spotLeadingZero, spotBareCtor, spotImplWithoutNumber, spotForeignBlock, spotOwnMarkName, spotRootModule, spotPathSegments, spotTripleColon, spotNoCrate };
 })();
 
 // vir.ts

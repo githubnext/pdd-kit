@@ -178,4 +178,4 @@ lean_lib VerusResultRules where
 -- src/backends/verus/vir-rules.ts and its tests
 lean_lib VirRules where
   srcDir := "src/backends/verus"
-  roots := #[`«vir-rules.types», `«vir-rules.def», `«vir-rules.test.def»]
+  roots := #[`«vir-rules.types», `«vir-rules.def», `«vir-rules.spec», `«vir-rules.proof», `«vir-rules.test.def»]

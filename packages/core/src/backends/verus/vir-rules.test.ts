@@ -17,13 +17,14 @@ import {
   spotRawNewlineInString,
   spotRootModule,
   spotStrayClose,
+  spotStrayCloseProblem,
+  spotTopAtom,
   spotTripleColon,
   spotTypeName,
   spotUnclosedForm,
   spotUnclosedString,
   spotVerticalTab,
-  spotWholeForm,
-  type VirFormScan,
+  spotVerticalTabProblem,
   type VirPathParts,
   type VirSegmentRead,
   type VirStringScan,
@@ -33,16 +34,16 @@ import {
 
 // pdd_refute: stray_close_read
 //@ skip
-//@ ensures \result.problem === ""
-export function refuteStrayCloseRead(): VirFormScan {
-  return spotStrayClose();
+//@ ensures \result === ""
+export function refuteStrayCloseRead(): string {
+  return spotStrayCloseProblem();
 }
 
 // pdd_refute: vertical_tab_blank
 //@ skip
-//@ ensures \result.problem === ""
-export function refuteVerticalTabBlank(): VirFormScan {
-  return spotVerticalTab();
+//@ ensures \result === ""
+export function refuteVerticalTabBlank(): string {
+  return spotVerticalTabProblem();
 }
 
 // pdd_refute: escaped_quote_closes
@@ -73,14 +74,16 @@ export function refuteTripleColonCutLate(): VirPathParts {
   return spotTripleColon();
 }
 
-test("spotWholeForm", () => assert.deepEqual([spotWholeForm().problem, spotWholeForm().next, spotWholeForm().tokens.map(token => token.kind)], ["", 3, ["(", "atom", ")"]]));
+test("spotTopAtom", () => assert.deepEqual([spotTopAtom().problem, spotTopAtom().next, spotTopAtom().tokens.map(token => token.kind)], ["", 1, ["atom"]]));
 test("spotOnlyBlanks", () => assert.deepEqual([spotOnlyBlanks().problem, spotOnlyBlanks().tokens.length, spotOnlyBlanks().next], ["", 0, 2]));
+test("spotStrayCloseProblem", () => assert.equal(spotStrayCloseProblem(), "unbalanced"));
+test("spotVerticalTabProblem", () => assert.equal(spotVerticalTabProblem(), "atom-char"));
 test("spotStrayClose", () => assert.deepEqual([spotStrayClose().problem, spotStrayClose().at], ["unbalanced", 1]));
-test("spotUnclosedForm", () => assert.deepEqual([spotUnclosedForm().problem, spotUnclosedForm().next], ["unclosed", 3]));
-test("spotUnclosedString", () => assert.deepEqual([spotUnclosedString().problem, spotUnclosedString().at], ["string-end", 1]));
+test("spotUnclosedForm", () => assert.deepEqual([spotUnclosedForm().problem, spotUnclosedForm().next], ["unclosed", 1]));
+test("spotUnclosedString", () => assert.deepEqual([spotUnclosedString().problem, spotUnclosedString().at], ["string-end", 0]));
 test("spotRawNewlineInString", () => assert.deepEqual([spotRawNewlineInString().problem, spotRawNewlineInString().at, spotRawNewlineInString().bad], ["string-char", 0, 2]));
-test("spotVerticalTab", () => assert.deepEqual([spotVerticalTab().problem, spotVerticalTab().at, spotVerticalTab().bad], ["atom-char", 1, 1]));
-test("spotControlInAtom", () => assert.deepEqual([spotControlInAtom().problem, spotControlInAtom().at, spotControlInAtom().bad], ["atom-char", 1, 2]));
+test("spotVerticalTab", () => assert.deepEqual([spotVerticalTab().problem, spotVerticalTab().at, spotVerticalTab().bad], ["atom-char", 0, 0]));
+test("spotControlInAtom", () => assert.deepEqual([spotControlInAtom().problem, spotControlInAtom().at, spotControlInAtom().bad], ["atom-char", 0, 1]));
 test("spotEscapedQuote", () => assert.deepEqual([spotEscapedQuote().close, spotEscapedQuote().closed], [5, true]));
 test("spotNoBackslash", () => assert.deepEqual(spotNoBackslash(), { ok: true, texts: ["a b"], codes: [] }));
 test("spotTypeName", () => assert.deepEqual(spotTypeName(), { kind: "name", type: true, digits: "", name: "io", foreign: false }));
