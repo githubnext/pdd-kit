@@ -107,3 +107,18 @@ test("shortSocketFolder() holds a Unix socket with an 80-byte name, however long
   await new Promise<void>((listening, failed) => server.once("error", failed).listen(join(folder, "s".repeat(80)), listening));
   await new Promise(closed => server.close(closed));
 });
+
+test("preloaded, hermetic.ts fails a test file whose module never ran to its end, as --test-force-exit leaves one with a module-level await after a test, and passes one that registers every test first", () => {
+  const dir = temporary("pdd-kit-force-exit-");
+  // The late file's await never settles: once its first test is done, --test-force-exit ends it there, every time.
+  writeFileSync(join(dir, "late.test.mjs"), 'import { test } from "node:test";\ntest("first", () => {});\nawait new Promise(() => {});\ntest("second", () => {});\n');
+  writeFileSync(join(dir, "early.test.mjs"), 'import { test } from "node:test";\nawait new Promise(resolve => setImmediate(resolve));\ntest("first", () => {});\ntest("second", () => {});\n');
+  // A test runner of its own, not one inside this file's: Node skips a run whose environment says it's inside a test file.
+  const run = (file: string) => spawnSync(process.execPath, ["--import", hermetic, "--test", "--test-force-exit", "--test-reporter=spec", file], { cwd: dir, env: { ...process.env, NODE_TEST_CONTEXT: undefined }, encoding: "utf8" });
+  const late = run("late.test.mjs");
+  assert.notEqual(late.status, 0, late.stdout + late.stderr);
+  assert.match(late.stdout + late.stderr, /late\.test\.mjs ended before the end of its module ran, so the tests after that point never ran/);
+  const early = run("early.test.mjs");
+  assert.equal(early.status, 0, early.stdout + early.stderr);
+  assert.match(early.stdout, /ℹ tests 2\n/);
+});

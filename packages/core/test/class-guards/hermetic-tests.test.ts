@@ -1,6 +1,6 @@
 import { test } from "node:test";
 
-import { Node, SyntaxKind, VariableDeclarationKind, type SourceFile } from "ts-morph";
+import { Node, SyntaxKind, VariableDeclarationKind, type CallExpression, type SourceFile } from "ts-morph";
 
 import { callsTo, guardRule, hit, plantedViolation, testProject, type GuardRule, type Hit } from "./support/guard.ts";
 
@@ -302,8 +302,46 @@ const networkDownloads: GuardRule = {
   }).map(call => hit(call))),
 };
 
+const testModules = new Set(["node:test", "test"]);
+const registrars = new Set(["test", "it", "describe", "suite"]);
+
+/** Whether `call` registers a test or a suite with node:test: test, it, describe or suite, or their .skip, .only or .todo. */
+function registers(call: CallExpression): boolean {
+  const callee = call.getExpression();
+  const name = Node.isPropertyAccessExpression(callee) ? callee.getExpression() : callee;
+  if (!Node.isIdentifier(name)) return false;
+  const declaration = name.getSymbol()?.getDeclarations()[0];
+  if (!declaration || !Node.isImportSpecifier(declaration)) return false;
+  return registrars.has(declaration.getName()) && testModules.has(importedFrom(declaration) ?? "");
+}
+
+/** Whether `node` runs as the module itself loads, inside no function. */
+const atModuleLevel = (node: Node) => !node.getAncestors().some(ancestor => Node.isFunctionLikeDeclaration(ancestor));
+
+/**
+ * HT-6: a module-level await after a test registers, or in a loop that registers one. Under --test-force-exit the runner ends the file's process once the
+ * tests registered so far are done, which can happen while the module still waits: every test after the await is then
+ * never registered and never runs, and the file reports a pass.
+ */
+const awaitAfterTest: GuardRule = {
+  id: "HT-6",
+  why: "a test file registers every test before it awaits at module level, so --test-force-exit can't end it with later tests never run",
+  fix: "read what the module needs synchronously, or await it before the first test registers, or in a before() hook or the test that needs it",
+  find: project => project.getSourceFiles().flatMap(file => {
+    const first = file.getDescendantsOfKind(SyntaxKind.CallExpression).filter(registers).map(call => call.getStart()).sort((a, b) => a - b)[0];
+    if (first === undefined) return [];
+    const awaits = [
+      ...file.getDescendantsOfKind(SyntaxKind.AwaitExpression),
+      ...file.getDescendantsOfKind(SyntaxKind.ForOfStatement).filter(loop => loop.getAwaitKeyword() !== undefined),
+    ];
+    // Around one too: an await in a loop that registers a test runs again after the loop's first test registered.
+    const inLoopThatRegisters = (found: Node) => found.getAncestors().some(loop => Node.isIterationStatement(loop) && loop.getDescendantsOfKind(SyntaxKind.CallExpression).some(registers));
+    return awaits.filter(found => atModuleLevel(found) && (found.getStart() > first || inLoopThatRegisters(found))).map(found => hit(found));
+  }),
+};
+
 const allowlist = new URL("./hermetic-tests.allow.json", import.meta.url);
-for (const rule of [sleepWaits, elapsedAsserted, runnerFolders, unguardedStdin, networkDownloads]) guardRule(rule, allowlist, testProject);
+for (const rule of [sleepWaits, elapsedAsserted, runnerFolders, unguardedStdin, networkDownloads, awaitAfterTest]) guardRule(rule, allowlist, testProject);
 
 test("HT-1 finds a promise a timer settles and timers/promises' setTimeout, and not eventually.ts or a timer that settles nothing", () => {
   plantedViolation(sleepWaits, {
@@ -416,6 +454,31 @@ test("HT-5 finds curl or wget a test starts on a URL outside this machine, and n
       'execFileSync("git", ["clone", "https://github.com/o/r"]);',
       'const stage = { fake: (name: string, script: string) => [name, script] };',
       'stage.fake("curl", "#!/bin/sh\\necho https://pddkit.com/api");',
+    ].join("\n"),
+  }, 3);
+});
+
+test("HT-6 finds a module-level await after a test or suite registers, or in a loop that registers one, and not one before the first, one inside a function, or another module's test", () => {
+  plantedViolation(awaitAfterTest, {
+    "tests/after.test.ts": [
+      'import { describe, test } from "node:test";',
+      'const before = await Promise.resolve(1);',
+      'test("first", () => {});',
+      'const after = await Promise.resolve(2);',
+      'test("second", async () => { await Promise.resolve(3); });',
+      'describe.skip("group", () => {});',
+      'for await (const item of [Promise.resolve(4)]) { void item; }',
+      'async function later() { await Promise.resolve(5); }',
+      'void later;',
+    ].join("\n"),
+    "tests/loop.test.ts": [
+      'import { test as check } from "node:test";',
+      'for (const name of ["a", "b"]) { await Promise.resolve(name); check(name, () => {}); }',
+    ].join("\n"),
+    "tests/own.test.ts": [
+      'const test = (name: string) => name;',
+      'test("not node:test");',
+      'await Promise.resolve(6);',
     ].join("\n"),
   }, 3);
 });

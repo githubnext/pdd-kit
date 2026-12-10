@@ -8,8 +8,10 @@
  * path a tool reports for it must compare as the same, on every machine, not only on a Mac.
  */
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { register } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const windows = process.platform === "win32";
 
@@ -55,6 +57,35 @@ process.on("exit", () => {
     }
   }
 });
+
+/*
+ * A test file's process exits only after the end of its module has run. Under --test-force-exit, which CI passes, the
+ * runner ends a file's process once every test registered so far is done: a module-level await after a test lets that
+ * happen while the module still waits, and every test after the await is never registered and never runs, with the file
+ * reported as passing. Preloaded (--import), this module marks the test file's source where it starts and where it ends,
+ * and a process that ran the start but never reached the end exits 1, saying so. Imported by the test file itself, it
+ * comes too late to mark anything and checks nothing.
+ */
+const testFile = process.argv[1];
+if (testFile !== undefined) {
+  const urls = [...new Set([testFile, (() => { try { return realpathSync(testFile); } catch { return testFile; } })()].map(path => pathToFileURL(path).href))];
+  const started = Symbol.for("pdd-kit.test-file-started");
+  const ended = Symbol.for("pdd-kit.test-file-ended");
+  register(`data:text/javascript,${encodeURIComponent(`
+    const urls = ${JSON.stringify(urls)};
+    export async function load(url, context, next) {
+      const loaded = await next(url, context);
+      if (!urls.includes(url) || loaded.source == null) return loaded;
+      const text = typeof loaded.source === "string" ? loaded.source : new TextDecoder().decode(loaded.source);
+      return { ...loaded, source: "globalThis[Symbol.for('pdd-kit.test-file-started')] = true; " + text + "\\n;globalThis[Symbol.for('pdd-kit.test-file-ended')] = true;\\n" };
+    }`)}`);
+  process.on("exit", () => {
+    const marks = globalThis as Record<symbol, unknown>;
+    if (!marks[started] || marks[ended]) return;
+    process.stderr.write(`${testFile} ended before the end of its module ran, so the tests after that point never ran: a module-level await after a test lets --test-force-exit end the file once the tests before it are done. Register every test before awaiting at module level.\n`);
+    process.exitCode = 1;
+  });
+}
 
 /**
  * A new, empty folder in this process's temporary folder. It stays until the test file's process exits, so a test's
