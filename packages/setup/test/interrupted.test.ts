@@ -28,7 +28,7 @@ const identicalPowerByHand = (w: World) => {
 const ampSettings = (w: World) => join(w.home, ".config", "amp", "settings.json");
 const pldbUrl = "https://pldb.kirancodes.me/mcp";
 const ampStopped = /stopped while it changed Amp's pldb server, so setup can't tell whether this one is PDD Kit's\. If it is, remove it with `amp mcp remove pldb`/;
-const pldbByHand = (w: World, server: Record<string, unknown>) => {
+const pldbByHand = (w: World, server: unknown) => {
   mkdirSync(join(w.home, ".config", "amp"), { recursive: true });
   writeFileSync(ampSettings(w), JSON.stringify({ "amp.mcpServers": { pldb: server } }));
 };
@@ -164,6 +164,20 @@ test("a saved pldb claim is dropped when Amp holds a pldb server with another UR
   assert.equal(record(w).ampPending, undefined);
   assert.equal(record(w).ampPldb, undefined);
 });
+
+for (const command of ["setup", "uninstall"] as const) {
+  test(`${command} drops a saved pldb claim, and keeps the entry, when Amp's pldb entry isn't an object`, { skip }, async () => {
+    const w = world(["amp"]);
+    w.killAfter("before-mcp-add");
+    assert.equal(w.inChild("setup", "--agents", "amp").signal, "SIGKILL");
+    pldbByHand(w, null);
+    const again = command === "setup" ? await w.setup("--agents", "amp") : await w.uninstall(["--yes"]);
+    assert.equal(again.status, 0, again.out);
+    assert.equal(record(w).ampPending, undefined);
+    assert.ok(!w.calls().includes("amp mcp remove pldb"), w.calls().join("\n"));
+    assert.match(readFileSync(ampSettings(w), "utf8"), /"pldb":null/);
+  });
+}
 
 test("an uninstall that can't remove the pdd-kit command says so, and asks to run uninstall again", { skip }, async () => {
   const w = world([]);

@@ -323,16 +323,20 @@ const ampSettings = (machine: Machine) => join(machine.configHome, "amp", "setti
 const pldbUrl = "https://pldb.kirancodes.me/mcp";
 
 /** Whether `server` is exactly the entry `amp mcp add pldb <url>` writes for setup: the URL, and nothing else. */
-const isSetupPldb = (server: { url?: unknown } | undefined) =>
-  server !== undefined && JSON.stringify(Object.keys(server)) === '["url"]' && server.url === pldbUrl;
+const isSetupPldb = (server: unknown) =>
+  typeof server === "object" &&
+  server !== null &&
+  !Array.isArray(server) &&
+  JSON.stringify(Object.keys(server)) === '["url"]' &&
+  (server as { url: unknown }).url === pldbUrl;
 
 /** What setup and uninstall say of a pldb server a run stopped around an Amp command may have left. */
 const ampStopped = "an earlier setup or uninstall stopped while it changed Amp's pldb server, so setup can't tell whether this one is PDD Kit's. If it is, remove it with `amp mcp remove pldb`";
 
 /** Amp's pldb server as its settings hold it, or undefined when it has none. */
-function ampPldb(machine: Machine): { url?: unknown } | undefined {
+function ampPldb(machine: Machine): unknown {
   try {
-    const servers = (JSON.parse(readFileSync(ampSettings(machine), "utf8")) as Record<string, Record<string, { url?: unknown }> | undefined>)["amp.mcpServers"];
+    const servers = (JSON.parse(readFileSync(ampSettings(machine), "utf8")) as Record<string, Record<string, unknown> | undefined>)["amp.mcpServers"];
     return servers?.pldb;
   } catch {
     return undefined;
