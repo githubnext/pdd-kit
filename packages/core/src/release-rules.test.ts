@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  spotBothMarkers,
   spotBuildMetadata,
   spotBytesDiffer,
   spotCopiedModule,
@@ -122,6 +123,13 @@ export function refuteOtherFileShips(): boolean {
   return spotOtherFileShips();
 }
 
+// pdd_refute: markers_repeated_or_reordered
+//@ skip
+//@ ensures \result === false
+export function refuteBothMarkers(): boolean {
+  return spotBothMarkers();
+}
+
 // pdd_refute: marker_missed
 //@ skip
 //@ ensures \result === false
@@ -206,6 +214,7 @@ test("spotGrammarLicenseShips", () => assert.equal(spotGrammarLicenseShips(), tr
 test("spotLicenseFolderLeftOut", () => assert.equal(spotLicenseFolderLeftOut(), false));
 test("spotOtherFileShips", () => assert.equal(spotOtherFileShips(), true));
 test("spotMarkerFound", () => assert.equal(spotMarkerFound(), true));
+test("spotBothMarkers", () => assert.equal(spotBothMarkers(), true));
 test("spotStableTag", () => assert.equal(spotStableTag(), true));
 test("spotPrereleaseTag", () => assert.equal(spotPrereleaseTag(), true));
 test("spotTagWithoutV", () => assert.equal(spotTagWithoutV(), false));

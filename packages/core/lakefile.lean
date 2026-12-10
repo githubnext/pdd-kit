@@ -178,7 +178,7 @@ lean_lib RegistryCheckRules where
 -- src/release-rules.ts and its tests
 lean_lib ReleaseRules where
   srcDir := "src"
-  roots := #[`«release-rules.types», `«release-rules.def», `«release-rules.test.def»]
+  roots := #[`«release-rules.types», `«release-rules.def», `«release-rules.spec», `«release-rules.proof», `«release-rules.test.def»]
 
 -- src/backends/tla/replay-rules.ts and its tests
 lean_lib ReplayRules where

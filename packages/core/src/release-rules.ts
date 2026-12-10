@@ -67,13 +67,14 @@ export function shippedPath(path: string): boolean {
 }
 
 /**
- * The markers a shipped file must not mention that `text`, a text file's bytes one per character, holds: the release
- * test's stand-in for gh and the variable that switches it on, each written in two parts since this file ships too.
+ * The markers a shipped file must not mention that `text`, a text file's bytes one per character, holds, each once and
+ * in this order: the release test's stand-in for gh and the variable that switches it on, each written in two parts
+ * since this file ships too.
  */
 export function mentionedMarkersIn(text: string): string[] {
-  //@ ensures \result.includes("gh-release-" + "shim") === (text.indexOf("gh-release-" + "shim") >= 0)
-  //@ ensures \result.includes("PDD_KIT_RELEASE_" + "TEST") === (text.indexOf("PDD_KIT_RELEASE_" + "TEST") >= 0)
-  //@ ensures forall(k: nat, k < \result.length ==> (\result[k] === "gh-release-" + "shim" || \result[k] === "PDD_KIT_RELEASE_" + "TEST"))
+  //@ ensures \result.length === (text.indexOf("gh-release-" + "shim") >= 0 ? 1 : 0) + (text.indexOf("PDD_KIT_RELEASE_" + "TEST") >= 0 ? 1 : 0)
+  //@ ensures text.indexOf("gh-release-" + "shim") >= 0 ==> \result[0] === "gh-release-" + "shim"
+  //@ ensures text.indexOf("PDD_KIT_RELEASE_" + "TEST") >= 0 ==> \result[\result.length - 1] === "PDD_KIT_RELEASE_" + "TEST"
   const found: string[] = [];
   if (text.indexOf("gh-release-" + "shim") >= 0) found.push("gh-release-" + "shim");
   if (text.indexOf("PDD_KIT_RELEASE_" + "TEST") >= 0) found.push("PDD_KIT_RELEASE_" + "TEST");
@@ -83,6 +84,8 @@ export function mentionedMarkersIn(text: string): string[] {
 /** Whether `name` names a native module the release adds to an archive: packages/natives/pdd-kit-natives.<platform>.node. */
 //@ pure
 export function isNativeModuleName(name: string): boolean {
+  // Note: a call is the rule itself, which the loops' proofs rely on.
+  //@ ensures \result === isNativeModuleName(name)
   return (
     name.length > 38 &&
     name.slice(0, 33) === "packages/natives/pdd-kit-natives." &&
@@ -94,6 +97,8 @@ export function isNativeModuleName(name: string): boolean {
 /** Whether `entry` is a native module: a file under a native module's name. */
 //@ pure
 export function isNativeModule(entry: ArchiveEntry): boolean {
+  // Note: a call is the rule itself, which the loops' proofs rely on.
+  //@ ensures \result === isNativeModule(entry)
   return isNativeModuleName(entry.name) && entry.kind === "file";
 }
 
@@ -117,15 +122,13 @@ function holdsName(entries: ArchiveEntry[], name: string): boolean {
   //@ type k nat
   //@ ensures \result === exists(j: nat, j < entries.length && entries[j].name === name)
   let k = 0;
-  while (k < entries.length) {
+  while (k < entries.length && entries[k]!.name !== name) {
     //@ invariant k <= entries.length
     //@ invariant forall(j: nat, j < k ==> entries[j].name !== name)
     //@ decreases entries.length - k
-    //@ done_with true
-    if (entries[k]!.name === name) return true;
     k = k + 1;
   }
-  return false;
+  return k < entries.length;
 }
 
 /** Whether an entry of `entries` matches `entry` in name, kind and bytes. */
@@ -133,15 +136,13 @@ function holdsEntry(entries: ArchiveEntry[], entry: ArchiveEntry): boolean {
   //@ type k nat
   //@ ensures \result === exists(j: nat, j < entries.length && sameEntry(entries[j], entry))
   let k = 0;
-  while (k < entries.length) {
+  while (k < entries.length && !(entries[k]!.name === entry.name && entries[k]!.kind === entry.kind && entries[k]!.content === entry.content)) {
     //@ invariant k <= entries.length
     //@ invariant forall(j: nat, j < k ==> !sameEntry(entries[j], entry))
     //@ decreases entries.length - k
-    //@ done_with true
-    if (sameEntry(entries[k]!, entry)) return true;
     k = k + 1;
   }
-  return false;
+  return k < entries.length;
 }
 
 /**
@@ -149,6 +150,8 @@ function holdsEntry(entries: ArchiveEntry[], entry: ArchiveEntry): boolean {
  */
 //@ pure
 export function isShippableEntry(entry: ArchiveEntry): boolean {
+  // Note: a call is the rule itself, which the loops' proofs rely on.
+  //@ ensures \result === isShippableEntry(entry)
   return (entry.kind === "file" || entry.kind === "link") && (!isNativeModuleName(entry.name) || entry.kind === "file");
 }
 
@@ -197,16 +200,15 @@ function ownDifferences(entries: ArchiveEntry[], side: number): ArchiveDifferenc
 function holdsModuleNamed(entries: ArchiveEntry[], name: string): boolean {
   //@ type k nat
   //@ ensures \result === exists(j: nat, j < entries.length && isNativeModule(entries[j]) && entries[j].name === name)
+  if (!isNativeModuleName(name)) return false;
   let k = 0;
-  while (k < entries.length) {
+  while (k < entries.length && !(entries[k]!.kind === "file" && entries[k]!.name === name)) {
     //@ invariant k <= entries.length
-    //@ invariant forall(j: nat, j < k ==> !(isNativeModule(entries[j]) && entries[j].name === name))
+    //@ invariant forall(j: nat, j < k ==> !(entries[j].kind === "file" && entries[j].name === name))
     //@ decreases entries.length - k
-    //@ done_with true
-    if (isNativeModule(entries[k]!) && entries[k]!.name === name) return true;
     k = k + 1;
   }
-  return false;
+  return k < entries.length;
 }
 
 /** Each native module of the sibling `a` that the folder `b` holds under the same name. */
@@ -558,12 +560,20 @@ export function spotOtherFileShips(): boolean {
   return shippedPath("packages/core/src/cli.ts");
 }
 
-// pdd_spot: a text that names the stand-in for gh mentions that marker and not the other.
+// pdd_spot: a text that names the stand-in for gh mentions that marker alone.
 //@ ensures \result === true
 export function spotMarkerFound(): boolean {
   let found: string[] = [];
   found = mentionedMarkersIn("run gh-release-" + "shim first");
-  return found.includes("gh-release-" + "shim") && !found.includes("PDD_KIT_RELEASE_" + "TEST");
+  return found.length === 1 && found[0] === "gh-release-" + "shim";
+}
+
+// pdd_spot: a text that names both markers mentions each once, the stand-in for gh first.
+//@ ensures \result === true
+export function spotBothMarkers(): boolean {
+  let found: string[] = [];
+  found = mentionedMarkersIn("PDD_KIT_RELEASE_" + "TEST=1 gh-release-" + "shim PDD_KIT_RELEASE_" + "TEST");
+  return found.length === 2 && found[0] === "gh-release-" + "shim" && found[1] === "PDD_KIT_RELEASE_" + "TEST";
 }
 
 // pdd_spot: a stable release's tag.

@@ -79,9 +79,9 @@ test("a tag that isn't v and the version fails", () => {
 });
 
 test("--set refuses a version the installer wouldn't take as a release", () => {
+  // Which versions are releases is proved: isReleaseVersion in packages/core/src/release-rules.ts, through
+  // isReleaseTag's contract and its spots. This checks that the script refuses one and writes nothing.
   const root = repository(release("0.2.0", "0.2.0"));
-  for (const version of ["0.2", "02.0.0", "0.2.0-rc-1", "0.2.0+build.1", ""]) {
-    assert.equal(run(root, "--set", version).code, 2, version);
-  }
+  assert.equal(run(root, "--set", "0.2").code, 2);
   assert.equal(readFileSync(join(root, "package.json"), "utf8"), release("0.2.0", "0.2.0")["package.json"]);
 });
