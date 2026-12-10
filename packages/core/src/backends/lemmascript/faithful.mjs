@@ -1051,7 +1051,9 @@ const onePlainParameter = (ts, node) => node.parameters.length === 1 && ts.isIde
 /** The member of the global Math that the call `node` calls, as `Math.<name>(…)`; undefined for any other call. */
 function mathCall(context, node) {
   const { ts } = context;
-  if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return undefined;
+  // A plain call only: lsc refuses an optional chain (`Math?.trunc(x)`, `Math.trunc?.(x)`), which the call and property
+  // rules then name.
+  if (!ts.isCallExpression(node) || node.questionDotToken || node.typeArguments || !ts.isPropertyAccessExpression(node.expression) || node.expression.questionDotToken) return undefined;
   const owner = node.expression.expression;
   if (!ts.isIdentifier(owner) || owner.text !== "Math") return undefined;
   // Only the global object's own Math: every declaration of the name is ambient, at the top of a declaration file that is

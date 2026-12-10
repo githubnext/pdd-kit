@@ -392,6 +392,9 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
         // A trunc of a division isn't one: the subset has no `/`, and lsc's Lean divides integers rounding otherwise than JavaScript.
         refuses: [
             [lines("export function f(x: number): number {", "  return Math.trunc(x / 2);", "}"), "BinaryExpression"],
+            // An optional chain anywhere in the call is refused, as lsc refuses it: not the global Math's trunc called plainly.
+            [lines("export function f(x: number): number {", "  return Math?.trunc(x);", "}"), "property"],
+            [lines("export function f(x: number): number {", "  return Math.trunc?.(x);", "}"), "call"],
             // Only the global object's Math: a parameter of that name is some other object, and so is one a module declares,
             // whatever a directive says of the file.
             [lines("export function f(Math: { trunc(x: number): number }, x: number): number {", "  return Math.trunc(x);", "}"), "property"],
