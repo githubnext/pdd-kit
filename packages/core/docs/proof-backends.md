@@ -245,7 +245,8 @@ To run each gate on your machine, use these commands:
 - Several impls at one place use `// TRUSTED(<trait>): <why>`.
 - `assume`, `admit`, and `assume_termination` always fail, in code and in tests. A hand-written `#[automatically_derived]` fails.
 - `pdd_spot` tests must verify, and each `pdd_refute` test must fail alone, in each test target until one rejects it. `mutate` does the same after the check passes for each mutant. A refuted test's name must be a Rust identifier, so `--cfg pdd_refute="<name>"` reads it as written.
-- A refuted test is a `#[test]` function with `#[cfg(pdd_refute = "<name>")]` on it, that predicate alone. Any other spelling, such as `cfg_attr`, `all(…)` or `cfg!`, fails. Verus must reject the test in that target's own results, with an error whose span lies inside the test. An error elsewhere, in another file or in another target does not count. A clean run counts as verified only when that target's VIR log declares the test's own function. The pinned Verus can't write that log for a non-ASCII function name, so such a clean run is NOT REFUTED. Each refuted test needs a name of its own.
+- A refuted test is a `#[test]` function with `#[cfg(pdd_refute = "<name>")]` on it, that predicate alone. Any other spelling, such as `cfg_attr`, `all(…)` or `cfg!`, fails. Verus must reject the test in that target's own results, with an error whose span lies inside the test. An error elsewhere, in another file or in another target does not count. Each refuted test needs a name of its own.
+- A clean run counts as verified only when that target's VIR log declares the test's own function. The pinned Verus cannot write that log for a non-ASCII function name, so such a clean run is NOT REFUTED.
 - Build scripts that detect Verus fail, and so do specs outside the spec module.
 - The gate fails when the Verus on `PATH` is not the pinned release.
 

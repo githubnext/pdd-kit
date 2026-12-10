@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { chmod, cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { existsSync, realpathSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { delimiter, dirname, join, parse, relative, sep } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -1574,11 +1574,32 @@ test("real Verus: a new crate scaffold makes, with its spec module as scaffold w
     assert.equal(account.lines.at(-1), trustJustified, account.lines.join("\n"));
 });
 
+/**
+ * The real Verus at PDD_VERUS_BIN, set up the way the trust account trusts a release: the test session's tools folder
+ * is a fresh one (support/setup.ts), so for this test pdd-kit's tools folder is the one the release was installed in
+ * (`<tools>/verus/<version>/.verus/<bundle>/verus`), cargo's home is the person's, which holds the offline registry, and
+ * the release is first on PATH. Each variable is restored after the test. False, with the test skipped, when the
+ * release isn't one pdd-kit installed, since the account trusts no other.
+ */
+function realVerusTrusted(t: TestContext): boolean {
+    const bin = process.env.PDD_VERUS_BIN!;
+    const tools = dirname(dirname(dirname(dirname(dirname(bin)))));
+    const layout = relative(tools, bin).split(sep);
+    if (layout.length !== 5 || layout[0] !== "verus" || layout[1] !== verusRelease.version || layout[2] !== ".verus") {
+        t.skip(`PDD_VERUS_BIN must be a Verus ${verusRelease.version} pdd-kit installed, at <tools>/verus/${verusRelease.version}/.verus/<bundle>/verus, which the trust account trusts`);
+        return false;
+    }
+    const saved = { PATH: process.env.PATH, PDD_KIT_TOOLS_HOME: process.env.PDD_KIT_TOOLS_HOME, CARGO_HOME: process.env.CARGO_HOME };
+    t.after(() => { for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]; else process.env[name] = value; });
+    process.env.PATH = `${dirname(bin)}${delimiter}${saved.PATH ?? ""}`;
+    process.env.PDD_KIT_TOOLS_HOME = tools;
+    process.env.CARGO_HOME = saved.CARGO_HOME || join(userInfo().homedir, ".cargo");
+    return true;
+}
+
 test("real Verus: a proof-oriented test is a #[test] in the crate's own tests that Verus proves from the contract and cargo test runs, and a refuted one must be rejected when the check turns it on", { skip: realVerus, timeout: 1_800_000 }, async t => {
     await ownTargetDir(t, "verus-spots");
-    const saved = process.env.PATH;
-    process.env.PATH = `${join(process.env.PDD_VERUS_BIN!, "..")}${delimiter}${saved}`;
-    t.after(() => { process.env.PATH = saved; });
+    if (!realVerusTrusted(t)) return;
     const dir = await realProbe(t, "base_probe");
     await writeFile(join(dir, "src", "lib.rs"), [
         "use vstd::prelude::*;", "", "verus! {", "", "/// Adds one when there is room.", "pub fn inc(x: u64) -> (r: u64)", "    requires x < 1000,", "    ensures r == x + 1,", "{", "    x + 1", "}", "", "} // verus!", "",
@@ -1602,9 +1623,7 @@ test("real Verus: a proof-oriented test is a #[test] in the crate's own tests th
 // clean run can't be told to be the test's, so it is NOT REFUTED rather than counted verified.
 test("real Verus: a refuted test whose function has a non-ASCII name is refuted when Verus rejects it, and NOT REFUTED, unjudged, when the contract allows its answer", { skip: realVerus, timeout: 1_800_000 }, async t => {
     await ownTargetDir(t, "verus-unicode-refute");
-    const saved = process.env.PATH;
-    process.env.PATH = `${join(process.env.PDD_VERUS_BIN!, "..")}${delimiter}${saved}`;
-    t.after(() => { process.env.PATH = saved; });
+    if (!realVerusTrusted(t)) return;
     const dir = await realProbe(t, "base_probe");
     await writeFile(join(dir, "src", "lib.rs"), [
         "use vstd::prelude::*;", "", "verus! {", "", "/// Adds one when there is room.", "pub fn inc(x: u64) -> (r: u64)", "    requires x < 1000,", "    ensures r == x + 1,", "{", "    x + 1", "}", "", "} // verus!", "",
