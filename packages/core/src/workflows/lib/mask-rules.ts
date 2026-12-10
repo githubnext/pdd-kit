@@ -365,6 +365,8 @@ export function maskSpans(units: string[], language: string): MaskSpans {
   const hiddenEnds: number[] = [];
   const specStarts: number[] = [];
   const specEnds: number[] = [];
+  // Each offset a callee returns goes through Math.trunc, which lsc reads as the value itself, so every offset an element
+  // read is keyed by is a number by how it is built, as the backend's accessor check asks.
   let at: Offset = 0;
   let specStringEnd = 0 - 1;
   while (at < units.length) {
@@ -399,28 +401,28 @@ export function maskSpans(units: string[], language: string): MaskSpans {
       at = at + 1;
     } else if (specLineAt(units, at, language)) {
       specStarts.push(at);
-      specEnds.push(lineEnd(units, at));
+      specEnds.push(Math.trunc(lineEnd(units, at)));
       hiddenStarts.push(at);
       hiddenEnds.push(at + 3);
       at = at + 3;
     } else if (lineCommentAt(units, at, language)) {
-      const stop = lineEnd(units, at);
+      const stop = Math.trunc(lineEnd(units, at));
       hiddenStarts.push(at);
       hiddenEnds.push(stop);
       at = stop;
     } else if (blockOpenAt(units, at, language)) {
-      const stop = blockEnd(units, at, language);
+      const stop = Math.trunc(blockEnd(units, at, language));
       hiddenStarts.push(at);
       hiddenEnds.push(stop);
       at = stop;
     } else if (tripleAt(units, at, language)) {
-      const stop = tripleEnd(units, at);
+      const stop = Math.trunc(tripleEnd(units, at));
       hiddenStarts.push(at);
       hiddenEnds.push(stop);
       at = stop;
     } else if (quoteAt(units, at, language)) {
-      const scan = quoteEnd(units, at);
-      const stop = scan < units.length ? scan + 1 : units.length;
+      const scan = Math.trunc(quoteEnd(units, at));
+      const stop = Math.trunc(scan < units.length ? scan + 1 : units.length);
       if (unitIs(units, at, "\"") && language === "csharp" && specAttributeBefore(units, at)) {
         specStarts.push(at);
         specEnds.push(stop);
