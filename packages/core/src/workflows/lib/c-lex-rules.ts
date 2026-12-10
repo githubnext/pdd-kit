@@ -1,15 +1,17 @@
-// C's translation phases 2 and 3 as mutants.ts's C lexer reads them: which offsets C reads once each line that ends in
-// a backslash is joined to the next, and how it splits what it reads into white space, comments, literals, names and
-// punctuation. mutants.ts hands in each unit's name-character test and code-point width, read with Unicode's tables;
-// this file only decides, so LemmaScript proves it (c-lex-rules.proof.lean).
+// How the C lexer of mutants.ts, the scanner that finds C's mutation sites and PAL's annotations, reads a C file: which
+// offsets it reads once each line that ends in a backslash is joined to the next, as C's phase 2 does, and how it splits
+// what it reads into white space, comments, literals, names and punctuation. This is that scanner's reading, not C's full
+// grammar: a name is any run of the name characters mutants.ts marks, so a number such as `1.5` is three segments, `r#x`
+// is one name and `u8"s"` splits before its quote. mutants.ts hands in each unit's name-character test and code-point
+// width, read with Unicode's tables; this file only decides, so LemmaScript proves it (c-lex-rules.proof.lean).
 
 /** An offset into the units. */
 //@ type nat
 type Offset = number;
 
 /**
- * C's reading of a spliced text, as segments in order, each from its start to its end with its kind: `space`, `comment`,
- * `literal` (a string or a char), `word` (a name, a keyword or a number) or `punct`.
+ * The C scanner's reading of a spliced text, as segments in order, each from its start to its end with its kind: `space`,
+ * `comment`, `literal` (a string or a char), `word` (a run of name characters: a name, a keyword or a number) or `punct`.
  */
 export interface CSegments {
   starts: number[];
@@ -55,15 +57,15 @@ export function spliceOffsets(units: string[]): number[] {
   const offsets: number[] = [];
   let at: Offset = 0;
   while (at < units.length) {
+    //@ invariant at <= units.length
+    //@ invariant forall(k: nat, k < offsets.length ==> 0 <= offsets[k] && offsets[k] < at && !spliceAt(units, offsets[k]))
+    //@ invariant forall(k: nat, k + 1 < offsets.length ==> offsets[k] < offsets[k + 1])
+    //@ invariant forall(p: nat, p < at && !spliceAt(units, p) ==> exists(k: nat, k < offsets.length && offsets[k] === p))
     //@ decreases units.length - at
-    if (unitIs(units, at, "\\") && unitIs(units, at + 1, "\n")) {
-      at = at + 2;
-    } else if (unitIs(units, at, "\\") && pairAt(units, at + 1, "\r", "\n")) {
-      at = at + 3;
-    } else {
+    if (!spliceAt(units, at)) {
       offsets.push(at);
-      at = at + 1;
     }
+    at = at + 1;
   }
   return offsets;
 }
@@ -99,8 +101,9 @@ function closeRule(units: string[], at: number): number {
 }
 
 /**
- * A rule: where a string or char literal that opens with the quote at `open` ends, read from `scan`: just past its own
- * quote or the newline that ends its line, a backslash taking the unit after it with it, or the end.
+ * A rule: where a string or char literal that opens with the quote at `open` ends, read from `scan`: just past the first
+ * unescaped quote like its own or the first unescaped newline, or the end. A backslash escapes the unit after it, a
+ * newline too, so the literal goes on past an escaped newline that splicing left, as in two backslashes and two newlines.
  */
 //@ pure
 function quoteRule(units: string[], open: number, scan: number): number {
@@ -223,12 +226,12 @@ function nameEnd(units: string[], names: boolean[], wides: boolean[], at: Offset
 }
 
 /**
- * C's reading of `units`, a spliced text as UTF-16 code units, left to right: at each offset, white space, a comment, a
- * literal, a name or punctuation, as {@link kindAt} and {@link endAt} decide, then on from its end. `names` says which
- * offsets start a name character and `wides` which start one of two units.
+ * The C scanner's reading of `units`, a spliced text as UTF-16 code units, left to right: at each offset, white space, a
+ * comment, a literal, a name or punctuation, as {@link kindAt} and {@link endAt} decide, then on from its end. `names` says
+ * which offsets start a name character and `wides` which start one of two units.
  */
 export function cSegments(units: string[], names: boolean[], wides: boolean[]): CSegments {
-  // C's text is read as one run of segments that covers it from start to end, each one what C reads at its start, to its end
+  // The C scanner reads a spliced text as one run of segments from its start to its end, each what kindAt and endAt say it reads at its start
   //@ ensures \result.starts.length === \result.ends.length && \result.starts.length === \result.kinds.length
   //@ ensures units.length === 0 ==> \result.starts.length === 0
   //@ ensures units.length > 0 ==> \result.starts.length > 0 && \result.starts[0] === 0 && \result.ends[\result.ends.length - 1] === units.length
@@ -242,6 +245,13 @@ export function cSegments(units: string[], names: boolean[], wides: boolean[]): 
   // read is keyed by is a number by how it is built, as the backend's accessor check asks.
   let at: Offset = 0;
   while (at < units.length) {
+    //@ invariant at <= units.length
+    //@ invariant starts.length === ends.length && starts.length === kinds.length
+    //@ invariant starts.length === 0 ==> at === 0
+    //@ invariant starts.length > 0 ==> starts[0] === 0 && ends[ends.length - 1] === at
+    //@ invariant forall(k: nat, k + 1 < starts.length ==> ends[k] === starts[k + 1])
+    //@ invariant forall(k: nat, k < starts.length ==> starts[k] < ends[k])
+    //@ invariant forall(k: nat, forall(s: nat, k < starts.length && s === starts[k] ==> s < units.length && kinds[k] === kindAt(units, names, s) && ends[k] === endAt(units, names, wides, s)))
     //@ decreases units.length - at
     let end: Offset = at + 1;
     if (spaceAt(units, at)) {
@@ -340,4 +350,25 @@ export function spotRawNameIsOneWord(): number {
 export function spotArrowIsOneToken(): number {
   const segments = cSegments(["a", "-", ">", "b"], [true, false, false, true], [false, false, false, false]);
   return segments.ends[1]!;
+}
+
+// pdd_spot: `x //y`, a newline, `"s"->z` reads as a word, white space, a comment, white space, a literal, punctuation and a
+// word, starting at units 0, 1, 2, 5, 6, 9 and 11.
+//@ ensures \result === true
+export function spotMixedTextSegments(): boolean {
+  const segments = cSegments(["x", " ", "/", "/", "y", "\n", "\"", "s", "\"", "-", ">", "z"],
+    [true, false, false, false, true, false, false, true, false, false, false, true],
+    [false, false, false, false, false, false, false, false, false, false, false, false]);
+  return segments.kinds.join(" ") === "word space comment space literal punct word" && segments.starts.length === 7
+    && segments.starts[0] === 0 && segments.starts[1] === 1 && segments.starts[2] === 2 && segments.starts[3] === 5
+    && segments.starts[4] === 6 && segments.starts[5] === 9 && segments.starts[6] === 11;
+}
+
+// pdd_spot: the kinds of `x //y`, a newline, `"s"->z`, in order.
+//@ ensures \result === "word space comment space literal punct word"
+export function spotMixedTextKinds(): string {
+  const segments = cSegments(["x", " ", "/", "/", "y", "\n", "\"", "s", "\"", "-", ">", "z"],
+    [true, false, false, false, true, false, false, true, false, false, false, true],
+    [false, false, false, false, false, false, false, false, false, false, false, false]);
+  return segments.kinds.join(" ");
 }

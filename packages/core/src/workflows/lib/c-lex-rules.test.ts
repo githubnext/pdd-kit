@@ -9,6 +9,8 @@ import {
   spotEscapedQuoteStaysInString,
   spotLineCommentEndsBeforeNewline,
   spotLongestPunctuation,
+  spotMixedTextKinds,
+  spotMixedTextSegments,
   spotOpenCharTakesItsNewline,
   spotRawNameIsOneWord,
   spotSpliceLeftOut,
@@ -30,6 +32,8 @@ test("spotLongestPunctuation", () => assert.equal(spotLongestPunctuation(), 4));
 test("spotWideNameCharacterTakesTwoUnits", () => assert.equal(spotWideNameCharacterTakesTwoUnits(), 3));
 test("spotRawNameIsOneWord", () => assert.equal(spotRawNameIsOneWord(), 3));
 test("spotArrowIsOneToken", () => assert.equal(spotArrowIsOneToken(), 3));
+test("spotMixedTextSegments", () => assert.equal(spotMixedTextSegments(), true));
+test("spotMixedTextKinds", () => assert.equal(spotMixedTextKinds(), "word space comment space literal punct word"));
 
 // pdd_refute: splice_read_as_text
 //@ skip
@@ -106,4 +110,18 @@ export function refuteRawNameSplitsAtHash(): number {
 //@ ensures \result === 2
 export function refuteArrowSplitsInTwo(): number {
   return spotArrowIsOneToken();
+}
+
+// pdd_refute: mixed_text_ends_on_punctuation
+//@ skip
+//@ ensures \result === "word space comment space literal punct punct"
+export function refuteMixedTextEndsOnPunctuation(): string {
+  return spotMixedTextKinds();
+}
+
+// pdd_refute: mixed_text_comment_is_punctuation
+//@ skip
+//@ ensures \result === "word space punct space literal punct word"
+export function refuteMixedTextCommentIsPunctuation(): string {
+  return spotMixedTextKinds();
 }

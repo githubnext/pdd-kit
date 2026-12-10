@@ -122,7 +122,7 @@ test("lexC reads C as the lexer it replaced did, on splices, surrogates, names, 
 test("a splice inside a name, a comment's opener or close, or a literal reads as nothing, and is no code", () => {
   const cases = [
     "ab\\\ncd", "/\\\n/ x\ny", "/\\\n* x *\\\n/ y", "\"a\\\nb\" c", "'\\\\\n' d", "x\\\r\ny", "\\\n", "\\\r\n", "\\\\\n", "a\\\r\r\nb",
-    "// a \\\n b\nc", "/* a", "\"a", "'a\nb", "r#if x", "r#1", "𝐱𝐲 z", "a<==>b==>c===d!==e->f=>g::h", "\uD835 x", "x \uDC31",
+    "// a \\\n b\nc", "\"a\\\\\n\nb\" c", "/* a", "\"a", "'a\nb", "r#if x", "r#1", "𝐱𝐲 z", "a<==>b==>c===d!==e->f=>g::h", "\uD835 x", "x \uDC31",
   ];
   for (const text of cases) assert.deepEqual(ours(text), theirs(text), JSON.stringify(text));
 });

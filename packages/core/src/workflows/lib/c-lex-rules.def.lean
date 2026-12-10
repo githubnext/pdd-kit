@@ -29,26 +29,16 @@ method spliceOffsets (units : Array String) returns (res : Array Int)
     let mut offsets : Array Int := #[]
     let mut «at» : Offset := 0
     while «at» < units.size
+      invariant invariant_1: («at» ≤ units.size : Prop)
+      invariant invariant_2: (∀ k : Nat, k < offsets.size → 0 ≤ offsets[k]! ∧ offsets[k]! < «at» ∧ ¬(Pure.spliceAt units offsets[k]!) : Prop)
+      invariant invariant_3: (∀ k : Nat, k + 1 < offsets.size → offsets[k]! < offsets[k + 1]! : Prop)
+      invariant invariant_4: (∀ p : Nat, p < «at» → ¬(Pure.spliceAt units p) → ∃ k : Nat, k < offsets.size ∧ offsets[k]! = p : Prop)
       decreasing units.size - «at»
     do
-      let _t0 ← unitIs units «at» "\\"
-      let mut _branch0 : Bool := _t0
-      if _branch0 then
-        let _t1 ← unitIs units («at» + 1) "\n"
-        _branch0 := _t1
-      if _branch0 then
-        «at» := «at» + 2
-      else
-        let _t2 ← unitIs units «at» "\\"
-        let mut _branch1 : Bool := _t2
-        if _branch1 then
-          let _t3 ← pairAt units («at» + 1) "" "\n"
-          _branch1 := _t3
-        if _branch1 then
-          «at» := «at» + 3
-        else
-          offsets := Array.push offsets «at»
-          «at» := «at» + 1
+      let _t0 ← spliceAt units «at»
+      if !(_t0) then
+        offsets := Array.push offsets «at»
+      «at» := «at» + 1
     return offsets
 
 method spaceAt (units : Array String) («at» : Int) returns (res : Bool)
@@ -160,118 +150,140 @@ method cSegments (units : Array String) (names : Array Bool) (wides : Array Bool
     let mut kinds : Array String := #[]
     let mut «at» : Offset := 0
     while «at» < units.size
+      invariant invariant_1: («at» ≤ units.size : Prop)
+      invariant invariant_2: (starts.size = ends.size : Prop)
+      invariant invariant_3: (starts.size = kinds.size : Prop)
+      invariant invariant_4: (starts.size = 0 → «at» = 0 : Prop)
+      invariant invariant_5: (starts.size > 0 → starts[0]! = 0 ∧ ends[ends.size - 1]! = «at» : Prop)
+      invariant invariant_6: (∀ k : Nat, k + 1 < starts.size → ends[k]! = starts[k + 1]! : Prop)
+      invariant invariant_7: (∀ k : Nat, k < starts.size → starts[k]! < ends[k]! : Prop)
+      invariant invariant_8: (∀ k : Nat, ∀ s : Nat, k < starts.size → s = starts[k]! → s < units.size ∧ kinds[k]! = Pure.kindAt units names s ∧ ends[k]! = Pure.endAt units names wides s : Prop)
       decreasing units.size - «at»
     do
       let mut «end» : Offset := «at» + 1
-      let _t4 ← spaceAt units «at»
-      if _t4 then
+      let _t1 ← spaceAt units «at»
+      if _t1 then
         «end» := «at» + 1
       else
-        let _t5 ← pairAt units «at» "/" "/"
-        if _t5 then
-          let _t6 ← lineEnd units «at»
-          «end» := _t6
+        let _t2 ← pairAt units «at» "/" "/"
+        if _t2 then
+          let _t3 ← lineEnd units «at»
+          «end» := _t3
         else
-          let _t7 ← pairAt units «at» "/" "*"
-          if _t7 then
-            let _t8 ← closeEnd units («at» + 2)
-            «end» := _t8
+          let _t4 ← pairAt units «at» "/" "*"
+          if _t4 then
+            let _t5 ← closeEnd units («at» + 2)
+            «end» := _t5
           else
-            let _t9 ← unitIs units «at» "\""
-            let mut _branch2 : Bool := _t9
-            if !(_branch2) then
-              let _t10 ← unitIs units «at» "'"
-              _branch2 := _t10
-            if _branch2 then
-              let _t11 ← quoteEnd units «at»
-              «end» := _t11
+            let _t6 ← unitIs units «at» "\""
+            let mut _branch0 : Bool := _t6
+            if !(_branch0) then
+              let _t7 ← unitIs units «at» "'"
+              _branch0 := _t7
+            if _branch0 then
+              let _t8 ← quoteEnd units «at»
+              «end» := _t8
             else if names[«at»]! then
-              let _t13 ← pairAt units «at» "r" "#"
-              let _t12 ← nameEnd units names wides (if _t13 && «at» + 2 < units.size && names[«at» + 2]! then «at» + 2 else «at»)
-              «end» := _t12
+              let _t10 ← pairAt units «at» "r" "#"
+              let _t9 ← nameEnd units names wides (if _t10 && «at» + 2 < units.size && names[«at» + 2]! then «at» + 2 else «at»)
+              «end» := _t9
             else
-              let _t14 ← punctLength units «at»
-              «end» := «at» + _t14
+              let _t11 ← punctLength units «at»
+              «end» := «at» + _t11
       starts := Array.push starts «at»
       ends := Array.push ends «end»
-      let _t15 ← kindAt units names «at»
-      kinds := Array.push kinds _t15
+      let _t12 ← kindAt units names «at»
+      kinds := Array.push kinds _t12
       «at» := «end»
     return { starts := starts, ends := ends, kinds := kinds }
 
 method spotSpliceLeftOut  returns (res : Int)
   ensures ensures_1: (res = 3 : Prop)
   do
-    let _t16 ← spliceOffsets #["a", "\\", "\n", "b"]
-    let mut offsets : Array Int := _t16
+    let _t13 ← spliceOffsets #["a", "\\", "\n", "b"]
+    let mut offsets : Array Int := _t13
     return offsets[1]!
 
 method spotCrLfSpliceLeftOut  returns (res : Int)
   ensures ensures_1: (res = 0 : Prop)
   do
-    let _t17 ← spliceOffsets #["\\", "", "\n"]
-    let mut offsets : Array Int := _t17
+    let _t14 ← spliceOffsets #["\\", "", "\n"]
+    let mut offsets : Array Int := _t14
     return offsets.size
 
 method spotBackslashBeforeSpliceKept  returns (res : Int)
   ensures ensures_1: (res = 1 : Prop)
   do
-    let _t18 ← spliceOffsets #["\\", "\\", "\n"]
-    let mut offsets : Array Int := _t18
+    let _t15 ← spliceOffsets #["\\", "\\", "\n"]
+    let mut offsets : Array Int := _t15
     return offsets.size
 
 method spotLineCommentEndsBeforeNewline  returns (res : Int)
   ensures ensures_1: (res = 3 : Prop)
   do
-    let _t19 ← cSegments #["/", "/", "x", "\n", "y"] #[false, false, true, false, true] #[false, false, false, false, false]
-    let segments := _t19
+    let _t16 ← cSegments #["/", "/", "x", "\n", "y"] #[false, false, true, false, true] #[false, false, false, false, false]
+    let segments := _t16
     return segments.ends[0]!
 
 method spotBlockCommentClosesAtFirstClose  returns (res : Int)
   ensures ensures_1: (res = 4 : Prop)
   do
-    let _t20 ← cSegments #["/", "*", "*", "/", "*", "/"] #[false, false, false, false, false, false] #[false, false, false, false, false, false]
-    let segments := _t20
+    let _t17 ← cSegments #["/", "*", "*", "/", "*", "/"] #[false, false, false, false, false, false] #[false, false, false, false, false, false]
+    let segments := _t17
     return segments.ends[0]!
 
 method spotEscapedQuoteStaysInString  returns (res : Int)
   ensures ensures_1: (res = 4 : Prop)
   do
-    let _t21 ← cSegments #["\"", "\\", "\"", "\""] #[false, false, false, false] #[false, false, false, false]
-    let segments := _t21
+    let _t18 ← cSegments #["\"", "\\", "\"", "\""] #[false, false, false, false] #[false, false, false, false]
+    let segments := _t18
     return segments.ends[0]!
 
 method spotOpenCharTakesItsNewline  returns (res : Int)
   ensures ensures_1: (res = 3 : Prop)
   do
-    let _t22 ← cSegments #["'", "a", "\n", "b"] #[false, true, false, true] #[false, false, false, false]
-    let segments := _t22
+    let _t19 ← cSegments #["'", "a", "\n", "b"] #[false, true, false, true] #[false, false, false, false]
+    let segments := _t19
     return segments.ends[0]!
 
 method spotLongestPunctuation  returns (res : Int)
   ensures ensures_1: (res = 4 : Prop)
   do
-    let _t23 ← cSegments #["<", "=", "=", ">", "x"] #[false, false, false, false, true] #[false, false, false, false, false]
-    let segments := _t23
+    let _t20 ← cSegments #["<", "=", "=", ">", "x"] #[false, false, false, false, true] #[false, false, false, false, false]
+    let segments := _t20
     return segments.ends[0]!
 
 method spotWideNameCharacterTakesTwoUnits  returns (res : Int)
   ensures ensures_1: (res = 3 : Prop)
   do
-    let _t24 ← cSegments #["a", "b", "c", " "] #[true, false, true, false] #[true, false, false, false]
-    let segments := _t24
+    let _t21 ← cSegments #["a", "b", "c", " "] #[true, false, true, false] #[true, false, false, false]
+    let segments := _t21
     return segments.ends[0]!
 
 method spotRawNameIsOneWord  returns (res : Int)
   ensures ensures_1: (res = 3 : Prop)
   do
-    let _t25 ← cSegments #["r", "#", "x", " "] #[true, false, true, false] #[false, false, false, false]
-    let segments := _t25
+    let _t22 ← cSegments #["r", "#", "x", " "] #[true, false, true, false] #[false, false, false, false]
+    let segments := _t22
     return segments.ends[0]!
 
 method spotArrowIsOneToken  returns (res : Int)
   ensures ensures_1: (res = 3 : Prop)
   do
-    let _t26 ← cSegments #["a", "-", ">", "b"] #[true, false, false, true] #[false, false, false, false]
-    let segments := _t26
+    let _t23 ← cSegments #["a", "-", ">", "b"] #[true, false, false, true] #[false, false, false, false]
+    let segments := _t23
     return segments.ends[1]!
+
+method spotMixedTextSegments  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    let _t24 ← cSegments #["x", " ", "/", "/", "y", "\n", "\"", "s", "\"", "-", ">", "z"] #[true, false, false, false, true, false, false, true, false, false, false, true] #[false, false, false, false, false, false, false, false, false, false, false, false]
+    let segments := _t24
+    return (String.intercalate " " segments.kinds.toList) = "word space comment space literal punct word" && (segments.starts).size = 7 && segments.starts[0]! = 0 && segments.starts[1]! = 1 && segments.starts[2]! = 2 && segments.starts[3]! = 5 && segments.starts[4]! = 6 && segments.starts[5]! = 9 && segments.starts[6]! = 11
+
+method spotMixedTextKinds  returns (res : String)
+  ensures ensures_1: (res = "word space comment space literal punct word" : Prop)
+  do
+    let _t25 ← cSegments #["x", " ", "/", "/", "y", "\n", "\"", "s", "\"", "-", ">", "z"] #[true, false, false, false, true, false, false, true, false, false, false, true] #[false, false, false, false, false, false, false, false, false, false, false, false]
+    let segments := _t25
+    return (String.intercalate " " segments.kinds.toList)
