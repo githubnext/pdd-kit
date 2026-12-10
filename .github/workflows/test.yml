@@ -25,23 +25,50 @@ permissions:
   attestations: read
 
 jobs:
+  # The test files this run tests, and the runners that share them. A pull request tests the files that import a file
+  # it changes, directly or through other modules, or that name one; a change to the dependencies, TypeScript's
+  # settings, CI, the native module or test support tests every file, and so do pushes to main, the merge queue and the
+  # nightly run. A file no test reaches is still typechecked.
+  plan:
+    name: plan the test runs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      tests: ${{ steps.plan.outputs.tests }}
+      ubuntu: ${{ steps.plan.outputs.ubuntu }}
+      more: ${{ steps.plan.outputs.more }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # A pull request's merge commit and its first parent, main, so the plan can list the files it changes.
+          fetch-depth: 2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          check-latest: true
+
+      - name: Choose the test files and the runners that share them
+        id: plan
+        run: node .github/scripts/test-plan.ts
+
+  # The suite on Linux with Node 24, spread over runners. The required check `test (ubuntu-latest)` is the job below
+  # that passes only when every one of them passes.
   test:
-    name: test (${{ matrix.os }}${{ matrix.node != '24' && ', newest Node' || '' }})
+    name: test (ubuntu-latest, ${{ matrix.shard }}/${{ matrix.shards }})
+    needs: plan
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-latest", "macos-latest", "windows-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
-        node: ["24"]
-        # package.json's engines lets people run any later Node, so the suite runs on the newest release too.
-        include:
-          - os: ubuntu-latest
-            node: current
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 60 || 30 }}
+        include: ${{ fromJSON(needs.plan.outputs.ubuntu) }}
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash
-    steps:
+    steps: &test-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -99,44 +126,145 @@ jobs:
           if [ -x node_modules/.bin/tsc ]; then npm run typecheck; else echo "TypeScript is not installed yet; nothing to typecheck."; fi
 
       - name: Lint shell scripts
-        if: runner.os == 'Linux' && matrix.node == '24'
+        if: runner.os == 'Linux' && matrix.node == '24' && matrix.shard == 1
         run: |
           shopt -s nullglob
           scripts=(scripts/*.sh)
           if [ ${#scripts[@]} -gt 0 ]; then shellcheck "${scripts[@]}"; fi
 
+      # This runner's part of the test files the plan chose, by position in the list.
       - name: Test
-        run: npm test
+        env:
+          TESTS: ${{ needs.plan.outputs.tests }}
+        run: node .github/scripts/test-shard.ts --by-file ${{ matrix.shard }}/${{ matrix.shards }}
 
       # The proof jobs below run this repository's own copy of the trust gate in .github/pdd-kit, which must be the one
       # this checkout's pdd-kit writes.
       - name: Check the committed trust gate
-        if: runner.os == 'Linux' && matrix.node == '24'
+        if: runner.os == 'Linux' && matrix.node == '24' && matrix.shard == 1
         run: |
           node bin/pdd-kit.mjs tool lemmascript trust-gate --check
           node bin/pdd-kit.mjs tool verus trust-gate --check
 
       # The install jobs install the newest release on macOS and Windows.
       - name: Install the newest release with this checkout's installer
-        if: runner.os == 'Linux' && matrix.node == '24'
+        if: runner.os == 'Linux' && matrix.node == '24' && matrix.shard == 1
         env:
           PDD_KIT_RELEASE_TEST: "1"
           GH_TOKEN: ${{ github.token }}
         run: node --test --test-force-exit tests/release-install.test.ts
 
+
+  # The suite with the newest Node and on macOS, and on Windows every night and when run by hand, which a pull request
+  # doesn't until the suite passes there. Each runs the test job's steps.
+  test-more:
+    name: test (${{ matrix.os }}${{ matrix.node != '24' && ', newest Node' || '' }}, ${{ matrix.shard }}/${{ matrix.shards }})
+    needs: plan
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.more) }}
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 60 || 30 }}
+    defaults:
+      run:
+        shell: bash
+    steps: *test-steps
+
+  # The required check: it runs even when a runner fails or is cancelled, since a skipped required check counts as passed.
+  test-result:
+    name: test (ubuntu-latest)
+    needs: [plan, test]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check that the plan and every test runner passed
+        env:
+          PLAN: ${{ needs.plan.result }}
+          RUNNERS: ${{ needs.test.result }}
+        run: |
+          echo "plan: $PLAN; test runners: $RUNNERS"
+          [ "$PLAN" = success ] && [ "$RUNNERS" = success ]
+
+  # Clippy holds the native module to its folder handle. packages/natives/clippy.toml names each std::fs function that
+  # changes a file or folder by its path, following any link on the way. The shipped code changes files only in
+  # src/contained.rs, through a handle; tests may use them. Clippy reads only the code one target compiles, so each
+  # system's code is checked for its own target: Linux and Windows on their runners, macOS on Linux through zig.
+  native-file-changes:
+    name: native file changes (clippy, ${{ matrix.system }})
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: linux, host: ubuntu-latest, target: x86_64-unknown-linux-gnu, clippy: cargo clippy }
+          - { system: windows, host: windows-latest, target: x86_64-pc-windows-msvc, clippy: cargo clippy }
+          - { system: macos, host: ubuntu-latest, target: aarch64-apple-darwin, clippy: cargo-zigbuild clippy }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        id: rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy --no-self-update
+          rustup default stable
+          rustup target add ${{ matrix.target }}
+          echo "version=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
+
+      # zig and cargo-zigbuild from PyPI, pinned as release.yml pins them for its musl builds.
+      - name: Install zig and cargo-zigbuild
+        if: matrix.system == 'macos'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zig"
+          printf '%s\n' \
+            'ziglang==0.15.2 --hash=sha256:806316453d1ede7174ed3fefb8e5348154629089c3bb5fe812dfd0e172fac130' \
+            'cargo-zigbuild==0.23.4 --hash=sha256:0a149a2a07b9513d422efa9cc23e1add9741f08abe86845fa418eaeb4cca7931' \
+            > "$RUNNER_TEMP/zig-requirements.txt"
+          "$RUNNER_TEMP/zig/bin/pip" install --quiet --require-hashes --no-deps --only-binary :all: -r "$RUNNER_TEMP/zig-requirements.txt"
+          echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
+
+      - name: Cache cargo registry and build output
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            packages/natives/target
+          key: ${{ runner.os }}-cargo-clippy-${{ matrix.target }}-${{ steps.rust.outputs.version }}-${{ hashFiles('packages/natives/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-clippy-${{ matrix.target }}-${{ steps.rust.outputs.version }}-
+
+      - name: No file changes by path outside the contained module
+        working-directory: packages/natives
+        run: ${{ matrix.clippy }} --locked --workspace --target ${{ matrix.target }} -- -A clippy::all -D clippy::disallowed_methods
+
   # The installers on the other platforms: install.ps1 and install.cmd on Windows, install.sh under macOS's bash 3.2.
-  # On Windows also the plugins' launcher and the .cmd scripts that start it.
+  # On Windows also the plugins' launcher and the .cmd scripts that start it. Windows' installer tests take minutes
+  # each, so six runners share them by test, and a seventh installs the newest release and tests the Atomic and Pi
+  # packages. The required check `install (windows-latest)` is the job below that passes only when all of them pass.
   install:
-    name: install (${{ matrix.os }})
+    name: install (${{ matrix.os }}${{ matrix.part && format(', {0}', matrix.part) || '' }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: windows-latest
-            tests: tests/install-windows.test.ts packages/setup/test/setup-windows.test.ts tests/plugins.test.ts
-          - os: macos-latest
-            tests: tests/install.test.ts
+          - { os: windows-latest, part: 1/6, tests: &windows-tests tests/install-windows.test.ts packages/setup/test/setup-windows.test.ts tests/plugins.test.ts }
+          - { os: windows-latest, part: 2/6, tests: *windows-tests }
+          - { os: windows-latest, part: 3/6, tests: *windows-tests }
+          - { os: windows-latest, part: 4/6, tests: *windows-tests }
+          - { os: windows-latest, part: 5/6, tests: *windows-tests }
+          - { os: windows-latest, part: 6/6, tests: *windows-tests }
+          - { os: windows-latest, part: newest release, release: true }
+          - { os: macos-latest, tests: tests/install.test.ts, release: true }
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -163,10 +291,14 @@ jobs:
             if (order < 0) { console.error(`Node.js ${process.versions.node} is below engines.node ${floor}`); process.exit(1); }
             console.log(`Node.js ${process.versions.node} meets engines.node ${floor}`);'
 
+      # A runner's part of the installer tests, by top-level test; the last part also runs any test the others weren't
+      # given, so none is left out.
       - name: Test the installers
-        run: node --test --test-force-exit ${{ matrix.tests }}
+        if: matrix.tests
+        run: node .github/scripts/test-shard.ts --by-name ${{ contains(matrix.part, '/') && matrix.part || '1/1' }} ${{ matrix.tests }}
 
       - name: Install the newest release with this checkout's installer
+        if: matrix.release
         env:
           PDD_KIT_RELEASE_TEST: "1"
           GH_TOKEN: ${{ github.token }}
@@ -176,11 +308,27 @@ jobs:
       # Windows can name it in 8.3 form. This job doesn't build the native module, so their ast_grep test is left out
       # here; the test job builds it and runs that test on Linux.
       - name: Test the Atomic and Pi packages
+        if: matrix.release
         shell: bash
         run: |
           npm ci --no-audit --no-fund
           node --test --test-force-exit --test-skip-pattern="^ast_grep finds" \
             apps/atomic-extension/test/extension.test.ts apps/pi-extension/test/extension.test.ts
+
+  # The required check: it runs even when a runner fails or is cancelled, since a skipped required check counts as passed.
+  install-windows:
+    name: install (windows-latest)
+    needs: install
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check that every install runner passed
+        env:
+          RUNNERS: ${{ needs.install.result }}
+        run: |
+          echo "install runners: $RUNNERS"
+          [ "$RUNNERS" = success ]
 
   # PDD Kit's proofs of itself: the LemmaScript proofs of core's and setup's rules, the Verus proofs of the natives
   # kernel, and the TLA+ model of pdd-kit mcp's roots exchange. Each job runs pdd-kit's own CI steps for its backend, as
@@ -366,7 +514,7 @@ jobs:
 
       - name: 'Install the pinned lemmascript npm package'
         run: |
-          npm install --global lemmascript@0.6.6
+          npm install --global lemmascript@0.6.19
 
       - name: 'Install the pinned elan'
         run: |
@@ -475,10 +623,10 @@ jobs:
           lemmascript_cloned=
           [ -d .pdd-kit/vendor/LemmaScript/.git ] || { git -c submodule.recurse=false clone --quiet --no-checkout https://github.com/midspiral/LemmaScript .pdd-kit/vendor/LemmaScript; lemmascript_cloned=1; }
           no_filters .pdd-kit/vendor/LemmaScript
-          no_gitlinks .pdd-kit/vendor/LemmaScript 736fb7ce5ef89555b566bdbcca0c8fe057fbb205
+          no_gitlinks .pdd-kit/vendor/LemmaScript b360450d23a5b82be14dd40a7e6d861cc537b5b0
           lakefile_work="$(mktemp -d .pdd-kit/vendor/LemmaScript/.pdd-kit-lakefile.XXXXXX)"
           if [ -n "$lemmascript_cloned" ]; then
-            git -c submodule.recurse=false -C .pdd-kit/vendor/LemmaScript --git-dir=.git --work-tree=. checkout --quiet 736fb7ce5ef89555b566bdbcca0c8fe057fbb205
+            git -c submodule.recurse=false -C .pdd-kit/vendor/LemmaScript --git-dir=.git --work-tree=. checkout --quiet b360450d23a5b82be14dd40a7e6d861cc537b5b0
           else
             listing="$(git -c submodule.recurse=false -C .pdd-kit/vendor/LemmaScript --git-dir=.git --work-tree=. ls-files -v)" || { printf '\''%s\n'\'' '\''git couldn'\''\'\'''\''t read the state of .pdd-kit/vendor/LemmaScript, so nothing was checked out: check it with git -C .pdd-kit/vendor/LemmaScript status, or remove it so setup clones it again.'\'' >&2; exit 1; }
             flagged="$(printf '\''%s\n'\'' "$listing" | grep -v '\''^H '\'' | grep -v '\''^$'\'' || :)"
@@ -503,7 +651,7 @@ jobs:
             else { printf '\''%s\n'\'' '\''.pdd-kit/vendor/LemmaScript/lakefile.lean holds changes PDD Kit didn'\''\'\'''\''t make, so nothing was checked out: undo them, or remove the checkout so setup clones it again.'\'' >&2; exit 1; }
             fi
             head="$(git -c submodule.recurse=false -C .pdd-kit/vendor/LemmaScript --git-dir=.git --work-tree=. rev-parse --verify '\''HEAD^{commit}'\'')" || { printf '\''%s\n'\'' '\''git couldn'\''\'\'''\''t read the state of .pdd-kit/vendor/LemmaScript, so nothing was checked out: check it with git -C .pdd-kit/vendor/LemmaScript status, or remove it so setup clones it again.'\'' >&2; exit 1; }
-            [ "$head" = 736fb7ce5ef89555b566bdbcca0c8fe057fbb205 ] || git -c submodule.recurse=false -C .pdd-kit/vendor/LemmaScript --git-dir=.git --work-tree=. checkout --quiet 736fb7ce5ef89555b566bdbcca0c8fe057fbb205
+            [ "$head" = b360450d23a5b82be14dd40a7e6d861cc537b5b0 ] || git -c submodule.recurse=false -C .pdd-kit/vendor/LemmaScript --git-dir=.git --work-tree=. checkout --quiet b360450d23a5b82be14dd40a7e6d861cc537b5b0
           fi
           awk '\''{ name = $2; sub(/\r$/, "", name) }
           $1 ~ /^@\[/ { held = held $0 "\n"; next }
@@ -511,7 +659,7 @@ jobs:
           dropping && /^[^ \t\r]/ { dropping = 0 }
           dropping { next }
           { printf "%s", held; held = ""; print }'\'' .pdd-kit/vendor/LemmaScript/lakefile.lean > "$lakefile_work/lakefile.lean"
-          awk '\''$1 == "lean_lib" { n++; name = $2; sub(/\r$/, "", name); if (name != "LemmaScript") other = 1 } END { exit !(n == 1 && !other) }'\'' "$lakefile_work/lakefile.lean" || { printf '\''%s\n'\'' '\''LemmaScript'\''\'\'''\''s lakefile at 736fb7ce5ef89555b566bdbcca0c8fe057fbb205 doesn'\''\'\'''\''t declare its core library alone once its other libraries are left out, so a unit could share a module name with them: the lakefile was left as it was. Check .pdd-kit/vendor/LemmaScript/lakefile.lean against that commit.'\'' >&2; exit 1; }
+          awk '\''$1 == "lean_lib" { n++; name = $2; sub(/\r$/, "", name); if (name != "LemmaScript") other = 1 } END { exit !(n == 1 && !other) }'\'' "$lakefile_work/lakefile.lean" || { printf '\''%s\n'\'' '\''LemmaScript'\''\'\'''\''s lakefile at b360450d23a5b82be14dd40a7e6d861cc537b5b0 doesn'\''\'\'''\''t declare its core library alone once its other libraries are left out, so a unit could share a module name with them: the lakefile was left as it was. Check .pdd-kit/vendor/LemmaScript/lakefile.lean against that commit.'\'' >&2; exit 1; }
           mv "$lakefile_work/lakefile.lean" .pdd-kit/vendor/LemmaScript/lakefile.lean
           rm -rf "$lakefile_work"
           lakefile_work=
@@ -827,8 +975,9 @@ jobs:
           sh -c 'set -u
           jar="${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/tla2tools/1.7.4/tla2tools.jar"
           [ -f "$jar" ] || { echo "No tla2tools.jar 1.7.4 at $jar: run the TLA+ backend'\''s install command first." >&2; exit 1; }
-          meta=$(mktemp -d)
-          trap '\''rm -rf "$meta"'\'' EXIT
+          made=$(mktemp -d "${TMPDIR:-/tmp}/pdd-kit-tlc.XXXXXX") || { echo "No scratch folder could be made for TLC, so it didn'\''t run." >&2; exit 1; }
+          trap '\''rm -rf "$made"'\'' EXIT
+          meta=$(CDPATH= cd -P -- "$made" && pwd -P) && [ -d "$meta" ] || { echo "No scratch folder could be made for TLC, so it didn'\''t run." >&2; exit 1; }
           status=0
           unread=0
           runs=0
@@ -839,7 +988,8 @@ jobs:
             runs=$((runs + 1))
             out="$meta/out-$runs"
             echo "== TLC on $spec with $cfg"
-            (cd "$(dirname "$cfg")" && java -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers auto -cleanup -metadir "$meta/states-$runs" -config "$(basename "$cfg")" "$(basename "$spec")") > "$out" 2>&1
+            mkdir "$meta/tmp-$runs" || { echo "TLC'\''s temporary folder $meta/tmp-$runs couldn'\''t be made, so TLC didn'\''t run." >&2; exit 1; }
+            (cd "$(dirname "$cfg")" && java -XX:+UseParallelGC -Djava.io.tmpdir="$meta/tmp-$runs" -cp "$jar" tlc2.TLC -workers auto -cleanup -metadir "$meta/states-$runs" -config "$(basename "$cfg")" "$(basename "$spec")") > "$out" 2>&1
             code=$?
             cat "$out"
             if [ "$code" -eq 150 ] || [ "$code" -eq 151 ]; then unread=1; continue; fi

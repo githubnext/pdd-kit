@@ -52,6 +52,14 @@ test("a program pdd-kit starts gets an environment that keeps Windows' search ou
   assert.deepEqual(childEnv({ Path: "C:\\bin;tools;.;;\\rooted;D:relative;\\\\server\\share\\bin;\"E:\\a;b\"", Other: "kept" }, "win32"), { Path: "C:\\bin;\\\\server\\share\\bin;\"E:\\a;b\"", Other: "kept", NoDefaultCurrentDirectoryInExePath: "1" }, "on Windows only PATH's drive and share folders reach the child, by PATH's own name, a folder with ; still quoted");
   const both = childEnv({ ...{ Path: "C:\\old;tools" }, PATH: "C:\\new;.", Other: "kept" }, "win32");
   assert.deepEqual(both, { PATH: "C:\\new", Other: "kept", NoDefaultCurrentDirectoryInExePath: "1" }, "one PATH, the spelling Node hands a child (the first in sort order), with only its drive and share folders");
+  // An empty or missing PATH names the folder a shell such as Git for Windows' sh runs in, so it is never handed on.
+  assert.deepEqual(childEnv({ Path: "tools;.;", SystemRoot: "D:\\Win" }, "win32"), { Path: "D:\\Win\\System32", SystemRoot: "D:\\Win", NoDefaultCurrentDirectoryInExePath: "1" }, "no drive or share folder: Windows' own");
+  assert.deepEqual(childEnv({ Other: "kept", systemroot: "Windows" }, "win32"), { Other: "kept", systemroot: "Windows", Path: "C:\\Windows\\System32", NoDefaultCurrentDirectoryInExePath: "1" }, "no PATH, and a SystemRoot that names no drive: C:\\Windows's");
+  for (const SystemRoot of ["D:\\a;tools", "D:\\\"a;b\""]) {
+    const child = childEnv({ Path: ".", SystemRoot }, "win32");
+    assert.deepEqual(absolutePathFolders(child, "win32"), ["C:\\Windows\\System32"], `SystemRoot ${SystemRoot}: PATH reads as one drive folder`);
+    assert.equal(child.Path, "C:\\Windows\\System32");
+  }
 });
 
 test("on Windows, once the pdd-kit command has set its environment, a program it starts by a bare name never comes from the folder it runs in", { skip: searchesFolderFirst }, async () => {
@@ -70,6 +78,26 @@ test("on Windows, once the pdd-kit command has set its environment, a program it
     assert.equal(unset.stdout.trim(), "planted", `without it, Windows looks in the folder first (that is what this guards against): ${unset.stderr}`);
     const set = run(true);
     assert.equal(set.stdout.trim(), "from-path", set.stderr);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+const windowsOnly = process.platform === "win32" ? false : "Windows finds a program by its name with .exe, and looks in the folder a command runs in first";
+
+test("on Windows, a program comes only from PATH's drive or share folders: never the folder the command runs in, a relative or drive-relative entry, a file without .exe, or a folder of its name", { skip: windowsOnly }, async () => {
+  const root = await mkdtemp(join(tmpdir(), "pdd-kit-path-program-"));
+  try {
+    for (const folder of ["rel", "plain", join("folder", "tool.exe"), "runs", "later"]) await mkdir(join(root, folder), { recursive: true });
+    for (const path of ["tool.exe", join("rel", "tool.exe"), join("runs", "tool.exe"), join("later", "tool.exe")]) await writeFile(join(root, path), "");
+    await writeFile(join(root, "plain", "tool"), "");
+    const driveRelative = root.slice(2);
+    const Path = ["", ".", "rel", join(driveRelative, "rel"), join(root, "plain"), join(root, "folder"), join(root, "runs"), join(root, "later")].join(";");
+    const before = process.cwd();
+    process.chdir(root);
+    try {
+      assert.equal(programOnPath("tool", { Path }), join(root, "runs", "tool.exe"));
+      assert.equal(programOnPath("tool", { PATH: `.;rel;${join(driveRelative, "rel")};` }), undefined, "the folder the command runs in, and folders named from it, are never searched");
+      assert.equal(programOnPath("tool", {}), undefined);
+    } finally { process.chdir(before); }
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

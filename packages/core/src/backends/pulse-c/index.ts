@@ -261,7 +261,9 @@ function palAndFStar(unit: Pick<Unit, "files" | "spots">, strict: boolean): Comm
         ? fstarEachModule(fstarFlagsIn(`"${out}"`), indent, `"${out}"`)
         : [`${indent}for f in "${out}"/*.fsti "${out}"/*.fst; do [ -e "$f" ] || continue; fstar.exe ${fstarFlagsIn(`"${out}"`)} --report_assumes warn "$f"; done`];
     // A diagnostic is PAL refusing to translate what it was given, so no contract was checked: exit 125, as a check that
-    // can't test what it was given does (mutate counts such a mutant unviable, never killed).
+    // can't test what it was given does (mutate counts such a mutant unviable, never killed). PAL exits 0 on every
+    // refusal it reports, so its own failure (1 to 125, as a panic's 101) is a crash on the files: 125 too (after each
+    // PAL run below). 126 and 127, a PAL that can't run, and a signal pass through.
     const diagnostics = (out: string) => `  [ "$(cat "${out}/diagnostics.json")" = "{}" ] || { cat "${out}/diagnostics.json"; exit 125; }`;
     return {
         argv: ["sh", "-c", [
@@ -298,7 +300,9 @@ function palAndFStar(unit: Pick<Unit, "files" | "spots">, strict: boolean): Comm
             ': > "$lists/trust"',
             'if [ -s "$lists/sources" ]; then',
             ...palArguments('"$lists/sources"').map(line => `  ${line}`),
-            '  run_with "$lists/sources" "$d/target/debug/pal" -I "$d/test" "$@" --outdir "$w/out"',
+            "  s=0",
+            '  run_with "$lists/sources" "$d/target/debug/pal" -I "$d/test" "$@" --outdir "$w/out" || s=$?',
+            '  if [ "$s" -ne 0 ]; then if [ "$s" -lt 126 ]; then exit 125; fi; exit "$s"; fi',
             diagnostics("$w/out"),
             ...fstarIn("$w/out", "  "),
             ...strict ? [...trustGateInputs('"$lists/sources"', "  "), `  { printf '%s\\n' --run "$w/out"; cat "$lists/sources" "$lists/spec-gate"; } >> "$lists/trust"`] : [],
@@ -310,7 +314,9 @@ function palAndFStar(unit: Pick<Unit, "files" | "spots">, strict: boolean): Comm
             '  i=$((i + 1)); o="$w/spot$i"',
             `  printf '%s\\n' "$c" > "$lists/spot"`,
             ...palArguments('"$lists/spot"', "true").map(line => `  ${line}`),
-            '  "$d/target/debug/pal" -I "$d/test" "$@" --outdir "$o" "$c"',
+            "  s=0",
+            '  "$d/target/debug/pal" -I "$d/test" "$@" --outdir "$o" "$c" || s=$?',
+            '  if [ "$s" -ne 0 ]; then if [ "$s" -lt 126 ]; then exit 125; fi; exit "$s"; fi',
             diagnostics("$o"),
             ...fstarIn("$o", "  "),
             ...strict ? [...trustGateInputs('"$lists/spot"', "  ", "$o"), `  { printf '%s\\n' --run "$o" "$c"; cat "$lists/spec-gate"; } >> "$lists/trust"`] : [],
@@ -499,7 +505,7 @@ export const pulseC = {
         files: [{
             path: `${trustGateFolder}/${trustGateFile}`,
             write: { argv: ["pdd-kit", "tool", "pulse-c", "trust-gate"] },
-            describe: "the trust gate `pdd-kit tool pulse-c trust` runs, as one script that runs with Node.js 18 or later: over what PAL and F* wrote for every C file, reading only PAL's and F*'s output, it exits 1 on an escape F* reports beyond PAL's three target facts, on any assume or admit in the generated F* beyond what PAL itself writes, on `_pal_admit` in the C PAL's preprocessor prints, on a repository file the build's preprocessor prints otherwise, on a line directive in one or a C standard the build reads that PAL doesn't, on a proved function with external linkage the build's objects don't show is the one strong definition, and unless each outside function PAL assumes (but one another file's run proves with the same contract, which the build's objects show is the one definition the link binds), each `_include_pulse` module and each `_inline_pulse` in PAL's IR carries its own `// TRUSTED: <why>` comment where PAL places it, with no TRUSTED comment elsewhere. Write it again whenever pdd-kit changes",
+            describe: "the trust gate `pdd-kit tool pulse-c trust` runs, as one script that runs with Node.js 18 or later: over what PAL and F* wrote for every C file, reading only PAL's and F*'s output, it exits 1 on an escape F* reports beyond PAL's three target facts, on any assume or admit in the generated F* beyond what PAL itself writes, on `_pal_admit` in the C PAL's preprocessor prints, on a repository file the build's preprocessor prints otherwise, on a line directive in one or a C standard the build reads that PAL doesn't, on a proved function with external linkage the build's objects don't show is the one strong definition, on a C file whose compilation database command names it any other way than as the absolute path PAL is given, of which PAL keeps nothing, and unless each outside function PAL assumes (but one another file's run proves with the same contract, which the build's objects show is the one definition the link binds), each `_include_pulse` module and each `_inline_pulse` in PAL's IR carries its own `// TRUSTED: <why>` comment where PAL places it, with no TRUSTED comment elsewhere. Write it again whenever pdd-kit changes",
         }],
         steps: [{
             name: `Check each library's copy of pal.h is the pinned PAL's, then translate every C file that includes pal.h, directly or through a header, with PAL, its library's pal_specs.h preincluded, check each module with F*, and run the committed ${trustGateFolder}/${trustGateFile} over all of it`,
