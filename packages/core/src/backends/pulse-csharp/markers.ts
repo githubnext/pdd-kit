@@ -55,7 +55,7 @@ export const lemmaConditionalAwk = [
  */
 export function csharpMarkers(source: string): SourceMarker[] {
   const found: SourceMarker[] = [];
-  const stripped = withoutCComments(source).split("\n");
+  const stripped = withoutCComments(source, "csharp").split("\n");
   const original = source.split("\n");
   for (const [index, line] of stripped.entries()) {
     const note = (marker: string) => found.push({ line: index + 1, marker, text: (original[index] ?? "").trim().slice(0, 160) });

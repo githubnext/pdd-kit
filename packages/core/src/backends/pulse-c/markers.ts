@@ -13,7 +13,7 @@ const palMacros = ["_requires", "_ensures", "_invariant", "_ghost_stmt", "_pal_a
  */
 export function cMarkers(source: string): SourceMarker[] {
   const found: SourceMarker[] = [];
-  const stripped = withoutCComments(source).split("\n");
+  const stripped = withoutCComments(source, "c").split("\n");
   const original = source.split("\n");
   for (const [index, line] of stripped.entries()) {
     const note = (marker: string) => found.push({ line: index + 1, marker, text: (original[index] ?? "").trim().slice(0, 160) });

@@ -3,6 +3,7 @@
  * SPOT template, and the readers of F*'s output (`report.ts`). It
  * exports no backend: each Pulse backend pins its own F*.
  */
+import { maskSource } from "../trust-kit/sites.ts";
 import type { Unit } from "../types.ts";
 
 export { describeFStarOutput, escapeNames, escapeReport, fstarEnvironmentNotes, readFStarMessages, scanFStarSource, solverOverrides, tacticAdmit, type FStarMessage } from "./report.ts";
@@ -31,26 +32,13 @@ export const pulseSpotTemplate = (unit: Unit) => [
     "}",
 ].join("\n");
 
-/** `text` without its C-family comments, `/* … *\/` and `//` to the end of the line; string and character literals keep every character. */
-export function withoutCComments(text: string): string {
-    let out = "";
-    for (let index = 0; index < text.length; index++) {
-        const character = text[index]!;
-        const next = text[index + 1];
-        if (character === "\"" || character === "'") {
-            let end = index + 1;
-            while (end < text.length && text[end] !== character) end += text[end] === "\\" ? 2 : 1;
-            out += text.slice(index, end + 1);
-            index = end;
-        } else if (character === "/" && next === "*") {
-            const end = text.indexOf("*/", index + 2);
-            index = end === -1 ? text.length : end + 1;
-            out += " ";
-        } else if (character === "/" && next === "/") {
-            const end = text.indexOf("\n", index);
-            index = end === -1 ? text.length : end - 1;
-        } else out += character;
-    }
-    return out;
+/**
+ * `text` with its comments blanked to spaces, every newline and every other character where it was, as the trust gates
+ * read `language` (`maskSource`). A C source is read as every C dialect gcc and clang lex, and a character counts as
+ * comment only where all of them read it so; a C# source is read with its verbatim, interpolated and raw strings. So a
+ * literal never hides code from a scan, a quote never runs past its line, and each line keeps its number.
+ */
+export function withoutCComments(text: string, language: "c" | "csharp"): string {
+    return maskSource(text, language).uncommented;
 }
 
