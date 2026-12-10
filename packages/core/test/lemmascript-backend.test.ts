@@ -1520,6 +1520,11 @@ test("a unit's Lean files are named as lsc names them, after the first //@ lean-
         await mkdir(join(dir, "src", "x"));
         await writeFile(join(dir, "src", "[x]", "a.ts"), "export const a = 1;\n");
         await writeFile(join(dir, "src", "x", "b.ts"), "//@ lean-module a\n");
+        // A tracked source whose name holds a line break can't be read one path a line: the folder can't be listed whole.
+        await mkdir(join(dir, "src", "nl"));
+        await writeFile(join(dir, "src", "nl", "a\nb.ts"), "export const a = 1;\n");
+        const fails = (call: string, why: RegExp, message: string) => assert.throws(() => execFileSync("sh", ["-c", [...leanBaseFunctions, "set -e", `f="$(${call})"`, "echo reached"].join("\n")], { cwd: dir, encoding: "utf8", stdio: "pipe" }), (error: { status: number; stdout: string; stderr: string }) => error.status !== 0 && error.stdout === "" && why.test(error.stderr), message);
+        fails("lean_unit src/plain.def.lean", /git ls-files failed in src/, "outside a git repository the sources can't be listed: a failure, not no unit");
         // lean_unit reads the sources git tracks: an untracked stand-in named like plain.ts would otherwise make it ambiguous.
         execFileSync("git", ["init", "-q"], { cwd: dir });
         execFileSync("git", ["add", "-A"], { cwd: dir });
@@ -1533,7 +1538,8 @@ test("a unit's Lean files are named as lsc names them, after the first //@ lean-
         assert.equal(shell("lean_unit src/module.mts.def.lean"), "src/module.mts", "an .mts file, named with its extension, as lsc names it");
         assert.equal(shell("lean_unit src/ctsnamed.def.lean"), "src/other.cts", "a renamed .cts file");
         assert.equal(shell("lean_unit src/named.def.lean"), "", "no file is named named, though named.ts has that stem: its //@ lean-module names it renamed");
-        assert.throws(() => execFileSync("sh", ["-c", [...leanBaseFunctions, "set -e", 'f="$(lean_unit src/dup.def.lean)"', "echo reached"].join("\n")], { cwd: dir, encoding: "utf8", stdio: "pipe" }), (error: { status: number; stdout: string; stderr: string }) => error.status === 1 && error.stdout === "" && /^src\/dup\.def\.lean is named for both src\/dupa\.ts and src\/dupb\.ts: give one of them a \/\/@ lean-module of its own$/m.test(error.stderr), "two files named for one .def.lean stop the step");
+        fails("lean_unit src/dup.def.lean", /^src\/dup\.def\.lean is named for both src\/dupa\.ts and src\/dupb\.ts: give one of them a \/\/@ lean-module of its own$/m, "two files named for one .def.lean stop the step");
+        fails("lean_unit src/nl/a.def.lean", /a source git tracks in src\/nl has a line break in its name/, "a tracked source the step can't keep whole stops it");
     } finally {
         await rm(dir, { recursive: true, force: true });
     }
