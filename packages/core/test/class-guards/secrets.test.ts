@@ -30,7 +30,7 @@ const isEnvironment = (node: Node | undefined) => {
 };
 
 /** The functions that read or write one property of the object they are handed first, by the key they are handed second. */
-const reflectiveReads = new Set(["Reflect.get", "Reflect.getOwnPropertyDescriptor", "Object.getOwnPropertyDescriptor"]);
+const reflectiveReads = new Set(["Reflect.get", "Reflect.getOwnPropertyDescriptor", "Object.getOwnPropertyDescriptor", "Object.getOwnPropertyDescriptors"]);
 const reflectiveWrites = new Set(["Reflect.set", "Reflect.defineProperty", "Object.defineProperty"]);
 
 /** The names a key reads or writes: every string its type can be, or undefined when the type allows any other text. */
@@ -106,8 +106,9 @@ const credentialVariables: GuardRule = {
   }),
 };
 
+/** Whether `node`, through any parentheses or cast around it, is a Secret. */
 const isSecret = (node: Node) => {
-  const declaration = node.getType().getNonNullableType().getSymbol()?.getDeclarations()[0];
+  const declaration = unwrapped(node).getType().getNonNullableType().getSymbol()?.getDeclarations()[0];
   return declaration?.getSymbol()?.getName() === "Secret" && /(^|\/)secret\.(d\.mts|mjs)$/.test(declaration.getSourceFile().getFilePath());
 };
 
@@ -266,6 +267,18 @@ const toEnvironment = (value: Node) => {
   return handedTo(holder(env, /^env$/), spawns);
 };
 
+/**
+ * Whether `node` declares a bearer (a variable, parameter or property named `bearer`) whose type lets plain text in:
+ * a bearer is a Secret, or a relay stand-in, whose branded type only relayStandIn makes.
+ */
+const textBearer = (node: Node) => {
+  if (!(Node.isVariableDeclaration(node) || Node.isParameterDeclaration(node) || Node.isPropertySignature(node) || Node.isPropertyDeclaration(node) || Node.isPropertyAssignment(node))) return false;
+  const name = node.getNameNode();
+  if (!Node.isIdentifier(name) || name.getText() !== "bearer") return false;
+  const type = node.getType();
+  return (type.isUnion() ? type.getUnionTypes() : [type]).some(part => part.isString() || part.isStringLiteral());
+};
+
 const exits: Record<string, { allowed: (value: Node, exit: CallExpression) => boolean; where: string }> = {
   headerFor: {
     allowed: (value, exit) => toItsDestination(value, exit.getArguments()[0]),
@@ -286,6 +299,23 @@ const secretExits: GuardRule = {
   why: "a Secret's bytes leave only straight into the Authorization header of a request to the URL it was made for, a child's stdin or a child's environment, never into argv, a log, an error or a file, and a Secret is bound to another origin only where the allowlist says",
   fix: "call the exit inside the call that uses it: fetch(url, { headers: { authorization: secret.headerFor(url) } }) with url one const or parameter, or the same literal, in both; child.stdin.end(secret.stdin()); or spawn(…, { env: { ...process.env, ...secret.envFor(name) } }); pass the Secret itself everywhere else. A helper that sends the header another way, such as curl -H @-, is allowlisted once audited. A boundTo takes its origin only from configuration the person set",
   find: project => project.getSourceFiles().flatMap(file => file.getDescendants().flatMap(node => {
+    if (textBearer(node)) return [hit(node, "a bearer held as text: make it a Secret, or a relay stand-in made by relayStandIn")];
+    if (Node.isObjectBindingPattern(node)) {
+      const declaration = node.getParent();
+      const from = Node.isVariableDeclaration(declaration) ? declaration.getInitializer() : Node.isParameterDeclaration(declaration) ? declaration : undefined;
+      if (!from || !isSecret(from)) return [];
+      return node.getElements().flatMap(element => {
+        const name = element.getPropertyNameNode();
+        const names = element.getDotDotDotToken() ? undefined : name ? propertyNames(name) : [element.getName()];
+        return names === undefined || names.some(each => Object.hasOwn(exits, each)) ? [hit(element, "an exit taken off a Secret by destructuring instead of called in place")] : [];
+      });
+    }
+    if (Node.isCallExpression(node) && reflectiveReads.has(node.getExpression().getText())) {
+      const [target, key] = node.getArguments();
+      if (!target || !isSecret(target)) return [];
+      const names = key ? keyNames(key) : undefined;
+      return names === undefined || names.some(each => Object.hasOwn(exits, each)) ? [hit(node, "an exit read off a Secret by reflection instead of called in place")] : [];
+    }
     if (!(Node.isPropertyAccessExpression(node) || Node.isElementAccessExpression(node)) || !isSecret(node.getExpression())) return [];
     const names = accessedNames(node);
     if (names === undefined) return [hit(node, "a member of a Secret named at run time, which may be an exit")];
@@ -337,6 +367,7 @@ test("SC-2 finds a credential variable read or written as text, or a variable na
       'export const described = () => Object.getOwnPropertyDescriptor(process.env, "GH_TOKEN")?.value;',
       "export const cast = () => (process.env as Record<string, string | undefined>).NPM_TOKEN;",
       'export const reflectedWrite = (token: string) => Reflect.set(process.env, "GITHUB_TOKEN", token);',
+      "export const everyDescriptor = () => Object.getOwnPropertyDescriptors(process.env);",
     ].join("\n"),
     "src/clean.ts": [
       'import { Secret } from "./secret.mjs";',
@@ -352,7 +383,7 @@ test("SC-2 finds a credential variable read or written as text, or a variable na
       "export const { ...everything } = process.env;",
     ].join("\n"),
     "src/secret.d.mts": secretTypes,
-  }, 14);
+  }, 15);
   assert.deepEqual(places(hits), [
     "src/reads.ts:2 reads GITHUB_TOKEN",
     "src/reads.ts:3 reads GH_TOKEN",
@@ -368,6 +399,7 @@ test("SC-2 finds a credential variable read or written as text, or a variable na
     "src/reads.ts:13 reads GH_TOKEN",
     "src/reads.ts:14 reads NPM_TOKEN",
     "src/reads.ts:15 writes GITHUB_TOKEN",
+    "src/reads.ts:16 reads a variable it can't name, so maybe a credential",
   ]);
 });
 
@@ -423,8 +455,23 @@ test("SC-1 finds a Secret's bytes anywhere but straight into the runtime's own c
       '  fetch(url, { headers: { authorization: secret["headerFor"](url) } });',
       '  spawn("cat", []).stdin.write(secret.stdin());',
       "  console.log(secret.toString(), String(secret));",
-      "  return { widened, reveal };",
+      "  console.log((secret as { stdin(): string }).stdin());",
+      "  const { stdin } = secret;",
+      "  const { dispose } = secret;",
+      '  console.log(Reflect.get(secret, "envFor"));',
+      "  console.log(Object.getOwnPropertyDescriptors(secret));",
+      "  return { widened, reveal, stdin, dispose };",
       "}",
+    ].join("\n"),
+    "src/bearers.ts": [
+      'import type { Secret } from "./secret.mjs";',
+      "declare const brand: unique symbol;",
+      "type RelayStandIn = string & { readonly [brand]: true };",
+      "export type Endpoint = { origin: string; bearer: Secret | RelayStandIn };",
+      "export type Leaky = { origin: string; bearer: string };",
+      "export function send(bearer: string | Secret) { return bearer; }",
+      'export const literal = { bearer: "ghu_literal" };',
+      "export function fine(bearer: Secret) { return bearer; }",
     ].join("\n"),
     "src/lookalikes.ts": [
       'import type { Secret } from "./secret.mjs";',
@@ -499,11 +546,15 @@ test("SC-1 finds a Secret's bytes anywhere but straight into the runtime's own c
       'spawnSync("curl", ["-H", "@-", "https://packages.example.com/x"], { input: `authorization: ${token.headerFor("https://packages.example.com/x")}\\n` });',
       "process.stderr.write(`signed in with ${token.stdin()}\\n`);",
     ].join("\n"),
-  }, 46);
+  }, 53);
   const header = "headerFor() outside the Authorization header of a request to the URL it was made for";
   const stdin = "stdin() outside a child's stdin";
   const env = "envFor() outside the environment of a child a spawn starts";
+  const textBearer = "a bearer held as text: make it a Secret, or a relay stand-in made by relayStandIn";
   assert.deepEqual(places(hits), [
+    `src/bearers.ts:5 ${textBearer}`,
+    `src/bearers.ts:6 ${textBearer}`,
+    `src/bearers.ts:7 ${textBearer}`,
     `src/bypasses.ts:6 ${stdin}`,
     `src/bypasses.ts:7 ${env}`,
     "src/bypasses.ts:8 boundTo() widens where the credential may go",
@@ -514,6 +565,10 @@ test("SC-1 finds a Secret's bytes anywhere but straight into the runtime's own c
     `src/bypasses.ts:14 ${stdin}`,
     `src/bypasses.ts:15 ${header}`,
     `src/bypasses.ts:17 ${header}`,
+    `src/bypasses.ts:21 ${stdin}`,
+    "src/bypasses.ts:22 an exit taken off a Secret by destructuring instead of called in place",
+    "src/bypasses.ts:24 an exit read off a Secret by reflection instead of called in place",
+    "src/bypasses.ts:25 an exit read off a Secret by reflection instead of called in place",
     `src/destinations.ts:5 ${header}`,
     `src/destinations.ts:6 ${header}`,
     `src/destinations.ts:9 ${header}`,
