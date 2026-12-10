@@ -52,7 +52,7 @@ test("a link names its commit exactly when the regular expressions said so, astr
   const openings = ["https://", "HTTP://", "http://", "https:/", "ftp://", "mailto:", "MailTo:", "#", "/", "//", "./", "", "a+b.c:", "1a:"];
   const hosts = ["github.com", "gitlab.com", "dev.azure.com", "o.visualstudio.com", "x.dev.azure.com", "notdev.azure.com", "h", "", "😀.io"];
   const pieces = ["o/", "r/", "blob/", "tree/", "main/", "6b4e8c6/", "-/", "/", "blob/", "Blob/", "src/", "tree/", "raw/", "-/", "main/", "6b4e8c6/", "0123ABCD/", "abc123/", "a".repeat(41) + "/",
-    "a.rs", "_git/", "?version=GC0123abc", "?version=GBmain", "?version=gc0123abcd", "#L1", " ", "\u00a0", "\u2028", "😀", "\uD83D", "\uDE00", "é"];
+    "a.rs", "_git/", "?version=GC0123abc", "?version=GBmain", "?version=GB0123abc", "?version=gc0123abcd", "#L1", " ", "\u00a0", "\u2028", "😀", "\uD83D", "\uDE00", "é"];
   const next = generator(29);
   let compared = 0;
   for (let round = 0; round < 20000; round++) {

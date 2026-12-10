@@ -444,3 +444,70 @@ export function spotEarlyDashRefPart(): number {
 export function spotBitbucketBlobRefPart(): number {
   return commitPart("bitbucket.org", ["", "o", "r", "blob", "main", "a.rs"]);
 }
+
+// pdd_spot: an Azure DevOps version of GB and hex digits names a branch, not a commit.
+//@ ensures \result === false
+export function spotAzureGbHex(): boolean {
+  return linkPinsCommit("https://dev.azure.com/o/p/_git/r?version=GB0123abc", true, "dev.azure.com", "/o/p/_git/r", true, "GB0123abc");
+}
+
+// pdd_spot: an Azure DevOps version's GC is read in any case.
+//@ ensures \result === true
+export function spotAzureLowerGc(): boolean {
+  return linkPinsCommit("https://dev.azure.com/o/p/_git/r?version=gc0123abc", true, "dev.azure.com", "/o/p/_git/r", true, "gc0123abc");
+}
+
+// pdd_spot: a host that only ends in dev.azure.com is no Azure DevOps host, and its link has no code host's ref.
+//@ ensures \result === true
+export function spotNotAzureHost(): boolean {
+  return linkPinsCommit("https://xdev.azure.com/o/p/_git/r?version=GBmain", true, "xdev.azure.com", "/o/p/_git/r", true, "GBmain");
+}
+
+// pdd_spot: an Azure DevOps link whose path holds no /_git/ is no repository's link, and has no code host's ref.
+//@ ensures \result === true
+export function spotAzureNoGit(): boolean {
+  return linkPinsCommit("https://dev.azure.com/o/p/r?version=GBmain", true, "dev.azure.com", "/o/p/r", true, "GBmain");
+}
+
+// pdd_spot: a link to a tree at a branch names no commit.
+//@ ensures \result === false
+export function spotTreeBranchLink(): boolean {
+  return linkPinsCommit("https://github.com/o/r/tree/main/docs", true, "github.com", "/o/r/tree/main/docs", false, "");
+}
+
+// pdd_spot: a raw link at a commit names it.
+//@ ensures \result === true
+export function spotRawPermalink(): boolean {
+  return linkPinsCommit("https://github.com/o/r/raw/6b4e8c6/a.rs", true, "github.com", "/o/r/raw/6b4e8c6/a.rs", false, "");
+}
+
+// pdd_spot: a Bitbucket link to a branch, after src, names no commit.
+//@ ensures \result === false
+export function spotSrcBranchLink(): boolean {
+  return linkPinsCommit("https://bitbucket.org/o/r/src/main/a.rs", true, "bitbucket.org", "/o/r/src/main/a.rs", false, "");
+}
+
+// pdd_spot: a GitLab link to a branch, after -/tree, names no commit.
+//@ ensures \result === false
+export function spotGitLabBranchLink(): boolean {
+  return linkPinsCommit("https://gitlab.com/g/p/-/tree/main/docs", true, "gitlab.com", "/g/p/-/tree/main/docs", false, "");
+}
+
+// pdd_spot: a full commit's 40 hex digits name it.
+//@ ensures \result === true
+export function spotFullCommit(): boolean {
+  return linkPinsCommit("https://github.com/o/r/blob/0123456789abcdef0123456789abcdef01234567/a.rs", true, "github.com",
+    "/o/r/blob/0123456789abcdef0123456789abcdef01234567/a.rs", false, "");
+}
+
+// pdd_spot: a GitHub link's ref after raw is its fifth part too.
+//@ ensures \result === 4
+export function spotGitHubRawRefPart(): number {
+  return commitPart("github.com", ["", "o", "r", "raw", "main", "a.rs"]);
+}
+
+// pdd_spot: a GitHub link to a folder in a tree has its ref after tree.
+//@ ensures \result === 4
+export function spotGitHubTreeRefPart(): number {
+  return commitPart("github.com", ["", "o", "r", "Tree", "main", "docs"]);
+}

@@ -369,3 +369,69 @@ method spotBitbucketBlobRefPart  returns (res : Int)
   do
     let _t44 ← commitPart "bitbucket.org" #["", "o", "r", "blob", "main", "a.rs"]
     return _t44
+
+method spotAzureGbHex  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    let _t45 ← linkPinsCommit "https://dev.azure.com/o/p/_git/r?version=GB0123abc" true "dev.azure.com" "/o/p/_git/r" true "GB0123abc"
+    return _t45
+
+method spotAzureLowerGc  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    let _t46 ← linkPinsCommit "https://dev.azure.com/o/p/_git/r?version=gc0123abc" true "dev.azure.com" "/o/p/_git/r" true "gc0123abc"
+    return _t46
+
+method spotNotAzureHost  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    let _t47 ← linkPinsCommit "https://xdev.azure.com/o/p/_git/r?version=GBmain" true "xdev.azure.com" "/o/p/_git/r" true "GBmain"
+    return _t47
+
+method spotAzureNoGit  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    let _t48 ← linkPinsCommit "https://dev.azure.com/o/p/r?version=GBmain" true "dev.azure.com" "/o/p/r" true "GBmain"
+    return _t48
+
+method spotTreeBranchLink  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    let _t49 ← linkPinsCommit "https://github.com/o/r/tree/main/docs" true "github.com" "/o/r/tree/main/docs" false ""
+    return _t49
+
+method spotRawPermalink  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    let _t50 ← linkPinsCommit "https://github.com/o/r/raw/6b4e8c6/a.rs" true "github.com" "/o/r/raw/6b4e8c6/a.rs" false ""
+    return _t50
+
+method spotSrcBranchLink  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    let _t51 ← linkPinsCommit "https://bitbucket.org/o/r/src/main/a.rs" true "bitbucket.org" "/o/r/src/main/a.rs" false ""
+    return _t51
+
+method spotGitLabBranchLink  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    let _t52 ← linkPinsCommit "https://gitlab.com/g/p/-/tree/main/docs" true "gitlab.com" "/g/p/-/tree/main/docs" false ""
+    return _t52
+
+method spotFullCommit  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    let _t53 ← linkPinsCommit "https://github.com/o/r/blob/0123456789abcdef0123456789abcdef01234567/a.rs" true "github.com" "/o/r/blob/0123456789abcdef0123456789abcdef01234567/a.rs" false ""
+    return _t53
+
+method spotGitHubRawRefPart  returns (res : Int)
+  ensures ensures_1: (res = 4 : Prop)
+  do
+    let _t54 ← commitPart "github.com" #["", "o", "r", "raw", "main", "a.rs"]
+    return _t54
+
+method spotGitHubTreeRefPart  returns (res : Int)
+  ensures ensures_1: (res = 4 : Prop)
+  do
+    let _t55 ← commitPart "github.com" #["", "o", "r", "Tree", "main", "docs"]
+    return _t55

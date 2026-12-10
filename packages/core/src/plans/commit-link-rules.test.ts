@@ -4,26 +4,37 @@ import assert from "node:assert/strict";
 import {
   spotAzureBranch,
   spotAzureCommit,
+  spotAzureGbHex,
   spotAzureGcBranch,
+  spotAzureLowerGc,
+  spotAzureNoGit,
   spotAzureNoVersion,
   spotBitbucketBlobRefPart,
   spotBitbucketRefPart,
   spotBranchLink,
   spotEarlyDashRefPart,
+  spotFullCommit,
+  spotGitHubRawRefPart,
   spotGitHubRefPart,
+  spotGitHubTreeRefPart,
   spotGitHubTreeRoot,
+  spotGitLabBranchLink,
   spotGitLabPermalink,
   spotGitLabRefPart,
   spotLaterRef,
   spotLongBranchLink,
   spotLongHex,
   spotNoCodeLinks,
+  spotNotAzureHost,
   spotOtherHostRefPart,
   spotPageLink,
   spotPermalink,
   spotProtocolRelative,
+  spotRawPermalink,
   spotRelativePath,
   spotShortHex,
+  spotSrcBranchLink,
+  spotTreeBranchLink,
 } from "./commit-link-rules.ts";
 
 // The spot functions sit in commit-link-rules.ts, beside the readers their contracts name. Each refuted spot below
@@ -107,3 +118,14 @@ test("spotLongHex", () => assert.equal(spotLongHex(), false));
 test("spotAzureGcBranch", () => assert.equal(spotAzureGcBranch(), false));
 test("spotEarlyDashRefPart", () => assert.equal(spotEarlyDashRefPart(), -1));
 test("spotBitbucketBlobRefPart", () => assert.equal(spotBitbucketBlobRefPart(), -1));
+test("spotAzureGbHex", () => assert.equal(spotAzureGbHex(), false));
+test("spotAzureLowerGc", () => assert.equal(spotAzureLowerGc(), true));
+test("spotNotAzureHost", () => assert.equal(spotNotAzureHost(), true));
+test("spotAzureNoGit", () => assert.equal(spotAzureNoGit(), true));
+test("spotTreeBranchLink", () => assert.equal(spotTreeBranchLink(), false));
+test("spotRawPermalink", () => assert.equal(spotRawPermalink(), true));
+test("spotSrcBranchLink", () => assert.equal(spotSrcBranchLink(), false));
+test("spotGitLabBranchLink", () => assert.equal(spotGitLabBranchLink(), false));
+test("spotFullCommit", () => assert.equal(spotFullCommit(), true));
+test("spotGitHubRawRefPart", () => assert.equal(spotGitHubRawRefPart(), 4));
+test("spotGitHubTreeRefPart", () => assert.equal(spotGitHubTreeRefPart(), 4));

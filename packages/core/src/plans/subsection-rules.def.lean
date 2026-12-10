@@ -289,3 +289,22 @@ method spotSpecOtherWord  returns (res : String)
   do
     let _t40 ← foldKind "Formal spec x"
     return _t40
+
+method spotNoPeriodAfterNumber  returns (res : String)
+  ensures ensures_1: (res = "|1  Cart" : Prop)
+  do
+    let _t41 ← numberedTitle "1  Cart"
+    let heading := _t41
+    return heading.digits ++ "|" ++ heading.name
+
+method spotSpecAtName  returns (res : String)
+  ensures ensures_1: (res = "" : Prop)
+  do
+    let _t42 ← foldKind "Formal spec at Cart"
+    return _t42
+
+method spotSpecOfTwoLines  returns (res : String)
+  ensures ensures_1: (res = "" : Prop)
+  do
+    let _t43 ← foldKind "Formal spec of Cart\nnext"
+    return _t43

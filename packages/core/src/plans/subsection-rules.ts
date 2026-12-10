@@ -340,3 +340,22 @@ export function spotSpecOfFold(): string {
 export function spotSpecOtherWord(): string {
   return foldKind("Formal spec x");
 }
+
+// pdd_spot: a number with white space but no period after it isn't read as one.
+//@ ensures \result === "|1  Cart"
+export function spotNoPeriodAfterNumber(): string {
+  const heading = numberedTitle("1  Cart");
+  return heading.digits + "|" + heading.name;
+}
+
+// pdd_spot: a fold titled Formal spec and a word other than of before a name is an invariant's.
+//@ ensures \result === ""
+export function spotSpecAtName(): string {
+  return foldKind("Formal spec at Cart");
+}
+
+// pdd_spot: a fold titled Formal spec of a name that runs onto a second line is an invariant's.
+//@ ensures \result === ""
+export function spotSpecOfTwoLines(): string {
+  return foldKind("Formal spec of Cart\nnext");
+}

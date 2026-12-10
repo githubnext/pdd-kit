@@ -148,3 +148,15 @@ prove_correct spotSpecOfFold by
 prove_correct spotSpecOtherWord by
   velvet_vcgen [spotSpecOtherWord] with (expose_names; try finish)
   all_goals (simp_all (config := { decide := true }) [Pure.runEndFrom, Pure.kindEnds, Pure.titleEnds, JSString.slice])
+
+prove_correct spotNoPeriodAfterNumber by
+  velvet_vcgen [spotNoPeriodAfterNumber] with (expose_names; try finish)
+  all_goals (simp_all (config := { decide := true }) [Pure.numbered, Pure.runEndFrom, JSString.slice])
+
+prove_correct spotSpecAtName by
+  velvet_vcgen [spotSpecAtName] with (expose_names; try finish)
+  all_goals (simp_all (config := { decide := true }) [Pure.runEndFrom, Pure.kindEnds, Pure.titleEnds, JSString.slice])
+
+prove_correct spotSpecOfTwoLines by
+  velvet_vcgen [spotSpecOfTwoLines] with (expose_names; try finish)
+  all_goals (simp_all (config := { decide := true }) [Pure.runEndFrom, Pure.kindEnds, Pure.titleEnds, JSString.slice])

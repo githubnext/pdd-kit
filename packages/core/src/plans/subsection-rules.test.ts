@@ -8,13 +8,16 @@ import {
   spotModelsOfFold,
   spotNameOnTwoLines,
   spotNoDigits,
+  spotNoPeriodAfterNumber,
   spotNoSpaceAfterPeriod,
   spotNumberedHeading,
   spotOfWithoutName,
   spotOtherHeading,
   spotSpecAfterModel,
+  spotSpecAtName,
   spotSpecFold,
   spotSpecOfFold,
+  spotSpecOfTwoLines,
   spotSpecOtherWord,
   spotSubsectionBackwards,
   spotSubsectionPlaces,
@@ -103,3 +106,6 @@ test("spotSubsectionPlaces", () => assert.equal(spotSubsectionPlaces(), "0,1,2")
 test("spotSpecAfterModel", () => assert.equal(spotSpecAfterModel(), true));
 test("spotSpecOfFold", () => assert.equal(spotSpecOfFold(), "spec|0"));
 test("spotSpecOtherWord", () => assert.equal(spotSpecOtherWord(), ""));
+test("spotNoPeriodAfterNumber", () => assert.equal(spotNoPeriodAfterNumber(), "|1  Cart"));
+test("spotSpecAtName", () => assert.equal(spotSpecAtName(), ""));
+test("spotSpecOfTwoLines", () => assert.equal(spotSpecOfTwoLines(), ""));

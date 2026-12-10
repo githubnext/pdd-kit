@@ -218,3 +218,47 @@ prove_correct spotEarlyDashRefPart by
 prove_correct spotBitbucketBlobRefPart by
   velvet_vcgen [spotBitbucketBlobRefPart] with (expose_names; try finish)
   all_goals (simp_all (config := { decide := true }) [Pure.sameIgnoringCase, Pure.isWord, Pure.treeWord, Pure.dashFrom])
+
+prove_correct spotAzureGbHex by
+  velvet_vcgen [spotAzureGbHex] with (expose_names; try finish)
+  all_goals (simp_all (config := { decide := true }) [Pure.linkRef, Pure.urlStartEnd, Pure.runEndFrom, Pure.sameIgnoringCase, Pure.isCommitName, Pure.startsWithScheme, Pure.azureGitLink, JSString.slice])
+
+prove_correct spotAzureLowerGc by
+  velvet_vcgen [spotAzureLowerGc] with (expose_names; try finish)
+  all_goals (simp_all (config := { decide := true }) [Pure.linkRef, Pure.urlStartEnd, Pure.runEndFrom, Pure.sameIgnoringCase, Pure.isCommitName, Pure.startsWithScheme, Pure.azureGitLink, JSString.slice])
+
+prove_correct spotNotAzureHost by
+  velvet_vcgen [spotNotAzureHost] with (expose_names; try finish)
+  all_goals (simp_all (config := { decide := true }) [Pure.linkRef, Pure.urlStartEnd, Pure.runEndFrom, Pure.refAfterSlash, Pure.refFrom, Pure.refKindEnd, Pure.sameIgnoringCase, Pure.isCommitName, Pure.startsWithScheme, Pure.azureGitLink, JSString.slice])
+
+prove_correct spotAzureNoGit by
+  velvet_vcgen [spotAzureNoGit] with (expose_names; try finish)
+  all_goals (simp_all (config := { decide := true }) [Pure.linkRef, Pure.urlStartEnd, Pure.runEndFrom, Pure.refAfterSlash, Pure.refFrom, Pure.refKindEnd, Pure.sameIgnoringCase, Pure.isCommitName, Pure.startsWithScheme, Pure.azureGitLink, JSString.slice])
+
+prove_correct spotTreeBranchLink by
+  velvet_vcgen [spotTreeBranchLink] with (expose_names; try finish)
+  all_goals (simp_all (config := { decide := true }) [Pure.linkRef, Pure.urlStartEnd, Pure.runEndFrom, Pure.refAfterSlash, Pure.refFrom, Pure.refKindEnd, Pure.sameIgnoringCase, Pure.isCommitName, Pure.startsWithScheme, JSString.slice])
+
+prove_correct spotRawPermalink by
+  velvet_vcgen [spotRawPermalink] with (expose_names; try finish)
+  all_goals (simp_all (config := { decide := true }) [Pure.linkRef, Pure.urlStartEnd, Pure.runEndFrom, Pure.refAfterSlash, Pure.refFrom, Pure.refKindEnd, Pure.sameIgnoringCase, Pure.isCommitName, Pure.startsWithScheme, JSString.slice])
+
+prove_correct spotSrcBranchLink by
+  velvet_vcgen [spotSrcBranchLink] with (expose_names; try finish)
+  all_goals (simp_all (config := { decide := true }) [Pure.linkRef, Pure.urlStartEnd, Pure.runEndFrom, Pure.refAfterSlash, Pure.refFrom, Pure.refKindEnd, Pure.sameIgnoringCase, Pure.isCommitName, Pure.startsWithScheme, Pure.azureGitLink, JSString.slice])
+
+prove_correct spotGitLabBranchLink by
+  velvet_vcgen [spotGitLabBranchLink] with (expose_names; try finish)
+  all_goals (simp_all (config := { decide := true }) [Pure.linkRef, Pure.urlStartEnd, Pure.runEndFrom, Pure.refAfterSlash, Pure.refFrom, Pure.refKindEnd, Pure.sameIgnoringCase, Pure.isCommitName, Pure.startsWithScheme, JSString.slice])
+
+prove_correct spotFullCommit by
+  velvet_vcgen [spotFullCommit] with (expose_names; try finish)
+  all_goals (simp_all (config := { decide := true }) [Pure.linkRef, Pure.urlStartEnd, Pure.runEndFrom, Pure.refAfterSlash, Pure.refFrom, Pure.refKindEnd, Pure.sameIgnoringCase, Pure.isCommitName, Pure.startsWithScheme, JSString.slice])
+
+prove_correct spotGitHubRawRefPart by
+  velvet_vcgen [spotGitHubRawRefPart] with (expose_names; try finish)
+  all_goals (simp_all (config := { decide := true }) [Pure.sameIgnoringCase, Pure.isWord, Pure.treeWord, Pure.dashFrom])
+
+prove_correct spotGitHubTreeRefPart by
+  velvet_vcgen [spotGitHubTreeRefPart] with (expose_names; try finish)
+  all_goals (simp_all (config := { decide := true }) [Pure.sameIgnoringCase, Pure.isWord, Pure.treeWord, Pure.dashFrom])
