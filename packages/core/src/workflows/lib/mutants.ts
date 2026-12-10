@@ -36,7 +36,7 @@ export interface Mutant {
 }
 
 const extensions: Record<string, MutantLanguage> = {
-    rs: "rust", c: "c", h: "c", cc: "c-like", cpp: "c-like", cs: "csharp", ts: "typescript", tsx: "javascript", js: "javascript", jsx: "javascript", mjs: "javascript", cjs: "javascript", go: "c-like", java: "c-like", dfy: "c-like",
+    rs: "rust", c: "c", h: "c", cc: "c-like", cpp: "c-like", cs: "csharp", ts: "typescript", tsx: "c-like", js: "javascript", mjs: "javascript", cjs: "javascript", go: "c-like", java: "c-like", dfy: "c-like",
     lean: "lean", tla: "tla", py: "python", fst: "fstar", fsti: "fstar",
 };
 
