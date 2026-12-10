@@ -2,16 +2,18 @@ import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { absolutePathLines } from "../src/backends/path-program.ts";
 import { dotnetEnv, dotnetProgram, dotnetSdk, dotnetSdkHome, projectSdk } from "../src/backends/pulse-csharp/dotnet.ts";
-import { dotnetInstall, ocamlInstall, palcsInstall, palcsSdkPin, palcsSmoke, sdkGlobalJson } from "../src/backends/pulse-csharp/setup.ts";
+import { dotnetInstall, ocamlInstall, palcsCheckout, palcsFStar, palcsInstall, palcsPin, palcsSdkPin, palcsSmoke, sdkGlobalJson } from "../src/backends/pulse-csharp/setup.ts";
 import { posixSh } from "../src/backends/sh.ts";
+import { systemLine } from "../src/backends/system.ts";
 import { csharpProjectFiles, releaseBuild } from "../src/backends/pulse-csharp/trust.ts";
 
 const skipOnWindows = process.platform === "win32" ? "the stand-in dotnet is a shell script" : false;
@@ -105,7 +107,7 @@ test("palcs's build runs PATH's absolute dotnet in the checkout itself, whatever
   // palcsInstall's own lines, with what needs the network or opam stood in for: git and make do nothing, and opam's
   // environment puts the checkout first on PATH, as a relative folder.
   const script = palcsInstall.argv[2]!.split("\n").map(line =>
-    /^git |^\[ -d "\$d\/\.git" \]|make -C "\$d"/.test(line) ? ":"
+    /^git |^\[ -d "\$d\/\.git" \]|make -C "\$d"|^fstar_built \|\||^git_own/.test(line) ? ":"
       : line.startsWith('eval "$(opam env') ? `PATH="${checkout}:$PATH"`
         : line.replace('"$dotnet" build Pal.slnx', '"$dotnet" --version > "$OLDPWD/../ran-in"; pwd >> "$OLDPWD/../ran-in"')).join("\n");
   const { spawn } = await import("node:child_process");
@@ -224,7 +226,7 @@ test("with a system dotnet that lacks the pinned SDK, setup installs it into the
   const checkout = join(project, ".pdd-kit", "vendor", "pal-csharp");
   await mkdir(join(checkout, ".git"), { recursive: true });
   const script = palcsInstall.argv[2]!.split("\n").map(line =>
-    /^git |^\[ -d "\$d\/\.git" \]|make -C "\$d"|^eval "\$\(opam env/.test(line) ? ":" : line).join("\n");
+    /^git |^\[ -d "\$d\/\.git" \]|make -C "\$d"|^fstar_built \|\||^git_own|^eval "\$\(opam env/.test(line) ? ":" : line).join("\n");
   await writeFile(log, "");
   const { spawnSync } = await import("node:child_process");
   const built = spawnSync(posixSh, ["-c", script], { cwd: project, env, encoding: "utf8" });
@@ -255,7 +257,7 @@ test("a tools folder whose dotnet lacks the pinned SDK is passed over for PATH's
   const checkout = join(project, ".pdd-kit", "vendor", "pal-csharp");
   await mkdir(join(checkout, ".git"), { recursive: true });
   const script = palcsInstall.argv[2]!.split("\n").map(line =>
-    /^git |^\[ -d "\$d\/\.git" \]|make -C "\$d"|^eval "\$\(opam env/.test(line) ? ":" : line).join("\n");
+    /^git |^\[ -d "\$d\/\.git" \]|make -C "\$d"|^fstar_built \|\||^git_own|^eval "\$\(opam env/.test(line) ? ":" : line).join("\n");
   await writeFile(log, "");
   const { spawnSync } = await import("node:child_process");
   const built = spawnSync(posixSh, ["-c", script], { cwd: project, env, encoding: "utf8" });
@@ -324,7 +326,7 @@ test("a tools folder's dotnet whose --list-sdks fails, or lists the pinned SDK o
   const checkout = join(project, ".pdd-kit", "vendor", "pal-csharp");
   await mkdir(join(checkout, ".git"), { recursive: true });
   const build = palcsInstall.argv[2]!.split("\n").map(line =>
-    /^git |^\[ -d "\$d\/\.git" \]|make -C "\$d"|^eval "\$\(opam env/.test(line) ? ":" : line).join("\n");
+    /^git |^\[ -d "\$d\/\.git" \]|make -C "\$d"|^fstar_built \|\||^git_own|^eval "\$\(opam env/.test(line) ? ":" : line).join("\n");
   for (const [what, body] of [
     ["exits 1 after listing it", `echo "10.0.405 [${home}/sdk]"; exit 1`],
     ["lists it only under another DOTNET_ROOT", `[ "\${DOTNET_ROOT:-}" = "${home}" ] && { echo "10.0.404 [${home}/sdk]"; exit 0; }; echo "10.0.405 [${home}/sdk]"`],
@@ -440,4 +442,219 @@ test("a tools folder whose --list-sdks holds a line that isn't an SDK runs palcs
   } finally {
     if (saved === undefined) delete process.env.PDD_KIT_TOOLS_HOME; else process.env.PDD_KIT_TOOLS_HOME = saved;
   }
+});
+
+/**
+ * A PATH folder for ocamlInstall's opam lines with no opam on it: the system's own programs they run, and a stand-in curl
+ * that records what it was asked for in `<root>/log` and serves `<root>/served` as any address, a stand-in opam that
+ * records its own calls there too. `run` runs ocamlInstall's script as the machine `system` names, in a home of its own
+ * that `prepare` can lay out first, with the stand-in curl as the system's own unless `systemCurl` is set. Where that home holds `.race`, the stand-in
+ * curl makes a folder named ~/.local/bin/opam while it downloads, as something else could after the lines looked. The
+ * script's environment asks perl to load a module first (PERL5OPT, PERL5LIB) that leaves `<home>/perl-startup-ran`.
+ */
+async function opamStandIns(t: { after(fn: () => Promise<void>): void }) {
+  const root = temporary("pdd-kit-opam-");
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const bin = join(root, "bin");
+  await mkdir(bin);
+  for (const program of ["mktemp", "sha256sum", "shasum", "mkdir", "chmod", "mv", "rm", "cp", "grep"]) {
+    const folder = (process.env.PATH ?? "").split(":").find(dir => dir.startsWith("/") && existsSync(join(dir, program)));
+    if (folder !== undefined) await symlink(join(folder, program), join(bin, program));
+  }
+  const log = join(root, "log");
+  const served = join(root, "served");
+  await writeFile(served, `#!/bin/sh\necho "opam $*" >> "${log}"\n`);
+  await writeFile(join(bin, "curl"), `#!/bin/sh\necho "curl $*" >> "${log}"\n[ ! -e "$HOME/.race" ] || mkdir "$HOME/.local/bin/opam"\nwhile [ "$#" -gt 1 ]; do [ "$1" = -o ] && exec cp "${served}" "$2"; shift; done\nexit 7\n`);
+  await chmod(join(bin, "curl"), 0o755);
+  await mkdir(join(root, "perl"));
+  await writeFile(join(root, "perl", "Marker.pm"), 'package Marker; open(my $f, ">", "$ENV{HOME}/perl-startup-ran"); 1;\n');
+  let homes = 0;
+  const run = async (system: string, script = ocamlInstall.argv[2]!, prepare = async (_home: string) => {}, systemCurl = false) => {
+    const home = join(root, `home-${homes++}`);
+    await prepare(home);
+    await rm(log, { force: true });
+    const ran = spawnSync(posixSh, ["-c", (systemCurl ? script : script.replace("system_run curl ", "curl ")).replace(systemLine, `system='${system}'`)], { encoding: "utf8", env: { PATH: bin, HOME: home, PERL5OPT: "-MMarker", PERL5LIB: join(root, "perl") } });
+    const opam = join(home, ".local", "bin", "opam");
+    return { status: ran.status, stderr: ran.stderr, log: existsSync(log) ? await readFile(log, "utf8") : "", installed: existsSync(opam) && (await stat(opam)).isFile(), home };
+  };
+  return { run, servedSha256: createHash("sha256").update(await readFile(served)).digest("hex") };
+}
+
+test("ocamlInstall downloads opam's own build for the machine it runs on, and installs and runs it only when its SHA-256 is the one pdd-kit pins", { skip: skipOnWindows }, async t => {
+  const { run, servedSha256 } = await opamStandIns(t);
+  for (const [system, file] of [["Linux-x86_64", "opam-2.3.0-x86_64-linux"], ["Linux-aarch64", "opam-2.3.0-arm64-linux"], ["Darwin-x86_64", "opam-2.3.0-x86_64-macos"], ["Darwin-arm64", "opam-2.3.0-arm64-macos"]] as const) {
+    const ran = await run(system);
+    assert.match(ran.log, new RegExp(`^curl --disable --proto =https --tlsv1\\.2 -sSfL -o /\\S+/\\.local/bin/\\.opam\\.\\S+ https://github\\.com/ocaml/opam/releases/download/2\\.3\\.0/${file}\\n$`), system);
+    assert.equal(ran.status, 1, system);
+    assert.match(ran.stderr, new RegExp(`/${file} has SHA-256 ${servedSha256}, not the [0-9a-f]{64} pdd-kit pins, so it was not installed`), system);
+    assert.equal(ran.installed, false, `${system}: a file with another SHA-256 isn't installed`);
+    assert.deepEqual(await readdir(join(ran.home, ".local", "bin")), [], `${system}: and its download is gone`);
+  }
+  const pinned = await run("Linux-x86_64", ocamlInstall.argv[2]!.replaceAll(/pinned='[0-9a-f]{64}'/g, `pinned='${servedSha256}'`));
+  assert.equal(pinned.status, 0, pinned.stderr);
+  assert.equal(pinned.installed, true);
+  assert.match(pinned.log, /^opam init --bare --yes --disable-sandboxing --no-setup$/m, "the opam it installed runs next");
+  assert.equal(existsSync(join(pinned.home, "perl-startup-ran")), false, "perl ran none of the caller's startup code");
+  const folder = await run("Linux-x86_64", ocamlInstall.argv[2]!.replaceAll(/pinned='[0-9a-f]{64}'/g, `pinned='${servedSha256}'`), home => mkdir(join(home, ".local", "bin", "opam"), { recursive: true }).then(() => {}));
+  assert.equal(folder.status, 1);
+  assert.match(folder.stderr, /\/\.local\/bin\/opam is a folder, so opam was not installed there/);
+  assert.equal(folder.log, "", "a folder where opam goes stops it before anything is downloaded");
+  assert.deepEqual(await readdir(join(folder.home, ".local", "bin", "opam")), [], "and nothing goes inside it");
+  const race = await run("Linux-x86_64", ocamlInstall.argv[2]!.replaceAll(/pinned='[0-9a-f]{64}'/g, `pinned='${servedSha256}'`), home => mkdir(home, { recursive: true }).then(() => writeFile(join(home, ".race"), "")));
+  assert.equal(race.status, 1, "a folder named opam that appears during the download stops the install");
+  assert.match(race.stderr, /\/\.local\/bin\/opam: Is a directory, so opam was not installed there/);
+  assert.deepEqual(await readdir(join(race.home, ".local", "bin", "opam")), [], "nothing goes inside it");
+  assert.deepEqual(await readdir(join(race.home, ".local", "bin")), ["opam"], "and the download is gone");
+});
+
+test("ocamlInstall downloads opam with the system's own curl, never one PATH names", { skip: skipOnWindows }, async t => {
+  const { run } = await opamStandIns(t);
+  // The address is one curl refuses to fetch (`--proto '=https'`), so the system's curl fails without the network.
+  const ran = await run("Linux-x86_64", ocamlInstall.argv[2]!.replaceAll(/url='https:[^']+'/g, "url='file:///nonexistent/opam'"), undefined, true);
+  assert.notEqual(ran.status, 0);
+  assert.equal(ran.log, "", "the curl on PATH never ran");
+  assert.equal(ran.installed, false);
+});
+
+test("ocamlInstall stops before downloading anything on a machine opam has no build for, naming the machines it has one for", { skip: skipOnWindows }, async t => {
+  const { run } = await opamStandIns(t);
+  for (const system of ["Linux-x86_64-musl", "FreeBSD-amd64"]) {
+    const ran = await run(system);
+    assert.equal(ran.status, 1, system);
+    assert.equal(ran.stderr.trim(), `opam 2.3.0 has no build for this machine (${system}), so nothing was installed: pdd-kit installs it on linux-x64 with glibc, linux-arm64 with glibc, darwin-x64, darwin-arm64. Install opam yourself, then run this again`);
+    assert.equal(ran.log, "", `${system}: nothing was fetched`);
+  }
+});
+
+test("with pal-csharp's F* at the pin already in the checkout's folder, as CI restores it from its cache, the install makes the checkout around it and needs no OCaml", { skip: skipOnWindows }, async t => {
+  const root = temporary("pdd-kit-fstar-cache-");
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@invalid" };
+  const git = (cwd: string, ...args: string[]) => {
+    const ran = spawnSync("git", args, { cwd, encoding: "utf8", env: gitEnv });
+    assert.equal(ran.status, 0, ran.stderr);
+    return ran.stdout.trim();
+  };
+  // pal-csharp's repository as a local one, whose pinned commit tracks a file in tools/ and ignores tools/fstar/.
+  const origin = join(root, "origin");
+  await mkdir(join(origin, "tools"), { recursive: true });
+  await writeFile(join(origin, ".gitignore"), "tools/fstar/\n");
+  await writeFile(join(origin, "tools", "fstar-source.txt"), "a pin\n");
+  git(origin, "init", "-q");
+  git(origin, "add", "-A");
+  git(origin, "commit", "-q", "-m", "pin");
+  const pin = git(origin, "rev-parse", "HEAD");
+  // The project with only tools/fstar in the checkout's folder, as a cache restores it before the install.
+  const project = join(root, "project");
+  const fstar = join(project, palcsCheckout, "tools", "fstar");
+  await mkdir(join(fstar, "bin"), { recursive: true });
+  await writeFile(join(fstar, "bin", "fstar.exe"), "#!/bin/sh\n");
+  await chmod(join(fstar, "bin", "fstar.exe"), 0o755);
+  await writeFile(join(fstar, "version.txt"), `${palcsFStar.commit}\n`);
+  // opam and make as stand-ins that record what they were asked. opam's environment sets FSTAR_SRC, as a switch's
+  // setenv could; make records the FSTAR_SRC it was given.
+  const bin = join(root, "bin");
+  const log = join(root, "log");
+  const makeEnv = join(root, "make-env");
+  await mkdir(bin);
+  for (const program of ["opam", "make"]) {
+    await writeFile(join(bin, program), `#!/bin/sh\necho "${program} $*" >> "${log}"\n${program === "make" ? `echo "FSTAR_SRC=\${FSTAR_SRC-unset}" >> "${makeEnv}"\n` : `[ "$1" != env ] || echo "FSTAR_SRC='${join(root, "elsewhere")}'; export FSTAR_SRC"\n`}`);
+    await chmod(join(bin, program), 0o755);
+  }
+  const ocaml = spawnSync(posixSh, ["-c", ocamlInstall.argv[2]!], { cwd: project, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin` } });
+  assert.equal(ocaml.status, 0, ocaml.stderr);
+  assert.equal(existsSync(log), false, "OCaml's install does nothing, and opam never runs");
+  // palcsInstall's lines up to F*'s build and its check, with pal-csharp's address and pin the local repository's.
+  const lines = palcsInstall.argv[2]!.split("\n");
+  const script = lines.slice(0, lines.findIndex(line => line.includes('make -C "$d" -W tools/install-fstar.sh tools')) + 2).join("\n")
+    .replaceAll("https://github.com/FStarLang/pal-csharp", origin).replaceAll(palcsPin.version, pin);
+  const ran = spawnSync(posixSh, ["-c", script], { cwd: project, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", FSTAR_SRC: join(root, "elsewhere") } });
+  assert.equal(ran.status, 0, ran.stderr);
+  assert.equal(await readFile(makeEnv, "utf8"), "FSTAR_SRC=unset\n", "F* would build in the checkout's own tools/fstar-src, never one FSTAR_SRC names");
+  assert.equal(git(join(project, palcsCheckout), "rev-parse", "HEAD"), pin, "the checkout is at the pin");
+  assert.equal(await readFile(join(project, palcsCheckout, "tools", "fstar-source.txt"), "utf8"), "a pin\n");
+  assert.equal(await readFile(join(fstar, "version.txt"), "utf8"), `${palcsFStar.commit}\n`, "around the F* the cache held");
+  assert.deepEqual((await readFile(log, "utf8")).trim().split("\n"), ["make -C .pdd-kit/vendor/pal-csharp -W tools/install-fstar.sh tools"], "make runs install-fstar.sh, which finds F* built; opam never runs");
+
+  // What isn't F* built at the pin: another build's version.txt, as a stale cache or an older install can leave, or a
+  // folder named fstar.exe beside the pinned version.txt. OCaml's install goes on, palcsInstall sets up opam and has make
+  // run install-fstar.sh, which builds the pinned F*; when that leaves no pinned build, as the stand-in make doesn't, the
+  // install stops before anything else is built.
+  const notBuilt = async (lay: () => Promise<void>) => {
+    await lay();
+    await rm(log, { force: true });
+    // OCaml's install up to its check, then an exit that shows it went on.
+    const ocaml = spawnSync(posixSh, ["-c", `${ocamlInstall.argv[2]!.split("\n").slice(0, 4).join("\n")}\nexit 3`], { cwd: project, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin` } });
+    assert.equal(ocaml.status, 3, `OCaml's install goes on: ${ocaml.stderr}`);
+    const ran = spawnSync(posixSh, ["-c", script], { cwd: project, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
+    assert.equal(ran.status, 1, ran.stderr);
+    assert.match(ran.stderr, /pal-csharp's F\* in \.pdd-kit\/vendor\/pal-csharp\/tools\/fstar isn't the pinned build after make tools, so nothing more was installed/);
+    assert.deepEqual((await readFile(log, "utf8")).trim().split("\n"), ["opam env --switch pal-csharp --set-switch", "make -C .pdd-kit/vendor/pal-csharp -W tools/install-fstar.sh tools"]);
+    assert.equal((await readFile(makeEnv, "utf8")).trim().split("\n").at(-1), "FSTAR_SRC=unset", "even after opam's environment set it");
+  };
+  // A link on the way to tools/fstar could take install-fstar.sh's writes out of the checkout: the install stops first.
+  const outside = join(root, "outside");
+  await rm(log, { force: true });
+  await mkdir(outside);
+  await rename(fstar, join(outside, "fstar"));
+  await symlink(join(outside, "fstar"), fstar);
+  const linked = spawnSync(posixSh, ["-c", script], { cwd: project, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
+  assert.equal(linked.status, 1, linked.stderr);
+  assert.match(linked.stderr, /\.pdd-kit\/vendor\/pal-csharp\/tools\/fstar is a link, so the install stopped before it wrote anything through it/);
+  assert.equal(existsSync(log), false, "make never ran");
+  await rm(fstar);
+  await rename(join(outside, "fstar"), fstar);
+
+  // Nor does git write through a checkout folder that is a link: the install stops before git init.
+  const elsewhere = join(root, "elsewhere-project");
+  const victim = join(root, "victim");
+  await mkdir(join(elsewhere, ".pdd-kit", "vendor"), { recursive: true });
+  await mkdir(victim);
+  await writeFile(join(victim, "victim.txt"), "mine\n");
+  await symlink(victim, join(elsewhere, palcsCheckout));
+  const viaLink = spawnSync(posixSh, ["-c", script], { cwd: elsewhere, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
+  assert.equal(viaLink.status, 1, viaLink.stderr);
+  assert.match(viaLink.stderr, /^\.pdd-kit\/vendor\/pal-csharp is a link, so the install stopped before it wrote anything through it$/m);
+  assert.deepEqual(await readdir(victim), ["victim.txt"], "no .git and no checked-out file there");
+
+  // Nor through a .git that is a file naming another repository: the install stops before git init.
+  const gitfile = join(root, "gitfile-project");
+  const other = join(root, "other-repository");
+  await mkdir(join(gitfile, palcsCheckout), { recursive: true });
+  git(root, "init", "-q", other);
+  const config = await readFile(join(other, ".git", "config"), "utf8");
+  await writeFile(join(gitfile, palcsCheckout, ".git"), `gitdir: ${join(other, ".git")}\n`);
+  const viaGitfile = spawnSync(posixSh, ["-c", script], { cwd: gitfile, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
+  assert.equal(viaGitfile.status, 1, viaGitfile.stderr);
+  assert.match(viaGitfile.stderr, /\.pdd-kit\/vendor\/pal-csharp\/\.git is not a folder, so the install stopped before git wrote through it/);
+  assert.equal(await readFile(join(other, ".git", "config"), "utf8"), config, "the other repository has no remote added");
+
+  // git's own variables naming another repository don't reach it: git writes the checkout's own .git.
+  const envProject = join(root, "env-project");
+  await mkdir(envProject);
+  const viaEnv = spawnSync(posixSh, ["-c", script], { cwd: envProject, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_DIR: join(other, ".git"), GIT_WORK_TREE: other, GIT_COMMON_DIR: join(other, ".git") } });
+  assert.match(viaEnv.stderr, /isn't the pinned build after make tools/, "it reaches F*'s build, which the stand-in make doesn't do");
+  assert.equal(git(join(envProject, palcsCheckout), "rev-parse", "HEAD"), pin, "the checkout's own repository is at the pin");
+  assert.equal(await readFile(join(other, ".git", "config"), "utf8"), config, "and the other repository is as it was");
+  assert.deepEqual(await readdir(other), [".git"]);
+
+  // A .git folder whose config names another work tree isn't the checkout's own repository: the install stops before git
+  // writes to it.
+  const worktreeProject = join(root, "worktree-project");
+  const away = join(root, "away");
+  await mkdir(join(worktreeProject, palcsCheckout), { recursive: true });
+  await mkdir(away);
+  git(join(worktreeProject, palcsCheckout), "init", "-q");
+  git(join(worktreeProject, palcsCheckout), "config", "core.worktree", away);
+  const viaWorktree = spawnSync(posixSh, ["-c", script], { cwd: worktreeProject, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
+  assert.equal(viaWorktree.status, 1, viaWorktree.stderr);
+  assert.match(viaWorktree.stderr, /\.pdd-kit\/vendor\/pal-csharp is not a git repository of its own, so the install stopped before git wrote to it/);
+  assert.deepEqual(await readdir(away), [], "nothing was checked out in the other work tree");
+
+  await notBuilt(() => writeFile(join(fstar, "version.txt"), "an older build\n"));
+  await notBuilt(async () => {
+    await writeFile(join(fstar, "version.txt"), `${palcsFStar.commit}\n`);
+    await rm(join(fstar, "bin", "fstar.exe"));
+    await mkdir(join(fstar, "bin", "fstar.exe"));
+  });
 });

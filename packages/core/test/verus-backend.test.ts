@@ -118,8 +118,9 @@ test("a refuted test's run in a target whose crate's name another target the run
         ["--lib --profile test", false], ["--bin counter --profile test", true], ["--bin tool --profile test", false],
         ["--test spots", false], ["--test tool", true],
     ]);
-    const at = { packageId: packageId("counter"), target: { name: "counter", kind: ["bin"] }, crate: "counter", workspace: "/x", shared: true };
-    const items = [{ name: "rejects", fn: "earlier", start: { line: 1, column: 1 }, end: { line: 5, column: 1 }, file: "/x/src/main.rs" }];
+    // The workspace as the system names "/x", since a run's places are read from it: on Windows, on the current drive.
+    const at = { packageId: packageId("counter"), target: { name: "counter", kind: ["bin"] }, crate: "counter", workspace: resolve("/x"), shared: true };
+    const items = [{ name: "rejects", fn: "earlier", start: { line: 1, column: 1 }, end: { line: 5, column: 1 }, file: resolve("/x", "src", "main.rs") }];
     const read = readVerusRun(verusRunOutput({ crate: "counter", target: { name: "counter", kind: ["bin"] }, errors: [{ file: "src/main.rs", line: 3 }] }));
     assert.equal(judgeRefute({ read, truncated: false, exitCode: 1, functions: undefined }, { ...at, shared: false }, items).verdict, "rejected");
     assert.match(judgeRefute({ read, truncated: false, exitCode: 1, functions: undefined }, at, items).why, /also builds another target of the package whose crate is counter/);
@@ -144,8 +145,8 @@ test("a refuted test with a run whose output the runner cut short isn't refuted,
 
 // The runner keeps only so much of a run's output; what it cut short may have held anything, so it is no evidence.
 test("a refuted test's run whose output the runner cut short judges nothing, whatever the part kept holds", () => {
-    const at = { packageId: packageId("counter"), target: { name: "counter", kind: ["lib"] }, crate: "counter", workspace: "/x" };
-    const items = [{ name: "rejects", fn: "earlier", start: { line: 1, column: 1 }, end: { line: 5, column: 1 }, file: "/x/src/lib.rs" }];
+    const at = { packageId: packageId("counter"), target: { name: "counter", kind: ["lib"] }, crate: "counter", workspace: resolve("/x") };
+    const items = [{ name: "rejects", fn: "earlier", start: { line: 1, column: 1 }, end: { line: 5, column: 1 }, file: resolve("/x", "src", "lib.rs") }];
     const read = readVerusRun(verusRunOutput({ crate: "counter", errors: [{ file: "src/lib.rs", line: 3 }] }));
     assert.equal(judgeRefute({ read, truncated: false, exitCode: 1, functions: undefined }, at, items).verdict, "rejected");
     assert.deepEqual(judgeRefute({ read, truncated: true, exitCode: 1, functions: undefined }, at, items), { verdict: "unattributed", why: "its output was more than the runner keeps, so it can't be read whole" });
@@ -505,7 +506,7 @@ test("setup installs the pinned Verus and the Rust channel it names, which nothi
     assert.match(verusBundle.argv[2]!, new RegExp(`^case "\\$system" in .*Linux-x86_64\\) bundle=x86-linux pinned=${verusRelease.sha256["linux-x64"]} ;;`, "m"));
     const ready = verus.setup.ready;
     assert.equal(ready.cwd, undefined, "from the project root, wherever its crates are");
-    assert.match(ready.argv[2]!, /for manifest in \$\("\$git" ls-files 'Cargo\.toml' '\*\/Cargo\.toml' 2>\/dev\/null\); do\n {2}command -p grep -q '\^\\\[package\\\.metadata\\\.verus\\\]' "\$manifest" \|\| continue\n {2}found=1\ndone/, "every crate set up for Verus counts, and none runs");
+    assert.match(ready.argv[2]!, /for manifest in \$\("\$git" ls-files 'Cargo\.toml' '\*\/Cargo\.toml' 2>\/dev\/null\); do\n {2}system_run grep -q '\^\\\[package\\\.metadata\\\.verus\\\]' "\$manifest" \|\| continue\n {2}found=1\ndone/, "every crate set up for Verus counts, and none runs");
     assert.match(ready.argv[2]!, /no crate sets \[package\.metadata\.verus\] yet: run pdd-kit tool verus scaffold --crate <dir>/);
 });
 
@@ -842,6 +843,18 @@ text += "(arch_word_bits (ArchWordBits Either32Or64))\\n";
 console.log(readVirLog(text).functions.length);`;
     const result = spawnSync(process.execPath, ["--max-old-space-size=256", "--input-type=module", "--eval", script], { encoding: "utf8" });
     assert.equal(result.stdout.trim(), "2000", result.stderr.slice(-2000));
+});
+
+test("the VIR reader reads one 5 MB form in the same 256 MB heap: a form's tokens are lists of numbers, given back as its nodes are built", () => {
+    // 150,000 calls in one function's body, about 5 MB as one form. The reader holds the form's tokens, then its nodes,
+    // never both whole. This child's heap holds such a form of about 6.5 MB, and held one of 8.4 MB with the regular
+    // expressions the reader replaced.
+    const script = `import { readVirLog } from ${JSON.stringify(new URL("../src/backends/verus/vir.ts", import.meta.url).href)};
+const body = "(Block " + '(Call (Fun :path app::f) :x "a b")'.repeat(150000) + ")";
+const text = '(@ "src/lib.rs:1:1: 1:2 (#0)" (Function :name (Fun :path big::m::f) :owning_module big::m :mode Exec :proxy None :require () :ensure () :item_kind (ItemKind Function) :attrs (FunctionAttrs :is_external_body false) :body ' + body + '))\\n(arch_word_bits (ArchWordBits Either32Or64))\\n';
+console.log(readVirLog(text).functions.length);`;
+    const result = spawnSync(process.execPath, ["--max-old-space-size=256", "--input-type=module", "--eval", script], { encoding: "utf8" });
+    assert.equal(result.stdout.trim(), "1", result.stderr.slice(-2000));
 });
 
 test("two logs of the same code differ in nothing logDrift sees when an attribute elsewhere shifted rustc's closure numbers, and in what it names when a form changed", () => {

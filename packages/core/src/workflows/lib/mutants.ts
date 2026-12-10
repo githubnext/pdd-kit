@@ -5,7 +5,9 @@
  * The list is deterministic for a file's text: the same text gives the same mutants, in the same order, with the same ids.
  */
 
+import { maskSpans } from "./mask-rules.ts";
 import { applied, keyOrder, sampledIndices } from "./mutant-rules.ts";
+import { rustCommentEnd, rustLifetimeEnd, rustLiteralEnd, rustNumberEnd } from "./rust-lex-rules.ts";
 import type { MutationKind } from "./verdicts.ts";
 
 /**
@@ -43,9 +45,6 @@ export function mutantLanguage(path: string): MutantLanguage | undefined {
     return extension === undefined ? undefined : extensions[extension];
 }
 
-/** A C# attribute whose string argument is pal-csharp's spec, as in `[Requires("x > 0")]`. */
-const specAttribute = /(?:\[|,)\s*(?:Requires|Ensures|Invariant|LoopInvariant|Decreases)\(\s*$/;
-
 /**
  * Marks each UTF-16 offset of `text` that is code (true) or inside a comment or a string literal (false). A spec written
  * where a comment or a string would be is code: LemmaScript's `//@` lines in TypeScript, and pal-csharp's spec attributes'
@@ -71,72 +70,9 @@ function masks(text: string, language: MutantLanguage): { code: boolean[]; spec:
         return { code, spec };
     }
     const mask = new Array<boolean>(text.length).fill(true);
-    const hide = (from: number, to: number) => { for (let at = from; at < to && at < text.length; at++) mask[at] = false; };
-    const lineComment = language === "lean" ? "--" : language === "tla" ? "\\*" : language === "python" ? "#" : "//";
-    const cLike = language === "c-like" || language === "typescript" || language === "csharp";
-    const blockOpen = language === "lean" ? "/-" : language === "tla" || language === "fstar" ? "(*" : cLike ? "/*" : undefined;
-    const blockClose = language === "lean" ? "-/" : language === "tla" || language === "fstar" ? "*)" : "*/";
-    const nests = language === "lean" || language === "tla" || language === "fstar";
-    let at = 0;
-    let specStringEnd = -1;
-    while (at < text.length) {
-        if (at === specStringEnd) {
-            hide(at, at + 1);
-            at++;
-            continue;
-        }
-        if (language === "typescript" && text.startsWith("//@", at)) {
-            const end = text.indexOf("\n", at);
-            mark(at, end === -1 ? text.length : end);
-            hide(at, at + 3);
-            at += 3;
-            continue;
-        }
-        if (text.startsWith(lineComment, at)) {
-            const end = text.indexOf("\n", at);
-            const stop = end === -1 ? text.length : end;
-            hide(at, stop);
-            at = stop;
-            continue;
-        }
-        if (blockOpen !== undefined && text.startsWith(blockOpen, at)) {
-            let depth = 1;
-            let scan = at + blockOpen.length;
-            while (scan < text.length && depth > 0) {
-                if (nests && text.startsWith(blockOpen, scan)) { depth++; scan += blockOpen.length; continue; }
-                if (text.startsWith(blockClose, scan)) { depth--; scan += blockClose.length; continue; }
-                scan++;
-            }
-            hide(at, scan);
-            at = scan;
-            continue;
-        }
-        if (language === "python" && (text.startsWith('"""', at) || text.startsWith("'''", at))) {
-            const quote = text.slice(at, at + 3);
-            const end = text.indexOf(quote, at + 3);
-            const stop = end === -1 ? text.length : end + 3;
-            hide(at, stop);
-            at = stop;
-            continue;
-        }
-        const char = text[at]!;
-        const quoted = char === "\"" || (char === "`" && cLike) || (char === "'" && (language === "python" || isCharLiteral(text, at)));
-        if (quoted) {
-            let scan = at + 1;
-            while (scan < text.length && text[scan] !== char && !(char !== "`" && text[scan] === "\n")) scan += text[scan] === "\\" ? 2 : 1;
-            if (char === "\"" && language === "csharp" && specAttribute.test(text.slice(Math.max(0, at - 60), at))) {
-                mark(at, scan + 1);
-                hide(at, at + 1);
-                specStringEnd = scan;
-                at++;
-                continue;
-            }
-            hide(at, scan + 1);
-            at = scan + 1;
-            continue;
-        }
-        at++;
-    }
+    const spans = maskSpans(text.split(""), language);
+    for (let k = 0; k < spans.hiddenStarts.length; k++) for (let at = spans.hiddenStarts[k]!; at < spans.hiddenEnds[k]!; at++) mask[at] = false;
+    for (let k = 0; k < spans.specStarts.length; k++) mark(spans.specStarts[k]!, spans.specEnds[k]!);
     return { code: mask, spec };
 }
 
@@ -158,11 +94,8 @@ const punctuation = ["<==>", "==>", "===", "!==", "->", "=>", "::", "==", "!=", 
 /** A character of a Rust or C name, as their lexers read names: Unicode's identifier characters, digits and `_`. */
 const isNameChar = (char: string | undefined) => char !== undefined && /\p{XID_Continue}/u.test(char);
 
-/** Whether the code point at `at`, or the one that ends just before it with `before`, is a name's character. */
-const nameCharAt = (text: string, at: number, before = false) => {
-    const start = before ? at - (/[\udc00-\udfff]/.test(text[at - 1] ?? "") && /[\ud800-\udbff]/.test(text[at - 2] ?? "") ? 2 : 1) : at;
-    return start >= 0 && start < text.length && isNameChar(String.fromCodePoint(text.codePointAt(start)!));
-};
+/** Whether the code point at `at` is a name's character. */
+const nameCharAt = (text: string, at: number) => at >= 0 && at < text.length && isNameChar(String.fromCodePoint(text.codePointAt(at)!));
 
 /** The offset just past the name that starts at `at`, read by code points; `at` itself when no name starts there. */
 const nameEnd = (text: string, at: number) => {
@@ -208,81 +141,40 @@ function tokenize(text: string, comment: (at: number) => number | undefined, lit
 }
 
 /**
- * Rust's tokens, by the rules of Rust's lexer, and the offsets that are code: all but comments and literals. A line or
- * doc comment runs to its line's end; block comments nest, and one left open runs to the end. A string, byte string or
- * C string runs on over escapes and lines; a raw string (`r"…"`, `br#"…"#`, `cr##"…"##`) ends only at its own `"` and
- * hashes. A `'` opens a char or byte literal only before an escape, or before one character and a `'`; otherwise it
- * begins a lifetime or a label, as in `&'a T`, `&'r#a T` or `'outer: loop`.
+ * Rust's tokens, by the rules of Rust's lexer, and the offsets that are code: all but comments and literals. Where each
+ * comment, literal, lifetime or label, and number ends is rust-lex-rules.ts's to decide. It reads the text as an ASCII
+ * string as long as the text in UTF-16 code units, each unit that isn't ASCII as `~`, and three tables read here from
+ * Unicode, each a string of 0s and 1s over the same offsets: whether a name's character starts at an offset, whether a
+ * name can start there, and whether the character there takes two units. Each takes one byte per offset.
  */
 function lexRust(text: string): { code: boolean[]; tokens: Token[] } {
-    const comment = (at: number) => {
-        if (text.startsWith("//", at)) {
-            const end = text.indexOf("\n", at);
-            return end === -1 ? text.length : end;
-        }
-        if (!text.startsWith("/*", at)) return undefined;
-        let depth = 0;
-        for (let scan = at; scan < text.length; scan++) {
-            if (text.startsWith("/*", scan)) depth++, scan++;
-            else if (text.startsWith("*/", scan) && --depth === 0) return scan + 2;
-            else if (text.startsWith("*/", scan)) scan++;
-        }
-        return text.length;
-    };
-    const literal = (at: number) => {
-        if (nameCharAt(text, at, true)) return undefined;
-        const raw = /^[bc]?r(#*)"/.exec(text.slice(at, at + 260));
-        if (raw) {
-            const end = text.indexOf(`"${raw[1]}`, at + raw[0].length);
-            return end === -1 ? text.length : end + 1 + raw[1]!.length;
-        }
-        const quote = /^[bc]?"/.exec(text.slice(at, at + 2))?.[0].length ?? (text.startsWith("b'", at) ? 2 : text[at] === "'" ? 1 : 0);
-        if (quote === 0) return undefined;
-        const open = at + quote - 1;
-        if (text[open] === "\"") return quotedEnd(text, open, true);
-        if (text[open + 1] === "\\") return quotedEnd(text, open, false);
-        const width = (text.codePointAt(open + 1) ?? 0) > 0xffff ? 2 : 1;
-        return text[open + 1 + width] === "'" && text[open + 1] !== "\n" ? open + 2 + width : undefined;
-    };
-    const lifetime = (at: number) => {
-        const name = text.startsWith("r#", at + 1) && nameCharAt(text, at + 3) ? at + 3 : at + 1;
-        const end = text[at] === "'" ? nameEnd(text, name) : name;
-        return end > name ? end : undefined;
-    };
-    const tokens = tokenize(text, comment, literal, lifetime, at => rustNumber(text, at));
+    const ascii = Buffer.alloc(text.length);
+    const name = Buffer.alloc(text.length, "0");
+    const start = Buffer.alloc(text.length, "0");
+    const two = Buffer.alloc(text.length, "0");
+    for (let at = 0; at < text.length; at++) {
+        const unit = text.charCodeAt(at);
+        ascii[at] = unit < 0x80 ? unit : 0x7e;
+        if (nameCharAt(text, at)) name[at] = 0x31;
+        if (nameStartAt(text, at)) start[at] = 0x31;
+        if (text.codePointAt(at)! > 0xffff) two[at] = 0x31;
+    }
+    const [units, nameAt, startAt, wide] = [ascii, name, start, two].map(bytes => bytes.toString("latin1")) as [string, string, string, string];
+    const found = (end: number, at: number) => (end > at ? end : undefined);
+    const tokens = tokenize(
+        text,
+        at => found(rustCommentEnd(units, at), at),
+        at => found(rustLiteralEnd(units, nameAt, wide, at), at),
+        at => found(rustLifetimeEnd(units, nameAt, wide, at), at),
+        at => found(rustNumberEnd(units, nameAt, startAt, wide, at), at),
+    );
     const code = new Array<boolean>(text.length).fill(false);
     for (const token of tokens) if (token.kind !== "literal") for (let at = token.start; at < token.end; at++) code[at] = true;
     return { code, tokens };
 }
 
-/**
- * The offset just past the number that starts at `at`, by the rules of rustc's lexer; undefined when no digit is there.
- * A number is its digits, with a base prefix (`0x`, `0o`, `0b`); a fraction when a `.` follows that starts neither a
- * range nor a name, so `1.5`, `2.` and the `0.1` of `x.0.1` are each one number, while `1..3` and `1.max(2)` aren't;
- * an exponent (`1e-3`); and a suffix that is a name (`1u32`, `1.5f64`, `0.5real`).
- */
-function rustNumber(text: string, at: number): number | undefined {
-    if (!/[0-9]/.test(text[at] ?? "")) return undefined;
-    let end = at + 1;
-    const digits = (pattern: RegExp) => { while (end < text.length && pattern.test(text[end]!)) end++; };
-    const exponent = () => {
-        end++;
-        if (text[end] === "+" || text[end] === "-") end++;
-        digits(/[0-9_]/);
-    };
-    const startsName = (offset: number) => text[offset] === "_" || (offset < text.length && /\p{XID_Start}/u.test(String.fromCodePoint(text.codePointAt(offset)!)));
-    if (text[at] === "0" && (text[end] === "b" || text[end] === "o")) end++, digits(/[0-9_]/);
-    else if (text[at] === "0" && text[end] === "x") end++, digits(/[0-9a-fA-F_]/);
-    else digits(/[0-9_]/);
-    if (text[end] === "." && text[end + 1] !== "." && !startsName(end + 1)) {
-        end++;
-        if (/[0-9]/.test(text[end] ?? "")) {
-            digits(/[0-9_]/);
-            if (text[end] === "e" || text[end] === "E") exponent();
-        }
-    } else if (text[end] === "e" || text[end] === "E") exponent();
-    return startsName(end) ? nameEnd(text, end) : end;
-}
+/** Whether a Rust name can start at `at`: a `_`, or a code point Unicode lets start an identifier (`XID_Start`). */
+const nameStartAt = (text: string, at: number) => text[at] === "_" || (at < text.length && /\p{XID_Start}/u.test(String.fromCodePoint(text.codePointAt(at)!)));
 
 /**
  * C's tokens and the offsets that are code, by C's translation phases. Phase 2 comes first: each line that ends in a
@@ -703,12 +595,6 @@ function closeOf(tokens: readonly Token[], open: number): number {
         else if (closes(tokens[at]) && --depth === 0) return at + 1;
     }
     return tokens.length;
-}
-
-/** A `'` that opens a character literal (`'a'`, `'\n'`, `'\u{1F600}'`), not a Rust lifetime or a Lean prime. */
-function isCharLiteral(text: string, at: number): boolean {
-    if (text[at + 1] === "\\") return /^'\\(?:u\{[0-9A-Fa-f]{1,6}\}|x[0-9A-Fa-f]{2}|.)'/.test(text.slice(at, at + 12));
-    return text[at + 2] === "'" && text[at + 1] !== "'";
 }
 
 interface Operator {

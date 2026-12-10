@@ -65,7 +65,7 @@ A pin is the exact version of a proof tool that PDD Kit installs. Archive and pa
 | Lean toolchain and elan, for LemmaScript | `src/backends/lean-kit/pins.ts` | `leanToolchainPin`, `elanPin` |
 | LemmaScript | `src/backends/lemmascript/pins.ts` | `lscPin` |
 | PAL, and what the tool set builds it from | `src/backends/pulse-c/pal.ts` | `palPin`, `palBuild` |
-| pal-csharp, the F\* it builds, and the .NET it builds and runs on | `src/backends/pulse-csharp/setup.ts` | `palcsPin`, `palcsFStar`, `palcsFStarBuild`, `palcsSdkPin`, `palcsPackages`, `dotnetRuntimePin` |
+| pal-csharp, the F\* it builds, its .NET SDK and opam, and the .NET it runs on | `src/backends/pulse-csharp/setup.ts` | `palcsPin`, `palcsFStar`, `palcsFStarBuild`, `palcsSdkPin`, `opamPin`, `palcsPackages`, `dotnetRuntimePin` |
 | F\*, Z3 and KaRaMeL | `src/backends/pulse-c/toolchain.ts` | `fstarPin`, `fstarChecksums`, `fstarWindows`, `fstarReleases`, `fstarDarwinLibraries`, `fstarLicenseInputs`, `karamelPin` |
 | TLA+ tools, Apalache and the Java runtime | `src/backends/tla/pins.ts` | `tlaToolsPin`, `apalachePin`, `javaRuntimePin` |
 

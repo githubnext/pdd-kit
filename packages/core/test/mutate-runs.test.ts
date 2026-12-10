@@ -1,8 +1,10 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import files from "node:fs/promises";
 import { link, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { syncBuiltinESMExports } from "node:module";
 import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
 
@@ -10,7 +12,7 @@ import { mutantJobs, specQualityTools } from "../src/backends/spec-quality-tools
 import { registry } from "../src/backends/registry.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import { UsageError } from "../src/backends/tool-help.ts";
-import { isSafeProcessGroupId } from "../src/process-group.ts";
+import { isSafeProcessGroupId, isValidPositivePid } from "../src/process-group.ts";
 import { mutantLanguage, mutantsOf } from "../src/workflows/lib/mutants.ts";
 import type { MutationReport } from "../src/workflows/lib/spec-quality.ts";
 
@@ -144,12 +146,77 @@ test("an iteration run stops at its first survivor or its budget and says it is 
         [["--budget", "--sample", "3"], "--budget needs a value."],
         [["--max", "0.5"], "--max is a whole number of at least 1, not 0.5."],
         [["--jobs", "0"], "--jobs is a whole number of at least 1, not 0."],
-        [["--timeout", "soon"], "--timeout is a number of seconds above 0, not soon."],
+        [["--timeout", "soon"], "--timeout is a number of seconds above 0 and at most 2147483 (the longest Node's timers keep), not soon."],
+        // A limit or budget longer than Node's timers keep would fire after 1 ms: refused before anything runs.
+        [["--timeout", "2147484"], "--timeout is a number of seconds above 0 and at most 2147483 (the longest Node's timers keep), not 2147484."],
+        [["--budget", "1e9"], "--budget is a number of seconds above 0 and at most 2147483 (the longest Node's timers keep), not 1e9."],
     ] as const) {
         await assert.rejects(
             mutate.run(["--kind", "code", "--check", `${node} check.mjs`, "--work", join(scratch, "refused"), "--out", join(scratch, "refused.json"), "--root", root, "inc.js", ...args], signal),
             (error: Error) => error instanceof UsageError && error.message.startsWith(problem),
         );
+    }
+});
+
+// The unmutated check may reuse a build cache a mutated rebuild can't, so it can be far quicker than any mutant: an explicit
+// --timeout is each mutant's limit as given, never cut to ten times that check.
+test("each mutant may run as long as --timeout gives, however quick the unmutated check was; without it, ten times that check and at least a minute", posix, async () => {
+    const { root, scratch } = await project(strongCheck);
+    const longest = await run(root, scratch, "longest", ["--timeout", "2147483"]);
+    assert.match(longest.printed, /^Time limit: 2147483 s per mutant \(--timeout\)\.$/m, "the longest a timer keeps is a limit as given, never 1 ms");
+    assert.deepEqual(longest.outcomes.filter(outcome => !outcome.endsWith(" killed")), [], longest.printed);
+    const given = await run(root, scratch, "given", ["--timeout", "900"]);
+    assert.match(given.printed, /^Time limit: 900 s per mutant \(--timeout\)\.$/m, given.printed);
+    assert.deepEqual(given.outcomes.filter(outcome => !outcome.endsWith(" killed")), [], "a quick check under a long limit kills every mutant");
+    const defaulted = await run(root, scratch, "defaulted");
+    assert.match(defaulted.printed, /^Time limit: 60 s per mutant, ten times the unmutated check's \d+\.\d s and at least 60 s; /m, defaulted.printed);
+});
+
+// mutate checks the caller's abort before it writes a mutant, whether it is the next mutant or one it runs again alone,
+// so a run cancelled as it turns to a mutant writes no mutant there. The abort lands through the file system's own calls,
+// at each wait on the way: as the first mutant's tree is removed to be copied afresh, as mutate reads the mode of the
+// file it mutates, as it removes the copy, and as it opens the mutant's new file.
+test("a run cancelled as mutate turns to a mutant writes no mutant into its tree, and ends with the caller's reason", posix, async () => {
+    // What the mutant's file holds when the run stops at each boundary: the copy as it is, until mutate removes it; then
+    // nothing, until it opens the new file; then that file, empty. Never the mutant.
+    const left = { "refreshing the tree": increment, "reading the file's mode": increment, "removing the copy": undefined, "opening the mutant's file": "" };
+    for (const boundary of ["refreshing the tree", "reading the file's mode", "removing the copy", "opening the mutant's file"] as const) {
+        const { root, scratch } = await project(strongCheck);
+        const controller = new AbortController();
+        const reason = new Error(`cancelled as mutate is ${boundary}`);
+        const real = { rm: files.rm, lstat: files.lstat, open: files.open };
+        let refreshed = 0;
+        const mutantFile = join("tree-1", "inc.js");
+        // The unmutated check's tree is the first refreshed, the first mutant's the second.
+        files.rm = async (path, options) => {
+            if (/tree-\d+$/.test(String(path)) && ++refreshed === 2 && boundary === "refreshing the tree") controller.abort(reason);
+            const removed = await real.rm(path, options);
+            if (boundary === "removing the copy" && refreshed >= 2 && String(path).endsWith(mutantFile)) controller.abort(reason);
+            return removed;
+        };
+        files.open = (async (path: Parameters<typeof files.open>[0], ...rest: unknown[]) => {
+            const opened = await (real.open as (...args: unknown[]) => ReturnType<typeof files.open>)(path, ...rest);
+            if (boundary === "opening the mutant's file" && refreshed >= 2 && String(path).endsWith(mutantFile)) controller.abort(reason);
+            return opened;
+        }) as typeof files.open;
+        files.lstat = (async (path: Parameters<typeof files.lstat>[0], options?: Parameters<typeof files.lstat>[1]) => {
+            const found = await real.lstat(path, options);
+            if (boundary === "reading the file's mode" && refreshed >= 2 && String(path).endsWith(join("snapshot", "inc.js"))) controller.abort(reason);
+            return found;
+        }) as typeof files.lstat;
+        syncBuiltinESMExports();
+        try {
+            await assert.rejects(
+                mutate.run(["--kind", "code", "--check", `${node} check.mjs`, "--work", join(scratch, "cancelled"), "--out", join(scratch, "cancelled.json"), "--root", root, "--jobs", "1", "inc.js"], controller.signal),
+                (error: unknown) => error === reason,
+                boundary,
+            );
+        } finally {
+            Object.assign(files, real);
+            syncBuiltinESMExports();
+        }
+        assert.equal(refreshed, 2, `${boundary}: the run stopped at the first mutant's tree`);
+        assert.equal(await readFile(join(scratch, "cancelled", "tree-1", "inc.js"), "utf8").catch(() => undefined), left[boundary], `${boundary}: the tree holds no mutant`);
     }
 });
 
@@ -377,6 +444,42 @@ test("mutate takes a file and an --input in a folder whose name starts with `..`
     } finally { await rm(outside, { force: true }); }
 });
 
+// A check holds its worker's folders from before it starts until it is known to have ended everything it started: an
+// in-use-<worker>-<k> file in --work says so. A run that finds one left behind, by a check whose processes may still
+// run or by a run that ended first, goes on in that worker's next folders.
+test("a check runs while an in-use file in --work holds its worker's folders, removed once the check has ended all it started; a run that finds one left goes on in that worker's next folders", posix, async () => {
+    const { root, scratch } = await project("");
+    const work = join(scratch, "work");
+    const log = join(scratch, "folders.log");
+    await writeFile(join(root, "check.mjs"), `import { appendFileSync, existsSync } from "node:fs";\nimport { basename } from "node:path";\nappendFileSync(${JSON.stringify(log)}, basename(process.cwd()) + " " + existsSync(${JSON.stringify(join(work, "in-use-1-2"))}) + "\\n");\n`);
+    await mkdir(work);
+    await writeFile(join(work, "in-use-1-1"), "");
+    await run(root, scratch, "work", ["--jobs", "1", "--max", "2"]);
+    const lines = (await readFile(log, "utf8")).trim().split("\n");
+    assert.ok(lines.length > 1 && lines.every(line => line === "tree-1-2 true"), lines.join("\n"));
+    assert.deepEqual((await readdir(work)).filter(name => name.startsWith("in-use-")), ["in-use-1-1"]);
+});
+
+// A check that ends by itself is judged by its exit, but what it left running in its process group may still write in
+// its worker's folders: the worker goes on in new ones, and the in-use file of the ones left stays for later runs.
+test("a check that ends by itself leaving a process in its group keeps its outcome, and its worker goes on in new folders", posix, async t => {
+    const { root, scratch } = await project("");
+    const work = join(scratch, "work");
+    const log = join(scratch, "folders.log");
+    await writeFile(join(root, "check.mjs"), `import { spawn } from "node:child_process";\nimport { appendFileSync } from "node:fs";\nimport { basename } from "node:path";\nconst left = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });\nappendFileSync(${JSON.stringify(log)}, basename(process.cwd()) + " " + left.pid + "\\n");\nleft.unref();\n`);
+    t.after(async () => {
+        for (const line of (await readFile(log, "utf8").catch(() => "")).trim().split("\n")) {
+            const pid = Number(line.split(" ")[1]);
+            if (isValidPositivePid(pid)) try { process.kill(pid); } catch {}
+        }
+    });
+    const { outcomes } = await run(root, scratch, "work", ["--jobs", "1", "--max", "2"]);
+    const folders = (await readFile(log, "utf8")).trim().split("\n").map(line => line.split(" ")[0]);
+    assert.deepEqual(folders, ["tree-1", "tree-1-1", "tree-1-2"]);
+    assert.ok(outcomes.length === 2 && outcomes.every(outcome => outcome.endsWith(" survived")), outcomes.join("\n"));
+    assert.deepEqual((await readdir(work)).filter(name => name.startsWith("in-use-")).sort(), ["in-use-1-0", "in-use-1-1", "in-use-1-2"]);
+});
+
 test("a mutated script keeps its mode, so a check that runs it directly can still run it", posix, async () => {
     const { root, scratch } = await project("");
     await writeFile(join(root, "prog.mjs"), `#!${process.execPath}\nconst x = 2;\nif (x < 0) process.exit(3);\nprocess.exit(x + 1 === 3 ? 0 : 1);\n`, { mode: 0o755 });
@@ -425,6 +528,16 @@ const alive = (pid: number) => {
     }
 };
 
+/** Kills process `pid` if it still runs. One that ends between that look and the kill (ESRCH) is stopped already. */
+const stopIfRunning = (pid: number) => {
+    if (!alive(pid)) return;
+    try {
+        process.kill(pid, "SIGKILL");
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+    }
+};
+
 test("killed outright mid-mutant, mutate leaves the project byte-identical, its symbolic and hard links too", posix, async () => {
     const { root, scratch } = await project(strongCheck);
     await slowCheck(root, scratch);
@@ -437,7 +550,7 @@ test("killed outright mid-mutant, mutate leaves the project byte-identical, its 
     const { child, exited, started } = await mutateProcess(root, scratch, "2", 2);
     child.kill("SIGKILL");
     await exited;
-    for (const pid of started) if (isSafeProcessGroupId(pid) && alive(pid)) process.kill(pid, "SIGKILL");
+    for (const pid of started) stopIfRunning(pid);
     assert.deepEqual({ ...await contents(root), [outside]: await readFile(outside, "utf8") }, before);
 });
 
@@ -449,7 +562,7 @@ test("stopped by SIGTERM, mutate stops every check it started and exits as the s
     assert.equal(await exited, 143);
     await new Promise(done => setTimeout(done, 200));
     const left = started.filter(alive);
-    for (const pid of left) if (isSafeProcessGroupId(pid)) process.kill(pid, "SIGKILL");
+    for (const pid of left) stopIfRunning(pid);
     assert.deepEqual(left, [], "no check outlives mutate");
     assert.equal(await readFile(join(root, "inc.js"), "utf8"), increment);
 });
