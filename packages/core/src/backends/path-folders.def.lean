@@ -227,22 +227,22 @@ method spotTrimmed  returns (res : String)
 method spotDriveSlash  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotDriveSlash 
+    return Pure.spotDriveSlash
 
 method spotDriveRelative  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotDriveRelative 
+    return Pure.spotDriveRelative
 
 method spotServerOnly  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotServerOnly 
+    return Pure.spotServerOnly
 
 method spotShareEmpty  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotShareEmpty 
+    return Pure.spotShareEmpty
 
 method spotPosixFolders  returns (res : Array String)
   ensures ensures_1: (res = #["/usr/bin", "/opt/a b "] : Prop)
@@ -259,7 +259,7 @@ method spotPosixTrailingColon  returns (res : Array String)
 method spotWindowsText  returns (res : String)
   ensures ensures_1: (res = "C:\\a;\"D:\\x;y\"" : Prop)
   do
-    return Pure.spotWindowsText 
+    return Pure.spotWindowsText
 
 method spotWindowsRoundTrip  returns (res : Array String)
   ensures ensures_1: (res = #["C:\\a", "D:\\x;y"] : Prop)
@@ -271,7 +271,7 @@ method spotWindowsRoundTrip  returns (res : Array String)
 method spotPosixText  returns (res : String)
   ensures ensures_1: (res = "/a:/b" : Prop)
   do
-    return Pure.spotPosixText 
+    return Pure.spotPosixText
 
 method spotPosixRoundTrip  returns (res : Array String)
   ensures ensures_1: (res = #["/a", "/b c"] : Prop)
@@ -290,4 +290,4 @@ method spotPosixOneFolder  returns (res : Array String)
 method spotPosixEmpty  returns (res : String)
   ensures ensures_1: (res = "" : Prop)
   do
-    return Pure.spotPosixEmpty 
+    return Pure.spotPosixEmpty

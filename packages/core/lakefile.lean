@@ -36,15 +36,45 @@ lean_lib RouteRules where
   srcDir := "src/backends"
   roots := #[`«route-rules.types», `«route-rules.def», `«route-rules.proof», `«route-rules.test.types», `«route-rules.test.def», `«route-rules.test.proof»]
 
+-- src/backends/registry-check-rules.ts and its tests
+lean_lib RegistryCheckRules where
+  srcDir := "src/backends"
+  roots := #[`«registry-check-rules.types», `«registry-check-rules.def», `«registry-check-rules.proof», `«registry-check-rules.test.types», `«registry-check-rules.test.def», `«registry-check-rules.test.proof»]
+
 -- src/mcp/protocol-rules.ts and its tests
 lean_lib McpProtocolRules where
   srcDir := "src/mcp"
   roots := #[`«protocol-rules.types», `«protocol-rules.def», `«protocol-rules.spec», `«protocol-rules.proof», `«protocol-rules.test.types», `«protocol-rules.test.def», `«protocol-rules.test.proof»]
 
+-- src/null-file.ts and its tests
+lean_lib NullFile where
+  srcDir := "src"
+  roots := #[`«null-file.types», `«null-file.def», `«null-file.proof», `«null-file.test.types», `«null-file.test.def», `«null-file.test.proof»]
+
+-- src/backends/verus/platform-rules.ts and its tests
+lean_lib PlatformRules where
+  srcDir := "src/backends/verus"
+  roots := #[`«platform-rules.types», `«platform-rules.def», `«platform-rules.proof», `«platform-rules.test.types», `«platform-rules.test.def», `«platform-rules.test.proof»]
+
 -- src/tools/ast-grep-paging.ts and its tests
 lean_lib AstGrepPaging where
   srcDir := "src/tools"
   roots := #[`«ast-grep-paging.types», `«ast-grep-paging.def», `«ast-grep-paging.proof», `«ast-grep-paging.test.types», `«ast-grep-paging.test.def», `«ast-grep-paging.test.proof»]
+
+-- src/path-rules.ts and its tests
+lean_lib PathRules where
+  srcDir := "src"
+  roots := #[`«path-rules.types», `«path-rules.def», `«path-rules.spec», `«path-rules.proof», `«path-rules.test.def»]
+
+-- src/process-stat-rules.ts and its tests
+lean_lib ProcessStatRules where
+  srcDir := "src"
+  roots := #[`«process-stat-rules.types», `«process-stat-rules.def», `«process-stat-rules.spec», `«process-stat-rules.proof», `«process-stat-rules.test.def»]
+
+-- src/workflows/lib/score-rules.ts and its tests
+lean_lib ScoreRules where
+  srcDir := "src/workflows/lib"
+  roots := #[`«score-rules.types», `«score-rules.def», `«score-rules.proof», `«score-rules.test.types», `«score-rules.test.def», `«score-rules.test.proof»]
 
 -- src/backends/path-folders.ts and its tests
 lean_lib PathFolders where

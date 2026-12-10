@@ -241,7 +241,7 @@
     "rule": "SL-1",
     "file": "packages/core/src/backends/pulse-csharp/setup.ts",
     "symbol": "<module>",
-    "count": 11,
+    "count": 14,
     "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
   },
   {
@@ -369,13 +369,6 @@
     "symbol": "showCommand",
     "count": 1,
     "reason": "bundled into the committed trust gate; moves with the next gate change"
-  },
-  {
-    "rule": "SL-2",
-    "file": "packages/core/src/backends/spec-quality-tools.ts",
-    "symbol": "ownPddKit.quoted",
-    "count": 1,
-    "reason": "a second sh quoter; it moves to shQuote in a migration batch"
   },
   {
     "rule": "SL-2",

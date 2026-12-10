@@ -8,15 +8,27 @@ import «path-folders.types»
 namespace PathFolders
 
 /-- A slice is the characters from its start, as many as its end less its start. -/
-theorem slice_toList (s : String) (a b : Int) :
+theorem slice_toList (s : String) (a b : Int) (ha : 0 ≤ a) (hb : 0 ≤ b) :
     (JSString.slice s a b).toList = (s.toList.drop a.toNat).take (b.toNat - a.toNat) := by
-  simp [JSString.slice, String.toList_ofList]
+  simp only [JSString.slice, String.toList_ofList, show ¬ a < 0 from by omega, show ¬ b < 0 from by omega, ↓reduceIte]
+  -- The slice clamps its ends to the text, as JavaScript's does, which takes the same characters from ends at or past 0.
+  rw [show (min (↑s.length) a).toNat = min s.length a.toNat by omega,
+    show (min (↑s.length) b).toNat = min s.length b.toNat by omega]
+  rcases (show a.toNat < s.length ∨ s.length ≤ a.toNat by omega) with hA | hA
+  · rw [Nat.min_eq_right hA.le]
+    rcases (show b.toNat ≤ s.length ∨ s.length < b.toNat by omega) with hB | hB
+    · rw [Nat.min_eq_right hB]
+    · rw [Nat.min_eq_left hB.le, List.take_of_length_le (by simp [String.length_toList]),
+        List.take_of_length_le (by simp [String.length_toList]; omega)]
+  · rw [Nat.min_eq_left hA, List.drop_of_length_le (by simp [String.length_toList]),
+      List.drop_of_length_le (by simp [String.length_toList]; omega)]
+    simp
 
 /-- A slice one long at `i` is the character there. -/
 theorem slice_one (s : String) (i : Nat) (h : i < s.length) :
     JSString.slice s (↑i) (↑i + 1) = String.singleton (s.toList[i]'(by simpa [String.length_toList] using h)) := by
   apply String.ext
-  rw [slice_toList]
+  rw [slice_toList s (↑i) (↑i + 1) (by omega) (by omega)]
   have e : ((↑i : Int) + 1).toNat - (↑i : Int).toNat = 1 := by omega
   rw [e, Int.toNat_natCast, List.drop_eq_getElem_cons (by simpa [String.length_toList] using h), String.toList_singleton]
   rfl
@@ -162,11 +174,16 @@ theorem go_single_ge (l : List Char) (c : Char) (idx : Nat) :
       · left; exact h
       · right; push_cast at h; omega
 
+/-- `indexOf` of one character is its search. -/
+theorem indexOf_single_go (s : String) (c : Char) :
+    JSString.indexOf s (String.singleton c) = JSString.indexOf.go s.toList [c] 0 := by
+  unfold JSString.indexOf
+  rw [String.toList_singleton]
+
 /-- `indexOf` of one character is negative exactly when the character isn't in the text. -/
 theorem indexOf_single_neg (s : String) (c : Char) :
     JSString.indexOf s (String.singleton c) < 0 ↔ c ∉ s.toList := by
-  unfold JSString.indexOf
-  rw [String.toList_singleton, ← go_single_neg s.toList c 0]
+  rw [indexOf_single_go, ← go_single_neg s.toList c 0]
   rcases go_single_ge s.toList c 0 with h | h
   · rw [h]; simp
   · constructor
@@ -201,7 +218,7 @@ theorem trimSpec_plain (f : String)
     lastKept_stop f _ f.length (by rintro ⟨_, _, h⟩; exact h2 h)
   rw [e1]
   apply String.ext
-  rw [slice_toList]
+  rw [slice_toList f ((0 : Nat) : Int) (f.length : Int) (by omega) (by omega)]
   simp [String.length_toList]
 
 theorem trimSpec_empty : Pure.trimSpec "" = "" := by
@@ -209,7 +226,7 @@ theorem trimSpec_empty : Pure.trimSpec "" = "" := by
   rw [firstKept_stop "" 0 (by simp)]
   rw [lastKept_stop "" _ "".length (by simp)]
   apply String.ext
-  rw [slice_toList]
+  rw [slice_toList "" ((0 : Nat) : Int) ("".length : Int) (by omega) (by omega)]
   simp
 
 /-- A plain folder: something, no double quote, and no trim space at either end. -/
@@ -474,15 +491,13 @@ theorem go_single_eq (l : List Char) (c : Char) (idx n : Nat) :
 theorem indexOf_single_eq (s : String) (c : Char) (n : Nat) :
     JSString.indexOf s (String.singleton c) = ↑n ↔
       (∃ h : n < s.toList.length, s.toList[n] = c) ∧ ∀ m, m < n → ∀ h : m < s.toList.length, s.toList[m] ≠ c := by
-  unfold JSString.indexOf
-  rw [String.toList_singleton, show (↑n : Int) = ↑(0 + n) by simp]
+  rw [indexOf_single_go, show (↑n : Int) = ↑(0 + n) by simp]
   exact go_single_eq s.toList c 0 n
 
 /-- An `indexOf` of one character is -1 or a place. -/
 theorem indexOf_single_cases (s : String) (c : Char) :
     JSString.indexOf s (String.singleton c) = -1 ∨ ∃ n : Nat, JSString.indexOf s (String.singleton c) = ↑n := by
-  unfold JSString.indexOf
-  rw [String.toList_singleton]
+  rw [indexOf_single_go]
   rcases go_single_ge s.toList c 0 with h | h
   · left; exact h
   · right; exact ⟨(JSString.indexOf.go s.toList [c] 0).toNat, by push_cast at h; omega⟩
@@ -641,7 +656,7 @@ theorem isSep_at (path : String) (k : Nat) :
     · intro h; exact ⟨by simpa [String.length_toList] using hk, h⟩
     · rintro ⟨_, h⟩; exact h
   · have : JSString.slice path (↑k) (↑k + 1) = "" := by
-      apply String.ext; rw [slice_toList]
+      apply String.ext; rw [slice_toList path (↑k) (↑k + 1) (by omega) (by omega)]
       simp only [Int.toNat_natCast]
       rw [List.drop_of_length_le (by simp [String.length_toList]; omega)]; simp
     rw [this, isSeparator_empty]
@@ -649,7 +664,7 @@ theorem isSep_at (path : String) (k : Nat) :
     rintro ⟨h, _⟩; simp [String.length_toList] at h; omega
 
 theorem rest_toList (path : String) : (JSString.slice path 2 ↑path.length).toList = path.toList.drop 2 := by
-  rw [slice_toList]
+  rw [slice_toList path 2 (path.length : Int) (by omega) (by omega)]
   simp only [Int.toNat_natCast]
   apply List.take_of_length_le
   simp [String.length_toList]
@@ -670,7 +685,8 @@ theorem share_eq (path : String) (n : Nat) :
     JSString.slice (JSString.slice path 2 ↑path.length) (↑n + 1) (↑n + 2) =
       JSString.slice path (↑(n + 2) + 1) (↑(n + 2) + 2) := by
   apply String.ext
-  rw [slice_toList (JSString.slice path 2 ↑path.length), rest_toList, slice_toList path]
+  rw [slice_toList (JSString.slice path 2 ↑path.length) (↑n + 1) (↑n + 2) (by omega) (by omega), rest_toList,
+    slice_toList path (↑(n + 2) + 1) (↑(n + 2) + 2) (by omega) (by omega)]
   have e1 : ((↑n : Int) + 1).toNat = n + 1 := by omega
   have e2 : ((↑n : Int) + 2).toNat - ((↑n : Int) + 1).toNat = 1 := by omega
   have e3 : ((↑(n + 2) : Int) + 1).toNat = n + 3 := by omega
