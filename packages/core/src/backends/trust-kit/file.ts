@@ -288,7 +288,7 @@ function retiredAdvice(folder: string, servesVerus: boolean): string {
   const retired = join(folder, retiredVerusCheck);
   const crates = verusCrates(folder);
   const call = (crate: string) => `\`node ${trustGateFolder}/${trustGateFile} verus --crate ${printedPath(shellQuote(crate))}\``;
-  const named = crates.length === 1 ? shellQuote(crates[0]!) : "CRATE";
+  const named = crates.length === 1 ? printedPath(shellQuote(crates[0]!)) : "CRATE";
   const each = crates.length > 1 ? ` for each of its crates, here ${crates.slice(0, -1).map(call).join(", ")} and ${call(crates.at(-1)!)},` : "";
   const steps = [
     ...servesVerus ? [] : ["add Verus to the gate with `pdd-kit tool verus trust-gate`"],
@@ -377,7 +377,7 @@ async function writeThrough(handles: ContainedWrites, folder: string, backend: G
   const ciFolder = folder.split(sep).join("/").endsWith(trustGateFolder) ? "" : ` in ${trustGateFolder}/, where CI reads ${files.size > 1 ? "them" : "it"}`;
   return {
     text: [
-      `${gate.state === "missing" && gate.file === trustGateFile ? "Wrote" : "Rewrote"} ${[...files.keys()].map(name => join(folder, name)).join(" and ")} for ${serving}.`,
+      `${gate.state === "missing" && gate.file === trustGateFile ? "Wrote" : "Rewrote"} ${[...files.keys()].map(name => printedPath(join(folder, name))).join(" and ")} for ${serving}.`,
       ...gate.retired ? [retiredAdvice(folder, gate.wanted.has("verus"))] : [],
       `Commit ${files.size > 1 ? "them" : "it"}${ciFolder}: each backend's CI step runs \`node ${trustGateFolder}/${trustGateFile} <backend> …\`, and \`pdd-kit tool <backend> trust\` decides alike.`,
     ].join("\n"),
