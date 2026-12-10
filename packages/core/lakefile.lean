@@ -20,6 +20,11 @@ lean_lib CliRoute where
   srcDir := "src"
   roots := #[`«cli-route.types», `«cli-route.def», `«cli-route.spec», `«cli-route.proof», `«cli-route.test.types», `«cli-route.test.def», `«cli-route.test.proof»]
 
+-- src/backends/trust-kit/ledger-rules.ts and its tests
+lean_lib LedgerRules where
+  srcDir := "src/backends/trust-kit"
+  roots := #[`«ledger-rules.types», `«ledger-rules.def», `«ledger-rules.proof», `«ledger-rules.test.types», `«ledger-rules.test.def», `«ledger-rules.test.proof»]
+
 -- src/mcp/protocol-rules.ts and its tests
 lean_lib McpProtocolRules where
   srcDir := "src/mcp"
