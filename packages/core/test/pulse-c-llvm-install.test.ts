@@ -1,9 +1,9 @@
+import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { access, chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { access, chmod, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -25,7 +25,7 @@ const pinnedKey = fileURLToPath(new URL("./fixtures/pulse-c/apt.llvm.org.asc", i
  * file under `key: "other"`. apt-get update then reads apt.llvm.org's archive, or fails on it under `archive: "fails"`.
  */
 async function fakeApt(t: TestContext, distro: "now" | "after-update" | "never", archive: "works" | "fails", llvm: "missing" | "works" | "broken" = "missing", key: "pinned" | "other" = "pinned", scratch: "works" | "fails" = "works", write: "works" | "fails" = "works", swap: "never" | "after-check" = "never") {
-    const root = await mkdtemp(join(tmpdir(), "pdd-kit-llvm-install-"));
+    const root = temporary("pdd-kit-llvm-install-");
     t.after(() => rm(root, { recursive: true, force: true }));
     const bin = join(root, "bin");
     const etc = join(root, "etc");
