@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { sha256Tree } from "../scripts/sha256-tree.mjs";
 import { checkWritable, entryLine, isWritable, treeText, type TreeEntry } from "../src/tree-digest-rules.ts";
+import { temporary } from "./support/hermetic.ts";
 
 const sums = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const zeros = "0".repeat(64);
@@ -86,7 +86,7 @@ test("a lone surrogate's line differs from the character it would pair into, but
 const posixNames = process.platform === "linux";
 
 test("the folder digest is the one find, sort and sha256sum give on Linux", { skip: !posixNames }, async () => {
-  const root = mkdtempSync(join(tmpdir(), "pdd-tree-"));
+  const root = temporary("pdd-tree-");
   try {
     mkdirSync(join(root, "lib", "nested"), { recursive: true });
     writeFileSync(join(root, "lib", "a.h"), "a\n");
@@ -100,7 +100,7 @@ test("the folder digest is the one find, sort and sha256sum give on Linux", { sk
 });
 
 test("an empty folder's digest is the one find, sort and sha256sum give on Linux, the SHA-256 of no lines", { skip: !posixNames }, async () => {
-  const root = mkdtempSync(join(tmpdir(), "pdd-tree-"));
+  const root = temporary("pdd-tree-");
   try {
     const expected = execFileSync("sh", ["-c", "find . -type f -print0 | LC_ALL=C sort -z | xargs -0r sha256sum | sha256sum | cut -d' ' -f1"], { cwd: root, encoding: "utf8" }).trim();
     assert.equal(await sha256Tree(root), expected);
@@ -111,7 +111,7 @@ test("an empty folder's digest is the one find, sort and sha256sum give on Linux
 });
 
 test("the folder digest keeps a name's leading U+FEFF, so it hashes apart from the name without one", { skip: !posixNames }, async () => {
-  const root = mkdtempSync(join(tmpdir(), "pdd-tree-"));
+  const root = temporary("pdd-tree-");
   try {
     writeFileSync(join(root, "\uFEFFa"), "with a byte order mark");
     writeFileSync(join(root, "a"), "without");
@@ -123,7 +123,7 @@ test("the folder digest keeps a name's leading U+FEFF, so it hashes apart from t
 });
 
 test("the folder digest refuses a name with an LF, which would read as two entries", { skip: !posixNames }, async () => {
-  const root = mkdtempSync(join(tmpdir(), "pdd-tree-"));
+  const root = temporary("pdd-tree-");
   try {
     const folder = join(root, `a\n${sums}  .`);
     mkdirSync(folder);
@@ -135,7 +135,7 @@ test("the folder digest refuses a name with an LF, which would read as two entri
 });
 
 test("the folder digest refuses an LF in any name it walks, an empty folder's included", { skip: !posixNames }, async () => {
-  const root = mkdtempSync(join(tmpdir(), "pdd-tree-"));
+  const root = temporary("pdd-tree-");
   try {
     mkdirSync(join(root, "a\nb"));
     await assert.rejects(sha256Tree(root), /holds an LF/);
@@ -145,7 +145,7 @@ test("the folder digest refuses an LF in any name it walks, an empty folder's in
 });
 
 test("the folder digest refuses a name that isn't UTF-8, which would read as U+FFFD", { skip: !posixNames }, async () => {
-  const root = mkdtempSync(join(tmpdir(), "pdd-tree-"));
+  const root = temporary("pdd-tree-");
   try {
     writeFileSync(Buffer.concat([Buffer.from(`${root}/`), Buffer.from([0xff])]), "AAA");
     writeFileSync(join(root, "\uFFFD"), "BBB");
