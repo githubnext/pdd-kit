@@ -1208,8 +1208,10 @@ function methodCall(context, call) {
 // what the code computes: `xs[0] === ""` holds in Lean for an empty array, and a length minus a number stops at 0. The
 // clause entries of faithful-subset.json constrain those reads; a clause is guarded by what comes before a read in it
 // (the left of `==>` or `&&`, a quantifier's bound), by the function's requires, and by the other clauses of its group
-// (the ensures together, a loop's invariants together), which the proof holds all at once. A path of fields and of
-// elements at linear indices (`backends[j].claims`) is a term, and its length one too. A clause of the group or a
+// (the ensures together, a loop's invariants together), which the proof holds all at once. A path of fields, of
+// elements at linear indices and of calls of spec functions (`backends[j].claims`, `dashFrom(parts, 0)`) is a term, and
+// its length one too, and one lsc types as a natural number is never negative, as a length isn't. A sum on the smaller
+// side of a comparison bounds each summand whose partner is never negative. A clause of the group or a
 // requires of the form `forall(x, guard ==> body)`, or `outer ==> forall(x, guard ==> body)`, gives its body at each number
 // name of the clause a read is in, where the guard and the outer guard hold of that name. A type that names a number type is read as that
 // type, as lsc's `abbrev` does. `decreases` is a measure, read only while the loop runs, and isn't checked.
@@ -1219,8 +1221,9 @@ function irLinear(e) {
   if (!e) return undefined;
   if (e.kind === "num") return { term: "0", constant: e.value };
   if (e.kind === "var") return { term: `v:${e.name}`, constant: 0 };
-  // An element or a field whose path is a term, and whose value lsc types as a number, is a term of its own.
-  if ((e.kind === "index" || (e.kind === "field" && e.field !== "length")) && ["int", "nat"].includes(e.ty?.kind) && irPath(e) !== undefined) return { term: `v:${irPath(e)}`, constant: 0 };
+  // An element, a field or a call whose path is a term, and whose value lsc types as a number, is a term of its own:
+  // `n:` for a natural number, which is never negative, as a length isn't, and `v:` for an integer.
+  if ((e.kind === "index" || e.kind === "call" || (e.kind === "field" && e.field !== "length")) && ["int", "nat"].includes(e.ty?.kind) && irPath(e) !== undefined) return { term: `${e.ty.kind === "nat" ? "n" : "v"}:${irPath(e)}`, constant: 0 };
   if (e.kind === "unop" && e.op === "-" && e.expr.kind === "num") return { term: "0", constant: -e.expr.value };
   // Only a string's or an array's length is one, never negative: a record's field named length is a number like any other.
   if (e.kind === "field" && e.field === "length" && ["array", "string"].includes(e.obj.ty?.kind) && irPath(e.obj) !== undefined) return { term: `len:${irPath(e.obj)}`, constant: 0 };
@@ -1247,14 +1250,22 @@ function irPath(e) {
     const index = irLinear(e.idx);
     return base === undefined || index === undefined ? undefined : `${base}[${index.term}${index.constant < 0 ? "" : "+"}${index.constant}]`;
   }
+  // A call of a spec function lsc reads as pure: the same call in one clause has one value, in Lean and in Node.
+  if (e.kind === "call" && e.callKind === "spec-pure" && e.fn?.kind === "var" && Array.isArray(e.args)) {
+    const args = e.args.map(arg => {
+      if (arg?.kind === "bool" || arg?.kind === "str") return JSON.stringify(arg.value);
+      const path = irPath(arg);
+      if (path !== undefined) return path;
+      const form = irLinear(arg);
+      return form === undefined ? undefined : `${form.term}${form.constant < 0 ? "" : "+"}${form.constant}`;
+    });
+    return args.includes(undefined) ? undefined : `${e.fn.name}(${args.join(",")})`;
+  }
   return undefined;
 }
 
 /** The names a term reads: its root, and every name in an index on its path. */
-const namesOf = term => {
-  const body = term.slice(term.indexOf(":") + 1);
-  return [/^[^.[]*/.exec(body)[0], ...[...body.matchAll(/v:([^[\].+-]+)/g)].map(match => match[1])];
-};
+const namesOf = term => [...term.slice(term.indexOf(":") + 1).matchAll(/[A-Za-z_$\\][\w$']*/g)].map(match => match[0]);
 
 /**
  * A boolean read through a path, as the term `b:<path>` that is at least 1 when the read is true and at most 0 when it
@@ -1284,7 +1295,15 @@ function irFacts(e, truth) {
   }
   const left = irLinear(e.left);
   const right = irLinear(e.right);
-  return left && right ? comparisonFacts(left, right, e.op, truth) : [];
+  if (left && right) return comparisonFacts(left, right, e.op, truth);
+  // The smaller side a sum of two `term + constant`s, one of them a length, which is never negative: what is at most
+  // the other side is each summand, the length dropped (`s.length >= head.length + tail.length` gives `tail.length <= s.length`).
+  const op = truth ? e.op : { "<": ">=", "<=": ">", ">": "<=", ">=": "<" }[e.op];
+  const [small, large, smallOp] = op === "<" || op === "<=" ? [e.left, right, op] : op === ">" || op === ">=" ? [e.right, left, op === ">" ? "<" : "<="] : [];
+  if (!large || small?.kind !== "binop" || small.op !== "+") return [];
+  const summands = [irLinear(small.left), irLinear(small.right)];
+  if (summands.includes(undefined)) return [];
+  return summands.flatMap((kept, at) => /^(len|n):/.test(summands[1 - at].term) && summands[1 - at].constant >= 0 ? comparisonFacts(kept, large, smallOp, true) : []);
 }
 
 /** The names an IR expression reads or binds that lsc types as numbers: the names a schema can be read at. */
@@ -1373,7 +1392,7 @@ function instances(names, facts) {
       const inner = irGuard(irRename(schema.guard, schema.name, name));
       const guard = inner && (schema.outer ? [...irGuard(schema.outer), ...inner] : inner);
       const terms = [...new Set([...(guard ?? []).flatMap(fact => [fact.a, fact.b]), `v:${name}`])].filter(term => term !== "0");
-      const bound = close(plain, terms);
+      const bound = close([...plain, ...[...new Set([...plain.flatMap(fact => [fact.a, fact.b]), ...terms])].filter(term => /^(len|n):/.test(term)).map(term => ({ a: "0", b: term, c: 0 }))], terms);
       if (schema.nat && bound("0", `v:${name}`) > 0) continue;
       if (!guard || !guard.every(fact => bound(fact.a, fact.b) <= fact.c)) continue;
       found.push(...irFacts(irRename(schema.body, schema.name, name), true));
@@ -1705,7 +1724,7 @@ export function clauseProblems(info, subset, pin) {
       for (const entry of entries) {
         const verdict = clauseRules[entry.id](e, parent, (a, b) => {
           const terms = [...new Set([a, b])].filter(term => term !== "0");
-          const lengths = [...new Set([...at.flatMap(fact => [fact.a, fact.b]), ...terms])].filter(term => term.startsWith("len:")).map(term => ({ a: "0", b: term, c: 0 }));
+          const lengths = [...new Set([...at.flatMap(fact => [fact.a, fact.b]), ...terms])].filter(term => term.startsWith("len:") || term.startsWith("n:")).map(term => ({ a: "0", b: term, c: 0 }));
           return close([...at, ...lengths], terms)(a, b);
         }, intTrees);
         if (verdict !== false && verdict !== undefined) found.push({ construct: entry.id, read: irText(e), detail: `\`${irText(e)}\` ${verdict}` });
