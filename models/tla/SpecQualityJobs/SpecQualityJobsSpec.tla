@@ -36,10 +36,11 @@ Settled == {"killed", "survived", "unviable"}
 Starts(w) == wst[w] # "prep" /\ wst'[w] = "prep"
 ChecksStart(w) == wst[w] # "running" /\ wst'[w] = "running"
 
-\* A worker refreshes its tree only while no check of its runs there, and the reruns use tree 1 only once every worker has stopped, so no two checks ever share a tree
+\* A tree works exactly while its worker prepares or checks a mutant in it; a worker refreshes its tree only while no check of its runs there, and the reruns use tree 1 only once every worker has stopped, so no two checks ever share a tree
 RefreshesOnlyFree == \A w \in Workers : Starts(w) => ~treeWork[w]
 RerunsAfterWorkers == phase \in {"rerun", "report", "done"} => \A w \in Workers : wst[w] = "done" /\ ~treeWork[w]
-TreeFreeBeforeRefresh == [][RefreshesOnlyFree]_vars /\ []RerunsAfterWorkers
+TreeWorksWhileUsed == \A w \in Workers : treeWork[w] <=> wst[w] \in {"prep", "running"}
+TreeFreeBeforeRefresh == [][RefreshesOnlyFree]_vars /\ []RerunsAfterWorkers /\ []TreeWorksWhileUsed
 
 \* Each mutant starts at most once in the parallel run, none after a published survivor before it, the budget or a cancel; no check starts once a signal for it fired; and no rerun begins after the budget or a cancel
 StartsWithinLimits ==
