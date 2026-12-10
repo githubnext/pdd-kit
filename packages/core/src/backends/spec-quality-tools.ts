@@ -17,6 +17,7 @@ import {
 import { pathFrom, realPathAsStored } from "../workflows/lib/repository-paths.ts";
 import { equivalenceReviewSchema, type EquivalenceReview } from "../workflows/lib/verdicts.ts";
 import { containedFolder } from "./contained-writes.ts";
+import { checkOutcome, reportedLength, rerunsAlone, stoppedReason, takesNext, workerCount } from "./mutate-job-rules.ts";
 import { programOnPath } from "./path-program.ts";
 import { posixSh, shArgv } from "./sh.ts";
 import { UsageError, type ToolHelp } from "./tool-help.ts";
@@ -179,9 +180,23 @@ async function keptFolder(folder: string): Promise<string> {
     return folder;
 }
 
-/** A fresh copy of the snapshot at `tree`, so what one check leaves there never reaches the next. */
+/**
+ * A fresh copy of the snapshot at `tree`, so what one check leaves there never reaches the next. On Windows a folder
+ * can't go while a handle on it is open, as one a check just ended may hold for a moment more: the whole removal is
+ * tried again up to 6 times, 100 ms, then 200 ms, … 600 ms apart, 2.1 s in all however deep the busy entry, before
+ * mutate stops. Node's own retries are per entry, and a parent's restart them under it, so they aren't used.
+ */
 async function freshTree(snapshot: string, tree: string): Promise<void> {
-    await rm(tree, { recursive: true, force: true });
+    for (let attempt = 1; ; attempt++) {
+        try {
+            await rm(tree, { recursive: true, force: true });
+            break;
+        } catch (error) {
+            const code = (error as NodeJS.ErrnoException).code;
+            if (attempt > 6 || (code !== "EBUSY" && code !== "EPERM" && code !== "ENOTEMPTY")) throw error;
+            await new Promise(resolve => setTimeout(resolve, attempt * 100));
+        }
+    }
     await cp(snapshot, tree, { recursive: true, verbatimSymlinks: true });
     await ownFolder(tree);
 }
@@ -463,10 +478,7 @@ const gib = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
  * started is an error too: what it left running may have read the next mutant's files.
  */
 const outcomeOf = (result: ProcessResult): ReportedMutant["outcome"] =>
-    result.left_running !== undefined ? "error"
-        : result.timed_out ? "timeout"
-        : result.error !== undefined || result.exit_code === null || result.exit_code >= 128 ? "error"
-            : result.exit_code === 0 ? "survived" : result.exit_code === 125 ? "unviable" : "killed";
+    checkOutcome(result.left_running !== undefined, result.timed_out, result.error !== undefined || result.exit_code === null, result.exit_code ?? 0);
 
 const usage = `Usage: pdd-kit tool <backend> mutate --kind {spec|model|code} --work <dir> --out <report.json> [--check '<command>' [--cwd <dir>]] [--input <file>]… [--root <dir>] [--max <n>] [--seed <seed>] [--timeout <seconds>] [--jobs <n>] [--sample <n> | --budget <seconds>] <file>…`;
 
@@ -899,24 +911,30 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             await writeFile(temporary, `${JSON.stringify({ schema: mutationReportSchemaId, outcome })}\n`);
             await rename(temporary, join(cacheDirectory, `${key}.json`));
         };
-        const workers = Math.max(1, Math.min(jobs, tried.length - reusable.size));
+        const workers = workerCount(jobs, tried.length, reusable.size);
 
         type Result = { outcome: ReportedMutant["outcome"]; cached: boolean };
-        const clean = (result: Result) => settled(result.outcome);
         /**
          * One mutant's check on a fresh copy of the snapshot, the mutated file written anew so it is never a link; undefined
          * when `stop` ended it: a mutant after an iteration run's first survivor, or one running when its budget ran out.
          */
         const runMutant = async (worker: number, position: number, stop: AbortSignal): Promise<Result | undefined> => {
+            // A caller's abort stops a mutant before mutate touches its tree, and after each wait on the way to writing it
+            // (the copy's mode, its removal, the new file's opening), so a run cancelled as it turns to the next mutant, or
+            // to one it runs again alone, writes no mutant, whenever those file system calls finish.
+            signal.throwIfAborted();
             const mutant = all[tried[position]!]!;
             const tree = treeOf(worker);
             await freshTree(snapshot, tree);
             const path = join(tree, mutant.file);
             // The snapshot's mode, which the tree's copy has, so a mutated script stays as executable as the file it mutates.
             const { mode } = await lstat(join(snapshot, mutant.file));
+            signal.throwIfAborted();
             await rm(path, { force: true });
+            signal.throwIfAborted();
             const mutated = await open(path, "wx");
             try {
+                signal.throwIfAborted();
                 await mutated.writeFile(applyMutant(texts.get(mutant.file)!, mutant));
                 await mutated.chmod(mode & 0o777);
             } finally {
@@ -948,7 +966,8 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         };
         const timer = deadline === undefined ? undefined : setTimeout(() => timeUp.abort(), Math.max(0, deadline - Date.now()));
         const worker = async (index: number) => {
-            for (let position = next++; position < tried.length && position < stopAt && !timeUp.signal.aborted; position = next++) {
+            // After the caller cancels, no worker takes another mutant, so none copies a tree or writes a mutant for a run that already failed.
+            for (let position = next++; takesNext(position, tried.length, stopAt !== Number.POSITIVE_INFINITY, stopAt, timeUp.signal.aborted, signal.aborted); position = next++) {
                 const reused = reusable.get(position);
                 if (reused !== undefined) {
                     await record(position, { outcome: reused, cached: true });
@@ -966,12 +985,9 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         };
         /** What the report lists: the mutants in the order tried, up to the first that didn't run and, when iterating, the first survivor. */
         const reportedPositions = () => {
-            const positions: number[] = [];
-            for (let position = 0; position < tried.length && results.has(position); position++) {
-                positions.push(position);
-                if (iterating && results.get(position)!.outcome === "survived") break;
-            }
-            return positions;
+            const has = tried.map((_, position) => results.has(position));
+            const outcomes = tried.map((_, position) => results.get(position)?.outcome ?? "error");
+            return Array.from({ length: reportedLength(outcomes, has, iterating) }, (_, position) => position);
         };
         let rerun = 0;
         try {
@@ -981,7 +997,9 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             if (workers > 1) {
                 for (const position of reportedPositions()) {
                     if (position > stopAt) break;
-                    if (clean(results.get(position)!)) continue;
+                    if (!rerunsAlone(workers, results.get(position)!.outcome)) continue;
+                    // After the caller cancels, no rerun copies a tree or writes a mutant for a run that already failed.
+                    signal.throwIfAborted();
                     const result = timeUp.signal.aborted ? undefined : await runMutant(1, position, timeUp.signal);
                     if (result === undefined) {
                         results.delete(position);
@@ -991,6 +1009,9 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
                     await record(position, result);
                 }
             }
+            // The caller's cancel fails the run whenever it came before this point, even while no check ran to reject it,
+            // so a cancelled run writes no report. A cancel that comes after it leaves the report to be written.
+            signal.throwIfAborted();
         } finally {
             clearTimeout(timer);
         }
@@ -1007,7 +1028,8 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         const killed = reported.filter(mutant => mutant.outcome === "killed").length + timedOut.length;
         // Partial when a mutant the run chose has no outcome: an iteration run that stopped at a survivor, its --sample or its --budget.
         const partial = reported.length < order.length;
-        const stopped = !partial ? undefined : survivors.length ? "survivor" : timeUp.signal.aborted ? "budget" : "sample";
+        const reason = stoppedReason(reported.length, order.length, survivors.length, timeUp.signal.aborted);
+        const stopped = reason === "none" ? undefined : reason;
         const report: MutationReport = {
             schema: mutationReportSchemaId, kind, root, files: relativeFiles.map(path => ({ path, sha256: sha256(texts.get(path)!) })), inputs,
             check, seed, available: all.length, generated: reported.length, killed, timed_out: timedOut.length, unviable: unviable.length,

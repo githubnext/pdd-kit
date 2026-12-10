@@ -11,6 +11,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { isPrerelease, isReleaseVersion, releaseTagOf } from "../packages/core/src/release-rules.ts";
+
 const root = fileURLToPath(new URL("..", import.meta.url));
 const read = file => readFileSync(join(root, file), "utf8");
 
@@ -23,9 +25,6 @@ function jsonManifests() {
   return tracked.split("\0").filter(file => file !== "" && !/(^|\/)(test|tests|fixtures)\//.test(file));
 }
 
-/** A version the installer takes as a release: MAJOR.MINOR.PATCH, and a prerelease such as -rc.1 or -alpha.1. */
-const releaseVersion = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$/;
-
 /** A manifest's own version line, as the repository formats JSON: changing it leaves the rest of the file as it is. */
 const topLevelVersion = /^(  "version": ")([^"]+)(")/m;
 
@@ -33,12 +32,14 @@ const topLevelVersion = /^(  "version": ")([^"]+)(")/m;
 const ownDependency = /("@githubnext\/pdd-kit(?:-[a-z]+)*": ")([^"]+)(")/g;
 
 /**
- * napi-rs's loader, which checks that a platform package carries this version: `napi build` writes it at build time.
+ * napi-rs's loader, which checks that a platform package carries this version: `napi build` writes it at build time,
+ * comparing the package's version without its build metadata, and names it in the message. Each pattern must match: a
+ * loader whose comparison takes another form fails the check, so --set never changes the message alone.
  * The paths here are relative to the repository root and written with `/`, as `git ls-files` writes the manifests', so
  * every message names a file one way on every system; Node reads them on Windows too.
  */
 const loader = "packages/natives/index.js";
-const loaderVersions = [/(bindingPackageVersion !== ')([^']+)(')/g, /(expected )(\S+)( but got )/g];
+const loaderVersions = [/(__napiStripBuildMetadata\(bindingPackageVersion\) !== ')([^']+)(')/g, /(expected )(\S+)( but got )/g];
 
 const crate = "packages/natives/Cargo.toml";
 const crateLock = "packages/natives/Cargo.lock";
@@ -56,14 +57,18 @@ function versions() {
   ];
 }
 
-/** Each version the native loader's checks name, once; none at all is reported as a file with no version. */
+/** Each version the native loader's checks name, once; a pattern that matches nothing is reported as no version. */
 function loaderCheckVersions() {
-  const found = new Set(loaderVersions.flatMap(pattern => [...read(loader).matchAll(pattern)].map(match => match[2])));
-  return found.size > 0 ? [...found] : [undefined];
+  const text = read(loader);
+  const found = new Set(loaderVersions.flatMap(pattern => {
+    const named = [...text.matchAll(pattern)].map(match => match[2]);
+    return named.length > 0 ? named : [undefined];
+  }));
+  return [...found];
 }
 
 function setVersion(version) {
-  if (!releaseVersion.test(version)) {
+  if (!isReleaseVersion(version)) {
     console.error(`${version} isn't a release version such as 0.2.0 or 0.2.0-rc.1.`);
     process.exit(2);
   }
@@ -88,7 +93,7 @@ if (first === "--set") {
 }
 
 const version = JSON.parse(read("package.json")).version;
-if (!releaseVersion.test(version)) {
+if (!isReleaseVersion(version)) {
   console.error(`The root package.json's version ${version} isn't a release version such as 0.2.0 or 0.2.0-rc.1.`);
   process.exit(1);
 }
@@ -98,9 +103,9 @@ if (behind.length > 0) {
   console.error(`These files aren't at the root package.json's version ${version}: ${list}. Run: node scripts/release-version.mjs --set ${version}`);
   process.exit(1);
 }
-if (first !== undefined && first !== `v${version}`) {
-  console.error(`The tag ${first} doesn't match the root package.json's version ${version}: tag v${version} instead.`);
+if (first !== undefined && first !== releaseTagOf(version)) {
+  console.error(`The tag ${first} doesn't match the root package.json's version ${version}: tag ${releaseTagOf(version)} instead.`);
   process.exit(1);
 }
 console.log(`version=${version}`);
-console.log(`prerelease=${version.includes("-")}`);
+console.log(`prerelease=${isPrerelease(version)}`);

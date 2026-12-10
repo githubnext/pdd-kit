@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { sh } from "../../shell-lines.ts";
 import { absolutePathLines } from "../path-program.ts";
 import { posixSh } from "../sh.ts";
-import { buildGuardLine, systemLine, systemProgramLine } from "../system.ts";
+import { buildGuardLine, platformsText, systemLine, systemProgramLine } from "../system.ts";
 import type { Command, ToolPin } from "../types.ts";
 
 /** pal-csharp at the commit the design pins; it has no tags. */
@@ -30,6 +30,45 @@ export const palcsFStar = {
         "linux-arm64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-arm64-glibc-2.38.zip",
         "darwin-x64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-x64-osx-13.3.zip",
         "darwin-arm64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-arm64-osx-13.3.zip",
+    },
+} as const;
+
+/**
+ * What pdd-kit's own build of {@link palcsFStar} starts from: opam's release binary for each platform it builds on, with
+ * the SHA-256 pdd-kit took of it (the release lists none), the opam-repository commit every package resolves from, and
+ * the OCaml F* is compiled with, the one F*'s own builds use.
+ */
+export const palcsFStarBuild = {
+    opam: {
+        version: "2.3.0",
+        sha256: {
+            "linux-x64": "324e78e3f33efeba279aacf9f9610cfec7b2df7d7e0e1640f75f09de85f96cc9",
+            "linux-arm64": "c363d070b1771b6830c6806eb9fd5ff1a54d0fe97bf389cd2dff20b6d203b2ad",
+            "darwin-arm64": "b35efa25668996f8df807b57b571aaccb5a6f78395cbefd32a3860df6d3eef39",
+            "darwin-x64": "9cf6031b599c862f0a0886f2b0354bb80cd8cad21a349c7894e55fac54209c83",
+            "win32-x64": "925e7059ae6e5aefae729dd8ea66cd92b21450b50d8e6564d185443e41c1cd84",
+        },
+    },
+    opamRepository: { url: "https://github.com/ocaml/opam-repository.git", commit: "2c0f4dd84bac53aa1843680ea8b083b78acdb0fc" },
+    ocaml: "5.3.0",
+} as const;
+
+/**
+ * The .NET runtime palcs runs on in pdd-kit's own tool set: Microsoft.NETCore.App 10.0.16 from Microsoft's archive for each
+ * platform. `sha512` is the digest the release's releases.json lists
+ * (https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json), and `sha256` is the same file's.
+ */
+export const dotnetRuntimePin = {
+    tool: "dotnet-runtime",
+    version: "10.0.16",
+    source: "https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json",
+    archives: {
+        "linux-x64": { url: "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.16/dotnet-runtime-10.0.16-linux-x64.tar.gz", sha256: "44eba45968ab7c657bb4eed34de8833c0e682703ab86d0748bb837f0e349f123", sha512: "b4cd850a1a2e35254220372ee825feca202df3f51d869c14e7b98ea348ee125c3bbc4f6fa41270f73041d3a167cac2010f148aa2e3070c7791eeb75ad706265d" },
+        "linux-arm64": { url: "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.16/dotnet-runtime-10.0.16-linux-arm64.tar.gz", sha256: "219cce608c7d8d1c80190c6417a7ebb92cd8889fab6c709bab765707fc8c580a", sha512: "b49e0acb2ec8c0c0d47b10d7aaef4d400f3bf621823bf3522e589fa3ffe2afd2728a1b8405ef5bc2df6ff5d04ec77389878bc0c0e351d2fe07bfac6e1b8895c7" },
+        "darwin-arm64": { url: "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.16/dotnet-runtime-10.0.16-osx-arm64.tar.gz", sha256: "fa832935df78a4fc7888645bc7adf7fa6ec402acb94b3b032e32d74904409b52", sha512: "33373e33c543962c02936761c1f5f0fa766896b503f878bc4b6bcb153175f1595e2788c40a9c8592bfc338cfc13080189668cc9b97dba396d8370dee1ba727f7" },
+        "darwin-x64": { url: "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.16/dotnet-runtime-10.0.16-osx-x64.tar.gz", sha256: "d8ff8ec4cf6d5b55f30a144e24b6127a0fcf14ba1a0f88eeee29a6c1fe1288d2", sha512: "d0ee2807121728e01e0520f8e87c6cec3f0b450c86e6ceb41e52b73df2a02cf5f13d9845f7c2df0085ae93346710c4de12c91ddafe079d336f5ce78b9a2fa5cb" },
+        "win32-x64": { url: "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.16/dotnet-runtime-10.0.16-win-x64.zip", sha256: "d1259eddbd6dcbceee3ec848373bbd22dffc49961807fea1912e2da29ce61e74", sha512: "49d59abed15d08c1369a9b8b4441dc472ef95a915d38c0c1090d0b2d6b5fa9e430cf4e6a410629afeab54dac4b3b0d102ebcdc07ae3930f5954dcf8fe0c30858" },
+        "win32-arm64": { url: "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.16/dotnet-runtime-10.0.16-win-arm64.zip", sha256: "ffb9ec249a03cbbc6dcd3218b1815c597c19a279ee18211a27e6cf99d199b3e1", sha512: "e72917884cf40bc236d201797916dda0d0f40a1f753163affaecd9b022f115f27bf37fa1e2d44a294370ff27c4233c1c8ef669c5ccf1ef781ef5b498cbf04caf" },
     },
 } as const;
 
@@ -98,6 +137,31 @@ export const palcsLines = [
 ];
 
 /**
+ * Every NuGet package restoring pal-csharp's palcs at `palcsPin` brings in, with the SHA-256 of its .nupkg from
+ * api.nuget.org. A build of palcs for pdd-kit's tool set stops unless it restores exactly these.
+ */
+export const palcsPackages = [
+    { id: "microsoft.bcl.asyncinterfaces", version: "8.0.0", sha256: "f5a5a68b03092ab2abf68843d4a4aea25dfbcbe8dd0f13c625cb779b6fc1927c" },
+    { id: "microsoft.codeanalysis.analyzers", version: "3.11.0", sha256: "850da5e84e8f3b89bb8be66c7c5944c7ef7752c2cfa38218df00e4346d75fd2c" },
+    { id: "microsoft.codeanalysis.common", version: "4.14.0", sha256: "9deff3c47dc6aa8181e0e7a69c4f28244946e666a2fbfebb01268aab098bd811" },
+    { id: "microsoft.codeanalysis.csharp", version: "4.14.0", sha256: "e4cce3dd791860b9300d6875eebd4d11749b5f0c166103e23a6912325828d496" },
+    { id: "microsoft.netcore.platforms", version: "1.1.0", sha256: "15e338d24b5c39b4099389cc612841eb51ff13c07bb4829f97d39b27420e7023" },
+    { id: "netstandard.library", version: "2.0.3", sha256: "3eb87644f79bcffb3c0331dbdac3c7837265f2cdf58a7bfd93e431776f77c9ba" },
+    { id: "system.buffers", version: "4.5.1", sha256: "c30b3dd2c7e2f4cee4b823d692fd42118309b42ab1f5007f923d329a5b0d6b12" },
+    { id: "system.collections.immutable", version: "9.0.0", sha256: "fbaab954c7a87396e6e1616ca15ea705703d755e696bf3b8c96fa039d8bcc9a7" },
+    { id: "system.memory", version: "4.5.5", sha256: "10f43da352a29fb2b3188e4edd4dcf5100194c8b526e4f61fe2e2b5623775a22" },
+    { id: "system.numerics.vectors", version: "4.4.0", sha256: "6ae5d02b67e52ff2699c1feb11c01c526e2f60c09830432258e0809486aabb65" },
+    { id: "system.numerics.vectors", version: "4.5.0", sha256: "a9d49320581fda1b4f4be6212c68c01a22cdf228026099c20a8eabefcf90f9cf" },
+    { id: "system.reflection.metadata", version: "9.0.0", sha256: "6af1166dc0a1ed7829b127ac9d1dff4a0c568bfe82e4ec6347cf497ff49f4634" },
+    { id: "system.runtime.compilerservices.unsafe", version: "4.5.3", sha256: "96764c52a44ee1161151e48ef07489f72047a851cb55b99e9f01d6908536d1a9" },
+    { id: "system.runtime.compilerservices.unsafe", version: "6.0.0", sha256: "6c41b53e70e9eee298cff3a02ce5acdd15b04125589be0273f0566026720a762" },
+    { id: "system.text.encoding.codepages", version: "7.0.0", sha256: "782293570ba60f4e7564472825c0d54469c8180b04bcaa5f1f7c9d2a5b87c66a" },
+    { id: "system.text.encodings.web", version: "8.0.0", sha256: "21442442457da68d4b0b442caab8a5ab03733ef9dcfb8795beafa10afabc7ef1" },
+    { id: "system.text.json", version: "8.0.5", sha256: "c8ac68e78c39a1d593ea73ebb9456c697e77a0f45efa02b31af2e79f1b703faf" },
+    { id: "system.threading.tasks.extensions", version: "4.5.4", sha256: "a304a963cc0796c5179f9c6b7d8022bbce3b2fa7c029eb6196f631f7b462d678" },
+] as const;
+
+/**
  * The lines that stop pal-csharp's install first, before it downloads anything, on a machine its Z3 has no build for
  * (see palcsFStar), such as a Linux whose C library is musl.
  */
@@ -151,6 +215,57 @@ export const dotnetInstall: Command = {
 };
 
 /**
+ * opam's own release binary for each platform pal-csharp's Z3 has a build for (see palcsFStar), by its SHA-256: what
+ * pdd-kit downloads, checks and runs where a machine has no opam. Each file's SHA-512 is the one opam's own install
+ * script lists for it (shell/install.sh at 670a1898880ff856291536db9c108f4aaa3bc34b). `commit` is the commit its tag names.
+ */
+export const opamPin = {
+    tool: "opam",
+    version: "2.3.0",
+    commit: "e13109411952d4f723a165c2a24b8c03c4945041",
+    source: "https://github.com/ocaml/opam/releases/tag/2.3.0",
+    binaries: {
+        "linux-x64": { url: "https://github.com/ocaml/opam/releases/download/2.3.0/opam-2.3.0-x86_64-linux", sha256: "324e78e3f33efeba279aacf9f9610cfec7b2df7d7e0e1640f75f09de85f96cc9" },
+        "linux-arm64": { url: "https://github.com/ocaml/opam/releases/download/2.3.0/opam-2.3.0-arm64-linux", sha256: "c363d070b1771b6830c6806eb9fd5ff1a54d0fe97bf389cd2dff20b6d203b2ad" },
+        "darwin-x64": { url: "https://github.com/ocaml/opam/releases/download/2.3.0/opam-2.3.0-x86_64-macos", sha256: "9cf6031b599c862f0a0886f2b0354bb80cd8cad21a349c7894e55fac54209c83" },
+        "darwin-arm64": { url: "https://github.com/ocaml/opam/releases/download/2.3.0/opam-2.3.0-arm64-macos", sha256: "b35efa25668996f8df807b57b571aaccb5a6f78395cbefd32a3860df6d3eef39" },
+    },
+} as const;
+
+const opamBinary = (platform: keyof typeof opamPin.binaries) => opamPin.binaries[platform];
+
+/**
+ * The lines that put opam in ~/.local/bin and on PATH where there is none: `opamPin`'s binary for the machine they run
+ * on, read from `uname` and, on Linux, its C library (systemLine). A machine `opamPin` has no binary for stops them
+ * before anything is downloaded, and so does a folder named ~/.local/bin/opam. Every program they run is the system's
+ * own, found by system.ts's `system_program` and `system_run`, never by PATH. They download it with curl, reading no
+ * curl configuration file (`--disable`, which curl takes only as its first argument), over https, into a new file
+ * beside where it goes; check its SHA-256; and only when it is the one `opamPin` lists, rename it to ~/.local/bin/opam
+ * with perl. Its rename is rename(2)'s, which replaces a file of that name whole and fails on a folder there, as `mv`
+ * doesn't: `mv` moves a file into a folder. perl runs with an empty environment and no sitecustomize.pl (`env -i`,
+ * `-f`), so no PERL5OPT, library path or startup file of the caller's runs any code.
+ */
+const opamLines = [
+    "if ! command -v opam >/dev/null 2>&1; then",
+    systemProgramLine,
+    systemLine,
+    sh`case "$system" in (Linux-x86_64) url=${opamBinary("linux-x64").url} pinned=${opamBinary("linux-x64").sha256} ;; (Linux-aarch64 | Linux-arm64) url=${opamBinary("linux-arm64").url} pinned=${opamBinary("linux-arm64").sha256} ;; (Darwin-x86_64) url=${opamBinary("darwin-x64").url} pinned=${opamBinary("darwin-x64").sha256} ;; (Darwin-arm64) url=${opamBinary("darwin-arm64").url} pinned=${opamBinary("darwin-arm64").sha256} ;; (*) printf '%s (%s)%s\\n' ${`opam ${opamPin.version} has no build for this machine`} "$system" ${`, so nothing was installed: pdd-kit installs it on ${platformsText(Object.keys(opamPin.binaries))}. Install opam yourself, then run this again`} >&2; exit 1 ;; esac`.text,
+    `perl="$(system_program perl)" || { echo "there is no perl in the system's folders, which installs opam by its exact name, so opam was not installed" >&2; exit 1; }`,
+    'bin="$HOME/.local/bin"',
+    `[ ! -d "$bin/opam" ] || { printf '%s is a folder, so opam was not installed there\\n' "$bin/opam" >&2; exit 1; }`,
+    'system_run mkdir -p "$bin"',
+    'new="$(system_run mktemp "$bin/.opam.XXXXXX")"',
+    `trap 'system_run rm -f "$new"' EXIT`,
+    `system_run curl --disable --proto '=https' --tlsv1.2 -sSfL -o "$new" "$url"`,
+    'sum="$(system_run sha256sum "$new" 2>/dev/null || system_run shasum -a 256 "$new")"',
+    `[ "\${sum%% *}" = "$pinned" ] || { printf '%s has SHA-256 %s, not the %s pdd-kit pins, so it was not installed\\n' "$url" "\${sum%% *}" "$pinned" >&2; exit 1; }`,
+    'system_run chmod +x "$new"',
+    `system_run env -i "$perl" -f -e 'rename $ARGV[0], $ARGV[1] or die "$ARGV[1]: $!, so opam was not installed there\\n"' "$new" "$bin/opam" || exit 1`,
+    'export PATH="$bin:$PATH"',
+    "fi",
+];
+
+/**
  * The lines, after `d` names pal-csharp's checkout, that define `fstar_built`, which succeeds when pal-csharp's F* at the
  * pin is built there: its fstar.exe, an executable file, and the commit install-fstar.sh recorded in
  * tools/fstar/version.txt is palcsFStar's.
@@ -162,7 +277,7 @@ const fstarBuiltLines = [
 ];
 
 /**
- * opam, a switch with OCaml 5.3.0, and the packages pal-csharp's CI installs before its F* source build;
+ * opam (see opamLines), a switch with OCaml 5.3.0, and the packages pal-csharp's CI installs before its F* source build;
  * nothing where pal-csharp's F* at the pin is already built (see fstarBuiltLines), which needs no OCaml.
  */
 export const ocamlInstall: Command = {
@@ -171,13 +286,16 @@ export const ocamlInstall: Command = {
         sh`d=${palcsCheckout}`.text,
         ...fstarBuiltLines,
         "if fstar_built; then exit 0; fi",
-        "command -v opam >/dev/null || { mkdir -p \"$HOME/.local/bin\" && curl -fsSL https://github.com/ocaml/opam/releases/download/2.3.0/opam-2.3.0-x86_64-linux -o \"$HOME/.local/bin/opam\" && chmod +x \"$HOME/.local/bin/opam\"; export PATH=\"$HOME/.local/bin:$PATH\"; }",
+        ...opamLines,
         "[ -d \"${OPAMROOT:-$HOME/.opam}\" ] || opam init --bare --yes --disable-sandboxing --no-setup",
         `opam switch list --short | grep -qx ${opamSwitch} || opam switch create ${opamSwitch} 5.3.0 --yes`,
         // `unsafe-yes` lets opam install the system packages they need (libgmp-dev for zarith) through the system's package manager instead of stopping to ask.
         `opam install --switch ${opamSwitch} --yes --confirm-level=unsafe-yes ${opamPackages.join(" ")}`,
     ].join("\n")],
 };
+
+/** git's variables that name a repository or its config, as `git rev-parse --local-env-vars` lists them. */
+const gitRepositoryVariables = ["GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE", "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX", "GIT_SHALLOW_FILE", "GIT_COMMON_DIR"];
 
 /** pal-csharp at its pinned commit under .pdd-kit/vendor/pal-csharp, its F* built from source (`make tools`, about 35 minutes on a 4-core runner, and nothing when it is already built there), `palcs` (`dotnet build Pal.slnx`) and its Pulse library (`make lib`). */
 export const palcsInstall: Command = {
@@ -190,7 +308,7 @@ export const palcsInstall: Command = {
         `d=${palcsCheckout}`,
         // git reads the repository these name, wherever the folder it runs in is (git rev-parse --local-env-vars lists them):
         // none of them reaches git here.
-        "unset GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_DIR GIT_WORK_TREE GIT_IMPLICIT_WORK_TREE GIT_GRAFT_FILE GIT_INDEX_FILE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE GIT_PREFIX GIT_SHALLOW_FILE GIT_COMMON_DIR",
+        sh`unset ${gitRepositoryVariables}`.text,
         // Every write below goes into the checkout: none of the folders on the way to it, or to what git and F*'s install
         // write there, is a link that could take a write elsewhere.
         `stop_at_links() { for p in .pdd-kit .pdd-kit/vendor "$d" "$d/.git" "$d/tools" "$d/tools/fstar" "$d/tools/fstar/bin" "$d/tools/fstar/bin/fstar.exe" "$d/tools/fstar/version.txt" "$d/tools/fstar-src"; do if [ -L "$p" ]; then printf '%s is a link, so the install stopped before it wrote anything through it\\n' "$p" >&2; exit 1; fi; done; }`,
@@ -199,11 +317,14 @@ export const palcsInstall: Command = {
         `[ ! -e "$d/.git" ] || [ -d "$d/.git" ] || { printf '%s is not a folder, so the install stopped before git wrote through it\\n' "$d/.git" >&2; exit 1; }`,
         // A repository made in place, not a clone, so a tools/fstar that CI restored from its cache into the folder first
         // stays: git ignores it, and a clone refuses a folder that isn't empty.
-        `[ -d "$d/.git" ] || { git init --quiet "$d" && git -C "$d" remote add origin https://github.com/FStarLang/pal-csharp; }`,
-        // The repository git finds there is the checkout's own: its work tree is the checkout, and its git folder and
-        // common folder are the checkout's .git, so no core.worktree or commondir file takes git's writes elsewhere.
-        `git_own() { top="$(cd "$PWD/$d" && pwd -P)" && [ "$(git -C "$d" rev-parse --show-toplevel)" = "$top" ] && [ "$(git -C "$d" rev-parse --absolute-git-dir)" = "$top/.git" ] && [ "$(cd "$PWD/$d" && cd "$(git rev-parse --git-common-dir)" && pwd -P)" = "$top/.git" ]; }`,
-        `git_own || { printf '%s is not a git repository of its own, so the install stopped before git wrote to it\\n' "$d" >&2; exit 1; }`,
+        `[ -d "$d/.git" ] || git init --quiet "$d"`,
+        // The repository git finds in a folder is the folder's own: its work tree is the folder, and its git folder and
+        // common folder are the folder's .git, so no core.worktree, commondir or .git file takes git's writes elsewhere.
+        // Every path is absolute, so CDPATH plays no part: git's relative common folder is read from the folder's own path,
+        // as `--path-format=absolute` (git 2.31 on) would print it.
+        `git_own() { top="$(cd "$PWD/$1" && pwd -P)" && common="$(git -C "$PWD/$1" rev-parse --git-common-dir)" && case "$common" in (/*) ;; (*) common="$PWD/$1/$common" ;; esac && [ "$(git -C "$PWD/$1" rev-parse --show-toplevel)" = "$top" ] && [ "$(git -C "$PWD/$1" rev-parse --absolute-git-dir)" = "$top/.git" ] && [ "$(cd "$common" && pwd -P)" = "$top/.git" ] || { printf '%s is not a git repository of its own, so the install stopped before git wrote to it\\n' "$1" >&2; exit 1; }; }`,
+        'git_own "$d"',
+        `git -C "$d" remote get-url origin >/dev/null 2>&1 || git -C "$d" remote add origin https://github.com/FStarLang/pal-csharp`,
         `git -C "$d" fetch --quiet origin ${palcsPin.version}`,
         `git -C "$d" checkout --quiet --detach ${palcsPin.version}`,
         ...fstarBuiltLines,
@@ -215,10 +336,13 @@ export const palcsInstall: Command = {
         "if ! fstar_built; then",
         `eval "$(opam env --switch ${opamSwitch} --set-switch)"`,
         "fi",
-        // FSTAR_SRC, which would name another build folder, is unset after opam's environment, which could set it.
+        // FSTAR_SRC, which would name another build folder, and git's variables are unset after opam's environment, which
+        // could set them; and the F* source repository install-fstar.sh builds in again is the folder's own.
         "unset FSTAR_SRC",
+        sh`unset ${gitRepositoryVariables}`.text,
         // opam's environment rewrites PATH: keep only its absolute folders again before anything else runs.
         ...absolutePathLines,
+        '[ ! -e "$d/tools/fstar-src/.git" ] || git_own "$d/tools/fstar-src"',
         // pal-csharp's F* build makes a merge commit with a fixed identity and date, so `fstar.exe --version` names the
         // pinned result; it runs without the user's global or system git configuration, which could sign the merge and
         // change its hash.
