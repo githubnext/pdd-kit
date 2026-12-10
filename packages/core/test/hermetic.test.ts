@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -34,10 +34,17 @@ test("a test file's process makes its temporary folder outside any git checkout,
   mkdirSync(join(checkout, ".git"));
   const runner = join(checkout, "scratch");
   mkdirSync(runner);
-  const env = { ...process.env, TMPDIR: runner, TEMP: runner, TMP: runner };
-  const folder = execFileSync(process.execPath, ["--import", hermetic, "-p", "require('node:os').tmpdir()"], { env, encoding: "utf8" }).trim();
-  assert.ok(!folder.startsWith(checkout), `${folder} is outside the checkout ${checkout}`);
-  for (let at = folder; dirname(at) !== at; at = dirname(at)) assert.ok(!existsSync(join(at, ".git")), `no checkout holds ${folder}: ${at} has a .git`);
+  // The runner's folder named as it is, and through a link outside the checkout that leads into it.
+  const outside = temporary("pdd-kit-runner-link-");
+  symlinkSync(runner, join(outside, "tmp"), "junction");
+  const real = realpathSync(checkout);
+  for (const named of [runner, join(outside, "tmp")]) {
+    const env = { ...process.env, TMPDIR: named, TEMP: named, TMP: named };
+    // Where the process's folder really is, which it removes when it exits.
+    const folder = execFileSync(process.execPath, ["--import", hermetic, "-e", "console.log(require('node:fs').realpathSync(require('node:os').tmpdir()))"], { env, encoding: "utf8" }).trim().split("\n").at(-1)!;
+    assert.ok(!folder.startsWith(real), `${folder}, for a runner's ${named}, is outside the checkout ${real}`);
+    for (let at = folder; dirname(at) !== at; at = dirname(at)) assert.ok(!existsSync(join(at, ".git")), `no checkout holds ${folder}: ${at} has a .git`);
+  }
 });
 
 test("temporary() makes a new, empty folder for each call in the same place, whatever its prefix, and refuses a prefix that is a path", () => {
