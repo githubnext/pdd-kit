@@ -115,7 +115,7 @@
     "rule": "PI-1",
     "file": "packages/core/src/backends/spec-quality-tools.ts",
     "symbol": "mutate.run.runCheck",
-    "count": 3,
+    "count": 2,
     "reason": "Not yet on the door: move to realPathAsStored or repositoryPath (packages/core/src/workflows/lib/repository-paths.ts)."
   },
   {
@@ -444,13 +444,6 @@
     "rule": "PI-4",
     "file": "packages/core/src/backends/lemmascript/trust.ts",
     "symbol": "lemmascriptTrust",
-    "count": 1,
-    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
-  },
-  {
-    "rule": "PI-4",
-    "file": "packages/core/src/backends/lemmascript/trust.ts",
-    "symbol": "lemmascriptTrust.show",
     "count": 1,
     "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
   },

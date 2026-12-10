@@ -204,13 +204,17 @@ const { fromRelative } = module_path_rules;
  * On a file system that compares names without case (macOS's APFS as it comes, Windows) or that knows Windows' 8.3
  * short names, every spelling of one file gives the same path, which a comparison for trust or containment needs:
  * Node's realpathSync keeps the spelling it was given. Where the system's own lookup fails, Node's is used, and a path
- * neither resolves throws, as realpathSync does.
+ * neither resolves throws, as realpathSync does. With `systemOnly`, only the system's own lookup is asked, and its error
+ * is thrown: for a link whose end must be where the file system says it is, never where Node's reading of its parts,
+ * which can settle a `..` before the folder before it is known, would put it.
  */
-function realPathAsStored(path) {
+function realPathAsStored(path, systemOnly = false) {
     try {
         return realpathSync.native(path);
     }
-    catch {
+    catch (error) {
+        if (systemOnly)
+            throw error;
         return realpathSync(path);
     }
 }
@@ -514,6 +518,70 @@ const verdict = (problems) => problems ? `trust account: ${problems} problem(s):
 return { maskSource, readSourceText, isTrusted, blockTop, trustedBetween, matchTrusted, verdict };
 })();
 
+// backends/verus/platform-rules.ts
+const module_backends_verus_platform_rules = (() => {
+/**
+ * The rules system.ts applies to name a machine's platform and to choose a pinned tool's build for it, apart from asking
+ * the machine, which Node's report and the sh lines in system.ts do: the name a platform gets, the one of a pin's builds
+ * that runs here, the `case` patterns a platform's row of an install's sh guard takes, and how a person reads a
+ * platform's name. It lives in verus/ because the Verus part of trust-gate.mjs is built from that folder's modules
+ * alone, and both system.ts and verus/system.ts call it.
+ */
+/** A platform as pdd-kit names it: Node's `<platform>-<arch>`, with `-musl` after it when the C library is musl. */
+function platformName(platform, arch, musl) {
+    // The platform rule names a machine by its os and arch, with -musl after them exactly when its C library is musl
+    //@ ensures musl ==> \result === platform + "-" + arch + "-musl"
+    //@ ensures !musl ==> \result === platform + "-" + arch
+    if (musl)
+        return platform + "-" + arch + "-musl";
+    return platform + "-" + arch;
+}
+/**
+ * The one of `platforms`, a pin's builds, whose build runs on `here`: `here` itself, else, on Windows on ARM64,
+ * win32-x64, whose build it runs emulated.
+ */
+function buildFor(platforms, here) {
+    // The build rule takes a pin's build only when it is named exactly for this machine, or win32-x64 for an ARM64 Windows, which runs it emulated, so a musl machine never gets a glibc build
+    //@ ensures \result.found <==> ((here in platforms) || (here === "win32-arm64" && ("win32-x64" in platforms)))
+    //@ ensures (here in platforms) ==> \result.build === here
+    //@ ensures \result.found ==> (\result.build === here || (here === "win32-arm64" && \result.build === "win32-x64"))
+    //@ ensures \result.found ==> (\result.build in platforms)
+    //@ ensures !\result.found ==> \result.build === ""
+    if (platforms.includes(here))
+        return { found: true, build: here };
+    if (here === "win32-arm64" && platforms.includes("win32-x64"))
+        return { found: true, build: "win32-x64" };
+    return { found: false, build: "" };
+}
+/**
+ * The row of `platform`, whose machines' `$system` matches `patterns`, among the rows of `platforms`, a pin's builds:
+ * there only when `platforms` has `platform`, and win32-x64's takes an ARM64 Windows too, by `arm64Patterns`, when
+ * `platforms` has no win32-arm64 build, as {@link buildFor} takes win32-x64's build for it.
+ */
+function rowFor(platform, patterns, arm64Patterns, platforms) {
+    // The install's machine check has a platform's row only when the pin has that platform's build, and an ARM64 Windows joins the win32-x64 row only when the pin has no win32-arm64 build
+    //@ ensures \result.listed <==> (platform in platforms)
+    //@ ensures !\result.listed ==> \result.patterns === ""
+    //@ ensures (platform in platforms) && platform === "win32-x64" && !("win32-arm64" in platforms) ==> \result.patterns === arm64Patterns + " | " + patterns
+    //@ ensures (platform in platforms) && (platform !== "win32-x64" || ("win32-arm64" in platforms)) ==> \result.patterns === patterns
+    if (!platforms.includes(platform))
+        return { listed: false, patterns: "" };
+    if (platform === "win32-x64" && !platforms.includes("win32-arm64"))
+        return { listed: true, patterns: arm64Patterns + " | " + patterns };
+    return { listed: true, patterns: patterns };
+}
+/** `platform` as a person reads it: a Linux platform named without `-musl`, `linux-<arch>`, is named a glibc one. */
+function platformLabel(platform) {
+    // A Linux platform named with no C library reads as a glibc one, and every other platform reads as its own name
+    //@ ensures platform.slice(0, 6) === "linux-" && platform.length > 6 && platform.slice(6, platform.length).indexOf("-") < 0 ==> \result === platform + " with glibc"
+    //@ ensures !(platform.slice(0, 6) === "linux-" && platform.length > 6 && platform.slice(6, platform.length).indexOf("-") < 0) ==> \result === platform
+    if (platform.slice(0, 6) === "linux-" && platform.length > 6 && platform.slice(6, platform.length).indexOf("-") < 0)
+        return platform + " with glibc";
+    return platform;
+}
+return { platformName, buildFor, rowFor, platformLabel };
+})();
+
 // backends/system.ts
 const module_backends_system = (() => {
 /**
@@ -525,6 +593,7 @@ const module_backends_system = (() => {
  * change. This module is verus/system.ts as it is, kept there because trust-gate.mjs's Verus body is built from that
  * folder's modules alone; verus-environment.test.ts holds the two the same.
  */
+const { buildFor, platformLabel, platformName, rowFor } = module_backends_verus_platform_rules;
 let muslHost;
 /** Whether this process runs on a Linux whose C library is musl: Node's own report of the process names no glibc. */
 function onMusl() {
@@ -537,7 +606,7 @@ function onMusl() {
  * A platform as pdd-kit names it (see the module), for `platform` and `arch` as Node names them; with `-musl` when this
  * process runs on a musl Linux and `platform` is Linux.
  */
-const hostPlatform = (platform = process.platform, arch = process.arch, musl = platform === "linux" && onMusl()) => `${platform}-${arch}${musl ? "-musl" : ""}`;
+const hostPlatform = (platform = process.platform, arch = process.arch, musl = platform === "linux" && onMusl()) => platformName(platform, arch, musl);
 /**
  * The sh line that sets `$system` to what `uname -s` and `uname -m` print, joined by a dash, with `-musl` after it on a
  * Linux whose C library is musl. musl's `ldd --version` prints its name on stderr and exits 1, so its words are read,
@@ -565,7 +634,7 @@ const systemPatterns = [
     ["win32-x64", "MINGW*-x86_64 | MSYS*-x86_64"],
 ].flatMap(([platform, patterns]) => platform.startsWith("linux-") ? [[platform, patterns], [`${platform}-musl`, patterns.split(" | ").map(pattern => `${pattern}-musl`).join(" | ")]] : [[platform, patterns]]);
 /** `platforms`, as a person reads them: a Linux one without `-musl` is named a glibc one. */
-const platformsText = (platforms) => platforms.map(platform => /^linux-[^-]+$/.test(platform) ? `${platform} with glibc` : platform).join(", ");
+const platformsText = (platforms) => platforms.map(platform => platformLabel(platform)).join(", ");
 /**
  * The sh line, after systemLine, that stops an install before it downloads anything on a machine `what` has no build
  * for: `builds` are the names its pin gives its builds (platforms, or target triples), in the pin's order, and `rows`
@@ -578,16 +647,17 @@ const buildGuardLine = (what, builds, rows = patternsOf(builds)) => `case "$syst
  * ARM64 Windows too, whether its shell reads the machine as ARM64 or as x86_64 (see buildHere).
  */
 const patternsOf = (platforms) => systemPatterns.flatMap(([platform, patterns]) => {
-    if (!platforms.includes(platform))
-        return [];
-    const arm64 = systemPatterns.find(([other]) => other === "win32-arm64")[1];
-    return [[platform, platform === "win32-x64" && !platforms.includes("win32-arm64") ? `${arm64} | ${patterns}` : patterns]];
+    const row = rowFor(platform, patterns, systemPatterns.find(([other]) => other === "win32-arm64")[1], [...platforms]);
+    return row.listed ? [[platform, row.patterns]] : [];
 });
 /**
  * The one of `platforms`, such as those a pin has a build for, whose build runs on `here`: `here` itself, else on Windows
  * on ARM64 win32-x64, whose build it runs emulated, as {@link patternsOf}'s rows take it; undefined when none does.
  */
-const buildHere = (platforms, here = hostPlatform()) => platforms.includes(here) ? here : here === "win32-arm64" && platforms.includes("win32-x64") ? "win32-x64" : undefined;
+const buildHere = (platforms, here = hostPlatform()) => {
+    const pick = buildFor([...platforms], here);
+    return pick.found ? pick.build : undefined;
+};
 return { hostPlatform, systemLineOf, systemLine, systemPatterns, platformsText, buildGuardLine, patternsOf, buildHere };
 })();
 
@@ -1267,6 +1337,7 @@ const { legacyRoot } = module_backends_layout;
 const { blockTop, matchTrusted, readSourceText, verdict } = module_backends_trust_kit_sites;
 const { pinnedLeanEnvironment } = module_backends_lean_kit_elan;
 const { commandProgram, notOnPath, resolveProgram, spawnProgram } = module_program_launch;
+const { realPathAsStored, shownPath } = module_workflows_lib_repository_paths;
 /** Node's own process runner, as the committed trust gate has it. */
 const spawnRun = (argv, cwd, env) => new Promise(done => {
     const file = commandProgram(argv[0], cwd, env ?? process.env);
@@ -1439,11 +1510,37 @@ const leanParts = ["types", "def", "spec", "proof"];
 async function lemmascriptTrust(options) {
     const run = options.run ?? spawnRun;
     const root = resolve(options.root);
-    const files = [...new Set(options.files.map(file => resolve(file)))].sort();
-    const show = (path) => relative(root, path).split(sep).join("/") || path;
+    /** A file as the gate shows it: its path from the project's real top, the same for every way of naming it. */
+    const show = (path) => shownPath(root, path);
+    /** Which file `path` names: its real path as the system names it, or the path itself where that can't be read. */
+    const identity = (path) => {
+        try {
+            return realPathAsStored(path);
+        }
+        catch {
+            return resolve(path);
+        }
+    };
+    // Each file by the one name it was given, which the tools run on and its scratch copy is written beside. Two names of one
+    // file (through a link, in another case, by an 8.3 name) are refused, never read as one: each name is a module of its
+    // own, which may be a test where the other isn't, or read its imports from elsewhere.
+    const named = new Map();
+    const twice = [];
+    for (const file of options.files.map(file => resolve(file))) {
+        const first = named.get(identity(file));
+        if (first === undefined)
+            named.set(identity(file), file);
+        else if (first !== file)
+            twice.push([first, file]);
+    }
+    const files = [...named.values()].sort((a, b) => show(a) < show(b) ? -1 : show(a) > show(b) ? 1 : 0);
+    /** The name this gate reads the file at `path` by, when it is one of the files it checks, however `path` names it. */
+    const checked = (path) => named.get(identity(path));
     const lines = [];
     let problems = 0;
     const fail = (line) => { problems++; lines.push(line); };
+    for (const [first, second] of twice)
+        fail(`PROBLEM    ${show(first)} is named twice, as ${first} and ${second}: name each file once, since each name is read as a module of its own`);
     const env = { ...process.env, LSC_RUN_LOG: "false" };
     const extracted = new Map();
     const sources = new Map();
@@ -1532,11 +1629,18 @@ async function lemmascriptTrust(options) {
             const binding = importBindings(ts, file, source.lines.join("\n")).find(entry => entry.local === head);
             const from = binding === undefined ? undefined : resolveWith(ts, resolutions, binding.specifier, file);
             const name = binding?.imported === "*" ? extern.qualified.split(".").slice(1).join(".") : binding?.imported;
-            const proved = from !== undefined && files.includes(from) && name !== undefined && name !== "default" && (extracted.get(from)?.functions.includes(name) || extracted.get(from)?.externs.some(other => other.qualified === name));
+            const checkedAs = from === undefined ? undefined : checked(from);
+            // The import is proved by the file this gate checked only under the very name it imports: each name of one source
+            // reads its own imports from where that name puts it, so another name of it is another module of that source.
+            const input = checkedAs !== undefined && checkedAs === from ? checkedAs : undefined;
+            const proved = input !== undefined && name !== undefined && name !== "default" && (extracted.get(input)?.functions.includes(name) || extracted.get(input)?.externs.some(other => other.qualified === name));
+            const which = checkedAs !== undefined && input === undefined
+                ? `which this gate checks only as ${show(checkedAs)}, another name of that source, which reads its own imports from where that name puts it`
+                : "which no file this gate checks proves";
             if (proved)
-                lines.push(`proved     ${extern.qualified}  imported from ${show(from)}, which this gate checks too`);
+                lines.push(`proved     ${extern.qualified}  imported from ${show(input)}, which this gate checks too`);
             else
-                sites.push({ label: `imported ${extern.qualified}, which no file this gate checks proves (lsc's opaque ${extern.flat}, assumed deterministic and pure, ${contract})`, ...binding === undefined ? {} : { source }, anchors: binding === undefined ? [] : [binding.line] });
+                sites.push({ label: `imported ${extern.qualified}, ${which} (lsc's opaque ${extern.flat}, assumed deterministic and pure, ${contract})`, ...binding === undefined ? {} : { source }, anchors: binding === undefined ? [] : [binding.line] });
         }
     }
     // A refuted SPOT is never code anything outside the tests uses: no other file may import its test file at all, as
@@ -1554,7 +1658,8 @@ async function lemmascriptTrust(options) {
                     continue;
                 for (const specifier of new Set(moduleSpecifiers(ts, importer, text))) {
                     const target = resolveWith(ts, resolutions, specifier, importer);
-                    if (target !== undefined && refutes.has(target))
+                    const refuted = target === undefined ? undefined : checked(target);
+                    if (target !== undefined && refuted !== undefined && refutes.has(refuted))
                         fail(`SKIP       ${show(importer)} imports ${show(target)}, which holds a refuted SPOT: a refuted SPOT is never code anything outside the tests uses`);
                 }
             }
@@ -1962,35 +2067,97 @@ async function refuteCheck(options) {
 return { spawnRun, readExtract, lscTypeScript, importBindings, moduleSpecifiers, lakePackage, lemmascriptTrust, attemptTactic, refuteCopy };
 })();
 
+// readers/fstar.ts
+const module_readers_fstar = (() => {
+/**
+ * The reader of what F* prints when it checks a file with `--message_format json`: each issue as the JSON line F* prints
+ * for it, and each of F*'s own lines that say what it verified or how many errors it reported. Every other line is
+ * unread, so a caller refuses rather than take a line it can't read as nothing said.
+ *
+ * The shapes are F*'s own (FStarC.Errors' `json_of_issue`, FStarC.Range.Type's `json_of_range`, and FStarC.Main's
+ * `finished_message`, at the pinned F*): an issue is `{ msg, level, range, number, ctx }`, its level one of `Error`,
+ * `Warning`, `Info` and `NotImplemented`, its range `null` or `{ def, use }`, each a file and two positions.
+ */
+const levels = new Set(["Error", "Warning", "Info", "NotImplemented"]);
+const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+const hasExactly = (value, keys) => Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
+const isPosition = (value) => isObject(value) && hasExactly(value, ["line", "col"]) && Number.isSafeInteger(value.line) && Number.isSafeInteger(value.col);
+const isPlace = (value) => isObject(value) && hasExactly(value, ["file_name", "start_pos", "end_pos"]) && typeof value.file_name === "string" && isPosition(value.start_pos) && isPosition(value.end_pos);
+const isStrings = (value) => Array.isArray(value) && value.every(entry => typeof entry === "string");
+/** The issue a JSON line holds, or undefined when the line isn't one in F*'s shape. */
+function issueOf(line) {
+    let value;
+    try {
+        value = JSON.parse(line);
+    }
+    catch {
+        return undefined;
+    }
+    if (!isObject(value) || !hasExactly(value, ["msg", "level", "range", "number", "ctx"]))
+        return undefined;
+    const { msg, level, range, number, ctx } = value;
+    if (!isStrings(msg) || typeof level !== "string" || !levels.has(level) || !isStrings(ctx))
+        return undefined;
+    if (number !== null && !Number.isSafeInteger(number))
+        return undefined;
+    let at;
+    if (range !== null) {
+        if (!isObject(range) || !hasExactly(range, ["def", "use"]) || !isPlace(range.def))
+            return undefined;
+        const use = range.use;
+        if (!isPlace(use))
+            return undefined;
+        at = use;
+    }
+    return { level: level, number: number === null ? undefined : number, text: msg.join(" "), file: at?.file_name, line: at?.start_pos.line ?? 0 };
+}
+/**
+ * Each line of what F* printed, read whole: an issue, a module or interface it verified, or its count of errors; and
+ * each other line that isn't blank, unread.
+ */
+function readFStarOutput(output) {
+    const records = [];
+    const unread = [];
+    for (const line of output.split(/\r?\n/)) {
+        if (line === "")
+            continue;
+        const verified = /^Verified (module|i'face \(or impl\+i'face\)): (\S+)$/.exec(line);
+        // F* prints its count as OCaml shows an int: "1 error was", or a count from 2, with no leading zero, "errors were".
+        const errors = /^(?:(1) error was|([2-9]|[1-9][0-9]{1,14}) errors were) reported \(see above\)$/.exec(line);
+        const issue = line.startsWith("{") ? issueOf(line) : undefined;
+        if (issue !== undefined)
+            records.push({ kind: "issue", issue });
+        else if (verified !== null)
+            records.push({ kind: "verified", module: verified[2], iface: verified[1] !== "module" });
+        else if (errors !== null)
+            records.push({ kind: "errors", count: Number(errors[1] ?? errors[2]) });
+        else if (line === "All verification conditions discharged successfully")
+            records.push({ kind: "errors", count: 0 });
+        else
+            unread.push(line);
+    }
+    return { records, unread };
+}
+return { readFStarOutput };
+})();
+
 // backends/fstar-kit/report.ts
 const module_backends_fstar_kit_report = (() => {
+const { readFStarOutput } = module_readers_fstar;
 /** F*'s escape-hatch report: every use of `assume`, `admit`, `magic`, `unsafe_coerce`, a top-level `assume` and the options that admit queries, under `--report_assumes`. */
 const escapeReport = 335;
 /** "Tactics admitted goal": a goal a tactic such as `tadmit` admitted, which `--report_assumes` reports only as this warning. */
 const tacticAdmit = 296;
-/** Each JSON message in `output`, and each line that starts like one but isn't, which a reader can't use. */
+/**
+ * Each issue F* printed in `output`, read by readers/fstar.ts, its number -1 when F* gives none; the most errors F* says it
+ * reported, 0 when it says none; and each line that isn't an issue or one of F*'s own lines of what it verified or
+ * reported, which a reader can't use.
+ */
 function readFStarMessages(output) {
-    const messages = [];
-    const unreadable = [];
-    for (const line of output.split("\n")) {
-        if (!line.startsWith("{"))
-            continue;
-        try {
-            const value = JSON.parse(line);
-            const at = value.range?.use ?? value.range?.def;
-            messages.push({
-                level: typeof value.level === "string" ? value.level : "",
-                number: typeof value.number === "number" ? value.number : -1,
-                text: Array.isArray(value.msg) ? value.msg.map(String).join(" ") : String(value.msg ?? ""),
-                file: typeof at?.file_name === "string" ? at.file_name : undefined,
-                line: typeof at?.start_pos?.line === "number" ? at.start_pos.line : 0,
-            });
-        }
-        catch {
-            unreadable.push(line);
-        }
-    }
-    return { messages, unreadable };
+    const read = readFStarOutput(output);
+    const messages = read.records.flatMap(record => record.kind === "issue" ? [{ ...record.issue, number: record.issue.number ?? -1 }] : []);
+    const errorsReported = Math.max(0, ...read.records.flatMap(record => record.kind === "errors" ? [record.count] : []));
+    return { messages, errorsReported, unreadable: read.unread };
 }
 /**
  * What F* said, as lines to read: each module it verified, each error, each escape hatch it reported (335, from
@@ -1998,19 +2165,22 @@ function readFStarMessages(output) {
  * `[@@admitted]` or Pulse's own `admit()`, `assume_` and `assume p`, so an empty list of escapes says only that F* saw none.
  */
 function describeFStarOutput(output) {
-    const { messages, unreadable } = readFStarMessages(output);
-    const lines = output.split("\n").map(line => line.trim()).filter(line => /^Verified (module|i'face)/.test(line)).map(line => `F* says: ${line}`);
-    for (const message of messages) {
+    const read = readFStarOutput(output);
+    const lines = read.records.flatMap(record => record.kind === "verified" ? [`F* says: Verified ${record.iface ? "i'face (or impl+i'face)" : "module"}: ${record.module}`] : []);
+    for (const record of read.records) {
+        if (record.kind !== "issue")
+            continue;
+        const message = record.issue;
         const where = `${message.file ?? "?"}:${message.line}`;
         if (message.level === "Error")
-            lines.push(`ERROR ${message.number} ${where}: ${message.text}`);
+            lines.push(`ERROR ${message.number ?? -1} ${where}: ${message.text}`);
         else if (message.number === escapeReport)
             lines.push(`ASSUMPTION reported (335) ${where}: ${message.text}`);
         else if (message.number === tacticAdmit)
             lines.push(`ADMITTED GOAL reported (296) ${where}: ${message.text}`);
     }
-    if (unreadable.length)
-        lines.push(`${unreadable.length} line(s) F* printed that start like a JSON message and aren't one; read the raw output`);
+    if (read.unread.length)
+        lines.push(`${read.unread.length} line(s) F* printed that pdd-kit can't read; read the raw output`);
     return lines;
 }
 /**
@@ -3602,9 +3772,14 @@ async function palTrust(options) {
                 errored.add(module);
                 continue;
             }
-            const { messages: read_, unreadable } = readFStarMessages(messages);
+            const { messages: read_, errorsReported, unreadable } = readFStarMessages(messages);
             for (const line of unreadable)
-                fail(`F*         ${name}: a line F* printed that isn't a JSON message: ${line.slice(0, 200)}`);
+                fail(`F*         ${name}: a line F* printed that pdd-kit can't read: ${line.slice(0, 200)}`);
+            // F*'s own count of the errors it reported is evidence of an error even when none of them is in the file.
+            if (errorsReported > 0 && !read_.some(message => message.level === "Error")) {
+                fail(`F*         ${name}: F* says it reported ${errorsReported} error(s), and none of them is in its messages`);
+                errored.add(module);
+            }
             for (const message of read_) {
                 const at = `${basename(message.file ?? name)}:${message.line}`;
                 if (message.level === "Error") {
@@ -4584,7 +4759,10 @@ async function palcsTrust(options) {
         else {
             const read = readFStarMessages(messages);
             for (const line of read.unreadable)
-                fail(`F*         ${name}: a line F* printed that isn't a JSON message: ${line.slice(0, 200)}`);
+                fail(`F*         ${name}: a line F* printed that pdd-kit can't read: ${line.slice(0, 200)}`);
+            // F*'s own count of the errors it reported is evidence of an error even when none of them is in the file.
+            if (read.errorsReported > 0 && !read.messages.some(message => message.level === "Error"))
+                fail(`F*         ${name}: F* says it reported ${read.errorsReported} error(s), and none of them is in its messages`);
             for (const message of read.messages) {
                 const at = `${basename(message.file ?? name)}:${message.line}`;
                 if (message.level === "Error")
