@@ -85,7 +85,7 @@ lean_lib InstallLockRules where
 -- src/backends/install-rules.ts and its tests
 lean_lib InstallRules where
   srcDir := "src/backends"
-  roots := #[`«install-rules.types», `«install-rules.def», `«install-rules.test.def»]
+  roots := #[`«install-rules.types», `«install-rules.def», `«install-rules.spec», `«install-rules.proof», `«install-rules.test.def»]
 
 -- src/backends/lemmascript/jsonc-rules.ts and its tests
 lean_lib JsoncRules where
