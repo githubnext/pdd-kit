@@ -36,21 +36,111 @@ export function runnerParts(groups: readonly (readonly string[])[], total: numbe
   return parts;
 }
 
+/** Each tracked `.def.lean`'s unit: the TypeScript file beside it, or with none, the `.def.lean` itself. */
+function unitOf(tracked: ReadonlySet<string>, file: string): string {
+  const source = `${file.slice(0, -".def.lean".length)}.ts`;
+  return tracked.has(source) ? source : file;
+}
+
 /**
  * The units runner `shard` of `total` proves, as the generated files that name them: each tracked `.def.lean` names the
- * unit of the TypeScript file beside it, and one with no TypeScript file beside it stands alone, so the runners' parts
- * together hold every tracked `.def.lean` and each just once.
+ * unit of the TypeScript file beside it, and one with no TypeScript file beside it stands alone. With `changed`, a
+ * pull request's change, the runners share only the groups that hold a unit it touches (see `touchedUnits`), unless
+ * it needs every unit proved; without, they share every group. Either way the runners' parts together hold each chosen
+ * `.def.lean` just once.
  */
-export function runnerUnits(repository: Repository, shard: number, total: number): { generated: string[]; mine: Set<string> } {
+export function runnerUnits(repository: Repository, shard: number, total: number, changed?: readonly Change[]): { generated: string[]; mine: Set<string>; why: string } {
   const tracked = new Set(repository.files);
   const generated = repository.files.filter(file => file.endsWith(".def.lean"));
-  const unitOf = (file: string) => {
-    const source = `${file.slice(0, -".def.lean".length)}.ts`;
-    return tracked.has(source) ? source : file;
-  };
-  const units = generated.map(unitOf);
-  const part = new Set(runnerParts(unitGroups(repository, units), total)[shard - 1]);
-  return { generated, mine: new Set(generated.filter(file => part.has(unitOf(file)))) };
+  const units = generated.map(file => unitOf(tracked, file));
+  let groups = unitGroups(repository, units);
+  let why = "every unit";
+  if (changed !== undefined) {
+    const everything = provesEverything(changed);
+    if (everything !== undefined) why = `every unit: ${everything}`;
+    else {
+      const touched = touchedUnits(repository, units, changed.map(change => change.path));
+      if (typeof touched === "string") why = `every unit: ${touched}`;
+      else {
+        groups = groups.filter(group => group.some(unit => touched.has(unit)));
+        why = `the ${groups.flat().length} units in the groups the change touches`;
+      }
+    }
+  }
+  const part = new Set(runnerParts(groups, total)[shard - 1]);
+  return { generated, mine: new Set(generated.filter(file => part.has(unitOf(tracked, file)))), why };
+}
+
+/** A file a pull request changed, and whether it deleted it. */
+export type Change = { path: string; deleted: boolean };
+
+/**
+ * Why a pull request's change needs every unit proved, or undefined when only the units it touches do: it changes CI,
+ * the trust gate or the backends that write and check the proofs, a Lake package's setup, the installed dependencies
+ * or TypeScript's configuration, or it deletes a TypeScript or Lean file, which a unit may import.
+ */
+export function provesEverything(changed: readonly Change[]): string | undefined {
+  for (const { path, deleted } of changed) {
+    const name = path.split("/").at(-1)!;
+    if (deleted && /\.(?:[cm]?ts|lean)$/.test(path)) return `it deletes ${path}`;
+    if (path.startsWith(".github/")) return `${path} is CI's own`;
+    if (/(?:^|\/)src\/backends\/(?:trust-kit|lemmascript|lean|lean-kit)\//.test(path)) return `${path} is in the trust gate or the backends that write and check the proofs`;
+    if (["lakefile.lean", "lakefile.toml", "lean-toolchain", "lake-manifest.json"].includes(name)) return `${path} sets up a Lake package`;
+    if (["package.json", "package-lock.json", "npm-shrinkwrap.json"].includes(name)) return `${path} changes the installed dependencies`;
+    if (/^tsconfig.*\.json$/.test(name)) return `${path} changes how TypeScript, and so lsc, reads every file`;
+  }
+  return undefined;
+}
+
+/**
+ * The units a change touches: a unit whose own files changed, its TypeScript file or a Lean file named after it or
+ * after its `//@ lean-module`, and a unit whose TypeScript imports, however deep, reach a changed file, since lsc reads
+ * what a unit imports. A string, why every unit is touched, when a changed Lean file is named after no unit.
+ */
+export function touchedUnits(repository: Repository, units: readonly string[], changed: readonly string[]): Set<string> | string {
+  const edges = imports(repository);
+  // Each Lean file's unit is the one with the longest name it starts with, so `x.test.def.lean` is x.test's, not x's.
+  const owner = new Map<string, { unit: string; stem: string }>();
+  for (const unit of units) {
+    const stems = [unit.replace(/\.[cm]?ts$/, "").replace(/\.def\.lean$/, "")];
+    const module = unit.endsWith(".ts") ? /\/\/@ lean-module ([A-Za-z0-9_.-]+)/.exec(repository.read(unit))?.[1] : undefined;
+    if (module !== undefined) stems.push(`${unit.slice(0, unit.lastIndexOf("/") + 1)}${module}`);
+    for (const file of repository.files) {
+      if (!file.endsWith(".lean")) continue;
+      for (const stem of stems) if (file.startsWith(`${stem}.`) && stem.length > (owner.get(file)?.stem.length ?? -1)) owner.set(file, { unit, stem });
+    }
+  }
+  const touched = new Set<string>();
+  const changedSet = new Set(changed);
+  for (const path of changed) {
+    if (!path.endsWith(".lean")) continue;
+    const unit = owner.get(path)?.unit;
+    if (unit === undefined) return `${path} is a Lean file named after no unit`;
+    touched.add(unit);
+  }
+  for (const unit of units) {
+    const reached = new Set([unit]);
+    const next = [unit];
+    while (next.length > 0) for (const target of edges.get(next.pop()!) ?? []) if (!reached.has(target)) { reached.add(target); next.push(target); }
+    if ([...reached].some(path => changedSet.has(path))) touched.add(unit);
+  }
+  return touched;
+}
+
+/**
+ * The files a pull request's merge commit changes from its base, the commit's first parent, which a checkout two
+ * commits deep holds; undefined when git can't tell, so every unit is proved.
+ */
+function pullRequestChange(): Change[] | undefined {
+  try {
+    const out = execFileSync("git", ["diff", "--name-status", "--no-renames", "-z", "HEAD^1", "HEAD"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).split("\0").filter(Boolean);
+    const changes: Change[] = [];
+    for (let index = 0; index + 1 < out.length; index += 2) changes.push({ path: out[index + 1]!, deleted: out[index] === "D" });
+    return changes;
+  } catch (error) {
+    console.log(`git can't tell what the pull request changed (${(error as Error).message.split("\n")[0]}), so every unit is proved.`);
+    return undefined;
+  }
 }
 
 /** A runner's place, `SHARD/TOTAL`, both whole numbers from 1, with SHARD at most TOTAL; undefined for anything else. */
@@ -68,7 +158,10 @@ function main(argv: readonly string[]): number {
     return 2;
   }
   const files = execFileSync("git", ["ls-files", "-z"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).split("\0").filter(Boolean);
-  const { generated, mine } = runnerUnits({ files, read: path => readFileSync(path, "utf8") }, place.shard, place.total);
+  // A pull request proves the units its change touches; anything else, or a change that can't be read, proves them all.
+  const changed = process.env.GITHUB_EVENT_NAME === "pull_request" ? pullRequestChange() : undefined;
+  const { generated, mine, why } = runnerUnits({ files, read: path => readFileSync(path, "utf8") }, place.shard, place.total, changed);
+  console.log(`The runners prove ${why}.`);
   console.log(`Runner ${place.shard} of ${place.total} proves ${mine.size} of the ${generated.length} units' generated files:`);
   for (const file of mine) console.log(`  ${file}`);
   const others = generated.filter(file => !mine.has(file));

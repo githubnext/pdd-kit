@@ -494,9 +494,11 @@ jobs:
       run:
         shell: bash
     steps:
+      # Two commits deep, so a pull request's unit-shards step can read what it changed from its base.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
 
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -684,7 +686,9 @@ jobs:
         run: lake exe cache get
 
       # A speed-up, not a check: the steps below find the units by `git ls-files '*.def.lean'`, so this runner's part
-      # stays in git's index and the others' generated files leave it, in this checkout only.
+      # stays in git's index and the others' generated files leave it, in this checkout only. A pull request proves only
+      # the units its change touches, each with every unit in its group; a push, a merge group, or a change to CI, the
+      # trust gate, the proof backends, a Lake package, the dependencies or tsconfig, proves them all.
       - name: Keep this runner's part of the units
         run: node .github/scripts/unit-shards.ts ${{ matrix.shard }}/5
 
