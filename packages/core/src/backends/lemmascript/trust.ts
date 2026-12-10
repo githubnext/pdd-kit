@@ -29,7 +29,7 @@ import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 
 import { parseLeanAudit, type AuditedConstant } from "../lean-kit/audit-records.ts";
 import { isAllowedAxiom, isNativeAxiom, passesGate } from "../lean-kit/audit-rules.ts";
@@ -38,6 +38,7 @@ import { blockTop, matchTrusted, readSourceText, verdict, type Site, type Source
 import { pinnedLeanEnvironment } from "../lean-kit/elan.ts";
 import { readLeanCommands, type ByteRange, type LeanCommand, type LeanHeader } from "../../readers/lean-commands.ts";
 import { commandProgram, notOnPath, resolveProgram, spawnProgram } from "../../program-launch.ts";
+import { leavesFolder } from "../../leaves-folder.ts";
 import { realPathAsStored, shownPath } from "../../workflows/lib/repository-paths.ts";
 import { writeNewFile } from "../new-file.ts";
 import { lscHome, lscPackage } from "./lsc-package.ts";
@@ -474,27 +475,26 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
       return resolve(path);
     }
   };
-  const realRoot = identity(root);
-  /**
-   * The one name the gate reads `file` by, which the tools run on and its scratch copy is written beside: where it really
-   * is, spelled from `root`, when that is inside the project. lsc reads a file in its tsconfig.json's project only by the
-   * path that project lists it at, so a file named through a link inside the project is read as created, and its account
-   * is the same however it is named. A file whose real path is outside the project keeps the name it was given: no link
-   * leads the check out of the project.
-   */
-  const canonical = (file: string) => {
-    const inside = relative(realRoot, identity(file));
-    return inside === "" || inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside) ? file : join(root, inside);
-  };
-  // Two names of one file that stay apart (one through a link out of the project, and where it leads) are refused, never
-  // read as one: each name is a module of its own, which may be a test where the other isn't, or read its imports from
-  // elsewhere.
+  // Each file by the one name it was given. Two names of one file (through a link, in another case, by an 8.3 name) are
+  // refused, never read as one: each name is a module of its own, which may be a test where the other isn't, or read its
+  // imports from elsewhere.
   const named = new Map<string, string>();
   const twice: [first: string, second: string][] = [];
-  for (const file of options.files.map(file => canonical(resolve(file)))) {
+  for (const file of options.files.map(file => resolve(file))) {
     const first = named.get(identity(file));
     if (first === undefined) named.set(identity(file), file);
     else if (first !== file) twice.push([first, file]);
+  }
+  // Then each is read, and the tools run on it and its scratch copy is written beside it, in the folder it really is in,
+  // spelled from `root`, when that is inside the project: lsc reads a file in its tsconfig.json's project only by the path
+  // that project lists it at, so a file named through a link to a folder inside the project is read as created, and its
+  // account is the same however its folder is named. Its own name stays the one it was given, a link or not, so a file
+  // that isn't a test stays one. A folder whose real path is outside the project keeps its given name: no link leads the
+  // check out of the project.
+  const realRoot = identity(root);
+  for (const [at, file] of named) {
+    const inside = relative(realRoot, identity(dirname(file)));
+    if (!leavesFolder(inside)) named.set(at, join(root, inside, basename(file)));
   }
   const files = [...named.values()].sort((a, b) => show(a) < show(b) ? -1 : show(a) > show(b) ? 1 : 0);
   /** The name this gate reads the file at `path` by, when it is one of the files it checks, however `path` names it. */

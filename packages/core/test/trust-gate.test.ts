@@ -1602,6 +1602,25 @@ test("LemmaScript: a file named through a link to a folder inside the project is
   assert.deepEqual(aliased.read, created.read, "lsc reads the file, and its //@ verify copy, in lib, as created");
   assert.deepEqual([...new Set(aliased.read)], ["lib"]);
   assert.equal(aliased.text, created.text);
+  // Two names of one file are still refused, never read as one, however its folder is named.
+  const both = await lemmascriptTrust({ files: [join(root, "alias", "a.ts"), join(root, "lib", "a.ts")], root, auditProgram: "PddKitAudit.lean", run: fake });
+  assert.equal(both.ok, false, both.text);
+  assert.match(both.text, /^PROBLEM {4}\S+ is named twice, as .* and .*: name each file once, since each name is read as a module of its own$/m, both.text);
+});
+
+test("LemmaScript: a file that is itself a link inside the project keeps its own name, so a file that isn't a test, linked to one, still may not carry //@ skip", { skip: process.platform === "win32" && "a link to a file needs privileges on Windows" }, async t => {
+  const root = await project(t, {
+    "package.json": "{}\n", "lakefile.lean": "",
+    "src/unit.test.ts": "//@ skip\n//@ ensures \\result === 0\nexport function skipped(x: number): number {\n  return x + 1;\n}\n\n//@ ensures \\result >= x\nexport function checked(x: number): number {\n  return x + 1;\n}\n",
+    "src/prod.def.lean": "", "src/prod.spec.lean": "", "src/prod.proof.lean": "",
+  });
+  await symlink(join(root, "src", "unit.test.ts"), join(root, "src", "prod.ts"), "file");
+  const result = await lemmascriptTrust({
+    files: [join(root, "src", "prod.ts")], root, auditProgram: "PddKitAudit.lean",
+    run: fakeRun({ extract: { "prod.ts": { functions: [fn("checked")], externs: [] } }, audit: { prod: provedAudit("prod", "checked") } }),
+  });
+  assert.equal(result.ok, false, result.text);
+  assert.match(result.text, /^SKIP {7}\S+:1 {2}\/\/@ skip leaves skipped out of what lsc verifies/m, result.text);
 });
 
 test("LemmaScript: the gate refuses an --audit that isn't the audit program it carries, so the unit's own files given there, with the program left out, fail before anything runs", async t => {
