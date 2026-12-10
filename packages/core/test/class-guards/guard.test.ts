@@ -67,6 +67,10 @@ function scratchRepository(): { root: string; git: (...args: string[]) => string
     'import { guardRule, hit } from "./support/guard.ts";',
     'guardRule({ id: "EV-1", why: "no eval", fix: "parse it", find: project => project.getSourceFiles().flatMap(file => file.getDescendants()',
     '  .filter(node => Node.isCallExpression(node) && node.getExpression().getText() === "eval").map(node => hit(node))) }, new URL("./evals.allow.json", import.meta.url));',
+    // A rule that reads types: a write through a key on a value typed any.
+    'guardRule({ id: "AK-1", why: "no write through a key on any", fix: "type it", find: project => project.getSourceFiles().flatMap(file => file.getDescendants()',
+    '  .filter(node => Node.isBinaryExpression(node) && Node.isElementAccessExpression(node.getLeft()) && node.getLeft().getExpression().getType().isAny()).map(node => hit(node))) },',
+    '  new URL("./keys.allow.json", import.meta.url));',
     "",
   ].join("\n"));
   writeFileSync(join(root, "package.json"), JSON.stringify({ name: "scratch", private: true, type: "module", files: ["src/"] }));
@@ -111,6 +115,27 @@ test("a run compares its hits with its base commit: where a branch left origin/m
     assert.match(main.output, /NEW {4}EV-1 {2}src\/a\.ts:1 in one: eval\("1"\)/);
     assert.match(main.output, /NEW {4}EV-1 {2}src\/a\.ts:2 in two: eval\("2"\)/);
   }
+});
+
+test("the base reads each file it imports as it stood there, even one outside the guards' files, so a change to a type can't pass as the base's hit", t => {
+  const { root, git, guard } = scratchRepository();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  // main gains lib/value.ts, outside what the package publishes, and src/b.ts, which writes through a key on its type.
+  git("checkout", "-q", "main");
+  mkdirSync(join(root, "lib"));
+  writeFileSync(join(root, "lib", "value.ts"), "export type Value = Record<string, number>;\n");
+  writeFileSync(join(root, "src", "b.ts"), 'import type { Value } from "../lib/value.ts";\nexport function set(value: Value, key: string) { value[key] = 1; }\n');
+  git("add", "-A");
+  git("commit", "-q", "-m", "typed");
+  git("fetch", "-q", "origin");
+  git("checkout", "-q", "work");
+  git("merge", "-q", "--no-edit", "main");
+  // The branch leaves src/b.ts alone and makes the type any, so the write there becomes a hit the base never had.
+  writeFileSync(join(root, "lib", "value.ts"), "export type Value = any;\n");
+  git("commit", "-q", "-am", "untyped");
+  const run = guard({});
+  assert.equal(run.status, 1, run.output);
+  assert.match(run.output, /NEW {4}AK-1 {2}src\/b\.ts:2 in set: value\[key\] = 1/);
 });
 
 test("when git can't read the base commit's files, the allowlist alone decides, so no hit passes as the base's", t => {

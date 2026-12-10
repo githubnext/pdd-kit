@@ -18,7 +18,7 @@ import { dirname, join, posix, relative, resolve, sep } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { Node, Project, ts, type CompilerOptions, type SourceFile } from "ts-morph";
+import { Node, Project, ts, type CompilerOptions, type FileSystemHost, type SourceFile } from "ts-morph";
 
 /** One place a rule found: its file from the repository's root with `/`, the declaration it sits in, its line, its code. */
 export type Hit = { file: string; symbol: string; line: number; text: string; detail?: string };
@@ -197,30 +197,74 @@ function changes(base: string): Changes {
   return found;
 }
 
+const baseTexts = new Map<string, string | undefined>();
+
+/** The text of `path`, from the repository's root, at `base`; undefined when it wasn't there or git can't show it. */
+function textAt(base: string, path: string): string | undefined {
+  const key = `${base}:${path}`;
+  if (!baseTexts.has(key)) baseTexts.set(key, git("show", key));
+  return baseTexts.get(key);
+}
+
+/**
+ * A file system that reads the checkout as it stood at `base`: each file `status` says changed since then reads as it was
+ * there, and each file added since doesn't exist. Every other file, and everything in node_modules, reads as it is. So
+ * TypeScript resolves the base's imports, those outside the guards' files too, to the base's own files.
+ */
+function baseFileSystem(base: string, status: Map<string, string>): FileSystemHost {
+  const real = new Project().getFileSystem();
+  const changed = (path: string) => {
+    const name = relative(repositoryRoot, path).split(sep).join("/");
+    return name.startsWith("../") || name.split("/").includes("node_modules") || !status.has(name) ? undefined : name;
+  };
+  const read = (path: string) => {
+    const name = changed(path);
+    if (name === undefined) return undefined;
+    const text = status.get(name) === "A" ? undefined : textAt(base, name);
+    if (text === undefined) throw new Error(`${name} isn't in the base commit ${base.slice(0, 12)}, or git can't show it`);
+    return text;
+  };
+  const exists = (path: string) => {
+    const name = changed(path);
+    return name === undefined ? undefined : status.get(name) !== "A" && textAt(base, name) !== undefined;
+  };
+  return new Proxy(real, {
+    get(target, property, receiver) {
+      if (property === "readFileSync") return (path: string, encoding?: string) => read(path) ?? target.readFileSync(path, encoding);
+      if (property === "readFile") return async (path: string, encoding?: string) => read(path) ?? target.readFile(path, encoding);
+      if (property === "fileExistsSync") return (path: string) => exists(path) ?? target.fileExistsSync(path);
+      if (property === "fileExists") return async (path: string) => exists(path) ?? target.fileExists(path);
+      const value: unknown = Reflect.get(target, property, receiver);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
 const asOfBase = new Map<string, Project>();
 
 /**
  * `read`'s project as it stood at `base`, given the files `status` says changed since: each changed file holds its text
  * there instead, each added file is left out, and each removed code file is put back for the others' types (it has no
- * hit to compare with). A changed file git can't show is left out, so its hits count as new.
+ * hit to compare with). It reads through `baseFileSystem`, so what its files import is the base's too. A changed file
+ * git can't show is left out, so its hits count as new.
  */
 function asOf(read: () => Project, base: string, status: Map<string, string>): Project {
   const kind = read === testProject ? "tests" : "shipped";
   const cached = asOfBase.get(`${base} ${kind}`);
   if (cached) return cached;
   const current = read();
-  const project = new Project({ tsConfigFilePath: join(repositoryRoot, "tsconfig.json"), skipAddingFilesFromTsConfig: true, compilerOptions });
+  const project = new Project({ tsConfigFilePath: join(repositoryRoot, "tsconfig.json"), skipAddingFilesFromTsConfig: true, compilerOptions, fileSystem: baseFileSystem(base, status) });
   roots.set(project, repositoryRoot);
   for (const file of current.getSourceFiles()) {
     const path = repositoryPath(current, file);
     const change = status.get(path);
     if (change === "A") continue;
-    const text = change === undefined ? file.getFullText() : git("show", `${base}:${path}`);
+    const text = change === undefined ? file.getFullText() : textAt(base, path);
     if (text !== undefined) project.createSourceFile(file.getFilePath(), text, { overwrite: true });
   }
   for (const [path, change] of status) {
     if (change !== "D" || !/\.[cm]?[jt]s$/.test(path)) continue;
-    const text = git("show", `${base}:${path}`);
+    const text = textAt(base, path);
     if (text !== undefined) project.createSourceFile(join(repositoryRoot, path), text, { overwrite: true });
   }
   asOfBase.set(`${base} ${kind}`, project);
