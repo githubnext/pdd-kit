@@ -17,9 +17,10 @@ after(() => rmSync(scratch, { recursive: true, force: true }));
 
 /**
  * gh and npm for the tests, run through .cmd files: each records its call in calls.log. gh is signed in, though with
- * $GH_STATUS_FAILS gh auth status can't confirm it, as when GitHub can't be reached. The latest stable release is
- * $LATEST, answered with its status line as `gh api --include` prints it, or none, a 404, when $LATEST is empty;
- * $LATEST_NO_TAG answers 200 with no tag, and with $LOOKUP_FAILS no lookup reaches GitHub.
+ * $GH_STATUS_FAILS gh auth status can't confirm it, as when GitHub can't be reached, and with $GH_NO_AUTH_TOKEN it has
+ * no gh auth token, as a gh before 2.17. The latest stable release is $LATEST, answered with its status line as `gh api
+ * --include` prints it, or none, a 404, when $LATEST is empty; $LATEST_NO_TAG answers 200 with no tag, and with
+ * $LOOKUP_FAILS no lookup reaches GitHub.
  * The list of releases, newest first, is $RELEASE_LIST, and release files come from $RELEASES\<tag>; npm leaves the
  * marker `npm ci` leaves.
  */
@@ -30,6 +31,7 @@ import { join } from "node:path";
 const [name, ...args] = process.argv.slice(2);
 appendFileSync(process.env.CALLS, [name, ...args].join(" ") + "\\n");
 if (name === "gh" && args[0] === "auth" && args[1] === "status" && process.env.GH_STATUS_FAILS) process.exit(1);
+if (name === "gh" && args[0] === "auth" && args[1] === "token" && process.env.GH_NO_AUTH_TOKEN) { console.error('unknown command "token" for "gh auth"'); process.exit(1); }
 if (name === "gh" && args[0] === "api" && process.env.LOOKUP_FAILS) { console.error("error connecting to api.github.com"); process.exit(1); }
 if (name === "gh" && args.join(" ") === "api --include repos/githubnext/pdd-kit/releases/latest --jq .tag_name") {
   if (process.env.LATEST_NO_TAG) process.stdout.write("HTTP/2.0 200 OK\\nContent-Type: application/json\\r\\n\\r\\n\\n");
@@ -281,6 +283,14 @@ test("a gh that holds a sign-in gh auth status can't confirm looks up and downlo
   const { status, out } = w.ps1(["-Minimal"], { GH_STATUS_FAILS: "1" });
   assert.equal(status, 0, out);
   assert.ok(w.calls().some(call => call.startsWith("gh api --include repos/githubnext/pdd-kit/releases/latest ")), w.calls().join("\n"));
+  assert.ok(w.calls().some(call => call.startsWith("gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-win32-x64.zip ")), w.calls().join("\n"));
+  assert.equal(w.pddKit(w.root, nodePath(), "--version"), "pdd-kit 0.3.0 --version");
+});
+
+test("a signed-in gh before 2.17, which has no gh auth token, looks up and downloads the release with its sign-in", { skip }, () => {
+  const w = world();
+  const { status, out } = w.ps1(["-Minimal"], { GH_NO_AUTH_TOKEN: "1", GH_OLD: "1" });
+  assert.equal(status, 0, out);
   assert.ok(w.calls().some(call => call.startsWith("gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-win32-x64.zip ")), w.calls().join("\n"));
   assert.equal(w.pddKit(w.root, nodePath(), "--version"), "pdd-kit 0.3.0 --version");
 });
