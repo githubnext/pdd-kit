@@ -26,6 +26,10 @@ const lines = {
   MICROMAMBA_URL: palLlvmDarwinX64.micromamba.url,
   MICROMAMBA_SHA256: palLlvmDarwinX64.micromamba.sha256,
   LLVM_CONDA: palLlvmDarwinX64.packages.map(({ url, sha256 }) => `${url} ${sha256}`).join("\n"),
+  // The source of each LGPL library darwin-x64's package bundles, which the release carries: one "file url sha256" a line,
+  // and the same as JSON for the licenses the package names it in.
+  LLVM_CONDA_SOURCES: palLlvmDarwinX64.sources.map(({ file, url, sha256 }) => `${file} ${url} ${sha256}`).join("\n"),
+  LLVM_CONDA_SOURCES_JSON: JSON.stringify(palLlvmDarwinX64.sources),
   RUST_VERSION: verusRust.version,
   FSTAR_VERSION: fstarPin.version,
 };

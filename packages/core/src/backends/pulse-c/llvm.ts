@@ -35,9 +35,18 @@ export const palLlvmAptKey = { url: "https://apt.llvm.org/llvm-snapshot.gpg.key"
  * SHA-256 before anything is installed, and micromamba installs them from those files with no network, so the build
  * resolves no version. `license` is the package's own, as conda-forge records it; the archive carries the license files
  * of each package it bundles a file of.
+ *
+ * `sources` is the exact source of each package under the LGPL (or GPL) that the archive bundles a file of, which the tool
+ * set release carries unchanged as `file`, so a person can rebuild that library and put it in place of the bundled one.
+ * libiconv's is GNU's release the package was built from, and conda-forge's recipe with its patch at the feedstock commit
+ * the package records (info/recipe/meta.yaml, extra.sha). The build stops on a bundled LGPL or GPL package with no source here.
  */
 export const palLlvmDarwinX64 = {
     micromamba: { version: "2.10.0-0", url: "https://github.com/mamba-org/micromamba-releases/releases/download/2.10.0-0/micromamba-osx-64", sha256: "8421462a1ef1df9f7acd114f9e2a24c1332ce4f4e29f44465b4acb44e2755172" },
+    sources: [
+        { package: "libiconv", file: "libiconv-1.18.tar.gz", url: "https://ftp.gnu.org/pub/gnu/libiconv/libiconv-1.18.tar.gz", sha256: "3b08f5f4f9b4eb82f151a7040bfd6fe6c6fb922efe4b1659c66ea933276965e8" },
+        { package: "libiconv", file: "libiconv-feedstock-c7fdcb1b68d6579a08d0c5dc5f34cbbf38780538.tar.gz", url: "https://github.com/conda-forge/libiconv-feedstock/archive/c7fdcb1b68d6579a08d0c5dc5f34cbbf38780538.tar.gz", sha256: "2b622d73b331f3129445323170d2d0c9b8a4779ad0325916b19fde143f65cd22" },
+    ],
     packages: [
         { url: "https://conda.anaconda.org/conda-forge/noarch/ca-certificates-2026.11.20-hbd8a1cb_0.conda", sha256: "8c104262bf331b14478e36c6cedd63b558d4b7ff96f218742a91878353edeed1", license: "ISC" },
         { url: "https://conda.anaconda.org/conda-forge/osx-64/cctools-1030.6.3-llvm23_1_h254e556_7.conda", sha256: "9c667b107eba99f8d6a4cfe352b949996a97e1c79d75710af33977c1262ab61e", license: "APSL-2.0" },

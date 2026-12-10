@@ -14,6 +14,7 @@ const load = path => import(pathToFileURL(join(root, "packages/core/src/backends
 const { verusRelease, verusRust } = await load("verus/release.ts");
 const { fstarPin } = await load("pulse-c/toolchain.ts");
 const { palPin } = await load("pulse-c/pal.ts");
+const { palLlvmDarwinX64 } = await load("pulse-c/llvm.ts");
 const { palcsPin, palcsFStar, dotnetRuntimePin } = await load("pulse-csharp/setup.ts");
 const { tlaToolsPin, apalachePin, javaRuntimePin } = await load("tla/pins.ts");
 const { leanToolchainPin } = await load("lean-kit/pins.ts");
@@ -42,5 +43,6 @@ const tools = [
 // The upstream source archives a license asks the release to carry, unchanged: each name, and the SHA-256 the code pins.
 const sources = [
   { file: `temurin-jre-${javaRuntimePin.version}-sources.tar.gz`, sha256: javaRuntimePin.sources.sha256 },
+  ...palLlvmDarwinX64.sources.map(({ file, sha256 }) => ({ file, sha256 })),
 ];
 process.stdout.write(`${JSON.stringify({ tools, sources }, null, 2)}\n`);

@@ -12,7 +12,9 @@
 # version and records the exact versions it installed in pdd-kit-build.json (builtWith). Homebrew builds no LLVM for Intel
 # macOS, so darwin-x64 installs conda-forge's packages of it with micromamba, from the files the code pins
 # (palLlvmDarwinX64): each one, micromamba too, must have its pinned SHA-256, and micromamba installs them from those
-# files with no network, so nothing resolves a version. Rust is the tool set's own (the verus family's rust
+# files with no network, so nothing resolves a version. Each conda package under the LGPL that the package bundles a
+# file of has its exact source pinned there too: the "any" runner downloads it into the release, and the package's
+# licenses/ names it. Rust is the tool set's own (the verus family's rust
 # archive) on Linux and macOS, and MSYS2's on Windows, where PAL builds with the GNU toolchain. F* is the pinned F*
 # release (the fstar family's archive).
 #
@@ -23,7 +25,6 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 : "${PLATFORM:?}" "${OUT:?}" "${ZIPS:?}"
 # Under Git Bash the workflow's folders arrive as Windows paths (D:\a\_temp/out), which tar reads as a remote host.
 if command -v cygpath >/dev/null; then OUT="$(cygpath -u "$OUT")"; ZIPS="$(cygpath -u "$ZIPS")"; fi
-[ "$PLATFORM" != any ] || exit 0
 eval "$(node "$here/pins.mjs" "$(cd "$here/../../.." && pwd)" "$PLATFORM")"
 base="pal-$PAL_COMMIT-$PLATFORM"
 work="${WORK:-$(mktemp -d)}"
@@ -39,6 +40,12 @@ fetch_pinned() {
   [ "$found" = "$3" ] || { rm -f "$1.part"; fail "$2 has SHA-256 $found, not the pinned $3"; }
   mv "$1.part" "$1"
 }
+# The runner marked "any" stages what isn't one platform's: the exact source of each LGPL library darwin-x64's package
+# bundles (palLlvmDarwinX64.sources), which the release carries unchanged beside the tool set.
+if [ "$PLATFORM" = any ]; then
+  while read -r file url sha256; do fetch_pinned "$OUT/$file" "$url" "$sha256"; done <<<"$LLVM_CONDA_SOURCES"
+  exit 0
+fi
 # Windows: a command in MSYS2's UCRT64 shell, which reads Windows paths (C:/…) as Git Bash's own folders aren't its own.
 msys() { MSYSTEM=UCRT64 CHERE_INVOKING=1 /c/msys64/usr/bin/bash -lc "$1"; }
 mixed() { cygpath -m "$1"; }
@@ -137,7 +144,7 @@ build() {
 bundled_licenses() { # <stage>
   local stage="$1" lib name path pkg found missing=""
   case "$PLATFORM" in
-    darwin-x64) node "$here/conda-licenses.mjs" "$tools/llvm" "$stage" || fail "a file the package bundles has no license" ;;
+    darwin-x64) node "$here/conda-licenses.mjs" "$tools/llvm" "$stage" "$LLVM_CONDA_SOURCES_JSON" || fail "a file the package bundles has no license, or no pinned source the license asks for" ;;
     linux-*)
       for lib in "$stage"/lib/*.so*; do
         [ -f "$lib" ] || continue
