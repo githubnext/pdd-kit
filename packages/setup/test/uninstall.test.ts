@@ -410,7 +410,7 @@ test("--purge removes nothing through a ~/.pdd-kit/tools that is a link, and nam
   assert.match(out, new RegExp(`^  ${w.tools.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "m"));
 });
 
-test("removes nothing in a ~/.pdd-kit that is a link: neither the installer's copy in it nor, with --purge, the rest", { skip }, async () => {
+test("removes nothing in a ~/.pdd-kit that is a link: neither the installer's copy in it, nor an integration whose removal setup's record there must note first, nor, with --purge, the rest", { skip }, async () => {
   for (const purge of [false, true]) {
     const w = await installed();
     const data = join(w.home, ".pdd-kit");
@@ -418,7 +418,9 @@ test("removes nothing in a ~/.pdd-kit that is a link: neither the installer's co
     renameSync(data, moved);
     symlinkSync(moved, data);
     const { status, out } = await w.uninstall(purge ? ["--purge", "--yes"] : ["--yes"]);
-    assert.equal(status, purge ? 1 : 0, out);
+    assert.equal(status, 1, out);
+    assert.match(out, /Kiro CLI: \S+\.pdd-kit is a link, or not a folder, so uninstall can't save setup's record in it, and changed nothing here/);
+    assert.ok(!w.calls().includes("kiro-cli powers uninstall pdd-kit"), w.calls().join("\n"));
     assert.ok(existsSync(join(moved, "app", "bin", "pdd-kit.mjs")) && existsSync(join(moved, "tools", "verus", "1.0")));
     assert.doesNotMatch(out, /the files PDD Kit's installer put in/);
     assert.match(out, /\.pdd-kit: it is a link, or not a folder, so uninstall removes nothing in it\. Replace it with a folder, or remove what you don't need in it yourself/);

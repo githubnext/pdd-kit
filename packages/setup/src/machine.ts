@@ -41,7 +41,8 @@ export interface Machine {
   say(line: string): void;
   /**
    * Saves setup's record now, for a step that must be on disk before the next command runs. Uninstall sets it to save only
-   * while the record is the one it listed; unset, the record is written as writeState writes it.
+   * while the record is the one it listed, and to throw when it can't; unset, the record is written as writeState writes
+   * it.
    */
   save?: (state: SetupState) => void;
 }

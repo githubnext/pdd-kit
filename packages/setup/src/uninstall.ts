@@ -281,13 +281,18 @@ export async function runUninstall(args: readonly string[], io: UninstallIo, env
   const record = join(data, "setup.json");
   const save = () => {
     const listedRecord = shownPurge.get(record);
-    if ((!present(data) || realFolder(data)) && (!shownPurge.has(record) || (listedRecord !== undefined && purgedIdentity(record) === listedRecord))) {
-      writeState(machine, state);
-      if (shownPurge.has(record)) shownPurge.set(record, purgedIdentity(record));
-    }
+    if (!((!present(data) || realFolder(data)) && (!shownPurge.has(record) || (listedRecord !== undefined && purgedIdentity(record) === listedRecord)))) return false;
+    writeState(machine, state);
+    if (shownPurge.has(record)) shownPurge.set(record, purgedIdentity(record));
+    return true;
   };
-  // An agent that saves the record before its command runs saves it the same way.
-  machine.save = save;
+  // An agent that saves the record before its command runs saves it the same way, and its command doesn't run when the
+  // record can't be saved: the record that is there would still name what the command removes.
+  machine.save = () => {
+    if (save()) return;
+    if (present(data) && !realFolder(data)) throw new Error(`${data} is a link, or not a folder, so uninstall can't save setup's record in it, and changed nothing here`);
+    throw new Error(`setup's record ${record} was replaced while uninstall asked, so uninstall changed nothing here`);
+  };
   for (const { agent, file } of found) {
     if (file === undefined) continue;
     io.out(`Removing PDD Kit from ${agent.label}\n`);

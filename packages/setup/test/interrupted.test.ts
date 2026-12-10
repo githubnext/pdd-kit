@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -178,6 +178,26 @@ for (const command of ["setup", "uninstall"] as const) {
     assert.match(readFileSync(ampSettings(w), "utf8"), /"pldb":null/);
   });
 }
+
+test("an uninstall --purge whose setup record was replaced while it asked removes neither Kiro CLI's power nor Amp's pldb server, and says why", { skip }, async () => {
+  const w = world(["kiro-cli", "amp"]);
+  assert.equal((await w.setup()).status, 0);
+  const path = join(w.home, ".pdd-kit", "setup.json");
+  const replacement = readFileSync(path, "utf8");
+  const removed = await w.uninstall(["--purge"], () => {
+    writeFileSync(`${path}.new`, replacement);
+    renameSync(`${path}.new`, path);
+    return "purge";
+  });
+  assert.equal(removed.status, 1, removed.out);
+  assert.match(removed.out, /Kiro CLI: setup's record \S+setup\.json was replaced while uninstall asked, so uninstall changed nothing here/);
+  assert.match(removed.out, /Amp: setup's record \S+setup\.json was replaced while uninstall asked, so uninstall changed nothing here/);
+  assert.ok(existsSync(power(w)));
+  assert.ok(hasPldb(w));
+  assert.ok(!w.calls().includes("kiro-cli powers uninstall pdd-kit"), w.calls().join("\n"));
+  assert.ok(!w.calls().includes("amp mcp remove pldb"), w.calls().join("\n"));
+  assert.equal(readFileSync(path, "utf8"), replacement);
+});
 
 test("an uninstall that can't remove the pdd-kit command says so, and asks to run uninstall again", { skip }, async () => {
   const w = world([]);
