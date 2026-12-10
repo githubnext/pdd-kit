@@ -2,15 +2,15 @@ import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { existsSync, realpathSync, rmSync } from "node:fs";
-import { chmod, mkdir, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
+import { delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
 
 import { bundleEmitted, emittedTrustGateBody } from "../scripts/trust-gate.ts";
 import { lscPackage } from "../src/backends/lemmascript/lsc-package.ts";
-import { lscTypeScript, lemmascriptTrust, refuteCopy, type Run } from "../src/backends/lemmascript/trust.ts";
+import { lscTypeScript, lemmascriptTrust, refuteCopy, refuteSpots, type Run } from "../src/backends/lemmascript/trust.ts";
 import { lscPin } from "../src/backends/lemmascript/lsc.ts";
 import { preprocessedTokens } from "../src/backends/pulse-c/preprocessed.ts";
 import { palTrust } from "../src/backends/pulse-c/trust.ts";
@@ -1375,7 +1375,40 @@ test("LemmaScript: Lean's audit doesn't run in a Lake package whose lean-toolcha
   }
   const pinned = await gate();
   assert.equal(pinned.ok, true, pinned.text);
-  assert.equal(lakeRuns.length, 1);
+  assert.deepEqual(lakeRuns.map(argv => argv[1]), ["build", "env"], "the pinned lake builds the modules, then runs the audit");
+});
+
+test("LemmaScript: each Lake package's modules are built before Lean's audit reads them, and a build that fails or uses sorry leaves the package's files unaudited and the account unjustified", async t => {
+  const root = await project(t, {
+    "package.json": "{}\n", "lakefile.lean": "", "lean-toolchain": "leanprover/lean4:v4.34.0\n",
+    "src/a.ts": "//@ ensures \\result >= x\nexport function a(x: number): number {\n  return x + 1;\n}\n",
+    "src/a.def.lean": "", "src/a.proof.lean": "",
+    "src/b.ts": "//@ ensures \\result >= x\nexport function b(x: number): number {\n  return x + 2;\n}\n",
+    "src/b.types.lean": "", "src/b.def.lean": "", "src/b.proof.lean": "",
+  });
+  const answers = { extract: { "a.ts": { functions: [fn("a")], externs: [] }, "b.ts": { functions: [fn("b")], externs: [] } }, audit: { a: provedAudit("a", "a"), b: provedAudit("b", "b") } };
+  const gate = async (build?: { code: number | null; stdout: string; stderr: string }) => {
+    const lakeRuns: string[][] = [];
+    const run: Run = async (argv, cwd, env) => { if (argv[0]!.endsWith("lake")) lakeRuns.push([...argv]); return fakeRun({ ...answers, build })(argv, cwd, env); };
+    return { ...await lemmascriptTrust({ files: [join(root, "src/a.ts"), join(root, "src/b.ts")], root, auditProgram: "PddKitAudit.lean", run }), lakeRuns };
+  };
+  const built = await gate();
+  assert.equal(built.ok, true, built.text);
+  assert.deepEqual(built.lakeRuns.map(argv => argv.slice(1)), [
+    ["build", "+«a.def»", "+«a.proof»", "+«b.types»", "+«b.def»", "+«b.proof»"],
+    ["env", join(dirname(pinnedLake()), "lean"), "--run", "PddKitAudit.lean", "«a.def»", "«a.proof»"],
+    ["env", join(dirname(pinnedLake()), "lean"), "--run", "PddKitAudit.lean", "«b.types»", "«b.def»", "«b.proof»"],
+  ], "one build of the package's modules, then each file's audit");
+
+  const broken = await gate({ code: 1, stdout: "✖ [3/5] Building «b.proof»\nerror: ././src/b.proof.lean:6:2: unsolved goals\nx : Int\n⊢ False\nerror: build failed", stderr: "" });
+  assert.equal(broken.ok, false);
+  for (const file of ["a", "b"]) assert.match(broken.text, new RegExp(`^PROBLEM {4}Lean's audit of src/${file}\\.ts didn't run: lake build of its Lake package's modules exited 1: error: \\./\\./src/b\\.proof\\.lean:6:2: unsolved goals, and the audit would read the \\.olean files an earlier build left$`, "m"), broken.text);
+  assert.doesNotMatch(broken.text, /^proved /m, "no file is audited from what an earlier build left");
+  assert.deepEqual(broken.lakeRuns.map(argv => argv[1]), ["build"], "the audit never runs");
+
+  const sorried = await gate({ code: 0, stdout: "⚠ [4/5] Built «b.proof»\nwarning: ././src/b.proof.lean:4:8: declaration uses 'sorry'\nBuild completed successfully.", stderr: "" });
+  assert.equal(sorried.ok, false);
+  assert.match(sorried.text, /^PROBLEM {4}Lean's audit of src\/b\.ts didn't run: lake build of its Lake package's modules reports a declaration that uses sorry, and the audit would read/m, sorried.text);
 });
 
 test("LemmaScript: a refuted SPOT may carry //@ skip on its whole function in a *.test.ts, and fails once anything outside the tests imports its file, as TypeScript resolves .tsx, .js and re-exports", { skip: needsTypeScript }, async t => {
@@ -1461,6 +1494,44 @@ test("LemmaScript: each refuted SPOT is proved with its //@ skip off, in a scrat
   assert.match(check, /^ {4}\| pdd_kit_reach \(\n {8}velvet_vcgen \[refuted\]\n {8}first \| done \| fail "pdd-kit refute [0-9a-f]{16} unproved"\n {6}\)$/m, "the last step reaches the claim and fails with the marker");
   assert.deepEqual(await scratchLeft(), [], "the scratch files are gone");
   assert.equal(await readFile(join(root, "src/clamp.test.ts"), "utf8"), spots, "the test file is untouched");
+
+  // mutate's check step judges the same SPOTs the same way (refuteSpots), from the test file alone: refuted when Lean
+  // proves none, verified when it proves one, unattributed when one can't be checked, and verified outweighs that.
+  const step = (refute: FakeRefute = {}) => refuteSpots({ files: files.map(file => join(root, file)), root, typescript: typescript!, run: fakeRun({ ...answers, refute }) });
+  const stepped = await step();
+  assert.equal(stepped.outcome, "refuted", stepped.lines.join("\n"));
+  assert.equal(stepped.lines.filter(line => line.startsWith("refuted ")).length, 2);
+  const stepProves = await step({ blocks: { refutedToo: "proves" } });
+  assert.equal(stepProves.outcome, "verified");
+  assert.match(stepProves.lines.join("\n"), new RegExp(`^NOT REFUTED ${where("refutedToo", 20)}`, "m"));
+  assert.equal((await step({ blocks: { refuted: "unreached" } })).outcome, "unattributed");
+  assert.equal((await step({ blocks: { refuted: "unreached", refutedToo: "proves" } })).outcome, "verified");
+  assert.equal((await step({ stray: true })).outcome, "unattributed");
+  // The step finds the pinned lsc in the tools home of the env it was handed, as the check's own shell does, a relative
+  // one from the project copy the shell runs in, never in pdd-kit's own: one with no lsc there can't check a SPOT. A copy
+  // of the stand-in package elsewhere is the handed home; the runner answers for its entry as for the stand-in's, and
+  // records which entry the step ran.
+  const standIn = process.env.PDD_KIT_TOOLS_HOME!;
+  const elsewhere = temporary("pdd-kit-step-tools-");
+  await cp(standIn, elsewhere, { recursive: true, verbatimSymlinks: true });
+  const ownEntry = lscPackage(lscPin.version, join(standIn, "lemmascript", lscPin.version)).entry;
+  const copied = [elsewhere, realpathSync(elsewhere)];
+  const entries: string[] = [];
+  const stepIn = (tools: string) => refuteSpots({
+    files: files.map(file => join(root, file)), root, env: { ...process.env, PDD_KIT_TOOLS_HOME: tools }, typescript: typescript!,
+    run: (argv, cwd, env) => {
+      const copy = argv[0] === process.execPath && copied.some(folder => argv[1]!.startsWith(folder));
+      if (argv[0] === process.execPath) entries.push(argv[1]!);
+      return fakeRun(answers)(copy ? [argv[0]!, ownEntry, ...argv.slice(2)] : argv, cwd, env);
+    },
+  });
+  assert.equal((await stepIn(relative(root, elsewhere))).outcome, "refuted", "a relative tools home is read from the project copy");
+  assert.ok(entries.length > 0 && entries.every(entry => copied.some(folder => entry.startsWith(folder))), `the handed home's lsc ran, not the ambient one's: ${entries.join(", ")}`);
+  const empty = temporary("pdd-kit-empty-tools-");
+  const none = await stepIn(empty);
+  assert.equal(none.outcome, "unattributed");
+  assert.match(none.lines.join("\n"), new RegExp(`^PROBLEM {4}the refuted SPOTs of src/clamp\\.test\\.ts can't be checked: the pinned lsc can't run: .*${join(empty, "lemmascript").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "m"));
+  assert.deepEqual(await scratchLeft(), [], "the step's scratch files are gone too");
 
   const proves = await gate({ blocks: { refutedToo: "proves" } });
   assert.equal(proves.ok, false);

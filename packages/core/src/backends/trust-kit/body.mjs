@@ -461,6 +461,302 @@ const shownPath = (root, path) => repositoryPath(root, path) ?? pathFrom(root, p
 return { realPathAsStored, repositoryPath, pathFrom, shownPath };
 })();
 
+// backends/trust-kit/site-rules.ts
+const module_backends_trust_kit_site_rules = (() => {
+/**
+ * The decisions the trust gates' site matching makes within one group of sites, as functions of plain values: which
+ * lines form the block of comments above a site, which of a site's anchors it sits at, how the sites sharing one block
+ * are ordered and stand, which comment counts as a TRUSTED one, and where a quoted literal ends. `sites.ts` reads the
+ * source text, groups the sites, attaches the comments and writes the gate's last line, and passes in what it found.
+ */
+/** The characters JavaScript's `\s` and `trim` count as white space, each one UTF-16 code unit. */
+function spaceChars() {
+    return " \t\n\r\u000b\u000c\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
+}
+/** Whether `c` is one character JavaScript's `\s` and `trim` count as white space. */
+function isSpace(c) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given character.
+    //@ ensures \result <==> (c.length === 1 && spaceChars().indexOf(c) >= 0)
+    return c.length === 1 && spaceChars().indexOf(c) >= 0;
+}
+/** The first index of `text` at or after `from` that holds no white space, or its length when there is none. */
+function skipSpaces(text, from) {
+    //@ requires from >= 0 && from <= text.length
+    //@ type i nat
+    // Note: the rule itself, so a proof that imports this file can apply it to a given text.
+    //@ ensures \result >= from && \result <= text.length
+    //@ ensures forall(k: nat, k >= from && k < \result ==> isSpace(text.slice(k, k + 1)))
+    //@ ensures \result === text.length || !isSpace(text.slice(\result, \result + 1))
+    let found = text.length;
+    let i = 0;
+    while (i < text.length) {
+        //@ invariant i <= text.length
+        //@ invariant found === text.length || (found >= from && found < i && !isSpace(text.slice(found, found + 1)))
+        //@ invariant forall(k: nat, k >= from && k < i && k < found ==> isSpace(text.slice(k, k + 1)))
+        //@ decreases text.length - i
+        if (found === text.length && i >= from && !isSpace(text.slice(i, i + 1)))
+            found = i;
+        i = i + 1;
+    }
+    return found;
+}
+/** Whether a line holds a comment and no code: its code, with comments and literal contents blanked, is all white space, and the line itself isn't. */
+function commentOnlyLine(code, line) {
+    // A line is comment-only exactly when its code is all white space and the line itself is not
+    //@ ensures \result <==> (forall(k: nat, k < code.length ==> isSpace(code.slice(k, k + 1))) && exists(k: nat, k < line.length && !isSpace(line.slice(k, k + 1))))
+    return skipSpaces(code, 0) === code.length && skipSpaces(line, 0) < line.length;
+}
+/**
+ * Whether the text of a line comment is a TRUSTED one, as the gates read it once its ends are trimmed: `//`, optional
+ * white space, `TRUSTED:`, optional white space, then a reason, at least one character that isn't white space.
+ */
+function isTrustedText(text) {
+    // A comment counts as TRUSTED exactly when, past any white space, it reads two slashes, optional white space, TRUSTED and a colon, optional white space and then a reason
+    //@ ensures \result <==> exists(s: nat, exists(w: nat, w >= s + 2 && forall(k: nat, k < s ==> isSpace(text.slice(k, k + 1))) && text.slice(s, s + 2) === "//" && forall(k: nat, k >= s + 2 && k < w ==> isSpace(text.slice(k, k + 1))) && text.slice(w, w + 8) === "TRUSTED:" && exists(r: nat, r >= w + 8 && r < text.length && !isSpace(text.slice(r, r + 1)))))
+    const start = skipSpaces(text, 0);
+    if (text.slice(start, start + 2) !== "//")
+        return false;
+    const word = skipSpaces(text, start + 2);
+    if (text.slice(word, word + 8) !== "TRUSTED:")
+        return false;
+    return skipSpaces(text, word + 8) < text.length;
+}
+/**
+ * The first line of the block of comments directly above `line`: the run of lines just above it that are
+ * comment-only or attribute lines (`inBlock[k]` says so of line k + 1), or `line` itself when the line above isn't one.
+ */
+function blockStart(inBlock, line) {
+    //@ type line nat
+    //@ type top nat
+    //@ requires line >= 1
+    // The block above a line is the run of comment-only and attribute lines directly above it, ending at the first line that is neither or at the file's start
+    //@ ensures \result >= 1 && \result <= line
+    //@ ensures forall(k: number, k >= \result && k < line ==> inBlock[k - 1])
+    //@ ensures \result === 1 || !inBlock[\result - 2]
+    let top = line;
+    while (top > 1 && inBlock[top - 2]) {
+        //@ invariant top >= 1 && top <= line
+        //@ invariant forall(k: number, k >= top && k < line ==> inBlock[k - 1])
+        //@ decreases top
+        top = top - 1;
+    }
+    return top;
+}
+/**
+ * Which of a site's anchors, in order of preference, it sits at: the first whose block holds a TRUSTED comment
+ * (`trusted[k]` is how many the block of anchor k holds), else the first.
+ */
+function anchorIndex(trusted) {
+    //@ requires trusted.length >= 1
+    //@ type k nat
+    // A site sits at the first of its anchors whose block holds a TRUSTED comment, and at its first anchor when none does
+    //@ ensures \result >= 0 && \result < trusted.length
+    //@ ensures forall(j: nat, j < \result ==> trusted[j] <= 0)
+    //@ ensures trusted[\result] > 0 || (\result === 0 && forall(j: nat, j < trusted.length ==> trusted[j] <= 0))
+    let k = 0;
+    while (k < trusted.length && trusted[k] <= 0) {
+        //@ invariant k <= trusted.length
+        //@ invariant forall(j: nat, j < k ==> trusted[j] <= 0)
+        //@ decreases trusted.length - k
+        k = k + 1;
+    }
+    return k < trusted.length ? k : 0;
+}
+/** How two sites that share one block order: required before optional, then by line. Negative puts `a` first. */
+function siteOrder(aOptional, aLine, bOptional, bLine) {
+    // The gate takes a group's required sites before its optional ones, and sites of one kind by their line
+    //@ ensures (!aOptional && bOptional) ==> \result === 0 - 1
+    //@ ensures (aOptional && !bOptional) ==> \result === 1
+    //@ ensures aOptional === bOptional ==> \result === aLine - bLine
+    if (aOptional !== bOptional)
+        return aOptional ? 1 : 0 - 1;
+    return aLine - bLine;
+}
+/**
+ * The standing of the site in place `index` (from 0, in the group's order) of a group whose block holds `comments`
+ * TRUSTED comments: "justified" by the comment in the same place, else "MISSING" for a required site, else "unclaimed".
+ */
+function siteStanding(index, optional, comments) {
+    //@ requires index >= 0
+    // The site in place k of a group is justified exactly when the group's block holds more than k TRUSTED comments, and a required site that isn't is MISSING
+    //@ ensures \result === "justified" <==> index < comments
+    //@ ensures \result === "MISSING" <==> (index >= comments && !optional)
+    //@ ensures \result === "justified" || \result === "MISSING" || \result === "unclaimed"
+    if (index < comments)
+        return "justified";
+    return optional ? "unclaimed" : "MISSING";
+}
+/** How many of the `comments` TRUSTED comments in the block of a group of `sites` sites sit past one for each site. */
+function strayComments(sites, comments) {
+    // Every TRUSTED comment in a group's block past one for each of its sites is a STRAY problem, so within a group one comment never covers two of its sites
+    //@ ensures comments <= sites ==> \result === 0
+    //@ ensures comments > sites ==> \result === comments - sites
+    return comments > sites ? comments - sites : 0;
+}
+/** Whether a comment in a source is a STRAY: a TRUSTED comment in a source the run owns that no site claimed. */
+function strayInSource(owned, trusted, claimed) {
+    // A TRUSTED comment in a source the run owns is a STRAY problem exactly when no site claimed it
+    //@ ensures \result <==> (owned && trusted && !claimed)
+    return owned && trusted && !claimed;
+}
+/**
+ * Where a quoted literal that opens at `at` on `quote` ends: past its closing quote, a backslash escaping the next
+ * character; a literal on a quote other than a backtick also ends at the end of its line, and any literal at the end
+ * of the text. A quote or newline is escaped exactly when an odd number of backslashes run directly before it, after
+ * the opening quote. `quote` is one of the three quotes the masking opens a literal on: `"`, `'` or a backtick, each one
+ * UTF-16 code unit, so JavaScript and the proof read it alike. Positions count the host string's units: UTF-16 code
+ * units in JavaScript and characters in the proof, which number alike only on text with no astral character.
+ */
+function quotedEnd(text, at, quote) {
+    //@ type at nat
+    //@ requires quote === "\"" || quote === "'" || quote === "`"
+    //@ type end nat
+    //@ ensures \result <= text.length
+    // A quoted literal ends just past the first quote, or newline unless it opened on a backtick, that no odd run of backslashes escapes, or else at the end of the text
+    //@ ensures \result === text.length || ((text.slice(\result - 1, \result) === quote || (quote !== "`" && text.slice(\result - 1, \result) === "\n")) && exists(j: nat, j > at && j <= \result - 1 && forall(m: nat, m >= j && m + 1 < \result ==> text.slice(m, m + 1) === "\\") && (j === at + 1 || text.slice(j - 1, j) !== "\\") && (\result - 1 - j) % 2 === 0))
+    //@ ensures forall(k: nat, k > at && k + 1 < \result && (text.slice(k, k + 1) === quote || (quote !== "`" && text.slice(k, k + 1) === "\n")) ==> forall(j: nat, j > at && j <= k && forall(m: nat, m >= j && m < k ==> text.slice(m, m + 1) === "\\") && (j === at + 1 || text.slice(j - 1, j) !== "\\") ==> (k - j) % 2 === 1))
+    let end = at + 1;
+    while (end < text.length && text.slice(end, end + 1) !== quote && !(quote !== "`" && text.slice(end, end + 1) === "\n")) {
+        //@ invariant exists(j: nat, j > at && j <= end && forall(m: nat, m >= j && m < end ==> text.slice(m, m + 1) === "\\") && (j === at + 1 || text.slice(j - 1, j) !== "\\") && (end - j) % 2 === 0)
+        //@ invariant forall(k: nat, k > at && k < end && (text.slice(k, k + 1) === quote || (quote !== "`" && text.slice(k, k + 1) === "\n")) ==> forall(j: nat, j > at && j <= k && forall(m: nat, m >= j && m < k ==> text.slice(m, m + 1) === "\\") && (j === at + 1 || text.slice(j - 1, j) !== "\\") ==> (k - j) % 2 === 1))
+        //@ decreases text.length - end
+        end = end + (text.slice(end, end + 1) === "\\" ? 2 : 1);
+    }
+    return end + 1 < text.length ? end + 1 : text.length;
+}
+// pdd_spot: a TRUSTED comment with a reason counts.
+//@ ensures \result === true
+function spotTrustedReason() {
+    return isTrustedText("// TRUSTED: the binding is F*'s own");
+}
+// pdd_spot: the white space around the slashes and the word is optional, and the comment's ends are trimmed.
+//@ ensures \result === true
+function spotTrustedSpacing() {
+    return isTrustedText("  //TRUSTED:x  ");
+}
+// pdd_spot: tabs count as white space around the slashes and the word.
+//@ ensures \result === true
+function spotTrustedTabs() {
+    return isTrustedText("//\t TRUSTED:\t the reason");
+}
+// pdd_spot: TRUSTED with no reason after the colon, only white space, doesn't count.
+//@ ensures \result === false
+function spotTrustedNoReason() {
+    return isTrustedText("// TRUSTED:   ");
+}
+// pdd_spot: a lowercase trusted doesn't count.
+//@ ensures \result === false
+function spotTrustedLowercase() {
+    return isTrustedText("// trusted: a reason");
+}
+// pdd_spot: a block comment doesn't count.
+//@ ensures \result === false
+function spotTrustedBlockComment() {
+    return isTrustedText("/* TRUSTED: a reason */");
+}
+// pdd_spot: TRUSTED without its colon doesn't count.
+//@ ensures \result === false
+function spotTrustedNoColon() {
+    return isTrustedText("// TRUSTED reason");
+}
+// pdd_spot: a TRUSTED word that isn't the comment's first doesn't count.
+//@ ensures \result === false
+function spotTrustedNotFirst() {
+    return isTrustedText("// see TRUSTED: a reason");
+}
+// pdd_spot: a line whose code is blank and which holds a comment is comment-only.
+//@ ensures \result === true
+function spotCommentOnlyLine() {
+    return commentOnlyLine("   ", "   // TRUSTED: a reason");
+}
+// pdd_spot: a blank line is not comment-only.
+//@ ensures \result === false
+function spotBlankLine() {
+    return commentOnlyLine("  ", "  ");
+}
+// pdd_spot: a line with code is not comment-only, even with a comment after the code.
+//@ ensures \result === false
+function spotCodeLine() {
+    return commentOnlyLine("int x;", "int x; // a comment");
+}
+// pdd_spot: comments on lines 2 and 3 above line 4, under code on line 1, make a block from line 2.
+//@ ensures \result === 2
+function spotBlockOverComments() {
+    return blockStart([false, true, true], 4);
+}
+// pdd_spot: comments from the file's first line make a block from line 1.
+//@ ensures \result === 1
+function spotBlockFromFileStart() {
+    return blockStart([true, true], 3);
+}
+// pdd_spot: a blank line or code right above a line leaves it no block: the line is its own top.
+//@ ensures \result === 3
+function spotNoBlock() {
+    return blockStart([true, false], 3);
+}
+// pdd_spot: a site on the file's first line has no block above it: the line is its own top.
+//@ ensures \result === 1
+function spotFirstLine() {
+    return blockStart([], 1);
+}
+// pdd_spot: a string literal ends just past its closing quote, before the code that follows it.
+//@ ensures \result === 4
+function spotLiteralEnds() {
+    return quotedEnd("\"ab\" + x", 0, "\"");
+}
+// pdd_spot: a string literal with no closing quote runs to the end of the text.
+//@ ensures \result === 4
+function spotUnclosedLiteral() {
+    return quotedEnd("\"abc", 0, "\"");
+}
+// pdd_spot: a quote after a backslash is escaped: the literal ends at the next quote.
+//@ ensures \result === 4
+function spotEscapedQuote() {
+    return quotedEnd("\"\\\"\"", 0, "\"");
+}
+// pdd_spot: two backslashes escape each other, so the quote after them closes the literal.
+//@ ensures \result === 4
+function spotEvenBackslashes() {
+    return quotedEnd("\"\\\\\"x", 0, "\"");
+}
+// pdd_spot: an empty literal ends at its second quote, before a quote that follows it.
+//@ ensures \result === 2
+function spotAdjacentQuotes() {
+    return quotedEnd("\"\"\"", 0, "\"");
+}
+// pdd_spot: a literal on a double quote ends at the end of its line.
+//@ ensures \result === 3
+function spotLineEnds() {
+    return quotedEnd("\"a\nb\"", 0, "\"");
+}
+// pdd_spot: a literal on a backtick runs on past the end of its line.
+//@ ensures \result === 3
+function spotBacktickSpansLines() {
+    return quotedEnd("`\n`x", 0, "`");
+}
+// pdd_spot: a literal opening on the text's last character ends at the end of the text.
+//@ ensures \result === 1
+function spotLiteralAtEnd() {
+    return quotedEnd("\"", 0, "\"");
+}
+// pdd_spot: a literal opening at the text's end ends there.
+//@ ensures \result === 0
+function spotLiteralPastEnd() {
+    return quotedEnd("", 0, "\"");
+}
+// pdd_spot: a literal on a single quote ends just past its closing single quote.
+//@ ensures \result === 3
+function spotSingleQuoteLiteral() {
+    return quotedEnd("'a' x", 0, "'");
+}
+// pdd_spot: a literal opening past the text's start ends just past its own closing quote, whatever comes before it.
+//@ ensures \result === 5
+function spotLiteralAfterStart() {
+    return quotedEnd("x\\\"a\"y", 2, "\"");
+}
+return { spaceChars, isSpace, skipSpaces, commentOnlyLine, isTrustedText, blockStart, anchorIndex, siteOrder, siteStanding, strayComments, strayInSource, quotedEnd, spotTrustedReason, spotTrustedSpacing, spotTrustedTabs, spotTrustedNoReason, spotTrustedLowercase, spotTrustedBlockComment, spotTrustedNoColon, spotTrustedNotFirst, spotCommentOnlyLine, spotBlankLine, spotCodeLine, spotBlockOverComments, spotBlockFromFileStart, spotNoBlock, spotFirstLine, spotLiteralEnds, spotUnclosedLiteral, spotEscapedQuote, spotEvenBackslashes, spotAdjacentQuotes, spotLineEnds, spotBacktickSpansLines, spotLiteralAtEnd, spotLiteralPastEnd, spotSingleQuoteLiteral, spotLiteralAfterStart };
+})();
+
 // backends/trust-kit/sites.ts
 const module_backends_trust_kit_sites = (() => {
 /**
@@ -473,13 +769,7 @@ const module_backends_trust_kit_sites = (() => {
  * committed trust gate carries it.
  */
 const { shownPath } = module_workflows_lib_repository_paths;
-/** Where a quoted literal that opens at `at` (on `quote`) ends, past its closing quote, a backslash escaping the next character. */
-function quotedEnd(text, at, quote) {
-    let end = at + 1;
-    while (end < text.length && text[end] !== quote && !(quote !== "`" && text[end] === "\n"))
-        end += text[end] === "\\" ? 2 : 1;
-    return Math.min(end + 1, text.length);
-}
+const { anchorIndex, blockStart, commentOnlyLine, isTrustedText, quotedEnd, siteOrder, siteStanding, strayComments, strayInSource } = module_backends_trust_kit_site_rules;
 /** A C or C# character literal: one character or escape sequence between quotes. */
 const charLiteral = /^'(?:\\(?:x[0-9A-Fa-f]{1,4}|u[0-9A-Fa-f]{4}|[0-7]{1,3}|[^\n])|[^\\'\n])'/;
 /** `text` with comments and literal contents blanked to spaces (newlines kept), the same with only the comments blanked, and its line comments. */
@@ -642,21 +932,18 @@ function attributeOnlyLines(code) {
 function readSourceText(path, text, language) {
     const normalized = text.replace(/\r\n/g, "\n");
     const { code, uncommented, comments } = maskSource(normalized, language);
-    return { path, language, lines: normalized.split("\n"), code: code.split("\n"), uncommented: uncommented.split("\n"), comments, attributeOnly: language === "csharp" ? attributeOnlyLines(code) : new Set() };
+    const lines = normalized.split("\n");
+    const codeLines = code.split("\n");
+    const attributeOnly = language === "csharp" ? attributeOnlyLines(code) : new Set();
+    const inBlock = lines.map((line, index) => commentOnlyLine(codeLines[index] ?? "", line) || attributeOnly.has(index + 1));
+    return { path, language, lines, code: codeLines, uncommented: uncommented.split("\n"), comments, attributeOnly, inBlock };
 }
-const trustedComment = /^\/\/\s*TRUSTED:\s*\S/;
-const isTrusted = (comment) => trustedComment.test(comment.text.trim());
-/** Whether line `line` of `source` holds a comment and no code. */
-const commentOnly = (source, line) => (source.code[line - 1] ?? "").trim() === "" && (source.lines[line - 1] ?? "").trim() !== "";
+const isTrusted = (comment) => isTrustedText(comment.text);
 /** The first line of the comments (and, in C#, attribute lines) directly above `line`; a blank line or code ends them. `line` itself when there are none. */
 function blockTop(source, line) {
-    let top = line;
-    for (let at = line - 1; at >= 1; at--) {
-        if (!commentOnly(source, at) && !source.attributeOnly.has(at))
-            break;
-        top = at;
-    }
-    return top;
+    if (line <= 1 || line > source.inBlock.length + 1)
+        return line;
+    return blockStart(source.inBlock, line);
 }
 /** The TRUSTED comments of `source` from line `top` to line `line`, inclusive. */
 const trustedBetween = (source, top, line) => source.comments.filter(comment => comment.line >= top && comment.line <= line && isTrusted(comment));
@@ -680,7 +967,7 @@ function matchTrusted(sites, sources, owned, root) {
             continue;
         }
         const source = site.source;
-        const line = site.anchors.find(anchor => trustedBetween(source, blockTop(source, anchor), anchor).length) ?? site.anchors[0];
+        const line = site.anchors[anchorIndex(site.anchors.map(anchor => trustedBetween(source, blockTop(source, anchor), anchor).length))];
         const top = blockTop(source, line);
         const key = `${source.path}\0${top}`;
         const group = groups.get(key) ?? { source, top, bottom: line, sites: [] };
@@ -691,30 +978,31 @@ function matchTrusted(sites, sources, owned, root) {
     const claimed = new Set();
     for (const group of [...groups.values()].sort((a, b) => a.source.path.localeCompare(b.source.path) || a.top - b.top)) {
         const comments = trustedBetween(group.source, group.top, group.bottom);
-        group.sites.sort((a, b) => Number(a.optional) - Number(b.optional) || a.line - b.line);
+        group.sites.sort((a, b) => siteOrder(a.optional, a.line, b.optional, b.line));
         const required = group.sites.filter(site => !site.optional).length;
         for (const comment of comments.slice(0, group.sites.length))
             claimed.add(comment);
         for (const [index, site] of group.sites.entries()) {
-            const comment = comments[index];
-            if (comment !== undefined)
-                lines.push(`justified  ${site.label}  ${where(group.source, site.line, root)}  ${comment.text.trim()}`);
-            else if (!site.optional) {
+            const standing = siteStanding(index, site.optional, comments.length);
+            if (standing === "justified")
+                lines.push(`justified  ${site.label}  ${where(group.source, site.line, root)}  ${comments[index].text.trim()}`);
+            else if (standing === "MISSING") {
                 problems++;
                 lines.push(`MISSING    ${site.label}  ${where(group.source, site.line, root)}  (${comments.length ? `${required} assumptions share the comments above it and only ${comments.length} TRUSTED comment(s) sit there: each needs its own` : "no \"// TRUSTED: <why>\" in the comments directly above it"})`);
             }
         }
-        for (const extra of comments.slice(group.sites.length)) {
+        for (const extra of comments.slice(comments.length - strayComments(group.sites.length, comments.length))) {
             problems++;
             claimed.add(extra);
             lines.push(`STRAY      ${where(group.source, extra.line, root)}  "${extra.text.trim()}" is one TRUSTED comment more than the ${group.sites.length} assumption(s) it sits above`);
         }
     }
     for (const source of sources) {
-        if (!owned(source.path))
+        const mine = owned(source.path);
+        if (!mine)
             continue;
         for (const comment of source.comments) {
-            if (!isTrusted(comment) || claimed.has(comment))
+            if (!strayInSource(mine, isTrusted(comment), claimed.has(comment)))
                 continue;
             problems++;
             lines.push(`STRAY      ${where(source, comment.line, root)}  "${comment.text.trim()}" sits on nothing the tool takes on trust`);
@@ -1527,7 +1815,7 @@ function windowsText(folders) {
 }
 /**
  * The text of a Windows PATH that holds exactly `folders`, in their order: each folder that holds `;` in double quotes,
- * and the folders joined by `;`. An encoding rule for a child's PATH; no shipped code writes a child's PATH with it yet.
+ * and the folders joined by `;`. childEnv and programEnvironment in program-launch.ts write a child's PATH with it.
  */
 function windowsPathText(folders) {
     // The PATH writer encodes folders as a Windows PATH that reads back as exactly those folders, in their order, when each folder is plain
@@ -1547,9 +1835,9 @@ function posixText(folders) {
     return folders[0] + ":" + posixText(folders.slice(1));
 }
 /**
- * The text of a POSIX PATH that holds exactly `folders`, in their order, joined by `:`. An encoding rule for a child's
- * PATH; no shipped code writes a child's PATH with it yet. An empty list encodes to `""`: a caller with no admissible
- * folder left refuses to look a program up on PATH at all, since an empty PATH, or none, still lets a bare name be found.
+ * The text of a POSIX PATH that holds exactly `folders`, in their order, joined by `:`. programEnvironment in
+ * program-launch.ts writes a child's PATH with it. An empty list encodes to `""`: a caller with no admissible folder
+ * left refuses to look a program up on PATH at all, since an empty PATH, or none, still lets a bare name be found.
  */
 function posixPathText(folders) {
     // Note: the POSIX side of the PATH writer: every folder, and nothing else, read back in order.
@@ -1774,6 +2062,7 @@ return { posixSh, shProgram, shArgv };
 
 // program-launch.ts
 const module_program_launch = (() => {
+const { posixPathText, windowsPathText } = module_backends_path_folders;
 const { absolutePathFolders, pathName, programOnPath, qualified } = module_backends_path_program;
 const { shProgram } = module_backends_sh;
 /** The environment variable that carries an `sh -c` script to sh on Windows (`launchArgs`). */
@@ -1811,18 +2100,19 @@ const notOnPath = (program) => `${program} isn't in any absolute folder of PATH,
  * (`node` in npm's shims), then searches PATH only, never first the folder it runs in, which can hold a program of the
  * same name. pdd-kit's plugin launchers and installer set it for the same reason. Its PATH keeps only the folders that
  * name their drive or share (`absolutePathFolders`), as `resolveProgram` reads it: the variable keeps the search out
- * of the folder only where PATH doesn't name it, and a relative entry names a folder wherever the program runs. Each of
- * the two is kept once: of PATH's spellings, the one Node hands a child on Windows, the first in sort order. A PATH
- * with no such folder, or none at all, becomes Windows' own folder (`windowsFolder`): an empty or missing PATH names the
- * folder a shell such as Git for Windows' sh runs in, and Node hands a child with none the parent's own.
+ * of the folder only where PATH doesn't name it, and a relative entry names a folder wherever the program runs.
+ * `windowsPathText` writes them, so the child's PATH reads back as exactly those folders. Each of the two is kept once:
+ * of PATH's spellings, the one Node hands a child on Windows, the first in sort order. A PATH with no such folder, or
+ * none at all, becomes Windows' own folder (`windowsFolder`): an empty or missing PATH names the folder a shell such as
+ * Git for Windows' sh runs in, and Node hands a child with none the parent's own.
  */
 function childEnv(env = process.env, platform = process.platform) {
     if (platform !== "win32")
         return env;
     const path = Object.keys(env).filter(name => name.toUpperCase() === "PATH").sort()[0] ?? "Path";
     const others = Object.entries(env).filter(([name]) => !["PATH", "NODEFAULTCURRENTDIRECTORYINEXEPATH"].includes(name.toUpperCase()));
-    const folders = absolutePathFolders({ [path]: env[path] }, platform).map(folder => folder.includes(";") ? `"${folder}"` : folder);
-    return { ...Object.fromEntries(others), [path]: folders.length ? folders.join(";") : windowsFolder(env), NoDefaultCurrentDirectoryInExePath: "1" };
+    const folders = absolutePathFolders({ [path]: env[path] }, platform);
+    return { ...Object.fromEntries(others), [path]: folders.length ? windowsPathText(folders) : windowsFolder(env), NoDefaultCurrentDirectoryInExePath: "1" };
 }
 /**
  * Windows' own programs' folder: `System32` in SystemRoot when that names its drive or share and holds no `;` or `"`,
@@ -1903,8 +2193,9 @@ const shellState = (name) => name === "BASH_ENV" || name === "SHELLOPTS" || name
 /**
  * The environment a program pdd-kit starts gets: PATH keeps only its absolute folders, in their order, as the shell
  * lines pdd-kit writes do (absolutePathLines), so a program the started one looks up by its bare name can't come from
- * the folder it runs in either; with none, PATH is left out and the system's own default applies. Of PATH's spellings
- * on Windows, the one {@link pathName} picks is read and kept, the one a program is looked up in. A shell's startup state
+ * the folder it runs in either. `windowsPathText` or `posixPathText` writes them, so PATH reads back as exactly those
+ * folders; with none, PATH is left out and the system's own default applies. Of PATH's spellings on Windows, the one
+ * {@link pathName} picks is read and kept, the one a program is looked up in. A shell's startup state
  * ({@link shellState}) is left out, so a shell it starts runs what it is given and nothing else. On Windows it also gets
  * {@link childEnv}'s variable, which keeps cmd.exe's lookups out of the current folder.
  */
@@ -1916,7 +2207,7 @@ function programEnvironment(env = process.env, platform = process.platform) {
         return childEnv(kept, platform);
     const folders = absolutePathFolders({ [path]: env[path] }, platform);
     if (folders.length > 0) {
-        kept[path] = platform === "win32" ? folders.map(folder => folder.includes(";") ? `"${folder}"` : folder).join(";") : folders.join(":");
+        kept[path] = platform === "win32" ? windowsPathText(folders) : posixPathText(folders);
     }
     return childEnv(kept, platform);
 }
@@ -2169,9 +2460,11 @@ const module_backends_lemmascript_trust = (() => {
  * LemmaScript's trust gate, which the prove command runs through `pdd-kit tool lemmascript trust` and CI through the
  * committed trust gate: what the proofs of a set of TypeScript files assume is what `lsc` and Lean say they assume, and
  * each assumption carries its own `// TRUSTED: <why>` comment. For each file it reads `lsc extract` (the functions lsc
- * takes into its model and the externs it assumes) and Lean's audit of the built modules (PddKitAudit.lean, which
- * replays every constant through the kernel), and fails on
+ * takes into its model and the externs it assumes) and Lean's audit of its modules (PddKitAudit.lean, which replays
+ * every constant through the kernel), after `lake build` of them in their Lake package, and fails on
  *
+ * - a build that fails or reports a declaration that uses sorry: the audit reads each module's .olean as the last build
+ *   left it, never its source, so a proof edited since would be audited as it was;
  * - a function lsc extracts with no theorem `<f>.spec` whose statement Lean's kernel finds definitionally equal to the
  *   generated def `<f>.spec_triple`, the theorem `prove_correct <f>` proves;
  * - a `//@ skip` (lsc leaves the statement or function out of the model), except on a whole function of a `*.test.ts`
@@ -2504,6 +2797,62 @@ async function lakePackage(file, root) {
     return await hasLakefile(legacy) ? legacy : undefined;
 }
 const leanParts = ["types", "def", "spec", "proof"];
+/** The Lean modules beside the TypeScript file `file`, by name: each of its `.types`, `.def`, `.spec` and `.proof` files there is. */
+async function leanModules(file) {
+    const base = file.replace(/\.[cm]?ts$/, "");
+    const modules = [];
+    for (const part of leanParts)
+        if (await readFile(`${base}.${part}.lean`).then(() => true, () => false))
+            modules.push(`«${basename(base)}.${part}»`);
+    return modules;
+}
+/**
+ * Each file's proof, built, or the line refusing it. Lean's audit reads a module's .olean as the last build left it,
+ * never its source, so each file's Lake package and modules are found once, each package's modules are built with one
+ * `lake build` of them all, and a file's proof is credited only when that build exited 0 and reported no declaration
+ * that uses sorry (Lake replays the warnings of modules it doesn't rebuild). The audit then reads exactly those modules,
+ * in that package, with that Lean. The files are taken not to change while the gate runs.
+ */
+async function buildProofs(files, root, run, env, show) {
+    const proofs = new Map();
+    const packages = new Map();
+    for (const file of files) {
+        const pkg = await lakePackage(file, root);
+        if (pkg === undefined) {
+            proofs.set(file, { problem: `PROBLEM    ${show(file)} has no Lake package (no lakefile beside its package.json), so Lean's audit can't read its proof` });
+            continue;
+        }
+        if (!packages.has(pkg)) {
+            const lean = await pinnedLeanEnvironment(pkg, env);
+            packages.set(pkg, "problem" in lean ? { problem: lean.problem } : { lean, files: [] });
+        }
+        const plan = packages.get(pkg);
+        if ("problem" in plan)
+            proofs.set(file, { problem: `PROBLEM    Lean's audit of ${show(file)} didn't run: ${plan.problem}` });
+        else
+            plan.files.push({ file, modules: await leanModules(file) });
+    }
+    for (const [pkg, plan] of packages) {
+        if ("problem" in plan)
+            continue;
+        const modules = [...new Set(plan.files.flatMap(entry => entry.modules))];
+        let why;
+        if (modules.length) {
+            const build = await run([plan.lean.lake, "build", ...modules.map(name => `+${name}`)], pkg, plan.lean.env);
+            const output = `${build.stdout}\n${build.stderr}`;
+            const error = output.split("\n").find(line => /^error\b/.test(line.trim()));
+            if (build.code !== 0)
+                why = `exited ${build.code ?? "without starting"}: ${error === undefined ? tail(build) : shown(error.trim())}`;
+            else if (/declaration uses .?sorry/.test(output))
+                why = "reports a declaration that uses sorry";
+        }
+        for (const { file, modules: built } of plan.files) {
+            proofs.set(file, why === undefined ? { pkg, lean: plan.lean, modules: built }
+                : { problem: `PROBLEM    Lean's audit of ${show(file)} didn't run: lake build of its Lake package's modules ${why}, and the audit would read the .olean files an earlier build left` });
+        }
+    }
+    return proofs;
+}
 /**
  * `work` on each of `items`, at most `jobs` at once (a whole number from 1; anything else is 1), with its results in the
  * items' order. When one item's work throws, no more start, and it throws that error once the work already started has
@@ -2625,22 +2974,12 @@ async function lemmascriptTrust(options) {
         const report = extracted.get(file);
         if (source === undefined || report === undefined)
             continue;
-        // //@ skip: never, but on a refuted SPOT. lsc reads a directive on any line of a comment, a block comment's too, so every line is read.
-        for (const [index, raw] of source.lines.entries()) {
-            if (!directive("skip").test(raw))
-                continue;
-            const comment = { line: index + 1 };
-            const at = codeAfter(source, comment.line + 1);
-            const top = at === undefined ? undefined : blockTop(source, at);
-            // A refuted SPOT is a whole top-level function: its declaration starts the line, below a block of comments that holds the skip and its pdd_refute.
-            const name = at === undefined || top === undefined || comment.line < top || /^\s/.test(source.code[at - 1]) ? undefined : declaredFunction(source.code[at - 1]);
-            const refuted = isTestFile(file) && name !== undefined && source.comments.some(other => other.line >= top && other.line < at && /^\/\/\s*pdd_refute:\s*\S/.test(other.text.trim()));
-            if (!refuted) {
-                fail(`SKIP       ${show(file)}:${comment.line}  //@ skip leaves ${name === undefined ? "a statement" : `${name}`} out of what lsc verifies, whatever comment it has: verify it instead (only a refuted SPOT, a whole function of a *.test.ts marked // pdd_refute: <name>, may carry it)`);
-                continue;
-            }
-            refutes.set(file, [...refutes.get(file) ?? [], { name, at: at, skip: comment.line }]);
-        }
+        // //@ skip: never, but on a refuted SPOT.
+        const skipped = skipsOf(file, source);
+        for (const other of skipped.others)
+            fail(`SKIP       ${show(file)}:${other.line}  //@ skip leaves ${other.name ?? "a statement"} out of what lsc verifies, whatever comment it has: verify it instead (only a refuted SPOT, a whole function of a *.test.ts marked // pdd_refute: <name>, may carry it)`);
+        if (skipped.refutes.length)
+            refutes.set(file, skipped.refutes);
         // //@ verify: lsc then extracts only the functions that carry it, so the rest would pass unproved.
         if (source.lines.some(line => directive("verify").test(line))) {
             // The copy goes beside the file, where lsc reads the file's imports and settings from, under a name no one can know
@@ -2732,30 +3071,24 @@ async function lemmascriptTrust(options) {
     const trust = matchTrusted(sites, [...sources.values()], () => true, root);
     lines.push(...trust.lines);
     problems += trust.problems;
-    // Lean's own account of each file's built modules, one file at a time in each Lean run: a SPOT file's types declare
-    // the opaque functions its code file defines, so the two can't load into one environment. The files' runs go side by
-    // side, at most `jobs` at once, and their lines come out in the files' order.
+    // Lean's own account of each file's modules, built first, one file at a time in each Lean run: a SPOT file's types
+    // declare the opaque functions its code file defines, so the two can't load into one environment. The builds come
+    // first, one package at a time; then the files' runs go side by side, at most `jobs` at once, and their lines come out
+    // in the files' order.
+    const proofs = await buildProofs(files.filter(file => extracted.has(file)), root, run, env, show);
     const accounts = await eachAtMost(files, options.jobs ?? 1, async (file) => {
         const account = { lines: [], problems: 0 };
         const failed = (line) => { account.problems++; account.lines.push(line); };
         const report = extracted.get(file);
-        if (report === undefined)
+        const proof = proofs.get(file);
+        if (report === undefined || proof === undefined)
             return account;
-        const pkg = await lakePackage(file, root);
-        if (pkg === undefined) {
-            failed(`PROBLEM    ${show(file)} has no Lake package (no lakefile beside its package.json), so Lean's audit can't read its proof`);
+        if ("problem" in proof) {
+            failed(proof.problem);
             return account;
         }
+        const { pkg, lean, modules } = proof;
         const base = file.replace(/\.[cm]?ts$/, "");
-        const modules = [];
-        for (const part of leanParts)
-            if (await readFile(`${base}.${part}.lean`).then(() => true, () => false))
-                modules.push(`«${basename(base)}.${part}»`);
-        const lean = await pinnedLeanEnvironment(pkg, env);
-        if ("problem" in lean) {
-            failed(`PROBLEM    Lean's audit of ${show(file)} didn't run: ${lean.problem}`);
-            return account;
-        }
         const audit = await run([lean.lake, "env", lean.lean, "--run", options.auditProgram, ...modules], pkg, lean.env);
         const parsed = parseLeanAudit(audit.stdout, modules);
         if (audit.code !== 0)
@@ -2814,6 +3147,107 @@ function escapes(constant, externAxioms, externAxiom) {
     if (constant.implemented_by !== null)
         why.push(`@[implemented_by ${constant.implemented_by}]`);
     return why;
+}
+/**
+ * Each `//@ skip` of the TypeScript file `file`: the refuted SPOTs, and the line of every other skip with the function
+ * it is on, if any. lsc reads a directive on any line of a comment, a block comment's too, so every line is read. A
+ * refuted SPOT is a whole top-level function of a test file: its declaration starts the line, below a block of comments
+ * that holds the skip and its `// pdd_refute:`.
+ */
+function skipsOf(file, source) {
+    const refutes = [];
+    const others = [];
+    for (const [index, raw] of source.lines.entries()) {
+        if (!directive("skip").test(raw))
+            continue;
+        const line = index + 1;
+        const at = codeAfter(source, line + 1);
+        const top = at === undefined ? undefined : blockTop(source, at);
+        const name = at === undefined || top === undefined || line < top || /^\s/.test(source.code[at - 1]) ? undefined : declaredFunction(source.code[at - 1]);
+        const refuted = isTestFile(file) && name !== undefined && source.comments.some(other => other.line >= top && other.line < at && /^\/\/\s*pdd_refute:\s*\S/.test(other.text.trim()));
+        if (refuted)
+            refutes.push({ name, at: at, skip: line });
+        else
+            others.push({ line, name });
+    }
+    return { refutes, others };
+}
+/** Where `path` really is, as the system stores it: the folder a process started there runs in. `path` where that can't be read. */
+const realPathOr = (path) => {
+    try {
+        return realPathAsStored(path);
+    }
+    catch {
+        return path;
+    }
+};
+/**
+ * The refuted SPOTs of the test files among `files`, each checked as the trust account checks it (refuteCheck), in the
+ * Lake package and pinned Lean the account finds for its file: the lines, and what they came to: refuted when Lean
+ * proves none, verified when it proves one (the contract allows the answer that SPOT rules out), else unattributed when
+ * one couldn't be checked. A `//@ skip` on anything else is the account's to refuse, not this check's. `run` runs Lean
+ * and lsc; a file with no refuted SPOT runs nothing.
+ */
+async function refuteSpots(options) {
+    const run = options.run ?? spawnRun;
+    const root = resolve(options.root);
+    const env = options.env ?? process.env;
+    const show = (path) => shownPath(root, path);
+    const lines = [];
+    let verified = false;
+    let unattributed = false;
+    const problem = (line) => { lines.push(line); unattributed = true; };
+    // The pinned lsc pdd-kit installed, run by this Node.js, as the trust gate runs it: never an lsc on PATH. It and the
+    // TypeScript compiler it carries come from the tools home the check's own shell uses: `env`'s PDD_KIT_TOOLS_HOME, or
+    // else its home's as it is (as Node's homedir() reads HOME, or USERPROFILE on Windows), a relative one resolved from
+    // the folder the shell's processes really run in, the project copy's real path, as lscHomeSource resolves it there.
+    // Looked for only once a refuted SPOT needs it.
+    const home = env.PDD_KIT_TOOLS_HOME?.trim() || join((process.platform === "win32" ? env.USERPROFILE : env.HOME) || homedir(), ".pdd-kit", "tools");
+    const tools = { ...env, PDD_KIT_TOOLS_HOME: resolve(realPathOr(root), home) };
+    let lsc;
+    const pinnedLsc = () => {
+        try {
+            lsc ??= lscPackage(lscPin.version, lscHome(tools)).entry;
+        }
+        catch (error) {
+            lsc = error instanceof Error ? error : new Error(String(error));
+        }
+        return lsc;
+    };
+    for (const file of options.files.map(file => resolve(root, file)).filter(isTestFile)) {
+        const text = await readFile(file, "utf8").catch(() => undefined);
+        if (text === undefined) {
+            problem(`PROBLEM    ${show(file)} can't be read, so its refuted SPOTs can't be checked`);
+            continue;
+        }
+        const source = readSourceText(file, text, "typescript");
+        const { refutes } = skipsOf(file, source);
+        if (!refutes.length)
+            continue;
+        const pkg = await lakePackage(file, root);
+        if (pkg === undefined) {
+            problem(`PROBLEM    ${show(file)} has no Lake package (no lakefile beside its package.json), so its refuted SPOTs can't be checked`);
+            continue;
+        }
+        const lean = await pinnedLeanEnvironment(pkg, env);
+        if ("problem" in lean) {
+            problem(`PROBLEM    the refuted SPOTs of ${show(file)} can't be checked: ${lean.problem}`);
+            continue;
+        }
+        const entry = pinnedLsc();
+        if (entry instanceof Error) {
+            problem(`PROBLEM    the refuted SPOTs of ${show(file)} can't be checked: the pinned lsc can't run: ${entry.message}`);
+            continue;
+        }
+        for (const result of await refuteCheck({ file, source, refutes, root, pkg, lean, lsc: entry, run, env, show, typescript: options.typescript ?? lscTypeScript(tools) })) {
+            lines.push(result.line);
+            if (result.verified)
+                verified = true;
+            else if (!result.ok)
+                unattributed = true;
+        }
+    }
+    return { lines, outcome: verified ? "verified" : unattributed ? "unattributed" : "refuted" };
 }
 /** `text` as one line of an account: its first line, without control characters, at most 300 characters. */
 const shown = (text) => text.split("\n")[0].replace(/[\x00-\x1f\x7f]/g, "").slice(0, 300);
@@ -3158,11 +3592,12 @@ async function refuteCheck(options) {
             }
             finally {
                 await rm(paths.ts, { force: true });
+                // lsc may have written them before an abort stopped it: they go with the rest, however its run ended.
+                for (const path of [paths.types, paths.def])
+                    if (existsSync(path))
+                        created.push(path);
             }
         });
-        for (const path of [paths.types, paths.def])
-            if (existsSync(path))
-                created.push(path);
         if (gen.code !== 0)
             return whole(`lsc gen exited ${gen.code ?? "without starting"}: ${tail(gen)}`);
         const wrote = gen.stdout.split("\n").map(line => /^Generated: (.+)$/.exec(line.trim())?.[1]).filter(path => path !== undefined).map(path => resolve(root, path));
@@ -3282,7 +3717,7 @@ async function refuteCheck(options) {
             const mine = errors.filter(message => inside(message, at));
             const other = mine.find(message => message.line !== at.line || message.column !== at.column || !message.text.startsWith(`${marker}\n`) && message.text !== marker);
             if (!mine.length)
-                results.push({ ok: false, line: `NOT REFUTED ${where}  with its //@ skip off, Lean proves it, so the contract allows the answer this refuted SPOT was written to rule out` });
+                results.push({ ok: false, verified: true, line: `NOT REFUTED ${where}  with its //@ skip off, Lean proves it, so the contract allows the answer this refuted SPOT was written to rule out` });
             else if (other === undefined)
                 results.push({ ok: true, line: `refuted    ${where}  Lean doesn't prove it with its //@ skip off, as it must` });
             else
@@ -3296,7 +3731,7 @@ async function refuteCheck(options) {
         await rm(folder, { recursive: true, force: true });
     }
 }
-return { spawnRun, readExtract, lscTypeScript, importBindings, moduleSpecifiers, lakePackage, lemmascriptTrust, attemptTactic, refuteCopy };
+return { spawnRun, readExtract, lscTypeScript, importBindings, moduleSpecifiers, lakePackage, lemmascriptTrust, refuteSpots, attemptTactic, refuteCopy };
 })();
 
 // readers/fstar.ts
@@ -7172,7 +7607,7 @@ const pins = [
     palcsPin,
     palcsSdkPin,
     { tool: "ocaml", version: "5.3.0, with opam's ocamlfind batteries pprint ppx_deriving ppx_deriving_yojson stdint yojson zarith", source: "https://opam.ocaml.org" },
-    { tool: "fstar", version: palcsFStar.commit, source: "pal-csharp's tools/fstar-source.txt: FStarLang/FStar PR #4798 merged with master, built by make tools" },
+    { tool: "fstar", version: palcsFStar.commit, source: "pal-csharp's tools/fstar-source.txt: FStarLang/FStar PR #4798 merged with master, built by make tools with its own libraries' proofs admitted (ADMIT=1), as F*'s release builds are" },
     { tool: "z3", version: palcsFStar.z3, source: "pal-csharp's tools/fstar-source.txt" },
 ];
 /**
@@ -7224,7 +7659,10 @@ const palcsInstall = {
             // pinned result; it runs without the user's global or system git configuration, which could sign the merge and
             // change its hash.
             // FSTAR_OPAM_DEPS=1 has pal-csharp's script install F*'s own opam dependencies (memtrace and the rest) first.
-            'FSTAR_OPAM_DEPS=1 OPAMCONFIRMLEVEL=unsafe-yes GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 make -C "$d" tools',
+            // ADMIT=1 has F*'s build skip the proofs of its own libraries (ulib and Pulse's, `--admit_smt_queries true`), as the
+            // F* team builds its release and nightly binaries (`make package ADMIT=1`): those libraries are trusted as F*
+            // ships them. Every proof of the project's own, and of pal-csharp's Pulse library (`make lib`), is still checked.
+            'FSTAR_OPAM_DEPS=1 OPAMCONFIRMLEVEL=unsafe-yes GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 ADMIT=1 make -C "$d" tools',
             // palcs builds with the pinned SDK alone: its global.json in the checkout, read from there, by the pinned folder's
             // dotnet when it has that SDK.
             `printf '%s\\n' '${sdkGlobalJson.trim()}' > "$d/global.json"`,

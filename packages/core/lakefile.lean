@@ -51,6 +51,11 @@ lean_lib ImportRules where
   srcDir := "src/backends/lemmascript"
   roots := #[`«import-rules.types», `«import-rules.def», `«import-rules.spec», `«import-rules.proof», `«import-rules.test.types», `«import-rules.test.spec», `«import-rules.test.def», `«import-rules.test.proof»]
 
+-- src/backends/install-lock-rules.ts and its tests
+lean_lib InstallLockRules where
+  srcDir := "src/backends"
+  roots := #[`«install-lock-rules.types», `«install-lock-rules.def», `«install-lock-rules.spec», `«install-lock-rules.proof», `«install-lock-rules.test.def»]
+
 -- src/backends/lemmascript/jsonc-rules.ts and its tests
 lean_lib JsoncRules where
   srcDir := "src/backends/lemmascript"
@@ -154,11 +159,22 @@ lean_lib ShellWords where
   srcDir := "src"
   roots := #[`«shell-words.types», `«shell-words.def», `«shell-words.spec», `«shell-words.proof», `«shell-words.test.def»]
 
+-- src/backends/trust-kit/site-rules.ts and its tests
+lean_lib SiteRules where
+  srcDir := "src/backends/trust-kit"
+  roots := #[`«site-rules.types», `«site-rules.def», `«site-rules.spec», `«site-rules.proof», `«site-rules.test.types», `«site-rules.test.def», `«site-rules.test.proof»]
+
 -- src/backends/source-rules.ts and its tests
 lean_lib SourceRules where
   srcDir := "src/backends"
   roots := #[`«source-rules.types», `«source-rules.def», `«source-rules.proof», `«source-rules.test.types», `«source-rules.test.def»,
     `«source-rules.test.proof»]
+
+-- src/backends/tla/tlc-config-rules.ts and its tests
+lean_lib TlcConfigRules where
+  srcDir := "src/backends/tla"
+  roots := #[`«tlc-config-rules.types», `«tlc-config-rules.def», `«tlc-config-rules.spec», `«tlc-config-rules.proof»,
+    `«tlc-config-rules.test.types», `«tlc-config-rules.test.def», `«tlc-config-rules.test.proof»]
 
 -- src/backends/tool-mark.ts and its tests
 lean_lib ToolMark where
@@ -184,3 +200,8 @@ lean_lib UnitRules where
 lean_lib VerusResultRules where
   srcDir := "src/backends/verus"
   roots := #[`«verus-result-rules.types», `«verus-result-rules.def», `«verus-result-rules.proof», `«verus-result-rules.test.def»]
+
+-- src/backends/verus/vir-rules.ts and its tests
+lean_lib VirRules where
+  srcDir := "src/backends/verus"
+  roots := #[`«vir-rules.types», `«vir-rules.def», `«vir-rules.spec», `«vir-rules.proof», `«vir-rules.test.def»]
