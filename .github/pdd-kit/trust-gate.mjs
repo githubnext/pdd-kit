@@ -1,25 +1,10434 @@
-// The trust gate of this project's proofs in place, for verus, checked the way `pdd-kit tool <backend> trust` checks
-// them: every assumption the tool's own output shows (the assumptions in Verus's account of each crate) carries its own
-// `// TRUSTED: <why>` comment directly above it, no TRUSTED comment sits on nothing, and an assume or an admit fails
-// whatever comment it has. For Verus it also expands each crate as the build and as the verifier compiles it and fails
-// on any difference, and it verifies each proof-oriented test and requires each refuted one to fail. It needs Node.js
-// 18 or later; for Verus, cargo and Verus 0.2026.11.29.f823b28, the verus on PATH or, when PATH has none, the release
-// in pdd-kit's tools folder, which it finds itself (it stops when that Verus is another release).
-// `pdd-kit tool <backend> trust-gate` wrote it from the code of `pdd-kit tool <backend> trust`, so both decide alike;
-// it adds its backend to the ones this file serves, and writes it again for a newer pdd-kit or Verus.
+// The trust gate of this project's proofs in place, for lemmascript, verus, checked the way
+// `pdd-kit tool <backend> trust` checks them: every assumption the tool's own output shows (lsc's externs and Lean's
+// axioms; the assumptions in Verus's account of each crate) carries its own `// TRUSTED: <why>` comment directly above
+// it, no TRUSTED comment sits on nothing, and an assume or an admit fails whatever comment it has. For Verus it also
+// expands each crate as the build and as the verifier compiles it and fails on any difference, and it verifies each
+// proof-oriented test and requires each refuted one to fail. It needs Node.js 18 or later; for Verus, cargo and Verus
+// 0.2026.11.29.f823b28, the verus on PATH or, when PATH has none, the release in pdd-kit's tools folder, which it finds
+// itself (it stops when that Verus is another release); for LemmaScript, lsc and lake on PATH and PddKitAudit.lean
+// beside it. `pdd-kit tool <backend> trust-gate` wrote it from the code of `pdd-kit tool <backend> trust`, so both
+// decide alike; it adds its backend to the ones this file serves, and writes it again for a newer pdd-kit or Verus.
 //
+//   node .github/pdd-kit/trust-gate.mjs lemmascript [--root <dir>] [--audit <PddKitAudit.lean>] <file.ts>...
 //   node .github/pdd-kit/trust-gate.mjs verus [--crate <dir>] [--files <file,...>] [--expect <trusted.txt>]
 //   node .github/pdd-kit/trust-gate.mjs --help
 //
 // It exits 0 only when the account is justified, 1 when it isn't or can't be read, and 2 on a backend it doesn't serve
 // or a mistake in its arguments. --help alone, or right after a backend, prints how to call it and exits 0.
-// pdd-kit trust gate for: verus
+// pdd-kit trust gate for: lemmascript, verus
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import { accessSync, closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
+import { access, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path";
+import { fileURLToPath } from "node:url";
 import * as node_child_process from "node:child_process";
 import * as node_crypto from "node:crypto";
 import * as node_fs from "node:fs";
 import * as node_fs_promises from "node:fs/promises";
 import * as node_os from "node:os";
 import * as node_path from "node:path";
+
+const kitGate = await (async () => {
+// backends/lean-kit/audit-rules.ts
+const module_backends_lean_kit_audit_rules = (() => {
+/**
+ * The rules pdd-kit reads the Lean audit program's records by, and judges each audited constant by, as functions of
+ * plain values. The caller parses each line as JSON and passes in what it found: an object's own keys, the JSON shape of
+ * each value (`null`, `boolean`, `integer`, `number`, `string`, `strings` for an array of strings only, `array` or
+ * `object`), and the text of each string value.
+ */
+/** Whether `axiom` is one of Lean's three standard axioms. */
+function isStandardAxiom(axiom) {
+    //@ ensures \result <==> (axiom === "propext" || axiom === "Classical.choice" || axiom === "Quot.sound")
+    return axiom === "propext" || axiom === "Classical.choice" || axiom === "Quot.sound";
+}
+/** Whether `axiom` is one a proof brings in when it trusts compiled evaluation, as `native_decide` and `Lean.ofReduceBool` do. */
+function isNativeAxiom(axiom) {
+    //@ ensures \result <==> (axiom === "Lean.ofReduceBool" || axiom === "Lean.ofReduceNat" || axiom === "Lean.trustCompiler" || axiom.indexOf("native_decide") >= 0)
+    return axiom === "Lean.ofReduceBool" || axiom === "Lean.ofReduceNat" || axiom === "Lean.trustCompiler" || axiom.indexOf("native_decide") >= 0;
+}
+/** Whether the trust gate lets a proof rest on `axiom`, given the axioms lsc wrote for the externs it assumes. */
+function isAllowedAxiom(axiom, externAxioms) {
+    // The trust gate lets a proof rest on an axiom only when it is one of Lean's three standard axioms or one lsc wrote for an extern, and never on sorryAx or a native-code axiom
+    //@ ensures \result <==> (isStandardAxiom(axiom) || (externAxioms.includes(axiom) && axiom !== "sorryAx" && !isNativeAxiom(axiom)))
+    return isStandardAxiom(axiom) || (externAxioms.includes(axiom) && axiom !== "sorryAx" && !isNativeAxiom(axiom));
+}
+/**
+ * Whether the trust gate accepts an audited constant: its axioms, its kind, whether it is an axiom lsc wrote for an
+ * extern, and whether it carries `@[extern]` or `@[implemented_by]`.
+ */
+function passesGate(axioms, externAxioms, kind, externAxiom, extern, implementedBy) {
+    //@ type i nat
+    // The trust gate accepts a constant only when every axiom it rests on is allowed, it is no axiom lsc didn't write, and it carries no @[extern] or @[implemented_by]
+    //@ ensures \result <==> (forall(k: nat, k < axioms.length ==> isAllowedAxiom(axioms[k], externAxioms)) && !(kind === "axiom" && !externAxiom) && !extern && !implementedBy)
+    let passes = !(kind === "axiom" && !externAxiom) && !extern && !implementedBy;
+    let i = 0;
+    while (i < axioms.length) {
+        //@ invariant i <= axioms.length
+        //@ invariant passes <==> (forall(k: nat, k < i ==> isAllowedAxiom(axioms[k], externAxioms)) && !(kind === "axiom" && !externAxiom) && !extern && !implementedBy)
+        //@ decreases axioms.length - i
+        if (!isAllowedAxiom(axioms[i], externAxioms))
+            passes = false;
+        i = i + 1;
+    }
+    return passes;
+}
+/**
+ * Whether the axiom report leaves an audited constant unmarked: its axioms, its kind, whether its declaration is in the
+ * source, and whether it carries `@[extern]` or `@[implemented_by]`.
+ */
+function isUnmarked(axioms, kind, declared, extern, implementedBy) {
+    //@ type i nat
+    // The axiom report leaves a constant unmarked only when it rests on standard axioms alone, declares no axiom or opaque, and carries no @[extern] or @[implemented_by]
+    //@ ensures \result <==> (forall(k: nat, k < axioms.length ==> isStandardAxiom(axioms[k])) && !(declared && (kind === "axiom" || kind === "opaque")) && !extern && !implementedBy)
+    let unmarked = !(declared && (kind === "axiom" || kind === "opaque")) && !extern && !implementedBy;
+    let i = 0;
+    while (i < axioms.length) {
+        //@ invariant i <= axioms.length
+        //@ invariant unmarked <==> (forall(k: nat, k < i ==> isStandardAxiom(axioms[k])) && !(declared && (kind === "axiom" || kind === "opaque")) && !extern && !implementedBy)
+        //@ decreases axioms.length - i
+        if (!isStandardAxiom(axioms[i]))
+            unmarked = false;
+        i = i + 1;
+    }
+    return unmarked;
+}
+/** Whether `kind` is one of the kinds of constant the audit prints. */
+function isAuditKind(kind) {
+    //@ ensures \result <==> (kind === "theorem" || kind === "def" || kind === "axiom" || kind === "opaque" || kind === "inductive" || kind === "constructor" || kind === "recursor" || kind === "quot")
+    return kind === "theorem" || kind === "def" || kind === "axiom" || kind === "opaque" || kind === "inductive" || kind === "constructor" || kind === "recursor" || kind === "quot";
+}
+/** Whether a value of JSON shape `shape`, and text `text` when it is a string, is one the audit prints for `field`. */
+function fieldFits(field, shape, text) {
+    //@ ensures \result <==> (((field === "name" || field === "user_name" || field === "module") && shape === "string" && text.length > 0) || (field === "kind" && shape === "string" && isAuditKind(text)) || ((field === "declared" || field === "extern") && shape === "boolean") || ((field === "levels" || field === "type_uses" || field === "value_uses" || field === "axioms") && shape === "strings") || (field === "type" && shape === "string") || ((field === "value" || field === "implemented_by") && (shape === "null" || shape === "string")))
+    return ((field === "name" || field === "user_name" || field === "module") && shape === "string" && text.length > 0)
+        || (field === "kind" && shape === "string" && isAuditKind(text))
+        || ((field === "declared" || field === "extern") && shape === "boolean")
+        || ((field === "levels" || field === "type_uses" || field === "value_uses" || field === "axioms") && shape === "strings")
+        || (field === "type" && shape === "string")
+        || ((field === "value" || field === "implemented_by") && (shape === "null" || shape === "string"));
+}
+/** Whether an object with own keys `keys`, value shapes `shapes` and texts `texts` is exactly one audit record. */
+function isAuditRecord(keys, shapes, texts) {
+    //@ type i nat
+    //@ requires keys.length === shapes.length && keys.length === texts.length
+    // The audit reader takes a line as a constant only when it has exactly the audit's thirteen fields, each with the shape the audit prints it in
+    //@ ensures \result <==> (keys.length === 13 && keys.includes("name") && keys.includes("user_name") && keys.includes("module") && keys.includes("kind") && keys.includes("declared") && keys.includes("levels") && keys.includes("type") && keys.includes("value") && keys.includes("type_uses") && keys.includes("value_uses") && keys.includes("extern") && keys.includes("implemented_by") && keys.includes("axioms") && forall(k: nat, k < keys.length ==> fieldFits(keys[k], shapes[k], texts[k])))
+    let fits = keys.length === 13 && keys.includes("name") && keys.includes("user_name") && keys.includes("module") && keys.includes("kind")
+        && keys.includes("declared") && keys.includes("levels") && keys.includes("type") && keys.includes("value") && keys.includes("type_uses")
+        && keys.includes("value_uses") && keys.includes("extern") && keys.includes("implemented_by") && keys.includes("axioms");
+    let i = 0;
+    while (i < keys.length) {
+        //@ invariant i <= keys.length
+        //@ invariant fits <==> (keys.length === 13 && keys.includes("name") && keys.includes("user_name") && keys.includes("module") && keys.includes("kind") && keys.includes("declared") && keys.includes("levels") && keys.includes("type") && keys.includes("value") && keys.includes("type_uses") && keys.includes("value_uses") && keys.includes("extern") && keys.includes("implemented_by") && keys.includes("axioms") && forall(k: nat, k < i ==> fieldFits(keys[k], shapes[k], texts[k])))
+        //@ decreases keys.length - i
+        if (!fieldFits(keys[i], shapes[i], texts[i]))
+            fits = false;
+        i = i + 1;
+    }
+    return fits;
+}
+/** Whether a `states` object with own keys `keys`, value shapes `shapes` and texts `texts` names exactly a theorem and the def it states. */
+function isStatesPair(keys, shapes, texts) {
+    //@ requires keys.length === shapes.length && keys.length === texts.length
+    //@ ensures \result <==> (keys.length === 2 && keys.includes("theorem") && keys.includes("def") && shapes[0] === "string" && shapes[1] === "string" && texts[0].length > 0 && texts[1].length > 0)
+    return keys.length === 2 && keys.includes("theorem") && keys.includes("def") && shapes[0] === "string" && shapes[1] === "string"
+        && texts[0].length > 0 && texts[1].length > 0;
+}
+/**
+ * The name of the theorem in a `states` pair the caller has already checked with isStatesPair: the text of its
+ * `theorem` key, its first key or its second. It validates nothing; anything but two keys and two texts gives "".
+ */
+function statedTheorem(keys, texts) {
+    //@ ensures \result === (keys.length === 2 && texts.length === 2 ? (keys[0] === "theorem" ? texts[0] : texts[1]) : "")
+    if (keys.length !== 2 || texts.length !== 2)
+        return "";
+    return keys[0] === "theorem" ? texts[0] : texts[1];
+}
+/**
+ * What one line of the audit's output is, from its object's own keys, value shapes and texts, and for a `states` line
+ * those of its `states` object: `module`, `count` (the closing count, unless one was read before), `states` (unless
+ * `stated`: the reader already holds a pair for the theorem it names), `constant`, or `problem`.
+ */
+function auditLineKind(keys, shapes, texts, pairKeys, pairShapes, pairTexts, counted, stated) {
+    //@ requires keys.length === shapes.length && keys.length === texts.length && pairKeys.length === pairShapes.length && pairKeys.length === pairTexts.length
+    //@ ensures \result === "module" <==> (keys.length === 1 && keys[0] === "module" && shapes[0] === "string")
+    //@ ensures \result === "count" <==> (keys.length === 1 && keys[0] === "constants" && shapes[0] === "integer" && !counted)
+    //@ ensures \result === "states" <==> (keys.length === 1 && keys[0] === "states" && isStatesPair(pairKeys, pairShapes, pairTexts) && !stated)
+    //@ ensures \result === "constant" <==> (keys.length === 13 && keys.includes("name") && keys.includes("user_name") && keys.includes("module") && keys.includes("kind") && keys.includes("declared") && keys.includes("levels") && keys.includes("type") && keys.includes("value") && keys.includes("type_uses") && keys.includes("value_uses") && keys.includes("extern") && keys.includes("implemented_by") && keys.includes("axioms") && forall(k: nat, k < keys.length ==> fieldFits(keys[k], shapes[k], texts[k])))
+    // The audit reader takes a line as a module, the first count, a theorem's first states pair or a constant only in exactly that record's shape, and as a problem otherwise
+    //@ ensures \result === "module" || \result === "count" || \result === "states" || \result === "constant" || \result === "problem"
+    if (keys.length === 1 && keys[0] === "module" && shapes[0] === "string")
+        return "module";
+    if (keys.length === 1 && keys[0] === "constants" && shapes[0] === "integer" && !counted)
+        return "count";
+    if (keys.length === 1 && keys[0] === "states" && isStatesPair(pairKeys, pairShapes, pairTexts) && !stated)
+        return "states";
+    if (isAuditRecord(keys, shapes, texts))
+        return "constant";
+    return "problem";
+}
+return { isStandardAxiom, isNativeAxiom, isAllowedAxiom, passesGate, isUnmarked, isAuditKind, fieldFits, isAuditRecord, isStatesPair, statedTheorem, auditLineKind };
+})();
+
+// backends/lean-kit/audit-records.ts
+const module_backends_lean_kit_audit_records = (() => {
+/**
+ * The records pdd-kit's Lean audit program (PddKitAudit.lean) prints, read without any package beyond Node's own, so the
+ * committed trust gate reads them as `pdd-kit tool lemmascript report --axioms` does.
+ */
+const { auditLineKind, isAuditRecord, statedTheorem } = module_backends_lean_kit_audit_rules;
+/** The JSON shape of a parsed value, as the audit rules name it. */
+function shapeOf(value) {
+    if (value === null)
+        return "null";
+    if (typeof value === "boolean")
+        return "boolean";
+    if (typeof value === "number")
+        return Number.isInteger(value) ? "integer" : "number";
+    if (typeof value === "string")
+        return "string";
+    if (Array.isArray(value))
+        return value.every(entry => typeof entry === "string") ? "strings" : "array";
+    return "object";
+}
+/** A parsed value's own keys, the shape of each value and the text of each string value, as the audit rules read an object; nothing for any other value. */
+function fieldsOf(value) {
+    if (!value || typeof value !== "object" || Array.isArray(value))
+        return { keys: [], shapes: [], texts: [] };
+    const record = value;
+    const keys = Object.keys(record);
+    return { keys, shapes: keys.map(key => shapeOf(record[key])), texts: keys.map(key => typeof record[key] === "string" ? record[key] : "") };
+}
+/** Whether `value` is exactly one audit record: every field of {@link AuditedConstant}, each of its type, and no other. */
+function isAuditedConstant(value) {
+    const { keys, shapes, texts } = fieldsOf(value);
+    return isAuditRecord(keys, shapes, texts);
+}
+/**
+ * Reads the audit program's output. A line that isn't one of its records, a missing or wrong closing count, a name
+ * printed twice, an asked-for module that isn't the project's (its .olean isn't under `.lake/build`), or a `states`
+ * line for a theorem the audit didn't print is a problem. `states` maps each theorem `<f>.spec` to the def
+ * `<f>.spec_triple` that Lean's kernel finds it states.
+ */
+function parseLeanAudit(stdout, requested) {
+    const modules = [];
+    const constants = [];
+    const problems = [];
+    const states = new Map();
+    let count;
+    stdout.split("\n").forEach((line, index) => {
+        if (!line.trim())
+            return;
+        let value;
+        try {
+            value = JSON.parse(line);
+        }
+        catch {
+            problems.push(`line ${index + 1} isn't JSON: ${line.slice(0, 200)}`);
+            return;
+        }
+        const { keys, shapes, texts } = fieldsOf(value);
+        const record = value;
+        const pair = keys.length === 1 && keys[0] === "states" ? fieldsOf(record.states) : { keys: [], shapes: [], texts: [] };
+        const stated = states.has(statedTheorem(pair.keys, pair.texts));
+        const kind = auditLineKind(keys, shapes, texts, pair.keys, pair.shapes, pair.texts, count !== undefined, stated);
+        if (kind === "module")
+            modules.push(texts[0]);
+        else if (kind === "count")
+            count = record.constants;
+        else if (kind === "states") {
+            const { theorem, def } = record.states;
+            states.set(theorem, def);
+        }
+        else if (kind === "constant")
+            constants.push(value);
+        else
+            problems.push(`line ${index + 1} isn't an audit record: ${line.slice(0, 200)}`);
+    });
+    if (count === undefined)
+        problems.push("the audit didn't finish: its closing count is missing");
+    else if (count !== constants.length)
+        problems.push(`the audit printed ${constants.length} constants but counted ${count}`);
+    const seen = new Set();
+    for (const { name } of constants) {
+        if (seen.has(name))
+            problems.push(`the audit printed ${name} twice`);
+        seen.add(name);
+    }
+    for (const module of requested) {
+        if (!modules.includes(module))
+            problems.push(`${module} isn't one of this project's built modules, so the audit didn't read it`);
+    }
+    for (const theorem of states.keys()) {
+        if (!seen.has(theorem))
+            problems.push(`the audit says ${theorem} states ${states.get(theorem)}, but didn't print ${theorem}`);
+    }
+    return { modules, constants, problems, states };
+}
+return { isAuditedConstant, parseLeanAudit };
+})();
+
+// shell-words.ts
+const module_shell_words = (() => {
+/**
+ * How `pdd-kit tool env` writes a path or a value so a shell reads it back unchanged, proved with LemmaScript.
+ *
+ * Each runtime function is a loop over the text's characters. The readers below are the specification: what a POSIX
+ * shell and what PowerShell make of the words these functions write. The readers run only in this file's proofs and
+ * tests.
+ */
+/**
+ * What a POSIX shell reads from `word`, starting at index `i`, as quote removal does: `'…'` keeps every character
+ * inside it, `\c` outside quotes is the character `c` (but a backslash before a newline joins lines instead), `:` is
+ * itself, and `"$PATH"` is the value `path` of PATH. `state` is 0 outside quotes, 1 inside single quotes and 2 after a
+ * backslash; `acc` is what was read before `i`. It fails (`ok` false) for anything else: an unquoted space, `$`, `~`
+ * or any other character a shell might expand or split, and a word that ends inside quotes or after a backslash.
+ */
+//@ pure
+function readShFrom(word, i, state, acc, path) {
+    //@ type i nat
+    //@ decreases word.length - i
+    if (i >= word.length)
+        return state === 0 ? { ok: true, text: acc } : { ok: false, text: "" };
+    const c = word.slice(i, i + 1);
+    if (state === 1) {
+        if (c === "'")
+            return readShFrom(word, i + 1, 0, acc, path);
+        return readShFrom(word, i + 1, 1, acc + c, path);
+    }
+    if (state === 2) {
+        if (c === "\n")
+            return { ok: false, text: "" };
+        return readShFrom(word, i + 1, 0, acc + c, path);
+    }
+    if (c === "'")
+        return readShFrom(word, i + 1, 1, acc, path);
+    if (c === "\\")
+        return readShFrom(word, i + 1, 2, acc, path);
+    if (c === ":")
+        return readShFrom(word, i + 1, 0, acc + ":", path);
+    if (word.slice(i, i + 7) === "\"$PATH\"")
+        return readShFrom(word, i + 7, 0, acc + path, path);
+    return { ok: false, text: "" };
+}
+/** What a POSIX shell reads from the whole of `word`, with `path` the value of PATH. */
+//@ pure
+function readShWord(word, path) {
+    // Note: a call is the reader itself, which the spot functions below rely on.
+    //@ ensures \result === readShWord(word, path)
+    return readShFrom(word, 0, 0, "", path);
+}
+/** The value an sh line `export PATH=…` gives PATH, when the shell's PATH was `path`. */
+//@ pure
+function readShPathLine(line, path) {
+    // Note: a call is the reader itself, which the spot functions below rely on.
+    //@ ensures \result === readShPathLine(line, path)
+    if (line.slice(0, 12) !== "export PATH=")
+        return { ok: false, text: "" };
+    return readShFrom(line, 12, 0, "", path);
+}
+/** PowerShell reads ‘ ’ ‚ ‛ as single quotes too. */
+//@ pure
+function isPowershellQuote(c) {
+    // Note: the call is the function itself, which the quoting loop's proof relies on.
+    //@ ensures \result === isPowershellQuote(c)
+    return c === "'" || c === "‘" || c === "’" || c === "‚" || c === "‛";
+}
+/**
+ * What PowerShell makes of the expression `expr` from index `i`: single-quoted strings, where two quotes in a row are
+ * the second of them, `[IO.Path]::PathSeparator` (the value `separator`) and `$env:PATH` (the value `path`), joined by
+ * ` + `. `state` is 0 where a term starts, 1 inside a string and 2 after a term; `acc` is the value so far. It fails
+ * (`ok` false) for anything else, and for an expression that doesn't end after a term.
+ */
+//@ pure
+function readPowershellFrom(expr, i, state, acc, separator, path) {
+    //@ type i nat
+    //@ decreases expr.length - i
+    if (i >= expr.length)
+        return state === 2 ? { ok: true, text: acc } : { ok: false, text: "" };
+    const c = expr.slice(i, i + 1);
+    if (state === 1) {
+        if (isPowershellQuote(c)) {
+            const next = expr.slice(i + 1, i + 2);
+            if (isPowershellQuote(next))
+                return readPowershellFrom(expr, i + 2, 1, acc + next, separator, path);
+            return readPowershellFrom(expr, i + 1, 2, acc, separator, path);
+        }
+        return readPowershellFrom(expr, i + 1, 1, acc + c, separator, path);
+    }
+    if (state === 2) {
+        if (expr.slice(i, i + 3) === " + ")
+            return readPowershellFrom(expr, i + 3, 0, acc, separator, path);
+        return { ok: false, text: "" };
+    }
+    if (isPowershellQuote(c))
+        return readPowershellFrom(expr, i + 1, 1, acc, separator, path);
+    if (expr.slice(i, i + 24) === "[IO.Path]::PathSeparator")
+        return readPowershellFrom(expr, i + 24, 2, acc + separator, separator, path);
+    if (expr.slice(i, i + 9) === "$env:PATH")
+        return readPowershellFrom(expr, i + 9, 2, acc + path, separator, path);
+    return { ok: false, text: "" };
+}
+/** What PowerShell makes of the whole of `expr`. */
+//@ pure
+function readPowershellExpression(expr, separator, path) {
+    // Note: a call is the reader itself, which the spot functions below rely on.
+    //@ ensures \result === readPowershellExpression(expr, separator, path)
+    return readPowershellFrom(expr, 0, 0, "", separator, path);
+}
+/** The value a PowerShell line `$env:PATH = …` gives PATH, when the path separator is `separator` and PATH was `path`. */
+//@ pure
+function readPowershellPathLine(line, separator, path) {
+    // Note: a call is the reader itself, which the spot functions below rely on.
+    //@ ensures \result === readPowershellPathLine(line, separator, path)
+    if (line.slice(0, 12) !== "$env:PATH = ")
+        return { ok: false, text: "" };
+    return readPowershellFrom(line, 12, 0, "", separator, path);
+}
+/** The inside of `text`'s first `n` characters as sh quoting writes them: each `'` as `'\''`. */
+//@ pure
+function shQuotedPrefix(text, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return "";
+    const c = text.slice(n - 1, n);
+    return shQuotedPrefix(text, n - 1) + (c === "'" ? "'\\''" : c);
+}
+/** The inside of `text`'s first `n` characters as PowerShell quoting writes them: each quote twice. */
+//@ pure
+function powershellQuotedPrefix(text, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return "";
+    const c = text.slice(n - 1, n);
+    return powershellQuotedPrefix(text, n - 1) + (isPowershellQuote(c) ? c + c : c);
+}
+/** The first `k` folders of an sh PATH line, after `export PATH=`, as `shPathLine` writes them. */
+//@ pure
+function shPathPrefix(folders, k) {
+    //@ type k nat
+    //@ decreases k
+    if (k === 0)
+        return "export PATH=";
+    const folder = k <= folders.length ? folders[k - 1] : "";
+    return shPathPrefix(folders, k - 1) + (k > 1 ? ":" : "") + "'" + shQuotedPrefix(folder, folder.length) + "'";
+}
+/** The first `k` folders of a PowerShell PATH line, after `$env:PATH = `, as `powershellPathLine` writes them. */
+//@ pure
+function powershellPathPrefix(folders, k) {
+    //@ type k nat
+    //@ decreases k
+    if (k === 0)
+        return "$env:PATH = ";
+    const folder = k <= folders.length ? folders[k - 1] : "";
+    return powershellPathPrefix(folders, k - 1) + "'" + powershellQuotedPrefix(folder, folder.length) + "' + [IO.Path]::PathSeparator + ";
+}
+/** `text` as one sh word: inside single quotes, with each `'` written as `'\''`. */
+function shQuote(text) {
+    //@ type i nat
+    // The sh quoting turns each path or value into one sh word that sh reads back as exactly that text
+    //@ ensures forall(p: string, readShWord(\result, p).ok && readShWord(\result, p).text === text)
+    // Note: the exact word, which the PATH line's proof builds on.
+    //@ ensures \result === "'" + shQuotedPrefix(text, text.length) + "'"
+    let out = "'";
+    let i = 0;
+    while (i < text.length) {
+        //@ invariant i <= text.length
+        //@ invariant out === "'" + shQuotedPrefix(text, i)
+        //@ decreases text.length - i
+        const c = text.slice(i, i + 1);
+        if (c === "'")
+            out = out + "'\\''";
+        else
+            out = out + c;
+        i = i + 1;
+    }
+    return out + "'";
+}
+/** `text` as one PowerShell string: inside single quotes, with each quote written twice. */
+function powershellQuote(text) {
+    //@ type i nat
+    // The PowerShell quoting turns each path or value into one string that PowerShell reads back as exactly that text
+    //@ ensures forall(s: string, forall(p: string, readPowershellExpression(\result, s, p).ok && readPowershellExpression(\result, s, p).text === text))
+    // Note: the exact string, which the PATH line's proof builds on.
+    //@ ensures \result === "'" + powershellQuotedPrefix(text, text.length) + "'"
+    let out = "'";
+    let i = 0;
+    while (i < text.length) {
+        //@ invariant i <= text.length
+        //@ invariant out === "'" + powershellQuotedPrefix(text, i)
+        //@ decreases text.length - i
+        const c = text.slice(i, i + 1);
+        if (isPowershellQuote(c))
+            out = out + c + c;
+        else
+            out = out + c;
+        i = i + 1;
+    }
+    return out + "'";
+}
+/** The sh line that puts `folders` first on PATH, in order, before the PATH the shell had. */
+function shPathLine(folders) {
+    //@ type k nat
+    //@ requires folders.length > 0
+    // The PATH line puts the given folders first, in order, and keeps the PATH the shell had after them
+    //@ ensures forall(p: string, readShPathLine(\result, p).ok && readShPathLine(\result, p).text === folders.join(":") + ":" + p)
+    let out = "export PATH=";
+    let k = 0;
+    while (k < folders.length) {
+        //@ invariant k <= folders.length
+        //@ invariant out === shPathPrefix(folders, k)
+        //@ decreases folders.length - k
+        if (k > 0)
+            out = out + ":";
+        out = out + shQuote(folders[k]);
+        k = k + 1;
+    }
+    return out + ":\"$PATH\"";
+}
+/** The PowerShell line that puts `folders` first on PATH, in order, before the PATH the shell had. */
+function powershellPathLine(folders) {
+    //@ type k nat
+    //@ requires folders.length > 0
+    // The PATH line puts the given folders first, in order, and keeps the PATH the shell had after them
+    //@ ensures forall(s: string, forall(p: string, readPowershellPathLine(\result, s, p).ok && readPowershellPathLine(\result, s, p).text === folders.join(s) + s + p))
+    let out = "$env:PATH = ";
+    let k = 0;
+    while (k < folders.length) {
+        //@ invariant k <= folders.length
+        //@ invariant out === powershellPathPrefix(folders, k)
+        //@ decreases folders.length - k
+        out = out + powershellQuote(folders[k]) + " + [IO.Path]::PathSeparator + ";
+        k = k + 1;
+    }
+    return out + "$env:PATH";
+}
+// The spot functions: exact answers, each proved from the contracts above alone, and each run by shell-words.test.ts.
+// They sit here, beside the helpers their contracts name: lsc 0.6.6 writes an imported function's contract into another
+// module with those helpers unqualified and without their module, so a spot in shell-words.test.ts can't build.
+// pdd_spot: an apostrophe ends the quotes, adds an escaped apostrophe and starts them again.
+//@ ensures \result === "'it'\\''s'"
+function spotShQuoteApostrophe() {
+    return shQuote("it's");
+}
+// pdd_spot: an empty value is still one word, two quotes.
+//@ ensures \result === "''"
+function spotShQuoteEmpty() {
+    return shQuote("");
+}
+// pdd_spot: a right single quotation mark, which PowerShell reads as a quote, is written twice.
+//@ ensures \result === "'a’’b'"
+function spotPowershellQuoteSmartQuote() {
+    return powershellQuote("a’b");
+}
+// pdd_spot: sh reads the PATH line as the folders first, in order, then the PATH it had.
+//@ ensures \result === "/a b:/c:/usr/bin"
+function spotShPathLineOrder() {
+    const line = shPathLine(["/a b", "/c"]);
+    const reading = readShPathLine(line, "/usr/bin");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: PowerShell reads its PATH line as the folders first, in order, each followed by the separator, then the PATH it had.
+//@ ensures \result === "C:/a;D:/b;C:/Windows"
+function spotPowershellPathLineOrder() {
+    const line = powershellPathLine(["C:/a", "D:/b"]);
+    const reading = readPowershellPathLine(line, ";", "C:/Windows");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: sh reads a quoted value with an apostrophe and a space back exactly.
+//@ ensures \result === "a'b c"
+function spotShQuoteRoundTrip() {
+    const word = shQuote("a'b c");
+    const reading = readShWord(word, "/p");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: PowerShell reads a quoted value with smart quotes back exactly.
+//@ ensures \result === "O‘Neil’s"
+function spotPowershellQuoteRoundTrip() {
+    const word = powershellQuote("O‘Neil’s");
+    const reading = readPowershellExpression(word, ";", "C:/x");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: one folder is enough for an sh PATH line.
+//@ ensures \result === "/x:/usr/bin"
+function spotShPathLineOneFolder() {
+    const line = shPathLine(["/x"]);
+    const reading = readShPathLine(line, "/usr/bin");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: one folder is enough for a PowerShell PATH line.
+//@ ensures \result === "C:/x;C:/Windows"
+function spotPowershellPathLineOneFolder() {
+    const line = powershellPathLine(["C:/x"]);
+    const reading = readPowershellPathLine(line, ";", "C:/Windows");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: the sh reader refuses an unquoted space, which a shell would split on.
+//@ ensures \result === false
+function spotShReaderRefusesSpace() {
+    return readShWord("a b", "").ok;
+}
+// pdd_spot: the sh PATH line reader refuses a line that sets another variable.
+//@ ensures \result === false
+function spotShPathLineReaderRefusesOtherLine() {
+    return readShPathLine("export PATHS='/x'", "/usr/bin").ok;
+}
+// pdd_spot: the PowerShell PATH line reader refuses a line that sets another variable.
+//@ ensures \result === false
+function spotPowershellPathLineReaderRefusesOtherLine() {
+    return readPowershellPathLine("$env:PATHS = '/x'", ";", "C:/Windows").ok;
+}
+// pdd_spot: the sh reader reads a quoted word, a colon and "$PATH" as the shell does.
+//@ ensures \result === "x:/p"
+function spotShReaderPath() {
+    return readShWord("'x':\"$PATH\"", "/p").text;
+}
+return { readShFrom, readShWord, readShPathLine, isPowershellQuote, readPowershellFrom, readPowershellExpression, readPowershellPathLine, shQuotedPrefix, powershellQuotedPrefix, shPathPrefix, powershellPathPrefix, shQuote, powershellQuote, shPathLine, powershellPathLine, spotShQuoteApostrophe, spotShQuoteEmpty, spotPowershellQuoteSmartQuote, spotShPathLineOrder, spotPowershellPathLineOrder, spotShQuoteRoundTrip, spotPowershellQuoteRoundTrip, spotShPathLineOneFolder, spotPowershellPathLineOneFolder, spotShReaderRefusesSpace, spotShPathLineReaderRefusesOtherLine, spotPowershellPathLineReaderRefusesOtherLine, spotShReaderPath };
+})();
+
+// backends/layout.ts
+const module_backends_layout = (() => {
+const { shQuote } = module_shell_words;
+/**
+ * The folder a model backend (TLA+) keeps its project in: `models/<backend id>`, models, specs, SPOTs and client
+ * proofs together. An in-place backend (Verus, LemmaScript, PAL, pal-csharp) has no folder of its own: it proves the
+ * user's code where it lives and keeps everything else in the user's crate or package too.
+ */
+const modelRoot = (id) => `models/${id}`;
+/**
+ * Where the earlier layout kept a backend's files, `verified/<backend id>`. A project that still has it is read and
+ * verified there, but nothing new is created under it.
+ */
+const legacyRoot = (id) => `verified/${id}`;
+/**
+ * A shell snippet that sets `$d` to a model backend's folder: `models/<id>`, or the earlier `verified/<id>` when only that
+ * one is there.
+ */
+const modelFolderShell = (id) => `d=${modelRoot(id)}; [ -d "$d" ] || [ ! -d ${legacyRoot(id)} ] || d=${legacyRoot(id)}`;
+/**
+ * The command that runs one entry of a unit's crosscheck harness (`field` of its manifest.json, such as `run_model`), in
+ * `folder`, or in `legacy`, where the earlier layout kept it, when only that one is there.
+ */
+const crosscheckCommand = (field, folder, legacy) => ({
+    argv: ["sh", "-c", [
+            `d=${shQuote(folder)}; [ -d "$d" ] || [ ! -d ${shQuote(legacy)} ] || d=${shQuote(legacy)}`,
+            'cd "$d"',
+            `exec node -e ${shQuote(`const { ${field}: [command, ...args] } = JSON.parse(require('node:fs').readFileSync('manifest.json', 'utf8')); process.exit(require('node:child_process').spawnSync(command, args, { stdio: 'inherit' }).status ?? 1)`)}`,
+        ].join("\n")],
+});
+/** Where an in-place backend's contract for a unit goes: on the function itself, in the unit's own source file. */
+const unitSource = "<the unit's own source file>";
+/** An in-place backend's root: the crate, package, library or project the unit's code is in, by its placeholder (`<crate>`, `<package>`, ...). */
+const isUnitPackage = (root) => /^<[a-z]+>$/.test(root);
+return { modelRoot, legacyRoot, modelFolderShell, crosscheckCommand, unitSource, isUnitPackage };
+})();
+
+// mcp/protocol-rules.ts
+const module_mcp_protocol_rules = (() => {
+/** The decisions `pdd-kit mcp` makes on plain values, kept apart from its I/O so that they are proved. */
+/** The protocol version initialize answers with: `requested` when `versions` holds it, else `versions[0]`, the newest. */
+function negotiateVersion(versions, requested) {
+    //@ requires versions.length > 0
+    // The version rule returns the client's protocol version when the server speaks it, and the server's newest version otherwise
+    //@ ensures exists(i: nat, i < versions.length && versions[i] === requested) ==> \result === requested
+    //@ ensures !exists(i: nat, i < versions.length && versions[i] === requested) ==> \result === versions[0]
+    //@ ensures exists(i: nat, i < versions.length && versions[i] === \result)
+    if (versions.includes(requested))
+        return requested;
+    return versions[0];
+}
+/**
+ * Whether a folder counts as a root folder or inside it, read from `relativePath`, what `path.relative(root, folder)`
+ * gives, and whether that is absolute. A relative path whose first segment is `..` is outside, with `/` or `\` ending
+ * the segment; a folder named `..cache` is a folder like any other.
+ */
+function insideFolder(relativePath, isAbsolute) {
+    // The roots rule counts a path as inside a root only when its path relative to that root is empty, or is relative and its first segment, up to the first / or \, isn't ..
+    //@ ensures \result ==> (relativePath === "" || (!isAbsolute && relativePath !== ".." && relativePath.indexOf("../") !== 0 && relativePath.indexOf("..\\") !== 0))
+    //@ ensures (relativePath === "" || (!isAbsolute && relativePath !== ".." && relativePath.indexOf("../") !== 0 && relativePath.indexOf("..\\") !== 0)) ==> \result
+    const start = relativePath.slice(0, 3);
+    return relativePath === "" || (!isAbsolute && relativePath !== ".." && start !== "../" && start !== "..\\");
+}
+return { negotiateVersion, insideFolder };
+})();
+
+// path-rules.ts
+const module_path_rules = (() => {
+const { insideFolder } = module_mcp_protocol_rules;
+/** The first `n` characters of `text`, each `separator` among them written as `/`. */
+//@ pure
+function slashedPrefix(text, separator, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return "";
+    const char = text.slice(n - 1, n);
+    return slashedPrefix(text, separator, n - 1) + (char === separator ? "/" : char);
+}
+/**
+ * A path as a repository shows it, read from `relativePath`, what `path.relative(folder, path)` gives, whether that is
+ * absolute, and the separator the system writes between names, `/` or `\` as `path.sep` gives it: `.` for the folder
+ * itself, undefined for a path the folder rule counts as outside it, and otherwise the same names with `/` between them.
+ * The proof reads strings as Unicode characters and Node as UTF-16 code units; they agree on well-formed strings with
+ * either separator.
+ */
+function fromRelative(relativePath, isAbsolute, separator) {
+    //@ type at nat
+    //@ requires separator === "/" || separator === "\\"
+    // A path as a repository shows it is . for the folder itself, nothing for a path the folder rule counts as outside, and otherwise its names with / for the separator
+    //@ ensures relativePath === "" ==> \result === "."
+    //@ ensures relativePath !== "" && !insideFolder(relativePath, isAbsolute) ==> \result === undefined
+    //@ ensures relativePath !== "" && insideFolder(relativePath, isAbsolute) ==> \result === slashedPrefix(relativePath, separator, relativePath.length)
+    if (relativePath === "")
+        return ".";
+    if (!insideFolder(relativePath, isAbsolute))
+        return undefined;
+    let shown = "";
+    let at = 0;
+    while (at < relativePath.length) {
+        //@ invariant at <= relativePath.length
+        //@ invariant shown === slashedPrefix(relativePath, separator, at)
+        //@ decreases relativePath.length - at
+        const char = relativePath.slice(at, at + 1);
+        shown = shown + (char === separator ? "/" : char);
+        at = at + 1;
+    }
+    return shown;
+}
+// pdd_spot: the folder itself shows as ".".
+//@ ensures \result === "."
+function spotFolderItself() {
+    return fromRelative("", false, "/");
+}
+// pdd_spot: a path inside the folder keeps its names, already joined by "/".
+//@ ensures \result === "src/a.ts"
+function spotPosixPath() {
+    return fromRelative("src/a.ts", false, "/");
+}
+// pdd_spot: Windows' separator becomes "/".
+//@ ensures \result === "src/a.ts"
+function spotWindowsSeparator() {
+    return fromRelative("src\\a.ts", false, "\\");
+}
+// pdd_spot: a name that merely starts with two dots, such as ..cache, is inside.
+//@ ensures \result === "..cache/a"
+function spotDotDotNameInside() {
+    return fromRelative("..cache/a", false, "/");
+}
+// pdd_spot: a path whose first segment is .. is outside.
+//@ ensures \result === undefined
+function spotParentOutside() {
+    return fromRelative("../a.ts", false, "/");
+}
+// pdd_spot: .. itself is outside.
+//@ ensures \result === undefined
+function spotParentItselfOutside() {
+    return fromRelative("..", false, "/");
+}
+// pdd_spot: an absolute path, such as one on another drive, is outside.
+//@ ensures \result === undefined
+function spotAbsoluteOutside() {
+    return fromRelative("D:\\a", true, "\\");
+}
+// pdd_spot: on POSIX, a first name that starts with ..\ is outside too, as the folder rule says.
+//@ ensures \result === undefined
+function spotBackslashParentOnPosix() {
+    return fromRelative("..\\a.c", false, "/");
+}
+return { fromRelative, spotFolderItself, spotPosixPath, spotWindowsSeparator, spotDotDotNameInside, spotParentOutside, spotParentItselfOutside, spotAbsoluteOutside, spotBackslashParentOnPosix };
+})();
+
+// workflows/lib/repository-paths.ts
+const module_workflows_lib_repository_paths = (() => {
+/**
+ * Paths as a repository names them, for comparing and showing them alike on every system: the real path of a file,
+ * and its path from the repository's real top with `/` between names. The trust accounts and the spec-quality gate
+ * read paths through these, so a link, a name in another case, or a Windows 8.3 short name is one file to them. It
+ * imports only Node's own modules and the pure path rules, since the committed trust gate carries it.
+ */
+const { fromRelative } = module_path_rules;
+/**
+ * Where `path` really is, named as its file system names it: every link followed, and each name as its folder holds it.
+ * On a file system that compares names without case (macOS's APFS as it comes, Windows) or that knows Windows' 8.3
+ * short names, every spelling of one file gives the same path, which a comparison for trust or containment needs:
+ * Node's realpathSync keeps the spelling it was given. Where the system's own lookup fails, Node's is used, and a path
+ * neither resolves throws, as realpathSync does. With `systemOnly`, only the system's own lookup is asked, and its error
+ * is thrown: for a link whose end must be where the file system says it is, never where Node's reading of its parts,
+ * which can settle a `..` before the folder before it is known, would put it.
+ */
+function realPathAsStored(path, systemOnly = false) {
+    try {
+        return realpathSync.native(path);
+    }
+    catch (error) {
+        if (systemOnly)
+            throw error;
+        return realpathSync(path);
+    }
+}
+/**
+ * `path` as the repository at `root` names it: from the repository's real top to `path`'s real path, each name as its
+ * folder holds it, with `/` between names on every system. Undefined when either real path can't be read or `path`
+ * is outside, as the folder rule decides. Every spelling of one file (through a link, in another case on a case-blind
+ * file system, or by its Windows 8.3 short name) gives one repository path, so a trust account compares and shows
+ * them alike.
+ */
+function repositoryPath(root, path) {
+    let from;
+    try {
+        from = relative(realPathAsStored(root), realPathAsStored(path));
+    }
+    catch {
+        return undefined;
+    }
+    return fromRelative(from, isAbsolute(from), sep);
+}
+/**
+ * `path` from `root` as written, no link followed, with `/` between names on every system; the path as given when it is
+ * outside `root`, as the folder rule decides. A tool that must not act through a link (mutate writes only to a file
+ * reached through none) names files by this, never by their real path, which would name the link's target instead.
+ */
+function pathFrom(root, path) {
+    const from = relative(resolve(root), resolve(path));
+    return (fromRelative(from, isAbsolute(from), sep) ?? path);
+}
+/**
+ * How a trust account names `path` in what it prints: its repository path; else, for a path that isn't there to
+ * resolve, its path from `root` as written.
+ */
+const shownPath = (root, path) => repositoryPath(root, path) ?? pathFrom(root, path);
+return { realPathAsStored, repositoryPath, pathFrom, shownPath };
+})();
+
+// backends/trust-kit/c-comments.ts
+const module_backends_trust_kit_c_comments = (() => {
+/**
+ * Which characters of a C source are comments, literal contents and preprocessor lines, as every C dialect gcc and clang
+ * lex reads them alike. Dialects disagree on what decides a comment: GNU C reads raw strings (`R"x(...)x"`), ISO C
+ * before C23 reads trigraphs (`??/` is a backslash), and C23 reads a quote inside a number as a digit separator
+ * (`1'000`) where C before it reads a character constant. The gates can't tell which dialect a build compiles, so the
+ * source is read once as each of ISO C17, GNU C17, ISO C23 and GNU C23, and a comment counts only where all four read
+ * the same one: a TRUSTED comment can't be forged in a literal one dialect sees, nor hidden in one. gcc's and clang's
+ * versions also disagree on whether `$`, a character past ASCII or a universal character name goes on in an identifier
+ * or a number; where a raw string or a C23 number turns on one, a reading stops, and no comment after it counts. It
+ * imports nothing, since the committed trust gate carries it.
+ */
+/** ISO C17, GNU C17, ISO C23 and GNU C23, as gcc and clang read them. */
+const cDialects = [
+    { std: "c17", trigraphs: true, rawStrings: false, digitSeparators: false },
+    { std: "gnu17", trigraphs: false, rawStrings: true, digitSeparators: false },
+    { std: "c23", trigraphs: false, rawStrings: false, digitSeparators: true },
+    { std: "gnu23", trigraphs: false, rawStrings: true, digitSeparators: true },
+];
+/** In a reading's `blanks`, the bit that says the code blanks a character, and the bit that says the uncommented text does. */
+const blankCode = 1;
+const blankComment = 2;
+const trigraphs = { "=": "#", "/": "\\", "'": "^", "(": "[", ")": "]", "!": "|", "<": "{", ">": "}", "-": "~" };
+const identifierChar = (char) => char !== undefined && /[A-Za-z0-9_]/.test(char);
+/**
+ * Whether gcc and clang may differ, by version and dialect, on whether `char` (with `next` after it) goes on in an
+ * identifier or a number: `$`, a character past ASCII, or the backslash of a universal character name.
+ */
+const unsettledChar = (char, next) => char !== undefined && (char === "$" || char > "\x7f" || (char === "\\" && next !== undefined && "uUN".includes(next)));
+/** How many characters the newline at `index` of `text` takes: `\r\n` two, a lone `\r` or `\n` one, anything else none. */
+const newlineWidth = (text, index) => text[index] === "\r" ? (text[index + 1] === "\n" ? 2 : 1) : text[index] === "\n" ? 1 : 0;
+/**
+ * `text` after translation phases 1 and 2 as `dialect` performs them with `lexer`'s line splices: each trigraph one
+ * character where the dialect reads trigraphs, each newline (`\r\n`, `\r` or `\n`) one `\n`, and each backslash before
+ * a newline gone with the newline. `at[k]` is where logical character k starts in `text`, and `at[chars.length]` is the
+ * text's length.
+ */
+function logicalChars(text, dialect, lexer) {
+    // The logical text is the text's own runs between what phases 1 and 2 replace, so it takes no more than one copy.
+    const runs = [];
+    let copied = 0;
+    const replace = (from, to, by) => {
+        runs.push(text.slice(copied, from), by);
+        copied = to;
+    };
+    const at = new Uint32Array(text.length + 1);
+    let count = 0;
+    let index = 0;
+    while (index < text.length) {
+        const replaced = dialect.trigraphs && text.startsWith("??", index) ? trigraphs[text[index + 2] ?? ""] : undefined;
+        const char = replaced ?? text[index];
+        const width = replaced === undefined ? 1 : 3;
+        if (char === "\\") {
+            let after = index + width;
+            if (lexer !== "iso")
+                while (text[after] === " " || text[after] === "\t" || text[after] === "\v" || text[after] === "\f")
+                    after++;
+            const newline = lexer === "clang" && text[after] === "\n" && text[after + 1] === "\r" ? 2 : newlineWidth(text, after);
+            if (newline > 0) {
+                replace(index, after + newline, "");
+                index = after + newline;
+                continue;
+            }
+        }
+        at[count++] = index;
+        const newline = newlineWidth(text, index);
+        if (replaced !== undefined)
+            replace(index, index + width, replaced);
+        else if (newline > 0 && text[index] !== "\n")
+            replace(index, index + newline, "\n");
+        index += newline || width;
+    }
+    runs.push(text.slice(copied));
+    at[count] = text.length;
+    return { chars: runs.join(""), at: at.subarray(0, count + 1) };
+}
+/**
+ * Where the delimiter of a raw string whose opening quote ends at `open` ends, as `lexer` reads it in `text` as written:
+ * at the `(` after up to 16 characters the lexer takes in a delimiter (printable ASCII but space, `(`, `)` and a
+ * backslash, and for gcc but `$`, `@` and a backtick), or undefined when no `(` follows them.
+ */
+function rawDelimiterEnd(text, open, lexer) {
+    let end = open;
+    while (end - open < 16 && end < text.length && text[end] > " " && text[end] < "\x7f" && !"()\\".includes(text[end]) && (lexer === "clang" || !"$@`".includes(text[end])))
+        end++;
+    return text[end] === "(" ? end : undefined;
+}
+/**
+ * `text` as `dialect` lexes it, with `lexer`'s line splices and raw-string delimiters. A
+ * preprocessor line (a `#`, or its digraph `%:`, first on its logical line, block comments aside) is blanked in the code
+ * to the newline that ends it, and its comments are neither recorded nor blanked in the uncommented text, as the gates
+ * have always read it.
+ */
+function readC(text, dialect, lexer) {
+    const blanks = new Uint8Array(text.length);
+    const comments = [];
+    const { chars, at } = logicalChars(text, dialect, lexer);
+    const blank = (from, to, isComment) => {
+        for (let index = from; index < to; index++) {
+            if (text[index] === "\n" || text[index] === "\r")
+                continue;
+            blanks[index] |= isComment ? blankCode | blankComment : blankCode;
+        }
+    };
+    // Where the contents of a literal that opened just before `k` on `quote` end, at its closing quote, or at the newline
+    // (or the text's end) where no quote closes it; and where the literal ends. A backslash escapes the next character.
+    const closeQuote = (k, quote) => {
+        while (k < chars.length && chars[k] !== "\n") {
+            if (chars[k] === "\\")
+                k += 2;
+            else if (chars[k] === quote)
+                return { contents: k, end: k + 1 };
+            else
+                k++;
+        }
+        const end = Math.min(k, chars.length);
+        return { contents: end, end };
+    };
+    // Whether gcc and clang may differ on whether an identifier ends before logical character k: after an unsettled
+    // character, or after a universal character name (`\u00e9`, `\U000000e9`, or `\N{...}` and `\u{...}` closing on `}`).
+    const unsettledBefore = (k) => unsettledChar(chars[k - 1], chars[k]) || chars[k - 1] === "}" || /\\(?:u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8})$/.test(chars.slice(Math.max(0, k - 10), k));
+    let k = 0;
+    let lineStart = true;
+    let directive = -1;
+    const endDirective = (end) => {
+        if (directive >= 0)
+            blank(at[directive], end, false);
+        directive = -1;
+    };
+    while (k < chars.length) {
+        const char = chars[k];
+        const next = chars[k + 1];
+        if (char === "\n") {
+            endDirective(at[k]);
+            lineStart = true;
+            k++;
+            continue;
+        }
+        if (char === " " || char === "\t" || char === "\r" || char === "\v" || char === "\f") {
+            k++;
+            continue;
+        }
+        if (char === "/" && next === "/") {
+            let end = k;
+            while (end < chars.length && chars[end] !== "\n")
+                end++;
+            if (directive < 0) {
+                comments.push({ start: at[k], end: at[end] });
+                blank(at[k], at[end], true);
+            }
+            k = end;
+            continue;
+        }
+        if (char === "/" && next === "*") {
+            let end = k + 2;
+            while (end < chars.length && !(chars[end] === "*" && chars[end + 1] === "/"))
+                end++;
+            end = Math.min(end + 2, chars.length);
+            if (directive < 0)
+                blank(at[k], at[end], true);
+            k = end;
+            continue; // a block comment is white space: a # after it still opens a preprocessor line
+        }
+        if (lineStart && (char === "#" || (char === "%" && next === ":"))) {
+            directive = k;
+            lineStart = false;
+            k += char === "#" ? 1 : 2;
+            continue;
+        }
+        lineStart = false;
+        // Where whether a raw string or a number starts turns on a character gcc and clang may differ on, the reading stops:
+        // it records no comment and blanks nothing from there on, so the readings agree on none.
+        const rawPrefix = dialect.rawStrings ? /^(?:u8|u|U|L)?R"/.exec(chars.slice(k, k + 4)) : null;
+        if ((rawPrefix !== null || (dialect.digitSeparators && /[0-9]/.test(char))) && unsettledBefore(k))
+            return { blanks, comments };
+        const raw = rawPrefix !== null && !identifierChar(chars[k - 1]) ? rawPrefix : null;
+        if (raw !== null) {
+            // A raw string undoes phases 1 and 2: its delimiter, and the first `)delimiter"` that ends it, are read in the text
+            // as written. gcc and clang both read one whose delimiter they refuse up to the next quote.
+            const open = at[k + raw[0].length - 1] + 1;
+            const delimiterEnd = rawDelimiterEnd(text, open, lexer);
+            const close = delimiterEnd === undefined ? "\"" : `)${text.slice(open, delimiterEnd)}"`;
+            const closing = text.indexOf(close, delimiterEnd ?? open);
+            const end = closing < 0 ? text.length : closing + close.length;
+            blank(open, closing < 0 ? end : end - 1, false);
+            while (k < chars.length && at[k] < end)
+                k++;
+            continue;
+        }
+        if (char === "\"" || char === "'") {
+            const { contents, end } = closeQuote(k + 1, char);
+            blank(at[k + 1], at[contents], false);
+            k = end;
+            continue;
+        }
+        // A number: a digit outside an identifier, or a dot and a digit; in C23 a quote between its characters is a separator.
+        if ((/[0-9]/.test(char) && !identifierChar(chars[k - 1])) || (char === "." && /[0-9]/.test(next ?? ""))) {
+            k++;
+            for (;;) {
+                const c = chars[k];
+                if (c === undefined)
+                    break;
+                if (dialect.digitSeparators && unsettledChar(c, chars[k + 1]))
+                    return { blanks, comments };
+                if (/[eEpP]/.test(c) && (chars[k + 1] === "+" || chars[k + 1] === "-"))
+                    k += 2;
+                else if (/[0-9A-Za-z_.]/.test(c))
+                    k++;
+                else if (dialect.digitSeparators && c === "'" && identifierChar(chars[k + 1]))
+                    k += 2;
+                else
+                    break;
+            }
+            continue;
+        }
+        k++;
+    }
+    endDirective(text.length);
+    return { blanks, comments };
+}
+/** The comments of `agreed` that `reading` records too, from the same slash to the same newline; both lists in the order they start. */
+function agreedComments(agreed, reading) {
+    let next = 0;
+    return agreed.filter(({ start, end }) => {
+        while (next < reading.length && reading[next].start < start)
+            next++;
+        return next < reading.length && reading[next].start === start && reading[next].end === end;
+    });
+}
+/** `text` with each UTF-16 code unit whose `blanks` have `bit` blanked to a space, run by run. */
+function blankedText(text, blanks, bit) {
+    const runs = [];
+    let index = 0;
+    while (index < text.length) {
+        const blanked = (blanks[index] & bit) !== 0;
+        let end = index + 1;
+        while (end < text.length && ((blanks[end] & bit) !== 0) === blanked)
+            end++;
+        runs.push(blanked ? " ".repeat(end - index) : text.slice(index, end));
+        index = end;
+    }
+    return runs.join("");
+}
+/**
+ * `text` with comments and literal contents blanked to spaces (newlines kept) and C's preprocessor lines blanked too;
+ * the same with only the comments blanked; and its line comments, each with the 1-based line it starts on (`\r\n`, `\r`
+ * and `\n` each end a line). Each dialect is read three times, with gcc's lexer, clang's and the standard's bare line
+ * splices. A character is blanked only where every reading blanks it, and a line comment counts only where every
+ * reading reads it from the same slash to the same newline.
+ */
+function maskC(text) {
+    // The readings are agreed one at a time, so only the one being read is held beside what they agree on so far: a byte
+    // per UTF-16 code unit, however many dialects there are.
+    const blanks = new Uint8Array(text.length).fill(blankCode | blankComment);
+    let agreed;
+    for (const dialect of cDialects) {
+        for (const lexer of ["iso", "gcc", "clang"]) {
+            const reading = readC(text, dialect, lexer);
+            for (let index = 0; index < text.length; index++)
+                blanks[index] &= reading.blanks[index];
+            agreed = agreed === undefined ? reading.comments : agreedComments(agreed, reading.comments);
+        }
+    }
+    const code = blankedText(text, blanks, blankCode);
+    const uncommented = blankedText(text, blanks, blankComment);
+    let line = 1;
+    let counted = 0;
+    const comments = agreed.map(({ start, end }) => {
+        for (; counted < start; counted++)
+            if (text[counted] === "\r" || (text[counted] === "\n" && text[counted - 1] !== "\r"))
+                line++;
+        return { line, text: text.slice(start, end) };
+    });
+    return { code, uncommented, comments };
+}
+return { cDialects, readC, maskC };
+})();
+
+// backends/trust-kit/site-rules.ts
+const module_backends_trust_kit_site_rules = (() => {
+/**
+ * The decisions the trust gates' site matching makes within one group of sites, as functions of plain values: which
+ * lines form the block of comments above a site, which of a site's anchors it sits at, how the sites sharing one block
+ * are ordered and stand, which comment counts as a TRUSTED one, and where a quoted literal ends. `sites.ts` reads the
+ * source text, groups the sites, attaches the comments and writes the gate's last line, and passes in what it found.
+ */
+/** The characters JavaScript's `\s` and `trim` count as white space, each one UTF-16 code unit. */
+function spaceChars() {
+    return " \t\n\r\u000b\u000c\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
+}
+/** Whether `c` is one character JavaScript's `\s` and `trim` count as white space. */
+function isSpace(c) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given character.
+    //@ ensures \result <==> (c.length === 1 && spaceChars().indexOf(c) >= 0)
+    return c.length === 1 && spaceChars().indexOf(c) >= 0;
+}
+/** The first index of `text` at or after `from` that holds no white space, or its length when there is none. */
+function skipSpaces(text, from) {
+    //@ requires from >= 0 && from <= text.length
+    //@ type i nat
+    // Note: the rule itself, so a proof that imports this file can apply it to a given text.
+    //@ ensures \result >= from && \result <= text.length
+    //@ ensures forall(k: nat, k >= from && k < \result ==> isSpace(text.slice(k, k + 1)))
+    //@ ensures \result === text.length || !isSpace(text.slice(\result, \result + 1))
+    let found = text.length;
+    let i = 0;
+    while (i < text.length) {
+        //@ invariant i <= text.length
+        //@ invariant found === text.length || (found >= from && found < i && !isSpace(text.slice(found, found + 1)))
+        //@ invariant forall(k: nat, k >= from && k < i && k < found ==> isSpace(text.slice(k, k + 1)))
+        //@ decreases text.length - i
+        if (found === text.length && i >= from && !isSpace(text.slice(i, i + 1)))
+            found = i;
+        i = i + 1;
+    }
+    return found;
+}
+/** Whether a line holds a comment and no code: its code, with comments and literal contents blanked, is all white space, and the line itself isn't. */
+function commentOnlyLine(code, line) {
+    // A line is comment-only exactly when its code is all white space and the line itself is not
+    //@ ensures \result <==> (forall(k: nat, k < code.length ==> isSpace(code.slice(k, k + 1))) && exists(k: nat, k < line.length && !isSpace(line.slice(k, k + 1))))
+    return skipSpaces(code, 0) === code.length && skipSpaces(line, 0) < line.length;
+}
+/**
+ * Whether the text of a line comment is a TRUSTED one, as the gates read it once its ends are trimmed: `//`, optional
+ * white space, `TRUSTED:`, optional white space, then a reason, at least one character that isn't white space.
+ */
+function isTrustedText(text) {
+    // A comment counts as TRUSTED exactly when, past any white space, it reads two slashes, optional white space, TRUSTED and a colon, optional white space and then a reason
+    //@ ensures \result <==> exists(s: nat, exists(w: nat, w >= s + 2 && forall(k: nat, k < s ==> isSpace(text.slice(k, k + 1))) && text.slice(s, s + 2) === "//" && forall(k: nat, k >= s + 2 && k < w ==> isSpace(text.slice(k, k + 1))) && text.slice(w, w + 8) === "TRUSTED:" && exists(r: nat, r >= w + 8 && r < text.length && !isSpace(text.slice(r, r + 1)))))
+    const start = skipSpaces(text, 0);
+    if (text.slice(start, start + 2) !== "//")
+        return false;
+    const word = skipSpaces(text, start + 2);
+    if (text.slice(word, word + 8) !== "TRUSTED:")
+        return false;
+    return skipSpaces(text, word + 8) < text.length;
+}
+/**
+ * The first line of the block of comments directly above `line`: the run of lines just above it that are
+ * comment-only or attribute lines (`inBlock[k]` says so of line k + 1), or `line` itself when the line above isn't one.
+ */
+function blockStart(inBlock, line) {
+    //@ type line nat
+    //@ type top nat
+    //@ requires line >= 1
+    // The block above a line is the run of comment-only and attribute lines directly above it, ending at the first line that is neither or at the file's start
+    //@ ensures \result >= 1 && \result <= line
+    //@ ensures forall(k: number, k >= \result && k < line ==> inBlock[k - 1])
+    //@ ensures \result === 1 || !inBlock[\result - 2]
+    let top = line;
+    while (top > 1 && inBlock[top - 2]) {
+        //@ invariant top >= 1 && top <= line
+        //@ invariant forall(k: number, k >= top && k < line ==> inBlock[k - 1])
+        //@ decreases top
+        top = top - 1;
+    }
+    return top;
+}
+/**
+ * Which of a site's anchors, in order of preference, it sits at: the first whose block holds a TRUSTED comment
+ * (`trusted[k]` is how many the block of anchor k holds), else the first.
+ */
+function anchorIndex(trusted) {
+    //@ requires trusted.length >= 1
+    //@ type k nat
+    // A site sits at the first of its anchors whose block holds a TRUSTED comment, and at its first anchor when none does
+    //@ ensures \result >= 0 && \result < trusted.length
+    //@ ensures forall(j: nat, j < \result ==> trusted[j] <= 0)
+    //@ ensures trusted[\result] > 0 || (\result === 0 && forall(j: nat, j < trusted.length ==> trusted[j] <= 0))
+    let k = 0;
+    while (k < trusted.length && trusted[k] <= 0) {
+        //@ invariant k <= trusted.length
+        //@ invariant forall(j: nat, j < k ==> trusted[j] <= 0)
+        //@ decreases trusted.length - k
+        k = k + 1;
+    }
+    return k < trusted.length ? k : 0;
+}
+/** How two sites that share one block order: required before optional, then by line. Negative puts `a` first. */
+function siteOrder(aOptional, aLine, bOptional, bLine) {
+    // The gate takes a group's required sites before its optional ones, and sites of one kind by their line
+    //@ ensures (!aOptional && bOptional) ==> \result === 0 - 1
+    //@ ensures (aOptional && !bOptional) ==> \result === 1
+    //@ ensures aOptional === bOptional ==> \result === aLine - bLine
+    if (aOptional !== bOptional)
+        return aOptional ? 1 : 0 - 1;
+    return aLine - bLine;
+}
+/**
+ * The standing of the site in place `index` (from 0, in the group's order) of a group whose block holds `comments`
+ * TRUSTED comments: "justified" by the comment in the same place, else "MISSING" for a required site, else "unclaimed".
+ */
+function siteStanding(index, optional, comments) {
+    //@ requires index >= 0
+    // The site in place k of a group is justified exactly when the group's block holds more than k TRUSTED comments, and a required site that isn't is MISSING
+    //@ ensures \result === "justified" <==> index < comments
+    //@ ensures \result === "MISSING" <==> (index >= comments && !optional)
+    //@ ensures \result === "justified" || \result === "MISSING" || \result === "unclaimed"
+    if (index < comments)
+        return "justified";
+    return optional ? "unclaimed" : "MISSING";
+}
+/** How many of the `comments` TRUSTED comments in the block of a group of `sites` sites sit past one for each site. */
+function strayComments(sites, comments) {
+    // Every TRUSTED comment in a group's block past one for each of its sites is a STRAY problem, so within a group one comment never covers two of its sites
+    //@ ensures comments <= sites ==> \result === 0
+    //@ ensures comments > sites ==> \result === comments - sites
+    return comments > sites ? comments - sites : 0;
+}
+/** Whether a comment in a source is a STRAY: a TRUSTED comment in a source the run owns that no site claimed. */
+function strayInSource(owned, trusted, claimed) {
+    // A TRUSTED comment in a source the run owns is a STRAY problem exactly when no site claimed it
+    //@ ensures \result <==> (owned && trusted && !claimed)
+    return owned && trusted && !claimed;
+}
+/**
+ * Where a quoted literal that opens at `at` on `quote` ends: past its closing quote, a backslash escaping the next
+ * character; a literal on a quote other than a backtick also ends at the end of its line, and any literal at the end
+ * of the text. A quote or newline is escaped exactly when an odd number of backslashes run directly before it, after
+ * the opening quote. `quote` is one of the three quotes the masking opens a literal on: `"`, `'` or a backtick, each one
+ * UTF-16 code unit, so JavaScript and the proof read it alike. Positions count the host string's units: UTF-16 code
+ * units in JavaScript and characters in the proof, which number alike only on text with no astral character.
+ */
+function quotedEnd(text, at, quote) {
+    //@ type at nat
+    //@ requires quote === "\"" || quote === "'" || quote === "`"
+    //@ type end nat
+    //@ ensures \result <= text.length
+    // A quoted literal ends just past the first quote, or newline unless it opened on a backtick, that no odd run of backslashes escapes, or else at the end of the text
+    //@ ensures \result === text.length || ((text.slice(\result - 1, \result) === quote || (quote !== "`" && text.slice(\result - 1, \result) === "\n")) && exists(j: nat, j > at && j <= \result - 1 && forall(m: nat, m >= j && m + 1 < \result ==> text.slice(m, m + 1) === "\\") && (j === at + 1 || text.slice(j - 1, j) !== "\\") && (\result - 1 - j) % 2 === 0))
+    //@ ensures forall(k: nat, k > at && k + 1 < \result && (text.slice(k, k + 1) === quote || (quote !== "`" && text.slice(k, k + 1) === "\n")) ==> forall(j: nat, j > at && j <= k && forall(m: nat, m >= j && m < k ==> text.slice(m, m + 1) === "\\") && (j === at + 1 || text.slice(j - 1, j) !== "\\") ==> (k - j) % 2 === 1))
+    let end = at + 1;
+    while (end < text.length && text.slice(end, end + 1) !== quote && !(quote !== "`" && text.slice(end, end + 1) === "\n")) {
+        //@ invariant exists(j: nat, j > at && j <= end && forall(m: nat, m >= j && m < end ==> text.slice(m, m + 1) === "\\") && (j === at + 1 || text.slice(j - 1, j) !== "\\") && (end - j) % 2 === 0)
+        //@ invariant forall(k: nat, k > at && k < end && (text.slice(k, k + 1) === quote || (quote !== "`" && text.slice(k, k + 1) === "\n")) ==> forall(j: nat, j > at && j <= k && forall(m: nat, m >= j && m < k ==> text.slice(m, m + 1) === "\\") && (j === at + 1 || text.slice(j - 1, j) !== "\\") ==> (k - j) % 2 === 1))
+        //@ decreases text.length - end
+        end = end + (text.slice(end, end + 1) === "\\" ? 2 : 1);
+    }
+    return end + 1 < text.length ? end + 1 : text.length;
+}
+// pdd_spot: a TRUSTED comment with a reason counts.
+//@ ensures \result === true
+function spotTrustedReason() {
+    return isTrustedText("// TRUSTED: the binding is F*'s own");
+}
+// pdd_spot: the white space around the slashes and the word is optional, and the comment's ends are trimmed.
+//@ ensures \result === true
+function spotTrustedSpacing() {
+    return isTrustedText("  //TRUSTED:x  ");
+}
+// pdd_spot: tabs count as white space around the slashes and the word.
+//@ ensures \result === true
+function spotTrustedTabs() {
+    return isTrustedText("//\t TRUSTED:\t the reason");
+}
+// pdd_spot: TRUSTED with no reason after the colon, only white space, doesn't count.
+//@ ensures \result === false
+function spotTrustedNoReason() {
+    return isTrustedText("// TRUSTED:   ");
+}
+// pdd_spot: a lowercase trusted doesn't count.
+//@ ensures \result === false
+function spotTrustedLowercase() {
+    return isTrustedText("// trusted: a reason");
+}
+// pdd_spot: a block comment doesn't count.
+//@ ensures \result === false
+function spotTrustedBlockComment() {
+    return isTrustedText("/* TRUSTED: a reason */");
+}
+// pdd_spot: TRUSTED without its colon doesn't count.
+//@ ensures \result === false
+function spotTrustedNoColon() {
+    return isTrustedText("// TRUSTED reason");
+}
+// pdd_spot: a TRUSTED word that isn't the comment's first doesn't count.
+//@ ensures \result === false
+function spotTrustedNotFirst() {
+    return isTrustedText("// see TRUSTED: a reason");
+}
+// pdd_spot: a line whose code is blank and which holds a comment is comment-only.
+//@ ensures \result === true
+function spotCommentOnlyLine() {
+    return commentOnlyLine("   ", "   // TRUSTED: a reason");
+}
+// pdd_spot: a blank line is not comment-only.
+//@ ensures \result === false
+function spotBlankLine() {
+    return commentOnlyLine("  ", "  ");
+}
+// pdd_spot: a line with code is not comment-only, even with a comment after the code.
+//@ ensures \result === false
+function spotCodeLine() {
+    return commentOnlyLine("int x;", "int x; // a comment");
+}
+// pdd_spot: comments on lines 2 and 3 above line 4, under code on line 1, make a block from line 2.
+//@ ensures \result === 2
+function spotBlockOverComments() {
+    return blockStart([false, true, true], 4);
+}
+// pdd_spot: comments from the file's first line make a block from line 1.
+//@ ensures \result === 1
+function spotBlockFromFileStart() {
+    return blockStart([true, true], 3);
+}
+// pdd_spot: a blank line or code right above a line leaves it no block: the line is its own top.
+//@ ensures \result === 3
+function spotNoBlock() {
+    return blockStart([true, false], 3);
+}
+// pdd_spot: a site on the file's first line has no block above it: the line is its own top.
+//@ ensures \result === 1
+function spotFirstLine() {
+    return blockStart([], 1);
+}
+// pdd_spot: a string literal ends just past its closing quote, before the code that follows it.
+//@ ensures \result === 4
+function spotLiteralEnds() {
+    return quotedEnd("\"ab\" + x", 0, "\"");
+}
+// pdd_spot: a string literal with no closing quote runs to the end of the text.
+//@ ensures \result === 4
+function spotUnclosedLiteral() {
+    return quotedEnd("\"abc", 0, "\"");
+}
+// pdd_spot: a quote after a backslash is escaped: the literal ends at the next quote.
+//@ ensures \result === 4
+function spotEscapedQuote() {
+    return quotedEnd("\"\\\"\"", 0, "\"");
+}
+// pdd_spot: two backslashes escape each other, so the quote after them closes the literal.
+//@ ensures \result === 4
+function spotEvenBackslashes() {
+    return quotedEnd("\"\\\\\"x", 0, "\"");
+}
+// pdd_spot: an empty literal ends at its second quote, before a quote that follows it.
+//@ ensures \result === 2
+function spotAdjacentQuotes() {
+    return quotedEnd("\"\"\"", 0, "\"");
+}
+// pdd_spot: a literal on a double quote ends at the end of its line.
+//@ ensures \result === 3
+function spotLineEnds() {
+    return quotedEnd("\"a\nb\"", 0, "\"");
+}
+// pdd_spot: a literal on a backtick runs on past the end of its line.
+//@ ensures \result === 3
+function spotBacktickSpansLines() {
+    return quotedEnd("`\n`x", 0, "`");
+}
+// pdd_spot: a literal opening on the text's last character ends at the end of the text.
+//@ ensures \result === 1
+function spotLiteralAtEnd() {
+    return quotedEnd("\"", 0, "\"");
+}
+// pdd_spot: a literal opening at the text's end ends there.
+//@ ensures \result === 0
+function spotLiteralPastEnd() {
+    return quotedEnd("", 0, "\"");
+}
+// pdd_spot: a literal on a single quote ends just past its closing single quote.
+//@ ensures \result === 3
+function spotSingleQuoteLiteral() {
+    return quotedEnd("'a' x", 0, "'");
+}
+// pdd_spot: a literal opening past the text's start ends just past its own closing quote, whatever comes before it.
+//@ ensures \result === 5
+function spotLiteralAfterStart() {
+    return quotedEnd("x\\\"a\"y", 2, "\"");
+}
+return { spaceChars, isSpace, skipSpaces, commentOnlyLine, isTrustedText, blockStart, anchorIndex, siteOrder, siteStanding, strayComments, strayInSource, quotedEnd, spotTrustedReason, spotTrustedSpacing, spotTrustedTabs, spotTrustedNoReason, spotTrustedLowercase, spotTrustedBlockComment, spotTrustedNoColon, spotTrustedNotFirst, spotCommentOnlyLine, spotBlankLine, spotCodeLine, spotBlockOverComments, spotBlockFromFileStart, spotNoBlock, spotFirstLine, spotLiteralEnds, spotUnclosedLiteral, spotEscapedQuote, spotEvenBackslashes, spotAdjacentQuotes, spotLineEnds, spotBacktickSpansLines, spotLiteralAtEnd, spotLiteralPastEnd, spotSingleQuoteLiteral, spotLiteralAfterStart };
+})();
+
+// backends/trust-kit/sites.ts
+const module_backends_trust_kit_sites = (() => {
+/**
+ * The trust account of a TypeScript, C or C# source, as the LemmaScript, pulse-c and pulse-csharp gates check it: each
+ * assumption the tool's own output shows (a site) carries its own `// TRUSTED: <why>` comment in the comments directly
+ * above it (and, in C#, the attribute lines among them), and every TRUSTED comment sits on one. Where several sites
+ * share one block of comments, as two attributes of one member do, the block holds one TRUSTED comment for each.
+ * Nothing here parses a language: it reads which characters are comments, literals and code, enough to find comment
+ * blocks and to keep a comment or a string from faking or hiding one. A C source is read as every C dialect gcc and
+ * clang lex alike (c-comments.ts). It imports only Node's own modules and pdd-kit modules that do, since the committed
+ * trust gate carries it.
+ */
+const { shownPath } = module_workflows_lib_repository_paths;
+const { maskC } = module_backends_trust_kit_c_comments;
+const { anchorIndex, blockStart, commentOnlyLine, isTrustedText, quotedEnd, siteOrder, siteStanding, strayComments, strayInSource } = module_backends_trust_kit_site_rules;
+/** A C# character literal: one character or escape sequence between quotes. */
+const charLiteral = /^'(?:\\(?:x[0-9A-Fa-f]{1,4}|u[0-9A-Fa-f]{4}|[0-7]{1,3}|[^\n])|[^\\'\n])'/;
+/** `text` with comments and literal contents blanked to spaces (newlines kept), the same with only the comments blanked, and its line comments. */
+function maskSource(text, language) {
+    if (language === "c")
+        return maskC(text);
+    const out = text.split("");
+    const plain = text.split("");
+    const comments = [];
+    const blank = (from, to, comment = false) => {
+        for (let index = from; index < to; index++) {
+            if (out[index] !== "\n")
+                out[index] = " ";
+            if (comment && plain[index] !== "\n")
+                plain[index] = " ";
+        }
+    };
+    let line = 1;
+    const count = (from, to) => {
+        for (let index = from; index < to; index++)
+            if (text[index] === "\n")
+                line++;
+    };
+    let at = 0;
+    let lineStart = true;
+    while (at < text.length) {
+        const char = text[at];
+        const next = text[at + 1];
+        if (char === "\n") {
+            line++;
+            at++;
+            lineStart = true;
+            continue;
+        }
+        if (lineStart && /[ \t]/.test(char)) {
+            at++;
+            continue;
+        }
+        const startOfLine = lineStart;
+        lineStart = false;
+        let end;
+        if (char === "/" && next === "/") {
+            end = text.indexOf("\n", at);
+            if (end < 0)
+                end = text.length;
+            comments.push({ line, text: text.slice(at, end) });
+            blank(at, end, true);
+        }
+        else if (char === "/" && next === "*") {
+            const close = text.indexOf("*/", at + 2);
+            end = close < 0 ? text.length : close + 2;
+            blank(at, end, true);
+        }
+        else if (language === "csharp" && startOfLine && char === "#") {
+            // A preprocessor line, with its backslash continuations: none of it is code the gates read.
+            end = at;
+            while (end < text.length && !(text[end] === "\n" && text[end - 1] !== "\\" && !(text[end - 1] === "\r" && text[end - 2] === "\\")))
+                end++;
+            blank(at, end);
+        }
+        else if (language === "csharp" && text.startsWith("\"\"\"", at)) {
+            let quotes = 0;
+            while (text[at + quotes] === "\"")
+                quotes++;
+            const close = text.indexOf("\"".repeat(quotes), at + quotes);
+            end = close < 0 ? text.length : close + quotes;
+            blank(at + 1, end - 1);
+        }
+        else if (language === "csharp" && (char === "@" || char === "$") && /^[@$]{1,2}"/.test(text.slice(at, at + 3)) && text.slice(at, at + 3).includes("@")) {
+            const open = text.indexOf("\"", at);
+            end = open + 1;
+            while (end < text.length && !(text[end] === "\"" && text[end + 1] !== "\""))
+                end += text[end] === "\"" ? 2 : 1;
+            end = Math.min(end + 1, text.length);
+            blank(open + 1, end - 1);
+        }
+        else if (char === "\"" || (language === "typescript" && (char === "'" || char === "`"))) {
+            end = quotedEnd(text, at, char);
+            blank(at + 1, end - 1);
+        }
+        else if (char === "'" && charLiteral.test(text.slice(at, at + 16))) {
+            // In C#, a quote opens a literal only when one closes it a character or an escape later.
+            end = at + charLiteral.exec(text.slice(at, at + 16))[0].length;
+            blank(at + 1, end - 1);
+        }
+        else {
+            at++;
+            continue;
+        }
+        count(at, end);
+        if (text[end - 1] === "\n")
+            lineStart = true;
+        at = end;
+    }
+    return { code: out.join(""), uncommented: plain.join(""), comments };
+}
+/** The 1-based lines of C# `code` on which every character of code belongs to an attribute list, `[...]` opening a line. */
+function attributeOnlyLines(code) {
+    const inside = new Uint8Array(code.length);
+    let index = 0;
+    while (index < code.length) {
+        const lineStart = index;
+        while (index < code.length && (code[index] === " " || code[index] === "\t"))
+            index++;
+        if (code[index] === "[") {
+            let depth = 0;
+            let end = index;
+            for (; end < code.length; end++) {
+                if (code[end] === "[")
+                    depth++;
+                else if (code[end] === "]" && --depth === 0)
+                    break;
+            }
+            inside.fill(1, index, end + 1);
+            // Further lists on the same line, `[A] [B]`, are attributes too.
+            index = end + 1;
+            while (index < code.length && code[index] !== "\n") {
+                if (code[index] === "[") {
+                    let nested = 0;
+                    let close = index;
+                    for (; close < code.length; close++) {
+                        if (code[close] === "[")
+                            nested++;
+                        else if (code[close] === "]" && --nested === 0)
+                            break;
+                    }
+                    inside.fill(1, index, close + 1);
+                    index = close + 1;
+                }
+                else if (/\s/.test(code[index]))
+                    index++;
+                else
+                    break;
+            }
+        }
+        const newline = code.indexOf("\n", index);
+        index = newline < 0 ? code.length : newline + 1;
+        if (index <= lineStart)
+            index = lineStart + 1;
+    }
+    const only = new Set();
+    let line = 1;
+    let sawCode = false;
+    let allInside = true;
+    for (let at = 0; at <= code.length; at++) {
+        if (at === code.length || code[at] === "\n") {
+            if (sawCode && allInside)
+                only.add(line);
+            line++;
+            sawCode = false;
+            allInside = true;
+        }
+        else if (!/\s/.test(code[at])) {
+            sawCode = true;
+            if (!inside[at])
+                allInside = false;
+        }
+    }
+    return only;
+}
+function readSourceText(path, text, language) {
+    // C, C# and TypeScript all end a line at \r\n and at a lone \r, as at \n, so the lines are the ones the tools count.
+    const normalize = (written) => written.replace(/\r\n?/g, "\n");
+    const normalized = normalize(text);
+    // C is masked as written, since clang reads \n\r after a backslash as one newline; the masks keep every \r and \n
+    // where the text has it, so they split into the same lines.
+    const masked = language === "c" ? maskSource(text, language) : maskSource(normalized, language);
+    const code = language === "c" ? normalize(masked.code) : masked.code;
+    const uncommented = language === "c" ? normalize(masked.uncommented) : masked.uncommented;
+    const comments = language === "c" ? masked.comments.map(comment => ({ line: comment.line, text: normalize(comment.text) })) : masked.comments;
+    const lines = normalized.split("\n");
+    const codeLines = code.split("\n");
+    const attributeOnly = language === "csharp" ? attributeOnlyLines(code) : new Set();
+    const inBlock = lines.map((line, index) => commentOnlyLine(codeLines[index] ?? "", line) || attributeOnly.has(index + 1));
+    return { path, language, lines, code: codeLines, uncommented: uncommented.split("\n"), comments, attributeOnly, inBlock };
+}
+const isTrusted = (comment) => isTrustedText(comment.text);
+/** The first line of the comments (and, in C#, attribute lines) directly above `line`; a blank line or code ends them. `line` itself when there are none. */
+function blockTop(source, line) {
+    if (line <= 1 || line > source.inBlock.length + 1)
+        return line;
+    return blockStart(source.inBlock, line);
+}
+/** The TRUSTED comments of `source` from line `top` to line `line`, inclusive. */
+const trustedBetween = (source, top, line) => source.comments.filter(comment => comment.line >= top && comment.line <= line && isTrusted(comment));
+const where = (source, line, root) => `${shownPath(root, source.path)}:${line}`;
+/**
+ * Each site with its TRUSTED comment or MISSING, then each TRUSTED comment in an `owned` source that sits on no site as
+ * STRAY. Sites whose comment blocks start on the same line are one group, and the group needs exactly one TRUSTED
+ * comment per site that isn't optional (and takes at most one more per optional site), so one comment never covers
+ * two assumptions.
+ */
+function matchTrusted(sites, sources, owned, root) {
+    const lines = [];
+    let problems = 0;
+    const groups = new Map();
+    for (const site of sites) {
+        if (site.source === undefined || !site.anchors.length) {
+            if (site.optional)
+                continue;
+            problems++;
+            lines.push(`MISSING    ${site.label}  (no source this gate read holds it, so its TRUSTED comment can't be checked)`);
+            continue;
+        }
+        const source = site.source;
+        const line = site.anchors[anchorIndex(site.anchors.map(anchor => trustedBetween(source, blockTop(source, anchor), anchor).length))];
+        const top = blockTop(source, line);
+        const key = `${source.path}\0${top}`;
+        const group = groups.get(key) ?? { source, top, bottom: line, sites: [] };
+        group.bottom = Math.max(group.bottom, line, site.through ?? line);
+        group.sites.push({ label: site.label, line, optional: site.optional === true });
+        groups.set(key, group);
+    }
+    const claimed = new Set();
+    for (const group of [...groups.values()].sort((a, b) => a.source.path.localeCompare(b.source.path) || a.top - b.top)) {
+        const comments = trustedBetween(group.source, group.top, group.bottom);
+        group.sites.sort((a, b) => siteOrder(a.optional, a.line, b.optional, b.line));
+        const required = group.sites.filter(site => !site.optional).length;
+        for (const comment of comments.slice(0, group.sites.length))
+            claimed.add(comment);
+        for (const [index, site] of group.sites.entries()) {
+            const standing = siteStanding(index, site.optional, comments.length);
+            if (standing === "justified")
+                lines.push(`justified  ${site.label}  ${where(group.source, site.line, root)}  ${comments[index].text.trim()}`);
+            else if (standing === "MISSING") {
+                problems++;
+                lines.push(`MISSING    ${site.label}  ${where(group.source, site.line, root)}  (${comments.length ? `${required} assumptions share the comments above it and only ${comments.length} TRUSTED comment(s) sit there: each needs its own` : "no \"// TRUSTED: <why>\" in the comments directly above it"})`);
+            }
+        }
+        for (const extra of comments.slice(comments.length - strayComments(group.sites.length, comments.length))) {
+            problems++;
+            claimed.add(extra);
+            lines.push(`STRAY      ${where(group.source, extra.line, root)}  "${extra.text.trim()}" is one TRUSTED comment more than the ${group.sites.length} assumption(s) it sits above`);
+        }
+    }
+    for (const source of sources) {
+        const mine = owned(source.path);
+        if (!mine)
+            continue;
+        for (const comment of source.comments) {
+            if (!strayInSource(mine, isTrusted(comment), claimed.has(comment)))
+                continue;
+            problems++;
+            lines.push(`STRAY      ${where(source, comment.line, root)}  "${comment.text.trim()}" sits on nothing the tool takes on trust`);
+        }
+    }
+    return { lines, problems };
+}
+/** The gate's last line, which the prove command and CI read: `trust account: justified` only when nothing failed. */
+const verdict = (problems) => problems ? `trust account: ${problems} problem(s): read the lines above` : "trust account: justified";
+return { maskSource, readSourceText, isTrusted, blockTop, trustedBetween, matchTrusted, verdict };
+})();
+
+// backends/verus/platform-rules.ts
+const module_backends_verus_platform_rules = (() => {
+/**
+ * The rules system.ts applies to name a machine's platform and to choose a pinned tool's build for it, apart from asking
+ * the machine, which Node's report and the sh lines in system.ts do: the name a platform gets, the one of a pin's builds
+ * that runs here, the `case` patterns a platform's row of an install's sh guard takes, and how a person reads a
+ * platform's name. It lives in verus/ because the Verus part of trust-gate.mjs is built from that folder's modules
+ * alone, and both system.ts and verus/system.ts call it.
+ */
+/** A platform as pdd-kit names it: Node's `<platform>-<arch>`, with `-musl` after it when the C library is musl. */
+function platformName(platform, arch, musl) {
+    // The platform rule names a machine by its os and arch, with -musl after them exactly when its C library is musl
+    //@ ensures musl ==> \result === platform + "-" + arch + "-musl"
+    //@ ensures !musl ==> \result === platform + "-" + arch
+    if (musl)
+        return platform + "-" + arch + "-musl";
+    return platform + "-" + arch;
+}
+/**
+ * The one of `platforms`, a pin's builds, whose build runs on `here`: `here` itself, else, on Windows on ARM64,
+ * win32-x64, whose build it runs emulated.
+ */
+function buildFor(platforms, here) {
+    // The build rule takes a pin's build only when it is named exactly for this machine, or win32-x64 for an ARM64 Windows, which runs it emulated, so a musl machine never gets a glibc build
+    //@ ensures \result.found <==> ((here in platforms) || (here === "win32-arm64" && ("win32-x64" in platforms)))
+    //@ ensures (here in platforms) ==> \result.build === here
+    //@ ensures \result.found ==> (\result.build === here || (here === "win32-arm64" && \result.build === "win32-x64"))
+    //@ ensures \result.found ==> (\result.build in platforms)
+    //@ ensures !\result.found ==> \result.build === ""
+    if (platforms.includes(here))
+        return { found: true, build: here };
+    if (here === "win32-arm64" && platforms.includes("win32-x64"))
+        return { found: true, build: "win32-x64" };
+    return { found: false, build: "" };
+}
+/**
+ * The row of `platform`, whose machines' `$system` matches `patterns`, among the rows of `platforms`, a pin's builds:
+ * there only when `platforms` has `platform`, and win32-x64's takes an ARM64 Windows too, by `arm64Patterns`, when
+ * `platforms` has no win32-arm64 build, as {@link buildFor} takes win32-x64's build for it.
+ */
+function rowFor(platform, patterns, arm64Patterns, platforms) {
+    // The install's machine check has a platform's row only when the pin has that platform's build, and an ARM64 Windows joins the win32-x64 row only when the pin has no win32-arm64 build
+    //@ ensures \result.listed <==> (platform in platforms)
+    //@ ensures !\result.listed ==> \result.patterns === ""
+    //@ ensures (platform in platforms) && platform === "win32-x64" && !("win32-arm64" in platforms) ==> \result.patterns === arm64Patterns + " | " + patterns
+    //@ ensures (platform in platforms) && (platform !== "win32-x64" || ("win32-arm64" in platforms)) ==> \result.patterns === patterns
+    if (!platforms.includes(platform))
+        return { listed: false, patterns: "" };
+    if (platform === "win32-x64" && !platforms.includes("win32-arm64"))
+        return { listed: true, patterns: arm64Patterns + " | " + patterns };
+    return { listed: true, patterns: patterns };
+}
+/** `platform` as a person reads it: a Linux platform named without `-musl`, `linux-<arch>`, is named a glibc one. */
+function platformLabel(platform) {
+    // A Linux platform named with no C library reads as a glibc one, and every other platform reads as its own name
+    //@ ensures platform.slice(0, 6) === "linux-" && platform.length > 6 && platform.slice(6, platform.length).indexOf("-") < 0 ==> \result === platform + " with glibc"
+    //@ ensures !(platform.slice(0, 6) === "linux-" && platform.length > 6 && platform.slice(6, platform.length).indexOf("-") < 0) ==> \result === platform
+    if (platform.slice(0, 6) === "linux-" && platform.length > 6 && platform.slice(6, platform.length).indexOf("-") < 0)
+        return platform + " with glibc";
+    return platform;
+}
+return { platformName, buildFor, rowFor, platformLabel };
+})();
+
+// backends/system.ts
+const module_backends_system = (() => {
+/**
+ * The machine a tool's install runs on, as pdd-kit names it to choose the tool's build: Node's `<platform>-<arch>`
+ * (`linux-x64`, `darwin-arm64`, `win32-x64`, ...), with `-musl` after it on a Linux whose C library is musl, such as
+ * Alpine Linux (`linux-x64-musl`). A Linux build named without `-musl` is a glibc one, which doesn't run on musl. Node
+ * and the sh lines of an install tell musl apart by asking the C library, never by `uname`, which names a musl Linux as
+ * it names a glibc one. A pin lists its builds by these names, so a build it gains for musl is installed with no other
+ * change. This module is verus/system.ts as it is, kept there because trust-gate.mjs's Verus body is built from that
+ * folder's modules alone; verus-environment.test.ts holds the two the same.
+ */
+const { buildFor, platformLabel, platformName, rowFor } = module_backends_verus_platform_rules;
+let muslHost;
+/** Whether this process runs on a Linux whose C library is musl: Node's own report of the process names no glibc. */
+function onMusl() {
+    if (process.platform !== "linux")
+        return false;
+    muslHost ??= !process.report.getReport().header?.glibcVersionRuntime;
+    return muslHost;
+}
+/**
+ * A platform as pdd-kit names it (see the module), for `platform` and `arch` as Node names them; with `-musl` when this
+ * process runs on a musl Linux and `platform` is Linux.
+ */
+const hostPlatform = (platform = process.platform, arch = process.arch, musl = platform === "linux" && onMusl()) => platformName(platform, arch, musl);
+/**
+ * The sh line that defines `system_program` and `system_run`, for a script that runs the system's own programs, never
+ * one PATH names. `system_program NAME` prints the file NAME in the system's default PATH by its absolute path, and
+ * fails when no folder there holds one. The folders are the ones `getconf PATH` prints, with getconf run as
+ * /usr/bin/getconf or /bin/getconf, or else /usr/bin and /bin; an entry that isn't absolute is skipped. `system_run NAME
+ * ARGS…` runs that file with ARGS, or says there is none and returns 127. Neither reads the caller's PATH or the folder
+ * the script runs in, and the file runs by its path, so no function, alias, builtin or remembered path of that name
+ * stands in for it. They use only what Bash 3.2, Bash 5, dash and zsh read alike: `[`, `printf`, `case` and `${x%%:*}`.
+ * They replace `command -p`. Bash 3.2, which is macOS's /bin/sh, answers `command -p -v` before it switches to the
+ * default PATH (bash-3.2/builtins/command.def), so it names the caller's PATH's file. When it runs a program under
+ * `command -p`, it keeps the paths it remembered from the caller's PATH.
+ */
+const systemProgramLine = `system_program() { (pdd_dirs=; for pdd_getconf in /usr/bin/getconf /bin/getconf; do if [ -x "$pdd_getconf" ]; then pdd_dirs="$("$pdd_getconf" PATH 2>/dev/null)" || pdd_dirs=; break; fi; done; [ -n "$pdd_dirs" ] || pdd_dirs=/usr/bin:/bin; pdd_rest="$pdd_dirs:"; while [ -n "$pdd_rest" ]; do pdd_dir="\${pdd_rest%%:*}"; pdd_rest="\${pdd_rest#*:}"; case "$pdd_dir" in /*) if [ -f "$pdd_dir/$1" ] && [ -x "$pdd_dir/$1" ]; then printf '%s\\n' "$pdd_dir/$1"; exit 0; fi ;; esac; done; exit 1); }; system_run() { pdd_program="$(system_program "$1")" || { printf '%s\\n' "there is no $1 in the system's folders, so it didn't run" >&2; return 127; }; shift; "$pdd_program" "$@"; }`;
+/**
+ * The sh line that sets `$system` to what `uname -s` and `uname -m` print, joined by a dash, with `-musl` after it on a
+ * Linux whose C library is musl. musl's `ldd --version` prints its name on stderr and exits 1, so its words are read,
+ * never its exit status; glibc's names GNU libc or GLIBC. With no ldd that says either, the dynamic loaders decide: a
+ * musl one alone (`/lib/ld-musl-*.so.1`) is musl, glibc's alone (`ld-linux*.so.*` in /lib or /lib64) glibc, and both or
+ * neither `-unknown-libc`, which no build is for, so an install stops rather than guess. `run` comes before each
+ * program's name: `system_run `, the system's own, for {@link systemLine}, or nothing, for a script that runs every
+ * program from PATH.
+ */
+const systemLineOf = (run) => `system="$(${run}uname -s)-$(${run}uname -m)"; case "$system" in Linux-*) case "$(${run}ldd --version 2>&1 || :)" in *musl*) system="$system-musl" ;; *GLIBC* | *"GNU libc"*) ;; *) libc=; for loader in /lib/ld-musl-*.so.1 /lib/ld-linux*.so.* /lib64/ld-linux*.so.*; do [ -e "$loader" ] || continue; case "$loader" in */ld-musl-*) libc="$libc musl" ;; *) libc="$libc glibc" ;; esac; done; case "$libc" in " musl") system="$system-musl" ;; *musl* | "") system="$system-unknown-libc" ;; esac ;; esac ;; esac`;
+/** {@link systemLineOf} with the system's own uname and ldd ({@link systemProgramLine}'s `system_run`), never one PATH names. */
+const systemLine = systemLineOf("system_run ");
+/**
+ * Each platform with the `case` patterns of `$system` (see systemLine) on its machines, in the order they are tried.
+ * On Windows they are Git for Windows' or MSYS2's, whose `uname -s` reads like `MINGW64_NT-10.0-26100`. On an ARM64
+ * Windows it runs as x86_64 and says so in `uname -m`, but `uname -s` ends in `-ARM64`, so ARM64 is tried first. Each
+ * Linux platform is there twice: for glibc, and with `-musl` for musl.
+ */
+const systemPatterns = [
+    ["linux-x64", "Linux-x86_64"],
+    ["linux-arm64", "Linux-aarch64 | Linux-arm64"],
+    ["darwin-arm64", "Darwin-arm64"],
+    ["darwin-x64", "Darwin-x86_64"],
+    ["win32-arm64", "MINGW*-ARM64-* | MSYS*-ARM64-* | MINGW*-aarch64 | MSYS*-aarch64"],
+    ["win32-x64", "MINGW*-x86_64 | MSYS*-x86_64"],
+].flatMap(([platform, patterns]) => platform.startsWith("linux-") ? [[platform, patterns], [`${platform}-musl`, patterns.split(" | ").map(pattern => `${pattern}-musl`).join(" | ")]] : [[platform, patterns]]);
+/** `platforms`, as a person reads them: a Linux one without `-musl` is named a glibc one. */
+const platformsText = (platforms) => platforms.map(platform => platformLabel(platform)).join(", ");
+/**
+ * The sh line, after systemLine, that stops an install before it downloads anything on a machine `what` has no build
+ * for: `builds` are the names its pin gives its builds (platforms, or target triples), in the pin's order, and `rows`
+ * the `case` patterns of `$system` each runs on, {@link patternsOf}'s for platforms. The message names every build.
+ */
+const buildGuardLine = (what, builds, rows = patternsOf(builds)) => `case "$system" in ${rows.length ? `${rows.map(([, patterns]) => patterns).join(" | ")}) ;; ` : ""}*) echo "${what} has no build for this machine ($system), so nothing was installed: pdd-kit installs it on ${platformsText(builds)}" >&2; exit 1 ;; esac`;
+/**
+ * {@link systemPatterns}, the rows of the platforms in `platforms` alone, such as those a pin has a build for. Windows on
+ * ARM64 runs an x64 build emulated, so where `platforms` has win32-x64 and not win32-arm64, the win32-x64 row takes an
+ * ARM64 Windows too, whether its shell reads the machine as ARM64 or as x86_64 (see buildHere).
+ */
+const patternsOf = (platforms) => systemPatterns.flatMap(([platform, patterns]) => {
+    const row = rowFor(platform, patterns, systemPatterns.find(([other]) => other === "win32-arm64")[1], [...platforms]);
+    return row.listed ? [[platform, row.patterns]] : [];
+});
+/**
+ * The one of `platforms`, such as those a pin has a build for, whose build runs on `here`: `here` itself, else on Windows
+ * on ARM64 win32-x64, whose build it runs emulated, as {@link patternsOf}'s rows take it; undefined when none does.
+ */
+const buildHere = (platforms, here = hostPlatform()) => {
+    const pick = buildFor([...platforms], here);
+    return pick.found ? pick.build : undefined;
+};
+return { hostPlatform, systemProgramLine, systemLineOf, systemLine, systemPatterns, platformsText, buildGuardLine, patternsOf, buildHere };
+})();
+
+// backends/unzip-rules.ts
+const module_backends_unzip_rules = (() => {
+/**
+ * The sh lines that find what unpacks a zip on this machine, for `unzipLine`: the system's own unzip where there is
+ * one; else, under Git for Windows or MSYS2 (`MINGW*`, `MSYS*`), Windows' own tar.exe, a bsdtar that reads zips from
+ * Windows 10 1803 on, named by its full path in System32 (`cygpath -u -S`) as curl.exe is. Git for Windows ships no
+ * unzip since 2.56.1(2). They read `$system`, `uname -s` and `uname -m` joined by a dash, and the sh functions
+ * `system_program` and `system_run` that system.ts's lines define, and set `unzip_program`, the system's unzip by its
+ * absolute path or nothing, and `unzip_tar`. lean-kit's elan and Lean installs and the Verus install unpack their zips
+ * this way.
+ */
+function findUnzipLines() {
+    // The unzip finder is two sh lines that take the system's unzip from system_program, and look for Windows' tar.exe in System32 only under Git for Windows or MSYS2 when there is none
+    //@ ensures \result.length === 2
+    //@ ensures \result[0] === "unzip_program=\"$(system_program unzip)\" || unzip_program="
+    //@ ensures \result[1] === "unzip_tar=; if [ -z \"$unzip_program\" ]; then case \"$system\" in MINGW* | MSYS*) unzip_tar=\"$(system_run cygpath -u -S)/tar.exe\"; [ -x \"$unzip_tar\" ] || unzip_tar= ;; esac; fi"
+    return [
+        `unzip_program="$(system_program unzip)" || unzip_program=`,
+        `unzip_tar=; if [ -z "$unzip_program" ]; then case "$system" in MINGW* | MSYS*) unzip_tar="$(system_run cygpath -u -S)/tar.exe"; [ -x "$unzip_tar" ] || unzip_tar= ;; esac; fi`,
+    ];
+}
+/**
+ * The one sh command, after `findUnzipLines`, that unpacks the zip `zip` into the folder `into`, which it makes. Each
+ * is a shell word the caller has already quoted, such as `"$work/verus.zip"`: the line holds each as it is spelled, and
+ * quotes nothing itself. It runs the system's unzip by the path `findUnzipLines` found, or Windows' tar.exe by its full
+ * path, on the paths cygpath converts. With neither it stops before unpacking anything: under Git for Windows saying
+ * where each comes from, elsewhere to install unzip. That no entry lands outside `into` is the extractors' doing, not
+ * this text's: unzip drops a path's `..` and bsdtar refuses an entry with one, which the Verus install's tests check on
+ * real zips.
+ */
+function unzipLine(zip, into) {
+    // The unzip line is the sh text that runs the unzip the finder found by its path, else Windows' tar.exe by its full path, else exits 1 saying why, with the caller's quoted words as spelled
+    //@ ensures \result === "if [ -n \"$unzip_program\" ]; then \"$unzip_program\" -oq " + zip + " -d " + into + "; elif [ -n \"$unzip_tar\" ]; then system_run mkdir -p " + into + "; \"$unzip_tar\" -xf \"$(system_run cygpath -w " + zip + ")\" -C \"$(system_run cygpath -w " + into + ")\"; else case \"$system\" in MINGW* | MSYS*) echo \"there is no unzip in the system's folders, so nothing was installed: on Windows, Git for Windows 2.56.1(2) and later ship no unzip, and Windows 10 1803 and later have their own tar.exe in System32, which unpacks a zip\" ;; *) echo \"there is no unzip in the system's folders, so nothing was installed: install unzip with the system's package manager\" ;; esac >&2; exit 1; fi"
+    return `if [ -n "$unzip_program" ]; then "$unzip_program" -oq ${zip} -d ${into}; elif [ -n "$unzip_tar" ]; then system_run mkdir -p ${into}; "$unzip_tar" -xf "$(system_run cygpath -w ${zip})" -C "$(system_run cygpath -w ${into})"; else case "$system" in MINGW* | MSYS*) echo "there is no unzip in the system's folders, so nothing was installed: on Windows, Git for Windows 2.56.1(2) and later ship no unzip, and Windows 10 1803 and later have their own tar.exe in System32, which unpacks a zip" ;; *) echo "there is no unzip in the system's folders, so nothing was installed: install unzip with the system's package manager" ;; esac >&2; exit 1; fi`;
+}
+return { findUnzipLines, unzipLine };
+})();
+
+// backends/lean-kit/pins.ts
+const module_backends_lean_kit_pins = (() => {
+/**
+ * The pinned Lean toolchain: the toolchain LemmaScript pins (`lscPin.lean`, src/backends/lemmascript/lsc.ts), with the
+ * commit its release's tag names, where `pdd-kit tool lemmascript source` reads Lean's own source, and each zip archive
+ * the release publishes, by the target it is built for, with the SHA-256 the GitHub release lists for it. Each archive
+ * holds one folder, `lean-<version>-<platform>`, the toolchain itself, with its `bin/lean`.
+ */
+const leanToolchainPin = {
+    toolchain: "leanprover/lean4:v4.34.0",
+    version: "4.34.0",
+    commit: "293d5d0c0c3f3dded4688b3ccd6a33939ac5102b",
+    archives: {
+        "x86_64-unknown-linux-gnu": { file: "lean-4.34.0-linux.zip", sha256: "5f14e0f3762058a529b1598f4355e6787c5f155be1bcce72ae288b9c35e3adb4" },
+        "aarch64-unknown-linux-gnu": { file: "lean-4.34.0-linux_aarch64.zip", sha256: "e66b1de1a849cc8eac59a79884462f58d4776965e40e1b4ecf7bb43fd87c612f" },
+        "x86_64-apple-darwin": { file: "lean-4.34.0-darwin.zip", sha256: "75a2a4b8e3d35680e8f51fae5a42c79702f463dd73ee1520fb61e5a9143e336c" },
+        "aarch64-apple-darwin": { file: "lean-4.34.0-darwin_aarch64.zip", sha256: "b19b8afd6327112d45305fb71a420e60ddf0ef7d7049108b03e1451df4eda88e" },
+        "x86_64-pc-windows-msvc": { file: "lean-4.34.0-windows.zip", sha256: "d382797e1abb1becd1b22593c059c223bf0698f6593bb9cdeddbf7fe23f54ca0" },
+    },
+};
+/**
+ * The elan that installs and runs that toolchain: elan's release `version`, whose tag names `commit`, and each archive the
+ * release publishes, by the target it is built for, with the SHA-256 the GitHub release lists for it. Each archive holds
+ * one file, `elan-init` (`elan-init.exe` on Windows), the installer elan's own elan-init.sh downloads and runs.
+ */
+const elanPin = {
+    version: "4.4.0",
+    commit: "3cc76985a1becb3c03cd65c1c5007e6f186ae474",
+    archives: {
+        "x86_64-unknown-linux-gnu": { file: "elan-x86_64-unknown-linux-gnu.tar.gz", sha256: "0e8250aa2be86c7af929ade68db617af9edc8b9ccf6eaf5ece228250d0d032e2" },
+        "aarch64-unknown-linux-gnu": { file: "elan-aarch64-unknown-linux-gnu.tar.gz", sha256: "45cde3006f82f98804c94cf2ca4949d117060a5f3cc8afa62f523759947ee21f" },
+        "x86_64-apple-darwin": { file: "elan-x86_64-apple-darwin.tar.gz", sha256: "a5123096d662216ceaf69d68d6bbabb118c024d20d270bf0d639a830dd4ff97e" },
+        "aarch64-apple-darwin": { file: "elan-aarch64-apple-darwin.tar.gz", sha256: "27af24edeace839730e8c9119783f12d5f694327d4771605021ca09db1ab0a87" },
+        "x86_64-pc-windows-msvc": { file: "elan-x86_64-pc-windows-msvc.zip", sha256: "63f50605424284927799702347e2bdbd99d017b9d80ae083c65ee2189c4caf75" },
+    },
+};
+/**
+ * The commands elan is, at the pinned elan: elan runs as the command its file is named, so elan-init installs it as each
+ * (its `TOOLS`, src/elan-cli/self_update.rs at v4.4.0), as hard links of one file, with no other way.
+ */
+const elanCommands = ["elan", "lean", "leanpkg", "leanchecker", "leanc", "leanmake", "lake", "lean-beam", "lean-beam-mcp"];
+/** The folder elan keeps a toolchain in, under its `toolchains`: `leanprover/lean4:v4.34.0` is `leanprover--lean4---v4.34.0`. */
+const elanToolchainFolder = (toolchain) => toolchain.replaceAll("/", "--").replaceAll(":", "---");
+return { leanToolchainPin, elanPin, elanCommands, elanToolchainFolder };
+})();
+
+// backends/lean-kit/elan.ts
+const module_backends_lean_kit_elan = (() => {
+const { buildGuardLine, systemLine, systemProgramLine } = module_backends_system;
+const { findUnzipLines, unzipLine } = module_backends_unzip_rules;
+const { elanPin, elanToolchainFolder, leanToolchainPin } = module_backends_lean_kit_pins;
+/**
+ * Each target elan and Lean may publish an archive for, with what `$system` (system.ts's systemLine) reads on the
+ * machines it runs on, as `case` patterns: `uname -s` and `uname -m` joined by a dash, and `-musl` after them on a Linux
+ * whose C library is musl. On Windows they are Git for Windows' or MSYS2's, whose `uname -s` reads like
+ * `MINGW64_NT-10.0-26100`; elan and Lean ship one Windows build, for x86_64, which an ARM64 Windows runs emulated. A
+ * pin's archives are tried in this order, those it has alone, so a musl build a release adds is taken with no other change.
+ */
+const targets = [
+    ["x86_64-unknown-linux-gnu", "Linux-x86_64"],
+    ["x86_64-unknown-linux-musl", "Linux-x86_64-musl"],
+    ["aarch64-unknown-linux-gnu", "Linux-aarch64 | Linux-arm64"],
+    ["aarch64-unknown-linux-musl", "Linux-aarch64-musl | Linux-arm64-musl"],
+    ["aarch64-apple-darwin", "Darwin-arm64"],
+    ["x86_64-apple-darwin", "Darwin-x86_64"],
+    ["x86_64-pc-windows-msvc", "MINGW* | MSYS*"],
+];
+/** The rows of {@link targets} `archives` has an archive for. */
+const targetsOf = (archives) => targets.filter(([target]) => Object.hasOwn(archives, target));
+/**
+ * The lines that download `what`'s release archive for the machine into `$work/$archive` and stop unless its SHA-256 is
+ * the pinned one: they pick the archive from `$system` (system.ts's systemLine: `uname`, and on Linux its C library), and
+ * a machine with none stops before anything is downloaded, naming the targets there are archives for; they fetch it
+ * from `release` with the system's own curl (`system_program`, and Windows' own curl under Git for Windows), reading no
+ * curl configuration file (`--disable`, which curl takes only as its first argument), over https, and
+ * compare its SHA-256 with the pin before anything else reads it. They expect `$work`, a folder of the script's own.
+ */
+function checkedDownload(what, release, archives) {
+    const rows = targetsOf(archives).map(([target, patterns]) => `${patterns}) archive=${archives[target].file} pinned=${archives[target].sha256} ;;`);
+    return [
+        `case "$system" in ${rows.join(" ")} *) echo "${what} has no build for this machine ($system), so nothing was installed: pdd-kit installs it on ${Object.keys(archives).join(", ")}" >&2; exit 1 ;; esac`,
+        `case "$system" in MINGW* | MSYS*) curl="$(system_run cygpath -u -S)/curl.exe" ;; *) curl="$(system_program curl)" || { echo "there is no curl in the system's folders, so nothing was installed" >&2; exit 1; } ;; esac`,
+        `"$curl" --disable --proto '=https' --tlsv1.2 -sSfL -o "$work/$archive" "${release}/$archive"`,
+        'sum="$(system_run sha256sum "$work/$archive" 2>/dev/null || system_run shasum -a 256 "$work/$archive")"',
+        `[ "\${sum%% *}" = "$pinned" ] || { echo "$archive has SHA-256 \${sum%% *}, not the $pinned pdd-kit pins, so nothing was installed" >&2; exit 1; }`,
+    ];
+}
+/**
+ * The shell line that unsets every variable in the environment whose name is one of `names` in any case, as Windows reads
+ * names. It lists and matches the names in the C locale, where case is ASCII's whatever locale the shell runs in: in a
+ * Turkish one, `i` isn't `I` in another case. The commands after it keep the shell's locale. awk lists the names from
+ * ENVIRON, so the script holds only names, never a value, and a trace of it shows no secret the environment holds. It
+ * stops when awk or grep fails, even after part of its output, rather than go on with a spelling it couldn't see; only
+ * grep's "no match" goes on.
+ */
+const unsetEverySpelling = (names) => {
+    const refuse = `{ printf '%s\\n' "the environment's variable names can't be read, so elan didn't run and downloaded nothing" >&2; exit 1; }`;
+    return [
+        `spelling_names="$(LC_ALL=C system_run awk 'BEGIN { for (name in ENVIRON) print name }')" || ${refuse}`,
+        `spelling_status=0; spelled="$(printf '%s\\n' "$spelling_names" | LC_ALL=C system_run grep -ixE '${names.join("|")}')" || spelling_status=$?`,
+        `[ "$spelling_status" -le 1 ] || ${refuse}`,
+        'for name in $spelled; do unset "$name"; done',
+    ].join("; ");
+};
+/**
+ * The lines that settle the elan home and export it as ELAN_HOME, so every later line and every elan and lake they run
+ * use the one folder these lines checked, and nothing derives it again after a `cd`. elan 4.4.0 joins a present
+ * ELAN_HOME, an empty one included, to the folder each of its commands runs in (`elan_home`, src/elan-utils/src/utils.rs),
+ * so a relative or empty one names a different folder in each Lake package. With no ELAN_HOME the home is HOME's `.elan`.
+ * The path must be absolute by the rules of the system the script runs on: it starts with `/` on Linux and macOS; under
+ * Git for Windows, `cygpath -w` gives it as Windows names it, and it starts with a drive letter and a separator, or is a
+ * UNC path with both a server and a share. They stop on an empty one, a relative one, one with a control character, which a GITHUB_PATH line can't
+ * carry, and one with PATH's separator (`:`, or `;` on Windows), which would split the toolchain's folder on PATH, naming
+ * the variable. `pinnedLeanInstalled` applies the same rules. Before they export ELAN_HOME, they remove every other
+ * spelling of it, such as `Elan_Home`, which Windows reads as the same name. They set `elan_dir` to the same folder as the
+ * shell's own tools spell it, for the lines after them.
+ */
+function elanHomeLines() {
+    const refuse = (what) => `{ printf '%s\\n' "${what}, so elan didn't run and downloaded nothing: set ELAN_HOME to an absolute path" >&2; exit 1; }`;
+    return [
+        'case "$(system_run uname -s)" in MINGW* | MSYS* | CYGWIN*) windows=1 ;; *) windows= ;; esac',
+        'if [ -n "${ELAN_HOME+set}" ]; then elan_home="$ELAN_HOME"; named=ELAN_HOME; else elan_home="${HOME:-}"; named=HOME; fi',
+        `case "$named:$elan_home" in ELAN_HOME:) ${refuse(homeRefusals.emptyElanHome)} ;; HOME:) ${refuse(homeRefusals.emptyHome)} ;; *[[:cntrl:]]*) ${refuse(`$named ${homeRefusals.control}`)} ;; esac`,
+        '[ -z "$windows" ] || elan_home="$(system_run cygpath -w "$elan_home")"',
+        `case "$windows:$elan_home" in :/*:*) ${refuse(`$named ${homeRefusals.separator}`)} ;; :/*) ;; 1:*";"*) ${refuse(`$named ${homeRefusals.separator}`)} ;; 1:[A-Za-z]:[/\\\\]* | 1:\\\\\\\\[!/\\\\]*[/\\\\][!/\\\\]*) ;; *) ${refuse(`$named ${homeRefusals.relative}`)} ;; esac`,
+        'if [ "$named" = ELAN_HOME ]; then :; elif [ -n "$windows" ]; then elan_home="$elan_home\\.elan"; else elan_home="$elan_home/.elan"; fi',
+        // Every other spelling of ELAN_HOME goes before the one checked is exported: a shell tells them apart, but Windows
+        // reads names in any case, so elan there could read another.
+        unsetEverySpelling(["ELAN_HOME"]),
+        'ELAN_HOME="$elan_home"',
+        "export ELAN_HOME",
+        // The same folder as this shell's own tools spell it, for the lines after these: under Git for Windows, cygpath -u's
+        // spelling of the one ELAN_HOME exported.
+        'if [ -n "$windows" ]; then elan_dir="$(system_run cygpath -u "$ELAN_HOME")"; else elan_dir="$ELAN_HOME"; fi',
+    ];
+}
+/** What `elanHomeLines` and `pinnedLeanInstalled` say when they refuse a home, after the variable's name where it has none. */
+const homeRefusals = {
+    emptyElanHome: "ELAN_HOME is set but empty, which elan reads as the folder each command runs in",
+    emptyHome: "ELAN_HOME isn't set and HOME is empty",
+    control: "holds a control character",
+    relative: "isn't an absolute path on this system, and elan reads a relative one from the folder each command runs in",
+    separator: "holds PATH's separator, which the pinned toolchain's folder can't carry on PATH",
+};
+/**
+ * The shell script that installs the pinned elan, `elanPin`, the way elan's own elan-init.sh does at that release: it
+ * downloads the release's archive for the machine, checked as `checkedDownload` checks it, unpacks the one `elan-init`
+ * in it and runs `elan-init -y --default-toolchain none`. It leaves an elan already on PATH as it is. Under GitHub Actions
+ * it adds elan's bin folder to `$GITHUB_PATH`, as Windows names it on Windows, so the steps after it find `elan` and
+ * `lake`. It is one command a line, so `.join("\n")` is the script.
+ */
+function elanInstallLines() {
+    // elan is installed only to run the pinned Lean: on a machine Lean has no build for, such as a Linux whose C library
+    // is musl, it stops first, before it downloads anything.
+    return [
+        "set -eu",
+        systemProgramLine,
+        systemLine,
+        buildGuardLine(`Lean ${leanToolchainPin.version}`, Object.keys(leanToolchainPin.archives), targetsOf(leanToolchainPin.archives)),
+        "if command -v elan >/dev/null; then exit 0; fi",
+        ...elanHomeLines(),
+        'work="$(system_run mktemp -d)"',
+        "trap 'system_run rm -rf \"$work\"' EXIT",
+        ...checkedDownload(`elan ${elanPin.version}`, `https://github.com/leanprover/elan/releases/download/v${elanPin.version}`, elanPin.archives),
+        'system_run mkdir "$work/elan"',
+        ...findUnzipLines(),
+        `case "$archive" in *.zip) ${unzipLine('"$work/$archive"', '"$work/elan"')} ;; *) system_run tar -xzf "$work/$archive" -C "$work/elan" ;; esac`,
+        'init="$work/elan/elan-init"',
+        '[ -f "$init" ] || init="$init.exe"',
+        '"$init" -y --default-toolchain none',
+        'bin="$elan_dir/bin"',
+        'case "$system" in MINGW* | MSYS*) bin="$(system_run cygpath -w "$bin")" ;; esac',
+        `[ -z "\${GITHUB_PATH:-}" ] || printf '%s\\n' "$bin" >> "$GITHUB_PATH"`,
+    ];
+}
+/**
+ * The shell script that installs the pinned Lean toolchain, `leanToolchainPin`, where elan looks for it, so elan never
+ * downloads it: elan names the toolchain `leanprover/lean4:v4.34.0` the folder `leanprover--lean4---v4.34.0` under its
+ * `toolchains` (`Toolchain::from`, src/elan/toolchain.rs at elan 4.4.0), and runs a toolchain whose folder is there
+ * without installing it (`exists`, `install_from_dist_if_not_installed`). The script downloads the release's zip for the
+ * machine, checked as `checkedDownload` checks it, into a folder it makes beside that one, unzips it there, and moves its
+ * one toolchain folder, which must hold `bin/lean`, into place: it gives the folder elan's name inside its own folder,
+ * then moves it into `toolchains`. That move fails when a folder of the name is there and holds anything, on Linux, macOS
+ * and Windows alike, so the run never writes into a folder another install made. A toolchain folder already there is
+ * left as it is, and so is everything in it. When another install puts one there between the run's look and its move,
+ * the run uses it if it holds `bin/lean`, and stops otherwise. It runs no elan, so it needs none on PATH. It is one
+ * command a line, so `.join("\n")` is the script.
+ */
+function leanToolchainInstallLines() {
+    return [
+        "set -eu",
+        systemProgramLine,
+        ...elanHomeLines(),
+        'toolchains="$elan_dir/toolchains"',
+        `dest="$toolchains/${elanToolchainFolder(leanToolchainPin.toolchain)}"`,
+        'if [ -e "$dest" ]; then exit 0; fi',
+        systemLine,
+        'system_run mkdir -p "$toolchains"',
+        'work="$(system_run mktemp -d "$toolchains/.pdd-kit-lean.XXXXXX")"',
+        "trap 'system_run rm -rf \"$work\"' EXIT",
+        ...checkedDownload(`Lean ${leanToolchainPin.version}`, `https://github.com/leanprover/lean4/releases/download/v${leanToolchainPin.version}`, leanToolchainPin.archives),
+        ...findUnzipLines(),
+        unzipLine('"$work/$archive"', '"$work/lean"'),
+        'set -- "$work/lean"/*',
+        '[ "$#" = 1 ] && { [ -f "$1/bin/lean" ] || [ -f "$1/bin/lean.exe" ]; } || { echo "$archive holds no one toolchain folder with bin/lean, so nothing was installed" >&2; exit 1; }',
+        'system_run mkdir "$work/place"',
+        'system_run mv "$1" "$work/place/${dest##*/}"',
+        `system_run mv "$work/place/\${dest##*/}" "$toolchains/" 2>/dev/null || { [ -f "$dest/bin/lean" ] || [ -f "$dest/bin/lean.exe" ]; } || { printf '%s\\n' "the toolchain couldn't be moved to $dest, and no toolchain with bin/lean is there, so nothing was installed" >&2; exit 1; }`,
+    ];
+}
+/**
+ * The shell lines that let elan run only the pinned Lean toolchain, never one it would download. elan 4.4.0 downloads
+ * any toolchain it selects that isn't installed, with no checksum and no setting that turns that off
+ * (`Cfg::find_override_toolchain_or_default`, src/elan/config.rs, and `Toolchain::install_from_dist_if_not_installed`,
+ * src/elan/toolchain.rs). So these lines settle the elan home as `elanHomeLines` does and export it, and stop unless the
+ * pinned toolchain's `bin` there holds an executable `lean` and `lake` under this system's names (`lean.exe` and
+ * `lake.exe` under Git for Windows). They set LAKE and LEAN to those programs' absolute paths: the commands after them
+ * run `"$LAKE"` (and `"$LAKE" env "$LEAN"` where they need Lake's environment), never a `lake` or `lean` PATH names, so
+ * an unusable pinned program can't fall through to another. They remove every spelling of ELAN_TOOLCHAIN and of each of
+ * `leanOverrides`, the variables Lake reads to pick a toolchain or a program, then set the pinned toolchain's own, as
+ * `pinnedLeanChildEnvironment` does: LAKE_OVERRIDE_LEAN false, so Lake uses the Lean beside it, LEAN and LEAN_SYSROOT the
+ * pinned lean and toolchain folder, and ELAN empty, so Lake starts no elan. They put that `bin` first on PATH, for the tools the pinned lake starts itself, and export `ELAN_TOOLCHAIN` naming the
+ * toolchain, which elan takes before any directory override or lean-toolchain file (`Cfg::find_override`) should anything
+ * still ask elan.
+ */
+function pinnedLeanLines() {
+    return [
+        systemProgramLine,
+        ...elanHomeLines(),
+        `lean_home="$elan_dir/toolchains/${elanToolchainFolder(leanToolchainPin.toolchain)}"`,
+        'lean_bin="$lean_home/bin"',
+        'if [ -n "$windows" ]; then exe=.exe; else exe=; fi',
+        'LAKE="$lean_bin/lake$exe"',
+        'LEAN="$lean_bin/lean$exe"',
+        `{ [ -f "$LAKE" ] && [ -x "$LAKE" ] && [ -f "$LEAN" ] && [ -x "$LEAN" ]; } || { printf '%s\\n' "${missingLean("$lean_home")}" >&2; exit 1; }`,
+        // Every spelling of ELAN_TOOLCHAIN and of each variable Lake reads to pick a toolchain or a program goes (Windows reads
+        // names in any case), then the pinned toolchain's own, as pinnedLeanChildEnvironment gives them.
+        unsetEverySpelling(["ELAN_TOOLCHAIN", ...leanOverrides]),
+        'LAKE_OVERRIDE_LEAN=false',
+        'LEAN="$lean_bin/lean$exe"',
+        'LEAN_SYSROOT="$lean_home"',
+        "ELAN=",
+        "export LAKE_OVERRIDE_LEAN LEAN LEAN_SYSROOT ELAN",
+        'PATH="$lean_bin:$PATH"',
+        "export PATH",
+        `ELAN_TOOLCHAIN=${leanToolchainPin.toolchain}`,
+        "export ELAN_TOOLCHAIN",
+    ];
+}
+/** The toolchain names a refusal prints as they are: any other text a lean-toolchain holds is the repository's, never printed. */
+const toolchainName = /^leanprover\/lean4:v[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?$/;
+/**
+ * The shell lines that stop unless the Lake package in the current folder names the pinned toolchain in its
+ * lean-toolchain, so a package that asks for another toolchain is never built with the pinned one in its place, nor
+ * handed to elan to download. The refusal prints what the file names only when it is a toolchain name
+ * (`toolchainName`), and the folder with its control characters taken out, so a repository's text can't start a line of
+ * its own in a CI log.
+ */
+function pinnedLeanPackageLines() {
+    const refusal = (says) => `printf '%s\\n' "$here/lean-toolchain ${says}, the toolchain PDD Kit pins and checks, so elan didn't run and downloaded nothing: name ${leanToolchainPin.toolchain} there" >&2`;
+    return [
+        `named="$(system_run sed -n '1s/[[:space:]]*$//p' lean-toolchain 2>/dev/null || :)"`,
+        `[ "$named" = ${leanToolchainPin.toolchain} ] || { here="$(pwd | system_run tr -d '[:cntrl:]')"; if printf '%s\\n' "$named" | system_run grep -Eqx '${toolchainName.source.slice(1, -1).replaceAll("\\/", "/")}'; then ${refusal(`names $named, not ${leanToolchainPin.toolchain}`)}; else ${refusal(`doesn't name ${leanToolchainPin.toolchain}`)}; fi; exit 1; }`,
+    ];
+}
+/**
+ * The variables Lake reads, at the pinned Lean, to pick a toolchain or a program it runs, besides PATH, ELAN_HOME and
+ * ELAN_TOOLCHAIN: `findInstall?`, `findLeanInstall?`, `findLakeInstall?` and `findElanInstall?`, and `LeanInstall.get`'s
+ * `findAr` and `setCc`, in Lake's Config/InstallPath.lean, and `getCurl` in Util/Url.lean.
+ */
+const leanOverrides = ["LAKE_OVERRIDE_LEAN", "LEAN", "LEAN_SYSROOT", "LAKE_HOME", "ELAN", "LEAN_CC", "LEAN_AR", "CURL"];
+/**
+ * The environment for every Lean and Lake process pdd-kit starts: `env` without any spelling of PATH, ELAN_HOME,
+ * ELAN_TOOLCHAIN or `leanOverrides` (Windows reads names in any case), then the pinned toolchain's own: its `bin` first
+ * on PATH, ELAN_HOME the home checked, ELAN_TOOLCHAIN naming it, LAKE_OVERRIDE_LEAN false, so Lake uses the Lean beside
+ * it, LEAN and LEAN_SYSROOT that lean and the toolchain's folder, and ELAN empty, so Lake starts no elan.
+ */
+function pinnedLeanChildEnvironment(env, pinned, platform = process.platform) {
+    const replaced = new Set(["PATH", "ELAN_HOME", "ELAN_TOOLCHAIN", ...leanOverrides]);
+    const pathKey = Object.keys(env).find(key => key.toUpperCase() === "PATH") ?? "PATH";
+    const path = [pinned.bin, ...env[pathKey] ? [env[pathKey]] : []].join(platform === "win32" ? ";" : ":");
+    const kept = Object.fromEntries(Object.entries(env).filter(([key]) => !replaced.has(key.toUpperCase())));
+    return {
+        ...kept,
+        [pathKey]: path, ELAN_HOME: pinned.home, ELAN_TOOLCHAIN: leanToolchainPin.toolchain,
+        LAKE_OVERRIDE_LEAN: "false", LEAN: pinned.lean, LEAN_SYSROOT: pinned.folder, ELAN: "",
+    };
+}
+/** What a check says when the pinned toolchain isn't in `folder` with an executable `bin/lean` and `bin/lake`. */
+const missingLean = (folder) => `Lean ${leanToolchainPin.version} isn't where elan finds it (${folder}), so elan didn't run and downloaded nothing: install it with PDD Kit's pinned Lean install first`;
+/**
+ * The pinned Lean toolchain in the elan home `env` names, by the rules `elanHomeLines` applies on `platform`: the
+ * absolute paths of its own `lake` and `lean`, which every `lake` and `lake env lean` pdd-kit runs are, and the
+ * environment `pinnedLeanChildEnvironment` makes from `env` for that toolchain, with ELAN_HOME the home checked,
+ * normalized. Or why Lean
+ * mustn't run: the home is empty, relative on this system, or holds a control character or PATH's separator, or the
+ * toolchain's `bin` doesn't hold an executable `lean` and `lake` there under this system's names. It never falls back to a
+ * lake on PATH.
+ */
+async function pinnedLeanInstalled(env = process.env, platform = process.platform) {
+    const windows = platform === "win32";
+    const paths = windows ? win32 : posix;
+    const named = env.ELAN_HOME !== undefined ? "ELAN_HOME" : "HOME";
+    const given = env.ELAN_HOME ?? env.HOME ?? (windows ? homedir() : "");
+    const refuse = (what) => ({ problem: `${what}, so elan didn't run and downloaded nothing: set ELAN_HOME to an absolute path` });
+    if (given === "")
+        return refuse(named === "ELAN_HOME" ? homeRefusals.emptyElanHome : homeRefusals.emptyHome);
+    if (/[\x00-\x1f\x7f]/.test(given))
+        return refuse(`${named} ${homeRefusals.control}`);
+    // Fully qualified once normalized: a drive's root, or a UNC path with a server and a share, on Windows.
+    const normalized = paths.normalize(given);
+    if (!(windows ? /^([A-Za-z]:\\|\\\\[^\\]+\\[^\\]+)/.test(normalized) : normalized.startsWith("/")))
+        return refuse(`${named} ${homeRefusals.relative}`);
+    if (normalized.includes(windows ? ";" : ":"))
+        return refuse(`${named} ${homeRefusals.separator}`);
+    const home = named === "ELAN_HOME" ? normalized : paths.join(normalized, ".elan");
+    const folder = paths.join(home, "toolchains", elanToolchainFolder(leanToolchainPin.toolchain));
+    const bin = paths.join(folder, "bin");
+    const program = (name) => paths.join(bin, windows ? `${name}.exe` : name);
+    const runnable = async (path) => (await stat(path).catch(() => undefined))?.isFile() === true && (windows || await access(path, constants.X_OK).then(() => true, () => false));
+    if (!await runnable(program("lean")) || !await runnable(program("lake")))
+        return { problem: missingLean(folder) };
+    return { lake: program("lake"), lean: program("lean"), env: pinnedLeanChildEnvironment(env, { home, folder, bin, lean: program("lean") }, platform) };
+}
+/**
+ * The environment to run lake or lean with in the Lake package at `dir`, as `pinnedLeanLines` and
+ * `pinnedLeanPackageLines` allow it: `pinnedLeanInstalled`'s, once the package's lean-toolchain names the pinned
+ * toolchain. Or why elan mustn't run there. Like the shell lines, it prints what the file names only when it is a
+ * toolchain name, and the path with its control characters taken out.
+ */
+async function pinnedLeanEnvironment(dir, env = process.env) {
+    const file = (process.platform === "win32" ? win32 : posix).join(dir, "lean-toolchain");
+    const named = (await readFile(file, "utf8").catch(() => "")).split("\n")[0].trimEnd();
+    if (named !== leanToolchainPin.toolchain) {
+        const shown = file.replace(/[\x00-\x1f\x7f]/g, "");
+        const says = toolchainName.test(named) ? `names ${named}, not ${leanToolchainPin.toolchain}` : `doesn't name ${leanToolchainPin.toolchain}`;
+        return { problem: `${shown} ${says}, the toolchain PDD Kit pins and checks, so elan didn't run and downloaded nothing: name ${leanToolchainPin.toolchain} there` };
+    }
+    return pinnedLeanInstalled(env, process.platform);
+}
+return { elanInstallLines, leanToolchainInstallLines, pinnedLeanLines, pinnedLeanPackageLines, leanOverrides, pinnedLeanChildEnvironment, pinnedLeanInstalled, pinnedLeanEnvironment };
+})();
+
+// readers/lean-commands.ts
+const module_readers_lean_commands = (() => {
+/**
+ * A reader of what the LemmaScript trust account's reading of a Lean file, command by command, prints (`commandsProgram`,
+ * run with `lean --run`): one JSON object a line. The first gives the file's header: the byte after its last token, each
+ * import it read as another module, by its range and that module, and whether it imported one the file doesn't. Each next
+ * line is a command (the commands its `in`s chain, each with its syntax kind and range, and the ranges of its arguments
+ * when the reading gives them), and the last counts the commands. In their place, a line can give the error Lean reported reading the file.
+ * A range is a pair of UTF-8 byte offsets, of a source's first byte and of the byte after it. The reader reads its input
+ * whole: a line that is none of these is returned as unread, on which the caller refuses rather than guess where a command
+ * starts or ends.
+ */
+const isRange = (value) => Array.isArray(value) && value.length === 2 && value.every(Number.isSafeInteger) && 0 <= value[0] && value[0] <= value[1];
+const isRenamed = (value) => typeof value === "object" && value !== null && typeof value.module === "string" && isRange(value.range);
+const isPart = (value) => typeof value === "object" && value !== null && typeof value.kind === "string" && isRange(value.range);
+/** `stdout`, the reading's output, read whole. */
+function readLeanCommands(stdout) {
+    const read = { header: undefined, records: [], count: undefined, error: undefined, unread: [] };
+    for (const line of stdout.split("\n")) {
+        if (line.trim() === "")
+            continue;
+        let value;
+        try {
+            value = JSON.parse(line);
+        }
+        catch {
+            read.unread.push(line);
+            continue;
+        }
+        const entry = (typeof value === "object" && value !== null ? value : {});
+        const keys = Object.keys(entry).sort().join(",");
+        if (keys === "added,header,renamed" && Number.isSafeInteger(entry.header) && entry.header >= 0 && Array.isArray(entry.renamed) && entry.renamed.every(isRenamed) && typeof entry.added === "boolean" && read.header === undefined && !read.records.length) {
+            read.header = { end: entry.header, renamed: entry.renamed, added: entry.added };
+        }
+        else if ((keys === "parts" || keys === "args,parts") && Array.isArray(entry.parts) && entry.parts.length && entry.parts.every(isPart)
+            && (entry.args === undefined || Array.isArray(entry.args) && entry.args.every(arg => arg === null || isRange(arg))) && read.count === undefined) {
+            read.records.push({ parts: entry.parts, ...entry.args === undefined ? {} : { args: entry.args } });
+        }
+        else if (keys === "commands" && Number.isSafeInteger(entry.commands) && read.count === undefined)
+            read.count = entry.commands;
+        else if (keys === "error" && typeof entry.error?.text === "string" && (entry.error.line === undefined || Number.isSafeInteger(entry.error.line))) {
+            read.error ??= { line: entry.error.line, text: entry.error.text };
+        }
+        else
+            read.unread.push(line);
+    }
+    return read;
+}
+return { readLeanCommands };
+})();
+
+// backends/path-folders.ts
+const module_backends_path_folders = (() => {
+/**
+ * Which of PATH's folders a program may come from, read from PATH's text, kept apart from the environment and the file
+ * system so that it is proved, and how a child's PATH is written back from such folders. The runtime functions scan
+ * with loops; the readers below them are their specification, which runs only in this file's proofs and tests.
+ * JavaScript counts a text in UTF-16 code units and the proof counts it in code points; the folders come out the same
+ * either way, since every character the rules look at (`;`, `"`, `:`, `/`, `\`, a drive letter and JavaScript's trim
+ * spaces) is one code unit.
+ */
+/** Whether `c` is one of the characters JavaScript's trim takes off a text's ends: its white space and line ends. */
+function isTrimSpace(c) {
+    // Note: a call is the rule itself, this one expression, which a test compares with JavaScript's trim on every code unit.
+    //@ ensures \result === isTrimSpace(c)
+    return c === "\t" || c === "\n" || c === "\u000b" || c === "\u000c" || c === "\r" || c === " " || c === "\u00a0" || c === "\u1680" || (c.length === 1 && c >= "\u2000" && c <= "\u200a") || c === "\u2028" || c === "\u2029" || c === "\u202f" || c === "\u205f" || c === "\u3000" || c === "\ufeff";
+}
+/** Where `text`'s first character from `start` on that isn't a trim space is, or `text`'s length when there is none. */
+//@ pure
+function firstKept(text, start) {
+    //@ type start nat
+    //@ decreases text.length - start
+    if (start < text.length && isTrimSpace(text.slice(start, start + 1)))
+        return firstKept(text, start + 1);
+    return start;
+}
+/** Where `text`'s last character before `end` that isn't a trim space ends, going no lower than `start`. */
+//@ pure
+function lastKept(text, start, end) {
+    //@ type end nat
+    //@ decreases end
+    if (end > 0 && end > start && isTrimSpace(text.slice(end - 1, end)))
+        return lastKept(text, start, end - 1);
+    return end;
+}
+/** `text` with the trim spaces taken off both ends, one at a time, as JavaScript's trim does: the reader `trimmed` is held to. */
+//@ pure
+function trimSpec(text) {
+    return text.slice(firstKept(text, 0), lastKept(text, firstKept(text, 0), text.length));
+}
+/** `text` with the trim spaces taken off both ends, as JavaScript's trim does. */
+function trimmed(text) {
+    //@ type start nat
+    //@ type end nat
+    //@ ensures \result === trimSpec(text)
+    let start = 0;
+    while (start < text.length) {
+        //@ invariant start <= text.length
+        //@ invariant firstKept(text, start) === firstKept(text, 0)
+        //@ done_with firstKept(text, 0) === start
+        //@ decreases text.length - start
+        if (!isTrimSpace(text.slice(start, start + 1)))
+            break;
+        start = start + 1;
+    }
+    let end = text.length;
+    while (end > start) {
+        //@ invariant start === firstKept(text, 0) && start <= end && end <= text.length
+        //@ invariant lastKept(text, start, end) === lastKept(text, start, text.length)
+        //@ done_with lastKept(text, start, text.length) === end
+        //@ decreases end
+        if (!isTrimSpace(text.slice(end - 1, end)))
+            break;
+        end = end - 1;
+    }
+    return text.slice(start, end);
+}
+/** `folders` with `folder`, trimmed, after them, unless the trimmed folder is empty. */
+//@ pure
+function keptFolder(folders, folder) {
+    if (trimSpec(folder) === "")
+        return folders;
+    return [...folders, trimSpec(folder)];
+}
+/**
+ * How Windows reads `path`, PATH's text, from its character `i` on, when `quoted` says a double quote is open, `folder`
+ * is the folder read so far and `folders` the folders before it: `;` ends a folder except inside double quotes, the
+ * quotes are no part of a folder, and each folder is trimmed and kept only when that leaves something.
+ */
+//@ pure
+function readWindowsFrom(path, i, quoted, folder, folders) {
+    //@ type i nat
+    //@ decreases path.length - i
+    if (i >= path.length)
+        return keptFolder(folders, folder);
+    const c = path.slice(i, i + 1);
+    if (c === "\"")
+        return readWindowsFrom(path, i + 1, !quoted, folder, folders);
+    if (c === ";" && !quoted)
+        return readWindowsFrom(path, i + 1, quoted, "", keptFolder(folders, folder));
+    return readWindowsFrom(path, i + 1, quoted, folder + c, folders);
+}
+/** PATH's folders as Windows reads them: `;` ends one, except inside double quotes, which are no part of a folder. */
+function windowsPathFolders(path) {
+    //@ type i nat
+    //@ ensures \result === readWindowsFrom(path, 0, false, "", [])
+    const folders = [];
+    let folder = "";
+    let quoted = false;
+    let i = 0;
+    while (i < path.length) {
+        //@ invariant i <= path.length
+        //@ invariant readWindowsFrom(path, i, quoted, folder, folders) === readWindowsFrom(path, 0, false, "", [])
+        //@ decreases path.length - i
+        const c = path.slice(i, i + 1);
+        if (c === "\"")
+            quoted = !quoted;
+        else if (c === ";" && !quoted) {
+            const kept = trimmed(folder);
+            if (kept !== "")
+                folders.push(kept);
+            folder = "";
+        }
+        else
+            folder = folder + c;
+        i = i + 1;
+    }
+    const last = trimmed(folder);
+    if (last !== "")
+        folders.push(last);
+    return folders;
+}
+/** How a POSIX shell splits `path`, PATH's text, from its character `i` on, with `folder` read so far and `folders` before it: `:` ends one. */
+//@ pure
+function readPosixFrom(path, i, folder, folders) {
+    //@ type i nat
+    //@ decreases path.length - i
+    if (i >= path.length)
+        return [...folders, folder];
+    const c = path.slice(i, i + 1);
+    if (c === ":")
+        return readPosixFrom(path, i + 1, "", [...folders, folder]);
+    return readPosixFrom(path, i + 1, folder + c, folders);
+}
+/** PATH's folders as a POSIX shell splits them at each `:`, empty ones included. */
+function posixPathFolders(path) {
+    //@ type i nat
+    //@ ensures \result === readPosixFrom(path, 0, "", [])
+    const folders = [];
+    let folder = "";
+    let i = 0;
+    while (i < path.length) {
+        //@ invariant i <= path.length
+        //@ invariant readPosixFrom(path, i, folder, folders) === readPosixFrom(path, 0, "", [])
+        //@ decreases path.length - i
+        const c = path.slice(i, i + 1);
+        if (c === ":") {
+            folders.push(folder);
+            folder = "";
+        }
+        else
+            folder = folder + c;
+        i = i + 1;
+    }
+    folders.push(folder);
+    return folders;
+}
+/** Whether `c` is a separator in a Windows path: `\` or `/`. */
+function isSeparator(c) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given character.
+    //@ ensures \result <==> (c === "\\" || c === "/")
+    return c === "\\" || c === "/";
+}
+/** Whether `c` is one ASCII letter, a drive's name. */
+function isDriveLetter(c) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given character.
+    //@ ensures \result <==> (c.length === 1 && ((c >= "A" && c <= "Z") || (c >= "a" && c <= "z")))
+    return c.length === 1 && ((c >= "A" && c <= "Z") || (c >= "a" && c <= "z"));
+}
+/** Whether a Windows path names its drive (`C:\`) or its server and share (`\\server\share`), so no folder resolves it again. */
+function qualified(path) {
+    //@ ensures \result <==> ((isDriveLetter(path.slice(0, 1)) && path.slice(1, 2) === ":" && isSeparator(path.slice(2, 3))) || (isSeparator(path.slice(0, 1)) && isSeparator(path.slice(1, 2)) && exists(j: nat, 3 <= j && isSeparator(path.slice(j, j + 1)) && forall(k: nat, 2 <= k && k < j ==> !isSeparator(path.slice(k, k + 1))) && path.slice(j + 1, j + 2) !== "" && !isSeparator(path.slice(j + 1, j + 2)))))
+    if (isDriveLetter(path.slice(0, 1)) && path.slice(1, 2) === ":" && isSeparator(path.slice(2, 3)))
+        return true;
+    if (!isSeparator(path.slice(0, 1)) || !isSeparator(path.slice(1, 2)))
+        return false;
+    const rest = path.slice(2, path.length);
+    const backslash = rest.indexOf("\\");
+    const slash = rest.indexOf("/");
+    const first = backslash < 0 ? slash : slash < 0 ? backslash : backslash < slash ? backslash : slash;
+    if (first < 1)
+        return false;
+    const share = rest.slice(first + 1, first + 2);
+    return share !== "" && !isSeparator(share);
+}
+/** Whether a POSIX folder is absolute: it starts with `/`. */
+function rooted(folder) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given folder.
+    //@ ensures \result <==> folder.slice(0, 1) === "/"
+    return folder.slice(0, 1) === "/";
+}
+/** The folders of `folders` that name their drive or share, in their order. */
+//@ pure
+function keptQualified(folders) {
+    return folders.filter(qualified);
+}
+/** The folders of `folders` that start with `/`, in their order. */
+//@ pure
+function keptRooted(folders) {
+    return folders.filter(rooted);
+}
+/** The folders of a Windows PATH a program may come from: those that name their drive or share, in PATH's order. */
+function windowsAbsoluteFolders(path) {
+    // The PATH rule takes a folder from PATH only when it is absolute by the platform's rule, keeps PATH's order, and keeps a quoted semicolon inside its folder
+    //@ ensures \result === keptQualified(readWindowsFrom(path, 0, false, "", []))
+    // Note: each folder it gives names its drive or share, the condition the folders have to meet.
+    //@ ensures forall(k: nat, k < \result.length ==> qualified(\result[k]))
+    return windowsPathFolders(path).filter(qualified);
+}
+/** The folders of a POSIX PATH a program may come from: those that start with `/`, in PATH's order. */
+function posixAbsoluteFolders(path) {
+    // Note: the POSIX side of the PATH rule.
+    //@ ensures \result === keptRooted(readPosixFrom(path, 0, "", []))
+    //@ ensures forall(k: nat, k < \result.length ==> rooted(\result[k]))
+    return posixPathFolders(path).filter(rooted);
+}
+/** Whether `folder` reads back as itself from a Windows PATH: it has something, no double quote, and no trim space at either end. */
+function plainFolder(folder) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given folder.
+    //@ ensures \result <==> (folder.length > 0 && folder.indexOf("\"") < 0 && !isTrimSpace(folder.slice(0, 1)) && !isTrimSpace(folder.slice(folder.length - 1, folder.length)))
+    return folder.length > 0 && folder.indexOf("\"") < 0 && !isTrimSpace(folder.slice(0, 1)) && !isTrimSpace(folder.slice(folder.length - 1, folder.length));
+}
+/** `folder` as a Windows PATH writes it: in double quotes when it holds `;`, as it is otherwise. */
+function quotedFolder(folder) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given folder.
+    //@ ensures \result === (folder.indexOf(";") >= 0 ? "\"" + folder + "\"" : folder)
+    return folder.indexOf(";") >= 0 ? "\"" + folder + "\"" : folder;
+}
+/** The text the Windows writer gives for `folders`: each folder as quotedFolder writes it, joined by `;`. */
+//@ pure
+function windowsText(folders) {
+    //@ decreases folders.length
+    if (folders.length === 0)
+        return "";
+    if (folders.length === 1)
+        return quotedFolder(folders[0]);
+    return quotedFolder(folders[0]) + ";" + windowsText(folders.slice(1));
+}
+/**
+ * The text of a Windows PATH that holds exactly `folders`, in their order: each folder that holds `;` in double quotes,
+ * and the folders joined by `;`. childEnv and programEnvironment in program-launch.ts write a child's PATH with it.
+ */
+function windowsPathText(folders) {
+    // The PATH writer encodes folders as a Windows PATH that reads back as exactly those folders, in their order, when each folder is plain
+    //@ ensures forall(k: nat, k < folders.length ==> plainFolder(folders[k])) ==> readWindowsFrom(\result, 0, false, "", []) === folders
+    // Note: the encoding itself, so a caller can tell the text it gets.
+    //@ ensures \result === windowsText(folders)
+    return folders.map(folder => (folder.indexOf(";") >= 0 ? "\"" + folder + "\"" : folder)).join(";");
+}
+/** The text the POSIX writer gives for `folders`: the folders joined by `:`. */
+//@ pure
+function posixText(folders) {
+    //@ decreases folders.length
+    if (folders.length === 0)
+        return "";
+    if (folders.length === 1)
+        return folders[0];
+    return folders[0] + ":" + posixText(folders.slice(1));
+}
+/**
+ * The text of a POSIX PATH that holds exactly `folders`, in their order, joined by `:`. programEnvironment in
+ * program-launch.ts writes a child's PATH with it. An empty list encodes to `""`: a caller with no admissible folder
+ * left refuses to look a program up on PATH at all, since an empty PATH, or none, still lets a bare name be found.
+ */
+function posixPathText(folders) {
+    // Note: the POSIX side of the PATH writer: every folder, and nothing else, read back in order.
+    //@ ensures folders.length > 0 && forall(k: nat, k < folders.length ==> rooted(folders[k]) && folders[k].indexOf(":") < 0) ==> readPosixFrom(\result, 0, "", []) === folders
+    // Note: the encoding itself, so a caller can tell the text it gets.
+    //@ ensures \result === posixText(folders)
+    return folders.join(":");
+}
+// The spot functions: exact answers, each proved from the contracts above alone, and each run by path-folders.test.ts.
+// They sit here, beside the readers their contracts name: lsc 0.6.6 writes an imported function's contract into a test
+// module with those readers unqualified and without their module, so a spot in path-folders.test.ts can't build.
+// pdd_spot: Windows PATH's folders come out in PATH's order.
+//@ ensures \result === ["C:\\a", "D:\\b"]
+function spotWindowsOrder() {
+    return windowsAbsoluteFolders("C:\\a;D:\\b");
+}
+// pdd_spot: a semicolon inside double quotes stays inside its folder, and the quotes are no part of it.
+//@ ensures \result === ["D:\\x;y", "C:\\z"]
+function spotQuotedSemicolon() {
+    return windowsAbsoluteFolders("\"D:\\x;y\";C:\\z");
+}
+// pdd_spot: an empty or relative entry is never taken: ., tools, \tools, C:tools and empty ones.
+//@ ensures \result.length === 0
+function spotRelativeDropped() {
+    return windowsAbsoluteFolders(".;tools;\\tools;C:tools;;");
+}
+// pdd_spot: a server and share folder is taken.
+//@ ensures \result === ["\\\\server\\share\\bin"]
+function spotShareKept() {
+    return windowsAbsoluteFolders("\\\\server\\share\\bin");
+}
+// pdd_spot: a folder is read without the spaces around it.
+//@ ensures \result === ["C:\\a"]
+function spotFolderTrimmed() {
+    return windowsPathFolders(" C:\\a ;");
+}
+// pdd_spot: the trim takes tabs, spaces and line ends off both ends and nothing else.
+//@ ensures \result === "a b"
+function spotTrimmed() {
+    return trimmed("\t a b \n");
+}
+// pdd_spot: a drive with a forward slash is qualified.
+//@ ensures \result === true
+function spotDriveSlash() {
+    return qualified("C:/x");
+}
+// pdd_spot: a drive with no separator after it names a folder relative to that drive's current one.
+//@ ensures \result === false
+function spotDriveRelative() {
+    return qualified("C:x");
+}
+// pdd_spot: a server with no share isn't qualified.
+//@ ensures \result === false
+function spotServerOnly() {
+    return qualified("\\\\server");
+}
+// pdd_spot: a server whose share is empty isn't qualified.
+//@ ensures \result === false
+function spotShareEmpty() {
+    return qualified("//server//x");
+}
+// pdd_spot: POSIX PATH keeps only folders that start with /, in order, and doesn't trim them.
+//@ ensures \result === ["/usr/bin", "/opt/a b "]
+function spotPosixFolders() {
+    return posixAbsoluteFolders("/usr/bin::.:rel:/opt/a b ");
+}
+// pdd_spot: a POSIX PATH that ends in : has an empty folder last.
+//@ ensures \result === ["a", ""]
+function spotPosixTrailingColon() {
+    return posixPathFolders("a:");
+}
+// pdd_spot: the Windows writer quotes a folder with a semicolon and leaves the others as they are.
+//@ ensures \result === "C:\\a;\"D:\\x;y\""
+function spotWindowsText() {
+    return windowsPathText(["C:\\a", "D:\\x;y"]);
+}
+// pdd_spot: what the Windows writer writes reads back as the same folders.
+//@ ensures \result === ["C:\\a", "D:\\x;y"]
+function spotWindowsRoundTrip() {
+    return windowsAbsoluteFolders(windowsPathText(["C:\\a", "D:\\x;y"]));
+}
+// pdd_spot: the POSIX writer joins the folders with :.
+//@ ensures \result === "/a:/b"
+function spotPosixText() {
+    return posixPathText(["/a", "/b"]);
+}
+// pdd_spot: what the POSIX writer writes reads back, unfiltered, as the same folders and nothing else.
+//@ ensures \result === ["/a", "/b c"]
+function spotPosixRoundTrip() {
+    return posixPathFolders(posixPathText(["/a", "/b c"]));
+}
+// pdd_spot: one folder, so a PATH with no : at all, reads back as that folder.
+//@ ensures \result === ["/a"]
+function spotPosixOneFolder() {
+    return posixPathFolders(posixPathText(["/a"]));
+}
+// pdd_spot: no folders encode to an empty text; a caller with no admissible folder refuses PATH lookup instead.
+//@ ensures \result === ""
+function spotPosixEmpty() {
+    return posixPathText([]);
+}
+return { isTrimSpace, firstKept, lastKept, trimSpec, trimmed, keptFolder, readWindowsFrom, windowsPathFolders, readPosixFrom, posixPathFolders, isSeparator, isDriveLetter, qualified, rooted, keptQualified, keptRooted, windowsAbsoluteFolders, posixAbsoluteFolders, plainFolder, quotedFolder, windowsText, windowsPathText, posixText, posixPathText, spotWindowsOrder, spotQuotedSemicolon, spotRelativeDropped, spotShareKept, spotFolderTrimmed, spotTrimmed, spotDriveSlash, spotDriveRelative, spotServerOnly, spotShareEmpty, spotPosixFolders, spotPosixTrailingColon, spotWindowsText, spotWindowsRoundTrip, spotPosixText, spotPosixRoundTrip, spotPosixOneFolder, spotPosixEmpty };
+})();
+
+// backends/path-program.ts
+const module_backends_path_program = (() => {
+const { posixAbsoluteFolders, qualified, windowsAbsoluteFolders, windowsPathFolders } = module_backends_path_folders;
+/**
+ * The folders of `env`'s PATH that a program may come from, in their order: on Windows those that name their drive or
+ * share (see `qualified`; `\folder` names neither), with PATH's name in any case, elsewhere those that start with `/`.
+ * Never a relative or empty entry, which names a folder the command runs in.
+ */
+function absolutePathFolders(env = process.env, platform = process.platform) {
+    if (platform !== "win32")
+        return posixAbsoluteFolders(env.PATH ?? "");
+    const key = Object.keys(env).find(name => name.toUpperCase() === "PATH");
+    return windowsAbsoluteFolders(key === undefined ? "" : env[key] ?? "");
+}
+/**
+ * Where the program `name` is in `env`'s PATH, as a command run anywhere finds it, reading only `absolutePathFolders`,
+ * so a folder the command runs in can't put a program of its own in its place: the first executable file `name`, or
+ * `name.exe` on Windows. Undefined when there is none. Run it by the path this gives, never by its name: Windows looks
+ * in the current folder first for a name.
+ */
+function programOnPath(name, env = process.env, platform = process.platform) {
+    const paths = platform === "win32" ? win32 : posix;
+    const file = platform === "win32" ? `${name}.exe` : name;
+    for (const folder of absolutePathFolders(env, platform)) {
+        const path = paths.join(folder, file);
+        try {
+            if (!statSync(path).isFile())
+                continue;
+            if (platform !== "win32")
+                accessSync(path, constants.X_OK);
+            return path;
+        }
+        catch {
+            continue;
+        }
+    }
+    return undefined;
+}
+/**
+ * Shell lines that keep only PATH's absolute folders, in their order, and export it, so every program the lines after
+ * them name, such as `git` or `lsc`, comes from one of those folders, never from a relative or empty entry that names a
+ * folder the command runs in. They use only the shell's own commands while PATH changes. With no absolute folder they
+ * stop: an empty PATH would search the current folder. Git for Windows' shell writes PATH with `/` folders too.
+ */
+const absolutePathLines = [
+    'path_left="${PATH:-}:"',
+    "path_kept=",
+    'while [ -n "$path_left" ]; do',
+    '  path_folder="${path_left%%:*}"',
+    '  path_left="${path_left#*:}"',
+    '  case "$path_folder" in /*) path_kept="${path_kept:+$path_kept:}$path_folder" ;; esac',
+    "done",
+    `[ -n "$path_kept" ] || { printf '%s\\n' "PATH names no absolute folder, so no program can be found outside the folder this runs in: nothing ran" >&2; exit 1; }`,
+    'PATH="$path_kept"',
+    "export PATH",
+    "unset path_left path_kept path_folder",
+];
+return { qualified, windowsPathFolders, absolutePathFolders, programOnPath, absolutePathLines };
+})();
+
+// program-launch.ts
+const module_program_launch = (() => {
+const { posixPathText, windowsPathText } = module_backends_path_folders;
+const { absolutePathFolders, programOnPath, qualified } = module_backends_path_program;
+/** Why a launch started nothing, when {@link resolveProgram} or {@link commandProgram} found no program for `program`. */
+const notOnPath = (program) => `${program} isn't in any absolute folder of PATH, so it wasn't started`;
+/**
+ * `env` for a program pdd-kit starts. On Windows it sets NoDefaultCurrentDirectoryInExePath, which Microsoft documents
+ * for this: a program that looks up another by its bare name, as cmd.exe does for each command of a .cmd or .bat file
+ * (`node` in npm's shims), then searches PATH only, never first the folder it runs in, which can hold a program of the
+ * same name. pdd-kit's plugin launchers and installer set it for the same reason. Its PATH keeps only the folders that
+ * name their drive or share (`absolutePathFolders`), as `resolveProgram` reads it: the variable keeps the search out
+ * of the folder only where PATH doesn't name it, and a relative entry names a folder wherever the program runs.
+ * `windowsPathText` writes them, so the child's PATH reads back as exactly those folders. Each of the two is kept once:
+ * of PATH's spellings, the one Node hands a child on Windows, the first in sort order. A PATH with no such folder, or
+ * none at all, becomes Windows' own folder (`windowsFolder`): an empty or missing PATH names the folder a shell such as
+ * Git for Windows' sh runs in, and Node hands a child with none the parent's own.
+ */
+function childEnv(env = process.env, platform = process.platform) {
+    if (platform !== "win32")
+        return env;
+    const path = Object.keys(env).filter(name => name.toUpperCase() === "PATH").sort()[0] ?? "Path";
+    const others = Object.entries(env).filter(([name]) => !["PATH", "NODEFAULTCURRENTDIRECTORYINEXEPATH"].includes(name.toUpperCase()));
+    const folders = absolutePathFolders({ [path]: env[path] }, platform);
+    return { ...Object.fromEntries(others), [path]: folders.length ? windowsPathText(folders) : windowsFolder(env), NoDefaultCurrentDirectoryInExePath: "1" };
+}
+/**
+ * Windows' own programs' folder: `System32` in SystemRoot when that names its drive or share and holds no `;` or `"`,
+ * which PATH would read as more than one folder, else in `C:\Windows`.
+ */
+function windowsFolder(env) {
+    const name = Object.keys(env).filter(key => key.toUpperCase() === "SYSTEMROOT").sort()[0];
+    const root = name === undefined ? undefined : env[name];
+    return win32.join(root !== undefined && qualified(root) && !/[;"]/.test(root) ? root : "C:\\Windows", "System32");
+}
+/**
+ * Sets {@link childEnv}'s variable in `env`, pdd-kit's own environment unless another is given. Node's own search for a
+ * program pdd-kit starts by a bare name reads it from there, so on Windows that search then skips the folder pdd-kit
+ * runs in too, and so does every program that inherits the environment. The `pdd-kit` command sets it first.
+ */
+function searchPathOnly(env = process.env, platform = process.platform) {
+    if (platform !== "win32")
+        return;
+    for (const name of Object.keys(env))
+        if (name.toUpperCase() === "NODEFAULTCURRENTDIRECTORYINEXEPATH")
+            delete env[name];
+    env.NoDefaultCurrentDirectoryInExePath = "1";
+}
+const absolute = (path, platform) => platform === "win32" ? qualified(path) : path.startsWith("/");
+/**
+ * The program `command` names: itself when it is an absolute path on `platform`, else the program of that name where
+ * PATH's absolute folders in `env` have it (see programOnPath), with or without `.exe` on Windows. Undefined when they
+ * have none, and for a relative path, such as `./git` or `bin/git`, which names a file in the folder a command runs in.
+ */
+function resolveProgram(command, env = process.env, platform = process.platform) {
+    if (absolute(command, platform))
+        return command;
+    if (command === "" || /[\\/]/.test(command) || (platform === "win32" && command.includes(":")))
+        return undefined;
+    const path = pathName(env, platform);
+    const name = platform === "win32" ? command.replace(/\.exe$/i, "") : command;
+    return programOnPath(name, path === undefined ? {} : { [path]: env[path] }, platform);
+}
+/**
+ * The one of `env`'s spellings of PATH a program started with it gets, and the one a program is looked up in: on
+ * Windows, where PATH's name has any case, the first in sort order, as Node hands it on.
+ */
+function pathName(env, platform) {
+    return Object.keys(env).filter(name => platform === "win32" ? name.toUpperCase() === "PATH" : name === "PATH").sort()[0];
+}
+/**
+ * The program a command's first word names, as a command run in `cwd` starts it: an absolute path as it is; a relative
+ * path such as `./gradlew` after `cwd`, as written, which the command's caller named, so the file system reads it as
+ * it would from `cwd`; and a bare name from PATH's absolute folders in `env` ({@link resolveProgram}), never from
+ * `cwd`. Undefined when those folders hold none, for a Windows
+ * path that names a drive but no folder on it (`C:tools\x.exe`), which Windows reads from that drive's own current
+ * folder rather than `cwd`, and when the path from `cwd` still names no drive.
+ */
+function commandProgram(command, cwd, env = process.env, platform = process.platform) {
+    if (absolute(command, platform) || !(platform === "win32" ? /[\\/:]/.test(command) : command.includes("/")))
+        return resolveProgram(command, env, platform);
+    if (platform === "win32" && /^[A-Za-z]:(?![\\/])/.test(command))
+        return undefined;
+    const path = platform === "win32" ? win32.resolve(cwd, command) : followed(cwd, command);
+    return absolute(path, platform) ? path : undefined;
+}
+/**
+ * `command` after `cwd`, joined as written, never normalized: the file system reads the whole path when the program
+ * starts, so a `..` after a link goes up from where the link led, as it would from `cwd`, and a trailing `/` still
+ * names a folder.
+ */
+function followed(cwd, command) {
+    return `${posix.isAbsolute(cwd) ? cwd : `${process.cwd()}/${cwd}`}/${command}`;
+}
+/** `path` as a program to start: a tool pdd-kit installed, or a file it placed. Refused unless it is absolute on `platform`. */
+function programAt(path, platform = process.platform) {
+    if (!absolute(path, platform))
+        throw new TypeError(`pdd-kit starts a program only by an absolute path, not ${JSON.stringify(path)}`);
+    return path;
+}
+/** The Node that runs pdd-kit. */
+const thisNode = programAt(process.execPath);
+/**
+ * Whether the variable `name` is state bash reads when it starts, whatever it was started to run: BASH_ENV, a file it
+ * runs first; SHELLOPTS and BASHOPTS, options it turns on; and an exported function (`BASH_FUNC_git%%`, or
+ * `BASH_FUNC_git()` from older bash), which runs in place of the program of that name. bash started as sh reads the
+ * functions too.
+ */
+const shellState = (name) => name === "BASH_ENV" || name === "SHELLOPTS" || name === "BASHOPTS" || /^BASH_FUNC_.+(%%|\(\))$/.test(name);
+/**
+ * The environment a program pdd-kit starts gets: PATH keeps only its absolute folders, in their order, as the shell
+ * lines pdd-kit writes do (absolutePathLines), so a program the started one looks up by its bare name can't come from
+ * the folder it runs in either. `windowsPathText` or `posixPathText` writes them, so PATH reads back as exactly those
+ * folders; with none, PATH is left out and the system's own default applies. Of PATH's spellings on Windows, the one
+ * {@link pathName} picks is read and kept, the one a program is looked up in. A shell's startup state
+ * ({@link shellState}) is left out, so a shell it starts runs what it is given and nothing else. On Windows it also gets
+ * {@link childEnv}'s variable, which keeps cmd.exe's lookups out of the current folder.
+ */
+function programEnvironment(env = process.env, platform = process.platform) {
+    const spelled = (name) => platform === "win32" ? name.toUpperCase() : name;
+    const kept = Object.fromEntries(Object.entries(env).filter(([name]) => spelled(name) !== "PATH" && !shellState(spelled(name))));
+    const path = pathName(env, platform);
+    if (path === undefined)
+        return childEnv(kept, platform);
+    const folders = absolutePathFolders({ [path]: env[path] }, platform);
+    if (folders.length > 0) {
+        kept[path] = platform === "win32" ? windowsPathText(folders) : posixPathText(folders);
+    }
+    return childEnv(kept, platform);
+}
+/** Windows' command interpreter by an absolute path: ComSpec when it names one, else cmd.exe in SystemRoot's System32. */
+function commandInterpreter(env) {
+    const named = (wanted) => Object.entries(env).find(([name]) => name.toUpperCase() === wanted)?.[1];
+    const comSpec = named("COMSPEC");
+    if (comSpec !== undefined && qualified(comSpec))
+        return comSpec;
+    const root = named("SYSTEMROOT");
+    return win32.join(root !== undefined && qualified(root) ? root : "C:\\Windows", "System32", "cmd.exe");
+}
+/**
+ * How `program` starts with `args` on `platform`: as itself, except for a .cmd or .bat file on Windows, which only
+ * cmd.exe runs. cmd reads its own command line, so it gets one as is: `/d /v:off /s /c` and the whole command in quotes.
+ * A word of letters, digits and `_ . - + @ # $ ~ : / \` alone goes as it is, since the batch file sees a word's quotes
+ * too, as in `%1`; any other word, an empty one or one with a space, `,`, `;`, `=`, `(` or `)` among others, is in
+ * quotes of its own, where neither cmd nor the batch file's own arguments split it. A word cmd could read as more than
+ * a word is refused rather than escaped: one with a
+ * quote, `%`, `!`, `^`, `&`, `|`, `<`, `>` or a line break, or a trailing backslash, which a program reading its
+ * arguments the C runtime's way takes as escaping the closing quote. bash starts only with --norc and --noprofile as its
+ * first two arguments, where no option before them can take one as its value: Debian's and Ubuntu's bash runs ~/.bashrc
+ * first when it isn't interactive but its stdin is a socket, as Node's default stdio is, or SSH_CLIENT is set. On
+ * Windows a name is read as Windows reads it, without trailing dots and spaces.
+ */
+function invocation(program, args, env = process.env, platform = process.platform) {
+    if (!absolute(program, platform))
+        throw new TypeError(`pdd-kit starts a program only by an absolute path, not ${JSON.stringify(program)}`);
+    const name = platform === "win32" ? win32.basename(program).toLowerCase().replace(/[. ]+$/, "") : posix.basename(program);
+    if ((platform === "win32" ? name.replace(/\.(exe|com)$/, "") : name) === "bash" && !(args.slice(0, 2).includes("--norc") && args.slice(0, 2).includes("--noprofile"))) {
+        throw new TypeError("bash starts only with --norc and --noprofile as its first two arguments: without them a bash started with a socket for stdin, or in an SSH session, runs the person's ~/.bashrc first");
+    }
+    if (platform !== "win32" || !/\.(cmd|bat)$/.test(name))
+        return { file: program, args: [...args], verbatim: false };
+    const words = [program, ...args];
+    const unsafe = words.find(word => /["%!^&|<>\r\n]|\\$/.test(word));
+    if (unsafe !== undefined) {
+        throw new TypeError(`cmd.exe could read ${JSON.stringify(unsafe)} as more than one word, so ${win32.basename(program)} wasn't started: a word handed to a .cmd or .bat file has no quote, %, !, ^, &, |, <, >, line break or trailing backslash`);
+    }
+    const word = (text) => /^[\w.\-+@#$~:/\\]+$/.test(text) ? text : `"${text}"`;
+    return { file: commandInterpreter(env), args: ["/d", "/v:off", "/s", "/c", `"${words.map(word).join(" ")}"`], verbatim: true };
+}
+/**
+ * The options a start runs with: the caller's, with the environment {@link programEnvironment} gives, no shell, and
+ * Windows' quoting as {@link invocation} decided it. A shell, a different argv[0] or a caller's own quoting is refused,
+ * since each would change what was checked: a program reads its name from argv[0], as bash does to act as sh.
+ */
+function prepared(program, args, options) {
+    if (options.shell)
+        throw new TypeError("pdd-kit never starts a program through a shell: start the shell itself as the program");
+    if (options.argv0 !== undefined)
+        throw new TypeError("pdd-kit starts a program under its own name: argv0 isn't taken");
+    if (options.windowsVerbatimArguments !== undefined)
+        throw new TypeError("the door decides how Windows hands a program its arguments: windowsVerbatimArguments isn't taken");
+    const env = programEnvironment(options.env ?? process.env, process.platform);
+    const started = invocation(program, args, env);
+    return { file: started.file, args: started.args, options: { ...options, env, shell: false, windowsVerbatimArguments: started.verbatim } };
+}
+function spawnProgram(program, args, options = {}) {
+    const started = prepared(program, args, options);
+    return spawn(started.file, started.args, started.options);
+}
+function spawnProgramSync(program, args, options = {}) {
+    const started = prepared(program, args, options);
+    return spawnSync(started.file, started.args, started.options);
+}
+/** child_process.execFile of `program`, started as {@link spawnProgram} starts it, with its output as text. */
+function execProgram(program, args, options, callback) {
+    const started = prepared(program, args, options);
+    return execFile(started.file, started.args, { ...started.options, encoding: "utf8" }, callback);
+}
+function execProgramSync(program, args, options = {}) {
+    const started = prepared(program, args, options);
+    return execFileSync(started.file, started.args, started.options);
+}
+return { notOnPath, childEnv, searchPathOnly, resolveProgram, commandProgram, programAt, thisNode, programEnvironment, invocation, spawnProgram, spawnProgramSync, execProgram, execProgramSync };
+})();
+
+// leaves-folder.ts
+const module_leaves_folder = (() => {
+const { insideFolder } = module_mcp_protocol_rules;
+/**
+ * Whether `relativePath`, what `path.relative(folder, path)` gives, leads out of `folder`: it is absolute, as for a path
+ * on another drive, or its first segment, up to the first `/` or `\`, is `..` itself. A name that merely starts with
+ * two dots, such as `..cache`, stays inside. It is the roots rule `pdd-kit mcp` proves, `insideFolder`, negated.
+ */
+const leavesFolder = (relativePath) => !insideFolder(relativePath, isAbsolute(relativePath));
+/**
+ * `path`'s path relative to `folder`, both followed through every link, or undefined when it leads out of `folder`, as
+ * through a link inside `folder` that leads outside, or when either can't be resolved.
+ */
+async function realPathWithin(folder, path) {
+    const [realFolder, real] = await Promise.all([realpath(folder).catch(() => undefined), realpath(path).catch(() => undefined)]);
+    if (realFolder === undefined || real === undefined)
+        return undefined;
+    const within = relative(realFolder, real);
+    return leavesFolder(within) ? undefined : within;
+}
+return { leavesFolder, realPathWithin };
+})();
+
+// backends/tools-home.ts
+const module_backends_tools_home = (() => {
+/**
+ * Where pdd-kit keeps the backends' tools it installs, one folder per tool and version, shared by every project and run
+ * on the machine: PDD_KIT_TOOLS_HOME, else ~/.pdd-kit/tools. It imports only Node's own modules, since the committed
+ * trust gate finds the pinned lsc there too.
+ */
+const toolsHome = (env = process.env) => env.PDD_KIT_TOOLS_HOME?.trim() || join(homedir(), ".pdd-kit", "tools");
+return { toolsHome };
+})();
+
+// backends/lemmascript/pins.ts
+const module_backends_lemmascript_pins = (() => {
+// The pins of LemmaScript's tools. It imports nothing, since the committed trust gate reads the lemmascript pin too.
+/** The `lemmascript` npm release the backend is pinned to, and the commits of LemmaScript's tag and of Velvet's `lemma2` branch it needs beside it. */
+const lscPin = {
+    version: "0.6.19",
+    tag: "v0.6.19",
+    commit: "b360450d23a5b82be14dd40a7e6d861cc537b5b0",
+    velvetCommit: "22ed7829f4a90e786eed9b193d29fe46e61fe949",
+    mathlib: "5ed2965256430c3649e86755f9576b54eca72435",
+    lean: "leanprover/lean4:v4.34.0",
+};
+/** The ts-morph the pinned lsc carries in its package, whose TypeScript compiler the soundness checks read the unit with. */
+const lscTsMorph = "25.0.1";
+return { lscPin, lscTsMorph };
+})();
+
+// backends/lemmascript/lsc-package.ts
+const module_backends_lemmascript_lsc_package = (() => {
+/**
+ * The lemmascript package pdd-kit installs for itself at the pin, read from the folder it installs it in, never from
+ * PATH: the `lsc` every run of it starts, and the compiled pipeline and ts-morph the soundness checks and the trust gate
+ * read the unit with, so what they read is what lsc ran. It imports only Node's own modules and pdd-kit modules that do,
+ * since the committed trust gate carries it.
+ */
+const { leavesFolder } = module_leaves_folder;
+const { realPathAsStored } = module_workflows_lib_repository_paths;
+const { toolsHome } = module_backends_tools_home;
+const { lscPin } = module_backends_lemmascript_pins;
+/** The folder pdd-kit installs the pinned lemmascript package in, as it lays out each tool: `lemmascript/<version>` in its tools folder. */
+const lscHome = (env = process.env) => join(toolsHome(env), "lemmascript", lscPin.version);
+/** Why lemmascript `version` in `folder` can't be run, as `lscPackage` and `lscPackageScript` both say it. */
+const lscMissing = (version, folder, why) => `lemmascript ${version} isn't installed as PDD Kit installs it in ${folder}: ${why}. Install it there with the command PDD Kit's LemmaScript knowledge prints`;
+/** Whether `path` is below `folder`, both real paths, by the folder rule (`leavesFolder`): never the folder itself. */
+function inside(folder, path) {
+    const rel = relative(folder, path);
+    return rel !== "" && !leavesFolder(rel);
+}
+/**
+ * The lemmascript package at `version` that pdd-kit installed in `given`, spelled as Node.js resolves it: its `lsc` entry (`entry`), the folder of its
+ * compiled pipeline (`dist`), and the ts-morph file its entry loads (`morph`). Links are followed, and each must stay
+ * where it belongs: the package inside `folder`, its entry a file inside the package, ts-morph inside `folder`, where npm
+ * installs the package's own dependencies. Anything else throws, saying what is wrong where; a folder that is there but
+ * isn't the pinned package is never passed over for another lsc.
+ */
+function lscPackage(version, given) {
+    // The folder as Node.js spells it, absolute and with no `.` or `..` left, before any link in it is followed: the
+    // folder the install lines make, which they spell the same way.
+    const folder = resolve(given);
+    const stop = (why) => {
+        throw new Error(lscMissing(version, folder, why));
+    };
+    const real = (path, what) => {
+        try {
+            return realPathAsStored(path);
+        }
+        catch {
+            return stop(`${what} isn't there`);
+        }
+    };
+    const home = real(folder, "the folder");
+    const pkg = real(join(home, "node_modules", "lemmascript"), "node_modules/lemmascript");
+    if (!inside(home, pkg))
+        stop(`node_modules/lemmascript leads to ${pkg}, outside the folder`);
+    let manifest;
+    try {
+        manifest = JSON.parse(readFileSync(join(pkg, "package.json"), "utf8"));
+    }
+    catch {
+        stop("node_modules/lemmascript has no package.json it can read");
+    }
+    if (manifest?.name !== "lemmascript")
+        stop(`node_modules/lemmascript's package.json names ${JSON.stringify(manifest?.name)}, not lemmascript`);
+    if (manifest?.version !== version)
+        stop(`node_modules/lemmascript is version ${String(manifest?.version)}`);
+    const bins = manifest?.bin;
+    const bin = typeof bins === "string" ? bins : typeof bins === "object" && bins !== null ? bins.lsc : undefined;
+    if (typeof bin !== "string")
+        return stop("its package.json names no lsc command");
+    const entry = real(resolve(pkg, bin), `its lsc command, ${bin},`);
+    if (!inside(pkg, entry) || !statSync(entry).isFile())
+        stop(`its lsc command, ${bin}, isn't a file inside the package`);
+    let morph = "";
+    try {
+        morph = realPathAsStored(createRequire(entry).resolve("ts-morph"));
+    }
+    catch {
+        stop("lsc's ts-morph can't be found from it");
+    }
+    if (!inside(home, morph))
+        stop(`lsc would load ts-morph from ${morph}, outside the folder`);
+    return { entry, dist: dirname(entry), morph };
+}
+/**
+ * `lscHome` as a JavaScript expression for `node -e`, for the shell lines of the commands pdd-kit prints: the folder from
+ * PDD_KIT_TOOLS_HOME, trimmed, else ~/.pdd-kit/tools, as tools-home.ts reads it, resolved as Node.js does. A test holds
+ * it to `lscHome`.
+ */
+const lscHomeSource = `require("node:path").resolve((process.env.PDD_KIT_TOOLS_HOME ?? "").trim() || require("node:path").join(require("node:os").homedir(), ".pdd-kit", "tools"), "lemmascript", ${JSON.stringify(lscPin.version)})`;
+/**
+ * `lscPackage` as a script for `node -e <script>`, on the pinned version in `lscHome`'s folder (`lscHomeSource`), for the shell lines of the commands pdd-kit prints,
+ * which run without pdd-kit: it makes the same checks, prints the entry on success, and on failure prints the same
+ * message to standard error and exits 1. A test holds the two to the same verdicts and words.
+ */
+const lscPackageScript = [
+    'const { readFileSync, realpathSync, statSync } = require("node:fs");',
+    'const { createRequire } = require("node:module");',
+    'const { isAbsolute, join, relative, resolve } = require("node:path");',
+    `const version = ${JSON.stringify(lscPin.version)};`,
+    `const folder = ${lscHomeSource};`,
+    // No backtick, so the script prints whole inside the backticks of the commands knowledge shows.
+    'const stop = why => { process.stderr.write("lemmascript " + version + " isn\'t installed as PDD Kit installs it in " + folder + ": " + why + ". Install it there with the command PDD Kit\'s LemmaScript knowledge prints\\n"); process.exit(1); };',
+    'const inside = (outer, path) => { const rel = relative(outer, path); const start = rel.slice(0, 3); return rel !== "" && !isAbsolute(rel) && rel !== ".." && start !== "../" && start !== "..\\\\"; };',
+    'const stored = path => { try { return realpathSync.native(path); } catch { return realpathSync(path); } };',
+    'const real = (path, what) => { try { return stored(path); } catch { return stop(what + " isn\'t there"); } };',
+    'const home = real(folder, "the folder");',
+    'const pkg = real(join(home, "node_modules", "lemmascript"), "node_modules/lemmascript");',
+    'if (!inside(home, pkg)) stop("node_modules/lemmascript leads to " + pkg + ", outside the folder");',
+    'let manifest; try { manifest = JSON.parse(readFileSync(join(pkg, "package.json"), "utf8")); } catch { stop("node_modules/lemmascript has no package.json it can read"); }',
+    'if (manifest?.name !== "lemmascript") stop("node_modules/lemmascript\'s package.json names " + JSON.stringify(manifest?.name) + ", not lemmascript");',
+    'if (manifest?.version !== version) stop("node_modules/lemmascript is version " + String(manifest?.version));',
+    'const bins = manifest?.bin;',
+    'const bin = typeof bins === "string" ? bins : typeof bins === "object" && bins !== null ? bins.lsc : undefined;',
+    'if (typeof bin !== "string") stop("its package.json names no lsc command");',
+    'const entry = real(resolve(pkg, bin), "its lsc command, " + bin + ",");',
+    'if (!inside(pkg, entry) || !statSync(entry).isFile()) stop("its lsc command, " + bin + ", isn\'t a file inside the package");',
+    'let morph = ""; try { morph = stored(createRequire(entry).resolve("ts-morph")); } catch { stop("lsc\'s ts-morph can\'t be found from it"); }',
+    'if (!inside(home, morph)) stop("lsc would load ts-morph from " + morph + ", outside the folder");',
+    "process.stdout.write(entry);",
+].join("\n");
+return { lscHome, lscPackage, lscHomeSource, lscPackageScript };
+})();
+
+// backends/lemmascript/trust.ts
+const module_backends_lemmascript_trust = (() => {
+/**
+ * LemmaScript's trust gate, which the prove command runs through `pdd-kit tool lemmascript trust` and CI through the
+ * committed trust gate: what the proofs of a set of TypeScript files assume is what `lsc` and Lean say they assume, and
+ * each assumption carries its own `// TRUSTED: <why>` comment. For each file it reads `lsc extract` (the functions lsc
+ * takes into its model and the externs it assumes) and Lean's audit of its modules (PddKitAudit.lean, which replays
+ * every constant through the kernel), after `lake build` of them in their Lake package, and fails on
+ *
+ * - a build that fails or reports a declaration that uses sorry: the audit reads each module's .olean as the last build
+ *   left it, never its source, so a proof edited since would be audited as it was;
+ * - a function lsc extracts with no theorem `<f>.spec` whose statement Lean's kernel finds definitionally equal to the
+ *   generated def `<f>.spec_triple`, the theorem `prove_correct <f>` proves;
+ * - a `//@ skip` (lsc leaves the statement or function out of the model), except on a whole function of a `*.test.ts`
+ *   file marked `// pdd_refute: <name>`, a refuted SPOT, which no file outside the tests may import;
+ * - a refuted SPOT that Lean proves, or doesn't reach, with its `//@ skip` off (see `refuteCheck`);
+ * - a `//@ verify` that leaves a function out (lsc then extracts only the functions that carry it);
+ * - `sorryAx`, `native_decide`'s axioms, `@[extern]` or `@[implemented_by]` on any constant of the modules, and any axiom
+ *   but Lean's three standard ones and the `<f>_spec` lsc writes for an extern;
+ * - an extern lsc assumes (an `opaque <f>` and its `axiom <f>_spec` in `.types.lean`) that isn't an `//@ extern` site
+ *   carrying a TRUSTED comment, unless it is a function imported from a file of the repository the gate also checks,
+ *   which proves it there (a function it defines: an extern there is an assumption, not a proof); and any TRUSTED
+ *   comment that sits on no `//@ extern`;
+ * - such an import whose definition gives a parameter or the result another type than the importing file's opaque (a
+ *   `//@ type` line, as `nat` for a `number`), whose axiom then holds for values the proof never covered.
+ *
+ * It imports only Node's own modules and pdd-kit modules that do, since the committed trust gate carries it.
+ */
+const { parseLeanAudit } = module_backends_lean_kit_audit_records;
+const { isAllowedAxiom, isNativeAxiom, passesGate } = module_backends_lean_kit_audit_rules;
+const { legacyRoot } = module_backends_layout;
+const { blockTop, matchTrusted, readSourceText, verdict } = module_backends_trust_kit_sites;
+const { pinnedLeanEnvironment } = module_backends_lean_kit_elan;
+const { readLeanCommands } = module_readers_lean_commands;
+const { commandProgram, notOnPath, resolveProgram, spawnProgram } = module_program_launch;
+const { realPathAsStored, shownPath } = module_workflows_lib_repository_paths;
+const { lscHome, lscPackage } = module_backends_lemmascript_lsc_package;
+const { lscPin } = module_backends_lemmascript_pins;
+/** Node's own process runner, as the committed trust gate has it. */
+const spawnRun = (argv, cwd, env) => new Promise(done => {
+    const file = commandProgram(argv[0], cwd, env ?? process.env);
+    if (file === undefined)
+        return done({ code: null, stdout: "", stderr: notOnPath(argv[0]) });
+    const child = spawnProgram(file, argv.slice(1), { cwd, env: env ?? process.env, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", chunk => { stdout += String(chunk); });
+    child.stderr.on("data", chunk => { stderr += String(chunk); });
+    child.on("error", error => done({ code: null, stdout, stderr: `${stderr}${error.message}` }));
+    child.on("close", code => done({ code, stdout, stderr }));
+});
+/** The signature of a function or an extern in lsc's report. */
+function signatureOf(entry) {
+    const params = Array.isArray(entry.params) ? entry.params.map((param, index) => ({ name: typeof param?.name === "string" ? param.name : `#${index + 1}`, ...param?.type === undefined ? {} : { type: param.type } })) : undefined;
+    const positions = Array.isArray(entry.tsParams) ? entry.tsParams.map(position => ({ kind: typeof position?.kind === "string" ? position.kind : "", binds: strings(position?.binds) ? position.binds : [] })) : undefined;
+    return { ...params === undefined ? {} : { params }, ...positions === undefined ? {} : { positions }, ...entry.returnTy === undefined ? {} : { result: entry.returnTy } };
+}
+const strings = (value) => Array.isArray(value) && value.every(entry => typeof entry === "string");
+/** `lsc extract`'s report, read for what the gate needs: each function's name and each extern's names and contract. */
+function readExtract(stdout) {
+    let value;
+    try {
+        value = JSON.parse(stdout);
+    }
+    catch {
+        return "it printed no JSON";
+    }
+    const report = value;
+    if (!Array.isArray(report?.functions) || !Array.isArray(report.externs))
+        return "its report has no functions and externs";
+    const types = new Map();
+    for (const entry of Array.isArray(report.typeDecls) ? report.typeDecls : [])
+        if (typeof entry?.name === "string")
+            types.set(entry.name, entry);
+    const functions = [];
+    const signatures = new Map();
+    const typed = new Map();
+    for (const entry of report.functions) {
+        if (typeof entry?.name !== "string")
+            return "a function in its report has no name";
+        functions.push(entry.name);
+        const own = signatureOf(entry);
+        signatures.set(entry.name, own);
+        const annotations = Array.isArray(entry.typeAnnotations) ? entry.typeAnnotations : [];
+        const names = new Set([...(own.params ?? []).map(param => param.name), "\\result"]);
+        // One per name: lsc reports a line before the function and the same line in its body each.
+        const named = new Map();
+        for (const annotation of annotations)
+            if (typeof annotation?.name === "string" && typeof annotation.type === "string" && names.has(annotation.name) && !named.has(annotation.name))
+                named.set(annotation.name, annotation.type);
+        typed.set(entry.name, [...named].map(([name, type]) => ({ name, type })));
+    }
+    const externs = [];
+    for (const entry of report.externs) {
+        if (typeof entry?.qualified !== "string" || !strings(entry.requires) || !strings(entry.ensures))
+            return "an extern in its report has no name or contract";
+        externs.push({ qualified: entry.qualified, flat: typeof entry.flat === "string" ? entry.flat : entry.qualified.replace(/\./g, "_"), requires: entry.requires, ensures: entry.ensures, signature: signatureOf(entry) });
+    }
+    return { functions, signatures, typed, externs, types };
+}
+/** The declarations compared for each exporter and importer, by name: what `typeDifference` found, kept as long as the reports are. */
+const comparedDeclarations = new WeakMap();
+const declarationsCompared = (exporter, importer) => {
+    const byImporter = comparedDeclarations.get(exporter) ?? new WeakMap();
+    comparedDeclarations.set(exporter, byImporter);
+    const declarations = byImporter.get(importer) ?? new Map();
+    byImporter.set(importer, declarations);
+    return declarations;
+};
+/**
+ * Why two Lean types lsc reports, `there` in the definition's file and `here` in the importing file's, may not be the
+ * same type, or nothing when they are: the same structure, where a `user` type names a declaration of each file's Lean
+ * (`typeDecls`) that is the same in both, field by field and recursively. A `user` type a file declares nowhere in its
+ * report can't be shown the same. The declarations' TypeScript spellings (`tsType`) aren't compared, only lsc's types.
+ *
+ * Each pair of declarations is walked once for an exporter and importer (`declarationsCompared`). One still being walked,
+ * reached again through a cycle, is taken as the same; so a pair found the same during a comparison that ends
+ * different may have rested on that, and is forgotten. A difference never rests on one, and is kept.
+ */
+function typeDifference(there, here, exporter, importer) {
+    const declarations = declarationsCompared(exporter, importer);
+    const tentative = [];
+    const walk = (there, here) => {
+        if (Array.isArray(there) || Array.isArray(here)) {
+            if (!Array.isArray(there) || !Array.isArray(here) || there.length !== here.length)
+                return "of another shape";
+            for (const [index, item] of there.entries()) {
+                const why = walk(item, here[index]);
+                if (why !== undefined)
+                    return why;
+            }
+            return undefined;
+        }
+        if (typeof there !== "object" || there === null || typeof here !== "object" || here === null)
+            return there === here ? undefined : "of another shape";
+        const a = there;
+        const b = here;
+        if (a.kind === "user" && b.kind === "user" && typeof a.name === "string" && a.name === b.name) {
+            const name = a.name;
+            if (declarations.has(name))
+                return declarations.get(name);
+            const mine = exporter.types.get(name);
+            const theirs = importer.types.get(name);
+            let why = `whose declaration of ${name} lsc's report doesn't give in both files`;
+            if (mine !== undefined && theirs !== undefined) {
+                declarations.set(name, undefined);
+                tentative.push(name);
+                why = walk(mine, theirs) === undefined ? undefined : `whose ${name} the two files' Lean declares otherwise`;
+            }
+            declarations.set(name, why);
+            return why;
+        }
+        const keys = (record) => Object.keys(record).filter(key => key !== "tsType").sort();
+        if (JSON.stringify(keys(a)) !== JSON.stringify(keys(b)))
+            return "of another shape";
+        for (const key of keys(a)) {
+            const why = walk(a[key], b[key]);
+            if (why !== undefined)
+                return why;
+        }
+        return undefined;
+    };
+    const why = walk(there, here);
+    if (why !== undefined)
+        for (const name of tentative)
+            if (declarations.get(name) === undefined)
+                declarations.delete(name);
+    return why;
+}
+/**
+ * Why the importing file's opaque `extern` may not be the definition of `name` in `exporter` that the proof there
+ * proves, or nothing when it is: each parameter or result a `//@ type` line types; and unless lsc's two reports show the
+ * same Lean type for each argument and the result, the gate grants no proof. Arguments are matched by place, since the
+ * call's signature may name them otherwise; a destructured argument binds names the call's signature doesn't have, so
+ * it can't be compared, and isn't proved. So the gate proves an import only on the evidence of both reports.
+ */
+function typedImport(extern, exporter, importer, name) {
+    const own = exporter.signatures.get(name) ?? {};
+    const typed = exporter.typed.get(name) ?? [];
+    const differs = typed.map(entry => `where //@ type gives ${entry.name === "\\result" ? "its result" : `its parameter ${entry.name}`} the type ${entry.type}`);
+    const theirs = extern.signature;
+    const arguments_ = (count) => `${count} argument${count === 1 ? "" : "s"}`;
+    const show = (type) => JSON.stringify(type);
+    if (own.positions === undefined || own.params === undefined || theirs.params === undefined)
+        differs.push("whose arguments lsc's report doesn't list for both the definition and the call, so the gate can't compare them");
+    else if (own.positions.length !== theirs.params.length)
+        differs.push(`which takes ${arguments_(own.positions.length)} there, not ${arguments_(theirs.params.length)} as here`);
+    else
+        own.positions.forEach((position, index) => {
+            if (position.kind !== "simple" && position.kind !== "rest") {
+                differs.push(`whose argument ${index + 1} is destructured (${position.binds.join(", ")}), which the gate can't compare with the call's: take it whole and read its fields in the body`);
+                return;
+            }
+            const param = own.params.find(candidate => candidate.name === position.binds[0]);
+            if (param === undefined) {
+                differs.push(`whose argument ${index + 1} lsc's report doesn't name, so the gate can't compare it`);
+                return;
+            }
+            if (typed.some(entry => entry.name === param.name))
+                return;
+            const other = theirs.params[index];
+            if (param.type === undefined || other.type === undefined) {
+                differs.push(`whose parameter ${param.name} (argument ${index + 1}) lsc's report gives no Lean type on both sides, so the gate can't compare it`);
+                return;
+            }
+            const why = typeDifference(param.type, other.type, exporter, importer);
+            if (why !== undefined)
+                differs.push(`where its parameter ${param.name} (argument ${index + 1}) is ${show(param.type)}, not ${show(other.type)} as here, ${why}`);
+        });
+    if (!typed.some(entry => entry.name === "\\result")) {
+        if (own.result === undefined || theirs.result === undefined)
+            differs.push("whose result lsc's report gives no Lean type on both sides, so the gate can't compare it");
+        else {
+            const why = typeDifference(own.result, theirs.result, exporter, importer);
+            if (why !== undefined)
+                differs.push(`where its result is ${show(own.result)}, not ${show(theirs.result)} as here, ${why}`);
+        }
+    }
+    return { typed: typed.length > 0, differs };
+}
+/** lsc's line directive, as it reads one: `//@ <keyword>` first on its line (tools/src/extract.ts, hasLineDirective). */
+const directive = (keyword) => new RegExp(`^[ \\t]*//@ ${keyword}\\b`);
+/** The name a line declares a function under: `function f`, `export async function f`, `const f =`, else nothing. */
+const declaredFunction = (code) => /^\s*(?:export\s+)?(?:declare\s+)?(?:async\s+)?function\s*\*?\s*([\w$]+)/.exec(code)?.[1] ?? /^\s*(?:export\s+)?(?:const|let|var)\s+([\w$]+)\s*(?::[^=]*)?=/.exec(code)?.[1];
+/** The first line at or after `line` that holds code, which the comments above belong to. */
+function codeAfter(source, line) {
+    for (let at = line; at <= source.code.length; at++)
+        if (source.code[at - 1].trim() !== "")
+            return at;
+    return undefined;
+}
+/** Each `//@ extern` line of `source`: the name it states, or the name of the function it sits above, and the line of that function. */
+function externSites(source) {
+    const found = [];
+    for (const comment of source.comments) {
+        if (!directive("extern").test(comment.text))
+            continue;
+        const at = codeAfter(source, comment.line + 1);
+        const named = /^[ \t]*\/\/@ extern[ \t]+(\S+)/.exec(comment.text)?.[1];
+        if (at === undefined)
+            continue;
+        found.push({ name: named ?? declaredFunction(source.code[at - 1]), line: at });
+    }
+    return found;
+}
+/**
+ * The TypeScript compiler the pinned lsc translates with, from the lemmascript package pdd-kit installed (`lscPackage`):
+ * lsc reads TypeScript through ts-morph, which carries it, so the gate parses and resolves imports exactly as lsc's own
+ * compiler does. Undefined when that package isn't installed there.
+ */
+function lscTypeScript(env = process.env) {
+    try {
+        const { entry, morph } = lscPackage(lscPin.version, lscHome(env));
+        return createRequire(entry)(morph).ts;
+    }
+    catch {
+        return undefined;
+    }
+}
+const scriptKind = (ts, file) => {
+    const extension = extname(file).toLowerCase();
+    return extension === ".tsx" ? ts.ScriptKind.TSX : extension === ".jsx" ? ts.ScriptKind.JSX : [".js", ".mjs", ".cjs"].includes(extension) ? ts.ScriptKind.JS : ts.ScriptKind.TS;
+};
+/** The value bindings a file's import declarations make, as TypeScript parses them: each local name, what it imports, from where, and the declaration's line. */
+function importBindings(ts, file, text) {
+    const tree = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, scriptKind(ts, file));
+    const found = [];
+    const kind = ts.SyntaxKind;
+    ts.forEachChild(tree, statement => {
+        if (statement.kind !== kind.ImportDeclaration)
+            return;
+        const specifier = statement.moduleSpecifier;
+        const clause = statement.importClause;
+        if (clause === undefined || clause.isTypeOnly || typeof specifier?.text !== "string")
+            return;
+        const line = tree.getLineAndCharacterOfPosition(statement.getStart()).line + 1;
+        if (clause.name)
+            found.push({ local: clause.name.text, imported: "default", specifier: specifier.text, line });
+        const named = clause.namedBindings;
+        if (named !== undefined && named.kind === kind.NamespaceImport && named.name)
+            found.push({ local: named.name.text, imported: "*", specifier: specifier.text, line });
+        for (const element of named?.elements ?? [])
+            if (!element.isTypeOnly)
+                found.push({ local: element.name.text, imported: element.propertyName?.text ?? element.name.text, specifier: specifier.text, line });
+    });
+    return found;
+}
+/** Every module a file names, as TypeScript parses it: import and export-from declarations, `import x = require(…)`, `import(…)` and `require(…)` with a literal. */
+function moduleSpecifiers(ts, file, text) {
+    const tree = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, scriptKind(ts, file));
+    const kind = ts.SyntaxKind;
+    const found = [];
+    const literal = (node) => node?.kind === kind.StringLiteral || node?.kind === kind.NoSubstitutionTemplateLiteral ? String(node.text) : undefined;
+    const visit = (node) => {
+        if (node.kind === kind.ImportDeclaration || node.kind === kind.ExportDeclaration) {
+            const name = literal(node.moduleSpecifier);
+            if (name !== undefined)
+                found.push(name);
+        }
+        else if (node.kind === kind.ExternalModuleReference) {
+            const name = literal(node.expression);
+            if (name !== undefined)
+                found.push(name);
+        }
+        else if (node.kind === kind.CallExpression) {
+            const callee = node.expression;
+            const first = node.arguments?.[0];
+            if ((callee.kind === kind.ImportKeyword || (callee.kind === kind.Identifier && callee.text === "require")) && literal(first) !== undefined)
+                found.push(literal(first));
+        }
+        ts.forEachChild(node, visit);
+    };
+    visit(tree);
+    return found;
+}
+/** Where TypeScript resolves `specifier` from `file`, with the nearest tsconfig.json's options and JavaScript allowed, or nothing. */
+function resolveWith(ts, cache, specifier, file) {
+    const config = ts.findConfigFile(dirname(file), path => ts.sys.fileExists(path)) ?? "";
+    let options = cache.get(config);
+    if (options === undefined) {
+        const read = config ? ts.readConfigFile(config, path => ts.sys.readFile(path)).config : undefined;
+        options = { ...read === undefined ? {} : ts.parseJsonConfigFileContent(read, ts.sys, dirname(config)).options, allowJs: true };
+        cache.set(config, options);
+    }
+    const found = ts.resolveModuleName(specifier, file, options, ts.sys).resolvedModule?.resolvedFileName;
+    return found === undefined ? undefined : resolve(found);
+}
+const isTestFile = (file) => /\.test\.[cm]?[jt]sx?$/.test(file);
+/** The Lake package a TypeScript file builds in, as the backend's commands find it (see `lake_package` in index.ts). */
+async function lakePackage(file, root) {
+    const exists = (path) => readFile(path).then(() => true, () => false);
+    const hasLakefile = async (dir) => await exists(join(dir, "lakefile.lean")) || await exists(join(dir, "lakefile.toml"));
+    let dir = dirname(file);
+    while (!await exists(join(dir, "package.json")) && dir !== root && dirname(dir) !== dir)
+        dir = dirname(dir);
+    if (!await exists(join(dir, "package.json")))
+        dir = root;
+    if (await hasLakefile(dir))
+        return dir;
+    const legacy = join(root, legacyRoot("lemmascript"));
+    return await hasLakefile(legacy) ? legacy : undefined;
+}
+const leanParts = ["types", "def", "spec", "proof"];
+/** The Lean modules beside the TypeScript file `file`, by name: each of its `.types`, `.def`, `.spec` and `.proof` files there is. */
+async function leanModules(file) {
+    const base = file.replace(/\.[cm]?ts$/, "");
+    const modules = [];
+    for (const part of leanParts)
+        if (await readFile(`${base}.${part}.lean`).then(() => true, () => false))
+            modules.push(`«${basename(base)}.${part}»`);
+    return modules;
+}
+/**
+ * Each file's proof, built, or the line refusing it. Lean's audit reads a module's .olean as the last build left it,
+ * never its source, so each file's Lake package and modules are found once, each package's modules are built with one
+ * `lake build` of them all, and a file's proof is credited only when that build exited 0 and reported no declaration
+ * that uses sorry (Lake replays the warnings of modules it doesn't rebuild). The audit then reads exactly those modules,
+ * in that package, with that Lean. The files are taken not to change while the gate runs.
+ */
+async function buildProofs(files, root, run, env, show) {
+    const proofs = new Map();
+    const packages = new Map();
+    for (const file of files) {
+        const pkg = await lakePackage(file, root);
+        if (pkg === undefined) {
+            proofs.set(file, { problem: `PROBLEM    ${show(file)} has no Lake package (no lakefile beside its package.json), so Lean's audit can't read its proof` });
+            continue;
+        }
+        if (!packages.has(pkg)) {
+            const lean = await pinnedLeanEnvironment(pkg, env);
+            packages.set(pkg, "problem" in lean ? { problem: lean.problem } : { lean, files: [] });
+        }
+        const plan = packages.get(pkg);
+        if ("problem" in plan)
+            proofs.set(file, { problem: `PROBLEM    Lean's audit of ${show(file)} didn't run: ${plan.problem}` });
+        else
+            plan.files.push({ file, modules: await leanModules(file) });
+    }
+    for (const [pkg, plan] of packages) {
+        if ("problem" in plan)
+            continue;
+        const modules = [...new Set(plan.files.flatMap(entry => entry.modules))];
+        let why;
+        if (modules.length) {
+            const build = await run([plan.lean.lake, "build", ...modules.map(name => `+${name}`)], pkg, plan.lean.env);
+            const output = `${build.stdout}\n${build.stderr}`;
+            const error = output.split("\n").find(line => /^error\b/.test(line.trim()));
+            if (build.code !== 0)
+                why = `exited ${build.code ?? "without starting"}: ${error === undefined ? tail(build) : shown(error.trim())}`;
+            else if (/declaration uses .?sorry/.test(output))
+                why = "reports a declaration that uses sorry";
+        }
+        for (const { file, modules: built } of plan.files) {
+            proofs.set(file, why === undefined ? { pkg, lean: plan.lean, modules: built }
+                : { problem: `PROBLEM    Lean's audit of ${show(file)} didn't run: lake build of its Lake package's modules ${why}, and the audit would read the .olean files an earlier build left` });
+        }
+    }
+    return proofs;
+}
+/**
+ * `work` on each of `items`, at most `jobs` at once (a whole number from 1; anything else is 1), with its results in the
+ * items' order. When one item's work throws, no more start, and it throws that error once the work already started has
+ * ended, cleanup included. It throws unless every item's work finished, so no item is ever left out.
+ */
+async function eachAtMost(items, jobs, work) {
+    const limit = Number.isFinite(jobs) && jobs >= 1 ? Math.floor(jobs) : 1;
+    const results = [];
+    let next = 0;
+    let finished = 0;
+    let failure;
+    const worker = async () => {
+        while (failure === undefined && next < items.length) {
+            const index = next++;
+            try {
+                results[index] = await work(items[index]);
+                finished++;
+            }
+            catch (error) {
+                failure ??= { error };
+            }
+        }
+    };
+    await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+    if (failure !== undefined)
+        throw failure.error;
+    if (finished !== items.length)
+        throw new Error(`${finished} of ${items.length} files' accounts finished`);
+    return results;
+}
+/**
+ * lsc reads every TypeScript file of the project, so while one refute check's lsc gen runs, no other scratch copy may
+ * be there to read or vanish: the copies' lsc gen runs take turns, and each copy is there only for its own.
+ */
+let lscGenTurn = Promise.resolve();
+function inTurn(work) {
+    const turn = lscGenTurn.then(work, work);
+    lscGenTurn = turn.catch(() => undefined);
+    return turn;
+}
+/** The trust account of `files`, as lines ending with the verdict, and whether it holds. */
+async function lemmascriptTrust(options) {
+    const run = options.run ?? spawnRun;
+    const root = resolve(options.root);
+    /** A file as the gate shows it: its path from the project's real top, the same for every way of naming it. */
+    const show = (path) => shownPath(root, path);
+    /** Which file `path` names: its real path as the system names it, or the path itself where that can't be read. */
+    const identity = (path) => {
+        try {
+            return realPathAsStored(path);
+        }
+        catch {
+            return resolve(path);
+        }
+    };
+    // Each file by the one name it was given, which the tools run on and its scratch copy is written beside. Two names of one
+    // file (through a link, in another case, by an 8.3 name) are refused, never read as one: each name is a module of its
+    // own, which may be a test where the other isn't, or read its imports from elsewhere.
+    const named = new Map();
+    const twice = [];
+    for (const file of options.files.map(file => resolve(file))) {
+        const first = named.get(identity(file));
+        if (first === undefined)
+            named.set(identity(file), file);
+        else if (first !== file)
+            twice.push([first, file]);
+    }
+    const files = [...named.values()].sort((a, b) => show(a) < show(b) ? -1 : show(a) > show(b) ? 1 : 0);
+    /** The name this gate reads the file at `path` by, when it is one of the files it checks, however `path` names it. */
+    const checked = (path) => named.get(identity(path));
+    const lines = [];
+    let problems = 0;
+    const fail = (line) => { problems++; lines.push(line); };
+    for (const [first, second] of twice)
+        fail(`PROBLEM    ${show(first)} is named twice, as ${first} and ${second}: name each file once, since each name is read as a module of its own`);
+    const env = { ...process.env, LSC_RUN_LOG: "false" };
+    const extracted = new Map();
+    const sources = new Map();
+    const sites = [];
+    // The pinned lsc pdd-kit installed, run by this Node.js: never an lsc on PATH.
+    let lsc;
+    try {
+        lsc = lscPackage(lscPin.version, lscHome()).entry;
+    }
+    catch (error) {
+        fail(`PROBLEM    the pinned lsc can't run, so nothing lsc assumes can be read: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    const typescript = options.typescript ?? lscTypeScript();
+    const resolutions = new Map();
+    let missingTypeScript = false;
+    const needTypeScript = (why) => {
+        if (typescript === undefined && !missingTypeScript) {
+            missingTypeScript = true;
+            fail(`PROBLEM    TypeScript's compiler, which the pinned lsc carries, can't be loaded, so ${why} can't be read`);
+        }
+        return typescript;
+    };
+    for (const file of files) {
+        const text = await readFile(file, "utf8").catch(() => undefined);
+        if (text === undefined) {
+            fail(`PROBLEM    ${show(file)} can't be read`);
+            continue;
+        }
+        sources.set(file, readSourceText(file, text, "typescript"));
+        if (lsc === undefined)
+            continue;
+        const result = await run([process.execPath, lsc, "extract", file], root, env);
+        const report = result.code === 0 ? readExtract(result.stdout) : `it exited ${result.code ?? "without starting"}: ${(result.stderr || result.stdout).trim().split("\n").slice(-3).join(" ")}`;
+        if (typeof report === "string") {
+            fail(`PROBLEM    lsc extract ${show(file)} failed, so nothing it assumes can be read: ${report}`);
+            continue;
+        }
+        extracted.set(file, report);
+    }
+    /** The refuted SPOTs of each test file that holds one, which nothing outside the tests may import. */
+    const refutes = new Map();
+    for (const file of files) {
+        const source = sources.get(file);
+        const report = extracted.get(file);
+        if (source === undefined || report === undefined)
+            continue;
+        // //@ skip: never, but on a refuted SPOT.
+        const skipped = skipsOf(file, source);
+        for (const other of skipped.others)
+            fail(`SKIP       ${show(file)}:${other.line}  //@ skip leaves ${other.name ?? "a statement"} out of what lsc verifies, whatever comment it has: verify it instead (only a refuted SPOT, a whole function of a *.test.ts marked // pdd_refute: <name>, may carry it)`);
+        if (skipped.refutes.length)
+            refutes.set(file, skipped.refutes);
+        // //@ verify: lsc then extracts only the functions that carry it, so the rest would pass unproved.
+        if (source.lines.some(line => directive("verify").test(line))) {
+            // The copy goes beside the file, where lsc reads the file's imports and settings from, under a name no one can know
+            // before. Opening it with "wx" is what makes it the check's own: from then on it is removed, however the write or
+            // lsc goes; a refused open leaves whatever was there. The name doesn't hold the file's, so a file whose name is near
+            // the system's limit still has room for its copy.
+            const copy = join(dirname(file), `.pdd-kit-noverify-${randomBytes(8).toString("hex")}.ts`);
+            const owned = await open(copy, "wx");
+            try {
+                try {
+                    await owned.writeFile(source.lines.map(line => line.replace(/^([ \t]*)\/\/@ verify\b/, "$1//  verify")).join("\n"));
+                }
+                finally {
+                    await owned.close();
+                }
+                const all = await run([process.execPath, lsc, "extract", copy], root, env);
+                const every = all.code === 0 ? readExtract(all.stdout) : "it failed";
+                if (typeof every === "string")
+                    fail(`PROBLEM    ${show(file)} has //@ verify, and lsc extract without it ${every}, so what it leaves out can't be read`);
+                else
+                    for (const left of every.functions.filter(name => !report.functions.includes(name)))
+                        fail(`VERIFY     ${show(file)}: //@ verify leaves ${left} out of what lsc verifies: verify every function, or move it out of the file`);
+            }
+            finally {
+                await rm(copy, { force: true });
+            }
+        }
+        // Each extern lsc assumes: an //@ extern site with its TRUSTED comment, or a function a checked file proves.
+        const placed = externSites(source);
+        for (const extern of report.externs) {
+            const at = placed.filter(site => site.name === extern.qualified).map(site => site.line);
+            const contract = extern.requires.length || extern.ensures.length ? `whose contract is the axiom ${extern.flat}_spec` : "with no contract";
+            if (at.length) {
+                sites.push({ label: `//@ extern ${extern.qualified} (lsc's opaque ${extern.flat}, ${contract})`, source, anchors: at });
+                continue;
+            }
+            // Not an //@ extern: a function imported from another file, which the code calls. It is proved only when the file
+            // it comes from is one this gate checks and lsc reads the function there; otherwise lsc assumes it, an opaque
+            // function (deterministic and pure) and any contract an axiom, and the import carries its TRUSTED comment.
+            const ts = needTypeScript(`the import ${extern.qualified} comes from`);
+            if (ts === undefined)
+                continue;
+            const head = extern.qualified.split(".")[0];
+            const binding = importBindings(ts, file, source.lines.join("\n")).find(entry => entry.local === head);
+            const from = binding === undefined ? undefined : resolveWith(ts, resolutions, binding.specifier, file);
+            const name = binding?.imported === "*" ? extern.qualified.split(".").slice(1).join(".") : binding?.imported;
+            const checkedAs = from === undefined ? undefined : checked(from);
+            // The import is proved by the file this gate checked only under the very name it imports: each name of one source
+            // reads its own imports from where that name puts it, so another name of it is another module of that source.
+            const input = checkedAs !== undefined && checkedAs === from ? checkedAs : undefined;
+            const proved = input !== undefined && name !== undefined && name !== "default" && extracted.get(input)?.functions.includes(name) === true;
+            const which = checkedAs !== undefined && input === undefined
+                ? `which this gate checks only as ${show(checkedAs)}, another name of that source, which reads its own imports from where that name puts it`
+                : "which no file this gate checks proves";
+            // The importing file's Lean takes the function as an opaque over its TypeScript types, and its contract as an axiom
+            // over every value of them: a binder the definition gives another type, as a //@ type line does (nat for a
+            // number), makes that axiom say what the proof never covered, which can prove anything (upstream LemmaScript#469).
+            const mismatch = proved ? typedImport(extern, extracted.get(input), report, name) : { typed: false, differs: [] };
+            if (mismatch.differs.length)
+                fail(`IMPORT     ${show(file)}${binding === undefined ? "" : `:${binding.line}`}  imports ${extern.qualified} from ${show(input)}, ${mismatch.differs.join(", ")}: lsc's opaque ${extern.flat} here takes the types the call declares, and its axiom ${extern.flat}_spec holds for every value of them, so unless lsc shows they are the definition's, it can prove what the proof there never covered. ${mismatch.typed ? "Drop the //@ type line and state the bound as a //@ requires, or don't import the function" : "Declare the function's parameters and result alike in both files, with no destructured parameter and no alias lsc types otherwise, or don't import the function"}`);
+            else if (proved)
+                lines.push(`proved     ${extern.qualified}  imported from ${show(input)}, which this gate checks too`);
+            else
+                sites.push({ label: `imported ${extern.qualified}, ${which} (lsc's opaque ${extern.flat}, assumed deterministic and pure, ${contract})`, ...binding === undefined ? {} : { source }, anchors: binding === undefined ? [] : [binding.line] });
+        }
+    }
+    // A refuted SPOT is never code anything outside the tests uses: no other file may import its test file at all, as
+    // TypeScript resolves the imports, re-exports, dynamic imports and requires of every tracked script.
+    if (refutes.size) {
+        const ts = needTypeScript("which files import a refuted SPOT");
+        if (ts !== undefined) {
+            const git = resolveProgram("git");
+            const listed = git === undefined ? { code: null, stdout: "", stderr: "no git in an absolute folder of PATH" } : await run([git, "ls-files", "-z", "--", "*.ts", "*.tsx", "*.mts", "*.cts", "*.js", "*.jsx", "*.mjs", "*.cjs"], root);
+            if (listed.code !== 0)
+                fail(`PROBLEM    git ls-files failed, so which files import a refuted SPOT can't be read: ${listed.stderr.trim().slice(0, 200)}`);
+            for (const importer of listed.stdout.split("\0").filter(Boolean).map(path => resolve(root, path)).filter(path => !isTestFile(path) && !path.split(sep).includes("node_modules"))) {
+                const text = await readFile(importer, "utf8").catch(() => undefined);
+                if (text === undefined)
+                    continue;
+                for (const specifier of new Set(moduleSpecifiers(ts, importer, text))) {
+                    const target = resolveWith(ts, resolutions, specifier, importer);
+                    const refuted = target === undefined ? undefined : checked(target);
+                    if (target !== undefined && refuted !== undefined && refutes.has(refuted))
+                        fail(`SKIP       ${show(importer)} imports ${show(target)}, which holds a refuted SPOT: a refuted SPOT is never code anything outside the tests uses`);
+                }
+            }
+        }
+    }
+    const trust = matchTrusted(sites, [...sources.values()], () => true, root);
+    lines.push(...trust.lines);
+    problems += trust.problems;
+    // Lean's own account of each file's modules, built first, one file at a time in each Lean run: a SPOT file's types
+    // declare the opaque functions its code file defines, so the two can't load into one environment. The builds come
+    // first, one package at a time; then the files' runs go side by side, at most `jobs` at once, and their lines come out
+    // in the files' order.
+    const proofs = await buildProofs(files.filter(file => extracted.has(file)), root, run, env, show);
+    const accounts = await eachAtMost(files, options.jobs ?? 1, async (file) => {
+        const account = { lines: [], problems: 0 };
+        const failed = (line) => { account.problems++; account.lines.push(line); };
+        const report = extracted.get(file);
+        const proof = proofs.get(file);
+        if (report === undefined || proof === undefined)
+            return account;
+        if ("problem" in proof) {
+            failed(proof.problem);
+            return account;
+        }
+        const { pkg, lean, modules } = proof;
+        const base = file.replace(/\.[cm]?ts$/, "");
+        const audit = await run([lean.lake, "env", lean.lean, "--run", options.auditProgram, ...modules], pkg, lean.env);
+        const parsed = parseLeanAudit(audit.stdout, modules);
+        if (audit.code !== 0)
+            failed(`PROBLEM    Lean's audit of ${show(file)} exited ${audit.code ?? "without starting"}: ${(audit.stderr || "").trim().split("\n").slice(-3).join(" ")}`);
+        for (const problem of parsed.problems)
+            failed(`PROBLEM    Lean's audit of ${show(file)}: ${problem}`);
+        const byName = new Map(parsed.constants.map(constant => [constant.name, constant]));
+        /** The axioms lsc writes for the externs it assumes, as `<module>\0<name>`. */
+        const generated = new Set(report.externs.filter(extern => extern.requires.length || extern.ensures.length).map(extern => `«${basename(base)}.types»\0${extern.flat}_spec`));
+        for (const name of report.functions) {
+            const theorem = byName.get(`${name}.spec`);
+            const triple = byName.get(`${name}.spec_triple`);
+            if (theorem?.kind === "theorem" && triple?.kind === "def" && parsed.states.get(theorem.name) === triple.name)
+                account.lines.push(`proved     ${name}  ${show(file)}  ${theorem.module} proves ${name}.spec, the generated ${name}.spec_triple`);
+            else
+                failed(`NO PROOF   ${name}  ${show(file)}  no theorem ${name}.spec states the generated ${name}.spec_triple: write prove_correct ${name} in its .proof.lean`);
+        }
+        const externAxioms = [...new Set([...generated].map(entry => entry.split("\0")[1]))];
+        for (const constant of parsed.constants) {
+            const externAxiom = generated.has(`${constant.module}\0${constant.name}`);
+            if (!passesGate(constant.axioms, externAxioms, constant.kind, externAxiom, constant.extern, constant.implemented_by !== null)) {
+                failed(`LEAN       ${constant.module} ${constant.kind} ${constant.user_name}: ${escapes(constant, externAxioms, externAxiom).join("; ")}`);
+            }
+        }
+        const refuted = refutes.get(file);
+        if (refuted !== undefined)
+            for (const result of await refuteCheck({ file, source: sources.get(file), refutes: refuted, root, pkg, lean, lsc: lsc, run, env, show, typescript }))
+                if (result.ok)
+                    account.lines.push(result.line);
+                else
+                    failed(result.line);
+        return account;
+    });
+    for (const account of accounts) {
+        lines.push(...account.lines);
+        problems += account.problems;
+    }
+    lines.push(verdict(problems));
+    return { text: lines.join("\n"), ok: problems === 0 };
+}
+/** Why one audited constant fails the gate, whatever comment the source has: `externAxioms` are the axioms lsc wrote for externs, and `externAxiom` whether the constant is one. */
+function escapes(constant, externAxioms, externAxiom) {
+    const why = [];
+    if (constant.axioms.includes("sorryAx"))
+        why.push("it depends on sorryAx, a proof left open");
+    const native = constant.axioms.filter(isNativeAxiom);
+    if (native.length)
+        why.push(`native_decide trusts the compiler: ${native.join(", ")}`);
+    const other = constant.axioms.filter(axiom => axiom !== "sorryAx" && !isNativeAxiom(axiom) && !isAllowedAxiom(axiom, externAxioms));
+    if (other.length)
+        why.push(`it depends on an axiom lsc didn't write for an extern: ${other.join(", ")}`);
+    if (constant.kind === "axiom" && !externAxiom)
+        why.push("an axiom lsc didn't write for an extern");
+    if (constant.extern)
+        why.push("@[extern]: compiled code runs foreign code in its place");
+    if (constant.implemented_by !== null)
+        why.push(`@[implemented_by ${constant.implemented_by}]`);
+    return why;
+}
+/**
+ * Each `//@ skip` of the TypeScript file `file`: the refuted SPOTs, and the line of every other skip with the function
+ * it is on, if any. lsc reads a directive on any line of a comment, a block comment's too, so every line is read. A
+ * refuted SPOT is a whole top-level function of a test file: its declaration starts the line, below a block of comments
+ * that holds the skip and its `// pdd_refute:`.
+ */
+function skipsOf(file, source) {
+    const refutes = [];
+    const others = [];
+    for (const [index, raw] of source.lines.entries()) {
+        if (!directive("skip").test(raw))
+            continue;
+        const line = index + 1;
+        const at = codeAfter(source, line + 1);
+        const top = at === undefined ? undefined : blockTop(source, at);
+        const name = at === undefined || top === undefined || line < top || /^\s/.test(source.code[at - 1]) ? undefined : declaredFunction(source.code[at - 1]);
+        const refuted = isTestFile(file) && name !== undefined && source.comments.some(other => other.line >= top && other.line < at && /^\/\/\s*pdd_refute:\s*\S/.test(other.text.trim()));
+        if (refuted)
+            refutes.push({ name, at: at, skip: line });
+        else
+            others.push({ line, name });
+    }
+    return { refutes, others };
+}
+/** Where `path` really is, as the system stores it: the folder a process started there runs in. `path` where that can't be read. */
+const realPathOr = (path) => {
+    try {
+        return realPathAsStored(path);
+    }
+    catch {
+        return path;
+    }
+};
+/**
+ * The refuted SPOTs of the test files among `files`, each checked as the trust account checks it (refuteCheck), in the
+ * Lake package and pinned Lean the account finds for its file: the lines, and what they came to: refuted when Lean
+ * proves none, verified when it proves one (the contract allows the answer that SPOT rules out), else unattributed when
+ * one couldn't be checked. A `//@ skip` on anything else is the account's to refuse, not this check's. `run` runs Lean
+ * and lsc; a file with no refuted SPOT runs nothing.
+ */
+async function refuteSpots(options) {
+    const run = options.run ?? spawnRun;
+    const root = resolve(options.root);
+    const env = options.env ?? process.env;
+    const show = (path) => shownPath(root, path);
+    const lines = [];
+    let verified = false;
+    let unattributed = false;
+    const problem = (line) => { lines.push(line); unattributed = true; };
+    // The pinned lsc pdd-kit installed, run by this Node.js, as the trust gate runs it: never an lsc on PATH. It and the
+    // TypeScript compiler it carries come from the tools home the check's own shell uses: `env`'s PDD_KIT_TOOLS_HOME, or
+    // else its home's as it is (as Node's homedir() reads HOME, or USERPROFILE on Windows), a relative one resolved from
+    // the folder the shell's processes really run in, the project copy's real path, as lscHomeSource resolves it there.
+    // Looked for only once a refuted SPOT needs it.
+    const home = env.PDD_KIT_TOOLS_HOME?.trim() || join((process.platform === "win32" ? env.USERPROFILE : env.HOME) || homedir(), ".pdd-kit", "tools");
+    const tools = { ...env, PDD_KIT_TOOLS_HOME: resolve(realPathOr(root), home) };
+    let lsc;
+    const pinnedLsc = () => {
+        try {
+            lsc ??= lscPackage(lscPin.version, lscHome(tools)).entry;
+        }
+        catch (error) {
+            lsc = error instanceof Error ? error : new Error(String(error));
+        }
+        return lsc;
+    };
+    for (const file of options.files.map(file => resolve(root, file)).filter(isTestFile)) {
+        const text = await readFile(file, "utf8").catch(() => undefined);
+        if (text === undefined) {
+            problem(`PROBLEM    ${show(file)} can't be read, so its refuted SPOTs can't be checked`);
+            continue;
+        }
+        const source = readSourceText(file, text, "typescript");
+        const { refutes } = skipsOf(file, source);
+        if (!refutes.length)
+            continue;
+        const pkg = await lakePackage(file, root);
+        if (pkg === undefined) {
+            problem(`PROBLEM    ${show(file)} has no Lake package (no lakefile beside its package.json), so its refuted SPOTs can't be checked`);
+            continue;
+        }
+        const lean = await pinnedLeanEnvironment(pkg, env);
+        if ("problem" in lean) {
+            problem(`PROBLEM    the refuted SPOTs of ${show(file)} can't be checked: ${lean.problem}`);
+            continue;
+        }
+        const entry = pinnedLsc();
+        if (entry instanceof Error) {
+            problem(`PROBLEM    the refuted SPOTs of ${show(file)} can't be checked: the pinned lsc can't run: ${entry.message}`);
+            continue;
+        }
+        for (const result of await refuteCheck({ file, source, refutes, root, pkg, lean, lsc: entry, run, env, show, typescript: options.typescript ?? lscTypeScript(tools) })) {
+            lines.push(result.line);
+            if (result.verified)
+                verified = true;
+            else if (!result.ok)
+                unattributed = true;
+        }
+    }
+    return { lines, outcome: verified ? "verified" : unattributed ? "unattributed" : "refuted" };
+}
+/** `text` as one line of an account: its first line, without control characters, at most 300 characters. */
+const shown = (text) => text.split("\n")[0].replace(/[\x00-\x1f\x7f]/g, "").slice(0, 300);
+/** The last lines a run printed, as one line of an account. */
+const tail = (result) => shown((result.stderr || result.stdout).trim().split("\n").slice(-3).join(" "));
+const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/**
+ * The messages about `path` in the output of `lake lean <path> -- --json`: one JSON object a line, beside lake's own log
+ * lines, which are left out. Lake names the file by its real path, which differs from `path` when a link is on the way (as
+ * macOS's /var is to /private/var), so a message is about `path` when it names either. `elsewhere` holds the errors Lean
+ * reports about any other file, each with its file's name, which no account of `path` may pass over; other files'
+ * information and warnings are left out. `malformed` when a line about `path` doesn't have the shape Lean gives a
+ * message, so what Lean said can't be read.
+ */
+function leanMessages(stdout, path) {
+    const names = new Set([path]);
+    try {
+        names.add(realPathAsStored(path));
+    }
+    catch {
+        // A file that is gone has no real path: only its own name names it.
+    }
+    const messages = [];
+    const elsewhere = [];
+    let malformed = false;
+    for (const line of stdout.split("\n")) {
+        if (!line.startsWith("{"))
+            continue;
+        let value;
+        try {
+            value = JSON.parse(line);
+        }
+        catch {
+            continue;
+        }
+        const message = value;
+        const shaped = typeof message?.severity === "string" && typeof message.pos?.line === "number" && typeof message.pos.column === "number" && typeof message.data === "string";
+        const read = shaped ? { severity: message.severity, line: message.pos.line, column: message.pos.column, text: message.data } : undefined;
+        if (typeof message?.fileName !== "string" || !names.has(message.fileName)) {
+            if (typeof message?.fileName === "string" && message.severity === "error")
+                elsewhere.push({ ...read ?? { severity: "error", line: 0, column: 0, text: "" }, file: message.fileName });
+            continue;
+        }
+        if (read === undefined)
+            malformed = true;
+        else
+            messages.push(read);
+    }
+    return { messages, elsewhere, malformed };
+}
+/** The syntax kind the pinned Lean gives Velvet's `prove_correct` command, as the program below prints it. */
+const proveCorrectKind = "commandProve_correct_By_";
+/**
+ * The commands that can scope a `prove_correct` with `in` and that Lean's tactics take as well, as `set_option … in` and
+ * `open … in` a tactic: the check carries them onto each attempt it builds from that proof's script.
+ */
+const carriedKinds = new Set(["Lean.Parser.Command.set_option", "Lean.Parser.Command.open"]);
+/**
+ * The Lean program the check reads a proof file's commands with, as `lake env lean --run <program> <kind> <file> <module>
+ * [<import>=<module>...]`. It imports what the file's header does, each `<import>` as its `<module>`, and `<module>` too
+ * when the header doesn't. It then parses the file one command at a time, as Lean's frontend does: each with the
+ * environment and scope the commands before it left. It elaborates every command but those of syntax kind `<kind>`, so the
+ * commands after one parse with the syntax, notation and `open`s it declares. Its first JSON line gives the byte after
+ * the header's last token (0 when it has none), the range of each import it read as another module, with that module,
+ * and whether it added `<module>`, which it imports after the header's own. Each next line is a command: the commands its `in`s chain (`a in b in c` as `a`, `b` and `c`), each with
+ * its syntax kind and the UTF-8 byte range of its source, and for a command of `<kind>` the ranges of its arguments too.
+ * The last line counts the commands. The first error Lean reports reading the file, or elaborating a command it
+ * elaborates, is printed in their place, with its line, and the program exits 1.
+ */
+const commandsProgram = [
+    "import Lean",
+    "open Lean Elab",
+    "",
+    "/-- `stx`'s source, as the UTF-8 byte offsets of its first token's first byte and of the byte after its last token. -/",
+    "def range (stx : Syntax) : Json :=",
+    "  match stx.getPos?, stx.getTailPos? with",
+    "  | some start, some stop => toJson [start.byteIdx, stop.byteIdx]",
+    "  | _, _ => Json.null",
+    "",
+    "/-- The commands `a in b in c` chains, in order: `a`, `b` and `c`. Any other command alone. -/",
+    "partial def chained (stx : Syntax) : Array Syntax :=",
+    "  if stx.isOfKind ``Parser.Command.in then chained stx[0] ++ chained stx[2] else #[stx]",
+    "",
+    "/-- An error Lean reports, as the line it prints. -/",
+    "def failed (message : Message) : IO Json := do",
+    "  return Json.mkObj [(\"error\", Json.mkObj [(\"line\", toJson message.pos.line), (\"column\", toJson message.pos.column), (\"text\", toJson (← message.data.toString))])]",
+    "",
+    "def main (args : List String) : IO UInt32 := do",
+    "  let proof :: path :: required :: renames := args",
+    "    | IO.eprintln \"usage: lean --run PddKitCommands.lean <the syntax kind of the commands to leave out> <file> <a module it imports> [<module>=<the module to import for it>...]\"; return 2",
+    "  unsafe enableInitializersExecution",
+    "  let input ← IO.FS.readFile path",
+    "  let inputCtx := Parser.mkInputContext input path",
+    "  let (header, start, messages) ← Parser.parseHeader inputCtx",
+    "  let mapping := renames.filterMap fun rename => match rename.splitOn \"=\" with",
+    "    | [source, target] => some (Name.mkSimple source, target)",
+    "    | _ => none",
+    "  let renamed := header.raw[2].getArgs.filterMap fun stx => do",
+    "    let name ← (stx.getArgs.filter (·.isIdent)).back?",
+    "    (mapping.lookup name.getId).map fun target => Json.mkObj [(\"range\", range name), (\"module\", toJson target)]",
+    "  let imports := (headerToImports header).map fun i => { i with module := ((mapping.lookup i.module).map Name.mkSimple).getD i.module }",
+    "  let added := !imports.any (·.module == Name.mkSimple required)",
+    "  let (env, messages) ← processHeaderCore (HeaderSyntax.startPos header) (if added then imports.push { module := Name.mkSimple required } else imports) (HeaderSyntax.isModule header) {} messages inputCtx",
+    "  if let some message := messages.toList.find? (·.severity == .error) then",
+    "    IO.println (← failed message).compress",
+    "    return 1",
+    "  IO.println (Json.mkObj [(\"header\", toJson ((header.raw.getTailPos?.map (·.byteIdx)).getD 0)), (\"renamed\", toJson renamed), (\"added\", toJson added)]).compress",
+    "  let mut state := Command.mkState env {} {}",
+    "  let mut parser := start",
+    "  let mut count := 0",
+    "  repeat",
+    "    let scope := state.scopes.head!",
+    "    let context : Parser.ParserModuleContext := { env := state.env, options := scope.opts, currNamespace := scope.currNamespace, openDecls := scope.openDecls }",
+    "    let (command, next, parsed) := Parser.parseCommand inputCtx context parser {}",
+    "    if let some message := parsed.toList.find? (·.severity == .error) then",
+    "      IO.println (← failed message).compress",
+    "      return 1",
+    "    if Parser.isTerminalCommand command then break",
+    "    let parts := chained command",
+    "    let last := parts.back!",
+    "    let shown := parts.map fun part => Json.mkObj [(\"kind\", toJson part.getKind.toString), (\"range\", range part)]",
+    "    count := count + 1",
+    "    if last.getKind.toString == proof then",
+    "      IO.println (Json.mkObj [(\"parts\", toJson shown), (\"args\", toJson (last.getArgs.map range))]).compress",
+    "    else",
+    "      IO.println (Json.mkObj [(\"parts\", toJson shown)]).compress",
+    "      let context : Command.Context := { fileName := path, fileMap := inputCtx.fileMap, cmdPos := parser.pos, snap? := none, cancelTk? := none }",
+    "      match ← EIO.toIO' (((Command.elabCommandTopLevel command : Command.CommandElabM Unit) context).run state) with",
+    "      | .ok ((), after) =>",
+    "        if let some message := after.messages.reportedPlusUnreported.toList.find? (·.severity == .error) then",
+    "          IO.println (← failed message).compress",
+    "          return 1",
+    "        state := after",
+    "      | .error (error : Exception) =>",
+    "        IO.println (Json.mkObj [(\"error\", Json.mkObj [(\"text\", toJson (← error.toMessageData.toString))])]).compress",
+    "        return 1",
+    "    parser := next",
+    "  IO.println (Json.mkObj [(\"commands\", toJson count)]).compress",
+    "  return 0",
+];
+/**
+ * The test's `.proof.lean`, `text`, as the check reads it, cut where Lean's reading of its commands, `read`, says, with
+ * each import Lean read as another module naming that module, and the import Lean added, `required`, after the header's
+ * own, where Lean imports it (`header`). It keeps the header and every command but the
+ * `prove_correct` blocks, each whole with the commands its `in`s chain, as lines. Each block
+ * gives its name, its tactic script, and the `set_option` and `open` commands that scope it, which an attempt from its
+ * script carries. A block scoped by any other command is a problem, at that command's byte: Lean's tactics have no form
+ * of it, so the attempt can't carry it.
+ */
+function proofParts(text, header, required, read) {
+    const bytes = Buffer.from(text, "utf8");
+    const slice = ([start, stop]) => bytes.subarray(start, stop).toString("utf8");
+    /** The source from `range`, after spaces as wide as what comes before it on its line, so its own lines keep their columns. */
+    const lines = (range) => {
+        const line = range[0] === 0 ? 0 : bytes.lastIndexOf(0x0a, range[0] - 1) + 1;
+        return `${" ".repeat([...slice([line, range[0]])].length)}${slice(range)}`.split("\n");
+    };
+    const kept = [];
+    const scripts = [];
+    let from = 0;
+    const edits = [
+        ...header.renamed.map(({ range, module }) => ({ range, text: `«${module}»` })),
+        ...header.added ? [{ range: [header.end, header.end], text: header.end === 0 ? `import «${required}»\n` : `\nimport «${required}»` }] : [],
+    ];
+    for (const { range, text } of edits) {
+        if (range[0] < from || range[1] > bytes.length)
+            return { problem: "Lean's reading of it gives imports that overlap or run past its end", at: range[0] };
+        kept.push(bytes.subarray(from, range[0]), Buffer.from(text, "utf8"));
+        from = range[1];
+    }
+    for (const command of read) {
+        const block = command.parts.at(-1);
+        if (block.kind !== proveCorrectKind)
+            continue;
+        const [start, stop] = [command.parts[0].range[0], block.range[1]];
+        if (start < from || stop > bytes.length)
+            return { problem: "Lean's reading of it gives commands that overlap or run past its end", at: start };
+        const scope = command.parts.slice(0, -1);
+        const other = scope.find(part => !carriedKinds.has(part.kind));
+        if (other !== undefined)
+            return { problem: `\`${shown(slice(other.range))}\` scopes a prove_correct, and an attempt from its script can't carry it, since Lean's tactics have only \`set_option … in\` and \`open … in\`: write it inside the proof, or for the whole file`, at: other.range[0] };
+        const name = command.args?.[1];
+        const script = command.args?.[3];
+        if (!name || !script)
+            return { problem: "Lean's reading of it gives a prove_correct without its name and script", at: start };
+        kept.push(bytes.subarray(from, start));
+        from = stop;
+        scripts.push({ name: slice(name), scope: scope.map(part => lines(part.range)), script: lines(script) });
+    }
+    kept.push(bytes.subarray(from));
+    return { kept: Buffer.concat(kept).toString("utf8").split("\n"), scripts };
+}
+/** `script`'s lines moved so the least indented starts at `column`. */
+function indented(script, column) {
+    const depth = Math.min(...script.filter(line => line.trim() !== "").map(line => line.length - line.trimStart().length));
+    return script.map(line => line.trim() === "" ? "" : `${" ".repeat(column)}${line.slice(depth)}`);
+}
+/** `line` with the Lean name `from`, and `Pure.from`, as `to`. */
+const renamed = (line, from, to) => line.replace(new RegExp(`(?<![\\w.'!?])${escaped(from)}(?![\\w'!?])`, "g"), to).replace(new RegExp(`(?<![\\w.'!?])Pure\\.${escaped(from)}(?![\\w'!?])`, "g"), `Pure.${to}`);
+/**
+ * The Lean the check defines before the refuted SPOTs. `pdd_kit_attempt t` runs `t` with error recovery and
+ * `errToSorry` off, and holds only when `t` closes every goal with no error logged and no `sorry` in the proof. Otherwise
+ * it puts the state and the messages back as they were and fails, so `first` tries the next attempt: some tactics
+ * (`obtain`'s term, a nested `by` with goals left) log an error and go on with a `sorry`, whatever `first` asks. An
+ * attempt that runs out of Lean's limits (recursion depth, heartbeats) fails too, as one that can't close its goals
+ * does, and each attempt, and the last step, `pdd_kit_reach`, gets the declaration's whole heartbeat budget, so one
+ * attempt's work doesn't use up the next one's. An attempt's budget is the one its options give: Lean's tactic
+ * `set_option maxHeartbeats … in`, which an attempt carries from the proof it comes from, changes the option and not the
+ * budget, so `pdd_kit_attempt` sets the budget from the option.
+ */
+const attemptTactic = [
+    "open Lean Elab Tactic in",
+    "elab \"pdd_kit_attempt \" t:tactic : tactic => do",
+    "  let saved ← saveState",
+    "  let log ← Core.getMessageLog",
+    "  let goals ← getGoals",
+    "  Core.setMessageLog {}",
+    "  let budget := Core.getMaxHeartbeats (← getOptions)",
+    "  let ok ← withTheReader Core.Context (fun context => { context with maxHeartbeats := budget }) <| withCurrHeartbeats <| tryCatchRuntimeEx",
+    "      (do",
+    "        Term.withoutErrToSorry <| withoutRecover <| evalTactic t",
+    "        let whole ← goals.allM fun goal => do return !(← instantiateMVars (.mvar goal)).hasSorry",
+    "        pure ((← getUnsolvedGoals).isEmpty && whole && !(← Core.getMessageLog).hasErrors))",
+    "      (fun _ => pure false)",
+    "  Core.setMessageLog log",
+    "  unless ok do",
+    "    saved.restore",
+    "    Core.setMessageLog log",
+    "    throwError \"pdd-kit: the attempt failed\"",
+    "open Lean Elab Tactic in",
+    "elab \"pdd_kit_reach \" t:tactic : tactic => withCurrHeartbeats (evalTactic t)",
+];
+/** The comments of `text` as TypeScript's parser reads it, by their start and end offsets: the trivia before and after each token. */
+function commentRanges(ts, file, text) {
+    const tree = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, scriptKind(ts, file));
+    const found = new Map();
+    const visit = (node) => {
+        for (const range of [...ts.getLeadingCommentRanges(text, node.pos) ?? [], ...ts.getTrailingCommentRanges(text, node.end) ?? []])
+            found.set(range.pos, range.end);
+        for (const child of node.getChildren(tree))
+            visit(child);
+    };
+    visit(tree);
+    return [...found].map(([pos, end]) => ({ pos, end }));
+}
+/**
+ * The text of the scratch copy the refuted-SPOT check generates, from the test file's `source`: the `//@ skip` lines of
+ * its refuted SPOTs (`skips`, by line) turned off, and each `//@ lean-module` directive line turned off, since lsc names
+ * the files it writes after it. Every other byte is the test file's, so lsc reads each clause as it is written. Each line
+ * it turns off must start with its directive, inside a comment as TypeScript, the compiler lsc reads with, parses the file
+ * (pdd-kit's own masking doesn't follow a template nested in another's `${}`). Or why no such copy can be made: lsc takes
+ * `//@ lean-module <name>` anywhere in the text, inside a string or a clause too, so one anywhere else would either have
+ * the copy's files written over the test file's own or, turned off, change what the test file states.
+ */
+function refuteCopy(source, skips, typescript) {
+    const text = source.lines.join("\n");
+    const starts = [];
+    for (let at = 0, index = 0; index < source.lines.length; at += source.lines[index].length + 1, index++)
+        starts.push(at);
+    let comments;
+    /** Whether column `at` of line `index` starts the line's code and lies in a comment TypeScript reads. */
+    const directive = (index, at) => {
+        const line = source.lines[index];
+        if (at !== line.length - line.trimStart().length || typescript === undefined)
+            return false;
+        comments ??= commentRanges(typescript, source.path, text);
+        const offset = starts[index] + at;
+        return comments.some(range => range.pos <= offset && offset < range.end);
+    };
+    const needs = "TypeScript's compiler, which lsc carries, isn't on PATH, so which lines are comments can't be read";
+    const lines = [];
+    for (const [index, line] of source.lines.entries()) {
+        let copy = line;
+        if (skips.has(index + 1)) {
+            const at = line.length - line.trimStart().length;
+            if (typescript === undefined)
+                return { problem: needs };
+            if (!/^\/\/@ skip\b/.test(line.slice(at)) || !directive(index, at))
+                return { problem: `line ${index + 1} holds a refuted SPOT's \`//@ skip\` that TypeScript doesn't read as a comment, so a copy with it off would change what the test file states` };
+            copy = `${line.slice(0, at)}//  skip${line.slice(at + "//@ skip".length)}`;
+        }
+        for (const match of line.matchAll(/\/\/@ lean-module [A-Za-z0-9_.-]+/g)) {
+            if (typescript === undefined)
+                return { problem: needs };
+            if (!directive(index, match.index))
+                return { problem: `line ${index + 1} holds \`//@ lean-module <name>\` other than as a comment line of its own, which lsc reads as the name of the files it writes, so a copy can't be generated without writing over the test file's own generated files or changing what it states` };
+            copy = `${copy.slice(0, match.index)}//  lean-module${copy.slice(match.index + "//@ lean-module".length)}`;
+        }
+        lines.push(copy);
+    }
+    return { text: lines.join("\n") };
+}
+/**
+ * Whether each refuted SPOT of the test file `file` fails as it must, as the account's lines, each failing the account
+ * unless `ok`. A scratch copy of the test file, beside it, has every refuted SPOT's `//@ skip` off, and every `//@
+ * lean-module` comment too, since lsc names the files it writes after it. lsc generates it, and its types, spec (the test's own
+ * `.spec.lean`, importing the copy's modules) and def build one at a time, each seeing only its own imports, as the real
+ * ones do. Lean then reads the test's `.proof.lean` command by command (`commandsProgram`), and one Lean run checks every
+ * refuted SPOT: after the proof file's imports and commands, without its `prove_correct` blocks (each cut whole, with the
+ * commands that scope it with `in`), each refuted SPOT's `prove_correct` tries the attempts in turn (grind; simp with the
+ * contracts the scratch types state, and decide; each SPOT's own script, with the SPOT's name changed to the refuted
+ * one's, under the `set_option` and `open` commands that scope its proof), each through `pdd_kit_attempt`, and last runs
+ * a bare `velvet_vcgen` and fails with a marker holding a fresh random nonce. A block with no error means Lean proved
+ * it: NOT REFUTED. A block whose every error is that marker, at that `fail`, means every attempt failed where the claim
+ * was reached: refuted. Anything else, and any failure on the way, is a problem. It removes only the files it made.
+ */
+async function refuteCheck(options) {
+    const { file, source, root, pkg, lean, lsc, run, env, show } = options;
+    /** One block per refuted SPOT, however many //@ skip lines it carries. */
+    const refutes = options.refutes.filter((refute, index) => options.refutes.findIndex(other => other.name === refute.name) === index);
+    const whole = (why) => [{ ok: false, line: `PROBLEM    the refuted SPOTs of ${show(file)} can't be checked: ${why}` }];
+    const dir = dirname(file);
+    // The test file's own Lean modules, and the .spec.lean and .proof.lean written for them, are named as lsc names them:
+    // after its `//@ lean-module <name>` when it has one (lsc reads the first anywhere in the text), else after the file.
+    const own = /\/\/@ lean-module ([A-Za-z0-9_.-]+)/.exec(source.lines.join("\n"))?.[1] ?? basename(file.replace(/\.[cm]?ts$/, ""));
+    /** One of the test file's own Lean files beside it, as lsc joins its name: `.` and `..` stay names in its folder. */
+    const ownFile = (part) => join(dirname(file), `${own}.${part}.lean`);
+    const stem = `${basename(file.replace(/\.[cm]?ts$/, ""))}.pdd-kit-refute-${process.pid}-${randomBytes(6).toString("hex")}`;
+    const scratch = join(dir, stem);
+    const paths = { ts: `${scratch}.ts`, types: `${scratch}.types.lean`, spec: `${scratch}.spec.lean`, def: `${scratch}.def.lean`, check: `${scratch}.check.lean` };
+    const created = [];
+    const folder = await mkdtemp(join(tmpdir(), "pdd-kit-refute-"));
+    const ownModule = new RegExp(`«${escaped(own)}\\.(types|spec|def)»`, "g");
+    /** An import line with the test file's own modules named as the scratch copy's. */
+    const mapped = (line) => /^import\s/.test(line) ? line.replace(ownModule, `«${stem}.$1»`) : line;
+    try {
+        if (Object.values(paths).some(path => existsSync(path)))
+            return whole(`${show(paths.ts)} or a file named after it is already there`);
+        const copy = refuteCopy(source, new Set(options.refutes.map(refute => refute.skip)), options.typescript);
+        if ("problem" in copy)
+            return whole(copy.problem);
+        const spec = await readFile(ownFile("spec"), "utf8").catch(() => undefined);
+        if (spec !== undefined) {
+            await writeFile(paths.spec, spec.split("\n").map(mapped).join("\n"), { flag: "wx" });
+            created.push(paths.spec);
+        }
+        // The copy is there only while its own lsc gen runs, alone; lake builds what lsc wrote, never the copy.
+        const gen = await inTurn(async () => {
+            await writeFile(paths.ts, copy.text, { flag: "wx" });
+            try {
+                return await run([process.execPath, lsc, "gen", "--backend=lean", paths.ts], root, env);
+            }
+            finally {
+                await rm(paths.ts, { force: true });
+                // lsc may have written them before an abort stopped it: they go with the rest, however its run ended.
+                for (const path of [paths.types, paths.def])
+                    if (existsSync(path))
+                        created.push(path);
+            }
+        });
+        if (gen.code !== 0)
+            return whole(`lsc gen exited ${gen.code ?? "without starting"}: ${tail(gen)}`);
+        const wrote = gen.stdout.split("\n").map(line => /^Generated: (.+)$/.exec(line.trim())?.[1]).filter(path => path !== undefined).map(path => resolve(root, path));
+        const foreign = wrote.filter(path => path !== paths.types && path !== paths.def);
+        if (foreign.length)
+            return whole(`lsc gen wrote ${foreign.map(show).join(", ")}, not only the scratch copy's own files`);
+        if (!existsSync(paths.def))
+            return whole(`lsc gen wrote no ${show(paths.def)}`);
+        const leanEnv = { ...lean.env, LEAN_PATH: folder };
+        for (const part of ["types", "spec", "def"]) {
+            const path = paths[part];
+            if (!existsSync(path))
+                continue;
+            const built = await run([lean.lake, "lean", path, "--", "-R", dir, "-o", join(folder, `${stem}.${part}.olean`), "--json"], pkg, leanEnv);
+            const read = leanMessages(built.stdout, path);
+            const error = read.messages.find(message => message.severity === "error");
+            const other = read.elsewhere[0];
+            if (built.code !== 0 || error !== undefined || other !== undefined || read.malformed)
+                return whole(`the scratch copy's ${part} doesn't build: ${error !== undefined ? `line ${error.line}: ${shown(error.text)}` : other !== undefined ? `Lean reports an error in ${shown(other.file)}: ${shown(other.text)}` : `lake lean exited ${built.code ?? "without starting"}: ${tail(built)}`}`);
+        }
+        const text = (await readFile(ownFile("proof"), "utf8").catch(() => "")).replace(/\r\n/g, "\n");
+        /** Where the proof file holds the 1-based `line`. */
+        const at = (line) => line === undefined ? show(ownFile("proof")) : `${show(ownFile("proof"))}:${line}`;
+        const program = join(folder, "PddKitCommands.lean");
+        const reading = join(folder, `${stem}.proof.lean`);
+        await writeFile(program, commandsProgram.join("\n"));
+        await writeFile(reading, text);
+        // Lean reads the header's imports of the test's own modules as the scratch copy's, and imports the copy's def when the header doesn't.
+        const imports = ["types", "spec", "def"].map(part => `${own}.${part}=${stem}.${part}`);
+        const commands = await run([lean.lake, "env", lean.lean, "--run", program, proveCorrectKind, reading, `${stem}.def`, ...imports], pkg, { ...leanEnv, LC_ALL: "C" });
+        const commandsRead = readLeanCommands(commands.stdout);
+        if (commandsRead.error !== undefined)
+            return whole(`Lean stops reading ${at(commandsRead.error.line)}: ${shown(commandsRead.error.text)}`);
+        if (commandsRead.unread.length || commandsRead.header === undefined || commandsRead.count !== commandsRead.records.length)
+            return whole(`Lean's reading of ${show(ownFile("proof"))}, command by command, isn't whole: ${commandsRead.unread.length ? `it printed ${shown(commandsRead.unread[0])}` : "it doesn't open with the file's header and close with the count of its commands"}`);
+        if (commands.code !== 0)
+            return whole(`Lean's reading of ${show(ownFile("proof"))}, command by command, exited ${commands.code ?? "without starting"}: ${tail(commands)}`);
+        const parts = proofParts(text, commandsRead.header, `${stem}.def`, commandsRead.records);
+        if ("problem" in parts)
+            return whole(`${at(Buffer.from(text, "utf8").subarray(0, parts.at).toString("utf8").split("\n").length)}: ${parts.problem}`);
+        const { kept, scripts } = parts;
+        const types = await readFile(paths.types, "utf8").catch(() => "");
+        const axioms = [...new Set([...types.matchAll(/^(?:@\[[^\]\n]*\]\s*)?axiom\s+([^\s({:]+)/gm)].map(match => match[1]))];
+        const mirrors = new Set([...types.matchAll(/^def\s+([^\s({:]+)/gm)].map(match => match[1]));
+        const nonce = randomBytes(8).toString("hex");
+        const marker = `pdd-kit refute ${nonce} unproved`;
+        const check = [...kept, "", ...attemptTactic, ""];
+        /** Each attempt at proving `name`: grind; simp with the contracts the scratch types state; each SPOT's own script, as `name`'s, under the commands that scope that SPOT's proof. */
+        const attemptsAt = (name) => {
+            const pure = mirrors.has(name) ? [`Pure.${name}`] : [];
+            const lemmas = [...pure, ...axioms];
+            const vcgen = `velvet_vcgen [${name}] with (expose_names; try finish)`;
+            const attempts = [
+                [vcgen, `all_goals (first | grind${pure.length ? ` | (simp only [Pure.${name}] at *; grind)` : ""})`],
+                [vcgen, `all_goals (try simp (config := { decide := true })${lemmas.length ? ` [${lemmas.join(", ")}]` : ""} at *)`, "all_goals (first | grind | decide)"],
+            ].map(script => ({ scope: [], script }));
+            const seen = new Set(attempts.map(attempt => JSON.stringify(attempt)));
+            for (const { name: spot, scope, script } of scripts) {
+                const adapted = { scope: scope.map(command => command.map(line => renamed(line, spot, name))), script: indented(script.map(line => renamed(line, spot, name)), 0) };
+                if (seen.has(JSON.stringify(adapted)))
+                    continue;
+                seen.add(JSON.stringify(adapted));
+                attempts.push(adapted);
+            }
+            return attempts;
+        };
+        /**
+         * One block: `head`, then `first` over the attempts, each through pdd_kit_attempt under the commands that scope it, as
+         * Lean's tactics `set_option … in` and `open … in`, and last `reach` failing with the marker. Its lines, and the
+         * marker's line and column.
+         */
+        const block = (head, attempts, reach) => {
+            const start = check.length + 1;
+            check.push(head, "  first");
+            for (const { scope, script } of attempts) {
+                const opening = [...scope.flatMap(command => indented(command, 6).map((line, index, all) => index === all.length - 1 ? `${line} in` : line)), "      pdd_kit_attempt ("];
+                check.push(`    | ${opening[0].slice(6)}`, ...opening.slice(1), ...indented(script, 8), "      )");
+            }
+            const last = `        first | done | fail ${JSON.stringify(marker)}`;
+            check.push("    | pdd_kit_reach (", ...reach.map(line => `        ${line}`), last);
+            const at = { start, line: check.length, column: last.indexOf("fail "), end: check.length + 1 };
+            check.push("      )", "");
+            return at;
+        };
+        const blocks = refutes.map(({ name }) => block(`prove_correct ${name} by`, attemptsAt(name), [`velvet_vcgen [${name}]`]));
+        // The control: a SPOT of the test, by the same attempts (its own script among them), or else True. It must prove,
+        // and `#print axioms` must then show it proved with no sorry, so the run did reach the attempts and they can succeed
+        // there: a quiet run where nothing proves is the environment's, not a refutation.
+        const spot = scripts.find(entry => !refutes.some(refute => refute.name === entry.name))?.name;
+        const theorem = spot === undefined ? `pddKitControl_${nonce}` : `${spot}.spec`;
+        const control = spot === undefined ? block(`theorem ${theorem} : True := by`, [{ scope: [], script: ["trivial"] }], []) : block(`prove_correct ${spot} by`, attemptsAt(spot), [`velvet_vcgen [${spot}]`]);
+        check.push(`#print axioms ${theorem}`, "");
+        const printed = check.length - 1;
+        await writeFile(paths.check, check.join("\n"), { flag: "wx" });
+        created.push(paths.check);
+        const ran = await run([lean.lake, "lean", paths.check, "--", "-R", dir, "--json"], pkg, leanEnv);
+        const read = leanMessages(ran.stdout, paths.check);
+        const errors = read.messages.filter(message => message.severity === "error");
+        if (read.malformed)
+            return whole("a message Lean printed about the check doesn't have the shape of one");
+        if (read.elsewhere.length)
+            return whole(`Lean reports an error in ${shown(read.elsewhere[0].file)}, not the check: ${shown(read.elsewhere[0].text)}`);
+        if ((ran.code !== 0 && ran.code !== 1) || (ran.code === 1) !== (errors.length > 0))
+            return whole(`lake lean exited ${ran.code ?? "without starting"} with ${errors.length} error(s): ${tail(ran)}`);
+        const inside = (message, at) => message.line >= at.start && message.line <= at.end;
+        const stray = errors.find(message => ![...blocks, control].some(at => inside(message, at)));
+        if (stray !== undefined)
+            return whole(`Lean reports an error outside them, in the test's own Lean the check runs again, at line ${stray.line}: ${shown(stray.text)}`);
+        const controlError = errors.find(message => inside(message, control));
+        const proved = read.messages.some(message => message.severity === "information" && message.line === printed && message.text.startsWith(`'${theorem}' `) && !message.text.includes("sorryAx"));
+        if (controlError !== undefined || !proved)
+            return whole(`the check's control, ${spot === undefined ? "True" : `the SPOT ${spot}`}, doesn't prove there${controlError === undefined ? "" : `: ${shown(controlError.text)}`}, so a refuted SPOT that doesn't prove there says nothing`);
+        const results = [];
+        refutes.forEach((refute, index) => {
+            const at = blocks[index];
+            const where = `${refute.name}  ${show(file)}:${refute.at}`;
+            const mine = errors.filter(message => inside(message, at));
+            const other = mine.find(message => message.line !== at.line || message.column !== at.column || !message.text.startsWith(`${marker}\n`) && message.text !== marker);
+            if (!mine.length)
+                results.push({ ok: false, verified: true, line: `NOT REFUTED ${where}  with its //@ skip off, Lean proves it, so the contract allows the answer this refuted SPOT was written to rule out` });
+            else if (other === undefined)
+                results.push({ ok: true, line: `refuted    ${where}  Lean doesn't prove it with its //@ skip off, as it must` });
+            else
+                results.push({ ok: false, line: `PROBLEM    ${where}  with its //@ skip off, Lean didn't reach its claim: ${shown(other.text)}` });
+        });
+        return results;
+    }
+    finally {
+        for (const path of created)
+            await rm(path, { force: true });
+        await rm(folder, { recursive: true, force: true });
+    }
+}
+return { spawnRun, readExtract, lscTypeScript, importBindings, moduleSpecifiers, lakePackage, lemmascriptTrust, refuteSpots, attemptTactic, refuteCopy };
+})();
+
+// readers/fstar.ts
+const module_readers_fstar = (() => {
+/**
+ * The reader of what F* prints when it checks a file with `--message_format json`: each issue as the JSON line F* prints
+ * for it, and each of F*'s own lines that say what it verified or how many errors it reported. Every other line is
+ * unread, so a caller refuses rather than take a line it can't read as nothing said.
+ *
+ * The shapes are F*'s own (FStarC.Errors' `json_of_issue`, FStarC.Range.Type's `json_of_range`, and FStarC.Main's
+ * `finished_message`, at the pinned F*): an issue is `{ msg, level, range, number, ctx }`, its level one of `Error`,
+ * `Warning`, `Info` and `NotImplemented`, its range `null` or `{ def, use }`, each a file and two positions.
+ */
+const levels = new Set(["Error", "Warning", "Info", "NotImplemented"]);
+const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+const hasExactly = (value, keys) => Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
+const isPosition = (value) => isObject(value) && hasExactly(value, ["line", "col"]) && Number.isSafeInteger(value.line) && Number.isSafeInteger(value.col);
+const isPlace = (value) => isObject(value) && hasExactly(value, ["file_name", "start_pos", "end_pos"]) && typeof value.file_name === "string" && isPosition(value.start_pos) && isPosition(value.end_pos);
+const isStrings = (value) => Array.isArray(value) && value.every(entry => typeof entry === "string");
+/** The issue a JSON line holds, or undefined when the line isn't one in F*'s shape. */
+function issueOf(line) {
+    let value;
+    try {
+        value = JSON.parse(line);
+    }
+    catch {
+        return undefined;
+    }
+    if (!isObject(value) || !hasExactly(value, ["msg", "level", "range", "number", "ctx"]))
+        return undefined;
+    const { msg, level, range, number, ctx } = value;
+    if (!isStrings(msg) || typeof level !== "string" || !levels.has(level) || !isStrings(ctx))
+        return undefined;
+    if (number !== null && !Number.isSafeInteger(number))
+        return undefined;
+    let at;
+    if (range !== null) {
+        if (!isObject(range) || !hasExactly(range, ["def", "use"]) || !isPlace(range.def))
+            return undefined;
+        const use = range.use;
+        if (!isPlace(use))
+            return undefined;
+        at = use;
+    }
+    return { level: level, number: number === null ? undefined : number, text: msg.join(" "), file: at?.file_name, line: at?.start_pos.line ?? 0 };
+}
+/**
+ * Each line of what F* printed, read whole: an issue, a module or interface it verified, or its count of errors; and
+ * each other line that isn't blank, unread.
+ */
+function readFStarOutput(output) {
+    const records = [];
+    const unread = [];
+    for (const line of output.split(/\r?\n/)) {
+        if (line === "")
+            continue;
+        const verified = /^Verified (module|i'face \(or impl\+i'face\)): (\S+)$/.exec(line);
+        // F* prints its count as OCaml shows an int: "1 error was", or a count from 2, with no leading zero, "errors were".
+        const errors = /^(?:(1) error was|([2-9]|[1-9][0-9]{1,14}) errors were) reported \(see above\)$/.exec(line);
+        const issue = line.startsWith("{") ? issueOf(line) : undefined;
+        if (issue !== undefined)
+            records.push({ kind: "issue", issue });
+        else if (verified !== null)
+            records.push({ kind: "verified", module: verified[2], iface: verified[1] !== "module" });
+        else if (errors !== null)
+            records.push({ kind: "errors", count: Number(errors[1] ?? errors[2]) });
+        else if (line === "All verification conditions discharged successfully")
+            records.push({ kind: "errors", count: 0 });
+        else
+            unread.push(line);
+    }
+    return { records, unread };
+}
+return { readFStarOutput };
+})();
+
+// backends/fstar-kit/fstar-unicode.ts
+const module_backends_fstar_kit_fstar_unicode = (() => {
+/*
+ * Copied from F* (https://github.com/FStarLang/FStar), src/parser/FStarC.Parser.Unicode.fst at the commits
+ * `auditedFStarCommits` in fstar-scan-rules.ts names: its seven range tables, unchanged.
+ *
+ * Copyright 2008-2025 Microsoft Research
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * LICENSE-FStar.txt, beside this file in pdd-kit's source, holds a copy of the License, and so does the trust gate
+ * pdd-kit writes.
+ */
+/**
+ * The Unicode general categories F*'s lexer sorts characters outside ASCII by: lowercase, uppercase and titlecase
+ * letters, other and modifier letters, space separators and math symbols. F*'s generator wrote the tables from sedlex's
+ * Unicode 17.0.0 tables, so the scan sorts each character as the pinned F* does, whatever Unicode the running Node has.
+ * Each is hexadecimal ranges `lo-hi`, separated by commas.
+ */
+const lowercaseLetters = "61-7a,b5-b5,df-f6,f8-ff,101-101,103-103,105-105,107-107,109-109,10b-10b,10d-10d,10f-10f,111-111,113-113,115-115,117-117,119-119,11b-11b,11d-11d,11f-11f,121-121,123-123,125-125,127-127,129-129,12b-12b,12d-12d,12f-12f,131-131,133-133,135-135,137-138,13a-13a,13c-13c,13e-13e,140-140,142-142,144-144,146-146,148-149,14b-14b,14d-14d,14f-14f,151-151,153-153,155-155,157-157,159-159,15b-15b,15d-15d,15f-15f,161-161,163-163,165-165,167-167,169-169,16b-16b,16d-16d,16f-16f,171-171,173-173,175-175,177-177,17a-17a,17c-17c,17e-180,183-183,185-185,188-188,18c-18d,192-192,195-195,199-19b,19e-19e,1a1-1a1,1a3-1a3,1a5-1a5,1a8-1a8,1aa-1ab,1ad-1ad,1b0-1b0,1b4-1b4,1b6-1b6,1b9-1ba,1bd-1bf,1c6-1c6,1c9-1c9,1cc-1cc,1ce-1ce,1d0-1d0,1d2-1d2,1d4-1d4,1d6-1d6,1d8-1d8,1da-1da,1dc-1dd,1df-1df,1e1-1e1,1e3-1e3,1e5-1e5,1e7-1e7,1e9-1e9,1eb-1eb,1ed-1ed,1ef-1f0,1f3-1f3,1f5-1f5,1f9-1f9,1fb-1fb,1fd-1fd,1ff-1ff,201-201,203-203,205-205,207-207,209-209,20b-20b,20d-20d,20f-20f,211-211,213-213,215-215,217-217,219-219,21b-21b,21d-21d,21f-21f,221-221,223-223,225-225,227-227,229-229,22b-22b,22d-22d,22f-22f,231-231,233-239,23c-23c,23f-240,242-242,247-247,249-249,24b-24b,24d-24d,24f-293,296-2af,371-371,373-373,377-377,37b-37d,390-390,3ac-3ce,3d0-3d1,3d5-3d7,3d9-3d9,3db-3db,3dd-3dd,3df-3df,3e1-3e1,3e3-3e3,3e5-3e5,3e7-3e7,3e9-3e9,3eb-3eb,3ed-3ed,3ef-3f3,3f5-3f5,3f8-3f8,3fb-3fc,430-45f,461-461,463-463,465-465,467-467,469-469,46b-46b,46d-46d,46f-46f,471-471,473-473,475-475,477-477,479-479,47b-47b,47d-47d,47f-47f,481-481,48b-48b,48d-48d,48f-48f,491-491,493-493,495-495,497-497,499-499,49b-49b,49d-49d,49f-49f,4a1-4a1,4a3-4a3,4a5-4a5,4a7-4a7,4a9-4a9,4ab-4ab,4ad-4ad,4af-4af,4b1-4b1,4b3-4b3,4b5-4b5,4b7-4b7,4b9-4b9,4bb-4bb,4bd-4bd,4bf-4bf,4c2-4c2,4c4-4c4,4c6-4c6,4c8-4c8,4ca-4ca,4cc-4cc,4ce-4cf,4d1-4d1,4d3-4d3,4d5-4d5,4d7-4d7,4d9-4d9,4db-4db,4dd-4dd,4df-4df,4e1-4e1,4e3-4e3,4e5-4e5,4e7-4e7,4e9-4e9,4eb-4eb,4ed-4ed,4ef-4ef,4f1-4f1,4f3-4f3,4f5-4f5,4f7-4f7,4f9-4f9,4fb-4fb,4fd-4fd,4ff-4ff,501-501,503-503,505-505,507-507,509-509,50b-50b,50d-50d,50f-50f,511-511,513-513,515-515,517-517,519-519,51b-51b,51d-51d,51f-51f,521-521,523-523,525-525,527-527,529-529,52b-52b,52d-52d,52f-52f,560-588,10d0-10fa,10fd-10ff,13f8-13fd,1c80-1c88,1c8a-1c8a,1d00-1d2b,1d6b-1d77,1d79-1d9a,1e01-1e01,1e03-1e03,1e05-1e05,1e07-1e07,1e09-1e09,1e0b-1e0b,1e0d-1e0d,1e0f-1e0f,1e11-1e11,1e13-1e13,1e15-1e15,1e17-1e17,1e19-1e19,1e1b-1e1b,1e1d-1e1d,1e1f-1e1f,1e21-1e21,1e23-1e23,1e25-1e25,1e27-1e27,1e29-1e29,1e2b-1e2b,1e2d-1e2d,1e2f-1e2f,1e31-1e31,1e33-1e33,1e35-1e35,1e37-1e37,1e39-1e39,1e3b-1e3b,1e3d-1e3d,1e3f-1e3f,1e41-1e41,1e43-1e43,1e45-1e45,1e47-1e47,1e49-1e49,1e4b-1e4b,1e4d-1e4d,1e4f-1e4f,1e51-1e51,1e53-1e53,1e55-1e55,1e57-1e57,1e59-1e59,1e5b-1e5b,1e5d-1e5d,1e5f-1e5f,1e61-1e61,1e63-1e63,1e65-1e65,1e67-1e67,1e69-1e69,1e6b-1e6b,1e6d-1e6d,1e6f-1e6f,1e71-1e71,1e73-1e73,1e75-1e75,1e77-1e77,1e79-1e79,1e7b-1e7b,1e7d-1e7d,1e7f-1e7f,1e81-1e81,1e83-1e83,1e85-1e85,1e87-1e87,1e89-1e89,1e8b-1e8b,1e8d-1e8d,1e8f-1e8f,1e91-1e91,1e93-1e93,1e95-1e9d,1e9f-1e9f,1ea1-1ea1,1ea3-1ea3,1ea5-1ea5,1ea7-1ea7,1ea9-1ea9,1eab-1eab,1ead-1ead,1eaf-1eaf,1eb1-1eb1,1eb3-1eb3,1eb5-1eb5,1eb7-1eb7,1eb9-1eb9,1ebb-1ebb,1ebd-1ebd,1ebf-1ebf,1ec1-1ec1,1ec3-1ec3,1ec5-1ec5,1ec7-1ec7,1ec9-1ec9,1ecb-1ecb,1ecd-1ecd,1ecf-1ecf,1ed1-1ed1,1ed3-1ed3,1ed5-1ed5,1ed7-1ed7,1ed9-1ed9,1edb-1edb,1edd-1edd,1edf-1edf,1ee1-1ee1,1ee3-1ee3,1ee5-1ee5,1ee7-1ee7,1ee9-1ee9,1eeb-1eeb,1eed-1eed,1eef-1eef,1ef1-1ef1,1ef3-1ef3,1ef5-1ef5,1ef7-1ef7,1ef9-1ef9,1efb-1efb,1efd-1efd,1eff-1f07,1f10-1f15,1f20-1f27,1f30-1f37,1f40-1f45,1f50-1f57,1f60-1f67,1f70-1f7d,1f80-1f87,1f90-1f97,1fa0-1fa7,1fb0-1fb4,1fb6-1fb7,1fbe-1fbe,1fc2-1fc4,1fc6-1fc7,1fd0-1fd3,1fd6-1fd7,1fe0-1fe7,1ff2-1ff4,1ff6-1ff7,210a-210a,210e-210f,2113-2113,212f-212f,2134-2134,2139-2139,213c-213d,2146-2149,214e-214e,2184-2184,2c30-2c5f,2c61-2c61,2c65-2c66,2c68-2c68,2c6a-2c6a,2c6c-2c6c,2c71-2c71,2c73-2c74,2c76-2c7b,2c81-2c81,2c83-2c83,2c85-2c85,2c87-2c87,2c89-2c89,2c8b-2c8b,2c8d-2c8d,2c8f-2c8f,2c91-2c91,2c93-2c93,2c95-2c95,2c97-2c97,2c99-2c99,2c9b-2c9b,2c9d-2c9d,2c9f-2c9f,2ca1-2ca1,2ca3-2ca3,2ca5-2ca5,2ca7-2ca7,2ca9-2ca9,2cab-2cab,2cad-2cad,2caf-2caf,2cb1-2cb1,2cb3-2cb3,2cb5-2cb5,2cb7-2cb7,2cb9-2cb9,2cbb-2cbb,2cbd-2cbd,2cbf-2cbf,2cc1-2cc1,2cc3-2cc3,2cc5-2cc5,2cc7-2cc7,2cc9-2cc9,2ccb-2ccb,2ccd-2ccd,2ccf-2ccf,2cd1-2cd1,2cd3-2cd3,2cd5-2cd5,2cd7-2cd7,2cd9-2cd9,2cdb-2cdb,2cdd-2cdd,2cdf-2cdf,2ce1-2ce1,2ce3-2ce4,2cec-2cec,2cee-2cee,2cf3-2cf3,2d00-2d25,2d27-2d27,2d2d-2d2d,a641-a641,a643-a643,a645-a645,a647-a647,a649-a649,a64b-a64b,a64d-a64d,a64f-a64f,a651-a651,a653-a653,a655-a655,a657-a657,a659-a659,a65b-a65b,a65d-a65d,a65f-a65f,a661-a661,a663-a663,a665-a665,a667-a667,a669-a669,a66b-a66b,a66d-a66d,a681-a681,a683-a683,a685-a685,a687-a687,a689-a689,a68b-a68b,a68d-a68d,a68f-a68f,a691-a691,a693-a693,a695-a695,a697-a697,a699-a699,a69b-a69b,a723-a723,a725-a725,a727-a727,a729-a729,a72b-a72b,a72d-a72d,a72f-a731,a733-a733,a735-a735,a737-a737,a739-a739,a73b-a73b,a73d-a73d,a73f-a73f,a741-a741,a743-a743,a745-a745,a747-a747,a749-a749,a74b-a74b,a74d-a74d,a74f-a74f,a751-a751,a753-a753,a755-a755,a757-a757,a759-a759,a75b-a75b,a75d-a75d,a75f-a75f,a761-a761,a763-a763,a765-a765,a767-a767,a769-a769,a76b-a76b,a76d-a76d,a76f-a76f,a771-a778,a77a-a77a,a77c-a77c,a77f-a77f,a781-a781,a783-a783,a785-a785,a787-a787,a78c-a78c,a78e-a78e,a791-a791,a793-a795,a797-a797,a799-a799,a79b-a79b,a79d-a79d,a79f-a79f,a7a1-a7a1,a7a3-a7a3,a7a5-a7a5,a7a7-a7a7,a7a9-a7a9,a7af-a7af,a7b5-a7b5,a7b7-a7b7,a7b9-a7b9,a7bb-a7bb,a7bd-a7bd,a7bf-a7bf,a7c1-a7c1,a7c3-a7c3,a7c8-a7c8,a7ca-a7ca,a7cd-a7cd,a7cf-a7cf,a7d1-a7d1,a7d3-a7d3,a7d5-a7d5,a7d7-a7d7,a7d9-a7d9,a7db-a7db,a7f6-a7f6,a7fa-a7fa,ab30-ab5a,ab60-ab68,ab70-abbf,fb00-fb06,fb13-fb17,ff41-ff5a,10428-1044f,104d8-104fb,10597-105a1,105a3-105b1,105b3-105b9,105bb-105bc,10cc0-10cf2,10d70-10d85,118c0-118df,16e60-16e7f,16ebb-16ed3,1d41a-1d433,1d44e-1d454,1d456-1d467,1d482-1d49b,1d4b6-1d4b9,1d4bb-1d4bb,1d4bd-1d4c3,1d4c5-1d4cf,1d4ea-1d503,1d51e-1d537,1d552-1d56b,1d586-1d59f,1d5ba-1d5d3,1d5ee-1d607,1d622-1d63b,1d656-1d66f,1d68a-1d6a5,1d6c2-1d6da,1d6dc-1d6e1,1d6fc-1d714,1d716-1d71b,1d736-1d74e,1d750-1d755,1d770-1d788,1d78a-1d78f,1d7aa-1d7c2,1d7c4-1d7c9,1d7cb-1d7cb,1df00-1df09,1df0b-1df1e,1df25-1df2a,1e922-1e943";
+const uppercaseLetters = "41-5a,c0-d6,d8-de,100-100,102-102,104-104,106-106,108-108,10a-10a,10c-10c,10e-10e,110-110,112-112,114-114,116-116,118-118,11a-11a,11c-11c,11e-11e,120-120,122-122,124-124,126-126,128-128,12a-12a,12c-12c,12e-12e,130-130,132-132,134-134,136-136,139-139,13b-13b,13d-13d,13f-13f,141-141,143-143,145-145,147-147,14a-14a,14c-14c,14e-14e,150-150,152-152,154-154,156-156,158-158,15a-15a,15c-15c,15e-15e,160-160,162-162,164-164,166-166,168-168,16a-16a,16c-16c,16e-16e,170-170,172-172,174-174,176-176,178-179,17b-17b,17d-17d,181-182,184-184,186-187,189-18b,18e-191,193-194,196-198,19c-19d,19f-1a0,1a2-1a2,1a4-1a4,1a6-1a7,1a9-1a9,1ac-1ac,1ae-1af,1b1-1b3,1b5-1b5,1b7-1b8,1bc-1bc,1c4-1c4,1c7-1c7,1ca-1ca,1cd-1cd,1cf-1cf,1d1-1d1,1d3-1d3,1d5-1d5,1d7-1d7,1d9-1d9,1db-1db,1de-1de,1e0-1e0,1e2-1e2,1e4-1e4,1e6-1e6,1e8-1e8,1ea-1ea,1ec-1ec,1ee-1ee,1f1-1f1,1f4-1f4,1f6-1f8,1fa-1fa,1fc-1fc,1fe-1fe,200-200,202-202,204-204,206-206,208-208,20a-20a,20c-20c,20e-20e,210-210,212-212,214-214,216-216,218-218,21a-21a,21c-21c,21e-21e,220-220,222-222,224-224,226-226,228-228,22a-22a,22c-22c,22e-22e,230-230,232-232,23a-23b,23d-23e,241-241,243-246,248-248,24a-24a,24c-24c,24e-24e,370-370,372-372,376-376,37f-37f,386-386,388-38a,38c-38c,38e-38f,391-3a1,3a3-3ab,3cf-3cf,3d2-3d4,3d8-3d8,3da-3da,3dc-3dc,3de-3de,3e0-3e0,3e2-3e2,3e4-3e4,3e6-3e6,3e8-3e8,3ea-3ea,3ec-3ec,3ee-3ee,3f4-3f4,3f7-3f7,3f9-3fa,3fd-42f,460-460,462-462,464-464,466-466,468-468,46a-46a,46c-46c,46e-46e,470-470,472-472,474-474,476-476,478-478,47a-47a,47c-47c,47e-47e,480-480,48a-48a,48c-48c,48e-48e,490-490,492-492,494-494,496-496,498-498,49a-49a,49c-49c,49e-49e,4a0-4a0,4a2-4a2,4a4-4a4,4a6-4a6,4a8-4a8,4aa-4aa,4ac-4ac,4ae-4ae,4b0-4b0,4b2-4b2,4b4-4b4,4b6-4b6,4b8-4b8,4ba-4ba,4bc-4bc,4be-4be,4c0-4c1,4c3-4c3,4c5-4c5,4c7-4c7,4c9-4c9,4cb-4cb,4cd-4cd,4d0-4d0,4d2-4d2,4d4-4d4,4d6-4d6,4d8-4d8,4da-4da,4dc-4dc,4de-4de,4e0-4e0,4e2-4e2,4e4-4e4,4e6-4e6,4e8-4e8,4ea-4ea,4ec-4ec,4ee-4ee,4f0-4f0,4f2-4f2,4f4-4f4,4f6-4f6,4f8-4f8,4fa-4fa,4fc-4fc,4fe-4fe,500-500,502-502,504-504,506-506,508-508,50a-50a,50c-50c,50e-50e,510-510,512-512,514-514,516-516,518-518,51a-51a,51c-51c,51e-51e,520-520,522-522,524-524,526-526,528-528,52a-52a,52c-52c,52e-52e,531-556,10a0-10c5,10c7-10c7,10cd-10cd,13a0-13f5,1c89-1c89,1c90-1cba,1cbd-1cbf,1e00-1e00,1e02-1e02,1e04-1e04,1e06-1e06,1e08-1e08,1e0a-1e0a,1e0c-1e0c,1e0e-1e0e,1e10-1e10,1e12-1e12,1e14-1e14,1e16-1e16,1e18-1e18,1e1a-1e1a,1e1c-1e1c,1e1e-1e1e,1e20-1e20,1e22-1e22,1e24-1e24,1e26-1e26,1e28-1e28,1e2a-1e2a,1e2c-1e2c,1e2e-1e2e,1e30-1e30,1e32-1e32,1e34-1e34,1e36-1e36,1e38-1e38,1e3a-1e3a,1e3c-1e3c,1e3e-1e3e,1e40-1e40,1e42-1e42,1e44-1e44,1e46-1e46,1e48-1e48,1e4a-1e4a,1e4c-1e4c,1e4e-1e4e,1e50-1e50,1e52-1e52,1e54-1e54,1e56-1e56,1e58-1e58,1e5a-1e5a,1e5c-1e5c,1e5e-1e5e,1e60-1e60,1e62-1e62,1e64-1e64,1e66-1e66,1e68-1e68,1e6a-1e6a,1e6c-1e6c,1e6e-1e6e,1e70-1e70,1e72-1e72,1e74-1e74,1e76-1e76,1e78-1e78,1e7a-1e7a,1e7c-1e7c,1e7e-1e7e,1e80-1e80,1e82-1e82,1e84-1e84,1e86-1e86,1e88-1e88,1e8a-1e8a,1e8c-1e8c,1e8e-1e8e,1e90-1e90,1e92-1e92,1e94-1e94,1e9e-1e9e,1ea0-1ea0,1ea2-1ea2,1ea4-1ea4,1ea6-1ea6,1ea8-1ea8,1eaa-1eaa,1eac-1eac,1eae-1eae,1eb0-1eb0,1eb2-1eb2,1eb4-1eb4,1eb6-1eb6,1eb8-1eb8,1eba-1eba,1ebc-1ebc,1ebe-1ebe,1ec0-1ec0,1ec2-1ec2,1ec4-1ec4,1ec6-1ec6,1ec8-1ec8,1eca-1eca,1ecc-1ecc,1ece-1ece,1ed0-1ed0,1ed2-1ed2,1ed4-1ed4,1ed6-1ed6,1ed8-1ed8,1eda-1eda,1edc-1edc,1ede-1ede,1ee0-1ee0,1ee2-1ee2,1ee4-1ee4,1ee6-1ee6,1ee8-1ee8,1eea-1eea,1eec-1eec,1eee-1eee,1ef0-1ef0,1ef2-1ef2,1ef4-1ef4,1ef6-1ef6,1ef8-1ef8,1efa-1efa,1efc-1efc,1efe-1efe,1f08-1f0f,1f18-1f1d,1f28-1f2f,1f38-1f3f,1f48-1f4d,1f59-1f59,1f5b-1f5b,1f5d-1f5d,1f5f-1f5f,1f68-1f6f,1fb8-1fbb,1fc8-1fcb,1fd8-1fdb,1fe8-1fec,1ff8-1ffb,2102-2102,2107-2107,210b-210d,2110-2112,2115-2115,2119-211d,2124-2124,2126-2126,2128-2128,212a-212d,2130-2133,213e-213f,2145-2145,2183-2183,2c00-2c2f,2c60-2c60,2c62-2c64,2c67-2c67,2c69-2c69,2c6b-2c6b,2c6d-2c70,2c72-2c72,2c75-2c75,2c7e-2c80,2c82-2c82,2c84-2c84,2c86-2c86,2c88-2c88,2c8a-2c8a,2c8c-2c8c,2c8e-2c8e,2c90-2c90,2c92-2c92,2c94-2c94,2c96-2c96,2c98-2c98,2c9a-2c9a,2c9c-2c9c,2c9e-2c9e,2ca0-2ca0,2ca2-2ca2,2ca4-2ca4,2ca6-2ca6,2ca8-2ca8,2caa-2caa,2cac-2cac,2cae-2cae,2cb0-2cb0,2cb2-2cb2,2cb4-2cb4,2cb6-2cb6,2cb8-2cb8,2cba-2cba,2cbc-2cbc,2cbe-2cbe,2cc0-2cc0,2cc2-2cc2,2cc4-2cc4,2cc6-2cc6,2cc8-2cc8,2cca-2cca,2ccc-2ccc,2cce-2cce,2cd0-2cd0,2cd2-2cd2,2cd4-2cd4,2cd6-2cd6,2cd8-2cd8,2cda-2cda,2cdc-2cdc,2cde-2cde,2ce0-2ce0,2ce2-2ce2,2ceb-2ceb,2ced-2ced,2cf2-2cf2,a640-a640,a642-a642,a644-a644,a646-a646,a648-a648,a64a-a64a,a64c-a64c,a64e-a64e,a650-a650,a652-a652,a654-a654,a656-a656,a658-a658,a65a-a65a,a65c-a65c,a65e-a65e,a660-a660,a662-a662,a664-a664,a666-a666,a668-a668,a66a-a66a,a66c-a66c,a680-a680,a682-a682,a684-a684,a686-a686,a688-a688,a68a-a68a,a68c-a68c,a68e-a68e,a690-a690,a692-a692,a694-a694,a696-a696,a698-a698,a69a-a69a,a722-a722,a724-a724,a726-a726,a728-a728,a72a-a72a,a72c-a72c,a72e-a72e,a732-a732,a734-a734,a736-a736,a738-a738,a73a-a73a,a73c-a73c,a73e-a73e,a740-a740,a742-a742,a744-a744,a746-a746,a748-a748,a74a-a74a,a74c-a74c,a74e-a74e,a750-a750,a752-a752,a754-a754,a756-a756,a758-a758,a75a-a75a,a75c-a75c,a75e-a75e,a760-a760,a762-a762,a764-a764,a766-a766,a768-a768,a76a-a76a,a76c-a76c,a76e-a76e,a779-a779,a77b-a77b,a77d-a77e,a780-a780,a782-a782,a784-a784,a786-a786,a78b-a78b,a78d-a78d,a790-a790,a792-a792,a796-a796,a798-a798,a79a-a79a,a79c-a79c,a79e-a79e,a7a0-a7a0,a7a2-a7a2,a7a4-a7a4,a7a6-a7a6,a7a8-a7a8,a7aa-a7ae,a7b0-a7b4,a7b6-a7b6,a7b8-a7b8,a7ba-a7ba,a7bc-a7bc,a7be-a7be,a7c0-a7c0,a7c2-a7c2,a7c4-a7c7,a7c9-a7c9,a7cb-a7cc,a7ce-a7ce,a7d0-a7d0,a7d2-a7d2,a7d4-a7d4,a7d6-a7d6,a7d8-a7d8,a7da-a7da,a7dc-a7dc,a7f5-a7f5,ff21-ff3a,10400-10427,104b0-104d3,10570-1057a,1057c-1058a,1058c-10592,10594-10595,10c80-10cb2,10d50-10d65,118a0-118bf,16e40-16e5f,16ea0-16eb8,1d400-1d419,1d434-1d44d,1d468-1d481,1d49c-1d49c,1d49e-1d49f,1d4a2-1d4a2,1d4a5-1d4a6,1d4a9-1d4ac,1d4ae-1d4b5,1d4d0-1d4e9,1d504-1d505,1d507-1d50a,1d50d-1d514,1d516-1d51c,1d538-1d539,1d53b-1d53e,1d540-1d544,1d546-1d546,1d54a-1d550,1d56c-1d585,1d5a0-1d5b9,1d5d4-1d5ed,1d608-1d621,1d63c-1d655,1d670-1d689,1d6a8-1d6c0,1d6e2-1d6fa,1d71c-1d734,1d756-1d76e,1d790-1d7a8,1d7ca-1d7ca,1e900-1e921";
+const titlecaseLetters = "1c5-1c5,1c8-1c8,1cb-1cb,1f2-1f2,1f88-1f8f,1f98-1f9f,1fa8-1faf,1fbc-1fbc,1fcc-1fcc,1ffc-1ffc";
+const otherLetters = "aa-aa,ba-ba,1bb-1bb,1c0-1c3,294-295,5d0-5ea,5ef-5f2,620-63f,641-64a,66e-66f,671-6d3,6d5-6d5,6ee-6ef,6fa-6fc,6ff-6ff,710-710,712-72f,74d-7a5,7b1-7b1,7ca-7ea,800-815,840-858,860-86a,870-887,889-88f,8a0-8c8,904-939,93d-93d,950-950,958-961,972-980,985-98c,98f-990,993-9a8,9aa-9b0,9b2-9b2,9b6-9b9,9bd-9bd,9ce-9ce,9dc-9dd,9df-9e1,9f0-9f1,9fc-9fc,a05-a0a,a0f-a10,a13-a28,a2a-a30,a32-a33,a35-a36,a38-a39,a59-a5c,a5e-a5e,a72-a74,a85-a8d,a8f-a91,a93-aa8,aaa-ab0,ab2-ab3,ab5-ab9,abd-abd,ad0-ad0,ae0-ae1,af9-af9,b05-b0c,b0f-b10,b13-b28,b2a-b30,b32-b33,b35-b39,b3d-b3d,b5c-b5d,b5f-b61,b71-b71,b83-b83,b85-b8a,b8e-b90,b92-b95,b99-b9a,b9c-b9c,b9e-b9f,ba3-ba4,ba8-baa,bae-bb9,bd0-bd0,c05-c0c,c0e-c10,c12-c28,c2a-c39,c3d-c3d,c58-c5a,c5c-c5d,c60-c61,c80-c80,c85-c8c,c8e-c90,c92-ca8,caa-cb3,cb5-cb9,cbd-cbd,cdc-cde,ce0-ce1,cf1-cf2,d04-d0c,d0e-d10,d12-d3a,d3d-d3d,d4e-d4e,d54-d56,d5f-d61,d7a-d7f,d85-d96,d9a-db1,db3-dbb,dbd-dbd,dc0-dc6,e01-e30,e32-e33,e40-e45,e81-e82,e84-e84,e86-e8a,e8c-ea3,ea5-ea5,ea7-eb0,eb2-eb3,ebd-ebd,ec0-ec4,edc-edf,f00-f00,f40-f47,f49-f6c,f88-f8c,1000-102a,103f-103f,1050-1055,105a-105d,1061-1061,1065-1066,106e-1070,1075-1081,108e-108e,1100-1248,124a-124d,1250-1256,1258-1258,125a-125d,1260-1288,128a-128d,1290-12b0,12b2-12b5,12b8-12be,12c0-12c0,12c2-12c5,12c8-12d6,12d8-1310,1312-1315,1318-135a,1380-138f,1401-166c,166f-167f,1681-169a,16a0-16ea,16f1-16f8,1700-1711,171f-1731,1740-1751,1760-176c,176e-1770,1780-17b3,17dc-17dc,1820-1842,1844-1878,1880-1884,1887-18a8,18aa-18aa,18b0-18f5,1900-191e,1950-196d,1970-1974,1980-19ab,19b0-19c9,1a00-1a16,1a20-1a54,1b05-1b33,1b45-1b4c,1b83-1ba0,1bae-1baf,1bba-1be5,1c00-1c23,1c4d-1c4f,1c5a-1c77,1ce9-1cec,1cee-1cf3,1cf5-1cf6,1cfa-1cfa,2135-2138,2d30-2d67,2d80-2d96,2da0-2da6,2da8-2dae,2db0-2db6,2db8-2dbe,2dc0-2dc6,2dc8-2dce,2dd0-2dd6,2dd8-2dde,3006-3006,303c-303c,3041-3096,309f-309f,30a1-30fa,30ff-30ff,3105-312f,3131-318e,31a0-31bf,31f0-31ff,3400-4dbf,4e00-a014,a016-a48c,a4d0-a4f7,a500-a60b,a610-a61f,a62a-a62b,a66e-a66e,a6a0-a6e5,a78f-a78f,a7f7-a7f7,a7fb-a801,a803-a805,a807-a80a,a80c-a822,a840-a873,a882-a8b3,a8f2-a8f7,a8fb-a8fb,a8fd-a8fe,a90a-a925,a930-a946,a960-a97c,a984-a9b2,a9e0-a9e4,a9e7-a9ef,a9fa-a9fe,aa00-aa28,aa40-aa42,aa44-aa4b,aa60-aa6f,aa71-aa76,aa7a-aa7a,aa7e-aaaf,aab1-aab1,aab5-aab6,aab9-aabd,aac0-aac0,aac2-aac2,aadb-aadc,aae0-aaea,aaf2-aaf2,ab01-ab06,ab09-ab0e,ab11-ab16,ab20-ab26,ab28-ab2e,abc0-abe2,ac00-d7a3,d7b0-d7c6,d7cb-d7fb,f900-fa6d,fa70-fad9,fb1d-fb1d,fb1f-fb28,fb2a-fb36,fb38-fb3c,fb3e-fb3e,fb40-fb41,fb43-fb44,fb46-fbb1,fbd3-fd3d,fd50-fd8f,fd92-fdc7,fdf0-fdfb,fe70-fe74,fe76-fefc,ff66-ff6f,ff71-ff9d,ffa0-ffbe,ffc2-ffc7,ffca-ffcf,ffd2-ffd7,ffda-ffdc,10000-1000b,1000d-10026,10028-1003a,1003c-1003d,1003f-1004d,10050-1005d,10080-100fa,10280-1029c,102a0-102d0,10300-1031f,1032d-10340,10342-10349,10350-10375,10380-1039d,103a0-103c3,103c8-103cf,10450-1049d,10500-10527,10530-10563,105c0-105f3,10600-10736,10740-10755,10760-10767,10800-10805,10808-10808,1080a-10835,10837-10838,1083c-1083c,1083f-10855,10860-10876,10880-1089e,108e0-108f2,108f4-108f5,10900-10915,10920-10939,10940-10959,10980-109b7,109be-109bf,10a00-10a00,10a10-10a13,10a15-10a17,10a19-10a35,10a60-10a7c,10a80-10a9c,10ac0-10ac7,10ac9-10ae4,10b00-10b35,10b40-10b55,10b60-10b72,10b80-10b91,10c00-10c48,10d00-10d23,10d4a-10d4d,10d4f-10d4f,10e80-10ea9,10eb0-10eb1,10ec2-10ec4,10ec6-10ec7,10f00-10f1c,10f27-10f27,10f30-10f45,10f70-10f81,10fb0-10fc4,10fe0-10ff6,11003-11037,11071-11072,11075-11075,11083-110af,110d0-110e8,11103-11126,11144-11144,11147-11147,11150-11172,11176-11176,11183-111b2,111c1-111c4,111da-111da,111dc-111dc,11200-11211,11213-1122b,1123f-11240,11280-11286,11288-11288,1128a-1128d,1128f-1129d,1129f-112a8,112b0-112de,11305-1130c,1130f-11310,11313-11328,1132a-11330,11332-11333,11335-11339,1133d-1133d,11350-11350,1135d-11361,11380-11389,1138b-1138b,1138e-1138e,11390-113b5,113b7-113b7,113d1-113d1,113d3-113d3,11400-11434,11447-1144a,1145f-11461,11480-114af,114c4-114c5,114c7-114c7,11580-115ae,115d8-115db,11600-1162f,11644-11644,11680-116aa,116b8-116b8,11700-1171a,11740-11746,11800-1182b,118ff-11906,11909-11909,1190c-11913,11915-11916,11918-1192f,1193f-1193f,11941-11941,119a0-119a7,119aa-119d0,119e1-119e1,119e3-119e3,11a00-11a00,11a0b-11a32,11a3a-11a3a,11a50-11a50,11a5c-11a89,11a9d-11a9d,11ab0-11af8,11bc0-11be0,11c00-11c08,11c0a-11c2e,11c40-11c40,11c72-11c8f,11d00-11d06,11d08-11d09,11d0b-11d30,11d46-11d46,11d60-11d65,11d67-11d68,11d6a-11d89,11d98-11d98,11db0-11dd8,11dda-11ddb,11ee0-11ef2,11f02-11f02,11f04-11f10,11f12-11f33,11fb0-11fb0,12000-12399,12480-12543,12f90-12ff0,13000-1342f,13441-13446,13460-143fa,14400-14646,16100-1611d,16800-16a38,16a40-16a5e,16a70-16abe,16ad0-16aed,16b00-16b2f,16b63-16b77,16b7d-16b8f,16d43-16d6a,16f00-16f4a,16f50-16f50,17000-18cd5,18cff-18d1e,18d80-18df2,1b000-1b122,1b132-1b132,1b150-1b152,1b155-1b155,1b164-1b167,1b170-1b2fb,1bc00-1bc6a,1bc70-1bc7c,1bc80-1bc88,1bc90-1bc99,1df0a-1df0a,1e100-1e12c,1e14e-1e14e,1e290-1e2ad,1e2c0-1e2eb,1e4d0-1e4ea,1e5d0-1e5ed,1e5f0-1e5f0,1e6c0-1e6de,1e6e0-1e6e2,1e6e4-1e6e5,1e6e7-1e6ed,1e6f0-1e6f4,1e6fe-1e6fe,1e7e0-1e7e6,1e7e8-1e7eb,1e7ed-1e7ee,1e7f0-1e7fe,1e800-1e8c4,1ee00-1ee03,1ee05-1ee1f,1ee21-1ee22,1ee24-1ee24,1ee27-1ee27,1ee29-1ee32,1ee34-1ee37,1ee39-1ee39,1ee3b-1ee3b,1ee42-1ee42,1ee47-1ee47,1ee49-1ee49,1ee4b-1ee4b,1ee4d-1ee4f,1ee51-1ee52,1ee54-1ee54,1ee57-1ee57,1ee59-1ee59,1ee5b-1ee5b,1ee5d-1ee5d,1ee5f-1ee5f,1ee61-1ee62,1ee64-1ee64,1ee67-1ee6a,1ee6c-1ee72,1ee74-1ee77,1ee79-1ee7c,1ee7e-1ee7e,1ee80-1ee89,1ee8b-1ee9b,1eea1-1eea3,1eea5-1eea9,1eeab-1eebb,20000-2a6df,2a700-2b81d,2b820-2cead,2ceb0-2ebe0,2ebf0-2ee5d,2f800-2fa1d,30000-3134a,31350-33479";
+const modifierLetters = "2b0-2c1,2c6-2d1,2e0-2e4,2ec-2ec,2ee-2ee,374-374,37a-37a,559-559,640-640,6e5-6e6,7f4-7f5,7fa-7fa,81a-81a,824-824,828-828,8c9-8c9,971-971,e46-e46,ec6-ec6,10fc-10fc,17d7-17d7,1843-1843,1aa7-1aa7,1c78-1c7d,1d2c-1d6a,1d78-1d78,1d9b-1dbf,2071-2071,207f-207f,2090-209c,2c7c-2c7d,2d6f-2d6f,2e2f-2e2f,3005-3005,3031-3035,303b-303b,309d-309e,30fc-30fe,a015-a015,a4f8-a4fd,a60c-a60c,a67f-a67f,a69c-a69d,a717-a71f,a770-a770,a788-a788,a7f1-a7f4,a7f8-a7f9,a9cf-a9cf,a9e6-a9e6,aa70-aa70,aadd-aadd,aaf3-aaf4,ab5c-ab5f,ab69-ab69,ff70-ff70,ff9e-ff9f,10780-10785,10787-107b0,107b2-107ba,10d4e-10d4e,10d6f-10d6f,10ec5-10ec5,11dd9-11dd9,16b40-16b43,16d40-16d42,16d6b-16d6c,16f93-16f9f,16fe0-16fe1,16fe3-16fe3,16ff2-16ff3,1aff0-1aff3,1aff5-1affb,1affd-1affe,1e030-1e06d,1e137-1e13d,1e4eb-1e4eb,1e6ff-1e6ff,1e94b-1e94b";
+const spaceSeparators = "20-20,a0-a0,1680-1680,2000-200a,202f-202f,205f-205f,3000-3000";
+const mathSymbols = "2b-2b,3c-3e,7c-7c,7e-7e,ac-ac,b1-b1,d7-d7,f7-f7,3f6-3f6,606-608,2044-2044,2052-2052,207a-207c,208a-208c,2118-2118,2140-2144,214b-214b,2190-2194,219a-219b,21a0-21a0,21a3-21a3,21a6-21a6,21ae-21ae,21ce-21cf,21d2-21d2,21d4-21d4,21f4-22ff,2320-2321,237c-237c,239b-23b3,23dc-23e1,25b7-25b7,25c1-25c1,25f8-25ff,266f-266f,27c0-27c4,27c7-27e5,27f0-27ff,2900-2982,2999-29d7,29dc-29fb,29fe-2aff,2b30-2b44,2b47-2b4c,fb29-fb29,fe62-fe62,fe64-fe66,ff0b-ff0b,ff1c-ff1e,ff5c-ff5c,ff5e-ff5e,ffe2-ffe2,ffe9-ffec,10d8e-10d8f,1cef0-1cef0,1d6c1-1d6c1,1d6db-1d6db,1d6fb-1d6fb,1d715-1d715,1d735-1d735,1d74f-1d74f,1d76f-1d76f,1d789-1d789,1d7a9-1d7a9,1d7c3-1d7c3,1eef0-1eef1,1f8d0-1f8d8";
+return { lowercaseLetters, uppercaseLetters, titlecaseLetters, otherLetters, modifierLetters, spaceSeparators, mathSymbols };
+})();
+
+// backends/fstar-kit/fstar-scan-rules.ts
+const module_backends_fstar_kit_fstar_scan_rules = (() => {
+/*
+ * Adapted from F* (https://github.com/FStarLang/FStar), src/parser/FStarC.Parser.Lexer.fst at the commits
+ * `auditedFStarCommits` names: its rules, matchers and token choice, translated to TypeScript and changed to blank
+ * comments and strings and to mark escapes instead of producing tokens.
+ *
+ * Copyright 2008-2025 Microsoft Research
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * LICENSE-FStar.txt, beside this file in pdd-kit's source, holds a copy of the License, and so does the trust gate
+ * pdd-kit writes.
+ */
+/**
+ * The F* source scan's rules: which text of an F* or Pulse file F* reads as code, and the escape hatches, solver
+ * overrides, admitting options and hidden characters the scan marks in it. The lexer is a port of F*'s own lexer at
+ * the pinned commits (FStarC.Parser.Lexer, which Pulse's grammar lexes fenced blocks and `#lang-` sections with too):
+ * at each token it takes the longest match among F*'s rules, a tie going to the earlier rule, so every token ends where
+ * F*'s ends. A comment or a string starts only where F* starts one: never inside a longer token (`.(*` is `.(` and `*`,
+ * `\//` is `\/` and `/`, `'a''"'` is the name `'a''` and a string), and always after one (`#check'"'` is a pragma and
+ * a character literal). The scan blanks every comment and string body and keeps every line feed, so each mark lands on
+ * the line F* reports.
+ */
+const { lowercaseLetters, mathSymbols, modifierLetters, otherLetters, spaceSeparators, titlecaseLetters, uppercaseLetters } = module_backends_fstar_kit_fstar_unicode;
+/**
+ * The F* commits whose lexer (src/parser/FStarC.Parser.Lexer.fst), Unicode tables (src/parser/FStarC.Parser.Unicode.fst)
+ * and code point reading (src/basic/FStarC.String-ocaml.fst) this scan follows: the release pulse-c pins and the source
+ * build pal-csharp pins. The three files are the same at both. fstar-scan-rules.test.ts fails when either pin moves
+ * to a commit not named here: compare those files there, and port what changed.
+ */
+const auditedFStarCommits = ["362e792b3aa882f1766b95c7450e3fe63081163d", "b6b10e72d9cd42a56e5b09c25208de61119bf484"];
+/** The code point at `i` in `text`, a surrogate pair read as one, or -1 past the end. */
+function codePointAt(text, i) {
+    return i >= 0 && i < text.length ? text.codePointAt(i) : -1;
+}
+/** Where the code point at `i` in `text` ends. */
+function nextAt(text, i) {
+    return codePointAt(text, i) > 0xffff ? i + 2 : i + 1;
+}
+/** A table of `fstar-unicode.ts` as a flat list of its ranges' bounds: `[lo0, hi0, lo1, hi1, …]`. */
+function decode(ranges) {
+    return ranges.split(/[,-]/).map(hex => parseInt(hex, 16));
+}
+const lowercase = decode(lowercaseLetters);
+const uppercase = decode(uppercaseLetters);
+const titlecase = decode(titlecaseLetters);
+const otherLetter = decode(otherLetters);
+const modifierLetter = decode(modifierLetters);
+const spaceSeparator = decode(spaceSeparators);
+const mathSymbol = decode(mathSymbols);
+/** Whether the code point `c` is in one of `table`'s ranges, found by binary search as F* finds it. */
+function inCategory(c, table) {
+    let lo = 0;
+    let hi = table.length / 2;
+    while (lo < hi) {
+        const mid = Math.floor((lo + hi) / 2);
+        if (c < table[2 * mid])
+            hi = mid;
+        else if (c > table[2 * mid + 1])
+            lo = mid + 1;
+        else
+            return true;
+    }
+    return false;
+}
+function isDigit(c) {
+    return c >= 48 && c <= 57;
+}
+function isHex(c) {
+    return isDigit(c) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102);
+}
+function isLower(c) {
+    return c < 128 ? c >= 97 && c <= 122 : inCategory(c, lowercase);
+}
+function isIdentStart(c) {
+    return c === 95 || c === 39 || isLower(c);
+}
+function isConstructorStart(c) {
+    if (c < 0)
+        return false;
+    return c < 128 ? c >= 65 && c <= 90 : inCategory(c, uppercase) || inCategory(c, titlecase);
+}
+function isIdentChar(c) {
+    if (c < 0)
+        return false;
+    if (c < 128)
+        return (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || isDigit(c) || c === 39 || c === 95;
+    return inCategory(c, lowercase) || inCategory(c, uppercase) || inCategory(c, otherLetter) || inCategory(c, modifierLetter);
+}
+function isAnyWhite(c) {
+    return c === 32 || c === 9 || c === 11 || c === 12 || c === 0xa0 || c === 0xfeff || (c >= 128 && inCategory(c, spaceSeparator));
+}
+function isNewlineChar(c) {
+    return c === 10 || c === 13 || c === 0x2028 || c === 0x2029;
+}
+function isOpChar(c) {
+    return c >= 0 && c < 128 && "!$%&*+-.<>=?^|~:@#\\/".includes(String.fromCharCode(c));
+}
+function isSymbolChar(c) {
+    return c >= 0 && c < 128 && "!~?|&=<>$@^+-*/%.:".includes(String.fromCharCode(c));
+}
+/** The fixed tokens F* tries first: splices, quotations, `seq![` and the pragmas. */
+const earlyLiterals = ["%splice", "%splice_t", "`%", "`#", "`@", "seq![", "#show-options", "#set-options", "#reset-options", "#push-options", "#pop-options", "#restart-solver", "#print-effects-graph", "#check", "#eval"];
+/** The pragmas whose string sets options. */
+const optionPragmas = ["#set-options", "#reset-options", "#push-options"];
+/** The keywords F* reads together with the operator characters after them, as in `let!`. */
+const keywordOperators = ["match", "if", "let", "exists", "∃", "forall", "∀", "and", ";"];
+/** F*'s ASCII operator tokens. */
+const operatorTokens = ["~", "-", "/\\", "\\/", "<:", "$:", "<@", "(|", "|)", "#", "u#", "&", "()", "(", ")", ",", "~>", "->", "<--", "<-", "<==>", "==>", ".", "?.", "?", ".[|", ".[", ".(|", ".(", "$", "{:pattern", "{:well-founded", ":", "::", ":=", ";", "=", "%[", "returns$", "!{", "[@@@", "[@@", "[@", "[|", "{|", "[", "|>", "]", "|]", "|}", "{", "|", "}"];
+/** F*'s mixfix operator tokens. */
+const mixfixTokens = [".[]<-", ".()<-", ".(||)<-", ".[||]<-", ".[]", ".()", ".(||)", ".[||]"];
+function matchLit(text, i, literal) {
+    return text.startsWith(literal, i) ? i + literal.length : -1;
+}
+function star(text, i, f) {
+    let j = i;
+    while (f(codePointAt(text, j)))
+        j = nextAt(text, j);
+    return j;
+}
+function plus(text, i, f) {
+    return f(codePointAt(text, i)) ? star(text, nextAt(text, i), f) : -1;
+}
+function matchNewline(text, i) {
+    const c = codePointAt(text, i);
+    if (c === 13 && text.charCodeAt(i + 1) === 10)
+        return i + 2;
+    return isNewlineChar(c) ? nextAt(text, i) : -1;
+}
+function matchIdent(text, i) {
+    return isIdentStart(codePointAt(text, i)) ? star(text, nextAt(text, i), isIdentChar) : -1;
+}
+function matchConstructor(text, i) {
+    return isConstructorStart(codePointAt(text, i)) ? star(text, nextAt(text, i), isIdentChar) : -1;
+}
+/** Where the escape at `i` ends: `\` and one of `\"'bfntrv0`, `\x` and two hex digits, or `\u` and four; -1 for none. */
+function matchEscape(text, i) {
+    if (text.charAt(i) !== "\\")
+        return -1;
+    const c = text.charAt(i + 1);
+    const hex = (k) => isHex(text.charCodeAt(i + k));
+    if (c !== "" && "\\\"'bfntrv0".includes(c))
+        return i + 2;
+    if (c === "x" && hex(2) && hex(3))
+        return i + 4;
+    if (c === "u" && hex(2) && hex(3) && hex(4) && hex(5))
+        return i + 6;
+    return -1;
+}
+/** The code point the escape or character at `i` stands for. */
+function unescape(text, i) {
+    if (text.charAt(i) !== "\\")
+        return codePointAt(text, i);
+    const c = text.charAt(i + 1);
+    const simple = { "0": 0, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13 };
+    if (c in simple)
+        return simple[c];
+    if (c === "u")
+        return parseInt(text.slice(i + 2, i + 6), 16);
+    if (c === "x")
+        return parseInt(text.slice(i + 2, i + 4), 16);
+    return codePointAt(text, i + 1);
+}
+function matchChar(text, i) {
+    const c = codePointAt(text, i);
+    if (c < 0)
+        return -1;
+    return c !== 92 ? nextAt(text, i) : matchEscape(text, i);
+}
+function matchCharLit(text, i, withB) {
+    if (text.charAt(i) !== "'")
+        return -1;
+    const j = matchChar(text, i + 1);
+    if (j < 0 || text.charAt(j) !== "'")
+        return -1;
+    if (withB)
+        return text.charAt(j + 1) === "B" ? j + 2 : -1;
+    return j + 1;
+}
+function matchInteger(text, i) {
+    return plus(text, i, isDigit);
+}
+function matchXInteger(text, i) {
+    if (text.charAt(i) !== "0")
+        return -1;
+    const c = text.charAt(i + 1);
+    if (c === "x" || c === "X")
+        return plus(text, i + 2, isHex);
+    if (c === "o" || c === "O")
+        return plus(text, i + 2, d => d >= 48 && d <= 55);
+    if (c === "b" || c === "B")
+        return plus(text, i + 2, d => d === 48 || d === 49);
+    return -1;
+}
+function anyIntegerEnds(text, i) {
+    return [matchInteger(text, i), matchXInteger(text, i)].filter(e => e >= 0);
+}
+function matchIntSuffix(text, i, suffix) {
+    return Math.max(-1, ...anyIntegerEnds(text, i).map(e => matchLit(text, e, suffix)));
+}
+function matchIntUSuffix(text, i, suffix) {
+    return Math.max(-1, ...anyIntegerEnds(text, i).map(e => (text.charAt(e) === "u" || text.charAt(e) === "U" ? matchLit(text, e + 1, suffix) : -1)));
+}
+function matchFloatp(text, i) {
+    const j = matchInteger(text, i);
+    return j < 0 || text.charAt(j) !== "." ? -1 : star(text, j + 1, isDigit);
+}
+function skipSign(text, k) {
+    return text.charAt(k) === "+" || text.charAt(k) === "-" ? k + 1 : k;
+}
+function isE(c) {
+    return c === "e" || c === "E";
+}
+function matchFloate(text, i) {
+    const j = matchInteger(text, i);
+    if (j < 0)
+        return -1;
+    const exponent = (k) => (isE(text.charAt(k)) ? matchInteger(text, skipSign(text, k + 1)) : -1);
+    const withDot = text.charAt(j) === "." ? exponent(star(text, j + 1, isDigit)) : -1;
+    return Math.max(exponent(j), withDot);
+}
+function matchReal(text, i) {
+    const j = matchFloatp(text, i);
+    return j >= 0 && text.charAt(j) === "R" ? j + 1 : -1;
+}
+/** A number with identifier characters after it, which F* rejects. */
+function matchBadNumber(text, i) {
+    const xi = matchXInteger(text, i);
+    const xieee = xi >= 0 ? matchLit(text, xi, "LF") : -1;
+    const j = matchInteger(text, i);
+    const floatpMin = j >= 0 && text.charAt(j) === "." ? j + 1 : -1;
+    const exponentMin = (k) => {
+        if (!isE(text.charAt(k)))
+            return -1;
+        const d = skipSign(text, k + 1);
+        return isDigit(text.charCodeAt(d)) ? d + 1 : -1;
+    };
+    const floateMin = j < 0 ? -1 : floatpMin < 0 ? exponentMin(j) : Math.max(exponentMin(j), exponentMin(star(text, floatpMin, isDigit)));
+    const ends = [j, xi, matchFloatp(text, i), matchFloate(text, i), xieee, floatpMin, floateMin];
+    return Math.max(-1, ...ends.map(e => (e < 0 ? -1 : plus(text, e, isIdentChar))));
+}
+/** Where the double-backtick identifier at `i` ends: two backticks, one or more characters other than a line end, a backtick only before such a character, and two backticks. */
+function matchBacktickIdent(text, i) {
+    if (text.charAt(i) !== "`" || text.charAt(i + 1) !== "`")
+        return -1;
+    const ok = (c) => c >= 0 && c !== 96 && !isNewlineChar(c);
+    let j = i + 2;
+    let n = 0;
+    for (;;) {
+        const c = codePointAt(text, j);
+        if (ok(c))
+            j = nextAt(text, j);
+        else if (c === 96 && ok(codePointAt(text, j + 1)))
+            j = nextAt(text, j + 1);
+        else
+            return n > 0 && c === 96 && text.charAt(j + 1) === "`" ? j + 2 : -1;
+        n++;
+    }
+}
+/** Where `[i, e)` stops: at its first `//`, which starts a line comment even inside an operator. */
+function noComment(text, i, e) {
+    for (let j = i; j + 1 < e; j++)
+        if (text.charAt(j) === "/" && text.charAt(j + 1) === "/")
+            return j;
+    return e;
+}
+/** F*'s choice of token at `i`: the longest match among its rules, a tie going to the earlier rule, and where it ends. */
+function select(text, i) {
+    const c = codePointAt(text, i);
+    if (c === 32 || c === 9 || c === 11 || c === 12)
+        return { rule: "white", end: plus(text, i, isAnyWhite) };
+    if (c === 10 || c === 13)
+        return { rule: "white", end: matchNewline(text, i) };
+    let rule = "any";
+    let end = -1;
+    const attempt = (r, e) => {
+        if (e > i && e > end) {
+            rule = r;
+            end = e;
+        }
+    };
+    for (const literal of earlyLiterals)
+        attempt("early", matchLit(text, i, literal));
+    if (c === 96) {
+        const e = matchLit(text, i, "```");
+        if (e >= 0)
+            attempt("block", matchIdent(text, e));
+    }
+    if (c === 35) {
+        const e = matchLit(text, i, "#lang-");
+        if (e >= 0)
+            attempt("lang", matchIdent(text, e));
+    }
+    if (c === 95)
+        for (const literal of ["__SOURCE_FILE__", "__LINE__", "__FILELINE__"])
+            attempt("code", matchLit(text, i, literal));
+    if (c >= 128) {
+        attempt("white", plus(text, i, isAnyWhite));
+        attempt("white", matchNewline(text, i));
+    }
+    if (c === 39) {
+        attempt("code", matchCharLit(text, i, false));
+        attempt("code", matchCharLit(text, i, true));
+    }
+    attempt("code", c === 96 ? i + 1 : -1);
+    for (const literal of keywordOperators) {
+        const e = matchLit(text, i, literal);
+        if (e >= 0)
+            attempt("keywordOperator", plus(text, e, isOpChar));
+    }
+    if (c === 59)
+        attempt("code", matchLit(text, i, ";;"));
+    attempt("ident", matchIdent(text, i));
+    attempt("name", matchConstructor(text, i));
+    if (isDigit(c)) {
+        attempt("code", Math.max(-1, ...anyIntegerEnds(text, i)));
+        attempt("code", Math.max(matchIntUSuffix(text, i, "y"), matchIntSuffix(text, i, "z")));
+        attempt("code", matchIntSuffix(text, i, "y"));
+        for (const suffix of ["s", "l", "L"]) {
+            attempt("code", matchIntUSuffix(text, i, suffix));
+            attempt("code", matchIntSuffix(text, i, suffix));
+        }
+        attempt("code", matchIntSuffix(text, i, "sz"));
+        attempt("code", matchReal(text, i));
+        attempt("code", matchBadNumber(text, i));
+    }
+    if (c === 40)
+        attempt("comment", matchLit(text, i, "(*"));
+    if (c === 47) {
+        attempt("inFStar", matchLit(text, i, "// IN F*:"));
+        attempt("lineComment", matchLit(text, i, "//"));
+    }
+    attempt("string", c === 34 ? i + 1 : -1);
+    if (c === 96)
+        attempt("backtick", matchBacktickIdent(text, i));
+    if (c === 60)
+        attempt("code", matchLit(text, i, "<|"));
+    if (c === 124)
+        attempt("code", matchLit(text, i, "|>"));
+    if (c === 46)
+        attempt("code", matchLit(text, i, ".."));
+    for (const literal of operatorTokens)
+        attempt("code", matchLit(text, i, literal));
+    if (isOpChar(c)) {
+        const after = (e) => (e < 0 ? -1 : star(text, e, isSymbolChar));
+        const oneOf = (chars) => (chars.includes(String.fromCharCode(c)) ? i + 1 : -1);
+        attempt("code", c === 60 ? i + 1 : -1);
+        attempt("greater", c === 62 ? star(text, i + 1, isSymbolChar) : -1);
+        attempt("operator", after(matchLit(text, i, "**")));
+        attempt("operator", after(matchLit(text, i, "|->")));
+        for (const chars of ["!~?", "|", "&", "=<", "$", "@^", "+-", "*/%"])
+            attempt("operator", after(oneOf(chars)));
+    }
+    if (c >= 128)
+        attempt("code", inCategory(c, mathSymbol) ? nextAt(text, i) : -1);
+    for (const literal of mixfixTokens)
+        attempt("code", matchLit(text, i, literal));
+    return { rule, end };
+}
+/** Where the comment whose body starts at `i` ends: comments nest, and one F* never closes ends with the text. */
+function commentEnd(text, i) {
+    let depth = 1;
+    let j = i;
+    while (j < text.length) {
+        if (text.startsWith("(*", j)) {
+            depth++;
+            j += 2;
+        }
+        else if (matchNewline(text, j) >= 0)
+            j = matchNewline(text, j);
+        else if (text.startsWith("*)", j)) {
+            depth--;
+            j += 2;
+            if (depth === 0)
+                return j;
+        }
+        else
+            j = nextAt(text, j);
+    }
+    return j;
+}
+/** The string whose body starts at `i`: where its body ends, whether a quote closes it, and its value with the escapes read. */
+function stringLiteral(text, i) {
+    let value = "";
+    let j = i;
+    for (;;) {
+        const c = codePointAt(text, j);
+        if (c < 0)
+            return { body: j, closed: false, value };
+        if (c === 34)
+            return { body: j, closed: true, value };
+        if (c === 92 && matchNewline(text, j + 1) >= 0) {
+            j = star(text, matchNewline(text, j + 1), isAnyWhite);
+        }
+        else if (c === 92 && matchEscape(text, j) >= 0) {
+            value += String.fromCodePoint(unescape(text, j));
+            j = matchEscape(text, j);
+        }
+        else if (isNewlineChar(c)) {
+            value += text.slice(j, matchNewline(text, j));
+            j = matchNewline(text, j);
+        }
+        else {
+            value += String.fromCodePoint(c);
+            j = nextAt(text, j);
+        }
+    }
+}
+function blank(text) {
+    return text.replace(/[^\n]/g, " ");
+}
+/** `text` lexed as F* lexes it from its start: the text with comments and string bodies blanked, the tokens F* reads as code, and its option pragmas. */
+function lex(text) {
+    let blanked = "";
+    const tokens = [];
+    const pragmas = [];
+    let pending;
+    let i = 0;
+    while (i < text.length) {
+        const { rule, end: matched } = select(text, i);
+        const end = matched > i ? matched : nextAt(text, i);
+        if (rule === "white" || rule === "inFStar") {
+            blanked += text.slice(i, end);
+            i = end;
+            continue;
+        }
+        if (rule === "comment") {
+            const e = commentEnd(text, end);
+            blanked += blank(text.slice(i, e));
+            i = e;
+            continue;
+        }
+        const truncated = rule === "operator" || rule === "keywordOperator" ? noComment(text, i, end) : rule === "greater" ? noComment(text, i + 1, end) : end;
+        if (rule === "lineComment" || truncated === i) {
+            const e = star(text, i, c => c >= 0 && !isNewlineChar(c));
+            blanked += blank(text.slice(i, e));
+            i = e;
+            continue;
+        }
+        if (pending !== undefined && rule === "string")
+            pending.options = stringLiteral(text, end).value;
+        pending = undefined;
+        if (rule === "early" && optionPragmas.includes(text.slice(i, end))) {
+            pending = { at: i, options: undefined };
+            pragmas.push(pending);
+        }
+        if (rule === "string") {
+            const literal = stringLiteral(text, end);
+            const e = literal.closed ? literal.body + 1 : literal.body;
+            blanked += `"${blank(text.slice(end, literal.body))}${literal.closed ? "\"" : ""}`;
+            tokens.push({ start: i, end: e, rule });
+            i = e;
+        }
+        else if (rule === "block") {
+            const close = text.indexOf("```", end);
+            const stop = close < 0 ? text.length : close;
+            const inner = lex(text.slice(end, stop));
+            blanked += text.slice(i, end) + inner.blanked + (close < 0 ? "" : "```");
+            tokens.push({ start: i, end, rule });
+            for (const token of inner.tokens)
+                tokens.push({ start: token.start + end, end: token.end + end, rule: token.rule });
+            for (const pragma of inner.pragmas)
+                pragmas.push({ at: pragma.at + end, options: pragma.options });
+            if (close >= 0)
+                tokens.push({ start: close, end: close + 3, rule });
+            i = close < 0 ? stop : close + 3;
+        }
+        else {
+            blanked += text.slice(i, truncated);
+            tokens.push({ start: i, end: truncated, rule });
+            i = truncated;
+        }
+    }
+    return { blanked, tokens, pragmas };
+}
+/**
+ * `source` with what F* doesn't read as code blanked: each character of a comment and of a string's body becomes a
+ * space, except a line feed, which stays. Everything else, the quotes around strings included, is kept as it is, so
+ * the result has the source's length and its line feeds in the same places.
+ */
+function blankFStar(source) {
+    return lex(source).blanked;
+}
+/** Whether `name` is an escape hatch's name: Prims' admits and coercions, the admitting attributes, the tactics' admits and Pulse's. */
+function isEscapeName(name) {
+    return name === "admit" || name === "admitted" || name === "admit_termination" || name === "admit1" || name === "admit_all" || name === "admit_dump" || name === "admit_dump_t" || name === "tadmit" || name === "tadmit_t" || name === "magic" || name === "unsafe_coerce" || name === "_assume" || name === "assume" || name === "assume_" || name === "stt_admit" || name === "as_atomic";
+}
+/** Whether `name` hands the solver options of its own from inside a module. */
+function isSolverOverride(name) {
+    return name === "check_with" || name === "set_vconfig" || name === "z3smtopt" || name === "z3cliopt" || name === "set_options";
+}
+/** Whether `option`, an option's name without its dashes, only tunes the solver or unfolding and admits nothing. */
+function isHarmlessOption(option) {
+    return option === "z3rlimit" || option === "z3rlimit_factor" || option === "z3seed" || option === "fuel" || option === "ifuel" || option === "initial_fuel" || option === "max_fuel" || option === "initial_ifuel" || option === "max_ifuel" || option === "z3refresh" || option === "split_queries";
+}
+/** Whether `c` is one ASCII letter, digit or underscore: what `\w` matches. */
+function isWordChar(c) {
+    return c.length === 1 && ((c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9") || c === "_");
+}
+/** Whether `c` is a character JavaScript's `\s` matches: its white space and line ends. */
+function isSpace(c) {
+    return c === "\t" || c === "\n" || c === "\u000b" || c === "\u000c" || c === "\r" || c === " " || c === "\u00a0" || c === "\u1680" || (c.length === 1 && c >= "\u2000" && c <= "\u200a") || c === "\u2028" || c === "\u2029" || c === "\u202f" || c === "\u205f" || c === "\u3000" || c === "\ufeff";
+}
+/** Whether `c` makes a line read differently from how it renders: a bidirectional control, or white space other than a space or tab. */
+function isHiddenChar(c) {
+    return c === "\u061c" || c === "\u200e" || c === "\u200f" || (c.length === 1 && c >= "\u202a" && c <= "\u202e") || (c.length === 1 && c >= "\u2066" && c <= "\u2069") || c === "\u0085" || c === "\u00a0" || c === "\u1680" || (c.length === 1 && c >= "\u2000" && c <= "\u200a") || c === "\u2028" || c === "\u2029" || c === "\u202f" || c === "\u205f" || c === "\u3000" || c === "\ufeff";
+}
+/**
+ * The name each of `tokens` that names something holds, where `source` is the text they were read from: a name's text,
+ * a double-backtick name's text and the part after its last dot, or none. A name right after a dot that comes right
+ * after a name in lowercase, a literal or a bracket is a record's field (`x.admit`) and isn't one; a name after a
+ * capitalized name and a dot is in that module (`Prims.admit`), and one after a dot with white space or a comment
+ * before it is one too, since F* reads `Prims .admit` as `Prims.admit`.
+ */
+function namesOf(source, tokens) {
+    return tokens.map((token, index) => {
+        const text = source.slice(token.start, token.end);
+        if (token.rule === "backtick") {
+            const inner = text.slice(2, -2);
+            return [inner, inner.slice(inner.lastIndexOf(".") + 1)];
+        }
+        if (token.rule !== "ident")
+            return undefined;
+        const dot = tokens[index - 1];
+        const before = tokens[index - 2];
+        const field = dot !== undefined && dot.end === token.start && source.slice(dot.start, dot.end) === "." && before !== undefined && before.end === dot.start && before.rule !== "name";
+        return field ? undefined : [text];
+    });
+}
+/** The options `text`, a pragma's option string, sets, in order: each `--` and the word characters after it. */
+function optionNames(text) {
+    const names = [];
+    let k = 0;
+    while (k < text.length) {
+        if (text.slice(k, k + 2) === "--" && isWordChar(text.slice(k + 2, k + 3))) {
+            let e = k + 3;
+            while (e < text.length && isWordChar(text.slice(e, e + 1)))
+                e = e + 1;
+            names.push(text.slice(k + 2, e));
+            k = e;
+        }
+        else
+            k = k + 1;
+    }
+    return names;
+}
+/** Whether a blanked line starts with white space and then `#lang-`. */
+function isIndentedLang(line) {
+    let k = 0;
+    while (k < line.length && isSpace(line.slice(k, k + 1)))
+        k = k + 1;
+    return k > 0 && line.slice(k, k + 6) === "#lang-";
+}
+/** Whether a blanked line starts, after any white space, with three backticks. */
+function isFenceLine(line) {
+    let k = 0;
+    while (k < line.length && isSpace(line.slice(k, k + 1)))
+        k = k + 1;
+    return line.slice(k, k + 3) === "```";
+}
+/** Whether `line` holds a hidden character. */
+function hasHiddenChar(line) {
+    for (const c of line)
+        if (isHiddenChar(c))
+            return true;
+    return false;
+}
+/** The start of each line of `text` as F* counts lines, which a line feed, a carriage return, both, or Unicode's line or paragraph separator ends. */
+function lineStarts(text) {
+    const starts = [0];
+    for (let i = 0; i < text.length; i++) {
+        const end = matchNewline(text, i);
+        if (end >= 0) {
+            starts.push(end);
+            i = end - 1;
+        }
+    }
+    return starts;
+}
+/**
+ * The marks for each line of `source`, in line order, a line being what a line feed ends: on each line, its escape
+ * names and solver overrides, each once with the column of every token that holds it, in the order F*'s tokens hold
+ * them; then the admitting options its pragmas
+ * set; then a `#lang-` line with spaces before it and a fenced block, each at the start of a line as F* counts lines;
+ * then a hidden character, and U+FFFD, which a byte that isn't UTF-8 reads as here and F* reads otherwise, so the scan
+ * can't follow F* past it.
+ */
+function scanMarks(source) {
+    const { blanked, tokens, pragmas } = lex(source);
+    const feeds = [];
+    for (let i = 0; i < source.length; i++)
+        if (source.charAt(i) === "\n")
+            feeds.push(i);
+    const lineOf = (at) => {
+        let lo = 0;
+        let hi = feeds.length;
+        while (lo < hi) {
+            const mid = Math.floor((lo + hi) / 2);
+            if (feeds[mid] < at)
+                lo = mid + 1;
+            else
+                hi = mid;
+        }
+        return lo + 1;
+    };
+    const byLine = new Map();
+    const add = (line, marker, at) => {
+        const marks = byLine.get(line) ?? [];
+        const mark = marks.find(found => found.marker === marker) ?? { line, marker, columns: [] };
+        if (!marks.includes(mark))
+            marks.push(mark);
+        if (at !== undefined)
+            mark.columns.push(at - (line === 1 ? 0 : feeds[line - 2] + 1));
+        byLine.set(line, marks);
+    };
+    const names = namesOf(source, tokens);
+    tokens.forEach((token, index) => {
+        for (const name of names[index] ?? []) {
+            if (isEscapeName(name))
+                add(lineOf(token.start), name, token.start);
+            else if (isSolverOverride(name))
+                add(lineOf(token.start), name + ": solver options set from inside the module", token.start);
+        }
+    });
+    for (const pragma of pragmas) {
+        for (const option of optionNames(pragma.options ?? ""))
+            if (!isHarmlessOption(option))
+                add(lineOf(pragma.at), "option --" + option, pragma.at);
+    }
+    const starts = lineStarts(blanked);
+    starts.forEach((start, index) => {
+        const text = blanked.slice(start, starts[index + 1] ?? blanked.length);
+        if (isIndentedLang(text))
+            add(lineOf(start), "#lang line with leading spaces: F* checks what follows, but a grammar reads it as opaque");
+        if (isFenceLine(text))
+            add(lineOf(start), "fenced block F* checks as Pulse");
+    });
+    for (const [index, text] of source.split("\n").entries()) {
+        if (hasHiddenChar(text))
+            add(index + 1, "hidden or non-ASCII whitespace character");
+        if (text.includes("\ufffd"))
+            add(index + 1, "U+FFFD, what a byte that isn't UTF-8 reads as: F* reads such bytes differently, so the scan can't follow it past them");
+    }
+    return [...byLine.keys()].sort((a, b) => a - b).flatMap(line => byLine.get(line));
+}
+return { auditedFStarCommits, blankFStar, isEscapeName, isSolverOverride, isHarmlessOption, isSpace, isHiddenChar, optionNames, scanMarks };
+})();
+
+// backends/fstar-kit/report.ts
+const module_backends_fstar_kit_report = (() => {
+const { readFStarOutput } = module_readers_fstar;
+const { scanMarks } = module_backends_fstar_kit_fstar_scan_rules;
+/** F*'s escape-hatch report: every use of `assume`, `admit`, `magic`, `unsafe_coerce`, a top-level `assume` and the options that admit queries, under `--report_assumes`. */
+const escapeReport = 335;
+/** "Tactics admitted goal": a goal a tactic such as `tadmit` admitted, which `--report_assumes` reports only as this warning. */
+const tacticAdmit = 296;
+/**
+ * Each issue F* printed in `output`, read by readers/fstar.ts, its number -1 when F* gives none; the most errors F* says it
+ * reported, 0 when it says none; each module F* says it verified as an implementation (`Verified module: <name>`);
+ * whether F* says it discharged every verification condition; and each line that isn't an issue or one of F*'s own
+ * lines of what it verified or reported, which a reader can't use.
+ */
+function readFStarMessages(output) {
+    const read = readFStarOutput(output);
+    const messages = read.records.flatMap(record => record.kind === "issue" ? [{ ...record.issue, number: record.issue.number ?? -1 }] : []);
+    const errorsReported = Math.max(0, ...read.records.flatMap(record => record.kind === "errors" ? [record.count] : []));
+    const verified = read.records.flatMap(record => record.kind === "verified" && !record.iface ? [record.module] : []);
+    const discharged = read.records.some(record => record.kind === "errors" && record.count === 0);
+    return { messages, errorsReported, verified, discharged, unreadable: read.unread };
+}
+/**
+ * What F* said, as lines to read: each module it verified, each error, each escape hatch it reported (335, from
+ * `--report_assumes`) and each goal a tactic admitted (296), by file and line. F* reports nothing for `assume val`,
+ * `[@@admitted]` or Pulse's own `admit()`, `assume_` and `assume p`, so an empty list of escapes says only that F* saw none.
+ */
+function describeFStarOutput(output) {
+    const read = readFStarOutput(output);
+    const lines = read.records.flatMap(record => record.kind === "verified" ? [`F* says: Verified ${record.iface ? "i'face (or impl+i'face)" : "module"}: ${record.module}`] : []);
+    for (const record of read.records) {
+        if (record.kind !== "issue")
+            continue;
+        const message = record.issue;
+        const where = `${message.file ?? "?"}:${message.line}`;
+        if (message.level === "Error")
+            lines.push(`ERROR ${message.number ?? -1} ${where}: ${message.text}`);
+        else if (message.number === escapeReport)
+            lines.push(`ASSUMPTION reported (335) ${where}: ${message.text}`);
+        else if (message.number === tacticAdmit)
+            lines.push(`ADMITTED GOAL reported (296) ${where}: ${message.text}`);
+    }
+    if (read.unread.length)
+        lines.push(`${read.unread.length} line(s) F* printed that pdd-kit can't read; read the raw output`);
+    return lines;
+}
+/**
+ * The names whose every use is an escape hatch, in F* or Pulse: Prims' `admit`, `magic`, `unsafe_coerce` and `_assume`
+ * (what the `assume` keyword desugars to); the `admitted` and `admit_termination` attributes; the tactics library's
+ * admits; and Pulse's `assume_`, `stt_admit` and `as_atomic`.
+ */
+const escapeNames = [
+    "admit", "admitted", "admit_termination", "admit1", "admit_all", "admit_dump", "admit_dump_t", "tadmit", "tadmit_t",
+    "magic", "unsafe_coerce", "_assume", "assume", "assume_", "stt_admit", "as_atomic",
+];
+/**
+ * The names that hand the solver options of their own from inside a module, past every `#set-options`: F*'s VConfig
+ * (`check_with`, `set_vconfig`), the raw solver options it carries (`z3smtopt`, `z3cliopt`), with which an `(assert
+ * false)` sent to Z3 proves anything, and a tactic's `set_options` (`FStar.Tactics.set_options "--admit_smt_queries
+ * true"`).
+ */
+const solverOverrides = ["check_with", "set_vconfig", "z3smtopt", "z3cliopt", "set_options"];
+/**
+ * The lines of F* or Pulse source that name an escape hatch or a solver override where F* reads code, set an option other
+ * than a solver limit, switch to opaque code (`#lang-` or a fenced block) or hold a character that makes the file read
+ * differently from how it renders. The source is split into tokens the way F*'s lexer splits it, so a comment or a string
+ * hides only what it hides from F*: a string holding `(*` or `//`, a character literal holding a quote, `// IN F*:`, a
+ * name ending in a prime and a pragma's string with escapes in it all leave the code after them scanned. Each mark
+ * names the column of every token it is for. A plain scan for generated or short files: the grammar's view is the
+ * compiler's.
+ */
+function scanFStarSource(source) {
+    const original = source.split("\n");
+    return scanMarks(source).map(mark => ({ line: mark.line, marker: mark.marker, text: original[mark.line - 1].trim().slice(0, 160), columns: mark.columns }));
+}
+/** The variables in `env` that change what F* checks or which solver answers for it, with their values: FSTAR_*, OTHERFLAGS, ADMIT, Z3*, and the dynamic loader's LD_* and DYLD_*. */
+function fstarEnvironmentNotes(env) {
+    return Object.entries(env)
+        .filter(([name]) => name.startsWith("FSTAR_") || name === "OTHERFLAGS" || name === "ADMIT" || name.startsWith("Z3") || name.startsWith("LD_") || name.startsWith("DYLD_"))
+        .map(([name, value]) => `${name}=${value}`);
+}
+return { escapeReport, tacticAdmit, readFStarMessages, describeFStarOutput, escapeNames, solverOverrides, scanFStarSource, fstarEnvironmentNotes };
+})();
+
+// trust/ledger-rules.ts
+const module_trust_ledger_rules = (() => {
+/**
+ * The decision behind every trust account's verdict, on plain data. An account records the inputs it was given
+ * (sources), what it had to check in them (obligations), what the tools' own output shows was checked (evidence), what
+ * it found wrong (refusals), the tool records it couldn't read (unread) and the sources it couldn't read whole
+ * (incomplete). It is justified only on positive evidence for every obligation, with every source accounted for:
+ * noticing nothing wrong is never enough. ledger.ts prints the lines; this file only decides, so LemmaScript proves it.
+ */
+/** Whether `among` holds a fact of `fact`'s kind and key. */
+function hasMatch(fact, among) {
+    //@ type k nat
+    // Note: the match rule itself, by kind and key, so a proof that imports this file can apply it.
+    //@ ensures \result <==> exists(j: nat, j < among.length && among[j].kind === fact.kind && among[j].key === fact.key)
+    let found = false;
+    let k = 0;
+    while (k < among.length) {
+        //@ invariant k <= among.length
+        //@ invariant found <==> exists(j: nat, j < k && among[j].kind === fact.kind && among[j].key === fact.key)
+        //@ decreases among.length - k
+        if (among[k].kind === fact.kind && among[k].key === fact.key)
+            found = true;
+        k = k + 1;
+    }
+    return found;
+}
+/** How many of `facts` have no fact of their kind and key in `among`. */
+function unmatchedCount(facts, among) {
+    //@ type i nat
+    // Note: a count, never negative, that is 0 exactly when every fact has a match, which problemCount's proof uses.
+    //@ ensures \result >= 0
+    //@ ensures \result === 0 <==> forall(m: nat, m < facts.length ==> exists(j: nat, j < among.length && among[j].kind === facts[m].kind && among[j].key === facts[m].key))
+    let count = 0;
+    let i = 0;
+    while (i < facts.length) {
+        //@ invariant i <= facts.length
+        //@ invariant count >= 0
+        //@ invariant count === 0 <==> forall(m: nat, m < i ==> exists(j: nat, j < among.length && among[j].kind === facts[m].kind && among[j].key === facts[m].key))
+        //@ decreases facts.length - i
+        if (!hasMatch(facts[i], among))
+            count = count + 1;
+        i = i + 1;
+    }
+    return count;
+}
+/** Whether the source `name` is accounted for: an obligation was enumerated from it, or `empty` lists it. */
+function accountedFor(name, obligations, empty) {
+    //@ type k nat
+    //@ type d nat
+    // Note: the rule itself, so a proof that imports this file can apply it.
+    //@ ensures \result <==> (exists(j: nat, j < obligations.length && obligations[j].source === name) || exists(d: nat, d < empty.length && empty[d] === name))
+    let found = false;
+    let k = 0;
+    while (k < obligations.length) {
+        //@ invariant k <= obligations.length
+        //@ invariant found <==> exists(j: nat, j < k && obligations[j].source === name)
+        //@ decreases obligations.length - k
+        if (obligations[k].source === name)
+            found = true;
+        k = k + 1;
+    }
+    let listed = false;
+    let d = 0;
+    while (d < empty.length) {
+        //@ invariant d <= empty.length
+        //@ invariant listed <==> exists(e: nat, e < d && empty[e] === name)
+        //@ decreases empty.length - d
+        if (empty[d] === name)
+            listed = true;
+        d = d + 1;
+    }
+    return found || listed;
+}
+/** How many of `sources` aren't accounted for. */
+function unaccountedCount(sources, obligations, empty) {
+    //@ type i nat
+    // Note: a count, never negative, that is 0 exactly when every source is accounted for, which problemCount's proof uses.
+    //@ ensures \result >= 0
+    //@ ensures \result === 0 <==> forall(s: nat, s < sources.length ==> (exists(j: nat, j < obligations.length && obligations[j].source === sources[s]) || exists(d: nat, d < empty.length && empty[d] === sources[s])))
+    let count = 0;
+    let i = 0;
+    while (i < sources.length) {
+        //@ invariant i <= sources.length
+        //@ invariant count >= 0
+        //@ invariant count === 0 <==> forall(s: nat, s < i ==> (exists(j: nat, j < obligations.length && obligations[j].source === sources[s]) || exists(d: nat, d < empty.length && empty[d] === sources[s])))
+        //@ decreases sources.length - i
+        if (!accountedFor(sources[i], obligations, empty))
+            count = count + 1;
+        i = i + 1;
+    }
+    return count;
+}
+/**
+ * How many problems the account's verdict names: each refusal, unread record and incomplete source, a missing set of
+ * sources, each source not accounted for, each obligation with no evidence of its kind and key, and each piece of
+ * evidence with no obligation.
+ */
+function problemCount(ledger) {
+    // Note: a count, never negative, which the verdict's last line names.
+    //@ ensures \result >= 0
+    // A trust account counts no problem when, and only when, nothing was refused, left unread or read only in part, it has sources, each accounted for, and its obligations and evidence match
+    //@ ensures \result === 0 <==> (ledger.refusals.length === 0 && ledger.unread.length === 0 && ledger.incomplete.length === 0 && ledger.sources.length > 0 && forall(s: nat, s < ledger.sources.length ==> (exists(j: nat, j < ledger.obligations.length && ledger.obligations[j].source === ledger.sources[s]) || exists(d: nat, d < ledger.empty.length && ledger.empty[d] === ledger.sources[s]))) && forall(m: nat, m < ledger.obligations.length ==> exists(j: nat, j < ledger.evidence.length && ledger.evidence[j].kind === ledger.obligations[m].kind && ledger.evidence[j].key === ledger.obligations[m].key)) && forall(j: nat, j < ledger.evidence.length ==> exists(m: nat, m < ledger.obligations.length && ledger.obligations[m].kind === ledger.evidence[j].kind && ledger.obligations[m].key === ledger.evidence[j].key)))
+    let missing = 0;
+    if (ledger.sources.length === 0)
+        missing = 1;
+    const unaccounted = unaccountedCount(ledger.sources, ledger.obligations, ledger.empty);
+    const uncovered = unmatchedCount(ledger.obligations, ledger.evidence);
+    const stray = unmatchedCount(ledger.evidence, ledger.obligations);
+    return ledger.refusals.length + ledger.unread.length + ledger.incomplete.length + missing + unaccounted + uncovered + stray;
+}
+/** Whether the account is justified: it has no problem at all. */
+function justified(ledger) {
+    // A trust account is justified when, and only when, nothing was refused, left unread or read only in part, it has sources, each accounted for, and its obligations and evidence match
+    //@ ensures \result <==> (ledger.refusals.length === 0 && ledger.unread.length === 0 && ledger.incomplete.length === 0 && ledger.sources.length > 0 && forall(s: nat, s < ledger.sources.length ==> (exists(j: nat, j < ledger.obligations.length && ledger.obligations[j].source === ledger.sources[s]) || exists(d: nat, d < ledger.empty.length && ledger.empty[d] === ledger.sources[s]))) && forall(m: nat, m < ledger.obligations.length ==> exists(j: nat, j < ledger.evidence.length && ledger.evidence[j].kind === ledger.obligations[m].kind && ledger.evidence[j].key === ledger.obligations[m].key)) && forall(j: nat, j < ledger.evidence.length ==> exists(m: nat, m < ledger.obligations.length && ledger.obligations[m].kind === ledger.evidence[j].kind && ledger.obligations[m].key === ledger.evidence[j].key)))
+    return problemCount(ledger) === 0;
+}
+return { hasMatch, unmatchedCount, accountedFor, unaccountedCount, problemCount, justified };
+})();
+
+// trust/ledger.ts
+const module_trust_ledger = (() => {
+/**
+ * The ledger a trust account fills as it reads, and the verdict it ends with. An account records each input it was
+ * given (a source), each obligation it has to check, which names the source it was enumerated from, and each piece of
+ * evidence the tools' own output shows; each problem it finds, each tool record it can't read and each source it can't
+ * read whole, printing their lines as it goes. The verdict adds a line for a missing set of sources, each source not
+ * accounted for, each obligation with no evidence and each piece of evidence with no obligation, then the last line,
+ * which ledger-rules.ts decides: `trust account: justified` only on positive evidence for every obligation, with every
+ * source accounted for. A ledger's facts are private to it, so only this module adds to them or reads them, and only a
+ * ledger this module made can be judged. It imports only ledger-rules.ts, so the committed trust gate can carry it.
+ */
+const { accountedFor, hasMatch, justified, problemCount } = module_trust_ledger_rules;
+/** The last line of an account that holds, which the prove command and CI read. */
+const justifiedLine = "trust account: justified";
+/** The line for an obligation no evidence covers. */
+const uncoveredLine = (fact) => `UNPROVED   ${fact.where}  ${fact.kind} ${fact.key}: the tools' output holds no evidence for it`;
+/** The line for evidence that covers no obligation. */
+const strayLine = (fact) => `STRAY      ${fact.where}  ${fact.kind} ${fact.key}: evidence for nothing the account had to check`;
+/** One trust account's ledger. A new one has no source, so nothing it could be justified on. */
+class TrustLedger {
+    #facts = { sources: [], empty: [], obligations: [], evidence: [], refusals: [], unread: [], incomplete: [] };
+    /**
+     * Records `name`, an input the account was given, which it must account for: by an obligation enumerated from it, or
+     * by its obligation source's word that it holds nothing to check.
+     */
+    source(name) {
+        this.#facts.sources.push(name);
+    }
+    /**
+     * Records something the account has to check, enumerated from the source `from`: `kind` names what checks it, `key`
+     * which one, so that evidence of the same kind and key, and only that, covers it; `where` is only shown. A source the
+     * account wasn't given is a problem, and the line naming it comes back for the account to print.
+     */
+    obligation(from, kind, key, where) {
+        this.#facts.obligations.push({ kind, key, source: from, where });
+        return this.#unknown(from);
+    }
+    /** Records what the tools' own output shows was checked, for the obligation of the same kind and key. */
+    evidence(kind, key, where) {
+        this.#facts.evidence.push({ kind, key, source: "", where });
+    }
+    /** Records a problem the account found, and gives back `line`, its line, for the account to print. */
+    refusal(line) {
+        this.#facts.refusals.push(line);
+        return line;
+    }
+    /** Records a tool record the account can't read, and gives back `line`, its line, for the account to print. */
+    unread(line) {
+        this.#facts.unread.push(line);
+        return line;
+    }
+    /** Records a source the account couldn't read whole, and gives back `line`, its line, for the account to print. */
+    incomplete(line) {
+        this.#facts.incomplete.push(line);
+        return line;
+    }
+    /**
+     * The records a tool-output reader read, after recording each record it couldn't read as unread, its line, `UNREAD`
+     * and `subject` before the reader's own words, added to `lines` for the account to print.
+     */
+    records(read, subject, lines) {
+        for (const entry of read.unread)
+            lines.push(this.unread(`UNREAD     ${subject}: ${entry}`));
+        return read.records;
+    }
+    /**
+     * Says that the obligation source read all of the source `name` and found nothing in it to check. Only that source
+     * calls it, after reading everything: a read that fails records the source as incomplete instead. A source the account
+     * wasn't given is a problem, and the line naming it comes back for the account to print.
+     */
+    nothingToCheck(name) {
+        this.#facts.empty.push(name);
+        return this.#unknown(name);
+    }
+    /** The refusal of a source the account wasn't given, which an obligation or a declaration named: its line. */
+    #unknown(name) {
+        return this.#facts.sources.includes(name) ? undefined : this.refusal(`UNKNOWN    ${name}: not a source the account was given`);
+    }
+    /**
+     * The lines the verdict adds after the account's own, ending with its last line, and whether the account holds: a
+     * line for a missing set of sources, each source not accounted for, each obligation no evidence of its kind and key
+     * covers, and each piece of evidence that covers no obligation, then `trust account: justified` only when the ledger
+     * has no problem at all, else how many.
+     */
+    verdict() {
+        const facts = this.#facts;
+        const lines = [];
+        if (facts.sources.length === 0)
+            lines.push("EMPTY      the account was given nothing to check: an account with no source proves nothing");
+        for (const name of facts.sources)
+            if (!accountedFor(name, facts.obligations, facts.empty))
+                lines.push(`SKIPPED    ${name}: no obligation was enumerated from it, and nothing says it holds none`);
+        for (const fact of facts.obligations)
+            if (!hasMatch(fact, facts.evidence))
+                lines.push(uncoveredLine(fact));
+        for (const fact of facts.evidence)
+            if (!hasMatch(fact, facts.obligations))
+                lines.push(strayLine(fact));
+        const holds = justified(facts);
+        lines.push(holds ? justifiedLine : `trust account: ${problemCount(facts)} problem(s): read the lines above`);
+        return { lines, justified: holds };
+    }
+}
+return { justifiedLine, TrustLedger };
+})();
+
+// readers/clang-ast.ts
+const module_readers_clang_ast = (() => {
+/**
+ * A reader of the AST clang prints with `-Xclang -ast-dump=json` (LLVM 20's JSONNodeDumper): every function declaration
+ * it holds, with where clang places it, its earlier declaration, its storage class, its body and its annotate
+ * attributes. It reads the AST whole: a declaration it can't read is unread, for the caller to refuse on, never left out.
+ *
+ * clang prints a place's file only when it differs from the place printed before it, and its line only when the file or
+ * the line does, so each place is read in the order clang printed it, from the places before it. A place a macro made
+ * holds two: where its text is spelled and where the macro was expanded.
+ */
+const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+/** Whether `value` is a place as clang prints one: a byte offset, a column and a token's length. */
+const isPlace = (value) => typeof value.offset === "number" && typeof value.col === "number" && typeof value.tokLen === "number";
+/** The place a source location stands for: the expanded one of a place a macro made, or the spelled one. */
+function located(places, location, which) {
+    if (!isObject(location))
+        return undefined;
+    const place = isObject(location[which]) ? location[which] : location;
+    return places.get(place);
+}
+/**
+ * The function declarations of clang's JSON AST, `json`: each `FunctionDecl` at any depth, but the ones clang made up
+ * itself (a builtin it declares). One clang wrote without an id, a name, a start in a file, or an earlier declaration
+ * that names one, is unread.
+ */
+function readClangAst(json) {
+    let root;
+    try {
+        root = JSON.parse(json);
+    }
+    catch (error) {
+        return { records: [], unread: [`it isn't JSON: ${error instanceof Error ? error.message : String(error)}`] };
+    }
+    if (!isObject(root) || root.kind !== "TranslationUnitDecl")
+        return { records: [], unread: ["it isn't a translation unit's AST"] };
+    // clang prints the list of a translation unit's declarations even when it holds none: a tree without it is cut short.
+    if (!Array.isArray(root.inner))
+        return { records: [], unread: ["its translation unit holds no list of declarations"] };
+    // Every place, read in the order clang printed it, from the file and line of the place before it. A declaration is a
+    // node of a tree, in an `inner` list; one an expression refers to (`referencedDecl`) is only its name.
+    const places = new Map();
+    const functions = [];
+    const unread = [];
+    let file;
+    let line;
+    const stack = [{ value: root, node: true }];
+    while (stack.length) {
+        const { value, node } = stack.pop();
+        if (Array.isArray(value)) {
+            for (let index = value.length - 1; index >= 0; index--)
+                stack.push({ value: value[index], node });
+            continue;
+        }
+        if (node && !isObject(value)) {
+            unread.push(`a node of its tree is ${JSON.stringify(value)?.slice(0, 80)}, not a declaration, statement or attribute`);
+            continue;
+        }
+        if (!isObject(value))
+            continue;
+        if (isPlace(value)) {
+            if (typeof value.file === "string")
+                file = value.file;
+            if (typeof value.line === "number")
+                line = value.line;
+            places.set(value, file === undefined || line === undefined ? undefined : { file, line, offset: value.offset });
+        }
+        if (node && value.kind === "FunctionDecl")
+            functions.push(value);
+        if (node && value.inner !== undefined && !Array.isArray(value.inner))
+            unread.push(`a ${String(value.kind)} node's children aren't a list`);
+        const children = Object.entries(value);
+        for (let index = children.length - 1; index >= 0; index--)
+            stack.push({ value: children[index][1], node: children[index][0] === "inner" && Array.isArray(children[index][1]) });
+    }
+    const records = [];
+    for (const node of functions) {
+        if (node.isImplicit === true)
+            continue;
+        const id = node.id;
+        const name = node.name;
+        const shown = typeof name === "string" ? name : "a function";
+        if (typeof id !== "string" || typeof name !== "string") {
+            unread.push(`${shown} has no id or name`);
+            continue;
+        }
+        if (node.previousDecl !== undefined && typeof node.previousDecl !== "string") {
+            unread.push(`${name} names its earlier declaration in no way clang does`);
+            continue;
+        }
+        const start = isObject(node.range) ? located(places, node.range.begin, "expansionLoc") : undefined;
+        if (start === undefined) {
+            unread.push(`${name} (${id}) starts at no place in a file`);
+            continue;
+        }
+        const inner = Array.isArray(node.inner) ? node.inner.filter(isObject) : [];
+        const body = inner.find(child => child.kind === "CompoundStmt");
+        records.push({
+            id, name, previous: node.previousDecl, start,
+            type: isObject(node.type) && typeof node.type.qualType === "string" ? node.type.qualType : "",
+            static: node.storageClass === "static",
+            body: body === undefined ? undefined : { empty: !Array.isArray(body.inner) || body.inner.length === 0 },
+            annotations: inner.filter(child => child.kind === "AnnotateAttr").map(attribute => ({
+                spelled: isObject(attribute.range) ? located(places, attribute.range.begin, "spellingLoc") : undefined,
+                args: Array.isArray(attribute.inner) ? attribute.inner.length : 0,
+                inherited: attribute.inherited === true,
+            })),
+        });
+    }
+    return { records, unread };
+}
+return { readClangAst };
+})();
+
+// readers/depfile-names.ts
+const module_readers_depfile_names = (() => {
+/**
+ * Make's reading of the rule a dependency file holds, as plain functions of text with no regular expression, so each is
+ * proved as written: the names the rule lists, split at the blanks no backslash escapes, and each name with Make's
+ * escapes undone. readers/depfile.ts reads every dependency file through them.
+ */
+/** Whether `c` is a blank Make splits a rule's names at: a space or a tab. */
+function isBlank(c) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given character.
+    //@ ensures \result <==> (c === " " || c === "\t")
+    return c === " " || c === "\t";
+}
+/** The span from `start` to `end`. */
+function nameSpan(start, end) {
+    //@ type start nat
+    //@ type end nat
+    //@ ensures \result.start === start && \result.end === end
+    return { start, end };
+}
+/**
+ * The names a rule's prerequisites are written as: each longest run of characters that holds no blank a backslash doesn't
+ * escape. A backslash escapes the character after it, a blank or a backslash too, unless a backslash escapes it. A
+ * backslash that ends the rule escapes nothing, and is `dangling`.
+ */
+function ruleNames(rule) {
+    // Any rule text splits in order into names at exactly the blanks no backslash escapes, every other character kept in its name, and an unescaped backslash at its end left over as dangling.
+    //@ type i nat
+    //@ type start nat
+    //@ ensures \result.escapes.length === rule.length && (rule.length > 0 ==> \result.escapes[0] === false)
+    //@ ensures forall(p: nat, p + 1 < rule.length ==> (\result.escapes[p + 1] <==> (rule.slice(p, p + 1) === "\\" && !\result.escapes[p])))
+    //@ ensures \result.dangling <==> (rule.length > 0 && rule.slice(rule.length - 1, rule.length) === "\\" && !\result.escapes[rule.length - 1])
+    //@ ensures \result.names.length === \result.spans.length
+    //@ ensures forall(k: nat, k < \result.names.length ==> \result.spans[k].start < \result.spans[k].end && \result.spans[k].end <= rule.length && \result.names[k] === rule.slice(\result.spans[k].start, \result.spans[k].end))
+    //@ ensures forall(k: nat, k < \result.names.length ==> forall(p: nat, \result.spans[k].start <= p && p < \result.spans[k].end ==> !(isBlank(rule.slice(p, p + 1)) && !\result.escapes[p]) && !(\result.dangling && p + 1 === rule.length)))
+    //@ ensures forall(k: nat, k + 1 < \result.names.length ==> \result.spans[k].end < \result.spans[k + 1].start && forall(p: nat, \result.spans[k].end <= p && p < \result.spans[k + 1].start ==> isBlank(rule.slice(p, p + 1)) && !\result.escapes[p]))
+    //@ ensures \result.names.length > 0 ==> forall(p: nat, p < \result.spans[0].start ==> isBlank(rule.slice(p, p + 1)) && !\result.escapes[p])
+    //@ ensures \result.names.length > 0 ==> forall(p: nat, \result.spans[\result.names.length - 1].end <= p && p < rule.length ==> (isBlank(rule.slice(p, p + 1)) && !\result.escapes[p]) || (\result.dangling && p + 1 === rule.length))
+    //@ ensures \result.names.length === 0 ==> forall(p: nat, p < rule.length ==> (isBlank(rule.slice(p, p + 1)) && !\result.escapes[p]) || (\result.dangling && p + 1 === rule.length))
+    const names = [];
+    const spans = [];
+    const escapes = [];
+    let escaped = false;
+    let inName = false;
+    let start = 0;
+    let i = 0;
+    while (i < rule.length) {
+        //@ invariant i <= rule.length && start <= i
+        //@ invariant escapes.length === i && (i > 0 ==> escapes[0] === false)
+        //@ invariant forall(p: nat, p + 1 < i ==> (escapes[p + 1] <==> (rule.slice(p, p + 1) === "\\" && !escapes[p])))
+        //@ invariant (i === 0 ==> escaped === false) && (i > 0 ==> (escaped <==> (rule.slice(i - 1, i) === "\\" && !escapes[i - 1])))
+        //@ invariant names.length === spans.length
+        //@ invariant forall(k: nat, k < names.length ==> spans[k].start < spans[k].end && spans[k].end <= i && names[k] === rule.slice(spans[k].start, spans[k].end))
+        //@ invariant forall(k: nat, k < names.length ==> forall(p: nat, spans[k].start <= p && p < spans[k].end ==> !(isBlank(rule.slice(p, p + 1)) && !escapes[p]) && !(p + 1 === rule.length && rule.slice(p, p + 1) === "\\" && !escapes[p])))
+        //@ invariant forall(k: nat, k + 1 < names.length ==> spans[k].end < spans[k + 1].start && forall(p: nat, spans[k].end <= p && p < spans[k + 1].start ==> isBlank(rule.slice(p, p + 1)) && !escapes[p]))
+        //@ invariant inName ==> (names.length === 0 || spans[names.length - 1].end < start) && forall(p: nat, start <= p && p < i ==> !(isBlank(rule.slice(p, p + 1)) && !escapes[p]) && !(p + 1 === rule.length && rule.slice(p, p + 1) === "\\" && !escapes[p]))
+        //@ invariant inName && names.length > 0 ==> forall(p: nat, spans[names.length - 1].end <= p && p < start ==> isBlank(rule.slice(p, p + 1)) && !escapes[p])
+        //@ invariant inName && names.length === 0 ==> forall(p: nat, p < start ==> isBlank(rule.slice(p, p + 1)) && !escapes[p])
+        //@ invariant !inName && names.length > 0 ==> forall(p: nat, spans[names.length - 1].end <= p && p < i ==> (isBlank(rule.slice(p, p + 1)) && !escapes[p]) || (p + 1 === rule.length && rule.slice(p, p + 1) === "\\" && !escapes[p]))
+        //@ invariant !inName && names.length === 0 ==> forall(p: nat, p < i ==> (isBlank(rule.slice(p, p + 1)) && !escapes[p]) || (p + 1 === rule.length && rule.slice(p, p + 1) === "\\" && !escapes[p]))
+        //@ invariant names.length > 0 ==> forall(p: nat, p < spans[0].start ==> isBlank(rule.slice(p, p + 1)) && !escapes[p])
+        //@ invariant (inName ==> start < i) && (!inName && names.length > 0 ==> spans[names.length - 1].end < i)
+        //@ decreases rule.length - i
+        const c = rule.slice(i, i + 1);
+        escapes.push(escaped);
+        const apart = (isBlank(c) && !escaped) || (i + 1 === rule.length && c === "\\" && !escaped);
+        if (apart && inName) {
+            names.push(rule.slice(start, i));
+            spans.push(nameSpan(start, i));
+            inName = false;
+        }
+        else if (!apart && !inName) {
+            inName = true;
+            start = i;
+        }
+        escaped = c === "\\" && !escaped;
+        i = i + 1;
+    }
+    if (inName) {
+        names.push(rule.slice(start, rule.length));
+        spans.push(nameSpan(start, rule.length));
+    }
+    const dangling = rule.length > 0 && rule.slice(rule.length - 1, rule.length) === "\\" && !escapes[rule.length - 1];
+    return { names, spans, escapes, dangling };
+}
+/**
+ * A name as Make reads it, its escapes undone: `$$` is one `$`, and a run of backslashes before a blank, a `#` or the
+ * name's end is halved, as GCC and clang double them there. Every other backslash, such as each of a Windows path's,
+ * is the name's own and stays.
+ */
+function unescapeName(word) {
+    // Any name with no blank, no #, no $ and no backslash at its end, such as a Windows path with none of these, reads back exactly as written, every backslash kept.
+    //@ type i nat
+    //@ type j nat
+    //@ ensures (forall(k: nat, k < word.length ==> !isBlank(word.slice(k, k + 1)) && word.slice(k, k + 1) !== "#" && word.slice(k, k + 1) !== "$") && (word === "" || word.slice(word.length - 1, word.length) !== "\\")) ==> \result === word
+    let out = "";
+    let i = 0;
+    while (i < word.length) {
+        //@ invariant i <= word.length
+        //@ invariant (forall(k: nat, k < word.length ==> !isBlank(word.slice(k, k + 1)) && word.slice(k, k + 1) !== "#" && word.slice(k, k + 1) !== "$") && (word === "" || word.slice(word.length - 1, word.length) !== "\\")) ==> out === word.slice(0, i)
+        //@ decreases word.length - i
+        const c = word.slice(i, i + 1);
+        if (c === "$" && word.slice(i + 1, i + 2) === "$") {
+            out = out + "$";
+            i = i + 2;
+        }
+        else if (c === "\\") {
+            // The run of backslashes from here: all of them, and one for each two.
+            let all = "";
+            let halved = "";
+            let odd = false;
+            let j = i;
+            while (j < word.length && word.slice(j, j + 1) === "\\") {
+                //@ invariant i <= j && j <= word.length
+                //@ invariant all === word.slice(i, j)
+                //@ invariant forall(k: nat, i <= k && k < j ==> word.slice(k, k + 1) === "\\")
+                //@ decreases word.length - j
+                all = all + "\\";
+                if (odd)
+                    halved = halved + "\\";
+                odd = !odd;
+                j = j + 1;
+            }
+            const next = word.slice(j, j + 1);
+            out = out + (j === word.length || isBlank(next) || next === "#" ? halved : all);
+            i = j;
+        }
+        else {
+            out = out + c;
+            i = i + 1;
+        }
+    }
+    return out;
+}
+// The spot functions: exact answers, each proved from the contracts above alone, and each run by depfile-names.test.ts. They sit
+// here, beside the helpers their contracts name: lsc 0.6.6 writes an imported function's contract into another module
+// with those helpers unqualified and without their module, so a spot in depfile-names.test.ts can't build.
+// pdd_spot: a Windows path's backslashes are the path's own, so the name reads back exactly as written.
+//@ ensures \result === "C:\\Users\\RUNNER~1\\a.c"
+function spotWindowsPathKept() {
+    return unescapeName("C:\\Users\\RUNNER~1\\a.c");
+}
+// pdd_spot: a name with nothing Make escapes reads back as written.
+//@ ensures \result === "inc/b.h"
+function spotPlainName() {
+    return unescapeName("inc/b.h");
+}
+// pdd_spot: a rule of two names split by a space lists exactly those two, in order.
+//@ ensures \result.length === 2 && \result[0] === "a.c" && \result[1] === "b.h"
+function spotTwoNames() {
+    const read = ruleNames("a.c b.h");
+    return read.names;
+}
+// pdd_spot: a blank a backslash escapes stays inside its name.
+//@ ensures \result.length === 2 && \result[0] === "my\\ file.h" && \result[1] === "x.h"
+function spotEscapedBlank() {
+    const read = ruleNames("my\\ file.h x.h");
+    return read.names;
+}
+// pdd_spot: a backslash that ends a rule escapes nothing: it dangles, and the names before it are read.
+//@ ensures \result.dangling === true && \result.names.length === 1 && \result.names[0] === "a.c"
+function spotDangling() {
+    return ruleNames("a.c \\");
+}
+// pdd_spot: a rule that ends in a backslash with nothing after it to escape has it dangling.
+//@ ensures \result === true
+function spotDanglingBackslash() {
+    const read = ruleNames("a.c \\");
+    return read.dangling;
+}
+// pdd_spot: a rule that doesn't end in a backslash has none dangling.
+//@ ensures \result === false
+function spotNoDangling() {
+    const read = ruleNames(" a.c b\\ c.h");
+    return read.dangling;
+}
+return { isBlank, nameSpan, ruleNames, unescapeName, spotWindowsPathKept, spotPlainName, spotTwoNames, spotEscapedBlank, spotDangling, spotDanglingBackslash, spotNoDangling };
+})();
+
+// readers/depfile.ts
+const module_readers_depfile = (() => {
+const { ruleNames, unescapeName } = module_readers_depfile_names;
+/** Where a line's targets end: the first colon no backslash escapes with a blank or the line's end after it, so a drive letter's (`C:\`) never ends them. */
+const separator = /(?<!\\):(?:\s|$)/;
+/**
+ * The files a compiler opened, from the dependency file `-MD -MF` had it write: every prerequisite of its rule, read
+ * from `cwd`, Make's escapes undone; and each line that isn't what GCC or clang write. A `#line` directive or line marker
+ * renames lines, never what the compiler opened.
+ *
+ * GCC and clang write one rule with prerequisites, the file they compiled first, and with -MP an empty rule for each
+ * header after it ("header.h:"), which names no prerequisite. A line that isn't a rule, a rule with no target, a first
+ * rule that names nothing, a second rule with prerequisites, a backslash that escapes nothing, a `$` that isn't Make's
+ * `$$` escape, and a file with no rule at all are unread, so what the compiler opened can't be told from it. The first
+ * rule's names are split and unescaped by depfile-names.ts.
+ */
+function readDepfile(dependencies, cwd) {
+    const unread = [];
+    const lines = dependencies.replace(/\\\r?\n/g, " ").split(/\r?\n/).filter(line => line.trim());
+    const rules = lines.filter(line => separator.test(line));
+    unread.push(...lines.filter(line => !separator.test(line)).map(line => `"${line.trim()}" isn't a rule`));
+    unread.push(...rules.filter(line => !line.slice(0, line.search(separator)).trim()).map(line => `"${line.trim()}" names no target`));
+    const [first, ...rest] = rules.map(line => line.slice(line.search(separator) + 1));
+    if (first === undefined)
+        unread.push("it holds no rule");
+    unread.push(...rest.filter(rule => rule.trim()).map(rule => `a second rule names "${rule.trim()}"`));
+    const files = [];
+    const named = ruleNames(first ?? "");
+    // GCC and clang name the file they compiled first, so a first rule that names nothing isn't one they wrote.
+    if (first !== undefined && !named.names.length)
+        unread.push("its first rule names no prerequisite");
+    if (named.dangling)
+        unread.push(`its first rule holds "\\", a backslash that escapes nothing`);
+    for (const name of named.names) {
+        if (/\$(?!\$)/.test(name.replace(/\$\$/g, "")))
+            unread.push(`"${name}" holds a $ that isn't Make's $$ escape`);
+        else
+            files.push(resolve(cwd, unescapeName(name)));
+    }
+    return { records: files, unread };
+}
+return { readDepfile };
+})();
+
+// readers/git-list.ts
+const module_readers_git_list = (() => {
+/**
+ * The reader of a NUL-separated listing git prints with `-z` (`git ls-files -z`, `git diff --name-only -z`): each entry
+ * ends with a NUL, so a path is read exactly as git names it, whatever characters it holds. A listing that doesn't end
+ * with a NUL was cut short, and an empty entry is none git prints, so each is unread rather than read as a path or as
+ * nothing. Given the bytes git printed, a listing that isn't UTF-8 is unread too, never read with a name changed.
+ */
+/** The entries of a `-z` listing, in git's order, and each part of it that isn't one. */
+function readNulList(output) {
+    let text;
+    if (typeof output === "string")
+        text = output;
+    else {
+        try {
+            text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(output);
+        }
+        catch {
+            return { records: [], unread: ["the listing isn't UTF-8, so a name in it can't be read as git wrote it"] };
+        }
+    }
+    if (text === "")
+        return { records: [], unread: [] };
+    const parts = text.split("\0");
+    const last = parts.pop();
+    const unread = [];
+    if (last !== "")
+        unread.push(`"${last}" ends the listing without a NUL, so it may be cut short`);
+    const records = [];
+    for (const [at, part] of parts.entries()) {
+        if (part === "")
+            unread.push(`entry ${at + 1} is empty, which git never lists`);
+        else
+            records.push(part);
+    }
+    return { records, unread };
+}
+return { readNulList };
+})();
+
+// readers/nm-line.ts
+const module_readers_nm_line = (() => {
+/**
+ * The grammar of one line of an `nm -P` listing, and what its letter says of the symbol, as plain functions of text with
+ * no regular expression and no table, so each is proved as written. readers/nm.ts reads every `nm -P` listing through
+ * them.
+ */
+/** Whether `c` is a letter `nm -P` prints for a definition another object can't override. */
+function isStrongLetter(c) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given letter.
+    //@ ensures \result <==> (c === "T" || c === "D" || c === "B" || c === "R" || c === "G" || c === "S" || c === "A")
+    return c === "T" || c === "D" || c === "B" || c === "R" || c === "G" || c === "S" || c === "A";
+}
+/** Whether `c` is a letter `nm -P` prints for a definition any strong one overrides: a weak one, or a common one. */
+function isWeakLetter(c) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given letter.
+    //@ ensures \result <==> (c === "W" || c === "V" || c === "C" || c === "c")
+    return c === "W" || c === "V" || c === "C" || c === "c";
+}
+/** Whether `c` is a letter `nm -P` prints for a symbol the object needs from another one. */
+function isUndefinedLetter(c) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given letter.
+    //@ ensures \result <==> (c === "U" || c === "w" || c === "v")
+    return c === "U" || c === "w" || c === "v";
+}
+/** Whether `c` is a letter `nm -P` prints for a definition only its own object's file sees. */
+function isLocalLetter(c) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given letter.
+    //@ ensures \result <==> (c === "t" || c === "d" || c === "b" || c === "r" || c === "g" || c === "s" || c === "a")
+    return c === "t" || c === "d" || c === "b" || c === "r" || c === "g" || c === "s" || c === "a";
+}
+/**
+ * Whether `c` is a letter GNU or LLVM `nm -P` documents: one of the four classes above, or one whose binding the letter
+ * doesn't tell (`i` an indirect function, `I` an indirect reference, `N` and `n` debugging, `p` a stack unwind section,
+ * `u` a unique global, `-` a stabs symbol, `?` one nm can't place).
+ */
+function isNmLetter(c) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given letter.
+    //@ ensures \result <==> (isStrongLetter(c) || isWeakLetter(c) || isUndefinedLetter(c) || isLocalLetter(c) || c === "i" || c === "I" || c === "N" || c === "n" || c === "p" || c === "u" || c === "-" || c === "?")
+    return isStrongLetter(c) || isWeakLetter(c) || isUndefinedLetter(c) || isLocalLetter(c)
+        || c === "i" || c === "I" || c === "N" || c === "n" || c === "p" || c === "u" || c === "-" || c === "?";
+}
+/**
+ * What the link makes of a symbol with the ELF `nm -P` letter `c`: `strong`, `weak`, `undefined`, `local`, or `unknown`
+ * for a letter that doesn't tell its binding and for any other text.
+ */
+function symbolClass(c) {
+    // Any text reads as a strong, weak, undefined or local nm -P letter exactly as the ELF letter table GNU and LLVM nm document lists it, and as unknown otherwise.
+    //@ ensures \result === "strong" <==> isStrongLetter(c)
+    //@ ensures \result === "weak" <==> isWeakLetter(c)
+    //@ ensures \result === "undefined" <==> isUndefinedLetter(c)
+    //@ ensures \result === "local" <==> isLocalLetter(c)
+    //@ ensures \result === "unknown" <==> !(isStrongLetter(c) || isWeakLetter(c) || isUndefinedLetter(c) || isLocalLetter(c))
+    if (isStrongLetter(c))
+        return "strong";
+    if (isWeakLetter(c))
+        return "weak";
+    if (isUndefinedLetter(c))
+        return "undefined";
+    if (isLocalLetter(c))
+        return "local";
+    return "unknown";
+}
+/** Whether `c` is one hexadecimal digit, of either case. */
+function isHexDigit(c) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given character.
+    //@ ensures \result <==> (c.length === 1 && (c >= "0" && c <= "9" || c >= "a" && c <= "f" || c >= "A" && c <= "F"))
+    return c.length === 1 && (c >= "0" && c <= "9" || c >= "a" && c <= "f" || c >= "A" && c <= "F");
+}
+/**
+ * A line of `nm -P` as nm prints one symbol: spaces, its name (no space in it), one space and a letter nm documents, then
+ * nothing, or a space and its value in hex, or that and a space and its size in hex, then spaces. A symbol nm prints with
+ * no value is one the object needs from another: a definition always has its address, so one without is not read.
+ */
+function readPosixLine(line) {
+    // Any line of text reads as an nm -P symbol exactly when it is spaces, a name, a space, an nm letter, a hex value with an optional hex size or neither, then spaces, with a value unless it is needed.
+    //@ type at nat
+    //@ type end nat
+    //@ type valueEnd nat
+    //@ type sizeEnd nat
+    //@ type i nat
+    //@ ensures \result.at <= line.length && forall(i: nat, i < \result.at ==> line.slice(i, i + 1) === " ") && (\result.at === line.length || line.slice(\result.at, \result.at + 1) !== " ")
+    //@ ensures \result.at + \result.name.length <= line.length && \result.name === line.slice(\result.at, \result.at + \result.name.length)
+    //@ ensures forall(i: nat, \result.at <= i && i < \result.at + \result.name.length ==> line.slice(i, i + 1) !== " ") && (\result.at + \result.name.length === line.length || line.slice(\result.at + \result.name.length, \result.at + \result.name.length + 1) === " ")
+    //@ ensures \result.letter === line.slice(\result.at + \result.name.length + 1, \result.at + \result.name.length + 2)
+    //@ ensures (\result.at + \result.name.length + 2 < line.length && line.slice(\result.at + \result.name.length + 2, \result.at + \result.name.length + 3) === " ") ==> \result.at + \result.name.length + 3 + \result.value.length <= line.length && \result.value === line.slice(\result.at + \result.name.length + 3, \result.at + \result.name.length + 3 + \result.value.length) && forall(i: nat, i < \result.value.length ==> isHexDigit(\result.value.slice(i, i + 1))) && (\result.at + \result.name.length + 3 + \result.value.length === line.length || !isHexDigit(line.slice(\result.at + \result.name.length + 3 + \result.value.length, \result.at + \result.name.length + 4 + \result.value.length)))
+    //@ ensures !(\result.at + \result.name.length + 2 < line.length && line.slice(\result.at + \result.name.length + 2, \result.at + \result.name.length + 3) === " ") ==> \result.value === ""
+    //@ ensures (\result.value !== "" && \result.at + \result.name.length + 3 + \result.value.length < line.length && line.slice(\result.at + \result.name.length + 3 + \result.value.length, \result.at + \result.name.length + 4 + \result.value.length) === " ") ==> \result.at + \result.name.length + 4 + \result.value.length + \result.size.length <= line.length && \result.size === line.slice(\result.at + \result.name.length + 4 + \result.value.length, \result.at + \result.name.length + 4 + \result.value.length + \result.size.length) && forall(i: nat, i < \result.size.length ==> isHexDigit(\result.size.slice(i, i + 1))) && (\result.at + \result.name.length + 4 + \result.value.length + \result.size.length === line.length || !isHexDigit(line.slice(\result.at + \result.name.length + 4 + \result.value.length + \result.size.length, \result.at + \result.name.length + 5 + \result.value.length + \result.size.length)))
+    //@ ensures !(\result.value !== "" && \result.at + \result.name.length + 3 + \result.value.length < line.length && line.slice(\result.at + \result.name.length + 3 + \result.value.length, \result.at + \result.name.length + 4 + \result.value.length) === " ") ==> \result.size === ""
+    //@ ensures \result.value === "" ==> (\result.ok <==> (\result.name.length > 0 && \result.at + \result.name.length + 2 <= line.length && isUndefinedLetter(\result.letter) && forall(i: nat, \result.at + \result.name.length + 2 <= i && i < line.length ==> line.slice(i, i + 1) === " ")))
+    //@ ensures \result.value !== "" && \result.size === "" ==> (\result.ok <==> (\result.name.length > 0 && isNmLetter(\result.letter) && forall(i: nat, \result.at + \result.name.length + 3 + \result.value.length <= i && i < line.length ==> line.slice(i, i + 1) === " ")))
+    //@ ensures \result.size !== "" ==> (\result.ok <==> (\result.name.length > 0 && isNmLetter(\result.letter) && forall(i: nat, \result.at + \result.name.length + 4 + \result.value.length + \result.size.length <= i && i < line.length ==> line.slice(i, i + 1) === " ")))
+    let at = 0;
+    while (at < line.length && line.slice(at, at + 1) === " ") {
+        //@ invariant at <= line.length
+        //@ invariant forall(i: nat, i < at ==> line.slice(i, i + 1) === " ")
+        //@ decreases line.length - at
+        at = at + 1;
+    }
+    let end = at;
+    while (end < line.length && line.slice(end, end + 1) !== " ") {
+        //@ invariant at <= end && end <= line.length
+        //@ invariant forall(i: nat, at <= i && i < end ==> line.slice(i, i + 1) !== " ")
+        //@ decreases line.length - end
+        end = end + 1;
+    }
+    const letter = line.slice(end + 1, end + 2);
+    // The value: the hex digits after the space after the letter, all of them.
+    let valueEnd = end + 3;
+    let value = "";
+    if (end + 2 < line.length && line.slice(end + 2, end + 3) === " ") {
+        const first = isHexDigit(line.slice(valueEnd, valueEnd + 1));
+        let hex = valueEnd < line.length && first;
+        while (hex) {
+            //@ invariant end + 3 <= valueEnd && valueEnd <= line.length
+            //@ invariant forall(i: nat, end + 3 <= i && i < valueEnd ==> isHexDigit(line.slice(i, i + 1)))
+            //@ invariant hex <==> (valueEnd < line.length && isHexDigit(line.slice(valueEnd, valueEnd + 1)))
+            //@ decreases line.length - valueEnd
+            valueEnd = valueEnd + 1;
+            const next = isHexDigit(line.slice(valueEnd, valueEnd + 1));
+            hex = valueEnd < line.length && next;
+        }
+        value = line.slice(end + 3, valueEnd);
+    }
+    // The size: the hex digits after the space after the value, all of them.
+    let sizeEnd = valueEnd + 1;
+    let size = "";
+    if (value !== "" && valueEnd < line.length && line.slice(valueEnd, valueEnd + 1) === " ") {
+        const first = isHexDigit(line.slice(sizeEnd, sizeEnd + 1));
+        let hex = sizeEnd < line.length && first;
+        while (hex) {
+            //@ invariant valueEnd + 1 <= sizeEnd && sizeEnd <= line.length
+            //@ invariant forall(i: nat, valueEnd + 1 <= i && i < sizeEnd ==> isHexDigit(line.slice(i, i + 1)))
+            //@ invariant hex <==> (sizeEnd < line.length && isHexDigit(line.slice(sizeEnd, sizeEnd + 1)))
+            //@ decreases line.length - sizeEnd
+            sizeEnd = sizeEnd + 1;
+            const next = isHexDigit(line.slice(sizeEnd, sizeEnd + 1));
+            hex = sizeEnd < line.length && next;
+        }
+        size = line.slice(valueEnd + 1, sizeEnd);
+    }
+    // Only spaces may follow what was read.
+    let blank = true;
+    let i = value === "" ? end + 2 : size === "" ? valueEnd : sizeEnd;
+    const rest = i;
+    while (i < line.length) {
+        //@ invariant rest <= i && i <= line.length || rest >= line.length && i === rest
+        //@ invariant blank <==> forall(k: nat, rest <= k && k < i ==> line.slice(k, k + 1) === " ")
+        //@ decreases line.length - i
+        if (line.slice(i, i + 1) !== " ")
+            blank = false;
+        i = i + 1;
+    }
+    const nmLetter = isNmLetter(letter);
+    const neededLetter = isUndefinedLetter(letter);
+    const ok = end > at && end + 2 <= line.length && nmLetter && blank && (value !== "" || neededLetter);
+    return { ok, at, name: line.slice(at, end), letter, value, size };
+}
+// The spot functions: exact answers, each proved from the contracts above alone, and each run by nm-line.test.ts. They sit
+// here, beside the helpers their contracts name: lsc 0.6.6 writes an imported function's contract into another module
+// with those helpers unqualified and without their module, so a spot in nm-line.test.ts can't build.
+// pdd_spot: T, a global function or data, is a strong definition.
+//@ ensures \result === "strong"
+function spotStrongT() {
+    return symbolClass("T");
+}
+// pdd_spot: W, a weak definition, is weak.
+//@ ensures \result === "weak"
+function spotWeakW() {
+    return symbolClass("W");
+}
+// pdd_spot: w, a weak reference, is one the object needs.
+//@ ensures \result === "undefined"
+function spotUndefinedWeakReference() {
+    return symbolClass("w");
+}
+// pdd_spot: t, a static function, is local.
+//@ ensures \result === "local"
+function spotLocalT() {
+    return symbolClass("t");
+}
+// pdd_spot: i, an indirect function, tells no binding, so it is unknown.
+//@ ensures \result === "unknown"
+function spotIndirectUnknown() {
+    return symbolClass("i");
+}
+// pdd_spot: u, a unique global, tells no binding either.
+//@ ensures \result === "unknown"
+function spotUniqueUnknown() {
+    return symbolClass("u");
+}
+// pdd_spot: two letters are no letter nm prints.
+//@ ensures \result === "unknown"
+function spotTwoLettersUnknown() {
+    return symbolClass("TT");
+}
+// pdd_spot: a line GNU nm prints for a defined symbol reads as its name, letter, value and size.
+//@ ensures \result.ok === true && \result.at === 0 && \result.name === "strong_fn" && \result.letter === "T" && \result.value === "0" && \result.size === "f"
+function spotDefinedLine() {
+    return readPosixLine("strong_fn T 0 f");
+}
+// pdd_spot: the value is every hex digit before the space after it, never a prefix of them.
+//@ ensures \result.ok === true && \result.value === "1e" && \result.size === "f"
+function spotWholeValue() {
+    return readPosixLine("weak_fn W 1e f");
+}
+// pdd_spot: a line GNU nm prints for a symbol the object needs, padded with spaces where a value would be, reads with no value.
+//@ ensures \result.ok === true && \result.name === "undef_fn" && \result.letter === "U" && \result.value === "" && \result.size === ""
+function spotUndefinedPadded() {
+    return readPosixLine("undef_fn U         ");
+}
+// pdd_spot: LLVM nm's line for the same symbol, with a value and size of 0, reads too.
+//@ ensures \result.ok === true && \result.name === "undef_fn" && \result.letter === "U" && \result.value === "0" && \result.size === "0"
+function spotUndefinedZeros() {
+    return readPosixLine("undef_fn U 0 0");
+}
+// pdd_spot: spaces before the name are read past.
+//@ ensures \result.ok === true && \result.at === 2 && \result.name === "f" && \result.value === "10" && \result.size === ""
+function spotLeadingSpaces() {
+    return readPosixLine("  f T 10");
+}
+// pdd_spot: a weak definition with no value isn't read, since only a symbol the object needs has none.
+//@ ensures \result === false
+function spotDefinitionWithoutValue() {
+    const read = readPosixLine("weak_fn W");
+    return read.ok;
+}
+// pdd_spot: a letter nm doesn't document isn't read.
+//@ ensures \result === false
+function spotUndocumentedLetter() {
+    const read = readPosixLine("f Z 0 0");
+    return read.ok;
+}
+// pdd_spot: a name with a space in it isn't read as a shorter name.
+//@ ensures \result === false
+function spotNameWithSpaces() {
+    const read = readPosixLine("name with spaces T 0 0");
+    return read.ok;
+}
+// pdd_spot: what follows the letter is spaces and hex digits only.
+//@ ensures \result === false
+function spotTextAfterValue() {
+    const read = readPosixLine("f T 0 zz");
+    return read.ok;
+}
+return { isStrongLetter, isWeakLetter, isUndefinedLetter, isLocalLetter, isNmLetter, symbolClass, isHexDigit, readPosixLine, spotStrongT, spotWeakW, spotUndefinedWeakReference, spotLocalT, spotIndirectUnknown, spotUniqueUnknown, spotTwoLettersUnknown, spotDefinedLine, spotWholeValue, spotUndefinedPadded, spotUndefinedZeros, spotLeadingSpaces, spotDefinitionWithoutValue, spotUndocumentedLetter, spotNameWithSpaces, spotTextAfterValue };
+})();
+
+// readers/nm.ts
+const module_readers_nm = (() => {
+/**
+ * Readers of what an object holds, as its own bytes and `nm` say: the object's format from its first bytes, and the
+ * symbols of an `nm -P` listing (ELF and COFF) or an `nm -m` listing (Mach-O). Each reads its input whole: every line is
+ * a symbol it recognizes, a symbol that names no C function, or a line it returns as unread, on which the caller refuses
+ * rather than guess what the object defines.
+ */
+const { readPosixLine, symbolClass: classOf } = module_readers_nm_line;
+/** What the link makes of a symbol with the ELF `nm -P` letter `type`: `unknown` for every letter that doesn't tell its binding, and for any other text. */
+function symbolClass(type) {
+    return classOf(type);
+}
+/**
+ * The `ObjectFormat` of an object, from its first bytes: ELF, Mach-O (32 or 64-bit, one architecture) or COFF; or why
+ * it can't be told. LLVM bitcode, as `-flto` writes, is refused: what such an object's link binds is decided at link
+ * time, after every object's code is merged, which no listing of one object tells.
+ */
+function objectFormat(header) {
+    const bytes = (...expected) => expected.every((byte, at) => header[at] === byte);
+    if (bytes(0x7f, 0x45, 0x4c, 0x46))
+        return { machO: false, coff: false };
+    if (bytes(0x64, 0x86) || bytes(0x64, 0xaa) || bytes(0x4c, 0x01))
+        return { machO: false, coff: true };
+    if (bytes(0xcf, 0xfa, 0xed, 0xfe) || bytes(0xce, 0xfa, 0xed, 0xfe))
+        return { machO: true, coff: false };
+    if (bytes(0x42, 0x43, 0xc0, 0xde) || bytes(0xde, 0xc0, 0x17, 0x0b))
+        return "the object is LLVM bitcode, as -flto makes, whose link is decided only when every object's code is merged: build without -flto for the trust account";
+    return `the object is in a format pdd-kit doesn't read (it starts ${[...header.slice(0, 4)].map(byte => byte.toString(16).padStart(2, "0")).join(" ")}), so what it defines can't be told`;
+}
+/**
+ * The prefix the build puts on every C name, from a probe the build's own command compiles: one function of a name no
+ * header of the repository can know, read from the listing of its object. `-fleading-underscore` and the target both
+ * decide it, so it is read, never assumed from the format; a listing that shows no such function, or one with anything
+ * but underscores before its name, tells nothing.
+ */
+function probePrefix(listing, name) {
+    const found = listing.split("\n").flatMap(line => line.trim().split(/\s+/)).filter(word => word.endsWith(name));
+    if (found.length !== 1)
+        return undefined;
+    const prefix = found[0].slice(0, -name.length);
+    return /^_{0,2}$/.test(prefix) ? prefix : undefined;
+}
+/** A symbol's C name: the compiler's prefix taken off once; one without the prefix names no C function. */
+const cName = (symbol, prefix) => !prefix ? symbol : symbol.startsWith(prefix) ? symbol.slice(prefix.length) : undefined;
+/**
+ * Each line of an `nm -P` listing that is one symbol, read as nm-line.ts's grammar reads it: its name, its letter and its
+ * value in hex, if nm printed one; and each line that isn't, a definition with no value among them.
+ */
+function posixLines(listing) {
+    const entries = [];
+    const unread = [];
+    for (const line of listing.split(/\r?\n/)) {
+        if (!line.trim())
+            continue;
+        const read = readPosixLine(line);
+        if (!read.ok)
+            unread.push(line.trim());
+        else
+            entries.push([read.name, read.letter, read.value || undefined]);
+    }
+    return { entries, unread };
+}
+/** The symbols `nm -P` lists of an ELF object, by C name, and each line that isn't a symbol with a letter nm documents. */
+function posixSymbols(listing, prefix) {
+    const { entries, unread } = posixLines(listing);
+    const records = [];
+    for (const [symbol, type] of entries) {
+        const name = cName(symbol, prefix);
+        if (name !== undefined)
+            records.push({ name, type });
+    }
+    return { records, unread };
+}
+/**
+ * The symbols `nm -P` lists of a COFF object, by C name and the `nm -P` class an ELF object's symbol of the same C has,
+ * and each line it can't read. COFF has no weak definition of its own: a weak function or variable is a weak external
+ * that defaults to its body, the definition `.weak.<symbol>.<suffix>` beside it, and a weak reference is one that defaults
+ * to the absolute 0. GNU nm letters every weak external `w`, and LLVM's `W`, whatever its default. So a weak external is
+ * read by its one default, as ELF letters each: code makes it `W`, data `V`, and the absolute 0 `w`. A weak external with
+ * no default listed, two defaults, a default of another class, or an absolute one other than 0 is unread, so the account
+ * refuses rather than guess what binds. A default's name holds the symbol as the object spells it, before the prefix
+ * comes off.
+ */
+function coffSymbols(listing, prefix) {
+    const { entries, unread } = posixLines(listing);
+    const records = [];
+    for (const [symbol, type] of entries) {
+        let read = type;
+        if (/^[wWvV]$/.test(type)) {
+            const defaults = entries.filter(([name]) => name.startsWith(`.weak.${symbol}.`));
+            const [, kind = "", value = ""] = defaults.length === 1 ? defaults[0] : [];
+            read = /^[Tt]$/.test(kind) ? "W" : /^[BbDdRr]$/.test(kind) ? "V" : kind === "A" && /^0+$/.test(value) ? "w" : "";
+            if (!read) {
+                unread.push(`${symbol} ${type}, a weak external whose default ${defaults.length ? `is ${defaults.map(([name, of, at]) => `${name} ${of}${at === undefined ? "" : ` ${at}`}`).join(" and ")}` : "nm doesn't list"}`);
+                continue;
+            }
+        }
+        const name = cName(symbol, prefix);
+        if (name !== undefined)
+            records.push({ name, type: read });
+    }
+    return { records, unread };
+}
+/**
+ * Each `nm -m` label of a Mach-O definition, as the `nm -P` class an ELF object's symbol of the same C has, in the code
+ * section (`__TEXT,__text`) and in any other: a private external is a hidden one, which ELF lists as `T` too; every
+ * weak one is weak whatever else it is; and data, constant data too, is never a function. `nm -P` can't be read on
+ * Mach-O, since it prints a weak definition, an alternate entry and a resolver all as `T`.
+ */
+const machOLabels = new Map([
+    ["external", ["T", "D"]],
+    ["private external", ["T", "D"]],
+    ["weak external", ["W", "V"]],
+    ["weak private external", ["W", "V"]],
+    ["weak external automatically hidden", ["W", "V"]],
+    ["non-external", ["t", "d"]],
+    ["(was a private external) non-external", ["t", "d"]],
+]);
+/** The labels of a symbol the object needs from another one. */
+const machOUndefined = new Map([["external", "U"], ["weak external", "w"]]);
+/** The `nm -m` notes that don't change what the link binds; any other note (`[alt entry]`, `[symbol resolver]`) does. */
+const machONotes = new Set(["[no dead strip]", "[referenced dynamically]"]);
+/**
+ * The symbols `nm -m` lists of a Mach-O object, by C name and `nm -P` class, and each line with a section, label or note
+ * the table above doesn't name, or an address where nm prints none, which the account refuses on rather than guess what
+ * binds.
+ */
+function machOSymbols(listing, prefix) {
+    const records = [];
+    const unread = [];
+    for (const line of listing.split(/\r?\n/).filter(entry => entry.trim())) {
+        const parsed = /^([0-9a-fA-F]+)?\s*\(([^)]*)\)\s+(?:\(alignment [^)]*\)\s+)?(.*?)\s*(\S+)$/.exec(line);
+        if (parsed === null) {
+            unread.push(line.trim());
+            continue;
+        }
+        const [, address, where, described, symbol] = parsed;
+        // A symbol the object needs from another one has no address, and every other one has its own.
+        if ((address === undefined) !== (where === "undefined")) {
+            unread.push(`${symbol} in (${where}) ${address === undefined ? "with no address" : `at ${address}, where a symbol the object needs has none`}`);
+            continue;
+        }
+        const notes = described.match(/\[[^\]]*\]/g) ?? [];
+        const label = described.replace(/\[[^\]]*\]/g, " ").trim().replace(/\s+/g, " ");
+        const unknown = notes.find(note => !machONotes.has(note));
+        const section = /^([^,\s]+),([^,\s]+)$/.exec(where);
+        const type = unknown !== undefined ? undefined
+            : where === "undefined" ? machOUndefined.get(label)
+                : where === "common" ? (label === "external" ? "C" : undefined)
+                    : section !== null ? machOLabels.get(label)?.[where === "__TEXT,__text" ? 0 : 1]
+                        : undefined;
+        if (type === undefined) {
+            unread.push(`${symbol} in (${where}) as "${described.trim()}"`);
+            continue;
+        }
+        const name = cName(symbol, prefix);
+        if (name !== undefined)
+            records.push({ name, type });
+    }
+    return { records, unread };
+}
+return { symbolClass, objectFormat, probePrefix, posixSymbols, coffSymbols, machOSymbols };
+})();
+
+// backends/pulse-c/llvm.ts
+const module_backends_pulse_c_llvm = (() => {
+/** The LLVM major version the pinned PAL builds with: its build.rs asks `llvm-config-23` and `clang++-23` first. */
+const palLlvmMajor = 23;
+/** The folder, under PAL's git-ignored target/, of links that give PAL's build `clang`, `clang++` and `llvm-config` from that one LLVM. */
+const palLlvmLinks = `llvm-${palLlvmMajor}-bin`;
+/** Clang and the LLVM and libclang development packages PAL builds and links against, as apt names them. */
+const palLlvmPackages = `clang-${palLlvmMajor} llvm-${palLlvmMajor}-dev libclang-${palLlvmMajor}-dev libclang-cpp${palLlvmMajor}-dev`;
+/**
+ * A shell command that exits 0 when PAL's LLVM is here and works, as PAL's build uses it: clang++-23 compiles a C++
+ * program against Clang's headers and links it with libclang-cpp and LLVM's libraries, all where llvm-config-23 says
+ * they are, and it runs and names Clang 23. It asks no package database, which a sandbox may have none of: what it runs
+ * is all under /usr. PAL's install stops at it when it passes.
+ */
+const palLlvmReady = [
+    "( w=$(mktemp -d) && trap 'rm -rf \"$w\"' EXIT",
+    "printf '%s\\n' '#include <clang/Basic/Version.h>' '#include <cstdio>' 'int main() { std::puts(clang::getClangFullVersion().c_str()); }' > \"$w/p.cpp\"",
+    `l=$(llvm-config-${palLlvmMajor} --libdir) && clang++-${palLlvmMajor} $(llvm-config-${palLlvmMajor} --cxxflags) "$w/p.cpp" -o "$w/p" $(llvm-config-${palLlvmMajor} --ldflags) -lclang-cpp $(llvm-config-${palLlvmMajor} --libs) -Wl,-rpath,"$l"`,
+    `"$w/p" | grep -q "clang version ${palLlvmMajor}\\." )`,
+].join(" && ");
+/**
+ * LLVM's apt signing key, which pulse-c's install adds apt.llvm.org's archive of Clang 23 with when the distribution has
+ * none: the install refuses a key without this SHA-256 before anything runs as root, and apt then checks every package
+ * from that archive against it. The key is apt.llvm.org's since 2013, fingerprint 6084F3CF814B57C1CF12EFD515CF4D18AF4F7421.
+ * The install's shell line names both values, and a test holds it to these.
+ */
+const palLlvmAptKey = { url: "https://apt.llvm.org/llvm-snapshot.gpg.key", sha256: "8b2a587ffd672c4687e7581dad4b2f6c1bb2ad6b480cd9771ba2ff48e0b8c75d" };
+return { palLlvmMajor, palLlvmLinks, palLlvmPackages, palLlvmReady, palLlvmAptKey };
+})();
+
+// shell-lines.ts
+const module_shell_lines = (() => {
+const { shQuote } = module_shell_words;
+/**
+ * Shell lines built from a template, where every value is one sh word with its exact characters. `sh` quotes each
+ * string it is given with the proved `shQuote`, so no value becomes syntax, a glob, a split or an expansion. Text that
+ * `sh`, `sh.raw` or `sh.path` built is inserted as it is, never quoted twice.
+ *
+ * `sh` reads the template as a POSIX shell does, as far as quoting goes, so a value only ever lands where the shell reads
+ * a word: never inside quotes, a comment, backticks, an arithmetic or parameter expansion, or a here-document.
+ */
+const shellTextBrand = Symbol("shell text");
+const shellArgumentBrand = Symbol("shell argument");
+/** How many characters the parameter expansion `$name`, `$1` or `$@` at `text[i]` takes; a lone `$` counts as one. */
+function parameterLength(text, i) {
+    const name = /^[A-Za-z_][A-Za-z0-9_]*|^[0-9@*#?$!-]/.exec(text.slice(i + 1));
+    return 1 + (name?.[0].length ?? 0);
+}
+/** A POSIX shell's reading of quotes, comments and expansions, fed the line's text piece by piece. */
+class ShellReader {
+    frames = [this.command(false)];
+    /** Where the text after the last lone `$` starts: a quote there would make it bash's `$'…'` or `$"…"`. */
+    afterLoneDollar = -1;
+    command(nested) {
+        return { kind: "command", nested, started: false, word: "", quoted: false, literal: 0, redirect: false, optionsEnded: false };
+    }
+    get current() {
+        return this.frames[this.frames.length - 1];
+    }
+    /** The command frame where the next character would be read as part of a word, or undefined inside quotes and the like. */
+    wordFrame() {
+        return this.current.kind === "command" ? this.current : undefined;
+    }
+    /** Whether every quote, expansion, comment and escape the text opened is closed. */
+    balanced() {
+        return this.frames.length === 1;
+    }
+    endWord(frame) {
+        if (!frame.started)
+            return;
+        if (frame.redirect)
+            frame.redirect = false;
+        else if (frame.word === "--" && !frame.quoted)
+            frame.optionsEnded = true;
+        Object.assign(frame, { started: false, word: "", quoted: false, literal: 0 });
+    }
+    endCommand(frame) {
+        this.endWord(frame);
+        frame.redirect = false;
+        frame.optionsEnded = false;
+    }
+    /** Reads the expansion `$…` at `text[i]`, opening `$(`, `$((` or `${`; returns how many characters it read. */
+    expansion(text, i) {
+        if (text[i + 1] === "(" && text[i + 2] === "(") {
+            this.frames.push({ kind: "arithmetic", depth: 2 });
+            return 3;
+        }
+        if (text[i + 1] === "(") {
+            this.frames.push(this.command(true));
+            return 2;
+        }
+        if (text[i + 1] === "{") {
+            this.frames.push({ kind: "parameter" });
+            return 2;
+        }
+        const length = parameterLength(text, i);
+        if (length === 1)
+            this.afterLoneDollar = i + 1;
+        return length;
+    }
+    /** Checks that a word inserted at `at`, as `insertion` says, lands where the shell reads a word. */
+    check(insertion, at) {
+        const frame = this.wordFrame();
+        if (!frame || this.afterLoneDollar === at) {
+            throw new Error(`sh puts a value only where the shell reads a word, never inside quotes, a comment, backticks, an arithmetic or parameter expansion, or right after a lone $: ${JSON.stringify(insertion.shown)}`);
+        }
+        if (insertion.dash && frame.literal === 0 && !(frame.optionsEnded && !frame.redirect)) {
+            throw new Error(`The value ${JSON.stringify(insertion.shown)} starts with "-", so a program would read it as an option. Put it after a "--" word, pass a path through sh.path, or mark a flag with sh.arg.`);
+        }
+    }
+    /**
+     * Reads the whole of `text`, so an operator split across two inserted pieces, such as `<` and `<`, is read as one, and
+     * checks each insertion, in offset order, where the reader stands when it reaches it.
+     */
+    read(text, insertions = []) {
+        let next = 0;
+        for (let i = 0;;) {
+            while (next < insertions.length && insertions[next].at <= i)
+                this.check(insertions[next], insertions[next++].at);
+            if (i >= text.length)
+                return;
+            const c = text[i];
+            const frame = this.current;
+            // The shell removes a backslash before a newline before it reads words, outside single quotes and comments, so
+            // `$` or `<` before one joins what follows it: sh doesn't build them.
+            if (c === "\\" && text[i + 1] === "\n" && frame.kind !== "single" && frame.kind !== "comment" && frame.kind !== "escape") {
+                throw new Error("sh doesn't build line continuations: the shell removes a backslash before a newline before it reads words, so what follows joins what came before. Write the line whole, or end it and start another.");
+            }
+            switch (frame.kind) {
+                case "escape":
+                    this.frames.pop();
+                    i++;
+                    break;
+                case "single":
+                    if (c === "'")
+                        this.frames.pop();
+                    else
+                        frame.owner.literal++;
+                    i++;
+                    break;
+                case "double":
+                    if (c === "\"")
+                        this.frames.pop();
+                    else if (c === "$") {
+                        frame.owner.literal = 0;
+                        i += this.expansion(text, i);
+                        break;
+                    }
+                    else if (c === "`") {
+                        frame.owner.literal = 0;
+                        this.frames.push({ kind: "backtick" });
+                    }
+                    else {
+                        frame.owner.literal++;
+                        if (c === "\\")
+                            this.frames.push({ kind: "escape" });
+                    }
+                    i++;
+                    break;
+                case "backtick":
+                    if (c === "\\")
+                        this.frames.push({ kind: "escape" });
+                    else if (c === "`")
+                        this.frames.pop();
+                    i++;
+                    break;
+                case "comment":
+                    if (c === "\n")
+                        this.frames.pop();
+                    else
+                        i++;
+                    break;
+                case "arithmetic":
+                    if (c === "(")
+                        frame.depth++;
+                    else if (c === ")" && --frame.depth === 0)
+                        this.frames.pop();
+                    i++;
+                    break;
+                case "parameter":
+                    if (c === "}")
+                        this.frames.pop();
+                    else if (c === "\\")
+                        this.frames.push({ kind: "escape" });
+                    else if (c === "'" || c === "\"")
+                        this.frames.push({ kind: c === "'" ? "single" : "double", owner: this.command(true) });
+                    else if (c === "$") {
+                        i += this.expansion(text, i);
+                        break;
+                    }
+                    i++;
+                    break;
+                case "command":
+                    i += this.readCommand(frame, text, i);
+                    break;
+            }
+        }
+    }
+    /** Reads one character, or one operator or expansion, at `text[i]` in a command frame; returns how many it read. */
+    readCommand(frame, text, i) {
+        const c = text[i];
+        const next = text[i + 1];
+        if (c === "'" || c === "\"") {
+            Object.assign(frame, { started: true, quoted: true });
+            this.frames.push({ kind: c === "'" ? "single" : "double", owner: frame });
+        }
+        else if (c === "\\") {
+            // A backslash makes the character after it literal.
+            Object.assign(frame, { started: true, word: `${frame.word}\\`, literal: frame.literal + 1 });
+            this.frames.push({ kind: "escape" });
+        }
+        else if (c === "`") {
+            Object.assign(frame, { started: true, literal: 0 });
+            this.frames.push({ kind: "backtick" });
+        }
+        else if (c === "$") {
+            Object.assign(frame, { started: true, word: `${frame.word}$`, literal: 0 });
+            return this.expansion(text, i);
+        }
+        else if (c === "#" && !frame.started) {
+            this.frames.push({ kind: "comment" });
+        }
+        else if (c === " " || c === "\t") {
+            this.endWord(frame);
+        }
+        else if (c === "\n" || c === ";" || c === "&" || c === "|") {
+            this.endCommand(frame);
+        }
+        else if (c === "(") {
+            this.endCommand(frame);
+            this.frames.push(this.command(true));
+        }
+        else if (c === ")") {
+            this.endCommand(frame);
+            if (frame.nested)
+                this.frames.pop();
+        }
+        else if (c === "<" && next === "<") {
+            throw new Error("sh doesn't build here-documents: a value in one would be read as the document's text, not as a word. Pass the text through a file or printf '%s' instead.");
+        }
+        else if (c === "<" || c === ">") {
+            // A redirection: the word after it is its operand, never an option or a `--`. `>&`, `<&`, `>>`, `>|` and `<>` are one operator.
+            this.endWord(frame);
+            frame.redirect = true;
+            if (next === "&" || next === ">" || next === "|")
+                return 2;
+        }
+        else {
+            // A glob or a tilde can expand to a name that starts with `-`, as a parameter can.
+            Object.assign(frame, { started: true, word: frame.word + c, literal: "*?[~".includes(c) ? 0 : frame.literal + 1 });
+        }
+        return 1;
+    }
+}
+const shellText = (text, insertions = []) => Object.freeze({ [shellTextBrand]: true, text, insertions: Object.freeze([...insertions]), toString: () => text });
+const isShellText = (value) => typeof value === "object" && value !== null && shellTextBrand in value;
+const isShellArgument = (value) => typeof value === "object" && value !== null && shellArgumentBrand in value;
+/** Reads `text` whole, checking each insertion where it lands, and requires it to close everything it opens. */
+function checked(text, insertions) {
+    const reader = new ShellReader();
+    reader.read(text, insertions);
+    if (!reader.balanced())
+        throw new Error(`Shell text must close every quote, expansion, comment and escape it opens: ${JSON.stringify(text)}`);
+    return shellText(text, insertions);
+}
+/**
+ * A shell line from a template. Each interpolated string becomes one quoted sh word, and each array one word per item,
+ * separated by spaces. A value that `sh`, `sh.raw` or `sh.path` built goes in as it is. The whole line is then read as a
+ * POSIX shell reads it, so every word inserted, here or in text built before, lands where the shell reads a word, and
+ * the line must close every quote and expansion it opens. A string that starts with `-` is refused where it would start
+ * a word, since a program would read it as an option, unless a `--` word came before it in the same command. A word
+ * starts again after an expansion or a glob, which can be empty or split it, and a redirection's operand is never a `--`.
+ */
+function sh(strings, ...values) {
+    let text = strings[0];
+    const insertions = [];
+    values.forEach((value, index) => {
+        const items = Array.isArray(value) ? value : [value];
+        items.forEach((item, at) => {
+            if (at > 0)
+                text += " ";
+            if (isShellText(item)) {
+                insertions.push({ at: text.length, shown: item.text, dash: false }, ...item.insertions.map(inner => ({ ...inner, at: inner.at + text.length })));
+                text += item.text;
+            }
+            else {
+                const word = isShellArgument(item) ? item.value : item;
+                insertions.push({ at: text.length, shown: word, dash: !isShellArgument(item) && word.startsWith("-") });
+                text += shQuote(word);
+            }
+        });
+        text += strings[index + 1];
+    });
+    return checked(text, insertions.sort((a, b) => a.at - b.at));
+}
+/** Shell syntax inserted as it is. It takes a literal only, which the shell-lines class guard checks at each call. */
+sh.raw = (literal) => checked(literal, []);
+/** A path as an operand, quoted. A relative path that starts with `-` gets `./` before it, so no program reads it as an option. */
+sh.path = (path) => shellText(shQuote(path.startsWith("-") ? `./${path}` : path), [{ at: 0, shown: path, dash: false }]);
+/** A value that starts with `-` on purpose, such as a flag a caller passes on. It's still quoted. */
+sh.arg = (value) => Object.freeze({ [shellArgumentBrand]: true, value });
+const plainWord = /^[\w@%+=:,./-]+$/;
+/** `word` for a POSIX shell: as it is when every character is plain, otherwise quoted by the proved `shQuote`. */
+const shellQuote = (word) => plainWord.test(word) ? word : shQuote(word);
+return { sh, shellQuote };
+})();
+
+// backends/pulse-c/build.ts
+const module_backends_pulse_c_build = (() => {
+/**
+ * The commands pulse-c's trust gate runs to read C the way PAL read it and the way the build compiles it: the
+ * preprocessor as PAL runs it (the clang PAL was built with, `-DC2PULSE -fno-builtin -D_FORTIFY_SOURCE=0` first, as
+ * cpp/impl.cpp's `parse_file` puts them at the pinned commit, then PAL's own `-I`, `-D` and `--include`), the build's
+ * preprocessor and compiler, and `nm` on what it compiles. Both read a compilation database the way PAL does, the
+ * nearest `compile_commands.json` or `compile_flags.txt` above the file (clang's `autoDetectFromSource`); without one,
+ * the build is `$CC` (else `cc`) with `$CPPFLAGS`, `$CFLAGS` and PAL's own `-I` folders. It imports only Node's own
+ * modules, the nm reader and program-launch.ts (whose own import is path-program.ts), since the committed trust gate
+ * carries it.
+ */
+const { commandProgram, notOnPath, spawnProgram } = module_program_launch;
+const { coffSymbols, machOSymbols, objectFormat, posixSymbols, probePrefix } = module_readers_nm;
+const { palLlvmLinks, palLlvmMajor } = module_backends_pulse_c_llvm;
+const { shellQuote } = module_shell_lines;
+/** The file PAL's command line is kept in, beside the modules PAL wrote: one argument a line, PAL's own path first, then every argument before `--outdir`. */
+const palArgvFile = "pal.argv";
+/** Runs `argv` in `cwd` with `env`, giving back its exit code and output. */
+function runCommand(argv, cwd, env = process.env, input) {
+    return new Promise(done => {
+        const file = commandProgram(argv[0], cwd, env);
+        if (file === undefined)
+            return done({ code: null, stdout: "", stderr: notOnPath(argv[0]) });
+        const child = spawnProgram(file, argv.slice(1), { cwd, env, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
+        // A program that exits before it reads all of `input` closes the pipe: its exit code says how it ended.
+        child.stdin?.on("error", () => undefined);
+        child.stdin?.end(input);
+        const stdout = [];
+        const stderr = [];
+        child.stdout.on("data", chunk => stdout.push(chunk));
+        child.stderr.on("data", chunk => stderr.push(chunk));
+        child.on("error", error => done({ code: null, stdout: "", stderr: error.message }));
+        child.on("close", code => done({ code, stdout: Buffer.concat(stdout).toString("utf8"), stderr: Buffer.concat(stderr).toString("utf8") }));
+    });
+}
+/** PAL's command line from `pal.argv`, relative paths read from `cwd`, or why it can't be read. */
+function readPalCommand(text, cwd) {
+    const words = text.replace(/\r\n/g, "\n").split("\n");
+    if (words.at(-1) === "")
+        words.pop();
+    const pal = words.shift();
+    if (pal === undefined || !pal)
+        return "it is empty";
+    const options = [];
+    const includes = [];
+    for (let index = 0; index < words.length; index++) {
+        const word = words[index];
+        const value = (name) => word === name ? words[++index] : word.startsWith(name) && word.length > name.length ? word.slice(name.length) : undefined;
+        const include = value("-I");
+        const define = include === undefined ? value("-D") : undefined;
+        const pre = include === undefined && define === undefined ? value("--include") : undefined;
+        if (include !== undefined)
+            options.push("-I", resolve(cwd, include));
+        else if (define !== undefined)
+            options.push("-D", define);
+        else if (pre !== undefined)
+            includes.push(resolve(cwd, pre));
+        else
+            return `it holds ${word}, which isn't an -I, -D or --include`;
+    }
+    const absolute = resolve(cwd, pal);
+    return { pal: absolute, home: dirname(dirname(dirname(absolute))), options, includes };
+}
+/** The clang PAL was built with: the link PAL's build makes beside it, else `clang-23`. */
+function palClang(command) {
+    const linked = join(dirname(dirname(command.pal)), palLlvmLinks, "clang");
+    return existsSync(linked) ? linked : `clang-${palLlvmMajor}`;
+}
+/** Splits a compile command the way a POSIX shell splits words, quotes and backslashes read. */
+function shellWords(command) {
+    const words = [];
+    let word = "";
+    let started = false;
+    for (let index = 0; index < command.length; index++) {
+        const char = command[index];
+        if (/\s/.test(char)) {
+            if (started)
+                words.push(word);
+            word = "";
+            started = false;
+        }
+        else if (char === "'") {
+            const end = command.indexOf("'", index + 1);
+            word += command.slice(index + 1, end < 0 ? command.length : end);
+            index = end < 0 ? command.length : end;
+            started = true;
+        }
+        else if (char === "\"") {
+            index++;
+            for (; index < command.length && command[index] !== "\""; index++)
+                word += command[index] === "\\" && /["\\$\x60]/.test(command[index + 1] ?? "") ? command[++index] : command[index];
+            started = true;
+        }
+        else {
+            word += char === "\\" ? command[++index] ?? "" : char;
+            started = true;
+        }
+    }
+    if (started)
+        words.push(word);
+    return words;
+}
+/**
+ * The `--driver-mode=` clang takes from a program's name, as its driver does when no flag gives one (clang's
+ * `ToolChain::getTargetAndModeFromProgramName` and `Driver::getDriverMode` in LLVM 20, which PAL's ClangTool runs): the
+ * first of clang's suffixes the name ends with, tried again without `.exe`, then without a trailing version, then
+ * without its last `-part`. None for a C compiler's name, or one clang doesn't know.
+ */
+function driverMode(program) {
+    const windows = process.platform === "win32";
+    let name = program.split(windows ? /[\\/]/ : /\//).pop() ?? "";
+    if (windows)
+        name = name.toLowerCase();
+    const suffixes = [["clang"], ["clang++", "g++"], ["clang-c++", "g++"], ["clang-cc"], ["clang-cpp", "cpp"], ["clang-g++", "g++"], ["clang-gcc"], ["clang-cl", "cl"], ["cc"], ["cpp", "cpp"], ["cl", "cl"], ["++", "g++"], ["flang", "flang"], ["flang-new", "flang"], ["clang-dxc", "dxc"]];
+    const find = (candidate) => suffixes.find(([suffix]) => candidate.endsWith(suffix));
+    let found = find(name);
+    if (found === undefined && name.endsWith(".exe"))
+        found = find(name = name.slice(0, -4));
+    if (found === undefined)
+        found = find(name = name.replace(/[0-9.]+$/, ""));
+    if (found === undefined && name.includes("-"))
+        found = find(name.slice(0, name.lastIndexOf("-")));
+    return found?.[1] === undefined ? undefined : "--driver-mode=" + found[1];
+}
+/**
+ * The target clang's tooling reads from a program's name (clang's addTargetAndModeForProgramName and
+ * ToolChain::getTargetAndModeFromProgramName in LLVM 20, which PAL's database runs through): what comes before the last
+ * `-` ahead of the driver suffix the name ends with, found as `driverMode` finds it (arm-none-eabi-gcc-13 gives
+ * arm-none-eabi). None when the name has no such part. Clang puts `--target=` it first only when it is a target LLVM
+ * knows, which the reading can't ask, so a command whose program's name has one must give its target itself.
+ */
+function programTarget(program) {
+    const windows = process.platform === "win32";
+    let original = program.split(windows ? /[\\/]/ : /\//).pop() ?? "";
+    if (windows)
+        original = original.toLowerCase();
+    const suffixes = ["clang", "clang++", "clang-c++", "clang-cc", "clang-cpp", "clang-g++", "clang-gcc", "clang-cl", "cc", "cpp", "cl", "++", "flang", "flang-new", "clang-dxc"];
+    const at = (candidate) => {
+        const suffix = suffixes.find(one => candidate.endsWith(one));
+        return suffix === undefined ? -1 : candidate.length - suffix.length;
+    };
+    let name = original;
+    let pos = at(name);
+    if (pos < 0 && name.endsWith(".exe"))
+        pos = at(name = name.slice(0, -4));
+    if (pos < 0)
+        pos = at(name = name.replace(/[0-9.]+$/, ""));
+    if (pos < 0 && name.includes("-"))
+        pos = at(name.slice(0, name.lastIndexOf("-")));
+    const last = pos < 0 ? -1 : original.lastIndexOf("-", pos);
+    return last < 0 ? undefined : original.slice(0, last);
+}
+/** A path as PAL spells it in what it compares: with `/` for `\` on Windows. */
+function palSpelled(path) {
+    return process.platform === "win32" ? path.split("\\").join("/") : path;
+}
+/**
+ * A database's command for `file`, from its compiler (none for compile_flags.txt) and its other words. The words are
+ * split at the first `--` before any is read, as clang's driver reads every word after it as an input. Output flags are
+ * taken out before it, as PAL's ClangTool takes them out. The file is taken out where a word spells it exactly as PAL's
+ * input, which must be one word, never an option's operand as well: the driver's input (see `driverInput`) is the one
+ * the check and the gate compare with PAL's.
+ */
+function databaseEntry(database, directory, compiler, words, file) {
+    const marker = words.indexOf("--");
+    const before = marker < 0 ? words : words.slice(0, marker);
+    const tail = marker < 0 ? undefined : words.slice(marker + 1);
+    const isFile = (word) => palSpelled(word) === palSpelled(file);
+    const spelled = words.filter(isFile).length;
+    const mode = [...words].reverse().find(word => word.startsWith("--driver-mode=")) ?? (compiler === undefined ? undefined : driverMode(compiler));
+    // What the reading can't rebuild as clang reads it: words an argument file holds, which clang reads in its place; a -x
+    // after the file, which the rebuilt command would put before it, where it changes the file's language; and a target
+    // the program's name gives, which clang's tooling puts first when LLVM knows it.
+    const indirect = words.find(word => word.startsWith("@"));
+    const at = before.findIndex(isFile);
+    const language = at < 0 ? undefined : before.slice(at + 1).find(word => word.startsWith("-x") || word.startsWith("--language"));
+    const target = compiler === undefined || words.some(word => word.startsWith("--target=") || word === "-target") ? undefined : programTarget(compiler);
+    const problem = indirect !== undefined ? "it reads words from the argument file " + indirect + ", which the reading doesn't expand as clang does"
+        : compiler === undefined ? undefined
+            : spelled === 0 ? "its words never spell " + file + " as the absolute path PAL is given, and PAL translates none of a file its command names any other way: write the command with the file's absolute path, as CMake and Bear do"
+                : spelled !== 1 ? "its words spell " + file + " " + spelled + " times, so the file it compiles can't be told from an option's operand"
+                    : language !== undefined ? "its " + language + " comes after the file, where clang applies it to no file, and the rebuilt command, the file last, would apply it to the file: put it before the file"
+                        : target !== undefined ? "its compiler's name begins with " + target + ", which clang reads as the target to compile for when LLVM knows it: give the command --target=" + target + ", or name the compiler without it"
+                            : undefined;
+    return {
+        database, directory, compiler, flags: withoutOutput(before.filter(word => !isFile(word))),
+        ...compiler === undefined ? {} : { words: [...words] },
+        ...tail === undefined ? {} : { after: tail.filter(word => !isFile(word)) },
+        ...mode === undefined ? {} : { mode },
+        ...problem === undefined ? {} : { problem },
+    };
+}
+/**
+ * The command the nearest compilation database above `file` gives it, as clang's `autoDetectFromSource`, which PAL
+ * uses, finds it: none when there is no database, and why when the database has no single entry for the file.
+ */
+async function databaseCommand(file) {
+    return databaseLookup(file);
+}
+/**
+ * `databaseCommand`'s reading, synchronous and in plain JavaScript once its types are taken out, so `databaseScript`
+ * carries its very text.
+ */
+function databaseLookup(given) {
+    // The file as a database names it: absolute, with no . or .. part, as ./-name.c has one.
+    const file = resolve(given);
+    for (let dir = dirname(file);; dir = dirname(dir)) {
+        const json = join(dir, "compile_commands.json");
+        if (existsSync(json)) {
+            let entries;
+            try {
+                entries = JSON.parse(readFileSync(json, "utf8"));
+            }
+            catch (error) {
+                return json + " can't be read: " + (error instanceof Error ? error.message : String(error));
+            }
+            const mine = (Array.isArray(entries) ? entries : []).filter(entry => typeof entry.file === "string" && resolve(entry.directory ?? dir, entry.file) === file);
+            if (mine.length !== 1)
+                return json + " has " + (mine.length ? "more than one entry" : "no entry") + " for " + file + ", so PAL has no single command for it";
+            const entry = mine[0];
+            const argv = Array.isArray(entry.arguments) ? entry.arguments : shellWords(entry.command ?? "");
+            return databaseEntry(json, resolve(dir, entry.directory ?? "."), argv[0] ?? "", argv.slice(1), file);
+        }
+        // One flag a line, as clang's FixedCompilationDatabase reads it: split at each line feed, the whitespace around each
+        // trimmed, a blank line left out. Its program is "clang-tool", with no driver mode of its own, and the file follows.
+        const flags = join(dir, "compile_flags.txt");
+        if (existsSync(flags))
+            return databaseEntry(flags, dir, undefined, readFileSync(flags, "utf8").split("\n").map(line => line.replace(/^[ \t\n\v\f\r]+|[ \t\n\v\f\r]+$/g, "")).filter(Boolean), file);
+        if (dirname(dir) === dir)
+            return undefined;
+    }
+}
+/**
+ * The one input of the one compiler job in what clang's driver prints for `-###`, spelled as the command's words name
+ * it, or why there is no such input: `-###` prints each job as one line of quoted words, the `-cc1` job ending in `-x`,
+ * the input's language, and the input.
+ */
+function compiledInput(printed) {
+    const jobs = printed.split(/\r?\n/).filter(line => /^\s*"[^"]*"\s+"-cc1"(?:\s|$)/.test(line));
+    if (jobs.length !== 1)
+        return { problem: "the driver makes " + jobs.length + " compiler jobs of it, where PAL needs one" };
+    const job = [...jobs[0].matchAll(/"((?:[^"\\]|\\.)*)"/g)].map(match => match[1].replace(/\\(.)/g, "$1"));
+    const [x, , input] = job.slice(-3);
+    if (x !== "-x" || input === undefined)
+        return { problem: "the driver's compiler job ends in no input" };
+    return { input };
+}
+/**
+ * A Node.js script, which the check writes to a file and runs with node, that prints the compilation database PAL
+ * reads for the absolute file its first argument names, by `databaseLookup`'s own text: nothing when there is none,
+ * else the folder its command runs in, its driver mode (or an empty line), each flag, one a line, and then `--` and
+ * what follows it when the command has one.
+ * It exits 2, saying why, when the database has no single command for the file, can't be read, or has a flag with a
+ * line break, which a line can't hold; and when the reader finds a problem with the command, before any clang runs on
+ * it and any flag of it is printed. Given PAL's absolute input for the file and the clang PAL is built with as its
+ * second and third arguments, it also asks that clang's driver, in the command's folder and mode, which file the
+ * command compiles (`compiledInput`), and exits 2 unless it is PAL's input, spelled as PAL spells it, named by one word.
+ */
+const databaseScript = () => [
+    'const { existsSync, readFileSync } = require("node:fs");',
+    'const { spawnSync } = require("node:child_process");',
+    'const { dirname, join, resolve } = require("node:path");',
+    shellWords.toString(),
+    withoutOutput.toString(),
+    driverMode.toString(),
+    programTarget.toString(),
+    palSpelled.toString(),
+    databaseEntry.toString(),
+    databaseLookup.toString(),
+    compiledInput.toString(),
+    "const found = databaseLookup(process.argv[2]);",
+    'if (typeof found === "string") { console.error(found); process.exit(2); }',
+    // A command the reader can't rebuild as clang reads it stops here, before any clang runs on it or any flag of it is printed.
+    'if (found !== undefined && found.problem !== undefined) { console.error(found.database + "\'s command for " + process.argv[2] + " can\'t be read as PAL reads it: " + found.problem); process.exit(2); }',
+    "const [input, clang] = process.argv.slice(3);",
+    "if (input !== undefined && found !== undefined && found.words !== undefined) {",
+    '  const ran = spawnSync(clang, [...found.mode === undefined ? [] : [found.mode], "-###", "-fsyntax-only", ...found.words], { cwd: found.directory, encoding: "utf8" });',
+    '  const driven = ran.status === 0 ? compiledInput((ran.stdout ?? "") + (ran.stderr ?? "")) : { problem: clang + " -### exits " + (ran.status ?? ran.error) + ": " + ((ran.stderr ?? "").trim().split("\\n").pop() ?? "") };',
+    '  const why = "problem" in driven ? "can\'t be read as the driver of PAL\'s clang reads it (" + driven.problem + "), so which file PAL translates can\'t be told" : palSpelled(driven.input) !== palSpelled(input) ? "compiles " + driven.input + ", and PAL translates none of a file its command names any other way than as the absolute path PAL is given, " + palSpelled(input) + ": write the command with the absolute path of the file, as CMake and Bear do" : undefined;',
+    '  if (why !== undefined) { console.error(found.database + "\'s command for " + input + " " + why); process.exit(2); }',
+    "}",
+    'const lines = found === undefined ? [] : [found.directory, found.mode ?? "", ...found.flags, ...found.after === undefined ? [] : ["--", ...found.after]];',
+    'if (lines.some(line => line.includes("\\n"))) { console.error(found.database + " has a flag with a line break, which a line can\'t hold"); process.exit(2); }',
+    'process.stdout.write(lines.map(line => line + "\\n").join(""));',
+].join("\n");
+/**
+ * The file the driver of the clang PAL is built with compiles for a compilation database's command, as PAL's ClangTool
+ * runs that driver from the command's folder (cpp/impl.cpp's parse_file at the pinned commit): the one input of its one
+ * compiler job, spelled as the command's words name it, read from what `-###` prints (`compiledInput`); or why it can't
+ * be told. Only the driver tells a file it compiles from an option's operand that names the same file. The driver runs
+ * in the command's mode, its last `--driver-mode=` or the one clang takes from the compiler's name (`driverMode`).
+ */
+async function driverInput(command, directory, compiler, words) {
+    const mode = [...words].reverse().find(word => word.startsWith("--driver-mode=")) ?? (compiler === undefined ? undefined : driverMode(compiler));
+    const argv = [palClang(command), ...mode === undefined ? [] : [mode], "-###", "-fsyntax-only", ...words];
+    const ran = await runCommand(argv, directory);
+    if (ran.code !== 0)
+        return { problem: `${showCommand(argv)} exits ${ran.code ?? "without starting"}: ${errorTail(ran)}` };
+    return compiledInput(`${ran.stdout}${ran.stderr}`);
+}
+/**
+ * A compile command's flags as PAL's ClangTool runs them, by the argument adjusters every ClangTool applies (clang's
+ * Tooling.cpp and ArgumentsAdjusters.cpp in LLVM 20, which the pinned PAL links): no output (`-o` with its value, and
+ * any flag that starts with `-o`), no `-c`, `-S`, `-save-temps` or diagnostic colors (with a `-Xclang` before one), and
+ * no dependency file (`-MF`, `-MT` and `-MQ` with their values, any other flag that starts with `-M`, and
+ * `/showIncludes`). So a command that writes a dependency file beside its object writes none here.
+ */
+function withoutOutput(flags) {
+    const kept = [];
+    for (let index = 0; index < flags.length; index++) {
+        const flag = flags[index];
+        if (flag === "-o" || flag === "-MF" || flag === "-MT" || flag === "-MQ")
+            index++;
+        else if (flag.startsWith("-o") || flag.startsWith("-M") || flag.startsWith("/showIncludes") || flag.startsWith("-showIncludes"))
+            continue;
+        else if (flag === "-c" || flag === "-S" || flag.startsWith("-save-temps") || flag.startsWith("--save-temps") || flag.startsWith("-fcolor-diagnostics") || flag.startsWith("-fdiagnostics-color")) {
+            if (kept.at(-1) === "-Xclang")
+                kept.pop();
+        }
+        else
+            kept.push(flag);
+    }
+    return kept;
+}
+/**
+ * The preprocessor as PAL runs it on `file`, printing what PAL reads with `-E`, and with `mode`'s further flags: in the
+ * database's driver mode, and every flag before a database command's `--`, with the file after it.
+ */
+function palPreprocessor(command, database, file, cwd, mode = []) {
+    return {
+        argv: [
+            palClang(command), ...database?.mode === undefined ? [] : [database.mode], ...command.options, "-DC2PULSE", "-fno-builtin", "-D_FORTIFY_SOURCE=0", ...database?.flags ?? [],
+            "-E", ...mode, ...command.includes.flatMap(header => ["-include", header]), ...database?.after === undefined ? [] : ["--", ...database.after], file,
+        ],
+        cwd: database?.directory ?? cwd,
+    };
+}
+/**
+ * clang's AST, as JSON, of C that `palPreprocessor` printed, read from the standard input: the clang PAL is built with, in
+ * the database's driver mode, with the command's flags and `-fno-builtin` as PAL has them, reading the input as C already
+ * preprocessed, so the AST is of exactly the text given. The preprocessor's own flags (`-I`, `-D`, `-include`) have
+ * nothing left to do.
+ */
+function palAst(command, database, cwd) {
+    return {
+        argv: [
+            palClang(command), ...database?.mode === undefined ? [] : [database.mode], "-fno-builtin", ...database?.flags ?? [],
+            "-x", "cpp-output", "-fsyntax-only", "-Wno-unused-command-line-argument", "-Xclang", "-ast-dump=json", "-",
+        ],
+        cwd: database?.directory ?? cwd,
+    };
+}
+/** Splits a flags variable such as `$CFLAGS` into words, the way a shell does unquoted. */
+const envWords = (name) => (process.env[name] ?? "").split(/\s+/).filter(Boolean);
+/** The build's compiler on `file`, with `mode` (`-E` to preprocess, or `-c -o <object>`) before the file and before a database command's `--`; `includes` are the `-I` folders PAL had, which a build with no database gets too. */
+function buildCommand(database, includes, file, mode, cwd) {
+    if (database !== undefined)
+        return { argv: [database.compiler ?? (process.env.CC || "cc"), ...database.flags, ...mode, ...database.after === undefined ? [] : ["--", ...database.after], file], cwd: database.directory };
+    return { argv: [process.env.CC || "cc", ...envWords("CPPFLAGS"), ...envWords("CFLAGS"), ...includes.flatMap(dir => ["-I", dir]), ...mode, file], cwd };
+}
+/** `argv` as one line to print, each word quoted when it needs it. */
+const showCommand = (argv) => argv.map(shellQuote).join(" ");
+/** The last lines of a command's error output, on one line. */
+const errorTail = (ran) => (ran.stderr || ran.stdout).trim().split("\n").slice(-3).join(" ");
+/**
+ * The symbols of the object the build's compiler makes of `file`, by C name and `nm -P` class, compiled with the build's
+ * own command into a temporary folder; or why they can't be read. The object's own format says how to list it (a
+ * Mach-O object with `nm -m`, any other with `nm -P`), and a probe the same command compiles says the prefix the build
+ * puts on a C name.
+ */
+async function objectSymbols(file, command) {
+    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-object-"));
+    try {
+        // The dependency file a -MD or -MF of the build's own would write goes here too, never into the repository.
+        const compile = (source, object) => command(source, ["-MD", "-MF", `${object}.d`, "-c", "-o", object]);
+        const nm = process.env.NM || "nm";
+        const object = join(dir, "object.o");
+        const built = compile(file, object);
+        const compiled = await runCommand(built.argv, built.cwd);
+        if (compiled.code !== 0)
+            return { reason: `${showCommand(built.argv)} exits ${compiled.code ?? "without starting"}: ${errorTail(compiled)}`, compiled: false };
+        const format = await readFile(object).then(objectFormat, (error) => `${showCommand(built.argv)} wrote no object pdd-kit can read: ${error.message}`);
+        if (typeof format === "string")
+            return { reason: format, compiled: true };
+        const flag = format.machO ? "-m" : "-P";
+        // nm's listing is read as nm prints it with no locale of the user's, as every tool output pdd-kit reads is.
+        const listing = (path) => runCommand([nm, flag, path], dir, { ...process.env, LC_ALL: "C" });
+        const name = `pdd_kit_probe_${randomBytes(8).toString("hex")}`;
+        const source = join(dir, "probe.c");
+        // Declared first, as a build that turns -Wmissing-prototypes into an error needs.
+        await writeFile(source, `int ${name}(void);\nint ${name}(void) { return 0; }\n`);
+        const probed = compile(source, join(dir, "probe.o"));
+        const probe = await runCommand(probed.argv, probed.cwd);
+        const probeFormat = probe.code === 0 ? await readFile(join(dir, "probe.o")).then(objectFormat, () => undefined) : undefined;
+        const probeListing = typeof probeFormat === "object" && probeFormat.machO === format.machO && probeFormat.coff === format.coff ? await listing(join(dir, "probe.o")) : undefined;
+        const prefix = probeListing?.code === 0 ? probePrefix(probeListing.stdout, name) : undefined;
+        if (prefix === undefined)
+            return { reason: `the build's command doesn't compile a probe function into an object nm ${flag} lists it in, so how it names a C function can't be told: ${showCommand(probed.argv)}${probe.code !== 0 ? ` exits ${probe.code ?? "without starting"}: ${errorTail(probe)}` : ""}`, compiled: true };
+        const listed = await listing(object);
+        if (listed.code !== 0)
+            return { reason: `nm ${flag} exits ${listed.code ?? "without starting"} on what ${showCommand(built.argv)} compiles: ${errorTail(listed)}`, compiled: true };
+        const read = format.machO ? machOSymbols(listed.stdout, prefix) : format.coff ? coffSymbols(listed.stdout, prefix) : posixSymbols(listed.stdout, prefix);
+        if (read.unread.length)
+            return { reason: `nm ${flag} lists ${read.unread.length === 1 ? "a line" : `${read.unread.length} lines`} pdd-kit can't read as a symbol the link binds (${read.unread.slice(0, 3).join("; ")}${read.unread.length > 3 ? "; …" : ""}), so what ${showCommand(built.argv)} compiles defines can't be told`, compiled: true };
+        return { prefix, symbols: read.records };
+    }
+    finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+}
+/** A preprocessor's `-E` output of a probe, `source` in a temporary folder, run by the command `command` makes for it and the dependency file it may write. */
+async function preprocessProbe(source, command) {
+    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-probe-"));
+    try {
+        const probe = join(dir, "pdd_kit_probe.c");
+        await writeFile(probe, source);
+        // A dependency file the command's flags ask for (-MD, -MF) goes here, never where the build's own -MF names.
+        const run = command(probe, join(dir, "pdd_kit_probe.d"));
+        return await runCommand(run.argv, run.cwd);
+    }
+    finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+}
+return { palArgvFile, runCommand, readPalCommand, databaseCommand, databaseLookup, databaseScript, driverInput, palPreprocessor, palAst, buildCommand, showCommand, errorTail, objectSymbols, preprocessProbe };
+})();
+
+// backends/pulse-c/preprocessed.ts
+const module_backends_pulse_c_preprocessed = (() => {
+/**
+ * C as a preprocessor printed it with `-E`: its tokens, each with the file and line the preprocessor's line markers
+ * give it, and the top-level declarations those tokens make. pulse-c's trust gate reads two such outputs of each C file,
+ * one as PAL reads it (clang with C2PULSE and PAL's own flags, the spec headers preincluded) and one as the build
+ * compiles it, and compares what PAL proved in them; it finds `_pal_admit` and every other annotation in the first,
+ * however a macro spelled it. Declarations are matched by the names they declare, never by the files the line markers
+ * name, since a `#line` directive can rename those. It imports only Node's own modules, since the committed trust gate
+ * carries it.
+ */
+const digraphs = { "<:": "[", ":>": "]", "<%": "{", "%>": "}", "%:": "#", "%:%:": "##" };
+const tokenPattern = /\s+|((?:u8|[uUL])?"(?:[^"\\\n]|\\.)*")|((?:u8|[uUL])?'(?:[^'\\\n]|\\.)*')|([A-Za-z_$\u0080-\uffff][\w$\u0080-\uffff]*)|(\.?\d(?:[eEpP][+-]|[\w.'])*)|(%:%:|\.\.\.|<<=|>>=|->|\+\+|--|<<|>>|<=|>=|==|!=|&&|\|\||[*/%+\-&^|]=|##|<:|:>|<%|%>|%:|::|\S)/gy;
+/** The tokens of one line of C, each placed at `file` and `line`. */
+function lineTokens(text, file, line) {
+    const found = [];
+    tokenPattern.lastIndex = 0;
+    for (let match = tokenPattern.exec(text); match !== null && match[0] !== ""; match = tokenPattern.exec(text)) {
+        const [, string, char, identifier, number, punctuator] = match;
+        if (string !== undefined)
+            found.push({ text: string, kind: "string", file, line });
+        else if (char !== undefined)
+            found.push({ text: char, kind: "char", file, line });
+        else if (identifier !== undefined)
+            found.push({ text: identifier, kind: "identifier", file, line });
+        else if (number !== undefined)
+            found.push({ text: number, kind: "number", file, line });
+        else if (punctuator !== undefined)
+            found.push({ text: digraphs[punctuator] ?? punctuator, kind: "punctuator", file, line });
+    }
+    return found;
+}
+const marker = /^#\s*(\d+)\s+"((?:[^"\\]|\\.)*)"((?:\s+\d+)*)\s*$/;
+/**
+ * A line marker's file name with its escapes undone: `\\` and `\"`, and `\ooo`, one byte of the name in octal, as clang
+ * and GCC write each byte of a name outside printable ASCII. The bytes are the name's UTF-8.
+ */
+const markerFile = (quoted) => {
+    const bytes = [];
+    for (const [, octal, escaped, plain] of quoted.matchAll(/\\([0-7]{1,3})|\\(.)|([^\\]+)/gs)) {
+        if (octal !== undefined)
+            bytes.push(parseInt(octal, 8) & 0xff);
+        else
+            bytes.push(...Buffer.from(escaped ?? plain, "utf8"));
+    }
+    return Buffer.from(bytes).toString("utf8");
+};
+/**
+ * The tokens of a preprocessor's `-E` output, each at the file and line its line markers give. A line that is still a
+ * directive (`#pragma`, `#ident`) is one token of kind `pragma`, its text with its spacing evened out and its own
+ * tokens kept, since a `#pragma clang attribute` can carry an attribute.
+ */
+function preprocessedTokens(output) {
+    const tokens = [];
+    let file = "";
+    let line = 1;
+    // The files the preprocessor is in, as its markers' flags give them: 1 enters a file, 2 returns to one.
+    let stack = [];
+    for (const text of output.replace(/\r\n/g, "\n").split("\n")) {
+        const mark = marker.exec(text);
+        if (mark) {
+            line = Number(mark[1]);
+            file = markerFile(mark[2]);
+            const flags = mark[3].trim().split(/\s+/);
+            if (flags.includes("1"))
+                stack = [...stack, file];
+            else if (flags.includes("2"))
+                stack = [...stack.slice(0, -2), file];
+            else
+                stack = [...stack.slice(0, -1), file];
+            continue;
+        }
+        const placed = (found) => found.map(token => ({ ...token, stack }));
+        if (/^\s*#/.test(text)) {
+            const inner = placed(lineTokens(text.replace(/^\s*#\s*/, ""), file, line));
+            tokens.push({ text: `#${inner.map(token => token.text).join(" ")}`, kind: "pragma", file, line, stack, pragma: inner });
+        }
+        else
+            tokens.push(...placed(lineTokens(text, file, line)));
+        line++;
+    }
+    return tokens;
+}
+/**
+ * The place of each line of a preprocessor's `-E` output, `output`'s line n at index n - 1: the file and line its line
+ * markers give, as `preprocessedTokens` reads them; undefined for a line marker itself.
+ */
+function outputPlaces(output) {
+    const places = [];
+    let file = "";
+    let line = 1;
+    for (const text of output.replace(/\r\n/g, "\n").split("\n")) {
+        const mark = marker.exec(text);
+        if (mark) {
+            line = Number(mark[1]);
+            file = markerFile(mark[2]);
+            places.push(undefined);
+            continue;
+        }
+        places.push({ file, line });
+        line++;
+    }
+    return places;
+}
+/**
+ * The lines of a C source that hold a `#line` directive or a GNU line marker (`# 12 "file"`), as the preprocessor reads
+ * them: lines spliced at a backslash, comments gone, and `%:` and `??=` read as `#`. Either renames the lines that
+ * follow in the preprocessor's output, so the gate refuses them in the repository's files; directives are lexical, so
+ * no macro can make one.
+ */
+function lineDirectives(text) {
+    const found = [];
+    const physical = text.replace(/\r\n?/g, "\n").split("\n");
+    let inComment = false;
+    for (let index = 0; index < physical.length; index++) {
+        const start = index + 1;
+        let logical = physical[index];
+        while (/\\\s*$/.test(logical) && index + 1 < physical.length)
+            logical = logical.replace(/\\\s*$/, "") + physical[++index];
+        let code = "";
+        for (let at = 0; at < logical.length; at++) {
+            if (inComment) {
+                if (logical.startsWith("*/", at)) {
+                    inComment = false;
+                    at++;
+                    code += " ";
+                }
+                continue;
+            }
+            const char = logical[at];
+            if (logical.startsWith("/*", at)) {
+                inComment = true;
+                at++;
+                continue;
+            }
+            if (logical.startsWith("//", at))
+                break;
+            if (char === "\"" || char === "'") {
+                let end = at + 1;
+                while (end < logical.length && logical[end] !== char)
+                    end += logical[end] === "\\" ? 2 : 1;
+                code += logical.slice(at, end + 1);
+                at = end;
+                continue;
+            }
+            code += char;
+        }
+        const directive = /^\s*(?:#|%:|\?\?=)\s*(\S+)/.exec(code);
+        if (directive && (/^line\b/.test(directive[1]) || /^\d/.test(directive[1])))
+            found.push(start);
+    }
+    return found;
+}
+/** The limits of C's integer types where these compilers run: long is 64 bits but on Windows. */
+const longBits = process.platform === "win32" ? 32n : 64n;
+const integerTypes = {
+    int: 2n ** 31n - 1n, "unsigned int": 2n ** 32n - 1n, long: 2n ** (longBits - 1n) - 1n, "unsigned long": 2n ** longBits - 1n,
+    "long long": 2n ** 63n - 1n, "unsigned long long": 2n ** 64n - 1n,
+};
+/** An integer constant's value and type, as C's rules for its base and suffix give it, or undefined when it is no plain one. */
+function integerKey(text) {
+    const match = /^(0[xX][0-9a-fA-F']+|0[bB][01']+|0[0-7']*|[1-9][0-9']*)(?:([uU])(ll|LL|l|L)?|(ll|LL|l|L)([uU])?)?$/.exec(text);
+    if (!match)
+        return undefined;
+    const digits = match[1].replace(/'/g, "");
+    const value = /^0[xXbB]/.test(digits) ? BigInt(digits) : digits.length > 1 && digits.startsWith("0") ? BigInt(`0o${digits.slice(1)}`) : BigInt(digits);
+    const unsigned = match[2] !== undefined || match[5] !== undefined;
+    const size = (match[3] ?? match[4] ?? "").toLowerCase();
+    const decimal = /^[1-9]/.test(digits) || digits === "0";
+    const ladder = size === "ll" ? ["long long"] : size === "l" ? ["long", "long long"] : ["int", "long", "long long"];
+    const types = ladder.flatMap(type => unsigned ? [`unsigned ${type}`] : decimal ? [type] : [type, `unsigned ${type}`]);
+    const type = types.find(name => value <= integerTypes[name]);
+    return type === undefined ? undefined : `${value}:${type}`;
+}
+/** The binary formats of C's floating types here: their significand bits and exponent range; long double is x87's on x86, else IEEE quad. */
+const floatFormats = {
+    float: { bits: 24, emin: -126, emax: 127 },
+    double: { bits: 53, emin: -1022, emax: 1023 },
+    "long double": ["x64", "ia32"].includes(process.arch) ? { bits: 64, emin: -16382, emax: 16383 } : { bits: 113, emin: -16382, emax: 16383 },
+};
+/** n/d rounded to nearest, ties to even, in `format`: its significand and exponent, `inf` past its range, `0` for zero. */
+function rounded(n, d, format) {
+    if (n === 0n)
+        return "0";
+    let e = n.toString(2).length - d.toString(2).length;
+    if (e >= 0 ? n < d << BigInt(e) : n << BigInt(-e) < d)
+        e--;
+    let exp = Math.max(e, format.emin) - (format.bits - 1);
+    const num = exp >= 0 ? n : n << BigInt(-exp);
+    const den = exp >= 0 ? d << BigInt(exp) : d;
+    let m = num / den;
+    const rest = num - m * den;
+    if (2n * rest > den || (2n * rest === den && (m & 1n) === 1n))
+        m++;
+    if (m === 1n << BigInt(format.bits)) {
+        m >>= 1n;
+        exp++;
+    }
+    return exp + format.bits - 1 > format.emax ? "inf" : { m, exp };
+}
+/** A floating constant's exact value as a fraction, and its type by its suffix, or undefined when it is no plain one. */
+function floatingValue(text) {
+    const type = (suffix) => suffix === undefined ? "double" : /[fF]/.test(suffix) ? "float" : "long double";
+    const hex = /^0[xX]([0-9a-fA-F']*)(?:\.([0-9a-fA-F']*))?[pP]([+-]?\d+)([fFlL])?$/.exec(text);
+    if (hex && (hex[1] || hex[2])) {
+        const whole = hex[1].replace(/'/g, "");
+        const fraction = (hex[2] ?? "").replace(/'/g, "");
+        const exponent = Number(hex[3]) - 4 * fraction.length;
+        const mantissa = BigInt(`0x${whole}${fraction}` === "0x" ? "0" : `0x${whole}${fraction}`);
+        return exponent >= 0 ? { n: mantissa << BigInt(exponent), d: 1n, type: type(hex[4]) } : { n: mantissa, d: 1n << BigInt(-exponent), type: type(hex[4]) };
+    }
+    const decimal = /^([\d']*)(?:\.([\d']*))?(?:[eE]([+-]?\d+))?([fFlL])?$/.exec(text);
+    if (!decimal || !(decimal[1] || decimal[2]) || (decimal[2] === undefined && decimal[3] === undefined))
+        return undefined;
+    const whole = decimal[1].replace(/'/g, "");
+    const fraction = (decimal[2] ?? "").replace(/'/g, "");
+    const exponent = Number(decimal[3] ?? 0) - fraction.length;
+    const mantissa = BigInt(`${whole}${fraction}` || "0");
+    return exponent >= 0 ? { n: mantissa * 10n ** BigInt(exponent), d: 1n, type: type(decimal[4]) } : { n: mantissa, d: 10n ** BigInt(-exponent), type: type(decimal[4]) };
+}
+/** A rounded value as a key: `<significand>p<exponent>:<type>`. */
+const roundedKey = (value, type) => `${typeof value === "string" ? value : `${value.m}p${value.exp}`}:${type}`;
+/**
+ * The tokens with each number keyed by its value and type, as C reads it, and `((double)x)` of a floating constant keyed
+ * as the double it is: the build's compiler and PAL's spell the same limits differently (`0x7fffffff` and `2147483647`
+ * for `INT_MAX`, `((double)1.797…e+308L)` and `1.797…e+308` for `DBL_MAX`), and the same value of the same type is the
+ * same constant.
+ */
+function withLiteralKeys(tokens) {
+    const keyed = [];
+    for (let index = 0; index < tokens.length; index++) {
+        const token = tokens[index];
+        const cast = tokens.slice(index, index + 6).map(next => next.text);
+        const inner = cast.length === 6 && cast.join(" ").startsWith("( ( double )") && cast[5] === ")" ? floatingValue(cast[4]) : undefined;
+        if (inner !== undefined) {
+            const once = rounded(inner.n, inner.d, floatFormats[inner.type]);
+            const twice = typeof once === "string" ? once : rounded(once.exp >= 0 ? once.m << BigInt(once.exp) : once.m, once.exp >= 0 ? 1n : 1n << BigInt(-once.exp), floatFormats.double);
+            keyed.push({ ...token, text: cast.join(""), kind: "number", key: roundedKey(twice, "double") });
+            index += 5;
+            continue;
+        }
+        if (token.kind !== "number") {
+            keyed.push(token);
+            continue;
+        }
+        const integer = integerKey(token.text);
+        const floating = integer === undefined ? floatingValue(token.text) : undefined;
+        keyed.push(integer !== undefined ? { ...token, key: integer } : floating !== undefined ? { ...token, key: roundedKey(rounded(floating.n, floating.d, floatFormats[floating.type]), floating.type) } : token);
+    }
+    return keyed;
+}
+const simpleEscapes = { n: "\n", t: "\t", r: "\r", a: "\x07", b: "\b", f: "\f", v: "\v", "\\": "\\", "\"": "\"", "'": "'", "?": "?" };
+/** What a C string literal holds, its prefix and escapes read as the compiler reads them. */
+function literalValue(text) {
+    const body = text.replace(/^(?:u8|[uUL])?"/, "").slice(0, -1);
+    return body.replace(/\\(x[0-9A-Fa-f]+|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|[0-7]{1,3}|.)/g, (_, escape) => {
+        if (/^[xuU]/.test(escape))
+            return String.fromCodePoint(Number.parseInt(escape.slice(1), 16));
+        if (/^[0-7]/.test(escape))
+            return String.fromCodePoint(Number.parseInt(escape, 8));
+        return simpleEscapes[escape] ?? escape;
+    });
+}
+/** The value of the string literals starting at `at`, adjacent ones joined as the compiler joins them, and how many tokens they are. */
+function stringAt(tokens, at) {
+    let count = 0;
+    let value = "";
+    while (tokens[at + count]?.kind === "string")
+        value += literalValue(tokens[at + count++].text);
+    return count ? { value, count } : undefined;
+}
+const opening = new Set(["(", "[", "{"]);
+const closing = new Set([")", "]", "}"]);
+/** The index of the bracket that closes the one at `at`, counting every kind of bracket, or -1. */
+function matching(tokens, at) {
+    let depth = 0;
+    for (let index = at; index < tokens.length; index++) {
+        const text = tokens[index].text;
+        if (opening.has(text))
+            depth++;
+        else if (closing.has(text) && --depth === 0)
+            return index;
+    }
+    return -1;
+}
+/** Whether `tokens` from `at` is `annotate (` or `__annotate__ (` and a string, and the string's value. */
+function annotationAt(tokens, at) {
+    const name = tokens[at]?.text;
+    if ((name !== "annotate" && name !== "__annotate__") || tokens[at + 1]?.text !== "(")
+        return undefined;
+    return stringAt(tokens, at + 2)?.value;
+}
+/** Every `annotate` attribute whose string starts with `pal-` in `tokens`, those a `#pragma` line carries included: PAL reads each by that string. */
+function palAnnotations(tokens) {
+    const found = [];
+    const scan = (list) => {
+        for (const [index, token] of list.entries()) {
+            if (token.kind === "pragma")
+                scan(token.pragma ?? []);
+            const value = annotationAt(list, index);
+            if (value?.startsWith("pal-"))
+                found.push({ value, token });
+        }
+    };
+    scan(tokens);
+    return found;
+}
+/**
+ * Whether the attribute list between `from` and `to` (exclusive, inside the attribute's brackets) holds only `annotate`
+ * attributes whose strings start with `pal-`: pal.h's annotations, which carry the contract and expand to nothing in a
+ * build. `scoped` reads C23's `clang::annotate`.
+ */
+function onlyPalAnnotations(tokens, from, to, scoped) {
+    let index = from;
+    let items = 0;
+    while (index < to) {
+        let at = index;
+        if (scoped) {
+            if (!["clang", "__clang__"].includes(tokens[at]?.text ?? "") || tokens[at + 1]?.text !== "::")
+                return false;
+            at += 2;
+        }
+        if (!annotationAt(tokens, at)?.startsWith("pal-"))
+            return false;
+        const close = matching(tokens, at + 1);
+        if (close < 0 || close >= to)
+            return false;
+        items++;
+        index = close + 1;
+        if (index < to && tokens[index]?.text !== ",")
+            return false;
+        if (index < to)
+            index++;
+    }
+    return items > 0;
+}
+const synthetic = (texts, at) => texts.map(text => ({ text, kind: /^\d/.test(text) ? "number" : "punctuator", file: at.file, line: at.line }));
+/**
+ * `tokens` as PAL reads them with pal.h's annotations taken out, so they read as the build reads them: each
+ * `__attribute__((annotate("pal-…")))` and `[[clang::annotate("pal-…")]]` goes, with the anchor function pal.h puts after
+ * the second (`_include_pulse`, `_let`, `_type`), and the statement `_assert` and `_ghost_stmt` make becomes the
+ * `((void)0)` they are in a build. An attribute list that mixes a `pal-` annotation with anything else stays.
+ */
+function withoutPalAnnotations(tokens) {
+    const kept = [];
+    const gnuGroup = (at) => {
+        if (!["__attribute__", "__attribute"].includes(tokens[at]?.text ?? "") || tokens[at + 1]?.text !== "(" || tokens[at + 2]?.text !== "(")
+            return -1;
+        const inner = matching(tokens, at + 2);
+        const outer = matching(tokens, at + 1);
+        return inner > 0 && outer === inner + 1 && onlyPalAnnotations(tokens, at + 3, inner, false) ? outer : -1;
+    };
+    for (let index = 0; index < tokens.length; index++) {
+        const token = tokens[index];
+        // ({ __attribute__((annotate("pal-assert", n))) {} }), a statement in PAL's reading and ((void)0) in the build's.
+        if (token.text === "(" && tokens[index + 1]?.text === "{") {
+            const group = gnuGroup(index + 2);
+            const value = group > 0 ? annotationAt(tokens, index + 5) : undefined;
+            if (group > 0 && (value === "pal-assert" || value === "pal-ghost-stmt") && tokens.slice(group + 1, group + 5).map(next => next.text).join(" ") === "{ } } )") {
+                kept.push(...synthetic(["(", "(", "void", ")", "0", ")"], token));
+                index = group + 4;
+                continue;
+            }
+        }
+        const group = gnuGroup(index);
+        if (group > 0) {
+            index = group;
+            continue;
+        }
+        if (token.text === "[" && tokens[index + 1]?.text === "[") {
+            const inner = matching(tokens, index + 1);
+            const outer = matching(tokens, index);
+            if (inner > 0 && outer === inner + 1 && onlyPalAnnotations(tokens, index + 2, inner, true)) {
+                index = outer;
+                const anchor = tokens.slice(index + 1, index + 8).map(next => next.text);
+                if (anchor[0] === "void" && /^__pal_\w+_anchor_\d+$/.test(anchor[1] ?? "") && anchor.slice(2).join(" ") === "( void ) { }")
+                    index += 7;
+                continue;
+            }
+        }
+        kept.push(token);
+    }
+    return kept;
+}
+/** The tokens with each `__pal_c_assert (x)`, the assert pal.h gives PAL, read as `assert (x)`. */
+function withPalAssert(tokens) {
+    return tokens.map((token, index) => token.text === "__pal_c_assert" && tokens[index + 1]?.text === "(" ? { ...token, text: "assert" } : token);
+}
+/** The probe an assert expansion is read from: `assert(pddKitAssertProbe)` alone on line `assertProbeLine`. */
+const assertProbeExpression = "pdd_kit_assert_probe_expression";
+const assertProbeLine = 4321;
+const assertProbeSource = `#include <assert.h>\nvoid pdd_kit_assert_probe(void) {\n#line ${assertProbeLine}\nassert(${assertProbeExpression});\n}\n`;
+/**
+ * How the build expands `assert(x)`, read from its `-E` output of `assertProbeSource`, with the expression, every string
+ * and the line number as holes; none when the expansion drops the expression, as `NDEBUG` makes it.
+ */
+function assertExpansion(output) {
+    const tokens = preprocessedTokens(output).filter(token => token.kind !== "pragma");
+    const start = tokens.findIndex((token, index) => token.text === "pdd_kit_assert_probe" && tokens[index + 1]?.text === "(");
+    const open = tokens.findIndex((token, index) => index > start && token.text === "{");
+    const close = start < 0 || open < 0 ? -1 : matching(tokens, open);
+    if (close < 0)
+        return undefined;
+    const body = tokens.slice(open + 1, close);
+    if (body.at(-1)?.text === ";")
+        body.pop();
+    if (!body.some(token => token.text === assertProbeExpression))
+        return undefined;
+    return body.map(token => token.text === assertProbeExpression ? { hole: "expression" }
+        : token.kind === "string" ? { hole: "string" }
+            : token.text === String(assertProbeLine) ? { hole: "number" }
+                : { text: token.text });
+}
+/** The tokens with each expansion of the build's assert read back as `assert (x)`, so it compares with PAL's. */
+function withBuildAssert(tokens, expansion) {
+    if (expansion === undefined || !expansion.length)
+        return [...tokens];
+    const result = [];
+    for (let index = 0; index < tokens.length; index++) {
+        const matched = matchAssert(tokens, index, expansion);
+        if (matched === undefined) {
+            result.push(tokens[index]);
+            continue;
+        }
+        result.push({ ...tokens[index], text: "assert", kind: "identifier" }, ...synthetic(["("], tokens[index]), ...matched.expression, ...synthetic([")"], tokens[matched.end - 1]));
+        index = matched.end - 1;
+    }
+    return result;
+}
+/** Whether `expansion` matches `tokens` at `at`: where it ends, and the expression it asserts. */
+function matchAssert(tokens, at, expansion) {
+    let position = at;
+    let expression;
+    for (const [part, step] of expansion.entries()) {
+        if ("text" in step) {
+            if (tokens[position]?.text !== step.text)
+                return undefined;
+            position++;
+        }
+        else if (step.hole === "string") {
+            const string = stringAt(tokens, position);
+            if (string === undefined)
+                return undefined;
+            position += string.count;
+        }
+        else if (step.hole === "number") {
+            if (tokens[position]?.kind !== "number")
+                return undefined;
+            position++;
+        }
+        else if (expression === undefined) {
+            const next = expansion[part + 1];
+            const end = next !== undefined && "text" in next ? balancedUntil(tokens, position, next.text) : -1;
+            if (end <= position)
+                return undefined;
+            expression = tokens.slice(position, end);
+            position = end;
+        }
+        else {
+            for (const token of expression)
+                if (tokens[position++]?.text !== token.text)
+                    return undefined;
+        }
+    }
+    return expression === undefined ? undefined : { end: position, expression };
+}
+/** Where, from `at`, the first `stop` outside any bracket opened after `at` is, or -1. */
+function balancedUntil(tokens, at, stop) {
+    let depth = 0;
+    for (let index = at; index < tokens.length; index++) {
+        const text = tokens[index].text;
+        if (depth === 0 && text === stop)
+            return index;
+        if (opening.has(text))
+            depth++;
+        else if (closing.has(text) && --depth < 0)
+            return -1;
+    }
+    return -1;
+}
+const keywords = new Set([
+    "auto", "break", "case", "char", "const", "continue", "default", "do", "double", "else", "enum", "extern", "float", "for", "goto", "if", "inline", "int",
+    "long", "register", "restrict", "return", "short", "signed", "sizeof", "static", "struct", "switch", "typedef", "union", "unsigned", "void", "volatile",
+    "while", "_Alignas", "_Alignof", "_Atomic", "_Bool", "_Complex", "_Generic", "_Imaginary", "_Noreturn", "_Static_assert", "_Thread_local", "alignas",
+    "alignof", "bool", "constexpr", "false", "nullptr", "static_assert", "thread_local", "true", "typeof", "typeof_unqual", "__attribute__", "__attribute",
+    "__declspec", "__extension__", "__inline", "__inline__", "__restrict", "__restrict__", "__volatile__", "__const", "__signed__", "__typeof__", "__typeof",
+    "__asm__", "__asm", "asm", "__builtin_va_list", "__int128", "__label__", "__thread", "_Float16", "_Float32", "_Float64", "_Float128", "__float128",
+]);
+/** What a declaration's tokens declare, read from those outside every bracket. */
+function declared(tokens, body) {
+    const functions = [];
+    const objects = [];
+    let tag;
+    let members = false;
+    let depth = 0;
+    let initializer = false;
+    for (const [index, token] of tokens.entries()) {
+        const text = token.text;
+        if (opening.has(text)) {
+            if (depth === 0 && text === "{" && body)
+                break;
+            depth++;
+            continue;
+        }
+        if (closing.has(text)) {
+            depth--;
+            continue;
+        }
+        if (depth !== 0)
+            continue;
+        if (text === "=")
+            initializer = true;
+        else if (text === ",")
+            initializer = false;
+        if (initializer || token.kind !== "identifier" || keywords.has(text))
+            continue;
+        // What follows the name, past any attribute or asm label between it and its declarator's end.
+        let after = index + 1;
+        while (["__attribute__", "__attribute", "__asm__", "__asm", "asm"].includes(tokens[after]?.text ?? "") && tokens[after + 1]?.text === "(") {
+            const close = matching(tokens, after + 1);
+            if (close < 0)
+                break;
+            after = close + 1;
+        }
+        const next = tokens[after]?.text;
+        let before = index - 1;
+        while (tokens[before]?.text === ")") {
+            let depth_ = 0;
+            let open = before;
+            for (; open >= 0; open--) {
+                const close = tokens[open].text;
+                if (closing.has(close))
+                    depth_++;
+                else if (opening.has(close) && --depth_ === 0)
+                    break;
+            }
+            if (!["__attribute__", "__attribute", "__declspec", "_Alignas", "alignas"].includes(tokens[open - 1]?.text ?? ""))
+                break;
+            before = open - 2;
+        }
+        const keyword = tokens[before]?.text;
+        if (keyword === "struct" || keyword === "union" || keyword === "enum") {
+            if (tag === undefined) {
+                tag = text;
+                members = next === "{";
+            }
+            continue;
+        }
+        if (next === "(")
+            functions.push(text);
+        else if (next === "=" || next === ";" || next === "," || next === "[" || next === undefined)
+            objects.push(text);
+    }
+    return { functions, objects, ...tag === undefined ? {} : { tag }, members };
+}
+/** Whether the tokens before a top-level `{` head a function definition: a parameter list ends them, attributes and asm labels aside, and no `=` precedes. */
+function headsFunction(head) {
+    let depth = 0;
+    for (const token of head) {
+        if (opening.has(token.text))
+            depth++;
+        else if (closing.has(token.text))
+            depth--;
+        else if (depth === 0 && token.text === "=")
+            return false;
+    }
+    let end = head.length - 1;
+    for (;;) {
+        if (head[end]?.text !== ")")
+            return false;
+        let depth_ = 0;
+        let open = end;
+        for (; open >= 0; open--) {
+            const text = head[open].text;
+            if (closing.has(text))
+                depth_++;
+            else if (opening.has(text) && --depth_ === 0)
+                break;
+        }
+        const before = head[open - 1]?.text ?? "";
+        const attribute = ["__attribute__", "__attribute", "__declspec", "asm", "__asm__", "__asm"].includes(before) ? open - 1
+            : before === "(" && ["__attribute__", "__attribute"].includes(head[open - 2]?.text ?? "") ? open - 2 : -1;
+        if (attribute < 0)
+            return true;
+        end = attribute - 1;
+    }
+}
+/** The top-level declarations `tokens` make, a function definition ending with its body's `}`; a `#pragma` between them is no part of one. */
+function topLevelDeclarations(tokens) {
+    const declarations = [];
+    let current = [];
+    let depth = 0;
+    let body = false;
+    const finish = () => {
+        declarations.push({ tokens: current, body, ...declared(current, body) });
+        current = [];
+        body = false;
+    };
+    for (const token of tokens) {
+        if (token.kind === "pragma" && depth === 0 && !current.length)
+            continue;
+        if (token.text === "{" && depth === 0)
+            body = headsFunction(current);
+        current.push(token);
+        if (opening.has(token.text))
+            depth++;
+        else if (closing.has(token.text)) {
+            depth = Math.max(0, depth - 1);
+            if (depth === 0 && token.text === "}" && body)
+                finish();
+        }
+        else if (token.text === ";" && depth === 0)
+            finish();
+    }
+    if (current.length)
+        finish();
+    return declarations;
+}
+/**
+ * Where two token lists first differ, widened to whole statements: from the first token that differs to where they run
+ * on alike again (four tokens alike, or both at their end), each widened back to the start of its statement and on to
+ * its end, and the first of `a`'s tokens there (or the one before, when `a` has none). Tokens are alike by `key`, else
+ * by text. Undefined when the lists are the same.
+ */
+function difference(a, b) {
+    const same = (x, y) => (x.key ?? x.text) === (y.key ?? y.text);
+    let prefix = 0;
+    while (prefix < a.length && prefix < b.length && same(a[prefix], b[prefix]))
+        prefix++;
+    if (prefix === a.length && prefix === b.length)
+        return undefined;
+    const alike = (i, j) => {
+        for (let k = 0; k < 4; k++) {
+            const x = a[i + k];
+            const y = b[j + k];
+            if (x === undefined || y === undefined)
+                return x === undefined && y === undefined;
+            if (!same(x, y))
+                return false;
+        }
+        return true;
+    };
+    let endA = a.length;
+    let endB = b.length;
+    search: for (let skipped = 1; skipped <= 400; skipped++) {
+        for (let fromA = 0; fromA <= skipped; fromA++) {
+            const i = prefix + fromA;
+            const j = prefix + skipped - fromA;
+            if (i <= a.length && j <= b.length && alike(i, j)) {
+                endA = i;
+                endB = j;
+                break search;
+            }
+        }
+    }
+    let start = prefix;
+    while (start > 0 && ![";", "{", "}"].includes(a[start - 1].text))
+        start--;
+    const widened = (list, end) => {
+        while (end < list.length && end > start && ![";", "}"].includes(list[end - 1].text))
+            end++;
+        return list.slice(start, end);
+    };
+    return { at: a[start] ?? a[start - 1], a: widened(a, endA), b: widened(b, endB), resume: [endA, endB] };
+}
+/** Each place two token lists differ, as `difference` gives the first, up to `most` of them. */
+function differences(a, b, most = 10) {
+    const found = [];
+    let fromA = 0;
+    let fromB = 0;
+    while (found.length < most) {
+        const next = difference(a.slice(fromA), b.slice(fromB));
+        if (next === undefined)
+            break;
+        found.push(next);
+        if (next.resume[0] === 0 && next.resume[1] === 0)
+            break;
+        fromA += next.resume[0];
+        fromB += next.resume[1];
+    }
+    return found;
+}
+/** Tokens as text, a long run cut short. */
+function shown(tokens) {
+    const texts = tokens.map(token => token.text);
+    return texts.length > 16 ? `${texts.slice(0, 16).join(" ")} …` : texts.join(" ");
+}
+return { preprocessedTokens, outputPlaces, lineDirectives, withLiteralKeys, stringAt, matching, palAnnotations, withoutPalAnnotations, withPalAssert, assertProbeExpression, assertProbeLine, assertProbeSource, assertExpansion, withBuildAssert, topLevelDeclarations, difference, differences, shown };
+})();
+
+// backends/pulse-c/trust.ts
+const module_backends_pulse_c_trust = (() => {
+/**
+ * pulse-c's trust gate, which the prove command runs through `pdd-kit tool pulse-c trust` and CI through the committed
+ * trust gate, after PAL has translated the C (and printed its IR with `--print-ir`, kept as `pal.ir` in its output
+ * folder) and F* has checked every module it wrote with `--report_assumes warn --message_format json`, each module's
+ * messages kept beside it as `<module file>.messages`. Every fact it decides on comes from PAL's and F*'s own output: the
+ * modules PAL wrote, what is in them, its source_range_info.json (the C each came from), its IR and F*'s messages. The C
+ * is read only to find a `// TRUSTED: <why>` comment at a place that output points to, and to check what is written
+ * there. It fails on
+ *
+ * - PAL's diagnostics other than `{}`, and a module F* wasn't run on or reported an error for;
+ * - an escape F* reports, 335 (`--report_assumes`) or 296 (a goal a tactic admitted), but PAL's own three target facts
+ *   (`Palow_little_endian`, `Palow_ptr_64`, `Palow_max_align`, which src/pass/emit_palow.rs writes into every
+ *   implementation, `target_assumption`);
+ * - any line of the generated F* that `scanFStarSource` marks (`admit`, `assume_`, `magic`, `assume val`, an option other
+ *   than a solver limit, a solver override, and the rest), but what PAL itself writes (emit_palow.rs at the pinned
+ *   commit): those target facts, a global's `addr_var_`, `var_`, `acquire_var_`, `elem_off_var_` and `acquire_elem_var_`
+ *   in its `Global_` module, a literal's `acquire_literal_<n>` share, and an outside function's assumed contract, the body
+ *   `(* external: the contract is assumed *) assume (pure False); unreachable ()` or a `_pure` one's `assume val
+ *   func_<name>`. What PAL writes excuses only the one `assume` its declaration starts with: never a second `assume` or
+ *   another mark on its line, and nothing in a file with a line end other than a line feed, which F* reads as a new
+ *   line where this gate sees none;
+ * - `_pal_admit`, however a macro spelled it: an `annotate("pal-admit")` attribute anywhere in the C as PAL's
+ *   preprocessor prints it (see preprocessed.ts), and an assumed contract of a function whose declaration, where PAL's
+ *   output places it, has a body there;
+ * - C the build compiles otherwise than PAL read it: every file of the repository either compiler opened, by its own
+ *   dependency output, compared token for token between the C as PAL's preprocessor prints it and as the build's
+ *   prints it (build.ts says which commands those are), pal.h's annotations taken out and assert and numbers read
+ *   alike; a file only one of them opens (but a spec header and what only it includes); a #line directive or line marker
+ *   in those files, which would rename the lines whose file the comparison goes by, and a line marker naming a file its
+ *   compiler never opened; and a C standard PAL reads that the build doesn't;
+ * - an outside function PAL assumes without its own TRUSTED comment above the declaration PAL's output places it at,
+ *   which must state the functional contract assumed, unless another of the gate's runs wrote a proved
+ *   (non-external) module for it with the same contract, which proves it there only when the build's objects (`nm`)
+ *   show that run's file defines it with external linkage, strongly, and no other C file of the repository defines it
+ *   too, so it is the one definition the link binds; the same holds for every function PAL proved a body for with
+ *   external linkage, whose file's object must hold it as T, never only U, nothing or W; only one declared static is
+ *   exempt;
+ * - a C file whose compilation database command names it any other way than as the absolute path PAL is given, of which
+ *   PAL keeps nothing;
+ * - a function a run's C file defines with no module PAL wrote for that definition with a body, which F* verified with
+ *   no error and no escape, at the line the definition starts on, in that run, by the name PAL gives it
+ *   (`palObligations` reads the definitions from clang's AST of the file); and a module of that kind PAL places in no
+ *   file of its run and no header its preprocessor opened;
+ * - a module that isn't one of PAL's own kinds (`Func_`, `Global_`, `Struct_`, `Union_`, `Type_`, `Let_`, `Funcptr_`,
+ *   `ArrayFill`, `TranslationErrors`), so `_include_pulse` text, however it got into the translation, without its TRUSTED
+ *   comment at the place PAL's output gives it; and each `_inline_pulse` PAL's IR shows in a declaration without its
+ *   own TRUSTED comment at, or above, that declaration;
+ * - and a TRUSTED comment that sits on none of them.
+ *
+ * The account is a ledger's (src/trust/ledger.ts): each C file of a run is a source, each function it defines an
+ * obligation, each proved module evidence, and each finding above a refusal, so only the ledger's verdict says it holds.
+ *
+ * It imports only Node's own modules and pdd-kit modules that do, since the committed trust gate carries it.
+ */
+const { pathFrom, realPathAsStored, repositoryPath, shownPath } = module_workflows_lib_repository_paths;
+const { leavesFolder } = module_leaves_folder;
+const { resolveProgram, spawnProgramSync } = module_program_launch;
+const { escapeReport, readFStarMessages, scanFStarSource, tacticAdmit } = module_backends_fstar_kit_report;
+const { blankFStar } = module_backends_fstar_kit_fstar_scan_rules;
+const { TrustLedger } = module_trust_ledger;
+const { matchTrusted, readSourceText } = module_backends_trust_kit_sites;
+const { readClangAst } = module_readers_clang_ast;
+const { readDepfile } = module_readers_depfile;
+const { readNulList } = module_readers_git_list;
+const { symbolClass } = module_readers_nm;
+const { buildCommand, databaseCommand, driverInput, errorTail, objectSymbols, palArgvFile, palAst, palPreprocessor, preprocessProbe, readPalCommand, runCommand, showCommand, } = module_backends_pulse_c_build;
+const { assertExpansion, assertProbeSource, differences, lineDirectives, palAnnotations, preprocessedTokens, shown, topLevelDeclarations, withBuildAssert, outputPlaces, withLiteralKeys, withPalAssert, withoutPalAnnotations, } = module_backends_pulse_c_preprocessed;
+/** The file `pal --print-ir` is kept in, beside the modules PAL wrote. */
+const palIrFile = "pal.ir";
+const targetFact = /^assume Palow_(?:little_endian : Pulse\.Lib\.C\.Palow\.Target\.little_endian == (?:true|false)|ptr_64 : Pulse\.Lib\.C\.Palow\.Target\.ptr_64 == (?:true|false)|max_align : FStar\.SizeT\.v Pulse\.Lib\.C\.Palow\.Target\.max_align == \d+)$/;
+const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** The module kinds PAL itself writes, each named for the C declaration it came from (emit_palow.rs at the pinned commit). */
+const palModule = /^(?:Func|Global|Struct|Union|Type|Let|Funcptr)_(.+)\.fst$/;
+const palFiles = new Set(["ArrayFill.fst", "TranslationErrors.fst"]);
+/** PAL's own map from each module it wrote to the C declaration it came from (source_range_info.json), 1-based lines. */
+async function origins(out, root) {
+    const text = await readFile(join(out, "source_range_info.json"), "utf8").catch(() => undefined);
+    if (text === undefined)
+        return "PAL wrote no source_range_info.json";
+    try {
+        const info = JSON.parse(text);
+        const map = new Map();
+        for (const file of info.sourceFiles ?? []) {
+            const uri = file.uri ?? "";
+            const path = uri.startsWith("file:///./") ? resolve(root, uri.slice("file:///./".length)) : uri.startsWith("file://") ? fileURLToPath(uri) : undefined;
+            for (const module of file.modules ?? []) {
+                if (typeof module.fstFile !== "string" || typeof module.declName !== "string")
+                    continue;
+                const range = module.sourceRange;
+                map.set(module.fstFile, {
+                    declName: module.declName, file: path,
+                    start: { line: (range?.start?.line ?? -1) + 1, character: range?.start?.character ?? 0 },
+                    end: { line: (range?.end?.line ?? -1) + 1, character: range?.end?.character ?? 0 },
+                });
+            }
+        }
+        return map;
+    }
+    catch (error) {
+        return `PAL's source_range_info.json can't be read: ${error instanceof Error ? error.message : String(error)}`;
+    }
+}
+/**
+ * Whether a line of generated F* is one of PAL's own facts (`pal`), an outside function's assumed contract (`external`
+ * for a body PAL had none of, `pure` for a `_pure` declaration), or neither, by what PAL writes there and in which module.
+ */
+function palWrote(lines, index, module, origin) {
+    const line = lines[index];
+    if (targetFact.test(line))
+        return "pal";
+    if (origin === undefined)
+        return undefined;
+    const name = escapeRegex(origin.declName);
+    if (module === `Global_${origin.declName}` && new RegExp(`^assume val (?:addr_var_${name}|addr_var_${name}_not_null|var_${name}|acquire_var_${name}|elem_off_var_${name}|acquire_elem_var_${name}) :`).test(line))
+        return "pal";
+    if (module !== `Func_${origin.declName}`)
+        return undefined;
+    if (/^assume val acquire_literal_\d+ : unit -> stt_ghost unit emp_inames emp$/.test(line))
+        return "pal";
+    if (new RegExp(`^assume val func_${name} `).test(line))
+        return "pure";
+    if (line === "  assume (pure False);" && lines[index - 1] === "  (* external: the contract is assumed *)" && lines[index - 2] === "{" && lines[index + 1] === "  unreachable ()" && lines[index + 2] === "}")
+        return "external";
+    return undefined;
+}
+/** The contract of `Func_<name>` in its interface (or, for a `_pure` function, its implementation), or none. */
+function contractOf(name, fst, fsti) {
+    const lines = (fsti ?? "").split("\n");
+    const at = lines.findIndex(line => line.startsWith(`fn func_${name} `) || line === `fn func_${name}`);
+    if (at >= 0)
+        return { text: lines.slice(at).join("\n").trim(), divergent: lines[at - 1] === "divergent" };
+    const pure = new RegExp(`^(?:assume val|let(?: rec)?) func_${escapeRegex(name)} ([^]*?)(?: =\\n|\\n\\n|$)`, "m").exec(fst);
+    return pure ? { text: pure[1].trim(), divergent: false } : undefined;
+}
+/**
+ * Whether PAL's generated `text` defines `func_<name>` with a body (emit_palow.rs at the pinned commit): a Pulse `fn`, its
+ * signature's lines indented under it and then its body's `{`, or a `let` with its value, each starting a line. The
+ * text is read as F*'s lexer reads it (`blankFStar`), so a comment or a string spelling a definition is none.
+ */
+function definesBody(text, name) {
+    const lines = blankFStar(text).split("\n");
+    const head = new RegExp(`^(fn|let)(?: rec)? func_${escapeRegex(name)}(?: |$)`);
+    for (const [at, line] of lines.entries()) {
+        const found = head.exec(line);
+        if (found === null)
+            continue;
+        if (found[1] === "let") {
+            // A let's declaration runs to the blank line after it, and its value follows the ` =` its head ends with.
+            const end = lines.indexOf("", at);
+            if (lines.slice(at, end < 0 ? undefined : end).some(later => later.endsWith(" =")))
+                return true;
+            continue;
+        }
+        let next = at + 1;
+        while (next < lines.length && /^\s+\S/.test(lines[next]))
+            next++;
+        if (lines[next] === "{")
+            return true;
+    }
+    return false;
+}
+/** One declaration of PAL's IR: the name it declares (none for an `_include_pulse` or what has no call shape) and how many `_inline_pulse` it holds. */
+function irDeclarations(ir) {
+    const found = [];
+    for (const chunk of ir.replace(/\r\n/g, "\n").split(/\n\s*\n/)) {
+        const text = chunk.split("\n").filter(line => !line.startsWith("// ")).join("\n").trim();
+        if (!text)
+            continue;
+        const first = text.split("\n")[0];
+        const let_ = /^_let(?:_rec)?\(|^_letimpure\(/.test(first);
+        const name = /^_include_pulse\(/.test(first) ? undefined : (let_ ? /^\w+\(.*?([A-Za-z_]\w*)\s*\(/ : /([A-Za-z_]\w*)\s*\(/).exec(first)?.[1];
+        found.push({ name, inline: (text.match(/(?<![\w$])_inline_pulse\s*\(/g) ?? []).length, text });
+    }
+    return found;
+}
+/** The C standard a preprocessor command reads, as its `__STDC_VERSION__`. */
+async function standard(command) {
+    const probe = await preprocessProbe("pdd_kit_standard __STDC_VERSION__\n", command);
+    const tokens = preprocessedTokens(probe.stdout);
+    const at = tokens.findIndex(token => token.text === "pdd_kit_standard");
+    return probe.code === 0 && at >= 0 ? tokens[at + 1]?.text ?? "?" : "?";
+}
+/** The year in the names of the C standards a `__STDC_VERSION__` stands for, as `-std` and CMake's `CMAKE_C_STANDARD` spell them. */
+const standardYears = new Map([["199901L", "99"], ["201112L", "11"], ["201710L", "17"], ["202311L", "23"]]);
+/** How to make the build read the C standard PAL reads, `__STDC_VERSION__ pal`: the flag to set, where to set it, and its name in CMake. */
+function standardFix(pal) {
+    const year = standardYears.get(pal);
+    if (year === undefined)
+        return "pin the build to the standard PAL reads with -std in $CFLAGS, or give both a compilation database that names one";
+    return `build it as C${year}, the standard PAL reads: put -std=c${year} in $CFLAGS (CFLAGS=-std=c${year}; -std=gnu${year} keeps GNU extensions), or, when a compilation database gives the flags, set C${year} in the build that writes it (CMake: CMAKE_C_STANDARD ${year})`;
+}
+/** The tokens' files as paths, read from the folder the preprocessor ran in; `<built-in>` and the like stay as they are. */
+const located = (tokens, cwd) => tokens.map(token => token.file.startsWith("<") ? token : { ...token, file: resolve(cwd, token.file) });
+/** The `-I` folders PAL had that the build has too: all but the PAL checkout's own `test`, which holds its pal.h. */
+const buildIncludes = (command) => command.options.flatMap((option, index) => option === "-I" && command.options[index + 1] !== join(command.home, "test") ? [command.options[index + 1]] : []);
+/**
+ * Every C file the git PATH's absolute folders name tracks in the repository at `root`; when no git repository holds `root`,
+ * every C file under it outside hidden folders and node_modules; or why which C files the repository holds can't be told:
+ * git's listing fails or can't be read, or a folder the walk must read can't be, or holds a name that isn't UTF-8.
+ */
+async function repositoryCFiles(root) {
+    const git = resolveProgram("git");
+    // Read as the bytes git printed, so a name that isn't UTF-8 is refused rather than changed in the decoding.
+    const listed = git === undefined ? undefined : spawnProgramSync(git, ["ls-files", "-z", "--", "*.c"], { cwd: root, env: { ...process.env, LC_ALL: "C" }, maxBuffer: 1 << 28 });
+    if (listed?.status === 0) {
+        const read = readNulList(listed.stdout);
+        return read.unread.length ? `git ls-files -z lists them in a way pdd-kit can't read (${read.unread.slice(0, 3).join("; ")})` : read.records.map(file => resolve(root, file));
+    }
+    // In a repository the walk is no listing: git can track C files in the hidden folders and node_modules it skips.
+    const repository = await gitRepositoryOf(root);
+    if (repository !== undefined) {
+        if (listed === undefined)
+            return `git isn't in the PATH's absolute folders, and ${repository}`;
+        const failed = listed.error ? `can't be run (${listed.error.message})` : listed.signal ? `is stopped by ${listed.signal}` : `exits ${listed.status}`;
+        return `git ls-files -z ${failed} (run it in ${root} to see why)`;
+    }
+    const found = [];
+    const unreadable = [];
+    const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+    const walk = async (dir) => {
+        // Names read as the bytes the folder holds, so one that isn't UTF-8 is refused rather than changed in the decoding.
+        const entries = await readdir(dir, { withFileTypes: true, encoding: "buffer" }).catch((error) => { unreadable.push(`the folder ${dir} can't be read (${error.code ?? error.message})`); return []; });
+        for (const entry of entries) {
+            let name;
+            try {
+                name = utf8.decode(entry.name);
+            }
+            catch {
+                unreadable.push(`the folder ${dir} holds a name that isn't UTF-8`);
+                continue;
+            }
+            if (name.startsWith(".") || name === "node_modules")
+                continue;
+            if (entry.isDirectory())
+                await walk(join(dir, name));
+            else if (name.endsWith(".c"))
+                found.push(join(dir, name));
+        }
+    };
+    await walk(root);
+    return unreadable.length ? unreadable.slice(0, 3).join("; ") : found;
+}
+/**
+ * What makes `root` part of a git repository, as git finds one from the folder it runs in: GIT_DIR, or a .git in that folder's
+ * real path or a folder above it; or that whether one does can't be told. None when no folder from the real path up to the
+ * filesystem's root holds a .git. A real path that can't be found, or a .git that can't be looked at, counts as one.
+ */
+async function gitRepositoryOf(root) {
+    if (process.env.GIT_DIR)
+        return `GIT_DIR=${process.env.GIT_DIR} names a git repository`;
+    // git looks up from the folder the system gives it, a path with no links in it: the folders above a link are not its.
+    let real;
+    try {
+        real = realPathAsStored(root);
+    }
+    catch (error) {
+        return `whether a git repository holds ${root} can't be told, since its real path can't be found (${error.code ?? String(error)})`;
+    }
+    for (let dir = real;; dir = dirname(dir)) {
+        const marker = join(dir, ".git");
+        const absent = await lstat(marker).then(() => false, (error) => error.code === "ENOENT" || error.code === "ENOTDIR");
+        if (!absent)
+            return `${marker} makes this a git repository`;
+        if (dirname(dir) === dir)
+            return undefined;
+    }
+}
+/**
+ * What PAL read of `file` and what the build compiles of it, from both preprocessors' `-E` output, or why they can't
+ * be read. The build's assert is read from its expansion of a probe, built the same way. `database` is the command the
+ * gate checked for the file, never one read again: what both preprocessors run is what was checked.
+ */
+async function readBoth(file, command, cwd, expansions, database) {
+    if (typeof database === "string")
+        return database;
+    const includes = buildIncludes(command);
+    const dependencies = await mkdtemp(join(tmpdir(), "pdd-kit-dependencies-"));
+    const [palDependencies, buildDependencies] = [join(dependencies, "pal.d"), join(dependencies, "build.d")];
+    const pal = palPreprocessor(command, database, file, cwd, ["-MD", "-MF", palDependencies]);
+    const build = buildCommand(database, includes, file, ["-E", "-MD", "-MF", buildDependencies], cwd);
+    const [palOutput, buildOutput, opened] = await (async () => {
+        try {
+            const ranPal = await runCommand(pal.argv, pal.cwd);
+            const ranBuild = await runCommand(build.argv, build.cwd);
+            const read = (path, from) => readFile(path, "utf8").then(text => readDepfile(text, from), () => undefined);
+            return [ranPal, ranBuild, { pal: await read(palDependencies, pal.cwd), build: await read(buildDependencies, build.cwd) }];
+        }
+        finally {
+            await rm(dependencies, { recursive: true, force: true });
+        }
+    })();
+    if (palOutput.code !== 0)
+        return `PAL's preprocessor fails on it: ${showCommand(pal.argv)}: ${errorTail(palOutput)}`;
+    if (buildOutput.code !== 0)
+        return `the build's preprocessor fails on it: ${showCommand(build.argv)}: ${errorTail(buildOutput)}`;
+    if (opened.pal === undefined || opened.build === undefined)
+        return "a preprocessor wrote no dependency file, so the files it opened can't be read";
+    for (const [who, depfile] of [["PAL's", opened.pal], ["the build's", opened.build]]) {
+        if (depfile.unread.length)
+            return `${who} preprocessor wrote a dependency file pdd-kit can't read whole (${depfile.unread.slice(0, 3).join("; ")}), so the files it opened can't be told`;
+    }
+    const key = JSON.stringify(buildCommand(database, includes, "", ["-E"], cwd));
+    if (!expansions.has(key)) {
+        const probe = await preprocessProbe(assertProbeSource, (probeFile, dependencies) => buildCommand(database, includes, probeFile, ["-E", "-MD", "-MF", dependencies], cwd));
+        expansions.set(key, probe.code === 0 ? assertExpansion(probe.stdout) : undefined);
+    }
+    const tokens = located(preprocessedTokens(palOutput.stdout), pal.cwd);
+    const standards = {
+        pal: await standard((probeFile, dependencies) => palPreprocessor(command, database, probeFile, cwd, ["-MD", "-MF", dependencies])),
+        build: await standard((probeFile, dependencies) => buildCommand(database, includes, probeFile, ["-E", "-MD", "-MF", dependencies], cwd)),
+    };
+    return {
+        standards,
+        file,
+        tokens,
+        raw: topLevelDeclarations(tokens),
+        read: withLiteralKeys(withPalAssert(withoutPalAnnotations(tokens))),
+        build: withLiteralKeys(withBuildAssert(withoutPalAnnotations(located(preprocessedTokens(buildOutput.stdout), build.cwd)), expansions.get(key))),
+        command: build,
+        opened: { pal: opened.pal.records, build: opened.build.records },
+        output: palOutput.stdout,
+        outputCwd: pal.cwd,
+        built: new Set(preprocessedTokens(buildOutput.stdout).map(token => token.text)),
+    };
+}
+/** The tokens of a declaration outside every bracket: its specifiers, qualifiers and names. */
+function outermost(tokens) {
+    let depth = 0;
+    const kept = [];
+    for (const token of tokens) {
+        if (["(", "[", "{"].includes(token.text))
+            depth++;
+        else if ([")", "]", "}"].includes(token.text))
+            depth--;
+        else if (depth === 0)
+            kept.push(token);
+    }
+    return kept;
+}
+/**
+ * A path spelled as PAL spells a file on Windows (src/vfs.rs at the pinned commit), `/` for each `\`, to be compared
+ * with the absolute path PAL makes of its input; as it is elsewhere. It names no repository path and keys nothing.
+ */
+const palSpelling = (path) => sep === "\\" ? path.replace(/\\/g, "/") : path;
+/**
+ * The path PAL makes of an input it is given (Rust's std::path::absolute, src/vfs.rs and src/main.rs at the pinned
+ * commit): on POSIX the current folder, as getcwd gives it, then the path's parts with `.` parts and repeated slashes
+ * dropped and `..` kept; on Windows the full path, with / for \.
+ */
+function palInput(path) {
+    if (sep === "\\")
+        return palSpelling(resolve(path));
+    const lead = path.startsWith("//") && !path.startsWith("///") ? "//" : "/";
+    const parts = (path.startsWith("/") ? path : `${process.cwd()}/${path}`).split("/").filter(part => part !== "" && part !== ".");
+    return `${lead}${parts.join("/")}`;
+}
+/**
+ * The prefix PAL gives the TU-local names of each file of a run of more than one, which tells them apart from another
+ * file's (src/pass/linkage.rs, `identities` and `prefix`, at the pinned commit): `__pal_tu_`, the 64-bit FNV-1a of the
+ * file's real path from the deepest folder all of the run's files are under, its parts joined by `/`, and `_`. A run of
+ * one file has none. Undefined when a real path can't be read, as PAL then translates nothing.
+ */
+function unitPrefixes(files) {
+    if (files.length < 2)
+        return new Map(files.map(file => [file, ""]));
+    let reals;
+    try {
+        reals = files.map(file => realPathAsStored(file, true));
+    }
+    catch {
+        return undefined;
+    }
+    let top = dirname(reals[0]);
+    for (const real of reals) {
+        while (leavesFolder(relative(top, dirname(real)))) {
+            if (dirname(top) === top)
+                return undefined;
+            top = dirname(top);
+        }
+    }
+    const prefixes = new Map();
+    for (const [index, real] of reals.entries()) {
+        let hash = 0xcbf29ce484222325n;
+        for (const byte of Buffer.from(pathFrom(top, real), "utf8"))
+            hash = ((hash ^ BigInt(byte)) * 0x100000001b3n) & 0xffffffffffffffffn;
+        prefixes.set(files[index], `__pal_tu_${hash.toString(16).padStart(16, "0")}_`);
+    }
+    return prefixes;
+}
+/** The name the account gives a run's C file, a source it must account for: the file and the run, since one file can be in two. */
+const runSource = (root, run, file) => `${shownPath(root, file)} in run ${run + 1}`;
+/** The key of a function a run's C file defines and of the module PAL proved for it: PAL's name for it, the file, the line its definition starts on, and the run. */
+const functionKey = (run, file, name, line) => `${name} at ${file}:${line} in run ${run + 1}`;
+/** PAL's anchors for pal.h's Pulse blocks, by the start of the name and the annotation pal.h gives each (cpp/impl.cpp's HandleDecl at the pinned commit). */
+const palAnchors = [
+    ["__pal_include_anchor", "pal-includes"], ["__pal_let_anchor", "pal-let"], ["__pal_let_rec_anchor", "pal-let-rec"],
+    ["__pal_letimpure_anchor", "pal-letimpure"], ["__pal_type_anchor", "pal-type"],
+];
+/**
+ * The annotation an annotate attribute names, read from the text clang parsed where it starts: `annotate`,
+ * `__annotate__` or a `clang::` one, `(`, a string literal, then `)` when it has no other argument or `,` when it has,
+ * with only spaces and tabs between them, so that no other line, which a macro's end or a directive could make other
+ * tokens, lies between. Undefined for any other text, a macro or a split string among them: an annotation it can't read
+ * exempts no function.
+ */
+function annotationAt(text, offset) {
+    const match = /^(?:(?:clang|_Clang|__clang__)[ \t]*::[ \t]*)?(?:annotate|__annotate__)[ \t]*\([ \t]*"([^"\\\r\n]*)"[ \t]*([),])/.exec(text.subarray(offset, offset + 4096).toString("latin1"));
+    return match === null ? undefined : { name: match[1], more: match[2] === "," };
+}
+/**
+ * pulse-c's obligation source: each function a run's C file itself defines, which PAL must have proved, read from
+ * clang's AST of the C PAL's preprocessor printed for the file, the very text the account compared with the build's
+ * (`palAst` reads it from the standard input), and placed by that text's line markers. Each is keyed by the name PAL
+ * gives it (the file's prefix before a TU-local one's in a run of several files, `unitPrefixes`), its file, the line
+ * its definition starts on and the run. PAL keeps a declaration only where clang places its start in the file PAL is
+ * given (src/pass/prune.rs), and leaves out, by its documentation, only these, each of which prints a SKIP line:
+ *
+ * - a function `_pal_ignore` marks on every declaration of it, as `isIgnored` in cpp/impl.cpp reads it: an annotate
+ *   attribute `pal-ignore` with no argument;
+ * - PAL's own anchor for pal.h's `_include_pulse`, `_let`, `_let_rec`, `_letimpure` and `_type` blocks, which it reads
+ *   as Pulse: a function of that name with the block's annotation and its two arguments, no parameter, no result, an
+ *   empty body, and a name the build's preprocessor never prints for the file, so the build compiles no such function;
+ * - a definition a header holds (doc/internals.md, "Prune"): PAL translates it only where the run's code calls it.
+ *
+ * Every annotation is read from that same text, where clang says it starts, so what exempts a function is what clang
+ * parsed and the account compared. A file whose AST clang can't make is incomplete; a declaration it can't read or
+ * place, or one whose earlier declaration the AST doesn't hold, is unread.
+ */
+async function palObligations(ledger, lines, run) {
+    const show = (path) => shownPath(run.root, path);
+    /** The SKIP lines printed for the definitions of headers, which each file of the run that includes them holds. */
+    const shown = new Set();
+    for (const { file, database, output, outputCwd, built } of run.read) {
+        const source = runSource(run.root, run.index, file);
+        const main = repositoryPath(run.root, file);
+        let real;
+        try {
+            real = realPathAsStored(file, true);
+        }
+        catch {
+            lines.push(ledger.incomplete(`AST        ${show(file)}  its real path can't be read, so which declarations clang places in it can't be told`));
+            continue;
+        }
+        if (main === undefined) {
+            lines.push(ledger.incomplete(`AST        ${show(file)}  isn't in the repository, so the functions it defines can't be keyed`));
+            continue;
+        }
+        const text = Buffer.from(output, "utf8");
+        const ast = palAst(run.command, database, run.cwd);
+        const ran = await runCommand(ast.argv, ast.cwd, { ...process.env, LC_ALL: "C" }, text);
+        if (ran.code !== 0) {
+            lines.push(ledger.incomplete(`AST        ${show(file)}  clang's AST of it, which tells the functions it defines, can't be made: ${showCommand(ast.argv)} exits ${ran.code ?? "without starting"}: ${errorTail(ran)}`));
+            continue;
+        }
+        const unread = (line) => lines.push(ledger.unread(`UNREAD     clang's AST of ${show(file)}: ${line}`));
+        const before = lines.length;
+        const declarations = ledger.records(readClangAst(ran.stdout), `clang's AST of ${show(file)}`, lines);
+        let complete = lines.length === before;
+        const byId = new Map(declarations.map(declaration => [declaration.id, declaration]));
+        const places = outputPlaces(output);
+        /** The annotations of `declaration`, each read from the text clang parsed where it says the annotation starts; undefined for each it can't read. */
+        const annotations = (declaration) => declaration.annotations.map(annotation => {
+            const read = annotation.spelled?.file === "<stdin>" ? annotationAt(text, annotation.spelled.offset) : undefined;
+            return read === undefined ? undefined : { ...read, args: annotation.args };
+        });
+        const reals = new Map();
+        const realOf = (path) => {
+            if (!reals.has(path)) {
+                try {
+                    reals.set(path, realPathAsStored(path, true));
+                }
+                catch {
+                    reals.set(path, undefined);
+                }
+            }
+            return reals.get(path);
+        };
+        let asked = 0;
+        for (const definition of declarations) {
+            if (definition.body === undefined)
+                continue;
+            const { name } = definition;
+            // Where the definition starts, by the line markers of the text clang parsed.
+            const place = definition.start.file === "<stdin>" ? places[definition.start.line - 1] : undefined;
+            const path = place === undefined || place.file.startsWith("<") ? undefined : resolve(outputCwd, place.file);
+            const at = path === undefined ? undefined : realOf(path);
+            if (place === undefined || path === undefined || at === undefined) {
+                unread(`${name} starts at ${place === undefined ? `no line the preprocessor's markers place (${definition.start.file}:${definition.start.line})` : `${place.file}:${place.line}, a file whose real path can't be read`}, so whether it is in the file PAL translates can't be told`);
+                complete = false;
+                continue;
+            }
+            const where = `${show(path)}:${place.line}`;
+            if (at !== real) {
+                const line = `SKIP       ${where}  ${name}: a header's definition, which PAL proves only where the code it translates calls it`;
+                if (repositoryPath(run.root, at) !== undefined && basename(at) !== "pal.h" && !shown.has(line))
+                    lines.push(line);
+                shown.add(line);
+                continue;
+            }
+            // Every declaration of it, from the definition back to the first, each by the id its later one names.
+            const chain = [definition];
+            for (let previous = definition.previous; previous !== undefined && chain.length <= declarations.length; previous = chain.at(-1).previous) {
+                const earlier = byId.get(previous);
+                if (earlier === undefined)
+                    break;
+                chain.push(earlier);
+            }
+            if (chain.at(-1).previous !== undefined) {
+                unread(`${name} at ${where}: its earlier declaration ${chain.at(-1).previous} isn't a function declaration of the AST`);
+                complete = false;
+                continue;
+            }
+            const anchor = palAnchors.find(([prefix]) => name.startsWith(prefix));
+            if (anchor !== undefined && definition.body.empty && definition.type === "void (void)" && !built.has(name)
+                && annotations(definition).some(read => read?.name === anchor[1] && read.more && read.args === 2)) {
+                lines.push(`SKIP       ${where}  ${name}: PAL's anchor for a pal.h Pulse block, which it reads as Pulse and the build's C never holds`);
+                continue;
+            }
+            if (chain.every(declaration => annotations(declaration).some(read => read?.name === "pal-ignore" && !read.more && read.args === 0))) {
+                lines.push(`SKIP       ${where}  ${name}: _pal_ignore on every declaration of it, so PAL leaves it out`);
+                continue;
+            }
+            // A function is TU-local when any declaration of it says static, which the later ones inherit.
+            const prefix = chain.some(declaration => declaration.static) ? run.prefixes?.get(file) : "";
+            if (prefix === undefined) {
+                lines.push(ledger.incomplete(`AST        ${where}  ${name}: the run's files can't all be read by their real paths, so the name PAL gives this static function can't be told`));
+                complete = false;
+                continue;
+            }
+            const unknown = ledger.obligation(source, "pal-function", functionKey(run.index, main, `${prefix}${name}`, place.line), `${where} ${name}`);
+            if (unknown !== undefined)
+                lines.push(unknown);
+            asked++;
+        }
+        if (!asked && complete) {
+            const unknown = ledger.nothingToCheck(source);
+            if (unknown !== undefined)
+                lines.push(unknown);
+        }
+    }
+}
+/** The tokens of each file, in the order the preprocessor printed them. */
+function byFile(tokens) {
+    const files = new Map();
+    for (const token of tokens)
+        files.set(token.file, [...files.get(token.file) ?? [], token]);
+    return files;
+}
+/** The name of the top-level declaration each token is part of: the function it defines or declares, else an object, else a tag. */
+function declarationNames(tokens) {
+    const names = new Map();
+    for (const declaration of topLevelDeclarations(tokens)) {
+        const name = declaration.functions[0] ?? declaration.objects[0] ?? declaration.tag;
+        if (name !== undefined)
+            for (const token of declaration.tokens)
+                names.set(token, name);
+    }
+    return names;
+}
+/** The top-level declarations of function `name` in what PAL read, with a token on the lines PAL's output gives for it, in the file it gives. */
+const declarationsAt = (readings, origin, name) => readings.flatMap(reading => reading.raw).filter(declaration => declaration.functions.includes(name) && declaration.tokens.some(token => token.file === origin.file && token.line >= origin.start.line && token.line <= origin.end.line));
+/** The trust account of PAL's runs, as lines ending with the verdict, and whether it holds. */
+async function palTrust(options) {
+    const root = resolve(options.root);
+    const show = (path) => shownPath(root, path);
+    const lines = [];
+    const ledger = new TrustLedger();
+    const fail = (line) => { lines.push(ledger.refusal(line)); };
+    const sources = new Map();
+    const read = async (path) => {
+        if (!sources.has(path)) {
+            const text = await readFile(path, "utf8").catch(() => undefined);
+            if (text === undefined)
+                return undefined;
+            sources.set(path, readSourceText(path, text, "c"));
+        }
+        return sources.get(path);
+    };
+    const functions = [];
+    /** Each contract a run's spec headers state, where PAL's run on the header alone places it. */
+    const stated = [];
+    const sites = [];
+    const place = async (origin) => origin?.file === undefined ? undefined : await read(origin.file);
+    const at = (token) => token === undefined ? "?" : `${show(token.file)}:${token.line}`;
+    /** What PAL read of each run's C files, and the build's command for each, by run. */
+    const readings = [];
+    const expansions = new Map();
+    const includes = new Set();
+    const links = [];
+    const cwd = process.cwd();
+    const realRoot = realPathAsStored(root);
+    /**
+     * Whether `file` is one of the repository's, its real path inside the repository's, however a compiler spells it;
+     * undefined when its real path can't be read, which tells nothing either way.
+     */
+    const ours = (file) => {
+        let real;
+        try {
+            real = realPathAsStored(file);
+        }
+        catch {
+            return undefined;
+        }
+        return real === realRoot || real.startsWith(`${realRoot}${sep}`);
+    };
+    const directives = new Map();
+    /** The lines of `file` that hold a #line directive or a line marker, read once each; undefined when it can't be read. */
+    const directivesIn = (file) => {
+        if (!directives.has(file))
+            directives.set(file, readFile(file, "utf8").then(lineDirectives, () => undefined));
+        return directives.get(file);
+    };
+    /** Fails each #line directive or line marker in the repository's `file`, and the file when it can't be read to tell. */
+    const refuseDirectives = async (file) => {
+        const found = await directivesIn(file);
+        if (found === undefined)
+            fail(`DRIFT      ${show(file)}  can't be read, so whether a #line directive or line marker in it renames the lines after it can't be told`);
+        else
+            for (const line of found)
+                fail(`DRIFT      ${show(file)}:${line}  a #line directive or line marker renames the lines after it, so what PAL proved in them can't be told from what the build compiles: remove it`);
+    };
+    const palHeaders = new Map();
+    /** Whether `file` is a pal.h that is the PAL checkout's own, byte for byte. */
+    const isPalHeader = (file, home) => {
+        if (!palHeaders.has(file))
+            palHeaders.set(file, basename(file) !== "pal.h" ? Promise.resolve(false) : Promise.all([readFile(file, "utf8"), readFile(join(home, "test", "pal.h"), "utf8")]).then(([mine, pal]) => mine === pal, () => false));
+        return palHeaders.get(file);
+    };
+    const databases = new Map();
+    /** The build's preprocessor on `file`, its dependency file, if its flags ask for one, kept out of the repository. */
+    const preprocessed = async (database, file) => {
+        const dir = await mkdtemp(join(tmpdir(), "pdd-kit-preprocessed-"));
+        try {
+            return await runCommand(buildCommand(database, [...includes], file, ["-E", "-MD", "-MF", join(dir, "deps.d")], cwd).argv, cwd);
+        }
+        finally {
+            await rm(dir, { recursive: true, force: true });
+        }
+    };
+    /** Each file whose database command the gate refused, by why: no compiler runs on it for any later check. */
+    const refused = new Map();
+    const symbols = new Map();
+    /** The symbols of the object the build compiles of `file`, once each; a file with no build command is one it can't compile. */
+    const symbolsOf = (file) => {
+        if (!symbols.has(file)) {
+            symbols.set(file, (async () => {
+                if (!databases.has(file))
+                    databases.set(file, databaseCommand(file));
+                const database = await databases.get(file);
+                if (typeof database === "string")
+                    return { reason: database, compiled: false };
+                // A command the gate refused is never run, for this check either: its object may define anything, so it counts as one compiled.
+                if (refused.has(file))
+                    return { reason: refused.get(file), compiled: true };
+                // A command the reading can't rebuild is never run: its object may define anything, so it counts as one compiled.
+                if (database?.problem !== undefined)
+                    return { reason: `${database.database}'s command for it can't be read as PAL reads it: ${database.problem}`, compiled: true };
+                return objectSymbols(file, (source, mode) => buildCommand(database, [...includes], source, mode, cwd));
+            })());
+        }
+        return symbols.get(file);
+    };
+    for (const [index, run] of options.runs.entries()) {
+        // Each C file of the run is a source the account must account for: by the functions it defines, or by its AST's word
+        // that it defines none.
+        for (const entry of run.files)
+            ledger.source(runSource(root, index, resolve(root, entry)));
+        const out = resolve(root, run.out);
+        const diagnostics = (await readFile(join(out, "diagnostics.json"), "utf8").catch(() => undefined))?.trim();
+        if (diagnostics !== "{}")
+            fail(`PAL        ${show(out)}/diagnostics.json is ${diagnostics === undefined ? "missing" : `not {}: ${diagnostics.slice(0, 300)}`}`);
+        const names = (await readdir(out).catch(() => [])).filter(name => name.endsWith(".fst") || name.endsWith(".fsti")).sort();
+        const map = await origins(out, root);
+        if (typeof map === "string") {
+            fail(`PAL        ${map}`);
+            continue;
+        }
+        for (const file of [...run.files, ...run.specs.map(spec => spec.file)])
+            if (await read(resolve(root, file)) === undefined)
+                fail(`PROBLEM    ${show(resolve(root, file))} can't be read`);
+        // Where each spec header states a contract, by PAL's own run on the header alone.
+        for (const spec of run.specs) {
+            if (spec.out === undefined)
+                continue;
+            const specMap = await origins(resolve(root, spec.out), root);
+            if (typeof specMap === "string")
+                continue;
+            for (const [file, origin] of specMap) {
+                if (!file.startsWith("Func_") || origin.file === undefined)
+                    continue;
+                const module = file.slice(0, -".fst".length);
+                const fst = await readFile(join(resolve(root, spec.out), file), "utf8").then(found => found.replace(/\r\n/g, "\n"), () => "");
+                const fsti = await readFile(join(resolve(root, spec.out), `${module}.fsti`), "utf8").then(found => found.replace(/\r\n/g, "\n"), () => undefined);
+                stated.push({ run: index, origin, contract: contractOf(origin.declName, fst, fsti) });
+            }
+        }
+        const errored = new Set();
+        /** Each implementation F* says it verified, discharging every verification condition: its own positive word. */
+        const verified = new Set();
+        for (const name of names) {
+            const module = name.replace(/\.fsti?$/, "");
+            const messages = await readFile(join(out, `${name}.messages`), "utf8").catch(() => undefined);
+            if (messages === undefined) {
+                fail(`F*         ${name}: F* wasn't run on it, or its messages weren't kept in ${name}.messages`);
+                errored.add(module);
+                continue;
+            }
+            const { messages: read_, errorsReported, verified: modules, discharged, unreadable } = readFStarMessages(messages);
+            if (name.endsWith(".fst") && discharged && modules.includes(module))
+                verified.add(module);
+            for (const line of unreadable)
+                fail(`F*         ${name}: a line F* printed that pdd-kit can't read: ${line.slice(0, 200)}`);
+            // F*'s own count of the errors it reported is evidence of an error even when none of them is in the file.
+            if (errorsReported > 0 && !read_.some(message => message.level === "Error")) {
+                fail(`F*         ${name}: F* says it reported ${errorsReported} error(s), and none of them is in its messages`);
+                errored.add(module);
+            }
+            for (const message of read_) {
+                const at = `${basename(message.file ?? name)}:${message.line}`;
+                if (message.level === "Error") {
+                    fail(`F*         ERROR ${message.number} ${at}: ${message.text.slice(0, 300)}`);
+                    errored.add(basename(message.file ?? name).replace(/\.fsti?$/, ""));
+                }
+                else if (message.number === tacticAdmit)
+                    fail(`ESCAPE     F* reports 296, a goal a tactic admitted, ${at}: ${message.text.slice(0, 300)}`);
+                else if (message.number === escapeReport) {
+                    // F* checks a module's dependencies with it when their checked files aren't there yet, so a target fact can be another generated module's.
+                    const about = basename(message.file ?? "").replace(/\.fsti?$/, "");
+                    const reported = /^Admitting a top-level assumption (\S+)\.Palow_(?:little_endian|ptr_64|max_align)$/.exec(message.text.trim());
+                    const line = names.includes(`${about}.fst`) ? (await readFile(join(out, `${about}.fst`), "utf8")).replace(/\r\n/g, "\n").split("\n")[message.line - 1] : undefined;
+                    if (reported?.[1] === about && line !== undefined && targetFact.test(line))
+                        continue;
+                    fail(`ESCAPE     F* reports 335, ${at}: ${message.text.slice(0, 300)}`);
+                }
+            }
+        }
+        for (const name of names.filter(entry => entry.endsWith(".fst"))) {
+            const module = name.slice(0, -".fst".length);
+            const origin = map.get(name);
+            const text = (await readFile(join(out, name), "utf8")).replace(/\r\n/g, "\n");
+            const fsti = await readFile(join(out, `${module}.fsti`), "utf8").then(found => found.replace(/\r\n/g, "\n"), () => undefined);
+            let assumed;
+            let escapes = 0;
+            for (const [file, body] of [[name, text], ...fsti === undefined ? [] : [[`${module}.fsti`, fsti]]]) {
+                const generated = body.split("\n");
+                const lineFeedsOnly = !/[\r\u2028\u2029]/.test(body);
+                if (!lineFeedsOnly)
+                    fail(`ESCAPE     generated ${file}: a line end other than a line feed (a carriage return alone, or U+2028 or U+2029), which F* reads as a new line, so no line counts as one PAL wrote`);
+                for (const marker of scanFStarSource(body)) {
+                    const declaration = /^ */.exec(generated[marker.line - 1])[0].length;
+                    const wrote = lineFeedsOnly && marker.marker === "assume" && marker.columns.length === 1 && marker.columns[0] === declaration ? palWrote(generated, marker.line - 1, module, origin) : undefined;
+                    if (wrote === "pal")
+                        continue;
+                    if ((wrote === "external" || wrote === "pure") && file === name) {
+                        assumed = wrote;
+                        continue;
+                    }
+                    escapes++;
+                    fail(`ESCAPE     generated ${file}:${marker.line}: ${marker.marker}: ${marker.text}  (an assume or admit is never trusted, whatever comment it has: prove it instead)`);
+                }
+            }
+            const standard = palFiles.has(name) || palModule.exec(name)?.[1] === origin?.declName;
+            if (!standard) {
+                const source = await place(origin);
+                sites.push(source === undefined
+                    ? { label: `module ${module}, Pulse an _include_pulse brings in that PAL places in no source this gate read`, anchors: [] }
+                    : { label: `module ${module}, raw Pulse an _include_pulse brings in`, source, anchors: [origin.start.line] });
+                continue;
+            }
+            if (origin === undefined || module !== `Func_${origin.declName}`)
+                continue;
+            functions.push({
+                run: index, module, origin, kind: assumed ?? "defined", contract: contractOf(origin.declName, text, fsti), clean: !escapes && !errored.has(module),
+                proved: assumed === undefined && definesBody(text, origin.declName) && verified.has(module),
+            });
+        }
+        // Each _inline_pulse PAL's IR shows, at the declaration PAL's output places.
+        const ir = await readFile(join(out, palIrFile), "utf8").catch(() => undefined);
+        if (ir === undefined)
+            fail(`PAL        ${show(out)}/${palIrFile} is missing: the IR \`pal --print-ir\` prints, which shows each _inline_pulse, wasn't kept`);
+        for (const declaration of ir === undefined ? [] : irDeclarations(ir)) {
+            if (!declaration.inline)
+                continue;
+            const origin = [...map.values()].find(found => found.declName === declaration.name);
+            const source = await place(origin);
+            for (let count = 0; count < declaration.inline; count++) {
+                sites.push(source === undefined || origin === undefined
+                    ? { label: `_inline_pulse in ${declaration.name ?? declaration.text.split("\n")[0].slice(0, 60)}, which PAL places in no source this gate read`, anchors: [] }
+                    : { label: `_inline_pulse in ${declaration.name}, raw Pulse the proof takes as written`, source, anchors: [origin.start.line], through: origin.end.line });
+            }
+        }
+        // The C as PAL read it and as the build compiles it, from both preprocessors.
+        const argv = await readFile(join(out, palArgvFile), "utf8").catch(() => undefined);
+        const command = argv === undefined ? `${show(out)}/${palArgvFile} is missing` : readPalCommand(argv, cwd);
+        const here = [];
+        readings.push(here);
+        if (typeof command === "string") {
+            fail(`PAL        PAL's command line can't be read (${command}), so the C can't be read as PAL read it`);
+            continue;
+        }
+        for (const dir of buildIncludes(command))
+            includes.add(dir);
+        for (const entry of run.files) {
+            const file = resolve(root, entry);
+            const input = palInput(entry);
+            // PAL opens its input as the system reads it, where `..` after a link leads out of the link's target; the gate reads
+            // the file by its path with `..` folded. Unless both name one file, what PAL read can't be told. Only the system's own
+            // lookup tells: Node's JavaScript realpath folds `..` itself before it looks, so it is never the fallback here.
+            if (palInput(file) !== input) {
+                let same = false;
+                try {
+                    same = realpathSync.native(input) === realpathSync.native(file);
+                }
+                catch {
+                    same = false;
+                }
+                if (!same) {
+                    fail(`PAL        ${show(file)}  PAL is given ${input}, whose \`..\` doesn't reach the same file as ${file}, so what PAL read can't be told: name the file without \`..\``);
+                    continue;
+                }
+            }
+            // PAL keeps a declaration only when clang names its file exactly as the absolute path PAL makes of its input
+            // (std::path::absolute, with / for \ on Windows: src/vfs.rs and src/main.rs; src/pass/prune.rs), and clang names the
+            // file as the compilation database's command spells it, from the command's folder: spelled any other way, as a path
+            // relative to that folder is, PAL keeps none of the file.
+            if (!databases.has(file))
+                databases.set(file, databaseCommand(file));
+            const database = await databases.get(file);
+            // A command the reading can't rebuild as clang reads it is refused before any compiler runs on it: its driver, its
+            // preprocessors and its object are never asked, and nothing more of the file is read. The file is taken out of the
+            // command's other words where one spells it as PAL's input; a word an option takes that spells it too would leave
+            // the build's command and PAL's preprocessor without that option's operand.
+            const refuse = (why) => {
+                refused.set(file, why);
+                fail(`PAL        ${show(file)}  ${why}`);
+            };
+            if (typeof database === "object" && database.problem !== undefined) {
+                refuse(`${show(database.database)}'s command for it can't be read as PAL reads it: ${database.problem}`);
+                continue;
+            }
+            if (typeof database === "object" && database.words !== undefined) {
+                const driven = await driverInput(command, database.directory, database.compiler, database.words);
+                if ("problem" in driven) {
+                    refuse(`${show(database.database)}'s command for it can't be read as the driver of PAL's clang reads it (${driven.problem}), so which file PAL translates can't be told`);
+                    continue;
+                }
+                if (palSpelling(driven.input) !== input) {
+                    refuse(`${show(database.database)}'s command for it compiles ${driven.input}, and PAL translates none of a file its command names any other way than as the absolute path PAL is given, ${input}: write the command with the file's absolute path, as CMake and Bear do`);
+                    continue;
+                }
+            }
+            const reading = await readBoth(file, command, cwd, expansions, database);
+            if (typeof reading === "string") {
+                fail(`DRIFT      ${show(file)}  ${reading}, so what PAL proved can't be compared with what the build compiles`);
+                // Directives are lexical: the file holds them whether or not a preprocessor read it, and one may be why it didn't.
+                await refuseDirectives(file);
+                continue;
+            }
+            here.push(reading);
+            lines.push(`compared   ${show(file)}  as PAL reads it and as the build compiles it: ${showCommand(reading.command.argv.filter((word, at, argv) => word !== "-MD" && word !== "-MF" && argv[at - 1] !== "-MF"))}`);
+        }
+        // What the run had to prove: each function its C files define, read from clang's AST of each file read whole, the
+        // database command the gate checked for it and nothing read again.
+        const whole = [];
+        for (const reading of here) {
+            const database = await databases.get(reading.file);
+            whole.push({ file: reading.file, database: typeof database === "object" ? database : undefined, output: reading.output, outputCwd: reading.outputCwd, built: reading.built });
+        }
+        await palObligations(ledger, lines, { index, root, cwd, command, read: whole, prefixes: unitPrefixes(run.files.map(entry => resolve(root, entry))) });
+        // What PAL proved of them: each function module it wrote with a body that F* verified with no error and no escape, by
+        // the file and line PAL places it at. One PAL places in a header its preprocessor opened is the header's function,
+        // which the run's code calls and no obligation names; one it places anywhere else proves what can't be told.
+        const runFiles = new Set(run.files.map(entry => repositoryPath(root, resolve(root, entry))).filter((path) => path !== undefined));
+        const headers = new Set();
+        for (const reading of here) {
+            for (const opened of reading.opened.pal) {
+                try {
+                    headers.add(realPathAsStored(opened, true));
+                }
+                catch {
+                    // A header whose real path can't be read places no module.
+                }
+            }
+        }
+        for (const proved of functions.filter(entry => entry.run === index && entry.clean && entry.proved)) {
+            const { origin } = proved;
+            const path = origin.file === undefined ? undefined : repositoryPath(root, origin.file);
+            if (path !== undefined && runFiles.has(path)) {
+                ledger.evidence("pal-function", functionKey(index, path, origin.declName, origin.start.line), proved.module);
+                continue;
+            }
+            let header = false;
+            try {
+                header = origin.file !== undefined && headers.has(realPathAsStored(origin.file, true));
+            }
+            catch {
+                header = false;
+            }
+            if (!header)
+                lines.push(ledger.unread(`UNREAD     ${proved.module}: PAL places it in ${origin.file === undefined ? "no file" : show(origin.file)}, neither a C file of its run nor a header its preprocessor opened, so what it proves can't be told`));
+        }
+        // _pal_admit, however a macro spelled it: the annotation PAL reads it by.
+        const admits = new Map();
+        for (const reading of here)
+            for (const annotation of palAnnotations(reading.tokens))
+                if (annotation.value === "pal-admit")
+                    admits.set(at(annotation.token), annotation.token);
+        for (const [where] of admits)
+            fail(`ASSUMPTION ${where}  _pal_admit assumes the function's contract, whatever comment it has: prove it instead`);
+        // Every file of the repository each C file reads, as PAL reads it and as the build compiles it, token for token:
+        // pal.h's annotations taken out, assert and numbers read alike, and nothing else. Which files those are comes from
+        // each compiler's own record of the files it opened (-MD), which no directive can change. The file a token belongs
+        // to comes from the line markers, which a #line directive or a GNU line marker would rename, so the repository's
+        // files may hold neither, and a marker may name no file but one its compiler opened. pal.h is PAL's own, and a
+        // spec header and what only it brings in are the proof's alone.
+        const specs = new Set(command.includes);
+        for (const reading of here) {
+            const opened = { pal: new Set(reading.opened.pal), build: new Set(reading.opened.build) };
+            const files = [];
+            for (const file of new Set([...opened.pal, ...opened.build])) {
+                const mine = ours(file);
+                if (mine === undefined)
+                    fail(`DRIFT      ${show(file)}  a compiler opened it, but its real path can't be read, so whether it is one of the repository's files can't be told`);
+                else if (mine)
+                    files.push(file);
+            }
+            for (const file of files)
+                await refuseDirectives(file);
+            for (const [view, tokens, files_] of [["PAL's preprocessor", reading.tokens, opened.pal], ["the build's preprocessor", reading.build, opened.build]]) {
+                const named = new Set(tokens.map(token => token.file).filter(file => !file.startsWith("<")));
+                for (const file of named) {
+                    if (!files_.has(file) || !existsSync(file))
+                        fail(`DRIFT      ${show(file)}  ${view} labels lines of ${show(reading.file)} with it, a file it never opened${existsSync(file) ? "" : " and that doesn't exist"}, so what those lines are can't be told`);
+                }
+            }
+            if (reading.standards.pal !== reading.standards.build) {
+                fail(`DRIFT      ${show(reading.file)}  PAL reads it as C of __STDC_VERSION__ ${reading.standards.pal} and the build as ${reading.standards.build}: ${standardFix(reading.standards.pal)}`);
+            }
+            const palFiles = byFile(reading.read);
+            const buildFiles = byFile(reading.build);
+            const palNames = declarationNames(reading.read);
+            const buildNames = declarationNames(reading.build);
+            for (const file of files) {
+                if (await isPalHeader(file, command.home))
+                    continue;
+                const pal = palFiles.get(file) ?? [];
+                const build = buildFiles.get(file) ?? [];
+                if (!opened.build.has(file)) {
+                    // A file only PAL opens: a spec header, or one only a spec header brings in, is the proof's alone.
+                    if (specs.has(file) || (pal.length && pal.every(token => token.stack?.some(entry => specs.has(resolve(reading.command.cwd, entry))) ?? false)))
+                        continue;
+                    fail(`DRIFT      ${show(file)}  PAL reads it in ${show(reading.file)}, and the build doesn't`);
+                    continue;
+                }
+                if (!opened.pal.has(file)) {
+                    fail(`DRIFT      ${show(file)}  the build reads it in ${show(reading.file)}, and PAL doesn't`);
+                    continue;
+                }
+                for (const differs of differences(pal, build)) {
+                    const where = differs.a[0] ?? differs.b[0] ?? differs.at;
+                    const name = where && (palNames.get(where) ?? buildNames.get(where));
+                    fail(`DRIFT      ${at(where)}  ${name === undefined ? "" : `in ${name}: `}PAL reads \`${shown(differs.a) || "nothing"}\` where the build compiles \`${shown(differs.b) || "nothing"}\``);
+                }
+            }
+        }
+        // Each function PAL proved a body for with external linkage: the link must bind that body, so the object of the
+        // file whose C defines it must hold its one strong definition, whatever the C says of it (`inline`, `extern
+        // inline`, a weak attribute, an asm label); only one declared static binds no other file's calls. PAL renames a
+        // static function apart from another file's of the same name.
+        for (const reading of here) {
+            for (const proved of functions.filter(entry => entry.run === index && entry.kind === "defined" && !/^__pal_tu_[0-9a-f]+_/.test(entry.origin.declName))) {
+                const name = proved.origin.declName;
+                const declarations = reading.raw.filter(declaration => declaration.functions.includes(name));
+                if (!declarations.some(declaration => declaration.body && declaration.functions[0] === name))
+                    continue;
+                if (declarations.some(declaration => outermost(declaration.tokens).some(token => token.text === "static")))
+                    continue;
+                links.push({ name, binder: reading.file });
+            }
+        }
+    }
+    for (const assumed of functions.filter(entry => entry.kind !== "defined")) {
+        const { origin, contract } = assumed;
+        const name = origin.declName;
+        if (origin.file !== undefined && basename(origin.file) === "pal.h") {
+            lines.push(`pal.h      ${name}  an outside function pal.h itself declares`);
+            continue;
+        }
+        const source = await place(origin);
+        // A declaration with a body PAL wrote no body for is one it was told not to read: _pal_admit, however spelled.
+        const declarations = declarationsAt(readings[assumed.run] ?? [], origin, name);
+        if (declarations.some(declaration => declaration.body)) {
+            fail(`ASSUMPTION ${at(declarations.find(declaration => declaration.body).tokens[0])}  ${name} has a body that PAL took as an outside function's (_pal_admit, however it is spelled), whatever comment it has: prove it instead`);
+            continue;
+        }
+        const proved = functions.find(other => other.clean && other.proved && other.origin.declName === name && other.contract !== undefined && contract !== undefined
+            && other.contract.text === contract.text && (!other.contract.divergent || contract.divergent));
+        const label = `${assumed.kind === "pure" ? "the _pure" : "the"} outside function ${name}, whose contract PAL assumes`;
+        if (proved !== undefined && proved.origin.file !== undefined) {
+            lines.push(`proved     ${name}  PAL wrote a proved ${proved.module} with the same contract from ${show(proved.origin.file)}`);
+            const definer = (readings[proved.run] ?? []).find(reading => reading.raw.some(declaration => declaration.body && declaration.functions[0] === name));
+            links.push({ name, binder: definer?.file ?? proved.origin.file });
+            sites.push({ label, ...source === undefined ? {} : { source }, anchors: source === undefined ? [] : [origin.start.line], optional: true });
+            continue;
+        }
+        // The comment sits on the contract: where a spec header states it, by PAL's run on the header alone; else on the
+        // declaration PAL reads it at, which must then show the contract it takes on trust.
+        const spec = stated.find(entry => entry.run === assumed.run && entry.origin.declName === name && entry.contract !== undefined && entry.contract.text === contract?.text);
+        const specSource = await place(spec?.origin);
+        if (spec !== undefined && specSource !== undefined) {
+            sites.push({ label, source: specSource, anchors: [spec.origin.start.line] });
+            continue;
+        }
+        if (source === undefined) {
+            sites.push({ label, anchors: [] });
+            continue;
+        }
+        const functional = contract !== undefined && /\b(?:requires|ensures) +pure\b|\bPure\b/.test(contract.text);
+        if (!declarations.length) {
+            fail(`MISSING    ${label}  ${show(source.path)}:${origin.start.line}  (PAL places its declaration here, but the C as PAL's preprocessor prints it has no declaration of ${name} on these lines, so whether it states the contract can't be read)`);
+            continue;
+        }
+        const states = declarations.some(declaration => palAnnotations(declaration.tokens).some(annotation => annotation.value === "pal-requires" || annotation.value === "pal-ensures"));
+        if (functional && !states) {
+            fail(`MISSING    ${label}  ${show(source.path)}:${origin.start.line}  (PAL reads its contract at this declaration, which doesn't state it: write the contract and its TRUSTED comment on the declaration PAL reads, the last one it sees, or remove the redeclaration)`);
+            continue;
+        }
+        sites.push({ label, source, anchors: [origin.start.line] });
+    }
+    // Each function whose proved body the link must bind: the object of the file whose C defines it holds its one strong
+    // definition (nm's T), and no other object of the repository's C defines it. What the object holds is what the link
+    // can bind, whatever the C says.
+    const checked = new Set();
+    const listing = links.length ? await repositoryCFiles(root) : [];
+    const repository = typeof listing === "string" ? [] : listing;
+    const object = (file) => show(file).replace(/\.c$/, ".o");
+    const holds = (name, types) => !types.length ? `no symbol ${name}`
+        : types.map(type => type === "U" ? `only U ${name}, a call it leaves to another object`
+            : type === "W" || type === "V" ? `${type} ${name}, a weak definition any strong one overrides`
+                : type === "T" ? `T ${name}` : /^[a-z]$/.test(type) ? `${type} ${name}, a definition only its own file sees` : `${type} ${name}`).join(" and ");
+    for (const link of links) {
+        if (checked.has(`${link.name}\0${link.binder}`))
+            continue;
+        checked.add(`${link.name}\0${link.binder}`);
+        const definitions = [];
+        const unread = typeof listing === "string" ? [`the repository's C files can't be told, since ${listing}, so whether another of them defines ${link.name} can't be told`] : [];
+        let mine = [];
+        /** The prefix each object's build puts on a C name: objects whose builds disagree can name one linker symbol with two C names. */
+        const prefixes = new Map();
+        for (const file of [...new Set([...repository, link.binder].filter(entry => entry.endsWith(".c")))]) {
+            const found = await symbolsOf(file);
+            if ("reason" in found) {
+                // An object the build made but whose symbols can't be read may define anything, an asm label naming any symbol.
+                if (file === link.binder || found.compiled) {
+                    unread.push(`${object(file)} can't be read (${found.reason})${file === link.binder ? "" : `, so whether it defines ${link.name} can't be told`}`);
+                    continue;
+                }
+                // A file that doesn't compile can't define the function if its preprocessed C never names it.
+                const database = await (databases.get(file) ?? databaseCommand(file));
+                const named = typeof database === "string" ? undefined : await preprocessed(database, file);
+                if (named?.code !== 0 || preprocessedTokens(named.stdout).some(token => token.text === link.name))
+                    unread.push(`${show(file)} doesn't compile with the build's command, so whether it defines ${link.name} can't be read (${found.reason})`);
+                continue;
+            }
+            prefixes.set(file, found.prefix);
+            const types = found.symbols.filter(entry => entry.name === link.name).map(entry => entry.type);
+            // A letter that doesn't tell whether the symbol is a definition the link can bind (an indirect function, a
+            // unique global) can't be read as one or as none.
+            for (const type of types.filter(entry => symbolClass(entry) === "unknown"))
+                unread.push(`${object(file)} holds ${type} ${link.name}, which doesn't tell whether the link can bind it`);
+            if (file === link.binder)
+                mine = types;
+            else
+                for (const type of types.filter(entry => symbolClass(entry) === "strong" || symbolClass(entry) === "weak"))
+                    definitions.push({ file, type });
+        }
+        if (new Set(prefixes.values()).size > 1) {
+            const named = [...prefixes].map(([file, prefix]) => `${object(file)} ${prefix ? `puts ${prefix} before each C name` : "names each C function as written"}`);
+            unread.push(`the build names C functions differently from object to object (${named.join(", ")}), so which definitions the link takes as one symbol can't be told`);
+        }
+        if (!unread.length && !definitions.length && mine.length === 1 && mine[0] === "T") {
+            lines.push(`linked     ${link.name}  ${object(link.binder)} holds T ${link.name}, the one definition of it in the repository's C`);
+            continue;
+        }
+        const why = [];
+        if (mine.length !== 1 || mine[0] !== "T")
+            why.push(`${object(link.binder)} holds ${holds(link.name, mine)}`);
+        const strong = definitions.filter(definition => definition.type === "T");
+        if (definitions.length)
+            why.push(mine[0] !== "T" && strong.length === 1 && definitions.length === 1 ? `the link binds ${object(strong[0].file)}'s T ${link.name}` : `${definitions.map(definition => `${object(definition.file)} holds ${definition.type} ${link.name}`).join(" and ")} too`);
+        why.push(...unread);
+        fail(`LINK       ${link.name}  PAL proved its body in ${show(link.binder)}, which the link must bind, but ${why.join(", and ")}`);
+    }
+    const trust = matchTrusted(sites, [...sources.values()], options.owned ?? (() => true), root);
+    for (const line of trust.lines)
+        lines.push(/^(?:MISSING|STRAY) /.test(line) ? ledger.refusal(line) : line);
+    const verdict = ledger.verdict();
+    lines.push(...verdict.lines);
+    return { text: lines.join("\n"), ok: verdict.justified };
+}
+return { palIrFile, irDeclarations, palTrust };
+})();
+
+// readers/palcs-ranges.ts
+const module_readers_palcs_ranges = (() => {
+/**
+ * The reader of palcs's `source_range_info.json` (pal-csharp's R2.2): for each construct palcs emitted, the module it is
+ * in, its name, and the C# span it came from. The shape is palcs's own, at the pinned pal-csharp (Pal.Tool's
+ * `Provenance`): an array of `{ module, file, construct, source: { file, range: { start, end } } }`, each position a
+ * 0-based `{ line, character }`. Every entry not in that shape is unread, so a caller refuses rather than take a construct
+ * it can't place for one palcs never emitted.
+ */
+const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+const hasExactly = (value, keys) => Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
+const isPosition = (value) => isObject(value) && hasExactly(value, ["line", "character"]) && Number.isSafeInteger(value.line) && Number.isSafeInteger(value.character) && value.line >= 0 && value.character >= 0;
+/** The construct one entry of the array names, or undefined when the entry isn't in palcs's shape. */
+function constructOf(entry) {
+    if (!isObject(entry) || !hasExactly(entry, ["module", "file", "construct", "source"]))
+        return undefined;
+    const { module, file, construct, source } = entry;
+    if (typeof module !== "string" || typeof file !== "string" || typeof construct !== "string" || !isObject(source) || !hasExactly(source, ["file", "range"]))
+        return undefined;
+    const { range } = source;
+    if (typeof source.file !== "string" || !isObject(range) || !hasExactly(range, ["start", "end"]) || !isPosition(range.start) || !isPosition(range.end))
+        return undefined;
+    return { module, construct, file: source.file, line: range.start.line, character: range.start.character };
+}
+/** What `source_range_info.json` holds, read whole: each construct, and each entry, or the whole text, it can't read. */
+function readSourceRanges(text) {
+    let value;
+    try {
+        value = JSON.parse(text);
+    }
+    catch (error) {
+        return { records: [], unread: [`source_range_info.json isn't JSON: ${error instanceof Error ? error.message : String(error)}`] };
+    }
+    if (!Array.isArray(value))
+        return { records: [], unread: ["source_range_info.json isn't a list of constructs"] };
+    const records = [];
+    const unread = [];
+    value.forEach((entry, at) => {
+        const read = constructOf(entry);
+        if (read === undefined)
+            unread.push(`source_range_info.json's entry ${at} isn't a construct and its C# span: ${JSON.stringify(entry).slice(0, 200)}`);
+        else
+            records.push(read);
+    });
+    return { records, unread };
+}
+return { readSourceRanges };
+})();
+
+// readers/dotnet-sdks.ts
+const module_readers_dotnet_sdks = (() => {
+/**
+ * The SDKs `dotnet --list-sdks` lists, one a line as `<version> [<folder>]`, by version; and each other line that holds
+ * anything, so a listing that can't be read is told from one that lists no SDK.
+ */
+function readDotnetSdks(listing) {
+    const records = [];
+    const unread = [];
+    for (const line of listing.split(/\r?\n/).map(entry => entry.trim()).filter(Boolean)) {
+        const listed = /^(\S+) \[.+\]$/.exec(line);
+        if (listed)
+            records.push(listed[1]);
+        else
+            unread.push(`"${line}" isn't an SDK's version and folder`);
+    }
+    return { records, unread };
+}
+return { readDotnetSdks };
+})();
+
+// backends/sh.ts
+const module_backends_sh = (() => {
+const { qualified, windowsPathFolders } = module_backends_path_program;
+/**
+ * The sh every POSIX system has, Git for Windows' shell included, by the path that no PATH lookup can change: a command
+ * names it so, never `sh` alone, which a relative or empty PATH entry could find in the folder the command runs in.
+ */
+const posixSh = "/bin/sh";
+/**
+ * The sh that runs a backend's own command line, which is an sh script on every system: `posixSh` on Linux and macOS. On
+ * Windows, Git for Windows' sh.exe by its absolute path, never cmd: the one in the Git folder of the git.exe on PATH
+ * (Git's `cmd`, `bin` or `mingw64\bin` folder), else in Git's usual install folders. Only a path that names its drive or
+ * its share counts, so a relative one is never found again in the folder the check runs in. Undefined on Windows with
+ * none.
+ */
+function shProgram(platform = process.platform, env = process.env, exists = existsSync) {
+    if (platform !== "win32")
+        return posixSh;
+    const roots = [];
+    for (const folder of windowsPathFolders(env.Path ?? env.PATH ?? "").filter(qualified)) {
+        if (!exists(win32.join(folder, "git.exe")))
+            continue;
+        const parent = win32.dirname(folder);
+        const name = win32.basename(folder).toLowerCase();
+        if (name === "bin" && win32.basename(parent).toLowerCase() === "mingw64")
+            roots.push(win32.dirname(parent));
+        else if (name === "cmd" || name === "bin")
+            roots.push(parent);
+    }
+    for (const programs of [env.ProgramW6432, env.ProgramFiles, env["ProgramFiles(x86)"]])
+        if (programs)
+            roots.push(win32.join(programs, "Git"));
+    if (env.LOCALAPPDATA)
+        roots.push(win32.join(env.LOCALAPPDATA, "Programs", "Git"));
+    for (const root of roots.filter(qualified)) {
+        for (const sh of [win32.join(root, "bin", "sh.exe"), win32.join(root, "usr", "bin", "sh.exe")])
+            if (exists(sh))
+                return sh;
+    }
+    return undefined;
+}
+/** The argv that runs the command line `line` in sh, as `shProgram` finds it; undefined on a Windows with no sh. */
+function shArgv(line, platform = process.platform, env = process.env, exists = existsSync) {
+    const sh = shProgram(platform, env, exists);
+    return sh === undefined ? undefined : [sh, "-c", line];
+}
+return { posixSh, shProgram, shArgv };
+})();
+
+// backends/pulse-csharp/setup.ts
+const module_backends_pulse_csharp_setup = (() => {
+const { sh } = module_shell_lines;
+const { absolutePathLines } = module_backends_path_program;
+const { posixSh } = module_backends_sh;
+const { buildGuardLine, platformsText, systemLine, systemProgramLine } = module_backends_system;
+/** pal-csharp at the commit the design pins; it has no tags. */
+const palcsPin = { tool: "pal-csharp", version: "b569258c78f65366a5591f75f82b558d6f3f52db", source: "https://github.com/FStarLang/pal-csharp" };
+/**
+ * The F* pal-csharp builds from source by its own `tools/fstar-source.txt`: F* PR #4798 (native Pulse exceptions) at
+ * `head`, with master's `merged` merged in by tools/install-fstar.sh under a fixed identity and date, the merge it
+ * checks being `commit`, and Z3 5.3.0. `fstar.exe --version` names no nightly for it, which records the commit it built
+ * in tools/fstar/version.txt. `z3Builds` is the Z3 5.3.0 build for each platform, as system.ts names it, that F*'s
+ * `.scripts/get_fstar_z3.sh` at `head` downloads for that build, as pal-csharp's `make tools` runs it, with no `--kernel`
+ * or `--arch`. There is none for a Linux whose C library is musl (its Linux builds need glibc), and none for Windows:
+ * the script reads `uname -s` as Windows only under Cygwin, never under Git for Windows' sh, which pdd-kit runs, and has
+ * no ARM64 Windows build. So pal-csharp can't be installed there.
+ */
+const palcsFStar = {
+    version: "pal-csharp's source build of F* PR #4798",
+    commit: "b6b10e72d9cd42a56e5b09c25208de61119bf484",
+    head: "dae442be92f59010232789ec9d4eb4ce6fce6a5e",
+    merged: "b09d608ca5a580ceebbb3ffae3d8cad4bbbfaf69",
+    z3: "5.3.0",
+    z3Builds: {
+        "linux-x64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3_solver-5.3.0.0-py3-none-manylinux_2_27_x86_64.whl",
+        "linux-arm64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-arm64-glibc-2.38.zip",
+        "darwin-x64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-x64-osx-13.3.zip",
+        "darwin-arm64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-arm64-osx-13.3.zip",
+    },
+};
+/**
+ * The .NET SDK pdd-kit's own .NET projects build with (palcs, the trust account's TrustMarkers program, the il tool's stock
+ * build, and the tool set's palcs), pinned in each one's global.json with no roll-forward. A user's own project builds
+ * with whatever SDK its own global.json selects.
+ */
+const palcsSdkPin = { tool: "dotnet-sdk", version: "10.0.405", source: "https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json" };
+/** The global.json pdd-kit writes in each .NET project of its own: `palcsSdkPin`'s SDK, and no other. */
+const sdkGlobalJson = `${JSON.stringify({ sdk: { version: palcsSdkPin.version, rollForward: "disable" } })}\n`;
+/** Where pdd-setup and CI install the pinned SDK, as a shell word, for messages: its own folder in pdd-kit's tools folder, one per tool and version. */
+const dotnetSdkFolder = `"\${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/${palcsSdkPin.tool}/${palcsSdkPin.version}"`;
+/**
+ * Shell lines that set `sdk` to that folder as tools-home.ts's `toolsHome` makes it: PDD_KIT_TOOLS_HOME without the
+ * whitespace around it, else ~/.pdd-kit/tools when it is unset or blank, and absolute and normalized as `path.resolve` makes it;
+ * and define `pinned_sdk`, which succeeds when `$sdk/dotnet --list-sdks`, run with the environment a build there gets
+ * (`pinnedEnv`), exits 0 and lists the pinned SDK.
+ */
+const pinnedEnv = 'DOTNET_ROOT="$sdk" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1';
+const pinnedSdkLines = [
+    'tools="${PDD_KIT_TOOLS_HOME:-}"',
+    'tools="${tools#"${tools%%[![:space:]]*}"}"',
+    'tools="${tools%"${tools##*[![:space:]]}"}"',
+    '[ -n "$tools" ] || tools="$HOME/.pdd-kit/tools"',
+    // Absolute from the real folder the script runs in, as Node's process.cwd() is, then as Node's path.resolve makes it:
+    // each empty or `.` part dropped and each `..` taking away the part before it, never by following a link.
+    'case "$tools" in (/*) ;; (*) tools="$(pwd -P)/$tools";; esac',
+    `tools="$(IFS=/; set -f; norm=""; for part in $tools; do case "$part" in ("" | .) ;; (..) norm="\${norm%/*}";; (*) norm="$norm/$part";; esac; done; printf '%s' "\${norm:-/}")"`,
+    `sdk="$tools/${palcsSdkPin.tool}/${palcsSdkPin.version}"`,
+    // The listing read whole, as readers/dotnet-sdks.ts reads it: each line, trimmed, either blank or `<version> [<folder>]`,
+    // and one of them the pinned version's; a line that is neither means the listing isn't taken.
+    `listed_sdk() { awk '{ sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "") } $0 != "" { if ($0 !~ /^[^[:space:]]+ \\[.+\\]$/) bad = 1; else if (index($0, "${palcsSdkPin.version} ") == 1) found = 1 } END { exit !(found && !bad) }'; }`,
+    `pinned_sdk() { sdks="$(${pinnedEnv} "$sdk/dotnet" --list-sdks 2>/dev/null)" && printf '%s\\n' "$sdks" | listed_sdk; }`,
+];
+/**
+ * Shell lines that set `dotnet` to the program pdd-kit's own .NET builds run: the pinned folder's, when it lists the
+ * pinned SDK (`pinned_sdk`), with DOTNET_ROOT on that folder and no telemetry or first-run setup, so no other
+ * installation's SDKs or workloads mix in; else `dotnet` from PATH, whose SDK the build's global.json then checks.
+ */
+const pinnedDotnetLines = [
+    ...pinnedSdkLines,
+    "if pinned_sdk; then",
+    '    dotnet="$sdk/dotnet"',
+    `    ${pinnedEnv}`,
+    "    export DOTNET_ROOT DOTNET_CLI_TELEMETRY_OPTOUT DOTNET_SKIP_FIRST_TIME_EXPERIENCE",
+    "else",
+    "    dotnet=dotnet",
+    "fi",
+];
+/**
+ * Shell lines, after `d` names a pal-csharp checkout, that define `palcs`: palcs.dll run by the tools folder's dotnet when
+ * that folder has the pinned SDK (`pinned_sdk`), so the framework-dependent program runs on the .NET runtime that folder
+ * holds, whatever DOTNET_ROOT or an architecture's DOTNET_ROOT_<arch> names; else palcs's own launcher, on the
+ * machine's runtime, as before.
+ */
+const palcsLines = [
+    ...pinnedSdkLines,
+    'if pinned_sdk; then palcs_dotnet="$sdk/dotnet"; else palcs_dotnet=""; fi',
+    'palcs() { if [ -n "$palcs_dotnet" ]; then "$palcs_dotnet" "$d/src/Pal.Tool/bin/Debug/net10.0/palcs.dll" "$@"; else "$d/src/Pal.Tool/bin/Debug/net10.0/palcs" "$@"; fi; }',
+];
+/**
+ * The lines that stop pal-csharp's install first, before it downloads anything, on a machine its Z3 has no build for
+ * (see palcsFStar), such as a Linux whose C library is musl.
+ */
+const palcsGuard = [systemProgramLine, systemLine, buildGuardLine(`pal-csharp's Z3 ${palcsFStar.z3}`, Object.keys(palcsFStar.z3Builds))];
+/** Where pdd-setup checks pal-csharp out and builds it, under the project, git-ignored. */
+const palcsCheckout = ".pdd-kit/vendor/pal-csharp";
+/** The opam switch pal-csharp's F* source build runs in, with the packages its CI installs. */
+const opamSwitch = "pal-csharp";
+const opamPackages = ["ocamlfind", "batteries", "pprint", "ppx_deriving", "ppx_deriving_yojson", "stdint", "yojson", "zarith"];
+/** The pieces of a pal-csharp checkout the commands use: the built `palcs`, the annotations assembly, the Pulse library with its checked files, the F* `make tools` installs and the Z3 in that install. */
+const palcsPaths = (home) => ({
+    palcs: join(home, "src", "Pal.Tool", "bin", "Debug", "net10.0", "palcs"),
+    palcsDll: join(home, "src", "Pal.Tool", "bin", "Debug", "net10.0", "palcs.dll"),
+    annotations: join(home, "src", "Pal.Annotations", "bin", "Debug", "net10.0", "Pal.Annotations.dll"),
+    library: join(home, "pulse"),
+    libraryCache: join(home, "pulse", "_cache"),
+    fstar: join(home, "tools", "fstar", "bin", "fstar.exe"),
+    fstarVersion: join(home, "tools", "fstar", "version.txt"),
+    z3: join(home, "tools", "fstar", "lib", "fstar", `z3-${palcsFStar.z3}`, "bin", "z3"),
+});
+const pins = [
+    palcsPin,
+    palcsSdkPin,
+    { tool: "ocaml", version: "5.3.0, with opam's ocamlfind batteries pprint ppx_deriving ppx_deriving_yojson stdint yojson zarith", source: "https://opam.ocaml.org" },
+    { tool: "fstar", version: palcsFStar.commit, source: "pal-csharp's tools/fstar-source.txt: FStarLang/FStar PR #4798 merged with master, built by make tools with its own libraries' proofs admitted (ADMIT=1), as F*'s release builds are" },
+    { tool: "z3", version: palcsFStar.z3, source: "pal-csharp's tools/fstar-source.txt" },
+];
+/**
+ * The .NET SDK pdd-kit pins (`palcsSdkPin`), for setup and CI alike, through Microsoft's install script when that exact
+ * SDK isn't installed: the first of pal-csharp's installs, so on a machine its Z3 has no build for it stops first (see
+ * palcsGuard). It goes into its own folder in pdd-kit's tools folder (`dotnetSdkFolder`), where palcs's build and
+ * pdd-kit's own .NET projects take it from, never onto PATH: a system dotnet without it can stay first there.
+ */
+const dotnetInstall = {
+    argv: [posixSh, "-c", [
+            ...palcsGuard,
+            ...absolutePathLines,
+            ...pinnedSdkLines,
+            "pinned_sdk && exit 0",
+            `sdks="$(command dotnet --list-sdks 2>/dev/null)" && printf '%s\\n' "$sdks" | listed_sdk && exit 0`,
+            // Microsoft's script, in a file of this run's own, asked for the pinned SDK and no other.
+            'script="$(mktemp)"',
+            `trap 'rm -f "$script"' EXIT`,
+            `curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$script" && bash "$script" --version ${palcsSdkPin.version} --install-dir "$sdk" --no-path`,
+        ].join("\n")],
+};
+/**
+ * opam's own release binary for each platform pal-csharp's Z3 has a build for (see palcsFStar), by its SHA-256: what
+ * pdd-kit downloads, checks and runs where a machine has no opam. Each file's SHA-512 is the one opam's own install
+ * script lists for it (shell/install.sh at 670a1898880ff856291536db9c108f4aaa3bc34b). `commit` is the commit its tag names.
+ */
+const opamPin = {
+    tool: "opam",
+    version: "2.3.0",
+    commit: "e13109411952d4f723a165c2a24b8c03c4945041",
+    source: "https://github.com/ocaml/opam/releases/tag/2.3.0",
+    binaries: {
+        "linux-x64": { url: "https://github.com/ocaml/opam/releases/download/2.3.0/opam-2.3.0-x86_64-linux", sha256: "324e78e3f33efeba279aacf9f9610cfec7b2df7d7e0e1640f75f09de85f96cc9" },
+        "linux-arm64": { url: "https://github.com/ocaml/opam/releases/download/2.3.0/opam-2.3.0-arm64-linux", sha256: "c363d070b1771b6830c6806eb9fd5ff1a54d0fe97bf389cd2dff20b6d203b2ad" },
+        "darwin-x64": { url: "https://github.com/ocaml/opam/releases/download/2.3.0/opam-2.3.0-x86_64-macos", sha256: "9cf6031b599c862f0a0886f2b0354bb80cd8cad21a349c7894e55fac54209c83" },
+        "darwin-arm64": { url: "https://github.com/ocaml/opam/releases/download/2.3.0/opam-2.3.0-arm64-macos", sha256: "b35efa25668996f8df807b57b571aaccb5a6f78395cbefd32a3860df6d3eef39" },
+    },
+};
+const opamBinary = (platform) => opamPin.binaries[platform];
+/**
+ * The lines that put opam in ~/.local/bin and on PATH where there is none: `opamPin`'s binary for the machine they run
+ * on, read from `uname` and, on Linux, its C library (systemLine). A machine `opamPin` has no binary for stops them
+ * before anything is downloaded, and so does a folder named ~/.local/bin/opam. Every program they run is the system's
+ * own, found by system.ts's `system_program` and `system_run`, never by PATH. They download it with curl, reading no
+ * curl configuration file (`--disable`, which curl takes only as its first argument), over https, into a new file
+ * beside where it goes; check its SHA-256; and only when it is the one `opamPin` lists, rename it to ~/.local/bin/opam
+ * with perl. Its rename is rename(2)'s, which replaces a file of that name whole and fails on a folder there, as `mv`
+ * doesn't: `mv` moves a file into a folder. perl runs with an empty environment and no sitecustomize.pl (`env -i`,
+ * `-f`), so no PERL5OPT, library path or startup file of the caller's runs any code.
+ */
+const opamLines = [
+    "if ! command -v opam >/dev/null 2>&1; then",
+    systemProgramLine,
+    systemLine,
+    sh `case "$system" in (Linux-x86_64) url=${opamBinary("linux-x64").url} pinned=${opamBinary("linux-x64").sha256} ;; (Linux-aarch64 | Linux-arm64) url=${opamBinary("linux-arm64").url} pinned=${opamBinary("linux-arm64").sha256} ;; (Darwin-x86_64) url=${opamBinary("darwin-x64").url} pinned=${opamBinary("darwin-x64").sha256} ;; (Darwin-arm64) url=${opamBinary("darwin-arm64").url} pinned=${opamBinary("darwin-arm64").sha256} ;; (*) printf '%s (%s)%s\\n' ${`opam ${opamPin.version} has no build for this machine`} "$system" ${`, so nothing was installed: pdd-kit installs it on ${platformsText(Object.keys(opamPin.binaries))}. Install opam yourself, then run this again`} >&2; exit 1 ;; esac`.text,
+    `perl="$(system_program perl)" || { echo "there is no perl in the system's folders, which installs opam by its exact name, so opam was not installed" >&2; exit 1; }`,
+    'bin="$HOME/.local/bin"',
+    `[ ! -d "$bin/opam" ] || { printf '%s is a folder, so opam was not installed there\\n' "$bin/opam" >&2; exit 1; }`,
+    'system_run mkdir -p "$bin"',
+    'new="$(system_run mktemp "$bin/.opam.XXXXXX")"',
+    `trap 'system_run rm -f "$new"' EXIT`,
+    `system_run curl --disable --proto '=https' --tlsv1.2 -sSfL -o "$new" "$url"`,
+    'sum="$(system_run sha256sum "$new" 2>/dev/null || system_run shasum -a 256 "$new")"',
+    `[ "\${sum%% *}" = "$pinned" ] || { printf '%s has SHA-256 %s, not the %s pdd-kit pins, so it was not installed\\n' "$url" "\${sum%% *}" "$pinned" >&2; exit 1; }`,
+    'system_run chmod +x "$new"',
+    `system_run env -i "$perl" -f -e 'rename $ARGV[0], $ARGV[1] or die "$ARGV[1]: $!, so opam was not installed there\\n"' "$new" "$bin/opam" || exit 1`,
+    'export PATH="$bin:$PATH"',
+    "fi",
+];
+/**
+ * The lines, after `d` names pal-csharp's checkout, that define `fstar_built`, which succeeds when pal-csharp's F* at the
+ * pin is built there: its fstar.exe, an executable file, and the commit install-fstar.sh recorded in
+ * tools/fstar/version.txt is palcsFStar's.
+ * Then `make tools` builds nothing (install-fstar.sh checks the same), so neither OCaml nor opam is needed: in another
+ * install in the same project, or in CI that restored tools/fstar from its cache (see index.ts's CI steps).
+ */
+const fstarBuiltLines = [
+    sh `fstar_built() { [ -f "$d/tools/fstar/bin/fstar.exe" ] && [ -x "$d/tools/fstar/bin/fstar.exe" ] && [ "$(cat "$d/tools/fstar/version.txt" 2>/dev/null)" = ${palcsFStar.commit} ]; }`.text,
+];
+/**
+ * opam (see opamLines), a switch with OCaml 5.3.0, and the packages pal-csharp's CI installs before its F* source build;
+ * nothing where pal-csharp's F* at the pin is already built (see fstarBuiltLines), which needs no OCaml.
+ */
+const ocamlInstall = {
+    argv: [posixSh, "-c", [
+            "set -eu",
+            sh `d=${palcsCheckout}`.text,
+            ...fstarBuiltLines,
+            "if fstar_built; then exit 0; fi",
+            ...opamLines,
+            "[ -d \"${OPAMROOT:-$HOME/.opam}\" ] || opam init --bare --yes --disable-sandboxing --no-setup",
+            `opam switch list --short | grep -qx ${opamSwitch} || opam switch create ${opamSwitch} 5.3.0 --yes`,
+            // `unsafe-yes` lets opam install the system packages they need (libgmp-dev for zarith) through the system's package manager instead of stopping to ask.
+            `opam install --switch ${opamSwitch} --yes --confirm-level=unsafe-yes ${opamPackages.join(" ")}`,
+        ].join("\n")],
+};
+/** pal-csharp at its pinned commit under .pdd-kit/vendor/pal-csharp, its F* built from source (`make tools`, about 35 minutes on a 4-core runner, and nothing when it is already built there), `palcs` (`dotnet build Pal.slnx`) and its Pulse library (`make lib`). */
+const palcsInstall = {
+    argv: [posixSh, "-c", [
+            "set -eu",
+            // Every program below comes from PATH's absolute folders, so after the cd into the checkout a `dotnet` there never
+            // runs; and with no CDPATH, that cd enters the checkout and no folder of the same name elsewhere.
+            ...absolutePathLines,
+            "unset CDPATH",
+            `d=${palcsCheckout}`,
+            // git reads the repository these name, wherever the folder it runs in is (git rev-parse --local-env-vars lists them):
+            // none of them reaches git here.
+            "unset GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_DIR GIT_WORK_TREE GIT_IMPLICIT_WORK_TREE GIT_GRAFT_FILE GIT_INDEX_FILE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE GIT_PREFIX GIT_SHALLOW_FILE GIT_COMMON_DIR",
+            // Every write below goes into the checkout: none of the folders on the way to it, or to what git and F*'s install
+            // write there, is a link that could take a write elsewhere.
+            `stop_at_links() { for p in .pdd-kit .pdd-kit/vendor "$d" "$d/.git" "$d/tools" "$d/tools/fstar" "$d/tools/fstar/bin" "$d/tools/fstar/bin/fstar.exe" "$d/tools/fstar/version.txt" "$d/tools/fstar-src"; do if [ -L "$p" ]; then printf '%s is a link, so the install stopped before it wrote anything through it\\n' "$p" >&2; exit 1; fi; done; }`,
+            "stop_at_links",
+            // A .git that isn't a folder, such as a file naming another repository's, would have git write there.
+            `[ ! -e "$d/.git" ] || [ -d "$d/.git" ] || { printf '%s is not a folder, so the install stopped before git wrote through it\\n' "$d/.git" >&2; exit 1; }`,
+            // A repository made in place, not a clone, so a tools/fstar that CI restored from its cache into the folder first
+            // stays: git ignores it, and a clone refuses a folder that isn't empty.
+            `[ -d "$d/.git" ] || { git init --quiet "$d" && git -C "$d" remote add origin https://github.com/FStarLang/pal-csharp; }`,
+            // The repository git finds there is the checkout's own: its work tree is the checkout, and its git folder and
+            // common folder are the checkout's .git, so no core.worktree or commondir file takes git's writes elsewhere.
+            `git_own() { top="$(cd "$PWD/$d" && pwd -P)" && [ "$(git -C "$d" rev-parse --show-toplevel)" = "$top" ] && [ "$(git -C "$d" rev-parse --absolute-git-dir)" = "$top/.git" ] && [ "$(cd "$PWD/$d" && cd "$(git rev-parse --git-common-dir)" && pwd -P)" = "$top/.git" ]; }`,
+            `git_own || { printf '%s is not a git repository of its own, so the install stopped before git wrote to it\\n' "$d" >&2; exit 1; }`,
+            `git -C "$d" fetch --quiet origin ${palcsPin.version}`,
+            `git -C "$d" checkout --quiet --detach ${palcsPin.version}`,
+            ...fstarBuiltLines,
+            // make tools and install-fstar.sh write in the checkout's tools/fstar and build in its tools/fstar-src, after git
+            // wrote the checkout: none of the folders on the way is a link that could take a write elsewhere (checked again
+            // now that the checkout's files are there).
+            "stop_at_links",
+            // OCaml is needed only to build F*.
+            "if ! fstar_built; then",
+            `eval "$(opam env --switch ${opamSwitch} --set-switch)"`,
+            "fi",
+            // FSTAR_SRC, which would name another build folder, is unset after opam's environment, which could set it.
+            "unset FSTAR_SRC",
+            // opam's environment rewrites PATH: keep only its absolute folders again before anything else runs.
+            ...absolutePathLines,
+            // pal-csharp's F* build makes a merge commit with a fixed identity and date, so `fstar.exe --version` names the
+            // pinned result; it runs without the user's global or system git configuration, which could sign the merge and
+            // change its hash.
+            // FSTAR_OPAM_DEPS=1 has pal-csharp's script install F*'s own opam dependencies (memtrace and the rest) first.
+            // ADMIT=1 has F*'s build skip the proofs of its own libraries (ulib and Pulse's, `--admit_smt_queries true`), as the
+            // F* team builds its release and nightly binaries (`make package ADMIT=1`): those libraries are trusted as F*
+            // ships them. Every proof of the project's own, and of pal-csharp's Pulse library (`make lib`), is still checked.
+            // make would decide by timestamps alone, and leave an F* that isn't the pinned build but is newer than the pin file.
+            // `-W tools/install-fstar.sh` (which make never passes to the makes it starts) has it run install-fstar.sh each
+            // time, which decides by the pinned commit: it builds nothing when F* at the pin is there, and the pinned F* when it
+            // isn't.
+            'FSTAR_OPAM_DEPS=1 OPAMCONFIRMLEVEL=unsafe-yes GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 ADMIT=1 make -C "$d" -W tools/install-fstar.sh tools',
+            `fstar_built || { echo "pal-csharp's F* in $d/tools/fstar isn't the pinned build after make tools, so nothing more was installed" >&2; exit 1; }`,
+            // palcs builds with the pinned SDK alone: its global.json in the checkout, read from there, by the pinned folder's
+            // dotnet when it has that SDK.
+            `printf '%s\\n' '${sdkGlobalJson.trim()}' > "$d/global.json"`,
+            ...pinnedDotnetLines,
+            // `command` runs the dotnet program itself, never a shell function of that name. No MSBuild node or compiler
+            // server outlives the build (MSBuild reads UseSharedCompilation from the environment, as a property): the
+            // install would wait for one, which holds what the install gives its commands.
+            '(cd "$d" && export MSBUILDDISABLENODEREUSE=1 UseSharedCompilation=false && command "$dotnet" build Pal.slnx)',
+            'make -C "$d" lib',
+        ].join("\n")],
+};
+/** setup is done when `palcs` translates a smoke C# file with no error and pal-csharp's F* verifies every module it wrote. */
+const palcsSmoke = {
+    argv: [posixSh, "-c", [
+            "set -eu",
+            `d=${palcsCheckout}`,
+            ...palcsLines,
+            'w="$(mktemp -d)"',
+            "trap 'rm -rf \"$w\"' EXIT",
+            "printf '%s\\n' 'using PalLang;' 'public static class Smoke {' '  [Requires(\"x < 100\")]' '  [Ensures(\"Result == x + 1\")]' '  public static int Inc(int x) => x + 1;' '}' > \"$w/Smoke.cs\"",
+            'palcs -o "$w/out" "$w/Smoke.cs"',
+            `for f in "$w"/out/*.fsti "$w"/out/*.fst; do [ -e "$f" ] || continue; "$d/tools/fstar/bin/fstar.exe" --cache_checked_modules --cache_dir "$w/cache" --already_cached Prims,FStar,Pulse,Pulse.Main,Pulse.Nolib,Pulse.Class,Pulse.Lib,PulseCore --include "$d/pulse" --include "$d/pulse/_cache" --include "$w/out" "$f"; done`,
+        ].join("\n")],
+};
+return { palcsPin, palcsFStar, palcsSdkPin, sdkGlobalJson, dotnetSdkFolder, palcsLines, palcsCheckout, opamSwitch, palcsPaths, pins, dotnetInstall, opamPin, ocamlInstall, palcsInstall, palcsSmoke };
+})();
+
+// backends/pulse-csharp/dotnet.ts
+const module_backends_pulse_csharp_dotnet = (() => {
+const { commandProgram, notOnPath, spawnProgram } = module_program_launch;
+const { readDotnetSdks } = module_readers_dotnet_sdks;
+const { programOnPath } = module_backends_path_program;
+const { toolsHome } = module_backends_tools_home;
+const { dotnetSdkFolder, palcsSdkPin, sdkGlobalJson } = module_backends_pulse_csharp_setup;
+/** How to get the pinned SDK, for a refusal. */
+const sdkInstallHint = `install .NET SDK ${palcsSdkPin.version} exactly (pdd-setup does: https://dot.net/v1/dotnet-install.sh --version ${palcsSdkPin.version} --install-dir ${dotnetSdkFolder}, the folder pdd-kit takes it from), or put a dotnet that has it on PATH`;
+/** The folder pdd-setup installs the pinned SDK in (setup.ts's `dotnetSdkFolder`): its own in pdd-kit's tools folder. */
+const dotnetSdkHome = (env = process.env) => resolve(toolsHome(env), palcsSdkPin.tool, palcsSdkPin.version);
+/**
+ * What `program` runs with besides `env`: for the pinned folder's dotnet, DOTNET_ROOT on that folder and no telemetry or
+ * first-run setup, so no other installation's SDKs or workloads mix in; nothing for any other dotnet.
+ */
+function dotnetEnv(program, env = process.env) {
+    const home = dotnetSdkHome(env);
+    return dirname(program) === home ? { DOTNET_ROOT: home, DOTNET_CLI_TELEMETRY_OPTOUT: "1", DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1" } : {};
+}
+const run = (argv, cwd, env) => new Promise(done => {
+    const file = commandProgram(argv[0], cwd, env);
+    if (file === undefined)
+        return done({ code: null, stdout: "", stderr: notOnPath(argv[0]) });
+    const child = spawnProgram(file, argv.slice(1), { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", chunk => { stdout += String(chunk); });
+    child.stderr.on("data", chunk => { stderr += String(chunk); });
+    child.on("error", error => done({ code: null, stdout, stderr: `${stderr}${error.message}` }));
+    child.on("close", code => done({ code, stdout, stderr }));
+});
+/**
+ * The dotnet on PATH, from its absolute folders only, so a folder a command runs in can't put a dotnet of its own in its
+ * place. It runs the user's own project, which selects its own SDK by its global.json. Throws when there is none.
+ */
+function dotnetProgram(env = process.env) {
+    const program = programOnPath("dotnet", env);
+    if (program === undefined)
+        throw new Error(`dotnet isn't on PATH: ${sdkInstallHint}.`);
+    return program;
+}
+/**
+ * The tools folder's dotnet (`dotnetSdkHome`), when `dotnet --list-sdks` there, run with `dotnetEnv` and LC_ALL=C in
+ * `cwd`, exits 0 and lists the pinned SDK, with no line it can't read; else undefined.
+ */
+async function pinnedDotnet(env, cwd) {
+    const pinned = join(dotnetSdkHome(env), process.platform === "win32" ? "dotnet.exe" : "dotnet");
+    if (!existsSync(pinned))
+        return undefined;
+    const listed = await run([pinned, "--list-sdks"], cwd, { ...env, ...dotnetEnv(pinned, env), LC_ALL: "C" });
+    if (listed.code !== 0)
+        return undefined;
+    const sdks = readDotnetSdks(listed.stdout);
+    return !sdks.unread.length && sdks.records.includes(palcsSdkPin.version) ? pinned : undefined;
+}
+/**
+ * The tools folder's dotnet when it has the pinned SDK (see `pinnedDotnet`), asked in `cwd`, else undefined: the muxer
+ * pdd-kit runs its own framework-dependent programs, such as palcs, through, so they run on the .NET runtime that folder
+ * holds.
+ */
+const pinnedDotnetProgram = (cwd, env = process.env) => pinnedDotnet(env, cwd);
+const checked = new Map();
+/**
+ * The dotnet pdd-kit's own projects build with, checked to run exactly the pinned SDK in a project of pdd-kit's own: the
+ * pinned folder's (`dotnetSdkHome`) when `dotnet --list-sdks` there lists that SDK, else the dotnet on PATH (see
+ * `dotnetProgram`). In a folder holding only `sdkGlobalJson`, its `dotnet --version`, run with `dotnetEnv`, must print
+ * the pinned version. Every .NET project pdd-kit builds itself (palcs's, the trust account's TrustMarkers, the il tool's
+ * stock build) builds with this dotnet, `dotnetEnv` and that global.json. Throws, saying how to install the pinned SDK,
+ * otherwise. A dotnet checked once isn't checked again.
+ */
+function dotnetSdk(env = process.env) {
+    const pinned = join(dotnetSdkHome(env), process.platform === "win32" ? "dotnet.exe" : "dotnet");
+    const onPath = programOnPath("dotnet", env);
+    // What else picks the SDK a dotnet runs: a check under other values of these says nothing of this one.
+    const key = JSON.stringify([pinned, onPath ?? null, ...["DOTNET_ROOT", "DOTNET_ROOT_X64", "DOTNET_ROOT_ARM64", "DOTNET_ROOT_X86", "DOTNET_MULTILEVEL_LOOKUP"].map(name => env[name] ?? null)]);
+    const known = checked.get(key);
+    if (known !== undefined)
+        return known;
+    const check = (async () => {
+        const scratch = await mkdtemp(join(tmpdir(), "pdd-kit-dotnet-sdk-"));
+        try {
+            const program = await pinnedDotnet(env, scratch) ?? dotnetProgram(env);
+            await writeFile(join(scratch, "global.json"), sdkGlobalJson);
+            const version = await run([program, "--version"], scratch, { ...env, ...dotnetEnv(program, env) });
+            const reported = version.stdout.trim();
+            if (version.code === 0 && reported === palcsSdkPin.version)
+                return program;
+            const said = version.code === 0 ? `runs SDK ${reported || "(nothing)"}` : `can't run it: ${(version.stdout + version.stderr).trim().split("\n").slice(-2).join(" ")}`;
+            throw new Error(`pdd-kit's own .NET projects build with .NET SDK ${palcsSdkPin.version} exactly, and ${program}, under a global.json that pins it, ${said}: ${sdkInstallHint}.`);
+        }
+        finally {
+            await rm(scratch, { recursive: true, force: true });
+        }
+    })();
+    checked.set(key, check);
+    check.catch(() => checked.delete(key));
+    return check;
+}
+/** The SDK `dotnet --version` reports in `folder`, as the project there selects it by its own global.json; for the record. */
+async function projectSdk(program, folder, env = process.env) {
+    const version = await run([program, "--version"], folder, env);
+    return version.code === 0 && version.stdout.trim() ? version.stdout.trim() : `unknown (dotnet --version exited ${version.code ?? "without starting"})`;
+}
+return { sdkInstallHint, dotnetSdkHome, dotnetEnv, dotnetProgram, pinnedDotnetProgram, dotnetSdk, projectSdk };
+})();
+
+// backends/pulse-csharp/trust.ts
+const module_backends_pulse_csharp_trust = (() => {
+/**
+ * pulse-csharp's trust gate, which the prove command runs through `pdd-kit tool pulse-csharp trust` and CI through the
+ * committed trust gate, after palcs has translated the C# (with `--print-ir`, its output kept as `palcs.ir` beside the
+ * modules) and pal-csharp's F* has checked every module it wrote with `--report_assumes warn --message_format json`, each
+ * module's messages kept beside it as `<module file>.messages`. Every fact it decides on comes from the tools' own output:
+ * palcs's diagnostics, IR and modules, F*'s messages, and the C# compiler's own binding of the code, through the
+ * compilation palcs itself makes (`Pal.Compiler.Frontend.Loader.Create` in the pinned pal-csharp, read by a small program
+ * built against it, so an alias, a `global using`, a partial class, a Unicode escape or a string can't hide or fake an
+ * attribute). The C# is read only to find a `// TRUSTED: <why>` comment at a line that output points to. It fails on
+ *
+ * - palcs's `[Admit]` (PALCS0900) and `Pal.Assume` (PALCS0902) warnings, whatever comment they have, any error it
+ *   reports, and C# the compiler can't bind;
+ * - a module F* wasn't run on or reported an error for, and any escape F* reports, 335 or 296;
+ * - any line of the generated F* that `scanFStarSource` marks (`admit`, `assume`, `magic`, an option other than a solver
+ *   limit, a solver override), the raw Pulse an `[IncludePulse]` or `[PulseBody]` brings in included;
+ * - each of what pal-csharp's own source names as trust beyond those two (src/Pal.Annotations/Attributes.cs and
+ *   doc/soundness-campaign.md, "Trust that must not be hidden", at the pinned commit) without its own TRUSTED comment:
+ *   user-supplied Pulse (`[PulseBody]`, `[IncludePulse]`, `[IncludePulseFile]`, `[PulseType]`, and each
+ *   `Pal.InlinePulse` palcs's IR shows, in code or a contract's string), the specification bindings (`[SpecBinding]`,
+ *   `[SpecType]`, `[SpecOp]`, `[SpecCtor]`, `[SpecCase]`, `[RegionOp]`) and `[NonNull]`, which generates no null
+ *   obligation; and a TRUSTED comment that sits on none of them. `[Plain]`, `[Wrapping]` and `Pal.Unreachable` aren't
+ *   trust by that source: a plain class derives nothing (doc/translation.md R12.1), wrapping arithmetic is C#'s own
+ *   (R22.14), and an unreachable point is a proof obligation (R27.48);
+ * - C# the project's Release build compiles otherwise than palcs read it, as `dotnet msbuild` evaluates that build and
+ *   the C# compiler reads both (see `markersProgram`), and `[Wrapping]` where that build checks overflow, since it
+ *   throws where palcs takes the arithmetic to wrap;
+ * - a member pal-csharp must verify with no function in a module F* verified cleanly at the C# start palcs's provenance
+ *   (`source_range_info.json`) records for it: each method, constructor, operator, property or indexer with a body in
+ *   the files given, and each lambda palcs lifts, as the C# compiler reads them (`palcsObligations`), unless
+ *   pal-csharp's own rules exempt it, which the account prints. A module counts only when F* says it verified it, with
+ *   no error and no escape, so a member palcs silently skips, or one F* never verified, is unproved.
+ *
+ * It imports only Node's own modules and pdd-kit modules that do, since the committed trust gate carries it.
+ */
+const { pathFrom, repositoryPath, shownPath } = module_workflows_lib_repository_paths;
+const { escapeReport, scanFStarSource, tacticAdmit } = module_backends_fstar_kit_report;
+const { readFStarOutput } = module_readers_fstar;
+const { readSourceRanges } = module_readers_palcs_ranges;
+const { commandProgram, notOnPath, spawnProgram } = module_program_launch;
+const { TrustLedger } = module_trust_ledger;
+const { matchTrusted, readSourceText } = module_backends_trust_kit_sites;
+const { dotnetEnv, dotnetProgram, dotnetSdk, projectSdk } = module_backends_pulse_csharp_dotnet;
+const { sdkGlobalJson } = module_backends_pulse_csharp_setup;
+/** The attributes whose every use is trust pal-csharp takes, each of which needs its TRUSTED comment. */
+const trustedAttributes = ["PulseBody", "IncludePulse", "IncludePulseFile", "PulseType", "SpecBinding", "SpecType", "SpecOp", "SpecCtor", "SpecCase", "RegionOp", "NonNull"];
+/** The file palcs's `--print-ir` output is kept in, beside the modules it wrote. */
+const palcsIrFile = "palcs.ir";
+/** palcs's build folder in a pal-csharp checkout, which holds the compiler, its annotations and the Roslyn it binds with. */
+const palcsBin = (home) => join(home, "src", "Pal.Tool", "bin", "Debug", "net10.0");
+/**
+ * The program that reads, from the compilation palcs makes of the given files, every attribute the compiler binds to a
+ * type in PalLang, each error the compilation has, and each attribute it can't bind: one JSON line apiece with its file
+ * and line. Given the build's preprocessor symbols (PDD_KIT_BUILD_DEFINES, with PDD_KIT_BUILD_FILES, the files the build
+ * compiles, PDD_KIT_BUILD_LANGVERSION, PDD_KIT_BUILD_USINGS, its global usings, and PDD_KIT_BUILD_NAME, what to call it),
+ * it compiles the same files as the build does and prints a `drift` line for each member that isn't a [Spec] or a
+ * [Lemma] and reads otherwise there: other tokens, a name bound to another symbol or an expression of another type, or
+ * a call ghost in one (PalLang's, a [Spec], a [Lemma], or erased by [Conditional]) and not erased in the other, the C#
+ * compiler's own reading of both; a member ghost in one and not the other; a member only the build has; one only palcs's
+ * compilation has that isn't ghost or a trust marker; and an error the build has. A ghost member may be absent from the
+ * build: what would call it there binds to nothing or to another member, which the bindings compared find.
+ */
+const markersProgram = `using System.Text.Json;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Operations;
+
+var compilation = Pal.Compiler.Frontend.Loader.Create(args);
+void Print(string kind, Location location, string name, string? message = null)
+{
+    var span = location.GetLineSpan();
+    Console.WriteLine(JsonSerializer.Serialize(new { kind, file = span.Path, line = span.StartLinePosition.Line + 1, name, message }));
+}
+foreach (var error in compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error)) Print("error", error.Location, error.GetMessage());
+foreach (var tree in compilation.SyntaxTrees)
+{
+    var model = compilation.GetSemanticModel(tree);
+    foreach (var attribute in tree.GetRoot().DescendantNodes().OfType<AttributeSyntax>())
+    {
+        var info = model.GetSymbolInfo(attribute);
+        var type = (info.Symbol ?? info.CandidateSymbols.FirstOrDefault())?.ContainingType;
+        if (type is null) Print("unbound", attribute.GetLocation(), attribute.Name.ToString());
+        else if (type.ContainingNamespace?.ToDisplayString() == "PalLang") Print("attribute", attribute.GetLocation(), type.Name);
+    }
+}
+
+// The members pal-csharp must verify, each a \`member\` line at the token palcs's provenance records for it: each method,
+// constructor, operator, property or indexer with a body in the files given, and each lambda in one. A member pal-csharp's
+// own rules exempt carries why in its message: a ghost member, an override of a [Model], a specification binding, a
+// member of a specification type, of an exception class, a [Region] class's constructor, or, under
+// [assembly: TranslateAnnotatedOnly], an unannotated member; and a lambda passed to PalLang or to another assembly.
+bool PalAttribute(AttributeData a) => a.AttributeClass?.ContainingNamespace?.ToDisplayString() == "PalLang";
+bool PalNamed(ISymbol? s, params string[] names) => s is not null && s.GetAttributes().Any(a => PalAttribute(a) && names.Contains(a.AttributeClass!.Name));
+bool Annotated(ISymbol? s) => s is not null && s.GetAttributes().Any(PalAttribute);
+var annotatedOnly = compilation.Assembly.GetAttributes().Any(a => PalAttribute(a) && a.AttributeClass!.Name == "TranslateAnnotatedOnlyAttribute");
+bool SpecTypeDeclaration(INamedTypeSymbol? t) => t is not null && (PalNamed(t, "SpecTypeAttribute") || t.GetMembers().Any(m => PalNamed(m, "SpecOpAttribute", "SpecCtorAttribute", "RegionOpAttribute")));
+bool ModelChain(ISymbol? s) => s switch
+{
+    IPropertySymbol p => PalNamed(p, "ModelAttribute") || ModelChain(p.OverriddenProperty),
+    IMethodSymbol m => PalNamed(m, "ModelAttribute") || ModelChain(m.OverriddenMethod),
+    _ => false,
+};
+// The framework's System.Exception, from the assembly that declares System.Object, so a type the code declares with
+// the same name is never taken for it.
+var frameworkException = compilation.GetSpecialType(SpecialType.System_Object).ContainingAssembly.GetTypeByMetadataName("System.Exception");
+bool ExceptionClass(INamedTypeSymbol? t)
+{
+    for (var at = t; at is not null; at = at.BaseType) if (frameworkException is not null && SymbolEqualityComparer.Default.Equals(at, frameworkException)) return true;
+    return false;
+}
+// Whether converting a value to the target type runs no code: an identity conversion, or an implicit numeric, constant,
+// null or default literal, enumeration, reference, boxing or nullable one, never to a tuple; not a user-defined one,
+// one bound at run time (dynamic), or any other kind, which may call code (a tuple's elements, an interpolated string
+// handler, a span, a collection or a target-typed new).
+bool PlainConversion(ExpressionSyntax value, ITypeSymbol? target, SemanticModel model)
+{
+    if (target is null) return false;
+    var conversion = model.ClassifyConversion(value, target);
+    if (!conversion.Exists || conversion.IsUserDefined || conversion.IsDynamic) return false;
+    return conversion.IsIdentity || conversion.IsImplicit && (conversion.IsNumeric || conversion.IsConstantExpression || conversion.IsNullLiteral
+        || conversion.IsDefaultLiteral || conversion.IsEnumeration || conversion.IsReference || conversion.IsBoxing
+        || conversion.IsNullable && target is INamedTypeSymbol { TypeArguments: [{ IsTupleType: false }] });
+}
+// Whether a constructor of the type only stores parameters and constants in the new object's own instance fields and
+// auto-properties, as pal-csharp models it, the record it builds: each store's destination an instance field or an
+// auto-property the type declares, through no setter code and no user-defined conversion; and the constructor it chains
+// to, written or not, one that does the same, or System.Object's or System.Exception's own, given only parameters and
+// constants.
+bool ChainsToStores(IMethodSymbol target, int depth) => target.ContainingType.SpecialType == SpecialType.System_Object
+    || frameworkException is not null && SymbolEqualityComparer.Default.Equals(target.ContainingType, frameworkException)
+    || target.DeclaringSyntaxReferences.Length > 0 && target.DeclaringSyntaxReferences.All(r => r.GetSyntax() is ConstructorDeclarationSyntax next && OnlyStores(next, compilation.GetSemanticModel(next.SyntaxTree), target.ContainingType, depth + 1));
+bool OnlyStores(ConstructorDeclarationSyntax c, SemanticModel model, INamedTypeSymbol type, int depth = 0)
+{
+    bool Plain(ExpressionSyntax x) => model.GetConstantValue(x).HasValue || model.GetSymbolInfo(x).Symbol is IParameterSymbol;
+    bool Own(ISymbol? destination) => destination switch
+    {
+        IFieldSymbol { IsStatic: false } field => SymbolEqualityComparer.Default.Equals(field.ContainingType, type),
+        IPropertySymbol { IsStatic: false } property => SymbolEqualityComparer.Default.Equals(property.ContainingType, type)
+            && type.GetMembers().OfType<IFieldSymbol>().Any(f => SymbolEqualityComparer.Default.Equals(f.AssociatedSymbol, property)),
+        _ => false,
+    };
+    bool Store(ExpressionSyntax x) => x is AssignmentExpressionSyntax a && a.IsKind(SyntaxKind.SimpleAssignmentExpression)
+        && (a.Left is IdentifierNameSyntax || a.Left is MemberAccessExpressionSyntax { Expression: ThisExpressionSyntax })
+        && model.GetSymbolInfo(a.Left).Symbol is { } destination && Own(destination) && Plain(a.Right)
+        && PlainConversion(a.Right, model.GetTypeInfo(a.Left).Type, model);
+    if (depth > 8) return false;
+    if (c.Initializer is { } chained)
+    {
+        if (model.GetSymbolInfo(chained).Symbol is not IMethodSymbol target || !ChainsToStores(target, depth)) return false;
+        if (!chained.ArgumentList.Arguments.All(argument => Plain(argument.Expression) && PlainConversion(argument.Expression, model.GetTypeInfo(argument.Expression).ConvertedType, model))) return false;
+    }
+    // Without an initializer, a class's constructor still calls its base type's, the one the compiler binds, given only
+    // the constant defaults of its optional parameters; a struct's calls none.
+    else if ((model.GetOperation(c) as IConstructorBodyOperation)?.Initializer is { } implicitCall)
+    {
+        if (implicitCall is not IExpressionStatementOperation { Operation: IInvocationOperation call } || !ChainsToStores(call.TargetMethod, depth)
+            || !call.Arguments.All(argument => argument.ArgumentKind == ArgumentKind.DefaultValue && argument.Value.ConstantValue.HasValue)) return false;
+    }
+    else if (!type.IsValueType) return false;
+    if (c.ExpressionBody is { } arrow) return Store(arrow.Expression);
+    return c.Body is null || c.Body.Statements.All(statement => statement is ExpressionStatementSyntax { Expression: var x } && Store(x));
+}
+// Whether an initializer runs no code of its own: a constant, a default, or an empty array (new T[0], Array.Empty<T>(),
+// which pal-csharp reads as a fresh empty array, R22.8), with any ! or parentheses around it.
+bool NoCode(ExpressionSyntax value, SemanticModel model, ITypeSymbol? target)
+{
+    if (!PlainConversion(value, target, model)) return false;
+    while (value is PostfixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.SuppressNullableWarningExpression } or ParenthesizedExpressionSyntax)
+        value = value is PostfixUnaryExpressionSyntax suppressed ? suppressed.Operand : ((ParenthesizedExpressionSyntax)value).Expression;
+    if (model.GetConstantValue(value).HasValue || value.IsKind(SyntaxKind.DefaultLiteralExpression) || value is DefaultExpressionSyntax) return true;
+    if (value is ArrayCreationExpressionSyntax { Initializer: null } array && array.Type.RankSpecifiers.Count == 1 && array.Type.RankSpecifiers[0].Sizes is [var size] && model.GetConstantValue(size) is { HasValue: true, Value: 0 }) return true;
+    return value is InvocationExpressionSyntax { ArgumentList.Arguments.Count: 0 } call && model.GetSymbolInfo(call).Symbol is IMethodSymbol { Name: "Empty", ContainingType: var type } && type.ToDisplayString() == "System.Array";
+}
+// Whether a field's or a property's initializer is code the account asks about: not a specification's, and under
+// [assembly: TranslateAnnotatedOnly] only in a type pal-csharp's annotations reach.
+bool InitializerAsked(ISymbol member)
+{
+    if (PalNamed(member, "SpecAttribute", "ModelAttribute") || member.ContainingType is not { } owner || SpecTypeDeclaration(owner) || PalNamed(owner, "SpecAttribute")) return false;
+    return !annotatedOnly || owner.GetAttributes().Any(PalAttribute) || owner.GetMembers().Any(m => Annotated(m) || m is IPropertySymbol p && (Annotated(p.GetMethod) || Annotated(p.SetMethod)));
+}
+string? Exempt(ISymbol symbol)
+{
+    if (PalNamed(symbol, "SpecAttribute", "LemmaAttribute", "ModelAttribute")) return "ghost: a [Spec], [Lemma] or [Model]";
+    if (ModelChain(symbol)) return "an override of a [Model], a specification (R9.6)";
+    if (PalNamed(symbol, "SpecOpAttribute", "SpecCtorAttribute", "SpecCaseAttribute", "SpecBindingAttribute")) return "a specification binding, its F* meaning trusted as written";
+    if (SpecTypeDeclaration(symbol.ContainingType)) return "a member of a specification type (R11.1a)";
+    // An exception class's, or a [Region] class's, constructor that only stores its parameters and constants in the
+    // object's own fields: pal-csharp models it as the record it builds and never compiles its body. Any other code in
+    // such a class is asked for, and unproved when palcs passes it over.
+    if (symbol is IMethodSymbol { MethodKind: MethodKind.Constructor } ctor && (ExceptionClass(symbol.ContainingType) || PalNamed(symbol.ContainingType, "RegionAttribute"))
+        && ctor.DeclaringSyntaxReferences.All(r => r.GetSyntax() is ConstructorDeclarationSyntax c && OnlyStores(c, compilation.GetSemanticModel(c.SyntaxTree), ctor.ContainingType)))
+        return ExceptionClass(symbol.ContainingType) ? "an exception class's constructor that only stores its parameters, in palcs's Exceptions module (R19.1)" : "a [Region] class's constructor that only stores its parameters (R27.16)";
+    // A property's or an indexer's contract may sit on the property or on an accessor (R22.13).
+    var annotated = Annotated(symbol) || symbol is IMethodSymbol { AssociatedSymbol: { } owner } && Annotated(owner)
+        || symbol is IPropertySymbol p && (Annotated(p.GetMethod) || Annotated(p.SetMethod));
+    if (annotatedOnly && !annotated) return "unannotated, outside [assembly: TranslateAnnotatedOnly]'s scope (R20.1, R22.3)";
+    return null;
+}
+void PrintMember(SyntaxToken token, string name, string role, string? exempt, string kind = "member", ISymbol? function = null)
+{
+    var span = token.GetLocation().GetLineSpan();
+    // The function palcs names for it (Pal.Compiler's Naming.Of, R2.1), so a setter's evidence is told from a getter's by its name.
+    var named = function is null ? null : Pal.Compiler.Frontend.Naming.Of(function);
+    Console.WriteLine(JsonSerializer.Serialize(new { kind, file = span.Path, line = span.StartLinePosition.Line + 1, character = span.StartLinePosition.Character, name, role, message = exempt, function = named }));
+}
+bool HasBody(SyntaxNode? body) => body is not null;
+var given = new HashSet<string>(args.Select(Path.GetFullPath));
+foreach (var tree in compilation.SyntaxTrees.Where(t => given.Contains(Path.GetFullPath(t.FilePath))))
+{
+    var model = compilation.GetSemanticModel(tree);
+    // The lambdas palcs lifts into functions of their own in a member it verifies: each passed, with each lambda around
+    // it, to a method the compilation declares. One passed to PalLang (Pal.Forall) is specification, and one passed to
+    // a method from another assembly (LINQ) is read through that method's image, so neither is a function of its own.
+    void Lambdas(SyntaxNode member, ISymbol symbol)
+    {
+        foreach (var lambda in member.DescendantNodes().OfType<AnonymousFunctionExpressionSyntax>())
+        {
+            var lifted = true;
+            for (SyntaxNode? at = lambda; at is not null && at != member; at = at.Parent)
+            {
+                if (at is not AnonymousFunctionExpressionSyntax || at.Parent is not ArgumentSyntax { Parent.Parent: InvocationExpressionSyntax call }) continue;
+                var target = model.GetSymbolInfo(call).Symbol as IMethodSymbol;
+                if (target is null || target.ContainingNamespace?.ToDisplayString() == "PalLang" || target.OriginalDefinition.DeclaringSyntaxReferences.IsEmpty) lifted = false;
+            }
+            PrintMember(lambda.GetFirstToken(), $"a lambda in {symbol.ToDisplayString()}", "", lifted ? null : "passed to PalLang or to a method another assembly declares, so no function of its own");
+        }
+    }
+    foreach (var node in tree.GetRoot().DescendantNodes())
+    {
+        switch (node)
+        {
+            // A method or a constructor, at its name as palcs's provenance records it; an operator, a conversion and any
+            // other method declaration at its first token, as palcs takes it (Pal.Compiler's Candidate.Identifier).
+            case BaseMethodDeclarationSyntax method when method.Body is not null || method.ExpressionBody is not null:
+            {
+                if (model.GetDeclaredSymbol(method) is not IMethodSymbol symbol) continue;
+                if (method is DestructorDeclarationSyntax) { PrintMember(method.GetFirstToken(), symbol.ToDisplayString(), "", "a destructor, a member shape the trust account doesn't classify", "unclassified"); continue; }
+                var token = method switch { MethodDeclarationSyntax m => m.Identifier, ConstructorDeclarationSyntax c => c.Identifier, _ => method.GetFirstToken() };
+                var exempt = Exempt(symbol);
+                PrintMember(token, symbol.ToDisplayString(), "", exempt);
+                if (exempt is null) Lambdas(method, symbol);
+                continue;
+            }
+            // A property or an indexer: each accessor with a body is a function of its own (R9.20, R22.13), all at the
+            // property's name or the indexer's this, a setter apart from the getter by its role.
+            case BasePropertyDeclarationSyntax property when property is PropertyDeclarationSyntax or IndexerDeclarationSyntax:
+            {
+                if (model.GetDeclaredSymbol(property) is not IPropertySymbol symbol) continue;
+                var token = property is PropertyDeclarationSyntax named ? named.Identifier : ((IndexerDeclarationSyntax)property).ThisKeyword;
+                if (property is PropertyDeclarationSyntax { Initializer.Value: var value } && !NoCode(value, model, symbol.Type) && InitializerAsked(symbol))
+                    PrintMember(token, symbol.ToDisplayString(), "", "a property initializer that runs code, which the trust account doesn't classify", "unclassified");
+                var arrow = property is PropertyDeclarationSyntax p ? p.ExpressionBody : ((IndexerDeclarationSyntax)property).ExpressionBody;
+                if (arrow is not null)
+                {
+                    var exempt = Exempt(symbol);
+                    PrintMember(token, symbol.ToDisplayString(), "get", exempt);
+                    if (exempt is null) Lambdas(property, symbol);
+                    continue;
+                }
+                foreach (var accessor in property.AccessorList is null ? Enumerable.Empty<AccessorDeclarationSyntax>() : property.AccessorList.Accessors)
+                {
+                    if (accessor.Body is null && accessor.ExpressionBody is null) continue;
+                    var role = accessor.Keyword.ValueText;
+                    if (role is not ("get" or "set" or "init")) { PrintMember(accessor.Keyword, $"{symbol.ToDisplayString()}.{role}", role, "an accessor the trust account doesn't classify", "unclassified"); continue; }
+                    var exempt = Exempt(symbol) ?? (model.GetDeclaredSymbol(accessor) is { } method ? Exempt(method) : null);
+                    PrintMember(token, $"{symbol.ToDisplayString()}.{role}", role == "get" ? "get" : "set", exempt, "member", model.GetDeclaredSymbol(accessor));
+                    if (exempt is null) Lambdas(accessor, symbol);
+                }
+                continue;
+            }
+            // A field's or an auto-property's initializer that runs code when the object, or the type, is made; palcs passes
+            // such code over.
+            case VariableDeclaratorSyntax { Initializer.Value: var value, Parent.Parent: FieldDeclarationSyntax or EventFieldDeclarationSyntax } variable
+                when !NoCode(value, model, (model.GetDeclaredSymbol(variable) as IFieldSymbol)?.Type ?? (model.GetDeclaredSymbol(variable) as IEventSymbol)?.Type):
+            {
+                var field = model.GetDeclaredSymbol(variable);
+                if (field is null || !InitializerAsked(field)) continue;
+                PrintMember(variable.Identifier, field.ToDisplayString(), "", $"{(field is IEventSymbol ? "an event's" : "a field")} initializer that runs code, which the trust account doesn't classify", "unclassified");
+                continue;
+            }
+            // Executable code in a shape the account doesn't classify: never passed over, never exempt.
+            case EventDeclarationSyntax e when e.AccessorList?.Accessors.Any(a => a.Body is not null || a.ExpressionBody is not null) == true:
+                PrintMember(e.Identifier, model.GetDeclaredSymbol(e)?.ToDisplayString() ?? e.Identifier.ValueText, "", "an event with accessors, a member shape the trust account doesn't classify", "unclassified");
+                continue;
+            case LocalFunctionStatementSyntax local when local.Body is not null || local.ExpressionBody is not null:
+                PrintMember(local.Identifier, local.Identifier.ValueText, "", "a local function, a member shape the trust account doesn't classify", "unclassified");
+                continue;
+            case GlobalStatementSyntax global:
+                PrintMember(global.GetFirstToken(), "a top-level statement", "", "a top-level statement, which the trust account doesn't classify", "unclassified");
+                continue;
+            case TypeDeclarationSyntax type when type.ParameterList is not null:
+                // A primary constructor has no body of its own: its parameters are captured, or for a record are its
+                // properties, which the compiler writes. Arguments it passes to a base constructor are code it runs.
+                if (type.BaseList?.Types.OfType<PrimaryConstructorBaseTypeSyntax>().Any(b => b.ArgumentList.Arguments.Count > 0) == true)
+                    PrintMember(type.Identifier, model.GetDeclaredSymbol(type)?.ToDisplayString() ?? type.Identifier.ValueText, "", "a primary constructor's arguments to its base, which the trust account doesn't classify", "unclassified");
+                continue;
+        }
+    }
+}
+
+var defines = Environment.GetEnvironmentVariable("PDD_KIT_BUILD_DEFINES");
+if (defines is null) return;
+var buildName = Environment.GetEnvironmentVariable("PDD_KIT_BUILD_NAME") ?? "the build";
+string[] trustMarkers = [${trustedAttributes.map(name => `"${name}Attribute"`).join(", ")}];
+var compiled = new HashSet<string>((Environment.GetEnvironmentVariable("PDD_KIT_BUILD_FILES") ?? "").Split('\\n', StringSplitOptions.RemoveEmptyEntries).Select(Path.GetFullPath));
+var options = ((CSharpParseOptions)compilation.SyntaxTrees.First().Options).WithPreprocessorSymbols(defines.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+var langVersion = Environment.GetEnvironmentVariable("PDD_KIT_BUILD_LANGVERSION");
+if (!string.IsNullOrEmpty(langVersion) && LanguageVersionFacts.TryParse(langVersion, out var version)) options = options.WithLanguageVersion(version);
+var pairs = compilation.SyntaxTrees.Select(tree => (Pal: tree, Build: compiled.Contains(Path.GetFullPath(tree.FilePath)) ? CSharpSyntaxTree.ParseText(tree.GetText(), options, tree.FilePath) : null)).ToList();
+var build = compilation.RemoveAllSyntaxTrees().AddSyntaxTrees(pairs.Where(pair => pair.Build is not null).Select(pair => pair.Build!));
+var usings = Environment.GetEnvironmentVariable("PDD_KIT_BUILD_USINGS") ?? "";
+if (usings.Trim().Length > 0) build = build.AddSyntaxTrees(CSharpSyntaxTree.ParseText(usings, options, "PddKitGlobalUsings.g.cs"));
+foreach (var error in build.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error)) Print("drift", error.Location, "", $"{buildName} doesn't compile it as palcs's compilation does: {error.GetMessage()}");
+
+bool HasPalAttribute(ISymbol? symbol, params string[] names) => symbol is not null && symbol.GetAttributes().Any(a => a.AttributeClass?.ContainingNamespace?.ToDisplayString() == "PalLang" && names.Contains(a.AttributeClass.Name));
+bool Ghost(ISymbol? symbol) => HasPalAttribute(symbol, "SpecAttribute", "LemmaAttribute");
+var releaseSymbols = new HashSet<string>(options.PreprocessorSymbolNames);
+List<string> Conditions(ISymbol? symbol) => symbol is IMethodSymbol method
+    ? (method.ReducedFrom ?? method).OriginalDefinition.GetAttributes().Where(a => a.AttributeClass?.ToDisplayString() == "System.Diagnostics.ConditionalAttribute").Select(a => a.ConstructorArguments.FirstOrDefault().Value as string).OfType<string>().ToList()
+    : [];
+// Ghost: a [Spec] or a [Lemma], or a method whose every [Conditional] symbol the Release build leaves undefined, so it
+// never runs there; the same rule on both sides, read against the Release build's symbols.
+bool GhostMember(ISymbol? symbol, SyntaxTree? release)
+{
+    if (Ghost(symbol)) return true;
+    var conditions = Conditions(symbol);
+    return conditions.Count > 0 && conditions.All(c => release is null ? !releaseSymbols.Contains(c) : !Defined(release, c));
+}
+string Why(ISymbol? symbol) => symbol is null ? "absent"
+    : HasPalAttribute(symbol, "LemmaAttribute") ? "a [Lemma]" : HasPalAttribute(symbol, "SpecAttribute") ? "a [Spec]"
+    : Conditions(symbol).Count > 0 ? $"{string.Join(", ", Conditions(symbol).Select(c => $"[Conditional(\\"{c}\\")]"))}"
+    : "ordinary code";
+string Named(MemberDeclarationSyntax node, ISymbol? symbol) => symbol?.ToDisplayString() ?? node.Kind().ToString();
+string Id(ISymbol? symbol) => symbol is null ? "" : $"{symbol.Kind}:{symbol.GetDocumentationCommentId() ?? symbol.ToDisplayString()}";
+string Shown(ISymbol? symbol) => symbol is null ? "nothing" : symbol.ToDisplayString();
+bool Header(SyntaxNode node, SyntaxNode root) => node == root || node is not MemberDeclarationSyntax;
+List<SyntaxToken> Tokens(MemberDeclarationSyntax node) => (node is BaseTypeDeclarationSyntax ? node.DescendantTokens(child => Header(child, node)) : node.DescendantTokens()).ToList();
+List<SyntaxNode> Nodes(MemberDeclarationSyntax node) => (node is BaseTypeDeclarationSyntax ? node.DescendantNodes(child => Header(child, node)).Where(child => child is not MemberDeclarationSyntax) : node.DescendantNodes()).ToList();
+bool Defined(SyntaxTree tree, string name)
+{
+    var symbols = new HashSet<string>(tree.Options.PreprocessorSymbolNames);
+    foreach (var directive in tree.GetRoot().DescendantNodes(descendIntoTrivia: true).OfType<DirectiveTriviaSyntax>().Where(d => d.IsActive))
+    {
+        if (directive is DefineDirectiveTriviaSyntax define) symbols.Add(define.Name.ValueText);
+        else if (directive is UndefDirectiveTriviaSyntax undefine) symbols.Remove(undefine.Name.ValueText);
+    }
+    return symbols.Contains(name);
+}
+Dictionary<string, (MemberDeclarationSyntax Node, ISymbol? Symbol)> Members(SyntaxTree tree, SemanticModel model)
+{
+    var members = new Dictionary<string, (MemberDeclarationSyntax, ISymbol?)>();
+    var seen = new Dictionary<string, int>();
+    foreach (var node in tree.GetRoot().DescendantNodes().OfType<MemberDeclarationSyntax>())
+    {
+        if (node is BaseNamespaceDeclarationSyntax) continue;
+        var symbol = node is BaseFieldDeclarationSyntax field ? field.Declaration.Variables.Select(v => model.GetDeclaredSymbol(v)).FirstOrDefault() : model.GetDeclaredSymbol(node);
+        var id = symbol?.GetDocumentationCommentId() ?? node.Kind().ToString();
+        var count = seen.GetValueOrDefault(id);
+        seen[id] = count + 1;
+        members[$"{id}#{count}"] = (node, symbol);
+    }
+    return members;
+}
+string Text(IEnumerable<SyntaxToken> tokens)
+{
+    var texts = tokens.Select(t => t.Text).ToList();
+    return texts.Count == 0 ? "nothing" : texts.Count > 16 ? string.Join(" ", texts.Take(16)) + " …" : string.Join(" ", texts);
+}
+void Differs(List<SyntaxToken> pal, List<SyntaxToken> built, string name)
+{
+    var prefix = 0;
+    while (prefix < pal.Count && prefix < built.Count && pal[prefix].Text == built[prefix].Text) prefix++;
+    var suffix = 0;
+    while (suffix < pal.Count - prefix && suffix < built.Count - prefix && pal[pal.Count - 1 - suffix].Text == built[built.Count - 1 - suffix].Text) suffix++;
+    while (prefix > 0 && pal[prefix - 1].Text is not (";" or "{" or "}")) prefix--;
+    int End(List<SyntaxToken> list)
+    {
+        var last = list.Count - suffix;
+        while (last < list.Count && last > prefix && list[last - 1].Text is not (";" or "}")) last++;
+        return last;
+    }
+    var palPart = pal.Skip(prefix).Take(End(pal) - prefix).ToList();
+    var builtPart = built.Skip(prefix).Take(End(built) - prefix).ToList();
+    var at = palPart.Count > 0 ? palPart[0] : prefix > 0 ? pal[prefix - 1] : pal.FirstOrDefault();
+    Print("drift", at.GetLocation(), name, $"palcs reads \`{Text(palPart)}\` where {buildName} compiles \`{Text(builtPart)}\`");
+}
+void Bound(MemberDeclarationSyntax pal, SemanticModel palModel, MemberDeclarationSyntax built, SemanticModel buildModel, string name)
+{
+    var palNodes = Nodes(pal);
+    var builtNodes = Nodes(built);
+    for (var index = 0; index < palNodes.Count && index < builtNodes.Count; index++)
+    {
+        var (p, b) = (palNodes[index], builtNodes[index]);
+        if (p.RawKind != b.RawKind) { Print("drift", p.GetLocation(), name, $"\`{p}\` parses as a {p.Kind()} in palcs's compilation and as a {b.Kind()} in {buildName}"); return; }
+        var (ps, bs) = (palModel.GetSymbolInfo(p).Symbol, buildModel.GetSymbolInfo(b).Symbol);
+        if (Id(ps) != Id(bs)) { Print("drift", p.GetLocation(), name, $"\`{p}\` is {Shown(ps)} in palcs's compilation and {Shown(bs)} in {buildName}"); return; }
+        if (p is ExpressionSyntax)
+        {
+            var (pt, bt) = (palModel.GetTypeInfo(p), buildModel.GetTypeInfo(b));
+            if (Id(pt.Type) != Id(bt.Type) || Id(pt.ConvertedType) != Id(bt.ConvertedType)) { Print("drift", p.GetLocation(), name, $"\`{p}\` is a {Shown(pt.ConvertedType)} in palcs's compilation and a {Shown(bt.ConvertedType)} in {buildName}"); return; }
+        }
+        if (p is InvocationExpressionSyntax && ps is IMethodSymbol method)
+        {
+            // A call is ghost in palcs's reading when its target is PalLang's, a [Spec], a [Lemma], or erased there by
+            // [Conditional]; the Release build must erase it too, by [Conditional] on a symbol it leaves undefined (a
+            // target it doesn't have counts as erased), and must not erase a call palcs reads as running.
+            var target = (method.ReducedFrom ?? method).OriginalDefinition;
+            var conditions = Conditions(target);
+            var ghost = target.ContainingNamespace?.ToDisplayString() == "PalLang" || Ghost(target) || (conditions.Count > 0 && !conditions.Any(c => Defined(p.SyntaxTree, c)));
+            var released = Conditions(bs);
+            var erased = bs is null || (released.Count > 0 && !released.Any(c => Defined(b.SyntaxTree, c)));
+            var shown = target.ContainingNamespace?.ToDisplayString() == "PalLang" ? "PalLang's" : Why(target);
+            if (ghost && !erased) Print("drift", p.GetLocation(), name, $"the call to {target.ToDisplayString()}, {shown}, runs in {buildName} and not in palcs's compilation");
+            else if (!ghost && erased) Print("drift", p.GetLocation(), name, $"the call to {target.ToDisplayString()}, {shown}, runs in palcs's compilation and not in {buildName}");
+        }
+    }
+}
+foreach (var (palTree, buildTree) in pairs)
+{
+    var palModel = compilation.GetSemanticModel(palTree);
+    var palMembers = Members(palTree, palModel);
+    var buildModel = buildTree is null ? null : build.GetSemanticModel(buildTree);
+    var buildMembers = buildTree is null ? [] : Members(buildTree, buildModel!);
+    foreach (var (key, (node, symbol)) in buildMembers)
+    {
+        if (!palMembers.TryGetValue(key, out var pal)) { Print("drift", node.GetLocation(), Named(node, symbol), $"{buildName} compiles it, and palcs's compilation has no such member"); continue; }
+        // A member ghost in one and not the other runs where the proof took it for ghost, or the reverse.
+        var (palGhost, builtGhost) = (GhostMember(pal.Symbol, buildTree), GhostMember(symbol, buildTree));
+        if (palGhost != builtGhost) { Print("drift", node.GetLocation(), Named(pal.Node, pal.Symbol), $"it is {Why(pal.Symbol)} in palcs's compilation and {(builtGhost ? Why(symbol) : "ordinary code")} in {buildName}"); continue; }
+        if (palGhost) continue;
+        var (palTokens, builtTokens) = (Tokens(pal.Node), Tokens(node));
+        if (!palTokens.Select(t => t.Text).SequenceEqual(builtTokens.Select(t => t.Text))) Differs(palTokens, builtTokens, Named(pal.Node, pal.Symbol));
+        else Bound(pal.Node, palModel, node, buildModel!, Named(pal.Node, pal.Symbol));
+    }
+    foreach (var (key, (node, symbol)) in palMembers)
+    {
+        // A ghost member may be absent from the build: what would run it there names nothing, or names another member,
+        // which the bindings compared above find.
+        if (buildMembers.ContainsKey(key) || node is BaseTypeDeclarationSyntax || GhostMember(symbol, buildTree) || HasPalAttribute(symbol, trustMarkers)) continue;
+        Print("drift", node.GetLocation(), Named(node, symbol), buildTree is null ? $"palcs's compilation has it, and {buildName} doesn't compile its file" : $"palcs's compilation has it, and {buildName} has no such member");
+    }
+}
+`;
+const escapeXml = (text) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("\"", "&quot;");
+const runIn = (argv, cwd, env = {}) => new Promise(done => {
+    const childEnvironment = { ...process.env, ...env };
+    const file = commandProgram(argv[0], cwd, childEnvironment);
+    if (file === undefined)
+        return done({ code: null, stdout: "", stderr: notOnPath(argv[0]) });
+    const child = spawnProgram(file, argv.slice(1), { cwd, env: childEnvironment, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", chunk => { stdout += String(chunk); });
+    child.stderr.on("data", chunk => { stderr += String(chunk); });
+    child.on("error", error => done({ code: null, stdout, stderr: `${stderr}${error.message}` }));
+    child.on("close", code => done({ code, stdout, stderr }));
+});
+/** The project that compiles `file`: the one .csproj in the nearest folder above it that has one, up to `root`; or why there is none. */
+async function projectOf(file, root) {
+    for (let dir = dirname(file);; dir = dirname(dir)) {
+        const projects = (await readdir(dir).catch(() => [])).filter(name => name.endsWith(".csproj"));
+        if (projects.length === 1)
+            return join(dir, projects[0]);
+        if (projects.length > 1)
+            throw new Error(`${dir} holds ${projects.length} projects, so which one compiles ${file} can't be told`);
+        if (dir === root || dirname(dir) === dir)
+            throw new Error(`no project above ${file} compiles it`);
+    }
+}
+/**
+ * The Release build of `project`, else of the project above the first of `files`, as `dotnet msbuild` evaluates it
+ * (running the SDK's AddImplicitDefineConstants target for its implicit symbols), with the SDK the project's own
+ * global.json selects, the one its real build uses; or why it can't be read. A build that compiles no file can't be read.
+ */
+async function releaseBuild(files, root, project) {
+    let csproj;
+    let dotnet;
+    try {
+        csproj = project === undefined ? await projectOf(resolve(root, files[0]), resolve(root)) : resolve(root, project);
+        dotnet = dotnetProgram();
+    }
+    catch (error) {
+        return error instanceof Error ? error.message : String(error);
+    }
+    const sdk = await projectSdk(dotnet, dirname(csproj));
+    const evaluated = await runIn([dotnet, "msbuild", csproj, "-t:AddImplicitDefineConstants", "-getProperty:DefineConstants", "-getProperty:CheckForOverflowUnderflow", "-getProperty:LangVersion", "-getItem:Compile", "-getItem:Using", "-p:Configuration=Release", "-nologo"], dirname(csproj));
+    if (evaluated.code !== 0)
+        return `dotnet msbuild can't evaluate the Release build of ${csproj}: ${(evaluated.stdout + evaluated.stderr).trim().split("\n").slice(-3).join(" ")}`;
+    try {
+        const value = JSON.parse(evaluated.stdout);
+        const usings = (value.Items?.Using ?? []).map(item => `global using ${item.Static === "true" ? "static " : ""}${item.Alias ? `${item.Alias} = ` : ""}global::${item.Identity};`);
+        const compiled = (value.Items?.Compile ?? []).map(item => item.FullPath ?? resolve(dirname(csproj), item.Identity ?? "")).filter(file => !file.split(sep).some(part => part === "obj" || part === "bin"));
+        if (!compiled.length)
+            return `dotnet msbuild evaluates the Release build of ${csproj} with no Compile item outside obj and bin (.NET SDK ${sdk})`;
+        return {
+            project: csproj,
+            name: `the Release build of ${relative(resolve(root), csproj).split(sep).join("/")}`,
+            defines: value.Properties?.DefineConstants ?? "",
+            langVersion: value.Properties?.LangVersion ?? "",
+            checksOverflow: (value.Properties?.CheckForOverflowUnderflow ?? "").toLowerCase() === "true",
+            files: compiled,
+            usings: usings.join("\n"),
+            sdk,
+        };
+    }
+    catch (error) {
+        return `dotnet msbuild printed no Release build of ${csproj}: ${error instanceof Error ? error.message : String(error)}`;
+    }
+}
+/**
+ * The PalLang attributes of `files` as the compiler binds them in palcs's own compilation, and with `build`, how each
+ * member drifts from what that build compiles, by the program built once per pal-csharp checkout and program into that
+ * checkout's obj folder, which its git ignores; or why they can't be read. The program runs the checkout's own compiler
+ * anyway, so keeping it there trusts nothing beyond the checkout, unlike the temporary folder, where other users can
+ * write. Since the checkout can sit inside the user's repository, the build reads none of that repository's .NET
+ * settings: its own global.json pins the .NET SDK pdd-kit pins, with no roll-forward, and no Directory.Build,
+ * Directory.Packages, .editorconfig or .globalconfig file or MSBuild response file above its folder is read. NuGet's
+ * configuration still applies, though the program has no package to restore. The folder is named by everything the
+ * build is made from, so a program built otherwise is never run.
+ */
+async function boundMarkers(home, files, cwd, build) {
+    const bin = palcsBin(home);
+    const csproj = [
+        "<Project Sdk=\"Microsoft.NET.Sdk\">",
+        "  <PropertyGroup>",
+        "    <TargetFramework>net10.0</TargetFramework>",
+        "    <OutputType>Exe</OutputType>",
+        "    <AssemblyName>TrustMarkers</AssemblyName>",
+        "    <Nullable>enable</Nullable>",
+        "    <ImplicitUsings>enable</ImplicitUsings>",
+        "    <ImportDirectoryBuildProps>false</ImportDirectoryBuildProps>",
+        "    <ImportDirectoryBuildTargets>false</ImportDirectoryBuildTargets>",
+        "  </PropertyGroup>",
+        "  <ItemGroup>",
+        ...["Pal.Compiler", "Pal.Annotations", "Microsoft.CodeAnalysis", "Microsoft.CodeAnalysis.CSharp"].map(name => `    <Reference Include="${name}"><HintPath>${escapeXml(join(bin, `${name}.dll`))}</HintPath></Reference>`),
+        "  </ItemGroup>",
+        "</Project>",
+        "",
+    ].join("\n");
+    const globalJson = sdkGlobalJson;
+    const options = ["-c", "Release", "-nologo", "-noAutoResponse",
+        ...["ImportDirectoryBuildProps", "ImportDirectoryBuildTargets", "ImportDirectoryPackagesProps", "DiscoverEditorConfigFiles", "DiscoverGlobalAnalyzerConfigFiles"].map(name => `-p:${name}=false`)];
+    const recipe = createHash("sha256").update([markersProgram, csproj, globalJson, ...options].join("\n")).digest("hex").slice(0, 16);
+    const project = join(home, "obj", `pdd-kit-trust-markers-${recipe}`);
+    const program = join(project, "bin", "TrustMarkers.dll");
+    let dotnet;
+    try {
+        dotnet = await dotnetSdk();
+    }
+    catch (error) {
+        return error instanceof Error ? error.message : String(error);
+    }
+    if (!existsSync(program)) {
+        await mkdir(project, { recursive: true });
+        await writeFile(join(project, "TrustMarkers.csproj"), csproj);
+        await writeFile(join(project, "Program.cs"), markersProgram);
+        await writeFile(join(project, "global.json"), globalJson);
+        const built = await runIn([dotnet, "build", join(project, "TrustMarkers.csproj"), "-o", join(project, "bin"), ...options], project, dotnetEnv(dotnet));
+        if (built.code !== 0)
+            return `the program that reads palcs's compilation doesn't build against ${bin}: ${(built.stdout + built.stderr).trim().split("\n").slice(-5).join(" ")}`;
+    }
+    const read = await runIn([dotnet, program, ...files], cwd, build === undefined ? dotnetEnv(dotnet) : {
+        ...dotnetEnv(dotnet),
+        PDD_KIT_BUILD_DEFINES: build.defines, PDD_KIT_BUILD_FILES: build.files.join("\n"), PDD_KIT_BUILD_LANGVERSION: build.langVersion, PDD_KIT_BUILD_USINGS: build.usings, PDD_KIT_BUILD_NAME: build.name,
+    });
+    if (read.code !== 0)
+        return `the program that reads palcs's compilation exited ${read.code ?? "without starting"}: ${read.stderr.trim().split("\n").slice(-3).join(" ")}`;
+    const markers = [];
+    for (const line of read.stdout.split("\n").filter(Boolean)) {
+        try {
+            const value = JSON.parse(line);
+            markers.push({ ...value, file: resolve(cwd, value.file) });
+        }
+        catch {
+            return `the program that reads palcs's compilation printed a line that isn't JSON: ${line.slice(0, 200)}`;
+        }
+    }
+    return markers;
+}
+/** Each `Pal.InlinePulse` palcs's IR shows, by the file and line palcs gives it, once each. */
+function irInlinePulses(ir, cwd) {
+    const found = new Map();
+    for (const match of ir.matchAll(/IrInlinePulse \{ Loc = (.+?)\((\d+),(\d+)\)/g))
+        found.set(`${match[1]}\0${match[2]}\0${match[3]}`, { file: resolve(cwd, match[1]), line: Number(match[2]) });
+    return [...found.values()];
+}
+/** The key a member is matched by: its file, the 0-based line and character palcs records, and whether it is a setter. */
+const memberKey = (file, line, character, setter) => `${file}:${line}:${character}${setter ? ":set" : ""}`;
+/**
+ * The obligation source of a palcs run: each member the markers program reads that pal-csharp's rules don't exempt, an
+ * obligation of kind `verified` keyed by its file, the 0-based line and character palcs's provenance records for it, and
+ * whether it is a setter, from the file it is in; and each piece of executable code the markers program can't classify,
+ * unread. An exempt member gets a line saying why. A file the markers were read for whole with nothing
+ * to verify is declared to hold nothing to check; when the markers couldn't be read, no file is.
+ */
+function palcsObligations(ledger, members, files, show, key) {
+    const lines = [];
+    const asked = new Set();
+    for (const member of members ?? []) {
+        const from = show(member.file);
+        if (member.kind === "unclassified") {
+            lines.push(ledger.unread(`UNREAD     ${from}:${member.line}  ${member.name}: ${member.message ?? "a member shape the trust account doesn't classify"}`));
+            asked.add(key(member.file));
+            continue;
+        }
+        if (member.message) {
+            lines.push(`EXEMPT     ${from}:${member.line}  ${member.name}: ${member.message}`);
+            continue;
+        }
+        asked.add(key(member.file));
+        const unknown = ledger.obligation(from, "verified", memberKey(key(member.file), member.line - 1, member.character ?? -1, member.role === "set"), `${from}:${member.line} ${member.name}`);
+        if (unknown !== undefined)
+            lines.push(unknown);
+    }
+    if (members !== undefined)
+        for (const file of files)
+            if (!asked.has(key(file)))
+                ledger.nothingToCheck(show(file));
+    return lines;
+}
+/** The trust account of one palcs run, as lines ending with the verdict, and whether it holds. */
+async function palcsTrust(options) {
+    const root = resolve(options.root);
+    const out = resolve(root, options.out);
+    const show = (path) => shownPath(root, path);
+    /** One key for every spelling of a file the tools and the build report (a link, a Windows 8.3 short name): its repository path. */
+    const key = (path) => repositoryPath(root, path) ?? resolve(path);
+    const lines = [];
+    const ledger = new TrustLedger();
+    const fail = (line) => { lines.push(ledger.refusal(line)); };
+    const files = options.files.map(file => resolve(root, file));
+    for (const file of files)
+        ledger.source(show(file));
+    const diagnostics = await readFile(join(out, "diagnostics.json"), "utf8").catch(() => undefined);
+    if (diagnostics === undefined)
+        lines.push(ledger.incomplete(`PALCS      ${show(out)}/diagnostics.json is missing`));
+    else {
+        let entries = [];
+        try {
+            entries = JSON.parse(diagnostics);
+            if (!Array.isArray(entries))
+                throw new Error("not a list");
+        }
+        catch (error) {
+            lines.push(ledger.incomplete(`PALCS      diagnostics.json isn't a list of diagnostics: ${error instanceof Error ? error.message : String(error)}`));
+        }
+        for (const entry of entries) {
+            const at = `${show(resolve(root, entry.file ?? ""))}:${(entry.range?.start?.line ?? -1) + 1}`;
+            if (entry.code === "PALCS0900" || entry.code === "PALCS0902")
+                fail(`ASSUMPTION ${entry.code} ${at}  ${entry.message ?? ""}  (an [Admit] or a Pal.Assume is never trusted, whatever comment it has: prove it instead)`);
+            else if (entry.severity === "error")
+                fail(`PALCS      ${entry.code ?? "?"} ${at}  ${entry.message ?? ""}`);
+        }
+    }
+    // The modules F* verified with no error and no escape, by module name: the evidence a member was verified comes only from these.
+    const verified = new Set();
+    const modules = (await readdir(out).catch(() => [])).filter(name => name.endsWith(".fst") || name.endsWith(".fsti")).sort();
+    for (const name of modules) {
+        const messages = await readFile(join(out, `${name}.messages`), "utf8").catch(() => undefined);
+        let clean = messages !== undefined;
+        if (messages === undefined)
+            lines.push(ledger.incomplete(`F*         ${name}: F* wasn't run on it, or its messages weren't kept in ${name}.messages`));
+        else {
+            const before = lines.length;
+            const read = ledger.records(readFStarOutput(messages), `${name}.messages`, lines);
+            if (lines.length > before)
+                clean = false;
+            const issues = read.flatMap(record => record.kind === "issue" ? [record.issue] : []);
+            const errorsReported = Math.max(0, ...read.flatMap(record => record.kind === "errors" ? [record.count] : []));
+            // F*'s own count of the errors it reported is evidence of an error even when none of them is in the file.
+            if (errorsReported > 0 && !issues.some(issue => issue.level === "Error")) {
+                clean = false;
+                fail(`F*         ${name}: F* says it reported ${errorsReported} error(s), and none of them is in its messages`);
+            }
+            for (const issue of issues) {
+                const at = `${basename(issue.file ?? name)}:${issue.line}`;
+                if (issue.level === "Error") {
+                    clean = false;
+                    fail(`F*         ERROR ${issue.number ?? -1} ${at}: ${issue.text.slice(0, 300)}`);
+                }
+                else if (issue.number === escapeReport || issue.number === tacticAdmit) {
+                    clean = false;
+                    fail(`ESCAPE     F* reports ${issue.number}, ${at}: ${issue.text.slice(0, 300)}`);
+                }
+            }
+            if (clean)
+                for (const record of read)
+                    if (record.kind === "verified" && !record.iface && `${record.module}.fst` === name)
+                        verified.add(record.module);
+        }
+        const escapes = scanFStarSource(await readFile(join(out, name), "utf8"));
+        if (escapes.length)
+            verified.delete(name.replace(/\.fsti?$/, ""));
+        for (const marker of escapes)
+            fail(`ESCAPE     generated ${name}:${marker.line}: ${marker.marker}: ${marker.text}  (an assume or admit is never trusted, whatever comment it has: prove it instead)`);
+    }
+    // What palcs records of the C# each construct came from, read whole; matched to the members below.
+    const ranges = await readFile(join(out, "source_range_info.json"), "utf8").catch(() => undefined);
+    if (ranges === undefined)
+        lines.push(ledger.incomplete(`PALCS      ${show(out)}/source_range_info.json is missing: palcs's record of the C# each construct came from wasn't kept`));
+    const constructs = ranges === undefined ? [] : ledger.records(readSourceRanges(ranges), "source_range_info.json", lines);
+    const sources = new Map();
+    for (const path of files) {
+        const text = await readFile(path, "utf8").catch(() => undefined);
+        if (text === undefined)
+            lines.push(ledger.incomplete(`PROBLEM    ${show(path)} can't be read`));
+        else
+            sources.set(key(path), readSourceText(path, text, "csharp"));
+    }
+    const sites = [];
+    const place = (label, file, line) => {
+        const source = sources.get(key(file));
+        return source === undefined ? { label: `${label}, which the tools place outside the files given (${show(file)}:${line})`, anchors: [] } : { label, source, anchors: [line] };
+    };
+    // What the build that ships compiles, which palcs's compilation must match member for member.
+    const build = options.build ?? await releaseBuild(files, root, options.project);
+    if (typeof build === "string")
+        fail(`DRIFT      ${build}, so what palcs proved can't be compared with what the build compiles`);
+    else {
+        lines.push(`compared   ${files.map(show).join(" ")}  as palcs reads them and as ${build.name} compiles them, with .NET SDK ${build.sdk} as the project's own global.json selects`);
+        // As written, as the compiler helper matches the Release build's trees to palcs's: a file the build reaches by another
+        // spelling (through a link) is refused, never taken for the file palcs read, which the helper doesn't compare it with.
+        if (options.project !== undefined)
+            for (const file of build.files.filter(entry => !files.includes(entry)))
+                fail(`DRIFT      ${pathFrom(root, file)}  ${build.name} compiles it, and palcs translated it with none of the project's other files`);
+    }
+    const markers = options.markers ?? await boundMarkers(options.palcs, files, root, typeof build === "string" ? undefined : build);
+    if (typeof markers === "string")
+        lines.push(ledger.incomplete(`PROBLEM    ${markers}`));
+    else {
+        for (const marker of markers) {
+            if (marker.kind === "member" || marker.kind === "unclassified")
+                continue;
+            if (marker.kind === "error")
+                fail(`C#         ${show(marker.file)}:${marker.line}  the compiler can't compile it as palcs does: ${marker.name}`);
+            else if (marker.kind === "unbound")
+                fail(`C#         ${show(marker.file)}:${marker.line}  the compiler binds the attribute [${marker.name}] to nothing, so what it is can't be read`);
+            else if (marker.kind === "drift")
+                fail(`DRIFT      ${show(marker.file)}:${marker.line}  ${marker.name ? `${marker.name}: ` : ""}${marker.message ?? ""}`);
+            else {
+                const name = marker.name.replace(/Attribute$/, "");
+                if (trustedAttributes.includes(name))
+                    sites.push(place(`[${name}], which pal-csharp takes on trust`, marker.file, marker.line));
+                if (name === "Wrapping" && typeof build !== "string" && build.checksOverflow)
+                    fail(`OVERFLOW   ${show(marker.file)}:${marker.line}  [Wrapping] has palcs take this arithmetic as two's complement, but ${build.name} checks overflow (CheckForOverflowUnderflow), where it throws`);
+            }
+        }
+    }
+    const members = typeof markers === "string" ? undefined : markers.filter(marker => marker.kind === "member" || marker.kind === "unclassified");
+    lines.push(...palcsObligations(ledger, members, files, show, key));
+    // Each function palcs emitted for a member, from a module F* verified cleanly: the member's evidence, at its C# start.
+    // A setter's function is the one palcs names for the setter (Naming.Of, R2.1); every other function at a member's
+    // start, a getter's, a method's, a view's variant of it (R32.13), is the member's own.
+    const setters = new Set((members ?? []).filter(member => member.role === "set" && member.function).map(member => `${memberKey(key(member.file), member.line - 1, member.character ?? -1, false)}\0${member.function}`));
+    for (const construct of constructs) {
+        if (!construct.construct.startsWith("func_") || construct.module !== `Func_${construct.construct.slice(5)}` || !verified.has(construct.module))
+            continue;
+        const at = memberKey(key(resolve(root, construct.file)), construct.line, construct.character, false);
+        ledger.evidence("verified", memberKey(key(resolve(root, construct.file)), construct.line, construct.character, setters.has(`${at}\0${construct.construct.slice(5)}`)), construct.module);
+    }
+    const ir = await readFile(join(out, palcsIrFile), "utf8").catch(() => undefined);
+    if (ir === undefined)
+        lines.push(ledger.incomplete(`PALCS      ${show(out)}/${palcsIrFile} is missing: the IR \`palcs --print-ir\` prints, which shows each Pal.InlinePulse, wasn't kept`));
+    else
+        for (const inline of irInlinePulses(ir, root))
+            sites.push(place("Pal.InlinePulse, raw Pulse pal-csharp takes as written", inline.file, inline.line));
+    const trust = matchTrusted(sites, [...sources.values()], options.owned ?? (() => true), root);
+    for (const line of trust.lines)
+        lines.push(/^(?:MISSING|STRAY) /.test(line) ? ledger.refusal(line) : line);
+    const verdict = ledger.verdict();
+    lines.push(...verdict.lines);
+    return { text: lines.join("\n"), ok: verdict.justified };
+}
+/**
+ * The C# files the project `csproj` compiles with PAL defined, as MSBuild itself evaluates its Compile items, when the
+ * project references pal-csharp's annotations (a Reference, ProjectReference or PackageReference naming
+ * Pal.Annotations); none when it doesn't. CI translates each such project's files with palcs, as one compilation.
+ */
+async function csharpProjectFiles(csproj, cwd) {
+    let dotnet;
+    try {
+        dotnet = dotnetProgram();
+    }
+    catch (error) {
+        return error instanceof Error ? error.message : String(error);
+    }
+    const project = resolve(cwd, csproj);
+    // From the project's own folder, as releaseBuild evaluates it: the SDK its own global.json selects.
+    const evaluated = await runIn([dotnet, "msbuild", project, "-getItem:Compile", "-getItem:Reference", "-getItem:ProjectReference", "-getItem:PackageReference", "-p:DefineConstants=PAL", "-nologo"], dirname(project));
+    if (evaluated.code !== 0)
+        return `dotnet msbuild can't evaluate ${csproj}: ${(evaluated.stdout + evaluated.stderr).trim().split("\n").slice(-3).join(" ")}`;
+    try {
+        const items = JSON.parse(evaluated.stdout).Items ?? {};
+        const references = [...items.Reference ?? [], ...items.ProjectReference ?? [], ...items.PackageReference ?? []];
+        if (!references.some(item => /Pal\.Annotations/i.test(`${item.Identity ?? ""} ${item.HintPath ?? ""}`)))
+            return [];
+        const compiled = (items.Compile ?? []).map(item => item.FullPath ?? resolve(dirname(project), item.Identity ?? "")).filter(file => !file.split(sep).some(part => part === "obj" || part === "bin"));
+        if (!compiled.length)
+            return `dotnet msbuild evaluates ${csproj}, which references pal-csharp's annotations, with no Compile item outside obj and bin`;
+        return compiled;
+    }
+    catch (error) {
+        return `dotnet msbuild printed no items for ${csproj}: ${error instanceof Error ? error.message : String(error)}`;
+    }
+}
+return { trustedAttributes, palcsIrFile, palcsBin, releaseBuild, boundMarkers, irInlinePulses, palcsObligations, palcsTrust, csharpProjectFiles };
+})();
+
+// backends/trust-kit/main.ts
+const module_backends_trust_kit_main = (() => {
+/**
+ * The trust gates of the LemmaScript, pulse-c and pulse-csharp backends behind one command line, which `pdd-kit tool
+ * <backend> trust` runs for the prove command and the committed `.github/pdd-kit/trust-gate.mjs` runs in CI, so both
+ * decide alike. It imports only Node's own modules and pdd-kit modules that do.
+ *
+ *   lemmascript [--audit <PddKitAudit.lean>] <file.ts>...
+ *   pulse-c [--whole] --run <out> <file.c>... [--spec <pal_specs.h> [--spec-out <out>]]... [--run <out> ...]...
+ *   pulse-csharp --out <out> --palcs <pal-csharp checkout> [--project <project.csproj>] <file.cs>...
+ *   pulse-csharp-files <project.csproj>   the C# files a project that references Pal.Annotations compiles, one a line
+ *
+ * Paths are relative to the current folder, and `--root <dir>` names the repository (the git top level, else the
+ * current folder). pulse-c's TRUSTED comments are checked for strays in the C files it is given, and with `--whole`, as
+ * CI runs it over every file, in the headers too. It prints the account and returns 0 when it ends with `trust account:
+ * justified`, 1 when it doesn't, and 2 on a mistake in its arguments. `--help` or `-h`, alone or right after the
+ * backend, prints how to call it, for that backend or for every one, and returns 0; anywhere else it is a mistake.
+ */
+const { lemmascriptTrust } = module_backends_lemmascript_trust;
+const { resolveProgram, spawnProgramSync } = module_program_launch;
+const { palTrust } = module_backends_pulse_c_trust;
+const { csharpProjectFiles, palcsTrust } = module_backends_pulse_csharp_trust;
+/** How the gate is called for each backend it runs; each also takes --root <dir>, the repository, by default git's top level. */
+const trustGateUsages = {
+    "lemmascript": "node .github/pdd-kit/trust-gate.mjs lemmascript [--root <dir>] [--audit <PddKitAudit.lean>] <file.ts>...",
+    "pulse-c": "node .github/pdd-kit/trust-gate.mjs pulse-c [--root <dir>] [--whole] --run <out> <file.c>... [--spec <pal_specs.h> [--spec-out <out>]]... [--run <out> ...]...",
+    "pulse-csharp": "node .github/pdd-kit/trust-gate.mjs pulse-csharp [--root <dir>] --out <out> --palcs <pal-csharp checkout> [--project <project.csproj>] <file.cs>...",
+    "pulse-csharp-files": "node .github/pdd-kit/trust-gate.mjs pulse-csharp-files <project.csproj>",
+};
+/** The usage of the gate for `backend`, or of every backend when it names none the gate runs. */
+const usageOf = (backend) => {
+    const lines = backend !== undefined && Object.hasOwn(trustGateUsages, backend) ? [trustGateUsages[backend]] : Object.values(trustGateUsages);
+    return `usage: ${lines.join("\n       ")}`;
+};
+/** A call the gate can't read: what is wrong with it, said first, then how to call the gate for `backend`; exit 2. */
+const refused = (backend, why) => ({ text: `${why}\n${usageOf(backend)}`, exitCode: 2 });
+/** The repository the current folder is in: git's top level, asked of the git PATH's absolute folders name, else the current folder. */
+function repositoryRoot() {
+    const git = resolveProgram("git");
+    const top = git === undefined ? undefined : spawnProgramSync(git, ["rev-parse", "--show-toplevel"], { encoding: "utf8" });
+    return top?.status === 0 && top.stdout.trim() ? top.stdout.trim() : process.cwd();
+}
+/** The most bytes the carried audit program may hold, far more than the PddKitAudit.lean pdd-kit ships. */
+const auditProgramLimit = 1 << 20;
+/**
+ * Whether the file at `a` holds the program at `b`, the same bytes once each `\r\n` is read as `\n`, as trust-gate
+ * --check reads the files it wrote: a checkout on Windows can write either line end. The program is read up to
+ * `auditProgramLimit` bytes, and `a` up to the program's length with every line end doubled; a file that is no regular
+ * file, or holds a byte past its limit however it grows while it is read, isn't it. Each is opened so that a pipe can't
+ * block the read.
+ */
+function sameText(a, b) {
+    const text = (path, limit) => {
+        const fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+        try {
+            if (!fstatSync(fd).isFile())
+                return undefined;
+            const buffer = Buffer.alloc(limit + 1);
+            let length = 0;
+            while (length < buffer.length) {
+                const read = readSync(fd, buffer, length, buffer.length - length, null);
+                if (read === 0)
+                    break;
+                length += read;
+            }
+            return length > limit ? undefined : buffer.toString("latin1", 0, length).replaceAll("\r\n", "\n");
+        }
+        finally {
+            closeSync(fd);
+        }
+    };
+    try {
+        const program = text(b, auditProgramLimit);
+        return program !== undefined && text(a, 2 * program.length) === program;
+    }
+    catch {
+        return false;
+    }
+}
+/** Runs the gate `args` name, Lean's audit running `auditProgram`, PddKitAudit.lean, which an `--audit` must name, and gives back what to print and the exit code. */
+async function trustGate(args, auditProgram) {
+    const [backend, ...rest] = args;
+    // Help is a call of its own: alone, or right after the backend. A gate's 0 means it checked, so a help word anywhere
+    // else, an option's value or a file, makes the call a mistake rather than a pass.
+    const isHelp = (word) => word === "--help" || word === "-h";
+    const known = backend !== undefined && Object.hasOwn(trustGateUsages, backend);
+    if (args.length === 1 && isHelp(backend))
+        return { text: usageOf(undefined), exitCode: 0 };
+    if (args.length === 2 && known && isHelp(args[1]))
+        return { text: usageOf(backend), exitCode: 0 };
+    const help = args.find(isHelp);
+    if (help !== undefined)
+        return refused(known ? backend : undefined, known || isHelp(backend) ? `${help} asks for the usage alone: give it by itself, or right after the backend, never in a call that checks something.` : `trust-gate has no backend ${backend}.`);
+    const words = [...rest];
+    let root;
+    const at = words.indexOf("--root");
+    if (at >= 0) {
+        root = words[at + 1];
+        words.splice(at, 2);
+        if (root === undefined)
+            return refused(backend, "--root needs the repository's folder.");
+    }
+    const top = resolve(root ?? repositoryRoot());
+    if (backend === "lemmascript") {
+        const audit = words.indexOf("--audit");
+        const program = audit >= 0 ? words[audit + 1] : auditProgram;
+        if (audit >= 0)
+            words.splice(audit, 2);
+        if (program === undefined)
+            return refused(backend, "--audit needs the audit program, PddKitAudit.lean.");
+        // --audit names the program Lean's audit runs, so it must be the one this gate carries, byte for byte but for line
+        // ends: a file of the unit given there, as when the program is left out before the files, would be run as the audit
+        // and checked as nothing. The audit then runs the program this gate carries, never the file named, read again.
+        if (audit >= 0 && !sameText(resolve(program), auditProgram))
+            return refused(backend, `--audit ${program} isn't the audit program this gate carries, PddKitAudit.lean, so Lean's audit would run something else: give .github/pdd-kit/PddKitAudit.lean there, or leave --audit out.`);
+        const option = words.find(word => word.startsWith("--"));
+        if (option !== undefined)
+            return refused(backend, `trust-gate lemmascript has no option ${option}.`);
+        if (!words.length)
+            return refused(backend, "trust-gate lemmascript needs the .ts files to check.");
+        const result = await lemmascriptTrust({ files: words.map(file => resolve(file)), root: top, auditProgram: resolve(auditProgram) });
+        return { text: result.text, exitCode: result.ok ? 0 : 1 };
+    }
+    if (backend === "pulse-c") {
+        const runs = [];
+        // A file as PAL makes it absolute: on Windows the full path, as GetFullPathName gives it, which folds `..` and reads a
+        // drive-relative path; elsewhere the current folder, with one separator after it even at the root, and the word as
+        // given, `..` kept, for the gate compares it with the compilation database as PAL does.
+        const here = process.cwd().endsWith(sep) ? process.cwd() : `${process.cwd()}${sep}`;
+        const given = (word) => sep === "\\" ? resolve(word) : isAbsolute(word) ? word : `${here}${word}`;
+        let whole = false;
+        for (let index = 0; index < words.length; index++) {
+            const word = words[index];
+            if (word === "--whole")
+                whole = true;
+            else if (word === "--run" && words[index + 1] !== undefined)
+                runs.push({ files: [], specs: [], out: resolve(words[++index]) });
+            else if (word === "--spec" && words[index + 1] !== undefined && runs.length)
+                runs.at(-1).specs.push({ file: resolve(words[++index]) });
+            else if (word === "--spec-out" && words[index + 1] !== undefined && runs.at(-1)?.specs.length)
+                runs.at(-1).specs.at(-1).out = resolve(words[++index]);
+            else if (!word.startsWith("--") && runs.length)
+                runs.at(-1).files.push(given(word));
+            else if (!runs.length && !word.startsWith("--"))
+                return refused(backend, `trust-gate pulse-c reads ${word} only after a --run <out>, which names the folder PAL writes that run's modules into.`);
+            else
+                return refused(backend, ["--run", "--spec", "--spec-out"].includes(word) ? `${word} needs a value${word === "--run" ? "" : " after a --run with its files"}.` : `trust-gate pulse-c has no option ${word}.`);
+        }
+        if (!runs.length)
+            return refused(backend, "trust-gate pulse-c needs a --run <out> and the .c files of that run.");
+        if (runs.some(run => !run.files.length))
+            return refused(backend, `--run ${runs.find(run => !run.files.length).out} needs the .c files PAL translates in that run.`);
+        const owned = new Set(runs.flatMap(run => run.files.map(file => resolve(file))));
+        const result = await palTrust({ runs: runs, root: top, ...whole ? {} : { owned: (path) => owned.has(path) } });
+        return { text: result.text, exitCode: result.ok ? 0 : 1 };
+    }
+    if (backend === "pulse-csharp") {
+        const option = (name) => {
+            const at = words.indexOf(name);
+            if (at < 0)
+                return undefined;
+            const value = words[at + 1];
+            words.splice(at, 2);
+            return value ?? "";
+        };
+        const dir = option("--out");
+        const palcs = option("--palcs");
+        const project = option("--project");
+        const unknown = words.find(word => word.startsWith("--"));
+        if (unknown !== undefined)
+            return refused(backend, `trust-gate pulse-csharp has no option ${unknown}.`);
+        if (!dir || !palcs || project === "")
+            return refused(backend, `trust-gate pulse-csharp needs ${[...!dir ? ["--out <out>"] : [], ...!palcs ? ["--palcs <pal-csharp checkout>"] : [], ...project === "" ? ["the value of --project"] : []].join(" and ")}.`);
+        if (!words.length)
+            return refused(backend, "trust-gate pulse-csharp needs the .cs files to check.");
+        const result = await palcsTrust({ files: words.map(file => resolve(file)), out: resolve(dir), palcs: resolve(palcs), root: top, ...project === undefined ? {} : { project: resolve(project) } });
+        return { text: result.text, exitCode: result.ok ? 0 : 1 };
+    }
+    if (backend === "pulse-csharp-files") {
+        if (words.length !== 1)
+            return refused(backend, "trust-gate pulse-csharp-files needs one project file, <project.csproj>.");
+        const files = await csharpProjectFiles(words[0], process.cwd());
+        return typeof files === "string" ? { text: files, exitCode: 1 } : { text: files.join("\n"), exitCode: 0 };
+    }
+    return refused(undefined, backend === undefined ? "trust-gate needs the backend to check first." : `trust-gate has no backend ${backend}.`);
+}
+return { trustGateUsages, trustGate };
+})();
+
+const trustGateModule = module_backends_trust_kit_main;
+
+/* src/backends/fstar-kit/LICENSE-FStar.txt, the license the code above from src/backends/fstar-kit comes under:
+
+Apache License
+                           Version 2.0, January 2004
+                        http://www.apache.org/licenses/
+
+   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
+
+   1. Definitions.
+
+      "License" shall mean the terms and conditions for use, reproduction,
+      and distribution as defined by Sections 1 through 9 of this document.
+
+      "Licensor" shall mean the copyright owner or entity authorized by
+      the copyright owner that is granting the License.
+
+      "Legal Entity" shall mean the union of the acting entity and all
+      other entities that control, are controlled by, or are under common
+      control with that entity. For the purposes of this definition,
+      "control" means (i) the power, direct or indirect, to cause the
+      direction or management of such entity, whether by contract or
+      otherwise, or (ii) ownership of fifty percent (50%) or more of the
+      outstanding shares, or (iii) beneficial ownership of such entity.
+
+      "You" (or "Your") shall mean an individual or Legal Entity
+      exercising permissions granted by this License.
+
+      "Source" form shall mean the preferred form for making modifications,
+      including but not limited to software source code, documentation
+      source, and configuration files.
+
+      "Object" form shall mean any form resulting from mechanical
+      transformation or translation of a Source form, including but
+      not limited to compiled object code, generated documentation,
+      and conversions to other media types.
+
+      "Work" shall mean the work of authorship, whether in Source or
+      Object form, made available under the License, as indicated by a
+      copyright notice that is included in or attached to the work
+      (an example is provided in the Appendix below).
+
+      "Derivative Works" shall mean any work, whether in Source or Object
+      form, that is based on (or derived from) the Work and for which the
+      editorial revisions, annotations, elaborations, or other modifications
+      represent, as a whole, an original work of authorship. For the purposes
+      of this License, Derivative Works shall not include works that remain
+      separable from, or merely link (or bind by name) to the interfaces of,
+      the Work and Derivative Works thereof.
+
+      "Contribution" shall mean any work of authorship, including
+      the original version of the Work and any modifications or additions
+      to that Work or Derivative Works thereof, that is intentionally
+      submitted to Licensor for inclusion in the Work by the copyright owner
+      or by an individual or Legal Entity authorized to submit on behalf of
+      the copyright owner. For the purposes of this definition, "submitted"
+      means any form of electronic, verbal, or written communication sent
+      to the Licensor or its representatives, including but not limited to
+      communication on electronic mailing lists, source code control systems,
+      and issue tracking systems that are managed by, or on behalf of, the
+      Licensor for the purpose of discussing and improving the Work, but
+      excluding communication that is conspicuously marked or otherwise
+      designated in writing by the copyright owner as "Not a Contribution."
+
+      "Contributor" shall mean Licensor and any individual or Legal Entity
+      on behalf of whom a Contribution has been received by Licensor and
+      subsequently incorporated within the Work.
+
+   2. Grant of Copyright License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      copyright license to reproduce, prepare Derivative Works of,
+      publicly display, publicly perform, sublicense, and distribute the
+      Work and such Derivative Works in Source or Object form.
+
+   3. Grant of Patent License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      (except as stated in this section) patent license to make, have made,
+      use, offer to sell, sell, import, and otherwise transfer the Work,
+      where such license applies only to those patent claims licensable
+      by such Contributor that are necessarily infringed by their
+      Contribution(s) alone or by combination of their Contribution(s)
+      with the Work to which such Contribution(s) was submitted. If You
+      institute patent litigation against any entity (including a
+      cross-claim or counterclaim in a lawsuit) alleging that the Work
+      or a Contribution incorporated within the Work constitutes direct
+      or contributory patent infringement, then any patent licenses
+      granted to You under this License for that Work shall terminate
+      as of the date such litigation is filed.
+
+   4. Redistribution. You may reproduce and distribute copies of the
+      Work or Derivative Works thereof in any medium, with or without
+      modifications, and in Source or Object form, provided that You
+      meet the following conditions:
+
+      (a) You must give any other recipients of the Work or
+          Derivative Works a copy of this License; and
+
+      (b) You must cause any modified files to carry prominent notices
+          stating that You changed the files; and
+
+      (c) You must retain, in the Source form of any Derivative Works
+          that You distribute, all copyright, patent, trademark, and
+          attribution notices from the Source form of the Work,
+          excluding those notices that do not pertain to any part of
+          the Derivative Works; and
+
+      (d) If the Work includes a "NOTICE" text file as part of its
+          distribution, then any Derivative Works that You distribute must
+          include a readable copy of the attribution notices contained
+          within such NOTICE file, excluding those notices that do not
+          pertain to any part of the Derivative Works, in at least one
+          of the following places: within a NOTICE text file distributed
+          as part of the Derivative Works; within the Source form or
+          documentation, if provided along with the Derivative Works; or,
+          within a display generated by the Derivative Works, if and
+          wherever such third-party notices normally appear. The contents
+          of the NOTICE file are for informational purposes only and
+          do not modify the License. You may add Your own attribution
+          notices within Derivative Works that You distribute, alongside
+          or as an addendum to the NOTICE text from the Work, provided
+          that such additional attribution notices cannot be construed
+          as modifying the License.
+
+      You may add Your own copyright statement to Your modifications and
+      may provide additional or different license terms and conditions
+      for use, reproduction, or distribution of Your modifications, or
+      for any such Derivative Works as a whole, provided Your use,
+      reproduction, and distribution of the Work otherwise complies with
+      the conditions stated in this License.
+
+   5. Submission of Contributions. Unless You explicitly state otherwise,
+      any Contribution intentionally submitted for inclusion in the Work
+      by You to the Licensor shall be under the terms and conditions of
+      this License, without any additional terms or conditions.
+      Notwithstanding the above, nothing herein shall supersede or modify
+      the terms of any separate license agreement you may have executed
+      with Licensor regarding such Contributions.
+
+   6. Trademarks. This License does not grant permission to use the trade
+      names, trademarks, service marks, or product names of the Licensor,
+      except as required for reasonable and customary use in describing the
+      origin of the Work and reproducing the content of the NOTICE file.
+
+   7. Disclaimer of Warranty. Unless required by applicable law or
+      agreed to in writing, Licensor provides the Work (and each
+      Contributor provides its Contributions) on an "AS IS" BASIS,
+      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+      implied, including, without limitation, any warranties or conditions
+      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
+      PARTICULAR PURPOSE. You are solely responsible for determining the
+      appropriateness of using or redistributing the Work and assume any
+      risks associated with Your exercise of permissions under this License.
+
+   8. Limitation of Liability. In no event and under no legal theory,
+      whether in tort (including negligence), contract, or otherwise,
+      unless required by applicable law (such as deliberate and grossly
+      negligent acts) or agreed to in writing, shall any Contributor be
+      liable to You for damages, including any direct, indirect, special,
+      incidental, or consequential damages of any character arising as a
+      result of this License or out of the use or inability to use the
+      Work (including but not limited to damages for loss of goodwill,
+      work stoppage, computer failure or malfunction, or any and all
+      other commercial damages or losses), even if such Contributor
+      has been advised of the possibility of such damages.
+
+   9. Accepting Warranty or Additional Liability. While redistributing
+      the Work or Derivative Works thereof, You may choose to offer,
+      and charge a fee for, acceptance of support, warranty, indemnity,
+      or other liability obligations and/or rights consistent with this
+      License. However, in accepting such obligations, You may act only
+      on Your own behalf and on Your sole responsibility, not on behalf
+      of any other Contributor, and only if You agree to indemnify,
+      defend, and hold each Contributor harmless for any liability
+      incurred by, or claims asserted against, such Contributor by reason
+      of your accepting any such warranty or additional liability.
+
+   END OF TERMS AND CONDITIONS
+
+   Copyright 2008-2014 Nikhil Swamy and Microsoft Research
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
+*/
+return trustGateModule;
+})();
 
 const verusGate = await (async () => {
 // shell-words.ts
@@ -9769,8 +20178,8 @@ const verusGateModule = module_backends_verus_account;
 return verusGateModule;
 })();
 
-const served = ["verus"];
-const usage = "node .github/pdd-kit/trust-gate.mjs verus [--crate <dir>] [--files <file,...>] [--expect <trusted.txt>]";
+const served = ["lemmascript","verus"];
+const usage = "node .github/pdd-kit/trust-gate.mjs lemmascript [--root <dir>] [--audit <PddKitAudit.lean>] <file.ts>...\nnode .github/pdd-kit/trust-gate.mjs verus [--crate <dir>] [--files <file,...>] [--expect <trusted.txt>]";
 const [backend, ...rest] = process.argv.slice(2);
 if ((backend === "--help" || backend === "-h") && !rest.length) console.log(`usage: ${usage.replaceAll("\n", "\n       ")}`);
 else if (backend === "--help" || backend === "-h") {
@@ -9778,7 +20187,11 @@ else if (backend === "--help" || backend === "-h") {
   process.exitCode = 2;
 }
 else if (backend === "verus") process.exitCode = await verusGate.checkTrust(rest, {"version":"0.2026.11.29.f823b28","sha256":{"linux-x64":"1cb9ec46bb68674a46697f1abb50b2471eda7bd91604cc5fca616821678acb16","linux-arm64":"04d4734090552428266cf1b15435f0b604603c4b9ec02dbb1dd1120e62bc3e09","darwin-arm64":"ba1f2414ad310b244e5ce69d92346cce69f63d03a3ebb74e452f5e064335e45d","darwin-x64":"41e7fc6f9b479404c2b62eaaa3ba3ea818e0b5aa7841afb51cafc5419f2d989c","win32-x64":"40e564b0cb5d2407185a1f0a8c5598734ca2c13878284b53b055fe9cc13002e4","win32-arm64":"8d693ef5bcbd53623bf91251f98807dd63fa3f30a5b9e6555f43ddf71877e34e"}});
-else if (false) {
+else if (served.includes(backend) || (backend === "pulse-csharp-files" && served.includes("pulse-csharp"))) {
+  const gateResult = await kitGate.trustGate(process.argv.slice(2), fileURLToPath(new URL("./PddKitAudit.lean", import.meta.url)));
+  if (gateResult.exitCode === 2) console.error(gateResult.text);
+  else console.log(gateResult.text);
+  process.exitCode = gateResult.exitCode;
 } else {
   const add = ["lemmascript","pulse-c","pulse-csharp","verus"].includes(backend) ? ` Add it with \`pdd-kit tool ${backend} trust-gate\` and commit the file it writes.` : "";
   console.error(`${backend === undefined ? "trust-gate.mjs needs the backend to check first." : `trust-gate.mjs serves ${served.join(", ")}, not ${backend}.${add}`}\nusage: ${usage.replaceAll("\n", "\n       ")}`);
