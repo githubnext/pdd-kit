@@ -1,10 +1,10 @@
 import { existsSync, readFileSync } from "node:fs";
-import { lstat, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 
 import { shellQuote } from "../../workflows/lib/processes.ts";
 import { linkOnTheWay } from "../contained.ts";
-import { containedWrites, NativeModuleMissing } from "../contained-writes.ts";
+import { containedWrites, NativeModuleMissing, type ContainedWrites } from "../contained-writes.ts";
 import { leanAuditProgram } from "../lean-kit/audit.ts";
 import { resolveProgram, spawnProgramSync } from "../../program-launch.ts";
 import { readNulList } from "../../readers/git-list.ts";
@@ -221,20 +221,36 @@ export async function trustGateState(folder: string, backend: GateBackend): Prom
     const linked = await linkOnTheWay(folder, join(folder, name));
     if (linked !== undefined) return { state: "linked", ...linked, served: new Set(), wanted: new Set([backend]), retired: false };
   }
-  const found = await readFile(join(folder, trustGateFile), "utf8").catch(() => undefined);
-  const served = found === undefined ? new Set<GateBackend>() : servedBackends(found);
-  // The earlier trust-check.mjs is read only when it is a file of its own: a link, or anything else, is never opened for it.
-  const retiredFile = join(folder, retiredVerusCheck);
-  const retired = (await lstat(retiredFile).catch(() => undefined))?.isFile() === true && isRetiredVerusCheck(await readFile(retiredFile, "utf8").catch(() => ""));
-  const wanted = new Set<GateBackend>(gateBackends.filter(entry => served.has(entry) || entry === backend));
-  if (found === undefined) return { state: "missing", file: trustGateFile, served, wanted, retired };
-  if (!served.has(backend)) return { state: "unserved", served, wanted, retired };
-  for (const [name, text] of await committed(served)) {
-    const on = await readFile(join(folder, name), "utf8").catch(() => undefined);
-    if (on === undefined) return { state: "missing", file: name, served, wanted, retired };
-    if (on.replace(/\r\n/g, "\n") !== text) return { state: "stale", served, wanted, retired };
+  // Each file is read through folder handles bound once, from the repository's top, as the gate is written: a link put on
+  // the way after the check above is refused, never followed, so the state can't be decided by files outside the project.
+  const files = await gateHandles(folder);
+  try {
+    const found = await files.read(join(folder, trustGateFile));
+    const served = found === undefined ? new Set<GateBackend>() : servedBackends(found);
+    // The earlier trust-check.mjs is read only when it is a file of its own: a link, which the handles refuse, or anything
+    // else, is never opened for it, and only means there is no earlier check to retire.
+    const retiredFile = join(folder, retiredVerusCheck);
+    const retired = await files.kind(retiredFile).catch(() => "other") === "file" && isRetiredVerusCheck(await files.read(retiredFile) ?? "");
+    const wanted = new Set<GateBackend>(gateBackends.filter(entry => served.has(entry) || entry === backend));
+    if (found === undefined) return { state: "missing", file: trustGateFile, served, wanted, retired };
+    if (!served.has(backend)) return { state: "unserved", served, wanted, retired };
+    for (const [name, text] of await committed(served)) {
+      const on = await files.read(join(folder, name));
+      if (on === undefined) return { state: "missing", file: name, served, wanted, retired };
+      if (on.replace(/\r\n/g, "\n") !== text) return { state: "stale", served, wanted, retired };
+    }
+    return { state: retired ? "leftover" : "current", served, wanted, retired };
+  } finally {
+    files.close();
   }
-  return { state: retired ? "leftover" : "current", served, wanted, retired };
+}
+
+/** The folder handles a trust gate in `folder` is read and written through, bound once from the repository's top. */
+async function gateHandles(folder: string): Promise<ContainedWrites> {
+  return await containedWrites(folder).catch((error: unknown) => {
+    if (!(error instanceof NativeModuleMissing)) throw error;
+    throw new Error(`reading and writing the trust gate needs PDD Kit's native module, which reaches a project's files through folder handles, so nothing was read or written.\n${error.message}`);
+  });
 }
 
 /**
@@ -314,10 +330,7 @@ export async function writeTrustGate(folder: string, backend: GateBackend, check
   // Each file is replaced whole through folder handles bound once, from the repository's top, making the folders on the
   // way: no link committed there, or swapped in while this writes, is followed, and a reader sees the old file or the new
   // one, never part of either.
-  const writes = await containedWrites(folder).catch((error: unknown) => {
-    if (!(error instanceof NativeModuleMissing)) throw error;
-    throw new Error(`writing the trust gate needs PDD Kit's native module, which writes a project's files through folder handles, so nothing was written.\n${error.message}`);
-  });
+  const writes = await gateHandles(folder);
   try {
     for (const [name, text] of files) await writes.replace(join(folder, name), Buffer.from(text));
   } finally {
