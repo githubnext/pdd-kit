@@ -27,6 +27,10 @@ const parallel = wholeNumber("PDD_PARALLEL", "4", 1);
 // trace comes from it, and one it doesn't hold ends the replay; only with PDD_RECORDED unset are runs recorded.
 // PDD_RECORD_ONLY records the runs and replays none: coverage.mjs runs it so, with NODE_V8_COVERAGE in its environment.
 const recordOnly = process.env.PDD_RECORD_ONLY === "1";
+if (recordOnly && process.env.PDD_RECORDED !== undefined) {
+  console.error("PDD_RECORD_ONLY records new runs, and PDD_RECORDED replays saved ones: set one of them, not both; nothing was recorded");
+  process.exit(2);
+}
 let saved;
 if (process.env.PDD_RECORDED !== undefined) {
   try {
@@ -222,17 +226,17 @@ function takes(script, step, now, lastNamed) {
 }
 
 /**
- * Whether a saved log is the whole of `script`'s run: a start, then one entry for each step the script takes, in order
- * and of its kind, a run's with its own --purge and killed at its own step or not at all.
+ * Whether a saved log is the whole of `script`'s run: well-formed entries, a start, then one entry for each step the
+ * script takes, in order and of its kind, a run's with its own --purge and killed at its own step or not at all.
  */
 function whole(script, log) {
-  if (!Array.isArray(log) || log.length === 0 || log[0] === null || typeof log[0] !== "object" || log[0].k !== "start") return false;
+  if (!Array.isArray(log) || log.length === 0 || !log.every(wellFormed) || log[0].k !== "start") return false;
   let at = 1;
   let lastNamed = [];
   for (const step of script.steps) {
     if (!takes(script, step, log[at - 1], lastNamed)) continue;
     const entry = log[at];
-    if (entry === null || typeof entry !== "object" || entry.k !== step.k || !Array.isArray(entry.named)) return false;
+    if (entry === undefined || entry.k !== step.k) return false;
     if ((step.k === "setup" || step.k === "uninstall") && (entry.purge !== (step.purge === true) || (entry.killed !== "none" && entry.killed !== step.kill))) return false;
     lastNamed = entry.named;
     at++;
@@ -323,13 +327,38 @@ const edges = [
   { name: "other-sources", start: { market: true, power: true, pldb: "custom" }, steps: [setupRun(), uninstallRun(), setupRun({ kill: "before-mcp-add" }), uninstallRun()] },
 ];
 
-const tla = (value) => {
-  if (typeof value === "boolean") return value ? "TRUE" : "FALSE";
-  if (typeof value === "number") return String(value);
-  if (typeof value === "string") return JSON.stringify(value);
-  if (Array.isArray(value)) return `{${value.map(tla).join(", ")}}`;
-  return `[${Object.entries(value).map(([key, field]) => `${key} |-> ${tla(field)}`).join(", ")}]`;
-};
+const kinds = ["start", "setup", "uninstall", "powerByHand", "pldbByHand", "removedByHand"];
+const isOneOf = (values) => (value) => values.includes(value);
+const isBoolean = (value) => typeof value === "boolean";
+/** Whether `object`'s own keys are exactly `keys`. */
+const hasKeys = (object, keys) => Object.keys(object).length === keys.length && keys.every(key => Object.hasOwn(object, key));
+
+/** Whether `entry` is a log entry of the shape TraceSetupProtocol.tla reads, with a value it knows in every field. */
+function wellFormed(entry) {
+  if (entry === null || typeof entry !== "object" || entry.rec === null || typeof entry.rec !== "object") return false;
+  const { rec } = entry;
+  return hasKeys(entry, ["k", "power", "pldb", "market", "recFile", "rec", "killed", "status", "purge", "named"])
+    && hasKeys(rec, ["kPower", "kPending", "ampPldb", "ampPending"]) && isOneOf(kinds)(entry.k) && isOneOf(["none", "v1", "x"])(entry.power) && isOneOf(["none", "setups", "custom"])(entry.pldb)
+    && isOneOf(["none", "ours", "other"])(entry.market) && isBoolean(entry.recFile)
+    && isOneOf(["none", "v1", "x"])(rec.kPower) && isBoolean(rec.kPending) && isBoolean(rec.ampPldb) && isBoolean(rec.ampPending)
+    && isOneOf(["none", ...kills.setup, ...kills.uninstall])(entry.killed) && isOneOf(["none", 0, 1])(entry.status)
+    && isBoolean(entry.purge) && Array.isArray(entry.named) && entry.named.every(isOneOf(["kiro", "amp"]));
+}
+
+/**
+ * A well-formed entry as a TLA+ record, written from its known fields only: every value is one of a fixed few strings,
+ * a boolean or 0 or 1, so JSON's quoting is TLA+'s.
+ */
+function tlaEntry(entry) {
+  const text = (value) => JSON.stringify(value);
+  const truth = (value) => (value ? "TRUE" : "FALSE");
+  const { rec } = entry;
+  return `[k |-> ${text(entry.k)}, power |-> ${text(entry.power)}, pldb |-> ${text(entry.pldb)}, market |-> ${text(entry.market)}, `
+    + `recFile |-> ${truth(entry.recFile)}, rec |-> [kPower |-> ${text(rec.kPower)}, kPending |-> ${truth(rec.kPending)}, `
+    + `ampPldb |-> ${truth(rec.ampPldb)}, ampPending |-> ${truth(rec.ampPending)}], killed |-> ${text(entry.killed)}, `
+    + `status |-> ${entry.status === "none" ? text("none") : String(entry.status)}, purge |-> ${truth(entry.purge)}, `
+    + `named |-> {${entry.named.map(text).join(", ")}}]`;
+}
 
 /** Asks TLC whether SetupProtocol can take the recorded log, through pdd-kit's own TLC wrapper. */
 async function replay(name, log) {
@@ -337,7 +366,7 @@ async function replay(name, log) {
   mkdirSync(join(dir, "tmp"), { recursive: true });
   copyFileSync(join(here, "..", "SetupProtocol.tla"), join(dir, "SetupProtocol.tla"));
   copyFileSync(join(here, "TraceSetupProtocol.tla"), join(dir, "TraceSetupProtocol.tla"));
-  writeFileSync(join(dir, "MCTrace.tla"), `---- MODULE MCTrace ----\nEXTENDS TraceSetupProtocol\nTheLog == <<\n  ${log.map(tla).join(",\n  ")}\n>>\n====\n`);
+  writeFileSync(join(dir, "MCTrace.tla"), `---- MODULE MCTrace ----\nEXTENDS TraceSetupProtocol\nTheLog == <<\n  ${log.map(tlaEntry).join(",\n  ")}\n>>\n====\n`);
   const killCount = log.filter(entry => entry.killed !== "none").length;
   writeFileSync(join(dir, "MCTrace.cfg"), `CONSTANTS\n    MaxKills = ${killCount}\n    Fixed = TRUE\n    Log <- TheLog\nINIT TraceInit\nNEXT TraceNext\nINVARIANT TraceUnfinished\nCHECK_DEADLOCK FALSE\n`);
   const output = await new Promise(done => {

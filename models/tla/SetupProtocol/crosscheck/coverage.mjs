@@ -60,11 +60,10 @@ function lineCoverage(reports, [file, first, last]) {
 
 const run = makeRunFolder();
 try {
-  const recorded = spawnSync(process.execPath, [join(import.meta.dirname, "replay.mjs")], {
-    cwd: import.meta.dirname,
-    env: { ...process.env, PDD_RECORD_ONLY: "1", NODE_V8_COVERAGE: run.folder },
-    stdio: ["ignore", "ignore", "inherit"],
-  });
+  // The coverage is of runs recorded now, never of saved ones, so PDD_RECORDED is left out of the replay's environment.
+  const env = { ...process.env, PDD_RECORD_ONLY: "1", NODE_V8_COVERAGE: run.folder };
+  delete env.PDD_RECORDED;
+  const recorded = spawnSync(process.execPath, [join(import.meta.dirname, "replay.mjs")], { cwd: import.meta.dirname, env, stdio: ["ignore", "ignore", "inherit"] });
   if (recorded.status !== 0) throw new Error(`replay.mjs exited ${recorded.status ?? recorded.signal} while recording for coverage`);
   const reports = readReports(run);
   let lines = 0;
