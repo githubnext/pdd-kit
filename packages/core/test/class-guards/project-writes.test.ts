@@ -355,11 +355,23 @@ test(`class guard ${trustedReads.id}: each entry names the reads it allows, so a
   assert.deepEqual(problems, [], `${trustedReads.id}'s entries in ${fileURLToPath(allowlist)} name each read they allow in "reads", the code the guard shows for it:\n${problems.join("\n")}`);
 });
 
+/**
+ * The PW-5 entries of the allowlist at `path` as the commit `base` holds it, read through `git`: none with no base, or
+ * where the base's allowlist has none. A base the checkout lacks throws, so a run that should compare never passes
+ * without comparing.
+ */
+function baseBacklog(base: string | undefined, path: string, git: (...args: string[]) => string | undefined): ReadEntry[] {
+  if (base === undefined) return [];
+  if (git("cat-file", "-e", `${base}^{commit}`) === undefined) {
+    throw new Error(`the base commit ${base} isn't in this checkout, so the backlog can't be compared with it: fetch it (actions/checkout's fetch-depth: 2)`);
+  }
+  const text = git("show", `${base}:${path}`);
+  return text === undefined ? [] : (JSON.parse(text) as ReadEntry[]).filter(entry => entry.rule === trustedReads.id);
+}
+
 test(`class guard ${trustedReads.id}: the reads to migrate only shrink from the base's`, t => {
   const base = baseCommit();
-  const path = relative(repositoryRoot, fileURLToPath(allowlist)).split(sep).join("/");
-  const text = base === undefined ? undefined : git("show", `${base}:${path}`);
-  const before = text === undefined ? [] : (JSON.parse(text) as ReadEntry[]).filter(entry => entry.rule === trustedReads.id);
+  const before = baseBacklog(base, relative(repositoryRoot, fileURLToPath(allowlist)).split(sep).join("/"), git);
   if (!before.length) {
     t.diagnostic(`no ${trustedReads.id} backlog to compare with${base === undefined ? "" : ` at ${base}`}`);
     return;
@@ -382,6 +394,16 @@ test("PW-5's entries hold their reads by code: a read swapped for another at the
   ], "a read added with the count raised");
   assert.deepEqual(grownBacklog([entry(1, ["readFile(plan)"])], [entry(2, ["readFile(plan)", "readFile(more)"])]), [], "a read migrated");
   assert.deepEqual(grownBacklog([entry(1, ["readFile(new)"], "tools home: the pin")], []), [], "a read of another kind isn't the backlog");
+});
+
+test("PW-5's backlog is read from the base's allowlist, and a base the checkout lacks fails the run rather than skip the comparison", () => {
+  const listed = JSON.stringify([{ rule: "PW-5", file: "src/plans/a.ts", symbol: "load", count: 1, reason: "to migrate: the plan", reads: ["readFile(plan)"] }, { rule: "PW-1", file: "src/a.ts", symbol: "save", count: 1, reason: "scratch: x" }]);
+  const checkout = (commits: string[], files: Record<string, string>) => (...args: string[]) =>
+    args[0] === "cat-file" ? (commits.includes(args[2]!.replace("^{commit}", "")) ? "" : undefined) : files[args[1]!];
+  assert.deepEqual(baseBacklog(undefined, "allow.json", checkout([], {})), [], "no base, as in a push to main");
+  assert.deepEqual(baseBacklog("HEAD^1", "allow.json", checkout(["HEAD^1"], {})), [], "a base whose allowlist has no PW-5 backlog");
+  assert.deepEqual(baseBacklog("HEAD^1", "allow.json", checkout(["HEAD^1"], { "HEAD^1:allow.json": listed })).map(entry => entry.reads), [["readFile(plan)"]]);
+  assert.throws(() => baseBacklog("HEAD^1", "allow.json", checkout([], {})), /the base commit HEAD\^1 isn't in this checkout/, "a shallow checkout without the merge commit's first parent");
 });
 
 /** The native module's Rust sources (the addon's and its kernel's), and the two modules that are its only way to change files. */
