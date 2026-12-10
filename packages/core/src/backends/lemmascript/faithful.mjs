@@ -1365,6 +1365,7 @@ const rules = {
     if (mathCall(context, node) !== "floor") return false;
     const quotient = node.arguments.length === 1 ? unwrap(ts, node.arguments[0]) : undefined;
     if (!quotient || !ts.isBinaryExpression(quotient) || quotient.operatorToken.kind !== ts.SyntaxKind.SlashToken) return "calls `Math.floor` other than on one division, `n / k`";
+    if (!context.is.number(node)) return "calls `Math.floor` where a declaration types its result as other than a number";
     if (!positiveLiteral(ts, quotient.right)) return "divides by something other than an integer literal above 0: lsc's Lean divides by 0 as 0, where JavaScript gives Infinity or NaN, and Lean's integer division rounds otherwise than Math.floor by a negative number";
     if (!natValued(context, quotient.left)) return "divides a number that nothing shows lsc's Lean holds as a natural number, so nothing shows it is at least 0";
     // lsc 0.6.19 writes Math.floor(n / k) by a positive literal as Lean's n / k, which floors as Math.floor does for n >= 0.

@@ -586,6 +586,9 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             [lines("export function f(n: number): number {", "  //@ type n nat", "  return Math.floor(n / 2) + n / 2;", "}"), "BinaryExpression"],
             // A Math that isn't the global one.
             [lines("export function f(Math: { floor(x: number): number }, n: number): number {", "  //@ type n nat", "  return Math.floor(n / 2);", "}"), "property"],
+            // A call through `?.`, which the pinned lsc refuses: the call and property rules say why.
+            [lines("export function f(n: number): number {", "  //@ type n nat", "  Math?.floor(n / 2);", "  return 0;", "}"), "property"],
+            [lines("export function f(n: number): number {", "  //@ type n nat", "  return Math.floor?.(n / 2);", "}"), "call"],
         ],
     },
 };
