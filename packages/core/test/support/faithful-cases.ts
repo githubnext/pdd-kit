@@ -145,6 +145,8 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             [lines("export function f(x: number): number {", "  x = x + 1;", "  return x;", "}"), "assignment"],
             // With no invariant, the else of `depth === 1` shows nothing: depth may be 0.
             [lines("export function f(s: string): number {", "  //@ type depth nat", "  //@ type at nat", "  let depth = 1;", "  let at = 0;", "  while (at < s.length) {", "    //@ decreases s.length - at", "    if (s.slice(at, at + 1) === \")\") {", "      if (depth === 1) at = s.length;", "      else depth = depth - 1;", "    }", "    at = at + 1;", "  }", "  return depth;", "}"), "assignment"],
+            // A //@ type line comes before the alias it overrides: g's result is an integer in lsc's Lean.
+            [lines("//@ type nat", "type Index = number;", "function g(): Index {", "  //@ type \\result int", "  return 0 - 1;", "}", "export function f(): number {", "  //@ type m nat", "  let m = 0;", "  m = g();", "  return m;", "}"), "assignment"],
             // A let of a `//@ type nat` alias is a natural number in lsc's Lean.
             [lines("//@ type nat", "type Index = number;", "export function f(x: number): number {", "  let at: Index = 0;", "  at = 0 - 1;", "  return at + x;", "}"), "assignment"],
             // An imported //@ type nat alias is a natural number in Lean too (offset.ts is a helper file of the cases).
@@ -399,6 +401,8 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             lines("export function f(lines: string[], start: number): number {", "  //@ type start nat", "  let k = start;", "  let more = k < lines.length;", "  if (more) more = lines[k]! !== \"[\";", "  while (more) {", "    //@ decreases lines.length - k", "    k = k + 1;", "    more = k < lines.length;", "    if (more) more = lines[k]!.length > 0;", "  }", "  return k;", "}"),
         ],
         refuses: [
+            // lsc reads a //@ type line only when it is two words: here k is an Int.
+            [lines("export function f(xs: number[], k: number): number {", "  //@ type k nat // note", "  //@ requires k < xs.length", "  return xs[k]!;", "}"), "element-read"],
             [lines("//@ type nat", "type Index = number;", "export function f(start: Index, xs: number[]): number {", "  //@ type start int", "  if (start < xs.length) return xs[start]!;", "  return 0;", "}"), "element-read"],
             // Of two //@ type lines for a name, the last is the one lsc reads, as extract.ts's typeOverrideMap keeps it.
             [lines("//@ type start nat", "export function f(start: number, xs: number[]): number {", "  //@ type start int", "  if (start < xs.length) return xs[start]!;", "  return 0;", "}"), "element-read"],

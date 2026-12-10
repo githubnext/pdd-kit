@@ -1515,7 +1515,7 @@ function natValued(context, node, depth = 0) {
     const callee = context.declarationOf(node.expression);
     // A callee's result type holds only where its requires did, which nothing here shows: one with requires gives none.
     if (!callee || !ts.isFunctionDeclaration(callee) || callee.getSourceFile() !== context.source || annotationLines(ts, callee, context.source, "requires").length) return false;
-    return natAliasOf(context, callee.type) !== undefined || annotationLines(ts, callee, context.source, "type").some(text => /^\\result\s+nat\b(?!\s*\[)/.test(text));
+    return leanType(context, callee, "\\result", callee.type) === "nat";
   }
   if (ts.isBinaryExpression(node) && (node.operatorToken.kind === ts.SyntaxKind.PlusToken || node.operatorToken.kind === ts.SyntaxKind.AsteriskToken)) return natValued(context, node.left, depth + 1) && natValued(context, node.right, depth + 1);
   if (ts.isConditionalExpression(node)) return natValued(context, node.whenTrue, depth + 1) && natValued(context, node.whenFalse, depth + 1);
