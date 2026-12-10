@@ -267,8 +267,27 @@ const sharedTemporaryNames: GuardRule = {
   ],
 };
 
+/** The file system calls that read what a file holds, or a folder's names, by the path they are given first. */
+const readNames = ["readFile", "readdir", "opendir", "createReadStream", "open"].flatMap(name => [name, `${name}Sync`]);
+
+/** The shipped code whose reads PW-5 holds: the backends, the images and the plans, in either repository's layout. */
+const readArea = /^(packages\/core\/)?src\/(backends|images|plans)\//;
+
+/** PW-5: a read whose content pdd-kit trusts goes through a folder handle, unless it is in a private temporary folder. */
+const trustedReads: GuardRule = {
+  id: "PW-5",
+  why: "a read pdd-kit trusts in a project (a trust gate's input, a plan, a record) goes through a folder handle bound once (containedWrites(start).read or .list), so no link committed in the project, or put on the way while pdd-kit reads, can hand it a file from elsewhere",
+  fix: "read through containedWrites(start).read or .list; a read in a scratch folder from mkdtemp(join(tmpdir(), prefix)) is exempt, and a read whose content decides nothing pdd-kit trusts goes in the allowlist with its kind",
+  find: project => callsTo(project, fsModules, readNames).filter(call => {
+    const args = (call as Node & { getArguments(): Node[] }).getArguments();
+    if (/^open(Sync)?$/.test(exportedName(call)) && args[1] !== undefined && !readsOnly(args[1])) return false;
+    return args[0] === undefined || !underPrivateFolder(args[0]);
+  }).map(call => hit(call)).filter(found => readArea.test(found.file)),
+};
+
 guardRule(rawWrites, allowlist);
 guardRule(sharedTemporaryNames, allowlist);
+guardRule(trustedReads, allowlist);
 
 /** The native module's Rust sources (the addon's and its kernel's), and the two modules that are its only way to change files. */
 const nativeSources = (root: string) => {
@@ -319,10 +338,16 @@ const kinds = [
   "image build: ", "pool host: ", "pdd-kit's own build: ", "message text: ", "reads the name only: ", "to migrate: ",
 ];
 
+/**
+ * The kinds a PW-5 read may have besides those: a read in the committed trust gate, which loads no native module and so
+ * reads by path, as a check before the use; and a read whose content decides nothing pdd-kit trusts.
+ */
+const readKinds = ["the committed gate: ", "not trusted: "];
+
 test("each project-writes allowlist entry says which kind of folder it changes, so the ones to migrate are the backlog", t => {
-  const entries = [rawWrites.id, sharedTemporaryNames.id, nativeWrites.id].flatMap(rule => readAllowlist(rule, allowlist));
+  const entries = [rawWrites.id, sharedTemporaryNames.id, nativeWrites.id, trustedReads.id].flatMap(rule => readAllowlist(rule, allowlist));
   for (const entry of entries) {
-    assert.ok(kinds.some(kind => entry.reason.startsWith(kind)), `${entry.file} ${entry.symbol} (${entry.rule}) says which kind of folder it changes, one of: ${kinds.map(kind => kind.trim()).join(", ")}`);
+    assert.ok([...kinds, ...entry.rule === trustedReads.id ? readKinds : []].some(kind => entry.reason.startsWith(kind)), `${entry.file} ${entry.symbol} (${entry.rule}) says which kind of folder it changes, one of: ${kinds.map(kind => kind.trim()).join(", ")}`);
   }
   const backlog = entries.filter(entry => entry.reason.startsWith("to migrate: "));
   t.diagnostic(`to migrate: ${backlog.reduce((sum, entry) => sum + entry.count, 0)} hit(s) in ${backlog.length} place(s)`);
@@ -455,6 +480,35 @@ test("PW-1 finds changes by a path into folders pdd-kit doesn't own, however fs 
     'src/scratch.ts:32 mkdtemp(join(tmpdir(), "."))',
     'src/scratch.ts:34 writeFile(nameOf("x"), "x")',
     'src/scratch.ts:35 mkdtemp(join(tmpdir(), "..", "pdd-kit-w-"))',
+  ]);
+});
+
+test("PW-5 finds reads by a path in the backends, the images and the plans, however fs was reached, and not those in a mkdtemp folder, elsewhere, or by an open that writes", () => {
+  const hits = plantedViolation(trustedReads, {
+    "src/backends/gate.ts": [
+      'import { mkdtemp, open, readdir, readFile as read } from "node:fs/promises";',
+      'import * as fs from "node:fs";',
+      'import { tmpdir } from "node:os";',
+      'import { join } from "node:path";',
+      "export async function gate(project: string) {",
+      '  await read(join(project, "gate.json"), "utf8");',
+      "  await readdir(project);",
+      '  fs.readFileSync(join(project, "plan.json"));',
+      '  fs.createReadStream(join(project, "log"));',
+      '  await fs.promises.opendir(join(project, "units"));',
+      '  await open(join(project, "record"), "r");',
+      '  await open(join(project, "record"));',
+      '  await open(join(project, "out"), "w");',
+      '  const scratch = await mkdtemp(join(tmpdir(), "pdd-kit-gate-"));',
+      '  await read(join(scratch, "copy"));',
+      "}",
+    ].join("\n"),
+    "src/images/image.ts": ['import { readFile } from "node:fs";', "export const image = (path: string) => readFile(path, () => undefined);"].join("\n"),
+    "src/workflows/elsewhere.ts": ['import { readFile } from "node:fs/promises";', "export const elsewhere = (path: string) => readFile(path);"].join("\n"),
+  }, 8);
+  assert.deepEqual(hits.map(found => `${found.file}:${found.line}`), [
+    "src/backends/gate.ts:6", "src/backends/gate.ts:7", "src/backends/gate.ts:8", "src/backends/gate.ts:9", "src/backends/gate.ts:10",
+    "src/backends/gate.ts:11", "src/backends/gate.ts:12", "src/images/image.ts:2",
   ]);
 });
 
