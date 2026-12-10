@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 
-import { childEnv, launchFile, notOnPath } from "../../program-launch.ts";
+import { childEnv, launchArgs, launchFile, notOnPath } from "../../program-launch.ts";
 import { stopChildProcessGroup } from "../../process-group.ts";
 import { shQuote } from "../../shell-words.ts";
 
@@ -49,10 +49,10 @@ const outputGraceMs = 1_000;
 
 /**
  * Runs `command` as argv, without a shell, in its own process group so a timeout or abort kills everything it started.
- * A timeout resolves with `timed_out`; an abort rejects with the signal's reason. Once the command itself has exited,
- * its output is read for at most a short grace period, so a descendant that left the group and kept stdout open can't
- * hold the call past the command's end or its timeout. Stdout past `maxStdoutBytes` is drained and dropped, and the
- * result says it was cut.
+ * On Windows, sh gets an `sh -c` script whole, as {@link launchArgs} passes it. A timeout resolves with `timed_out`;
+ * an abort rejects with the signal's reason. Once the command itself has exited, its output is read for at most a short
+ * grace period, so a descendant that left the group and kept stdout open can't hold the call past the command's end or
+ * its timeout. Stdout past `maxStdoutBytes` is drained and dropped, and the result says it was cut.
  */
 export function runProcess(command: readonly string[], options: ProcessOptions): Promise<ProcessResult> {
   options.signal.throwIfAborted();
@@ -61,10 +61,11 @@ export function runProcess(command: readonly string[], options: ProcessOptions):
   const env = childEnv(options.env ?? process.env);
   const file = launchFile(program, env);
   if (file === undefined) return Promise.resolve({ exit_code: null, stdout: "", stderr: "", timed_out: false, error: notOnPath(program) });
+  const launch = launchArgs(file, args, env);
   return new Promise((resolve, reject) => {
-    const child = spawn(file, args, {
+    const child = spawn(file, launch.args, {
       cwd: options.cwd,
-      env,
+      env: launch.env,
       stdio: ["pipe", "pipe", "pipe", ...options.inherit ?? []],
       detached: ownGroup,
       windowsHide: true,

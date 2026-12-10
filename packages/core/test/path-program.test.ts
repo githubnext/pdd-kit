@@ -9,7 +9,8 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 import { absolutePathFolders, absolutePathLines, programOnPath } from "../src/backends/path-program.ts";
-import { childEnv, launchFile } from "../src/program-launch.ts";
+import { shProgram } from "../src/backends/sh.ts";
+import { childEnv, launchArgs, launchFile } from "../src/program-launch.ts";
 import { writeStandIn } from "./support/stand-in.ts";
 
 const posixOnly = process.platform === "win32" ? "the planted programs are sh scripts" : false;
@@ -41,6 +42,19 @@ test("a launch starts a program as its argv names it, except a bare name on Wind
   assert.equal(launchFile("C:\\tools\\cc.exe", {}, "win32"), "C:\\tools\\cc.exe");
   assert.equal(launchFile("tools\\cc.exe", {}, "win32"), "tools\\cc.exe", "a path names its own folder");
   assert.equal(launchFile("cc", { PATH: ".;tools" }, "win32"), undefined, "no drive or share folder, so nothing is started");
+});
+
+// Git for Windows' sh reads a quoted word of its command line as a glob pattern, which keeps 8,191 characters and one
+// backslash of each two. A Windows launch gives sh the script in its environment instead. Here a comment longer than
+// that comes first, so a script cut short would print nothing and exit 0.
+test("on Windows, sh gets an sh -c script whole, and runs it with the $0, arguments and environment it has elsewhere", { skip: shProgram() === undefined && "no sh" }, () => {
+  const sh = shProgram()!;
+  const script = `# ${"x".repeat(9_000)}\nprintf '%s\\n' "$0" "$@" "\${PDD_KIT_SH_SCRIPT-unset}" 'a\\\\b'\nexit 7`;
+  const launch = launchArgs(sh, ["-c", script, "name", "a b", "c"], process.env, "win32");
+  const ran = spawnSync(sh, launch.args, { encoding: "utf8", env: launch.env });
+  assert.equal(ran.stderr, "");
+  assert.equal(ran.stdout, "name\na b\nc\nunset\na\\\\b\n");
+  assert.equal(ran.status, 7);
 });
 
 test("a program pdd-kit starts gets an environment that keeps Windows' search out of the folder it runs in, and an unchanged one elsewhere", () => {
