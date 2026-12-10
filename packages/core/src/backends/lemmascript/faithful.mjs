@@ -864,11 +864,56 @@ function localLet(context, target) {
   return undefined;
 }
 
-/** The names a `//@ type … nat` line of `node`'s function types as natural numbers. */
+/** The names `node`'s function types as natural numbers: by a `//@ type … nat` line, or as a parameter or a binding of a `//@ type nat` alias. */
 function natNames(context, node) {
   const { ts, source } = context;
   const fn = context.outermostFunction(node);
-  return new Set(fn ? annotationLines(ts, fn, source, "type").map(text => /^(\S+)\s+nat\b/.exec(text)?.[1]).filter(name => name !== undefined) : []);
+  return new Set(fn ? [...annotationLines(ts, fn, source, "type").map(text => /^(\S+)\s+nat\b/.exec(text)?.[1]).filter(name => name !== undefined), ...aliasNames(context, fn)] : []);
+}
+
+/** The parameters and bindings of `fn`, its own and its inner functions', that a `//@ type nat` alias of the file types. */
+function aliasNames(context, fn) {
+  const { ts } = context;
+  const found = [];
+  const walk = at => {
+    if ((ts.isParameter(at) || ts.isVariableDeclaration(at)) && ts.isIdentifier(at.name) && natAlias(context, at.type)) found.push(at.name.text);
+    ts.forEachChild(at, walk);
+  };
+  walk(fn);
+  return found;
+}
+
+/**
+ * The type alias `type` names, through an import of it, when a `//@ type nat` line above it types it, as lsc reads one:
+ * `type Offset = number`, which lsc's Lean declares `abbrev Offset := Nat`.
+ */
+function natAliasOf(context, type) {
+  const { ts } = context;
+  if (!type || !ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName) || type.typeArguments) return undefined;
+  let symbol = context.checker.getSymbolAtLocation(type.typeName);
+  if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = context.checker.getAliasedSymbol(symbol);
+  const declaration = symbol?.declarations?.length === 1 ? symbol.declarations[0] : undefined;
+  if (!declaration || !ts.isTypeAliasDeclaration(declaration) || declaration.type.kind !== ts.SyntaxKind.NumberKeyword) return undefined;
+  const text = declaration.getSourceFile().text;
+  return (ts.getLeadingCommentRanges(text, declaration.getFullStart()) ?? []).some(range => natLine(text.slice(range.pos, range.end))) ? declaration : undefined;
+}
+
+/** Whether `type` names a `//@ type nat` alias of this file. (One of another file may be a natural number too: what refuses an integer reads natAliasOf.) */
+const natAlias = (context, type) => natAliasOf(context, type)?.getSourceFile() === context.source;
+
+const natLine = comment => /^\/\/@\s*type\s+nat\s*$/.test(comment.trim());
+
+/**
+ * Whether the field `read` reads is one its record types `//@ type nat`, as lsc reads a field's type: the comment after
+ * it, `end: number; //@ type nat`. (A field of a `//@ type nat` alias lsc's Lean declares an integer.)
+ */
+function natField(context, read) {
+  const { ts } = context;
+  const symbol = context.checker.getSymbolAtLocation(read.name);
+  const declarations = symbol?.declarations ?? [];
+  if (declarations.length !== 1 || !ts.isPropertySignature(declarations[0])) return false;
+  const text = declarations[0].getSourceFile().text;
+  return (ts.getTrailingCommentRanges(text, declarations[0].end) ?? []).some(range => natLine(text.slice(range.pos, range.end)));
 }
 
 const arithmetic = ts => new Set([ts.SyntaxKind.PlusToken, ts.SyntaxKind.MinusToken, ts.SyntaxKind.AsteriskToken, ts.SyntaxKind.PercentToken]);
@@ -896,7 +941,7 @@ function computedAsInt(context, node) {
   const parent = root.parent;
   if (ts.isReturnStatement(parent)) {
     const fn = context.functionOf(parent);
-    return !!fn && ts.isFunctionDeclaration(fn) && context.is.number(parent.expression) && !annotationLines(ts, fn, context.source, "type").some(text => /^\\result\s+nat\b/.test(text));
+    return !!fn && ts.isFunctionDeclaration(fn) && context.is.number(parent.expression) && !natAliasOf(context, fn.type) && !annotationLines(ts, fn, context.source, "type").some(text => /^\\result\s+nat\b/.test(text));
   }
   if (ts.isCallExpression(parent) && parent.arguments.includes(root) && ts.isIdentifier(parent.expression)) {
     // The function called, through an import of it when it is one.
@@ -904,7 +949,7 @@ function computedAsInt(context, node) {
     if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = context.checker.getAliasedSymbol(symbol);
     const callee = symbol?.declarations?.length === 1 ? symbol.declarations[0] : undefined;
     const parameter = callee && ts.isFunctionDeclaration(callee) ? callee.parameters[parent.arguments.indexOf(root)] : undefined;
-    return !!parameter && ts.isIdentifier(parameter.name) && context.is.number(parameter.name) && !annotationLines(ts, callee, callee.getSourceFile(), "type").some(text => new RegExp(`^${parameter.name.text}\\s+nat\\b`).test(text));
+    return !!parameter && ts.isIdentifier(parameter.name) && context.is.number(parameter.name) && !natAliasOf(context, parameter.type) && !annotationLines(ts, callee, callee.getSourceFile(), "type").some(text => new RegExp(`^${parameter.name.text}\\s+nat\\b`).test(text));
   }
   return false;
 }
@@ -930,16 +975,16 @@ function isIntLeaf(context, node, nat, depth) {
   // which lsc writes as a structure with each field's type), or of a parameter. An array's element is one only read from
   // a parameter, which lsc's Lean gives its declared type: a local array has no type written on it, so `[1]` is an array
   // of natural numbers there.
-  if (ts.isPropertyAccessExpression(node)) return node.name.text !== "length" && !context.is.string(node.expression) && !context.is.array(node.expression) && (fromParameter(context, node.expression) || namedRecord(context, node.expression));
+  if (ts.isPropertyAccessExpression(node)) return node.name.text !== "length" && !context.is.string(node.expression) && !context.is.array(node.expression) && !natField(context, node) && (fromParameter(context, node.expression) || namedRecord(context, node.expression));
   if (ts.isElementAccessExpression(node)) return context.is.array(node.expression) && fromParameter(context, node.expression);
   if (ts.isCallExpression(node)) {
     if (ts.isPropertyAccessExpression(node.expression)) return node.expression.name.text === "indexOf";
     const callee = context.declarationOf(node.expression);
-    return !!callee && ts.isFunctionDeclaration(callee) && callee.getSourceFile() === context.source && !annotationLines(ts, callee, context.source, "type").some(text => /^\\result\s+nat\b/.test(text));
+    return !!callee && ts.isFunctionDeclaration(callee) && callee.getSourceFile() === context.source && !natAliasOf(context, callee.type) && !annotationLines(ts, callee, context.source, "type").some(text => /^\\result\s+nat\b/.test(text));
   }
   if (!ts.isIdentifier(node) || nat.has(node.text)) return false;
   const declaration = context.declarationOf(node);
-  if (!declaration) return false;
+  if (!declaration || ((ts.isParameter(declaration) || ts.isVariableDeclaration(declaration)) && natAliasOf(context, declaration.type))) return false;
   // A parameter of the function itself; a callback's takes its type from the array, which may hold natural numbers.
   if (ts.isParameter(declaration)) return ts.isFunctionDeclaration(declaration.parent);
   if (ts.isVariableDeclaration(declaration) && declaration.initializer) {

@@ -90,6 +90,8 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
         admits: [lines("export function f(x: number): number {", "  let a = x;", "  a = a + 1;", "  a++;", "  return a;", "}")],
         refuses: [
             [lines("export function f(x: number): number {", "  x = x + 1;", "  return x;", "}"), "assignment"],
+            // A let of a `//@ type nat` alias is a natural number in lsc's Lean.
+            [lines("//@ type nat", "type Index = number;", "export function f(x: number): number {", "  let at: Index = 0;", "  at = 0 - 1;", "  return at + x;", "}"), "assignment"],
             // A natural-number name below 0 is 0 in Lean.
             [lines("export function f(): number {", "  //@ type i nat", "  let i = 0;", "  i = 0 - 1;", "  return i;", "}"), "assignment"],
             [lines("export function f(): number {", "  //@ type i nat", "  let i = 0;", "  i--;", "  return i;", "}"), "assignment"],
@@ -128,6 +130,10 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             [lines("export function f(x: number, y: number): number {", "  return x / y;", "}"), "BinaryExpression"],
             [lines("export function f(x: number, y: number): number {", "  return x % y;", "}"), "arithmetic"],
             [lines("export function f(s: string): boolean {", "  return s.length - 3 < 0;", "}"), "arithmetic"],
+            // lsc's Lean holds a `//@ type nat` alias's value, and a `//@ type nat` field, as natural numbers.
+            [lines("//@ type nat", "type Index = number;", "function g(s: string): Index {", "  return s.length;", "}", "export function f(s: string): number {", "  const d = g(s) - 5;", "  return d;", "}"), "arithmetic"],
+            [lines("//@ type nat", "type Index = number;", "export function f(start: Index): number {", "  const d = start - 5;", "  return d;", "}"), "arithmetic"],
+            [lines("export interface Span {", "  start: number; //@ type nat", "}", "export function f(s: Span): number {", "  const d = s.start - 5;", "  return d;", "}"), "arithmetic"],
             [lines("export function f(n: number): boolean {", "  //@ type n nat", "  return n - 1 < 0;", "}"), "arithmetic"],
             // A name bound to a length, a literal or a natural number is one in Lean too.
             [lines("export function f(s: string): boolean {", "  const n = s.length;", "  return n - 3 < 0;", "}"), "arithmetic"],
@@ -305,6 +311,22 @@ export const regressionRows: Record<string, Row> = {
     "a for counter named like a module const": {
         source: lines("const i = 10;", "export function f(): number {", "  //@ type i nat", "  let s = 0;", "  for (let i = 0; i < 0; i++) {", "    //@ decreases 0 - i", "    s = s + i;", "  }", "  return i;", "}"),
         call: ["f", []], atPin: "agrees", refusedBy: "function-declaration",
+    },
+    "a natural-number alias's result minus a number": {
+        source: lines("//@ type nat", "type Index = number;", "function g(s: string): Index {", "  return s.length;", "}", "export function f(s: string): number {", "  const d = g(s) - 5;", "  return d;", "}"),
+        call: ["f", ["ab"]], atPin: "diverges", refusedBy: "arithmetic",
+    },
+    "a natural-number alias's parameter minus a number": {
+        source: lines("//@ type nat", "type Index = number;", "export function f(start: Index): number {", "  const d = start - 5;", "  return d;", "}"),
+        call: ["f", [2]], atPin: "diverges", refusedBy: "arithmetic",
+    },
+    "a natural-number field minus a number": {
+        source: lines("export interface Span {", "  start: number; //@ type nat", "}", "export function f(s: Span): number {", "  const d = s.start - 5;", "  return d;", "}"),
+        call: ["f", [{ start: 2 }]], atPin: "diverges", refusedBy: "arithmetic",
+    },
+    "a let of a natural-number alias given 0 - 1": {
+        source: lines("//@ type nat", "type Index = number;", "export function f(x: number): number {", "  let at: Index = 0;", "  at = 0 - 1;", "  return at + x;", "}"),
+        call: ["f", [0]], atPin: "diverges", refusedBy: "assignment",
     },
     "an element read out of range": {
         source: lines("export function f(xs: number[]): number {", "  return xs[3]!;", "}"),
