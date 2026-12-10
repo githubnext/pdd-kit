@@ -1861,3 +1861,11 @@ test("an account that stops before it reads a VIR log prints the trust list it w
         }
     }
 });
+
+test("an account that refuses the verus on PATH in a folder named with a control character says to take that folder off PATH, quoted with the control escaped", () => {
+    const problem = 'BUILD ENV PATH: verus is "/work/ring\\u0007ing/verus", in a folder of the project or the temporary folder, so the build that ships here may not be what Verus checked';
+    const refused = missingVerus({ env: { PATH: "/nonexistent" }, problems: [problem] }, verusRelease, "linux");
+    assert.ok(refused !== undefined);
+    assert.match(refused.why, /^the verus on PATH, "\/work\/ring\\u0007ing\/verus", is in a folder of the project or the temporary folder/);
+    assert.match(refused.fix, /^Take "\/work\/ring\\u0007ing" off PATH, and install Verus /);
+});

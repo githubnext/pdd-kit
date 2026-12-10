@@ -2294,7 +2294,9 @@ export function missingVerus(environment: Pick<ReturnType<typeof buildEnvironmen
     : refused[3]!.startsWith("whose ") ? `the verus on PATH, ${refused[1]}, would run ${refused[3]!.slice("whose ".length).replace(/ beside it, /, " from beside it, ")}, where the account never runs a program`
     : `the verus on PATH, ${refused[1]}, is ${refused[3]}, where the account never runs a program`;
   // The account finds the release in pdd-kit's tools folder itself: PATH needs nothing, but a Verus it refuses has to leave it.
-  const leave = refused === undefined ? "" : `Take ${dirname(refused[2] ?? refused[1]!)} off PATH, and i`;
+  // The refusal names the verus through printedPath, so a quoted name is JSON's, read back to the path before its folder is taken.
+  const named = (text: string) => text.startsWith('"') ? JSON.parse(text) as string : text;
+  const leave = refused === undefined ? "" : `Take ${printedPath(dirname(named(refused[2] ?? refused[1]!)))} off PATH, and i`;
   // A platform the release has no bundle for, such as a Linux whose C library is musl, has nothing to install.
   const here = hostPlatform(platform);
   if (!verusPlatforms(release).includes(here)) return { why, fix: `Verus ${release.version} has no build for this platform, ${here}, so pdd-kit can't install it here: pdd-kit installs it on ${platformsText(verusPlatforms(release))}. Check this crate on one of those platforms.` };
