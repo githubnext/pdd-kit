@@ -3,7 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { access, lstat, mkdir, mkdtemp, open, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { availableParallelism, homedir, tmpdir, totalmem } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, extname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -1625,15 +1625,6 @@ async function lakePackage(file, root) {
 }
 const leanParts = ["types", "def", "spec", "proof"];
 /**
- * As many Lean runs as the machine has cores for, and 4 GiB of memory each, at least one. The memory is the least of
- * the machine's and any limit the system sets this process, such as a container's.
- */
-function defaultJobs() {
-    const limit = process.constrainedMemory();
-    const memory = limit > 0 ? Math.min(totalmem(), limit) : totalmem();
-    return Math.max(1, Math.min(availableParallelism(), Math.floor(memory / 2 ** 32)));
-}
-/**
  * `work` on each of `items`, at most `jobs` at once (a whole number from 1; anything else is 1), with its results in the
  * items' order. When one item's work throws, no more start, and it throws that error once the work already started has
  * ended, cleanup included. It throws unless every item's work finished, so no item is ever left out.
@@ -1854,7 +1845,7 @@ async function lemmascriptTrust(options) {
     // Lean's own account of each file's built modules, one file at a time in each Lean run: a SPOT file's types declare
     // the opaque functions its code file defines, so the two can't load into one environment. The files' runs go side by
     // side, at most `jobs` at once, and their lines come out in the files' order.
-    const accounts = await eachAtMost(files, options.jobs ?? defaultJobs(), async (file) => {
+    const accounts = await eachAtMost(files, options.jobs ?? 1, async (file) => {
         const account = { lines: [], problems: 0 };
         const failed = (line) => { account.problems++; account.lines.push(line); };
         const report = extracted.get(file);
@@ -5478,8 +5469,8 @@ function readSourceRanges(text) {
 return { readSourceRanges };
 })();
 
-// backends/trust-kit/ledger-rules.ts
-const module_backends_trust_kit_ledger_rules = (() => {
+// trust/ledger-rules.ts
+const module_trust_ledger_rules = (() => {
 /**
  * The decision behind every trust account's verdict, on plain data. An account records the inputs it was given
  * (sources), what it had to check in them (obligations), what the tools' own output shows was checked (evidence), what
@@ -5597,8 +5588,8 @@ function justified(ledger) {
 return { hasMatch, unmatchedCount, accountedFor, unaccountedCount, problemCount, justified };
 })();
 
-// backends/trust-kit/ledger.ts
-const module_backends_trust_kit_ledger = (() => {
+// trust/ledger.ts
+const module_trust_ledger = (() => {
 /**
  * The ledger a trust account fills as it reads, and the verdict it ends with. An account records each input it was
  * given (a source), each obligation it has to check, which names the source it was enumerated from, and each piece of
@@ -5609,7 +5600,7 @@ const module_backends_trust_kit_ledger = (() => {
  * source accounted for. A ledger's facts are private to it, so only this module adds to them or reads them, and only a
  * ledger this module made can be judged. It imports only ledger-rules.ts, so the committed trust gate can carry it.
  */
-const { accountedFor, hasMatch, justified, problemCount } = module_backends_trust_kit_ledger_rules;
+const { accountedFor, hasMatch, justified, problemCount } = module_trust_ledger_rules;
 /** The last line of an account that holds, which the prove command and CI read. */
 const justifiedLine = "trust account: justified";
 /** The line for an obligation no evidence covers. */
@@ -6125,7 +6116,7 @@ const { escapeReport, scanFStarSource, tacticAdmit } = module_backends_fstar_kit
 const { readFStarOutput } = module_readers_fstar;
 const { readSourceRanges } = module_readers_palcs_ranges;
 const { childEnv, launchFile, notOnPath } = module_program_launch;
-const { TrustLedger } = module_backends_trust_kit_ledger;
+const { TrustLedger } = module_trust_ledger;
 const { matchTrusted, readSourceText } = module_backends_trust_kit_sites;
 const { dotnetEnv, dotnetProgram, dotnetSdk, projectSdk } = module_backends_pulse_csharp_dotnet;
 const { sdkGlobalJson } = module_backends_pulse_csharp_setup;
