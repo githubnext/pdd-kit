@@ -306,6 +306,7 @@ prove_correct spotLinkTargetEdges by
   velvet_vcgen [spotLinkTargetEdges]
   all_goals expose_names
   all_goals try exact termination_semantics
+
   case ensures_1 => subst ensures_1; decide +kernel
   case ensures_2 => subst ensures_1; decide +kernel
   case ensures_3 => subst ensures_1; decide +kernel

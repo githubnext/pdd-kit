@@ -236,20 +236,20 @@ method spotScenarioTags  returns (res : GherkinScenarios)
 
 method spotStepDropsTags  returns (res : GherkinScenarios)
   ensures ensures_1: ((res.titles).size = 1 : Prop)
-  ensures ensures_2: ((res.own[0]!).size = 0 : Prop)
-  ensures ensures_3: ((res.tags[0]!).size = 0 : Prop)
+  ensures ensures_2: ((res.tags[0]!).size = 1 : Prop)
+  ensures ensures_3: (res.tags[0]![0]! = "f" : Prop)
   do
-    let _t11 ← readScenarios "@a\nGiven a step\n@b\nScenario x\nScenario: s"
+    let _t11 ← readScenarios "@f\nFeature: x\n@a\nGiven a step\n@b\nScenario x\nScenario: s"
     return _t11
 
 method spotKeywordLines  returns (res : GherkinScenarios)
   ensures ensures_1: ((res.titles).size = 4 : Prop)
   ensures ensures_2: (res.titles[0]! = "" : Prop)
-  ensures ensures_3: (res.titles[1]! = "" : Prop)
-  ensures ensures_4: (res.titles[2]! = "" : Prop)
-  ensures ensures_5: (res.titles[3]! = "" : Prop)
+  ensures ensures_3: (res.titles[1]! = "o" : Prop)
+  ensures ensures_4: (res.titles[2]! = "t" : Prop)
+  ensures ensures_5: (res.titles[3]! = "e" : Prop)
   do
-    let _t12 ← readScenarios "Scenario:\nScenario Outline:\nScenario Template:\nExample:\nExamples: y"
+    let _t12 ← readScenarios "Scenario:\nScenario Outline: o\nScenario Template: t\nExample: e\nExamples: y"
     return _t12
 
 method spotLineBreakInTitle  returns (res : GherkinScenarios)
@@ -268,12 +268,12 @@ method spotOutline  returns (res : GherkinScenarios)
 
 method spotTagLine  returns (res : Array String)
   ensures ensures_1: (res.size = 4 : Prop)
-  ensures ensures_2: (res[0]! = "a" : Prop)
+  ensures ensures_2: (res[0]! = "x" : Prop)
   ensures ensures_3: (res[1]! = "@b" : Prop)
-  ensures ensures_4: (res[2]! = "c" : Prop)
-  ensures ensures_5: (res[3]! = "" : Prop)
+  ensures ensures_4: (res[2]! = "" : Prop)
+  ensures ensures_5: (res[3]! = "c" : Prop)
   do
-    let _t15 ← lineTags "@a	@@b c  @" 0 11
+    let _t15 ← lineTags "x	@@b @ c" 0 9
     return _t15
 
 method spotTestNames  returns (res : Array String)
@@ -286,19 +286,19 @@ method spotTestNames  returns (res : Array String)
 
 method spotSecondFeature  returns (res : GherkinScenarios)
   ensures ensures_1: ((res.titles).size = 1 : Prop)
-  ensures ensures_2: ((res.tags[0]!).size = 0 : Prop)
-  ensures ensures_3: ((res.own[0]!).size = 0 : Prop)
+  ensures ensures_2: ((res.tags[0]!).size = 1 : Prop)
+  ensures ensures_3: (res.tags[0]![0]! = "a" : Prop)
   do
-    let _t17 ← readScenarios "@f\nFeature: x\nFeature: y\nScenario: s"
+    let _t17 ← readScenarios "@f\nFeature: x\nFeature: y\n@a\nScenario: s"
     return _t17
 
 method spotFeatureColon  returns (res : GherkinScenarios)
   ensures ensures_1: ((res.titles).size = 1 : Prop)
-  ensures ensures_2: ((res.tags[0]!).size = 1 : Prop)
+  ensures ensures_2: ((res.tags[0]!).size = 2 : Prop)
   ensures ensures_3: (res.tags[0]![0]! = "a" : Prop)
-  ensures ensures_4: ((res.own[0]!).size = 0 : Prop)
+  ensures ensures_4: (res.tags[0]![1]! = "c" : Prop)
   do
-    let _t18 ← readScenarios "@a\nFeature:x\n@b\nFeature\nScenario: s"
+    let _t18 ← readScenarios "@a\nFeature:x\n@b\nFeature\n@c\nScenario: s"
     return _t18
 
 method spotEmptyLine  returns (res : String)

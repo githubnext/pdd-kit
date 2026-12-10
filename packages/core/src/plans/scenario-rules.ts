@@ -369,15 +369,15 @@ export function spotScenarioTags(): GherkinScenarios {
 }
 
 // pdd_spot: a line that isn't blank, a comment or a tag line drops the tags written above it: a step, or Scenario with no colon.
-//@ ensures \result.titles.length === 1 && \result.own[0].length === 0 && \result.tags[0].length === 0
+//@ ensures \result.titles.length === 1 && \result.tags[0].length === 1 && \result.tags[0][0] === "f"
 export function spotStepDropsTags(): GherkinScenarios {
-  return readScenarios("@a\nGiven a step\n@b\nScenario x\nScenario: s");
+  return readScenarios("@f\nFeature: x\n@a\nGiven a step\n@b\nScenario x\nScenario: s");
 }
 
-// pdd_spot: each scenario keyword with its colon is a scenario's line, its title empty when nothing follows, and Examples: isn't one.
-//@ ensures \result.titles.length === 4 && \result.titles[0] === "" && \result.titles[1] === "" && \result.titles[2] === "" && \result.titles[3] === ""
+// pdd_spot: each scenario keyword with its colon opens a scenario, whose title is empty when nothing follows, and Examples: doesn't.
+//@ ensures \result.titles.length === 4 && \result.titles[0] === "" && \result.titles[1] === "o" && \result.titles[2] === "t" && \result.titles[3] === "e"
 export function spotKeywordLines(): GherkinScenarios {
-  return readScenarios("Scenario:\nScenario Outline:\nScenario Template:\nExample:\nExamples: y");
+  return readScenarios("Scenario:\nScenario Outline: o\nScenario Template: t\nExample: e\nExamples: y");
 }
 
 // pdd_spot: a scenario's line with a line break after its keyword, which a regular expression's . doesn't cross, names no scenario.
@@ -393,9 +393,9 @@ export function spotOutline(): GherkinScenarios {
 }
 
 // pdd_spot: a tag line's tags are its runs between spaces, each less one leading @, and a lone @ is an empty tag.
-//@ ensures \result.length === 4 && \result[0] === "a" && \result[1] === "@b" && \result[2] === "c" && \result[3] === ""
+//@ ensures \result.length === 4 && \result[0] === "x" && \result[1] === "@b" && \result[2] === "" && \result[3] === "c"
 export function spotTagLine(): string[] {
-  return lineTags("@a\t@@b c  @", 0, 11);
+  return lineTags("x\t@@b @ c", 0, 9);
 }
 
 // pdd_spot: a scenario's test names are its own tags but its evidence tags: test, each status, each empirical test's kind and each computer use test's tool.
@@ -405,15 +405,15 @@ export function spotTestNames(): string[] {
 }
 
 // pdd_spot: a later Feature line with no tags above it clears the earlier Feature's tags.
-//@ ensures \result.titles.length === 1 && \result.tags[0].length === 0 && \result.own[0].length === 0
+//@ ensures \result.titles.length === 1 && \result.tags[0].length === 1 && \result.tags[0][0] === "a"
 export function spotSecondFeature(): GherkinScenarios {
-  return readScenarios("@f\nFeature: x\nFeature: y\nScenario: s");
+  return readScenarios("@f\nFeature: x\nFeature: y\n@a\nScenario: s");
 }
 
 // pdd_spot: Feature: needs no space after its colon, and Feature with no colon is another line, which drops the tags above it.
-//@ ensures \result.titles.length === 1 && \result.tags[0].length === 1 && \result.tags[0][0] === "a" && \result.own[0].length === 0
+//@ ensures \result.titles.length === 1 && \result.tags[0].length === 2 && \result.tags[0][0] === "a" && \result.tags[0][1] === "c"
 export function spotFeatureColon(): GherkinScenarios {
-  return readScenarios("@a\nFeature:x\n@b\nFeature\nScenario: s");
+  return readScenarios("@a\nFeature:x\n@b\nFeature\n@c\nScenario: s");
 }
 
 // pdd_spot: an empty line is another line, never a comment, whatever the text holds there.
