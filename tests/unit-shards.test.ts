@@ -14,15 +14,17 @@ const files: Record<string, string> = {
   "packages/core/src/path-rules.test.ts": `import { path } from "./path-rules.ts";\n`,
   "packages/core/src/slug-rules.ts": `export const slug = 1;\n`,
   "packages/core/src/slug-rules.test.ts": `import { slug } from "./slug-rules.ts";\n`,
-  "packages/core/src/plain.ts": `export const plain = 1;\n`,
+  "packages/core/src/plain.ts": `import { slug } from "./slug-rules.ts";\nexport const plain = slug;\n`,
+  "packages/core/src/name-rules.ts": `import { plain } from "./plain.ts";\nexport const named = "slug-rules.ts";\n`,
 };
 const repository = { files: Object.keys(files), read: (path: string) => files[path] ?? "" };
 const units = Object.keys(files).filter(path => path !== "packages/core/src/plain.ts");
 
-test("a unit and every unit it imports, directly or through others, share a group, and a unit no other imports stands alone", () => {
+test("a unit shares a group with each unit it imports from, and theirs in turn, but not with one it reaches through another module or names", () => {
   const groups = unitGroups(repository, units).map(group => [...group].sort()).sort((left, right) => left[0]!.localeCompare(right[0]!));
   assert.deepEqual(groups, [
     ["packages/core/src/folder-rules.test.ts", "packages/core/src/folder-rules.ts", "packages/core/src/path-rules.test.ts", "packages/core/src/path-rules.ts"],
+    ["packages/core/src/name-rules.ts"],
     ["packages/core/src/slug-rules.test.ts", "packages/core/src/slug-rules.ts"],
   ]);
 });

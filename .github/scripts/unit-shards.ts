@@ -1,14 +1,16 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
-import { dependencies, graph, type Repository } from "./test-plan.ts";
+import { imports, type Repository } from "./test-plan.ts";
 
 /**
- * Committed units, each by its TypeScript source, grouped so that a unit and every unit it imports, directly or through
- * other modules, share a group: a trust gate run over one group finds every proof the group's units import.
+ * Committed units, each by its TypeScript source, grouped so that a unit and every unit it imports from share a group,
+ * and so on through those units' own imports. The trust gate takes a function a unit imports as proved only when it
+ * checks the file the import names, so a trust gate run over one group finds every proof the group's units import. A
+ * unit that reaches another only through a module that isn't a unit, or by naming its file, imports no proof from it.
  */
 export function unitGroups(repository: Repository, units: readonly string[]): string[][] {
-  const edges = graph(repository);
+  const edges = imports(repository);
   const group = new Map(units.map(unit => [unit, unit]));
   const find = (unit: string): string => {
     const parent = group.get(unit)!;
@@ -18,7 +20,7 @@ export function unitGroups(repository: Repository, units: readonly string[]): st
     return root;
   };
   for (const unit of units) {
-    for (const reached of dependencies(edges, unit)) if (group.has(reached)) group.set(find(reached), find(unit));
+    for (const imported of edges.get(unit) ?? []) if (group.has(imported)) group.set(find(imported), find(unit));
   }
   const groups = new Map<string, string[]>();
   for (const unit of units) groups.set(find(unit), [...(groups.get(find(unit)) ?? []), unit]);
