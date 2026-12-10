@@ -14,7 +14,6 @@
 export function faithfulProblems(ts, program, source, subset, pin) {
   const pinned = pinProblem(subset, pin);
   if (pinned) return [pinned];
-  const checker = program.getTypeChecker();
   const names = kindNames(ts);
   const entries = new Map();
   for (const entry of subset.entries) {
@@ -24,7 +23,7 @@ export function faithfulProblems(ts, program, source, subset, pin) {
       entries.set(kind, [...entries.get(kind) ?? [], entry]);
     }
   }
-  const context = makeContext(ts, checker, source);
+  const context = makeContext(ts, program, source);
   const problems = [];
   const visit = node => {
     const kind = names.get(node.kind);
@@ -81,7 +80,8 @@ function children(ts, node) {
 
 // ── What the rules read ────────────────────────────────────────────────────────────────────────────────────────────
 
-function makeContext(ts, checker, source) {
+function makeContext(ts, program, source) {
+  const checker = program.getTypeChecker();
   // An element read's type is its element's: the read rule decides what an out-of-range read gives.
   const typeOf = node => {
     const inner = unwrap(ts, node);
@@ -101,9 +101,12 @@ function makeContext(ts, checker, source) {
       const members = type.types;
       return members.some(member => member.flags & ts.TypeFlags.Undefined) && members.every(member => member.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike));
     },
+    // A built-in collection: the global `name` of TypeScript's own library, never a type the code declares by that name,
+    // whose methods lsc doesn't write.
     named: (node, name) => {
       const symbol = typeOf(node).getSymbol?.() ?? typeOf(node).symbol;
-      return symbol?.getName?.() === name || symbol?.escapedName === name;
+      const declarations = symbol?.declarations ?? [];
+      return symbol?.getName?.() === name && declarations.length > 0 && declarations.every(declaration => program.isSourceFileDefaultLibrary(declaration.getSourceFile()));
     },
   };
   is.primitive = node => is.number(node) || is.string(node) || is.boolean(node);

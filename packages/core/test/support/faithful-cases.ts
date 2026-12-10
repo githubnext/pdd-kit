@@ -257,6 +257,7 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             // Lean compares a key by value, JavaScript an array by reference.
             [lines("export function f(): boolean {", "  const m = new Map<number[], number>();", "  m.set([1], 10);", "  return m.has([1]);", "}"), "property"],
             [lines("export function f(): boolean {", "  const s = new Set<number[]>();", "  s.add([1]);", "  return s.has([1]);", "}"), "property"],
+            [lines("interface Map<K, V> {", "  has(key: K): boolean;", "}", "export function f(m: Map<string, number>, k: string): boolean {", "  return m.has(k);", "}"), "property"],
         ],
     },
     "map-get-default": {
@@ -272,6 +273,8 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             [lines("export function f(xs: (number | undefined)[]): number {", "  return xs[0] ?? 0;", "}"), "map-get-default"],
             [lines("export function f(k: string, d: number): number {", "  const m = new Map<string, number>();", "  return m.get(k) ?? d + 1;", "}"), "map-get-default"],
             [lines("export function f(k: string): number {", "  const m = new Map<string, number[]>();", "  return (m.get(k) ?? []).length;", "}"), "map-get-default"],
+            // A type the code declares under the name Map isn't the built-in one, which is the only Map lsc writes a get for.
+            [lines("interface Map<K, V> {", "  get(key: K): V | undefined;", "}", "export function f(m: Map<string, number>, k: string): number {", "  return m.get(k) ?? 0;", "}"), "map-get-default"],
         ],
     },
     "callback": {
