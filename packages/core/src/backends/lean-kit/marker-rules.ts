@@ -221,7 +221,7 @@ function instanceFollows(line: string, p: number, keyword: string, spaces: strin
  */
 export function usesLocalInstance(line: string, spaces: string): boolean {
   //@ type i nat
-  // The Lean marker scan reports each local or scoped instance and each set_option of a watched option, outside the comments and strings it reads
+  // The Lean marker scan flags each line with a local or scoped instance or a watched set_option, outside the comments and strings it reads
   //@ ensures \result <==> exists(p: nat, p < line.length && (instanceAfterAt(line, p, "local", spaces) || instanceAfterAt(line, p, "scoped", spaces)))
   let found = false;
   let i = 0;
@@ -268,7 +268,7 @@ function setOptionFollows(line: string, p: number, spaces: string): boolean {
  */
 export function usesSetOption(line: string, spaces: string): boolean {
   //@ type i nat
-  // The Lean marker scan reports each local or scoped instance and each set_option of a watched option, outside the comments and strings it reads
+  // The Lean marker scan flags each line with a local or scoped instance or a watched set_option, outside the comments and strings it reads
   //@ ensures \result <==> exists(p: nat, p < line.length && setOptionAt(line, p, spaces))
   let found = false;
   let i = 0;
