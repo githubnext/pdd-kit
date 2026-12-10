@@ -172,7 +172,7 @@ function makeContext(ts, program, source) {
     return found;
   };
   const spot = /\.test\.[cm]?tsx?$/.test(source.fileName);
-  return { ts, checker, source, typeOf, only, is, declarationOf, functionOf, outermostFunction, spot, facts: new Map() };
+  return { ts, checker, source, typeOf, only, is, declarationOf, functionOf, outermostFunction, spot, facts: new Map(), natConsts: new Map() };
 }
 
 /** Whether `node` sits at the top of the file. */
@@ -1495,17 +1495,23 @@ function aliasNames(context, fn) {
  * whose `//@ type \result nat` types its result, a number literal at least 0, and `+` and `*` of these and `?:` between two
  * of them. Subtraction is never one: it is the arithmetic rule's.
  */
-function natValued(context, node, depth = 0) {
+function natValued(context, node) {
   const { ts } = context;
   node = unwrap(ts, node);
-  if (depth > 8 || !context.is.number(node)) return false;
+  if (!context.is.number(node)) return false;
   if (ts.isNumericLiteral(node)) return Number(node.text) >= 0;
   if (ts.isIdentifier(node)) {
     if (natNames(context, node).has(node.text)) return true;
     const declaration = context.declarationOf(node);
     if (!declaration || !(ts.isParameter(declaration) || ts.isVariableDeclaration(declaration))) return false;
     // A const of the function holds the value it was given, which lsc's Lean types as that value's type.
-    return ts.isVariableDeclaration(declaration) && (declaration.parent.flags & ts.NodeFlags.Const) !== 0 && !!declaration.initializer && context.functionOf(declaration) === context.functionOf(node) && natValued(context, declaration.initializer, depth + 1);
+    if (!(ts.isVariableDeclaration(declaration) && (declaration.parent.flags & ts.NodeFlags.Const) !== 0 && declaration.initializer && context.functionOf(declaration) === context.functionOf(node))) return false;
+    // Each const is followed once, however long the chain: one its own value reaches again gives no natural number.
+    if (!context.natConsts.has(declaration)) {
+      context.natConsts.set(declaration, false);
+      context.natConsts.set(declaration, natValued(context, declaration.initializer));
+    }
+    return context.natConsts.get(declaration);
   }
   if (ts.isPropertyAccessExpression(node) && !node.questionDotToken) {
     if (node.name.text === "length") return context.is.string(node.expression) || context.is.array(node.expression);
@@ -1517,8 +1523,8 @@ function natValued(context, node, depth = 0) {
     if (!callee || !ts.isFunctionDeclaration(callee) || callee.getSourceFile() !== context.source || annotationLines(ts, callee, context.source, "requires").length) return false;
     return leanType(context, callee, "\\result", callee.type) === "nat";
   }
-  if (ts.isBinaryExpression(node) && (node.operatorToken.kind === ts.SyntaxKind.PlusToken || node.operatorToken.kind === ts.SyntaxKind.AsteriskToken)) return natValued(context, node.left, depth + 1) && natValued(context, node.right, depth + 1);
-  if (ts.isConditionalExpression(node)) return natValued(context, node.whenTrue, depth + 1) && natValued(context, node.whenFalse, depth + 1);
+  if (ts.isBinaryExpression(node) && (node.operatorToken.kind === ts.SyntaxKind.PlusToken || node.operatorToken.kind === ts.SyntaxKind.AsteriskToken)) return natValued(context, node.left) && natValued(context, node.right);
+  if (ts.isConditionalExpression(node)) return natValued(context, node.whenTrue) && natValued(context, node.whenFalse);
   return false;
 }
 
