@@ -16,25 +16,25 @@
 
 /** Whether `c` is an ASCII letter, digit or `_`, a character of an identifier's ASCII spelling. */
 //@ pure
-export function isWordChar(c: string): boolean {
+export function isNameChar(c: string): boolean {
   // Note: a call is the rule itself, which the proofs that call it rely on.
-  //@ ensures \result === isWordChar(c)
+  //@ ensures \result === isNameChar(c)
   return (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9") || c === "_";
 }
 
 /** Whether `c` is an ASCII letter or `_`, a character an identifier's ASCII spelling may start with. */
 //@ pure
-export function isIdentStart(c: string): boolean {
+export function isNameStart(c: string): boolean {
   // Note: a call is the rule itself, which the proofs that call it rely on.
-  //@ ensures \result === isIdentStart(c)
+  //@ ensures \result === isNameStart(c)
   return (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || c === "_";
 }
 
 /** Whether `c` is a character JavaScript's `\s` matches. */
 //@ pure
-export function isSpaceChar(c: string): boolean {
+export function isSpaceUnit(c: string): boolean {
   // Note: a call is the rule itself, which the proofs that call it rely on.
-  //@ ensures \result === isSpaceChar(c)
+  //@ ensures \result === isSpaceUnit(c)
   return c === " " || c === "\t" || c === "\n" || c === "\v" || c === "\f" || c === "\r" || c === "\u00a0" || c === "\u1680" ||
     (c >= "\u2000" && c <= "\u200a") || c === "\u2028" || c === "\u2029" || c === "\u202f" || c === "\u205f" || c === "\u3000" || c === "\ufeff";
 }
@@ -64,6 +64,8 @@ export function matchedInOrder(plain: string[], verifier: string[]): boolean[] {
   const left = new Map<string, number>();
   let k = 0;
   while (k < plain.length) {
+    //@ invariant k <= plain.length
+    //@ invariant forall(key: string, (left.has(key) ? left.get(key) : 0) === countIn(plain, key, k))
     //@ decreases plain.length - k
     const key = plain[k]!;
     left.set(key, (left.get(key) ?? 0) + 1);
@@ -72,6 +74,10 @@ export function matchedInOrder(plain: string[], verifier: string[]): boolean[] {
   const matched: boolean[] = [];
   let i = 0;
   while (i < verifier.length) {
+    //@ invariant i <= verifier.length
+    //@ invariant matched.length === i
+    //@ invariant forall(key: string, (left.has(key) ? left.get(key) : 0) === Math.max(0, countIn(plain, key, plain.length) - countIn(verifier, key, i)))
+    //@ invariant forall(j: nat, j < i ==> (matched[j] <==> countIn(verifier, verifier[j], j) < countIn(plain, verifier[j], plain.length)))
     //@ decreases verifier.length - i
     const key = verifier[i]!;
     const count = left.get(key) ?? 0;
@@ -98,6 +104,8 @@ export function compiledOutCounts(plain: string[], verifier: string[]): number[]
   const left = new Map<string, number>();
   let k = 0;
   while (k < plain.length) {
+    //@ invariant k <= plain.length
+    //@ invariant forall(key: string, (left.has(key) ? left.get(key) : 0) === countIn(plain, key, k))
     //@ decreases plain.length - k
     const key = plain[k]!;
     left.set(key, (left.get(key) ?? 0) + 1);
@@ -105,6 +113,8 @@ export function compiledOutCounts(plain: string[], verifier: string[]): number[]
   }
   let i = 0;
   while (i < verifier.length) {
+    //@ invariant i <= verifier.length
+    //@ invariant forall(key: string, (left.has(key) ? left.get(key) : 0) === Math.max(0, countIn(plain, key, plain.length) - countIn(verifier, key, i)))
     //@ decreases verifier.length - i
     const key = verifier[i]!;
     const count = left.get(key) ?? 0;
@@ -115,6 +125,11 @@ export function compiledOutCounts(plain: string[], verifier: string[]): number[]
   const reported = new Set<string>();
   k = 0;
   while (k < plain.length) {
+    //@ invariant k <= plain.length
+    //@ invariant counts.length === k
+    //@ invariant forall(key: string, reported.has(key) <==> countIn(plain, key, k) > 0)
+    //@ invariant forall(key: string, (left.has(key) ? left.get(key) : 0) === Math.max(0, countIn(plain, key, plain.length) - countIn(verifier, key, verifier.length)))
+    //@ invariant forall(j: nat, j < k ==> counts[j] === (countIn(plain, plain[j], j) === 0 ? Math.max(0, countIn(plain, plain[j], plain.length) - countIn(verifier, plain[j], verifier.length)) : 0))
     //@ decreases plain.length - k
     const key = plain[k]!;
     if (reported.has(key)) counts.push(0);
@@ -135,7 +150,7 @@ export function wordRunEnd(text: string, i: number): number {
   //@ ensures \result === wordRunEnd(text, i)
   //@ type i nat
   //@ decreases text.length - i
-  if (i >= text.length || !isWordChar(text.slice(i, i + 1))) return i;
+  if (i >= text.length || !isNameChar(text.slice(i, i + 1))) return i;
   return wordRunEnd(text, i + 1);
 }
 
@@ -154,7 +169,7 @@ export function wordRunEndOf(text: string, i: number): number {
     //@ invariant !done ==> wordRunEnd(text, at) === wordRunEnd(text, i)
     //@ invariant done ==> answer === wordRunEnd(text, i)
     //@ decreases text.length - at
-    if (isWordChar(text.slice(at, at + 1))) at = at + 1;
+    if (isNameChar(text.slice(at, at + 1))) at = at + 1;
     else {
       answer = at;
       done = true;
@@ -175,17 +190,15 @@ export function globOrRenameAt(use: string, j: number, name: string): boolean {
   //@ ensures \result === globOrRenameAt(use, j, name)
   //@ type j nat
   const nameEnd = j + name.length;
-  if (use.slice(j, nameEnd) !== name || (j > 0 && isWordChar(use.slice(j - 1, j)))) return false;
-  if (use.slice(nameEnd, nameEnd + 3) === "::*") return true;
-  if (use.slice(nameEnd, nameEnd + 4) !== " as ") return false;
   const after = wordRunEnd(use, nameEnd + 4);
-  return use.slice(after, after + 2) !== "::";
+  const named = use.slice(j, nameEnd) === name && !(j > 0 && isNameChar(use.slice(j - 1, j)));
+  return named && (use.slice(nameEnd, nameEnd + 3) === "::*" || (use.slice(nameEnd, nameEnd + 4) === " as " && use.slice(after, after + 2) !== "::"));
 }
 
-/** Whether `use`, a `use` item's text, glob-imports or renames the module `name` anywhere, as globOrRenameAt reads it. */
+/** Whether `use`, a `use` item's text, glob-imports or renames `name` anywhere, as globOrRenameAt reads it. */
 export function globsOrRenames(use: string, name: string): boolean {
   //@ type j nat
-  // A use that glob-imports or renames a module only the build compiles is refused, wherever in the use it stands
+  // A use globs or renames a name exactly when, after no word character, the name is followed by ::* or by ' as ' and no path
   //@ ensures \result <==> exists(j: nat, j < use.length && globOrRenameAt(use, j, name))
   let found = false;
   let j = 0;
@@ -194,13 +207,9 @@ export function globsOrRenames(use: string, name: string): boolean {
     //@ invariant found <==> exists(k: nat, k < j && globOrRenameAt(use, k, name))
     //@ decreases use.length - j
     const nameEnd = j + name.length;
-    if (use.slice(j, nameEnd) === name && (j === 0 || !isWordChar(use.slice(j - 1, j)))) {
-      if (use.slice(nameEnd, nameEnd + 3) === "::*") found = true;
-      else if (use.slice(nameEnd, nameEnd + 4) === " as ") {
-        const after = wordRunEndOf(use, nameEnd + 4);
-        if (use.slice(after, after + 2) !== "::") found = true;
-      }
-    }
+    const after = wordRunEndOf(use, nameEnd + 4);
+    const named = use.slice(j, nameEnd) === name && !(j > 0 && isNameChar(use.slice(j - 1, j)));
+    if (named && (use.slice(nameEnd, nameEnd + 3) === "::*" || (use.slice(nameEnd, nameEnd + 4) === " as " && use.slice(after, after + 2) !== "::"))) found = true;
     j = j + 1;
   }
   return found;
@@ -216,22 +225,24 @@ export function withoutTrailingColons(text: string): string {
 }
 
 /**
- * How many paths the use tree `tree` names from `i` on, `depth` braces deep, with `open` true when a name is being read
- * there: one for each name that ends at a `,`, at a `}` or at the tree's end, where a `}` with no brace open ends it.
+ * How many paths the use tree `tree` names from `i` on, `depth` braces deep, with `segment` the name read so far: one
+ * for each name that ends at a `,`, at a `}` or at the tree's end, where a `}` with no brace open ends the tree.
  */
 //@ pure
-export function leavesFrom(tree: string, i: number, depth: number, open: boolean): number {
+export function leavesFrom(tree: string, i: number, depth: number, segment: string): number {
   // Note: a call is the rule itself, which the proofs that call it rely on.
-  //@ ensures \result === leavesFrom(tree, i, depth, open)
+  //@ ensures \result === leavesFrom(tree, i, depth, segment)
   //@ type i nat
   //@ type depth nat
+  //@ type \result nat
   //@ decreases tree.length - i
-  if (i >= tree.length) return open ? 1 : 0;
+  const named = segment === "" ? 0 : 1;
+  if (i >= tree.length) return named;
   const c = tree.slice(i, i + 1);
-  if (c === "{") return leavesFrom(tree, i + 1, depth + 1, false);
-  if (c === ",") return (open ? 1 : 0) + leavesFrom(tree, i + 1, depth, false);
-  if (c === "}") return (open ? 1 : 0) + (depth === 0 ? 0 : leavesFrom(tree, i + 1, depth - 1, false));
-  return leavesFrom(tree, i + 1, depth, true);
+  if (c === "{") return leavesFrom(tree, i + 1, depth + 1, "");
+  if (c === ",") return named + leavesFrom(tree, i + 1, depth, "");
+  if (c === "}") return depth === 0 ? named : named + leavesFrom(tree, i + 1, depth - 1, "");
+  return leavesFrom(tree, i + 1, depth, segment + c);
 }
 
 /**
@@ -261,31 +272,25 @@ export function pathsFrom(tree: string, i: number, prefixes: string[], segment: 
   return pathsFrom(tree, i + 1, prefixes, segment + c);
 }
 
-/** Whether `text` holds a brace or a comma, so that it is more than one path. */
-//@ pure
-export function holdsBraceOrComma(text: string): boolean {
-  // Note: a call is the rule itself, which the proofs that call it rely on.
-  //@ ensures \result === holdsBraceOrComma(text)
-  return text.indexOf("{") >= 0 || text.indexOf("}") >= 0 || text.indexOf(",") >= 0;
-}
-
 /**
  * The paths a use tree, its spaces removed, names: `a::{b,c::d}` is `a::b` and `a::c::d`, and `a::{self,b}` is `a` and
  * `a::b`. A `}` with no brace open ends the tree.
  */
 export function useTreePaths(tree: string): string[] {
   //@ type i nat
-  // A use tree yields one path for each name it ends, and no path holds a brace or a comma
-  //@ ensures \result.length === leavesFrom(tree, 0, 0, false)
+  // A use tree yields one path for each name it ends at a comma, a closing brace or its end
+  //@ ensures \result.length === leavesFrom(tree, 0, 0, "")
   // Note: the reading that runs.
   //@ ensures \result === pathsFrom(tree, 0, [""], "")
-  //@ ensures forall(p: nat, p < \result.length ==> !holdsBraceOrComma(\result[p]))
   const paths: string[] = [];
   const prefixes: string[] = [""];
   let segment = "";
   let stopped = false;
   let i = 0;
   while (i < tree.length && !stopped) {
+    //@ invariant prefixes.length >= 1
+    //@ invariant !stopped ==> paths.concat(pathsFrom(tree, i, prefixes, segment)) === pathsFrom(tree, 0, [""], "")
+    //@ invariant stopped ==> paths === pathsFrom(tree, 0, [""], "")
     //@ decreases tree.length - i
     const c = tree.slice(i, i + 1);
     const top = prefixes[prefixes.length - 1]!;
@@ -309,14 +314,14 @@ export function useTreePaths(tree: string): string[] {
 
 /** The last character of `code` before `at` that isn't a space, or "" when there is none. */
 //@ pure
-export function lastNonSpace(code: string, at: number): string {
+export function lastNonSpaceBefore(code: string, at: number): string {
   // Note: a call is the rule itself, which the proofs that call it rely on.
-  //@ ensures \result === lastNonSpace(code, at)
+  //@ ensures \result === lastNonSpaceBefore(code, at)
   //@ type at nat
   //@ decreases at
   if (at === 0) return "";
   const c = code.slice(at - 1, at);
-  if (isSpaceChar(c)) return lastNonSpace(code, at - 1);
+  if (isSpaceUnit(c)) return lastNonSpaceBefore(code, at - 1);
   return c;
 }
 
@@ -326,7 +331,7 @@ export function itemPlace(code: string, at: number): boolean {
   // Note: a call is the rule itself, which the proofs that call it rely on.
   //@ ensures \result === itemPlace(code, at)
   //@ type at nat
-  const last = lastNonSpace(code, at);
+  const last = lastNonSpaceBefore(code, at);
   return last === "" || last === ";" || last === "{" || last === "}" || last === "]";
 }
 
@@ -339,11 +344,12 @@ export function itemPlaceOf(code: string, at: number): boolean {
   let back = at;
   let last = "";
   while (back > 0) {
-    //@ invariant last === "" ==> lastNonSpace(code, back) === lastNonSpace(code, at)
-    //@ invariant last !== "" ==> last === lastNonSpace(code, at)
+    //@ invariant last === "" ==> lastNonSpaceBefore(code, back) === lastNonSpaceBefore(code, at)
+    //@ invariant last !== "" ==> last === lastNonSpaceBefore(code, at)
+    //@ invariant last !== "" ==> back === 0
     //@ decreases back
     const c = code.slice(back - 1, back);
-    if (isSpaceChar(c)) back = back - 1;
+    if (isSpaceUnit(c)) back = back - 1;
     else {
       last = c;
       back = 0;
@@ -377,7 +383,7 @@ export function spacesFrom(code: string, at: number): number {
   //@ ensures \result === spacesFrom(code, at)
   //@ type at nat
   //@ decreases code.length - at
-  if (at < code.length && isSpaceChar(code.slice(at, at + 1))) return spacesFrom(code, at + 1);
+  if (at < code.length && isSpaceUnit(code.slice(at, at + 1))) return spacesFrom(code, at + 1);
   return at;
 }
 
@@ -396,7 +402,7 @@ export function spacesEnd(code: string, at: number): number {
     //@ invariant !done ==> spacesFrom(code, stop) === spacesFrom(code, at)
     //@ invariant done ==> answer === spacesFrom(code, at)
     //@ decreases code.length - stop
-    if (isSpaceChar(code.slice(stop, stop + 1))) stop = stop + 1;
+    if (isSpaceUnit(code.slice(stop, stop + 1))) stop = stop + 1;
     else {
       answer = stop;
       done = true;
@@ -522,7 +528,7 @@ export function macroPathEnd(code: string, after: number): number {
   //@ type after nat
   //@ decreases code.length - after
   if (after >= code.length) return after;
-  if (code.slice(after, after + 2) !== "::" || !isIdentStart(code.slice(after + 2, after + 3))) return after;
+  if (code.slice(after, after + 2) !== "::" || !isNameStart(code.slice(after + 2, after + 3))) return after;
   const next = wordRunEnd(code, after + 2);
   if (next <= after) return after;
   return macroPathEnd(code, next);
@@ -543,7 +549,7 @@ export function macroPathEndOf(code: string, after: number): number {
     //@ invariant !done ==> macroPathEnd(code, at) === macroPathEnd(code, after)
     //@ invariant done ==> answer === macroPathEnd(code, after)
     //@ decreases code.length - at
-    const pathed = code.slice(at, at + 2) === "::" && isIdentStart(code.slice(at + 2, at + 3));
+    const pathed = code.slice(at, at + 2) === "::" && isNameStart(code.slice(at + 2, at + 3));
     const next = wordRunEndOf(code, at + 2);
     if (!pathed || next <= at) {
       answer = at;
@@ -612,7 +618,7 @@ export function headsFrom(code: string, at: number): Offset[] {
   //@ decreases code.length - at
   if (at >= code.length) return [];
   const c = code.slice(at, at + 1);
-  if (isSpaceChar(c) || !isIdentStart(c)) return headsFrom(code, at + 1);
+  if (isSpaceUnit(c) || !isNameStart(c)) return headsFrom(code, at + 1);
   const tokenEnd = wordRunEnd(code, at);
   if (tokenEnd <= at) return headsFrom(code, at + 1);
   if (!itemPlace(code, at)) return headsFrom(code, tokenEnd);
@@ -632,7 +638,7 @@ export function headsFrom(code: string, at: number): Offset[] {
 export function itemHeads(code: string): Offset[] {
   //@ type at nat
   // Every head it reports starts an identifier at an item's place, each after the one before it
-  //@ ensures forall(p: nat, p < \result.length ==> \result[p] < code.length && isIdentStart(code.slice(\result[p], \result[p] + 1)) && itemPlace(code, \result[p]))
+  //@ ensures forall(p: nat, p < \result.length ==> \result[p] < code.length && isNameStart(code.slice(\result[p], \result[p] + 1)) && itemPlace(code, \result[p]))
   //@ ensures forall(p: nat, p + 1 < \result.length ==> \result[p] < \result[p + 1])
   // Note: the reading that runs.
   //@ ensures \result === headsFrom(code, 0)
@@ -642,7 +648,7 @@ export function itemHeads(code: string): Offset[] {
     //@ invariant heads.concat(headsFrom(code, at)) === headsFrom(code, 0)
     //@ decreases code.length - at
     const c = code.slice(at, at + 1);
-    if (isSpaceChar(c) || !isIdentStart(c)) at = at + 1;
+    if (isSpaceUnit(c) || !isNameStart(c)) at = at + 1;
     else {
       const tokenEnd = wordRunEndOf(code, at);
       if (tokenEnd <= at) at = at + 1;
@@ -671,6 +677,12 @@ export function spotMatchedInOrder(): boolean[] {
 //@ ensures \result.length === 4 && \result[0] === 1 && \result[1] === 1 && \result[2] === 0 && \result[3] === 1
 export function spotCompiledOutCounts(): number[] {
   return compiledOutCounts(["a", "b", "a", "c"], ["a"]);
+}
+
+// pdd_spot: a key the verifier has more of than the build is compiled out no times.
+//@ ensures \result.length === 1 && \result[0] === 0
+export function spotVerifierSurplusZero(): number[] {
+  return compiledOutCounts(["a"], ["a", "a"]);
 }
 
 // pdd_spot: a use that glob-imports a build-only module is refused.
@@ -713,6 +725,12 @@ export function spotUseTreeEnds(): string[] {
 //@ ensures \result.length === 2 && \result[0] === 0 && \result[1] === 27
 export function spotItemHeads(): Offset[] {
   return itemHeads("pub(crate) unsafe fn f(){} x!(); verus!{}");
+}
+
+// pdd_spot: a macro called by a qualified path is an item's head.
+//@ ensures \result.length === 1 && \result[0] === 0
+export function spotQualifiedMacroHead(): Offset[] {
+  return itemHeads("a::b!{}");
 }
 
 // pdd_spot: a const no qualifier or keyword follows is the item's own keyword.

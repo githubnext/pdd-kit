@@ -2,7 +2,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  type Offset,
   spotCompiledOutCounts,
   spotConstItem,
   spotGlobImported,
@@ -10,10 +9,12 @@ import {
   spotLongerNameKept,
   spotMatchedInOrder,
   spotNotAtPlace,
+  spotQualifiedMacroHead,
   spotRenamed,
   spotRenamedPathKept,
   spotUseTreeEnds,
   spotUseTreePaths,
+  spotVerifierSurplusZero,
 } from "./expand-rules.ts";
 
 // The spot functions sit in expand-rules.ts, beside the helpers their contracts name: lsc reads an imported function
@@ -32,6 +33,13 @@ export function refuteMatchedInOrder(): boolean[] {
 //@ ensures \result[0] === 2
 export function refuteCompiledOutCounts(): number[] {
   return spotCompiledOutCounts();
+}
+
+// pdd_refute: verifier_surplus_negative
+//@ skip
+//@ ensures \result[0] === -1
+export function refuteVerifierSurplusZero(): number[] {
+  return spotVerifierSurplusZero();
 }
 
 // pdd_refute: glob_kept
@@ -79,27 +87,35 @@ export function refuteUseTreeEnds(): string[] {
 // pdd_refute: verus_call_an_item
 //@ skip
 //@ ensures \result.length === 3
-export function refuteItemHeads(): Offset[] {
+export function refuteItemHeads(): number[] {
   return spotItemHeads();
+}
+
+// pdd_refute: qualified_macro_missed
+//@ skip
+//@ ensures \result.length === 0
+export function refuteQualifiedMacroHead(): number[] {
+  return spotQualifiedMacroHead();
 }
 
 // pdd_refute: const_item_missed
 //@ skip
 //@ ensures \result.length === 0
-export function refuteConstItem(): Offset[] {
+export function refuteConstItem(): number[] {
   return spotConstItem();
 }
 
 // pdd_refute: keyword_after_a_word_a_head
 //@ skip
 //@ ensures \result.length === 1
-export function refuteNotAtPlace(): Offset[] {
+export function refuteNotAtPlace(): number[] {
   return spotNotAtPlace();
 }
 
 test("each spot gives the answer its contract states", () => {
   assert.deepEqual(spotMatchedInOrder(), [true, true, false, false]);
   assert.deepEqual(spotCompiledOutCounts(), [1, 1, 0, 1]);
+  assert.deepEqual(spotVerifierSurplusZero(), [0]);
   assert.equal(spotGlobImported(), true);
   assert.equal(spotRenamed(), true);
   assert.equal(spotLongerNameKept(), false);
@@ -107,6 +123,7 @@ test("each spot gives the answer its contract states", () => {
   assert.deepEqual(spotUseTreePaths(), ["a::b", "a::c::d", "a::c"]);
   assert.deepEqual(spotUseTreeEnds(), ["a"]);
   assert.deepEqual(spotItemHeads(), [0, 27]);
+  assert.deepEqual(spotQualifiedMacroHead(), [0]);
   assert.deepEqual(spotConstItem(), [0]);
   assert.deepEqual(spotNotAtPlace(), []);
 });

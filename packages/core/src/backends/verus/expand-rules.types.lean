@@ -8,13 +8,13 @@ abbrev Offset := Nat
 
 namespace Pure
 
-def isWordChar (c : String) : Bool :=
+def isNameChar (c : String) : Bool :=
   c ≥ "a" ∧ c ≤ "z" ∨ c ≥ "A" ∧ c ≤ "Z" ∨ c ≥ "0" ∧ c ≤ "9" ∨ c = "_"
 
-def isIdentStart (c : String) : Bool :=
+def isNameStart (c : String) : Bool :=
   c ≥ "a" ∧ c ≤ "z" ∨ c ≥ "A" ∧ c ≤ "Z" ∨ c = "_"
 
-def isSpaceChar (c : String) : Bool :=
+def isSpaceUnit (c : String) : Bool :=
   c = " " ∨ c = "	" ∨ c = "\n" ∨ c = "" ∨ c = "" ∨ c = "" ∨ c = " " ∨ c = " " ∨ c ≥ " " ∧ c ≤ " " ∨ c = " " ∨ c = " " ∨ c = " " ∨ c = " " ∨ c = "　" ∨ c = "﻿"
 
 def countIn (keys : Array String) (key : String) (n : Nat) : Int :=
@@ -25,7 +25,7 @@ def countIn (keys : Array String) (key : String) (n : Nat) : Int :=
 termination_by n
 
 def wordRunEnd (text : String) (i : Nat) : Nat :=
-  if i ≥ text.length ∨ ¬(isWordChar (JSString.slice text i (i + 1))) then
+  if i ≥ text.length ∨ ¬(isNameChar (JSString.slice text i (i + 1))) then
     i
   else
     wordRunEnd text (i + 1)
@@ -33,17 +33,9 @@ termination_by text.length - i
 
 def globOrRenameAt (use : String) (j : Nat) (name : String) : Bool :=
   let nameEnd := j + name.length
-  if JSString.slice use j nameEnd ≠ name ∨ j > 0 ∧ isWordChar (JSString.slice use (j - 1) j) then
-    false
-  else
-    if JSString.slice use nameEnd (nameEnd + 3) = "::*" then
-      true
-    else
-      if JSString.slice use nameEnd (nameEnd + 4) ≠ " as " then
-        false
-      else
-        let after := wordRunEnd use (nameEnd + 4)
-        JSString.slice use after (after + 2) ≠ "::"
+  let after := wordRunEnd use (nameEnd + 4)
+  let named := JSString.slice use j nameEnd = name ∧ ¬(j > 0 ∧ isNameChar (JSString.slice use (j - 1) j))
+  named ∧ (JSString.slice use nameEnd (nameEnd + 3) = "::*" ∨ JSString.slice use nameEnd (nameEnd + 4) = " as " ∧ JSString.slice use after (after + 2) ≠ "::")
 
 def withoutTrailingColons (text : String) : String :=
   if text.length ≥ 2 ∧ JSString.slice text (text.length - 2) text.length = "::" then
@@ -51,24 +43,25 @@ def withoutTrailingColons (text : String) : String :=
   else
     text
 
-def leavesFrom (tree : String) (i : Nat) (depth : Nat) («open» : Bool) : Int :=
+def leavesFrom (tree : String) (i : Nat) (depth : Nat) (segment : String) : Nat :=
+  let named := if segment = "" then 0 else 1
   if i ≥ tree.length then
-    if «open» then
-      1
-    else
-      0
+    named
   else
     let c := JSString.slice tree i (i + 1)
     if c = "{" then
-      leavesFrom tree (i + 1) (depth + 1) false
+      leavesFrom tree (i + 1) (depth + 1) ""
     else
       if c = "," then
-        (if «open» then 1 else 0) + leavesFrom tree (i + 1) depth false
+        named + leavesFrom tree (i + 1) depth ""
       else
         if c = "}" then
-          (if «open» then 1 else 0) + (if depth = 0 then 0 else leavesFrom tree (i + 1) (depth - 1) false)
+          if depth = 0 then
+            named
+          else
+            named + leavesFrom tree (i + 1) (depth - 1) ""
         else
-          leavesFrom tree (i + 1) depth true
+          leavesFrom tree (i + 1) depth (segment ++ c)
 termination_by tree.length - i
 
 def pathsFrom (tree : String) (i : Nat) (prefixes : Array String) (segment : String) : Array String :=
@@ -97,22 +90,19 @@ def pathsFrom (tree : String) (i : Nat) (prefixes : Array String) (segment : Str
         pathsFrom tree (i + 1) prefixes (segment ++ c)
 termination_by tree.length - i
 
-def holdsBraceOrComma (text : String) : Bool :=
-  JSString.indexOf text "{" ≥ 0 ∨ JSString.indexOf text "}" ≥ 0 ∨ JSString.indexOf text "," ≥ 0
-
-def lastNonSpace (code : String) («at» : Nat) : String :=
+def lastNonSpaceBefore (code : String) («at» : Nat) : String :=
   if «at» = 0 then
     ""
   else
     let c := JSString.slice code («at» - 1) «at»
-    if isSpaceChar c then
-      lastNonSpace code («at» - 1)
+    if isSpaceUnit c then
+      lastNonSpaceBefore code («at» - 1)
     else
       c
 termination_by «at»
 
 def itemPlace (code : String) («at» : Nat) : Bool :=
-  let last := lastNonSpace code «at»
+  let last := lastNonSpaceBefore code «at»
   last = "" ∨ last = ";" ∨ last = "{" ∨ last = "}" ∨ last = "]"
 
 def isItemKeyword (word : String) : Bool :=
@@ -122,7 +112,7 @@ def isItemQualifier (word : String) : Bool :=
   word = "const" ∨ word = "async" ∨ word = "unsafe" ∨ word = "default" ∨ word = "extern" ∨ word = "auto"
 
 def spacesFrom (code : String) («at» : Nat) : Nat :=
-  if «at» < code.length ∧ isSpaceChar (JSString.slice code «at» («at» + 1)) then
+  if «at» < code.length ∧ isSpaceUnit (JSString.slice code «at» («at» + 1)) then
     spacesFrom code («at» + 1)
   else
     «at»
@@ -172,7 +162,7 @@ def macroPathEnd (code : String) (after : Nat) : Nat :=
   if after ≥ code.length then
     after
   else
-    if JSString.slice code after (after + 2) ≠ "::" ∨ ¬(isIdentStart (JSString.slice code (after + 2) (after + 3))) then
+    if JSString.slice code after (after + 2) ≠ "::" ∨ ¬(isNameStart (JSString.slice code (after + 2) (after + 3))) then
       after
     else
       let next := wordRunEnd code (after + 2)
@@ -206,7 +196,7 @@ def headsFrom (code : String) («at» : Nat) : Array Offset :=
     #[]
   else
     let c := JSString.slice code «at» («at» + 1)
-    if isSpaceChar c ∨ ¬(isIdentStart c) then
+    if isSpaceUnit c ∨ ¬(isNameStart c) then
       headsFrom code («at» + 1)
     else
       let tokenEnd := wordRunEnd code «at»

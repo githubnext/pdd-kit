@@ -14,10 +14,9 @@ import {
   headRead,
   headReadOf,
   headsFrom,
-  holdsBraceOrComma,
-  isIdentStart,
-  isSpaceChar,
-  isWordChar,
+  isNameStart,
+  isSpaceUnit,
+  isNameChar,
   itemHeads,
   itemPlace,
   itemPlaceOf,
@@ -179,9 +178,9 @@ function keyLists(keys: string[], size: number): string[][] {
 test("each character class is attribute-rules.ts's on every UTF-16 code unit", () => {
   for (let unit = 0; unit <= 0xffff; unit++) {
     const c = String.fromCharCode(unit);
-    assert.equal(isWordChar(c), attributeRules.isWordChar(c), `isWordChar ${unit}`);
-    assert.equal(isIdentStart(c), attributeRules.isIdentStart(c), `isIdentStart ${unit}`);
-    assert.equal(isSpaceChar(c), attributeRules.isSpaceChar(c), `isSpaceChar ${unit}`);
+    assert.equal(isNameChar(c), attributeRules.isWordChar(c), `isNameChar ${unit}`);
+    assert.equal(isNameStart(c), attributeRules.isIdentStart(c), `isNameStart ${unit}`);
+    assert.equal(isSpaceUnit(c), attributeRules.isSpaceChar(c), `isSpaceUnit ${unit}`);
   }
 });
 
@@ -191,7 +190,7 @@ test("itemHeads reads masked code as the scanner it replaced did, and meets its 
     assert.deepEqual(heads, oldItemHeads(code), JSON.stringify(code));
     assert.deepEqual(heads, headsFrom(code, 0), JSON.stringify(code));
     for (const [index, head] of heads.entries()) {
-      assert.ok(head < code.length && isIdentStart(code.slice(head, head + 1)) && itemPlace(code, head), JSON.stringify(code));
+      assert.ok(head < code.length && isNameStart(code.slice(head, head + 1)) && itemPlace(code, head), JSON.stringify(code));
       if (index > 0) assert.ok(heads[index - 1]! < head, JSON.stringify(code));
     }
   }
@@ -205,8 +204,8 @@ test("the use tree reader names the paths the reader it replaced named, and meet
     const paths = useTreePaths(tree);
     assert.deepEqual(tree.includes("*") || renames ? undefined : paths, oldUseTreePaths(tree), JSON.stringify(tree));
     assert.deepEqual(paths, pathsFrom(tree, 0, [""], ""), JSON.stringify(tree));
-    assert.equal(paths.length, leavesFrom(tree, 0, 0, false), JSON.stringify(tree));
-    for (const path of paths) assert.ok(!holdsBraceOrComma(path), JSON.stringify(tree));
+    assert.equal(paths.length, leavesFrom(tree, 0, 0, ""), JSON.stringify(tree));
+    for (const path of paths) assert.ok(!/[{},]/.test(path), JSON.stringify(tree));
   }
 });
 
