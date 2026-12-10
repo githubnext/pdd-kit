@@ -1116,6 +1116,7 @@ function methodCall(context, call) {
   }
   // A string's slice is JSString.slice, which counts a negative bound back from the end and keeps every bound inside
   // the string, as JavaScript does; an array's is Array.extract, whose bounds are natural numbers.
+  if (name === "slice" && table === stringMethods) for (const bound of call.arguments) if (!is.number(bound)) return `slices a string at \`${bound.getText(context.source)}\`, which isn't a number: JSString.slice takes an integer there, and lsc's Lean for undefined or an optional number doesn't build`;
   if (name === "slice" && table === arrayMethods) for (const bound of call.arguments) if (!inRange(context, bound, undefined)) return `slices an array at \`${bound.getText(context.source)}\`, which nothing shows is at least 0: lsc's Lean counts a negative bound as 0, and JavaScript counts it back from the end. Guard it, or compute a bound that can't be negative`;
   if (name === "includes" || name === "indexOf") for (const argument of call.arguments) if (!is.primitive(argument)) return `looks for \`${argument.getText(context.source)}\`, which isn't a number, string or boolean`;
   // lsc's Lean compares a Map's keys and a Set's elements by value, and JavaScript by reference past the primitives.

@@ -210,6 +210,11 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             lines("export function f(s: string): string {", "  //@ type i nat", "  let out = \"\";", "  for (let i = 0; i < s.length; i++) {", "    //@ decreases s.length - i", "    out = out + s.slice(i - 2, i);", "  }", "  return out;", "}"),
         ],
         refuses: [
+            // A string's slice at undefined or an optional number: lsc writes `none` or an Option where JSString.slice takes
+            // an integer, and its Lean doesn't build.
+            [lines("export function f(s: string): string {", "  return s.slice(undefined, 2) + s.slice(1, undefined);", "}"), "property"],
+            [lines("export function f(s: string, a: number | undefined): string {", "  return s.slice(a, 2);", "}"), "property"],
+            [lines("export function f(s: string, m: Map<string, number>): string {", "  return s.slice(m.get(\"k\"));", "}"), "property"],
             [lines("export function f(xs: number[], k: number): number[] {", "  return xs.slice(k);", "}"), "property"],
             [lines("export function f(xs: number[]): number[] {", "  return xs.slice(0, xs.length - 3);", "}"), "property"],
             [lines("export function f(): number {", "  const out: number[] = [];", "  const n = out.push(1);", "  return n;", "}"), "property"],
