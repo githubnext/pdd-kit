@@ -173,30 +173,30 @@ const opamBinary = (platform: keyof typeof opamPin.binaries) => opamPin.binaries
 /**
  * The lines that put opam in ~/.local/bin and on PATH where there is none: `opamPin`'s binary for the machine they run
  * on, read from `uname` and, on Linux, its C library (systemLine). A machine `opamPin` has no binary for stops them
- * before anything is downloaded, and so does a folder named ~/.local/bin/opam. They download it with the system's own
- * curl (`command -p curl`, never `command -p -v`, which macOS's sh, bash 3.2, looks up in PATH), reading no curl
- * configuration file (`--disable`, which curl takes only as its first argument), over https, into a new file beside
- * where it goes; check its SHA-256 with the system's own tools; and only when it is the one `opamPin` lists, rename it
- * to ~/.local/bin/opam with the system's own perl, /usr/bin/perl on Linux and macOS alike, by its path. Its rename is rename(2)'s, which replaces a
- * file of that name whole and fails on a folder there, as `mv` doesn't: `mv` moves a file into a folder. perl runs with
- * an empty environment and no sitecustomize.pl (`/usr/bin/env -i`, `-f`), so no PERL5OPT, library path or startup file
- * of the caller's runs any code.
+ * before anything is downloaded, and so does a folder named ~/.local/bin/opam. Every program they run is the system's
+ * own, found by system.ts's `system_program` and `system_run`, never by PATH. They download it with curl, reading no
+ * curl configuration file (`--disable`, which curl takes only as its first argument), over https, into a new file
+ * beside where it goes; check its SHA-256; and only when it is the one `opamPin` lists, rename it to ~/.local/bin/opam
+ * with perl. Its rename is rename(2)'s, which replaces a file of that name whole and fails on a folder there, as `mv`
+ * doesn't: `mv` moves a file into a folder. perl runs with an empty environment and no sitecustomize.pl (`env -i`,
+ * `-f`), so no PERL5OPT, library path or startup file of the caller's runs any code.
  */
 const opamLines = [
     "if ! command -v opam >/dev/null 2>&1; then",
+    systemProgramLine,
     systemLine,
     sh`case "$system" in (Linux-x86_64) url=${opamBinary("linux-x64").url} pinned=${opamBinary("linux-x64").sha256} ;; (Linux-aarch64 | Linux-arm64) url=${opamBinary("linux-arm64").url} pinned=${opamBinary("linux-arm64").sha256} ;; (Darwin-x86_64) url=${opamBinary("darwin-x64").url} pinned=${opamBinary("darwin-x64").sha256} ;; (Darwin-arm64) url=${opamBinary("darwin-arm64").url} pinned=${opamBinary("darwin-arm64").sha256} ;; (*) printf '%s (%s)%s\\n' ${`opam ${opamPin.version} has no build for this machine`} "$system" ${`, so nothing was installed: pdd-kit installs it on ${platformsText(Object.keys(opamPin.binaries))}. Install opam yourself, then run this again`} >&2; exit 1 ;; esac`.text,
-    `[ -x /usr/bin/perl ] || { echo "there is no /usr/bin/perl, which installs opam by its exact name, so opam was not installed" >&2; exit 1; }`,
+    `perl="$(system_program perl)" || { echo "there is no perl in the system's folders, which installs opam by its exact name, so opam was not installed" >&2; exit 1; }`,
     'bin="$HOME/.local/bin"',
     `[ ! -d "$bin/opam" ] || { printf '%s is a folder, so opam was not installed there\\n' "$bin/opam" >&2; exit 1; }`,
-    'command -p mkdir -p "$bin"',
-    'new="$(command -p mktemp "$bin/.opam.XXXXXX")"',
-    `trap 'command -p rm -f "$new"' EXIT`,
-    `command -p curl --disable --proto '=https' --tlsv1.2 -sSfL -o "$new" "$url"`,
-    'sum="$(command -p sha256sum "$new" 2>/dev/null || command -p shasum -a 256 "$new")"',
+    'system_run mkdir -p "$bin"',
+    'new="$(system_run mktemp "$bin/.opam.XXXXXX")"',
+    `trap 'system_run rm -f "$new"' EXIT`,
+    `system_run curl --disable --proto '=https' --tlsv1.2 -sSfL -o "$new" "$url"`,
+    'sum="$(system_run sha256sum "$new" 2>/dev/null || system_run shasum -a 256 "$new")"',
     `[ "\${sum%% *}" = "$pinned" ] || { printf '%s has SHA-256 %s, not the %s pdd-kit pins, so it was not installed\\n' "$url" "\${sum%% *}" "$pinned" >&2; exit 1; }`,
-    'command -p chmod +x "$new"',
-    `/usr/bin/env -i /usr/bin/perl -f -e 'rename $ARGV[0], $ARGV[1] or die "$ARGV[1]: $!, so opam was not installed there\\n"' "$new" "$bin/opam" || exit 1`,
+    'system_run chmod +x "$new"',
+    `system_run env -i "$perl" -f -e 'rename $ARGV[0], $ARGV[1] or die "$ARGV[1]: $!, so opam was not installed there\\n"' "$new" "$bin/opam" || exit 1`,
     'export PATH="$bin:$PATH"',
     "fi",
 ];

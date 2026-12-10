@@ -473,7 +473,7 @@ async function opamStandIns(t: { after(fn: () => Promise<void>): void }) {
     const home = join(root, `home-${homes++}`);
     await prepare(home);
     await rm(log, { force: true });
-    const ran = spawnSync(posixSh, ["-c", (systemCurl ? script : script.replace("command -p curl ", "curl ")).replace(systemLine, `system='${system}'`)], { encoding: "utf8", env: { PATH: bin, HOME: home, PERL5OPT: "-MMarker", PERL5LIB: join(root, "perl") } });
+    const ran = spawnSync(posixSh, ["-c", (systemCurl ? script : script.replace("system_run curl ", "curl ")).replace(systemLine, `system='${system}'`)], { encoding: "utf8", env: { PATH: bin, HOME: home, PERL5OPT: "-MMarker", PERL5LIB: join(root, "perl") } });
     const opam = join(home, ".local", "bin", "opam");
     return { status: ran.status, stderr: ran.stderr, log: existsSync(log) ? await readFile(log, "utf8") : "", installed: existsSync(opam) && (await stat(opam)).isFile(), home };
   };
