@@ -1,0 +1,92 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import { glibcAllows, glibcAtLeast, installRemedy } from "../src/backends/install-rules.ts";
+
+// The install rules' proof reads a version's fields as Lean's integers, which hold any number of digits, and a string
+// as Lean's, a list of Unicode characters. These check the rules in Node against what install.ts computed before them:
+// equal on versions of digit fields, the domain a pin or this machine gives, and never at least where the old reading
+// wasn't, outside it (spaces, signs, exponents, hex, letters, astral characters and lone surrogates).
+
+/** What install.ts read a glibc comparison as before the rules. */
+function oldAtLeast(version: string, floor: string): boolean {
+    const [have, need] = [version, floor].map(text => text.split(".").map(Number));
+    for (let index = 0; index < Math.max(have!.length, need!.length); index++) {
+        const [a, b] = [have![index] ?? 0, need![index] ?? 0];
+        if (a !== b) return a > b;
+    }
+    return true;
+}
+
+/** What artifactInstall decided before the rules: the highest floor, then the machine's glibc against it. */
+function oldAllows(host: string | undefined, floors: string[]): boolean {
+    if (floors.length === 0) return true;
+    const floor = floors.reduce((a, b) => oldAtLeast(a, b) ? a : b);
+    return host !== undefined && oldAtLeast(host, floor);
+}
+
+/** A seeded generator, so a failure names inputs that can be run again. */
+function generator(seed: number) {
+    let state = seed;
+    return (n: number) => {
+        state = (state * 1103515245 + 12345) % 2147483648;
+        return state % n;
+    };
+}
+
+const named = ["", "0", "2", "2.0", "2.38", "2.4", "2.38.1", "2.038", "02.38", "2.", ".38", "2..38", ".", "..", "999999999999999.1", "2.17", "2.39"];
+
+function domainVersions(): string[] {
+    const next = generator(7);
+    const versions = [...named];
+    for (let i = 0; i < 3000; i++) {
+        const fields = Array.from({ length: 1 + next(4) }, () => next(5) === 0 ? "" : String(next(5) === 0 ? next(1000) : next(40)).padStart(1 + next(2), "0"));
+        versions.push(fields.join("."));
+    }
+    return versions;
+}
+
+const outside = [" 2.38", "2.38 ", "+2.38", "-2.38", "2e1.38", "0x2.38", "2.x", "x", "2.38-1", "Infinity", "2.😀", "2.\uD83D", "2.\uDE00\uD83D", "٢.٣٨", "2,38"];
+
+test("glibcAtLeast reads versions of digit fields as split('.').map(Number) did", () => {
+    const versions = domainVersions();
+    const next = generator(11);
+    for (let i = 0; i < 6000; i++) {
+        const [a, b] = [versions[next(versions.length)]!, versions[next(versions.length)]!];
+        assert.equal(glibcAtLeast(a, b), oldAtLeast(a, b), JSON.stringify([a, b]));
+    }
+    for (const a of named) for (const b of named) assert.equal(glibcAtLeast(a, b), oldAtLeast(a, b), JSON.stringify([a, b]));
+});
+
+test("outside that domain, glibcAtLeast takes a version as at least another only where the old reading did", () => {
+    for (const a of [...named, ...outside]) {
+        for (const b of [...named, ...outside]) {
+            if (glibcAtLeast(a, b)) assert.ok(oldAtLeast(a, b), JSON.stringify([a, b]));
+        }
+    }
+    assert.equal(glibcAtLeast(" 2.38", "2.38"), false, "a field Number would read with its space is unreadable");
+    assert.equal(glibcAtLeast("2.38", "2.38-1"), false);
+});
+
+test("glibcAllows decides as the highest floor against the machine's glibc did", () => {
+    const versions = domainVersions();
+    const next = generator(13);
+    for (let i = 0; i < 3000; i++) {
+        const floors = Array.from({ length: next(4) }, () => versions[next(versions.length)]!);
+        const host = next(10) === 0 ? undefined : versions[next(versions.length)]!;
+        assert.equal(glibcAllows(host !== undefined, host ?? "", floors), oldAllows(host, floors), JSON.stringify([host, floors]));
+    }
+});
+
+test("installRemedy's text is the one install.ts wrote", () => {
+    const next = generator(17);
+    const hostNames = ["github.com", "apt.llvm.org", "registry.npmjs.org", "😀.example", ""];
+    for (let i = 0; i < 200; i++) {
+        const hosts = Array.from({ length: next(4) }, () => hostNames[next(hostNames.length)]!);
+        const remedy = next(3) === 0 ? undefined : ["run this again online", "", "install it yourself"][next(3)];
+        const platform = (["linux", "win32", "darwin"] as const)[next(3)]!;
+        const network = `Its install downloads from ${hosts.join(", ")}: when a network or sandbox blocks them, allow them; otherwise ${remedy ?? "check the network, or install it with pdd-setup"}. Then run this again.`;
+        const old = platform !== "win32" ? network : `This is Windows, and its install ran here as it is: when what it said is pal 124d56f8 itself not installing on Windows, check this unit on Linux, such as in WSL. ${network}`;
+        assert.equal(installRemedy("pal", "124d56f8", hosts, remedy !== undefined, remedy ?? "", platform === "win32"), old, JSON.stringify([hosts, remedy, platform]));
+    }
+});
