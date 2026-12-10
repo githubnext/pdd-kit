@@ -72,6 +72,11 @@ lean_lib DriftRules where
   srcDir := "src/backends/lemmascript"
   roots := #[`«drift-rules.types», `«drift-rules.def», `«drift-rules.proof», `«drift-rules.test.def»]
 
+-- src/backends/verus/expand-rules.ts and its tests
+lean_lib ExpandRules where
+  srcDir := "src/backends/verus"
+  roots := #[`«expand-rules.types», `«expand-rules.def», `«expand-rules.test.types», `«expand-rules.test.def»]
+
 -- src/backends/trust-kit/gate-file-rules.ts and its tests
 lean_lib GateFileRules where
   srcDir := "src/backends/trust-kit"
