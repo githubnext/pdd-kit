@@ -19942,9 +19942,10 @@ async function targetAccount(crate, packageName, crateName, flags, run, verusVer
             const resolutions = await checkResolutions(text, log, own, crate, project, crateName, packageName, flags, run, target, verusArgs, metadata);
             lines.push(...resolutions.lines);
             // The crate's own functions whose bodies Verus checked: no spec function, no assume_specification, no external_body,
-            // and none holding an assumption, each where its declaration starts.
+            // and none holding an assumption, each where its declaration starts. One whose start the log doesn't place to the
+            // column can't be told from another on its line, so it is none.
             const checked = own.filter(fn => fn.mode !== "Spec" && fn.proxy === undefined && fn.attributes.get("is_external_body") !== "true" && !fn.assumptions.length)
-                .map(fn => ({ file: fn.span.file, line: fn.span.line, name: lastRustSegment(friendlyName(fn.path)) }));
+                .flatMap(fn => fn.span.column === undefined ? [] : [{ file: fn.span.file, line: fn.span.line, column: fn.span.column, name: lastRustSegment(friendlyName(fn.path)) }]);
             return { ...outcome, lines, items, ...names instanceof Map ? { implNames: names } : {}, ghost: ghostPaths(log), ghostTraits: ghostTraitPaths(log), verified, checked, vir: virFacts(log, crateName), problems: resolutions.problems };
         }
         catch (error) {
@@ -21737,20 +21738,23 @@ function spotsIn(source) {
         const fn = /^(\s*)(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:const|async|unsafe|open|closed|exec|proof)\s+)*fn\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(code.slice(comment.end));
         if (fn === null)
             spots.push({ refused: `SPOT FORM  ${source.path}:${comment.line}  a /// pdd_spot doc line that no function follows, so no proof-oriented test is there for Verus to verify` });
-        // Where its declaration starts, past its attributes, as Verus's log places a function.
-        else
-            spots.push({ file: source.path, name: fn[2], line: comment.line, at: source.text.slice(0, comment.end + fn[1].length).split("\n").length });
+        else {
+            // Where its declaration starts, past its attributes, as Verus's log places a function: its line, and its column in
+            // characters from 1.
+            const before = source.text.slice(0, comment.end + fn[1].length).split("\n");
+            spots.push({ file: source.path, name: fn[2], line: comment.line, at: { line: before.length, column: [...before.at(-1)].length + 1 } });
+        }
     }
     return spots;
 }
-/** A SPOT's key: its file, the line its declaration starts on, and its name, so no other item of its file can stand for it. */
-const spotKey = (file, line, name) => `${file}:${line}::${name}`;
+/** A SPOT's key: its file, the line and column its declaration starts at, and its name, so no other item of its file can stand for it. */
+const spotKey = (file, line, column, name) => `${file}:${line}:${column}::${name}`;
 /**
  * The obligations of the proof-oriented tests in a package's sources: each SPOT, keyed by its file, as the account
- * shows it, the line its declaration starts on and its name (see spotKey), which only a test target's run that checked
- * its body, with no error and its log read, is evidence of. A SPOT no test target compiles, or one outside verus!,
- * which Verus never verifies, stays unproved. Each file that marks one is a source of the account. Gives back the lines
- * to print, and the keys of the SPOTs.
+ * shows it, the line and column its declaration starts at and its name (see spotKey), which only a test target's run
+ * that checked its body, with no error and its log read, is evidence of. A SPOT no test target compiles, or one outside
+ * verus!, which Verus never verifies, stays unproved. Each file that marks one is a source of the account. Gives back
+ * the lines to print, and the keys of the SPOTs.
  */
 function spotObligations(ledger, sources, show) {
     const lines = [];
@@ -21764,7 +21768,7 @@ function spotObligations(ledger, sources, show) {
                 lines.push(ledger.refusal(spot.refused));
                 continue;
             }
-            const key = spotKey(show(spot.file), spot.at, spot.name);
+            const key = spotKey(show(spot.file), spot.at.line, spot.at.column, spot.name);
             keys.add(key);
             const unknown = ledger.obligation(source.path, "spot", key, `${show(spot.file)}:${spot.line}`);
             if (unknown !== undefined)
@@ -22852,7 +22856,7 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
             const spots = spotObligations(ledger, packageSources, show);
             lines.push(...spots.lines);
             for (const fn of tests.verified) {
-                const key = spotKey(show(fn.file), fn.line, fn.name);
+                const key = spotKey(show(fn.file), fn.line, fn.column, fn.name);
                 if (spots.keys.has(key))
                     ledger.evidence("spot", key, `a test target's run of ${entry.name}`);
             }

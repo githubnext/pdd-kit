@@ -747,21 +747,32 @@ test("in place: each proof-oriented test, a function marked /// pdd_spot, needs 
     const at = spec.indexOf("::spot_increment_three");
     await writeFile(disambiguated, spec.slice(0, at) + spec.slice(at).replace(":mode Exec", ":mode Spec"));
     const specOnly = await tool(env, "trust", ["--crate", crate]);
-    assert.match(specOnly.out, /^UNPROVED {3}spots\/increment\.rs:5 {2}spot spots\/increment\.rs:6::spot_increment_three: /m, specOnly.out);
+    assert.match(specOnly.out, /^UNPROVED {3}spots\/increment\.rs:5 {2}spot spots\/increment\.rs:6:1::spot_increment_three: /m, specOnly.out);
     await writeFile(join(crate, "..", "..", "packages.json"), JSON.stringify([{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }] }]));
-    // Attributes between the mark and its function, brackets nested in them, leave the function the mark's.
+    // Attributes between the mark and its function, brackets nested in them, leave the function the mark's. The log
+    // places the function where its declaration starts, past them: line 7, column 1.
     const spotFile = (lines: string[]) => writeFile(join(crate, "spots", "increment.rs"), ["use vstd::prelude::*;", "", "verus! {", "", ...lines, "", "} // verus!", ""].join("\n"));
-    await spotFile(["/// pdd_spot: three goes to four.", "#[allow(dead_code)] #[expect_args([1, 2])] fn spot_increment_three() {}"]);
+    const placed = (line: number, column: number) => writeFile(disambiguated, spec.replace("spots/increment.rs:6:1: 6:30", `spots/increment.rs:${line}:${column}: ${line}:${column + 29}`));
+    await writeFile(join(crate, "..", "..", "packages.json"), JSON.stringify([{ name: "increment", targets: [{ kind: "lib", name: "increment", log: disambiguated }] }]));
+    await placed(7, 1);
+    await spotFile(["/// pdd_spot: three goes to four.", "#[allow(dead_code)] #[expect_args([1, 2])]", "fn spot_increment_three() {}"]);
     const attributed = await tool(env, "trust", ["--crate", crate]);
     assert.equal(verdict(attributed.out), "trust account: justified", attributed.out);
+    // A checked function of the SPOT's name on the SPOT's own line, in another module, is no evidence for it either.
+    const sameLine = "#[cfg(never)] fn spot_increment_three() { assert(false); } } mod a { fn spot_increment_three() {} }";
+    await placed(6, sameLine.lastIndexOf("fn ") + 1);
+    await spotFile(["mod b { /// pdd_spot: a SPOT no build compiles, beside a checked function of its name.", sameLine]);
+    const sharedLine = await tool(env, "trust", ["--crate", crate]);
+    assert.match(sharedLine.out, /^UNPROVED {3}spots\/increment\.rs:5 {2}spot spots\/increment\.rs:6:15::spot_increment_three: /m, sharedLine.out);
+    await writeFile(join(crate, "..", "..", "packages.json"), JSON.stringify([{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }] }]));
     // A checked function of the SPOT's name elsewhere in its file is no evidence for it: a SPOT is its own declaration.
     await spotFile(["", "fn spot_increment_three() {}", "", "mod later {", "    /// pdd_spot: of the checked function's name, in a build none compiles.", "    #[cfg(never)]", "    fn spot_increment_three() { assert(false); }", "}"]);
     const elsewhere = await tool(env, "trust", ["--crate", crate]);
-    assert.match(elsewhere.out, /^UNPROVED {3}spots\/increment\.rs:9 {2}spot spots\/increment\.rs:11::spot_increment_three: /m, elsewhere.out);
+    assert.match(elsewhere.out, /^UNPROVED {3}spots\/increment\.rs:9 {2}spot spots\/increment\.rs:11:5::spot_increment_three: /m, elsewhere.out);
     await spotFile(["/// pdd_spot: three goes to four.", "fn spot_increment_three() {}"]);
     await writeFile(join(crate, "src", "orphan.rs"), ["/// pdd_spot: a module no file declares, so no test target compiles it.", "#[test]", "fn spot_orphan() {}", ""].join("\n"));
     const orphan = await tool(env, "trust", ["--crate", crate]);
-    assert.match(orphan.out, /^UNPROVED {3}src\/orphan\.rs:1 {2}spot src\/orphan\.rs:3::spot_orphan: the tools' output holds no evidence for it$/m, orphan.out);
+    assert.match(orphan.out, /^UNPROVED {3}src\/orphan\.rs:1 {2}spot src\/orphan\.rs:3:1::spot_orphan: the tools' output holds no evidence for it$/m, orphan.out);
     assert.doesNotMatch(orphan.out, /^UNPROVED .*spot_increment_three/m, orphan.out);
     assert.match(verdict(orphan.out) ?? "", notJustified, orphan.out);
     await writeFile(join(crate, "src", "orphan.rs"), ["/// pdd_spot: a mark on a constant, which no test is.", "const ORPHAN: u8 = 1;", ""].join("\n"));
