@@ -3967,12 +3967,24 @@ async function lemmascriptTrust(options) {
             return resolve(path);
         }
     };
-    // Each file by the one name it was given, which the tools run on and its scratch copy is written beside. Two names of one
-    // file (through a link, in another case, by an 8.3 name) are refused, never read as one: each name is a module of its
-    // own, which may be a test where the other isn't, or read its imports from elsewhere.
+    const realRoot = identity(root);
+    /**
+     * The one name the gate reads `file` by, which the tools run on and its scratch copy is written beside: where it really
+     * is, spelled from `root`, when that is inside the project. lsc reads a file in its tsconfig.json's project only by the
+     * path that project lists it at, so a file named through a link inside the project is read as created, and its account
+     * is the same however it is named. A file whose real path is outside the project keeps the name it was given: no link
+     * leads the check out of the project.
+     */
+    const canonical = (file) => {
+        const inside = relative(realRoot, identity(file));
+        return inside === "" || inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside) ? file : join(root, inside);
+    };
+    // Two names of one file that stay apart (one through a link out of the project, and where it leads) are refused, never
+    // read as one: each name is a module of its own, which may be a test where the other isn't, or read its imports from
+    // elsewhere.
     const named = new Map();
     const twice = [];
-    for (const file of options.files.map(file => resolve(file))) {
+    for (const file of options.files.map(file => canonical(resolve(file)))) {
         const first = named.get(identity(file));
         if (first === undefined)
             named.set(identity(file), file);

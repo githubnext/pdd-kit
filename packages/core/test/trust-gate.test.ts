@@ -1579,6 +1579,31 @@ test("LemmaScript: a file named through a link in the project has its //@ verify
   assert.match(twice.text, /^PROBLEM {4}src\/a\.ts is named twice, as .* and .*: name each file once, since each name is read as a module of its own$/m, twice.text);
 });
 
+test("LemmaScript: a file named through a link to a folder inside the project is read where it really is, so its account is the one it has as created", async t => {
+  const root = await project(t, {
+    "package.json": "{}\n", "lakefile.lean": "",
+    "lib/a.ts": "//@ verify\n//@ ensures \\result >= x\nexport function checked(x: number): number {\n  return x + 1;\n}\n",
+    "lib/a.def.lean": "", "lib/a.spec.lean": "", "lib/a.proof.lean": "",
+  });
+  await symlink(join(root, "lib"), join(root, "alias"), process.platform === "win32" ? "junction" : "dir");
+  const fake = fakeRun({ extract: { "a.ts": { functions: [fn("checked")], externs: [] }, "noverify.ts": { functions: [fn("checked")], externs: [] } }, audit: { a: provedAudit("a", "checked") } });
+  const account = async (file: string) => {
+    const read: string[] = [];
+    const run: Run = async (argv, cwd, env) => {
+      const [tool, , path] = asLsc(argv);
+      if (tool === "lsc" && path !== undefined) read.push(relative(root, dirname(path)));
+      return fake(argv, cwd, env);
+    };
+    return { ...await lemmascriptTrust({ files: [file], root, auditProgram: "PddKitAudit.lean", run }), read };
+  };
+  const created = await account(join(root, "lib", "a.ts"));
+  assert.equal(created.ok, true, created.text);
+  const aliased = await account(join(root, "alias", "a.ts"));
+  assert.deepEqual(aliased.read, created.read, "lsc reads the file, and its //@ verify copy, in lib, as created");
+  assert.deepEqual([...new Set(aliased.read)], ["lib"]);
+  assert.equal(aliased.text, created.text);
+});
+
 test("LemmaScript: the gate refuses an --audit that isn't the audit program it carries, so the unit's own files given there, with the program left out, fail before anything runs", async t => {
   const root = await project(t, {
     "package.json": "{}\n", "lakefile.lean": "",
