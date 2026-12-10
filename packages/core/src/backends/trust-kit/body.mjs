@@ -3,7 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { access, lstat, mkdir, mkdtemp, open, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { homedir, tmpdir } from "node:os";
+import { availableParallelism, homedir, tmpdir, totalmem } from "node:os";
 import { basename, delimiter, dirname, extname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -1089,6 +1089,57 @@ async function pinnedLeanEnvironment(dir, env = process.env) {
 return { elanInstallLines, leanToolchainInstallLines, pinnedLeanLines, pinnedLeanPackageLines, leanOverrides, pinnedLeanChildEnvironment, pinnedLeanInstalled, pinnedLeanEnvironment };
 })();
 
+// readers/lean-commands.ts
+const module_readers_lean_commands = (() => {
+/**
+ * A reader of what the LemmaScript trust account's reading of a Lean file, command by command, prints (`commandsProgram`,
+ * run with `lean --run`): one JSON object a line. The first gives the file's header: the byte after its last token, each
+ * import it read as another module, by its range and that module, and whether it imported one the file doesn't. Each next
+ * line is a command (the commands its `in`s chain, each with its syntax kind and range, and the ranges of its arguments
+ * when the reading gives them), and the last counts the commands. In their place, a line can give the error Lean reported reading the file.
+ * A range is a pair of UTF-8 byte offsets, of a source's first byte and of the byte after it. The reader reads its input
+ * whole: a line that is none of these is returned as unread, on which the caller refuses rather than guess where a command
+ * starts or ends.
+ */
+const isRange = (value) => Array.isArray(value) && value.length === 2 && value.every(Number.isSafeInteger) && 0 <= value[0] && value[0] <= value[1];
+const isRenamed = (value) => typeof value === "object" && value !== null && typeof value.module === "string" && isRange(value.range);
+const isPart = (value) => typeof value === "object" && value !== null && typeof value.kind === "string" && isRange(value.range);
+/** `stdout`, the reading's output, read whole. */
+function readLeanCommands(stdout) {
+    const read = { header: undefined, records: [], count: undefined, error: undefined, unread: [] };
+    for (const line of stdout.split("\n")) {
+        if (line.trim() === "")
+            continue;
+        let value;
+        try {
+            value = JSON.parse(line);
+        }
+        catch {
+            read.unread.push(line);
+            continue;
+        }
+        const entry = (typeof value === "object" && value !== null ? value : {});
+        const keys = Object.keys(entry).sort().join(",");
+        if (keys === "added,header,renamed" && Number.isSafeInteger(entry.header) && entry.header >= 0 && Array.isArray(entry.renamed) && entry.renamed.every(isRenamed) && typeof entry.added === "boolean" && read.header === undefined && !read.records.length) {
+            read.header = { end: entry.header, renamed: entry.renamed, added: entry.added };
+        }
+        else if ((keys === "parts" || keys === "args,parts") && Array.isArray(entry.parts) && entry.parts.length && entry.parts.every(isPart)
+            && (entry.args === undefined || Array.isArray(entry.args) && entry.args.every(arg => arg === null || isRange(arg))) && read.count === undefined) {
+            read.records.push({ parts: entry.parts, ...entry.args === undefined ? {} : { args: entry.args } });
+        }
+        else if (keys === "commands" && Number.isSafeInteger(entry.commands) && read.count === undefined)
+            read.count = entry.commands;
+        else if (keys === "error" && typeof entry.error?.text === "string" && (entry.error.line === undefined || Number.isSafeInteger(entry.error.line))) {
+            read.error ??= { line: entry.error.line, text: entry.error.text };
+        }
+        else
+            read.unread.push(line);
+    }
+    return read;
+}
+return { readLeanCommands };
+})();
+
 // backends/path-program.ts
 const module_backends_path_program = (() => {
 /** PATH's folders as Windows reads them: `;` ends one, except inside double quotes, which are no part of a folder. */
@@ -1258,6 +1309,7 @@ const { nativeAxioms, parseLeanAudit, standardAxioms } = module_backends_lean_ki
 const { legacyRoot } = module_backends_layout;
 const { blockTop, matchTrusted, readSourceText, verdict } = module_backends_trust_kit_sites;
 const { pinnedLeanEnvironment } = module_backends_lean_kit_elan;
+const { readLeanCommands } = module_readers_lean_commands;
 const { childEnv, launchFile, notOnPath } = module_program_launch;
 const { realPathAsStored, shownPath } = module_workflows_lib_repository_paths;
 const { programOnPath } = module_backends_path_program;
@@ -1572,6 +1624,55 @@ async function lakePackage(file, root) {
     return await hasLakefile(legacy) ? legacy : undefined;
 }
 const leanParts = ["types", "def", "spec", "proof"];
+/**
+ * As many Lean runs as the machine has cores for, and 4 GiB of memory each, at least one. The memory is the least of
+ * the machine's and any limit the system sets this process, such as a container's.
+ */
+function defaultJobs() {
+    const limit = process.constrainedMemory();
+    const memory = limit > 0 ? Math.min(totalmem(), limit) : totalmem();
+    return Math.max(1, Math.min(availableParallelism(), Math.floor(memory / 2 ** 32)));
+}
+/**
+ * `work` on each of `items`, at most `jobs` at once (a whole number from 1; anything else is 1), with its results in the
+ * items' order. When one item's work throws, no more start, and it throws that error once the work already started has
+ * ended, cleanup included. It throws unless every item's work finished, so no item is ever left out.
+ */
+async function eachAtMost(items, jobs, work) {
+    const limit = Number.isFinite(jobs) && jobs >= 1 ? Math.floor(jobs) : 1;
+    const results = [];
+    let next = 0;
+    let finished = 0;
+    let failure;
+    const worker = async () => {
+        while (failure === undefined && next < items.length) {
+            const index = next++;
+            try {
+                results[index] = await work(items[index]);
+                finished++;
+            }
+            catch (error) {
+                failure ??= { error };
+            }
+        }
+    };
+    await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+    if (failure !== undefined)
+        throw failure.error;
+    if (finished !== items.length)
+        throw new Error(`${finished} of ${items.length} files' accounts finished`);
+    return results;
+}
+/**
+ * lsc reads every TypeScript file of the project, so while one refute check's lsc gen runs, no other scratch copy may
+ * be there to read or vanish: the copies' lsc gen runs take turns, and each copy is there only for its own.
+ */
+let lscGenTurn = Promise.resolve();
+function inTurn(work) {
+    const turn = lscGenTurn.then(work, work);
+    lscGenTurn = turn.catch(() => undefined);
+    return turn;
+}
 /** The trust account of `files`, as lines ending with the verdict, and whether it holds. */
 async function lemmascriptTrust(options) {
     const run = options.run ?? spawnRun;
@@ -1750,16 +1851,19 @@ async function lemmascriptTrust(options) {
     const trust = matchTrusted(sites, [...sources.values()], () => true, root);
     lines.push(...trust.lines);
     problems += trust.problems;
-    // Lean's own account of each file's built modules, one file at a time: a SPOT file's types declare the opaque
-    // functions its code file defines, so the two can't load into one environment.
-    for (const file of files) {
+    // Lean's own account of each file's built modules, one file at a time in each Lean run: a SPOT file's types declare
+    // the opaque functions its code file defines, so the two can't load into one environment. The files' runs go side by
+    // side, at most `jobs` at once, and their lines come out in the files' order.
+    const accounts = await eachAtMost(files, options.jobs ?? defaultJobs(), async (file) => {
+        const account = { lines: [], problems: 0 };
+        const failed = (line) => { account.problems++; account.lines.push(line); };
         const report = extracted.get(file);
         if (report === undefined)
-            continue;
+            return account;
         const pkg = await lakePackage(file, root);
         if (pkg === undefined) {
-            fail(`PROBLEM    ${show(file)} has no Lake package (no lakefile beside its package.json), so Lean's audit can't read its proof`);
-            continue;
+            failed(`PROBLEM    ${show(file)} has no Lake package (no lakefile beside its package.json), so Lean's audit can't read its proof`);
+            return account;
         }
         const base = file.replace(/\.[cm]?ts$/, "");
         const modules = [];
@@ -1768,15 +1872,15 @@ async function lemmascriptTrust(options) {
                 modules.push(`«${basename(base)}.${part}»`);
         const lean = await pinnedLeanEnvironment(pkg, env);
         if ("problem" in lean) {
-            fail(`PROBLEM    Lean's audit of ${show(file)} didn't run: ${lean.problem}`);
-            continue;
+            failed(`PROBLEM    Lean's audit of ${show(file)} didn't run: ${lean.problem}`);
+            return account;
         }
         const audit = await run([lean.lake, "env", lean.lean, "--run", options.auditProgram, ...modules], pkg, lean.env);
         const parsed = parseLeanAudit(audit.stdout, modules);
         if (audit.code !== 0)
-            fail(`PROBLEM    Lean's audit of ${show(file)} exited ${audit.code ?? "without starting"}: ${(audit.stderr || "").trim().split("\n").slice(-3).join(" ")}`);
+            failed(`PROBLEM    Lean's audit of ${show(file)} exited ${audit.code ?? "without starting"}: ${(audit.stderr || "").trim().split("\n").slice(-3).join(" ")}`);
         for (const problem of parsed.problems)
-            fail(`PROBLEM    Lean's audit of ${show(file)}: ${problem}`);
+            failed(`PROBLEM    Lean's audit of ${show(file)}: ${problem}`);
         const byName = new Map(parsed.constants.map(constant => [constant.name, constant]));
         /** The axioms lsc writes for the externs it assumes, as `<module>\0<name>`. */
         const generated = new Set(report.externs.filter(extern => extern.requires.length || extern.ensures.length).map(extern => `«${basename(base)}.types»\0${extern.flat}_spec`));
@@ -1784,24 +1888,29 @@ async function lemmascriptTrust(options) {
             const theorem = byName.get(`${name}.spec`);
             const triple = byName.get(`${name}.spec_triple`);
             if (theorem?.kind === "theorem" && triple?.kind === "def" && parsed.states.get(theorem.name) === triple.name)
-                lines.push(`proved     ${name}  ${show(file)}  ${theorem.module} proves ${name}.spec, the generated ${name}.spec_triple`);
+                account.lines.push(`proved     ${name}  ${show(file)}  ${theorem.module} proves ${name}.spec, the generated ${name}.spec_triple`);
             else
-                fail(`NO PROOF   ${name}  ${show(file)}  no theorem ${name}.spec states the generated ${name}.spec_triple: write prove_correct ${name} in its .proof.lean`);
+                failed(`NO PROOF   ${name}  ${show(file)}  no theorem ${name}.spec states the generated ${name}.spec_triple: write prove_correct ${name} in its .proof.lean`);
         }
         const names = new Set([...generated].map(entry => entry.split("\0")[1]));
         const allowed = (axiom) => standardAxioms.includes(axiom) || names.has(axiom);
         for (const constant of parsed.constants) {
             const why = escapes(constant, allowed, generated);
             if (why.length)
-                fail(`LEAN       ${constant.module} ${constant.kind} ${constant.user_name}: ${why.join("; ")}`);
+                failed(`LEAN       ${constant.module} ${constant.kind} ${constant.user_name}: ${why.join("; ")}`);
         }
         const refuted = refutes.get(file);
         if (refuted !== undefined)
             for (const result of await refuteCheck({ file, source: sources.get(file), refutes: refuted, root, pkg, lean, run, env, show, typescript }))
                 if (result.ok)
-                    lines.push(result.line);
+                    account.lines.push(result.line);
                 else
-                    fail(result.line);
+                    failed(result.line);
+        return account;
+    });
+    for (const account of accounts) {
+        lines.push(...account.lines);
+        problems += account.problems;
     }
     lines.push(verdict(problems));
     return { text: lines.join("\n"), ok: problems === 0 };
@@ -1865,25 +1974,147 @@ function leanMessages(stdout, path) {
     }
     return { messages, elsewhere, malformed };
 }
-/** A `.proof.lean`'s lines, its imports left out, as the lines it declares itself, without its `prove_correct` blocks, and each block's tactic script. */
-function proofParts(lines) {
-    const helpers = [];
+/** The syntax kind the pinned Lean gives Velvet's `prove_correct` command, as the program below prints it. */
+const proveCorrectKind = "commandProve_correct_By_";
+/**
+ * The commands that can scope a `prove_correct` with `in` and that Lean's tactics take as well, as `set_option … in` and
+ * `open … in` a tactic: the check carries them onto each attempt it builds from that proof's script.
+ */
+const carriedKinds = new Set(["Lean.Parser.Command.set_option", "Lean.Parser.Command.open"]);
+/**
+ * The Lean program the check reads a proof file's commands with, as `lake env lean --run <program> <kind> <file> <module>
+ * [<import>=<module>...]`. It imports what the file's header does, each `<import>` as its `<module>`, and `<module>` too
+ * when the header doesn't. It then parses the file one command at a time, as Lean's frontend does: each with the
+ * environment and scope the commands before it left. It elaborates every command but those of syntax kind `<kind>`, so the
+ * commands after one parse with the syntax, notation and `open`s it declares. Its first JSON line gives the byte after
+ * the header's last token (0 when it has none), the range of each import it read as another module, with that module,
+ * and whether it added `<module>`, which it imports after the header's own. Each next line is a command: the commands its `in`s chain (`a in b in c` as `a`, `b` and `c`), each with
+ * its syntax kind and the UTF-8 byte range of its source, and for a command of `<kind>` the ranges of its arguments too.
+ * The last line counts the commands. The first error Lean reports reading the file, or elaborating a command it
+ * elaborates, is printed in their place, with its line, and the program exits 1.
+ */
+const commandsProgram = [
+    "import Lean",
+    "open Lean Elab",
+    "",
+    "/-- `stx`'s source, as the UTF-8 byte offsets of its first token's first byte and of the byte after its last token. -/",
+    "def range (stx : Syntax) : Json :=",
+    "  match stx.getPos?, stx.getTailPos? with",
+    "  | some start, some stop => toJson [start.byteIdx, stop.byteIdx]",
+    "  | _, _ => Json.null",
+    "",
+    "/-- The commands `a in b in c` chains, in order: `a`, `b` and `c`. Any other command alone. -/",
+    "partial def chained (stx : Syntax) : Array Syntax :=",
+    "  if stx.isOfKind ``Parser.Command.in then chained stx[0] ++ chained stx[2] else #[stx]",
+    "",
+    "/-- An error Lean reports, as the line it prints. -/",
+    "def failed (message : Message) : IO Json := do",
+    "  return Json.mkObj [(\"error\", Json.mkObj [(\"line\", toJson message.pos.line), (\"column\", toJson message.pos.column), (\"text\", toJson (← message.data.toString))])]",
+    "",
+    "def main (args : List String) : IO UInt32 := do",
+    "  let proof :: path :: required :: renames := args",
+    "    | IO.eprintln \"usage: lean --run PddKitCommands.lean <the syntax kind of the commands to leave out> <file> <a module it imports> [<module>=<the module to import for it>...]\"; return 2",
+    "  unsafe enableInitializersExecution",
+    "  let input ← IO.FS.readFile path",
+    "  let inputCtx := Parser.mkInputContext input path",
+    "  let (header, start, messages) ← Parser.parseHeader inputCtx",
+    "  let mapping := renames.filterMap fun rename => match rename.splitOn \"=\" with",
+    "    | [source, target] => some (Name.mkSimple source, target)",
+    "    | _ => none",
+    "  let renamed := header.raw[2].getArgs.filterMap fun stx => do",
+    "    let name ← (stx.getArgs.filter (·.isIdent)).back?",
+    "    (mapping.lookup name.getId).map fun target => Json.mkObj [(\"range\", range name), (\"module\", toJson target)]",
+    "  let imports := (headerToImports header).map fun i => { i with module := ((mapping.lookup i.module).map Name.mkSimple).getD i.module }",
+    "  let added := !imports.any (·.module == Name.mkSimple required)",
+    "  let (env, messages) ← processHeaderCore (HeaderSyntax.startPos header) (if added then imports.push { module := Name.mkSimple required } else imports) (HeaderSyntax.isModule header) {} messages inputCtx",
+    "  if let some message := messages.toList.find? (·.severity == .error) then",
+    "    IO.println (← failed message).compress",
+    "    return 1",
+    "  IO.println (Json.mkObj [(\"header\", toJson ((header.raw.getTailPos?.map (·.byteIdx)).getD 0)), (\"renamed\", toJson renamed), (\"added\", toJson added)]).compress",
+    "  let mut state := Command.mkState env {} {}",
+    "  let mut parser := start",
+    "  let mut count := 0",
+    "  repeat",
+    "    let scope := state.scopes.head!",
+    "    let context : Parser.ParserModuleContext := { env := state.env, options := scope.opts, currNamespace := scope.currNamespace, openDecls := scope.openDecls }",
+    "    let (command, next, parsed) := Parser.parseCommand inputCtx context parser {}",
+    "    if let some message := parsed.toList.find? (·.severity == .error) then",
+    "      IO.println (← failed message).compress",
+    "      return 1",
+    "    if Parser.isTerminalCommand command then break",
+    "    let parts := chained command",
+    "    let last := parts.back!",
+    "    let shown := parts.map fun part => Json.mkObj [(\"kind\", toJson part.getKind.toString), (\"range\", range part)]",
+    "    count := count + 1",
+    "    if last.getKind.toString == proof then",
+    "      IO.println (Json.mkObj [(\"parts\", toJson shown), (\"args\", toJson (last.getArgs.map range))]).compress",
+    "    else",
+    "      IO.println (Json.mkObj [(\"parts\", toJson shown)]).compress",
+    "      let context : Command.Context := { fileName := path, fileMap := inputCtx.fileMap, cmdPos := parser.pos, snap? := none, cancelTk? := none }",
+    "      match ← EIO.toIO' (((Command.elabCommandTopLevel command : Command.CommandElabM Unit) context).run state) with",
+    "      | .ok ((), after) =>",
+    "        if let some message := after.messages.reportedPlusUnreported.toList.find? (·.severity == .error) then",
+    "          IO.println (← failed message).compress",
+    "          return 1",
+    "        state := after",
+    "      | .error (error : Exception) =>",
+    "        IO.println (Json.mkObj [(\"error\", Json.mkObj [(\"text\", toJson (← error.toMessageData.toString))])]).compress",
+    "        return 1",
+    "    parser := next",
+    "  IO.println (Json.mkObj [(\"commands\", toJson count)]).compress",
+    "  return 0",
+];
+/**
+ * The test's `.proof.lean`, `text`, as the check reads it, cut where Lean's reading of its commands, `read`, says, with
+ * each import Lean read as another module naming that module, and the import Lean added, `required`, after the header's
+ * own, where Lean imports it (`header`). It keeps the header and every command but the
+ * `prove_correct` blocks, each whole with the commands its `in`s chain, as lines. Each block
+ * gives its name, its tactic script, and the `set_option` and `open` commands that scope it, which an attempt from its
+ * script carries. A block scoped by any other command is a problem, at that command's byte: Lean's tactics have no form
+ * of it, so the attempt can't carry it.
+ */
+function proofParts(text, header, required, read) {
+    const bytes = Buffer.from(text, "utf8");
+    const slice = ([start, stop]) => bytes.subarray(start, stop).toString("utf8");
+    /** The source from `range`, after spaces as wide as what comes before it on its line, so its own lines keep their columns. */
+    const lines = (range) => {
+        const line = range[0] === 0 ? 0 : bytes.lastIndexOf(0x0a, range[0] - 1) + 1;
+        return `${" ".repeat([...slice([line, range[0]])].length)}${slice(range)}`.split("\n");
+    };
+    const kept = [];
     const scripts = [];
-    for (let at = 0; at < lines.length;) {
-        const head = /^prove_correct\s+(\S+)\s+by\b[ \t]*(.*)$/.exec(lines[at]);
-        if (head === null) {
-            helpers.push(lines[at]);
-            at++;
-            continue;
-        }
-        const script = head[2].trim() === "" ? [] : [head[2]];
-        for (at++; at < lines.length && (lines[at].trim() === "" || /^\s/.test(lines[at])); at++)
-            script.push(lines[at]);
-        while (script.length && script.at(-1).trim() === "")
-            script.pop();
-        scripts.push({ name: head[1], script });
+    let from = 0;
+    const edits = [
+        ...header.renamed.map(({ range, module }) => ({ range, text: `«${module}»` })),
+        ...header.added ? [{ range: [header.end, header.end], text: header.end === 0 ? `import «${required}»\n` : `\nimport «${required}»` }] : [],
+    ];
+    for (const { range, text } of edits) {
+        if (range[0] < from || range[1] > bytes.length)
+            return { problem: "Lean's reading of it gives imports that overlap or run past its end", at: range[0] };
+        kept.push(bytes.subarray(from, range[0]), Buffer.from(text, "utf8"));
+        from = range[1];
     }
-    return { helpers, scripts };
+    for (const command of read) {
+        const block = command.parts.at(-1);
+        if (block.kind !== proveCorrectKind)
+            continue;
+        const [start, stop] = [command.parts[0].range[0], block.range[1]];
+        if (start < from || stop > bytes.length)
+            return { problem: "Lean's reading of it gives commands that overlap or run past its end", at: start };
+        const scope = command.parts.slice(0, -1);
+        const other = scope.find(part => !carriedKinds.has(part.kind));
+        if (other !== undefined)
+            return { problem: `\`${shown(slice(other.range))}\` scopes a prove_correct, and an attempt from its script can't carry it, since Lean's tactics have only \`set_option … in\` and \`open … in\`: write it inside the proof, or for the whole file`, at: other.range[0] };
+        const name = command.args?.[1];
+        const script = command.args?.[3];
+        if (!name || !script)
+            return { problem: "Lean's reading of it gives a prove_correct without its name and script", at: start };
+        kept.push(bytes.subarray(from, start));
+        from = stop;
+        scripts.push({ name: slice(name), scope: scope.map(part => lines(part.range)), script: lines(script) });
+    }
+    kept.push(bytes.subarray(from));
+    return { kept: Buffer.concat(kept).toString("utf8").split("\n"), scripts };
 }
 /** `script`'s lines moved so the least indented starts at `column`. */
 function indented(script, column) {
@@ -1899,7 +2130,9 @@ const renamed = (line, from, to) => line.replace(new RegExp(`(?<![\\w.'!?])${esc
  * (`obtain`'s term, a nested `by` with goals left) log an error and go on with a `sorry`, whatever `first` asks. An
  * attempt that runs out of Lean's limits (recursion depth, heartbeats) fails too, as one that can't close its goals
  * does, and each attempt, and the last step, `pdd_kit_reach`, gets the declaration's whole heartbeat budget, so one
- * attempt's work doesn't use up the next one's.
+ * attempt's work doesn't use up the next one's. An attempt's budget is the one its options give: Lean's tactic
+ * `set_option maxHeartbeats … in`, which an attempt carries from the proof it comes from, changes the option and not the
+ * budget, so `pdd_kit_attempt` sets the budget from the option.
  */
 const attemptTactic = [
     "open Lean Elab Tactic in",
@@ -1908,7 +2141,8 @@ const attemptTactic = [
     "  let log ← Core.getMessageLog",
     "  let goals ← getGoals",
     "  Core.setMessageLog {}",
-    "  let ok ← withCurrHeartbeats <| tryCatchRuntimeEx",
+    "  let budget := Core.getMaxHeartbeats (← getOptions)",
+    "  let ok ← withTheReader Core.Context (fun context => { context with maxHeartbeats := budget }) <| withCurrHeartbeats <| tryCatchRuntimeEx",
     "      (do",
     "        Term.withoutErrToSorry <| withoutRecover <| evalTactic t",
     "        let whole ← goals.allM fun goal => do return !(← instantiateMVars (.mvar goal)).hasSorry",
@@ -1987,13 +2221,14 @@ function refuteCopy(source, skips, typescript) {
  * unless `ok`. A scratch copy of the test file, beside it, has every refuted SPOT's `//@ skip` off, and every `//@
  * lean-module` comment too, since lsc names the files it writes after it. lsc generates it, and its types, spec (the test's own
  * `.spec.lean`, importing the copy's modules) and def build one at a time, each seeing only its own imports, as the real
- * ones do. Then one Lean run checks every refuted SPOT: after the test's `.proof.lean` imports and declarations, without
- * its `prove_correct` blocks, each refuted SPOT's `prove_correct` tries the attempts in turn (grind; simp with the
+ * ones do. Lean then reads the test's `.proof.lean` command by command (`commandsProgram`), and one Lean run checks every
+ * refuted SPOT: after the proof file's imports and commands, without its `prove_correct` blocks (each cut whole, with the
+ * commands that scope it with `in`), each refuted SPOT's `prove_correct` tries the attempts in turn (grind; simp with the
  * contracts the scratch types state, and decide; each SPOT's own script, with the SPOT's name changed to the refuted
- * one's), each through `pdd_kit_attempt`, and last runs a bare `velvet_vcgen` and fails with a marker holding a fresh
- * random nonce. A block with no error means Lean proved it: NOT REFUTED. A block whose every error is that marker, at
- * that `fail`, means every attempt failed where the claim was reached: refuted. Anything else, and any failure on the
- * way, is a problem. It removes only the files it made.
+ * one's, under the `set_option` and `open` commands that scope its proof), each through `pdd_kit_attempt`, and last runs
+ * a bare `velvet_vcgen` and fails with a marker holding a fresh random nonce. A block with no error means Lean proved
+ * it: NOT REFUTED. A block whose every error is that marker, at that `fail`, means every attempt failed where the claim
+ * was reached: refuted. Anything else, and any failure on the way, is a problem. It removes only the files it made.
  */
 async function refuteCheck(options) {
     const { file, source, root, pkg, lean, run, env, show } = options;
@@ -2010,7 +2245,7 @@ async function refuteCheck(options) {
     const scratch = join(dir, stem);
     const paths = { ts: `${scratch}.ts`, types: `${scratch}.types.lean`, spec: `${scratch}.spec.lean`, def: `${scratch}.def.lean`, check: `${scratch}.check.lean` };
     const created = [];
-    let folder;
+    const folder = await mkdtemp(join(tmpdir(), "pdd-kit-refute-"));
     const ownModule = new RegExp(`«${escaped(own)}\\.(types|spec|def)»`, "g");
     /** An import line with the test file's own modules named as the scratch copy's. */
     const mapped = (line) => /^import\s/.test(line) ? line.replace(ownModule, `«${stem}.$1»`) : line;
@@ -2020,14 +2255,21 @@ async function refuteCheck(options) {
         const copy = refuteCopy(source, new Set(options.refutes.map(refute => refute.skip)), options.typescript);
         if ("problem" in copy)
             return whole(copy.problem);
-        await writeFile(paths.ts, copy.text, { flag: "wx" });
-        created.push(paths.ts);
         const spec = await readFile(ownFile("spec"), "utf8").catch(() => undefined);
         if (spec !== undefined) {
             await writeFile(paths.spec, spec.split("\n").map(mapped).join("\n"), { flag: "wx" });
             created.push(paths.spec);
         }
-        const gen = await run(["lsc", "gen", "--backend=lean", paths.ts], root, env);
+        // The copy is there only while its own lsc gen runs, alone; lake builds what lsc wrote, never the copy.
+        const gen = await inTurn(async () => {
+            await writeFile(paths.ts, copy.text, { flag: "wx" });
+            try {
+                return await run(["lsc", "gen", "--backend=lean", paths.ts], root, env);
+            }
+            finally {
+                await rm(paths.ts, { force: true });
+            }
+        });
         for (const path of [paths.types, paths.def])
             if (existsSync(path))
                 created.push(path);
@@ -2039,7 +2281,6 @@ async function refuteCheck(options) {
             return whole(`lsc gen wrote ${foreign.map(show).join(", ")}, not only the scratch copy's own files`);
         if (!existsSync(paths.def))
             return whole(`lsc gen wrote no ${show(paths.def)}`);
-        folder = await mkdtemp(join(tmpdir(), "pdd-kit-refute-"));
         const leanEnv = { ...lean.env, LEAN_PATH: folder };
         for (const part of ["types", "spec", "def"]) {
             const path = paths[part];
@@ -2052,18 +2293,34 @@ async function refuteCheck(options) {
             if (built.code !== 0 || error !== undefined || other !== undefined || read.malformed)
                 return whole(`the scratch copy's ${part} doesn't build: ${error !== undefined ? `line ${error.line}: ${shown(error.text)}` : other !== undefined ? `Lean reports an error in ${shown(other.file)}: ${shown(other.text)}` : `lake lean exited ${built.code ?? "without starting"}: ${tail(built)}`}`);
         }
-        const proof = (await readFile(ownFile("proof"), "utf8").catch(() => "")).replace(/\r\n/g, "\n").split("\n");
-        const imports = proof.filter(line => /^import\s/.test(line)).map(mapped);
-        if (!imports.some(line => line.includes(`«${stem}.def»`)))
-            imports.unshift(`import «${stem}.def»`);
-        const { helpers, scripts } = proofParts(proof.filter(line => !/^import\s/.test(line)));
+        const text = (await readFile(ownFile("proof"), "utf8").catch(() => "")).replace(/\r\n/g, "\n");
+        /** Where the proof file holds the 1-based `line`. */
+        const at = (line) => line === undefined ? show(ownFile("proof")) : `${show(ownFile("proof"))}:${line}`;
+        const program = join(folder, "PddKitCommands.lean");
+        const reading = join(folder, `${stem}.proof.lean`);
+        await writeFile(program, commandsProgram.join("\n"));
+        await writeFile(reading, text);
+        // Lean reads the header's imports of the test's own modules as the scratch copy's, and imports the copy's def when the header doesn't.
+        const imports = ["types", "spec", "def"].map(part => `${own}.${part}=${stem}.${part}`);
+        const commands = await run([lean.lake, "env", lean.lean, "--run", program, proveCorrectKind, reading, `${stem}.def`, ...imports], pkg, { ...leanEnv, LC_ALL: "C" });
+        const commandsRead = readLeanCommands(commands.stdout);
+        if (commandsRead.error !== undefined)
+            return whole(`Lean stops reading ${at(commandsRead.error.line)}: ${shown(commandsRead.error.text)}`);
+        if (commandsRead.unread.length || commandsRead.header === undefined || commandsRead.count !== commandsRead.records.length)
+            return whole(`Lean's reading of ${show(ownFile("proof"))}, command by command, isn't whole: ${commandsRead.unread.length ? `it printed ${shown(commandsRead.unread[0])}` : "it doesn't open with the file's header and close with the count of its commands"}`);
+        if (commands.code !== 0)
+            return whole(`Lean's reading of ${show(ownFile("proof"))}, command by command, exited ${commands.code ?? "without starting"}: ${tail(commands)}`);
+        const parts = proofParts(text, commandsRead.header, `${stem}.def`, commandsRead.records);
+        if ("problem" in parts)
+            return whole(`${at(Buffer.from(text, "utf8").subarray(0, parts.at).toString("utf8").split("\n").length)}: ${parts.problem}`);
+        const { kept, scripts } = parts;
         const types = await readFile(paths.types, "utf8").catch(() => "");
         const axioms = [...new Set([...types.matchAll(/^(?:@\[[^\]\n]*\]\s*)?axiom\s+([^\s({:]+)/gm)].map(match => match[1]))];
         const mirrors = new Set([...types.matchAll(/^def\s+([^\s({:]+)/gm)].map(match => match[1]));
         const nonce = randomBytes(8).toString("hex");
         const marker = `pdd-kit refute ${nonce} unproved`;
-        const check = [...imports, ...helpers, "", ...attemptTactic, ""];
-        /** Each attempt at proving `name`: grind; simp with the contracts the scratch types state; each SPOT's own script, as `name`'s. */
+        const check = [...kept, "", ...attemptTactic, ""];
+        /** Each attempt at proving `name`: grind; simp with the contracts the scratch types state; each SPOT's own script, as `name`'s, under the commands that scope that SPOT's proof. */
         const attemptsAt = (name) => {
             const pure = mirrors.has(name) ? [`Pure.${name}`] : [];
             const lemmas = [...pure, ...axioms];
@@ -2071,25 +2328,29 @@ async function refuteCheck(options) {
             const attempts = [
                 [vcgen, `all_goals (first | grind${pure.length ? ` | (simp only [Pure.${name}] at *; grind)` : ""})`],
                 [vcgen, `all_goals (try simp (config := { decide := true })${lemmas.length ? ` [${lemmas.join(", ")}]` : ""} at *)`, "all_goals (first | grind | decide)"],
-            ];
-            const seen = new Set(attempts.map(attempt => attempt.join("\n")));
-            for (const { name: spot, script } of scripts) {
-                if (!script.length)
+            ].map(script => ({ scope: [], script }));
+            const seen = new Set(attempts.map(attempt => JSON.stringify(attempt)));
+            for (const { name: spot, scope, script } of scripts) {
+                const adapted = { scope: scope.map(command => command.map(line => renamed(line, spot, name))), script: indented(script.map(line => renamed(line, spot, name)), 0) };
+                if (seen.has(JSON.stringify(adapted)))
                     continue;
-                const adapted = indented(script.map(line => renamed(line, spot, name)), 0);
-                if (seen.has(adapted.join("\n")))
-                    continue;
-                seen.add(adapted.join("\n"));
+                seen.add(JSON.stringify(adapted));
                 attempts.push(adapted);
             }
             return attempts;
         };
-        /** One block: `head`, then `first` over the attempts, each through pdd_kit_attempt, and last `reach` failing with the marker. Its lines, and the marker's line and column. */
+        /**
+         * One block: `head`, then `first` over the attempts, each through pdd_kit_attempt under the commands that scope it, as
+         * Lean's tactics `set_option … in` and `open … in`, and last `reach` failing with the marker. Its lines, and the
+         * marker's line and column.
+         */
         const block = (head, attempts, reach) => {
             const start = check.length + 1;
             check.push(head, "  first");
-            for (const attempt of attempts)
-                check.push("    | pdd_kit_attempt (", ...indented(attempt, 8), "      )");
+            for (const { scope, script } of attempts) {
+                const opening = [...scope.flatMap(command => indented(command, 6).map((line, index, all) => index === all.length - 1 ? `${line} in` : line)), "      pdd_kit_attempt ("];
+                check.push(`    | ${opening[0].slice(6)}`, ...opening.slice(1), ...indented(script, 8), "      )");
+            }
             const last = `        first | done | fail ${JSON.stringify(marker)}`;
             check.push("    | pdd_kit_reach (", ...reach.map(line => `        ${line}`), last);
             const at = { start, line: check.length, column: last.indexOf("fail "), end: check.length + 1 };
@@ -2100,9 +2361,9 @@ async function refuteCheck(options) {
         // The control: a SPOT of the test, by the same attempts (its own script among them), or else True. It must prove,
         // and `#print axioms` must then show it proved with no sorry, so the run did reach the attempts and they can succeed
         // there: a quiet run where nothing proves is the environment's, not a refutation.
-        const spot = scripts.find(entry => entry.script.length && !refutes.some(refute => refute.name === entry.name))?.name;
+        const spot = scripts.find(entry => !refutes.some(refute => refute.name === entry.name))?.name;
         const theorem = spot === undefined ? `pddKitControl_${nonce}` : `${spot}.spec`;
-        const control = spot === undefined ? block(`theorem ${theorem} : True := by`, [["trivial"]], []) : block(`prove_correct ${spot} by`, attemptsAt(spot), [`velvet_vcgen [${spot}]`]);
+        const control = spot === undefined ? block(`theorem ${theorem} : True := by`, [{ scope: [], script: ["trivial"] }], []) : block(`prove_correct ${spot} by`, attemptsAt(spot), [`velvet_vcgen [${spot}]`]);
         check.push(`#print axioms ${theorem}`, "");
         const printed = check.length - 1;
         await writeFile(paths.check, check.join("\n"), { flag: "wx" });
@@ -2142,8 +2403,7 @@ async function refuteCheck(options) {
     finally {
         for (const path of created)
             await rm(path, { force: true });
-        if (folder !== undefined)
-            await rm(folder, { recursive: true, force: true });
+        await rm(folder, { recursive: true, force: true });
     }
 }
 return { spawnRun, readExtract, lscTypeScript, importBindings, moduleSpecifiers, lakePackage, lemmascriptTrust, attemptTactic, refuteCopy };
@@ -5169,6 +5429,281 @@ async function palTrust(options) {
 return { palIrFile, irDeclarations, palTrust };
 })();
 
+// readers/palcs-ranges.ts
+const module_readers_palcs_ranges = (() => {
+/**
+ * The reader of palcs's `source_range_info.json` (pal-csharp's R2.2): for each construct palcs emitted, the module it is
+ * in, its name, and the C# span it came from. The shape is palcs's own, at the pinned pal-csharp (Pal.Tool's
+ * `Provenance`): an array of `{ module, file, construct, source: { file, range: { start, end } } }`, each position a
+ * 0-based `{ line, character }`. Every entry not in that shape is unread, so a caller refuses rather than take a construct
+ * it can't place for one palcs never emitted.
+ */
+const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+const hasExactly = (value, keys) => Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
+const isPosition = (value) => isObject(value) && hasExactly(value, ["line", "character"]) && Number.isSafeInteger(value.line) && Number.isSafeInteger(value.character) && value.line >= 0 && value.character >= 0;
+/** The construct one entry of the array names, or undefined when the entry isn't in palcs's shape. */
+function constructOf(entry) {
+    if (!isObject(entry) || !hasExactly(entry, ["module", "file", "construct", "source"]))
+        return undefined;
+    const { module, file, construct, source } = entry;
+    if (typeof module !== "string" || typeof file !== "string" || typeof construct !== "string" || !isObject(source) || !hasExactly(source, ["file", "range"]))
+        return undefined;
+    const { range } = source;
+    if (typeof source.file !== "string" || !isObject(range) || !hasExactly(range, ["start", "end"]) || !isPosition(range.start) || !isPosition(range.end))
+        return undefined;
+    return { module, construct, file: source.file, line: range.start.line, character: range.start.character };
+}
+/** What `source_range_info.json` holds, read whole: each construct, and each entry, or the whole text, it can't read. */
+function readSourceRanges(text) {
+    let value;
+    try {
+        value = JSON.parse(text);
+    }
+    catch (error) {
+        return { records: [], unread: [`source_range_info.json isn't JSON: ${error instanceof Error ? error.message : String(error)}`] };
+    }
+    if (!Array.isArray(value))
+        return { records: [], unread: ["source_range_info.json isn't a list of constructs"] };
+    const records = [];
+    const unread = [];
+    value.forEach((entry, at) => {
+        const read = constructOf(entry);
+        if (read === undefined)
+            unread.push(`source_range_info.json's entry ${at} isn't a construct and its C# span: ${JSON.stringify(entry).slice(0, 200)}`);
+        else
+            records.push(read);
+    });
+    return { records, unread };
+}
+return { readSourceRanges };
+})();
+
+// backends/trust-kit/ledger-rules.ts
+const module_backends_trust_kit_ledger_rules = (() => {
+/**
+ * The decision behind every trust account's verdict, on plain data. An account records the inputs it was given
+ * (sources), what it had to check in them (obligations), what the tools' own output shows was checked (evidence), what
+ * it found wrong (refusals), the tool records it couldn't read (unread) and the sources it couldn't read whole
+ * (incomplete). It is justified only on positive evidence for every obligation, with every source accounted for:
+ * noticing nothing wrong is never enough. ledger.ts prints the lines; this file only decides, so LemmaScript proves it.
+ */
+/** Whether `among` holds a fact of `fact`'s kind and key. */
+function hasMatch(fact, among) {
+    //@ type k nat
+    // Note: the match rule itself, by kind and key, so a proof that imports this file can apply it.
+    //@ ensures \result <==> exists(j: nat, j < among.length && among[j].kind === fact.kind && among[j].key === fact.key)
+    let found = false;
+    let k = 0;
+    while (k < among.length) {
+        //@ invariant k <= among.length
+        //@ invariant found <==> exists(j: nat, j < k && among[j].kind === fact.kind && among[j].key === fact.key)
+        //@ decreases among.length - k
+        if (among[k].kind === fact.kind && among[k].key === fact.key)
+            found = true;
+        k = k + 1;
+    }
+    return found;
+}
+/** How many of `facts` have no fact of their kind and key in `among`. */
+function unmatchedCount(facts, among) {
+    //@ type i nat
+    // Note: a count, never negative, that is 0 exactly when every fact has a match, which problemCount's proof uses.
+    //@ ensures \result >= 0
+    //@ ensures \result === 0 <==> forall(m: nat, m < facts.length ==> exists(j: nat, j < among.length && among[j].kind === facts[m].kind && among[j].key === facts[m].key))
+    let count = 0;
+    let i = 0;
+    while (i < facts.length) {
+        //@ invariant i <= facts.length
+        //@ invariant count >= 0
+        //@ invariant count === 0 <==> forall(m: nat, m < i ==> exists(j: nat, j < among.length && among[j].kind === facts[m].kind && among[j].key === facts[m].key))
+        //@ decreases facts.length - i
+        if (!hasMatch(facts[i], among))
+            count = count + 1;
+        i = i + 1;
+    }
+    return count;
+}
+/** Whether the source `name` is accounted for: an obligation was enumerated from it, or `empty` lists it. */
+function accountedFor(name, obligations, empty) {
+    //@ type k nat
+    //@ type d nat
+    // Note: the rule itself, so a proof that imports this file can apply it.
+    //@ ensures \result <==> (exists(j: nat, j < obligations.length && obligations[j].source === name) || exists(d: nat, d < empty.length && empty[d] === name))
+    let found = false;
+    let k = 0;
+    while (k < obligations.length) {
+        //@ invariant k <= obligations.length
+        //@ invariant found <==> exists(j: nat, j < k && obligations[j].source === name)
+        //@ decreases obligations.length - k
+        if (obligations[k].source === name)
+            found = true;
+        k = k + 1;
+    }
+    let listed = false;
+    let d = 0;
+    while (d < empty.length) {
+        //@ invariant d <= empty.length
+        //@ invariant listed <==> exists(e: nat, e < d && empty[e] === name)
+        //@ decreases empty.length - d
+        if (empty[d] === name)
+            listed = true;
+        d = d + 1;
+    }
+    return found || listed;
+}
+/** How many of `sources` aren't accounted for. */
+function unaccountedCount(sources, obligations, empty) {
+    //@ type i nat
+    // Note: a count, never negative, that is 0 exactly when every source is accounted for, which problemCount's proof uses.
+    //@ ensures \result >= 0
+    //@ ensures \result === 0 <==> forall(s: nat, s < sources.length ==> (exists(j: nat, j < obligations.length && obligations[j].source === sources[s]) || exists(d: nat, d < empty.length && empty[d] === sources[s])))
+    let count = 0;
+    let i = 0;
+    while (i < sources.length) {
+        //@ invariant i <= sources.length
+        //@ invariant count >= 0
+        //@ invariant count === 0 <==> forall(s: nat, s < i ==> (exists(j: nat, j < obligations.length && obligations[j].source === sources[s]) || exists(d: nat, d < empty.length && empty[d] === sources[s])))
+        //@ decreases sources.length - i
+        if (!accountedFor(sources[i], obligations, empty))
+            count = count + 1;
+        i = i + 1;
+    }
+    return count;
+}
+/**
+ * How many problems the account's verdict names: each refusal, unread record and incomplete source, a missing set of
+ * sources, each source not accounted for, each obligation with no evidence of its kind and key, and each piece of
+ * evidence with no obligation.
+ */
+function problemCount(ledger) {
+    // Note: a count, never negative, which the verdict's last line names.
+    //@ ensures \result >= 0
+    // A trust account counts no problem when, and only when, nothing was refused, left unread or read only in part, it has sources, each accounted for, and its obligations and evidence match
+    //@ ensures \result === 0 <==> (ledger.refusals.length === 0 && ledger.unread.length === 0 && ledger.incomplete.length === 0 && ledger.sources.length > 0 && forall(s: nat, s < ledger.sources.length ==> (exists(j: nat, j < ledger.obligations.length && ledger.obligations[j].source === ledger.sources[s]) || exists(d: nat, d < ledger.empty.length && ledger.empty[d] === ledger.sources[s]))) && forall(m: nat, m < ledger.obligations.length ==> exists(j: nat, j < ledger.evidence.length && ledger.evidence[j].kind === ledger.obligations[m].kind && ledger.evidence[j].key === ledger.obligations[m].key)) && forall(j: nat, j < ledger.evidence.length ==> exists(m: nat, m < ledger.obligations.length && ledger.obligations[m].kind === ledger.evidence[j].kind && ledger.obligations[m].key === ledger.evidence[j].key)))
+    let missing = 0;
+    if (ledger.sources.length === 0)
+        missing = 1;
+    const unaccounted = unaccountedCount(ledger.sources, ledger.obligations, ledger.empty);
+    const uncovered = unmatchedCount(ledger.obligations, ledger.evidence);
+    const stray = unmatchedCount(ledger.evidence, ledger.obligations);
+    return ledger.refusals.length + ledger.unread.length + ledger.incomplete.length + missing + unaccounted + uncovered + stray;
+}
+/** Whether the account is justified: it has no problem at all. */
+function justified(ledger) {
+    // A trust account is justified when, and only when, nothing was refused, left unread or read only in part, it has sources, each accounted for, and its obligations and evidence match
+    //@ ensures \result <==> (ledger.refusals.length === 0 && ledger.unread.length === 0 && ledger.incomplete.length === 0 && ledger.sources.length > 0 && forall(s: nat, s < ledger.sources.length ==> (exists(j: nat, j < ledger.obligations.length && ledger.obligations[j].source === ledger.sources[s]) || exists(d: nat, d < ledger.empty.length && ledger.empty[d] === ledger.sources[s]))) && forall(m: nat, m < ledger.obligations.length ==> exists(j: nat, j < ledger.evidence.length && ledger.evidence[j].kind === ledger.obligations[m].kind && ledger.evidence[j].key === ledger.obligations[m].key)) && forall(j: nat, j < ledger.evidence.length ==> exists(m: nat, m < ledger.obligations.length && ledger.obligations[m].kind === ledger.evidence[j].kind && ledger.obligations[m].key === ledger.evidence[j].key)))
+    return problemCount(ledger) === 0;
+}
+return { hasMatch, unmatchedCount, accountedFor, unaccountedCount, problemCount, justified };
+})();
+
+// backends/trust-kit/ledger.ts
+const module_backends_trust_kit_ledger = (() => {
+/**
+ * The ledger a trust account fills as it reads, and the verdict it ends with. An account records each input it was
+ * given (a source), each obligation it has to check, which names the source it was enumerated from, and each piece of
+ * evidence the tools' own output shows; each problem it finds, each tool record it can't read and each source it can't
+ * read whole, printing their lines as it goes. The verdict adds a line for a missing set of sources, each source not
+ * accounted for, each obligation with no evidence and each piece of evidence with no obligation, then the last line,
+ * which ledger-rules.ts decides: `trust account: justified` only on positive evidence for every obligation, with every
+ * source accounted for. A ledger's facts are private to it, so only this module adds to them or reads them, and only a
+ * ledger this module made can be judged. It imports only ledger-rules.ts, so the committed trust gate can carry it.
+ */
+const { accountedFor, hasMatch, justified, problemCount } = module_backends_trust_kit_ledger_rules;
+/** The last line of an account that holds, which the prove command and CI read. */
+const justifiedLine = "trust account: justified";
+/** The line for an obligation no evidence covers. */
+const uncoveredLine = (fact) => `UNPROVED   ${fact.where}  ${fact.kind} ${fact.key}: the tools' output holds no evidence for it`;
+/** The line for evidence that covers no obligation. */
+const strayLine = (fact) => `STRAY      ${fact.where}  ${fact.kind} ${fact.key}: evidence for nothing the account had to check`;
+/** One trust account's ledger. A new one has no source, so nothing it could be justified on. */
+class TrustLedger {
+    #facts = { sources: [], empty: [], obligations: [], evidence: [], refusals: [], unread: [], incomplete: [] };
+    /**
+     * Records `name`, an input the account was given, which it must account for: by an obligation enumerated from it, or
+     * by its obligation source's word that it holds nothing to check.
+     */
+    source(name) {
+        this.#facts.sources.push(name);
+    }
+    /**
+     * Records something the account has to check, enumerated from the source `from`: `kind` names what checks it, `key`
+     * which one, so that evidence of the same kind and key, and only that, covers it; `where` is only shown. A source the
+     * account wasn't given is a problem, and the line naming it comes back for the account to print.
+     */
+    obligation(from, kind, key, where) {
+        this.#facts.obligations.push({ kind, key, source: from, where });
+        return this.#unknown(from);
+    }
+    /** Records what the tools' own output shows was checked, for the obligation of the same kind and key. */
+    evidence(kind, key, where) {
+        this.#facts.evidence.push({ kind, key, source: "", where });
+    }
+    /** Records a problem the account found, and gives back `line`, its line, for the account to print. */
+    refusal(line) {
+        this.#facts.refusals.push(line);
+        return line;
+    }
+    /** Records a tool record the account can't read, and gives back `line`, its line, for the account to print. */
+    unread(line) {
+        this.#facts.unread.push(line);
+        return line;
+    }
+    /** Records a source the account couldn't read whole, and gives back `line`, its line, for the account to print. */
+    incomplete(line) {
+        this.#facts.incomplete.push(line);
+        return line;
+    }
+    /**
+     * The records a tool-output reader read, after recording each record it couldn't read as unread, its line, `UNREAD`
+     * and `subject` before the reader's own words, added to `lines` for the account to print.
+     */
+    records(read, subject, lines) {
+        for (const entry of read.unread)
+            lines.push(this.unread(`UNREAD     ${subject}: ${entry}`));
+        return read.records;
+    }
+    /**
+     * Says that the obligation source read all of the source `name` and found nothing in it to check. Only that source
+     * calls it, after reading everything: a read that fails records the source as incomplete instead. A source the account
+     * wasn't given is a problem, and the line naming it comes back for the account to print.
+     */
+    nothingToCheck(name) {
+        this.#facts.empty.push(name);
+        return this.#unknown(name);
+    }
+    /** The refusal of a source the account wasn't given, which an obligation or a declaration named: its line. */
+    #unknown(name) {
+        return this.#facts.sources.includes(name) ? undefined : this.refusal(`UNKNOWN    ${name}: not a source the account was given`);
+    }
+    /**
+     * The lines the verdict adds after the account's own, ending with its last line, and whether the account holds: a
+     * line for a missing set of sources, each source not accounted for, each obligation no evidence of its kind and key
+     * covers, and each piece of evidence that covers no obligation, then `trust account: justified` only when the ledger
+     * has no problem at all, else how many.
+     */
+    verdict() {
+        const facts = this.#facts;
+        const lines = [];
+        if (facts.sources.length === 0)
+            lines.push("EMPTY      the account was given nothing to check: an account with no source proves nothing");
+        for (const name of facts.sources)
+            if (!accountedFor(name, facts.obligations, facts.empty))
+                lines.push(`SKIPPED    ${name}: no obligation was enumerated from it, and nothing says it holds none`);
+        for (const fact of facts.obligations)
+            if (!hasMatch(fact, facts.evidence))
+                lines.push(uncoveredLine(fact));
+        for (const fact of facts.evidence)
+            if (!hasMatch(fact, facts.obligations))
+                lines.push(strayLine(fact));
+        const holds = justified(facts);
+        lines.push(holds ? justifiedLine : `trust account: ${problemCount(facts)} problem(s): read the lines above`);
+        return { lines, justified: holds };
+    }
+}
+return { justifiedLine, TrustLedger };
+})();
+
 // readers/dotnet-sdks.ts
 const module_readers_dotnet_sdks = (() => {
 /**
@@ -5576,14 +6111,22 @@ const module_backends_pulse_csharp_trust = (() => {
  *   (R22.14), and an unreachable point is a proof obligation (R27.48);
  * - C# the project's Release build compiles otherwise than palcs read it, as `dotnet msbuild` evaluates that build and
  *   the C# compiler reads both (see `markersProgram`), and `[Wrapping]` where that build checks overflow, since it
- *   throws where palcs takes the arithmetic to wrap.
+ *   throws where palcs takes the arithmetic to wrap;
+ * - a member pal-csharp must verify with no function in a module F* verified cleanly at the C# start palcs's provenance
+ *   (`source_range_info.json`) records for it: each method, constructor, operator, property or indexer with a body in
+ *   the files given, and each lambda palcs lifts, as the C# compiler reads them (`palcsObligations`), unless
+ *   pal-csharp's own rules exempt it, which the account prints. A module counts only when F* says it verified it, with
+ *   no error and no escape, so a member palcs silently skips, or one F* never verified, is unproved.
  *
  * It imports only Node's own modules and pdd-kit modules that do, since the committed trust gate carries it.
  */
 const { pathFrom, repositoryPath, shownPath } = module_workflows_lib_repository_paths;
-const { escapeReport, readFStarMessages, scanFStarSource, tacticAdmit } = module_backends_fstar_kit_report;
+const { escapeReport, scanFStarSource, tacticAdmit } = module_backends_fstar_kit_report;
+const { readFStarOutput } = module_readers_fstar;
+const { readSourceRanges } = module_readers_palcs_ranges;
 const { childEnv, launchFile, notOnPath } = module_program_launch;
-const { matchTrusted, readSourceText, verdict } = module_backends_trust_kit_sites;
+const { TrustLedger } = module_backends_trust_kit_ledger;
+const { matchTrusted, readSourceText } = module_backends_trust_kit_sites;
 const { dotnetEnv, dotnetProgram, dotnetSdk, projectSdk } = module_backends_pulse_csharp_dotnet;
 const { sdkGlobalJson } = module_backends_pulse_csharp_setup;
 /** The attributes whose every use is trust pal-csharp takes, each of which needs its TRUSTED comment. */
@@ -5608,6 +6151,7 @@ const markersProgram = `using System.Text.Json;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Operations;
 
 var compilation = Pal.Compiler.Frontend.Loader.Create(args);
 void Print(string kind, Location location, string name, string? message = null)
@@ -5625,6 +6169,220 @@ foreach (var tree in compilation.SyntaxTrees)
         var type = (info.Symbol ?? info.CandidateSymbols.FirstOrDefault())?.ContainingType;
         if (type is null) Print("unbound", attribute.GetLocation(), attribute.Name.ToString());
         else if (type.ContainingNamespace?.ToDisplayString() == "PalLang") Print("attribute", attribute.GetLocation(), type.Name);
+    }
+}
+
+// The members pal-csharp must verify, each a \`member\` line at the token palcs's provenance records for it: each method,
+// constructor, operator, property or indexer with a body in the files given, and each lambda in one. A member pal-csharp's
+// own rules exempt carries why in its message: a ghost member, an override of a [Model], a specification binding, a
+// member of a specification type, of an exception class, a [Region] class's constructor, or, under
+// [assembly: TranslateAnnotatedOnly], an unannotated member; and a lambda passed to PalLang or to another assembly.
+bool PalAttribute(AttributeData a) => a.AttributeClass?.ContainingNamespace?.ToDisplayString() == "PalLang";
+bool PalNamed(ISymbol? s, params string[] names) => s is not null && s.GetAttributes().Any(a => PalAttribute(a) && names.Contains(a.AttributeClass!.Name));
+bool Annotated(ISymbol? s) => s is not null && s.GetAttributes().Any(PalAttribute);
+var annotatedOnly = compilation.Assembly.GetAttributes().Any(a => PalAttribute(a) && a.AttributeClass!.Name == "TranslateAnnotatedOnlyAttribute");
+bool SpecTypeDeclaration(INamedTypeSymbol? t) => t is not null && (PalNamed(t, "SpecTypeAttribute") || t.GetMembers().Any(m => PalNamed(m, "SpecOpAttribute", "SpecCtorAttribute", "RegionOpAttribute")));
+bool ModelChain(ISymbol? s) => s switch
+{
+    IPropertySymbol p => PalNamed(p, "ModelAttribute") || ModelChain(p.OverriddenProperty),
+    IMethodSymbol m => PalNamed(m, "ModelAttribute") || ModelChain(m.OverriddenMethod),
+    _ => false,
+};
+// The framework's System.Exception, from the assembly that declares System.Object, so a type the code declares with
+// the same name is never taken for it.
+var frameworkException = compilation.GetSpecialType(SpecialType.System_Object).ContainingAssembly.GetTypeByMetadataName("System.Exception");
+bool ExceptionClass(INamedTypeSymbol? t)
+{
+    for (var at = t; at is not null; at = at.BaseType) if (frameworkException is not null && SymbolEqualityComparer.Default.Equals(at, frameworkException)) return true;
+    return false;
+}
+// Whether converting a value to the target type runs no code: an identity conversion, or an implicit numeric, constant,
+// null or default literal, enumeration, reference, boxing or nullable one, never to a tuple; not a user-defined one,
+// one bound at run time (dynamic), or any other kind, which may call code (a tuple's elements, an interpolated string
+// handler, a span, a collection or a target-typed new).
+bool PlainConversion(ExpressionSyntax value, ITypeSymbol? target, SemanticModel model)
+{
+    if (target is null) return false;
+    var conversion = model.ClassifyConversion(value, target);
+    if (!conversion.Exists || conversion.IsUserDefined || conversion.IsDynamic) return false;
+    return conversion.IsIdentity || conversion.IsImplicit && (conversion.IsNumeric || conversion.IsConstantExpression || conversion.IsNullLiteral
+        || conversion.IsDefaultLiteral || conversion.IsEnumeration || conversion.IsReference || conversion.IsBoxing
+        || conversion.IsNullable && target is INamedTypeSymbol { TypeArguments: [{ IsTupleType: false }] });
+}
+// Whether a constructor of the type only stores parameters and constants in the new object's own instance fields and
+// auto-properties, as pal-csharp models it, the record it builds: each store's destination an instance field or an
+// auto-property the type declares, through no setter code and no user-defined conversion; and the constructor it chains
+// to, written or not, one that does the same, or System.Object's or System.Exception's own, given only parameters and
+// constants.
+bool ChainsToStores(IMethodSymbol target, int depth) => target.ContainingType.SpecialType == SpecialType.System_Object
+    || frameworkException is not null && SymbolEqualityComparer.Default.Equals(target.ContainingType, frameworkException)
+    || target.DeclaringSyntaxReferences.Length > 0 && target.DeclaringSyntaxReferences.All(r => r.GetSyntax() is ConstructorDeclarationSyntax next && OnlyStores(next, compilation.GetSemanticModel(next.SyntaxTree), target.ContainingType, depth + 1));
+bool OnlyStores(ConstructorDeclarationSyntax c, SemanticModel model, INamedTypeSymbol type, int depth = 0)
+{
+    bool Plain(ExpressionSyntax x) => model.GetConstantValue(x).HasValue || model.GetSymbolInfo(x).Symbol is IParameterSymbol;
+    bool Own(ISymbol? destination) => destination switch
+    {
+        IFieldSymbol { IsStatic: false } field => SymbolEqualityComparer.Default.Equals(field.ContainingType, type),
+        IPropertySymbol { IsStatic: false } property => SymbolEqualityComparer.Default.Equals(property.ContainingType, type)
+            && type.GetMembers().OfType<IFieldSymbol>().Any(f => SymbolEqualityComparer.Default.Equals(f.AssociatedSymbol, property)),
+        _ => false,
+    };
+    bool Store(ExpressionSyntax x) => x is AssignmentExpressionSyntax a && a.IsKind(SyntaxKind.SimpleAssignmentExpression)
+        && (a.Left is IdentifierNameSyntax || a.Left is MemberAccessExpressionSyntax { Expression: ThisExpressionSyntax })
+        && model.GetSymbolInfo(a.Left).Symbol is { } destination && Own(destination) && Plain(a.Right)
+        && PlainConversion(a.Right, model.GetTypeInfo(a.Left).Type, model);
+    if (depth > 8) return false;
+    if (c.Initializer is { } chained)
+    {
+        if (model.GetSymbolInfo(chained).Symbol is not IMethodSymbol target || !ChainsToStores(target, depth)) return false;
+        if (!chained.ArgumentList.Arguments.All(argument => Plain(argument.Expression) && PlainConversion(argument.Expression, model.GetTypeInfo(argument.Expression).ConvertedType, model))) return false;
+    }
+    // Without an initializer, a class's constructor still calls its base type's, the one the compiler binds, given only
+    // the constant defaults of its optional parameters; a struct's calls none.
+    else if ((model.GetOperation(c) as IConstructorBodyOperation)?.Initializer is { } implicitCall)
+    {
+        if (implicitCall is not IExpressionStatementOperation { Operation: IInvocationOperation call } || !ChainsToStores(call.TargetMethod, depth)
+            || !call.Arguments.All(argument => argument.ArgumentKind == ArgumentKind.DefaultValue && argument.Value.ConstantValue.HasValue)) return false;
+    }
+    else if (!type.IsValueType) return false;
+    if (c.ExpressionBody is { } arrow) return Store(arrow.Expression);
+    return c.Body is null || c.Body.Statements.All(statement => statement is ExpressionStatementSyntax { Expression: var x } && Store(x));
+}
+// Whether an initializer runs no code of its own: a constant, a default, or an empty array (new T[0], Array.Empty<T>(),
+// which pal-csharp reads as a fresh empty array, R22.8), with any ! or parentheses around it.
+bool NoCode(ExpressionSyntax value, SemanticModel model, ITypeSymbol? target)
+{
+    if (!PlainConversion(value, target, model)) return false;
+    while (value is PostfixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.SuppressNullableWarningExpression } or ParenthesizedExpressionSyntax)
+        value = value is PostfixUnaryExpressionSyntax suppressed ? suppressed.Operand : ((ParenthesizedExpressionSyntax)value).Expression;
+    if (model.GetConstantValue(value).HasValue || value.IsKind(SyntaxKind.DefaultLiteralExpression) || value is DefaultExpressionSyntax) return true;
+    if (value is ArrayCreationExpressionSyntax { Initializer: null } array && array.Type.RankSpecifiers.Count == 1 && array.Type.RankSpecifiers[0].Sizes is [var size] && model.GetConstantValue(size) is { HasValue: true, Value: 0 }) return true;
+    return value is InvocationExpressionSyntax { ArgumentList.Arguments.Count: 0 } call && model.GetSymbolInfo(call).Symbol is IMethodSymbol { Name: "Empty", ContainingType: var type } && type.ToDisplayString() == "System.Array";
+}
+// Whether a field's or a property's initializer is code the account asks about: not a specification's, and under
+// [assembly: TranslateAnnotatedOnly] only in a type pal-csharp's annotations reach.
+bool InitializerAsked(ISymbol member)
+{
+    if (PalNamed(member, "SpecAttribute", "ModelAttribute") || member.ContainingType is not { } owner || SpecTypeDeclaration(owner) || PalNamed(owner, "SpecAttribute")) return false;
+    return !annotatedOnly || owner.GetAttributes().Any(PalAttribute) || owner.GetMembers().Any(m => Annotated(m) || m is IPropertySymbol p && (Annotated(p.GetMethod) || Annotated(p.SetMethod)));
+}
+string? Exempt(ISymbol symbol)
+{
+    if (PalNamed(symbol, "SpecAttribute", "LemmaAttribute", "ModelAttribute")) return "ghost: a [Spec], [Lemma] or [Model]";
+    if (ModelChain(symbol)) return "an override of a [Model], a specification (R9.6)";
+    if (PalNamed(symbol, "SpecOpAttribute", "SpecCtorAttribute", "SpecCaseAttribute", "SpecBindingAttribute")) return "a specification binding, its F* meaning trusted as written";
+    if (SpecTypeDeclaration(symbol.ContainingType)) return "a member of a specification type (R11.1a)";
+    // An exception class's, or a [Region] class's, constructor that only stores its parameters and constants in the
+    // object's own fields: pal-csharp models it as the record it builds and never compiles its body. Any other code in
+    // such a class is asked for, and unproved when palcs passes it over.
+    if (symbol is IMethodSymbol { MethodKind: MethodKind.Constructor } ctor && (ExceptionClass(symbol.ContainingType) || PalNamed(symbol.ContainingType, "RegionAttribute"))
+        && ctor.DeclaringSyntaxReferences.All(r => r.GetSyntax() is ConstructorDeclarationSyntax c && OnlyStores(c, compilation.GetSemanticModel(c.SyntaxTree), ctor.ContainingType)))
+        return ExceptionClass(symbol.ContainingType) ? "an exception class's constructor that only stores its parameters, in palcs's Exceptions module (R19.1)" : "a [Region] class's constructor that only stores its parameters (R27.16)";
+    // A property's or an indexer's contract may sit on the property or on an accessor (R22.13).
+    var annotated = Annotated(symbol) || symbol is IMethodSymbol { AssociatedSymbol: { } owner } && Annotated(owner)
+        || symbol is IPropertySymbol p && (Annotated(p.GetMethod) || Annotated(p.SetMethod));
+    if (annotatedOnly && !annotated) return "unannotated, outside [assembly: TranslateAnnotatedOnly]'s scope (R20.1, R22.3)";
+    return null;
+}
+void PrintMember(SyntaxToken token, string name, string role, string? exempt, string kind = "member", ISymbol? function = null)
+{
+    var span = token.GetLocation().GetLineSpan();
+    // The function palcs names for it (Pal.Compiler's Naming.Of, R2.1), so a setter's evidence is told from a getter's by its name.
+    var named = function is null ? null : Pal.Compiler.Frontend.Naming.Of(function);
+    Console.WriteLine(JsonSerializer.Serialize(new { kind, file = span.Path, line = span.StartLinePosition.Line + 1, character = span.StartLinePosition.Character, name, role, message = exempt, function = named }));
+}
+bool HasBody(SyntaxNode? body) => body is not null;
+var given = new HashSet<string>(args.Select(Path.GetFullPath));
+foreach (var tree in compilation.SyntaxTrees.Where(t => given.Contains(Path.GetFullPath(t.FilePath))))
+{
+    var model = compilation.GetSemanticModel(tree);
+    // The lambdas palcs lifts into functions of their own in a member it verifies: each passed, with each lambda around
+    // it, to a method the compilation declares. One passed to PalLang (Pal.Forall) is specification, and one passed to
+    // a method from another assembly (LINQ) is read through that method's image, so neither is a function of its own.
+    void Lambdas(SyntaxNode member, ISymbol symbol)
+    {
+        foreach (var lambda in member.DescendantNodes().OfType<AnonymousFunctionExpressionSyntax>())
+        {
+            var lifted = true;
+            for (SyntaxNode? at = lambda; at is not null && at != member; at = at.Parent)
+            {
+                if (at is not AnonymousFunctionExpressionSyntax || at.Parent is not ArgumentSyntax { Parent.Parent: InvocationExpressionSyntax call }) continue;
+                var target = model.GetSymbolInfo(call).Symbol as IMethodSymbol;
+                if (target is null || target.ContainingNamespace?.ToDisplayString() == "PalLang" || target.OriginalDefinition.DeclaringSyntaxReferences.IsEmpty) lifted = false;
+            }
+            PrintMember(lambda.GetFirstToken(), $"a lambda in {symbol.ToDisplayString()}", "", lifted ? null : "passed to PalLang or to a method another assembly declares, so no function of its own");
+        }
+    }
+    foreach (var node in tree.GetRoot().DescendantNodes())
+    {
+        switch (node)
+        {
+            // A method or a constructor, at its name as palcs's provenance records it; an operator, a conversion and any
+            // other method declaration at its first token, as palcs takes it (Pal.Compiler's Candidate.Identifier).
+            case BaseMethodDeclarationSyntax method when method.Body is not null || method.ExpressionBody is not null:
+            {
+                if (model.GetDeclaredSymbol(method) is not IMethodSymbol symbol) continue;
+                if (method is DestructorDeclarationSyntax) { PrintMember(method.GetFirstToken(), symbol.ToDisplayString(), "", "a destructor, a member shape the trust account doesn't classify", "unclassified"); continue; }
+                var token = method switch { MethodDeclarationSyntax m => m.Identifier, ConstructorDeclarationSyntax c => c.Identifier, _ => method.GetFirstToken() };
+                var exempt = Exempt(symbol);
+                PrintMember(token, symbol.ToDisplayString(), "", exempt);
+                if (exempt is null) Lambdas(method, symbol);
+                continue;
+            }
+            // A property or an indexer: each accessor with a body is a function of its own (R9.20, R22.13), all at the
+            // property's name or the indexer's this, a setter apart from the getter by its role.
+            case BasePropertyDeclarationSyntax property when property is PropertyDeclarationSyntax or IndexerDeclarationSyntax:
+            {
+                if (model.GetDeclaredSymbol(property) is not IPropertySymbol symbol) continue;
+                var token = property is PropertyDeclarationSyntax named ? named.Identifier : ((IndexerDeclarationSyntax)property).ThisKeyword;
+                if (property is PropertyDeclarationSyntax { Initializer.Value: var value } && !NoCode(value, model, symbol.Type) && InitializerAsked(symbol))
+                    PrintMember(token, symbol.ToDisplayString(), "", "a property initializer that runs code, which the trust account doesn't classify", "unclassified");
+                var arrow = property is PropertyDeclarationSyntax p ? p.ExpressionBody : ((IndexerDeclarationSyntax)property).ExpressionBody;
+                if (arrow is not null)
+                {
+                    var exempt = Exempt(symbol);
+                    PrintMember(token, symbol.ToDisplayString(), "get", exempt);
+                    if (exempt is null) Lambdas(property, symbol);
+                    continue;
+                }
+                foreach (var accessor in property.AccessorList is null ? Enumerable.Empty<AccessorDeclarationSyntax>() : property.AccessorList.Accessors)
+                {
+                    if (accessor.Body is null && accessor.ExpressionBody is null) continue;
+                    var role = accessor.Keyword.ValueText;
+                    if (role is not ("get" or "set" or "init")) { PrintMember(accessor.Keyword, $"{symbol.ToDisplayString()}.{role}", role, "an accessor the trust account doesn't classify", "unclassified"); continue; }
+                    var exempt = Exempt(symbol) ?? (model.GetDeclaredSymbol(accessor) is { } method ? Exempt(method) : null);
+                    PrintMember(token, $"{symbol.ToDisplayString()}.{role}", role == "get" ? "get" : "set", exempt, "member", model.GetDeclaredSymbol(accessor));
+                    if (exempt is null) Lambdas(accessor, symbol);
+                }
+                continue;
+            }
+            // A field's or an auto-property's initializer that runs code when the object, or the type, is made; palcs passes
+            // such code over.
+            case VariableDeclaratorSyntax { Initializer.Value: var value, Parent.Parent: FieldDeclarationSyntax or EventFieldDeclarationSyntax } variable
+                when !NoCode(value, model, (model.GetDeclaredSymbol(variable) as IFieldSymbol)?.Type ?? (model.GetDeclaredSymbol(variable) as IEventSymbol)?.Type):
+            {
+                var field = model.GetDeclaredSymbol(variable);
+                if (field is null || !InitializerAsked(field)) continue;
+                PrintMember(variable.Identifier, field.ToDisplayString(), "", $"{(field is IEventSymbol ? "an event's" : "a field")} initializer that runs code, which the trust account doesn't classify", "unclassified");
+                continue;
+            }
+            // Executable code in a shape the account doesn't classify: never passed over, never exempt.
+            case EventDeclarationSyntax e when e.AccessorList?.Accessors.Any(a => a.Body is not null || a.ExpressionBody is not null) == true:
+                PrintMember(e.Identifier, model.GetDeclaredSymbol(e)?.ToDisplayString() ?? e.Identifier.ValueText, "", "an event with accessors, a member shape the trust account doesn't classify", "unclassified");
+                continue;
+            case LocalFunctionStatementSyntax local when local.Body is not null || local.ExpressionBody is not null:
+                PrintMember(local.Identifier, local.Identifier.ValueText, "", "a local function, a member shape the trust account doesn't classify", "unclassified");
+                continue;
+            case GlobalStatementSyntax global:
+                PrintMember(global.GetFirstToken(), "a top-level statement", "", "a top-level statement, which the trust account doesn't classify", "unclassified");
+                continue;
+            case TypeDeclarationSyntax type when type.ParameterList is not null:
+                // A primary constructor has no body of its own: its parameters are captured, or for a record are its
+                // properties, which the compiler writes. Arguments it passes to a base constructor are code it runs.
+                if (type.BaseList?.Types.OfType<PrimaryConstructorBaseTypeSyntax>().Any(b => b.ArgumentList.Arguments.Count > 0) == true)
+                    PrintMember(type.Identifier, model.GetDeclaredSymbol(type)?.ToDisplayString() ?? type.Identifier.ValueText, "", "a primary constructor's arguments to its base, which the trust account doesn't classify", "unclassified");
+                continue;
+        }
     }
 }
 
@@ -5914,6 +6672,40 @@ function irInlinePulses(ir, cwd) {
         found.set(`${match[1]}\0${match[2]}\0${match[3]}`, { file: resolve(cwd, match[1]), line: Number(match[2]) });
     return [...found.values()];
 }
+/** The key a member is matched by: its file, the 0-based line and character palcs records, and whether it is a setter. */
+const memberKey = (file, line, character, setter) => `${file}:${line}:${character}${setter ? ":set" : ""}`;
+/**
+ * The obligation source of a palcs run: each member the markers program reads that pal-csharp's rules don't exempt, an
+ * obligation of kind `verified` keyed by its file, the 0-based line and character palcs's provenance records for it, and
+ * whether it is a setter, from the file it is in; and each piece of executable code the markers program can't classify,
+ * unread. An exempt member gets a line saying why. A file the markers were read for whole with nothing
+ * to verify is declared to hold nothing to check; when the markers couldn't be read, no file is.
+ */
+function palcsObligations(ledger, members, files, show, key) {
+    const lines = [];
+    const asked = new Set();
+    for (const member of members ?? []) {
+        const from = show(member.file);
+        if (member.kind === "unclassified") {
+            lines.push(ledger.unread(`UNREAD     ${from}:${member.line}  ${member.name}: ${member.message ?? "a member shape the trust account doesn't classify"}`));
+            asked.add(key(member.file));
+            continue;
+        }
+        if (member.message) {
+            lines.push(`EXEMPT     ${from}:${member.line}  ${member.name}: ${member.message}`);
+            continue;
+        }
+        asked.add(key(member.file));
+        const unknown = ledger.obligation(from, "verified", memberKey(key(member.file), member.line - 1, member.character ?? -1, member.role === "set"), `${from}:${member.line} ${member.name}`);
+        if (unknown !== undefined)
+            lines.push(unknown);
+    }
+    if (members !== undefined)
+        for (const file of files)
+            if (!asked.has(key(file)))
+                ledger.nothingToCheck(show(file));
+    return lines;
+}
 /** The trust account of one palcs run, as lines ending with the verdict, and whether it holds. */
 async function palcsTrust(options) {
     const root = resolve(options.root);
@@ -5922,11 +6714,14 @@ async function palcsTrust(options) {
     /** One key for every spelling of a file the tools and the build report (a link, a Windows 8.3 short name): its repository path. */
     const key = (path) => repositoryPath(root, path) ?? resolve(path);
     const lines = [];
-    let problems = 0;
-    const fail = (line) => { problems++; lines.push(line); };
+    const ledger = new TrustLedger();
+    const fail = (line) => { lines.push(ledger.refusal(line)); };
+    const files = options.files.map(file => resolve(root, file));
+    for (const file of files)
+        ledger.source(show(file));
     const diagnostics = await readFile(join(out, "diagnostics.json"), "utf8").catch(() => undefined);
     if (diagnostics === undefined)
-        fail(`PALCS      ${show(out)}/diagnostics.json is missing`);
+        lines.push(ledger.incomplete(`PALCS      ${show(out)}/diagnostics.json is missing`));
     else {
         let entries = [];
         try {
@@ -5935,7 +6730,7 @@ async function palcsTrust(options) {
                 throw new Error("not a list");
         }
         catch (error) {
-            fail(`PALCS      diagnostics.json isn't a list of diagnostics: ${error instanceof Error ? error.message : String(error)}`);
+            lines.push(ledger.incomplete(`PALCS      diagnostics.json isn't a list of diagnostics: ${error instanceof Error ? error.message : String(error)}`));
         }
         for (const entry of entries) {
             const at = `${show(resolve(root, entry.file ?? ""))}:${(entry.range?.start?.line ?? -1) + 1}`;
@@ -5945,35 +6740,58 @@ async function palcsTrust(options) {
                 fail(`PALCS      ${entry.code ?? "?"} ${at}  ${entry.message ?? ""}`);
         }
     }
+    // The modules F* verified with no error and no escape, by module name: the evidence a member was verified comes only from these.
+    const verified = new Set();
     const modules = (await readdir(out).catch(() => [])).filter(name => name.endsWith(".fst") || name.endsWith(".fsti")).sort();
     for (const name of modules) {
         const messages = await readFile(join(out, `${name}.messages`), "utf8").catch(() => undefined);
+        let clean = messages !== undefined;
         if (messages === undefined)
-            fail(`F*         ${name}: F* wasn't run on it, or its messages weren't kept in ${name}.messages`);
+            lines.push(ledger.incomplete(`F*         ${name}: F* wasn't run on it, or its messages weren't kept in ${name}.messages`));
         else {
-            const read = readFStarMessages(messages);
-            for (const line of read.unreadable)
-                fail(`F*         ${name}: a line F* printed that pdd-kit can't read: ${line.slice(0, 200)}`);
+            const before = lines.length;
+            const read = ledger.records(readFStarOutput(messages), `${name}.messages`, lines);
+            if (lines.length > before)
+                clean = false;
+            const issues = read.flatMap(record => record.kind === "issue" ? [record.issue] : []);
+            const errorsReported = Math.max(0, ...read.flatMap(record => record.kind === "errors" ? [record.count] : []));
             // F*'s own count of the errors it reported is evidence of an error even when none of them is in the file.
-            if (read.errorsReported > 0 && !read.messages.some(message => message.level === "Error"))
-                fail(`F*         ${name}: F* says it reported ${read.errorsReported} error(s), and none of them is in its messages`);
-            for (const message of read.messages) {
-                const at = `${basename(message.file ?? name)}:${message.line}`;
-                if (message.level === "Error")
-                    fail(`F*         ERROR ${message.number} ${at}: ${message.text.slice(0, 300)}`);
-                else if (message.number === escapeReport || message.number === tacticAdmit)
-                    fail(`ESCAPE     F* reports ${message.number}, ${at}: ${message.text.slice(0, 300)}`);
+            if (errorsReported > 0 && !issues.some(issue => issue.level === "Error")) {
+                clean = false;
+                fail(`F*         ${name}: F* says it reported ${errorsReported} error(s), and none of them is in its messages`);
             }
+            for (const issue of issues) {
+                const at = `${basename(issue.file ?? name)}:${issue.line}`;
+                if (issue.level === "Error") {
+                    clean = false;
+                    fail(`F*         ERROR ${issue.number ?? -1} ${at}: ${issue.text.slice(0, 300)}`);
+                }
+                else if (issue.number === escapeReport || issue.number === tacticAdmit) {
+                    clean = false;
+                    fail(`ESCAPE     F* reports ${issue.number}, ${at}: ${issue.text.slice(0, 300)}`);
+                }
+            }
+            if (clean)
+                for (const record of read)
+                    if (record.kind === "verified" && !record.iface && `${record.module}.fst` === name)
+                        verified.add(record.module);
         }
-        for (const marker of scanFStarSource(await readFile(join(out, name), "utf8")))
+        const escapes = scanFStarSource(await readFile(join(out, name), "utf8"));
+        if (escapes.length)
+            verified.delete(name.replace(/\.fsti?$/, ""));
+        for (const marker of escapes)
             fail(`ESCAPE     generated ${name}:${marker.line}: ${marker.marker}: ${marker.text}  (an assume or admit is never trusted, whatever comment it has: prove it instead)`);
     }
-    const files = options.files.map(file => resolve(root, file));
+    // What palcs records of the C# each construct came from, read whole; matched to the members below.
+    const ranges = await readFile(join(out, "source_range_info.json"), "utf8").catch(() => undefined);
+    if (ranges === undefined)
+        lines.push(ledger.incomplete(`PALCS      ${show(out)}/source_range_info.json is missing: palcs's record of the C# each construct came from wasn't kept`));
+    const constructs = ranges === undefined ? [] : ledger.records(readSourceRanges(ranges), "source_range_info.json", lines);
     const sources = new Map();
     for (const path of files) {
         const text = await readFile(path, "utf8").catch(() => undefined);
         if (text === undefined)
-            fail(`PROBLEM    ${show(path)} can't be read`);
+            lines.push(ledger.incomplete(`PROBLEM    ${show(path)} can't be read`));
         else
             sources.set(key(path), readSourceText(path, text, "csharp"));
     }
@@ -5996,9 +6814,11 @@ async function palcsTrust(options) {
     }
     const markers = options.markers ?? await boundMarkers(options.palcs, files, root, typeof build === "string" ? undefined : build);
     if (typeof markers === "string")
-        fail(`PROBLEM    ${markers}`);
+        lines.push(ledger.incomplete(`PROBLEM    ${markers}`));
     else {
         for (const marker of markers) {
+            if (marker.kind === "member" || marker.kind === "unclassified")
+                continue;
             if (marker.kind === "error")
                 fail(`C#         ${show(marker.file)}:${marker.line}  the compiler can't compile it as palcs does: ${marker.name}`);
             else if (marker.kind === "unbound")
@@ -6014,17 +6834,30 @@ async function palcsTrust(options) {
             }
         }
     }
+    const members = typeof markers === "string" ? undefined : markers.filter(marker => marker.kind === "member" || marker.kind === "unclassified");
+    lines.push(...palcsObligations(ledger, members, files, show, key));
+    // Each function palcs emitted for a member, from a module F* verified cleanly: the member's evidence, at its C# start.
+    // A setter's function is the one palcs names for the setter (Naming.Of, R2.1); every other function at a member's
+    // start, a getter's, a method's, a view's variant of it (R32.13), is the member's own.
+    const setters = new Set((members ?? []).filter(member => member.role === "set" && member.function).map(member => `${memberKey(key(member.file), member.line - 1, member.character ?? -1, false)}\0${member.function}`));
+    for (const construct of constructs) {
+        if (!construct.construct.startsWith("func_") || construct.module !== `Func_${construct.construct.slice(5)}` || !verified.has(construct.module))
+            continue;
+        const at = memberKey(key(resolve(root, construct.file)), construct.line, construct.character, false);
+        ledger.evidence("verified", memberKey(key(resolve(root, construct.file)), construct.line, construct.character, setters.has(`${at}\0${construct.construct.slice(5)}`)), construct.module);
+    }
     const ir = await readFile(join(out, palcsIrFile), "utf8").catch(() => undefined);
     if (ir === undefined)
-        fail(`PALCS      ${show(out)}/${palcsIrFile} is missing: the IR \`palcs --print-ir\` prints, which shows each Pal.InlinePulse, wasn't kept`);
+        lines.push(ledger.incomplete(`PALCS      ${show(out)}/${palcsIrFile} is missing: the IR \`palcs --print-ir\` prints, which shows each Pal.InlinePulse, wasn't kept`));
     else
         for (const inline of irInlinePulses(ir, root))
             sites.push(place("Pal.InlinePulse, raw Pulse pal-csharp takes as written", inline.file, inline.line));
     const trust = matchTrusted(sites, [...sources.values()], options.owned ?? (() => true), root);
-    lines.push(...trust.lines);
-    problems += trust.problems;
-    lines.push(verdict(problems));
-    return { text: lines.join("\n"), ok: problems === 0 };
+    for (const line of trust.lines)
+        lines.push(/^(?:MISSING|STRAY) /.test(line) ? ledger.refusal(line) : line);
+    const verdict = ledger.verdict();
+    lines.push(...verdict.lines);
+    return { text: lines.join("\n"), ok: verdict.justified };
 }
 /**
  * The C# files the project `csproj` compiles with PAL defined, as MSBuild itself evaluates its Compile items, when the
@@ -6058,7 +6891,7 @@ async function csharpProjectFiles(csproj, cwd) {
         return `dotnet msbuild printed no items for ${csproj}: ${error instanceof Error ? error.message : String(error)}`;
     }
 }
-return { trustedAttributes, palcsIrFile, palcsBin, releaseBuild, boundMarkers, irInlinePulses, palcsTrust, csharpProjectFiles };
+return { trustedAttributes, palcsIrFile, palcsBin, releaseBuild, boundMarkers, irInlinePulses, palcsObligations, palcsTrust, csharpProjectFiles };
 })();
 
 // backends/trust-kit/main.ts
