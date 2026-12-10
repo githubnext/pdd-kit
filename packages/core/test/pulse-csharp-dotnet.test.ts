@@ -2,7 +2,7 @@ import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { chmod, lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -11,7 +11,7 @@ import { test } from "node:test";
 
 import { absolutePathLines } from "../src/backends/path-program.ts";
 import { dotnetEnv, dotnetProgram, dotnetSdk, dotnetSdkHome, projectSdk } from "../src/backends/pulse-csharp/dotnet.ts";
-import { dotnetInstall, ocamlInstall, palcsCheckout, palcsFStar, palcsInstall, palcsPin, palcsSdkPin, palcsSmoke, sdkGlobalJson } from "../src/backends/pulse-csharp/setup.ts";
+import { dotnetInstall, ocamlInstall, palcsCheckout, palcsFStar, palcsInstall, palcsPin, palcsSdkPin, palcsSmoke, sdkGlobalJson, sdkInstalledMark } from "../src/backends/pulse-csharp/setup.ts";
 import { posixSh } from "../src/backends/sh.ts";
 import { systemLine } from "../src/backends/system.ts";
 import { csharpProjectFiles, releaseBuild } from "../src/backends/pulse-csharp/trust.ts";
@@ -180,7 +180,7 @@ async function sdkStandIn(program: string, listed: string, log: string) {
 test("pdd-setup installs the pinned SDK into its own folder in pdd-kit's tools folder, never onto PATH", () => {
   const script = dotnetInstall.argv[2]!;
   assert.match(script, /^sdk="\$tools\/dotnet-sdk\/10\.0\.405"$/m);
-  assert.match(script, /^system_run mkdir -p "\$sdk" && system_run tar -xzf "\$archive" -C "\$sdk"$/m);
+  assert.match(script, /^system_run tar -xzf "\$archive" -C "\$staging" \|\| /m);
   assert.ok(script.indexOf("pinned_sdk && exit 0") < script.indexOf("command dotnet --list-sdks"), "the pinned folder is asked first");
 });
 
@@ -228,6 +228,49 @@ test("setup unpacks Microsoft's archive of the SDK only when its SHA-256 is the 
   const pinned = spawnSync(argv[0]!, argv.slice(1), { cwd: root, env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root, PDD_KIT_TOOLS_HOME: tools }, encoding: "utf8" });
   assert.equal(pinned.status, 0, pinned.stderr);
   assert.ok(existsSync(join(tools, "dotnet-sdk", "10.0.405", "unpacked")));
+});
+
+test("an unpacking that fails leaves nothing in the pinned folder and the next setup unpacks the archive whole; a folder an earlier install left unfinished is installed again", { skip: skipOnWindows }, async t => {
+  const root = await realpath(temporary("pdd-kit-dotnet-unpack-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const tools = join(root, "tools");
+  const home = join(tools, "dotnet-sdk", "10.0.405");
+  const log = join(root, "log");
+  const bin = join(root, "bin");
+  // The system's dotnet lacks the pinned SDK. The archive holds a dotnet with it, then a file large enough that an
+  // archive cut short fails after that dotnet is out.
+  await sdkStandIn(join(bin, "dotnet"), "10.0.404", log);
+  const content = join(root, "content");
+  await sdkStandIn(join(content, "dotnet"), "10.0.405", log);
+  await writeFile(join(content, "zz-rest"), randomBytes(1 << 20));
+  const whole = join(root, "whole.tar.gz");
+  tarGz(content, whole);
+  const bytes = await readFile(whole);
+  const served = join(root, "served.tar.gz");
+  await serveFromCurl(bin, served);
+  const env = { PATH: `${bin}:/usr/bin:/bin`, HOME: root, PDD_KIT_TOOLS_HOME: tools };
+  const install = async () => {
+    const argv = await installServing(served);
+    return spawnSync(argv[0]!, argv.slice(1), { cwd: root, env, encoding: "utf8" });
+  };
+  const fetched = async () => existsSync(`${served}.fetched`) ? (await readFile(`${served}.fetched`, "utf8")).trim().split("\n").length : 0;
+  await writeFile(served, bytes.subarray(0, bytes.length - 4096));
+  const cut = await install();
+  assert.notEqual(cut.status, 0, "an archive that can't be unpacked whole stops the install");
+  assert.equal(existsSync(home), false, "and leaves nothing in the pinned folder");
+  await writeFile(served, bytes);
+  const again = await install();
+  assert.equal(again.status, 0, again.stderr);
+  assert.ok(existsSync(join(home, "dotnet")) && existsSync(join(home, "zz-rest")), "the next setup unpacks it whole");
+  assert.deepEqual(await readdir(join(tools, "dotnet-sdk")), ["10.0.405"], "and leaves no staging folder");
+  // A folder an earlier install left unfinished, where the dotnet that's there already lists the pinned SDK.
+  await rm(home, { recursive: true });
+  await sdkStandIn(join(home, "dotnet"), "10.0.405", log);
+  const before = await fetched();
+  const finished = await install();
+  assert.equal(finished.status, 0, finished.stderr);
+  assert.equal(await fetched(), before + 1, "the archive is downloaded again");
+  assert.ok(existsSync(join(home, "zz-rest")), "and unpacked whole");
 });
 
 test("make tools gets Z3 only as pdd-kit pins it: a Z3 file whose SHA-256 isn't the pinned one is removed before anything unpacks it, one pdd-kit doesn't pin isn't fetched, and any other address goes to curl as it is", { skip: skipOnWindows }, async t => {
@@ -448,6 +491,7 @@ async function palcsStandIns(root: string) {
     "",
   ].join("\n"));
   await chmod(join(home, "dotnet"), 0o755);
+  await writeFile(join(home, sdkInstalledMark), "");
   return { checkout, log, home };
 }
 
@@ -467,6 +511,9 @@ test("palcs runs as palcs.dll under the tools folder's dotnet when that folder h
   const env = { PATH: "/usr/bin:/bin", HOME: root, PDD_KIT_TOOLS_HOME: join(root, "tools") };
   assert.equal(await shellPalcs(env), `muxer ${dll} -o ${join(root, "out")} A.cs`);
   assert.equal(await shellPalcs({ ...env, PDD_KIT_TOOLS_HOME: join(root, "no-tools") }), `launcher -o ${join(root, "out")} A.cs`);
+  // A tools folder an install left unfinished, with no mark, isn't taken, whatever its dotnet lists.
+  await rm(join(home, sdkInstalledMark));
+  assert.equal(await shellPalcs(env), `launcher -o ${join(root, "out")} A.cs`);
   // Every script that runs palcs defines it this way, after the checkout is named.
   const check = pulseCsharp.commands.check({ name: "U", language: "csharp", source: "A.cs::f", files: ["A.cs"] }).argv[2]!;
   const ci = pulseCsharp.ci!.steps.find(step => step.run.argv[2]?.includes("pulse-csharp-files"))!.run.argv[2]!;
@@ -480,6 +527,10 @@ test("palcs runs as palcs.dll under the tools folder's dotnet when that folder h
   const saved = process.env.PDD_KIT_TOOLS_HOME;
   process.env.PDD_KIT_TOOLS_HOME = join(root, "tools");
   try {
+    await writeFile(log, "");
+    const unfinished = await runPalcs(checkout, ["A.cs"], join(root, "out2"), root, new AbortController().signal);
+    assert.equal((await readFile(log, "utf8")).trim(), `launcher -o ${join(root, "out2")} A.cs`, unfinished.command);
+    await writeFile(join(home, sdkInstalledMark), "");
     await writeFile(log, "");
     const ran = await runPalcs(checkout, ["A.cs"], join(root, "out2"), root, new AbortController().signal);
     assert.equal(ran.command.split(" ")[0], join(home, "dotnet"), ran.command);
@@ -646,6 +697,13 @@ test("with pal-csharp's F* at the pin already in the checkout's folder, as CI re
   const ocaml = spawnSync(posixSh, ["-c", ocamlInstall.argv[2]!], { cwd: project, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin` } });
   assert.equal(ocaml.status, 0, ocaml.stderr);
   assert.equal(existsSync(log), false, "OCaml's install does nothing, and opam never runs");
+  // It reads version.txt with no program PATH names: a cat in the folder it runs in, first on PATH as `.`, never runs.
+  await writeFile(join(project, "cat"), `#!/bin/sh\necho planted > "${join(root, "planted-cat-ran")}"\necho ${palcsFStar.commit}\n`);
+  await chmod(join(project, "cat"), 0o755);
+  const planted = spawnSync(posixSh, ["-c", ocamlInstall.argv[2]!], { cwd: project, encoding: "utf8", env: { PATH: `.:${bin}:/usr/bin:/bin` } });
+  assert.equal(planted.status, 0, planted.stderr);
+  assert.equal(existsSync(join(root, "planted-cat-ran")), false, "the cat in the folder it runs in never ran");
+  await rm(join(project, "cat"));
   // palcsInstall's lines up to F*'s build and its check, with pal-csharp's address and pin the local repository's.
   const lines = palcsInstall.argv[2]!.split("\n");
   const script = lines.slice(0, lines.findIndex(line => line.includes('make -C "$d" -W tools/install-fstar.sh tools')) + 2).join("\n")

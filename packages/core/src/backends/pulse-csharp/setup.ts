@@ -132,6 +132,12 @@ export const sdkGlobalJson = `${JSON.stringify({ sdk: { version: palcsSdkPin.ver
 export const dotnetSdkFolder = `"\${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/${palcsSdkPin.tool}/${palcsSdkPin.version}"`;
 
 /**
+ * The file an install of the pinned SDK writes in its folder once it has unpacked all of it, before it puts the folder in
+ * place: the tools folder's SDK is taken, by setup and every build, only where it is.
+ */
+export const sdkInstalledMark = ".pdd-kit-installed";
+
+/**
  * Shell lines that set `sdk` to that folder as tools-home.ts's `toolsHome` makes it: PDD_KIT_TOOLS_HOME without the
  * whitespace around it, else ~/.pdd-kit/tools when it is unset or blank, and absolute and normalized as `path.resolve` makes it;
  * and define `pinned_sdk`, which succeeds when `$sdk/dotnet --list-sdks`, run with the environment a build there gets
@@ -151,7 +157,9 @@ const pinnedSdkLines = [
     // The listing read whole, as readers/dotnet-sdks.ts reads it: each line, trimmed, either blank or `<version> [<folder>]`,
     // and one of them the pinned version's; a line that is neither means the listing isn't taken.
     `listed_sdk() { awk '{ sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "") } $0 != "" { if ($0 !~ /^[^[:space:]]+ \\[.+\\]$/) bad = 1; else if (index($0, "${palcsSdkPin.version} ") == 1) found = 1 } END { exit !(found && !bad) }'; }`,
-    `pinned_sdk() { sdks="$(${pinnedEnv} "$sdk/dotnet" --list-sdks 2>/dev/null)" && printf '%s\\n' "$sdks" | listed_sdk; }`,
+    // Only a folder an install finished unpacking (sdkInstalledMark) counts: one an install left unfinished can list the
+    // SDK all the same.
+    `pinned_sdk() { [ -f "$sdk/${sdkInstalledMark}" ] && sdks="$(${pinnedEnv} "$sdk/dotnet" --list-sdks 2>/dev/null)" && printf '%s\\n' "$sdks" | listed_sdk; }`,
 ];
 
 /**
@@ -260,11 +268,17 @@ export const dotnetInstall: Command = {
         // folder only when it has the pinned SHA-256.
         sh`case "$system" in (Linux-x86_64) url=${sdkArchive("linux-x64").url} pinned=${sdkArchive("linux-x64").sha256} ;; (Linux-aarch64 | Linux-arm64) url=${sdkArchive("linux-arm64").url} pinned=${sdkArchive("linux-arm64").sha256} ;; (Darwin-x86_64) url=${sdkArchive("darwin-x64").url} pinned=${sdkArchive("darwin-x64").sha256} ;; (Darwin-arm64) url=${sdkArchive("darwin-arm64").url} pinned=${sdkArchive("darwin-arm64").sha256} ;; (*) printf '%s (%s)\\n' ${`.NET SDK ${palcsSdkPin.version} has no archive pdd-kit pins for this machine`} "$system" >&2; exit 1 ;; esac`.text,
         'archive="$(system_run mktemp)"',
-        `trap 'system_run rm -f "$archive"' EXIT`,
+        'staging=""',
+        `trap 'system_run rm -f "$archive"; [ -z "$staging" ] || system_run rm -rf "$staging"' EXIT`,
         'curl -fsSL "$url" -o "$archive" || exit 1',
         'sum="$(system_run sha256sum "$archive" 2>/dev/null || system_run shasum -a 256 "$archive")" || sum=""',
         `[ "\${sum%% *}" = "$pinned" ] || { printf '%s has SHA-256 %s, not the %s pdd-kit pins, so the .NET SDK was not installed\\n' "$url" "\${sum%% *}" "$pinned" >&2; exit 1; }`,
-        'system_run mkdir -p "$sdk" && system_run tar -xzf "$archive" -C "$sdk"',
+        // Unpacked into a new folder beside the pinned one, marked finished once tar has unpacked all of it, and only then
+        // put in the pinned one's place: an unpacking cut short leaves nothing there, and the next setup starts again.
+        'system_run mkdir -p "${sdk%/*}" && staging="$(system_run mktemp -d "${sdk%/*}/.unpacking.XXXXXX")" || exit 1',
+        `system_run tar -xzf "$archive" -C "$staging" || { printf '%s could not be unpacked whole, so the .NET SDK was not installed\\n' "$url" >&2; exit 1; }`,
+        sh`: > "$staging"/${sdkInstalledMark} || exit 1`.text,
+        '{ { [ ! -e "$sdk" ] && [ ! -L "$sdk" ]; } || system_run rm -rf "$sdk"; } && system_run mv "$staging" "$sdk" && staging="" || exit 1',
     ].join("\n")],
 };
 
@@ -327,7 +341,9 @@ const opamLines = [
  * install in the same project, or in CI that restored tools/fstar from its cache (see index.ts's CI steps).
  */
 const fstarBuiltLines = [
-    sh`fstar_built() { [ -f "$d/tools/fstar/bin/fstar.exe" ] && [ -x "$d/tools/fstar/bin/fstar.exe" ] && [ "$(cat "$d/tools/fstar/version.txt" 2>/dev/null)" = ${palcsFStar.commit} ]; }`.text,
+    // version.txt is read with the shell's own read, so no program is looked up on PATH: ocamlInstall calls this before
+    // it keeps only PATH's absolute folders.
+    sh`fstar_built() { v=""; [ -f "$d/tools/fstar/bin/fstar.exe" ] && [ -x "$d/tools/fstar/bin/fstar.exe" ] && [ -f "$d/tools/fstar/version.txt" ] && { IFS= read -r v < "$d/tools/fstar/version.txt" || :; } && [ "$v" = ${palcsFStar.commit} ]; }`.text,
 ];
 
 /**
