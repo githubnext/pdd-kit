@@ -398,10 +398,10 @@ export function keyWidthOf(key: string): number {
   return width;
 }
 
-/** The key that is the deepest folder holding one of `paths`, by its index in `keys`, the first of the longest in UTF-16 code units, or -1 when none holds one. */
+/** The key that is a folder holding one of `paths` and is longest in UTF-16 code units without its trailing `/`s, by its index in `keys`, the first of the longest, or -1 when none holds one. */
 export function folderSetting(paths: string[], keys: string[]): number {
   //@ type pos nat
-  // Otherwise the project setting is the longest key, in UTF-16 code units, that is a folder holding the unit's source path or one of its files, the first of them in the settings
+  // Otherwise the project setting is the folder key holding the unit's source path or one of its files that is longest in UTF-16 code units without its trailing slashes, the first in the settings
   //@ ensures \result >= 0 - 1 && \result < keys.length
   //@ ensures \result >= 0 ==> folderKey(keys[\result], paths)
   //@ ensures forall(k: nat, k < keys.length && folderKey(keys[k], paths) ==> \result >= 0 && keyWidth(keys[k]) <= keyWidth(keys[\result]))
@@ -453,13 +453,13 @@ export function moduleWordsPrefix(name: string, n: number): string {
 }
 
 /**
- * A unit's name as a TLA+ module name, the name of its folder and modules: its words run together, each capitalized, so
- * `send a Chat message` is `SendAChatMessage`. A name that starts with a digit gets a `U` before it, since a module name
- * may not be a number.
+ * A unit's name as a TLA+ module name, the name of its folder and modules: its runs of ASCII letters and digits joined,
+ * each run's first character capitalized if lowercase, so `send a Chat message` is `SendAChatMessage` and `foo 2pc` is
+ * `Foo2pc`. A name that starts with a digit gets a `U` before it, since a module name may not be a number.
  */
 export function tlaModuleName(name: string): string {
   //@ type pos nat
-  // A unit's TLA+ module name is its words run together, each starting with a capital, with U before a leading digit, and Unit when the name has no word
+  // A unit's TLA+ module name joins its runs of ASCII letters and digits, each run's first character capitalized if lowercase, with U before it if it starts with a digit, and Unit if there is no run
   //@ ensures moduleWordsPrefix(name, name.length) === "" ==> \result === "Unit"
   //@ ensures moduleWordsPrefix(name, name.length) !== "" && isLocationDigit(moduleWordsPrefix(name, name.length).slice(0, 1)) ==> \result === "U" + moduleWordsPrefix(name, name.length)
   //@ ensures moduleWordsPrefix(name, name.length) !== "" && !isLocationDigit(moduleWordsPrefix(name, name.length).slice(0, 1)) ==> \result === moduleWordsPrefix(name, name.length)
@@ -635,7 +635,7 @@ export function spotNameFirst(): number {
   return exactSetting(["Checksum", "lib/sum.c::checksum", "lib/sum.c", "lib/sum.c"], ["lib/sum.c", "Checksum"]);
 }
 
-// pdd_spot: the deepest folder that holds the unit wins, a trailing / or not.
+// pdd_spot: of two folder keys, the one longer without its trailing / wins.
 //@ ensures \result === 1
 export function spotDeepestFolder(): number {
   return folderSetting(["lib/crypto/sum.c"], ["lib", "lib/crypto/"]);
