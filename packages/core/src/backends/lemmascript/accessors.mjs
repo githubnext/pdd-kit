@@ -153,6 +153,8 @@ const runtimeNumbers = (ts, program, unit) => {
    * says of its values, and lsc's own Lean takes `Math`'s members to be the built-ins, so a write through a computed key
    * on an untyped value outside the unit is assumed not to replace a Math built-in.
    */
+  /** Whether a value of `type` may hold a member called `name`: whether any type it may be (each arm of a union, a type parameter's constraint) has one. */
+  const mayHold = (type, name) => (type.isUnion() ? type.types : [type]).some(arm => checker.getPropertyOfType(checker.getApparentType(arm), name) !== undefined);
   const reaches = (node, name) => {
     /** A key's spelling: an identifier's, or a literal's (behind parentheses and casts); undefined for any other key. */
     const keyOf = (key, identifierIsName) => {
@@ -165,7 +167,7 @@ const runtimeNumbers = (ts, program, unit) => {
     if (ts.isElementAccessExpression(node)) {
       const key = keyOf(node.argumentExpression, false);
       if (key !== undefined) return key === name;
-      return checker.getPropertyOfType(checker.getTypeAtLocation(node.expression), name) !== undefined;
+      return mayHold(checker.getTypeAtLocation(node.expression), name);
     }
     const destructured = ts.isBindingElement(node) && node.parent && ts.isObjectBindingPattern(node.parent) ? node.propertyName ?? node.name
       : (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) && node.parent && assignedTo(node.parent) ? node.name : undefined;
@@ -179,7 +181,7 @@ const runtimeNumbers = (ts, program, unit) => {
    * or builds an object with a key spelled `name` (`{ name: … }`, `{ ["name"]: … }`), which `Object.assign` can copy on.
    */
   const handsOn = (node, name) => {
-    if (ts.isCallExpression(node) || ts.isNewExpression(node)) return (node.arguments ?? []).some(argument => checker.getPropertyOfType(checker.getTypeAtLocation(argument), name) !== undefined);
+    if (ts.isCallExpression(node) || ts.isNewExpression(node)) return (node.arguments ?? []).some(argument => mayHold(checker.getTypeAtLocation(argument), name));
     if (!(ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node))) return false;
     const key = ts.isComputedPropertyName(node.name) ? unwrapped(ts, node.name.expression) : node.name;
     return Boolean(key && (ts.isIdentifier(key) || ts.isStringLiteralLike(key)) && key.text === name);

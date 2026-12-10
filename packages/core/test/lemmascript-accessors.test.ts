@@ -265,6 +265,8 @@ test("a unit's keys are read over its own files and those they import: a dynamic
         "Math destructured by an assignment outside the unit": ["let M: any;", "({ Math: M } = globalThis as any);", "M.floor = () => \"constructor\";"],
         "Object.assign onto the global object outside the unit": ["Object.assign(globalThis, { Math: { floor: () => \"constructor\" } });"],
         "Reflect.set on the global object outside the unit": ["Reflect.set(globalThis, \"Math\", { floor: () => \"constructor\" });"],
+        "a union arm that is the global object, by a key outside the unit": ["export function set(target: typeof globalThis | { other: number }, key: \"other\"): void {", "  (target[key] as any).floor = () => \"constructor\";", "}"],
+        "a union arm that is the global object, handed to a function outside the unit": ["export function set(target: typeof globalThis | { other: number }): void {", "  Object.assign(target, {});", "}"],
         "Object.defineProperty on the global object outside the unit": ["Object.defineProperty(globalThis, \"Math\", { value: { floor: () => \"constructor\" } });"],
     })) assert.notDeepEqual(problemsIn({ "/unit.ts": floor, "/elsewhere.ts": lines }, "/unit.ts", ["/unit.ts"]), [], name);
     for (const [name, line] of Object.entries({
