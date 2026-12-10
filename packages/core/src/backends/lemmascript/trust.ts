@@ -234,10 +234,13 @@ const specBuiltinTypes = new Set(["number", "int", "bigint", "nat", "real", "boo
  * against that file's own functions, types and imports (tools/src/resolve.ts, resolveModule), so a name the definition's
  * file resolves to one declaration may name another here, or none. A parameter, `\result`, a literal, a field or method
  * after `.`, a record key, and a quantifier's variable and its built-in type are the clause's own; anything else, `new`
- * and a type a quantifier names included, is a name. Undefined for text lsc's spec language doesn't hold, which lsc
- * refuses too.
+ * included, is a name. A call `x.m(…)`, however its parts are grouped, is kept apart in `calls`, with `x` as its
+ * receiver when `x` is free: lsc looks a call of that shape up as an extern named `x.m` before it reads `x`
+ * (tools/src/resolve.ts, resolveExpr's extern dispatch). A type a quantifier names, other than a built-in one, is kept
+ * apart in `types`, since lsc reads it among the file's types, not its values. Undefined for text lsc's spec language
+ * doesn't hold, which lsc refuses too.
  */
-function clauseNames(clause: string, params: readonly string[]): string[] | undefined {
+function clauseNames(clause: string, params: readonly string[]): { names: string[]; types: string[]; calls: { name: string; receiver?: string }[] } | undefined {
   type Token = { type: "ident" | "punc" | "op" | "literal"; value: string };
   const tokens: Token[] = [];
   for (let i = 0; i < clause.length;) {
@@ -261,48 +264,188 @@ function clauseNames(clause: string, params: readonly string[]): string[] | unde
     }
     const word = /^[a-zA-Z_][a-zA-Z_0-9]*/.exec(rest);
     if (word) { tokens.push({ type: "ident", value: word[0] }); i += word[0].length; continue; }
-    const operator = rest.startsWith("...") ? "..." : specOperators.find(op => rest.startsWith(op)) ?? ("+-*/%><!?".includes(rest[0]!) ? rest[0] : undefined);
+    const operator = rest.slice(0, 3) === "..." ? "..." : specOperators.find(op => rest.startsWith(op)) ?? ("+-*/%><!?".includes(rest[0]!) ? rest[0] : undefined);
     if (operator !== undefined) { tokens.push({ type: operator === "..." ? "punc" : "op", value: operator }); i += operator.length; continue; }
     if (!"()[],:.{}".includes(rest[0]!)) return undefined;
     tokens.push({ type: "punc", value: rest[0]! });
     i += 1;
   }
+  // lsc's own grammar, precedence and all (specparser.ts, Parser), kept only as far as the names need: a group's
+  // parentheses are dropped, as lsc drops them, so `(x).m()` and `(x.m)()` are the call `x.m(…)` lsc dispatches.
+  type Node = { kind: "var"; name: string; free: boolean } | { kind: "field"; obj: Node; field: string } | { kind: "other" };
+  const other: Node = { kind: "other" };
   const own = new Set(params);
   const names = new Set<string>();
-  const open: { bracket: string; binder?: string }[] = [];
-  const punc = (token: Token | undefined, value: string) => token?.type === "punc" && token.value === value;
-  for (let k = 0; k < tokens.length; k++) {
-    const token = tokens[k]!;
-    const before = tokens[k - 1];
-    if (token.type === "punc" && "([{".includes(token.value)) { open.push({ bracket: token.value }); continue; }
-    if (token.type === "punc" && ")]}".includes(token.value)) {
-      if (open.pop()?.bracket !== "([{"[")]}".indexOf(token.value)]) return undefined;
-      continue;
+  const types = new Set<string>();
+  const calls = new Map<string, string | undefined>();
+  let bound = new Set<string>();
+  let pos = 0;
+  const peek = () => tokens[pos];
+  const match = (type: Token["type"], value: string) => {
+    const token = tokens[pos];
+    if (token?.type !== type || token.value !== value) return false;
+    pos++;
+    return true;
+  };
+  const expect = (type: Token["type"], value?: string) => {
+    const token = tokens[pos++];
+    if (token?.type !== type || (value !== undefined && token.value !== value)) throw new Error("unread");
+    return token.value;
+  };
+  /** A name a node reads: a free one is the clause's to tie, unless lsc dispatches it as a qualified call's receiver. */
+  const use = (node: Node): Node => {
+    if (node.kind === "var" && node.free) names.add(node.name);
+    if (node.kind === "field") use(node.obj);
+    return other;
+  };
+  const iff = (): Node => {
+    const left = implies();
+    if (!match("op", "<==>")) return left;
+    use(left);
+    return use(iff());
+  };
+  const implies = (): Node => {
+    const left = ternary();
+    if (!match("op", "==>")) return left;
+    use(left);
+    return use(implies());
+  };
+  const ternary = (): Node => {
+    const condition = or();
+    if (!match("op", "?")) return condition;
+    use(condition);
+    use(iff());
+    expect("punc", ":");
+    return use(iff());
+  };
+  const chain = (next: () => Node, operators: (token: Token | undefined) => boolean, once = false): Node => {
+    let left = next();
+    while (operators(peek())) {
+      pos++;
+      use(left);
+      left = use(next());
+      if (once) break;
     }
-    if (token.type !== "ident" || punc(before, ".")) continue;
-    if ((token.value === "forall" || token.value === "exists")) {
-      // forall(k, P) or forall(k: T, P): k is P's own, and T a type lsc reads in this file unless it is built in.
-      const binder = tokens[k + 2];
-      if (!punc(tokens[k + 1], "(") || binder?.type !== "ident") return undefined;
-      let last = k + 2;
-      if (punc(tokens[k + 3], ":")) {
-        const type = tokens[k + 4];
-        if (type?.type !== "ident") return undefined;
-        if (!specBuiltinTypes.has(type.value)) names.add(type.value);
-        last = k + 4;
+    return left;
+  };
+  const or = () => chain(and, token => token?.type === "op" && token.value === "||");
+  const and = () => chain(cmp, token => token?.type === "op" && token.value === "&&");
+  const cmp = () => chain(add, token => (token?.type === "ident" && token.value === "in") || (token?.type === "op" && ["===", "!==", "==", "!=", ">=", "<=", ">", "<"].includes(token.value)), true);
+  const add = () => chain(mul, token => token?.type === "op" && (token.value === "+" || token.value === "-"));
+  const mul = () => chain(unary, token => token?.type === "op" && ["*", "/", "%"].includes(token.value));
+  const unary = (): Node => {
+    if (match("op", "!")) return use(unary());
+    const before = tokens[pos - 1];
+    if (peek()?.type === "op" && peek()!.value === "-" && (before === undefined || before.type === "op" || (before.type === "punc" && before.value !== ")"))) {
+      pos++;
+      return use(unary());
+    }
+    return postfix();
+  };
+  const postfix = (): Node => {
+    let node = atom();
+    for (;;) {
+      if (match("punc", ".")) {
+        if (node.kind === "field") use(node.obj);
+        node = { kind: "field", obj: node.kind === "field" ? other : node, field: expect("ident") };
+      } else if (match("punc", "[")) {
+        use(node);
+        use(iff());
+        expect("punc", "]");
+        node = other;
+      } else if (match("punc", "(")) {
+        // lsc looks `x.m(…)` up as an extern named x.m before it reads x (resolve.ts, resolveExpr's extern dispatch).
+        // One spelling may be read with its receiver free in one place and bound in another: a free one is kept.
+        if (node.kind === "field" && node.obj.kind === "var") calls.set(`${node.obj.name}.${node.field}`, (node.obj.free ? node.obj.name : undefined) ?? calls.get(`${node.obj.name}.${node.field}`));
+        else use(node);
+        if (!match("punc", ")")) {
+          use(iff());
+          while (match("punc", ",")) use(iff());
+          expect("punc", ")");
+        }
+        node = other;
+      } else break;
+    }
+    return node;
+  };
+  const atom = (): Node => {
+    const token = peek();
+    if (token === undefined) throw new Error("unread");
+    if (token.type === "literal") { pos++; return other; }
+    if (token.type === "ident") {
+      pos++;
+      if (token.value === "true" || token.value === "false") return other;
+      if (token.value === "null") return { kind: "var", name: "null", free: false };
+      if (token.value === "new") {
+        // new Set<T>() or new Map<K, V>(): its types are read in this file, so the clause names `new`.
+        names.add("new");
+        expect("ident");
+        if (match("op", "<")) for (let depth = 1; depth > 0;) {
+          const next = tokens[pos++];
+          if (next === undefined) throw new Error("unread");
+          if (next.value === "<") depth++;
+          else if (next.value === ">") depth--;
+        }
+        expect("punc", "(");
+        expect("punc", ")");
+        return other;
       }
-      if (!punc(tokens[last + 1], ",")) return undefined;
-      open.push({ bracket: "(", binder: binder.value });
-      k = last + 1;
-      continue;
+      if (token.value === "forall" || token.value === "exists") {
+        // forall(k, P) or forall(k: T, P): k is P's own, and T a type lsc reads in this file unless it is built in.
+        expect("punc", "(");
+        const binder = expect("ident");
+        if (match("punc", ":")) {
+          const type = expect("ident");
+          if (!specBuiltinTypes.has(type)) types.add(type);
+        }
+        expect("punc", ",");
+        const outer = bound;
+        bound = new Set([...outer, binder]);
+        use(iff());
+        bound = outer;
+        expect("punc", ")");
+        return other;
+      }
+      return { kind: "var", name: token.value, free: !own.has(token.value) && !bound.has(token.value) };
     }
-    if (token.value === "true" || token.value === "false" || token.value === "null") continue;
-    if (token.value === "in" && before !== undefined && (before.type === "ident" || before.type === "literal" || (before.type === "punc" && ")]}".includes(before.value)))) continue;
-    if ((punc(before, "{") || punc(before, ",")) && open.at(-1)?.bracket === "{" && punc(tokens[k + 1], ":")) continue;
-    if (own.has(token.value) || open.some(frame => frame.binder === token.value)) continue;
-    names.add(token.value);
+    if (match("punc", "(")) {
+      const inner = iff();
+      expect("punc", ")");
+      return inner;
+    }
+    if (match("punc", "[")) {
+      if (!match("punc", "]")) {
+        use(iff());
+        while (match("punc", ",")) use(iff());
+        expect("punc", "]");
+      }
+      return other;
+    }
+    if (match("punc", "{")) {
+      if (match("punc", "}")) return other;
+      const entry = () => {
+        if (match("punc", "...")) { use(iff()); return; }
+        const key = expect("ident");
+        if (match("punc", ":")) use(iff());
+        else use({ kind: "var", name: key, free: !own.has(key) && !bound.has(key) });
+      };
+      entry();
+      while (match("punc", ",")) {
+        if (peek()?.type === "punc" && peek()!.value === "}") break;
+        entry();
+      }
+      expect("punc", "}");
+      return other;
+    }
+    throw new Error("unread");
+  };
+  try {
+    use(iff());
+  } catch {
+    return undefined;
   }
-  return open.length ? undefined : [...names];
+  if (pos < tokens.length) return undefined;
+  return { names: [...names], types: [...types], calls: [...calls].map(([name, receiver]) => ({ name, ...receiver === undefined ? {} : { receiver } })) };
 }
 
 /** lsc's line directive, as it reads one: `//@ <keyword>` first on its line (tools/src/extract.ts, hasLineDirective). */
@@ -841,17 +984,41 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
       // contract says here what was proved there only when each name beyond the function's parameters is resolved alike
       // in both: `undefined`, which lsc reads before any binding (tools/src/resolve.ts, resolveExpr), or a function this
       // file's Lean takes as an extern from the very declaration the name names in the checked file, which this gate
-      // proves or carries as an extern of this file in its own right.
-      const params = (extern.signature.params ?? []).map(param => param.name);
+      // proves or carries as an extern of this file in its own right. A call `x.m(…)` is an extern of either file's Lean
+      // when that file has one of the name `x.m`, so it is alike when neither has, or both take it from one declaration.
+      // A parameter is the clause's own only under the name both files bind at its place: lsc reports the call's labels
+      // here, which an overload can give otherwise than the definition the clause was written over.
+      const exporter = checkedHere ? extracted.get(input!)! : undefined;
+      const binders = exporter?.signatures.get(name!)?.positions?.map(position => position.kind === "simple" || position.kind === "rest" ? position.binds[0] : undefined) ?? [];
+      const params = (extern.signature.params ?? []).map(param => param.name).filter((param, index) => binders[index] === param);
       const read = checkedHere ? [...extern.requires, ...extern.ensures].map(clause => clauseNames(clause, params)) : [];
+      const same = (one: { from: string; at: number } | undefined, other: { from: string; at: number } | undefined) => one !== undefined && other !== undefined && one.from === other.from && one.at === other.at;
+      // A name an //@ extern of either file declares is that extern there, with the contract that file gives it, which
+      // lsc takes before any import of the name.
+      const placedThere = checkedHere ? externSites(sources.get(input!)!) : [];
+      const declaredHere = (named: string) => placed.some(site => site.name === named) || placedThere.some(site => site.name === named);
       const alike = (named: string) => {
         if (named === "undefined") return true;
+        if (declaredHere(named)) return false;
         if (!report.externs.some(other => other.qualified === named) || report.functions.includes(named)) return false;
-        const here = provenanceOf(ts, file, named);
+        // The extern here is the checked file's declaration, and so is what the name means at this file's own top level,
+        // so no declaration of this file's own stands in for it.
         const there = topLevelDeclaration(ts, input!, named);
-        return here !== undefined && there !== undefined && here.from === there.from && here.at === there.at;
+        return same(provenanceOf(ts, file, named), there) && same(topLevelDeclaration(ts, file, named), there);
       };
-      const foreign = read.some(names => names === undefined) ? "holds text lsc's spec language doesn't" : [...new Set(read.flatMap(names => names ?? []))].filter(named => !alike(named)).map(name => `\`${name}\``).join(", ");
+      // A call x.m(…) is the extern x.m in a file whose Lean has one, else a call of x's member: alike when both files
+      // take the extern from one declaration, or neither has it and x is the clause's own or alike.
+      const callAlike = (call: { name: string; receiver?: string }) => {
+        if (declaredHere(call.name)) return false;
+        const here = report.externs.some(other => other.qualified === call.name);
+        const there = exporter!.externs.some(other => other.qualified === call.name);
+        if (!here && !there) return call.receiver === undefined || alike(call.receiver);
+        return here && there && same(provenanceOf(ts, file, call.name), provenanceOf(ts, input!, call.name));
+      };
+      const foreign = read.some(names => names === undefined) ? "holds text lsc's spec language doesn't" : [
+        ...[...new Set(read.flatMap(found => found?.names ?? []))].filter(named => !alike(named)),
+        ...[...read.flatMap(found => found?.calls ?? []).reduce((kept, call) => kept.set(call.name, kept.get(call.name)?.receiver === undefined ? call : kept.get(call.name)!), new Map<string, { name: string; receiver?: string }>()).values()].filter(call => !callAlike(call)).map(call => call.name),
+      ].map(named => `\`${named}\``).concat([...new Set(read.flatMap(found => found?.types ?? []))].map(type => `the type \`${type}\``)).join(", ");
       const proved = checkedHere && foreign === "";
       const which = checkedAs !== undefined && input === undefined
         ? `which this gate checks only as ${show(checkedAs)}, another name of that source, which reads its own imports from where that name puts it`
