@@ -41,36 +41,6 @@ method replayPasses (verdicts : Array String) returns (res : Bool)
       _branch0 := _t0 = 0
     return _branch0
 
-method spotTraceEndAgrees  returns (res : String)
-  ensures ensures_1: (res = "agrees" : Prop)
-  do
-    return Pure.spotTraceEndAgrees
-
-method spotPassDisagrees  returns (res : String)
-  ensures ensures_1: (res = "disagrees" : Prop)
-  do
-    return Pure.spotPassDisagrees
-
-method spotUncheckedIsError  returns (res : String)
-  ensures ensures_1: (res = "error" : Prop)
-  do
-    return Pure.spotUncheckedIsError
-
-method spotTlcErrorIsError  returns (res : String)
-  ensures ensures_1: (res = "error" : Prop)
-  do
-    return Pure.spotTlcErrorIsError
-
-method spotOtherInvariantIsError  returns (res : String)
-  ensures ensures_1: (res = "error" : Prop)
-  do
-    return Pure.spotOtherInvariantIsError
-
-method spotNoTraceEndIsError  returns (res : String)
-  ensures ensures_1: (res = "error" : Prop)
-  do
-    return Pure.spotNoTraceEndIsError
-
 method spotAllAgreePasses  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do

@@ -1,6 +1,7 @@
 // Trace replay for models/tla/McpRoots: drives the real `pdd-kit mcp` with seeded client scripts, records what it
 // read and wrote, and asks TLC whether McpRoots can read and write the same in the same order (TraceMcpRoots.tla).
-// Prints one line per trace, then the summary {"cases", "edge_cases", "disagreements", "examples"}.
+// Prints one line per trace, then the summary {"cases", "edge_cases", "disagreements", "examples"}; a run that only
+// records prints {"recording_only", "recorded", "errors"} instead, which no differential takes for a replay.
 import { spawn } from "node:child_process";
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -9,7 +10,7 @@ import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 
 import { disagreementCount, replayPasses } from "../../../../packages/core/src/backends/tla/replay-rules.ts";
-import { exitCodeOf, runVerdict } from "./verdict.mjs";
+import { exitCodeOf, runVerdict, summaryLine } from "./verdict.mjs";
 
 const here = import.meta.dirname;
 const root = resolve(here, "../../../..");
@@ -363,5 +364,5 @@ try {
 }
 if (errors.length) console.log(`errors: ${errors.join("; ")}`);
 if (!recordOnly) console.log(`replay: ${replayPasses(verdicts) ? "passes" : "fails"}, ${disagreementCount(verdicts)} of ${verdicts.length} traces not taken`);
-console.log(JSON.stringify({ cases: generated.length, edge_cases: edges.length, disagreements: disagreementCount(verdicts), examples }));
+console.log(summaryLine({ recordOnly, cases: generated.length, edgeCases: edges.length, verdicts, errors: errors.length, examples }));
 process.exitCode = exitCodeOf(errors.length);

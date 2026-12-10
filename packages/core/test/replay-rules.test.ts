@@ -1,11 +1,13 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { disagreementCount, disagreementsFrom, replayPasses, traceVerdict } from "../src/backends/tla/replay-rules.ts";
-import { exitCodeOf, runVerdict, tlcResult, verdictOf } from "../../../models/tla/McpRoots/crosscheck/verdict.mjs";
+import { exitCodeOf, runVerdict, summaryLine, tlcResult, verdictOf } from "../../../models/tla/McpRoots/crosscheck/verdict.mjs";
+import { runTool } from "../src/backends/tool-cli.ts";
 
 // The proofs of replay-rules.ts read strings as Unicode characters, and Node reads them as UTF-16 code units. The rules
 // only compare whole strings for equality and count array elements, never a length or a position in a string, so the
@@ -49,22 +51,25 @@ function previousVerdict(output: string): string {
 }
 
 const fixtures = join(import.meta.dirname, "fixtures", "tla-replay");
-const cases: [string, string, string, string][] = [
-  ["agrees", "counterexample", "TraceUnfinished", "agrees"],
-  ["agrees-initial", "counterexample", "TraceUnfinished", "agrees"],
-  ["disagrees", "pass", "", "disagrees"],
-  ["other-invariant", "counterexample", "Small", "error"],
-  ["error", "error", "", "error"],
-  ["unchecked", "unchecked", "", "error"],
+// Each fixture with the outcome, the violated invariant, the verdict, and the verdict of the reading it replaced.
+const cases: [string, string, string, string, string][] = [
+  ["agrees", "counterexample", "TraceUnfinished", "agrees", "agrees"],
+  ["agrees-initial", "counterexample", "TraceUnfinished", "agrees", "agrees"],
+  ["disagrees", "pass", "", "disagrees", "disagrees"],
+  ["other-invariant", "counterexample", "Small", "error", "error"],
+  // The stricter rule: the old reading took any counterexample whose output named TraceUnfinished anywhere, here a module's name.
+  ["other-invariant-mentions", "counterexample", "Small", "error", "agrees"],
+  ["error", "error", "", "error", "error"],
+  ["unchecked", "unchecked", "", "error", "error"],
 ];
 
-test("the McpRoots harness reads each outcome TLC printed for a trace spec as it did before, and as traceVerdict decides it", () => {
-  for (const [name, kind, violated, verdict] of cases) {
+test("the McpRoots harness reads each outcome TLC printed for a trace spec as traceVerdict decides it, as before except for another invariant's counterexample", () => {
+  for (const [name, kind, violated, verdict, previous] of cases) {
     const output = readFileSync(join(fixtures, `${name}.txt`), "utf8");
     assert.deepEqual(tlcResult(output), { kind, violated }, name);
     assert.equal(verdictOf(output), verdict, name);
     assert.equal(verdictOf(output), traceVerdict(kind, violated, "TraceUnfinished"), name);
-    assert.equal(previousVerdict(output), verdict, name);
+    assert.equal(previousVerdict(output), previous, name);
   }
 });
 
@@ -77,4 +82,20 @@ test("the McpRoots harness judges a trace only from a run of pdd-kit tool tla tl
   assert.equal(runVerdict({ stdout: `Installing tla2tools.jar\n${agrees}`, stderr: "", code: 0, signal: null }).verdict, "error", "the outcome must be the first line");
   assert.equal(runVerdict({ stdout: "", stderr: "COUNTEREXAMPLE: invariant TraceUnfinished is violated, by this trace:", code: 0, signal: null }).verdict, "error", "an outcome on standard error isn't the command's");
   assert.deepEqual([exitCodeOf(0), exitCodeOf(1), exitCodeOf(3)], [0, 1, 1]);
+});
+
+test("pdd-kit tool tla differential takes the harness's replay summary, and refuses the line a recording-only run prints", async t => {
+  const harness = mkdtempSync(join(tmpdir(), "pdd-kit-replay-summary-"));
+  t.after(() => rmSync(harness, { recursive: true, force: true }));
+  const run = async (line: string) => {
+    writeFileSync(join(harness, "print.mjs"), `console.log(${JSON.stringify(line)});\n`);
+    writeFileSync(join(harness, "manifest.json"), JSON.stringify({ replay: ["node", "print.mjs"] }));
+    const out = join(harness, `report-${Math.random().toString(36).slice(2)}.json`);
+    await runTool("tla", "differential", [harness, "--out", out, "--cases", "3"], { out: () => {}, err: () => {} }, AbortSignal.timeout(60_000));
+    return JSON.parse(readFileSync(out, "utf8")) as { cases: number; disagreements: number; errors: string[] };
+  };
+  const replayed = await run(summaryLine({ recordOnly: false, cases: 3, edgeCases: 1, verdicts: ["agrees", "agrees", "agrees", "agrees"], errors: 0, examples: [] }));
+  assert.deepEqual([replayed.cases, replayed.disagreements, replayed.errors], [3, 0, []]);
+  const recorded = await run(summaryLine({ recordOnly: true, cases: 3, edgeCases: 1, verdicts: [], errors: 0, examples: [] }));
+  assert.ok(recorded.errors.some(error => /names no whole, non-negative cases, edge_cases and disagreements/.test(error)), JSON.stringify(recorded.errors));
 });

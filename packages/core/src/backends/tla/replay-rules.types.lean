@@ -21,22 +21,4 @@ def disagreementsFrom (verdicts : Array String) (k : Nat) : Int :=
     (if verdicts[k]! = "agrees" then 0 else 1) + disagreementsFrom verdicts (k + 1)
 termination_by verdicts.size - k
 
-def spotTraceEndAgrees  : String :=
-  traceVerdict "counterexample" "TraceUnfinished" "TraceUnfinished"
-
-def spotPassDisagrees  : String :=
-  traceVerdict "pass" "" "TraceUnfinished"
-
-def spotUncheckedIsError  : String :=
-  traceVerdict "unchecked" "" "TraceUnfinished"
-
-def spotTlcErrorIsError  : String :=
-  traceVerdict "error" "" "TraceUnfinished"
-
-def spotOtherInvariantIsError  : String :=
-  traceVerdict "counterexample" "TypeOK" "TraceUnfinished"
-
-def spotNoTraceEndIsError  : String :=
-  traceVerdict "counterexample" "" ""
-
 end Pure

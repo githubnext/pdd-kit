@@ -58,45 +58,10 @@ export function replayPasses(verdicts: string[]): boolean {
   return verdicts.length > 0 && disagreementCount(verdicts) === 0;
 }
 
-// The spot functions: answers at exact inputs, each proved from the contracts above alone, and each run by
-// replay-rules.test.ts. They sit here, beside the reader disagreementCount's contract names: lsc writes an imported
-// function's contract into a test module without the readers it names, so a spot of it there can't build.
-
-// pdd_spot: TLC reporting the trace-end invariant violated means the trace agrees.
-//@ ensures \result === "agrees"
-export function spotTraceEndAgrees(): string {
-  return traceVerdict("counterexample", "TraceUnfinished", "TraceUnfinished");
-}
-
-// pdd_spot: TLC finishing with no error means no behavior of the model takes the trace: it disagrees.
-//@ ensures \result === "disagrees"
-export function spotPassDisagrees(): string {
-  return traceVerdict("pass", "", "TraceUnfinished");
-}
-
-// pdd_spot: a run TLC didn't finish says nothing about the trace: it is an error.
-//@ ensures \result === "error"
-export function spotUncheckedIsError(): string {
-  return traceVerdict("unchecked", "", "TraceUnfinished");
-}
-
-// pdd_spot: a run TLC couldn't check is an error.
-//@ ensures \result === "error"
-export function spotTlcErrorIsError(): string {
-  return traceVerdict("error", "", "TraceUnfinished");
-}
-
-// pdd_spot: a counterexample to another invariant than the trace-end one is an error, not agreement.
-//@ ensures \result === "error"
-export function spotOtherInvariantIsError(): string {
-  return traceVerdict("counterexample", "TypeOK", "TraceUnfinished");
-}
-
-// pdd_spot: with no trace-end invariant named, no counterexample is agreement.
-//@ ensures \result === "error"
-export function spotNoTraceEndIsError(): string {
-  return traceVerdict("counterexample", "", "");
-}
+// The spot functions of replayPasses and disagreementCount: answers at exact inputs, each proved from the contracts above
+// alone, and each run by replay-rules.test.ts. They sit here, beside the reader disagreementCount's contract names: lsc
+// writes an imported function's contract into a test module without the readers it names, so a spot of it there can't
+// build. traceVerdict's spots are in replay-rules.test.ts, where only its contract is known.
 
 // pdd_spot: a replay of two traces that both agree passes.
 //@ ensures \result === true

@@ -79,42 +79,6 @@ prove_correct replayPasses by
   · intro ⟨_, h⟩ j _ hj
     exact h j hj
 
-prove_correct spotTraceEndAgrees by
-  velvet_vcgen [spotTraceEndAgrees] with (expose_names; try finish)
-  all_goals
-    unfold Pure.spotTraceEndAgrees Pure.traceVerdict
-    decide
-
-prove_correct spotPassDisagrees by
-  velvet_vcgen [spotPassDisagrees] with (expose_names; try finish)
-  all_goals
-    unfold Pure.spotPassDisagrees Pure.traceVerdict
-    decide
-
-prove_correct spotUncheckedIsError by
-  velvet_vcgen [spotUncheckedIsError] with (expose_names; try finish)
-  all_goals
-    unfold Pure.spotUncheckedIsError Pure.traceVerdict
-    decide
-
-prove_correct spotTlcErrorIsError by
-  velvet_vcgen [spotTlcErrorIsError] with (expose_names; try finish)
-  all_goals
-    unfold Pure.spotTlcErrorIsError Pure.traceVerdict
-    decide
-
-prove_correct spotOtherInvariantIsError by
-  velvet_vcgen [spotOtherInvariantIsError] with (expose_names; try finish)
-  all_goals
-    unfold Pure.spotOtherInvariantIsError Pure.traceVerdict
-    decide
-
-prove_correct spotNoTraceEndIsError by
-  velvet_vcgen [spotNoTraceEndIsError] with (expose_names; try finish)
-  all_goals
-    unfold Pure.spotNoTraceEndIsError Pure.traceVerdict
-    decide
-
 prove_correct spotAllAgreePasses by
   velvet_vcgen [spotAllAgreePasses] with (expose_names; try finish)
 

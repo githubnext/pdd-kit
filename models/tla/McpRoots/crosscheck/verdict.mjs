@@ -1,7 +1,7 @@
 // What one replayed trace says, from how `pdd-kit tool tla tlc` ended its run of the trace spec: this file reads the
 // command's exit and TLC's outcome line, and the proved rule in packages/core/src/backends/tla/replay-rules.ts decides
 // the verdict from them.
-import { traceVerdict } from "../../../../packages/core/src/backends/tla/replay-rules.ts";
+import { disagreementCount, traceVerdict } from "../../../../packages/core/src/backends/tla/replay-rules.ts";
 
 /** The trace spec's invariant that the trace is unfinished: TLC reporting it violated means the model took every step. */
 export const traceEnd = "TraceUnfinished";
@@ -41,4 +41,15 @@ export function runVerdict({ stdout, stderr, code, signal }) {
 /** The harness's exit status: 1 when any trace ended in an error, which the replay couldn't judge, else 0; a disagreement is a result the summary reports. */
 export function exitCodeOf(errors) {
   return errors > 0 ? 1 : 0;
+}
+
+/**
+ * The harness's last line. A replay prints the summary `pdd-kit tool tla differential` reads, {"cases", "edge_cases",
+ * "disagreements", "examples"}, with the disagreements disagreementCount gives. A run that only recorded (for coverage)
+ * checked no trace, so it prints {"recording_only", "recorded", "errors"} instead: a line with no cases and no
+ * disagreements, which the differential refuses as a replay's summary.
+ */
+export function summaryLine({ recordOnly, cases, edgeCases, verdicts, errors, examples }) {
+  if (recordOnly) return JSON.stringify({ recording_only: true, recorded: cases + edgeCases - errors, errors });
+  return JSON.stringify({ cases, edge_cases: edgeCases, disagreements: disagreementCount(verdicts), examples });
 }
