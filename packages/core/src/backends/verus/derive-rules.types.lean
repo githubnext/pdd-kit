@@ -197,6 +197,9 @@ def lengthsBefore (lengths : Array Int) (k : Nat) : Int :=
     lengthsBefore lengths (k - 1) + lengths[k - 1]!
 termination_by k
 
+def spotEmptyIsNoDigit  : Int :=
+  digitOf ""
+
 def spotCommaBeforeBraceDropped  : Bool :=
   keptToken #["x", ",", "}"] 1
 

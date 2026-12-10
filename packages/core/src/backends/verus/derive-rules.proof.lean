@@ -427,6 +427,10 @@ prove_correct unmarkedAt by
     simp only [Nat.add_one_ne_zero, ↓reduceIte, Nat.add_sub_cancel]
     omega
 
+prove_correct spotEmptyIsNoDigit by
+  velvet_vcgen [spotEmptyIsNoDigit] with (expose_names)
+  all_goals decide
+
 prove_correct spotListOpensAfterSpaces by
   velvet_vcgen [spotListOpensAfterSpaces] with (expose_names)
   have hs : Pure.spacesEnd "#[derive (Clone)]" (2 + 6) = 9 := by simp (config := { decide := true }) [Pure.spacesEnd]

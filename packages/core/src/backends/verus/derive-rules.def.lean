@@ -502,6 +502,11 @@ method unmarkedAt (ats : Array Int) (lengths : Array Int) (starts : Array Int) (
       return { inside := true, offset := 0 }
     return { inside := false, offset := offset - (starts[last.toNat]! - ats[last.toNat]!) - lengths[last.toNat]! }
 
+method spotEmptyIsNoDigit  returns (res : Int)
+  ensures ensures_1: (res = 0 - 1 : Prop)
+  do
+    return Pure.spotEmptyIsNoDigit
+
 method spotListOpensAfterSpaces  returns (res : Int)
   ensures ensures_1: (res = 9 : Prop)
   do

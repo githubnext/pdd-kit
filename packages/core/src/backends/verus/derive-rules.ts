@@ -592,6 +592,12 @@ export function unmarkedAt(ats: number[], lengths: number[], starts: number[], o
 // They sit here, beside the helpers their contracts name: lsc writes an imported function's contract into another module
 // with those helpers unqualified and without their module, so a spot in derive-rules.test.ts can't build.
 
+// pdd_spot: a text that isn't one character is no digit.
+//@ ensures \result === 0 - 1
+export function spotEmptyIsNoDigit(): number {
+  return digitOf("");
+}
+
 // pdd_spot: a derive's list opens at the ( after the word and its spaces.
 //@ ensures \result === 9
 export function spotListOpensAfterSpaces(): number {

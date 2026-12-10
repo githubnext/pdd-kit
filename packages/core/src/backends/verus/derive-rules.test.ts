@@ -7,6 +7,7 @@ import {
   spotDeriveWithoutListOpensNone,
   spotDerivedContext,
   spotEarliestOfEqualEnds,
+  spotEmptyIsNoDigit,
   spotEntryPathAndName,
   spotListOpensAfterSpaces,
   spotLocalExpansion,
@@ -31,6 +32,13 @@ import {
 // The spot functions sit in derive-rules.ts, beside the helpers their contracts name: lsc writes an imported function's
 // contract into this module with those helpers unqualified and without their module, so it can't build here. Each
 // refuted spot below claims a wrong answer from a spot function's proved contract, and must not prove.
+
+// pdd_refute: empty_is_digit_zero
+//@ skip
+//@ ensures \result === 0
+export function refuteEmptyIsDigitZero(): number {
+  return spotEmptyIsNoDigit();
+}
 
 // pdd_refute: list_opens_at_word_end
 //@ skip
@@ -179,6 +187,7 @@ export function refuteOffsetInsideMarkRead(): Unmarked {
   return spotOffsetInsideMark();
 }
 
+test("spotEmptyIsNoDigit", () => assert.equal(spotEmptyIsNoDigit(), -1));
 test("spotListOpensAfterSpaces", () => assert.equal(spotListOpensAfterSpaces(), 9));
 test("spotLongerWordOpensNone", () => assert.equal(spotLongerWordOpensNone(), -1));
 test("spotWordCharBeforeOpensNone", () => assert.equal(spotWordCharBeforeOpensNone(), -1));
