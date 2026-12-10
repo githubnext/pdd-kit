@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync } from "node:fs";
 import { access, lstat, mkdir, open as openFile, readFile, rename, rm, rmdir, stat, writeFile, type FileHandle } from "node:fs/promises";
-import { delimiter, dirname, join, resolve, win32 } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
@@ -10,7 +10,7 @@ import { BUILD_COMMAND, loadNativeBinding } from "@githubnext/pdd-kit-natives/bi
 
 import { childEnv, launchFile } from "../program-launch.ts";
 import { processFailure, runProcess, shellQuote, type ProcessOptions, type ProcessResult } from "../workflows/lib/processes.ts";
-import { shProgram } from "./sh.ts";
+import { posixSh, shProgram } from "./sh.ts";
 import { buildHere, hostPlatform, platformsText } from "./system.ts";
 import { isMarkFor, isPlainName, markLine } from "./tool-mark.ts";
 import { toolsHome } from "./tools-home.ts";
@@ -467,14 +467,13 @@ const jobGate = [
 const shGate = 'IFS= read -r _gate || exit 97; exec "$@"';
 
 /**
- * The file `jobGate` starts for `program` on Windows. A shell by its bare name or by a POSIX path such as `/bin/sh` is
- * Git for Windows' sh by its full path (`shProgram`), which PATH may not name when it holds only Git's `cmd` folder; a
- * program named by a Windows path is that file; any other is the `.exe` that `launchFile` finds. Undefined when there
- * is none, such as for npm, whose `npm.cmd` and shell shim only a shell's search finds.
+ * The file `jobGate` starts for `program` on Windows. `sh` and `posixSh`, the names pdd-kit's install commands give the
+ * shell, are Git for Windows' sh by its full path (`shProgram`), which PATH may not name when it holds only Git's `cmd`
+ * folder; any other program is the file `launchFile` finds, a path as it is. Undefined when there is none, such as for
+ * npm, whose `npm.cmd` and shell shim only a shell's search finds.
  */
 function gateFile(program: string, sh: string | undefined, env: NodeJS.ProcessEnv): string | undefined {
-  const shell = /^(?:ba|da)?sh(?:\.exe)?$/i.test(win32.basename(program)) && !/[\\:]/.test(program);
-  return shell ? sh : launchFile(program, env);
+  return program === "sh" || program === posixSh ? sh : launchFile(program, env);
 }
 
 /**
