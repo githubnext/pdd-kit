@@ -1595,11 +1595,16 @@ const comparisons = ts => new Set([ts.SyntaxKind.LessThanToken, ts.SyntaxKind.Le
 function computedAsInt(context, node) {
   const { ts } = context;
   let root = node;
+  let choice = false;
   for (;;) {
     const parent = root.parent;
-    if (ts.isParenthesizedExpression(parent) || (ts.isPrefixUnaryExpression(parent) && parent.operator === ts.SyntaxKind.MinusToken)) { root = parent; continue; }
-    // A branch of `?:` is elaborated at the type the whole `?:` is.
-    if (ts.isConditionalExpression(parent) && root !== parent.condition) { root = parent; continue; }
+    if (ts.isParenthesizedExpression(parent)) { root = parent; continue; }
+    // A branch of `?:` is elaborated at the type the whole `?:` is expected to have. But a `?:` that is an operand of
+    // arithmetic, a comparison or a negation is one of their leaves to Lean, elaborated from its own branches first (a
+    // natural number when one is), so past a `?:` only parentheses and another `?:` carry the expected type to it.
+    if (ts.isConditionalExpression(parent) && root !== parent.condition) { root = parent; choice = true; continue; }
+    if (choice) break;
+    if (ts.isPrefixUnaryExpression(parent) && parent.operator === ts.SyntaxKind.MinusToken) { root = parent; continue; }
     if (ts.isBinaryExpression(parent) && (arithmetic(ts).has(parent.operatorToken.kind) || comparisons(ts).has(parent.operatorToken.kind)) && context.is.integer(parent.left) && context.is.integer(parent.right)) { root = parent; continue; }
     break;
   }

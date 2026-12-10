@@ -264,6 +264,11 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             [lines("//@ type nat", "type Offset = number;", "export function f(xs: Offset[], i: number): number {", "  //@ requires 0 <= i && i < xs.length", "  const d = xs[i]! - 5;", "  return d;", "}"), "arithmetic"],
             [lines("//@ type nat", "type Offset = number;", "export function f(xs: readonly Offset[]): number {", "  //@ requires xs.length > 0", "  const d = xs[0]! - 5;", "  return d;", "}"), "arithmetic"],
             [lines("import type { Offset } from \"./offset.ts\";", "export function f(xs: Array<Offset>): number {", "  //@ requires xs.length > 0", "  const d = xs[0]! - 5;", "  return d;", "}"), "arithmetic"],
+            // A ?: that is an operand of arithmetic or a comparison is elaborated from its branches, a natural number when one is.
+            [lines("export function f(c: boolean, s: string, x: number): number {", "  return (c ? s.length - 5 : 0 - 4) + x;", "}"), "arithmetic"],
+            [lines("export function f(c: boolean, s: string): number {", "  return (c ? 0 - 3 : s.length) + 1;", "}"), "arithmetic"],
+            [lines("export function f(c: boolean, s: string, x: number): boolean {", "  return (c ? s.length - 5 : 0 - 4) < x;", "}"), "arithmetic"],
+            [lines("export function f(c: boolean, s: string): number {", "  let d = (c ? s.length - 5 : 0 - 4) + 1;", "  return d;", "}"), "arithmetic"],
             // A const lsc writes with no type, a let of a `//@ pure` function (also written with none), and a natural-number
             // target are no integer targets.
             [lines("//@ pure", "export function f(): boolean {", "  let x = 0 - 1;", "  return x < 0;", "}"), "arithmetic"],
@@ -682,6 +687,14 @@ export const regressionRows: Record<string, Row> = {
     "a record's field named length, read as a length": {
         source: lines("export interface Box {", "  length: number;", "}", "export function f(b: Box, xs: number[], k: number): number {", "  //@ requires k >= b.length && k < xs.length", "  return xs[k]!;", "}"),
         call: ["f", [{ length: -5 }, [7], -1]], atPin: "diverges", refusedBy: "element-read",
+    },
+    "a ?: of a natural-number subtraction as an operand of +": {
+        source: lines("export function f(c: boolean, s: string, x: number): number {", "  return (c ? s.length - 5 : 0 - 4) + x;", "}"),
+        call: ["f", [true, "ab", 10]], atPin: "diverges", refusedBy: "arithmetic",
+    },
+    "a ?: of a negative and a length as an operand of +": {
+        source: lines("export function f(c: boolean, s: string): number {", "  return (c ? 0 - 3 : s.length) + 1;", "}"),
+        call: ["f", [true, "ab"]], atPin: "diverges", refusedBy: "arithmetic",
     },
     "an element read out of range": {
         source: lines("export function f(xs: number[]): number {", "  return xs[3]!;", "}"),
