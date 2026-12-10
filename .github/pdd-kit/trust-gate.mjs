@@ -533,6 +533,70 @@ const verdict = (problems) => problems ? `trust account: ${problems} problem(s):
 return { maskSource, readSourceText, isTrusted, blockTop, trustedBetween, matchTrusted, verdict };
 })();
 
+// backends/verus/platform-rules.ts
+const module_backends_verus_platform_rules = (() => {
+/**
+ * The rules system.ts applies to name a machine's platform and to choose a pinned tool's build for it, apart from asking
+ * the machine, which Node's report and the sh lines in system.ts do: the name a platform gets, the one of a pin's builds
+ * that runs here, the `case` patterns a platform's row of an install's sh guard takes, and how a person reads a
+ * platform's name. It lives in verus/ because the Verus part of trust-gate.mjs is built from that folder's modules
+ * alone, and both system.ts and verus/system.ts call it.
+ */
+/** A platform as pdd-kit names it: Node's `<platform>-<arch>`, with `-musl` after it when the C library is musl. */
+function platformName(platform, arch, musl) {
+    // The platform rule names a machine by its os and arch, with -musl after them exactly when its C library is musl
+    //@ ensures musl ==> \result === platform + "-" + arch + "-musl"
+    //@ ensures !musl ==> \result === platform + "-" + arch
+    if (musl)
+        return platform + "-" + arch + "-musl";
+    return platform + "-" + arch;
+}
+/**
+ * The one of `platforms`, a pin's builds, whose build runs on `here`: `here` itself, else, on Windows on ARM64,
+ * win32-x64, whose build it runs emulated.
+ */
+function buildFor(platforms, here) {
+    // The build rule takes a pin's build only when it is named exactly for this machine, or win32-x64 for an ARM64 Windows, which runs it emulated, so a musl machine never gets a glibc build
+    //@ ensures \result.found <==> ((here in platforms) || (here === "win32-arm64" && ("win32-x64" in platforms)))
+    //@ ensures (here in platforms) ==> \result.build === here
+    //@ ensures \result.found ==> (\result.build === here || (here === "win32-arm64" && \result.build === "win32-x64"))
+    //@ ensures \result.found ==> (\result.build in platforms)
+    //@ ensures !\result.found ==> \result.build === ""
+    if (platforms.includes(here))
+        return { found: true, build: here };
+    if (here === "win32-arm64" && platforms.includes("win32-x64"))
+        return { found: true, build: "win32-x64" };
+    return { found: false, build: "" };
+}
+/**
+ * The row of `platform`, whose machines' `$system` matches `patterns`, among the rows of `platforms`, a pin's builds:
+ * there only when `platforms` has `platform`, and win32-x64's takes an ARM64 Windows too, by `arm64Patterns`, when
+ * `platforms` has no win32-arm64 build, as {@link buildFor} takes win32-x64's build for it.
+ */
+function rowFor(platform, patterns, arm64Patterns, platforms) {
+    // The install's machine check has a platform's row only when the pin has that platform's build, and an ARM64 Windows joins the win32-x64 row only when the pin has no win32-arm64 build
+    //@ ensures \result.listed <==> (platform in platforms)
+    //@ ensures !\result.listed ==> \result.patterns === ""
+    //@ ensures (platform in platforms) && platform === "win32-x64" && !("win32-arm64" in platforms) ==> \result.patterns === arm64Patterns + " | " + patterns
+    //@ ensures (platform in platforms) && (platform !== "win32-x64" || ("win32-arm64" in platforms)) ==> \result.patterns === patterns
+    if (!platforms.includes(platform))
+        return { listed: false, patterns: "" };
+    if (platform === "win32-x64" && !platforms.includes("win32-arm64"))
+        return { listed: true, patterns: arm64Patterns + " | " + patterns };
+    return { listed: true, patterns: patterns };
+}
+/** `platform` as a person reads it: a Linux platform named without `-musl`, `linux-<arch>`, is named a glibc one. */
+function platformLabel(platform) {
+    // A Linux platform named with no C library reads as a glibc one, and every other platform reads as its own name
+    //@ ensures platform.slice(0, 6) === "linux-" && platform.length > 6 && platform.slice(6, platform.length).indexOf("-") < 0 ==> \result === platform + " with glibc"
+    //@ ensures !(platform.slice(0, 6) === "linux-" && platform.length > 6 && platform.slice(6, platform.length).indexOf("-") < 0) ==> \result === platform
+    if (platform.slice(0, 6) === "linux-" && platform.length > 6 && platform.slice(6, platform.length).indexOf("-") < 0)
+        return platform + " with glibc";
+    return platform;
+}
+return { platformName, buildFor, rowFor, platformLabel };
+})();
+
 // backends/system.ts
 const module_backends_system = (() => {
 /**
@@ -544,6 +608,7 @@ const module_backends_system = (() => {
  * change. This module is verus/system.ts as it is, kept there because trust-gate.mjs's Verus body is built from that
  * folder's modules alone; verus-environment.test.ts holds the two the same.
  */
+const { buildFor, platformLabel, platformName, rowFor } = module_backends_verus_platform_rules;
 let muslHost;
 /** Whether this process runs on a Linux whose C library is musl: Node's own report of the process names no glibc. */
 function onMusl() {
@@ -556,7 +621,7 @@ function onMusl() {
  * A platform as pdd-kit names it (see the module), for `platform` and `arch` as Node names them; with `-musl` when this
  * process runs on a musl Linux and `platform` is Linux.
  */
-const hostPlatform = (platform = process.platform, arch = process.arch, musl = platform === "linux" && onMusl()) => `${platform}-${arch}${musl ? "-musl" : ""}`;
+const hostPlatform = (platform = process.platform, arch = process.arch, musl = platform === "linux" && onMusl()) => platformName(platform, arch, musl);
 /**
  * The sh line that sets `$system` to what `uname -s` and `uname -m` print, joined by a dash, with `-musl` after it on a
  * Linux whose C library is musl. musl's `ldd --version` prints its name on stderr and exits 1, so its words are read,
@@ -584,7 +649,7 @@ const systemPatterns = [
     ["win32-x64", "MINGW*-x86_64 | MSYS*-x86_64"],
 ].flatMap(([platform, patterns]) => platform.startsWith("linux-") ? [[platform, patterns], [`${platform}-musl`, patterns.split(" | ").map(pattern => `${pattern}-musl`).join(" | ")]] : [[platform, patterns]]);
 /** `platforms`, as a person reads them: a Linux one without `-musl` is named a glibc one. */
-const platformsText = (platforms) => platforms.map(platform => /^linux-[^-]+$/.test(platform) ? `${platform} with glibc` : platform).join(", ");
+const platformsText = (platforms) => platforms.map(platform => platformLabel(platform)).join(", ");
 /**
  * The sh line, after systemLine, that stops an install before it downloads anything on a machine `what` has no build
  * for: `builds` are the names its pin gives its builds (platforms, or target triples), in the pin's order, and `rows`
@@ -597,16 +662,17 @@ const buildGuardLine = (what, builds, rows = patternsOf(builds)) => `case "$syst
  * ARM64 Windows too, whether its shell reads the machine as ARM64 or as x86_64 (see buildHere).
  */
 const patternsOf = (platforms) => systemPatterns.flatMap(([platform, patterns]) => {
-    if (!platforms.includes(platform))
-        return [];
-    const arm64 = systemPatterns.find(([other]) => other === "win32-arm64")[1];
-    return [[platform, platform === "win32-x64" && !platforms.includes("win32-arm64") ? `${arm64} | ${patterns}` : patterns]];
+    const row = rowFor(platform, patterns, systemPatterns.find(([other]) => other === "win32-arm64")[1], [...platforms]);
+    return row.listed ? [[platform, row.patterns]] : [];
 });
 /**
  * The one of `platforms`, such as those a pin has a build for, whose build runs on `here`: `here` itself, else on Windows
  * on ARM64 win32-x64, whose build it runs emulated, as {@link patternsOf}'s rows take it; undefined when none does.
  */
-const buildHere = (platforms, here = hostPlatform()) => platforms.includes(here) ? here : here === "win32-arm64" && platforms.includes("win32-x64") ? "win32-x64" : undefined;
+const buildHere = (platforms, here = hostPlatform()) => {
+    const pick = buildFor([...platforms], here);
+    return pick.found ? pick.build : undefined;
+};
 return { hostPlatform, systemLineOf, systemLine, systemPatterns, platformsText, buildGuardLine, patternsOf, buildHere };
 })();
 
@@ -1058,7 +1124,7 @@ return { windowsPathFolders, qualified, absolutePathFolders, programOnPath, abso
 
 // program-launch.ts
 const module_program_launch = (() => {
-const { absolutePathFolders, programOnPath } = module_backends_path_program;
+const { absolutePathFolders, programOnPath, qualified } = module_backends_path_program;
 /**
  * The file a launch starts for `program`, its argv[0]: as given when it names a folder, or anywhere but Windows. On
  * Windows a bare name becomes its `.exe` in `env`'s PATH (`programOnPath`), since Windows' own search, which Node runs
@@ -1079,15 +1145,26 @@ const notOnPath = (program) => `${program} isn't in any folder PATH names by its
  * same name. pdd-kit's plugin launchers and installer set it for the same reason. Its PATH keeps only the folders that
  * name their drive or share (`absolutePathFolders`), as `launchFile` reads it: the variable keeps the search out of the
  * folder only where PATH doesn't name it, and a relative entry names a folder wherever the program runs. Each of the two
- * is kept once: of PATH's spellings, the one Node hands a child on Windows, the first in sort order.
+ * is kept once: of PATH's spellings, the one Node hands a child on Windows, the first in sort order. A PATH with no such
+ * folder, or none at all, becomes Windows' own folder (`windowsFolder`): an empty or missing PATH names the folder a
+ * shell such as Git for Windows' sh runs in.
  */
 function childEnv(env = process.env, platform = process.platform) {
     if (platform !== "win32")
         return env;
-    const path = Object.keys(env).filter(name => name.toUpperCase() === "PATH").sort()[0];
+    const path = Object.keys(env).filter(name => name.toUpperCase() === "PATH").sort()[0] ?? "Path";
     const others = Object.entries(env).filter(([name]) => !["PATH", "NODEFAULTCURRENTDIRECTORYINEXEPATH"].includes(name.toUpperCase()));
-    const folders = path === undefined ? [] : absolutePathFolders({ [path]: env[path] }, platform).map(folder => folder.includes(";") ? `"${folder}"` : folder);
-    return { ...Object.fromEntries(others), ...path === undefined ? {} : { [path]: folders.join(";") }, NoDefaultCurrentDirectoryInExePath: "1" };
+    const folders = absolutePathFolders({ [path]: env[path] }, platform).map(folder => folder.includes(";") ? `"${folder}"` : folder);
+    return { ...Object.fromEntries(others), [path]: folders.length ? folders.join(";") : windowsFolder(env), NoDefaultCurrentDirectoryInExePath: "1" };
+}
+/**
+ * Windows' own programs' folder: `System32` in SystemRoot when that names its drive or share and holds no `;` or `"`,
+ * which PATH would read as more than one folder, else in `C:\Windows`.
+ */
+function windowsFolder(env) {
+    const name = Object.keys(env).filter(key => key.toUpperCase() === "SYSTEMROOT").sort()[0];
+    const root = name === undefined ? undefined : env[name];
+    return win32.join(root !== undefined && qualified(root) && !/[;"]/.test(root) ? root : "C:\\Windows", "System32");
 }
 /**
  * Sets {@link childEnv}'s variable in `env`, pdd-kit's own environment unless another is given. Node's own search for a
@@ -1133,6 +1210,7 @@ const { legacyRoot } = module_backends_layout;
 const { blockTop, matchTrusted, readSourceText, verdict } = module_backends_trust_kit_sites;
 const { pinnedLeanEnvironment } = module_backends_lean_kit_elan;
 const { childEnv, launchFile, notOnPath } = module_program_launch;
+const { realPathAsStored, shownPath } = module_workflows_lib_repository_paths;
 const { programOnPath } = module_backends_path_program;
 /** Node's own process runner, as the committed trust gate has it. */
 const spawnRun = (argv, cwd, env) => new Promise(done => {
@@ -1307,11 +1385,37 @@ const leanParts = ["types", "def", "spec", "proof"];
 async function lemmascriptTrust(options) {
     const run = options.run ?? spawnRun;
     const root = resolve(options.root);
-    const files = [...new Set(options.files.map(file => resolve(file)))].sort();
-    const show = (path) => relative(root, path).split(sep).join("/") || path;
+    /** A file as the gate shows it: its path from the project's real top, the same for every way of naming it. */
+    const show = (path) => shownPath(root, path);
+    /** Which file `path` names: its real path as the system names it, or the path itself where that can't be read. */
+    const identity = (path) => {
+        try {
+            return realPathAsStored(path);
+        }
+        catch {
+            return resolve(path);
+        }
+    };
+    // Each file by the one name it was given, which the tools run on and its scratch copy is written beside. Two names of one
+    // file (through a link, in another case, by an 8.3 name) are refused, never read as one: each name is a module of its
+    // own, which may be a test where the other isn't, or read its imports from elsewhere.
+    const named = new Map();
+    const twice = [];
+    for (const file of options.files.map(file => resolve(file))) {
+        const first = named.get(identity(file));
+        if (first === undefined)
+            named.set(identity(file), file);
+        else if (first !== file)
+            twice.push([first, file]);
+    }
+    const files = [...named.values()].sort((a, b) => show(a) < show(b) ? -1 : show(a) > show(b) ? 1 : 0);
+    /** The name this gate reads the file at `path` by, when it is one of the files it checks, however `path` names it. */
+    const checked = (path) => named.get(identity(path));
     const lines = [];
     let problems = 0;
     const fail = (line) => { problems++; lines.push(line); };
+    for (const [first, second] of twice)
+        fail(`PROBLEM    ${show(first)} is named twice, as ${first} and ${second}: name each file once, since each name is read as a module of its own`);
     const env = { ...process.env, LSC_RUN_LOG: "false" };
     const extracted = new Map();
     const sources = new Map();
@@ -1400,11 +1504,18 @@ async function lemmascriptTrust(options) {
             const binding = importBindings(ts, file, source.lines.join("\n")).find(entry => entry.local === head);
             const from = binding === undefined ? undefined : resolveWith(ts, resolutions, binding.specifier, file);
             const name = binding?.imported === "*" ? extern.qualified.split(".").slice(1).join(".") : binding?.imported;
-            const proved = from !== undefined && files.includes(from) && name !== undefined && name !== "default" && (extracted.get(from)?.functions.includes(name) || extracted.get(from)?.externs.some(other => other.qualified === name));
+            const checkedAs = from === undefined ? undefined : checked(from);
+            // The import is proved by the file this gate checked only under the very name it imports: each name of one source
+            // reads its own imports from where that name puts it, so another name of it is another module of that source.
+            const input = checkedAs !== undefined && checkedAs === from ? checkedAs : undefined;
+            const proved = input !== undefined && name !== undefined && name !== "default" && (extracted.get(input)?.functions.includes(name) || extracted.get(input)?.externs.some(other => other.qualified === name));
+            const which = checkedAs !== undefined && input === undefined
+                ? `which this gate checks only as ${show(checkedAs)}, another name of that source, which reads its own imports from where that name puts it`
+                : "which no file this gate checks proves";
             if (proved)
-                lines.push(`proved     ${extern.qualified}  imported from ${show(from)}, which this gate checks too`);
+                lines.push(`proved     ${extern.qualified}  imported from ${show(input)}, which this gate checks too`);
             else
-                sites.push({ label: `imported ${extern.qualified}, which no file this gate checks proves (lsc's opaque ${extern.flat}, assumed deterministic and pure, ${contract})`, ...binding === undefined ? {} : { source }, anchors: binding === undefined ? [] : [binding.line] });
+                sites.push({ label: `imported ${extern.qualified}, ${which} (lsc's opaque ${extern.flat}, assumed deterministic and pure, ${contract})`, ...binding === undefined ? {} : { source }, anchors: binding === undefined ? [] : [binding.line] });
         }
     }
     // A refuted SPOT is never code anything outside the tests uses: no other file may import its test file at all, as
@@ -1422,7 +1533,8 @@ async function lemmascriptTrust(options) {
                     continue;
                 for (const specifier of new Set(moduleSpecifiers(ts, importer, text))) {
                     const target = resolveWith(ts, resolutions, specifier, importer);
-                    if (target !== undefined && refutes.has(target))
+                    const refuted = target === undefined ? undefined : checked(target);
+                    if (target !== undefined && refuted !== undefined && refutes.has(refuted))
                         fail(`SKIP       ${show(importer)} imports ${show(target)}, which holds a refuted SPOT: a refuted SPOT is never code anything outside the tests uses`);
                 }
             }
@@ -4784,6 +4896,67 @@ return trustGateModule;
 })();
 
 const verusGate = await (async () => {
+// platform-rules.ts
+/**
+ * The rules system.ts applies to name a machine's platform and to choose a pinned tool's build for it, apart from asking
+ * the machine, which Node's report and the sh lines in system.ts do: the name a platform gets, the one of a pin's builds
+ * that runs here, the `case` patterns a platform's row of an install's sh guard takes, and how a person reads a
+ * platform's name. It lives in verus/ because the Verus part of trust-gate.mjs is built from that folder's modules
+ * alone, and both system.ts and verus/system.ts call it.
+ */
+/** A platform as pdd-kit names it: Node's `<platform>-<arch>`, with `-musl` after it when the C library is musl. */
+function platformName(platform, arch, musl) {
+    // The platform rule names a machine by its os and arch, with -musl after them exactly when its C library is musl
+    //@ ensures musl ==> \result === platform + "-" + arch + "-musl"
+    //@ ensures !musl ==> \result === platform + "-" + arch
+    if (musl)
+        return platform + "-" + arch + "-musl";
+    return platform + "-" + arch;
+}
+/**
+ * The one of `platforms`, a pin's builds, whose build runs on `here`: `here` itself, else, on Windows on ARM64,
+ * win32-x64, whose build it runs emulated.
+ */
+function buildFor(platforms, here) {
+    // The build rule takes a pin's build only when it is named exactly for this machine, or win32-x64 for an ARM64 Windows, which runs it emulated, so a musl machine never gets a glibc build
+    //@ ensures \result.found <==> ((here in platforms) || (here === "win32-arm64" && ("win32-x64" in platforms)))
+    //@ ensures (here in platforms) ==> \result.build === here
+    //@ ensures \result.found ==> (\result.build === here || (here === "win32-arm64" && \result.build === "win32-x64"))
+    //@ ensures \result.found ==> (\result.build in platforms)
+    //@ ensures !\result.found ==> \result.build === ""
+    if (platforms.includes(here))
+        return { found: true, build: here };
+    if (here === "win32-arm64" && platforms.includes("win32-x64"))
+        return { found: true, build: "win32-x64" };
+    return { found: false, build: "" };
+}
+/**
+ * The row of `platform`, whose machines' `$system` matches `patterns`, among the rows of `platforms`, a pin's builds:
+ * there only when `platforms` has `platform`, and win32-x64's takes an ARM64 Windows too, by `arm64Patterns`, when
+ * `platforms` has no win32-arm64 build, as {@link buildFor} takes win32-x64's build for it.
+ */
+function rowFor(platform, patterns, arm64Patterns, platforms) {
+    // The install's machine check has a platform's row only when the pin has that platform's build, and an ARM64 Windows joins the win32-x64 row only when the pin has no win32-arm64 build
+    //@ ensures \result.listed <==> (platform in platforms)
+    //@ ensures !\result.listed ==> \result.patterns === ""
+    //@ ensures (platform in platforms) && platform === "win32-x64" && !("win32-arm64" in platforms) ==> \result.patterns === arm64Patterns + " | " + patterns
+    //@ ensures (platform in platforms) && (platform !== "win32-x64" || ("win32-arm64" in platforms)) ==> \result.patterns === patterns
+    if (!platforms.includes(platform))
+        return { listed: false, patterns: "" };
+    if (platform === "win32-x64" && !platforms.includes("win32-arm64"))
+        return { listed: true, patterns: arm64Patterns + " | " + patterns };
+    return { listed: true, patterns: patterns };
+}
+/** `platform` as a person reads it: a Linux platform named without `-musl`, `linux-<arch>`, is named a glibc one. */
+function platformLabel(platform) {
+    // A Linux platform named with no C library reads as a glibc one, and every other platform reads as its own name
+    //@ ensures platform.slice(0, 6) === "linux-" && platform.length > 6 && platform.slice(6, platform.length).indexOf("-") < 0 ==> \result === platform + " with glibc"
+    //@ ensures !(platform.slice(0, 6) === "linux-" && platform.length > 6 && platform.slice(6, platform.length).indexOf("-") < 0) ==> \result === platform
+    if (platform.slice(0, 6) === "linux-" && platform.length > 6 && platform.slice(6, platform.length).indexOf("-") < 0)
+        return platform + " with glibc";
+    return platform;
+}
+
 // system.ts
 /**
  * The machine a tool's install runs on, as pdd-kit names it to choose the tool's build: Node's `<platform>-<arch>`
@@ -4806,7 +4979,7 @@ function onMusl() {
  * A platform as pdd-kit names it (see the module), for `platform` and `arch` as Node names them; with `-musl` when this
  * process runs on a musl Linux and `platform` is Linux.
  */
-const hostPlatform = (platform = process.platform, arch = process.arch, musl = platform === "linux" && onMusl()) => `${platform}-${arch}${musl ? "-musl" : ""}`;
+const hostPlatform = (platform = process.platform, arch = process.arch, musl = platform === "linux" && onMusl()) => platformName(platform, arch, musl);
 /**
  * The sh line that sets `$system` to what `uname -s` and `uname -m` print, joined by a dash, with `-musl` after it on a
  * Linux whose C library is musl. musl's `ldd --version` prints its name on stderr and exits 1, so its words are read,
@@ -4834,7 +5007,7 @@ const systemPatterns = [
     ["win32-x64", "MINGW*-x86_64 | MSYS*-x86_64"],
 ].flatMap(([platform, patterns]) => platform.startsWith("linux-") ? [[platform, patterns], [`${platform}-musl`, patterns.split(" | ").map(pattern => `${pattern}-musl`).join(" | ")]] : [[platform, patterns]]);
 /** `platforms`, as a person reads them: a Linux one without `-musl` is named a glibc one. */
-const platformsText = (platforms) => platforms.map(platform => /^linux-[^-]+$/.test(platform) ? `${platform} with glibc` : platform).join(", ");
+const platformsText = (platforms) => platforms.map(platform => platformLabel(platform)).join(", ");
 /**
  * The sh line, after systemLine, that stops an install before it downloads anything on a machine `what` has no build
  * for: `builds` are the names its pin gives its builds (platforms, or target triples), in the pin's order, and `rows`
@@ -4847,16 +5020,17 @@ const buildGuardLine = (what, builds, rows = patternsOf(builds)) => `case "$syst
  * ARM64 Windows too, whether its shell reads the machine as ARM64 or as x86_64 (see buildHere).
  */
 const patternsOf = (platforms) => systemPatterns.flatMap(([platform, patterns]) => {
-    if (!platforms.includes(platform))
-        return [];
-    const arm64 = systemPatterns.find(([other]) => other === "win32-arm64")[1];
-    return [[platform, platform === "win32-x64" && !platforms.includes("win32-arm64") ? `${arm64} | ${patterns}` : patterns]];
+    const row = rowFor(platform, patterns, systemPatterns.find(([other]) => other === "win32-arm64")[1], [...platforms]);
+    return row.listed ? [[platform, row.patterns]] : [];
 });
 /**
  * The one of `platforms`, such as those a pin has a build for, whose build runs on `here`: `here` itself, else on Windows
  * on ARM64 win32-x64, whose build it runs emulated, as {@link patternsOf}'s rows take it; undefined when none does.
  */
-const buildHere = (platforms, here = hostPlatform()) => platforms.includes(here) ? here : here === "win32-arm64" && platforms.includes("win32-x64") ? "win32-x64" : undefined;
+const buildHere = (platforms, here = hostPlatform()) => {
+    const pick = buildFor([...platforms], here);
+    return pick.found ? pick.build : undefined;
+};
 
 // unzip.ts
 /**

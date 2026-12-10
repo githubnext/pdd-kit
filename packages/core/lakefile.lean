@@ -41,6 +41,16 @@ lean_lib McpProtocolRules where
   srcDir := "src/mcp"
   roots := #[`«protocol-rules.types», `«protocol-rules.def», `«protocol-rules.spec», `«protocol-rules.proof», `«protocol-rules.test.types», `«protocol-rules.test.def», `«protocol-rules.test.proof»]
 
+-- src/null-file.ts and its tests
+lean_lib NullFile where
+  srcDir := "src"
+  roots := #[`«null-file.types», `«null-file.def», `«null-file.proof», `«null-file.test.types», `«null-file.test.def», `«null-file.test.proof»]
+
+-- src/backends/verus/platform-rules.ts and its tests
+lean_lib PlatformRules where
+  srcDir := "src/backends/verus"
+  roots := #[`«platform-rules.types», `«platform-rules.def», `«platform-rules.proof», `«platform-rules.test.types», `«platform-rules.test.def», `«platform-rules.test.proof»]
+
 -- src/tools/ast-grep-paging.ts and its tests
 lean_lib AstGrepPaging where
   srcDir := "src/tools"
@@ -50,6 +60,11 @@ lean_lib AstGrepPaging where
 lean_lib ProcessStatRules where
   srcDir := "src"
   roots := #[`«process-stat-rules.types», `«process-stat-rules.def», `«process-stat-rules.spec», `«process-stat-rules.proof», `«process-stat-rules.test.def»]
+
+-- src/workflows/lib/score-rules.ts and its tests
+lean_lib ScoreRules where
+  srcDir := "src/workflows/lib"
+  roots := #[`«score-rules.types», `«score-rules.def», `«score-rules.proof», `«score-rules.test.types», `«score-rules.test.def», `«score-rules.test.proof»]
 
 -- src/backends/lean-kit/marker-rules.ts and its tests
 lean_lib LeanMarkerRules where
