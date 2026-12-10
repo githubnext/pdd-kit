@@ -1658,6 +1658,13 @@ return { isTrimSpace, firstKept, lastKept, trimSpec, trimmed, keptFolder, readWi
 const module_backends_path_program = (() => {
 const { posixAbsoluteFolders, qualified, windowsAbsoluteFolders, windowsPathFolders } = module_backends_path_folders;
 /**
+ * The one of `env`'s spellings of PATH a program started with it gets, and the one a program is looked up in: on
+ * Windows, where PATH's name has any case, the first in sort order, as Node hands it on.
+ */
+function pathName(env, platform) {
+    return Object.keys(env).filter(name => platform === "win32" ? name.toUpperCase() === "PATH" : name === "PATH").sort()[0];
+}
+/**
  * The folders of `env`'s PATH that a program may come from, in their order: on Windows those that name their drive or
  * share (see `qualified`; `\folder` names neither), with PATH's name in any case, elsewhere those that start with `/`.
  * Never a relative or empty entry, which names a folder the command runs in.
@@ -1711,12 +1718,12 @@ const absolutePathLines = [
     "export PATH",
     "unset path_left path_kept path_folder",
 ];
-return { qualified, windowsPathFolders, absolutePathFolders, programOnPath, absolutePathLines };
+return { qualified, windowsPathFolders, pathName, absolutePathFolders, programOnPath, absolutePathLines };
 })();
 
 // backends/sh.ts
 const module_backends_sh = (() => {
-const { qualified, windowsPathFolders } = module_backends_path_program;
+const { pathName, qualified, windowsPathFolders } = module_backends_path_program;
 /**
  * The sh every POSIX system has, Git for Windows' shell included, by the path that no PATH lookup can change: a command
  * names it so, never `sh` alone, which a relative or empty PATH entry could find in the folder the command runs in.
@@ -1725,15 +1732,17 @@ const posixSh = "/bin/sh";
 /**
  * The sh that runs a backend's own command line, which is an sh script on every system: `posixSh` on Linux and macOS. On
  * Windows, Git for Windows' sh.exe by its absolute path, never cmd: the one in the Git folder of the git.exe on PATH
- * (Git's `cmd`, `bin` or `mingw64\bin` folder), else in Git's usual install folders. Only a path that names its drive or
- * its share counts, so a relative one is never found again in the folder the check runs in. Undefined on Windows with
- * none.
+ * (Git's `cmd`, `bin` or `mingw64\bin` folder), else in Git's usual install folders. PATH is the spelling a program
+ * started with `env` gets (`pathName`), so the sh is the same one `launchArgs` finds in that program's environment.
+ * Only a path that names its drive or its share counts, so a relative one is never found again in the folder the check
+ * runs in. Undefined on Windows with none.
  */
 function shProgram(platform = process.platform, env = process.env, exists = existsSync) {
     if (platform !== "win32")
         return posixSh;
     const roots = [];
-    for (const folder of windowsPathFolders(env.Path ?? env.PATH ?? "").filter(qualified)) {
+    const path = pathName(env, platform);
+    for (const folder of windowsPathFolders(path === undefined ? "" : env[path] ?? "").filter(qualified)) {
         if (!exists(win32.join(folder, "git.exe")))
             continue;
         const parent = win32.dirname(folder);
@@ -1765,7 +1774,7 @@ return { posixSh, shProgram, shArgv };
 
 // program-launch.ts
 const module_program_launch = (() => {
-const { absolutePathFolders, programOnPath, qualified } = module_backends_path_program;
+const { absolutePathFolders, pathName, programOnPath, qualified } = module_backends_path_program;
 const { shProgram } = module_backends_sh;
 /** The environment variable that carries an `sh -c` script to sh on Windows (`launchArgs`). */
 const scriptVariable = "PDD_KIT_SH_SCRIPT";
@@ -1851,13 +1860,6 @@ function resolveProgram(command, env = process.env, platform = process.platform)
     const path = pathName(env, platform);
     const name = platform === "win32" ? command.replace(/\.exe$/i, "") : command;
     return programOnPath(name, path === undefined ? {} : { [path]: env[path] }, platform);
-}
-/**
- * The one of `env`'s spellings of PATH a program started with it gets, and the one a program is looked up in: on
- * Windows, where PATH's name has any case, the first in sort order, as Node hands it on.
- */
-function pathName(env, platform) {
-    return Object.keys(env).filter(name => platform === "win32" ? name.toUpperCase() === "PATH" : name === "PATH").sort()[0];
 }
 /**
  * The program a command's first word names, as a command run in `cwd` starts it: an absolute path as it is; a relative

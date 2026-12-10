@@ -12,7 +12,7 @@ import { absolutePathFolders, absolutePathLines, programOnPath } from "../src/ba
 import { posixPathText, readPosixFrom, readWindowsFrom, trimmed, windowsPathFolders, windowsPathText } from "../src/backends/path-folders.ts";
 import { qualified } from "../src/backends/path-program.ts";
 import { shProgram } from "../src/backends/sh.ts";
-import { childEnv, commandProgram, launchArgs } from "../src/program-launch.ts";
+import { childEnv, commandProgram, launchArgs, programEnvironment } from "../src/program-launch.ts";
 import { writeStandIn } from "./support/stand-in.ts";
 
 const posixOnly = process.platform === "win32" ? "the planted programs are sh scripts" : false;
@@ -86,6 +86,11 @@ test("on Windows, the sh pdd-kit selects gets an sh -c script whole, and runs it
     assert.deepEqual(launchArgs(file, ["-c", "x"], git, "win32", atGit), { args: ["-c", "x"], env: git }, file);
   }
   assert.deepEqual(launchArgs("/bin/sh", ["-c", "x"], {}, "linux"), { args: ["-c", "x"], env: {} }, "elsewhere a launch is as given");
+  // With PATH spelled two ways, each naming a Git, the sh selected for a launch is the one its environment names.
+  const twoGits = { Path: "C:\\GitA\\cmd", PATH: "C:\\GitB\\cmd" };
+  const inEither = (path: string) => /^C:\\Git[AB]\\(cmd\\git|bin\\sh)\.exe$/.test(path);
+  const selected = shProgram("win32", twoGits, inEither)!;
+  assert.equal(launchArgs(selected, ["-c", "x"], programEnvironment(twoGits, "win32"), "win32", inEither).env.PDD_KIT_SH_SCRIPT, "x", selected);
 });
 
 test("a program pdd-kit starts gets an environment that keeps Windows' search out of the folder it runs in, and an unchanged one elsewhere", () => {

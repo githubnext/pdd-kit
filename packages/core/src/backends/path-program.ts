@@ -5,6 +5,14 @@ import { posixAbsoluteFolders, qualified, windowsAbsoluteFolders, windowsPathFol
 export { qualified, windowsPathFolders };
 
 /**
+ * The one of `env`'s spellings of PATH a program started with it gets, and the one a program is looked up in: on
+ * Windows, where PATH's name has any case, the first in sort order, as Node hands it on.
+ */
+export function pathName(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string | undefined {
+  return Object.keys(env).filter(name => platform === "win32" ? name.toUpperCase() === "PATH" : name === "PATH").sort()[0];
+}
+
+/**
  * The folders of `env`'s PATH that a program may come from, in their order: on Windows those that name their drive or
  * share (see `qualified`; `\folder` names neither), with PATH's name in any case, elsewhere those that start with `/`.
  * Never a relative or empty entry, which names a folder the command runs in.

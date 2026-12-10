@@ -2,7 +2,7 @@ import { execFile, execFileSync, spawn, spawnSync, type ChildProcess, type Child
 import { posix, win32 } from "node:path";
 import type { Readable } from "node:stream";
 
-import { absolutePathFolders, programOnPath, qualified } from "./backends/path-program.ts";
+import { absolutePathFolders, pathName, programOnPath, qualified } from "./backends/path-program.ts";
 import { shProgram } from "./backends/sh.ts";
 
 /** The environment variable that carries an `sh -c` script to sh on Windows (`launchArgs`). */
@@ -101,14 +101,6 @@ export function resolveProgram(command: string, env: NodeJS.ProcessEnv = process
   const path = pathName(env, platform);
   const name = platform === "win32" ? command.replace(/\.exe$/i, "") : command;
   return programOnPath(name, path === undefined ? {} : { [path]: env[path] }, platform) as ResolvedProgram | undefined;
-}
-
-/**
- * The one of `env`'s spellings of PATH a program started with it gets, and the one a program is looked up in: on
- * Windows, where PATH's name has any case, the first in sort order, as Node hands it on.
- */
-function pathName(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string | undefined {
-  return Object.keys(env).filter(name => platform === "win32" ? name.toUpperCase() === "PATH" : name === "PATH").sort()[0];
 }
 
 /**
