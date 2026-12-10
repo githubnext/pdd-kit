@@ -229,7 +229,7 @@ only while no file of the program names `Math` other than to read one of its mem
 object: `globalThis`, `global`, `window` or `self` other than to read or write one other global by its name
 (`globalThis.fetch = …`, never `valueOf` or `__defineGetter__`), `eval`, `Function`, `Reflect` or `Object` other than to call one of their members directly, a
 read of `constructor` by any key whose type may name it, other than to read its `name`, a `Reflect.get` or
-property-descriptor read by a key the check can't read, `node:vm`, `node:inspector` or
+property-descriptor read by a key the check can't read, `Object.getOwnPropertyDescriptors`, `node:vm`, `node:inspector` or
 `node:repl`, or `this` in sloppy-mode code. Outside the unit, a key that may be any string, on an untyped value or a record, is assumed not to
 reach a built-in such as a `Math` member or `constructor`, and a module loaded by a computed name is assumed not to
 replace one. A `require` or `import()` in the unit's files, or in a file they import, or `Reflect` or `Object` taken

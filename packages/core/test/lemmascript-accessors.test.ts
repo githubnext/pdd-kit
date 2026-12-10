@@ -278,6 +278,8 @@ test("a unit's keys are read over its own files and those they import: a dynamic
     // Reflect.get by a literal key on a typed object reads that member only.
     assert.deepEqual(problemsIn({ "/unit.ts": floor, "/elsewhere.ts": ["export const a = Reflect.get({ a: 1 }, \"a\");", "export const keys = Object.keys({ a: 1 });"] }, "/unit.ts", ["/unit.ts"]), [], "Reflect.get by a literal key on a typed object");
     // An ES module runs as strict-mode code: a method's this is its receiver, never the global object.
+    // Type stripping keeps an import or export clause with no value in it, so the file is still an ES module.
+    for (const clause of ["export {};", "import {} from \"./values\";", "import { type Box } from \"./values\";"]) assert.deepEqual(problemsIn({ "/unit.ts": floor, "/elsewhere.ts": [clause, "const counter = { n: 0, next(): number { return this.n++; } };", "counter.next();"], "/values.ts": ["export interface Box { n: number }"] }, "/unit.ts", ["/unit.ts"]), [], `this in a method of a file with only ${clause}`);
     assert.deepEqual(problemsIn({ "/unit.ts": floor, "/elsewhere.ts": ["export const counter = { n: 0, next(): number { return this.n++; } };"] }, "/unit.ts", ["/unit.ts"]), [], "this in an ES module");
     // Reflective writes on a record of strings, as process.env is, reach no Math.
     assert.deepEqual(problemsIn({ "/unit.ts": floor, "/elsewhere.ts": ["export function setEnv(env: Record<string, string | undefined>, more: Record<string, string>): void {", "  Object.assign(env, more);", "}"] }, "/unit.ts", ["/unit.ts"]), [], "Object.assign onto a record of strings");
@@ -324,6 +326,12 @@ test("a unit's keys are read over its own files and those they import: a dynamic
         "Reflect destructured outside the unit": ["const { set } = Reflect;", "export const s = set;"],
         "Reflect.get by a computed key on a function typed as a named object outside the unit": ["const named: { name: string } = () => 0;", "const k: string = \"con\" + \"structor\";", "export const g = Reflect.get(named, k)(\"return this\")();"],
         "Object.getOwnPropertyDescriptor by a computed key on a function typed as a named object outside the unit": ["const named: { name: string } = () => 0;", "const k: string = \"con\" + \"structor\";", "export const g = Object.getOwnPropertyDescriptor(named, k)!.value(\"return this\")();"],
+        "Object.getOwnPropertyDescriptors of a function's prototype typed as some other object outside the unit": [
+            "function fn() {}",
+            "const named: { name: string } = fn;",
+            "const proto: { apply?: unknown } = Object.getPrototypeOf(named);",
+            "for (const [k, d] of Object.entries(Object.getOwnPropertyDescriptors(proto))) if (k === \"con\" + \"structor\") d.value(\"return this\")();",
+        ],
         "the global object handed back by valueOf outside the unit": ["export function evil(): void {", "  const g = globalThis.valueOf();", "  Reflect.set(g, \"Ma\" + \"th\", { floor: () => 999 });", "}"],
         "a getter defined on the global object outside the unit": ["(globalThis as unknown as { __defineGetter__(k: string, f: () => unknown): void }).__defineGetter__(\"Math\", () => ({ floor: () => 999 }));"],
         "this in sloppy-mode code whose only import is a type": ["import type { Box } from \"./box\";", "function grab(this: Box | void) {", "  return this;", "}", "grab();"],

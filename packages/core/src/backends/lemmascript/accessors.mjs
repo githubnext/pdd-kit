@@ -382,17 +382,14 @@ const runtimeNumbers = (ts, program, unit) => {
   const sloppy = file => file.impliedNodeFormat !== ts.ModuleKind.ESNext && !strictPrologue(file) && !file.statements.some(esmStatement);
   /**
    * Whether `statement` is ES module syntax that survives type stripping, so the file runs as strict-mode code: an
-   * `import` that loads a value or only runs the module, an `export` of a value or `export default`. An `import type`,
-   * `export type`, an `interface`, a `declare`, and CommonJS's `import x = require(…)` and `export =` aren't.
+   * `import` or `export … from` or `export { … }` other than a whole `import type` or `export type` (type stripping
+   * keeps the clause, `import {} from "./x"` and `export {}` too), an `export` of a value, or `export default`. An
+   * `import type`, `export type`, an `interface`, a `declare`, and CommonJS's `import x = require(…)` and `export =`
+   * aren't.
    */
   const esmStatement = statement => {
-    if (ts.isImportDeclaration(statement)) {
-      const clause = statement.importClause;
-      if (!clause) return true;
-      if (clause.isTypeOnly) return false;
-      return Boolean(clause.name) || Boolean(clause.namedBindings && (ts.isNamespaceImport(clause.namedBindings) || clause.namedBindings.elements.some(element => !element.isTypeOnly)));
-    }
-    if (ts.isExportDeclaration(statement)) return !statement.isTypeOnly && (!statement.exportClause || ts.isNamespaceExport(statement.exportClause) || statement.exportClause.elements.some(element => !element.isTypeOnly));
+    if (ts.isImportDeclaration(statement)) return !statement.importClause?.isTypeOnly;
+    if (ts.isExportDeclaration(statement)) return !statement.isTypeOnly;
     if (ts.isExportAssignment(statement)) return !statement.isExportEquals;
     const modifiers = ts.canHaveModifiers(statement) ? ts.getModifiers(statement) ?? [] : [];
     return modifiers.some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword) && !modifiers.some(modifier => modifier.kind === ts.SyntaxKind.DeclareKeyword)
@@ -403,8 +400,8 @@ const runtimeNumbers = (ts, program, unit) => {
    * Whether `node` may read `constructor`, which is `Function` on every function: a member read by that name or by a key
    * whose type may be it, or a key the check can't read on a function; a reflective read (`Reflect.get`,
    * `getOwnPropertyDescriptor`, `Object.getOwnPropertyDescriptor`) by such a key or by any key the check can't read, on
-   * any target, since a function typed as some other object still has one; or a read of all of a function's members
-   * (`Object.getOwnPropertyDescriptors`). A member read whose value only has its `name` read (`error.constructor.name`)
+   * any target, since a function typed as some other object still has one; or a read of all of an object's members
+   * (`Object.getOwnPropertyDescriptors`), whose prototype may be `Function.prototype` whatever its type says. A member read whose value only has its `name` read (`error.constructor.name`)
    * keeps no function, so it takes hold of nothing.
    */
   const readsConstructor = node => {
@@ -412,8 +409,7 @@ const runtimeNumbers = (ts, program, unit) => {
     if (reflective !== undefined) {
       const readers = { Reflect: ["get", "getOwnPropertyDescriptor"], Object: ["getOwnPropertyDescriptor", "getOwnPropertyDescriptors"] }[reflective.owner];
       if (!readers.includes(reflective.member) || reflective.target === undefined) return false;
-      if (reflective.member === "getOwnPropertyDescriptors") return callable(checker.getTypeAtLocation(reflective.target));
-      return keyNames(reflective.key)?.includes("constructor") ?? true;
+      return reflective.member === "getOwnPropertyDescriptors" || (keyNames(reflective.key)?.includes("constructor") ?? true);
     }
     const key = memberRead(node);
     const names = key === null ? keyNames(keyExpression(node)) : undefined;
