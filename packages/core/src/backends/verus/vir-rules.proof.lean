@@ -86,10 +86,19 @@ prove_correct hexDigit by
         rw [h] at h1
         simp at h1
       have hl := fun h => JSString.indexOf_lt_length "0123456789abcdef" c h hne
-      have hu := fun h => JSString.indexOf_lt_length "ABCDEF" c h hne
+      have hu := fun h => JSString.indexOf_lt_length "0123456789ABCDEF" c h hne
       have l16 : "0123456789abcdef".length = 16 := by decide
-      have u6 : "ABCDEF".length = 6 := by decide
+      have u16 : "0123456789ABCDEF".length = 16 := by decide
+      have sl := fun h => VirRules.slice_at_indexOf_one "0123456789abcdef" c hc h
+      have su := fun h => VirRules.slice_at_indexOf_one "0123456789ABCDEF" c hc h
       split_ifs <;> (simp_all; try omega)
+      all_goals
+        intro hlt
+        by_cases h1 : 0 ≤ JSString.indexOf "0123456789abcdef" c
+        · simp only [h1, ite_true]; exact Or.inl (sl h1)
+        · by_cases h2 : 0 ≤ JSString.indexOf "0123456789ABCDEF" c
+          · simp only [h1, h2, ite_true, ite_false]; exact Or.inr (su h2)
+          · simp [h1, h2] at hlt
     · simp [hc]
 
 prove_correct startsWithText by
@@ -1411,3 +1420,85 @@ prove_correct spotClosure by
   · exact hk
   · exact (ensures_5 hk).1
   · have := (ensures_13 hk); rw [hm] at this; simpa using this
+
+prove_correct spotUppercaseDigit by
+  velvet_vcgen [spotUppercaseDigit]
+  all_goals expose_names
+  all_goals unfold Pure.spotUppercaseDigit; decide +kernel
+
+prove_correct spotTabAfterAtom by
+  velvet_vcgen [spotTabAfterAtom]
+  all_goals expose_names
+  all_goals try exact termination_semantics
+  all_goals try decide
+  all_goals
+    try simp only [VirRules.natCast_int, Nat.cast_zero] at *
+    have hl : ("a\t" : String).length = 2 := by decide
+    have hpo : a.problem ≠ "unbalanced" ∧ a.problem ≠ "string-char" ∧ a.problem ≠ "string-end" ∧ a.problem ≠ "atom-char" := by
+      refine ⟨fun h => ?_, fun h => ?_, fun h => ?_, fun h => ?_⟩
+      · obtain ⟨-, -, h1, h2, -⟩ := ensures_19 h
+        generalize a.at = x at h1 h2
+        have : x < 2 := by omega
+        interval_cases x <;> exact absurd h2 (by decide)
+      · obtain ⟨h1, h2, -⟩ := ensures_20 h
+        generalize a.at = x at h1 h2
+        have : x < 2 := by omega
+        interval_cases x <;> exact absurd h2 (by decide)
+      · obtain ⟨h1, h2, -⟩ := ensures_21 h
+        generalize a.at = x at h1 h2
+        have : x < 2 := by omega
+        interval_cases x <;> exact absurd h2 (by decide)
+      · obtain ⟨h1, h2, h3, -, -, -, h7, h8⟩ := ensures_22 h
+        generalize a.at = x at h1 h2 h3 h7 h8
+        generalize a.bad = y at h1 h2 h7 h8
+        have : y < 2 := by omega
+        interval_cases y <;> interval_cases x
+        all_goals first
+          | exact absurd h3 (by decide)
+          | (rcases h8 with ⟨he, h8⟩ | h8 <;> first | omega | exact absurd h8 (by decide))
+    have h0 : 0 < a.kinds.size := by
+      rcases Nat.eq_zero_or_pos a.kinds.size with h | h
+      · exfalso
+        rcases ensures_6 with hp | hp | hp | hp | hp | hp
+        · have := (ensures_7 hp h).2 0 (by omega) (by omega); exact absurd this (by decide)
+        · exact hpo.1 hp
+        · exact hpo.2.1 hp
+        · exact hpo.2.2.1 hp
+        · exact hpo.2.2.2 hp
+        · exact absurd (ensures_18 hp).2.1 (by omega)
+      · exact h
+    obtain ⟨hz, hb, he⟩ := ensures_8 0 h0
+    obtain ⟨s, hs0, hsn⟩ := VirRules.token_start a 2 0 hz hb he (by have := ensures_2; rw [hl] at this; exact this)
+    have hf := VirRules.token_first "a\t" a 0 s h0 hs0 hb ensures_24 ensures_25 ensures_26 ensures_27
+    have hs : s = 0 := by
+      rcases Nat.eq_zero_or_pos s with hz | hz
+      · exact hz
+      · exact absurd (ensures_9 h0 0 (by omega) (by rw [hs0]; exact_mod_cast hz)) (by decide)
+    subst hs
+    have hk : a.kinds[0]! = "atom" := by
+      rcases hf with ⟨hk, hc⟩ | ⟨hk, hc⟩ | ⟨hk, hc⟩ | ⟨hk, hc⟩
+      · exact absurd hc (by decide)
+      · exact absurd hc (by decide)
+      · exact absurd hc (by decide)
+      · exact hk
+    have hd : a.depths[0]! = 0 := (ensures_14 h0).2.2 (by rw [hk]; decide)
+    have hE : a.ends[0]! = 1 := by
+      have hin := ensures_27 0 h0 hk
+      rcases Int.lt_or_le 1 a.ends[0]! with hE | hE
+      · exact absurd (hin 1 (by rw [hs0]; decide) (by exact_mod_cast hE)).1 (by decide)
+      · omega
+    have hsz : a.kinds.size = 1 := by
+      rcases Nat.lt_or_ge 1 a.kinds.size with h | h
+      · have := ensures_16 0 h; omega
+      · omega
+    have hp : a.problem = "" := by
+      rcases ensures_6 with h | h | h | h | h | h
+      · exact h
+      · exact absurd h hpo.1
+      · exact absurd h hpo.2.1
+      · exact absurd h hpo.2.2.1
+      · exact absurd h hpo.2.2.2
+      · have := (ensures_18 h).2.2; rw [hsz] at this; simp at this; omega
+  · exact hp
+  · exact hsz
+  · have := ensures_13 hp h0; rw [hsz] at this; simp at this; omega

@@ -238,6 +238,27 @@ theorem slice_at_indexOf (s : String) (h : 0 ≤ JSString.indexOf s "::") :
     simp only [List.length_append, List.length_cons, List.length_nil, List.length_drop, String.length_toList] at this
     omega
 
+/-- Where `indexOf` finds one character, the text holds it there. -/
+theorem slice_at_indexOf_one (s c : String) (hc : c.length = 1) (h : 0 ≤ JSString.indexOf s c) :
+    JSString.slice s (JSString.indexOf s c) (JSString.indexOf s c + 1) = c := by
+  obtain ⟨ch, hch⟩ : ∃ ch, c.toList = [ch] := by
+    match hl : c.toList with
+    | [ch] => exact ⟨ch, rfl⟩
+    | [] => have := congrArg List.length hl; simp [String.length_toList, hc] at this
+    | _ :: _ :: _ => have := congrArg List.length hl; simp [String.length_toList, hc] at this
+  have hne : c.toList ≠ [] := by rw [hch]; simp
+  rw [indexOf_go s c hne] at h ⊢
+  obtain ⟨j, hj, hp⟩ := go_found s.toList c.toList 0 h
+  have hj' : JSString.indexOf.go s.toList c.toList 0 = (j : Int) := by rw [hj]; simp
+  rw [hj']
+  rw [hch, List.isPrefixOf_iff_prefix] at hp
+  obtain ⟨t, ht⟩ := hp
+  apply string_eq_of_toList
+  rw [slice_toList] <;> try omega
+  simp only [Int.toNat_natCast, show ((j : Int) + 1).toNat - j = 1 by omega]
+  rw [← ht, hch]
+  simp
+
 /-- Joining fewer segments than an array holds doesn't reach one pushed after them. -/
 theorem joinSegments_push (a : Array String) (x : String) (k : Nat) (hk : k ≤ a.size) :
     Pure.joinSegments (a.push x) k = Pure.joinSegments a k := by

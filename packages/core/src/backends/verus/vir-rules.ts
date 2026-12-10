@@ -159,18 +159,20 @@ export interface VirEscapes {
   codes: number[];
 }
 
-/** The value of a hexadecimal digit, or 16 for any other character. */
+/** The value of a hexadecimal digit, in either case, or 16 for any other character. */
 //@ pure
 export function hexDigit(c: string): number {
   // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
   //@ ensures \result === hexDigit(c)
   //@ ensures 0 <= \result && \result <= 16
-  //@ ensures \result < 16 <==> (c.length === 1 && ("0123456789abcdef".indexOf(c) >= 0 || "ABCDEF".indexOf(c) >= 0))
+  //@ ensures \result < 16 <==> (c.length === 1 && ("0123456789abcdef".indexOf(c) >= 0 || "0123456789ABCDEF".indexOf(c) >= 0))
+  // A hexadecimal digit's value is its place among 0 to 9 and then a to f, or A to F.
+  //@ ensures \result < 16 ==> "0123456789abcdef".slice(\result, \result + 1) === c || "0123456789ABCDEF".slice(\result, \result + 1) === c
   if (c.length !== 1) return 16;
   const lower = "0123456789abcdef".indexOf(c);
   if (lower >= 0) return lower;
-  const upper = "ABCDEF".indexOf(c);
-  if (upper >= 0) return upper + 10;
+  const upper = "0123456789ABCDEF".indexOf(c);
+  if (upper >= 0) return upper;
   return 16;
 }
 
@@ -330,7 +332,7 @@ export function readToken(text: string, at: number, depth: number): VirStep {
   //@ ensures \result.problem === "unbalanced" ==> text.slice(at, at + 1) === ")" && depth === 0
   //@ ensures \result.problem === "string-char" ==> text.slice(at, at + 1) === "\"" && \result.bad === stringStop(text, at + 1, false) && \result.bad < text.length && !isPrintable(text.slice(\result.bad, \result.bad + 1))
   //@ ensures \result.problem === "string-end" ==> text.slice(at, at + 1) === "\"" && stringStop(text, at + 1, false) === text.length
-  //@ ensures \result.problem === "atom-char" ==> at <= \result.bad && \result.bad < text.length && !isVirBlank(text.slice(at, at + 1)) && text.slice(at, at + 1) !== "(" && text.slice(at, at + 1) !== ")" && text.slice(at, at + 1) !== "\"" && forall(p: nat, at <= p && p < \result.bad ==> !endsAtom(text.slice(p, p + 1)) && !isControl(text.slice(p, p + 1))) && ((\result.bad === at && endsAtom(text.slice(\result.bad, \result.bad + 1))) || isControl(text.slice(\result.bad, \result.bad + 1)))
+  //@ ensures \result.problem === "atom-char" ==> at <= \result.bad && \result.bad < text.length && !isVirBlank(text.slice(at, at + 1)) && text.slice(at, at + 1) !== "(" && text.slice(at, at + 1) !== ")" && text.slice(at, at + 1) !== "\"" && forall(p: nat, at <= p && p < \result.bad ==> !endsAtom(text.slice(p, p + 1)) && !isControl(text.slice(p, p + 1))) && ((\result.bad === at && endsAtom(text.slice(\result.bad, \result.bad + 1))) || (isControl(text.slice(\result.bad, \result.bad + 1)) && !endsAtom(text.slice(\result.bad, \result.bad + 1))))
   //@ ensures \result.problem === "" && \result.kind === "blank" ==> \result.end === at + 1 && \result.depth === depth
   //@ ensures \result.problem !== "" ==> \result.kind === "" && \result.end === at && \result.depth === depth
   //@ ensures \result.problem !== "string-char" && \result.problem !== "atom-char" ==> \result.bad === 0
@@ -406,7 +408,7 @@ export function readVirForm(text: string, start: number): VirFormScan {
   //@ ensures \result.problem === "unbalanced" ==> \result.kinds.length === 0 && start <= \result.at && \result.at < text.length && text.slice(\result.at, \result.at + 1) === ")" && forall(p: nat, start <= p && p < \result.at ==> isVirBlank(text.slice(p, p + 1)))
   //@ ensures \result.problem === "string-char" ==> \result.at < text.length && text.slice(\result.at, \result.at + 1) === "\"" && \result.bad === stringStop(text, \result.at + 1, false) && \result.bad < text.length && !isPrintable(text.slice(\result.bad, \result.bad + 1))
   //@ ensures \result.problem === "string-end" ==> \result.at < text.length && text.slice(\result.at, \result.at + 1) === "\"" && stringStop(text, \result.at + 1, false) === text.length
-  //@ ensures \result.problem === "atom-char" ==> \result.at <= \result.bad && \result.bad < text.length && !isVirBlank(text.slice(\result.at, \result.at + 1)) && text.slice(\result.at, \result.at + 1) !== "(" && text.slice(\result.at, \result.at + 1) !== ")" && text.slice(\result.at, \result.at + 1) !== "\"" && forall(p: nat, \result.at <= p && p < \result.bad ==> !endsAtom(text.slice(p, p + 1)) && !isControl(text.slice(p, p + 1))) && ((\result.bad === \result.at && endsAtom(text.slice(\result.bad, \result.bad + 1))) || isControl(text.slice(\result.bad, \result.bad + 1)))
+  //@ ensures \result.problem === "atom-char" ==> \result.at <= \result.bad && \result.bad < text.length && !isVirBlank(text.slice(\result.at, \result.at + 1)) && text.slice(\result.at, \result.at + 1) !== "(" && text.slice(\result.at, \result.at + 1) !== ")" && text.slice(\result.at, \result.at + 1) !== "\"" && forall(p: nat, \result.at <= p && p < \result.bad ==> !endsAtom(text.slice(p, p + 1)) && !isControl(text.slice(p, p + 1))) && ((\result.bad === \result.at && endsAtom(text.slice(\result.bad, \result.bad + 1))) || (isControl(text.slice(\result.bad, \result.bad + 1)) && !endsAtom(text.slice(\result.bad, \result.bad + 1))))
   //@ ensures \result.problem !== "" && \result.problem !== "unclosed" ==> \result.next === \result.at
   //@ ensures forall(k: nat, k < \result.kinds.length ==> \result.kinds[k] === "(" || \result.kinds[k] === ")" || \result.kinds[k] === "atom" || \result.kinds[k] === "str")
   //@ ensures forall(k: nat, k < \result.kinds.length && (\result.kinds[k] === "(" || \result.kinds[k] === ")") ==> \result.ends[k] === \result.starts[k] + 1 && text.slice(\result.starts[k], \result.ends[k]) === \result.kinds[k])
@@ -450,7 +452,7 @@ export function readVirForm(text: string, start: number): VirFormScan {
     //@ invariant problem === "unbalanced" ==> kinds.length === 0 && start <= where && where < text.length && text.slice(where, where + 1) === ")" && forall(p: nat, start <= p && p < where ==> isVirBlank(text.slice(p, p + 1)))
     //@ invariant problem === "string-char" ==> where < text.length && text.slice(where, where + 1) === "\"" && bad === stringStop(text, where + 1, false) && bad < text.length && !isPrintable(text.slice(bad, bad + 1))
     //@ invariant problem === "string-end" ==> where < text.length && text.slice(where, where + 1) === "\"" && stringStop(text, where + 1, false) === text.length
-    //@ invariant problem === "atom-char" ==> where <= bad && bad < text.length && !isVirBlank(text.slice(where, where + 1)) && text.slice(where, where + 1) !== "(" && text.slice(where, where + 1) !== ")" && text.slice(where, where + 1) !== "\"" && forall(p: nat, where <= p && p < bad ==> !endsAtom(text.slice(p, p + 1)) && !isControl(text.slice(p, p + 1))) && ((bad === where && endsAtom(text.slice(bad, bad + 1))) || isControl(text.slice(bad, bad + 1)))
+    //@ invariant problem === "atom-char" ==> where <= bad && bad < text.length && !isVirBlank(text.slice(where, where + 1)) && text.slice(where, where + 1) !== "(" && text.slice(where, where + 1) !== ")" && text.slice(where, where + 1) !== "\"" && forall(p: nat, where <= p && p < bad ==> !endsAtom(text.slice(p, p + 1)) && !isControl(text.slice(p, p + 1))) && ((bad === where && endsAtom(text.slice(bad, bad + 1))) || (isControl(text.slice(bad, bad + 1)) && !endsAtom(text.slice(bad, bad + 1))))
     //@ invariant problem !== "" ==> at === where
     //@ invariant problem === "" ==> where === 0
     //@ invariant problem !== "string-char" && problem !== "atom-char" ==> bad === 0
@@ -758,6 +760,12 @@ export function spotVerticalTab(): VirFormScan {
   return readVirForm("\u000b", 0);
 }
 
+// pdd_spot: a tab after an atom, which is a control character and a blank, ends the atom and is never refused.
+//@ ensures \result.problem === "" && \result.kinds.length === 1 && \result.next === 1
+export function spotTabAfterAtom(): VirFormScan {
+  return readVirForm("a\t", 0);
+}
+
 // pdd_spot: an atom that holds a control character is refused at that character.
 //@ ensures \result.problem === "atom-char" && \result.at === 0 && \result.bad === 1
 export function spotControlInAtom(): VirFormScan {
@@ -782,10 +790,16 @@ export function spotEscapes(): VirEscapes {
   return readVirEscapes("a\\\\b\\nc\\u{4A}d\\u{1f600}");
 }
 
-// pdd_spot: \u{…} with the code of a surrogate, which is no character, is one Verus never writes.
-//@ ensures \result.ok === false
+// pdd_spot: \u{…} with the code of a surrogate, which is no character, is one Verus never writes, and refuses the whole string, with no pieces.
+//@ ensures \result.ok === false && \result.texts.length === 0 && \result.codes.length === 0
 export function spotSurrogateEscape(): VirEscapes {
-  return readVirEscapes("\\u{d800}");
+  return readVirEscapes("a\\u{41}b\\u{d800}");
+}
+
+// pdd_spot: an uppercase hexadecimal digit has its lowercase one's value: B is 11.
+//@ ensures \result === 11
+export function spotUppercaseDigit(): number {
+  return hexDigit("B");
 }
 
 // pdd_spot: t%io is the name io in the type namespace.

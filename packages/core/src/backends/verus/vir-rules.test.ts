@@ -24,11 +24,13 @@ import {
   spotStrayCloseProblem,
   spotStrayCloseStep,
   spotSurrogateEscape,
+  spotTabAfterAtom,
   spotTopAtom,
   spotTripleColon,
   spotTypeMarkAlone,
   spotTypeName,
   spotUnclosedForm,
+  spotUppercaseDigit,
   spotUnclosedString,
   spotVerticalTab,
   spotVerticalTabProblem,
@@ -101,11 +103,13 @@ test("spotUnclosedForm", () => assert.deepEqual([spotUnclosedForm().problem, spo
 test("spotUnclosedString", () => assert.deepEqual([spotUnclosedString().problem, spotUnclosedString().at, spotUnclosedString().bad], ["string-end", 0, 0]));
 test("spotRawNewlineInString", () => assert.deepEqual([spotRawNewlineInString().problem, spotRawNewlineInString().at, spotRawNewlineInString().bad], ["string-char", 0, 2]));
 test("spotVerticalTab", () => assert.deepEqual([spotVerticalTab().problem, spotVerticalTab().at, spotVerticalTab().bad], ["atom-char", 0, 0]));
+test("spotTabAfterAtom", () => assert.deepEqual([spotTabAfterAtom().problem, spotTabAfterAtom().kinds, spotTabAfterAtom().next], ["", ["atom"], 1]));
 test("spotControlInAtom", () => assert.deepEqual([spotControlInAtom().problem, spotControlInAtom().at, spotControlInAtom().bad], ["atom-char", 0, 1]));
 test("spotEscapedQuote", () => assert.deepEqual([spotEscapedQuote().close, spotEscapedQuote().closed], [6, true]));
 test("spotNoBackslash", () => assert.deepEqual(spotNoBackslash(), { ok: true, texts: ["a b"], codes: [] }));
 test("spotEscapes", () => assert.deepEqual(spotEscapes(), { ok: true, texts: ["a\\b\nc", "d", ""], codes: [74, 128512] }));
-test("spotSurrogateEscape", () => assert.equal(spotSurrogateEscape().ok, false));
+test("spotSurrogateEscape", () => assert.deepEqual(spotSurrogateEscape(), { ok: false, texts: [], codes: [] }));
+test("spotUppercaseDigit", () => assert.equal(spotUppercaseDigit(), 11));
 test("spotTypeName", () => assert.deepEqual(spotTypeName(), { kind: "name", type: true, digits: "", name: "io", foreign: false }));
 test("spotTypeMarkAlone", () => assert.deepEqual(spotTypeMarkAlone(), { kind: "bad", type: false, digits: "", name: "t%", foreign: false }));
 test("spotDisambiguated", () => assert.deepEqual(spotDisambiguated(), { kind: "name", type: false, digits: "10", name: "helper", foreign: false }));
