@@ -23,7 +23,7 @@ import { verusSupports } from "../src/backends/verus/support.ts";
 import { fakeVerus } from "./support/fake-verus.ts";
 import { shArgv } from "./support/stand-in.ts";
 import { describeResults, jsonObjects } from "../src/backends/verus/tools.ts";
-import { accountRunner, accountTarget, accountTargetProblem, buildConfigProblems, buildEnvironment, configEntries, cutShort, judgeRefute, logDrift, missingVerus, spawnCommand, trustAccount, verusBundleName, type RunCommand } from "../src/backends/verus/account.ts";
+import { accountRunner, accountTarget, accountTargetProblem, buildConfigProblems, buildEnvironment, configEntries, cutShort, judgeRefute, logDrift, missingVerus, refuteTargets, spawnCommand, trustAccount, verusBundleName, type RunCommand } from "../src/backends/verus/account.ts";
 import { readVerusRun } from "../src/readers/verus-run.ts";
 import { compareTrust, describeTrustItems, trustItems, trustMatches, type TrustItem } from "../src/backends/verus/trust.ts";
 import { asciiStandIns, fromStandIns, toStandIns } from "../src/backends/verus/ascii.ts";
@@ -106,6 +106,24 @@ test("Verus's check exits 125 when cargo or rustc refuses the crate and no verif
     }
 });
 
+// Verus's results name a crate, never a target: a run that also builds another target whose crate has the same name
+// (the library, for a binary or an integration test; each binary, for an integration test) can't tell whose they are.
+test("a refuted test's run in a target whose crate's name another target the run builds shares judges nothing", () => {
+    const targets = refuteTargets({ name: "counter", targets: [
+        { kind: ["bin"], name: "counter" }, { kind: ["lib"], name: "counter" }, { kind: ["bin"], name: "tool" },
+        { kind: ["test"], name: "spots" }, { kind: ["test"], name: "tool" },
+    ] });
+    assert.deepEqual(targets.map(({ flags, shared }) => [flags.join(" "), shared]), [
+        ["--lib --profile test", false], ["--bin counter --profile test", true], ["--bin tool --profile test", false],
+        ["--test spots", false], ["--test tool", true],
+    ]);
+    const at = { packageId: packageId("counter"), target: { name: "counter", kind: ["bin"] }, crate: "counter", workspace: "/x", shared: true };
+    const items = [{ name: "rejects", fn: "earlier", start: { line: 1, column: 1 }, end: { line: 5, column: 1 }, file: "/x/src/main.rs" }];
+    const read = readVerusRun(verusRunOutput({ crate: "counter", target: { name: "counter", kind: ["bin"] }, errors: [{ file: "src/main.rs", line: 3 }] }));
+    assert.equal(judgeRefute({ read, truncated: false, exitCode: 1, functions: undefined }, { ...at, shared: false }, items).verdict, "rejected");
+    assert.match(judgeRefute({ read, truncated: false, exitCode: 1, functions: undefined }, at, items).why, /also builds another target of the package whose crate is counter/);
+});
+
 // The runner keeps only so much of a run's output; what it cut short may have held anything, so it is no evidence.
 test("a refuted test's run whose output the runner cut short judges nothing, whatever the part kept holds", () => {
     const at = { packageId: packageId("counter"), target: { name: "counter", kind: ["lib"] }, crate: "counter", workspace: "/x" };
@@ -138,14 +156,19 @@ test("Verus's check step runs each refuted test alone in each test target, and c
             'printf \'%s\\n\' "$*" >> "$CASE/calls"',
             `if [ "$1" = metadata ]; then printf '%s\\n' ${shellQuote(JSON.stringify({ packages: [{ id: packageId("counter"), name: "counter", manifest_path: join(dir, "Cargo.toml"), targets: [{ kind: ["lib"], name: "counter" }, { kind: ["test"], name: "spots" }] }], workspace_root: dir }))}; exit 0; fi`,
             'n=""; t=lib; logs=""; last=""; for a; do case "$a" in pdd_refute=*) n="${a#pdd_refute=\\"}"; n="${n%\\"}";; --test) t=test;; esac; [ "$last" = --log-dir ] && logs="$a"; last="$a"; done',
+            // As the pinned Verus does when its VIR printer meets a name it can't print: it stops before it verifies
+            // anything, with the results it printed by then.
+            'if [ -n "$logs" ] && [ -f "$CASE/$n.$t.panic" ]; then cat "$CASE/$n.$t.panic"; echo "invalid atom" >&2; exit 101; fi',
             'if [ -n "$logs" ]; then cp "$CASE/$n.$t.vir" "$logs/crate.vir" 2>/dev/null || cp "$CASE/$n.vir" "$logs/crate.vir" 2>/dev/null; fi',
             'cat "$CASE/$n.$t.out" 2>/dev/null || cat "$CASE/$n.out" 2>/dev/null; exit "$(cat "$CASE/$n.$t.exit" 2>/dev/null || cat "$CASE/$n.exit" 2>/dev/null || echo 0)"',
             "",
         ].join("\n"), { mode: 0o755 });
-        const answer = async (name: string, out: string, exit: number | "signal", target = "", vir?: string) => {
+        const answer = async (name: string, out: string, exit: number | "signal", target = "", vir?: string | { panics: string }) => {
             await writeFile(join(dir, "case", `${name}${target}.out`), out);
             await writeFile(join(dir, "case", `${name}${target}.exit`), exit === "signal" ? "137\n" : `${exit}\n`);
-            await (vir === undefined ? rm(join(dir, "case", `${name}${target}.vir`), { force: true }) : writeFile(join(dir, "case", `${name}${target}.vir`), vir));
+            await (typeof vir === "string" ? writeFile(join(dir, "case", `${name}${target}.vir`), vir) : rm(join(dir, "case", `${name}${target}.vir`), { force: true }));
+            const panic = join(dir, "case", `${name}${target === "" ? ".lib" : target}.panic`);
+            await (typeof vir === "object" ? writeFile(panic, vir.panics) : rm(panic, { force: true }));
         };
         const step = verus.commands.checkStep!(rustUnit({ source: "src/lib.rs::earlier", files: ["src/lib.rs"] }), dir)!;
         const check = async () => {
@@ -214,7 +237,7 @@ test("Verus's check step runs each refuted test alone in each test target, and c
         assert.equal((await check()).exitCode, 1, "the test target declares it, and Verus verifies it there");
         // A clean run is the test verified only by the test's own function, declared inside it: a function of its name
         // elsewhere in the target is no evidence, and neither is a run whose VIR log was cut short, or results that don't list it.
-        const elsewhere = async (out: string, vir: string | undefined, why: RegExp) => {
+        const elsewhere = async (out: string, vir: string | { panics: string } | undefined, why: RegExp) => {
             await answer("in_spots", out, 0, ".test", vir);
             const ran = await check();
             assert.equal(ran.exitCode, 125, ran.output);
@@ -224,7 +247,24 @@ test("Verus's check step runs each refuted test alone in each test target, and c
         await elsewhere(spots({ functions: ["spots::vérifier"] }), own.slice(0, 40), /--test spots: Verus wrote no VIR log that can be read/);
         await elsewhere(spots({ functions: ["spots::other"] }), own, /--test spots: Verus's results for spots don't list spots::vérifier/);
         await elsewhere(spots({}), verusLog([]), /--test spots: Verus's VIR log for spots declares no function of the test/);
+        // When the pinned Verus stops with no results because it can't write the VIR log, the run goes once more without
+        // it: an error inside the test still rejects it, and a clean run can't be told to be the test's.
+        // What the pinned Verus prints before it stops: results for the crate with nothing verified and no error counted.
+        const stopped = { panics: spots({ verified: 0, functions: ["spots::vérifier"] }) };
+        await answer("in_spots", spots({ errors: [{ file: "tests/spots.rs", line: 4, column: 5, endColumn: 18 }] }), 1, ".test", stopped);
+        const rerun = await check();
+        assert.equal(rerun.exitCode, 0, rerun.output);
+        assert.deepEqual(rerun.calls.filter(line => line.startsWith("--test spots pdd_refute=\"in_spots\"")), ["--test spots pdd_refute=\"in_spots\"", "--test spots pdd_refute=\"in_spots\" --output-json"], "with the log, then once more without it");
+        await elsewhere(spots({ functions: ["spots::vérifier"] }), stopped, /--test spots: the pinned Verus stops with no results when asked for a VIR log of this run \(its log can't print some names, such as a non-ASCII identifier\)/);
         await rm(join(dir, "tests"), { recursive: true });
+        // A name on two refuted tests enables both at once, so Verus's error can't be told to be either's: refused, and
+        // never run.
+        await writeFile(join(dir, "src", "again.rs"), "#[cfg(pdd_refute = \"rejects\")]\n#[test]\nfn again() {}\n");
+        const twice = await check();
+        assert.equal(twice.exitCode, 125, twice.output);
+        assert.match(twice.output, /^REFUTE NAME "rejects" names 2 refuted tests \(src\/(?:again|lib)\.rs line 1, src\/(?:again|lib)\.rs line 6\): give each its own name/m);
+        assert.ok(!twice.calls.some(line => line.includes("\"rejects\"")), twice.calls.join("\n"));
+        await rm(join(dir, "src", "again.rs"));
         await rm(join(dir, "case", "verifies.test.out"));
         await rm(join(dir, "case", "verifies.test.exit"));
         // rustc reads a raw string and a comment between = and the string, and a raw identifier's cfg, so the step does too.

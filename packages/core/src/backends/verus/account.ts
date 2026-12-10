@@ -1726,15 +1726,16 @@ export type RefuteFunction = { name: string; file: string; line: number; column:
 /**
  * One run of a refuted test in one test target: its standard output read whole (readVerusRun) and whether the runner
  * kept all of it, its exit status, and the functions Verus's VIR log of the run declares, or undefined when the run
- * wrote no log that can be read.
+ * wrote no log that can be read; `logRefused` when the run is the one without a VIR log, after the pinned Verus wrote
+ * neither results nor a log with it.
  */
-export type RefuteRun = { read: VerusRun; truncated: boolean; exitCode: number | null; functions: readonly RefuteFunction[] | undefined };
+export type RefuteRun = { read: VerusRun; truncated: boolean; exitCode: number | null; functions: readonly RefuteFunction[] | undefined; logRefused?: boolean };
 
 /**
  * The test target a run is of: the package's id as cargo metadata gives it (undefined when it gives none), the cargo
  * target, the target's crate, and the workspace root cargo metadata names, which cargo's and rustc's file names are from.
  */
-export type RefuteTarget = { packageId: string | undefined; target: { name: string; kind: string[] }; crate: string; workspace: string };
+export type RefuteTarget = { packageId: string | undefined; target: { name: string; kind: string[] }; crate: string; workspace: string; shared?: boolean };
 
 /** Whether two Rust identifiers are one, as rustc reads them: in Unicode's NFC form. */
 const sameIdentifier = (a: string, b: string) => a.normalize("NFC") === b.normalize("NFC");
@@ -1761,13 +1762,18 @@ export function judgeRefute(run: RefuteRun, at: RefuteTarget, items: readonly Re
   if (run.truncated) return { verdict: "unattributed", why: "its output was more than the runner keeps, so it can't be read whole" };
   if (read.unread.length) return { verdict: "unattributed", why: `its output can't be read: ${read.unread.slice(0, 2).join("; ")}` };
   const { crate } = at;
+  if (at.shared) return { verdict: "unattributed", why: `the run also builds another target of the package whose crate is ${crate}, and Verus's results name a crate, so this target's can't be told apart` };
   const documents = read.records.documents.filter(document => document.functions.some(name => name.startsWith(`${crate}::`)));
   if (documents.length !== 1) return { verdict: "unattributed", why: documents.length ? `Verus wrote ${documents.length} results for ${crate}` : `Verus wrote no results for ${crate}` };
   const document = documents[0]!;
   if (document.virError) return { verdict: "unattributed", why: "Verus stopped at a VIR error" };
   if (exitCode === 0 && document.errors !== 0) return { verdict: "unattributed", why: `the run exits 0 with ${document.errors} error(s)` };
   if (exitCode === 0) {
-    if (run.functions === undefined) return { verdict: "unattributed", why: "Verus wrote no VIR log that can be read, so which of its functions is the test can't be told" };
+    if (run.functions === undefined) {
+      return { verdict: "unattributed", why: run.logRefused
+        ? "the pinned Verus stops with no results when asked for a VIR log of this run (its log can't print some names, such as a non-ASCII identifier), so which of its functions is the test can't be told"
+        : "Verus wrote no VIR log that can be read, so which of its functions is the test can't be told" };
+    }
     const declared = run.functions.filter(fn => fn.name.startsWith(`${crate}::`) && items.some(item => sameIdentifier(fn.name.split("::").at(-1)!, item.fn)
       && resolve(at.workspace, fn.file) === item.file && atOrBefore(item.start, fn) && atOrBefore(fn, item.end)));
     if (!declared.length) return { verdict: "absent", why: `Verus's VIR log for ${crate} declares no function of the test, so this target doesn't compile it` };
@@ -1783,15 +1789,23 @@ export function judgeRefute(run: RefuteRun, at: RefuteTarget, items: readonly Re
   return inside ? { verdict: "rejected", why: "Verus rejects it, as it must" } : { verdict: "unattributed", why: `${document.errors} verification error(s), none of them inside the refuted test` };
 }
 
-/** The test targets of a package whose refuted tests Verus runs, one at a time: its library's and each binary's unit tests, and each integration test. */
-export function refuteTargets(entry: CargoPackage): { target: { name: string; kind: string[] }; crate: string; flags: string[] }[] {
+/**
+ * The test targets of a package whose refuted tests Verus runs, one at a time: its library's and each binary's unit
+ * tests, and each integration test. `shared` is whether the run builds another target of the package whose crate has the
+ * same name: a binary's or an integration test's run also builds the library, and an integration test's builds each
+ * binary, and Verus's results name a crate, never a target, so those of two crates of one name can't be told apart.
+ */
+export function refuteTargets(entry: CargoPackage): { target: { name: string; kind: string[] }; crate: string; flags: string[]; shared: boolean }[] {
   const isLib = (target: { kind: string[] }) => target.kind.some(kind => kind !== "bin" && builtKinds.includes(kind));
-  return [...entry.targets ?? []]
+  const all = entry.targets ?? [];
+  const sharedWith = (target: { kind: string[]; name: string }, kinds: (other: { kind: string[] }) => boolean) =>
+    all.some(other => other !== target && kinds(other) && crateNameOf(other.name) === crateNameOf(target.name));
+  return [...all]
     .sort((a, b) => Number(isLib(b)) - Number(isLib(a)))
     .flatMap(target =>
-      isLib(target) ? [{ target, crate: crateNameOf(target.name), flags: ["--lib", "--profile", "test"] }]
-        : target.kind.includes("bin") ? [{ target, crate: crateNameOf(target.name), flags: ["--bin", target.name, "--profile", "test"] }]
-        : target.kind.includes("test") ? [{ target, crate: crateNameOf(target.name), flags: ["--test", target.name] }] : []);
+      isLib(target) ? [{ target, crate: crateNameOf(target.name), flags: ["--lib", "--profile", "test"], shared: false }]
+        : target.kind.includes("bin") ? [{ target, crate: crateNameOf(target.name), flags: ["--bin", target.name, "--profile", "test"], shared: sharedWith(target, isLib) }]
+        : target.kind.includes("test") ? [{ target, crate: crateNameOf(target.name), flags: ["--test", target.name], shared: sharedWith(target, other => isLib(other) || other.kind.includes("bin")) }] : []);
 }
 
 /**
@@ -1819,23 +1833,41 @@ export async function refuteRuns(crate: string, entry: CargoPackage, items: read
       if (verdictOrder.indexOf("unattributed") > verdictOrder.indexOf(outcome)) outcome = "unattributed";
       continue;
     }
+    // Under --cfg pdd_refute="<name>" every item so gated changes: a name on two tests can't tell whose error it is.
+    const named = items.filter(item => item.name === name);
+    if (named.length > 1) {
+      problems.push(`REFUTE NAME "${name}" names ${named.length} refuted tests (${named.map(item => `${relative(crate, item.file)} line ${item.start.line}`).join(", ")}): give each its own name, so Verus's error can be told to be one test's`);
+      if (verdictOrder.indexOf("unattributed") > verdictOrder.indexOf(outcome)) outcome = "unattributed";
+      continue;
+    }
     const reported: string[] = [];
     let found: RefuteVerdict["verdict"] | undefined;
-    for (const { target, crate: crateName, flags } of targets) {
+    for (const { target, crate: crateName, flags, shared } of targets) {
       const dir = targetDir === undefined ? [] : ["--target-dir", targetDir];
-      if (targetDir !== undefined) await run(["cargo", "clean", "-p", entry.name, ...dir], { cwd: crate });
-      // In the C locale, as the reader reads what the tools print, with a VIR log of its own, which tells which function is the test.
-      const logs = await mkdtemp(join(tmpdir(), "pdd-kit-verus-refute-"));
-      let verdict: RefuteVerdict;
-      try {
-        const result = await run(["cargo", "verus", "verify", ...dir, "--fwd-verus-args-to", "roots", "-p", entry.name, ...flags, "--message-format=json", "--", "--cfg", `pdd_refute="${name}"`, "--output-json", "--log", "vir", "--log-dir", logs], { cwd: crate, env: { LC_ALL: "C" } });
-        const functions = await readFile(join(logs, "crate.vir"), "utf8")
-          .then(text => readVirLog(text).functions.map(fn => ({ name: friendlyName(fn.path), file: fn.span.file, line: fn.span.line, column: fn.span.column ?? 1 })))
-          .catch(() => undefined);
-        verdict = judgeRefute({ read: readVerusRun(result.stdout), truncated: result.stdout_truncated === true, exitCode: result.exit_code, functions }, { packageId: entry.id, target, crate: crateName, workspace }, items.filter(item => item.name === name));
-      } finally {
-        await rm(logs, { recursive: true, force: true });
-      }
+      // In the C locale, as the reader reads what the tools print.
+      const verify = async (verusArgs: readonly string[], functions?: () => Promise<RefuteFunction[] | undefined>): Promise<RefuteRun> => {
+        if (targetDir !== undefined) await run(["cargo", "clean", "-p", entry.name, ...dir], { cwd: crate });
+        const result = await run(["cargo", "verus", "verify", ...dir, "--fwd-verus-args-to", "roots", "-p", entry.name, ...flags, "--message-format=json", "--", "--cfg", `pdd_refute="${name}"`, "--output-json", ...verusArgs], { cwd: crate, env: { LC_ALL: "C" } });
+        return { read: readVerusRun(result.stdout), truncated: result.stdout_truncated === true, exitCode: result.exit_code, functions: await functions?.() };
+      };
+      /** The run with a VIR log of its own, which tells which function is the test. */
+      const logged = async (): Promise<RefuteRun> => {
+        const logs = await mkdtemp(join(tmpdir(), "pdd-kit-verus-refute-"));
+        try {
+          return await verify(["--log", "vir", "--log-dir", logs], () => readFile(join(logs, "crate.vir"), "utf8")
+            .then(text => readVirLog(text).functions.map(fn => ({ name: friendlyName(fn.path), file: fn.span.file, line: fn.span.line, column: fn.span.column ?? 1 })))
+            .catch(() => undefined));
+        } finally {
+          await rm(logs, { recursive: true, force: true });
+        }
+      };
+      let ran = await logged();
+      // The pinned Verus's VIR printer stops on a name it can't print (a non-ASCII identifier) before it verifies
+      // anything: the run fails with no log and no verification error counted. It runs once more without the log: its
+      // error spans still tell a rejection, and a clean run is then one no function can be told to be the test of.
+      const counted = ran.read.records.documents.some(document => document.errors > 0 && document.functions.some(fn => fn.startsWith(`${crateName}::`)));
+      if (ran.functions === undefined && !counted && !ran.truncated && ran.exitCode !== null && ran.exitCode > 0 && ran.exitCode < 126) ran = { ...await verify([]), logRefused: true };
+      const verdict = judgeRefute(ran, { packageId: entry.id, target, crate: crateName, workspace, shared }, named);
       if (verdict.verdict === "rejected") {
         found = "rejected";
         break;

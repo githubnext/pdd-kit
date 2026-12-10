@@ -1597,6 +1597,30 @@ test("real Verus: a proof-oriented test is a #[test] in the crate's own tests th
     assert.match(accepted.lines.join("\n"), /^NOT REFUTED inc_three_is_five: with --cfg pdd_refute="inc_three_is_five" Verus rejects it inside the test in no test target \(--lib --profile test: Verus verifies it\)/m);
 });
 
+// The pinned Verus's VIR printer stops on a name it can't print, a non-ASCII identifier among them, with no results. A
+// refuted test whose function is named so runs once more without the log: Verus's error inside it still rejects it, and a
+// clean run can't be told to be the test's, so it is NOT REFUTED rather than counted verified.
+test("real Verus: a refuted test whose function has a non-ASCII name is refuted when Verus rejects it, and NOT REFUTED, unjudged, when the contract allows its answer", { skip: realVerus, timeout: 1_800_000 }, async t => {
+    await ownTargetDir(t, "verus-unicode-refute");
+    const saved = process.env.PATH;
+    process.env.PATH = `${join(process.env.PDD_VERUS_BIN!, "..")}${delimiter}${saved}`;
+    t.after(() => { process.env.PATH = saved; });
+    const dir = await realProbe(t, "base_probe");
+    await writeFile(join(dir, "src", "lib.rs"), [
+        "use vstd::prelude::*;", "", "verus! {", "", "/// Adds one when there is room.", "pub fn inc(x: u64) -> (r: u64)", "    requires x < 1000,", "    ensures r == x + 1,", "{", "    x + 1", "}", "", "} // verus!", "",
+        "#[cfg(test)]", "mod spots {", "    use super::*;", "    use vstd::prelude::*;", "    use vstd::pervasive::runtime_assert;", "", "    verus! {", "",
+        "    /// pdd_spot: three goes to four.", "    #[test]", "    fn spot_inc_three() {", "        let r = inc(3);", "        runtime_assert(r == 4);", "    }", "",
+        "    /// pdd_refute: the contract doesn't allow five.", "    #[cfg(pdd_refute = \"inc_three_is_five\")]", "    #[test]", "    fn réfute_inc_three_is_five() {", "        let r = inc(3);", "        runtime_assert(r == 5);", "    }", "", "    } // verus!", "}", "",
+    ].join("\n"));
+    const account = await trustAccount(dir, undefined, spawnCommand, verusRelease);
+    assert.equal(account.lines.at(-1), trustJustified, account.lines.join("\n"));
+    assert.match(account.lines.join("\n"), /^refuted {4}inc_three_is_five {2}\(Verus rejects it, as it must\)/m);
+
+    await writeFile(join(dir, "src", "lib.rs"), (await readFile(join(dir, "src", "lib.rs"), "utf8")).replace("runtime_assert(r == 5)", "runtime_assert(r == 4)"));
+    const accepted = await trustAccount(dir, undefined, spawnCommand, verusRelease);
+    assert.match(accepted.lines.join("\n"), /^NOT REFUTED inc_three_is_five: with --cfg pdd_refute="inc_three_is_five" Verus rejects it inside the test in no test target \(--lib --profile test: the pinned Verus stops with no results when asked for a VIR log of this run/m);
+});
+
 /** A crate of everyday `verus!` code: spec and proof functions, public and private, an impl of specs and one that mixes them with code that runs, a trait with spec methods and its impl, a spec const, a nested module, and derives. */
 const everydayVerus = "use vstd::prelude::*;\n\nverus! {\n\npub struct MyState { pub x: u64 }\n\nimpl MyState {\n    pub open spec fn inv(&self) -> bool { self.x < 100 }\n    pub proof fn lemma_inv(&self) requires self.inv() ensures self.x < 1000 {}\n}\n\npub struct Shell { pub v: u64 }\n\nimpl Shell {\n    pub open spec fn val(&self) -> int { self.v as int }\n    pub fn get(&self) -> (r: u64) ensures r == self.val() { self.v }\n}\n\npub proof fn my_lemma(x: int) requires x > 0 ensures x * x > 0 { assert(x * x > 0) by (nonlinear_arith) requires x > 0; }\n\npub fn double(x: u64) -> (r: u64) requires x < 1000 ensures r == 2 * x { x + x }\n\n} // verus!\n\nverus! {\n\nproof fn private_lemma(x: nat) ensures x + 0 == x {}\n\nspec fn private_spec(x: nat) -> nat { x + 1 }\n\nspec const LIMIT: nat = 100;\n\npub trait Counter {\n    spec fn count(&self) -> nat;\n    fn get(&self) -> (r: u64) ensures r as nat == self.count();\n    proof fn lemma_count(&self) ensures self.count() >= 0 {}\n}\n\npub struct C { pub n: u64 }\n\nimpl Counter for C {\n    open spec fn count(&self) -> nat { self.n as nat }\n    fn get(&self) -> (r: u64) { self.n }\n    proof fn lemma_count(&self) {}\n}\n\nimpl C {\n    spec fn hidden(&self) -> nat { self.n as nat }\n    proof fn hidden_lemma(&self) {}\n    fn private_exec(&self) -> u64 { self.n }\n    pub fn uses_private(&self) -> u64 { self.private_exec() }\n}\n\npub mod inner {\n    use vstd::prelude::*;\n    verus! {\n    proof fn nested_lemma() {}\n    pub fn f() -> u64 { 1 }\n    }\n}\n\n#[derive(Clone, Copy, PartialEq, Eq)]\npub enum Kind { A, B }\n\npub fn is_a(k: Kind) -> bool { match k { Kind::A => true, Kind::B => false } }\n\n} // verus!\n";
 
