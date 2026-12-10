@@ -1,24 +1,27 @@
 /**
  * The decisions pdd-kit's own installs make, kept apart from the files they write and the programs they run so that
- * they are proved with LemmaScript: whether a tool's name and version each name one folder, so that the tool goes into
- * `<tools home>/<tool>/<version>`, whether a Linux's glibc is at least the floor of each build an install unpacks, and
- * what a stop for a failed install says to do. The pure functions below are the specification; `glibcAtLeast` and
- * `glibcAllows` run as loops over them.
+ * they are proved with LemmaScript: whether a tool's name and version are each lexically one path component, so that
+ * joining them to the tools home names `<tools home>/<tool>/<version>`, whether a Linux's glibc is at least the floor
+ * of each build an install unpacks, and what a stop for a failed install says to do. The pure recursive functions below
+ * are the specification; `glibcAtLeast` and `glibcAllows`, and the field readers they call, run as loops over them, so
+ * no version, however long, deepens the stack.
  *
  * A glibc version is a string of dot-separated fields, each read as a number, a missing field as 0, as
  * `version.split(".").map(Number)` read them. The domain is the versions a pin or this machine gives: fields of ASCII
  * digits, each under 2^53 so that Node's number holds it exactly. There, the rules read each field as that number does.
- * A field holding anything else is unreadable, and a version with one is never at least another, nor another at least
- * it: an install that can't read its glibc stops. `test/install-rules-domain.test.ts` checks the rules against the
- * expressions install.ts used before, in the domain and out of it.
+ * A field holding anything else is unreadable, and a comparison that reaches it, before an earlier field decided it,
+ * fails there: 3.x is at least 2.0, but not at least 3.0, and an install whose glibc the comparison can't read stops.
+ * `test/install-rules-domain.test.ts` checks the rules against the expressions install.ts used before, in the domain
+ * and out of it.
  */
 
 /**
- * Whether `name`, a tool's name or version, names exactly one folder inside another, so that joining it to a folder
- * goes one level down: not empty, `.` or `..`, and without `/` or `\`.
+ * Whether `name`, a tool's name or version, is lexically one path component: not empty, `.` or `..`, and without `/`
+ * or `\`, so that joining it to a folder adds exactly that one component. It reads the name as text only: whether a
+ * platform accepts it as a file name, and where the folder it names is on disk, are the filesystem's.
  */
 export function isOneFolder(name: string): boolean {
-  // The folder rule takes a tool's name or version only when it names exactly one folder: not empty, . or .., and without / or \, so a tool goes into <tools home>/<tool>/<version>
+  // The folder rule takes a tool's name or version only when it is lexically one path component: not empty, . or .., and without / or \, so joining them to the tools home names <tools home>/<tool>/<version>
   //@ ensures \result <==> (name !== "" && name !== "." && name !== ".." && name.indexOf("/") < 0 && name.indexOf("\\") < 0)
   return name !== "" && name !== "." && name !== ".." && name.indexOf("/") < 0 && name.indexOf("\\") < 0;
 }
@@ -26,6 +29,8 @@ export function isOneFolder(name: string): boolean {
 /** The value of `c`, one character, when it is an ASCII digit; -1 when it is anything else. */
 //@ pure
 export function digitValue(c: string): number {
+  // Note: a call is the function itself, which readField's loop relies on.
+  //@ ensures \result === digitValue(c)
   if (c === "0") return 0;
   if (c === "1") return 1;
   if (c === "2") return 2;
@@ -77,9 +82,7 @@ export function fieldStart(s: string, k: number): number {
 /** Field `k` of `s` as a number: 0 when `s` has no field `k`, and -1 when the field holds anything but digits. */
 //@ pure
 export function fieldAt(s: string, k: number): number {
-  // Note: a call is the function itself, which glibcAtLeast's loop relies on.
   //@ type k nat
-  //@ ensures \result === fieldAt(s, k)
   const start = fieldStart(s, k);
   if (start > s.length) return 0;
   return fieldFrom(s, start, 0);
@@ -102,21 +105,67 @@ export function atLeastFrom(have: string, need: string, k: number): boolean {
   return atLeastFrom(have, need, k + 1);
 }
 
+/** The field of `s` that starts at `start` as a number, as fieldAt reads it, read in one pass: 0 past `s`'s end. */
+export function readField(s: string, start: number): number {
+  // Note: the reader glibcAtLeast's loop reads each field with, field k when start is fieldStart(s, k).
+  //@ type start nat
+  //@ type i nat
+  //@ ensures \result === (start > s.length ? 0 : fieldFrom(s, start, 0))
+  if (start > s.length) return 0;
+  let i = start;
+  let acc = 0;
+  let readable = true;
+  while (readable && i < s.length && s.slice(i, i + 1) !== ".") {
+    //@ invariant start <= i && i <= s.length
+    //@ invariant readable ==> fieldFrom(s, i, acc) === fieldFrom(s, start, 0)
+    //@ invariant !readable ==> fieldFrom(s, start, 0) === -1
+    //@ decreases s.length - i
+    const d = digitValue(s.slice(i, i + 1));
+    if (d < 0) readable = false;
+    else acc = acc * 10 + d;
+    i = i + 1;
+  }
+  return readable ? acc : -1;
+}
+
+/** Where the field after the one of `s` starting at `start` starts, as fieldStart counts them, found in one pass. */
+export function nextStart(s: string, start: number): number {
+  // Note: the step glibcAtLeast's loop takes from field k to field k + 1.
+  //@ type start nat
+  //@ type i nat
+  //@ type \result nat
+  //@ ensures \result === (start > s.length ? start : fieldEnd(s, start) + 1)
+  if (start > s.length) return start;
+  let i = start;
+  while (i < s.length && s.slice(i, i + 1) !== ".") {
+    //@ invariant start <= i && i <= s.length
+    //@ invariant fieldEnd(s, i) === fieldEnd(s, start)
+    //@ decreases s.length - i
+    i = i + 1;
+  }
+  return i + 1;
+}
+
 /** Whether glibc `version` is at least `floor`, each compared a number at a time. */
 export function glibcAtLeast(version: string, floor: string): boolean {
-  // The glibc rule takes a version as at least a floor when the first dot-separated number that differs, a missing one 0, is larger, or none differs, and never with a field it can't read
+  // The glibc rule takes a version as at least a floor when the first dot-separated number that differs, a missing one 0, is larger, or none differs, and fails at a field it can't read that it reaches first
   //@ type k nat
+  //@ type h nat
+  //@ type n nat
   //@ ensures \result === atLeastFrom(version, floor, 0)
   let k = 0;
+  let h = 0;
+  let n = 0;
   let open = true;
   let atLeast = true;
   while (open && k <= version.length + floor.length) {
     //@ invariant k <= version.length + floor.length + 1
+    //@ invariant h === fieldStart(version, k) && n === fieldStart(floor, k)
     //@ invariant open ==> (atLeast && atLeastFrom(version, floor, k) === atLeastFrom(version, floor, 0))
     //@ invariant !open ==> atLeast === atLeastFrom(version, floor, 0)
     //@ decreases version.length + floor.length + 1 - k
-    const have = fieldAt(version, k);
-    const need = fieldAt(floor, k);
+    const have = readField(version, h);
+    const need = readField(floor, n);
     if (have < 0 || need < 0) {
       atLeast = false;
       open = false;
@@ -124,6 +173,8 @@ export function glibcAtLeast(version: string, floor: string): boolean {
       atLeast = have > need;
       open = false;
     }
+    h = nextStart(version, h);
+    n = nextStart(floor, n);
     k = k + 1;
   }
   return atLeast;
@@ -170,27 +221,21 @@ export function installRemedy(tool: string, version: string, hosts: string[], ha
 // have to be carried into another module. Each holds the rules' answers in a `let`, which lsc translates as a step of a
 // method, so its proof sees each rule only through the rule's contract, never its body.
 
-// pdd_spot: a pin's tool name and versions each name one folder, dots inside a name included.
-//@ ensures \result.length === 5
+// pdd_spot: a pin's names are each one path component, dots inside a name included; an empty name, . and .., and a name with / or \ aren't.
+//@ ensures \result.length === 11
 //@ ensures \result[0] === true
-//@ ensures \result[1] === true
-//@ ensures \result[2] === true
-//@ ensures \result[3] === true
-//@ ensures \result[4] === true
-export function spotOneFolder(): boolean[] {
-  let answers = [isOneFolder("verus"), isOneFolder("0.2026.11.29.f823b28"), isOneFolder("1.100.0"), isOneFolder("..."), isOneFolder(".hidden")];
-  return answers;
-}
-
-// pdd_spot: an empty name, . and .., and a name with / or \ don't name one folder.
-//@ ensures \result.length === 5
-//@ ensures \result[0] === false
 //@ ensures \result[1] === false
-//@ ensures \result[2] === false
+//@ ensures \result[2] === true
 //@ ensures \result[3] === false
-//@ ensures \result[4] === false
-export function spotNotOneFolder(): boolean[] {
-  let answers = [isOneFolder(""), isOneFolder("."), isOneFolder(".."), isOneFolder("a/b"), isOneFolder("a\\b")];
+//@ ensures \result[4] === true
+//@ ensures \result[5] === false
+//@ ensures \result[6] === true
+//@ ensures \result[7] === false
+//@ ensures \result[8] === true
+//@ ensures \result[9] === false
+//@ ensures \result[10] === true
+export function spotFolders(): boolean[] {
+  let answers = [isOneFolder("verus"), isOneFolder(""), isOneFolder("0.2026.11.29.f823b28"), isOneFolder("."), isOneFolder("..."), isOneFolder(".."), isOneFolder(".hidden"), isOneFolder("a/b"), isOneFolder("1.100.0"), isOneFolder("a\\b"), isOneFolder("lean4")];
   return answers;
 }
 
@@ -204,36 +249,41 @@ export function spotNewerAndOlder(): boolean[] {
   return answers;
 }
 
-// pdd_spot: fields compare as numbers, not as text: 2.4 is older than 2.38, and 2.038 is 2.38.
-//@ ensures \result.length === 3
-//@ ensures \result[0] === false
-//@ ensures \result[1] === true
+// pdd_spot: fields compare as numbers, not as text: 2.4 is older than 2.38, 2.038 is 2.38, 2.19 is older than 2.20, and 10 is newer than 9.
+//@ ensures \result.length === 5
+//@ ensures \result[0] === true
+//@ ensures \result[1] === false
 //@ ensures \result[2] === true
+//@ ensures \result[3] === false
+//@ ensures \result[4] === true
 export function spotNumbersNotText(): boolean[] {
-  let answers = [glibcAtLeast("2.4", "2.38"), glibcAtLeast("2.38", "2.4"), glibcAtLeast("2.038", "2.38")];
+  let answers = [glibcAtLeast("2.38", "2.4"), glibcAtLeast("2.4", "2.38"), glibcAtLeast("2.038", "2.38"), glibcAtLeast("2.19", "2.20"), glibcAtLeast("10", "9")];
   return answers;
 }
 
 // pdd_spot: a missing field is 0, so 2 and 2.0 are each at least the other, a third field counts, and an empty version is 0.
 //@ ensures \result.length === 5
 //@ ensures \result[0] === true
-//@ ensures \result[1] === true
-//@ ensures \result[2] === false
-//@ ensures \result[3] === true
-//@ ensures \result[4] === false
+//@ ensures \result[1] === false
+//@ ensures \result[2] === true
+//@ ensures \result[3] === false
+//@ ensures \result[4] === true
 export function spotMissingFieldIsZero(): boolean[] {
-  let answers = [glibcAtLeast("2", "2.0"), glibcAtLeast("2.0", "2"), glibcAtLeast("2", "2.1"), glibcAtLeast("2.38.1", "2.38"), glibcAtLeast("", "0.1")];
+  let answers = [glibcAtLeast("2", "2.0"), glibcAtLeast("2", "2.1"), glibcAtLeast("2.0", "2"), glibcAtLeast("", "0.1"), glibcAtLeast("2.38.1", "2.38")];
   return answers;
 }
 
-// pdd_spot: a field that isn't digits fails the comparison, on either side, once no earlier field decided it.
-//@ ensures \result.length === 4
-//@ ensures \result[0] === false
+// pdd_spot: a field that isn't digits fails the comparison on either side when the comparison reaches it, and not when an earlier field decided it.
+//@ ensures \result.length === 7
+//@ ensures \result[0] === true
 //@ ensures \result[1] === false
-//@ ensures \result[2] === false
-//@ ensures \result[3] === true
+//@ ensures \result[2] === true
+//@ ensures \result[3] === false
+//@ ensures \result[4] === true
+//@ ensures \result[5] === false
+//@ ensures \result[6] === true
 export function spotUnreadableFieldFails(): boolean[] {
-  let answers = [glibcAtLeast("2.x", "2.0"), glibcAtLeast("2.38", "2.y"), glibcAtLeast("2.38", "2.38-1"), glibcAtLeast("3.x", "2.38")];
+  let answers = [glibcAtLeast("3.x", "2.38"), glibcAtLeast("3.x", "3.0"), glibcAtLeast("2.38", "1.y"), glibcAtLeast("2.38", "2.y"), glibcAtLeast("2.x", "1.0"), glibcAtLeast("2.38", "2.38-1"), glibcAtLeast("9.x.y", "2.38")];
   return answers;
 }
 
@@ -252,13 +302,14 @@ export function spotNoGlibcFound(): boolean {
   return allowed;
 }
 
-// pdd_spot: a build in parts installs only on a glibc at least the floor of every part.
-//@ ensures \result.length === 3
-//@ ensures \result[0] === true
-//@ ensures \result[1] === false
+// pdd_spot: a build in parts installs only on a glibc at least the floor of every part, in either order.
+//@ ensures \result.length === 4
+//@ ensures \result[0] === false
+//@ ensures \result[1] === true
 //@ ensures \result[2] === false
+//@ ensures \result[3] === true
 export function spotEveryFloor(): boolean[] {
-  let answers = [glibcAllows(true, "2.38", ["2.17", "2.38"]), glibcAllows(true, "2.35", ["2.17", "2.38"]), glibcAllows(true, "2.35", ["2.38", "2.17"])];
+  let answers = [glibcAllows(true, "2.35", ["2.17", "2.38"]), glibcAllows(true, "2.38", ["2.17", "2.38"]), glibcAllows(true, "2.35", ["2.38", "2.17"]), glibcAllows(true, "2.39", ["2.38", "2.17"])];
   return answers;
 }
 

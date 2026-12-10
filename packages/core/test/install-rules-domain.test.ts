@@ -25,16 +25,19 @@ function oldAllows(host: string | undefined, floors: string[]): boolean {
     return host !== undefined && oldAtLeast(host, floor);
 }
 
-/** A seeded generator, so a failure names inputs that can be run again. */
+/** A seeded generator (mulberry32), so a failure names inputs that can be run again. */
 function generator(seed: number) {
-    let state = seed;
+    let state = seed >>> 0;
     return (n: number) => {
-        state = (state * 1103515245 + 12345) % 2147483648;
-        return state % n;
+        state = (state + 0x6d2b79f5) >>> 0;
+        let t = state;
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        return ((t ^ (t >>> 14)) >>> 0) % n;
     };
 }
 
-const named = ["", "0", "2", "2.0", "2.38", "2.4", "2.38.1", "2.038", "02.38", "2.", ".38", "2..38", ".", "..", "999999999999999.1", "2.17", "2.39"];
+const named = ["", "0", "2", "2.0", "2.38", "2.4", "2.38.1", "2.038", "02.38", "2.", ".38", "2..38", ".", "..", "999999999999999.1", "2.17", "2.39", "2.19", "2.20", "9", "10", "100.0.1"];
 
 function domainVersions(): string[] {
     const next = generator(7);
@@ -56,6 +59,27 @@ test("glibcAtLeast reads versions of digit fields as split('.').map(Number) did"
         assert.equal(glibcAtLeast(a, b), oldAtLeast(a, b), JSON.stringify([a, b]));
     }
     for (const a of named) for (const b of named) assert.equal(glibcAtLeast(a, b), oldAtLeast(a, b), JSON.stringify([a, b]));
+});
+
+test("generated versions differ: the comparison sees fields of one to three digits, in versions of one to four fields", () => {
+    const versions = domainVersions();
+    assert.ok(new Set(versions).size > 2000, String(new Set(versions).size));
+    assert.ok(versions.some(version => version.split(".").length === 4));
+    assert.ok(versions.some(version => version.split(".").some(field => field.length === 3)));
+});
+
+test("a version as long as any string reads in one pass, without the stack: 20,000 leading zeros, and 20,000 fields", () => {
+    const zeros = `${"0".repeat(20_000)}2`;
+    assert.equal(glibcAtLeast(zeros, "2"), true);
+    assert.equal(glibcAtLeast(zeros, "3"), false);
+    assert.equal(glibcAtLeast("2", zeros), true);
+    assert.equal(oldAtLeast(zeros, "2"), true);
+    const fields = Array.from({ length: 20_000 }, () => "1").join(".");
+    assert.equal(glibcAtLeast(fields, `${fields}.1`), false);
+    assert.equal(glibcAtLeast(`${fields}.1`, fields), true);
+    assert.equal(glibcAtLeast(`${"0.".repeat(15_000)}1`, `${"0.".repeat(15_000)}0`), true);
+    assert.equal(oldAtLeast(`${"0.".repeat(15_000)}1`, `${"0.".repeat(15_000)}0`), true);
+    assert.equal(glibcAllows(true, zeros, ["2", "1.9"]), true);
 });
 
 test("outside that domain, glibcAtLeast takes a version as at least another only where the old reading did", () => {
