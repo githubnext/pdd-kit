@@ -6,6 +6,8 @@ import { dirname, join, posix, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
+import { ts } from "ts-morph";
+
 import { verusGateBody } from "../src/backends/trust-kit/file.ts";
 
 /**
@@ -30,25 +32,48 @@ export function joinEmitted(emitted: ReadonlyMap<string, string>, modules: reado
   const extra = [...emitted.keys()].filter(name => !expected.includes(name));
   const missing = expected.filter(name => !emitted.has(name));
   if (extra.length || missing.length) throw new Error(`the compiler emitted ${[...emitted.keys()].sort().join(", ")}, and the Verus gate is made of ${expected.join(", ")}${extra.length ? `: add ${extra.join(", ")} to verusGateModules in the order of its imports` : ""}${missing.length ? `: ${missing.join(", ")} wasn't emitted` : ""}`);
-  // The gate joins the modules into one scope, so each top-level name may be declared by one module only.
+  // The gate joins the modules into one scope: every name a module's top level binds, by a declaration (destructuring
+  // included) or by an import of a Node module, is bound once in the whole gate.
   const declaredBy = new Map<string, string>();
+  const nodeImports = new Map<string, string>();
+  const bound = (binding: string, file: string, what: string) => {
+    const other = declaredBy.get(binding) ?? nodeImports.get(binding);
+    if (other !== undefined && other !== what) throw new Error(`${file} binds ${binding}, which ${other} binds too, and the gate's one scope can't hold both`);
+  };
   for (const name of modules) {
-    for (const found of emitted.get(`${name}.js`)!.matchAll(/^(?:export )?(?:async )?(?:function\*?|const|let|var|class) ([A-Za-z_$][\w$]*)/gm)) {
-      const other = declaredBy.get(found[1]!);
-      if (other !== undefined) throw new Error(`${other} and ${name}.js both declare ${found[1]}, which the gate's one scope can't hold`);
-      declaredBy.set(found[1]!, `${name}.js`);
+    const file = `${name}.js`;
+    const source = ts.createSourceFile(file, emitted.get(file)!, ts.ScriptTarget.ES2022, false, ts.ScriptKind.JS);
+    const declare = (binding: ts.BindingName): void => {
+      if (ts.isIdentifier(binding)) {
+        bound(binding.text, file, file);
+        if (declaredBy.has(binding.text)) throw new Error(`${file} declares ${binding.text} twice`);
+        declaredBy.set(binding.text, file);
+      } else for (const element of binding.elements) if (!ts.isOmittedExpression(element)) declare(element.name);
+    };
+    for (const statement of source.statements) {
+      if (ts.isVariableStatement(statement)) for (const declaration of statement.declarationList.declarations) declare(declaration.name);
+      else if ((ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) && statement.name) declare(statement.name);
+      else if (ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier) && statement.moduleSpecifier.text.startsWith("node:")) {
+        const named = statement.importClause?.namedBindings;
+        for (const element of named && ts.isNamedImports(named) ? named.elements : []) {
+          const what = `${statement.moduleSpecifier.text}'s ${(element.propertyName ?? element.name).text}`;
+          bound(element.name.text, file, what);
+          nodeImports.set(element.name.text, what);
+        }
+      }
     }
   }
   /**
    * Whether `line`, in `file`, imports another of the modules in a form the one scope carries exactly: by a relative path
-   * to one of them, and only names that module declares, each by its own name. A renamed, default or namespace import
-   * would leave its name bound to nothing, or to another module's declaration of it.
+   * to one listed before it, so its declarations run first, and only names that module declares, each by its own name. A
+   * renamed, default or namespace import would leave its name bound to nothing, or to another module's declaration of it.
    */
   const local = (line: string, file: string) => {
     const found = /^import \{ ([^}]*) \} from "(\.\.?\/[^"]+)";$/.exec(line);
     if (!found) return false;
     const from = posix.normalize(posix.join(posix.dirname(file), found[2]!));
-    return expected.includes(from) && found[1]!.split(", ").every(binding => /^[A-Za-z_$][\w$]*$/.test(binding) && declaredBy.get(binding) === from);
+    return expected.indexOf(from) >= 0 && expected.indexOf(from) < expected.indexOf(file)
+      && found[1]!.split(", ").every(binding => /^[A-Za-z_$][\w$]*$/.test(binding) && declaredBy.get(binding) === from);
   };
   const imports = new Map<string, Set<string>>();
   const bodies: string[] = [];

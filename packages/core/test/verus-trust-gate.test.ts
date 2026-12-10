@@ -63,14 +63,21 @@ test("the generator carries a module from outside the Verus folder, named by its
     assert.throws(() => joinEmitted(emitted, ["account"]), /add \.\.\/\.\.\/words\.js to verusGateModules/);
 });
 
-test("the generator refuses a local import the gate's one scope can't carry exactly: a renamed, default or namespace one, a name its module doesn't declare, and a name two modules declare", () => {
+test("the generator refuses what the gate's one scope can't carry exactly: a renamed, default or namespace local import, a name its module doesn't declare or declares after the importer, and any top-level name two modules bind", () => {
     const words = ["../../words.js", "export const quote = (text) => text;\n"] as const;
     const account = (line: string) => new Map([words, ["account.js", `${line}\nexport const line = q("x");\n`]]);
     for (const line of ['import { quote as q } from "../../words.js";', 'import q from "../../words.js";', 'import * as q from "../../words.js";', 'import { q } from "../../words.js";']) {
         assert.throws(() => joinEmitted(account(line), ["../../words", "account"]), /account\.js imports something trust-gate\.mjs can't carry/, line);
     }
-    const twice = new Map([words, ["account.js", 'import { quote } from "../../words.js";\nconst quote2 = 1;\nexport function quote() { return quote2; }\n']]);
-    assert.throws(() => joinEmitted(twice, ["../../words", "account"]), /\.\.\/\.\.\/words\.js and account\.js both declare quote/);
+    const ordered = new Map([words, ["account.js", 'import { quote } from "../../words.js";\nexport const line = quote("x");\n']]);
+    assert.throws(() => joinEmitted(ordered, ["account", "../../words"]), /account\.js imports something trust-gate\.mjs can't carry/, "a module listed after its importer would be declared after the importer reads it");
+    const binds = (account: string) => joinEmitted(new Map([words, ["account.js", account]]), ["../../words", "account"]);
+    assert.throws(() => binds('export function quote() { return 1; }\n'), /account\.js binds quote, which \.\.\/\.\.\/words\.js binds too/);
+    assert.throws(() => binds('const line = 1, quote = 2;\n'), /account\.js binds quote/, "a second declarator");
+    assert.throws(() => binds('const { a, b: [quote] } = { a: 1, b: [2] };\n'), /account\.js binds quote/, "a destructured name");
+    assert.throws(() => binds('import { join as quote } from "node:path";\n'), /account\.js binds quote/, "a Node import's name");
+    const nodeNames = new Map([["../../words.js", 'import { join } from "node:path";\nexport const a = join("x");\n'], ["account.js", 'import { join } from "node:posix";\nexport const b = join("y");\n']]);
+    assert.throws(() => joinEmitted(nodeNames, ["../../words", "account"]), /account\.js binds join, which node:path's join binds too/);
 });
 
 test("the trust gate a Verus-only project commits imports only Node's own modules, parses, carries only Verus's code, and names the Verus release it was written for", async t => {
