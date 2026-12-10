@@ -74,37 +74,40 @@ mod job {
         Ok(id)
     }
 
-    fn handle(id: u32) -> Result<HANDLE> {
+    /// `with` given job `id`'s handle, while the lock keeps any other call from closing it.
+    fn with_job<T>(id: u32, with: impl FnOnce(HANDLE) -> Result<T>) -> Result<T> {
         let jobs = JOBS.lock().unwrap_or_else(PoisonError::into_inner);
         match jobs.as_ref().and_then(|jobs| jobs.get(&id)) {
-            Some(&job) => Ok(job as HANDLE),
+            Some(&job) => with(job as HANDLE),
             None => Err(Error::from_reason(format!("there is no command job {id}"))),
         }
     }
 
     /// Ends every process in job `id`, the command's and all it started, without waiting for them to end.
     pub fn end(id: u32) -> Result<()> {
-        let job = handle(id)?;
-        // SAFETY: an open job handle of this module's own.
-        if unsafe { TerminateJobObject(job, 1) } == 0 {
-            return Err(Error::from_reason(format!("can't end the processes of the command's job: {}", std::io::Error::last_os_error())));
-        }
-        Ok(())
+        with_job(id, |job| {
+            // SAFETY: an open job handle of this module's own, which the lock keeps open.
+            if unsafe { TerminateJobObject(job, 1) } == 0 {
+                return Err(Error::from_reason(format!("can't end the processes of the command's job: {}", std::io::Error::last_os_error())));
+            }
+            Ok(())
+        })
     }
 
     /// How many processes are in job `id`: one leaves it once it has exited.
     pub fn active(id: u32) -> Result<u32> {
-        let job = handle(id)?;
-        // SAFETY: a zeroed accounting structure is a valid one to fill, and its size is given.
-        let (read, info) = unsafe {
-            let mut info: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = std::mem::zeroed();
-            let read = QueryInformationJobObject(job, JobObjectBasicAccountingInformation, (&mut info as *mut JOBOBJECT_BASIC_ACCOUNTING_INFORMATION).cast(), std::mem::size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32, std::ptr::null_mut());
-            (read, info)
-        };
-        if read == 0 {
-            return Err(Error::from_reason(format!("can't read the command's job: {}", std::io::Error::last_os_error())));
-        }
-        Ok(info.ActiveProcesses)
+        with_job(id, |job| {
+            // SAFETY: a zeroed accounting structure is a valid one to fill, and its size is given.
+            let (read, info) = unsafe {
+                let mut info: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = std::mem::zeroed();
+                let read = QueryInformationJobObject(job, JobObjectBasicAccountingInformation, (&mut info as *mut JOBOBJECT_BASIC_ACCOUNTING_INFORMATION).cast(), std::mem::size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32, std::ptr::null_mut());
+                (read, info)
+            };
+            if read == 0 {
+                return Err(Error::from_reason(format!("can't read the command's job: {}", std::io::Error::last_os_error())));
+            }
+            Ok(info.ActiveProcesses)
+        })
     }
 
     /// Closes job `id`. With `keep`, it first lets go of what it holds, so they run on; when Windows won't, the job stays

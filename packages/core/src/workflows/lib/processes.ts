@@ -147,7 +147,7 @@ function started(file: ResolvedProgram, args: readonly string[], options: Proces
       } catch (error) {
         return ended((error as Error).message);
       }
-      const until = Date.now() + jobEndMs;
+      const until = performance.now() + jobEndMs;
       const emptied = () => {
         let active: number;
         try {
@@ -156,7 +156,7 @@ function started(file: ResolvedProgram, args: readonly string[], options: Proces
           return ended((error as Error).message);
         }
         if (active === 0) return ended(undefined);
-        if (Date.now() >= until) return ended(`${active} of the processes its job holds still ran ${jobEndMs / 1000} s after the job ended them`);
+        if (performance.now() >= until) return ended(`${active} of the processes its job holds still ran ${jobEndMs / 1000} s after the job ended them`);
         setTimeout(emptied, 10);
       };
       emptied();
