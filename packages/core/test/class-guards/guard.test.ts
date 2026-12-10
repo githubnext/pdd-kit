@@ -113,6 +113,19 @@ test("a run compares its hits with its base commit: where a branch left origin/m
   }
 });
 
+test("when git can't read the base commit's files, the allowlist alone decides, so no hit passes as the base's", t => {
+  const { root, git, guard } = scratchRepository();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  // The base commit stays, so the run finds it, but its tree is gone, as in a clone missing objects: git diff fails.
+  const tree = git("rev-parse", "main^{tree}").trim();
+  rmSync(join(root, ".git", "objects", tree.slice(0, 2), tree.slice(2)));
+  const run = guard({});
+  assert.equal(run.status, 1, run.output);
+  assert.match(run.output, /NEW {4}EV-1 {2}src\/a\.ts:1 in one: eval\("1"\)/);
+  assert.match(run.output, /NEW {4}EV-1 {2}src\/a\.ts:2 in two: eval\("2"\)/);
+  assert.match(run.output, /couldn't be read, so the allowlist alone decides/);
+});
+
 test("with no base commit in the checkout, the allowlist alone decides", t => {
   const { root, git, guard } = scratchRepository();
   t.after(() => rm(root, { recursive: true, force: true }));

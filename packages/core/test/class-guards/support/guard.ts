@@ -166,20 +166,25 @@ const asOfBase = new Map<string, Project>();
 
 /**
  * `read`'s project as it stood at `base`: each file the working tree changed since then holds its text there instead, and
- * each file added since is left out. A file removed since has no hit to compare with, so it isn't brought back.
+ * each file added since is left out. A file removed since has no hit to compare with, so it isn't brought back. Undefined
+ * when git can't say which files changed, since reading the current files as the base's would pass every new hit; a
+ * changed file git can't show is left out, so its hits count as new.
  */
-function asOf(read: () => Project, base: string): Project {
+function asOf(read: () => Project, base: string): Project | undefined {
   const kind = read === testProject ? "tests" : "shipped";
   const cached = asOfBase.get(`${base} ${kind}`);
   if (cached) return cached;
+  const diff = git("diff", "--name-status", "--no-renames", "-z", base, "--");
+  const untracked = git("ls-files", "--others", "--exclude-standard", "-z");
+  if (diff === undefined || untracked === undefined) return undefined;
   const current = read();
   const status = new Map<string, string>();
-  const changes = (git("diff", "--name-status", "--no-renames", "-z", base, "--") ?? "").split("\0");
+  const changes = diff.split("\0");
   for (let at = 0; at + 1 < changes.length; at += 2) {
     const [change, path] = [changes[at], changes[at + 1]];
     if (change && path) status.set(path, change);
   }
-  for (const added of (git("ls-files", "--others", "--exclude-standard", "-z") ?? "").split("\0")) if (added) status.set(added, "A");
+  for (const added of untracked.split("\0")) if (added) status.set(added, "A");
   const project = new Project({ tsConfigFilePath: join(repositoryRoot, "tsconfig.json"), skipAddingFilesFromTsConfig: true, compilerOptions });
   roots.set(project, repositoryRoot);
   for (const file of current.getSourceFiles()) {
@@ -387,11 +392,14 @@ export function guardRule(rule: GuardRule, allowlist: URL, read: (() => Project)
     // The base commit is read only when the allowlist alone would fail a hit, so a passing run costs nothing more.
     if (problems.some(problem => problem.startsWith("NEW"))) {
       const base = baseCommit();
-      if (base) {
-        ({ problems, allowed, fromBase } = checkAllowlist(rule.id, hits, allowlist, reads.flatMap(one => rule.find(asOf(one, base)))));
+      const then = base === undefined ? [] : reads.map(one => asOf(one, base));
+      if (base && then.every(project => project !== undefined)) {
+        ({ problems, allowed, fromBase } = checkAllowlist(rule.id, hits, allowlist, then.flatMap(project => rule.find(project))));
         compared = `Compared with ${base.slice(0, 12)}, the run's base commit: a hit it already had is allowed, so a NEW hit is one this change adds.`;
       } else {
-        compared = "This run has no base commit to compare with, so the allowlist alone decides: list each hit with a reason, or fix it.";
+        compared = base
+          ? `The files of ${base.slice(0, 12)}, the run's base commit, couldn't be read, so the allowlist alone decides: list each hit with a reason, or fix it.`
+          : "This run has no base commit to compare with, so the allowlist alone decides: list each hit with a reason, or fix it.";
       }
     }
     t.diagnostic(`${rule.id}: ${hits.length} hit(s) in the ${sources}, ${allowed} allowed by the list${fromBase ? `, ${fromBase} more that the base commit already had` : ""}`);
