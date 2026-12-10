@@ -1182,13 +1182,17 @@ const clauseRules = {
 /** The kinds of lsc's IR statements that are loops, each carrying its `//@ invariant` clauses. */
 const loopKinds = new Set(["while", "forof"]);
 
-/** Every statement of an IR body, nested ones included, in order. */
+/**
+ * Every statement of an IR body, nested ones included, in order: a loop's body, an if's branches, a switch's cases and
+ * default, and the arms of a match lsc makes when it narrows an optional (someBody, noneBody) or a union (its cases and
+ * fallthrough).
+ */
 function statementsOf(stmts) {
   const found = [];
   for (const stmt of Array.isArray(stmts) ? stmts : []) {
     if (!stmt || typeof stmt !== "object") continue;
     found.push(stmt);
-    for (const inner of [stmt.body, stmt.then, stmt.else, stmt.defaultBody, ...(Array.isArray(stmt.cases) ? stmt.cases : []).map(c => c?.body)]) found.push(...statementsOf(inner));
+    for (const inner of [stmt.body, stmt.then, stmt.else, stmt.defaultBody, stmt.someBody, stmt.noneBody, stmt.fallthrough, ...(Array.isArray(stmt.cases) ? stmt.cases : []).map(c => c?.body)]) found.push(...statementsOf(inner));
   }
   return found;
 }
@@ -1332,14 +1336,10 @@ export function clauseProblems(info, subset, pin) {
     // The other clauses lean only on the requires the subset admits.
     const assumed = [...base, ...[...requires.admitted].flatMap(clause => irFacts(clause, true))];
     record("ensures", settle(fn.ensures ?? [], assumed).refused);
-    const statements = stmts => {
-      for (const stmt of stmts ?? []) {
-        if (loopKinds.has(stmt.kind)) record("invariant", settle(stmt.invariants, assumed).refused);
-        if (stmt.kind === "assert") record("assert", settle([stmt.expr], assumed).refused);
-        for (const inner of [stmt.body, stmt.then, stmt.else, stmt.defaultBody, ...(stmt.cases ?? []).map(c => c.body)]) if (Array.isArray(inner)) statements(inner);
-      }
-    };
-    statements(fn.body);
+    for (const stmt of statementsOf(fn.body)) {
+      if (loopKinds.has(stmt.kind)) record("invariant", settle(stmt.invariants, assumed).refused);
+      if (stmt.kind === "assert") record("assert", settle([stmt.expr], assumed).refused);
+    }
   }
   return problems;
 }
@@ -1357,13 +1357,7 @@ const comparisonOps = new Set(["<", "<=", ">", ">=", "===", "!=="]);
  */
 function integerTrees(fn) {
   const lets = new Map();
-  const collect = stmts => {
-    for (const stmt of stmts ?? []) {
-      if (stmt?.kind === "let") lets.set(stmt.name, [...lets.get(stmt.name) ?? [], stmt]);
-      for (const inner of [stmt?.body, stmt?.then, stmt?.else, stmt?.defaultBody, ...(stmt?.cases ?? []).map(c => c.body)]) if (Array.isArray(inner)) collect(inner);
-    }
-  };
-  collect(fn.body);
+  for (const stmt of statementsOf(fn.body)) if (stmt.kind === "let") lets.set(stmt.name, [...lets.get(stmt.name) ?? [], stmt]);
   const params = new Map((fn.params ?? []).map(param => [param.name, param.ty?.kind]));
   const intVar = (name, bound, depth) => {
     if (bound.has(name)) return bound.get(name) === "int";
@@ -1414,14 +1408,10 @@ function integerTrees(fn) {
     }
   };
   const clauses = [...fn.requires ?? [], ...fn.ensures ?? []];
-  const fromBody = stmts => {
-    for (const stmt of stmts ?? []) {
-      if (stmt?.kind === "while" || stmt?.kind === "forof") clauses.push(...stmt.invariants ?? []);
-      if (stmt?.kind === "assert") clauses.push(stmt.expr);
-      for (const inner of [stmt?.body, stmt?.then, stmt?.else, stmt?.defaultBody, ...(stmt?.cases ?? []).map(c => c.body)]) if (Array.isArray(inner)) fromBody(inner);
-    }
-  };
-  fromBody(fn.body);
+  for (const stmt of statementsOf(fn.body)) {
+    if (loopKinds.has(stmt.kind)) clauses.push(...stmt.invariants ?? []);
+    if (stmt.kind === "assert") clauses.push(stmt.expr);
+  }
   for (const clause of clauses) visit(clause, new Map(), false);
   return trees;
 }

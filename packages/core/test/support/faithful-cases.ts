@@ -584,6 +584,9 @@ export const clauseCases: Record<string, { admits: string[]; refuses: string[] }
             // A quantifier's name is a new one: a requires about a parameter of the same name says nothing of it.
             lines("export function f(xs: number[], k: number): boolean {", "  //@ requires 0 <= k && k < xs.length", "  //@ ensures \\result <==> exists(k: int, k < 5 && xs[k] === 3)", "  return xs.includes(3);", "}"),
             lines("export function f(xs: boolean[]): boolean {", "  //@ ensures \\result === false ==> xs[2] === false", "  return true;", "}"),
+            // A loop in an arm of a match lsc makes is checked too: here the rest of the body, after an early return on
+            // an optional, which lsc reads as the someBody of a someMatch.
+            lines("export function f(x: number | undefined, xs: number[]): number {", "  if (x === undefined) return 0;", "  let i = 0;", "  while (i < xs.length) {", "    //@ invariant xs[0] === 0 || i <= xs.length", "    //@ decreases xs.length - i", "    i = i + 1;", "  }", "  return i + x;", "}"),
         ],
     },
     "clause-subtraction": {
