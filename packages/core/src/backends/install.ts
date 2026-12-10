@@ -1,5 +1,4 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { spawnSync } from "node:child_process";
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync } from "node:fs";
 import { access, lstat, mkdir, open as openFile, readFile, rename, rm, rmdir, stat, writeFile, type FileHandle } from "node:fs/promises";
 import { delimiter, dirname, join, resolve } from "node:path";
@@ -8,13 +7,14 @@ import { fileURLToPath } from "node:url";
 
 import { BUILD_COMMAND, loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
 
-import { childEnv, launchFile } from "../program-launch.ts";
 import { processFailure, runProcess, shellQuote, type ProcessOptions, type ProcessResult } from "../workflows/lib/processes.ts";
+import { commandProgram, invocation, programAt, programEnvironment, spawnProgramSync, type ResolvedProgram } from "../program-launch.ts";
 import { posixSh, shProgram } from "./sh.ts";
 import { buildHere, hostPlatform, platformsText } from "./system.ts";
 import { isMarkFor, isPlainName, markLine } from "./tool-mark.ts";
 import { toolsHome } from "./tools-home.ts";
 import type { Command } from "./types.ts";
+import { jobRecordOf, takeover, type JobRecord } from "./install-lock-rules.ts";
 
 /**
  * A backend's tool couldn't be installed at the version pdd-kit pins, so nothing about the unit can be checked. Its
@@ -160,7 +160,7 @@ function hostGlibc(): string | undefined {
   const header = (process.report.getReport() as { header?: { glibcVersionRuntime?: string } }).header;
   if (header?.glibcVersionRuntime) return header.glibcVersionRuntime;
   const ldd = ["/usr/bin/ldd", "/bin/ldd"].find(path => existsSync(path));
-  const first = ldd === undefined ? "" : spawnSync(ldd, ["--version"], { encoding: "utf8" }).stdout?.split("\n")[0] ?? "";
+  const first = ldd === undefined ? "" : spawnProgramSync(programAt(ldd), ["--version"], { encoding: "utf8" }).stdout?.split("\n")[0] ?? "";
   return /GLIBC|GNU libc/.test(first) ? /(\d+\.\d+)\s*$/.exec(first)?.[1] : undefined;
 }
 
@@ -469,11 +469,12 @@ const shGate = 'IFS= read -r _gate || exit 97; exec "$@"';
 /**
  * The file `jobGate` starts for `program` on Windows. `sh` and `posixSh`, the names pdd-kit's install commands give the
  * shell, are Git for Windows' sh by its full path (`shProgram`), which PATH may not name when it holds only Git's `cmd`
- * folder; any other program is the file `launchFile` finds, a path as it is. Undefined when there is none, such as for
- * npm, whose `npm.cmd` and shell shim only a shell's search finds.
+ * folder; any other program is the file `commandProgram` finds, as `runProcess` finds one. Undefined when there is none,
+ * such as for npm, whose `npm.cmd` and shell shim only a shell's search finds.
  */
-function gateFile(program: string, sh: string | undefined, env: NodeJS.ProcessEnv): string | undefined {
-  return program === "sh" || program === posixSh ? sh : launchFile(program, env);
+function gateFile(program: string, sh: string | undefined, cwd: string, env: NodeJS.ProcessEnv): ResolvedProgram | undefined {
+  if (program === "sh" || program === posixSh) return sh === undefined ? undefined : programAt(sh);
+  return commandProgram(program, cwd, env);
 }
 
 /**
@@ -527,19 +528,15 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
   };
   /**
    * Windows: the job of the install that holds the lock, or last held it while what its commands started could still
-   * run, and that install's session, from `<version>.job` in `recordsFolder`: `<session> <job name>`. `"none"` when the
-   * file isn't there or is empty, as an install leaves it once its commands' processes all ended; `"unknown"` when it
-   * can't be read, or holds anything else.
+   * run, and that install's session, from `<version>.job` in `recordsFolder`: `<session> <job name>`, as jobRecordOf
+   * reads it. Kind 0 when the file isn't there or is empty, as an install leaves it once its commands' processes all
+   * ended; kind 1 when it can't be read, or holds anything else.
    */
-  const recordedJob = async (): Promise<"none" | "unknown" | { session: number; name: string }> => {
+  const recordedJob = async (): Promise<JobRecord> => {
     const read = await readRecord(jobRecord);
-    if (read.kind !== "text") return read.kind;
-    const text = read.text;
-    if (text === "") return "none";
-    // Only what an install writes, byte for byte: a session number Windows can have, a job name of the form this
-    // install makes, and a newline.
-    const [, number, name] = /^(0|[1-9]\d{0,9}) (Local\\pdd-kit-install-[0-9a-f]+-[0-9a-f]+-[0-9a-f]{16})\n$/.exec(text) ?? [];
-    return number === undefined || name === undefined || Number(number) > 0xffff_ffff ? "unknown" : { session: Number(number), name };
+    // Only the form an install writes, byte for byte: a session number Windows can have, a job name of the form an
+    // install makes, and a newline. Whose job it is, the prefix of its name says, which takeover compares.
+    return read.kind === "text" ? jobRecordOf(read.text) : { kind: read.kind === "none" ? 0 : 1, session: 0, name: "" };
   };
   // Windows: the recorded job, which an install holds open while it waits, so that it isn't ended if its install is
   // killed meanwhile: the install that takes the lock next ends its processes and waits until none runs. It is only
@@ -561,7 +558,7 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
       fd = await open(path);
       if (windows) {
         const recorded = await recordedJob();
-        if (typeof recorded === "object" && recorded.session === session && recorded.name.startsWith(jobPrefix(fd)) && held?.name !== recorded.name) {
+        if (recorded.kind === 2 && recorded.session === session && recorded.name.startsWith(jobPrefix(fd)) && held?.name !== recorded.name) {
           closeHeld();
           const found = native.installJobFind(recorded.name);
           if (found !== null) held = { name: recorded.name, id: found };
@@ -666,17 +663,21 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
       // or `signal` stops the wait.
       quiet = await settle(Number.POSITIVE_INFINITY, signal, 0) !== "running";
     } else {
-      // The job an install that held the lock recorded, with what its commands started that may still run.
-      // A record names a job of this lock file, or it is one no install of it wrote.
-      const read = await recordedJob();
-      const recorded = typeof read === "object" && !read.name.startsWith(jobPrefix(fd)) ? "unknown" : read;
-      if (recorded === "unknown") {
+      // The job an install that held the lock recorded, with what its commands started that may still run. A record
+      // that names no job of this lock file is one no install of it wrote. takeover decides; ending a same-session
+      // job's processes and waiting for them is done here.
+      const recorded = await recordedJob();
+      const prefix = jobPrefix(fd);
+      // Windows is asked whether the session of a job of this lock file's is live only when it is another session.
+      const live = recorded.kind === 2 && recorded.name.startsWith(prefix) && recorded.session !== session && native.installSessionLive(recorded.session);
+      const decision = takeover(recorded, prefix, session, live);
+      if (decision === 2) {
         unknown = true;
-      } else if (recorded !== "none" && recorded.session !== session && native.installSessionLive(recorded.session)) {
+      } else if (decision === 3) {
         elsewhere = recorded.session;
       } else {
         quiet = true;
-        if (recorded !== "none" && recorded.session === session) {
+        if (decision === 1) {
           // A job this install held open while it waited, or that another waiting install holds, is that install's own:
           // its processes are ended, and waited for, at most jobEndWaitMs. A job no process held any more ended when its
           // last handle closed, and the system ended its processes then.
@@ -750,15 +751,17 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
       try {
         // On Windows a command always starts behind a gate that waits for the job: Node starting the command's program by
         // its file, or, for one only a shell finds, sh; with neither, it doesn't start at all.
-        const file = windows ? gateFile(argv[0]!, sh, childEnv(options.env ?? process.env)) : undefined;
+        const file = windows ? gateFile(argv[0]!, sh, options.cwd, options.env ?? process.env) : undefined;
         if (windows && file === undefined && sh === undefined) {
           throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed: its command ${argv[0]} is no program file PATH names, and Git for Windows' sh, whose search would look for it, isn't here, so it didn't start. Install Git for Windows, or put ${argv[0]} on PATH, then run this again.`);
         }
+        // The gate starts the command as the door would: its program file, or cmd.exe for a .cmd file, and Windows' quoting.
+        const started = file === undefined ? undefined : invocation(file, argv.slice(1), programEnvironment(options.env ?? process.env));
         const gated = !windows ? argv
-          : file !== undefined ? [process.execPath, "-e", jobGate, "--", options.verbatim ? "1" : "0", file, ...argv.slice(1)]
+          : started !== undefined ? [process.execPath, "-e", jobGate, "--", started.verbatim ? "1" : "0", started.file, ...started.args]
           : [sh!, "-c", shGate, "sh", ...argv];
         const env = windows && file === undefined ? { ...options.env ?? process.env, MSYS2_ARG_CONV_EXCL: "*" } : options.env;
-        result = await runProcess(gated, { ...options, env, ...windows ? { gate, verbatim: false } : { inherit: [writers] } });
+        result = await runProcess(gated, { ...options, env, ...windows ? { gate } : { inherit: [writers] } });
       } finally {
         settled = await settle(options.timeoutMs === undefined ? Number.POSITIVE_INFINITY : start + options.timeoutMs, options.signal);
         quiet = settled !== "running";

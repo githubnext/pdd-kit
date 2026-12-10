@@ -121,8 +121,8 @@ Everything sits in the user's own package; nothing goes in a folder of its own.
 |---|---|
 | check | `lsc gen --backend=lean foo.ts`, then `lake build` of its modules in the package's Lake package (from `pdd-kit tool lemmascript knowledge`) |
 | prove | the same, with a `lake build` that also fails on `declaration uses sorry`, which a plain build only warns about, then the trust gate (see the paragraph after this table). Before you reach for `lake build --wfail` instead, build a clean package with it: if LemmaScript's own modules log warnings, it fails on them |
-| what lsc and the Lean leave | `pdd-kit tool lemmascript report foo.ts` |
-| what each theorem depends on | `pdd-kit tool lemmascript report foo.ts --axioms` |
+| what lsc and the Lean leave | `pdd-kit tool lemmascript report foo.ts [bar.ts ...]`, naming every file of the unit, as `trust` takes them |
+| what each theorem depends on | `pdd-kit tool lemmascript report foo.ts [bar.ts ...] --axioms` |
 
 The commands build modules by name in the file's own package, the nearest folder above it with a `package.json`
 (`lake build +«distance.def» +«distance.proof»`), so a module the lakefile doesn't list fails as `unknown module`: add
@@ -137,8 +137,9 @@ The prove command and CI end with the trust gate: `pdd-kit tool lemmascript trus
 `.github/pdd-kit/trust-gate.mjs` with `PddKitAudit.lean` beside it, which `pdd-kit tool lemmascript trust-gate` writes. It
 fails unless every function `lsc extract` reads has a theorem `<f>.spec` stating its generated `<f>.spec_triple`, the one
 `prove_correct <f>` proves; there is no `//@ skip` but a refuted SPOT's, no refuted SPOT that Lean proves with its
-`//@ skip` off, and no `//@ verify` that leaves a function out;
-Lean's audit of the built modules finds no constant that depends on `sorryAx`, on `native_decide`'s axioms or on any axiom
+`//@ skip` off, and no `//@ verify` that leaves a function out; `lake build` of the files' modules, which the gate
+runs first, so it never audits what an earlier build left, passes with no `sorry`; Lean's audit of the modules finds no
+constant that depends on `sorryAx`, on `native_decide`'s axioms or on any axiom
 but Lean's three and the `<f>_spec` lsc writes for an extern, and none that is `@[extern]` or `@[implemented_by]`; each
 extern `lsc` assumes is an `//@ extern` or an import carrying its own TRUSTED comment, unless it is imported from a file the
 gate also checks, which proves it there over the types the importing file's Lean gives it, with no TRUSTED comment anywhere
@@ -225,9 +226,16 @@ by a number built from number literals, arithmetic and `Math` calls, or held in 
 ever holds such a number. Call a function with such a parameter directly, by its name. `report` prints each as `ACCESSOR`.
 A value a caller outside the unit passes in stays the assumption, and `report` says so. A `Math` call counts as a number
 only while no file of the program names `Math` other than to read one of its members, as a member (`x.Math`,
-`x["Math"]`, a destructuring's `Math` key) or through the global object's type; a write through a computed key on an
-untyped value outside the unit is assumed not to replace a `Math` built-in. A `require` or `import()` in the unit's
-files, or in a file they import, makes no parameter a number.
+`x["Math"]`, a destructuring's `Math` key) or through the global object's type, and none takes hold of the global
+object: `globalThis`, `global`, `window` or `self` other than to read or write one other global by its name
+(`globalThis.fetch = …`, never `valueOf` or `__defineGetter__`), `eval`, `Function`, `Reflect` or `Object` other than to call one of their members directly, a
+read of `constructor` by any key whose type may name it, other than to read its `name`, a `Reflect.get` or
+property-descriptor read by a key the check can't read, `Object.getOwnPropertyDescriptors`, `node:vm`, `node:inspector` or
+`node:repl`, or `this` in sloppy-mode code. Outside the unit, a key that may be any string, on an untyped value or a record, is assumed not to
+reach a built-in such as a `Math` member or `constructor`, and a module loaded by a computed name is assumed not to
+replace one. Back that assumption in the project with lint rules such as ESLint's `no-new-func`, `no-extend-native`
+and `no-global-assign`, or equivalent checks; pdd-kit checks its own code the same way. A `require` or `import()` in the unit's files, or in a file they import, or `Reflect` or `Object` taken
+other than to call one of their members, makes no parameter a number.
 Record `number-is-int` wherever the unit does arithmetic, `Unknown` for an `any` or `unknown` value, each `//@ extern` function with its
 contract, `skip:<function>` for a `//@ skip`, and `verify:<file>` for a file with `//@ verify`. Each entrypoint in scope (a route handler,
 an exported function, a component) is annotated and proved as itself, its contract stating everything it does for its caller; each call
@@ -251,7 +259,7 @@ reports its own `prove_correct`. Fix a failing goal by reading which clause or i
 
 **Attack**, as a verifier or an adversary:
 1. Run `check` and `prove` yourself. `lake build` passing is not enough: read the modules it built and that a `prove_correct` exists for each function.
-2. Run `pdd-kit tool lemmascript report <file.ts> --axioms`. Read every `WARNING`, `NO PROOF`, `DEFAULT`, `CLOSURE`, `SCOPE`, `MODULE STATE`, `ACCESSOR`, `MUTATION`, `UNION`, `DIFFERS` and marker line, and the axioms.
+2. Run `pdd-kit tool lemmascript report <the unit's files> --axioms`. Read every `WARNING`, `NO PROOF`, `DEFAULT`, `CLOSURE`, `SCOPE`, `MODULE STATE`, `ACCESSOR`, `MUTATION`, `UNION`, `DIFFERS` and marker line, and the axioms.
 3. Run the TypeScript in `node` on the inputs the proof treats as impossible or special: an empty array, an index past the end, a negative index, `-7n / 2n`, `2**53`, an astral character, `NaN`. A proof that disagrees with `node` is a mistranslation.
 4. Compare each `//@` clause and SPOT with the plan's accepted commit (`git show <commit>:<the user's file>`), never with the worktree's copy.
 5. Write your own SPOTs, each with the exact answer. Negate the goal, install a violating input as a `requires` and try to prove it: a proof is the counterexample.

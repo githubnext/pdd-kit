@@ -2,8 +2,9 @@ import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -13,7 +14,8 @@ import { registry } from "../src/backends/registry.ts";
 import { readTlcConfig, tlcConfig, tlcConfigGaps, tlcConfigGapsAwk, tlcModelProblems, type TlcModel } from "../src/backends/tla/config.ts";
 import { tla, tlaLayout } from "../src/backends/tla/index.ts";
 import { describeTlcOutcome, parseTlcOutput, type TlcOutcome } from "../src/backends/tla/output.ts";
-import { apalacheBinary, apalacheCommand, apalachePin, apalacheTool, javaRelease, tlaJar, tlaToolsPin, tlaToolsTool } from "../src/backends/tla/pins.ts";
+import { apalacheBinary, apalachePin, apalacheTool, javaRelease, tlaJar, tlaToolsPin, tlaToolsTool } from "../src/backends/tla/pins.ts";
+import { invocation, programAt } from "../src/program-launch.ts";
 import { runTlc } from "../src/backends/tla/tlc.ts";
 import { tlaTools } from "../src/backends/tla/tools.ts";
 import type { ProofBackend, Unit } from "../src/backends/types.ts";
@@ -275,6 +277,35 @@ test("Java's version is read from what java -version prints, old and new numberi
     assert.equal(javaRelease("command not found"), undefined);
 });
 
+// TLC copies each standard module a spec extends into java.io.tmpdir, over whatever is there, and deletes it when it
+// exits. A run that shares the folder, as with mutate's TLC runs beside this file's, can read a module another run is
+// rewriting or has deleted: a parse error, which reads as an error whatever the spec says.
+test("runTlc gives each TLC run, even two side by side, an empty java.io.tmpdir of its own, and removes it after", { skip: process.platform === "win32" && "the stand-in java is a POSIX shell script" }, async t => {
+    const dir = temporary("pdd-kit-tlc-tmpdir-");
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const bin = join(dir, "bin");
+    await mkdir(bin);
+    const log = join(dir, "tmpdirs.log");
+    // A java that logs the java.io.tmpdir it was given, fails as TLC does unless that folder is there and empty, and then
+    // copies a module into it, as TLC does.
+    await writeFile(join(bin, "java"), [
+        "#!/bin/sh",
+        'd=""; for a; do case "$a" in -Djava.io.tmpdir=*) d="${a#-Djava.io.tmpdir=}";; esac; done',
+        `echo "$d" >> ${JSON.stringify(log)}`,
+        '[ -n "$d" ] && [ -d "$d" ] && [ -z "$(ls -A "$d")" ] || { echo "Error: Parsing or semantic analysis failed."; exit 150; }',
+        'echo x > "$d/Naturals.tla"',
+        "",
+    ].join("\n"), { mode: 0o755 });
+    const path = process.env.PATH;
+    process.env.PATH = `${bin}${delimiter}${path ?? ""}`;
+    t.after(() => { process.env.PATH = path; });
+    const runs = await Promise.all([1, 2].map(() => runTlc("Spec.tla", { cwd: dir, signal: signal(), jar: join(dir, "tla2tools.jar") })));
+    assert.deepEqual(runs.map(run => run.exitCode), [0, 0], runs.map(run => run.output).join("\n"));
+    const folders = (await readFile(log, "utf8")).trim().split("\n");
+    assert.equal(new Set(folders).size, 2, `each run's folder is its own: ${folders.join(", ")}`);
+    assert.deepEqual(folders.filter(folder => existsSync(folder)), [], "and each is gone after its run");
+});
+
 const counter = "---- MODULE Counter ----\nEXTENDS Naturals, TLC\nCONSTANT Max\nVARIABLE x\nInit == x = 0\nNext == x < Max /\\ x' = x + 1\nSpec == Init /\\ [][Next]_x /\\ WF_x(Next)\nBounded == x <= Max\nSmall == x < 2\nReaches == <>(x = Max)\n====\n";
 
 test("real TLC: a tiny spec passes, a violated invariant gives its trace, and a simulation or a depth bound is unchecked", { timeout: 900_000 }, async t => {
@@ -396,17 +427,11 @@ test("real TLC: the tlc tool reads liveness under symmetry and a check of nothin
     assert.match(await tlc("named.cfg"), /^PASS: TLC explored all \d+ distinct reachable states/, "SYMMETRY naming an operator of the module is a configuration TLC runs");
 });
 
-test("on Windows the pinned Apalache is the release's apalache-mc.bat, run through cmd.exe with a command line it reads as given, each word quoted, so spaces and cmd's operators stay in their word", () => {
+test("on Windows the pinned Apalache is the release's apalache-mc.bat, which starts through cmd.exe, and a word cmd could read as more than one is refused before it runs", () => {
   assert.equal(apalacheBinary("/tools/apalache/0.63.0", "linux"), join("/tools/apalache/0.63.0", "apalache-0.63.0", "bin", "apalache-mc"));
-  assert.match(apalacheBinary("C:/tools/apalache/0.63.0", "win32"), /apalache-0\.63\.0[\\/]bin[\\/]apalache-mc\.bat$/);
-  assert.deepEqual(apalacheCommand("/a/apalache-mc", ["check", "Spec.tla"], "linux"), { argv: ["/a/apalache-mc", "check", "Spec.tla"], verbatim: false });
-  assert.deepEqual(apalacheCommand("C:\\Users\\Ada Lovelace\\apalache-mc.bat", ["check", "--inv=Safe", "C:\\my specs\\A&B.tla"], "win32", { ComSpec: "C:\\Windows\\system32\\cmd.exe" }), {
-    argv: ["C:\\Windows\\system32\\cmd.exe", "/d", "/s", "/c", '""C:\\Users\\Ada Lovelace\\apalache-mc.bat" "check" "--inv=Safe" "C:\\my specs\\A&B.tla""'],
-    verbatim: true,
-  });
-  assert.equal(apalacheCommand("x.bat", [], "win32", {}).argv[0], "C:\\Windows\\System32\\cmd.exe", "without ComSpec, Windows' own cmd.exe by its path, never a cmd.exe the folder holds");
-  assert.equal(apalacheCommand("x.bat", [], "win32", { SystemRoot: "D:\\Win" }).argv[0], "D:\\Win\\System32\\cmd.exe");
-  for (const word of ['say "hi"', "%PATH%.tla", "a\r\nb", "--out-dir=C:\\tmp\\"]) {
-    assert.throws(() => apalacheCommand("x.bat", [word], "win32", {}), /it has a quote, a %, a line break or a trailing backslash in it/, JSON.stringify(word));
-  }
+  const bat = apalacheBinary("C:/tools/apalache/0.63.0", "win32");
+  assert.match(bat, /apalache-0\.63\.0[\\/]bin[\\/]apalache-mc\.bat$/);
+  const started = invocation(programAt("C:\\tools\\apalache\\apalache-mc.bat", "win32"), ["check", "--inv=Safe", "C:\\my specs\\Spec.tla"], { ComSpec: "C:\\Windows\\system32\\cmd.exe" }, "win32");
+  assert.deepEqual([started.file, started.args.slice(0, 4), started.verbatim], ["C:\\Windows\\system32\\cmd.exe", ["/d", "/v:off", "/s", "/c"], true]);
+  assert.throws(() => invocation(programAt("C:\\tools\\apalache\\apalache-mc.bat", "win32"), ["check", "C:\\my specs\\A&B.tla"], {}, "win32"), /could read "C:\\\\my specs\\\\A&B.tla" as more than one word/);
 });

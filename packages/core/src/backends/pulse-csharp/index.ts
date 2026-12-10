@@ -36,8 +36,12 @@ const home = `\${PDD_KIT_PALCS_HOME:-${palcsCheckout}}`;
 /** pal-csharp's F* flags that check one generated module: its libraries from their checked files, the Pulse library and the generated modules searched. */
 const fstarFlags = '--cache_checked_modules --cache_dir "$w/cache" --already_cached Prims,FStar,Pulse,Pulse.Main,Pulse.Nolib,Pulse.Class,Pulse.Lib,PulseCore --include "$d/pulse" --include "$d/pulse/_cache" --include "$w/out"';
 
-/** A shell line that fails, naming each, when a `[Lemma]` in the C# files `files` (shell words) lacks `[Conditional("PAL")]`. */
-const lemmasErased = (files: string) => `awk ${shellQuote(lemmaConditionalAwk)} ${files} </dev/null`;
+/**
+ * A shell line that fails, naming each, when a `[Lemma]` in the C# files `files` (shell words) lacks `[Conditional("PAL")]`,
+ * or an attribute holds what C# may read as white space and the check doesn't. awk reads bytes under LC_ALL=C, whatever
+ * locale the caller has.
+ */
+const lemmasErased = (files: string) => `LC_ALL=C awk ${shellQuote(lemmaConditionalAwk)} ${files} </dev/null`;
 
 /**
  * pal-csharp's F* on every module palcs wrote into `$w/out`, interfaces first: each module's JSON messages are kept in
@@ -216,8 +220,8 @@ export const pulseCsharp = {
     ci: {
         install: [
             { name: `Install the .NET SDK pdd-kit pins (${palcsSdkPin.version}) that pal-csharp builds with`, run: dotnetInstall, cacheKey: [`dotnet-sdk-${palcsSdkPin.version}`] },
-            { name: "Install OCaml 5.3.0 and the opam packages pal-csharp's F* source build needs", run: ocamlInstall, cacheKey: ["ocaml-5.3.0"] },
-            { name: "Check out pal-csharp at its pinned commit and build its F* (about an hour cold), palcs and its Pulse library", run: palcsInstall, cacheKey: ["tools/fstar-source.txt", palcsPin.version] },
+            { name: "Install OCaml 5.3.0 and the opam packages pal-csharp's F* source build needs, unless that F* is already built", run: ocamlInstall, cacheKey: ["ocaml-5.3.0"] },
+            { name: "Check out pal-csharp at its pinned commit and build its F* (about 35 minutes on a 4-core runner, and nothing when the cache holds it), palcs and its Pulse library", run: palcsInstall, cacheKey: ["pal-csharp-fstar", palcsFStar.commit], cachePath: `${palcsCheckout}/tools/fstar` },
         ],
         files: [{
             path: `${trustGateFolder}/${trustGateFile}`,

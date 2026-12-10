@@ -1,11 +1,11 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
 
 import { leanAuditProgram, parseLeanAudit, runLeanAudit, type LeanAudit } from "../src/backends/lean-kit/audit.ts";
+import { temporary } from "./support/hermetic.ts";
 import { fakeElanHome } from "./support/lemmascript-project.ts";
 import { programFile, writeStandIn } from "./support/stand-in.ts";
 
@@ -15,23 +15,23 @@ const capturedAudit = (stdout = captured): LeanAudit => {
   const parsed = parseLeanAudit(stdout, ["Probe"]);
   return { command: "lake env lean --run PddKitAudit.lean Probe", exit_code: 0, output: "", timed_out: false, ...parsed, ok: !parsed.problems.length };
 };
-const scratch = () => mkdtemp(join(tmpdir(), "pdd-kit-lean-audit-"));
+const scratch = () => temporary("pdd-kit-lean-audit-");
 
 test("audit output that is cut short, garbled, repeated or missing a module is a problem", () => {
   const lines = captured.trimEnd().split("\n");
   assert.deepEqual(parseLeanAudit(lines.slice(0, -1).join("\n"), ["Probe"]).problems, ["the audit didn't finish: its closing count is missing"]);
   assert.deepEqual(parseLeanAudit([...lines.slice(0, 5), ...lines.slice(6)].join("\n"), ["Probe"]).problems, ["the audit printed 35 constants but counted 36"]);
   assert.match(parseLeanAudit(["not json", ...lines].join("\n"), ["Probe"]).problems[0]!, /^line 1 isn't JSON/);
-  assert.match(parseLeanAudit(['{"name":"x"}', ...lines].join("\n"), ["Probe"]).problems[0]!, /^line 1 isn't an audit record/);
   const repeated = parseLeanAudit([lines[3]!, ...lines.slice(0, -1), '{"constants":37}'].join("\n"), ["Probe"]).problems;
   assert.equal(repeated.length, 1);
   assert.match(repeated[0]!, /^the audit printed .+ twice$/);
   assert.deepEqual(parseLeanAudit(captured, ["Probe", "Mathlib"]).problems, ["Mathlib isn't one of this project's built modules, so the audit didn't read it"]);
   const states = (theorem: string, def: string) => JSON.stringify({ states: { theorem, def } });
   assert.deepEqual(parseLeanAudit([...lines.slice(0, -1), states("Probe.missing.spec", "Probe.missing.spec_triple"), lines.at(-1)!].join("\n"), ["Probe"]).problems, ["the audit says Probe.missing.spec states Probe.missing.spec_triple, but didn't print Probe.missing.spec"]);
-  assert.match(parseLeanAudit([JSON.stringify({ states: { theorem: "a.spec", def: "a.spec_triple", why: "x" } }), ...lines].join("\n"), ["Probe"]).problems[0]!, /^line 1 isn't an audit record/, "a states line holds the theorem and the def, and nothing else");
   const twice = [...lines.slice(0, -1), states("Probe.x.spec", "Probe.x.spec_triple"), states("Probe.x.spec", "Probe.y.spec_triple"), lines.at(-1)!].join("\n");
-  assert.match(parseLeanAudit(twice, ["Probe"]).problems.join("\n"), /isn't an audit record/, "a theorem states one def at most");
+  assert.match(parseLeanAudit(twice, ["Probe"]).problems.join("\n"), /isn't an audit record/, "a theorem states one def at most, across the lines the reader reads");
+  const distinct = [...lines.slice(0, -1), states("Probe.x.spec", "Probe.x.spec_triple"), states("Probe.y.spec", "Probe.y.spec_triple"), lines.at(-1)!].join("\n");
+  assert.deepEqual([...parseLeanAudit(distinct, ["Probe"]).states.keys()], ["Probe.x.spec", "Probe.y.spec"], "the reader takes each theorem's first states pair");
 });
 
 test("runLeanAudit reads the audit program's whole output and fails on a nonzero exit", async () => {

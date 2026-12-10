@@ -3,8 +3,7 @@ import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { cp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { basename, delimiter, dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -43,21 +42,88 @@ test("trust-gate-body.mjs is what TypeScript's compiler emits from the code `pdd
     assert.equal(await readFile(verusGateBody, "utf8"), await emittedVerusGateBody());
 });
 
-test("the generator joins the compiled modules in import order with one import per Node module, reads \\r\\n as a Windows compiler writes it, and stops on a module it wasn't told of, one that's missing, or any other import", () => {
+test("the generator keeps each compiled module in a scope of its own, imports each Node module once as a namespace, and ends with the last module's result as verusGateModule", async () => {
     const emitted = (newline: string) => new Map([
         ["a.js", ["import { join } from \"node:path\";", "/** A. */", "export const a = join(\"x\");", ""].join(newline)],
-        ["b.js", ["import { a } from \"./a.js\";", "import { dirname, join } from \"node:path\";", "import { readFile } from \"node:fs/promises\";", "export function b() { return readFile(dirname(join(a))); }", ""].join(newline)],
+        ["b.js", ["import { a } from \"./a.js\";", "import { dirname, join as joined } from \"node:path\";", "export function b() { return dirname(joined(a, \"y\")); }", ""].join(newline)],
     ]);
-    const joined = 'import { dirname, join } from "node:path";\nimport { readFile } from "node:fs/promises";\n\n// a.ts\n/** A. */\nconst a = join("x");\n\n// b.ts\nfunction b() { return readFile(dirname(join(a))); }\n';
+    const joined = [
+        'import * as node_path from "node:path";', "",
+        "// a.ts", "const module_backends_verus_a = (() => {", "const { join } = node_path;", "/** A. */", 'const a = join("x");', "return { a };", "})();", "",
+        "// b.ts", "const module_backends_verus_b = (() => {", "const { a } = module_backends_verus_a;", "const { dirname, join: joined } = node_path;", 'function b() { return dirname(joined(a, "y")); }', "return { b };", "})();", "",
+        "const verusGateModule = module_backends_verus_b;", "",
+    ].join("\n");
     assert.equal(joinEmitted(emitted("\n"), ["a", "b"]), joined);
     assert.equal(joinEmitted(emitted("\r\n"), ["a", "b"]), joined, "the same from CRLF");
+    assert.equal(await run(`${joined}\nexport const result = verusGateModule.b();`), "x", "the joined module runs");
     assert.throws(() => joinEmitted(new Map([...emitted("\n"), ["c.js", "export const c = 1;\n"]]), ["a", "b"]), /emitted a\.js, b\.js, c\.js.*add c\.js to verusGateModules/);
     assert.throws(() => joinEmitted(new Map([...emitted("\n")].slice(0, 1)), ["a", "b"]), /b\.js wasn't emitted/);
-    assert.throws(() => joinEmitted(new Map([["a.js", "import ts from \"typescript\";\n"], ["b.js", ""]]), ["a", "b"]), /a\.js imports something trust-gate\.mjs can't carry: import ts from "typescript";/);
-    // A reader under src/readers/, which the Verus modules import from there, joins as one of them, named by its folder.
-    const read = new Map([["r.js", "export const r = 1;\n"], ["b.js", "import { r } from \"../../readers/r.js\";\nexport const b = r;\n"]]);
-    assert.equal(joinEmitted(read, ["r", "b"], new Set(["r"])), "\n\n// readers/r.ts\nconst r = 1;\n\n// b.ts\nconst b = r;\n");
-    assert.throws(() => joinEmitted(read, ["r", "b"], new Set()), /b\.js imports something trust-gate\.mjs can't carry: import \{ r \} from "\.\.\/\.\.\/readers\/r\.js";/);
+});
+
+/** The `result` export of the ES module `code`, run in this Node. */
+async function run(code: string): Promise<unknown> {
+    return (await import(`data:text/javascript,${encodeURIComponent(code)}`) as { result: unknown }).result;
+}
+
+test("the generator carries a module from outside the Verus folder, named by its path from that folder, as one of the gate's own", () => {
+    const emitted = new Map([
+        ["../../words.js", "export const quote = (text) => `'${text}'`;\n"],
+        ["account.js", "import { quote } from \"../../words.js\";\nexport const line = quote(\"x\");\n"],
+    ]);
+    assert.match(joinEmitted(emitted, ["../../words", "account"]), /const module_words = \(\(\) => \{\nconst quote = \(text\) => `'\$\{text\}'`;\nreturn \{ quote \};[\s\S]*const \{ quote \} = module_words;/);
+    assert.throws(() => joinEmitted(emitted, ["account"]), /add \.\.\/\.\.\/words\.js to verusGateModules/);
+});
+
+test("each module keeps its own names in the joined gate: a global another module shadows, a Node import renamed to a global's name and a name two modules declare change nothing elsewhere", async () => {
+    const join = (words: string, account: string) => joinEmitted(new Map([["../../words.js", words], ["account.js", account]]), ["../../words", "account"]);
+    assert.equal(await run(`${join("export const process = { env: { HOME: \"shadowed\" } };\nexport const own = process.env.HOME;\n", "export const result = process.env.HOME === undefined || process.env.HOME !== \"shadowed\";\n")}\nexport const result = verusGateModule.result;`), true, "a shadowed global");
+    assert.deepEqual(await run(`${join("import { join as Array } from \"node:path\";\nexport const joined = Array(\"a\", \"b\");\n", "export const result = Array.of(7);\n")}\nexport const result = verusGateModule.result;`), [7], "a renamed Node import");
+    assert.equal(await run(`${join("const label = \"words\";\nexport const first = label;\n", "import { first } from \"../../words.js\";\nconst label = \"account\";\nexport const result = `${first}/${label}`;\n")}\nexport const result = verusGateModule.result;`), "words/account", "a name two modules declare");
+});
+
+test("the generator refuses a name one scope of the joined gate declares twice, where a function body would keep the last one without a word", () => {
+    const words = ["../../words.js", "export const quote = (text) => text;\n"] as const;
+    const account = (text: string) => joinEmitted(new Map([words, ["account.js", text]]), ["../../words", "account"]);
+    assert.throws(() => account("export function line() { return 1; }\nfunction line() { return 2; }\n"), /module_backends_verus_account's scope declares line twice/);
+    assert.throws(() => account('import { quote } from "../../words.js";\nfunction quote() { return "mine"; }\nexport const line = quote("x");\n'), /module_backends_verus_account's scope declares quote twice/);
+    // A var in a block belongs to the scope around the block; one in a function of its own doesn't.
+    assert.throws(() => account("export function line() { return 1; }\nfor (const step of [1]) { if (step) { var line = step; } }\n"), /module_backends_verus_account's scope declares line twice/);
+    assert.doesNotThrow(() => account("export function line() { var line = 2; return line; }\nexport const other = () => { var line = 3; return line; };\n"));
+});
+
+test("the generator refuses what it can't carry exactly: an import other than by name, a module listed after its importer, a name it doesn't export, a re-export, an export list, a default and a name of the gate's own", () => {
+    const words = ["../../words.js", "export const quote = (text) => text;\n"] as const;
+    const account = (text: string, modules = ["../../words", "account"]) => joinEmitted(new Map([words, ["account.js", text]]), modules);
+    for (const line of ['import q from "../../words.js";', 'import * as q from "../../words.js";', 'import ts from "typescript";']) {
+        assert.throws(() => account(`${line}\n`), /account\.js imports something trust-gate\.mjs can't carry/, line);
+    }
+    assert.throws(() => account('import { quote } from "../../words.js";\n', ["account", "../../words"]), /comes after it in verusGateModules/);
+    assert.throws(() => account('import { other } from "../../words.js";\n'), /exports no other/);
+    for (const [text, why] of [
+        ['export { quote } from "../../words.js";\n', /exports by a list, a default or a re-export/],
+        ["const a = 1;\nexport { a };\n", /exports by a list, a default or a re-export/],
+        ["export default function f() {}\n", /exports a default/],
+        ["const module_backends_verus_words = 1;\n", /names module_backends_verus_words, which is one of the gate's own names/],
+    ] as const) assert.throws(() => account(text), why, text);
+});
+
+test("the generator binds a module's imports before its code, as an ES module does, and refuses what a function scope can't carry: an export that can change, a top-level await and two modules that would share a name", async () => {
+    const words = ["../../words.js", "export const three = 3;\n"] as const;
+    const join = (account: string, modules = ["../../words", "account"]) => joinEmitted(new Map([words, ["account.js", account]]), modules);
+    assert.equal(await run(`${join('export const result = three;\nimport { three } from "../../words.js";\n')}\nexport const result = verusGateModule.result;`), 3, "a read before a later import");
+    assert.throws(() => join("export let count = 0;\n"), /exports a binding it can change/);
+    assert.throws(() => join("export function count() {}\nexport function bump() { count = 1; }\n"), /assigns count again/);
+    assert.throws(() => join("export const ready = await Promise.resolve(1);\n"), /awaits at its top level/);
+    assert.throws(() => joinEmitted(new Map([["a_b.js", "export const x = 1;\n"], ["a/b.js", "export const y = 2;\n"]]), ["a_b", "a/b"]), /would share the name module_backends_verus_a_b/);
+});
+
+test("the gate reads the last module's exports from its result, so no export of it hides a global from an earlier module, and every write to an export is refused, destructuring and loop targets included", async () => {
+    const joined = joinEmitted(new Map([["../../words.js", "export const arch = process.arch;\n"], ["account.js", "export const process = 1;\nexport const result = process;\n"]]), ["../../words", "account"]);
+    assert.equal(await run(`${joined}\nexport const result = [verusGateModule.result, module_words.arch === globalThis.process.arch];`).then(JSON.stringify), "[1,true]");
+    const write = (text: string) => joinEmitted(new Map([["account.js", `export function count() {}\n${text}\n`]]), ["account"]);
+    for (const text of ["[count] = [() => 1];", "({ count } = { count: () => 1 });", "({ a: count } = { a: () => 1 });", "[...count] = [];", "for (count of [() => 1]);", "for (count in { a: 1 });"]) {
+        assert.throws(() => write(text), /assigns count again/, text);
+    }
 });
 
 test("the trust gate a Verus-only project commits imports only Node's own modules, parses, carries only Verus's code, and names the Verus release it was written for", async t => {
@@ -94,7 +160,7 @@ const vir = (name: string) => join(fixtures, "vir", name);
  */
 async function fakeProject(t: TestContext, packages: readonly FakePackage[], verusVersion: string | null = verusRelease.version): Promise<{ crate: string; env: Record<string, string>; calls: () => Promise<string[]> }> {
     // The real path, as the account names the crate and the verus on PATH: on macOS the temporary folder is behind a link.
-    const root = await mkdtemp(join(await realpath(tmpdir()), "pdd-kit-verus-gate-crate-"));
+    const root = await realpath(temporary("pdd-kit-verus-gate-crate-"));
     t.after(() => rm(root, { recursive: true, force: true }));
     const crate = join(root, "verified", "verus");
     await mkdir(join(crate, "src"), { recursive: true });
@@ -160,8 +226,8 @@ async function fakeProject(t: TestContext, packages: readonly FakePackage[], ver
     // The stand-ins name their files themselves: the account runs every command in an environment of its own. The Z3 is
     // the one beside this verus, as the account requires, never one an earlier real-Verus test named in this process.
     // The account's temporary folder is TMPDIR's, or on Windows TEMP's.
-    const temporary = join(root, "tmp");
-    const env = { PATH: [bin, dirname(process.execPath), ...systemFolders()].join(delimiter), PDD_KIT_TOOLS_HOME: join(root, "tools"), RUSTUP_HOME: join(root, "rustup"), TMPDIR: temporary, ...process.platform === "win32" ? { TEMP: temporary, TMP: temporary } : {}, VERUS_Z3_PATH: verusVersion === null ? "" : join(bin, programFile("z3")) };
+    const accountTemporary = join(root, "tmp");
+    const env = { PATH: [bin, dirname(process.execPath), ...systemFolders()].join(delimiter), PDD_KIT_TOOLS_HOME: join(root, "tools"), RUSTUP_HOME: join(root, "rustup"), TMPDIR: accountTemporary, ...process.platform === "win32" ? { TEMP: accountTemporary, TMP: accountTemporary } : {}, VERUS_Z3_PATH: verusVersion === null ? "" : join(bin, programFile("z3")) };
     return { crate, env, calls: async () => (await readFile(calls, "utf8").catch(() => "")).split("\n").filter(Boolean) };
 }
 
@@ -256,7 +322,7 @@ test("every command the account runs, from the tool and from the committed scrip
     assert.deepEqual(seen.filter(line => line.startsWith("leak")), [], seen.join("\n"));
     // The only process the account's modules start is spawnCommand's, and nothing calls spawnCommand but through
     // accountRunner, which trustAccount and checkTrust hand it to.
-    const sources = await Promise.all(["ascii", "vir", "trust", "rusttext", "derives", "justify", "expand", "account"].map(name => readFile(join(import.meta.dirname, "..", "src", "backends", "verus", `${name}.ts`), "utf8")));
+    const sources = await Promise.all(["ascii", "ascii-rules", "vir-rules", "vir", "trust", "rusttext", "rust-text-rules", "derives", "justify", "expand", "account"].map(name => readFile(join(import.meta.dirname, "..", "src", "backends", "verus", `${name}.ts`), "utf8")));
     const code = sources.join("\n");
     assert.deepEqual(code.match(/(?<![.\w])(?:spawn|spawnSync|exec|execSync|execFile|execFileSync|fork|runProcess)\(/g), ["spawn("]);
     const runner = /^export const spawnCommand: RunCommand = \(argv, options\) => new Promise\(done => \{\n[\s\S]*?\n\}\);$/m.exec(code)?.[0] ?? "";
@@ -778,8 +844,8 @@ test("pdd-kit tool verus trust with no cargo says cargo couldn't start, why, and
     const bin = env.PATH!.split(delimiter)[0]!;
     for (const program of new Set(["cargo", programFile("cargo")])) await rm(join(bin, program));
     const run = await tool({ ...env, PATH: [bin, dirname(process.execPath)].join(delimiter) }, "trust", ["--crate", crate]);
-    // On Windows a launch looks a bare name up on PATH itself, and says it found none; elsewhere the system's search says ENOENT.
-    const why = process.platform === "win32" ? "cargo isn't in any folder PATH names by its drive or share, so it wasn't started" : ".*ENOENT.*";
+    // A launch looks a bare name up in PATH's absolute folders itself, and says it found none.
+    const why = "cargo isn't in any absolute folder of PATH, so it wasn't started";
     assert.match(run.out, new RegExp(`cargo couldn't start in \\S+ \\(${why}\\): install Rust with rustup \\(the pdd-setup skill installs the toolchain Verus pins\\), then run this again`), run.out);
     assert.doesNotMatch(run.out, /cargo metadata failed in \S+: $/m, "never an empty reason");
 });
@@ -809,6 +875,7 @@ test("a refuted test whose name isn't a Rust identifier fails the account, and V
 // an error count beside a success, a run a signal ended, an error elsewhere or in another file, rejects nothing. A
 // `let pdd_refute` is a variable, never a refuted test.
 test("a refuted test is refuted only by a failing run whose own target's error points inside it, and only its own #[cfg] on a #[test] names one", async t => {
+    const windowsRun = process.platform === "win32";
     const { crate, env } = await fakeProject(t, [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }] }]);
     await writeFile(join(crate, "src", "lib.rs"), [
         "#[cfg(pdd_refute = \"rejected\")]", "#[test]", "fn a() { assert(false); }",
@@ -823,7 +890,7 @@ test("a refuted test is refuted only by a failing run whose own target's error p
     // Verus's error, at a line of a file, the span the assertion's, as the pinned Verus prints it with --output-json.
     const errorAt = (line: number, file = "src/lib.rs") => verusRunOutput({ crate: "increment", errors: [{ file, line, column: 10, endColumn: 23 }] });
     await writeFile(join(crate, "refutes.json"), JSON.stringify({
-        rejected: { out: errorAt(3), exit: 1 }, passes_with_errors: { out: errorAt(6), exit: 0 }, interrupted: { out: errorAt(9), exit: 0, signal: true },
+        rejected: { out: errorAt(3), exit: 1 }, passes_with_errors: { out: errorAt(6), exit: 0 }, interrupted: windowsRun ? { out: errorAt(9), exit: 127 } : { out: errorAt(9), exit: 0, signal: true },
         elsewhere: { out: errorAt(16), exit: 1 }, other_file: { out: errorAt(15, "other/src/lib.rs"), exit: 1 },
         // A clean run whose VIR log declares the test's function verifies it; one that declares only a function of its
         // name elsewhere says nothing of it.
@@ -834,7 +901,10 @@ test("a refuted test is refuted only by a failing run whose own target's error p
     assert.equal(run.code, 1, run.out);
     assert.match(run.out, /^refuted {4}rejected {2}/m);
     assert.match(run.out, /^NOT REFUTED passes_with_errors: [^\n]*the run exits 0 with 1 error/m);
-    assert.match(run.out, /^NOT REFUTED interrupted: [^\n]*the run was stopped by a signal/m);
+    // A run that judged nothing, though its error points inside the test, is never credited: on POSIX one a signal ended;
+    // on Windows, which has no signals (a process another ends exits with a code of the ender's choosing, such as 1, as a
+    // failure does), one that couldn't run.
+    assert.match(run.out, windowsRun ? /^NOT REFUTED interrupted: [^\n]*the run exited 127, a program that couldn't run/m : /^NOT REFUTED interrupted: [^\n]*the run was stopped by a signal/m);
     assert.match(run.out, /^NOT REFUTED elsewhere: [^\n]*none of them inside the refuted test/m);
     assert.match(run.out, /^NOT REFUTED other_file: [^\n]*none of them inside the refuted test/m);
     assert.match(run.out, /^NOT REFUTED verified: [^\n]*\(--lib --profile test: Verus verifies it\)/m);
@@ -862,8 +932,8 @@ test("a crate scaffold hasn't set up is reported as not set up, with the scaffol
     const run = await tool(env, "trust", ["--crate", crate]);
     assert.equal(run.code, 1, "the gate fails");
     const real = await realpath(crate);
-    // The folder as a shell word: a Windows path, with its backslashes, quoted.
-    const realWord = process.platform === "win32" ? `'${real}'` : real;
+    // The folder as a shell word, always quoted, as the proved quoter writes it.
+    const realWord = `'${real}'`;
     assert.ok(run.out.includes(`NOT SET UP ${real}: package increment doesn't set verify = true under [package.metadata.verus], so Verus would check nothing in it. Run pdd-kit tool verus scaffold --crate ${realWord}, which sets it up, then run this again.\n`), run.out);
     assert.ok(run.out.trimEnd().endsWith("\ntrust account: NOT JUSTIFIED (no VIR log was read)"), run.out);
     await commitGate(crate);

@@ -7,8 +7,8 @@
  * The folder is behind a link because macOS's /var is a link to /private/var: a path a test makes there and the real
  * path a tool reports for it must compare as the same, on every machine, not only on a Mac.
  */
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 
 const windows = process.platform === "win32";
@@ -16,7 +16,28 @@ const windows = process.platform === "win32";
 // A test file's process inherits the folder its runner made here: its own goes beside that one, not inside, so a path
 // doesn't grow at each level.
 const inherited = tmpdir();
-const parent = basename(inherited) === "link" && basename(dirname(inherited)).startsWith("pdd-kit-tmp-") ? dirname(dirname(inherited)) : inherited;
+const runner = basename(inherited) === "link" && basename(dirname(inherited)).startsWith("pdd-kit-tmp-") ? dirname(dirname(inherited)) : inherited;
+/** Whether `folder`, where it really is, or a folder above that, holds a git checkout's `.git`. */
+const inCheckout = (folder: string): boolean => {
+  const checked = (at: string): boolean => existsSync(join(at, ".git")) || (dirname(at) !== at && checked(dirname(at)));
+  try {
+    return checked(realpathSync(folder));
+  } catch {
+    return checked(folder);
+  }
+};
+// A runner can keep its temporary folder inside a git checkout, as an agent's worktree does, or reach one there through a
+// link. A folder made there is the checkout's, reached through this process's link, and pdd-kit reads a project in it as
+// the checkout's: the folder goes in the system's own temporary folder then, so no test's outcome hangs on where its
+// runner keeps its own.
+const system = windows ? join(process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"), "Temp") : "/tmp";
+// With both in a checkout, no folder here keeps a test's outcome its own: the process stops, naming both.
+const outsideCheckouts = (): string => {
+  if (!inCheckout(runner)) return runner;
+  if (!inCheckout(system)) return system;
+  throw new Error(`The tests need a temporary folder outside any git checkout, and the runner's (${runner}) and the system's (${system}) are both inside one: point ${windows ? "TEMP" : "TMPDIR"} at a folder outside it.`);
+};
+const parent = outsideCheckouts();
 const own = mkdtempSync(join(parent, "pdd-kit-tmp-"));
 const linked = join(own, "link");
 mkdirSync(join(own, "real"));
@@ -64,11 +85,11 @@ export function home(): string {
  * A new folder with a short path, as a machine's own /tmp is, removed when the test file's process exits: for a Unix
  * socket, whose whole path must fit in 104 bytes on macOS and 108 on Linux, which a folder in a long temporary folder
  * can exceed (/tmp/pk-XXXXXX leaves 90 bytes for the rest), or for a machine's /tmp that a test stands in for and whose
- * length shows in what it measures. On Windows, whose named pipes have no such limit, it's in this process's temporary
- * folder.
+ * length shows in what it measures. On Windows, whose named pipes have no such limit but whose linker refuses a path of
+ * more than 260 characters, it's in the runner's own temporary folder, beside this process's.
  */
 export function shortSocketFolder(): string {
-  const folder = mkdtempSync(windows ? join(linked, "pk-") : "/tmp/pk-");
-  if (!windows) shortFolders.push(folder);
+  const folder = mkdtempSync(windows ? join(parent, "pk-") : "/tmp/pk-");
+  shortFolders.push(folder);
   return folder;
 }
