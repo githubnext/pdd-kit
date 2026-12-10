@@ -72,8 +72,9 @@ const env = environment(jre);
 const java = join(jre, "bin", windows ? "java.exe" : "java");
 const version = run([java, "-version"], { env });
 check("bundled java -version", version.status === 0 && version.output.includes(jrePin.version), version.output.split(/\r?\n/)[1]?.trim());
-const which = windows ? run(["where", "java"], { env }) : run(["sh", "-c", "command -v java"], { env });
-const found = which.output.split(/\r?\n/)[0]?.trim() ?? "";
+// The first java on the commands' PATH, as a shell finds it: looked up here, with no shell to start.
+const pathKey = Object.keys(env).find(name => name.toUpperCase() === "PATH") ?? "PATH";
+const found = (env[pathKey] ?? "").split(delimiter).filter(Boolean).map(folder => join(folder, windows ? "java.exe" : "java")).find(file => existsSync(file)) ?? "";
 const real = path => { try { return realpathSync.native(path); } catch { return resolve(path); } };
 check("java on PATH is the bundled one", real(found) === real(java), found);
 
