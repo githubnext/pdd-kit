@@ -21,6 +21,8 @@ export interface EntrySizes {
 //@ pure
 export function isDotDotAt(name: string, k: number): boolean {
   //@ type k nat
+  // Note: a call is the rule itself, which entryPath relies on.
+  //@ ensures \result === isDotDotAt(name, k)
   return name.slice(k, k + 2) === ".." && (k === 0 || name.slice(k - 1, k) === "/") && (k + 2 === name.length || name.slice(k + 2, k + 3) === "/");
 }
 
@@ -41,43 +43,52 @@ export function isPlainPart(part: string): boolean {
 }
 
 /**
+ * The parts of `name` from its character at `k` on that name something, in order, when `part` holds the characters of
+ * the part `k` is in that come before it: each run of characters between `/`s, or the name's ends, that isn't empty, `.`
+ * or `..`.
+ */
+//@ pure
+export function keptFrom(name: string, k: number, part: string): string[] {
+  //@ type k nat
+  //@ decreases name.length - k
+  if (k >= name.length) return part !== "" && part !== "." && part !== ".." ? [part] : [];
+  if (name.slice(k, k + 1) === "/") return (part !== "" && part !== "." && part !== ".." ? [part] : []).concat(keptFrom(name, k + 1, ""));
+  return keptFrom(name, k + 1, part + name.slice(k, k + 1));
+}
+
+/**
  * Where the entry `name` lands in the folder it is unpacked into: refused when it starts with `/`, holds a `\`, or has a
  * `..` part, and otherwise its parts, without the empty and `.` ones, which name nothing.
  */
 export function entryPath(name: string): EntryPath {
   //@ type i nat
-  //@ type start nat
   // An archive entry is unpacked only when its name is relative and has no backslash and no .. part, and then each part of its path is a plain name, so every file lands inside the folder
   //@ ensures \result.ok <==> (name.slice(0, 1) !== "/" && forall(k: nat, k < name.length ==> name.slice(k, k + 1) !== "\\") && forall(k: nat, !isDotDotAt(name, k)))
   //@ ensures \result.ok ==> forall(j: nat, j < \result.parts.length ==> isPlainPart(\result.parts[j]))
   //@ ensures !\result.ok ==> \result.parts.length === 0
+  //@ ensures \result.ok ==> \result.parts.length === keptFrom(name, 0, "").length && forall(j: nat, j < \result.parts.length ==> \result.parts[j] === keptFrom(name, 0, "")[j])
   let ok = name.slice(0, 1) !== "/";
   const parts: string[] = [];
   let part = "";
-  let start = 0;
   let i = 0;
   while (i < name.length) {
     //@ invariant i <= name.length
-    //@ invariant start <= i
-    //@ invariant start === 0 || name.slice(start - 1, start) === "/"
-    //@ invariant forall(k: nat, start <= k && k < i ==> name.slice(k, k + 1) !== "/")
-    //@ invariant part === name.slice(start, i)
-    //@ invariant ok <==> (name.slice(0, 1) !== "/" && forall(k: nat, k < i ==> name.slice(k, k + 1) !== "\\") && forall(k: nat, k + 2 < i ==> !isDotDotAt(name, k)))
+    //@ invariant ok <==> (name.slice(0, 1) !== "/" && forall(k: nat, k < i ==> name.slice(k, k + 1) !== "\\" && !isDotDotAt(name, k)))
+    //@ invariant lacksFrom(part, "/", 0)
+    //@ invariant ok ==> lacksFrom(part, "\\", 0)
     //@ invariant ok ==> forall(j: nat, j < parts.length ==> isPlainPart(parts[j]))
+    //@ invariant parts.concat(keptFrom(name, i, part)) === keptFrom(name, 0, "")
     //@ decreases name.length - i
     const c = name.slice(i, i + 1);
-    if (c === "\\") ok = false;
+    if (c === "\\" || isDotDotAt(name, i)) ok = false;
     if (c === "/") {
-      if (part === "..") ok = false;
       if (part !== "" && part !== "." && part !== "..") parts.push(part);
       part = "";
-      start = i + 1;
     } else {
       part = part + c;
     }
     i = i + 1;
   }
-  if (part === "..") ok = false;
   if (part !== "" && part !== "." && part !== "..") parts.push(part);
   if (!ok) return { ok: false, parts: [] };
   return { ok: true, parts };

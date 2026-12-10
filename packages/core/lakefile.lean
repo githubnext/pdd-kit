@@ -163,7 +163,7 @@ lean_lib UnitRules where
 -- src/unpack-rules.ts and its tests
 lean_lib UnpackRules where
   srcDir := "src"
-  roots := #[`«unpack-rules.types», `«unpack-rules.def»]
+  roots := #[`«unpack-rules.types», `«unpack-rules.def», `«unpack-rules.spec», `«unpack-rules.proof», `«unpack-rules.test.def»]
 
 -- src/backends/verus/verus-result-rules.ts and its tests
 lean_lib VerusResultRules where

@@ -34,6 +34,19 @@ termination_by s.length - k
 def isPlainPart (part : String) : Bool :=
   part ≠ "" ∧ part ≠ "." ∧ part ≠ ".." ∧ lacksFrom part "/" 0 ∧ lacksFrom part "\\" 0
 
+def keptFrom (name : String) (k : Nat) (part : String) : Array String :=
+  if k ≥ name.length then
+    if part ≠ "" ∧ part ≠ "." ∧ part ≠ ".." then
+      #[part]
+    else
+      #[]
+  else
+    if JSString.slice name k (k + 1) = "/" then
+      (if part ≠ "" ∧ part ≠ "." ∧ part ≠ ".." then #[part] else #[]) ++ keptFrom name (k + 1) ""
+    else
+      keptFrom name (k + 1) (part ++ JSString.slice name k (k + 1))
+termination_by name.length - k
+
 def directoryFits (directorySize : Int) (count : Int) : Bool :=
   directorySize ≤ 67108864 ∧ directorySize ≤ count * 196651
 
