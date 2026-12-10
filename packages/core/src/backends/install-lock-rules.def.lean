@@ -129,8 +129,7 @@ method jobRecordOf (text : String) returns (res : JobRecord)
     return { kind := 2, session := session, name := name }
 
 method takeover (record : JobRecord) (lockPrefix : String) (session : Int) (live : Bool) returns (res : Int)
-  requires require_1: (record.kind = 0 ∨ record.kind = 1 ∨ record.kind = 2 : Prop)
-  ensures ensures_1: (res = 2 ↔ record.kind = 1 ∨ record.kind = 2 ∧ JSString.slice record.name 0 lockPrefix.length ≠ lockPrefix : Prop)
+  ensures ensures_1: (res = 2 ↔ record.kind ≠ 0 ∧ (record.kind ≠ 2 ∨ JSString.slice record.name 0 lockPrefix.length ≠ lockPrefix) : Prop)
   ensures ensures_2: (res = 3 ↔ record.kind = 2 ∧ JSString.slice record.name 0 lockPrefix.length = lockPrefix ∧ record.session ≠ session ∧ live : Prop)
   ensures ensures_3: (res = 1 ↔ record.kind = 2 ∧ JSString.slice record.name 0 lockPrefix.length = lockPrefix ∧ record.session = session : Prop)
   ensures ensures_4: (res = 0 ↔ record.kind = 0 ∨ record.kind = 2 ∧ JSString.slice record.name 0 lockPrefix.length = lockPrefix ∧ record.session ≠ session ∧ ¬(live) : Prop)

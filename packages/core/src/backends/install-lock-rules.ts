@@ -159,19 +159,18 @@ export function jobRecordOf(text: string): JobRecord {
  * What the install that just took the lock does about the job `record` names, given the prefix of its own lock file's
  * job names (`lockPrefix`), its `session`, and whether Windows reports the job's session `live`: 0, go on; 1, end the
  * processes still in that job, an earlier install's in this same session, and wait until none is left before going on;
- * 2, stop, since the record is unknown or names another lock file's job; 3, stop, since the job's session is another
- * one, still live, whose processes this install can't see. Taking the lock, asking about the session, and ending and
- * waiting for the job's processes are the caller's.
+ * 2, stop, since the record is unknown, of a kind jobRecordOf never gives, or names another lock file's job; 3, stop,
+ * since the job's session is another one, still live, whose processes this install can't see. Taking the lock, asking
+ * about the session, and ending and waiting for the job's processes are the caller's.
  */
 export function takeover(record: JobRecord, lockPrefix: string, session: number, live: boolean): number {
-  //@ requires record.kind === 0 || record.kind === 1 || record.kind === 2
   // The takeover decision goes on only when no job is recorded or its session is reported gone, asks to end and wait for a same-session job of this lock file, and stops on any other record
-  //@ ensures \result === 2 <==> record.kind === 1 || record.kind === 2 && record.name.slice(0, lockPrefix.length) !== lockPrefix
+  //@ ensures \result === 2 <==> record.kind !== 0 && (record.kind !== 2 || record.name.slice(0, lockPrefix.length) !== lockPrefix)
   //@ ensures \result === 3 <==> record.kind === 2 && record.name.slice(0, lockPrefix.length) === lockPrefix && record.session !== session && live
   //@ ensures \result === 1 <==> record.kind === 2 && record.name.slice(0, lockPrefix.length) === lockPrefix && record.session === session
   //@ ensures \result === 0 <==> record.kind === 0 || record.kind === 2 && record.name.slice(0, lockPrefix.length) === lockPrefix && record.session !== session && !live
-  if (record.kind === 1 || (record.kind === 2 && record.name.slice(0, lockPrefix.length) !== lockPrefix)) return 2;
   if (record.kind === 0) return 0;
+  if (record.kind !== 2 || record.name.slice(0, lockPrefix.length) !== lockPrefix) return 2;
   if (record.session === session) return 1;
   return live ? 3 : 0;
 }
@@ -246,19 +245,19 @@ export function spotNoVolumeUnknown(): number {
 // pdd_spot: with no job recorded, the install goes on.
 //@ ensures \result === 0
 export function spotNoJobGoesOn(): number {
-  return takeover({ kind: 0, session: 0, name: "" }, "Local\\pdd-kit-install-ab-cd-", 7, false);
+  return takeover({ kind: 0, session: 7, name: "Local\\pdd-kit-install-ab-cd-0123456789abcdef" }, "Local\\pdd-kit-install-ab-cd-", 7, true);
 }
 
 // pdd_spot: a record that can't be read stops the install.
 //@ ensures \result === 2
 export function spotUnknownStops(): number {
-  return takeover({ kind: 1, session: 0, name: "" }, "Local\\pdd-kit-install-ab-cd-", 7, false);
+  return takeover({ kind: 1, session: 7, name: "Local\\pdd-kit-install-ab-cd-0123456789abcdef" }, "Local\\pdd-kit-install-ab-cd-", 7, true);
 }
 
 // pdd_spot: a job of another lock file stops the install.
 //@ ensures \result === 2
 export function spotOtherLockStops(): number {
-  return takeover({ kind: 2, session: 7, name: "Local\\pdd-kit-install-ab-ce-0123456789abcdef" }, "Local\\pdd-kit-install-ab-cd-", 7, false);
+  return takeover({ kind: 2, session: 7, name: "Local\\pdd-kit-install-ab-ce-0123456789abcdef" }, "Local\\pdd-kit-install-ab-cd-", 7, true);
 }
 
 // pdd_spot: a job an earlier install in this session made has its processes ended first.

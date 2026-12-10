@@ -40,7 +40,7 @@ test("jobRecordOf answers as its contract reads in Node, on records with charact
 
 test("takeover answers as its contract reads in Node, on sessions that aren't whole numbers and names with lone surrogates", () => {
   const lockPrefix = `${prefix}ab-cd-`;
-  const records: JobRecord[] = [{ kind: 0, session: 0, name: "" }, { kind: 1, session: 0, name: "" }];
+  const records: JobRecord[] = [{ kind: 0, session: 0, name: "" }, { kind: 1, session: 0, name: "" }, { kind: 3, session: 7, name: `${lockPrefix}0123456789abcdef` }];
   for (const session of [0, 7, 7.5, 8, maxSession, Number.NaN]) {
     for (const name of [`${lockPrefix}0123456789abcdef`, `${prefix}ab-ce-0123456789abcdef`, `${lockPrefix}\uD800`, lockPrefix.slice(0, -1)]) records.push({ kind: 2, session, name });
   }
@@ -48,7 +48,7 @@ test("takeover answers as its contract reads in Node, on sessions that aren't wh
     const result = takeover(record, lockPrefix, session, live);
     const ours = record.kind === 2 && record.name.slice(0, lockPrefix.length) === lockPrefix;
     assert.ok([0, 1, 2, 3].includes(result));
-    assert.equal(result === 2, record.kind === 1 || (record.kind === 2 && !ours));
+    assert.equal(result === 2, record.kind !== 0 && (record.kind !== 2 || !ours));
     assert.equal(result === 3, ours && record.session !== session && live);
     assert.equal(result === 1, ours && record.session === session);
     assert.equal(result === 0, record.kind === 0 || (ours && record.session !== session && !live));

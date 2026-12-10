@@ -135,7 +135,8 @@ prove_correct takeover by
   velvet_vcgen [takeover] with (expose_names; try finish)
   all_goals
     unfold Pure.takeover
-    rcases require_1 with h | h | h <;> by_cases hp : JSString.slice record.name 0 ↑lockPrefix.length = lockPrefix <;>
+    by_cases h0 : record.kind = 0 <;> by_cases h2 : record.kind = 2 <;>
+      by_cases hp : JSString.slice record.name 0 ↑lockPrefix.length = lockPrefix <;>
       by_cases hs : record.session = session <;> cases live <;> simp_all
 
 prove_correct spotEmptyNamesNone by

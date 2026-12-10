@@ -49,11 +49,11 @@ def digitsValueFrom (digits : String) (i : Nat) (acc : Int) : Int :=
 termination_by digits.length - i
 
 def takeover (record : JobRecord) (lockPrefix : String) (session : Int) (live : Bool) : Int :=
-  if record.kind = 1 ∨ record.kind = 2 ∧ JSString.slice record.name 0 lockPrefix.length ≠ lockPrefix then
-    2
+  if record.kind = 0 then
+    0
   else
-    if record.kind = 0 then
-      0
+    if record.kind ≠ 2 ∨ JSString.slice record.name 0 lockPrefix.length ≠ lockPrefix then
+      2
     else
       if record.session = session then
         1
@@ -64,13 +64,13 @@ def takeover (record : JobRecord) (lockPrefix : String) (session : Int) (live : 
           0
 
 def spotNoJobGoesOn  : Int :=
-  takeover { kind := 0, session := 0, name := "" } "Local\\pdd-kit-install-ab-cd-" 7 false
+  takeover { kind := 0, session := 7, name := "Local\\pdd-kit-install-ab-cd-0123456789abcdef" } "Local\\pdd-kit-install-ab-cd-" 7 true
 
 def spotUnknownStops  : Int :=
-  takeover { kind := 1, session := 0, name := "" } "Local\\pdd-kit-install-ab-cd-" 7 false
+  takeover { kind := 1, session := 7, name := "Local\\pdd-kit-install-ab-cd-0123456789abcdef" } "Local\\pdd-kit-install-ab-cd-" 7 true
 
 def spotOtherLockStops  : Int :=
-  takeover { kind := 2, session := 7, name := "Local\\pdd-kit-install-ab-ce-0123456789abcdef" } "Local\\pdd-kit-install-ab-cd-" 7 false
+  takeover { kind := 2, session := 7, name := "Local\\pdd-kit-install-ab-ce-0123456789abcdef" } "Local\\pdd-kit-install-ab-cd-" 7 true
 
 def spotSameSessionEnds  : Int :=
   takeover { kind := 2, session := 7, name := "Local\\pdd-kit-install-ab-cd-0123456789abcdef" } "Local\\pdd-kit-install-ab-cd-" 7 false
