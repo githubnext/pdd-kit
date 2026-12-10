@@ -88,3 +88,14 @@ test("padding of any length is trimmed: lsc's readers loop rather than recurse",
   assert.deepEqual(lscWarnings(`${" ".repeat(20_000)}WARNING: x${" ".repeat(20_000)}\n${pad}`, `WARNING:${pad}`), ["x", ""]);
   assert.deepEqual(markedTexts([`${pad}ERROR:${pad}y${pad}`, pad], "ERROR:"), ["y"]);
 });
+
+test("a long output and a long file list are read in one pass, each entry appended in place", () => {
+  const lines = Array.from({ length: 200_000 }, (_, at) => `WARNING: ${at % 3}`);
+  const texts = markedTexts(lines, "WARNING:");
+  assert.equal(texts.length, 200_000);
+  assert.deepEqual(texts.slice(0, 4), ["0", "1", "2", "0"]);
+  const files: GeneratedFile[] = Array.from({ length: 200_000 }, (_, at) => ({ name: `${at}.def.lean`, text: "x", committed: at % 2 === 0, committedText: "x" }));
+  const names = driftedNames(files);
+  assert.equal(names.length, 100_000);
+  assert.deepEqual(names.slice(0, 2), ["1.def.lean", "3.def.lean"]);
+});

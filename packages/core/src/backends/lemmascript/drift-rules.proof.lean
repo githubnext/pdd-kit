@@ -118,7 +118,7 @@ prove_correct markedTexts by
     | exact h_loop
     | (have hm : Pure.isMarked lines[i]! marker = true := by unfold Pure.isMarked; rw [← ensures_1]; exact if_cond
        have ht : a_1 = Pure.markedText lines[i]! marker := by unfold Pure.markedText; rw [← ensures_1]; exact ensures_1_1
-       rw [ht, ← invariant_2, markedFrom_step h_loop, Array.append_assoc]
+       rw [ht, ← invariant_2, markedFrom_step h_loop, Array.push_eq_append, Array.append_assoc]
        simp only [hm, ↓reduceIte])
     | (have hm : ¬Pure.isMarked lines[i]! marker = true := by unfold Pure.isMarked; rw [← ensures_1]; exact if_cond
        rw [← invariant_2, markedFrom_step h_loop]
@@ -143,7 +143,7 @@ prove_correct driftedNames by
     | omega
     | exact invariant_2
     | exact h_loop
-    | (rw [← invariant_2, driftedFrom_step h_loop, Array.append_assoc]
+    | (rw [← invariant_2, driftedFrom_step h_loop, Array.push_eq_append, Array.append_assoc]
        simp only [if_cond, ↓reduceIte])
     | (rw [← invariant_2, driftedFrom_step h_loop]
        simp only [if_cond, Bool.false_eq_true, ↓reduceIte, Array.empty_append])

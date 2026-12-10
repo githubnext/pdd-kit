@@ -95,7 +95,7 @@ method markedTexts (lines : Array String) (marker : String) returns (res : Array
       let _t5 ← beginsWith line marker
       if _t5 then
         let _t6 ← trimText (JSString.slice line marker.length (line.length : Int))
-        texts := texts ++ #[_t6]
+        texts := Array.push texts _t6
       i := i + 1
     return texts
 
@@ -126,7 +126,7 @@ method driftedNames (files : Array GeneratedFile) returns (res : Array String)
       let file := files[i]!
       let _t7 ← drifts file
       if _t7 then
-        names := names ++ #[file.name]
+        names := Array.push names file.name
       i := i + 1
     return names
 

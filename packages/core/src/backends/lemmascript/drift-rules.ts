@@ -95,13 +95,13 @@ export function markedTexts(lines: string[], marker: string): string[] {
   // Each line of lsc's output that begins with the marker once trimmed is reported once, in order, with the trimmed text after the marker, and no other line is
   //@ ensures \result === markedFrom(lines, marker, 0)
   //@ type i nat
-  let texts: string[] = [];
+  const texts: string[] = [];
   for (let i = 0; i < lines.length; i++) {
     //@ invariant i <= lines.length
     //@ invariant texts.concat(markedFrom(lines, marker, i)) === markedFrom(lines, marker, 0)
     //@ decreases lines.length - i
     const line = trimText(lines[i]!);
-    if (beginsWith(line, marker)) texts = texts.concat([trimText(line.slice(marker.length))]);
+    if (beginsWith(line, marker)) texts.push(trimText(line.slice(marker.length)));
   }
   return texts;
 }
@@ -131,13 +131,13 @@ export function driftedNames(files: GeneratedFile[]): string[] {
   // Drift is reported once, in order, for each generated Lean file the project lacks or holds with other text, and for no other file
   //@ ensures \result === driftedFrom(files, 0)
   //@ type i nat
-  let names: string[] = [];
+  const names: string[] = [];
   for (let i = 0; i < files.length; i++) {
     //@ invariant i <= files.length
     //@ invariant names.concat(driftedFrom(files, i)) === driftedFrom(files, 0)
     //@ decreases files.length - i
     const file = files[i]!;
-    if (drifts(file)) names = names.concat([file.name]);
+    if (drifts(file)) names.push(file.name);
   }
   return names;
 }
