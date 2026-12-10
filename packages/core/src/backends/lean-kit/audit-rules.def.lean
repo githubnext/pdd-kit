@@ -94,14 +94,14 @@ method statedTheorem (keys : Array String) (texts : Array String) returns (res :
   do
     return Pure.statedTheorem keys texts
 
-method auditLineKind (keys : Array String) (shapes : Array String) (texts : Array String) (pairKeys : Array String) (pairShapes : Array String) (pairTexts : Array String) (counted : Bool) (stated : Array String) returns (res : String)
+method auditLineKind (keys : Array String) (shapes : Array String) (texts : Array String) (pairKeys : Array String) (pairShapes : Array String) (pairTexts : Array String) (counted : Bool) (stated : Bool) returns (res : String)
   requires require_1: (keys.size = shapes.size : Prop)
   requires require_2: (keys.size = texts.size : Prop)
   requires require_3: (pairKeys.size = pairShapes.size : Prop)
   requires require_4: (pairKeys.size = pairTexts.size : Prop)
   ensures ensures_1: (res = "module" ↔ keys.size = 1 ∧ keys[0]! = "module" ∧ shapes[0]! = "string" : Prop)
   ensures ensures_2: (res = "count" ↔ keys.size = 1 ∧ keys[0]! = "constants" ∧ shapes[0]! = "integer" ∧ ¬(counted) : Prop)
-  ensures ensures_3: (res = "states" ↔ keys.size = 1 ∧ keys[0]! = "states" ∧ Pure.isStatesPair pairKeys pairShapes pairTexts ∧ ¬(stated.contains (Pure.statedTheorem pairKeys pairTexts)) : Prop)
+  ensures ensures_3: (res = "states" ↔ keys.size = 1 ∧ keys[0]! = "states" ∧ Pure.isStatesPair pairKeys pairShapes pairTexts ∧ ¬(stated) : Prop)
   ensures ensures_4: (res = "constant" ↔ keys.size = 13 ∧ keys.contains "name" ∧ keys.contains "user_name" ∧ keys.contains "module" ∧ keys.contains "kind" ∧ keys.contains "declared" ∧ keys.contains "levels" ∧ keys.contains "type" ∧ keys.contains "value" ∧ keys.contains "type_uses" ∧ keys.contains "value_uses" ∧ keys.contains "extern" ∧ keys.contains "implemented_by" ∧ keys.contains "axioms" ∧ (∀ k : Nat, k < keys.size → Pure.fieldFits keys[k]! shapes[k]! texts[k]!) : Prop)
   ensures ensures_5: (res = "module" ∨ res = "count" ∨ res = "states" ∨ res = "constant" ∨ res = "problem" : Prop)
   do
@@ -113,13 +113,9 @@ method auditLineKind (keys : Array String) (shapes : Array String) (texts : Arra
     if _branch0 then
       let _t3 ← isStatesPair pairKeys pairShapes pairTexts
       _branch0 := _t3
-    let mut _branch1 : Bool := _branch0
-    if _branch1 then
-      let _t4 ← statedTheorem pairKeys pairTexts
-      _branch1 := !(stated.contains _t4)
-    if _branch1 then
+    if _branch0 && !(stated) then
       return "states"
-    let _t5 ← isAuditRecord keys shapes texts
-    if _t5 then
+    let _t4 ← isAuditRecord keys shapes texts
+    if _t4 then
       return "constant"
     return "problem"

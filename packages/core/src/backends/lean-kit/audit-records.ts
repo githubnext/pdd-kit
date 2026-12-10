@@ -2,7 +2,7 @@
  * The records pdd-kit's Lean audit program (PddKitAudit.lean) prints, read without any package beyond Node's own, so the
  * committed trust gate reads them as `pdd-kit tool lemmascript report --axioms` does.
  */
-import { auditLineKind, isAuditRecord } from "./audit-rules.ts";
+import { auditLineKind, isAuditRecord, statedTheorem } from "./audit-rules.ts";
 
 /** One constant of the project as the audit program printed it. */
 export type AuditedConstant = {
@@ -66,7 +66,6 @@ export function parseLeanAudit(stdout: string, requested: readonly string[]): { 
   const constants: AuditedConstant[] = [];
   const problems: string[] = [];
   const states = new Map<string, string>();
-  const stated: string[] = [];
   let count: number | undefined;
   stdout.split("\n").forEach((line, index) => {
     if (!line.trim()) return;
@@ -80,13 +79,13 @@ export function parseLeanAudit(stdout: string, requested: readonly string[]): { 
     const { keys, shapes, texts } = fieldsOf(value);
     const record = value as Record<string, unknown>;
     const pair = keys.length === 1 && keys[0] === "states" ? fieldsOf(record.states) : { keys: [], shapes: [], texts: [] };
+    const stated = states.has(statedTheorem(pair.keys, pair.texts));
     const kind = auditLineKind(keys, shapes, texts, pair.keys, pair.shapes, pair.texts, count !== undefined, stated);
     if (kind === "module") modules.push(texts[0]!);
     else if (kind === "count") count = record.constants as number;
     else if (kind === "states") {
       const { theorem, def } = record.states as { theorem: string; def: string };
       states.set(theorem, def);
-      stated.push(theorem);
     } else if (kind === "constant") constants.push(value as AuditedConstant);
     else problems.push(`line ${index + 1} isn't an audit record: ${line.slice(0, 200)}`);
   });

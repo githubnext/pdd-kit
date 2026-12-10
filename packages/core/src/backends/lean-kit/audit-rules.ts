@@ -109,7 +109,10 @@ export function isStatesPair(keys: string[], shapes: string[], texts: string[]):
     && texts[0]!.length > 0 && texts[1]!.length > 0;
 }
 
-/** The theorem a `states` object with two keys names: the text of its `theorem` key, its first key or its second; the empty text for any other object. */
+/**
+ * The name of the theorem in a `states` pair the caller has already checked with isStatesPair: the text of its
+ * `theorem` key, its first key or its second. It validates nothing; anything but two keys and two texts gives "".
+ */
 export function statedTheorem(keys: string[], texts: string[]): string {
   //@ ensures \result === (keys.length === 2 && texts.length === 2 ? (keys[0] === "theorem" ? texts[0] : texts[1]) : "")
   if (keys.length !== 2 || texts.length !== 2) return "";
@@ -118,20 +121,20 @@ export function statedTheorem(keys: string[], texts: string[]): string {
 
 /**
  * What one line of the audit's output is, from its object's own keys, value shapes and texts, and for a `states` line
- * those of its `states` object: `module`, `count` (the closing count, read once), `states` (for a theorem not already
- * in `stated`), `constant`, or `problem`.
+ * those of its `states` object: `module`, `count` (the closing count, unless one was read before), `states` (unless
+ * `stated`: the reader already holds a pair for the theorem it names), `constant`, or `problem`.
  */
-export function auditLineKind(keys: string[], shapes: string[], texts: string[], pairKeys: string[], pairShapes: string[], pairTexts: string[], counted: boolean, stated: string[]): string {
+export function auditLineKind(keys: string[], shapes: string[], texts: string[], pairKeys: string[], pairShapes: string[], pairTexts: string[], counted: boolean, stated: boolean): string {
   //@ requires keys.length === shapes.length && keys.length === texts.length && pairKeys.length === pairShapes.length && pairKeys.length === pairTexts.length
   //@ ensures \result === "module" <==> (keys.length === 1 && keys[0] === "module" && shapes[0] === "string")
   //@ ensures \result === "count" <==> (keys.length === 1 && keys[0] === "constants" && shapes[0] === "integer" && !counted)
-  //@ ensures \result === "states" <==> (keys.length === 1 && keys[0] === "states" && isStatesPair(pairKeys, pairShapes, pairTexts) && !stated.includes(statedTheorem(pairKeys, pairTexts)))
+  //@ ensures \result === "states" <==> (keys.length === 1 && keys[0] === "states" && isStatesPair(pairKeys, pairShapes, pairTexts) && !stated)
   //@ ensures \result === "constant" <==> (keys.length === 13 && keys.includes("name") && keys.includes("user_name") && keys.includes("module") && keys.includes("kind") && keys.includes("declared") && keys.includes("levels") && keys.includes("type") && keys.includes("value") && keys.includes("type_uses") && keys.includes("value_uses") && keys.includes("extern") && keys.includes("implemented_by") && keys.includes("axioms") && forall(k: nat, k < keys.length ==> fieldFits(keys[k], shapes[k], texts[k])))
-  // The audit reader takes each line as a module, the closing count, a states pair or a constant only in exactly that record's shape, and as a problem otherwise
+  // The audit reader takes a line as a module, the first count, a theorem's first states pair or a constant only in exactly that record's shape, and as a problem otherwise
   //@ ensures \result === "module" || \result === "count" || \result === "states" || \result === "constant" || \result === "problem"
   if (keys.length === 1 && keys[0] === "module" && shapes[0] === "string") return "module";
   if (keys.length === 1 && keys[0] === "constants" && shapes[0] === "integer" && !counted) return "count";
-  if (keys.length === 1 && keys[0] === "states" && isStatesPair(pairKeys, pairShapes, pairTexts) && !stated.includes(statedTheorem(pairKeys, pairTexts))) return "states";
+  if (keys.length === 1 && keys[0] === "states" && isStatesPair(pairKeys, pairShapes, pairTexts) && !stated) return "states";
   if (isAuditRecord(keys, shapes, texts)) return "constant";
   return "problem";
 }

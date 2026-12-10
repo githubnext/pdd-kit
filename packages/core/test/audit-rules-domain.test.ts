@@ -108,7 +108,7 @@ test("the record rules keep their contracts in Node on texts with astral charact
     const pairKeys = pick([["theorem", "def"], ["def", "theorem"], ["theorem"], ["theorem", "def", "why"], ["theorem", "theorem"], []]);
     const pairShapes = pairKeys.map(() => below(6) ? "string" : pick(shapes));
     const pairTexts = pairKeys.map(() => pick(names));
-    const stated = some(names, 2);
+    const stated = below(2) === 1;
     assert.equal(isStatesPair(pairKeys, pairShapes, pairTexts), pair(pairKeys, pairShapes, pairTexts), JSON.stringify({ pairKeys, pairShapes, pairTexts }));
     assert.equal(statedTheorem(pairKeys, pairTexts), theoremOf(pairKeys, pairTexts), JSON.stringify({ pairKeys, pairTexts }));
     const lineKeys = pick([["module"], ["constants"], ["states"], keys]);
@@ -119,7 +119,7 @@ test("the record rules keep their contracts in Node on texts with astral charact
     const one = lineKeys.length === 1;
     const meant = one && lineKeys[0] === "module" && lineShapes[0] === "string" ? "module"
       : one && lineKeys[0] === "constants" && lineShapes[0] === "integer" && !counted ? "count"
-      : one && lineKeys[0] === "states" && pair(pairKeys, pairShapes, pairTexts) && !stated.includes(theoremOf(pairKeys, pairTexts)) ? "states"
+      : one && lineKeys[0] === "states" && pair(pairKeys, pairShapes, pairTexts) && !stated ? "states"
       : record(lineKeys, lineShapes, lineTexts) ? "constant" : "problem";
     assert.equal(kind, meant, JSON.stringify({ lineKeys, lineShapes, lineTexts, pairKeys, pairShapes, pairTexts, counted, stated }));
   }

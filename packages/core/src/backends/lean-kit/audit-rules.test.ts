@@ -403,40 +403,40 @@ export function refuteStatedTheoremLengths(): boolean {
 // pdd_spot: a line naming one module is a module line.
 //@ ensures \result === "module"
 export function spotLineModule(): string {
-  return auditLineKind(["module"], ["string"], ["P"], [], [], [], false, []);
+  return auditLineKind(["module"], ["string"], ["P"], [], [], [], false, false);
 }
 
 // pdd_refute: module_line_a_problem
 //@ skip
 //@ ensures \result === "problem"
 export function refuteLineModule(): string {
-  return auditLineKind(["module"], ["string"], ["P"], [], [], [], false, []);
+  return auditLineKind(["module"], ["string"], ["P"], [], [], [], false, false);
 }
 
 // pdd_spot: the first closing count is the count.
 //@ ensures \result === "count"
 export function spotLineFirstCount(): string {
-  return auditLineKind(["constants"], ["integer"], [""], [], [], [], false, []);
+  return auditLineKind(["constants"], ["integer"], [""], [], [], [], false, false);
 }
 
 // pdd_refute: first_count_a_problem
 //@ skip
 //@ ensures \result === "problem"
 export function refuteLineFirstCount(): string {
-  return auditLineKind(["constants"], ["integer"], [""], [], [], [], false, []);
+  return auditLineKind(["constants"], ["integer"], [""], [], [], [], false, false);
 }
 
-// pdd_spot: a states line for a theorem not stated before is a states line.
+// pdd_spot: a states line for a theorem the reader holds no pair for is a states line.
 //@ ensures \result === "states"
 export function spotLineStates(): string {
-  return auditLineKind(["states"], ["object"], [""], ["theorem", "def"], ["string", "string"], ["P.f.spec", "P.f.spec_triple"], true, ["P.g.spec"]);
+  return auditLineKind(["states"], ["object"], [""], ["theorem", "def"], ["string", "string"], ["P.f.spec", "P.f.spec_triple"], true, false);
 }
 
 // pdd_refute: new_states_a_problem
 //@ skip
 //@ ensures \result === "problem"
 export function refuteLineStates(): string {
-  return auditLineKind(["states"], ["object"], [""], ["theorem", "def"], ["string", "string"], ["P.f.spec", "P.f.spec_triple"], true, ["P.g.spec"]);
+  return auditLineKind(["states"], ["object"], [""], ["theorem", "def"], ["string", "string"], ["P.f.spec", "P.f.spec_triple"], true, false);
 }
 
 // pdd_spot: a line with the thirteen fields in the audit's shapes is a constant.
@@ -445,7 +445,7 @@ export function spotLineConstant(): string {
   return auditLineKind(
     ["name", "user_name", "module", "kind", "declared", "levels", "type", "value", "type_uses", "value_uses", "extern", "implemented_by", "axioms"],
     ["string", "string", "string", "string", "boolean", "strings", "string", "null", "strings", "strings", "boolean", "null", "strings"],
-    ["P.f.spec", "P.f.spec", "P", "theorem", "", "", "", "", "", "", "", "", ""], [], [], [], true, []);
+    ["P.f.spec", "P.f.spec", "P", "theorem", "", "", "", "", "", "", "", "", ""], [], [], [], true, false);
 }
 
 // pdd_refute: whole_record_a_problem
@@ -455,46 +455,46 @@ export function refuteLineConstant(): string {
   return auditLineKind(
     ["name", "user_name", "module", "kind", "declared", "levels", "type", "value", "type_uses", "value_uses", "extern", "implemented_by", "axioms"],
     ["string", "string", "string", "string", "boolean", "strings", "string", "null", "strings", "strings", "boolean", "null", "strings"],
-    ["P.f.spec", "P.f.spec", "P", "theorem", "", "", "", "", "", "", "", "", ""], [], [], [], true, []);
+    ["P.f.spec", "P.f.spec", "P", "theorem", "", "", "", "", "", "", "", "", ""], [], [], [], true, false);
 }
 
 // pdd_spot: a module that isn't text, or a count that isn't a whole number, is a problem.
 //@ ensures \result === true
 export function spotLineShapes(): boolean {
-  return auditLineKind(["module"], ["integer"], [""], [], [], [], false, []) === "problem" && auditLineKind(["constants"], ["number"], [""], [], [], [], false, []) === "problem";
+  return auditLineKind(["module"], ["integer"], [""], [], [], [], false, false) === "problem" && auditLineKind(["constants"], ["number"], [""], [], [], [], false, false) === "problem";
 }
 
 // pdd_refute: fraction_read_as_count
 //@ skip
 //@ ensures \result === false
 export function refuteLineShapes(): boolean {
-  return auditLineKind(["module"], ["integer"], [""], [], [], [], false, []) === "problem" && auditLineKind(["constants"], ["number"], [""], [], [], [], false, []) === "problem";
+  return auditLineKind(["module"], ["integer"], [""], [], [], [], false, false) === "problem" && auditLineKind(["constants"], ["number"], [""], [], [], [], false, false) === "problem";
 }
 
 // pdd_spot: a second closing count is a problem.
 //@ ensures \result === "problem"
 export function spotLineSecondCount(): string {
-  return auditLineKind(["constants"], ["integer"], [""], [], [], [], true, []);
+  return auditLineKind(["constants"], ["integer"], [""], [], [], [], true, false);
 }
 
 // pdd_refute: second_count_read
 //@ skip
 //@ ensures \result === "count"
 export function refuteLineSecondCount(): string {
-  return auditLineKind(["constants"], ["integer"], [""], [], [], [], true, []);
+  return auditLineKind(["constants"], ["integer"], [""], [], [], [], true, false);
 }
 
-// pdd_spot: a states line for a theorem already stated is a problem.
+// pdd_spot: a states line for a theorem the reader already holds a pair for is a problem.
 //@ ensures \result === "problem"
 export function spotLineStatedTwice(): string {
-  return auditLineKind(["states"], ["object"], [""], ["theorem", "def"], ["string", "string"], ["P.f.spec", "P.f.spec_triple"], true, ["P.f.spec"]);
+  return auditLineKind(["states"], ["object"], [""], ["theorem", "def"], ["string", "string"], ["P.f.spec", "P.f.spec_triple"], true, true);
 }
 
 // pdd_refute: stated_twice_read
 //@ skip
 //@ ensures \result === "states"
 export function refuteLineStatedTwice(): string {
-  return auditLineKind(["states"], ["object"], [""], ["theorem", "def"], ["string", "string"], ["P.f.spec", "P.f.spec_triple"], true, ["P.f.spec"]);
+  return auditLineKind(["states"], ["object"], [""], ["theorem", "def"], ["string", "string"], ["P.f.spec", "P.f.spec_triple"], true, true);
 }
 
 test("spotStandardPropext", () => assert.equal(spotStandardPropext(), true));

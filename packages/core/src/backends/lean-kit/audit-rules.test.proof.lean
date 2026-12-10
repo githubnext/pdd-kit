@@ -183,7 +183,7 @@ prove_correct spotLineConstant by
   have spec := auditLineKind_spec
     #["name", "user_name", "module", "kind", "declared", "levels", "type", "value", "type_uses", "value_uses", "extern", "implemented_by", "axioms"]
     #["string", "string", "string", "string", "boolean", "strings", "string", "null", "strings", "strings", "boolean", "null", "strings"]
-    #["P.f.spec", "P.f.spec", "P", "theorem", "", "", "", "", "", "", "", "", ""] #[] #[] #[] true #[] (by simp)
+    #["P.f.spec", "P.f.spec", "P", "theorem", "", "", "", "", "", "", "", "", ""] #[] #[] #[] true false (by simp)
   exact spec.2.2.2.1.mpr (by simp (config := { decide := true }) [fieldFits_spec, isAuditKind_spec])
 
 prove_correct spotRecordEachField by

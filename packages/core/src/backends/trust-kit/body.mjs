@@ -113,7 +113,10 @@ function isStatesPair(keys, shapes, texts) {
     return keys.length === 2 && keys.includes("theorem") && keys.includes("def") && shapes[0] === "string" && shapes[1] === "string"
         && texts[0].length > 0 && texts[1].length > 0;
 }
-/** The theorem a `states` object with two keys names: the text of its `theorem` key, its first key or its second; the empty text for any other object. */
+/**
+ * The name of the theorem in a `states` pair the caller has already checked with isStatesPair: the text of its
+ * `theorem` key, its first key or its second. It validates nothing; anything but two keys and two texts gives "".
+ */
 function statedTheorem(keys, texts) {
     //@ ensures \result === (keys.length === 2 && texts.length === 2 ? (keys[0] === "theorem" ? texts[0] : texts[1]) : "")
     if (keys.length !== 2 || texts.length !== 2)
@@ -122,22 +125,22 @@ function statedTheorem(keys, texts) {
 }
 /**
  * What one line of the audit's output is, from its object's own keys, value shapes and texts, and for a `states` line
- * those of its `states` object: `module`, `count` (the closing count, read once), `states` (for a theorem not already
- * in `stated`), `constant`, or `problem`.
+ * those of its `states` object: `module`, `count` (the closing count, unless one was read before), `states` (unless
+ * `stated`: the reader already holds a pair for the theorem it names), `constant`, or `problem`.
  */
 function auditLineKind(keys, shapes, texts, pairKeys, pairShapes, pairTexts, counted, stated) {
     //@ requires keys.length === shapes.length && keys.length === texts.length && pairKeys.length === pairShapes.length && pairKeys.length === pairTexts.length
     //@ ensures \result === "module" <==> (keys.length === 1 && keys[0] === "module" && shapes[0] === "string")
     //@ ensures \result === "count" <==> (keys.length === 1 && keys[0] === "constants" && shapes[0] === "integer" && !counted)
-    //@ ensures \result === "states" <==> (keys.length === 1 && keys[0] === "states" && isStatesPair(pairKeys, pairShapes, pairTexts) && !stated.includes(statedTheorem(pairKeys, pairTexts)))
+    //@ ensures \result === "states" <==> (keys.length === 1 && keys[0] === "states" && isStatesPair(pairKeys, pairShapes, pairTexts) && !stated)
     //@ ensures \result === "constant" <==> (keys.length === 13 && keys.includes("name") && keys.includes("user_name") && keys.includes("module") && keys.includes("kind") && keys.includes("declared") && keys.includes("levels") && keys.includes("type") && keys.includes("value") && keys.includes("type_uses") && keys.includes("value_uses") && keys.includes("extern") && keys.includes("implemented_by") && keys.includes("axioms") && forall(k: nat, k < keys.length ==> fieldFits(keys[k], shapes[k], texts[k])))
-    // The audit reader takes each line as a module, the closing count, a states pair or a constant only in exactly that record's shape, and as a problem otherwise
+    // The audit reader takes a line as a module, the first count, a theorem's first states pair or a constant only in exactly that record's shape, and as a problem otherwise
     //@ ensures \result === "module" || \result === "count" || \result === "states" || \result === "constant" || \result === "problem"
     if (keys.length === 1 && keys[0] === "module" && shapes[0] === "string")
         return "module";
     if (keys.length === 1 && keys[0] === "constants" && shapes[0] === "integer" && !counted)
         return "count";
-    if (keys.length === 1 && keys[0] === "states" && isStatesPair(pairKeys, pairShapes, pairTexts) && !stated.includes(statedTheorem(pairKeys, pairTexts)))
+    if (keys.length === 1 && keys[0] === "states" && isStatesPair(pairKeys, pairShapes, pairTexts) && !stated)
         return "states";
     if (isAuditRecord(keys, shapes, texts))
         return "constant";
@@ -152,7 +155,7 @@ const module_backends_lean_kit_audit_records = (() => {
  * The records pdd-kit's Lean audit program (PddKitAudit.lean) prints, read without any package beyond Node's own, so the
  * committed trust gate reads them as `pdd-kit tool lemmascript report --axioms` does.
  */
-const { auditLineKind, isAuditRecord } = module_backends_lean_kit_audit_rules;
+const { auditLineKind, isAuditRecord, statedTheorem } = module_backends_lean_kit_audit_rules;
 /** The JSON shape of a parsed value, as the audit rules name it. */
 function shapeOf(value) {
     if (value === null)
@@ -191,7 +194,6 @@ function parseLeanAudit(stdout, requested) {
     const constants = [];
     const problems = [];
     const states = new Map();
-    const stated = [];
     let count;
     stdout.split("\n").forEach((line, index) => {
         if (!line.trim())
@@ -207,6 +209,7 @@ function parseLeanAudit(stdout, requested) {
         const { keys, shapes, texts } = fieldsOf(value);
         const record = value;
         const pair = keys.length === 1 && keys[0] === "states" ? fieldsOf(record.states) : { keys: [], shapes: [], texts: [] };
+        const stated = states.has(statedTheorem(pair.keys, pair.texts));
         const kind = auditLineKind(keys, shapes, texts, pair.keys, pair.shapes, pair.texts, count !== undefined, stated);
         if (kind === "module")
             modules.push(texts[0]);
@@ -215,7 +218,6 @@ function parseLeanAudit(stdout, requested) {
         else if (kind === "states") {
             const { theorem, def } = record.states;
             states.set(theorem, def);
-            stated.push(theorem);
         }
         else if (kind === "constant")
             constants.push(value);
