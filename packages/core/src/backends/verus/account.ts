@@ -23,7 +23,7 @@
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { accessSync, constants, existsSync, lstatSync, readdirSync, readlinkSync, statSync } from "node:fs";
-import { cp, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -783,7 +783,8 @@ async function compareExpansions(crate: string, packageName: string, flags: read
     else {
       // The library is built as it is verified, and only the binary is compiled again.
       await run(["cargo", "verus", "verify", "--target-dir", accountTarget(crate, metadata), "--fwd-verus-args-to", "roots", "-p", packageName, "--lib"], { cwd: crate });
-      await forgetBinary(accountTarget(crate, metadata), packageName, flags[1]!);
+      const forgot = await forgetBinary(accountTarget(crate, metadata), packageName, flags[1]!);
+      if (forgot !== undefined) return failed(forgot);
     }
     const verifier = await run(["cargo", "verus", "verify", "--target-dir", accountTarget(crate, metadata), "--fwd-verus-args-to", "roots", "-p", packageName, ...flags, "--", "-Zunpretty=expanded"], { cwd: crate });
     const removed = buildOnly.map(found => `#[${found.attribute}] on ${found.item}`).join(", ");
@@ -1016,16 +1017,34 @@ async function trustedExterns(packageName: string, flags: readonly string[], run
  * out, is removed. `cargo clean -p` would also clean the package's library, which Verus, taking its arguments per
  * package, would then compile only to print its expansion, leaving the binary nothing to link; and a newer time on the
  * binary's file isn't enough where Cargo checks sources by their content.
+ *
+ * `target` is checked, before the account builds in it, to be build output inside the checkout where it really is. Below
+ * it, Cargo lays out plain folders, so a link on the way to a fingerprint folder isn't Cargo's: nothing is removed through
+ * one, and the problem says where it is. The removal itself is by path, as Cargo's own writes there are.
  */
-async function forgetBinary(target: string, packageName: string, binary: string): Promise<void> {
+async function forgetBinary(target: string, packageName: string, binary: string): Promise<string | undefined> {
   for (const profile of await readdir(target).catch(() => [] as string[])) {
     for (const units of [join(target, profile, "build", packageName), join(target, profile, "debug", "build", packageName)]) {
       for (const unit of await readdir(units).catch(() => [] as string[])) {
         const dir = join(units, unit, "fingerprint");
-        if ((await readdir(dir).catch(() => [] as string[])).includes(`bin-${binary}`)) await rm(dir, { recursive: true, force: true });
+        if (!(await readdir(dir).catch(() => [] as string[])).includes(`bin-${binary}`)) continue;
+        const link = await linkBelow(target, dir);
+        if (link !== undefined) return `the binary ${binary} can't be compiled again for its expansion: its Cargo fingerprint, ${dir}, is reached through the symbolic link ${link}, so nothing was removed`;
+        await rm(dir, { recursive: true, force: true });
       }
     }
   }
+  return undefined;
+}
+
+/** The first symbolic link below `from` on the way to `path`, which is inside it, `path` included, or nothing. */
+async function linkBelow(from: string, path: string): Promise<string | undefined> {
+  let at = from;
+  for (const part of relative(from, path).split(sep).filter(Boolean)) {
+    at = join(at, part);
+    if ((await lstat(at).catch(() => undefined))?.isSymbolicLink()) return at;
+  }
+  return undefined;
 }
 
 /**

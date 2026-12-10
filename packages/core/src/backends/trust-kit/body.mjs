@@ -1,7 +1,7 @@
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { accessSync, closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
-import { access, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { access, lstat, mkdtemp, open, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path";
@@ -9902,14 +9902,13 @@ async function releaseBuild(files, root, project) {
 }
 /**
  * The PalLang attributes of `files` as the compiler binds them in palcs's own compilation, and with `build`, how each
- * member drifts from what that build compiles, by the program built once per pal-csharp checkout and program into that
- * checkout's obj folder, which its git ignores; or why they can't be read. The program runs the checkout's own compiler
- * anyway, so keeping it there trusts nothing beyond the checkout, unlike the temporary folder, where other users can
- * write. Since the checkout can sit inside the user's repository, the build reads none of that repository's .NET
- * settings: its own global.json pins the .NET SDK pdd-kit pins, with no roll-forward, and no Directory.Build,
- * Directory.Packages, .editorconfig or .globalconfig file or MSBuild response file above its folder is read. NuGet's
- * configuration still applies, though the program has no package to restore. The folder is named by everything the
- * build is made from, so a program built otherwise is never run.
+ * member drifts from what that build compiles, by a program built against the pal-csharp checkout's compiler; or why
+ * they can't be read. The program is built in a folder of its own, made private to this user for the call and removed
+ * after it, so nothing is written into the project, whose .pdd-kit/vendor can hold the checkout, and no other user can
+ * put a file in the build. The build reads no .NET settings around it: its own global.json pins the .NET SDK pdd-kit
+ * pins, with no roll-forward, and no Directory.Build, Directory.Packages, .editorconfig or .globalconfig file or MSBuild
+ * response file above its folder is read. NuGet's configuration still applies, though the program has no package to
+ * restore.
  */
 async function boundMarkers(home, files, cwd, build) {
     const bin = palcsBin(home);
@@ -9933,9 +9932,6 @@ async function boundMarkers(home, files, cwd, build) {
     const globalJson = sdkGlobalJson;
     const options = ["-c", "Release", "-nologo", "-noAutoResponse",
         ...["ImportDirectoryBuildProps", "ImportDirectoryBuildTargets", "ImportDirectoryPackagesProps", "DiscoverEditorConfigFiles", "DiscoverGlobalAnalyzerConfigFiles"].map(name => `-p:${name}=false`)];
-    const recipe = createHash("sha256").update([markersProgram, csproj, globalJson, ...options].join("\n")).digest("hex").slice(0, 16);
-    const project = join(home, "obj", `pdd-kit-trust-markers-${recipe}`);
-    const program = join(project, "bin", "TrustMarkers.dll");
     let dotnet;
     try {
         dotnet = await dotnetSdk();
@@ -9943,32 +9939,38 @@ async function boundMarkers(home, files, cwd, build) {
     catch (error) {
         return error instanceof Error ? error.message : String(error);
     }
-    if (!existsSync(program)) {
-        await mkdir(project, { recursive: true });
+    // The program is built in a private folder of its own each time, never in the project: the pal-csharp checkout under
+    // its .pdd-kit/vendor is the project's, and the folder, with dotnet's obj and bin in it, is removed afterwards.
+    const project = await mkdtemp(join(tmpdir(), "pdd-kit-trust-markers-"));
+    try {
+        const program = join(project, "bin", "TrustMarkers.dll");
         await writeFile(join(project, "TrustMarkers.csproj"), csproj);
         await writeFile(join(project, "Program.cs"), markersProgram);
         await writeFile(join(project, "global.json"), globalJson);
         const built = await runIn([dotnet, "build", join(project, "TrustMarkers.csproj"), "-o", join(project, "bin"), ...options], project, dotnetEnv(dotnet));
         if (built.code !== 0)
             return `the program that reads palcs's compilation doesn't build against ${bin}: ${(built.stdout + built.stderr).trim().split("\n").slice(-5).join(" ")}`;
-    }
-    const read = await runIn([dotnet, program, ...files], cwd, build === undefined ? dotnetEnv(dotnet) : {
-        ...dotnetEnv(dotnet),
-        PDD_KIT_BUILD_DEFINES: build.defines, PDD_KIT_BUILD_FILES: build.files.join("\n"), PDD_KIT_BUILD_LANGVERSION: build.langVersion, PDD_KIT_BUILD_USINGS: build.usings, PDD_KIT_BUILD_NAME: build.name,
-    });
-    if (read.code !== 0)
-        return `the program that reads palcs's compilation exited ${read.code ?? "without starting"}: ${read.stderr.trim().split("\n").slice(-3).join(" ")}`;
-    const markers = [];
-    for (const line of read.stdout.split("\n").filter(Boolean)) {
-        try {
-            const value = JSON.parse(line);
-            markers.push({ ...value, file: resolve(cwd, value.file) });
+        const read = await runIn([dotnet, program, ...files], cwd, build === undefined ? dotnetEnv(dotnet) : {
+            ...dotnetEnv(dotnet),
+            PDD_KIT_BUILD_DEFINES: build.defines, PDD_KIT_BUILD_FILES: build.files.join("\n"), PDD_KIT_BUILD_LANGVERSION: build.langVersion, PDD_KIT_BUILD_USINGS: build.usings, PDD_KIT_BUILD_NAME: build.name,
+        });
+        if (read.code !== 0)
+            return `the program that reads palcs's compilation exited ${read.code ?? "without starting"}: ${read.stderr.trim().split("\n").slice(-3).join(" ")}`;
+        const markers = [];
+        for (const line of read.stdout.split("\n").filter(Boolean)) {
+            try {
+                const value = JSON.parse(line);
+                markers.push({ ...value, file: resolve(cwd, value.file) });
+            }
+            catch {
+                return `the program that reads palcs's compilation printed a line that isn't JSON: ${line.slice(0, 200)}`;
+            }
         }
-        catch {
-            return `the program that reads palcs's compilation printed a line that isn't JSON: ${line.slice(0, 200)}`;
-        }
+        return markers;
     }
-    return markers;
+    finally {
+        await rm(project, { recursive: true, force: true });
+    }
 }
 /** Each `Pal.InlinePulse` palcs's IR shows, by the file and line palcs gives it, once each. */
 function irInlinePulses(ir, cwd) {
