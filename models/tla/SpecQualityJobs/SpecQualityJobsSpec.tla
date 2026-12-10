@@ -53,7 +53,8 @@ SurvivorStopsLaterMutants ==
 OutcomesKeptButUnsettled ==
     [][\A p \in Positions : (results[p] # "none" /\ results'[p] # results[p]) =>
           /\ phase = "rerun" /\ W > 1 /\ results[p] \notin Settled
-          /\ rerunI <= Len(rerunList) /\ p = rerunList[rerunI]]_vars
+          /\ rerunI <= Len(rerunList) /\ p = rerunList[rerunI]
+          /\ results'[p] = "none" => timeUp]_vars
 
 \* The report lists the first mutants tried, each with its outcome, up to the first with none, the last mutant, or an iteration run's first survivor
 ReportListsTheOrderedPrefix ==
