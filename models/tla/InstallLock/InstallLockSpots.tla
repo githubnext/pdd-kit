@@ -34,6 +34,17 @@ SpotRecordOnlyWhileHeldOrLeft == recorded # NoJob => holdsM[recorded] \/ pc[reco
 \* by a live install, which can see it and end it.
 SpotRunsOnlyInAJobThere == Windows /\ KillOnClose => \A q \in Procs : cmd[q] => JobThere(q)
 
+\* POSIX: an install about to run its command holds W on its own descriptor, which the command inherits; on Windows it
+\* holds none.
+SpotRunHoldsW == \A p \in Procs : alive[p] /\ pc[p] = "run" => ownW[p] = ~Windows
+
+\* Windows: a job, once gone, never comes back, since no install can find it again; a job comes to be only when the
+\* install it is named for makes it, after its drain.
+SpotGoneJobStaysGone == [][\A j \in Procs : ~JobThere(j) /\ pc[j] # "acquired" => ~JobThere(j)']_vars
+
+\* An install gives up only while what its command started still runs: settle's wait found some of it at its deadline.
+SpotGivesUpOnlyWhileRunning == [][\A p \in Procs : pc[p] = "drain" /\ pc'[p] = "abandon" => cmd[p]]_vars
+
 \* An install holds the lock from the drain until it gives the lock back.
 SpotRunningHoldsLock == \A p \in Procs : alive[p] /\ pc[p] \in {"acquired", "run", "child", "drain", "publish", "release", "abandon"} => holdsM[p]
 

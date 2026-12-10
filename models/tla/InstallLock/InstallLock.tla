@@ -186,14 +186,16 @@ Release(p) ==
   /\ CloseHandle(p)
   /\ UNCHANGED <<alive, folder, ran>>
 
-\* The release of an install that gave up: the record of its job stays, for the next install to find.
+\* The release of an install that gave up: while what its command started still runs, the record of its job stays, for
+\* the next install to find; once all of it ended in the grace after the wait, as settle's "stopped", it is cleared.
 Abandon(p) ==
   /\ pc[p] = "abandon"
   /\ holdsM' = [holdsM EXCEPT ![p] = FALSE]
   /\ ownW' = [ownW EXCEPT ![p] = FALSE]
+  /\ recorded' = IF cmd[p] THEN recorded ELSE NoJob
   /\ pc' = [pc EXCEPT ![p] = "stopped"]
   /\ CloseHandle(p)
-  /\ UNCHANGED <<alive, recorded, folder, ran>>
+  /\ UNCHANGED <<alive, folder, ran>>
 
 \* The install's process is killed at any step, also once it returned or stopped: the system gives its lock and its own
 \* descriptor of W back, and on Windows closes its handle of the job.
