@@ -10,7 +10,8 @@ import { ToolInstallStop } from "../install.ts";
 import { UsageError } from "../tool-help.ts";
 import { specModuleName } from "./account.ts";
 import { bundleVersion } from "./environment.ts";
-import { closingBracket, maskRust } from "./rusttext.ts";
+import { closingBracket } from "./rust-text-rules.ts";
+import { maskRust } from "./rusttext.ts";
 import { pinnedVerus } from "./support.ts";
 
 const quickTimeoutMs = 120_000;
@@ -146,7 +147,7 @@ export async function scaffoldCrate(input: ScaffoldInput, signal: AbortSignal): 
   const out: string[] = [];
   try {
     // What scaffold decides from, read through the folder handles it writes through, so a decision and its write see the same folder.
-    const existing = await files.read(manifest);
+    const existing = (await files.read(manifest))?.text;
     const fresh = existing === undefined;
     if (fresh && input.name === undefined) throw new UsageError(`${manifest} doesn't exist: scaffold sets up an existing crate in place. Name the crate with --crate <dir>, or a new one with --crate <dir> --name <package>.`);
     const name = input.name ?? basename(crate);

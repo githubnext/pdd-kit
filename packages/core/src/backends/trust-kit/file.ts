@@ -125,6 +125,8 @@ export async function trustGateScript(backends: ReadonlySet<GateBackend>): Promi
   const verus = served.includes("verus") ? splitBody(await readFile(verusGateBody, "utf8")) : undefined;
   const imports = new Map<string, Set<string>>();
   for (const part of [kit, verus]) for (const [module, bindings] of part?.imports ?? []) imports.set(module, new Set([...imports.get(module) ?? [], ...bindings]));
+  // The lines that run the kit's gate find the audit program beside the gate with Node's own reading of a file URL.
+  if (kit) imports.set("node:url", new Set([...imports.get("node:url") ?? [], "fileURLToPath"]));
   const namespaces = new Map<string, Set<string>>();
   for (const part of [kit, verus]) for (const [module, names] of part?.namespaces ?? []) namespaces.set(module, new Set([...namespaces.get(module) ?? [], ...names]));
   const needs = [
@@ -172,7 +174,8 @@ export async function trustGateScript(backends: ReadonlySet<GateBackend>): Promi
     ...verus ? [`else if (backend === "verus") process.exitCode = await verusGate.checkTrust(rest, ${JSON.stringify({ version: verusRelease.version, sha256: verusRelease.sha256 })});`] : [],
     `else if (${kit ? `served.includes(backend) || (backend === "pulse-csharp-files" && served.includes("pulse-csharp"))` : "false"}) {`,
     ...kit ? [
-      `  const gateResult = await kitGate.trustGate(process.argv.slice(2), decodeURIComponent(new URL("./${auditProgramFile}", import.meta.url).pathname));`,
+      // The audit program beside the gate, as a path of this system, a Windows share's server and drive letter included.
+      `  const gateResult = await kitGate.trustGate(process.argv.slice(2), fileURLToPath(new URL("./${auditProgramFile}", import.meta.url)));`,
       "  if (gateResult.exitCode === 2) console.error(gateResult.text);",
       "  else console.log(gateResult.text);",
       "  process.exitCode = gateResult.exitCode;",
@@ -238,12 +241,12 @@ async function linkedGate(folder: string, backend: GateBackend): Promise<GateSta
 
 /** How `folder`'s trust gate stands for `backend`, as {@link trustGateState} says, read through the folder handles `files`. */
 async function stateThrough(files: ContainedWrites, folder: string, backend: GateBackend): Promise<GateState> {
-  const found = await files.read(join(folder, trustGateFile));
+  const found = (await files.read(join(folder, trustGateFile)))?.text;
   const served = found === undefined ? new Set<GateBackend>() : servedBackends(found);
   // The earlier trust-check.mjs is read only when it is a file of its own: a link, which the handles refuse, or anything
   // else, is never opened for it, and only means there is no earlier check to retire.
   const retiredFile = join(folder, retiredVerusCheck);
-  const retired = await files.kind(retiredFile).catch(() => "other") === "file" && isRetiredVerusCheck(await files.read(retiredFile) ?? "");
+  const retired = await files.kind(retiredFile).catch(() => "other") === "file" && isRetiredVerusCheck((await files.read(retiredFile))?.text ?? "");
   const wanted = new Set<GateBackend>(gateBackends.filter(entry => served.has(entry) || entry === backend));
   // What writing the gate gives is known only for a gate that serves the backend: one that doesn't, or isn't there, is
   // decided before it is asked. The files are read in order up to the first that isn't there or holds other text, which
@@ -252,7 +255,7 @@ async function stateThrough(files: ContainedWrites, folder: string, backend: Gat
   const read: CommittedFile[] = [];
   if (found !== undefined && served.has(backend)) {
     for (const [name, written] of await committed(served)) {
-      const text = await files.read(join(folder, name));
+      const text = (await files.read(join(folder, name)))?.text;
       names.push(name);
       read.push({ found: text !== undefined, text: text ?? "", written });
       if (text === undefined || lineEndingsAside(text) !== written) break;
