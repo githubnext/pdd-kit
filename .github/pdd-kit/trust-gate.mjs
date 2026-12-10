@@ -3428,11 +3428,10 @@ const { leavesFolder } = module_leaves_folder;
 const { realPathAsStored } = module_workflows_lib_repository_paths;
 const { toolsHome } = module_backends_tools_home;
 const { lscPin } = module_backends_lemmascript_pins;
-const { printedPath } = module_workflows_lib_printed_path;
 /** The folder pdd-kit installs the pinned lemmascript package in, as it lays out each tool: `lemmascript/<version>` in its tools folder. */
 const lscHome = (env = process.env) => join(toolsHome(env), "lemmascript", lscPin.version);
 /** Why lemmascript `version` in `folder` can't be run, as `lscPackage` and `lscPackageScript` both say it. */
-const lscMissing = (version, folder, why) => `lemmascript ${version} isn't installed as PDD Kit installs it in ${printedPath(folder)}: ${why}. Install it there with the command PDD Kit's LemmaScript knowledge prints`;
+const lscMissing = (version, folder, why) => `lemmascript ${version} isn't installed as PDD Kit installs it in ${folder}: ${why}. Install it there with the command PDD Kit's LemmaScript knowledge prints`;
 /** Whether `path` is below `folder`, both real paths, by the folder rule (`leavesFolder`): never the folder itself. */
 function inside(folder, path) {
     const rel = relative(folder, path);
@@ -18266,12 +18265,12 @@ function useReason(key, module, scope) {
         return "; Verus's log, which says what is ghost, couldn't be read";
     const others = paths.filter(path => !fullPaths(path, module, scope.crate).some(full => scope.ghost.has(full)));
     if (others.length)
-        return `; ${others.map(printedPath).join(", ")} ${others.length === 1 ? "isn't a spec or proof function, or a trait of only those," : "aren't spec or proof functions, or traits of only those,"} at a path where Verus's log holds nothing else, so import ${others.length === 1 ? "it" : "them"} for the build too, or name ${others.length === 1 ? "it" : "them"} by full path in ghost code`;
+        return `; ${others.join(", ")} ${others.length === 1 ? "isn't a spec or proof function, or a trait of only those," : "aren't spec or proof functions, or traits of only those,"} at a path where Verus's log holds nothing else, so import ${others.length === 1 ? "it" : "them"} for the build too, or name ${others.length === 1 ? "it" : "them"} by full path in ghost code`;
     const built = paths.filter(path => scope.resolving === undefined || fullPaths(path, module, scope.crate).some(full => scope.resolving.has(full)));
     if (scope.resolving === undefined)
         return "; whether a plain build finds something at its path wasn't checked, so it may bring in, for the verifier alone, an item the build has there";
     const unbound = [...new Set(built.flatMap(path => fullPaths(path, module, scope.crate)).map(full => full.split("::")[0]).filter(first => first !== scope.crate && scope.externs?.has(first) && !scope.trusted?.has(first)))];
-    return `; a plain build finds something at ${built.map(printedPath).join(", ")} too (a function, type, trait, type alias, const, module or macro), which a use brings in with the ghost item, for the verifier alone${unbound.length ? ` (${unbound.map(name => `\`::${name}\``).join(", ")} isn't exactly the crate Verus's log names ${unbound.join(", ")}, as the line on what it binds says, so a trait there must have nothing at all at its path)` : ""}: name the ghost item by full path in ghost code`;
+    return `; a plain build finds something at ${built.join(", ")} too (a function, type, trait, type alias, const, module or macro), which a use brings in with the ghost item, for the verifier alone${unbound.length ? ` (${unbound.map(name => `\`::${name}\``).join(", ")} isn't exactly the crate Verus's log names ${unbound.join(", ")}, as the line on what it binds says, so a trait there must have nothing at all at its path)` : ""}: name the ghost item by full path in ghost code`;
 }
 /** A `use` inside the spec module that makes something visible outside it: `pub use`, `pub(crate) use` and the like. */
 const reExport = (key) => /^pub\b(?:\s*\([^)]*\))?\s*use\b/.test(key);
@@ -20347,7 +20346,7 @@ function writtenByBuiltin(record, copyCrate, copied, packageDir) {
         if (!sourceLines.has(site.source))
             sourceLines.set(site.source, lineIndex(site.source.text));
         const lines = sourceLines.get(site.source);
-        const where = (entry) => `#[derive(${printedPath(entry.path)})] at ${printedPath(relative(packageDir, site.source.path).split(sep).join("/"))}:${lines.lineOf(entry.start)}`;
+        const where = (entry) => `#[derive(${entry.path})] at ${printedPath(relative(packageDir, site.source.path).split(sep).join("/"))}:${lines.lineOf(entry.start)}`;
         const named = deriveEntriesOf(site, name).filter(entry => entry.name === writer.name);
         // Another attribute macro around a derive of that name could hand rustc's built-in derive tokens placed where the
         // code wrote the derive, and so pass for it.
@@ -20845,9 +20844,9 @@ function buildEnvironment(crate, verusVersion, env = process.env, platform = pro
     // Windows they don't agree: Rust's Command takes `<name>.exe` only, cmd and PowerShell take PATHEXT's extensions in its
     // order (PowerShell `.ps1` too), Node's child_process `.com` or `.exe`, and cmd and Node look in the current folder,
     // the crate's, before PATH. So on Windows every file any of them could take there is held to it, wherever on PATH.
-    const fix = (folder) => `install it under ${trusted.join(", ")}, or take ${printedPath(folder)} off PATH`;
+    const fix = (folder) => `install it under ${trusted.map(printedPath).join(", ")}, or take ${printedPath(folder)} off PATH`;
     // On Windows cmd and Node look in the current folder, the crate's, before PATH: what is there runs whatever PATH says.
-    const inCrate = (program, found, as) => `BUILD ENV PATH: ${program} is ${found}${as}, in the crate's own folder, which cmd and Node search before PATH on Windows, so the build that ships here may not be what Verus checked: remove it from the crate's folder`;
+    const inCrate = (program, found, as) => `BUILD ENV PATH: ${program} is ${printedPath(found)}${as}, in the crate's own folder, which cmd and Node search before PATH on Windows, so the build that ships here may not be what Verus checked: remove it from the crate's folder`;
     const seen = new Set();
     const kept = [];
     const reported = new Set();
@@ -20988,14 +20987,14 @@ function buildEnvironment(crate, verusVersion, env = process.env, platform = pro
     const bundled = beside !== undefined && isTrusted(beside) ? beside : undefined;
     const variable = (name) => env[name] === undefined || env[name] === "" ? undefined : env[name];
     if (variable("VERUS_Z3_PATH") !== undefined && realPath(variable("VERUS_Z3_PATH")) !== bundled)
-        problems.push(`BUILD ENV VERUS_Z3_PATH=${variable("VERUS_Z3_PATH")} isn't the Z3 of the Verus on PATH${bundled === undefined ? "" : `, ${printedPath(bundled)}`}: the account checks with that one, and anything else this environment runs Verus with may answer otherwise`);
+        problems.push(`BUILD ENV VERUS_Z3_PATH=${printedPath(variable("VERUS_Z3_PATH"))} isn't the Z3 of the Verus on PATH${bundled === undefined ? "" : `, ${printedPath(bundled)}`}: the account checks with that one, and anything else this environment runs Verus with may answer otherwise`);
     for (const name of ["CARGO_HOME", "RUSTUP_HOME"])
         if (variable(name) !== undefined && inside(realPath(variable(name))))
-            problems.push(`BUILD ENV ${name}=${variable(name)} is a folder of the project or the temporary folder, whose configuration, crates or toolchains a committed file can be`);
+            problems.push(`BUILD ENV ${name}=${printedPath(variable(name))} is a folder of the project or the temporary folder, whose configuration, crates or toolchains a committed file can be`);
     for (const [name, value] of Object.entries(env)) {
         if (value === undefined || value === "")
             continue;
-        const refuse = (why) => problems.push(`BUILD ENV ${name}=${value}: ${why}, so the build that ships here may not be what Verus checked`);
+        const refuse = (why) => problems.push(`BUILD ENV ${name}=${printedPath(value)}: ${why}, so the build that ships here may not be what Verus checked`);
         if (["RUSTC", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_RUSTC", "CARGO_BUILD_RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER"].includes(name))
             refuse("cargo runs it in place of rustc or around it");
         else if (name === "CARGO_ENCODED_RUSTFLAGS")
@@ -21007,7 +21006,7 @@ function buildEnvironment(crate, verusVersion, env = process.env, platform = pro
                 refuse("links with a program other than a standard linker");
         }
         else if (/^CARGO_TARGET_.+_RUNNER$/.test(name))
-            lines.push(`note: ${name}=${value} runs the built binaries; it changes nothing that is built`);
+            lines.push(`note: ${name}=${printedPath(value)} runs the built binaries; it changes nothing that is built`);
         else if (/^CARGO_PROFILE_[A-Z0-9_]+_(?:PANIC|RPATH|DEBUG_ASSERTIONS)$/.test(name) || (/^CARGO_PROFILE_[A-Z0-9_]+_OVERFLOW_CHECKS$/.test(name) && value !== "true"))
             refuse("changes how the code runs, beyond how it is generated");
         else if (name === "CARGO_BUILD_TARGET" && /\.json$|^\[/.test(value.trim()))
