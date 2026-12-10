@@ -131,7 +131,7 @@ export function restByInsertion(firsts: number[], keys: number[]): number[] {
         //@ invariant forall(p: nat, p < rest.length ==> 0 <= rest[p] && rest[p] < keys.length)
         //@ invariant !more ==> at < rest.length && keys[i] < keys[rest[at]]
         //@ decreases rest.length - at + (more ? 1 : 0)
-        const r = rest[at]!;
+        const r = Math.trunc(rest[at]!);
         if (0 <= r && r < keys.length && keys[r]! <= keys[i]!) at = at + 1;
         else more = false;
       }
