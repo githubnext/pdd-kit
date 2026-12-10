@@ -123,7 +123,19 @@ test("when git can't read the base commit's files, the allowlist alone decides, 
   assert.equal(run.status, 1, run.output);
   assert.match(run.output, /NEW {4}EV-1 {2}src\/a\.ts:1 in one: eval\("1"\)/);
   assert.match(run.output, /NEW {4}EV-1 {2}src\/a\.ts:2 in two: eval\("2"\)/);
-  assert.match(run.output, /couldn't be read, so the allowlist alone decides/);
+  assert.match(run.output, /git couldn't list the files changed since/);
+});
+
+test("when the change touches what decides the code's types, such as tsconfig.json, the allowlist alone decides", t => {
+  const { root, git, guard } = scratchRepository();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  writeFileSync(join(root, "tsconfig.json"), JSON.stringify({ compilerOptions: { target: "ESNext", module: "NodeNext", moduleResolution: "NodeNext", allowImportingTsExtensions: true, noEmit: true, strict: false } }));
+  git("commit", "-q", "-am", "loosen");
+  const run = guard({});
+  assert.equal(run.status, 1, run.output);
+  assert.match(run.output, /NEW {4}EV-1 {2}src\/a\.ts:1 in one: eval\("1"\)/);
+  assert.match(run.output, /NEW {4}EV-1 {2}src\/a\.ts:2 in two: eval\("2"\)/);
+  assert.match(run.output, /tsconfig\.json changed since/);
 });
 
 test("with no base commit in the checkout, the allowlist alone decides", t => {
