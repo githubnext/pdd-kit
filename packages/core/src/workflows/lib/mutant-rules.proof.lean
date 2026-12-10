@@ -135,15 +135,16 @@ theorem append_getElem!_right {α : Type} [Inhabited α] (a b : Array α) {k : N
     (h2 : k < a.size + b.size) : (a ++ b)[k]! = b[k - a.size]! := by
   rw [getElem!_pos (a ++ b) k (by simp; omega), getElem!_pos b (k - a.size) (by omega), Array.getElem_append_right h1]
 
-/-- The head sampledIndices builds lists exactly the order's entries before position max. -/
-theorem head_contains_iff (order head : Array Int) (max : Int) (j : Nat) (h1 : j ≤ order.size)
-    (h2 : j = 0 ∨ (j : Int) ≤ max) (h3 : head.size = j) (h4 : ∀ k < j, head[k]! = order[k]!)
+/-- The set sampledIndices builds holds exactly the order's entries before position max. -/
+theorem set_contains_iff (order : Array Int) (s : Std.HashSet Int) (max : Int) (j : Nat) (h1 : j ≤ order.size)
+    (h2 : j = 0 ∨ (j : Int) ≤ max) (h3 : ∀ q < j, s.contains order[q]! = true)
+    (h4 : ∀ x : Int, s.contains x = true → ∃ q < j, order[q]! = x)
     (hd : ¬ (j < order.size ∧ (j : Int) + 1 ≤ max)) (x : Int) :
-    head.contains x = true ↔ ∃ k < order.size, (k : Int) < max ∧ order[k]! = x := by
-  rw [contains_iff_getElem!]
+    s.contains x = true ↔ ∃ k < order.size, (k : Int) < max ∧ order[k]! = x := by
   constructor
-  · rintro ⟨k, hk, he⟩
-    refine ⟨k, by omega, ?_, by rw [← h4 k (by omega)]; exact he⟩
+  · intro hx
+    obtain ⟨q, hq, he⟩ := h4 x hx
+    refine ⟨q, by omega, ?_, he⟩
     rcases h2 with h | h
     · omega
     · omega
@@ -153,7 +154,8 @@ theorem head_contains_iff (order head : Array Int) (max : Int) (j : Nat) (h1 : j
       · have : ¬ ((j : Int) + 1 ≤ max) := fun h => hd ⟨hj, h⟩
         omega
       · omega
-    exact ⟨k, by omega, by rw [h4 k hkj]; exact he⟩
+    rw [← he]
+    exact h3 k hkj
 
 theorem fresh_of_unseen {ops : Array String} {firsts : Array Int} {i k : Nat}
     (h4 : ∀ p < i, ∃ m < firsts.size, ops[firsts[m]!.toNat]! = ops[p]!)
@@ -765,11 +767,11 @@ prove_correct sampledIndices by
       exact invariant_9 hc k hks
     · obtain rfl : k = picked.size := by omega
       rw [push_getElem!_size]
-      have hin : head.contains (i : Int) = true := by
+      have hin : inHead.contains (i : Int) = true := by
         have hnot : ¬ ((order.size : Int) ≤ max) := not_le.mpr hc
         simpa [hnot] using if_cond
       have hd : ¬ (j < order.size ∧ (j : Int) + 1 ≤ max) := by simpa using h_done_with
-      exact (head_contains_iff order head max j invariant_1 invariant_2 invariant_3 invariant_4 hd _).mp hin
+      exact (set_contains_iff order inHead max j invariant_1 invariant_2 invariant_3 invariant_4 hd _).mp hin
   · intro hc j' hj hjm h0 hlt
     rw [push_contains_iff]
     by_cases hji : order[j']! < (i : Int)
@@ -791,8 +793,8 @@ prove_correct sampledIndices by
     · exact invariant_10 hc j' hj hjm h0 hji
     · have h1 : order[j']! < (i : Int) + 1 := by exact_mod_cast hlt
       have hd : ¬ (j < order.size ∧ (j : Int) + 1 ≤ max) := by simpa using h_done_with
-      have hin : head.contains (i : Int) = true :=
-        (head_contains_iff order head max j invariant_1 invariant_2 invariant_3 invariant_4 hd _).mpr
+      have hin : inHead.contains (i : Int) = true :=
+        (set_contains_iff order inHead max j invariant_1 invariant_2 invariant_3 invariant_4 hd _).mpr
           ⟨j', hj, hjm, by omega⟩
       rw [hin] at if_cond
       simp at if_cond
@@ -805,10 +807,16 @@ prove_correct sampledIndices by
     right
     push_cast
     exact h_loop.2
-  · simp [invariant_3]
-  · intro k hk
-    by_cases hkj : k < j
-    · rw [push_getElem!_lt _ _ (by omega : k < head.size)]
-      exact invariant_4 k hkj
-    · obtain rfl : k = j := by omega
-      rw [← invariant_3, push_getElem!_size]
+  · intro q hq
+    rw [Std.HashSet.contains_insert]
+    by_cases hqj : q < j
+    · simp [invariant_3 q hqj]
+    · obtain rfl : q = j := by omega
+      simp
+  · intro x hx
+    rw [Std.HashSet.contains_insert] at hx
+    simp only [Bool.or_eq_true, beq_iff_eq] at hx
+    rcases hx with h | h
+    · exact ⟨j, by omega, h⟩
+    · obtain ⟨q, hq, he⟩ := invariant_4 x h
+      exact ⟨q, by omega, he⟩

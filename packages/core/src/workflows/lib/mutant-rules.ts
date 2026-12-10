@@ -191,14 +191,15 @@ export function sampledIndices(order: number[], max: number): number[] {
   //@ ensures order.length > max ==> forall(j: nat, j < order.length && j < max && 0 <= order[j] && order[j] < order.length ==> order[j] in \result)
   //@ type j nat
   //@ type i nat
-  const head: number[] = [];
+  // The order's first max entries, in a set, so each index's membership is one lookup.
+  const inHead = new Set<number>();
   for (let j = 0; j < order.length && j + 1 <= max; j++) {
     //@ invariant j <= order.length
     //@ invariant j === 0 || j <= max
-    //@ invariant head.length === j
-    //@ invariant forall(k: nat, k < j ==> head[k] === order[k])
+    //@ invariant forall(q: nat, q < j ==> inHead.has(order[q]))
+    //@ invariant forall(x: number, inHead.has(x) ==> exists(q: nat, q < j && order[q] === x))
     //@ decreases order.length - j
-    head.push(order[j]!);
+    inHead.add(order[j]!);
   }
   const picked: number[] = [];
   for (let i = 0; i < order.length; i++) {
@@ -209,7 +210,7 @@ export function sampledIndices(order: number[], max: number): number[] {
     //@ invariant order.length > max ==> forall(k: nat, k < picked.length ==> exists(q: nat, q < order.length && q < max && order[q] === picked[k]))
     //@ invariant order.length > max ==> forall(q: nat, q < order.length && q < max && 0 <= order[q] && order[q] < i ==> order[q] in picked)
     //@ decreases order.length - i
-    if (order.length <= max || head.includes(i)) picked.push(i);
+    if (order.length <= max || inHead.has(i)) picked.push(i);
   }
   return picked;
 }

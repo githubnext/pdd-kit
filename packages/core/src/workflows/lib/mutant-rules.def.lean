@@ -169,16 +169,16 @@ method sampledIndices (order : Array Int) (max : Int) returns (res : Array Int)
   ensures ensures_4: (order.size > max → ∀ k : Nat, k < res.size → ∃ j : Nat, j < order.size ∧ j < max ∧ order[j]! = res[k]! : Prop)
   ensures ensures_5: (order.size > max → ∀ j : Nat, j < order.size → j < max → 0 ≤ order[j]! → order[j]! < order.size → res.contains order[j]! : Prop)
   do
-    let mut head : Array Int := #[]
+    let mut inHead : Std.HashSet Int := ∅
     let mut j : Nat := 0
     while j < order.size && j + 1 ≤ max
       invariant invariant_1: (j ≤ order.size : Prop)
       invariant invariant_2: (j = 0 ∨ j ≤ max : Prop)
-      invariant invariant_3: (head.size = j : Prop)
-      invariant invariant_4: (∀ k : Nat, k < j → head[k]! = order[k]! : Prop)
+      invariant invariant_3: (∀ q : Nat, q < j → inHead.contains order[q]! : Prop)
+      invariant invariant_4: (∀ x : Int, inHead.contains x → ∃ q : Nat, q < j ∧ order[q]! = x : Prop)
       decreasing order.size - j
     do
-      head := Array.push head order[j]!
+      inHead := inHead.insert order[j]!
       j := j + 1
     let mut picked : Array Int := #[]
     let mut i : Nat := 0
@@ -191,7 +191,7 @@ method sampledIndices (order : Array Int) (max : Int) returns (res : Array Int)
       invariant invariant_10: (order.size > max → ∀ q : Nat, q < order.size → q < max → 0 ≤ order[q]! → order[q]! < i → picked.contains order[q]! : Prop)
       decreasing order.size - i
     do
-      if order.size ≤ max || head.contains i then
+      if order.size ≤ max || inHead.contains i then
         picked := Array.push picked i
       i := i + 1
     return picked
