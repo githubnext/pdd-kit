@@ -1,7 +1,7 @@
-import { existsSync } from "node:fs";
 import { win32 } from "node:path";
 
 import { absolutePathFolders, programOnPath, qualified } from "./backends/path-program.ts";
+import { shProgram } from "./backends/sh.ts";
 
 /**
  * The file a launch starts for `program`, its argv[0]: as given when it names a folder, or anywhere but Windows. On
@@ -25,26 +25,20 @@ const scriptVariable = "PDD_KIT_SH_SCRIPT";
 const scriptFromVariable = 'set -- "$PDD_KIT_SH_SCRIPT" "$0" "$@"; unset PDD_KIT_SH_SCRIPT; exec /bin/sh -c "$@"';
 
 /**
- * Whether `file`, by its absolute Windows path, is an MSYS2 program: msys2's runtime, msys-2.0.dll, is in its folder,
- * as in Git for Windows' usr\bin, or in the usr\bin beside it, as for Git for Windows' bin\sh.exe, which starts
- * usr\bin's sh with its own command line.
- */
-const msysProgram = (file: string, exists: (path: string) => boolean) =>
-  qualified(file) && [win32.join(win32.dirname(file), "msys-2.0.dll"), win32.join(win32.dirname(file), "..", "usr", "bin", "msys-2.0.dll")].some(exists);
-
-/**
  * The arguments and environment a launch gives `file`, the program `launchFile` found. They are `args` and `env` as
- * given, except for an `sh -c` script on Windows when `file` is an MSYS2 sh, such as Git for Windows'. An MSYS2
- * program that a Windows program starts rebuilds its arguments from the single command line Windows passes it. It reads
- * a quoted word as a glob pattern (msys2-runtime's `build_argv` and `globify`, winsup/cygwin/dcrt0.cc), which keeps at
- * most 8,191 characters (MAXPATHLEN in winsup/cygwin/glob.cc) and turns each `\\` not before a `"` into one backslash.
- * pulse-c's check, longer than that, reached sh cut short. So the script goes to sh in an environment variable instead,
- * which Windows passes whole, as the only variable of that name in any case, and sh runs `scriptFromVariable`. The
- * script, and every program it runs, sees the same environment, `$0` and arguments as anywhere else.
+ * given, except for an `sh -c` script on Windows when `file` is the sh pdd-kit runs its scripts in, the Git for Windows
+ * sh `shProgram` selects. Every other program keeps its arguments. Git for Windows' sh, an MSYS2 program, rebuilds its
+ * arguments from the single command line Windows passes it, and reads a quoted word as a glob pattern (msys2-runtime's
+ * `build_argv` and `globify`, winsup/cygwin/dcrt0.cc). That keeps at most 8,191 characters (MAXPATHLEN in
+ * winsup/cygwin/glob.cc) and turns each `\\` not before a `"` into one backslash, so pulse-c's check, longer than that,
+ * reached sh cut short. The script goes to sh in an environment variable instead, which Windows passes whole, as the
+ * only variable of that name in any case, and sh runs `scriptFromVariable`. The script, and every program it runs, sees
+ * the same environment, `$0` and arguments as anywhere else.
  */
-export function launchArgs(file: string, args: readonly string[], env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform, exists: (path: string) => boolean = existsSync): { args: string[]; env: NodeJS.ProcessEnv } {
+export function launchArgs(file: string, args: readonly string[], env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform, exists?: (path: string) => boolean): { args: string[]; env: NodeJS.ProcessEnv } {
   const script = args[1];
-  if (platform !== "win32" || args[0] !== "-c" || script === undefined || !/^sh(?:\.exe)?$/i.test(win32.basename(file)) || !msysProgram(file, exists)) return { args: [...args], env };
+  const sh = platform === "win32" ? shProgram(platform, env, exists) : undefined;
+  if (sh === undefined || args[0] !== "-c" || script === undefined || win32.normalize(file).toLowerCase() !== win32.normalize(sh).toLowerCase()) return { args: [...args], env };
   const others = Object.entries(env).filter(([name]) => name.toUpperCase() !== scriptVariable);
   return { args: ["-c", scriptFromVariable, ...args.slice(2)], env: { ...Object.fromEntries(others), [scriptVariable]: script } };
 }
