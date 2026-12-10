@@ -79,9 +79,11 @@ test("an account prints a path with a control character in it quoted, with each 
   assert.equal(shownPath(root, join(root, "bell\u0007\nnext.c")), '"bell\\u0007\\nnext.c"');
   assert.equal(shownPath(root, join(root, "del\u007f csi\u009b.c")), '"del\\u007f csi\\u009b.c"');
   // A name that starts with a double quote is quoted too, so it can't print as another name's quoted form.
-  assert.equal(shownPath(root, join(root, '"a\\u001b[2Jb.c"')), '"\\"a\\\\u001b[2Jb.c\\""');
+  assert.equal(shownPath(root, join(root, '"quoted".c')), '"\\"quoted\\".c"');
   assert.equal(shownPath(root, join(root, "src", "plain name é.c")), "src/plain name é.c", "a name with no control character prints as it is");
   if (process.platform !== "win32") {
+    // On POSIX a backslash is part of a name, so a name can spell another's quoted form, and still prints apart from it.
+    assert.equal(shownPath(root, join(root, '"a\\u001b[2Jb.c"')), '"\\"a\\\\u001b[2Jb.c\\""');
     // A real file, named by its repository path.
     await writeFile(join(root, "real\u001b]0;title\u0007.c"), "");
     assert.equal(shownPath(root, join(root, "real\u001b]0;title\u0007.c")), '"real\\u001b]0;title\\u0007.c"');
