@@ -568,6 +568,14 @@ test("pulse-c: the trust account reads a compilation database only as a regular 
   await truncate(database, databaseLimit + 1);
   const large = read();
   assert.match(large.stdout, new RegExp(`compile_commands\\.json holds ${databaseLimit + 1} bytes, more than the ${databaseLimit} a compilation database may hold`), `${large.stdout}${large.stderr}`);
+  // A file whose bytes the system refuses to give: on Linux, a process's own memory file read at its start fails with
+  // EIO, a refusal for the file, never an error out of the account.
+  if (process.platform === "linux") {
+    await rm(database);
+    await symlink("/proc/self/mem", database);
+    const failing = read();
+    assert.match(failing.stdout, /compile_commands\.json can't be read: EIO/, `${failing.stdout}${failing.stderr}`);
+  }
 });
 
 /** The line the account prints for a function a run's C file defines with no module PAL proved for it. */

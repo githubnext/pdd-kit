@@ -6724,8 +6724,17 @@ function databaseBytes(path) {
             return { problem: "was written while it was read" };
         return { bytes: bytes.subarray(0, read), stat: after };
     }
+    catch (error) {
+        // A file whose status or bytes the system can't give (EIO, a file gone from under its descriptor) is one refused.
+        return { problem: "can't be read: " + (error instanceof Error ? error.message : String(error)) };
+    }
     finally {
-        closeSync(fd);
+        try {
+            closeSync(fd);
+        }
+        catch {
+            // What was read, or why not, is already decided; a descriptor that won't close changes neither.
+        }
     }
 }
 /** The text of the compilation database at `path`, read as `databaseBytes` reads it, or why it can't be read. */
