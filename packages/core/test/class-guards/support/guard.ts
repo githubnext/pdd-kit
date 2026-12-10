@@ -13,7 +13,7 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, posix, relative, resolve, sep } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -99,15 +99,10 @@ const generated = new Set([
   "packages/core/src/backends/verus/trust-gate-body.mjs",
 ]);
 
-/**
- * Left out of both projects: generated files, installed packages, workflows' generated gate, declarations, fixtures,
- * skills' vendored copies, and the tool set's build scripts (scripts/tools), which run only on GitHub-hosted runners in
- * their own staging folders, never in a user's project or on a user's machine: a release archive leaves them out
- * (scripts/release-archive.mjs).
- */
+/** Left out of both projects: generated files, installed packages, workflows' generated gate, declarations, fixtures, and skills' vendored copies. */
 const leftOut = (file: string) =>
   generated.has(file) || /(^|\/)node_modules\//.test(file) || file.startsWith(".github/") || /\.d\.[cm]?ts$/.test(file) || file.includes("/fixtures/")
-  || file.startsWith("apps/") && file.includes("/skills/") || file.startsWith("scripts/tools/");
+  || file.startsWith("apps/") && file.includes("/skills/");
 const testFile = (file: string) => /\.test\.[cm]?[jt]s$/.test(file) || /(^|\/)tests?\//.test(file);
 
 /** The compiler options the guards read with: the repository's tsconfig, with JavaScript read too and nothing emitted. */
@@ -146,7 +141,21 @@ export function testProject(): Project {
 }
 
 function repositoryPath(project: Project, file: SourceFile): string {
-  return relative(roots.get(project) ?? repositoryRoot, file.getFilePath()).split(sep).join("/");
+  return fromRoot(roots.get(project) ?? repositoryRoot, file.getFilePath());
+}
+
+/**
+ * `path` from `root`, with `/` between names. A path that names the checkout through a link, as a Windows junction or
+ * macOS's /var does, is read through the link, so one file has one name; a path outside the checkout starts with `../`.
+ */
+function fromRoot(root: string, path: string): string {
+  const named = relative(root, path).split(sep).join("/");
+  if (!named.startsWith("../")) return named;
+  try {
+    return relative(root, realpathSync(path)).split(sep).join("/");
+  } catch {
+    return named;
+  }
 }
 
 /** Runs git in the repository and returns what it prints, or undefined when it fails. */
@@ -230,7 +239,7 @@ function textAt(base: string, path: string): string | undefined {
 function baseFileSystem(base: string, status: Map<string, string>): FileSystemHost {
   const real = new Project().getFileSystem();
   const changed = (path: string) => {
-    const name = relative(repositoryRoot, path).split(sep).join("/");
+    const name = fromRoot(repositoryRoot, path);
     return name.startsWith("../") || name.split("/").includes("node_modules") || !status.has(name) ? undefined : name;
   };
   const read = (path: string) => {
@@ -244,16 +253,30 @@ function baseFileSystem(base: string, status: Map<string, string>): FileSystemHo
     const name = changed(path);
     return name === undefined ? undefined : status.get(name) !== "A" && textAt(base, name) !== undefined;
   };
-  return new Proxy(real, {
-    get(target, property, receiver) {
-      if (property === "readFileSync") return (path: string, encoding?: string) => read(path) ?? target.readFileSync(path, encoding);
-      if (property === "readFile") return async (path: string, encoding?: string) => read(path) ?? target.readFile(path, encoding);
-      if (property === "fileExistsSync") return (path: string) => exists(path) ?? target.fileExistsSync(path);
-      if (property === "fileExists") return async (path: string) => exists(path) ?? target.fileExists(path);
-      const value: unknown = Reflect.get(target, property, receiver);
-      return typeof value === "function" ? value.bind(target) : value;
-    },
-  });
+  return {
+    readFileSync: (path, encoding) => read(path) ?? real.readFileSync(path, encoding),
+    readFile: async (path, encoding) => read(path) ?? real.readFile(path, encoding),
+    fileExistsSync: path => exists(path) ?? real.fileExistsSync(path),
+    fileExists: async path => exists(path) ?? real.fileExists(path),
+    isCaseSensitive: () => real.isCaseSensitive(),
+    delete: path => real.delete(path),
+    deleteSync: path => real.deleteSync(path),
+    readDirSync: path => real.readDirSync(path),
+    writeFile: (path, text) => real.writeFile(path, text),
+    writeFileSync: (path, text) => real.writeFileSync(path, text),
+    mkdir: path => real.mkdir(path),
+    mkdirSync: path => real.mkdirSync(path),
+    move: (from, to) => real.move(from, to),
+    moveSync: (from, to) => real.moveSync(from, to),
+    copy: (from, to) => real.copy(from, to),
+    copySync: (from, to) => real.copySync(from, to),
+    directoryExists: path => real.directoryExists(path),
+    directoryExistsSync: path => real.directoryExistsSync(path),
+    realpathSync: path => real.realpathSync(path),
+    getCurrentDirectory: () => real.getCurrentDirectory(),
+    glob: patterns => real.glob(patterns),
+    globSync: patterns => real.globSync(patterns),
+  };
 }
 
 const asOfBase = new Map<() => Project, Map<string, Project>>();
@@ -275,7 +298,8 @@ function asOf(read: () => Project, base: string, status: Map<string, string>): P
   for (const file of current.getSourceFiles()) {
     const path = repositoryPath(current, file);
     const change = status.get(path);
-    if (change === "A") continue;
+    // A file outside the checkout has no status git can give, so it's left out and its hits count as new.
+    if (change === "A" || path.startsWith("../")) continue;
     const text = change === undefined ? file.getFullText() : textAt(base, path);
     if (text !== undefined) project.createSourceFile(file.getFilePath(), text, { overwrite: true });
   }

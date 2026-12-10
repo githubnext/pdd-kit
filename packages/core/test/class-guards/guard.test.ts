@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { rm, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -148,9 +148,13 @@ test("the base reads each file it imports as it stood there, even one outside th
   assert.match(run.output, /NEW {4}AK-1 {2}src\/b\.ts:2 in set: value\[key\] = 1/);
 });
 
-test("each project a rule reads is compared with that project at the base, however many projects the rules read", t => {
+test("each project a rule reads is compared with that project at the base, however many projects the rules read, and whatever link names their files", t => {
   const { root, git, guard } = scratchRepository();
   t.after(() => rm(root, { recursive: true, force: true }));
+  // pkgA's reader names its files through a link to the checkout, as a Windows junction or macOS's /var does.
+  const alias = `${root}-alias`;
+  symlinkSync(root, alias, "junction");
+  t.after(() => rm(alias, { force: true }));
   git("checkout", "-q", "main");
   for (const folder of ["pkgA", "pkgB"]) mkdirSync(join(root, folder));
   writeFileSync(join(root, "pkgA", "a.ts"), "export const a = () => 1;\n");
@@ -161,7 +165,7 @@ test("each project a rule reads is compared with that project at the base, howev
     "const reader = (glob: string) => { let project: Project | undefined; return () => project ??= (() => { const made = new Project({ skipAddingFilesFromTsConfig: true }); made.addSourceFilesAtPaths(glob); return made; })(); };",
     'const evals = (id: string) => ({ id, why: "no eval", fix: "parse it", find: (project: Project) => project.getSourceFiles().flatMap(file => file.getDescendants()',
     '  .filter(node => Node.isCallExpression(node) && node.getExpression().getText() === "eval").map(node => hit(node))) });',
-    'guardRule(evals("EV-A"), new URL("./a.allow.json", import.meta.url), reader("pkgA/*.ts"));',
+    `guardRule(evals("EV-A"), new URL("./a.allow.json", import.meta.url), reader(${JSON.stringify(`${alias.split(sep).join("/")}/pkgA/*.ts`)}));`,
     'guardRule(evals("EV-B"), new URL("./b.allow.json", import.meta.url), reader("pkgB/*.ts"));',
     "",
   ].join("\n"));
