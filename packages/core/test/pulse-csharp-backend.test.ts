@@ -182,7 +182,7 @@ test("the [Lemma] check reads attributes as C# does: a fake [Conditional(\"PAL\"
     const folder = join(fixtures, "pulse-csharp", "lemmas");
     const { readdir } = await import("node:fs/promises");
     const files = (await readdir(folder)).filter(name => name.endsWith(".cs")).sort();
-    assert.ok(files.length >= 67);
+    assert.ok(files.length >= 76);
     for (const name of files) {
         const run = await execFileAsync("awk", [lemmaConditionalAwk, join(folder, name)], { env: { ...process.env, LC_ALL: "C" } })
             .then(() => 0, (error: { code: number }) => error.code);
@@ -231,6 +231,14 @@ test("the [Lemma] check fails an attribute holding a character outside ASCII, or
         ["bad_no_break_space_after_verbatim.cs", [[1, hiddenAt]]],
         ["bad_no_break_space_after_block_comment.cs", [[2, hiddenAt], [2, lemmaAt]]],
         ["bad_no_break_space_after_multiline_attribute.cs", [[3, lemmaAt]]],
+        ["bad_no_break_space_between_attributes.cs", [[1, hiddenAt]]],
+        ["bad_no_break_space_after_second_attribute.cs", [[1, hiddenAt]]],
+        ["bad_no_break_space_between_attributes_multiline.cs", [[2, hiddenAt]]],
+        ["bad_no_break_space_between_attributes_open.cs", [[1, hiddenAt]]],
+        ["bad_no_break_space_before_bracket_at_line_end.cs", [[1, hiddenAt], [1, lemmaAt]]],
+        ["bad_no_break_space_before_bracket_then_comment.cs", [[1, hiddenAt], [1, lemmaAt]]],
+        ["bad_no_break_space_before_bracket_closing_run.cs", [[2, hiddenAt], [1, lemmaAt]]],
+        ["bad_conditional_in_member_body.cs", [[3, lemmaAt]]],
     ];
     for (const locale of ["C", "C.UTF-8"]) {
         for (const [name, lines] of cases) {
@@ -245,7 +253,7 @@ test("the [Lemma] check fails an attribute holding a character outside ASCII, or
                 .then(() => "", (error: { code: number; stdout: string }) => { assert.equal(error.code, 1, name); return error.stdout; });
             assert.deepEqual(out.split("\n").filter(Boolean), [`${file}:1: a line holds a character C# reads as a line break (a carriage return inside the line, U+0085, U+2028 or U+2029), which this check does not; break the line with a newline`], `${locale} ${name}`);
         }
-        for (const name of ["ok_non_ascii_in_literal_and_comment.cs", "ok_non_ascii_outside_attributes.cs", "ok_non_ascii_in_member_body.cs", "ok_non_ascii_member_type.cs", "ok_two_lines.cs"]) {
+        for (const name of ["ok_non_ascii_in_literal_and_comment.cs", "ok_non_ascii_outside_attributes.cs", "ok_non_ascii_in_member_body.cs", "ok_non_ascii_member_type.cs", "ok_two_lines.cs", "ok_member_opens_bracket_non_ascii.cs"]) {
             await execFileAsync("sh", ["-c", line], { env: { ...process.env, LANG: locale, LC_ALL: locale, files: join(folder, name) } });
         }
     }

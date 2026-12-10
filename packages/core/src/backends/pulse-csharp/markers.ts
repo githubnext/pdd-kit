@@ -29,14 +29,16 @@ export const trustMarkers: readonly string[] = [
  * conditional one inside a comment or a literal that runs on over lines fails, since the check can't tell that from
  * text in an inactive region. A line ending at a carriage return before its newline is read without it, as C# reads
  * CRLF. The attributes are the run of lines from one that starts with `[` until the member, an attribute's own lines
- * included however many it spans. It reads bytes, so it runs under LC_ALL=C. C# takes any Unicode space, a form feed
- * and a vertical tab as white space, which the program's patterns don't all read as such, so an attribute that holds a
- * byte outside ASCII, or an attribute or the gap before its member that holds a form feed or a vertical tab, once
- * cleaned, fails too, as one that may hide a `[Lemma]`; the member's own text, from its first character that isn't
- * ASCII white space, may hold any. C# also ends a line at U+0085, U+2028, U+2029 and a lone carriage return, where awk
- * doesn't, so a line that holds one fails. An attribute line ends the run when anything follows its attributes, so no
- * white space after the member's first word keeps the run open, and a run of several lines ends on the line that closes
- * it when anything follows its attributes there.
+ * included however many it spans, and an attribute after a gap of characters outside ASCII read as one of them, one
+ * whose `[` ends the line too; only the attributes count, so neither the member's brackets nor its text open the run or
+ * name the conditional. It reads bytes, so it runs under LC_ALL=C. C# takes any Unicode space, a form feed and a
+ * vertical tab as white space, which the program's patterns don't all read as such, so an attribute that holds a byte
+ * outside ASCII, or an attribute or the gap before its member that holds a form feed or a vertical tab, once cleaned,
+ * fails too, as one that may hide a `[Lemma]`; the member's own text, from its first character that isn't ASCII white
+ * space, may hold any. C# also ends a line at U+0085, U+2028, U+2029 and a lone carriage return, where awk doesn't, so
+ * a line that holds one fails. An attribute line ends the run when anything follows its attributes, so no white space
+ * after the member's first word keeps the run open, and a run of several lines ends on the line that closes it when
+ * anything follows its attributes there.
  */
 export const lemmaConditionalAwk = [
   "function count(text, pattern,   copy) { copy = text; return gsub(pattern, \"\", copy) }",
@@ -47,7 +49,7 @@ export const lemmaConditionalAwk = [
   "    c = substr(text, i, 1)",
   "    if (c == \"[\") depth++",
   "    else if (c == \"]\") depth--",
-  "    else if (depth <= 0 && c !~ /[[:space:]]/) break",
+  "    else if (depth <= 0 && c !~ /[[:space:]]/ && substr(text, i) !~ /^[[:space:]\\200-\\377]*\\[[[:space:]\\200-\\377]*([A-Za-z_@\\\\\\200-\\377]|$)/) break",
   "  }",
   "  return substr(text, 1, i - 1)",
   "}",
@@ -198,8 +200,8 @@ export const lemmaConditionalAwk = [
   "}",
   "open > 0 {",
   "  depth = open; hidden(attributes(line, open)); checked = FNR",
-  "  block = block \" \" line",
-  "  open += count(line, \"\\\\[\") - count(line, \"\\\\]\")",
+  "  block = block \" \" attributes(line, depth)",
+  "  open += count(attributes(line, depth), \"\\\\[\") - count(attributes(line, depth), \"\\\\]\")",
   "  if (open > 0 || length(attributes(line, depth)) == length(line)) next",
   "  closed = 1",
   "}",
@@ -207,8 +209,8 @@ export const lemmaConditionalAwk = [
   "!closed && line ~ /^[[:space:]\\200-\\377]*\\[/ {",
   "  hidden(attributes(line, 0)); checked = FNR",
   "  if (block == \"\") start = FNR",
-  "  block = block \" \" line",
-  "  open = count(line, \"\\\\[\") - count(line, \"\\\\]\")",
+  "  block = block \" \" attributes(line, 0)",
+  "  open = count(attributes(line, 0), \"\\\\[\") - count(attributes(line, 0), \"\\\\]\")",
   "  if (open > 0 || length(attributes(line, 0)) == length(line)) next",
   "}",
   "{",
