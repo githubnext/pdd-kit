@@ -154,18 +154,21 @@ method globsOrRenames (use : String) (name : String) returns (res : Bool)
       decreasing use.length - j
     do
       let nameEnd := j + name.length
-      let _t1 ← wordRunEndOf use (nameEnd + 4)
-      let after := _t1
       let mut _branch1 : Bool := JSString.slice use j nameEnd = name
       if _branch1 then
         let mut _branch0 : Bool := j > 0
         if _branch0 then
-          let _t2 ← isNameChar (JSString.slice use (j - 1) j)
-          _branch0 := _t2
+          let _t1 ← isNameChar (JSString.slice use (j - 1) j)
+          _branch0 := _t1
         _branch1 := !(_branch0)
-      let named := _branch1
-      if named && (JSString.slice use nameEnd (nameEnd + 3) = "::*" || JSString.slice use nameEnd (nameEnd + 4) = " as " && JSString.slice use after (after + 2) ≠ "::") then
-        found := true
+      if _branch1 then
+        if JSString.slice use nameEnd (nameEnd + 3) = "::*" then
+          found := true
+        else if JSString.slice use nameEnd (nameEnd + 4) = " as " then
+          let _t2 ← wordRunEndOf use (nameEnd + 4)
+          let after := _t2
+          if JSString.slice use after (after + 2) ≠ "::" then
+            found := true
       j := j + 1
     return found
 

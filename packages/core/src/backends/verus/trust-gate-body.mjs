@@ -5533,10 +5533,16 @@ function globsOrRenames(use, name) {
         //@ invariant found <==> exists(k: nat, k < j && globOrRenameAt(use, k, name))
         //@ decreases use.length - j
         const nameEnd = j + name.length;
-        const after = wordRunEndOf(use, nameEnd + 4);
-        const named = use.slice(j, nameEnd) === name && !(j > 0 && isNameChar(use.slice(j - 1, j)));
-        if (named && (use.slice(nameEnd, nameEnd + 3) === "::*" || (use.slice(nameEnd, nameEnd + 4) === " as " && use.slice(after, after + 2) !== "::")))
-            found = true;
+        if (use.slice(j, nameEnd) === name && !(j > 0 && isNameChar(use.slice(j - 1, j)))) {
+            if (use.slice(nameEnd, nameEnd + 3) === "::*")
+                found = true;
+            else if (use.slice(nameEnd, nameEnd + 4) === " as ") {
+                // The identifier after `as` is read only where the name and ` as ` stand, so each is read once.
+                const after = wordRunEndOf(use, nameEnd + 4);
+                if (use.slice(after, after + 2) !== "::")
+                    found = true;
+            }
+        }
         j = j + 1;
     }
     return found;
