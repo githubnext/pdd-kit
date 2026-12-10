@@ -23,15 +23,55 @@ const unwrapped = (node: Node): Node => {
   return at;
 };
 
-const isEnvironment = (node: Node | undefined) => {
+const isEnvironment = (node: Node | undefined): boolean => {
   if (!node) return false;
   const value = unwrapped(node);
+  // A copy of an environment, such as { ...process.env }, holds every variable the environment does.
+  if (Node.isObjectLiteralExpression(value) && value.getProperties().some(property => Node.isSpreadAssignment(property) && isEnvironment(property.getExpression()))) return true;
   return value.getText() === "process.env" || /\bProcessEnv\b/.test(value.getType().getText());
 };
 
-/** The functions that read or write one property of the object they are handed first, by the key they are handed second. */
-const reflectiveReads = new Set(["Reflect.get", "Reflect.getOwnPropertyDescriptor", "Object.getOwnPropertyDescriptor", "Object.getOwnPropertyDescriptors"]);
-const reflectiveWrites = new Set(["Reflect.set", "Reflect.defineProperty", "Object.defineProperty"]);
+/**
+ * The runtime's functions that read or write a property of the object they are handed first, by the key they are handed
+ * second (getOwnPropertyDescriptors reads them all), as `Reflect.get` or `Object.getOwnPropertyDescriptor`.
+ */
+const reflective: Record<string, "reads" | "writes"> = {
+  "Reflect.get": "reads", "Reflect.getOwnPropertyDescriptor": "reads", "Object.getOwnPropertyDescriptor": "reads", "Object.getOwnPropertyDescriptors": "reads",
+  "Reflect.set": "writes", "Reflect.defineProperty": "writes", "Object.defineProperty": "writes",
+};
+
+/**
+ * Whether `call` calls one of the reflective functions, and which: by the declaration its signature resolves to in the
+ * runtime's own types, so an alias, `Reflect["get"]`, `globalThis.Reflect.get` or `const { get } = Reflect` is it too.
+ */
+const reflectiveCall = (call: Node): "reads" | "writes" | undefined => {
+  if (!Node.isCallExpression(call)) return undefined;
+  const declaration = call.getProject().getTypeChecker().getResolvedSignature(call)?.getDeclaration();
+  if (!declaration || !fromNode(declaration)) return undefined;
+  const name = (declaration as Node & { getName?: () => string }).getName?.();
+  const owner = declaration.getAncestors().find(at => Node.isModuleDeclaration(at) || Node.isInterfaceDeclaration(at));
+  const ownerName = owner && (Node.isModuleDeclaration(owner) || Node.isInterfaceDeclaration(owner)) ? owner.getName() : undefined;
+  const qualified = `${ownerName === "ObjectConstructor" ? "Object" : ownerName}.${name}`;
+  return Object.hasOwn(reflective, qualified) ? reflective[qualified] : undefined;
+};
+
+/**
+ * What an assignment that takes an object apart, as `({ GITHUB_TOKEN } = process.env)`, takes apart, and the names it
+ * reads; names undefined when a rest or a computed key could read any.
+ */
+const destructured = (node: Node): { from: Node; names: string[] | undefined } | undefined => {
+  if (!Node.isBinaryExpression(node) || node.getOperatorToken().getText() !== "=") return undefined;
+  const pattern = unwrapped(node.getLeft());
+  if (!Node.isObjectLiteralExpression(pattern)) return undefined;
+  const names: string[] = [];
+  for (const property of pattern.getProperties()) {
+    if (!Node.isPropertyAssignment(property) && !Node.isShorthandPropertyAssignment(property)) return { from: node.getRight(), names: undefined };
+    const read = propertyNames(property.getNameNode());
+    if (read === undefined) return { from: node.getRight(), names: undefined };
+    names.push(...read);
+  }
+  return { from: node.getRight(), names };
+};
 
 /** The names a key reads or writes: every string its type can be, or undefined when the type allows any other text. */
 const keyNames = (key: Node): string[] | undefined => {
@@ -73,10 +113,10 @@ const credentialVariables: GuardRule = {
     const found: Hit[] = [];
     file.forEachDescendant(node => {
       if (Node.isCallExpression(node)) {
-        const callee = node.getExpression().getText();
         const [target, key] = node.getArguments();
-        if (!(reflectiveReads.has(callee) || reflectiveWrites.has(callee)) || !isEnvironment(target)) return;
-        const use = environmentUse(key ? keyNames(key) : undefined, reflectiveWrites.has(callee) ? "writes" : "reads");
+        const does = reflectiveCall(node);
+        if (!does || !isEnvironment(target)) return;
+        const use = environmentUse(key ? keyNames(key) : undefined, does);
         if (use) found.push(hit(node, use));
       } else if (Node.isPropertyAccessExpression(node) || Node.isElementAccessExpression(node)) {
         if (!isEnvironment(node.getExpression()) || Node.isDeleteExpression(node.getParent())) return;
@@ -85,16 +125,21 @@ const credentialVariables: GuardRule = {
         const use = environmentUse(accessedNames(node), writes ? "writes" : "reads");
         if (use) found.push(hit(node, use));
       } else if (Node.isObjectBindingPattern(node)) {
+        // The pattern's own type is what it takes apart: an initializer's, a parameter's, or a for-of's element.
         const declaration = node.getParent();
-        const from = Node.isVariableDeclaration(declaration) ? declaration.getInitializer() : declaration;
-        if (!isEnvironment(from)) return;
+        if (!isEnvironment(Node.isVariableDeclaration(declaration) && declaration.getInitializer() ? declaration.getInitializer() : node)) return;
         for (const element of node.getElements()) {
           if (element.getDotDotDotToken()) continue;
           const name = element.getPropertyNameNode();
           const use = environmentUse(name ? propertyNames(name) : [element.getName()], "reads");
           if (use) found.push(hit(element, use));
         }
-      } else if (Node.isPropertyAssignment(node) || Node.isShorthandPropertyAssignment(node)) {
+      } else if (destructured(node) && isEnvironment(destructured(node)!.from)) {
+        for (const name of destructured(node)!.names ?? [undefined]) {
+          const use = environmentUse(name === undefined ? undefined : [name], "reads");
+          if (use) found.push(hit(node, use));
+        }
+      } else if ((Node.isPropertyAssignment(node) || Node.isShorthandPropertyAssignment(node)) && !destructured(node.getParentOrThrow().getParentOrThrow())) {
         const names = (propertyNames(node.getNameNode()) ?? []).filter(credentialVariable);
         if (!names.length) return;
         const value = Node.isPropertyAssignment(node) ? node.getInitializer() : node.getNameNode();
@@ -273,10 +318,10 @@ const toEnvironment = (value: Node) => {
  */
 const textBearer = (node: Node) => {
   if (!(Node.isVariableDeclaration(node) || Node.isParameterDeclaration(node) || Node.isPropertySignature(node) || Node.isPropertyDeclaration(node) || Node.isPropertyAssignment(node))) return false;
-  const name = node.getNameNode();
-  if (!Node.isIdentifier(name) || name.getText() !== "bearer") return false;
+  const names = propertyNames(node.getNameNode());
+  if (!names?.includes("bearer")) return false;
   const type = node.getType();
-  return (type.isUnion() ? type.getUnionTypes() : [type]).some(part => part.isString() || part.isStringLiteral());
+  return (type.isUnion() ? type.getUnionTypes() : [type]).some(part => part.isString() || part.isStringLiteral() || part.isAny() || part.isUnknown());
 };
 
 const exits: Record<string, { allowed: (value: Node, exit: CallExpression) => boolean; where: string }> = {
@@ -301,17 +346,20 @@ const secretExits: GuardRule = {
   find: project => project.getSourceFiles().flatMap(file => file.getDescendants().flatMap(node => {
     if (textBearer(node)) return [hit(node, "a bearer held as text: make it a Secret, or a relay stand-in made by relayStandIn")];
     if (Node.isObjectBindingPattern(node)) {
-      const declaration = node.getParent();
-      const from = Node.isVariableDeclaration(declaration) ? declaration.getInitializer() : Node.isParameterDeclaration(declaration) ? declaration : undefined;
-      if (!from || !isSecret(from)) return [];
+      // The pattern's own type is what it takes apart: an initializer's, a parameter's, or a for-of's element.
+      if (!isSecret(node)) return [];
       return node.getElements().flatMap(element => {
         const name = element.getPropertyNameNode();
         const names = element.getDotDotDotToken() ? undefined : name ? propertyNames(name) : [element.getName()];
         return names === undefined || names.some(each => Object.hasOwn(exits, each)) ? [hit(element, "an exit taken off a Secret by destructuring instead of called in place")] : [];
       });
     }
-    if (Node.isCallExpression(node) && reflectiveReads.has(node.getExpression().getText())) {
-      const [target, key] = node.getArguments();
+    const taken = destructured(node);
+    if (taken && isSecret(taken.from)) {
+      return taken.names === undefined || taken.names.some(each => Object.hasOwn(exits, each)) ? [hit(node, "an exit taken off a Secret by destructuring instead of called in place")] : [];
+    }
+    if (reflectiveCall(node) === "reads") {
+      const [target, key] = (node as CallExpression).getArguments();
       if (!target || !isSecret(target)) return [];
       const names = key ? keyNames(key) : undefined;
       return names === undefined || names.some(each => Object.hasOwn(exits, each)) ? [hit(node, "an exit read off a Secret by reflection instead of called in place")] : [];
@@ -368,6 +416,13 @@ test("SC-2 finds a credential variable read or written as text, or a variable na
       "export const cast = () => (process.env as Record<string, string | undefined>).NPM_TOKEN;",
       'export const reflectedWrite = (token: string) => Reflect.set(process.env, "GITHUB_TOKEN", token);',
       "export const everyDescriptor = () => Object.getOwnPropertyDescriptors(process.env);",
+      "export const fromCopy = () => ({ ...process.env }).GITHUB_TOKEN;",
+      'export const aliased = () => { const read = Reflect.get; return read(process.env, "GH_TOKEN"); };',
+      'export const pulled = () => { const { get } = Reflect; return get(process.env, "NPM_TOKEN"); };',
+      'export const viaGlobal = () => globalThis.Reflect.get(process.env, "GITHUB_TOKEN");',
+      'export const bracketed = () => Object["getOwnPropertyDescriptor"](process.env, "GH_TOKEN");',
+      "export const looped = () => { for (const { GITHUB_TOKEN } of [process.env]) return GITHUB_TOKEN; };",
+      "export const assigned = () => { let token; ({ GITHUB_TOKEN: token } = process.env); return token; };",
     ].join("\n"),
     "src/clean.ts": [
       'import { Secret } from "./secret.mjs";',
@@ -383,7 +438,7 @@ test("SC-2 finds a credential variable read or written as text, or a variable na
       "export const { ...everything } = process.env;",
     ].join("\n"),
     "src/secret.d.mts": secretTypes,
-  }, 15);
+  }, 22);
   assert.deepEqual(places(hits), [
     "src/reads.ts:2 reads GITHUB_TOKEN",
     "src/reads.ts:3 reads GH_TOKEN",
@@ -400,6 +455,13 @@ test("SC-2 finds a credential variable read or written as text, or a variable na
     "src/reads.ts:14 reads NPM_TOKEN",
     "src/reads.ts:15 writes GITHUB_TOKEN",
     "src/reads.ts:16 reads a variable it can't name, so maybe a credential",
+    "src/reads.ts:17 reads GITHUB_TOKEN",
+    "src/reads.ts:18 reads GH_TOKEN",
+    "src/reads.ts:19 reads NPM_TOKEN",
+    "src/reads.ts:20 reads GITHUB_TOKEN",
+    "src/reads.ts:21 reads GH_TOKEN",
+    "src/reads.ts:22 reads GITHUB_TOKEN",
+    "src/reads.ts:23 reads GITHUB_TOKEN",
   ]);
 });
 
@@ -460,7 +522,13 @@ test("SC-1 finds a Secret's bytes anywhere but straight into the runtime's own c
       "  const { dispose } = secret;",
       '  console.log(Reflect.get(secret, "envFor"));',
       "  console.log(Object.getOwnPropertyDescriptors(secret));",
-      "  return { widened, reveal, stdin, dispose };",
+      "  for (const { stdin: take } of [secret]) console.log(take());",
+      "  let pulled;",
+      "  ({ stdin: pulled } = secret);",
+      '  const read = Reflect.get; console.log(read(secret, "stdin"));',
+      '  console.log(globalThis.Reflect.get(secret, "envFor"));',
+      '  console.log(Reflect["get"](secret, "headerFor"));',
+      "  return { widened, reveal, stdin, dispose, pulled };",
       "}",
     ].join("\n"),
     "src/bearers.ts": [
@@ -472,6 +540,10 @@ test("SC-1 finds a Secret's bytes anywhere but straight into the runtime's own c
       "export function send(bearer: string | Secret) { return bearer; }",
       'export const literal = { bearer: "ghu_literal" };',
       "export function fine(bearer: Secret) { return bearer; }",
+      'export const quoted = { "bearer": "ghu_quoted" };',
+      'export const computed = { ["bearer"]: "ghu_computed" };',
+      "export type Loose = { bearer: any };",
+      "export type Unsure = { bearer: unknown };",
     ].join("\n"),
     "src/lookalikes.ts": [
       'import type { Secret } from "./secret.mjs";',
@@ -546,7 +618,7 @@ test("SC-1 finds a Secret's bytes anywhere but straight into the runtime's own c
       'spawnSync("curl", ["-H", "@-", "https://packages.example.com/x"], { input: `authorization: ${token.headerFor("https://packages.example.com/x")}\\n` });',
       "process.stderr.write(`signed in with ${token.stdin()}\\n`);",
     ].join("\n"),
-  }, 53);
+  }, 62);
   const header = "headerFor() outside the Authorization header of a request to the URL it was made for";
   const stdin = "stdin() outside a child's stdin";
   const env = "envFor() outside the environment of a child a spawn starts";
@@ -555,6 +627,10 @@ test("SC-1 finds a Secret's bytes anywhere but straight into the runtime's own c
     `src/bearers.ts:5 ${textBearer}`,
     `src/bearers.ts:6 ${textBearer}`,
     `src/bearers.ts:7 ${textBearer}`,
+    `src/bearers.ts:9 ${textBearer}`,
+    `src/bearers.ts:10 ${textBearer}`,
+    `src/bearers.ts:11 ${textBearer}`,
+    `src/bearers.ts:12 ${textBearer}`,
     `src/bypasses.ts:6 ${stdin}`,
     `src/bypasses.ts:7 ${env}`,
     "src/bypasses.ts:8 boundTo() widens where the credential may go",
@@ -569,6 +645,11 @@ test("SC-1 finds a Secret's bytes anywhere but straight into the runtime's own c
     "src/bypasses.ts:22 an exit taken off a Secret by destructuring instead of called in place",
     "src/bypasses.ts:24 an exit read off a Secret by reflection instead of called in place",
     "src/bypasses.ts:25 an exit read off a Secret by reflection instead of called in place",
+    "src/bypasses.ts:26 an exit taken off a Secret by destructuring instead of called in place",
+    "src/bypasses.ts:28 an exit taken off a Secret by destructuring instead of called in place",
+    "src/bypasses.ts:29 an exit read off a Secret by reflection instead of called in place",
+    "src/bypasses.ts:30 an exit read off a Secret by reflection instead of called in place",
+    "src/bypasses.ts:31 an exit read off a Secret by reflection instead of called in place",
     `src/destinations.ts:5 ${header}`,
     `src/destinations.ts:6 ${header}`,
     `src/destinations.ts:9 ${header}`,
