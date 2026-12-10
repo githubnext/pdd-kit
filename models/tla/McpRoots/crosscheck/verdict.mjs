@@ -91,9 +91,11 @@ function clientEvents(script) {
 const clientKinds = new Set(["init", "notify", "call", "error", "answer"]);
 
 /**
- * Why `saved`, a run PDD_RECORDED holds for `script`, can't be replayed, or "" when it is a whole run of that scenario:
- * the server exited 0, the log has the client's events the scenario gives in order, and it has the close and ends with
- * the end a finished recording logs. An empty or partial log, or another scenario's, is refused rather than judged.
+ * Why `saved`, a run PDD_RECORDED holds for `script`, can't be replayed, or "" when it has the shape of a whole run of
+ * that scenario: the server exited 0, every event is one TraceMcpRoots.tla reads, the client's events match the
+ * scenario's sequence field by field, and it has the close and ends with the end a finished recording logs. An empty or
+ * partial log, or another scenario's, is refused rather than judged. This checks the sequence and its end markers; it
+ * doesn't establish that the file came from a recording.
  */
 export function savedRunProblem(saved, script) {
   if (saved === null || typeof saved !== "object" || !Array.isArray(saved.log)) return "it holds no log of events";
@@ -104,8 +106,10 @@ export function savedRunProblem(saved, script) {
   // A finished recording logs the client's close, then whatever the server still answered, then the end.
   const ends = log.at(-1)?.k === "end" && log.slice(0, -1).some(event => event?.k === "close");
   if (!ends) return "its log doesn't end with the close and the end a finished recording logs";
-  const logged = JSON.stringify(log.filter(event => event !== null && typeof event === "object" && clientKinds.has(event.k)));
-  if (logged !== JSON.stringify(clientEvents(script))) return "its log doesn't have the client's events this scenario gives";
+  // Events compare by their kind's fields, as tlaEvent writes them, never by the order of an object's members.
+  const logged = log.filter(event => clientKinds.has(event.k)).map(tlaEvent);
+  const expected = clientEvents(script).map(event => (wellFormedEvent(event) ? tlaEvent(event) : JSON.stringify(event)));
+  if (logged.length !== expected.length || logged.some((event, at) => event !== expected[at])) return "its log doesn't have the client's events this scenario gives";
   return "";
 }
 

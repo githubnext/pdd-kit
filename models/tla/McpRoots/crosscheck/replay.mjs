@@ -24,7 +24,8 @@ if (cases === undefined || parallel === undefined) {
   process.exit(2);
 }
 // PDD_RECORDED names a file of logs an earlier run saved with PDD_SAVE, so a model mutant replays the same runs; every
-// trace must be in it. PDD_RECORD_ONLY records the runs and replays none: coverage.mjs runs it so, with NODE_V8_COVERAGE.
+// trace must be in it, with the scenario's client events and end markers (savedRunProblem), which says nothing of where
+// the file came from. PDD_RECORD_ONLY records the runs and replays none: coverage.mjs runs it so, with NODE_V8_COVERAGE.
 const recordedFile = process.env.PDD_RECORDED || undefined;
 if (recordedFile !== undefined && !existsSync(recordedFile)) {
   console.error(`PDD_RECORDED names ${recordedFile}, which isn't there: nothing ran`);

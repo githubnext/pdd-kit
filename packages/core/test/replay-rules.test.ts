@@ -124,11 +124,13 @@ test("the McpRoots harness counts a planned trace that gave no verdict as an err
   }
 });
 
-test("a saved run is replayed only when it is a whole run of its scenario: its server exited 0, the client's events are the scenario's, and it ends", () => {
+test("a saved run is replayed only when it has the shape of a whole run of its scenario: its server exited 0, the client's events match the scenario's field by field, and it ends", () => {
   const script = { roots: true, steps: [{ k: "call", valid: true, t: "f1" }, { k: "answer", r: 1, folders: ["f1"] }, { k: "cancel", c: "c1" }, { k: "close" }] };
   const log = [{ k: "init", roots: true }, { k: "request", r: 1 }, { k: "call", c: "c1", valid: true, t: "f1", pk: "inside" }, { k: "answer", r: 1, folders: ["f1"] }, { k: "close" }, { k: "response", c: "c1", kind: "ok" }, { k: "end" }];
   const whole = JSON.parse(JSON.stringify({ log, code: 0, calls: 1, requests: 1 }));
   assert.equal(savedRunProblem(whole, script), "");
+  const reordered = { ...whole, log: [{ roots: true, k: "init" }, ...whole.log.slice(1, 2), { pk: "inside", t: "f1", valid: true, c: "c1", k: "call" }, ...whole.log.slice(3)] };
+  assert.equal(savedRunProblem(reordered, script), "", "the same values with their members in another order are the same events");
   assert.match(savedRunProblem({ ...whole, log: [] }, script), /end/, "an empty log");
   assert.match(savedRunProblem({ ...whole, log: log.slice(0, 4) }, script), /end/, "a log cut short");
   assert.match(savedRunProblem({ ...whole, log: [{ k: "init", roots: true }, { k: "close" }, { k: "end" }] }, script), /client's events/, "a log without the scenario's call");
