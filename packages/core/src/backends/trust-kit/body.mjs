@@ -3529,17 +3529,18 @@ async function lemmascriptTrust(options) {
      */
     const configured = new Map();
     /**
-     * How lsc reads `file`'s names: with the nearest tsconfig.json's options, as a file that config holds or as one it
-     * doesn't, or with lsc's defaults when there is none. Two files read the same way resolve every name the same, so an
-     * extern's contract, which lsc copies from the definition into the caller's Lean, names there what it names where it
-     * was proved.
+     * The project lsc reads `file` in when it shares one: the nearest tsconfig.json, when that config holds the file. A
+     * file it doesn't hold, or with no tsconfig.json, gets a project of its own from lsc, with its own ambient
+     * declarations and augmentations, so it shares none (undefined). Two files in one shared project resolve every name
+     * alike, so an extern's contract, which lsc copies from the definition into the caller's Lean, names there what it
+     * names where it was proved.
      */
-    const contextOf = (ts, file) => {
+    const sharedProject = (ts, file) => {
         const config = ts.findConfigFile(dirname(file), path => ts.sys.fileExists(path));
         if (config === undefined)
-            return "";
+            return undefined;
         const parsed = ts.parseJsonConfigFileContent(ts.readConfigFile(config, path => ts.sys.readFile(path)).config, ts.sys, dirname(config));
-        return `${resolve(config)}\u0000${(parsed.fileNames ?? []).some(name => resolve(name) === resolve(file))}`;
+        return (parsed.fileNames ?? []).some(name => resolve(name) === resolve(file)) ? resolve(config) : undefined;
     };
     const programFor = (ts, file) => {
         const config = ts.findConfigFile(dirname(file), path => ts.sys.fileExists(path));
@@ -3741,11 +3742,12 @@ async function lemmascriptTrust(options) {
             const input = checkedAs !== undefined && checkedAs === from ? checkedAs : undefined;
             // Proved only by the function of that name at the checked file's top level, the one lsc extracts under the name, and
             // only when lsc reads that file as it reads this one, so the contract names the same declarations in both.
-            const sameContext = input === undefined || contextOf(ts, file) === contextOf(ts, input);
+            const shared = sharedProject(ts, file);
+            const sameContext = input === undefined || (shared !== undefined && shared === sharedProject(ts, input));
             const proved = input !== undefined && sameContext && bound?.topLevel === true && name !== undefined && name !== "default" && extracted.get(input)?.functions.includes(name) === true;
             const which = checkedAs !== undefined && input === undefined
                 ? `which this gate checks only as ${show(checkedAs)}, another name of that source, which reads its own imports from where that name puts it`
-                : !sameContext ? `which this gate checks in ${show(input)}, read with another tsconfig.json than this file, so its contract may name other declarations here`
+                : !sameContext ? `which this gate checks in ${show(input)}, but lsc reads the two in no one project (one tsconfig.json that holds both), so its contract may name other declarations here`
                     : "which no file this gate checks proves";
             // The importing file's Lean takes the function as an opaque over its TypeScript types, and its contract as an axiom
             // over every value of them: a binder the definition gives another type, as a //@ type line does (nat for a

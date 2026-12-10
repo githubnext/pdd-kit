@@ -1309,13 +1309,16 @@ test("pulse-csharp: a file the Release build compiles through a link to one palc
   assert.equal(result.ok, false);
 });
 
+/** A tsconfig.json that holds the project's src/ files, so lsc reads them in one project, where one's proof of a function covers another's import of it. */
+const sharedTsconfig = `${JSON.stringify({ compilerOptions: { strict: true, target: "ESNext", module: "ESNext", moduleResolution: "bundler" }, include: ["src/**/*.ts"] })}\n`;
+
 /** The TypeScript compiler the pinned lsc carries, where pdd-kit installed it, or why the tests that need it skip. */
 const typescript = lscTypeScript({ PDD_KIT_TOOLS_HOME: installedTools });
 const needsTypeScript = typescript === undefined ? `the pinned lsc ${lscPin.version} isn't installed in ${installedTools}, so TypeScript's compiler it carries isn't there` : false;
 
 test("LemmaScript: every function has the theorem prove_correct states, an //@ extern carries its TRUSTED comment, and an import is proved only by a checked file, else its import carries one too, with a contract or without", { skip: needsTypeScript }, async t => {
   const root = await project(t, {
-    "package.json": "{}\n", "lakefile.lean": "",
+    "package.json": "{}\n", "lakefile.lean": "", "tsconfig.json": sharedTsconfig,
     "src/price.ts": "import roundUp from \"round-up\";\nimport { bump } from \"./bump\";\n\n// TRUSTED: the package's rounding returns a non-negative number\n//@ extern roundUp\n//@ ensures \\result >= 0\ndeclare function roundUpContract(x: number): number;\n\n//@ ensures \\result >= 0\nexport function total(p: number): number {\n  return bump(roundUp(p));\n}\n",
     "src/price.def.lean": "", "src/price.proof.lean": "", "src/price.types.lean": "",
     "src/bump.ts": "//@ ensures \\result >= x\nexport function bump(x: number): number {\n  return x + 1;\n}\n",
@@ -1430,7 +1433,7 @@ const checkoutTypeScript = (createRequire(import.meta.url)("ts-morph") as { ts: 
 
 test("LemmaScript: an extern a test's Lean declares for a function its core imports is read through every import the test reaches, proved only when they all name one checked definition whose contract is the axiom, and carried only by an import in a checked file", async t => {
   const root = await project(t, {
-    "package.json": "{}\n", "lakefile.lean": "",
+    "package.json": "{}\n", "lakefile.lean": "", "tsconfig.json": sharedTsconfig,
     "src/rules.ts": "import { inside } from \"./folder\";\n\n//@ ensures \\result >= 0\nexport function check(x: number): number {\n  return inside(x);\n}\n",
     "src/rules.def.lean": "", "src/rules.proof.lean": "", "src/rules.types.lean": "",
     "src/rules.test.ts": "import { check } from \"./rules\";\n\n//@ ensures \\result >= 0\nexport function twice(x: number): number {\n  return check(check(x));\n}\n",
@@ -1477,6 +1480,9 @@ test("LemmaScript: an extern a test's Lean declares for a function its core impo
     "other/tsconfig.json": "{ \"compilerOptions\": { \"strict\": true, \"target\": \"ESNext\" }, \"include\": [\"*.ts\"] }\n",
     "other/sq.ts": "//@ ensures \\result >= 0\nexport function sq(x: number): number {\n  return x * x;\n}\n",
     "other/sq.def.lean": "", "other/sq.proof.lean": "",
+    // Files outside the tsconfig.json's include, the one beside them and the one they import.
+    "lib/inner.ts": "//@ ensures \\result >= 0\nexport function inner(x: number): number {\n  return x * x;\n}\n", "lib/inner.def.lean": "", "lib/inner.proof.lean": "",
+    "lib/outer.ts": "import { inner } from \"./inner\";\n\n//@ ensures \\result >= 0\nexport function outer(x: number): number {\n  return inner(x);\n}\n", "lib/outer.def.lean": "", "lib/outer.proof.lean": "", "lib/outer.types.lean": "",
     "src/usesq.ts": "import { sq } from \"../other/sq\";\n\n//@ ensures \\result >= 0\nexport function twice(x: number): number {\n  return sq(sq(x));\n}\n",
     "src/usesq.def.lean": "", "src/usesq.proof.lean": "", "src/usesq.types.lean": "",
     "src/star.ts": "export * from \"./mid\";\n",
@@ -1597,12 +1603,32 @@ test("LemmaScript: an extern a test's Lean declares for a function its core impo
     run: fakeRun({ extract: { "sq.ts": { functions: [proving("sq")], externs: [] }, "usesq.ts": { functions: [proving("twice")], externs: [extern("sq")] } }, audit: { sq: provedAudit("sq", "sq"), usesq: [...provedAudit("usesq", "twice", ["propext", "sq_spec"]), axiom("usesq", "sq")] } }),
   });
   assert.equal(elsewhere.ok, false, elsewhere.text);
-  assert.match(elsewhere.text, /^MISSING {4}imported sq, which this gate checks in other\/sq\.ts, read with another tsconfig\.json than this file, so its contract may name other declarations here/m);
+  assert.match(elsewhere.text, /^MISSING {4}imported sq, which this gate checks in other\/sq\.ts, but lsc reads the two in no one project \(one tsconfig\.json that holds both\), so its contract may name other declarations here/m);
+
+  // Files the tsconfig.json doesn't hold, and files with none: lsc reads each in a project of its own, whose ambient
+  // declarations and augmentations may differ, so neither proof covers the other's import.
+  const outside = await lemmascriptTrust({
+    files: ["lib/inner.ts", "lib/outer.ts"].map(file => join(root, file)), root, auditProgram: "PddKitAudit.lean", typescript: checkoutTypeScript,
+    run: fakeRun({ extract: { "inner.ts": { functions: [proving("inner")], externs: [] }, "outer.ts": { functions: [proving("outer")], externs: [extern("inner")] } }, audit: { inner: provedAudit("inner", "inner"), outer: [...provedAudit("outer", "outer", ["propext", "inner_spec"]), axiom("outer", "inner")] } }),
+  });
+  assert.equal(outside.ok, false, outside.text);
+  assert.match(outside.text, /^MISSING {4}imported inner, which this gate checks in lib\/inner\.ts, but lsc reads the two in no one project/m);
+  const loose = await project(t, {
+    "package.json": "{}\n", "lakefile.lean": "",
+    "inner.ts": "//@ ensures \\result >= 0\nexport function inner(x: number): number {\n  return x * x;\n}\n", "inner.def.lean": "", "inner.proof.lean": "",
+    "outer.ts": "import { inner } from \"./inner\";\n\n//@ ensures \\result >= 0\nexport function outer(x: number): number {\n  return inner(x);\n}\n", "outer.def.lean": "", "outer.proof.lean": "", "outer.types.lean": "",
+  });
+  const unconfigured = await lemmascriptTrust({
+    files: ["inner.ts", "outer.ts"].map(file => join(loose, file)), root: loose, auditProgram: "PddKitAudit.lean", typescript: checkoutTypeScript,
+    run: fakeRun({ extract: { "inner.ts": { functions: [proving("inner")], externs: [] }, "outer.ts": { functions: [proving("outer")], externs: [extern("inner")] } }, audit: { inner: provedAudit("inner", "inner"), outer: [...provedAudit("outer", "outer", ["propext", "inner_spec"]), axiom("outer", "inner")] } }),
+  });
+  assert.equal(unconfigured.ok, false, unconfigured.text);
+  assert.match(unconfigured.text, /^MISSING {4}imported inner, which this gate checks in inner\.ts, but lsc reads the two in no one project/m);
 });
 
 test("LemmaScript: an import of a checked file's function is proved only when lsc's two reports show the definition and the call take the same Lean types, argument by argument, and give the same result", async t => {
   const root = await project(t, {
-    "package.json": "{}\n", "lakefile.lean": "",
+    "package.json": "{}\n", "lakefile.lean": "", "tsconfig.json": sharedTsconfig,
     "src/price.ts": "import { bump } from \"./bump\";\n\nexport function total(x: number): number {\n  return bump(x);\n}\n",
     "src/price.def.lean": "", "src/price.proof.lean": "", "src/price.types.lean": "",
     "src/bump.ts": "//@ ensures \\result >= x\nexport function bump(x: number): number {\n  return x + 1;\n}\n",
@@ -1669,7 +1695,7 @@ test("LemmaScript: an import of a checked file's function is proved only when ls
   // P holds a Q, which holds a P, and P's own n differs, so Q, which holds that P, differs too, for every import of it.
   const cyclic = (n: object) => [{ name: "P", kind: "record", fields: [{ name: "q", type: { kind: "user", name: "Q" } }, { name: "n", type: n }] }, { name: "Q", kind: "record", fields: [{ name: "p", type: { kind: "user", name: "P" } }] }];
   const twice = await project(t, {
-    "package.json": "{}\n", "lakefile.lean": "",
+    "package.json": "{}\n", "lakefile.lean": "", "tsconfig.json": sharedTsconfig,
     "src/price.ts": "import { again, bump } from \"./bump\";\n\nexport function total(x: number): number {\n  return bump(x) + again(x);\n}\n",
     "src/price.def.lean": "", "src/price.proof.lean": "", "src/price.types.lean": "",
     "src/bump.ts": "export function bump(x: number): number {\n  return x;\n}\nexport function again(x: number): number {\n  return x;\n}\n",
@@ -1817,7 +1843,7 @@ test("LemmaScript: each Lake package's modules are built before Lean's audit rea
 
 test("LemmaScript: a refuted SPOT may carry //@ skip on its whole function in a *.test.ts, and fails once anything outside the tests imports its file, as TypeScript resolves .tsx, .js and re-exports", { skip: needsTypeScript }, async t => {
   const root = await project(t, {
-    "package.json": "{}\n", "lakefile.lean": "",
+    "package.json": "{}\n", "lakefile.lean": "", "tsconfig.json": sharedTsconfig,
     "src/clamp.test.ts": "import { clamp } from \"./clamp\";\n\n// pdd_spot: inside\n//@ ensures \\result === 5\nexport function inside(): number {\n  return clamp(5, 0, 10);\n}\n\n// pdd_refute: inside\n//@ skip\n//@ ensures \\result === 6\nexport function refuted(): number {\n  return clamp(5, 0, 10);\n}\n",
     "src/clamp.test.def.lean": "", "src/clamp.test.proof.lean": "",
     "src/clamp.ts": "export function clamp(x: number, lo: number, hi: number): number { return x; }\n",
