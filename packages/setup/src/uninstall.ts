@@ -280,6 +280,8 @@ export async function runUninstall(args: readonly string[], io: UninstallIo, env
   // keeps what the earlier agents' removal changed in it.
   const record = join(data, "setup.json");
   const save = () => {
+    // With no record, uninstall has nothing to note in one: it writes none, so --purge leaves none.
+    if (!present(record) && Object.keys(state).length === 0) return true;
     const listedRecord = shownPurge.get(record);
     if (!((!present(data) || realFolder(data)) && (!shownPurge.has(record) || (listedRecord !== undefined && purgedIdentity(record) === listedRecord)))) return false;
     writeState(machine, state);

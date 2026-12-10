@@ -96,6 +96,15 @@ test("--purge removes setup's record and the toolchains PDD Kit installed only a
   assert.ok(!existsSync(join(scripted.home, ".pdd-kit")));
 });
 
+test("writes no setup record when there was none, so --purge leaves none", { skip }, async () => {
+  for (const args of [["--yes"], ["--purge", "--yes"]]) {
+    const w = world(["kiro-cli", "amp"]);
+    const { status, out } = await w.uninstall(args);
+    assert.equal(status, 0, out);
+    assert.ok(!existsSync(join(w.home, ".pdd-kit", "setup.json")), args.join(" "));
+  }
+});
+
 test("--purge neither lists nor keeps the tools folder's records of PDD Kit's installs, and removes them once no toolchain is left", { skip }, async () => {
     const w = await installed();
     const records = join(w.tools, ".pdd-kit", "verus");
