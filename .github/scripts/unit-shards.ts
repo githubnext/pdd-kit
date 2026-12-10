@@ -92,17 +92,18 @@ function unitOf(tracked: ReadonlySet<string>, file: string): string {
  * The units runner `shard` of `total` proves, as the generated files that name them: each tracked `.def.lean` names the
  * unit of the TypeScript file beside it, and one with no TypeScript file beside it stands alone. With `changed`, a
  * pull request's change, the runners share only the groups that hold a unit it touches (see `touchedUnits`), unless
- * it needs every unit proved; without, they share every group. Either way the runners' parts together hold each chosen
- * `.def.lean` just once.
+ * it needs every unit proved; without, they share every group. `checkers` are the entry points of any other check the
+ * runners make of each chosen unit: a change to a file they read, however deep, proves every unit. Either way the
+ * runners' parts together hold each chosen `.def.lean` just once.
  */
-export function runnerUnits(repository: Repository, shard: number, total: number, targets: Targets, changed?: readonly Change[]): { generated: string[]; mine: Set<string>; why: string } {
+export function runnerUnits(repository: Repository, shard: number, total: number, targets: Targets, changed?: readonly Change[], checkers: readonly string[] = []): { generated: string[]; mine: Set<string>; why: string } {
   const tracked = new Set(repository.files);
   const generated = repository.files.filter(file => file.endsWith(".def.lean"));
   const units = generated.map(file => unitOf(tracked, file));
   let groups = unitGroups(repository, units, targets);
   let why = "every unit";
   if (changed !== undefined) {
-    const everything = provesEverything(changed);
+    const everything = provesEverything(changed) ?? checkerChange(repository, targets, changed, checkers);
     if (everything !== undefined) why = `every unit: ${everything}`;
     else {
       const touched = touchedUnits(repository, units, changed.map(change => change.path), targets);
@@ -117,18 +118,35 @@ export function runnerUnits(repository: Repository, shard: number, total: number
   return { generated, mine: new Set(generated.filter(file => part.has(unitOf(tracked, file)))), why };
 }
 
+/**
+ * Why a change needs every unit proved because a check the runners make of each unit reads a file it changes: each
+ * entry point in `checkers`, and every file its imports reach, however deep. A missing entry point counts as changed.
+ */
+export function checkerChange(repository: Repository, targets: Targets, changed: readonly Change[], checkers: readonly string[]): string | undefined {
+  if (checkers.length === 0) return undefined;
+  const tracked = new Set(repository.files);
+  const missing = checkers.find(entry => !tracked.has(entry));
+  if (missing !== undefined) return `${missing}, a check the runners make, isn't there to read`;
+  const edges = imports(repository, targets);
+  const read = new Set(checkers);
+  const next = [...checkers];
+  while (next.length > 0) for (const target of edges.get(next.pop()!) ?? []) if (!read.has(target)) { read.add(target); next.push(target); }
+  const hit = changed.find(change => read.has(change.path));
+  return hit === undefined ? undefined : `${hit.path} is read by ${checkers.join(" and ")}, which the runners run on each unit`;
+}
+
 /** A file a pull request changed, and whether it deleted it. */
 export type Change = { path: string; deleted: boolean };
 
 /**
  * Why a pull request's change needs every unit proved, or undefined when only the units it touches do: it changes CI,
  * the trust gate or the backends that write and check the proofs, a Lake package's setup, the installed dependencies
- * or TypeScript's configuration, or it deletes a TypeScript or Lean file, which a unit may import.
+ * or TypeScript's configuration, or it deletes a TypeScript, JavaScript or Lean file, which a unit may have read.
  */
 export function provesEverything(changed: readonly Change[]): string | undefined {
   for (const { path, deleted } of changed) {
     const name = path.split("/").at(-1)!;
-    if (deleted && /\.(?:[cm]?ts|lean)$/.test(path)) return `it deletes ${path}`;
+    if (deleted && /\.(?:[cm]?[jt]sx?|lean)$/.test(path)) return `it deletes ${path}, which this tree's imports can no longer show a unit reading`;
     if (path.startsWith(".github/")) return `${path} is CI's own`;
     if (/(?:^|\/)src\/backends\/(?:trust-kit|lemmascript|lean|lean-kit)\//.test(path)) return `${path} is in the trust gate or the backends that write and check the proofs`;
     if (["lakefile.lean", "lakefile.toml", "lean-toolchain", "lake-manifest.json"].includes(name)) return `${path} sets up a Lake package`;
@@ -212,7 +230,8 @@ function main(argv: readonly string[]): number {
   const repository: Repository = { files, read: path => readFileSync(path, "utf8") };
   // A pull request proves the units its change touches; anything else, or a change that can't be read, proves them all.
   const changed = process.env.GITHUB_EVENT_NAME === "pull_request" ? pullRequestChange() : undefined;
-  const { generated, mine, why } = runnerUnits(repository, place.shard, place.total, gateTargets(ts, repository), changed);
+  // unit-backends.ts runs pdd-kit's own backend checks on each unit, through bin/pdd-kit.mjs.
+  const { generated, mine, why } = runnerUnits(repository, place.shard, place.total, gateTargets(ts, repository), changed, [".github/scripts/unit-backends.ts", "bin/pdd-kit.mjs"]);
   console.log(`The runners prove ${why}.`);
   console.log(`Runner ${place.shard} of ${place.total} proves ${mine.size} of the ${generated.length} units' generated files:`);
   for (const file of mine) console.log(`  ${file}`);

@@ -5,7 +5,7 @@ import { test } from "node:test";
 
 import { load } from "js-yaml";
 
-import { gateTargets, provesEverything, runnerParts, runnerPlace, runnerUnits, touchedUnits, unitGroups, type Repository, type Targets } from "../.github/scripts/unit-shards.ts";
+import { checkerChange, gateTargets, provesEverything, runnerParts, runnerPlace, runnerUnits, touchedUnits, unitGroups, type Repository, type Targets } from "../.github/scripts/unit-shards.ts";
 import { toolsHome } from "../packages/core/src/backends/install.ts";
 import { lscPin } from "../packages/core/src/backends/lemmascript/lsc.ts";
 import { lscTypeScript } from "../packages/core/src/backends/lemmascript/trust.ts";
@@ -107,6 +107,7 @@ test("a pull request proves every unit when it changes CI, the trust gate, the p
   assert.match(provesEverything(change("packages/core/src/old-rules.def.lean", true))!, /deletes/);
   for (const path of ["packages/core/src/slug-rules.ts", "packages/core/src/slug-rules.proof.lean", "README.md", "docs/guide.md", "packages/core/src/cli.ts"]) assert.equal(provesEverything(change(path)), undefined, path);
   assert.equal(provesEverything(change("docs/old.md", true)), undefined, "a deleted file no unit can import");
+  for (const path of ["packages/core/src/old.js", "packages/core/src/old.mjs", "packages/core/src/old.cjs", "packages/core/src/view.tsx", "packages/core/src/view.jsx", "packages/core/src/old.cts"]) assert.match(provesEverything(change(path, true))!, /deletes/, path);
 });
 
 test("a change touches a unit through its own TypeScript or Lean files, a Lean file named after its //@ lean-module, or a module its imports reach, however deep", () => {
@@ -149,4 +150,23 @@ test("a pull request's runners share only the groups its change touches, each ch
   assert.deepEqual(proved([{ path: "README.md", deleted: false }]), [], "a change no unit reads proves none");
   assert.deepEqual(proved([{ path: "packages/core/src/path-rules.ts", deleted: false }, { path: "lakefile.lean", deleted: false }]), all);
   assert.match(runnerUnits(repository, 1, 5, relativeTargets(repository), [{ path: "tsconfig.json", deleted: false }]).why, /^every unit: tsconfig\.json changes how TypeScript/);
+});
+
+test("a change to a file a check the runners make of each unit reads, however deep, proves every unit; a missing check proves every unit too", () => {
+  const tree: Record<string, string> = {
+    ...files,
+    "packages/core/src/helper.ts": `export const helper = 1;\n`,
+    "bin/check.mjs": `import { helper } from "../packages/core/src/helper.ts";\n`,
+    "packages/core/src/folder-rules.def.lean": "", "packages/core/src/name-rules.def.lean": "",
+  };
+  const repository = { files: Object.keys(tree), read: (path: string) => tree[path] ?? "" };
+  const change = (path: string) => [{ path, deleted: false }];
+  assert.match(checkerChange(repository, relativeTargets(repository), change("packages/core/src/helper.ts"), ["bin/check.mjs"])!, /packages\/core\/src\/helper\.ts is read by bin\/check\.mjs/);
+  assert.match(checkerChange(repository, relativeTargets(repository), change("bin/check.mjs"), ["bin/check.mjs"])!, /bin\/check\.mjs is read/);
+  assert.equal(checkerChange(repository, relativeTargets(repository), change("README.md"), ["bin/check.mjs"]), undefined);
+  assert.equal(checkerChange(repository, relativeTargets(repository), change("packages/core/src/helper.ts"), []), undefined, "no check, nothing to read");
+  assert.match(checkerChange(repository, relativeTargets(repository), change("README.md"), ["bin/gone.mjs"])!, /bin\/gone\.mjs, a check the runners make, isn't there/);
+  const proved = (path: string) => Array.from({ length: 5 }, (_, index) => [...runnerUnits(repository, index + 1, 5, relativeTargets(repository), change(path), ["bin/check.mjs"]).mine]).flat().sort();
+  assert.deepEqual(proved("packages/core/src/helper.ts"), ["packages/core/src/folder-rules.def.lean", "packages/core/src/name-rules.def.lean"], "every unit");
+  assert.deepEqual(proved("README.md"), []);
 });
