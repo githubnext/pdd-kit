@@ -502,7 +502,9 @@ function maskC(text) {
     const blanked = (blank) => Array.from({ length: text.length }, (_, index) => readings.every(reading => blank(reading)[index]) ? " " : text[index]).join("");
     const code = blanked(reading => reading.code);
     const uncommented = blanked(reading => reading.comment);
-    const agreed = readings[0].comments.filter(one => readings.every(reading => reading.comments.some(other => other.start === one.start && other.end === one.end)));
+    // Each reading's comments by where they start and end, so the intersection takes one pass over each.
+    const keyed = readings.map(reading => new Set(reading.comments.map(({ start, end }) => `${start}:${end}`)));
+    const agreed = readings[0].comments.filter(({ start, end }) => keyed.every(keys => keys.has(`${start}:${end}`)));
     let line = 1;
     let counted = 0;
     const comments = agreed.map(({ start, end }) => {
