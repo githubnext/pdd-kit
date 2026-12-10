@@ -1460,6 +1460,20 @@ test("LemmaScript: an extern a test's Lean declares for a function its core impo
     "src/defs.def.lean": "", "src/defs.proof.lean": "", "src/defs.types.lean": "",
     "src/method.ts": "import { c } from \"./defs\";\n\n//@ ensures \\result >= 0\nexport function m(x: number): number {\n  return c.f(x);\n}\n",
     "src/method.def.lean": "", "src/method.proof.lean": "", "src/method.types.lean": "",
+    // Two methods named f in one file, reached by calls of one name, x.f, through two imports.
+    "src/pair.ts": "export class A {\n  f(x: number): number {\n    return x * x;\n  }\n}\n\nexport class B {\n  f(x: number): number {\n    return -1;\n  }\n}\n\nexport const a = new A();\nexport const b = new B();\n",
+    "src/paired.ts": "// TRUSTED: A's f returns a square\nimport { a as x } from \"./pair\";\n\n//@ ensures \\result >= 0\nexport function one(n: number): number {\n  return x.f(n);\n}\n",
+    "src/paired.def.lean": "", "src/paired.proof.lean": "", "src/paired.types.lean": "",
+    "src/paired2.ts": "import { b as x } from \"./pair\";\n\n//@ ensures \\result >= 0\nexport function two(n: number): number {\n  return x.f(n);\n}\n",
+    "src/paired2.def.lean": "", "src/paired2.proof.lean": "", "src/paired2.types.lean": "",
+    "src/paired.test.ts": "import { one } from \"./paired\";\nimport { two } from \"./paired2\";\n\n//@ ensures \\result >= 0\nexport function both(n: number): number {\n  return one(n) + two(n);\n}\n",
+    "src/paired.test.def.lean": "", "src/paired.test.proof.lean": "", "src/paired.test.types.lean": "",
+    // A checked file lsc reads with a tsconfig.json of its own, imported by one it reads with none.
+    "other/tsconfig.json": "{ \"compilerOptions\": { \"strict\": true, \"target\": \"ESNext\" }, \"include\": [\"*.ts\"] }\n",
+    "other/sq.ts": "//@ ensures \\result >= 0\nexport function sq(x: number): number {\n  return x * x;\n}\n",
+    "other/sq.def.lean": "", "other/sq.proof.lean": "",
+    "src/usesq.ts": "import { sq } from \"../other/sq\";\n\n//@ ensures \\result >= 0\nexport function twice(x: number): number {\n  return sq(sq(x));\n}\n",
+    "src/usesq.def.lean": "", "src/usesq.proof.lean": "", "src/usesq.types.lean": "",
     "src/star.ts": "export * from \"./mid\";\n",
     ...Object.fromEntries(Object.entries({ barrel: ["import { middle } from \"./barrel\";", "middle"], star: ["import { middle } from \"./star\";", "middle"], required: ["import mid = require(\"./mid\");", "mid.middle"] }).flatMap(([stem, [line, call]]) => [
       [`src/${stem}.test.ts`, `import { check } from \"./rules\";\n${line}\n\n//@ ensures \\result >= 0\nexport function both(x: number): number {\n  return check(${call}(x));\n}\n`],
@@ -1547,6 +1561,30 @@ test("LemmaScript: an extern a test's Lean declares for a function its core impo
   });
   assert.equal(method.ok, false, method.text);
   assert.doesNotMatch(method.text, /^proved {5}c\.f/m, "a method of the same name isn't the function the checked file proves");
+
+  // x.f reaches A's f through one checked file and B's f through another: two declarations of one name, so the first
+  // file's TRUSTED comment, which speaks for A's, carries neither in the test.
+  const pair = await lemmascriptTrust({
+    files: ["src/paired.ts", "src/paired2.ts", "src/paired.test.ts"].map(file => join(root, file)), root, auditProgram: "PddKitAudit.lean", typescript: checkoutTypeScript,
+    run: fakeRun({
+      extract: { "paired.ts": { functions: [proving("one")], externs: [extern("x.f")] }, "paired2.ts": { functions: [proving("two")], externs: [extern("x.f")] }, "paired.test.ts": { functions: [proving("both")], externs: [extern("one"), extern("two"), extern("x.f")] } },
+      audit: {
+        paired: [...provedAudit("paired", "one", ["propext", "x_f_spec"]), axiom("paired", "x_f")],
+        paired2: [...provedAudit("paired2", "two", ["propext", "x_f_spec"]), axiom("paired2", "x_f")],
+        "paired.test": [...provedAudit("paired.test", "both", ["propext", "one_spec", "two_spec", "x_f_spec"]), ...["one", "two", "x_f"].map(name => axiom("paired.test", name))],
+      },
+    }),
+  });
+  assert.equal(pair.ok, false, pair.text);
+  assert.match(pair.text, /^MISSING {4}imported x\.f, which no file this gate checks proves .* {2}\(no source this gate read holds it/m, "the test's x.f reaches two declarations, so no import carries it");
+
+  // The definition is read with another tsconfig.json than the call, so its contract may name other declarations here.
+  const elsewhere = await lemmascriptTrust({
+    files: ["other/sq.ts", "src/usesq.ts"].map(file => join(root, file)), root, auditProgram: "PddKitAudit.lean", typescript: checkoutTypeScript,
+    run: fakeRun({ extract: { "sq.ts": { functions: [proving("sq")], externs: [] }, "usesq.ts": { functions: [proving("twice")], externs: [extern("sq")] } }, audit: { sq: provedAudit("sq", "sq"), usesq: [...provedAudit("usesq", "twice", ["propext", "sq_spec"]), axiom("usesq", "sq")] } }),
+  });
+  assert.equal(elsewhere.ok, false, elsewhere.text);
+  assert.match(elsewhere.text, /^MISSING {4}imported sq, which this gate checks in other\/sq\.ts, read with another tsconfig\.json than this file, so its contract may name other declarations here/m);
 });
 
 test("LemmaScript: an import of a checked file's function is proved only when lsc's two reports show the definition and the call take the same Lean types, argument by argument, and give the same result", async t => {

@@ -541,6 +541,18 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
    * for other files, so no file's globals or augmentations reach another's.
    */
   const configured = new Map<string, TsProgram>();
+  /**
+   * How lsc reads `file`'s names: with the nearest tsconfig.json's options, as a file that config holds or as one it
+   * doesn't, or with lsc's defaults when there is none. Two files read the same way resolve every name the same, so an
+   * extern's contract, which lsc copies from the definition into the caller's Lean, names there what it names where it
+   * was proved.
+   */
+  const contextOf = (ts: Ts, file: string): string => {
+    const config = ts.findConfigFile(dirname(file), path => ts.sys.fileExists(path));
+    if (config === undefined) return "";
+    const parsed = ts.parseJsonConfigFileContent(ts.readConfigFile(config, path => ts.sys.readFile(path)).config, ts.sys, dirname(config));
+    return `${resolve(config)}\u0000${(parsed.fileNames ?? []).some(name => resolve(name) === resolve(file))}`;
+  };
   const programFor = (ts: Ts, file: string): TsProgram => {
     const config = ts.findConfigFile(dirname(file), path => ts.sys.fileExists(path));
     if (config === undefined) return ts.createProgram({ rootNames: [file], options: { strict: true, target: ts.ScriptTarget.ESNext, lib: ["lib.esnext.d.ts"] } });
@@ -562,11 +574,11 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
    * callee's text, and the calls in that function's body are read the same way from its file, however deep. lsc keeps
    * the first declaration it meets for a name, so a name two declarations reach can't be tied to one. Every call in
    * `file` is read, not only those in its functions' bodies, so a name is refused rather than tied wrong. Each entry
-   * holds the declaration's file and name, whether it is a function of that file's top level (the only kind lsc proves
+   * holds the declaration's file, its place there and its name, whether it is a function of that file's top level (the only kind lsc proves
    * under its name: a method of the same name is another declaration), the file of the call that reached it, and the
    * line of the import the call's first name is bound by there, when it is bound by one.
    */
-  const externDeclarations = new Map<string, Map<string, { file: string; name: string; topLevel: boolean; site: string; importLine?: number }[]>>();
+  const externDeclarations = new Map<string, Map<string, { file: string; at: number; name: string; topLevel: boolean; site: string; importLine?: number }[]>>();
   const declarationsOf = (ts: Ts, file: string) => {
     let found = externDeclarations.get(file);
     if (found !== undefined) return found;
@@ -608,7 +620,9 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
       const holder = (external.kind === kind.VariableDeclaration ? ((external.parent as TsNode).parent as TsNode).parent : external.parent) as TsNode | undefined;
       const topLevel = (external.kind === kind.FunctionDeclaration || external.kind === kind.VariableDeclaration) && holder?.kind === kind.SourceFile;
       const entries = found!.get(qualified) ?? [];
-      if (!entries.some(entry => entry.file === from && entry.name === named?.text && entry.site === site && entry.importLine === importLine)) entries.push({ file: from, name: named?.text ?? "", topLevel, site, ...importLine === undefined ? {} : { importLine } });
+      // The declaration is the one at its place in its file: two of one name in a file (methods of two classes) are two.
+      const place = external.getStart();
+      if (!entries.some(entry => entry.file === from && entry.at === place && entry.site === site && entry.importLine === importLine)) entries.push({ file: from, at: place, name: named?.text ?? "", topLevel, site, ...importLine === undefined ? {} : { importLine } });
       found!.set(qualified, entries);
       if (read.has(external)) return;
       read.add(external);
@@ -628,7 +642,7 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
    */
   const provenanceOf = (ts: Ts, file: string, qualified: string): { from: string; name: string; topLevel: boolean; via: string; anchor?: { line: number; source: SourceText } } | undefined => {
     const entries = declarationsOf(ts, file).get(qualified) ?? [];
-    if (entries.length === 0 || !entries.every(entry => entry.file === entries[0]!.file && entry.name === entries[0]!.name && entry.topLevel === entries[0]!.topLevel)) return undefined;
+    if (entries.length === 0 || !entries.every(entry => entry.file === entries[0]!.file && entry.at === entries[0]!.at)) return undefined;
     const own = resolve(file);
     const ordered = [...entries].sort((a, b) => (a.site === own ? -1 : b.site === own ? 1 : 0));
     const declaration = { from: entries[0]!.file, name: entries[0]!.name, topLevel: entries[0]!.topLevel };
@@ -704,10 +718,13 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
       // The import is proved by the file this gate checked only under the very name it imports: each name of one source
       // reads its own imports from where that name puts it, so another name of it is another module of that source.
       const input = checkedAs !== undefined && checkedAs === from ? checkedAs : undefined;
-      // Proved only by the function of that name at the checked file's top level, the one lsc extracts under the name.
-      const proved = input !== undefined && bound?.topLevel === true && name !== undefined && name !== "default" && extracted.get(input)?.functions.includes(name) === true;
+      // Proved only by the function of that name at the checked file's top level, the one lsc extracts under the name, and
+      // only when lsc reads that file as it reads this one, so the contract names the same declarations in both.
+      const sameContext = input === undefined || contextOf(ts, file) === contextOf(ts, input);
+      const proved = input !== undefined && sameContext && bound?.topLevel === true && name !== undefined && name !== "default" && extracted.get(input)?.functions.includes(name) === true;
       const which = checkedAs !== undefined && input === undefined
         ? `which this gate checks only as ${show(checkedAs)}, another name of that source, which reads its own imports from where that name puts it`
+        : !sameContext ? `which this gate checks in ${show(input!)}, read with another tsconfig.json than this file, so its contract may name other declarations here`
         : "which no file this gate checks proves";
       // The importing file's Lean takes the function as an opaque over its TypeScript types, and its contract as an axiom
       // over every value of them: a binder the definition gives another type, as a //@ type line does (nat for a
