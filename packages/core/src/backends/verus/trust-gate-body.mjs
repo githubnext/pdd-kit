@@ -4680,7 +4680,7 @@ function judgeRefute(run, at, items) {
     if (run.truncated)
         return { verdict: "unattributed", why: "its output was more than the runner keeps, so it can't be read whole" };
     if (read.unread.length)
-        return { verdict: "unattributed", why: `its output can't be read: ${read.unread.slice(0, 2).join("; ")}` };
+        return { verdict: "unattributed", why: `its output holds ${read.unread.length} record(s) that can't be read, each shown as UNREAD` };
     const { crate } = at;
     if (at.shared)
         return { verdict: "unattributed", why: `the run also builds another target of the package whose crate is ${crate}, and Verus's results name a crate, so this target's can't be told apart` };
@@ -4788,13 +4788,19 @@ async function refuteRuns(crate, entry, items, run, workspace, targetDir) {
                     await rm(logs, { recursive: true, force: true });
                 }
             };
+            // Each record a run's output holds that the reader can't read is a line of its own, never dropped or folded.
+            const unread = (run) => { for (const entry of run.read.unread)
+                problems.push(`UNREAD     ${flags.join(" ")} run of ${name}: ${entry}`); };
             let ran = await logged();
+            unread(ran);
             // The pinned Verus's VIR printer stops on a name it can't print (a non-ASCII identifier) before it verifies
             // anything: the run fails with no log and no verification error counted. It runs once more without the log: its
             // error spans still tell a rejection, and a clean run is then one no function can be told to be the test of.
             const counted = ran.read.records.documents.some(document => document.errors > 0 && document.functions.some(fn => fn.startsWith(`${crateName}::`)));
-            if (ran.functions === undefined && !counted && !ran.truncated && ran.exitCode !== null && ran.exitCode > 0 && ran.exitCode < 126)
+            if (ran.functions === undefined && !counted && !ran.truncated && ran.exitCode !== null && ran.exitCode > 0 && ran.exitCode < 126) {
                 ran = { ...await verify([]), logRefused: true };
+                unread(ran);
+            }
             const verdict = judgeRefute(ran, { packageId: entry.id, target, crate: crateName, workspace, shared }, named);
             if (verdict.verdict === "rejected") {
                 found = "rejected";

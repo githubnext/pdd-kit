@@ -30,6 +30,7 @@ import { asciiStandIns, fromStandIns, toStandIns } from "../src/backends/verus/a
 import { friendlyName, parseVir, printNode, readImplNames, readVirLog, readVirPath, VirLogError, type VirPathText } from "../src/backends/verus/vir.ts";
 import { ownTargetDir } from "./support/cargo-target.ts";
 import { packageId, verusLog, verusRunOutput } from "./support/verus-run.ts";
+import { temporary } from "./support/hermetic.ts";
 import { shellQuote } from "../src/workflows/lib/processes.ts";
 import { offlineWithNoTools } from "./support/offline-tools.ts";
 import { skillsRoot } from "./support/repo.ts";
@@ -136,7 +137,7 @@ test("a refuted test's run whose output the runner cut short judges nothing, wha
 // A refuted test is compiled out (#[cfg(pdd_refute = "<name>")]), so the plain check never proves it: a contract weakened
 // until the answer it rules out follows would pass. The check's step runs each one alone, as prove's account does.
 test("Verus's check step runs each refuted test alone in each test target, and counts it refuted only when Verus's error is inside it", { skip: process.platform === "win32" ? "the stand-in cargo is an sh script" : false }, async () => {
-    const dir = await realpath(await mkdtemp(join(tmpdir(), "pdd-kit-verus-refutes-")));
+    const dir = await realpath(temporary("pdd-kit-verus-refutes-"));
     try {
         await mkdir(join(dir, "src"), { recursive: true });
         await mkdir(join(dir, "bin"));
@@ -211,7 +212,9 @@ test("Verus's check step runs each refuted test alone in each test target, and c
         await unattributed(verusRunOutput({ crate: "other", errors: [{ file: "src/lib.rs", line: 4 }] }), 1, /Verus wrote no results for counter/);
         await unattributed(verusRunOutput({ crate: "counter", target: { name: "spots", kind: ["test"] }, errors: [{ file: "src/lib.rs", line: 4 }] }), 1, /none of them inside the refuted test/);
         await unattributed(verusRunOutput({ crate: "counter", package: "other", errors: [{ file: "src/lib.rs", line: 4 }] }), 1, /none of them inside the refuted test/);
-        await unattributed(`${inside(4)}error: aborting\n`, 1, /its output can't be read: "error: aborting"/);
+        await unattributed(`${inside(4)}error: aborting\n`, 1, /its output holds 1 record\(s\) that can't be read, each shown as UNREAD/);
+        // Each record a run holds that can't be read is a line of its own.
+        assert.match((await check()).output, /^UNREAD {5}--lib --profile test run of verifies: "error: aborting"$/m);
         await unattributed("", 101, /Verus wrote no results for counter/);
         // A span that starts inside the test and runs past its end isn't inside it.
         await unattributed(verusRunOutput({ crate: "counter", errors: [{ file: "src/lib.rs", line: 5, column: 1, endColumn: 9 }] }), 1, /none of them inside the refuted test/);

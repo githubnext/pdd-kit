@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { chmod, cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { existsSync, realpathSync } from "node:fs";
-import { tmpdir, userInfo } from "node:os";
+import { tmpdir } from "node:os";
 import { delimiter, dirname, join, parse, relative, sep } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -1577,9 +1577,10 @@ test("real Verus: a new crate scaffold makes, with its spec module as scaffold w
 /**
  * The real Verus at PDD_VERUS_BIN, set up the way the trust account trusts a release: the test session's tools folder
  * is a fresh one (support/setup.ts), so for this test pdd-kit's tools folder is the one the release was installed in
- * (`<tools>/verus/<version>/.verus/<bundle>/verus`), cargo's home is the person's, which holds the offline registry, and
- * the release is first on PATH. Each variable is restored after the test. False, with the test skipped, when the
- * release isn't one pdd-kit installed, since the account trusts no other.
+ * (`<tools>/verus/<version>/.verus/<bundle>/verus`), and the release is first on PATH. Cargo's home is the CARGO_HOME
+ * the caller gave, a cache holding vstd's dependencies for an offline build, never the person's own: cargo writes its
+ * locks and caches there. Each variable is restored after the test. False, with the test skipped and why, when the
+ * release isn't one pdd-kit installed, since the account trusts no other, or when no CARGO_HOME is given.
  */
 function realVerusTrusted(t: TestContext): boolean {
     const bin = process.env.PDD_VERUS_BIN!;
@@ -1589,11 +1590,14 @@ function realVerusTrusted(t: TestContext): boolean {
         t.skip(`PDD_VERUS_BIN must be a Verus ${verusRelease.version} pdd-kit installed, at <tools>/verus/${verusRelease.version}/.verus/<bundle>/verus, which the trust account trusts`);
         return false;
     }
-    const saved = { PATH: process.env.PATH, PDD_KIT_TOOLS_HOME: process.env.PDD_KIT_TOOLS_HOME, CARGO_HOME: process.env.CARGO_HOME };
+    if (!process.env.CARGO_HOME) {
+        t.skip("set CARGO_HOME to a cargo home of its own, outside the temporary folder (the account refuses one there), holding vstd's dependencies, which the test's offline build reads and cargo writes its locks in");
+        return false;
+    }
+    const saved = { PATH: process.env.PATH, PDD_KIT_TOOLS_HOME: process.env.PDD_KIT_TOOLS_HOME };
     t.after(() => { for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]; else process.env[name] = value; });
     process.env.PATH = `${dirname(bin)}${delimiter}${saved.PATH ?? ""}`;
     process.env.PDD_KIT_TOOLS_HOME = tools;
-    process.env.CARGO_HOME = saved.CARGO_HOME || join(userInfo().homedir, ".cargo");
     return true;
 }
 
