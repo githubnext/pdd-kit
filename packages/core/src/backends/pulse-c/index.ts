@@ -188,7 +188,7 @@ const fstarInstall = fstarInstallCommand();
  * alone (`Signed-By`, so no other archive is trusted with it), and apt checks every package it installs from there
  * against it. The packages are pinned by their major version only: apt.llvm.org replaces each build in place. The key
  * and the source are each written whole to a file of the install's own beside its name, checked against what was
- * meant, and only then given that name with `ln`, which never replaces a file: a name holds a whole file or none, of
+ * meant, and only then given that name with `ln -T`, which never replaces a file and never links into a folder: a name holds a whole file or none, of
  * two installs at once only one gives it, and an install removes only what it gave itself. When the install fails,
  * the source and key it added are removed, and the command stops naming Clang 23, what failed and apt.llvm.org.
  */
@@ -208,7 +208,7 @@ export const llvmInstall: Command = {
         'ring="${etc}keyrings/apt.llvm.org.asc"; src="${parts}apt.llvm.org-23.sources"',
         'printf "Types: deb\\nURIs: https://apt.llvm.org/%s/\\nSuites: llvm-toolchain-%s-23\\nComponents: main\\nSigned-By: %s\\n" "$codename" "$codename" "$ring" > "$w/src"',
         'sudo install -d -m 755 "${etc}keyrings" || fail "${etc}keyrings couldn\'t be made, so nothing was added"',
-        `publish() { sudo sh -c 'set -C && umask 022 && t="$1.$$.tmp" && exec 3>"$t" || exit 1; cat >&3 && exec 3>&- && cmp -s "$2" "$t" && ln "$t" "$1"; s=$?; rm -f "$t"; exit $s' sh "$2" "$1" < "$1"; }`,
+        `publish() { sudo sh -c 'set -C && umask 022 && t="$1.$$.tmp" && exec 3>"$t" || exit 1; cat >&3 && exec 3>&- && cmp -s "$2" "$t" && ln -T "$t" "$1"; s=$?; rm -f "$t"; exit $s' sh "$2" "$1" < "$1"; }`,
         "publish \"$w/key.asc\" \"$ring\" || fail \"$ring is there already, or couldn't be written, so nothing was added\"",
         "publish \"$w/src\" \"$src\" || { sudo rm -f \"$ring\"; fail \"$src is there already, or couldn't be written, so nothing was added\"; }",
         'sudo apt-get update && sudo apt-get install -y $p && exit 0',

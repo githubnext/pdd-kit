@@ -131,6 +131,14 @@ test("a source or key another install already wrote there is neither written ove
     await assert.rejects(access(join(source.etc, "keyrings", "apt.llvm.org.asc")), "the key this install made is removed");
     assert.ok(!(await source.calls()).includes(`sudo apt-get install -y ${packages}`));
 
+    const folder = await fakeApt(t, "never", "works");
+    await mkdir(join(folder.etc, "keyrings", "apt.llvm.org.asc"), { recursive: true });
+    const notFile = await folder.run();
+    assert.equal(notFile.code, 1);
+    assert.match(notFile.stderr, /keyrings\/apt\.llvm\.org\.asc is there already, or couldn't be written, so nothing was added/);
+    assert.deepEqual(await readdir(join(folder.etc, "keyrings", "apt.llvm.org.asc")), [], "a folder at the key's name is no place to link the key into");
+    assert.deepEqual((await readdir(folder.parts)).sort(), ["llvm-19.list", "ubuntu.sources"]);
+
     const key = await fakeApt(t, "never", "works");
     await mkdir(join(key.etc, "keyrings"));
     await writeFile(join(key.etc, "keyrings", "apt.llvm.org.asc"), "another install's key\n");
