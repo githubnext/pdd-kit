@@ -736,10 +736,12 @@ const plainType = (context, node) => ["number", "string", "boolean"].includes(co
 
 /**
  * The literal a function's `//@ ensures \\result === <literal>` line says `read` is, when the function returns `read`,
- * or a chain of field reads from it (`xs[0]!.reason`), as it is and that is a number, string or boolean: if Lean proves
- * that literal and it isn't the default, Lean's read was in range (a record's default holds its fields' defaults), and
- * so is Node's; if Lean doesn't, Node's read isn't that literal either. A literal of a string-literal type is left out,
- * as Lean's default of such a type is one of its members.
+ * or a chain of field reads from it (`xs[0]!.reason`), as it is and that is a number, string or boolean: a proof of a
+ * literal that isn't Lean's default shows Lean's read was in range (a record's default holds its fields' defaults), and
+ * so is Node's. The clause holds only where it is proved, as a callee's ensures does for calleeFacts: lsc extracts
+ * every function but a `//@ skip` one, and the trust gate fails a unit with an extracted function it has no proof of.
+ * A `//@ skip` function's clause is never proved, as a refuted SPOT's must not be, so it bounds nothing. A literal of a
+ * string-literal type is left out, as Lean's default of such a type is one of its members.
  */
 function ensuredLiteral(context, read) {
   const { ts, source } = context;
@@ -748,6 +750,8 @@ function ensuredLiteral(context, read) {
   if (!ts.isReturnStatement(returned.parent) || !plainType(context, returned)) return undefined;
   const fn = context.functionOf(read);
   if (!fn || !ts.isFunctionDeclaration(fn)) return undefined;
+  // As lsc's extract.ts reads `//@ skip` (hasLeadingDirective): on a line of a comment leading the declaration.
+  if ((ts.getLeadingCommentRanges(source.text, fn.getFullStart()) ?? []).some(range => /^[ \t]*\/\/@ skip\b/m.test(source.text.slice(range.pos, range.end)))) return undefined;
   for (const text of annotationLines(ts, fn, source, "ensures")) {
     const match = /^\\result\s*===\s*(.+)$/.exec(text);
     const parsed = match && ts.createSourceFile("ensures.ts", `(${match[1]});`, ts.ScriptTarget.ESNext, true);

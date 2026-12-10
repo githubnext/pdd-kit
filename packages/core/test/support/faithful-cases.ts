@@ -356,6 +356,9 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             [lines("type K = \"a\" | \"b\";", "export function f(ks: K[], i: number): boolean {", "  //@ type i nat", "  return ks[i] === \"a\";", "}"), "element-read"],
             [lines("type K = \"a\" | \"b\";", "export function f(ks: K[]): K {", "  //@ ensures \\result === \"b\"", "  return ks[4]!;", "}"), "element-read"],
             [lines("type R = { name: string; size: number };", "function g(): R[] {", "  return [];", "}", "export function f(): number {", "  //@ ensures \\result === 0", "  return g()[0]!.size;", "}"), "element-read"],
+            // A //@ skip function's ensures is never proved: lsc leaves it out, and a refuted SPOT's must not prove.
+            [lines("function g(): number[] {", "  return [];", "}", "// pdd_refute: none", "//@ skip", "//@ ensures \\result === 3", "export function f(): number {", "  return g()[2]!;", "}"), "element-read"],
+            [lines("function g(): number[] {", "  return [];", "}", "//@ skip", "export function f(): number {", "  //@ ensures \\result === 3", "  return g()[2]!;", "}"), "element-read"],
             [lines("type K = \"a\" | \"b\";", "type R = { kind: K };", "export function f(rs: R[]): K {", "  //@ ensures \\result === \"a\"", "  return rs[2]!.kind;", "}"), "element-read"],
         ],
     },
