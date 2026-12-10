@@ -24,7 +24,7 @@ function clangStd(std: string, folder: string): string {
 /**
  * Where clang's raw lexer, reading `text` as C of `std`, starts each `//` comment: at its first slash, past any line splice
  * before it. Lines end at \r\n, \r or \n, and a splice is a backslash (or C17's ??/) that spaces and tabs may part from
- * its newline, as clang reads them.
+ * its newline, which after a backslash may be \n\r too, as clang reads them.
  */
 function clangLineComments(text: string, std: string, folder: string): number[] {
   const file = join(folder, "probe.c");
@@ -39,7 +39,7 @@ function clangLineComments(text: string, std: string, folder: string): number[] 
   for (const match of (dump.stdout + dump.stderr).matchAll(/^comment '\/\/[\s\S]*?\tLoc=<[^>]*:(\d+):(\d+)>$/gm)) {
     let at = lineStarts[Number(match[1]) - 1]! + Number(match[2]) - 1;
     for (;;) {
-      const splice = /^(?:\\|\?\?\/)[ \t\v\f]*(?:\r\n|\r|\n)/.exec(text.slice(at));
+      const splice = /^(?:\\|\?\?\/)[ \t\v\f]*(?:\r\n|\n\r|\r|\n)/.exec(text.slice(at));
       if (splice === null || (splice[0].startsWith("??/") && std !== "c17")) break;
       at += splice[0].length;
     }
@@ -58,14 +58,15 @@ function seededTexts(seed: number, count: number, pieces: string[], longest: num
   return Array.from({ length: count }, () => Array.from({ length: 1 + next(longest) }, () => pieces[next(pieces.length)]).join(""));
 }
 
-const pieces = ["//", "/*", "*/", "\"", "'", "\\", "\n", "\\\n", "??/", "??/\n", "\\ \n", "\\\t\n", "??/ \n", "\r", "\r\n", "\\\r", "\\\r\n", "R\"x(", ")x\"", "u8R\"(", ")\"", "1'0", "'ab'", " ", "x", "0", "u8", "L", ".", "e+"];
+const pieces = ["//", "/*", "*/", "\"", "'", "\\", "\n", "\\\n", "??/", "??/\n", "\\ \n", "\\\t\n", "??/ \n", "\r", "\r\n", "\\\r", "\\\r\n", "R\"x(", ")x\"", "u8R\"(", ")\"", "1'0", "'ab'", " ", "x", "0", "u8", "L", ".", "e+",
+  "\\\n\r", "\\ \n\r", "R\"0123456789abcdef0(", "R\"a b(", "R\"$(", ")$\"", "R\"a\\\n("];
 
 test("in each C dialect, the reading records a line comment exactly where clang's raw lexer starts one", { skip }, () => {
   const folder = temporary("pdd-kit-c-comments-");
   for (const dialect of cDialects) {
     const std = clangStd(dialect.std, folder);
     for (const text of seededTexts(20261210, 60, pieces, 12)) {
-      const read = readC(text, dialect).comments.map(comment => comment.start);
+      const read = readC(text, dialect, "clang").comments.map(comment => comment.start);
       assert.deepEqual(read, clangLineComments(text, std, folder), JSON.stringify([dialect.std, text]));
     }
   }
@@ -75,7 +76,7 @@ test("a C source's line comments are comments in every dialect clang reads, prep
   const folder = temporary("pdd-kit-c-comments-");
   const stds = cDialects.map(dialect => clangStd(dialect.std, folder));
   let recorded = 0;
-  for (const text of seededTexts(4242, 150, [...pieces, "#", "%:", "??=", "#define X \\\n", "\n", "\n", "// c", "// c"], 12)) {
+  for (const text of seededTexts(4242, 150, [...pieces, "#", "%:", "??=", "#define X \\\n", "\n", "\n", "\n", "// c", "// c", "// c", "// c"], 12)) {
     // A comment runs to the newline that ends it, or to the text's end: where its text ends so on its line is where it starts.
     const lineStarts = [0];
     for (let index = 0; index < text.length; index++) {

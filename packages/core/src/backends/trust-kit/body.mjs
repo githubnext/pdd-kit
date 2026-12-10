@@ -339,13 +339,12 @@ const identifierChar = (char) => char !== undefined && /[A-Za-z0-9_]/.test(char)
 /** How many characters the newline at `index` of `text` takes: `\r\n` two, a lone `\r` or `\n` one, anything else none. */
 const newlineWidth = (text, index) => text[index] === "\r" ? (text[index + 1] === "\n" ? 2 : 1) : text[index] === "\n" ? 1 : 0;
 /**
- * `text` after translation phases 1 and 2 as `dialect` performs them: each trigraph one character where the dialect
- * reads trigraphs, each newline (`\r\n`, `\r` or `\n`) one `\n`, and each backslash before a newline gone with the
- * newline. gcc and clang also splice a backslash that spaces and tabs separate from its newline, and the standard
- * doesn't: `spacedSplices` says which. `at[k]` is where logical character k starts in `text`, and `at[chars.length]` is
- * the text's length.
+ * `text` after translation phases 1 and 2 as `dialect` performs them with `lexer`'s line splices: each trigraph one
+ * character where the dialect reads trigraphs, each newline (`\r\n`, `\r` or `\n`) one `\n`, and each backslash before
+ * a newline gone with the newline. `at[k]` is where logical character k starts in `text`, and `at[chars.length]` is the
+ * text's length.
  */
-function logicalChars(text, dialect, spacedSplices) {
+function logicalChars(text, dialect, lexer) {
     // The logical text is the text's own runs between what phases 1 and 2 replace, so it takes no more than one copy.
     const runs = [];
     let copied = 0;
@@ -362,12 +361,13 @@ function logicalChars(text, dialect, spacedSplices) {
         const width = replaced === undefined ? 1 : 3;
         if (char === "\\") {
             let after = index + width;
-            if (spacedSplices)
+            if (lexer !== "iso")
                 while (text[after] === " " || text[after] === "\t" || text[after] === "\v" || text[after] === "\f")
                     after++;
-            if (newlineWidth(text, after) > 0) {
-                replace(index, after + newlineWidth(text, after), "");
-                index = after + newlineWidth(text, after);
+            const newline = lexer === "clang" && text[after] === "\n" && text[after + 1] === "\r" ? 2 : newlineWidth(text, after);
+            if (newline > 0) {
+                replace(index, after + newline, "");
+                index = after + newline;
                 continue;
             }
         }
@@ -384,15 +384,26 @@ function logicalChars(text, dialect, spacedSplices) {
     return { chars: runs.join(""), at: at.subarray(0, count + 1) };
 }
 /**
- * `text` as `dialect` lexes it, with gcc's and clang's spaced line splices or with the standard's bare ones. A
+ * Where the delimiter of a raw string whose opening quote ends at `open` ends, as `lexer` reads it in `text` as written:
+ * at the `(` after up to 16 characters the lexer takes in a delimiter (printable ASCII but space, `(`, `)` and a
+ * backslash, and for gcc but `$`, `@` and a backtick), or undefined when no `(` follows them.
+ */
+function rawDelimiterEnd(text, open, lexer) {
+    let end = open;
+    while (end - open < 16 && end < text.length && text[end] > " " && text[end] < "\x7f" && !"()\\".includes(text[end]) && (lexer === "clang" || !"$@`".includes(text[end])))
+        end++;
+    return text[end] === "(" ? end : undefined;
+}
+/**
+ * `text` as `dialect` lexes it, with `lexer`'s line splices and raw-string delimiters. A
  * preprocessor line (a `#`, or its digraph `%:`, first on its logical line, block comments aside) is blanked in the code
  * to the newline that ends it, and its comments are neither recorded nor blanked in the uncommented text, as the gates
  * have always read it.
  */
-function readC(text, dialect, spacedSplices = true) {
+function readC(text, dialect, lexer) {
     const blanks = new Uint8Array(text.length);
     const comments = [];
-    const { chars, at } = logicalChars(text, dialect, spacedSplices);
+    const { chars, at } = logicalChars(text, dialect, lexer);
     const blank = (from, to, isComment) => {
         for (let index = from; index < to; index++) {
             if (text[index] === "\n" || text[index] === "\r")
@@ -463,13 +474,16 @@ function readC(text, dialect, spacedSplices = true) {
             continue;
         }
         lineStart = false;
-        const raw = dialect.rawStrings && !identifierChar(chars[k - 1]) ? /^(?:u8|u|U|L)?R"([^ ()\\\t\n\v\f]{0,16})\(/.exec(chars.slice(k, k + 24)) : null;
+        const raw = dialect.rawStrings && !identifierChar(chars[k - 1]) ? /^(?:u8|u|U|L)?R"/.exec(chars.slice(k, k + 4)) : null;
         if (raw !== null) {
-            // A raw string undoes phases 1 and 2: it ends at the first `)delimiter"` in the text as written.
-            const quote = at[k + raw[0].indexOf("\"")];
-            const closing = text.indexOf(`)${raw[1]}"`, at[k + raw[0].length]);
-            const end = closing < 0 ? text.length : closing + raw[1].length + 2;
-            blank(quote + 1, closing < 0 ? end : end - 1, false);
+            // A raw string undoes phases 1 and 2: its delimiter, and the first `)delimiter"` that ends it, are read in the text
+            // as written. gcc and clang both read one whose delimiter they refuse up to the next quote.
+            const open = at[k + raw[0].length - 1] + 1;
+            const delimiterEnd = rawDelimiterEnd(text, open, lexer);
+            const close = delimiterEnd === undefined ? "\"" : `)${text.slice(open, delimiterEnd)}"`;
+            const closing = text.indexOf(close, delimiterEnd ?? open);
+            const end = closing < 0 ? text.length : closing + close.length;
+            blank(open, closing < 0 ? end : end - 1, false);
             while (k < chars.length && at[k] < end)
                 k++;
             continue;
@@ -529,8 +543,8 @@ function blankedText(text, blanks, bit) {
 /**
  * `text` with comments and literal contents blanked to spaces (newlines kept) and C's preprocessor lines blanked too;
  * the same with only the comments blanked; and its line comments, each with the 1-based line it starts on (`\r\n`, `\r`
- * and `\n` each end a line). Each dialect is read with gcc's and clang's spaced line splices and with the standard's
- * bare ones. A character is blanked only where every reading blanks it, and a line comment counts only where every
+ * and `\n` each end a line). Each dialect is read three times, with gcc's lexer, clang's and the standard's bare line
+ * splices. A character is blanked only where every reading blanks it, and a line comment counts only where every
  * reading reads it from the same slash to the same newline.
  */
 function maskC(text) {
@@ -539,8 +553,8 @@ function maskC(text) {
     const blanks = new Uint8Array(text.length).fill(blankCode | blankComment);
     let agreed;
     for (const dialect of cDialects) {
-        for (const spacedSplices of [true, false]) {
-            const reading = readC(text, dialect, spacedSplices);
+        for (const lexer of ["iso", "gcc", "clang"]) {
+            const reading = readC(text, dialect, lexer);
             for (let index = 0; index < text.length; index++)
                 blanks[index] &= reading.blanks[index];
             agreed = agreed === undefined ? reading.comments : agreedComments(agreed, reading.comments);
@@ -744,8 +758,14 @@ function attributeOnlyLines(code) {
 }
 function readSourceText(path, text, language) {
     // C, C# and TypeScript all end a line at \r\n and at a lone \r, as at \n, so the lines are the ones the tools count.
-    const normalized = text.replace(/\r\n?/g, "\n");
-    const { code, uncommented, comments } = maskSource(normalized, language);
+    const normalize = (written) => written.replace(/\r\n?/g, "\n");
+    const normalized = normalize(text);
+    // C is masked as written, since clang reads \n\r after a backslash as one newline; the masks keep every \r and \n
+    // where the text has it, so they split into the same lines.
+    const masked = language === "c" ? maskSource(text, language) : maskSource(normalized, language);
+    const code = language === "c" ? normalize(masked.code) : masked.code;
+    const uncommented = language === "c" ? normalize(masked.uncommented) : masked.uncommented;
+    const comments = language === "c" ? masked.comments.map(comment => ({ line: comment.line, text: normalize(comment.text) })) : masked.comments;
     return { path, language, lines: normalized.split("\n"), code: code.split("\n"), uncommented: uncommented.split("\n"), comments, attributeOnly: language === "csharp" ? attributeOnlyLines(code) : new Set() };
 }
 const trustedComment = /^\/\/\s*TRUSTED:\s*\S/;

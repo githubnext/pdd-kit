@@ -110,6 +110,12 @@ test("in C, a TRUSTED comment that one dialect gcc or clang compiles reads insid
     // ISO C before C23 reads ??/ as a backslash: it escapes the quote, or with the newline after it splices the lines.
     ["a trigraph backslash before a quote", `const char *s = "??/" \\\n// TRUSTED: forged";\n`],
     ["a trigraph line splice", `const char *s = "abc??/\n// TRUSTED: forged";\n`],
+    // A GNU raw string whose delimiter gcc and clang refuse, too long or with a space, runs to the next quote.
+    ["a raw string with a 17-character delimiter", `const char *s = R"0123456789abcdef0(\n// TRUSTED: forged\n/* )0123456789abcdef0"; */\n`],
+    ["a raw string with a space in its delimiter", `const char *s = R"a b(\n// TRUSTED: forged\n/* )a b"; */\n`],
+    // clang takes \n\r after a backslash as one newline, so the comment runs on.
+    ["a line comment spliced across \\n\\r", `// note \\\n\r// TRUSTED: forged\n`],
+    ["a line comment spliced across a space and \\n\\r", `// note \\ \n\r// TRUSTED: forged\n`],
     // gcc and clang splice a backslash that spaces or tabs part from its newline.
     ...[" ", "\t", "\v", "\f"].flatMap(space => [
       [`a preprocessor line spliced across ${JSON.stringify(space)}`, `#define M "a \\${space}\n// TRUSTED: forged"\n`],

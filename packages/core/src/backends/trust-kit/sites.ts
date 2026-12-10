@@ -163,8 +163,14 @@ function attributeOnlyLines(code: string): Set<number> {
 
 export function readSourceText(path: string, text: string, language: Language): SourceText {
   // C, C# and TypeScript all end a line at \r\n and at a lone \r, as at \n, so the lines are the ones the tools count.
-  const normalized = text.replace(/\r\n?/g, "\n");
-  const { code, uncommented, comments } = maskSource(normalized, language);
+  const normalize = (written: string) => written.replace(/\r\n?/g, "\n");
+  const normalized = normalize(text);
+  // C is masked as written, since clang reads \n\r after a backslash as one newline; the masks keep every \r and \n
+  // where the text has it, so they split into the same lines.
+  const masked = language === "c" ? maskSource(text, language) : maskSource(normalized, language);
+  const code = language === "c" ? normalize(masked.code) : masked.code;
+  const uncommented = language === "c" ? normalize(masked.uncommented) : masked.uncommented;
+  const comments = language === "c" ? masked.comments.map(comment => ({ line: comment.line, text: normalize(comment.text) })) : masked.comments;
   return { path, language, lines: normalized.split("\n"), code: code.split("\n"), uncommented: uncommented.split("\n"), comments, attributeOnly: language === "csharp" ? attributeOnlyLines(code) : new Set() };
 }
 
