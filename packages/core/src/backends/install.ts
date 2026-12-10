@@ -302,16 +302,24 @@ export function setupCommand(command: Command): Command {
 }
 
 /**
+ * A name Windows opens as a device wherever a path puts it: CON, PRN, AUX, NUL, COM0 to COM9 or LPT0 to LPT9, in any
+ * case, alone or before a `.`.
+ */
+const windowsDevice = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|$)/i;
+
+/**
  * Runs `argv` in this process's folder while holding the install lock of `tool` at `version`, the lock pdd-kit's own
  * install of that tool takes, and waits as that install does for what the command leaves running. Its output is passed
  * on; the result is its exit status. It stops with ToolInstallStop, whatever the command's status, when `tool` or
- * `version` isn't a single plain file name, when `signal` ends the command or the wait for what it started, and when
- * the lock file was removed or replaced while it ran.
+ * `version` isn't a single plain file name on every system, when `signal` ends the command or the wait for what it
+ * started, and when the lock file was removed or replaced while it ran.
  */
 export async function runUnderInstallLock(tool: string, version: string, argv: readonly string[], signal: AbortSignal): Promise<number> {
-  // Both name the lock's folder and file under the tools folder: a separator or a `..` would put them elsewhere.
-  if (![tool, version].every(name => /^[A-Za-z0-9][A-Za-z0-9._+-]*$/.test(name))) {
-    throw new ToolInstallStop(tool, version, `${JSON.stringify(tool)} ${JSON.stringify(version)}: an install lock is named only by a tool name and version of letters, digits, ., _, + and -, starting with a letter or digit.`);
+  // Both name the lock's folder and file under the tools folder: a separator or a `..` would put them elsewhere. On
+  // Windows a name ending in `.` is the name without it, and a device's name, such as NUL or com1.txt, opens the device
+  // wherever the path puts it, so neither names a file of its own on any system.
+  if (![tool, version].every(name => /^[A-Za-z0-9][A-Za-z0-9._+-]*$/.test(name) && !name.endsWith(".") && !windowsDevice.test(name))) {
+    throw new ToolInstallStop(tool, version, `${JSON.stringify(tool)} ${JSON.stringify(version)}: an install lock is named only by a tool name and version of letters, digits, ., _, + and -, starting with a letter or digit, not ending in a dot, and not a Windows device's name such as CON, NUL or COM1, with or without an extension.`);
   }
   const pin: PinnedTool = { tool, version, installed: async () => false, install: () => [], hosts: [], relocatable: true };
   const lock = await takeInstallLock(pin, signal, async () => false);

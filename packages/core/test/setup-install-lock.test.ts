@@ -144,3 +144,13 @@ test("an install lock named by a path, an empty name or a dot is refused before 
     }
     assert.equal(existsSync(join(tools, ".pdd-kit")), false, "no lock folder was made");
 });
+
+test("an install lock named by a Windows device name, with or without an extension, or ending in a dot, which Windows drops, is refused before any lock file is made", async t => {
+    const tools = toolsFolder(t);
+    for (const [tool, version] of [["con", "1"], ["widget", "NUL"], ["Aux.txt", "1"], ["prn", "1"], ["COM1", "1"], ["widget", "com9.log"], ["lpt0", "1"], ["LPT9.tar.gz", "1"], ["widget.", "1"], ["widget", "1.2."]] as const) {
+        await assert.rejects(runUnderInstallLock(tool, version, [process.execPath, "-e", ""], AbortSignal.timeout(60_000)), ToolInstallStop, `${tool} ${version}`);
+    }
+    assert.equal(existsSync(join(tools, ".pdd-kit")), false, "no lock folder was made");
+    // A name that only starts like one is a plain name.
+    assert.equal(await runUnderInstallLock("console", "com10.1", [process.execPath, "-e", ""], AbortSignal.timeout(60_000)), 0);
+});
