@@ -1093,14 +1093,16 @@ return { elanInstallLines, leanToolchainInstallLines, pinnedLeanLines, pinnedLea
 const module_readers_lean_commands = (() => {
 /**
  * A reader of what the LemmaScript trust account's reading of a Lean file, command by command, prints (`commandsProgram`,
- * run with `lean --run`): one JSON object a line. The first gives the range of the file's header, each next one a command
- * (the commands its `in`s chain, each with its syntax kind and range, and the ranges of its arguments when the reading
- * gives them), and the last counts the commands. In their place, a line can give the error Lean reported reading the file.
+ * run with `lean --run`): one JSON object a line. The first gives the file's header: the byte its commands start at, each
+ * import it read as another module, by its range and that module, and whether it imported one the file doesn't. Each next
+ * line is a command (the commands its `in`s chain, each with its syntax kind and range, and the ranges of its arguments
+ * when the reading gives them), and the last counts the commands. In their place, a line can give the error Lean reported reading the file.
  * A range is a pair of UTF-8 byte offsets, of a source's first byte and of the byte after it. The reader reads its input
  * whole: a line that is none of these is returned as unread, on which the caller refuses rather than guess where a command
  * starts or ends.
  */
 const isRange = (value) => Array.isArray(value) && value.length === 2 && value.every(Number.isSafeInteger) && 0 <= value[0] && value[0] <= value[1];
+const isRenamed = (value) => typeof value === "object" && value !== null && typeof value.module === "string" && isRange(value.range);
 const isPart = (value) => typeof value === "object" && value !== null && typeof value.kind === "string" && isRange(value.range);
 /** `stdout`, the reading's output, read whole. */
 function readLeanCommands(stdout) {
@@ -1118,8 +1120,9 @@ function readLeanCommands(stdout) {
         }
         const entry = (typeof value === "object" && value !== null ? value : {});
         const keys = Object.keys(entry).sort().join(",");
-        if (keys === "header" && isRange(entry.header) && read.header === undefined && !read.records.length)
-            read.header = entry.header;
+        if (keys === "added,header,renamed" && Number.isSafeInteger(entry.header) && entry.header >= 0 && Array.isArray(entry.renamed) && entry.renamed.every(isRenamed) && typeof entry.added === "boolean" && read.header === undefined && !read.records.length) {
+            read.header = { commands: entry.header, renamed: entry.renamed, added: entry.added };
+        }
         else if ((keys === "parts" || keys === "args,parts") && Array.isArray(entry.parts) && entry.parts.length && entry.parts.every(isPart)
             && (entry.args === undefined || Array.isArray(entry.args) && entry.args.every(arg => arg === null || isRange(arg))) && read.count === undefined) {
             read.records.push({ parts: entry.parts, ...entry.args === undefined ? {} : { args: entry.args } });
@@ -1912,13 +1915,16 @@ const proveCorrectKind = "commandProve_correct_By_";
  */
 const carriedKinds = new Set(["Lean.Parser.Command.set_option", "Lean.Parser.Command.open"]);
 /**
- * The Lean program the check reads a proof file's commands with, as `lake env lean --run <program> <kind> <file>`. It
- * parses the file one command at a time, as Lean's frontend does: each with the environment and scope the commands before
- * it left. It elaborates every command but those of syntax kind `<kind>`, so the commands after one parse with the syntax,
- * notation and `open`s it declares. For each command it prints one JSON line: the commands its `in`s chain (`a in b in c`
- * as `a`, `b` and `c`), each with its syntax kind and the UTF-8 byte range of its source, and for a command of `<kind>`
- * the ranges of its arguments too. The first line is the header's range, and the last counts the commands. An error Lean
- * reports reading the file is printed in their place, with its line, and the program exits 1.
+ * The Lean program the check reads a proof file's commands with, as `lake env lean --run <program> <kind> <file> <module>
+ * [<import>=<module>...]`. It imports what the file's header does, each `<import>` as its `<module>`, and `<module>` too
+ * when the header doesn't. It then parses the file one command at a time, as Lean's frontend does: each with the
+ * environment and scope the commands before it left. It elaborates every command but those of syntax kind `<kind>`, so the
+ * commands after one parse with the syntax, notation and `open`s it declares. Its first JSON line gives the byte the
+ * commands start at, the range of each import it read as another module, with that module, and whether it added
+ * `<module>`. Each next line is a command: the commands its `in`s chain (`a in b in c` as `a`, `b` and `c`), each with
+ * its syntax kind and the UTF-8 byte range of its source, and for a command of `<kind>` the ranges of its arguments too.
+ * The last line counts the commands. The first error Lean reports reading the file, or elaborating a command it
+ * elaborates, is printed in their place, with its line, and the program exits 1.
  */
 const commandsProgram = [
     "import Lean",
@@ -1939,17 +1945,25 @@ const commandsProgram = [
     "  return Json.mkObj [(\"error\", Json.mkObj [(\"line\", toJson message.pos.line), (\"column\", toJson message.pos.column), (\"text\", toJson (← message.data.toString))])]",
     "",
     "def main (args : List String) : IO UInt32 := do",
-    "  let [proof, path] := args",
-    "    | IO.eprintln \"usage: lean --run PddKitCommands.lean <the syntax kind of the commands to leave out> <file>\"; return 2",
+    "  let proof :: path :: required :: renames := args",
+    "    | IO.eprintln \"usage: lean --run PddKitCommands.lean <the syntax kind of the commands to leave out> <file> <a module it imports> [<module>=<the module to import for it>...]\"; return 2",
     "  unsafe enableInitializersExecution",
     "  let input ← IO.FS.readFile path",
     "  let inputCtx := Parser.mkInputContext input path",
     "  let (header, start, messages) ← Parser.parseHeader inputCtx",
-    "  let (env, messages) ← processHeader header {} messages inputCtx",
+    "  let mapping := renames.filterMap fun rename => match rename.splitOn \"=\" with",
+    "    | [source, target] => some (Name.mkSimple source, target)",
+    "    | _ => none",
+    "  let renamed := header.raw[2].getArgs.filterMap fun stx => do",
+    "    let name ← (stx.getArgs.filter (·.isIdent)).back?",
+    "    (mapping.lookup name.getId).map fun target => Json.mkObj [(\"range\", range name), (\"module\", toJson target)]",
+    "  let imports := (headerToImports header).map fun i => { i with module := ((mapping.lookup i.module).map Name.mkSimple).getD i.module }",
+    "  let added := !imports.any (·.module == Name.mkSimple required)",
+    "  let (env, messages) ← processHeaderCore (HeaderSyntax.startPos header) (if added then imports.push { module := Name.mkSimple required } else imports) (HeaderSyntax.isModule header) {} messages inputCtx",
     "  if let some message := messages.toList.find? (·.severity == .error) then",
     "    IO.println (← failed message).compress",
     "    return 1",
-    "  IO.println (Json.mkObj [(\"header\", range header)]).compress",
+    "  IO.println (Json.mkObj [(\"header\", toJson start.pos.byteIdx), (\"renamed\", toJson renamed), (\"added\", toJson added)]).compress",
     "  let mut state := Command.mkState env {} {}",
     "  let mut parser := start",
     "  let mut count := 0",
@@ -1971,7 +1985,11 @@ const commandsProgram = [
     "      IO.println (Json.mkObj [(\"parts\", toJson shown)]).compress",
     "      let context : Command.Context := { fileName := path, fileMap := inputCtx.fileMap, cmdPos := parser.pos, snap? := none, cancelTk? := none }",
     "      match ← EIO.toIO' (((Command.elabCommandTopLevel command : Command.CommandElabM Unit) context).run state) with",
-    "      | .ok ((), after) => state := after",
+    "      | .ok ((), after) =>",
+    "        if let some message := after.messages.reportedPlusUnreported.toList.find? (·.severity == .error) then",
+    "          IO.println (← failed message).compress",
+    "          return 1",
+    "        state := after",
     "      | .error (error : Exception) =>",
     "        IO.println (Json.mkObj [(\"error\", Json.mkObj [(\"text\", toJson (← error.toMessageData.toString))])]).compress",
     "        return 1",
@@ -1980,13 +1998,14 @@ const commandsProgram = [
     "  return 0",
 ];
 /**
- * The test's `.proof.lean`, `text`, as the check reads it, cut where Lean's reading of its commands, `read`, says. It
- * keeps every command but the `prove_correct` blocks, each whole with the commands its `in`s chain, as lines. Each block
+ * The test's `.proof.lean`, `text`, as the check reads it, cut where Lean's reading of its commands, `read`, says, with
+ * each import Lean read as another module, `renamed`, naming that module. It keeps the header and every command but the
+ * `prove_correct` blocks, each whole with the commands its `in`s chain, as lines. Each block
  * gives its name, its tactic script, and the `set_option` and `open` commands that scope it, which an attempt from its
  * script carries. A block scoped by any other command is a problem, at that command's byte: Lean's tactics have no form
  * of it, so the attempt can't carry it.
  */
-function proofParts(text, read) {
+function proofParts(text, renamed, read) {
     const bytes = Buffer.from(text, "utf8");
     const slice = ([start, stop]) => bytes.subarray(start, stop).toString("utf8");
     /** The source from `range`, after spaces as wide as what comes before it on its line, so its own lines keep their columns. */
@@ -1997,6 +2016,12 @@ function proofParts(text, read) {
     const kept = [];
     const scripts = [];
     let from = 0;
+    for (const { range, module } of renamed) {
+        if (range[0] < from || range[1] > bytes.length)
+            return { problem: "Lean's reading of it gives imports that overlap or run past its end", at: range[0] };
+        kept.push(bytes.subarray(from, range[0]), Buffer.from(`«${module}»`, "utf8"));
+        from = range[1];
+    }
     for (const command of read) {
         const block = command.parts.at(-1);
         if (block.kind !== proveCorrectKind)
@@ -2189,30 +2214,24 @@ async function refuteCheck(options) {
             if (built.code !== 0 || error !== undefined || other !== undefined || read.malformed)
                 return whole(`the scratch copy's ${part} doesn't build: ${error !== undefined ? `line ${error.line}: ${shown(error.text)}` : other !== undefined ? `Lean reports an error in ${shown(other.file)}: ${shown(other.text)}` : `lake lean exited ${built.code ?? "without starting"}: ${tail(built)}`}`);
         }
-        const proof = (await readFile(ownFile("proof"), "utf8").catch(() => "")).replace(/\r\n/g, "\n").split("\n");
-        /** The proof file's lines as the check reads them, its imports first, naming the scratch copy's modules, and each one's line in the proof file. */
-        const proofLines = [...proof.map((line, index) => ({ line, index })).filter(entry => /^import\s/.test(entry.line)).map(entry => ({ line: mapped(entry.line), index: entry.index })), ...proof.map((line, index) => ({ line, index })).filter(entry => !/^import\s/.test(entry.line))];
-        if (!proofLines.some(entry => /^import\s/.test(entry.line) && entry.line.includes(`«${stem}.def»`)))
-            proofLines.unshift({ line: `import «${stem}.def»`, index: undefined });
-        const text = proofLines.map(entry => entry.line).join("\n");
-        /** Where the proof file holds the line of the text the check reads that the 1-based `line` is. */
-        const at = (line) => {
-            const index = line === undefined ? undefined : proofLines[line - 1]?.index;
-            return index === undefined ? show(ownFile("proof")) : `${show(ownFile("proof"))}:${index + 1}`;
-        };
+        const text = (await readFile(ownFile("proof"), "utf8").catch(() => "")).replace(/\r\n/g, "\n");
+        /** Where the proof file holds the 1-based `line`. */
+        const at = (line) => line === undefined ? show(ownFile("proof")) : `${show(ownFile("proof"))}:${line}`;
         const program = join(folder, "PddKitCommands.lean");
         const reading = join(folder, `${stem}.proof.lean`);
         await writeFile(program, commandsProgram.join("\n"));
         await writeFile(reading, text);
-        const commands = await run([lean.lake, "env", lean.lean, "--run", program, proveCorrectKind, reading], pkg, { ...leanEnv, LC_ALL: "C" });
+        // Lean reads the header's imports of the test's own modules as the scratch copy's, and imports the copy's def when the header doesn't.
+        const imports = ["types", "spec", "def"].map(part => `${own}.${part}=${stem}.${part}`);
+        const commands = await run([lean.lake, "env", lean.lean, "--run", program, proveCorrectKind, reading, `${stem}.def`, ...imports], pkg, { ...leanEnv, LC_ALL: "C" });
         const commandsRead = readLeanCommands(commands.stdout);
         if (commandsRead.error !== undefined)
-            return whole(`Lean can't read ${at(commandsRead.error.line)}: ${shown(commandsRead.error.text)}`);
+            return whole(`Lean stops reading ${at(commandsRead.error.line)}: ${shown(commandsRead.error.text)}`);
         if (commandsRead.unread.length || commandsRead.header === undefined || commandsRead.count !== commandsRead.records.length)
             return whole(`Lean's reading of ${show(ownFile("proof"))}, command by command, isn't whole: ${commandsRead.unread.length ? `it printed ${shown(commandsRead.unread[0])}` : "it doesn't open with the file's header and close with the count of its commands"}`);
         if (commands.code !== 0)
             return whole(`Lean's reading of ${show(ownFile("proof"))}, command by command, exited ${commands.code ?? "without starting"}: ${tail(commands)}`);
-        const parts = proofParts(text, commandsRead.records);
+        const parts = proofParts(text, commandsRead.header.renamed, commandsRead.records);
         if ("problem" in parts)
             return whole(`${at(Buffer.from(text, "utf8").subarray(0, parts.at).toString("utf8").split("\n").length)}: ${parts.problem}`);
         const { kept, scripts } = parts;
@@ -2221,7 +2240,7 @@ async function refuteCheck(options) {
         const mirrors = new Set([...types.matchAll(/^def\s+([^\s({:]+)/gm)].map(match => match[1]));
         const nonce = randomBytes(8).toString("hex");
         const marker = `pdd-kit refute ${nonce} unproved`;
-        const check = [...kept, "", ...attemptTactic, ""];
+        const check = [...commandsRead.header.added ? [`import «${stem}.def»`] : [], ...kept, "", ...attemptTactic, ""];
         /** Each attempt at proving `name`: grind; simp with the contracts the scratch types state; each SPOT's own script, as `name`'s, under the commands that scope that SPOT's proof. */
         const attemptsAt = (name) => {
             const pure = mirrors.has(name) ? [`Pure.${name}`] : [];

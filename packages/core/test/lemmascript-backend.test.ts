@@ -2229,6 +2229,10 @@ test("real LemmaScript: the refuted-SPOT check tries a SPOT's script under the o
         const twinFails = await account();
         assert.match(twinFails.text, /^refuted {4}refuteListed {2}src\/pddlisted\.test\.ts:10 {2}Lean doesn't prove it with its \/\/@ skip off, as it must$/m, twinFails.text);
         assert.equal(twinFails.ok, true, twinFails.text);
+        // A command Lean can't elaborate stops the reading, which reads the file with what each command declares.
+        await writeFile(join(cwd, "src", "pddlisted.test.proof.lean"), "import «pddlisted.test.def»\n\nset_option velvet.semantics.termination \"total\"\n\ntheorem broken : 1 = 2 := rfl\n\nset_option synthInstance.maxSize 4096 in\nprove_correct spotListed by\n  velvet_vcgen [spotListed] with (expose_names)\n  decide\n");
+        const broken = await account();
+        assert.match(broken.text, /^PROBLEM {4}the refuted SPOTs of src\/pddlisted\.test\.ts can't be checked: Lean stops reading src\/pddlisted\.test\.proof\.lean:5: Type mismatch$/m, broken.text);
     } finally {
         await rm(cwd, { recursive: true, force: true });
     }
