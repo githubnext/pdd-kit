@@ -1,8 +1,9 @@
 import { join } from "node:path";
 
+import { sh } from "../../shell-lines.ts";
 import { absolutePathLines } from "../path-program.ts";
 import { posixSh } from "../sh.ts";
-import { buildGuardLine, systemLine } from "../system.ts";
+import { buildGuardLine, platformsText, systemLine } from "../system.ts";
 import type { Command, ToolPin } from "../types.ts";
 
 /** pal-csharp at the commit the design pins; it has no tags. */
@@ -149,11 +150,52 @@ export const dotnetInstall: Command = {
     ].join("\n")],
 };
 
-/** opam, a switch with OCaml 5.3.0, and the packages pal-csharp's CI installs before its F* source build. */
+/**
+ * opam's own release binary for each platform pal-csharp's Z3 has a build for (see palcsFStar), by its SHA-256: what
+ * pdd-kit downloads, checks and runs where a machine has no opam. Each file's SHA-512 is the one opam's own install
+ * script lists for it (shell/install.sh at 670a1898880ff856291536db9c108f4aaa3bc34b).
+ */
+export const opamPin = {
+    tool: "opam",
+    version: "2.3.0",
+    source: "https://github.com/ocaml/opam/releases/tag/2.3.0",
+    binaries: {
+        "linux-x64": { url: "https://github.com/ocaml/opam/releases/download/2.3.0/opam-2.3.0-x86_64-linux", sha256: "324e78e3f33efeba279aacf9f9610cfec7b2df7d7e0e1640f75f09de85f96cc9" },
+        "linux-arm64": { url: "https://github.com/ocaml/opam/releases/download/2.3.0/opam-2.3.0-arm64-linux", sha256: "c363d070b1771b6830c6806eb9fd5ff1a54d0fe97bf389cd2dff20b6d203b2ad" },
+        "darwin-x64": { url: "https://github.com/ocaml/opam/releases/download/2.3.0/opam-2.3.0-x86_64-macos", sha256: "9cf6031b599c862f0a0886f2b0354bb80cd8cad21a349c7894e55fac54209c83" },
+        "darwin-arm64": { url: "https://github.com/ocaml/opam/releases/download/2.3.0/opam-2.3.0-arm64-macos", sha256: "b35efa25668996f8df807b57b571aaccb5a6f78395cbefd32a3860df6d3eef39" },
+    },
+} as const;
+
+const opamBinary = (platform: keyof typeof opamPin.binaries) => opamPin.binaries[platform];
+
+/**
+ * The lines that put opam in ~/.local/bin and on PATH where there is none: `opamPin`'s binary for the machine they run
+ * on, read from `uname` and, on Linux, its C library (systemLine), downloaded into a folder of their own and installed
+ * only when its SHA-256 is the one `opamPin` lists. A machine `opamPin` has no binary for stops them before anything is
+ * downloaded.
+ */
+const opamLines = [
+    "if ! command -v opam >/dev/null 2>&1; then",
+    systemLine,
+    sh`case "$system" in (Linux-x86_64) url=${opamBinary("linux-x64").url} pinned=${opamBinary("linux-x64").sha256} ;; (Linux-aarch64 | Linux-arm64) url=${opamBinary("linux-arm64").url} pinned=${opamBinary("linux-arm64").sha256} ;; (Darwin-x86_64) url=${opamBinary("darwin-x64").url} pinned=${opamBinary("darwin-x64").sha256} ;; (Darwin-arm64) url=${opamBinary("darwin-arm64").url} pinned=${opamBinary("darwin-arm64").sha256} ;; (*) printf '%s (%s)%s\\n' ${`opam ${opamPin.version} has no build for this machine`} "$system" ${`, so nothing was installed: pdd-kit installs it on ${platformsText(Object.keys(opamPin.binaries))}. Install opam yourself, then run this again`} >&2; exit 1 ;; esac`.text,
+    'work="$(mktemp -d)"',
+    `trap 'rm -rf "$work"' EXIT`,
+    'curl -fsSL "$url" -o "$work/opam"',
+    'sum="$(sha256sum "$work/opam" 2>/dev/null || shasum -a 256 "$work/opam")"',
+    `[ "\${sum%% *}" = "$pinned" ] || { printf '%s has SHA-256 %s, not the %s pdd-kit pins, so it was not installed\\n' "$url" "\${sum%% *}" "$pinned" >&2; exit 1; }`,
+    'mkdir -p "$HOME/.local/bin"',
+    'chmod +x "$work/opam"',
+    'mv "$work/opam" "$HOME/.local/bin/opam"',
+    'export PATH="$HOME/.local/bin:$PATH"',
+    "fi",
+];
+
+/** opam (see opamLines), a switch with OCaml 5.3.0, and the packages pal-csharp's CI installs before its F* source build. */
 export const ocamlInstall: Command = {
     argv: [posixSh, "-c", [
         "set -eu",
-        "command -v opam >/dev/null || { mkdir -p \"$HOME/.local/bin\" && curl -fsSL https://github.com/ocaml/opam/releases/download/2.3.0/opam-2.3.0-x86_64-linux -o \"$HOME/.local/bin/opam\" && chmod +x \"$HOME/.local/bin/opam\"; export PATH=\"$HOME/.local/bin:$PATH\"; }",
+        ...opamLines,
         "[ -d \"${OPAMROOT:-$HOME/.opam}\" ] || opam init --bare --yes --disable-sandboxing --no-setup",
         `opam switch list --short | grep -qx ${opamSwitch} || opam switch create ${opamSwitch} 5.3.0 --yes`,
         // `unsafe-yes` lets opam install the system packages they need (libgmp-dev for zarith) through the system's package manager instead of stopping to ask.

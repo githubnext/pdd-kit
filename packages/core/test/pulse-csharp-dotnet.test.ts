@@ -2,8 +2,9 @@ import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -12,6 +13,7 @@ import { absolutePathLines } from "../src/backends/path-program.ts";
 import { dotnetEnv, dotnetProgram, dotnetSdk, dotnetSdkHome, projectSdk } from "../src/backends/pulse-csharp/dotnet.ts";
 import { dotnetInstall, ocamlInstall, palcsInstall, palcsSdkPin, palcsSmoke, sdkGlobalJson } from "../src/backends/pulse-csharp/setup.ts";
 import { posixSh } from "../src/backends/sh.ts";
+import { systemLine } from "../src/backends/system.ts";
 import { csharpProjectFiles, releaseBuild } from "../src/backends/pulse-csharp/trust.ts";
 
 const skipOnWindows = process.platform === "win32" ? "the stand-in dotnet is a shell script" : false;
@@ -439,5 +441,59 @@ test("a tools folder whose --list-sdks holds a line that isn't an SDK runs palcs
     assert.equal((await readFile(log, "utf8")).trim(), `launcher -o ${join(root, "out2")} A.cs`, "runPalcs");
   } finally {
     if (saved === undefined) delete process.env.PDD_KIT_TOOLS_HOME; else process.env.PDD_KIT_TOOLS_HOME = saved;
+  }
+});
+
+/**
+ * A PATH folder for ocamlInstall's opam lines with no opam on it: the system's own programs they run, and a stand-in curl
+ * that records what it was asked for in `<root>/log` and serves `<root>/served` as any address, a stand-in opam that
+ * records its own calls there too. `run` runs ocamlInstall's script as the machine `system` names, in a home of its own.
+ */
+async function opamStandIns(t: { after(fn: () => Promise<void>): void }) {
+  const root = temporary("pdd-kit-opam-");
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const bin = join(root, "bin");
+  await mkdir(bin);
+  for (const program of ["mktemp", "sha256sum", "shasum", "mkdir", "chmod", "mv", "rm", "cp", "grep"]) {
+    const folder = (process.env.PATH ?? "").split(":").find(dir => dir.startsWith("/") && existsSync(join(dir, program)));
+    if (folder !== undefined) await symlink(join(folder, program), join(bin, program));
+  }
+  const log = join(root, "log");
+  const served = join(root, "served");
+  await writeFile(served, `#!/bin/sh\necho "opam $*" >> "${log}"\n`);
+  await writeFile(join(bin, "curl"), `#!/bin/sh\necho "curl $*" >> "${log}"\nwhile [ "$#" -gt 1 ]; do [ "$1" = -o ] && exec cp "${served}" "$2"; shift; done\nexit 7\n`);
+  await chmod(join(bin, "curl"), 0o755);
+  let homes = 0;
+  const run = async (system: string, script = ocamlInstall.argv[2]!) => {
+    const home = join(root, `home-${homes++}`);
+    await rm(log, { force: true });
+    const ran = spawnSync(posixSh, ["-c", script.replace(systemLine, `system='${system}'`)], { encoding: "utf8", env: { PATH: bin, HOME: home } });
+    return { status: ran.status, stderr: ran.stderr, log: existsSync(log) ? await readFile(log, "utf8") : "", installed: existsSync(join(home, ".local", "bin", "opam")) };
+  };
+  return { run, servedSha256: createHash("sha256").update(await readFile(served)).digest("hex") };
+}
+
+test("ocamlInstall downloads opam's own build for the machine it runs on, and installs and runs it only when its SHA-256 is the one pdd-kit pins", { skip: skipOnWindows }, async t => {
+  const { run, servedSha256 } = await opamStandIns(t);
+  for (const [system, file] of [["Linux-x86_64", "opam-2.3.0-x86_64-linux"], ["Linux-aarch64", "opam-2.3.0-arm64-linux"], ["Darwin-x86_64", "opam-2.3.0-x86_64-macos"], ["Darwin-arm64", "opam-2.3.0-arm64-macos"]] as const) {
+    const ran = await run(system);
+    assert.match(ran.log, new RegExp(`^curl -fsSL https://github\\.com/ocaml/opam/releases/download/2\\.3\\.0/${file} -o /\\S+/opam\\n$`), system);
+    assert.equal(ran.status, 1, system);
+    assert.match(ran.stderr, new RegExp(`/${file} has SHA-256 ${servedSha256}, not the [0-9a-f]{64} pdd-kit pins, so it was not installed`), system);
+    assert.equal(ran.installed, false, `${system}: a file with another SHA-256 isn't installed`);
+  }
+  const pinned = await run("Linux-x86_64", ocamlInstall.argv[2]!.replaceAll(/pinned='[0-9a-f]{64}'/g, `pinned='${servedSha256}'`));
+  assert.equal(pinned.status, 0, pinned.stderr);
+  assert.equal(pinned.installed, true);
+  assert.match(pinned.log, /^opam init --bare --yes --disable-sandboxing --no-setup$/m, "the opam it installed runs next");
+});
+
+test("ocamlInstall stops before downloading anything on a machine opam has no build for, naming the machines it has one for", { skip: skipOnWindows }, async t => {
+  const { run } = await opamStandIns(t);
+  for (const system of ["Linux-x86_64-musl", "FreeBSD-amd64"]) {
+    const ran = await run(system);
+    assert.equal(ran.status, 1, system);
+    assert.equal(ran.stderr.trim(), `opam 2.3.0 has no build for this machine (${system}), so nothing was installed: pdd-kit installs it on linux-x64 with glibc, linux-arm64 with glibc, darwin-x64, darwin-arm64. Install opam yourself, then run this again`);
+    assert.equal(ran.log, "", `${system}: nothing was fetched`);
   }
 });
