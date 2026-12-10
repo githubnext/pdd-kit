@@ -286,16 +286,25 @@ const downloaders = new Set(["curl", "wget"]);
 const processLaunches = /(^|\.)(execFile|execFileSync|spawn|spawnSync)$|^promisify\(\s*execFile\s*\)$/;
 const loopbackHost = /^(127\.0\.0\.1|localhost|\[::1\])$/i;
 
+/** Where a part a template fills in stood in a URL, while its host is read. */
+const filled = "\uE000";
+
 /**
  * The hosts outside this machine that a URL written in `node` names, as the URL parser reads each: credentials, port and
- * path aside, a bracketed IPv6 address whole. A part a template fills in reads as "1", so a host the guard can't know
- * counts as outside, and a URL the parser refuses counts as outside too.
+ * path aside, a bracketed IPv6 address whole. A host a template fills any part of is unknown, so it counts as outside,
+ * even when what fills it could make it loopback (`[::${x}]`); a template elsewhere, such as the port, reads as "1". A URL
+ * the parser refuses counts as outside too.
  */
-const remoteHosts = (node: Node) => [...node.getText().matchAll(/\b(?:https?|ftp):\/\/[^\s"'`]+/gi)].map(match => {
+const remoteHosts = (node: Node) => [...node.getText().matchAll(/\b(?:https?|ftp):\/\/[^\s"'`]+/gi)].map(([url]) => {
+  const marked = url.replace(/\$\{[^}]*\}/g, filled);
+  const authority = marked.slice(marked.indexOf("//") + 2).split(/[/?#]/)[0]!;
+  const hostAndPort = authority.slice(authority.lastIndexOf("@") + 1);
+  const host = hostAndPort.startsWith("[") ? hostAndPort.slice(0, hostAndPort.indexOf("]") + 1) : hostAndPort.split(":")[0]!;
+  if (host.includes(filled)) return url;
   try {
-    return new URL(match[0].replace(/\$\{[^}]*\}/g, "1")).hostname;
+    return new URL(marked.replaceAll(filled, "1")).hostname;
   } catch {
-    return match[0];
+    return url;
   }
 }).filter(host => !loopbackHost.test(host));
 
@@ -426,9 +435,11 @@ test("HT-5 finds curl or wget a test starts on a URL outside this machine, and n
       'execFileSync("curl", ["http://localhost@evil.example/x"]);',
       'execFileSync("curl", ["http://localhost:80@evil.example/x"]);',
       'spawn("curl", [`http://127.0.0.1:${9}/x`]);',
+      'spawn("curl", [`http://[::${1}]:8080/x`]);',
+      'spawn("curl", [`http://127.0.0.${1}/x`]);',
       'execFileSync("git", ["clone", "https://github.com/o/r"]);',
       'const stage = { fake: (name: string, script: string) => [name, script] };',
       'stage.fake("curl", "#!/bin/sh\\necho https://pddkit.com/api");',
     ].join("\n"),
-  }, 5);
+  }, 7);
 });
