@@ -224,14 +224,13 @@ export function quotedFolder(folder: string): string {
   return folder.indexOf(";") >= 0 ? "\"" + folder + "\"" : folder;
 }
 
-/** The text the Windows writer gives for `folders` from the `i`th on: each folder as quotedFolder writes it, joined by `;`. */
+/** The text the Windows writer gives for `folders`: each folder as quotedFolder writes it, joined by `;`. */
 //@ pure
-export function windowsTextFrom(folders: string[], i: number): string {
-  //@ type i nat
-  //@ decreases folders.length - i
-  if (i >= folders.length) return "";
-  if (i + 1 >= folders.length) return quotedFolder(folders[i]!);
-  return quotedFolder(folders[i]!) + ";" + windowsTextFrom(folders, i + 1);
+export function windowsText(folders: string[]): string {
+  //@ decreases folders.length
+  if (folders.length === 0) return "";
+  if (folders.length === 1) return quotedFolder(folders[0]!);
+  return quotedFolder(folders[0]!) + ";" + windowsText(folders.slice(1));
 }
 
 /**
@@ -242,18 +241,17 @@ export function windowsPathText(folders: string[]): string {
   // The PATH writer encodes folders as a Windows PATH that reads back as exactly those folders, in their order, when each folder is plain
   //@ ensures forall(k: nat, k < folders.length ==> plainFolder(folders[k])) ==> readWindowsFrom(\result, 0, false, "", []) === folders
   // Note: the encoding itself, so a caller can tell the text it gets.
-  //@ ensures \result === windowsTextFrom(folders, 0)
+  //@ ensures \result === windowsText(folders)
   return folders.map(folder => (folder.indexOf(";") >= 0 ? "\"" + folder + "\"" : folder)).join(";");
 }
 
-/** The text the POSIX writer gives for `folders` from the `i`th on: the folders joined by `:`. */
+/** The text the POSIX writer gives for `folders`: the folders joined by `:`. */
 //@ pure
-export function posixTextFrom(folders: string[], i: number): string {
-  //@ type i nat
-  //@ decreases folders.length - i
-  if (i >= folders.length) return "";
-  if (i + 1 >= folders.length) return folders[i]!;
-  return folders[i] + ":" + posixTextFrom(folders, i + 1);
+export function posixText(folders: string[]): string {
+  //@ decreases folders.length
+  if (folders.length === 0) return "";
+  if (folders.length === 1) return folders[0]!;
+  return folders[0] + ":" + posixText(folders.slice(1));
 }
 
 /**
@@ -265,7 +263,7 @@ export function posixPathText(folders: string[]): string {
   // Note: the POSIX side of the PATH writer: every folder, and nothing else, read back in order.
   //@ ensures folders.length > 0 && forall(k: nat, k < folders.length ==> rooted(folders[k]) && folders[k].indexOf(":") < 0) ==> readPosixFrom(\result, 0, "", []) === folders
   // Note: the encoding itself, so a caller can tell the text it gets.
-  //@ ensures \result === posixTextFrom(folders, 0)
+  //@ ensures \result === posixText(folders)
   return folders.join(":");
 }
 

@@ -112,8 +112,8 @@ prove_correct quotedFolder by
   velvet_vcgen [quotedFolder] with (expose_names; try finish)
   simp [Pure.quotedFolder]
 
-prove_correct windowsTextFrom by
-  velvet_vcgen [windowsTextFrom] with (expose_names; try finish)
+prove_correct windowsText by
+  velvet_vcgen [windowsText] with (expose_names; try finish)
 
 prove_correct windowsPathText by
   velvet_vcgen [windowsPathText] with (expose_names; try finish)
@@ -123,8 +123,8 @@ prove_correct windowsPathText by
     simp
   · exact PathFolders.windowsPathText_text folders
 
-prove_correct posixTextFrom by
-  velvet_vcgen [posixTextFrom] with (expose_names; try finish)
+prove_correct posixText by
+  velvet_vcgen [posixText] with (expose_names; try finish)
 
 prove_correct posixPathText by
   velvet_vcgen [posixPathText] with (expose_names; try finish)
@@ -259,7 +259,7 @@ prove_correct spotWindowsText by
   velvet_vcgen [spotWindowsText] with (expose_names; try finish)
   unfold Pure.spotWindowsText
   rw [PathFolders.windowsPathText_text]
-  simp (config := { decide := true }) [Pure.windowsTextFrom, Pure.quotedFolder]
+  simp (config := { decide := true }) [Pure.windowsText, Pure.quotedFolder]
 
 prove_correct spotWindowsRoundTrip by
   velvet_vcgen [spotWindowsRoundTrip] with (expose_names; try finish)
@@ -274,7 +274,7 @@ prove_correct spotPosixText by
   velvet_vcgen [spotPosixText] with (expose_names; try finish)
   unfold Pure.spotPosixText
   rw [PathFolders.posixPathText_text]
-  simp (config := { decide := true }) [Pure.posixTextFrom]
+  simp (config := { decide := true }) [Pure.posixText]
 
 prove_correct spotPosixRoundTrip by
   velvet_vcgen [spotPosixRoundTrip] with (expose_names; try finish)
@@ -297,4 +297,4 @@ prove_correct spotPosixEmpty by
   velvet_vcgen [spotPosixEmpty] with (expose_names; try finish)
   unfold Pure.spotPosixEmpty
   rw [PathFolders.posixPathText_text]
-  simp [Pure.posixTextFrom]
+  simp [Pure.posixText]

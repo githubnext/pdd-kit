@@ -314,27 +314,22 @@ theorem windowsText_eq (l : List String) :
       simp only [List.map_cons, String.intercalate_cons_cons] at ih ⊢
       rw [ih]; rfl
 
-/-- The writer's spec from `i` is textWin of the folders from `i`. -/
-theorem windowsTextFrom_eq (fs : Array String) (i : Nat) :
-    Pure.windowsTextFrom fs i = textWin (fs.toList.drop i) := by
-  induction h : fs.size - i generalizing i with
-  | zero =>
-    rw [Pure.windowsTextFrom]
-    simp only [show i ≥ fs.size from by omega, ↓reduceIte]
-    rw [List.drop_of_length_le (by simp; omega)]; rfl
-  | succ n ih =>
-    rw [Pure.windowsTextFrom]
-    have hi : i < fs.size := by omega
-    simp only [show ¬ i ≥ fs.size from by omega, ↓reduceIte]
-    rw [List.drop_eq_getElem_cons (by simpa using hi)]
-    by_cases hl : i + 1 ≥ fs.size
-    · simp only [hl, ↓reduceIte]
-      rw [List.drop_of_length_le (by simp; omega), getElem!_pos fs i hi]
+/-- The Windows writer's spec is textWin of its folders. -/
+theorem windowsText_list (l : List String) : Pure.windowsText l.toArray = textWin l := by
+  induction l with
+  | nil => rw [Pure.windowsText]; simp [textWin]
+  | cons f rest ih =>
+    rw [Pure.windowsText]
+    cases rest with
+    | nil => simp [textWin]
+    | cons g rest' =>
+      have e : (f :: g :: rest').toArray.extract 1 (f :: g :: rest').toArray.size = (g :: rest').toArray := by
+        simp
+      simp only [e, ih]
       simp [textWin]
-    · simp only [hl, ↓reduceIte]
-      rw [List.drop_eq_getElem_cons (by simp; omega), getElem!_pos fs i hi, ih (i + 1) (by omega),
-        List.drop_eq_getElem_cons (by simp; omega)]
-      simp [textWin]
+
+theorem windowsText_eq' (fs : Array String) : Pure.windowsText fs = textWin fs.toList := by
+  rw [← windowsText_list fs.toList, Array.toArray_toList]
 
 /-- The POSIX writer's text for a list of folders. -/
 def textPos : List String → String
@@ -383,26 +378,22 @@ theorem posixText_eq (l : List String) : String.intercalate ":" l = textPos l :=
       simp only [String.intercalate_cons_cons] at ih ⊢
       rw [ih]; rfl
 
-theorem posixTextFrom_eq (fs : Array String) (i : Nat) :
-    Pure.posixTextFrom fs i = textPos (fs.toList.drop i) := by
-  induction h : fs.size - i generalizing i with
-  | zero =>
-    rw [Pure.posixTextFrom]
-    simp only [show i ≥ fs.size from by omega, ↓reduceIte]
-    rw [List.drop_of_length_le (by simp; omega)]; rfl
-  | succ n ih =>
-    rw [Pure.posixTextFrom]
-    have hi : i < fs.size := by omega
-    simp only [show ¬ i ≥ fs.size from by omega, ↓reduceIte]
-    rw [List.drop_eq_getElem_cons (by simpa using hi)]
-    by_cases hl : i + 1 ≥ fs.size
-    · simp only [hl, ↓reduceIte]
-      rw [List.drop_of_length_le (by simp; omega), getElem!_pos fs i hi]
+/-- The POSIX writer's spec is textPos of its folders. -/
+theorem posixText_list (l : List String) : Pure.posixText l.toArray = textPos l := by
+  induction l with
+  | nil => rw [Pure.posixText]; simp [textPos]
+  | cons f rest ih =>
+    rw [Pure.posixText]
+    cases rest with
+    | nil => simp [textPos]
+    | cons g rest' =>
+      have e : (f :: g :: rest').toArray.extract 1 (f :: g :: rest').toArray.size = (g :: rest').toArray := by
+        simp
+      simp only [e, ih]
       simp [textPos]
-    · simp only [hl, ↓reduceIte]
-      rw [List.drop_eq_getElem_cons (by simp; omega), getElem!_pos fs i hi, ih (i + 1) (by omega),
-        List.drop_eq_getElem_cons (by simp; omega)]
-      simp [textPos]
+
+theorem posixText_eq' (fs : Array String) : Pure.posixText fs = textPos fs.toList := by
+  rw [← posixText_list fs.toList, Array.toArray_toList]
 
 theorem windowsPathText_eq (fs : Array String) : Pure.windowsPathText fs = textWin fs.toList := by
   unfold Pure.windowsPathText
@@ -414,12 +405,12 @@ theorem posixPathText_eq (fs : Array String) : Pure.posixPathText fs = textPos f
   rw [posixText_eq]
 
 /-- The Windows writer's text, as its second contract states it. -/
-theorem windowsPathText_text (fs : Array String) : Pure.windowsPathText fs = Pure.windowsTextFrom fs 0 := by
-  rw [windowsPathText_eq, windowsTextFrom_eq, List.drop_zero]
+theorem windowsPathText_text (fs : Array String) : Pure.windowsPathText fs = Pure.windowsText fs := by
+  rw [windowsPathText_eq, windowsText_eq']
 
 /-- The POSIX writer's text, as its second contract states it. -/
-theorem posixPathText_text (fs : Array String) : Pure.posixPathText fs = Pure.posixTextFrom fs 0 := by
-  rw [posixPathText_eq, posixTextFrom_eq, List.drop_zero]
+theorem posixPathText_text (fs : Array String) : Pure.posixPathText fs = Pure.posixText fs := by
+  rw [posixPathText_eq, posixText_eq']
 
 /-- A claim about each folder by index is a claim about each folder of the list. -/
 theorem forall_mem_of_index (fs : Array String) (p : String → Prop) (h : ∀ k < fs.size, p fs[k]!) :

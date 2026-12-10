@@ -168,23 +168,23 @@ method quotedFolder (folder : String) returns (res : String)
   do
     return Pure.quotedFolder folder
 
-method windowsTextFrom (folders : Array String) (i : Nat) returns (res : String)
+method windowsText (folders : Array String) returns (res : String)
   do
-    return Pure.windowsTextFrom folders i
+    return Pure.windowsText folders
 
 method windowsPathText (folders : Array String) returns (res : String)
   ensures ensures_1: ((∀ k : Nat, k < folders.size → Pure.plainFolder folders[k]!) → Pure.readWindowsFrom res 0 false "" #[] = folders : Prop)
-  ensures ensures_2: (res = Pure.windowsTextFrom folders 0 : Prop)
+  ensures ensures_2: (res = Pure.windowsText folders : Prop)
   do
     return Pure.windowsPathText folders
 
-method posixTextFrom (folders : Array String) (i : Nat) returns (res : String)
+method posixText (folders : Array String) returns (res : String)
   do
-    return Pure.posixTextFrom folders i
+    return Pure.posixText folders
 
 method posixPathText (folders : Array String) returns (res : String)
   ensures ensures_1: (folders.size > 0 → (∀ k : Nat, k < folders.size → Pure.rooted folders[k]! ∧ JSString.indexOf folders[k]! ":" < 0) → Pure.readPosixFrom res 0 "" #[] = folders : Prop)
-  ensures ensures_2: (res = Pure.posixTextFrom folders 0 : Prop)
+  ensures ensures_2: (res = Pure.posixText folders : Prop)
   do
     return Pure.posixPathText folders
 

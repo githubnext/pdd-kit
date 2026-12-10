@@ -1204,16 +1204,15 @@ function quotedFolder(folder) {
     //@ ensures \result === (folder.indexOf(";") >= 0 ? "\"" + folder + "\"" : folder)
     return folder.indexOf(";") >= 0 ? "\"" + folder + "\"" : folder;
 }
-/** The text the Windows writer gives for `folders` from the `i`th on: each folder as quotedFolder writes it, joined by `;`. */
+/** The text the Windows writer gives for `folders`: each folder as quotedFolder writes it, joined by `;`. */
 //@ pure
-function windowsTextFrom(folders, i) {
-    //@ type i nat
-    //@ decreases folders.length - i
-    if (i >= folders.length)
+function windowsText(folders) {
+    //@ decreases folders.length
+    if (folders.length === 0)
         return "";
-    if (i + 1 >= folders.length)
-        return quotedFolder(folders[i]);
-    return quotedFolder(folders[i]) + ";" + windowsTextFrom(folders, i + 1);
+    if (folders.length === 1)
+        return quotedFolder(folders[0]);
+    return quotedFolder(folders[0]) + ";" + windowsText(folders.slice(1));
 }
 /**
  * The text of a Windows PATH that holds exactly `folders`, in their order: each folder that holds `;` in double quotes,
@@ -1223,19 +1222,18 @@ function windowsPathText(folders) {
     // The PATH writer encodes folders as a Windows PATH that reads back as exactly those folders, in their order, when each folder is plain
     //@ ensures forall(k: nat, k < folders.length ==> plainFolder(folders[k])) ==> readWindowsFrom(\result, 0, false, "", []) === folders
     // Note: the encoding itself, so a caller can tell the text it gets.
-    //@ ensures \result === windowsTextFrom(folders, 0)
+    //@ ensures \result === windowsText(folders)
     return folders.map(folder => (folder.indexOf(";") >= 0 ? "\"" + folder + "\"" : folder)).join(";");
 }
-/** The text the POSIX writer gives for `folders` from the `i`th on: the folders joined by `:`. */
+/** The text the POSIX writer gives for `folders`: the folders joined by `:`. */
 //@ pure
-function posixTextFrom(folders, i) {
-    //@ type i nat
-    //@ decreases folders.length - i
-    if (i >= folders.length)
+function posixText(folders) {
+    //@ decreases folders.length
+    if (folders.length === 0)
         return "";
-    if (i + 1 >= folders.length)
-        return folders[i];
-    return folders[i] + ":" + posixTextFrom(folders, i + 1);
+    if (folders.length === 1)
+        return folders[0];
+    return folders[0] + ":" + posixText(folders.slice(1));
 }
 /**
  * The text of a POSIX PATH that holds exactly `folders`, in their order, joined by `:`. An encoding rule for a child's
@@ -1246,7 +1244,7 @@ function posixPathText(folders) {
     // Note: the POSIX side of the PATH writer: every folder, and nothing else, read back in order.
     //@ ensures folders.length > 0 && forall(k: nat, k < folders.length ==> rooted(folders[k]) && folders[k].indexOf(":") < 0) ==> readPosixFrom(\result, 0, "", []) === folders
     // Note: the encoding itself, so a caller can tell the text it gets.
-    //@ ensures \result === posixTextFrom(folders, 0)
+    //@ ensures \result === posixText(folders)
     return folders.join(":");
 }
 // The spot functions: exact answers, each proved from the contracts above alone, and each run by path-folders.test.ts.
@@ -1342,7 +1340,7 @@ function spotPosixOneFolder() {
 function spotPosixEmpty() {
     return posixPathText([]);
 }
-return { isTrimSpace, firstKept, lastKept, trimSpec, trimmed, keptFolder, readWindowsFrom, windowsPathFolders, readPosixFrom, posixPathFolders, isSeparator, isDriveLetter, qualified, rooted, keptQualified, keptRooted, windowsAbsoluteFolders, posixAbsoluteFolders, plainFolder, quotedFolder, windowsTextFrom, windowsPathText, posixTextFrom, posixPathText, spotWindowsOrder, spotQuotedSemicolon, spotRelativeDropped, spotShareKept, spotFolderTrimmed, spotTrimmed, spotDriveSlash, spotDriveRelative, spotServerOnly, spotShareEmpty, spotPosixFolders, spotPosixTrailingColon, spotWindowsText, spotWindowsRoundTrip, spotPosixText, spotPosixRoundTrip, spotPosixOneFolder, spotPosixEmpty };
+return { isTrimSpace, firstKept, lastKept, trimSpec, trimmed, keptFolder, readWindowsFrom, windowsPathFolders, readPosixFrom, posixPathFolders, isSeparator, isDriveLetter, qualified, rooted, keptQualified, keptRooted, windowsAbsoluteFolders, posixAbsoluteFolders, plainFolder, quotedFolder, windowsText, windowsPathText, posixText, posixPathText, spotWindowsOrder, spotQuotedSemicolon, spotRelativeDropped, spotShareKept, spotFolderTrimmed, spotTrimmed, spotDriveSlash, spotDriveRelative, spotServerOnly, spotShareEmpty, spotPosixFolders, spotPosixTrailingColon, spotWindowsText, spotWindowsRoundTrip, spotPosixText, spotPosixRoundTrip, spotPosixOneFolder, spotPosixEmpty };
 })();
 
 // backends/path-program.ts

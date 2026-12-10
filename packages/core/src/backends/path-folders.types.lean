@@ -98,28 +98,28 @@ def quotedFolder (folder : String) : String :=
   else
     folder
 
-def windowsTextFrom (folders : Array String) (i : Nat) : String :=
-  if i ≥ folders.size then
+def windowsText (folders : Array String) : String :=
+  if folders.size = 0 then
     ""
   else
-    if i + 1 ≥ folders.size then
-      quotedFolder folders[i]!
+    if folders.size = 1 then
+      quotedFolder folders[0]!
     else
-      quotedFolder folders[i]! ++ ";" ++ windowsTextFrom folders (i + 1)
-termination_by folders.size - i
+      quotedFolder folders[0]! ++ ";" ++ windowsText (folders.extract 1 folders.size)
+termination_by folders.size
 
 def windowsPathText (folders : Array String) : String :=
   (String.intercalate ";" (folders.map (fun folder => if JSString.indexOf folder ";" ≥ 0 then "\"" ++ folder ++ "\"" else folder)).toList)
 
-def posixTextFrom (folders : Array String) (i : Nat) : String :=
-  if i ≥ folders.size then
+def posixText (folders : Array String) : String :=
+  if folders.size = 0 then
     ""
   else
-    if i + 1 ≥ folders.size then
-      folders[i]!
+    if folders.size = 1 then
+      folders[0]!
     else
-      folders[i]! ++ ":" ++ posixTextFrom folders (i + 1)
-termination_by folders.size - i
+      folders[0]! ++ ":" ++ posixText (folders.extract 1 folders.size)
+termination_by folders.size
 
 def posixPathText (folders : Array String) : String :=
   (String.intercalate ":" folders.toList)
