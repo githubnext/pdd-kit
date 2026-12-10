@@ -486,7 +486,7 @@ const mutateHelp = (backend: string): ToolHelp => {
             { term: "--cwd <dir>", description: "With --check: the working directory inside --root where it runs. Default: ." },
             { term: "--max <count>", description: "Maximum number of mutants to run in seed order (whole number >= 1). Default: 3x the kind's threshold (30 for spec, 60 for model or code)." },
             { term: "--seed <seed>", description: "Seed controlling mutant selection order. Default: pdd-kit." },
-            { term: "--timeout <seconds>", description: "Per-mutant wall-clock timeout in seconds (> 0). Default: max(60, 10x the baseline duration)." },
+            { term: "--timeout <seconds>", description: "Per-mutant wall-clock timeout in seconds (> 0), used as given. Default: 10x the unmutated check's duration, at least 60; the unmutated check may reuse a build cache a mutant can't, so give one for a slow rebuild." },
             { term: "--jobs <count>", description: "Parallel mutant workers (whole number >= 1). Default: sized from idle CPU cores and free memory. Use 1 when the check writes a fixed external path." },
             { term: "--sample <count>", description: "Fast-iteration limit: test at most <count> mutants, reuse --work cache, and stop at the first survivor." },
             { term: "--budget <seconds>", description: "Fast-iteration time budget in seconds (> 0): reuse --work cache and stop at the first survivor." },
@@ -827,7 +827,10 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             cores: Math.max(...loads.map(each => each.cores)), memory: Math.max(...loads.map(each => each.memory)),
             idleCores: Math.min(...loads.map(each => each.idleCores)), freeMemory: Math.min(...loads.map(each => each.freeMemory)),
         };
-        const perMutant = Math.min(limit ?? Number.POSITIVE_INFINITY, Math.max(60_000, baselineMs * 10));
+        // An explicit --timeout is each mutant's time as given. Without one, ten times the unmutated check's, and at least a
+        // minute: the unmutated check may reuse a build cache (Lean's .olean files, cargo's target) that a mutated rebuild
+        // can't, so the report says how the limit was set, and a slow rebuild needs --timeout.
+        const perMutant = limit ?? Math.max(60_000, baselineMs * 10);
         const jobs = wholeNumber(jobsArgument) ?? mutantJobs(load, tried.length);
         // Only an iteration run reads the cache, under a key of everything the check reads and runs with, and how many ran beside it.
         const cacheDirectory = await keptFolder(join(scratch, "cache"));
@@ -981,6 +984,9 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             ...stopped === undefined && survivors.length ? ["While you fix them, rerun with --sample <n> or --budget <seconds>, which stop at the first survivor; then run the full set once more before the gate."] : [],
             `Check: ${given ?? (checks.length === 1 ? `the backend's own ${kind === "code" ? "prove command" : "check"} for the files, the one knowledge names` : `the backend's own ${kind === "code" ? "prove command" : "check"} for each file, the one knowledge names for it: ${checks.length} commands`)} (in ${within}, ${baselineMs} ms unmutated, ${perMutant / 1000} s per mutant at most). Seed ${seed}.`,
             ...toldHow === undefined ? [] : [`Sources: ${toldHow}.`],
+            limit === undefined
+                ? `Time limit: ${Math.round(perMutant / 100) / 10} s per mutant, ten times the unmutated check's ${(baselineMs / 1000).toFixed(1)} s and at least 60 s; a mutant that rebuilds what the unmutated check found already built may need --timeout.`
+                : `Time limit: ${Math.round(perMutant / 100) / 10} s per mutant (--timeout).`,
             `Ran ${workers} at a time${jobsArgument !== undefined ? " (--jobs)" : `: the unmutated check kept ${load.cores.toFixed(1)} cores busy and took ${gib(load.memory)}, with ${load.idleCores.toFixed(1)} cores idle and ${gib(load.freeMemory)} available`}${rerun ? `; ${rerun} that timed out or ended abnormally beside others ran again alone` : ""}.${iterating ? ` ${cached} of ${reported.length} outcomes reused from --work's cache.` : ""}`,
             `Report: ${resolve(out)}`,
         ].join("\n");

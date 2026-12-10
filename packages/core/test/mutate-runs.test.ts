@@ -153,6 +153,17 @@ test("an iteration run stops at its first survivor or its budget and says it is 
     }
 });
 
+// The unmutated check may reuse a build cache a mutated rebuild can't, so it can be far quicker than any mutant: an explicit
+// --timeout is each mutant's limit as given, never cut to ten times that check.
+test("each mutant may run as long as --timeout gives, however quick the unmutated check was; without it, ten times that check and at least a minute", posix, async () => {
+    const { root, scratch } = await project(strongCheck);
+    const given = await run(root, scratch, "given", ["--timeout", "900"]);
+    assert.match(given.printed, /^Time limit: 900 s per mutant \(--timeout\)\.$/m, given.printed);
+    assert.deepEqual(given.outcomes.filter(outcome => !outcome.endsWith(" killed")), [], "a quick check under a long limit kills every mutant");
+    const defaulted = await run(root, scratch, "defaulted");
+    assert.match(defaulted.printed, /^Time limit: 60 s per mutant, ten times the unmutated check's \d+\.\d s and at least 60 s; /m, defaulted.printed);
+});
+
 test("the same files and seed give the same mutants in the same order, and a sample is the head of that order", posix, async () => {
     const { root, scratch } = await project(strongCheck);
     const sampled = async (name: string, seed: string, size: string) => (await run(root, scratch, name, ["--seed", seed, "--sample", size])).outcomes;
