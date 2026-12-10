@@ -2,11 +2,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  spotAttributeClosingQuoteHiddenAlone,
   spotAttributeStringIsSpec,
   spotBlockCommentClosesAtItsFirstClose,
   spotEscapedQuoteStaysInTheString,
   spotLineCommentStopsAtLineEnd,
   spotNestedCommentClosesAtItsMatch,
+  spotOpenAttributeStringHidesItsLineBreak,
   spotOrdinaryCSharpStringIsNoSpec,
   spotSingleQuotedStringRunsToItsQuote,
   spotSpecLineHidesItsMarker,
@@ -28,6 +30,8 @@ test("spotNestedCommentClosesAtItsMatch", () => assert.equal(spotNestedCommentCl
 test("spotTripleQuotedStringClosesAtItsFirstTriple", () => assert.equal(spotTripleQuotedStringClosesAtItsFirstTriple(), 7));
 test("spotOrdinaryCSharpStringIsNoSpec", () => assert.equal(spotOrdinaryCSharpStringIsNoSpec(), 0));
 test("spotAttributeStringIsSpec", () => assert.equal(spotAttributeStringIsSpec(), 1));
+test("spotAttributeClosingQuoteHiddenAlone", () => assert.equal(spotAttributeClosingQuoteHiddenAlone(), 13));
+test("spotOpenAttributeStringHidesItsLineBreak", () => assert.equal(spotOpenAttributeStringHidesItsLineBreak(), 13));
 
 // pdd_refute: line_comment_runs_to_the_end
 //@ skip
@@ -97,4 +101,18 @@ export function refuteOrdinaryCSharpStringIsSpec(): number {
 //@ ensures \result === 0
 export function refuteAttributeStringIsNoSpec(): number {
   return spotAttributeStringIsSpec();
+}
+
+// pdd_refute: closing_quote_mask_runs_on
+//@ skip
+//@ ensures \result === 15
+export function refuteClosingQuoteMaskRunsOn(): number {
+  return spotAttributeClosingQuoteHiddenAlone();
+}
+
+// pdd_refute: open_attribute_string_hides_the_next_line
+//@ skip
+//@ ensures \result === 14
+export function refuteOpenAttributeStringHidesTheNextLine(): number {
+  return spotOpenAttributeStringHidesItsLineBreak();
 }
