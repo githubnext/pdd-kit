@@ -10,8 +10,9 @@
 # - TLC gives a counterexample for every RefutedSpec* property of SpecQualityJobsBad.tla, a broken behavior that one
 #   property of SpecQualityJobsSpec must reject, under the Spots configuration its third word names, and every property
 #   accepts the good behaviors there (SpotSpecAcceptsGood, under the Full and Iterating configurations).
-# Needs java on PATH. Runs pdd-kit's own TLC wrapper, which installs the pinned TLA+ tools. At most 8 TLC runs go at
-# once, each with a 2 GB heap and its own Java temporary folder, where TLC unpacks its standard modules.
+# Needs java on PATH. Runs pdd-kit's own TLC wrapper, which installs the pinned TLA+ tools. At most SPEC_CHECK_PARALLEL
+# TLC runs (default 2) go at once, each on one worker with a 2 GB heap and its own Java temporary folder, where TLC
+# unpacks its standard modules.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../.." && pwd)
@@ -21,14 +22,15 @@ cp "$here"/*.tla "$here"/*.cfg "$work"/
 run() {
   expected=$1 cfg=$2 spec=$3 name=$4
   mkdir -p "$work/tmp-$name"
-  verdict=$(JAVA_TOOL_OPTIONS="-Xmx2g -Djava.io.tmpdir=$work/tmp-$name" node "$root/bin/pdd-kit.mjs" tool tla tlc --config "$cfg" "$work/$spec" -workers 2 2>&1 | head -n 1 | cut -d: -f1)
+  verdict=$(JAVA_TOOL_OPTIONS="-Xmx2g -Djava.io.tmpdir=$work/tmp-$name" node "$root/bin/pdd-kit.mjs" tool tla tlc --config "$cfg" "$work/$spec" -workers 1 2>&1 | head -n 1 | cut -d: -f1)
   if [ "$verdict" = "$expected" ]; then echo "ok $name: $verdict" > "$work/result-$name"
   else echo "FAIL $name: expected $expected, got $verdict" > "$work/result-$name"; fi
 }
+limit=${SPEC_CHECK_PARALLEL:-2}
 running=0
 throttle() {
   running=$((running + 1))
-  if [ "$running" -ge 8 ]; then wait; running=0; fi
+  if [ "$running" -ge "$limit" ]; then wait; running=0; fi
 }
 : > "$work/expected"
 for cfg in "$here"/*.cfg; do
