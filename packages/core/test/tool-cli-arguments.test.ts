@@ -12,7 +12,7 @@ import { registry } from "../src/backends/registry.ts";
 import { shArgv, shProgram } from "../src/backends/sh.ts";
 import type { BackendTool } from "../src/backends/types.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
-import { launchArgs } from "../src/program-launch.ts";
+import { programAt, spawnProgramSync } from "../src/program-launch.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
 import { writeStandIn } from "./support/stand-in.ts";
 import { packageId, verusLog, verusRunOutput } from "./support/verus-run.ts";
@@ -457,6 +457,13 @@ test("mutate's own Verus check kills a spec mutant that lets a refuted test veri
   assert.ok(ensures.length > 0, JSON.stringify(mutants));
   assert.deepEqual(ensures.filter(({ outcome }) => outcome !== "killed"), [], "each mutant of the ensures lets the refuted test verify, so it is killed");
   assert.ok(mutants.some(mutant => mutant.line === 5 && mutant.outcome === "survived"), "the requires, which this cargo never reads, survives");
+  // The step runs within what is left of the mutant's time: a refuted run that outlasts it is a mutant that timed out,
+  // never a mutate that couldn't run.
+  await writeFile(join(bin, "cargo"), (await readFile(join(bin, "cargo"), "utf8")).replace(`else cat ${JSON.stringify(join(dir, "verified.out"))}; exit 0;`, "else sleep 30; exit 0;"), { mode: 0o755 });
+  const slow = await withPath(bin, () => tool("verus", "mutate", "--kind", "spec", "--root", project, "--work", join(dir, "work-slow"), "--out", out, "--timeout", "2", "src/lib.rs"));
+  assert.equal(slow.code, 0, slow.err);
+  const timed = (JSON.parse(await readFile(out, "utf8")) as { mutants: { line: number; outcome: string }[] }).mutants.filter(mutant => mutant.line === 7);
+  assert.ok(timed.length > 0 && timed.every(({ outcome }) => outcome === "timeout"), JSON.stringify(timed));
 });
 
 /** The mutate tool, run as `pdd-kit tool` runs it, with the backend's own command, check or prove, that `check` gives. */
@@ -893,7 +900,7 @@ async function standInFStar(dir: string): Promise<string> {
 }
 
 async function standInPalClang(project: string): Promise<void> {
-  const bin = join(project, ".pdd-kit", "vendor", "pal", "target", "llvm-20-bin");
+  const bin = join(project, ".pdd-kit", "vendor", "pal", "target", "llvm-23-bin");
   await mkdir(bin, { recursive: true });
   await writeFile(join(bin, "clang"), [
     "#!/bin/sh",
@@ -1017,12 +1024,10 @@ test("pulse-c's own check takes as a source a C file that includes the unit's he
 
 /**
  * Runs a backend's argv, an sh script, as pdd-kit runs a backend's own command line: in the sh `shProgram` selects,
- * launched as `launchArgs` says, which on Windows gives Git for Windows' sh the script whole.
+ * through the door every program starts by, which on Windows gives Git for Windows' sh the script whole (`launchArgs`).
  */
 function launched(argv: readonly string[], cwd: string, env: NodeJS.ProcessEnv) {
-  const file = shProgram(process.platform, env)!;
-  const launch = launchArgs(file, argv.slice(1), env);
-  return spawnSync(file, launch.args, { cwd, encoding: "utf8", env: launch.env });
+  return spawnProgramSync(programAt(shProgram(process.platform, env)!), argv.slice(1), { cwd, encoding: "utf8", env });
 }
 
 // PAL compiles each file with the flags of the nearest compilation database above it, as clang's autoDetectFromSource
@@ -1093,8 +1098,8 @@ test("pulse-c's own check reads a header found only through a compilation databa
   assert.match(twice.stderr, /spell \S*src\/ring\.c 2 times, so the file it compiles can't be told from an option's operand/);
   // A command that reads words from an argument file stops the check before any clang runs on it: a clang that would
   // run leaves its mark beside itself.
-  const clangLog = join(project, ".pdd-kit", "vendor", "pal", "target", "llvm-20-bin", "clang.log");
-  await writeFile(join(project, ".pdd-kit", "vendor", "pal", "target", "llvm-20-bin", "clang"), "#!/bin/sh\necho ran >> \"$0.log\"\nexit 1\n", { mode: 0o755 });
+  const clangLog = join(project, ".pdd-kit", "vendor", "pal", "target", "llvm-23-bin", "clang.log");
+  await writeFile(join(project, ".pdd-kit", "vendor", "pal", "target", "llvm-23-bin", "clang"), "#!/bin/sh\necho ran >> \"$0.log\"\nexit 1\n", { mode: 0o755 });
   await writeFile(join(project, "build", "flags.rsp"), "-I ../gen\n");
   await writeFile(join(project, "compile_commands.json"), JSON.stringify([{ directory: join(project, "build"), file: join(project, "src", "ring.c"), arguments: ["cc", "@flags.rsp", "-c", join(project, "src", "ring.c")] }]));
   const indirect = run();
@@ -1118,7 +1123,7 @@ test("pulse-c's own check reads a header found only through a compilation databa
 });
 
 // PAL inserts its -I folders before a database's flags and its spec headers after them (cpp/impl.cpp's parse_file), so
-// a database's own -include comes first; and it runs clang in the database's folder, where a clang-20 in that folder
+// a database's own -include comes first; and it runs clang in the database's folder, where a clang-23 in that folder
 // must never stand in for the one PATH's absolute folders hold.
 const cc = spawnSync("cc", ["--version"]).status === 0 ? false : "no cc to preprocess with";
 test("pulse-c's header check puts a database's -include before PAL's spec header, and runs clang and Node.js by their absolute paths, as PAL does", { skip: cc }, async t => {
@@ -1129,7 +1134,7 @@ test("pulse-c's header check puts a database's -include before PAL's spec header
   await writeFile(join(project, "src", "ring.c"), "#include \"ring.h\"\nint inc(int x) { return x + 1; }\n");
   await writeFile(join(project, "src", "pal_specs.h"), "#ifndef PREFIX_FIRST\n#error the database's -include comes first\n#endif\n");
   await writeFile(join(project, "build", "prefix.h"), "#define PREFIX_FIRST 1\n");
-  await writeFile(join(project, "build", "clang-20"), "#!/bin/sh\necho 'the clang-20 of the folder the command runs in' >&2\nexit 3\n", { mode: 0o755 });
+  await writeFile(join(project, "build", "clang-23"), "#!/bin/sh\necho 'the clang-23 of the folder the command runs in' >&2\nexit 3\n", { mode: 0o755 });
   // And a node in the project, which PATH's leading . would find, never reads the database.
   await writeFile(join(project, "node"), "#!/bin/sh\necho 'the node of the project' >&2\nexit 3\n", { mode: 0o755 });
   // It writes a dependency file beside its object, which PAL's ClangTool never does, and neither does the check.
@@ -1137,22 +1142,22 @@ test("pulse-c's header check puts a database's -include before PAL's spec header
   const pal = join(project, ".pdd-kit", "vendor", "pal", "target", "debug");
   await mkdir(pal, { recursive: true });
   await writeFile(join(pal, "pal"), "#!/bin/sh\no=\"\"; for a; do [ \"${p:-}\" = --outdir ] && o=\"$a\"; p=\"$a\"; done\n[ -z \"$o\" ] || { mkdir -p \"$o\"; echo '{}' > \"$o/diagnostics.json\"; }\n", { mode: 0o755 });
-  // No clang beside PAL: clang-20 from PATH, where . comes first.
+  // No clang beside PAL: clang-23 from PATH, where . comes first.
   const bin = join(dir, "bin");
   await mkdir(bin);
-  await writeFile(join(bin, "clang-20"), "#!/bin/sh\ncase \" $* \" in *\" -### \"*) exec clang \"$@\";; esac\nexec cc \"$@\"\n", { mode: 0o755 });
+  await writeFile(join(bin, "clang-23"), "#!/bin/sh\ncase \" $* \" in *\" -### \"*) exec clang \"$@\";; esac\nexec cc \"$@\"\n", { mode: 0o755 });
   git(project, "init", "-q", "-b", "main");
   git(project, "add", "src");
   git(project, "commit", "-q", "-m", "init");
   const check = registry.find(backend => backend.id === "pulse-c")!.commands.check({ name: "Ring", language: "c", source: "src/ring.c::inc", files: ["src/ring.c", "gen/ring.h"] }).argv;
   const ran = launched(check, project, { ...process.env, PDD_KIT_PAL_HOME: "", PATH: `.${delimiter}${bin}${delimiter}${process.env.PATH}` });
   assert.equal(ran.status, 0, `${ran.stdout}${ran.stderr}`);
-  assert.deepEqual((await readdir(join(project, "build"))).sort(), ["clang-20", "prefix.h"], "no dependency file in the build's folder");
+  assert.deepEqual((await readdir(join(project, "build"))).sort(), ["clang-23", "prefix.h"], "no dependency file in the build's folder");
 });
 
 // PAL's ClangTool reads a database as clang does: compile_flags.txt's lines trimmed, a command's flags before its --, and
 // the driver mode its program's name gives. The header check's preprocessor, a real clang here, must read it alike.
-const clangPath = ["clang-20", "clang"].flatMap(name => (process.env.PATH ?? "").split(delimiter).filter(dir => isAbsolute(dir)).map(dir => join(dir, name))).find(path => existsSync(path));
+const clangPath = ["clang-23", "clang"].flatMap(name => (process.env.PATH ?? "").split(delimiter).filter(dir => isAbsolute(dir)).map(dir => join(dir, name))).find(path => existsSync(path));
 test("pulse-c's header check reads a compilation database as PAL's clang does: compile_flags.txt's lines trimmed, every flag before a command's --, and the driver mode of the command's program", { skip: clangPath === undefined && "no clang to preprocess with" }, async t => {
   const dir = await realpath(await folder(t));
   const project = join(dir, "project");
@@ -1164,8 +1169,8 @@ test("pulse-c's header check reads a compilation database as PAL's clang does: c
   const pal = join(project, ".pdd-kit", "vendor", "pal", "target");
   await mkdir(join(pal, "debug"), { recursive: true });
   await writeFile(join(pal, "debug", "pal"), "#!/bin/sh\no=\"\"; for a; do [ \"${p:-}\" = --outdir ] && o=\"$a\"; p=\"$a\"; done\n[ -z \"$o\" ] || { mkdir -p \"$o\"; echo '{}' > \"$o/diagnostics.json\"; }\n", { mode: 0o755 });
-  await mkdir(join(pal, "llvm-20-bin"));
-  await symlink(clangPath!, join(pal, "llvm-20-bin", "clang"));
+  await mkdir(join(pal, "llvm-23-bin"));
+  await symlink(clangPath!, join(pal, "llvm-23-bin", "clang"));
   git(project, "init", "-q", "-b", "main");
   git(project, "add", "src");
   git(project, "commit", "-q", "-m", "init");

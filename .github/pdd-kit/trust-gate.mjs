@@ -16,48 +16,197 @@
 // It exits 0 only when the account is justified, 1 when it isn't or can't be read, and 2 on a backend it doesn't serve
 // or a mistake in its arguments. --help alone, or right after a backend, prints how to call it and exits 0.
 // pdd-kit trust gate for: lemmascript, verus
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { accessSync, constants, existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
-import { access, cp, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { access, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
-import { basename, delimiter, dirname, extname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
+import * as node_child_process from "node:child_process";
+import * as node_crypto from "node:crypto";
+import * as node_fs from "node:fs";
+import * as node_fs_promises from "node:fs/promises";
+import * as node_os from "node:os";
+import * as node_path from "node:path";
 
 const kitGate = await (async () => {
+// backends/lean-kit/audit-rules.ts
+const module_backends_lean_kit_audit_rules = (() => {
+/**
+ * The rules pdd-kit reads the Lean audit program's records by, and judges each audited constant by, as functions of
+ * plain values. The caller parses each line as JSON and passes in what it found: an object's own keys, the JSON shape of
+ * each value (`null`, `boolean`, `integer`, `number`, `string`, `strings` for an array of strings only, `array` or
+ * `object`), and the text of each string value.
+ */
+/** Whether `axiom` is one of Lean's three standard axioms. */
+function isStandardAxiom(axiom) {
+    //@ ensures \result <==> (axiom === "propext" || axiom === "Classical.choice" || axiom === "Quot.sound")
+    return axiom === "propext" || axiom === "Classical.choice" || axiom === "Quot.sound";
+}
+/** Whether `axiom` is one a proof brings in when it trusts compiled evaluation, as `native_decide` and `Lean.ofReduceBool` do. */
+function isNativeAxiom(axiom) {
+    //@ ensures \result <==> (axiom === "Lean.ofReduceBool" || axiom === "Lean.ofReduceNat" || axiom === "Lean.trustCompiler" || axiom.indexOf("native_decide") >= 0)
+    return axiom === "Lean.ofReduceBool" || axiom === "Lean.ofReduceNat" || axiom === "Lean.trustCompiler" || axiom.indexOf("native_decide") >= 0;
+}
+/** Whether the trust gate lets a proof rest on `axiom`, given the axioms lsc wrote for the externs it assumes. */
+function isAllowedAxiom(axiom, externAxioms) {
+    // The trust gate lets a proof rest on an axiom only when it is one of Lean's three standard axioms or one lsc wrote for an extern, and never on sorryAx or a native-code axiom
+    //@ ensures \result <==> (isStandardAxiom(axiom) || (externAxioms.includes(axiom) && axiom !== "sorryAx" && !isNativeAxiom(axiom)))
+    return isStandardAxiom(axiom) || (externAxioms.includes(axiom) && axiom !== "sorryAx" && !isNativeAxiom(axiom));
+}
+/**
+ * Whether the trust gate accepts an audited constant: its axioms, its kind, whether it is an axiom lsc wrote for an
+ * extern, and whether it carries `@[extern]` or `@[implemented_by]`.
+ */
+function passesGate(axioms, externAxioms, kind, externAxiom, extern, implementedBy) {
+    //@ type i nat
+    // The trust gate accepts a constant only when every axiom it rests on is allowed, it is no axiom lsc didn't write, and it carries no @[extern] or @[implemented_by]
+    //@ ensures \result <==> (forall(k: nat, k < axioms.length ==> isAllowedAxiom(axioms[k], externAxioms)) && !(kind === "axiom" && !externAxiom) && !extern && !implementedBy)
+    let passes = !(kind === "axiom" && !externAxiom) && !extern && !implementedBy;
+    let i = 0;
+    while (i < axioms.length) {
+        //@ invariant i <= axioms.length
+        //@ invariant passes <==> (forall(k: nat, k < i ==> isAllowedAxiom(axioms[k], externAxioms)) && !(kind === "axiom" && !externAxiom) && !extern && !implementedBy)
+        //@ decreases axioms.length - i
+        if (!isAllowedAxiom(axioms[i], externAxioms))
+            passes = false;
+        i = i + 1;
+    }
+    return passes;
+}
+/**
+ * Whether the axiom report leaves an audited constant unmarked: its axioms, its kind, whether its declaration is in the
+ * source, and whether it carries `@[extern]` or `@[implemented_by]`.
+ */
+function isUnmarked(axioms, kind, declared, extern, implementedBy) {
+    //@ type i nat
+    // The axiom report leaves a constant unmarked only when it rests on standard axioms alone, declares no axiom or opaque, and carries no @[extern] or @[implemented_by]
+    //@ ensures \result <==> (forall(k: nat, k < axioms.length ==> isStandardAxiom(axioms[k])) && !(declared && (kind === "axiom" || kind === "opaque")) && !extern && !implementedBy)
+    let unmarked = !(declared && (kind === "axiom" || kind === "opaque")) && !extern && !implementedBy;
+    let i = 0;
+    while (i < axioms.length) {
+        //@ invariant i <= axioms.length
+        //@ invariant unmarked <==> (forall(k: nat, k < i ==> isStandardAxiom(axioms[k])) && !(declared && (kind === "axiom" || kind === "opaque")) && !extern && !implementedBy)
+        //@ decreases axioms.length - i
+        if (!isStandardAxiom(axioms[i]))
+            unmarked = false;
+        i = i + 1;
+    }
+    return unmarked;
+}
+/** Whether `kind` is one of the kinds of constant the audit prints. */
+function isAuditKind(kind) {
+    //@ ensures \result <==> (kind === "theorem" || kind === "def" || kind === "axiom" || kind === "opaque" || kind === "inductive" || kind === "constructor" || kind === "recursor" || kind === "quot")
+    return kind === "theorem" || kind === "def" || kind === "axiom" || kind === "opaque" || kind === "inductive" || kind === "constructor" || kind === "recursor" || kind === "quot";
+}
+/** Whether a value of JSON shape `shape`, and text `text` when it is a string, is one the audit prints for `field`. */
+function fieldFits(field, shape, text) {
+    //@ ensures \result <==> (((field === "name" || field === "user_name" || field === "module") && shape === "string" && text.length > 0) || (field === "kind" && shape === "string" && isAuditKind(text)) || ((field === "declared" || field === "extern") && shape === "boolean") || ((field === "levels" || field === "type_uses" || field === "value_uses" || field === "axioms") && shape === "strings") || (field === "type" && shape === "string") || ((field === "value" || field === "implemented_by") && (shape === "null" || shape === "string")))
+    return ((field === "name" || field === "user_name" || field === "module") && shape === "string" && text.length > 0)
+        || (field === "kind" && shape === "string" && isAuditKind(text))
+        || ((field === "declared" || field === "extern") && shape === "boolean")
+        || ((field === "levels" || field === "type_uses" || field === "value_uses" || field === "axioms") && shape === "strings")
+        || (field === "type" && shape === "string")
+        || ((field === "value" || field === "implemented_by") && (shape === "null" || shape === "string"));
+}
+/** Whether an object with own keys `keys`, value shapes `shapes` and texts `texts` is exactly one audit record. */
+function isAuditRecord(keys, shapes, texts) {
+    //@ type i nat
+    //@ requires keys.length === shapes.length && keys.length === texts.length
+    // The audit reader takes a line as a constant only when it has exactly the audit's thirteen fields, each with the shape the audit prints it in
+    //@ ensures \result <==> (keys.length === 13 && keys.includes("name") && keys.includes("user_name") && keys.includes("module") && keys.includes("kind") && keys.includes("declared") && keys.includes("levels") && keys.includes("type") && keys.includes("value") && keys.includes("type_uses") && keys.includes("value_uses") && keys.includes("extern") && keys.includes("implemented_by") && keys.includes("axioms") && forall(k: nat, k < keys.length ==> fieldFits(keys[k], shapes[k], texts[k])))
+    let fits = keys.length === 13 && keys.includes("name") && keys.includes("user_name") && keys.includes("module") && keys.includes("kind")
+        && keys.includes("declared") && keys.includes("levels") && keys.includes("type") && keys.includes("value") && keys.includes("type_uses")
+        && keys.includes("value_uses") && keys.includes("extern") && keys.includes("implemented_by") && keys.includes("axioms");
+    let i = 0;
+    while (i < keys.length) {
+        //@ invariant i <= keys.length
+        //@ invariant fits <==> (keys.length === 13 && keys.includes("name") && keys.includes("user_name") && keys.includes("module") && keys.includes("kind") && keys.includes("declared") && keys.includes("levels") && keys.includes("type") && keys.includes("value") && keys.includes("type_uses") && keys.includes("value_uses") && keys.includes("extern") && keys.includes("implemented_by") && keys.includes("axioms") && forall(k: nat, k < i ==> fieldFits(keys[k], shapes[k], texts[k])))
+        //@ decreases keys.length - i
+        if (!fieldFits(keys[i], shapes[i], texts[i]))
+            fits = false;
+        i = i + 1;
+    }
+    return fits;
+}
+/** Whether a `states` object with own keys `keys`, value shapes `shapes` and texts `texts` names exactly a theorem and the def it states. */
+function isStatesPair(keys, shapes, texts) {
+    //@ requires keys.length === shapes.length && keys.length === texts.length
+    //@ ensures \result <==> (keys.length === 2 && keys.includes("theorem") && keys.includes("def") && shapes[0] === "string" && shapes[1] === "string" && texts[0].length > 0 && texts[1].length > 0)
+    return keys.length === 2 && keys.includes("theorem") && keys.includes("def") && shapes[0] === "string" && shapes[1] === "string"
+        && texts[0].length > 0 && texts[1].length > 0;
+}
+/**
+ * The name of the theorem in a `states` pair the caller has already checked with isStatesPair: the text of its
+ * `theorem` key, its first key or its second. It validates nothing; anything but two keys and two texts gives "".
+ */
+function statedTheorem(keys, texts) {
+    //@ ensures \result === (keys.length === 2 && texts.length === 2 ? (keys[0] === "theorem" ? texts[0] : texts[1]) : "")
+    if (keys.length !== 2 || texts.length !== 2)
+        return "";
+    return keys[0] === "theorem" ? texts[0] : texts[1];
+}
+/**
+ * What one line of the audit's output is, from its object's own keys, value shapes and texts, and for a `states` line
+ * those of its `states` object: `module`, `count` (the closing count, unless one was read before), `states` (unless
+ * `stated`: the reader already holds a pair for the theorem it names), `constant`, or `problem`.
+ */
+function auditLineKind(keys, shapes, texts, pairKeys, pairShapes, pairTexts, counted, stated) {
+    //@ requires keys.length === shapes.length && keys.length === texts.length && pairKeys.length === pairShapes.length && pairKeys.length === pairTexts.length
+    //@ ensures \result === "module" <==> (keys.length === 1 && keys[0] === "module" && shapes[0] === "string")
+    //@ ensures \result === "count" <==> (keys.length === 1 && keys[0] === "constants" && shapes[0] === "integer" && !counted)
+    //@ ensures \result === "states" <==> (keys.length === 1 && keys[0] === "states" && isStatesPair(pairKeys, pairShapes, pairTexts) && !stated)
+    //@ ensures \result === "constant" <==> (keys.length === 13 && keys.includes("name") && keys.includes("user_name") && keys.includes("module") && keys.includes("kind") && keys.includes("declared") && keys.includes("levels") && keys.includes("type") && keys.includes("value") && keys.includes("type_uses") && keys.includes("value_uses") && keys.includes("extern") && keys.includes("implemented_by") && keys.includes("axioms") && forall(k: nat, k < keys.length ==> fieldFits(keys[k], shapes[k], texts[k])))
+    // The audit reader takes a line as a module, the first count, a theorem's first states pair or a constant only in exactly that record's shape, and as a problem otherwise
+    //@ ensures \result === "module" || \result === "count" || \result === "states" || \result === "constant" || \result === "problem"
+    if (keys.length === 1 && keys[0] === "module" && shapes[0] === "string")
+        return "module";
+    if (keys.length === 1 && keys[0] === "constants" && shapes[0] === "integer" && !counted)
+        return "count";
+    if (keys.length === 1 && keys[0] === "states" && isStatesPair(pairKeys, pairShapes, pairTexts) && !stated)
+        return "states";
+    if (isAuditRecord(keys, shapes, texts))
+        return "constant";
+    return "problem";
+}
+return { isStandardAxiom, isNativeAxiom, isAllowedAxiom, passesGate, isUnmarked, isAuditKind, fieldFits, isAuditRecord, isStatesPair, statedTheorem, auditLineKind };
+})();
+
 // backends/lean-kit/audit-records.ts
 const module_backends_lean_kit_audit_records = (() => {
 /**
  * The records pdd-kit's Lean audit program (PddKitAudit.lean) prints, read without any package beyond Node's own, so the
  * committed trust gate reads them as `pdd-kit tool lemmascript report --axioms` does.
  */
-/** The only axioms an accepted declaration may depend on. */
-const standardAxioms = ["propext", "Classical.choice", "Quot.sound"];
-/** Core axioms a proof brings in when it trusts compiled evaluation, as `native_decide` and `Lean.ofReduceBool` do. */
-const nativeAxioms = ["Lean.ofReduceBool", "Lean.ofReduceNat", "Lean.trustCompiler"];
-const kinds = new Set(["theorem", "def", "axiom", "opaque", "inductive", "constructor", "recursor", "quot"]);
-const fields = ["name", "user_name", "module", "kind", "declared", "levels", "type", "value", "type_uses", "value_uses", "extern", "implemented_by", "axioms"];
-const text = (value, nonEmpty = false) => typeof value === "string" && (!nonEmpty || value.length > 0);
-const texts = (value) => Array.isArray(value) && value.every(entry => typeof entry === "string");
+const { auditLineKind, isAuditRecord, statedTheorem } = module_backends_lean_kit_audit_rules;
+/** The JSON shape of a parsed value, as the audit rules name it. */
+function shapeOf(value) {
+    if (value === null)
+        return "null";
+    if (typeof value === "boolean")
+        return "boolean";
+    if (typeof value === "number")
+        return Number.isInteger(value) ? "integer" : "number";
+    if (typeof value === "string")
+        return "string";
+    if (Array.isArray(value))
+        return value.every(entry => typeof entry === "string") ? "strings" : "array";
+    return "object";
+}
+/** A parsed value's own keys, the shape of each value and the text of each string value, as the audit rules read an object; nothing for any other value. */
+function fieldsOf(value) {
+    if (!value || typeof value !== "object" || Array.isArray(value))
+        return { keys: [], shapes: [], texts: [] };
+    const record = value;
+    const keys = Object.keys(record);
+    return { keys, shapes: keys.map(key => shapeOf(record[key])), texts: keys.map(key => typeof record[key] === "string" ? record[key] : "") };
+}
 /** Whether `value` is exactly one audit record: every field of {@link AuditedConstant}, each of its type, and no other. */
 function isAuditedConstant(value) {
-    if (!value || typeof value !== "object" || Array.isArray(value))
-        return false;
-    const record = value;
-    return Object.keys(record).length === fields.length && fields.every(field => Object.hasOwn(record, field))
-        && text(record.name, true) && text(record.user_name, true) && text(record.module, true) && kinds.has(record.kind)
-        && typeof record.declared === "boolean" && texts(record.levels) && text(record.type) && (record.value === null || text(record.value))
-        && texts(record.type_uses) && texts(record.value_uses) && typeof record.extern === "boolean"
-        && (record.implemented_by === null || text(record.implemented_by)) && texts(record.axioms);
-}
-/** Whether `value` is exactly one `states` line: the theorem `<f>.spec` and the def `<f>.spec_triple` it states, and nothing else. */
-function isStatesLine(value) {
-    const states = value.states;
-    if (!states || typeof states !== "object" || Array.isArray(states))
-        return false;
-    const pair = states;
-    return Object.keys(pair).length === 2 && text(pair.theorem, true) && text(pair.def, true);
+    const { keys, shapes, texts } = fieldsOf(value);
+    return isAuditRecord(keys, shapes, texts);
 }
 /**
  * Reads the audit program's output. A line that isn't one of its records, a missing or wrong closing count, a name
@@ -82,15 +231,20 @@ function parseLeanAudit(stdout, requested) {
             problems.push(`line ${index + 1} isn't JSON: ${line.slice(0, 200)}`);
             return;
         }
-        const record = value && typeof value === "object" && !Array.isArray(value) ? value : {};
-        const keys = Object.keys(record);
-        if (keys.length === 1 && typeof record.module === "string")
-            modules.push(record.module);
-        else if (keys.length === 1 && Number.isInteger(record.constants) && count === undefined)
+        const { keys, shapes, texts } = fieldsOf(value);
+        const record = value;
+        const pair = keys.length === 1 && keys[0] === "states" ? fieldsOf(record.states) : { keys: [], shapes: [], texts: [] };
+        const stated = states.has(statedTheorem(pair.keys, pair.texts));
+        const kind = auditLineKind(keys, shapes, texts, pair.keys, pair.shapes, pair.texts, count !== undefined, stated);
+        if (kind === "module")
+            modules.push(texts[0]);
+        else if (kind === "count")
             count = record.constants;
-        else if (keys.length === 1 && isStatesLine(record) && !states.has(record.states.theorem))
-            states.set(record.states.theorem, record.states.def);
-        else if (isAuditedConstant(value))
+        else if (kind === "states") {
+            const { theorem, def } = record.states;
+            states.set(theorem, def);
+        }
+        else if (kind === "constant")
             constants.push(value);
         else
             problems.push(`line ${index + 1} isn't an audit record: ${line.slice(0, 200)}`);
@@ -115,7 +269,7 @@ function parseLeanAudit(stdout, requested) {
     }
     return { modules, constants, problems, states };
 }
-return { standardAxioms, nativeAxioms, isAuditedConstant, parseLeanAudit };
+return { isAuditedConstant, parseLeanAudit };
 })();
 
 // backends/layout.ts
@@ -1638,17 +1792,6 @@ return { posixSh, shProgram, shArgv };
 const module_program_launch = (() => {
 const { absolutePathFolders, programOnPath, qualified } = module_backends_path_program;
 const { shProgram } = module_backends_sh;
-/**
- * The file a launch starts for `program`, its argv[0]: as given when it names a folder, or anywhere but Windows. On
- * Windows a bare name becomes its `.exe` in `env`'s PATH (`programOnPath`), since Windows' own search, which Node runs
- * in the process that starts the program, looks in the folder the program runs in first. Undefined when PATH's drive or
- * share folders hold none.
- */
-function launchFile(program, env = process.env, platform = process.platform) {
-    if (platform !== "win32" || /[\\/:]/.test(program))
-        return program;
-    return programOnPath(program.replace(/\.exe$/i, ""), env, platform);
-}
 /** The environment variable that carries an `sh -c` script to sh on Windows (`launchArgs`). */
 const scriptVariable = "PDD_KIT_SH_SCRIPT";
 /**
@@ -1658,7 +1801,7 @@ const scriptVariable = "PDD_KIT_SH_SCRIPT";
  */
 const scriptFromVariable = 'set -- "$PDD_KIT_SH_SCRIPT" "$0" "$@"; unset PDD_KIT_SH_SCRIPT; exec /bin/sh -c "$@"';
 /**
- * The arguments and environment a launch gives `file`, the program `launchFile` found. They are `args` and `env` as
+ * The arguments and environment a start gives `file`, the program the door starts. They are `args` and `env` as
  * given, except for an `sh -c` script on Windows when `file` is the sh pdd-kit runs its scripts in, the Git for Windows
  * sh `shProgram` selects. Every other program keeps its arguments. Git for Windows' sh, an MSYS2 program, rebuilds its
  * arguments from the single command line Windows passes it, and reads a quoted word as a glob pattern (msys2-runtime's
@@ -1676,18 +1819,18 @@ function launchArgs(file, args, env, platform = process.platform, exists) {
     const others = Object.entries(env).filter(([name]) => name.toUpperCase() !== scriptVariable);
     return { args: ["-c", scriptFromVariable, ...args.slice(2)], env: { ...Object.fromEntries(others), [scriptVariable]: script } };
 }
-/** Why a launch started nothing, when `launchFile` found no file for `program`. */
-const notOnPath = (program) => `${program} isn't in any folder PATH names by its drive or share, so it wasn't started`;
+/** Why a launch started nothing, when {@link resolveProgram} or {@link commandProgram} found no program for `program`. */
+const notOnPath = (program) => `${program} isn't in any absolute folder of PATH, so it wasn't started`;
 /**
  * `env` for a program pdd-kit starts. On Windows it sets NoDefaultCurrentDirectoryInExePath, which Microsoft documents
  * for this: a program that looks up another by its bare name, as cmd.exe does for each command of a .cmd or .bat file
  * (`node` in npm's shims), then searches PATH only, never first the folder it runs in, which can hold a program of the
  * same name. pdd-kit's plugin launchers and installer set it for the same reason. Its PATH keeps only the folders that
- * name their drive or share (`absolutePathFolders`), as `launchFile` reads it: the variable keeps the search out of the
- * folder only where PATH doesn't name it, and a relative entry names a folder wherever the program runs. Each of the two
- * is kept once: of PATH's spellings, the one Node hands a child on Windows, the first in sort order. A PATH with no such
- * folder, or none at all, becomes Windows' own folder (`windowsFolder`): an empty or missing PATH names the folder a
- * shell such as Git for Windows' sh runs in.
+ * name their drive or share (`absolutePathFolders`), as `resolveProgram` reads it: the variable keeps the search out
+ * of the folder only where PATH doesn't name it, and a relative entry names a folder wherever the program runs. Each of
+ * the two is kept once: of PATH's spellings, the one Node hands a child on Windows, the first in sort order. A PATH
+ * with no such folder, or none at all, becomes Windows' own folder (`windowsFolder`): an empty or missing PATH names the
+ * folder a shell such as Git for Windows' sh runs in, and Node hands a child with none the parent's own.
  */
 function childEnv(env = process.env, platform = process.platform) {
     if (platform !== "win32")
@@ -1719,7 +1862,161 @@ function searchPathOnly(env = process.env, platform = process.platform) {
             delete env[name];
     env.NoDefaultCurrentDirectoryInExePath = "1";
 }
-return { launchFile, launchArgs, notOnPath, childEnv, searchPathOnly };
+const absolute = (path, platform) => platform === "win32" ? qualified(path) : path.startsWith("/");
+/**
+ * The program `command` names: itself when it is an absolute path on `platform`, else the program of that name where
+ * PATH's absolute folders in `env` have it (see programOnPath), with or without `.exe` on Windows. Undefined when they
+ * have none, and for a relative path, such as `./git` or `bin/git`, which names a file in the folder a command runs in.
+ */
+function resolveProgram(command, env = process.env, platform = process.platform) {
+    if (absolute(command, platform))
+        return command;
+    if (command === "" || /[\\/]/.test(command) || (platform === "win32" && command.includes(":")))
+        return undefined;
+    const path = pathName(env, platform);
+    const name = platform === "win32" ? command.replace(/\.exe$/i, "") : command;
+    return programOnPath(name, path === undefined ? {} : { [path]: env[path] }, platform);
+}
+/**
+ * The one of `env`'s spellings of PATH a program started with it gets, and the one a program is looked up in: on
+ * Windows, where PATH's name has any case, the first in sort order, as Node hands it on.
+ */
+function pathName(env, platform) {
+    return Object.keys(env).filter(name => platform === "win32" ? name.toUpperCase() === "PATH" : name === "PATH").sort()[0];
+}
+/**
+ * The program a command's first word names, as a command run in `cwd` starts it: an absolute path as it is; a relative
+ * path such as `./gradlew` after `cwd`, as written, which the command's caller named, so the file system reads it as
+ * it would from `cwd`; and a bare name from PATH's absolute folders in `env` ({@link resolveProgram}), never from
+ * `cwd`. Undefined when those folders hold none, for a Windows
+ * path that names a drive but no folder on it (`C:tools\x.exe`), which Windows reads from that drive's own current
+ * folder rather than `cwd`, and when the path from `cwd` still names no drive.
+ */
+function commandProgram(command, cwd, env = process.env, platform = process.platform) {
+    if (absolute(command, platform) || !(platform === "win32" ? /[\\/:]/.test(command) : command.includes("/")))
+        return resolveProgram(command, env, platform);
+    if (platform === "win32" && /^[A-Za-z]:(?![\\/])/.test(command))
+        return undefined;
+    const path = platform === "win32" ? win32.resolve(cwd, command) : followed(cwd, command);
+    return absolute(path, platform) ? path : undefined;
+}
+/**
+ * `command` after `cwd`, joined as written, never normalized: the file system reads the whole path when the program
+ * starts, so a `..` after a link goes up from where the link led, as it would from `cwd`, and a trailing `/` still
+ * names a folder.
+ */
+function followed(cwd, command) {
+    return `${posix.isAbsolute(cwd) ? cwd : `${process.cwd()}/${cwd}`}/${command}`;
+}
+/** `path` as a program to start: a tool pdd-kit installed, or a file it placed. Refused unless it is absolute on `platform`. */
+function programAt(path, platform = process.platform) {
+    if (!absolute(path, platform))
+        throw new TypeError(`pdd-kit starts a program only by an absolute path, not ${JSON.stringify(path)}`);
+    return path;
+}
+/** The Node that runs pdd-kit. */
+const thisNode = programAt(process.execPath);
+/**
+ * Whether the variable `name` is state bash reads when it starts, whatever it was started to run: BASH_ENV, a file it
+ * runs first; SHELLOPTS and BASHOPTS, options it turns on; and an exported function (`BASH_FUNC_git%%`, or
+ * `BASH_FUNC_git()` from older bash), which runs in place of the program of that name. bash started as sh reads the
+ * functions too.
+ */
+const shellState = (name) => name === "BASH_ENV" || name === "SHELLOPTS" || name === "BASHOPTS" || /^BASH_FUNC_.+(%%|\(\))$/.test(name);
+/**
+ * The environment a program pdd-kit starts gets: PATH keeps only its absolute folders, in their order, as the shell
+ * lines pdd-kit writes do (absolutePathLines), so a program the started one looks up by its bare name can't come from
+ * the folder it runs in either; with none, PATH is left out and the system's own default applies. Of PATH's spellings
+ * on Windows, the one {@link pathName} picks is read and kept, the one a program is looked up in. A shell's startup state
+ * ({@link shellState}) is left out, so a shell it starts runs what it is given and nothing else. On Windows it also gets
+ * {@link childEnv}'s variable, which keeps cmd.exe's lookups out of the current folder.
+ */
+function programEnvironment(env = process.env, platform = process.platform) {
+    const spelled = (name) => platform === "win32" ? name.toUpperCase() : name;
+    const kept = Object.fromEntries(Object.entries(env).filter(([name]) => spelled(name) !== "PATH" && !shellState(spelled(name))));
+    const path = pathName(env, platform);
+    if (path === undefined)
+        return childEnv(kept, platform);
+    const folders = absolutePathFolders({ [path]: env[path] }, platform);
+    if (folders.length > 0) {
+        kept[path] = platform === "win32" ? folders.map(folder => folder.includes(";") ? `"${folder}"` : folder).join(";") : folders.join(":");
+    }
+    return childEnv(kept, platform);
+}
+/** Windows' command interpreter by an absolute path: ComSpec when it names one, else cmd.exe in SystemRoot's System32. */
+function commandInterpreter(env) {
+    const named = (wanted) => Object.entries(env).find(([name]) => name.toUpperCase() === wanted)?.[1];
+    const comSpec = named("COMSPEC");
+    if (comSpec !== undefined && qualified(comSpec))
+        return comSpec;
+    const root = named("SYSTEMROOT");
+    return win32.join(root !== undefined && qualified(root) ? root : "C:\\Windows", "System32", "cmd.exe");
+}
+/**
+ * How `program` starts with `args` on `platform`: as itself, except for a .cmd or .bat file on Windows, which only
+ * cmd.exe runs. cmd reads its own command line, so it gets one as is: `/d /v:off /s /c` and the whole command in quotes.
+ * A word of letters, digits and `_ . - + @ # $ ~ : / \` alone goes as it is, since the batch file sees a word's quotes
+ * too, as in `%1`; any other word, an empty one or one with a space, `,`, `;`, `=`, `(` or `)` among others, is in
+ * quotes of its own, where neither cmd nor the batch file's own arguments split it. A word cmd could read as more than
+ * a word is refused rather than escaped: one with a
+ * quote, `%`, `!`, `^`, `&`, `|`, `<`, `>` or a line break, or a trailing backslash, which a program reading its
+ * arguments the C runtime's way takes as escaping the closing quote. bash starts only with --norc and --noprofile as its
+ * first two arguments, where no option before them can take one as its value: Debian's and Ubuntu's bash runs ~/.bashrc
+ * first when it isn't interactive but its stdin is a socket, as Node's default stdio is, or SSH_CLIENT is set. On
+ * Windows a name is read as Windows reads it, without trailing dots and spaces.
+ */
+function invocation(program, args, env = process.env, platform = process.platform) {
+    if (!absolute(program, platform))
+        throw new TypeError(`pdd-kit starts a program only by an absolute path, not ${JSON.stringify(program)}`);
+    const name = platform === "win32" ? win32.basename(program).toLowerCase().replace(/[. ]+$/, "") : posix.basename(program);
+    if ((platform === "win32" ? name.replace(/\.(exe|com)$/, "") : name) === "bash" && !(args.slice(0, 2).includes("--norc") && args.slice(0, 2).includes("--noprofile"))) {
+        throw new TypeError("bash starts only with --norc and --noprofile as its first two arguments: without them a bash started with a socket for stdin, or in an SSH session, runs the person's ~/.bashrc first");
+    }
+    if (platform !== "win32" || !/\.(cmd|bat)$/.test(name))
+        return { file: program, args: [...args], verbatim: false };
+    const words = [program, ...args];
+    const unsafe = words.find(word => /["%!^&|<>\r\n]|\\$/.test(word));
+    if (unsafe !== undefined) {
+        throw new TypeError(`cmd.exe could read ${JSON.stringify(unsafe)} as more than one word, so ${win32.basename(program)} wasn't started: a word handed to a .cmd or .bat file has no quote, %, !, ^, &, |, <, >, line break or trailing backslash`);
+    }
+    const word = (text) => /^[\w.\-+@#$~:/\\]+$/.test(text) ? text : `"${text}"`;
+    return { file: commandInterpreter(env), args: ["/d", "/v:off", "/s", "/c", `"${words.map(word).join(" ")}"`], verbatim: true };
+}
+/**
+ * The options a start runs with: the caller's, with the environment {@link programEnvironment} gives, no shell, and
+ * Windows' quoting as {@link invocation} decided it. On Windows, the sh pdd-kit selects gets an `sh -c` script as
+ * {@link launchArgs} passes it. A shell, a different argv[0] or a caller's own quoting is refused, since each would
+ * change what was checked: a program reads its name from argv[0], as bash does to act as sh.
+ */
+function prepared(program, args, options) {
+    if (options.shell)
+        throw new TypeError("pdd-kit never starts a program through a shell: start the shell itself as the program");
+    if (options.argv0 !== undefined)
+        throw new TypeError("pdd-kit starts a program under its own name: argv0 isn't taken");
+    if (options.windowsVerbatimArguments !== undefined)
+        throw new TypeError("the door decides how Windows hands a program its arguments: windowsVerbatimArguments isn't taken");
+    const launch = launchArgs(program, args, programEnvironment(options.env ?? process.env, process.platform));
+    const started = invocation(program, launch.args, launch.env);
+    return { file: started.file, args: started.args, options: { ...options, env: launch.env, shell: false, windowsVerbatimArguments: started.verbatim } };
+}
+function spawnProgram(program, args, options = {}) {
+    const started = prepared(program, args, options);
+    return spawn(started.file, started.args, started.options);
+}
+function spawnProgramSync(program, args, options = {}) {
+    const started = prepared(program, args, options);
+    return spawnSync(started.file, started.args, started.options);
+}
+/** child_process.execFile of `program`, started as {@link spawnProgram} starts it, with its output as text. */
+function execProgram(program, args, options, callback) {
+    const started = prepared(program, args, options);
+    return execFile(started.file, started.args, { ...started.options, encoding: "utf8" }, callback);
+}
+function execProgramSync(program, args, options = {}) {
+    const started = prepared(program, args, options);
+    return execFileSync(started.file, started.args, started.options);
+}
+return { launchArgs, notOnPath, childEnv, searchPathOnly, resolveProgram, commandProgram, programAt, thisNode, programEnvironment, invocation, spawnProgram, spawnProgramSync, execProgram, execProgramSync };
 })();
 
 // leaves-folder.ts
@@ -1915,23 +2212,22 @@ const module_backends_lemmascript_trust = (() => {
  *
  * It imports only Node's own modules and pdd-kit modules that do, since the committed trust gate carries it.
  */
-const { nativeAxioms, parseLeanAudit, standardAxioms } = module_backends_lean_kit_audit_records;
+const { parseLeanAudit } = module_backends_lean_kit_audit_records;
+const { isAllowedAxiom, isNativeAxiom, passesGate } = module_backends_lean_kit_audit_rules;
 const { legacyRoot } = module_backends_layout;
 const { blockTop, matchTrusted, readSourceText, verdict } = module_backends_trust_kit_sites;
 const { pinnedLeanEnvironment } = module_backends_lean_kit_elan;
 const { readLeanCommands } = module_readers_lean_commands;
-const { childEnv, launchFile, notOnPath } = module_program_launch;
+const { commandProgram, notOnPath, resolveProgram, spawnProgram } = module_program_launch;
 const { realPathAsStored, shownPath } = module_workflows_lib_repository_paths;
-const { programOnPath } = module_backends_path_program;
 const { lscHome, lscPackage } = module_backends_lemmascript_lsc_package;
 const { lscPin } = module_backends_lemmascript_pins;
 /** Node's own process runner, as the committed trust gate has it. */
 const spawnRun = (argv, cwd, env) => new Promise(done => {
-    const childEnvironment = childEnv(env ?? process.env);
-    const file = launchFile(argv[0], childEnvironment);
+    const file = commandProgram(argv[0], cwd, env ?? process.env);
     if (file === undefined)
         return done({ code: null, stdout: "", stderr: notOnPath(argv[0]) });
-    const child = spawn(file, argv.slice(1), { cwd, env: childEnvironment, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawnProgram(file, argv.slice(1), { cwd, env: env ?? process.env, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", chunk => { stdout += String(chunk); });
@@ -2439,7 +2735,7 @@ async function lemmascriptTrust(options) {
     if (refutes.size) {
         const ts = needTypeScript("which files import a refuted SPOT");
         if (ts !== undefined) {
-            const git = programOnPath("git");
+            const git = resolveProgram("git");
             const listed = git === undefined ? { code: null, stdout: "", stderr: "no git in an absolute folder of PATH" } : await run([git, "ls-files", "-z", "--", "*.ts", "*.tsx", "*.mts", "*.cts", "*.js", "*.jsx", "*.mjs", "*.cjs"], root);
             if (listed.code !== 0)
                 fail(`PROBLEM    git ls-files failed, so which files import a refuted SPOT can't be read: ${listed.stderr.trim().slice(0, 200)}`);
@@ -2500,12 +2796,12 @@ async function lemmascriptTrust(options) {
             else
                 failed(`NO PROOF   ${name}  ${show(file)}  no theorem ${name}.spec states the generated ${name}.spec_triple: write prove_correct ${name} in its .proof.lean`);
         }
-        const names = new Set([...generated].map(entry => entry.split("\0")[1]));
-        const allowed = (axiom) => standardAxioms.includes(axiom) || names.has(axiom);
+        const externAxioms = [...new Set([...generated].map(entry => entry.split("\0")[1]))];
         for (const constant of parsed.constants) {
-            const why = escapes(constant, allowed, generated);
-            if (why.length)
-                failed(`LEAN       ${constant.module} ${constant.kind} ${constant.user_name}: ${why.join("; ")}`);
+            const externAxiom = generated.has(`${constant.module}\0${constant.name}`);
+            if (!passesGate(constant.axioms, externAxioms, constant.kind, externAxiom, constant.extern, constant.implemented_by !== null)) {
+                failed(`LEAN       ${constant.module} ${constant.kind} ${constant.user_name}: ${escapes(constant, externAxioms, externAxiom).join("; ")}`);
+            }
         }
         const refuted = refutes.get(file);
         if (refuted !== undefined)
@@ -2523,18 +2819,18 @@ async function lemmascriptTrust(options) {
     lines.push(verdict(problems));
     return { text: lines.join("\n"), ok: problems === 0 };
 }
-/** What makes one audited constant fail the gate, whatever comment the source has. */
-function escapes(constant, allowed, generated) {
+/** Why one audited constant fails the gate, whatever comment the source has: `externAxioms` are the axioms lsc wrote for externs, and `externAxiom` whether the constant is one. */
+function escapes(constant, externAxioms, externAxiom) {
     const why = [];
     if (constant.axioms.includes("sorryAx"))
         why.push("it depends on sorryAx, a proof left open");
-    const native = constant.axioms.filter(axiom => nativeAxioms.includes(axiom) || axiom.includes("native_decide"));
+    const native = constant.axioms.filter(isNativeAxiom);
     if (native.length)
         why.push(`native_decide trusts the compiler: ${native.join(", ")}`);
-    const other = constant.axioms.filter(axiom => axiom !== "sorryAx" && !native.includes(axiom) && !allowed(axiom));
+    const other = constant.axioms.filter(axiom => axiom !== "sorryAx" && !isNativeAxiom(axiom) && !isAllowedAxiom(axiom, externAxioms));
     if (other.length)
         why.push(`it depends on an axiom lsc didn't write for an extern: ${other.join(", ")}`);
-    if (constant.kind === "axiom" && !generated.has(`${constant.module}\0${constant.name}`))
+    if (constant.kind === "axiom" && !externAxiom)
         why.push("an axiom lsc didn't write for an extern");
     if (constant.extern)
         why.push("@[extern]: compiled code runs foreign code in its place");
@@ -2549,11 +2845,20 @@ const tail = (result) => shown((result.stderr || result.stdout).trim().split("\n
 const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /**
  * The messages about `path` in the output of `lake lean <path> -- --json`: one JSON object a line, beside lake's own log
- * lines, which are left out. `elsewhere` holds the errors Lean reports about any other file, each with its file's name,
- * which no account of `path` may pass over; other files' information and warnings are left out. `malformed` when a line
- * about `path` doesn't have the shape Lean gives a message, so what Lean said can't be read.
+ * lines, which are left out. Lake names the file by its real path, which differs from `path` when a link is on the way (as
+ * macOS's /var is to /private/var), so a message is about `path` when it names either. `elsewhere` holds the errors Lean
+ * reports about any other file, each with its file's name, which no account of `path` may pass over; other files'
+ * information and warnings are left out. `malformed` when a line about `path` doesn't have the shape Lean gives a
+ * message, so what Lean said can't be read.
  */
 function leanMessages(stdout, path) {
+    const names = new Set([path]);
+    try {
+        names.add(realPathAsStored(path));
+    }
+    catch {
+        // A file that is gone has no real path: only its own name names it.
+    }
     const messages = [];
     const elsewhere = [];
     let malformed = false;
@@ -2570,7 +2875,7 @@ function leanMessages(stdout, path) {
         const message = value;
         const shaped = typeof message?.severity === "string" && typeof message.pos?.line === "number" && typeof message.pos.column === "number" && typeof message.data === "string";
         const read = shaped ? { severity: message.severity, line: message.pos.line, column: message.pos.column, text: message.data } : undefined;
-        if (message?.fileName !== path) {
+        if (typeof message?.fileName !== "string" || !names.has(message.fileName)) {
             if (typeof message?.fileName === "string" && message.severity === "error")
                 elsewhere.push({ ...read ?? { severity: "error", line: 0, column: 0, text: "" }, file: message.fileName });
             continue;
@@ -4132,6 +4437,36 @@ function machOSymbols(listing, prefix) {
 return { symbolClass, objectFormat, probePrefix, posixSymbols, coffSymbols, machOSymbols };
 })();
 
+// backends/pulse-c/llvm.ts
+const module_backends_pulse_c_llvm = (() => {
+/** The LLVM major version the pinned PAL builds with: its build.rs asks `llvm-config-23` and `clang++-23` first. */
+const palLlvmMajor = 23;
+/** The folder, under PAL's git-ignored target/, of links that give PAL's build `clang`, `clang++` and `llvm-config` from that one LLVM. */
+const palLlvmLinks = `llvm-${palLlvmMajor}-bin`;
+/** Clang and the LLVM and libclang development packages PAL builds and links against, as apt names them. */
+const palLlvmPackages = `clang-${palLlvmMajor} llvm-${palLlvmMajor}-dev libclang-${palLlvmMajor}-dev libclang-cpp${palLlvmMajor}-dev`;
+/**
+ * A shell command that exits 0 when PAL's LLVM is here and works, as PAL's build uses it: clang++-23 compiles a C++
+ * program against Clang's headers and links it with libclang-cpp and LLVM's libraries, all where llvm-config-23 says
+ * they are, and it runs and names Clang 23. It asks no package database, which a sandbox may have none of: what it runs
+ * is all under /usr. PAL's install stops at it when it passes.
+ */
+const palLlvmReady = [
+    "( w=$(mktemp -d) && trap 'rm -rf \"$w\"' EXIT",
+    "printf '%s\\n' '#include <clang/Basic/Version.h>' '#include <cstdio>' 'int main() { std::puts(clang::getClangFullVersion().c_str()); }' > \"$w/p.cpp\"",
+    `l=$(llvm-config-${palLlvmMajor} --libdir) && clang++-${palLlvmMajor} $(llvm-config-${palLlvmMajor} --cxxflags) "$w/p.cpp" -o "$w/p" $(llvm-config-${palLlvmMajor} --ldflags) -lclang-cpp $(llvm-config-${palLlvmMajor} --libs) -Wl,-rpath,"$l"`,
+    `"$w/p" | grep -q "clang version ${palLlvmMajor}\\." )`,
+].join(" && ");
+/**
+ * LLVM's apt signing key, which pulse-c's install adds apt.llvm.org's archive of Clang 23 with when the distribution has
+ * none: the install refuses a key without this SHA-256 before anything runs as root, and apt then checks every package
+ * from that archive against it. The key is apt.llvm.org's since 2013, fingerprint 6084F3CF814B57C1CF12EFD515CF4D18AF4F7421.
+ * The install's shell line names both values, and a test holds it to these.
+ */
+const palLlvmAptKey = { url: "https://apt.llvm.org/llvm-snapshot.gpg.key", sha256: "8b2a587ffd672c4687e7581dad4b2f6c1bb2ad6b480cd9771ba2ff48e0b8c75d" };
+return { palLlvmMajor, palLlvmLinks, palLlvmPackages, palLlvmReady, palLlvmAptKey };
+})();
+
 // backends/pulse-c/build.ts
 const module_backends_pulse_c_build = (() => {
 /**
@@ -4144,18 +4479,18 @@ const module_backends_pulse_c_build = (() => {
  * modules, the nm reader and program-launch.ts (whose own import is path-program.ts), since the committed trust gate
  * carries it.
  */
-const { childEnv, launchFile, notOnPath } = module_program_launch;
+const { commandProgram, notOnPath, spawnProgram } = module_program_launch;
 const { coffSymbols, machOSymbols, objectFormat, posixSymbols, probePrefix } = module_readers_nm;
+const { palLlvmLinks, palLlvmMajor } = module_backends_pulse_c_llvm;
 /** The file PAL's command line is kept in, beside the modules PAL wrote: one argument a line, PAL's own path first, then every argument before `--outdir`. */
 const palArgvFile = "pal.argv";
 /** Runs `argv` in `cwd` with `env`, giving back its exit code and output. */
 function runCommand(argv, cwd, env = process.env) {
     return new Promise(done => {
-        const childEnvironment = childEnv(env);
-        const file = launchFile(argv[0], childEnvironment);
+        const file = commandProgram(argv[0], cwd, env);
         if (file === undefined)
             return done({ code: null, stdout: "", stderr: notOnPath(argv[0]) });
-        const child = spawn(file, argv.slice(1), { cwd, env: childEnvironment, stdio: ["ignore", "pipe", "pipe"] });
+        const child = spawnProgram(file, argv.slice(1), { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
         const stdout = [];
         const stderr = [];
         child.stdout.on("data", chunk => stdout.push(chunk));
@@ -4192,10 +4527,10 @@ function readPalCommand(text, cwd) {
     const absolute = resolve(cwd, pal);
     return { pal: absolute, home: dirname(dirname(dirname(absolute))), options, includes };
 }
-/** The clang PAL was built with: the link PAL's build makes beside it, else `clang-20`. */
+/** The clang PAL was built with: the link PAL's build makes beside it, else `clang-23`. */
 function palClang(command) {
-    const linked = join(dirname(dirname(command.pal)), "llvm-20-bin", "clang");
-    return existsSync(linked) ? linked : "clang-20";
+    const linked = join(dirname(dirname(command.pal)), palLlvmLinks, "clang");
+    return existsSync(linked) ? linked : `clang-${palLlvmMajor}`;
 }
 /** Splits a compile command the way a POSIX shell splits words, quotes and backslashes read. */
 function shellWords(command) {
@@ -5260,7 +5595,7 @@ const module_backends_pulse_c_trust = (() => {
  * It imports only Node's own modules and pdd-kit modules that do, since the committed trust gate carries it.
  */
 const { realPathAsStored, shownPath } = module_workflows_lib_repository_paths;
-const { programOnPath } = module_backends_path_program;
+const { resolveProgram, spawnProgramSync } = module_program_launch;
 const { escapeReport, readFStarMessages, scanFStarSource, tacticAdmit } = module_backends_fstar_kit_report;
 const { matchTrusted, readSourceText, verdict } = module_backends_trust_kit_sites;
 const { readDepfile } = module_readers_depfile;
@@ -5375,9 +5710,9 @@ const buildIncludes = (command) => command.options.flatMap((option, index) => op
  * git's listing fails or can't be read, or a folder the walk must read can't be, or holds a name that isn't UTF-8.
  */
 async function repositoryCFiles(root) {
-    const git = programOnPath("git");
+    const git = resolveProgram("git");
     // Read as the bytes git printed, so a name that isn't UTF-8 is refused rather than changed in the decoding.
-    const listed = git === undefined ? undefined : spawnSync(git, ["ls-files", "-z", "--", "*.c"], { cwd: root, env: { ...process.env, LC_ALL: "C" }, maxBuffer: 1 << 28 });
+    const listed = git === undefined ? undefined : spawnProgramSync(git, ["ls-files", "-z", "--", "*.c"], { cwd: root, env: { ...process.env, LC_ALL: "C" }, maxBuffer: 1 << 28 });
     if (listed?.status === 0) {
         const read = readNulList(listed.stdout);
         return read.unread.length ? `git ls-files -z lists them in a way pdd-kit can't read (${read.unread.slice(0, 3).join("; ")})` : read.records.map(file => resolve(root, file));
@@ -6528,7 +6863,7 @@ return { palcsPin, palcsFStar, palcsSdkPin, sdkGlobalJson, dotnetSdkFolder, palc
 
 // backends/pulse-csharp/dotnet.ts
 const module_backends_pulse_csharp_dotnet = (() => {
-const { childEnv, launchFile, notOnPath } = module_program_launch;
+const { commandProgram, notOnPath, spawnProgram } = module_program_launch;
 const { readDotnetSdks } = module_readers_dotnet_sdks;
 const { programOnPath } = module_backends_path_program;
 const { toolsHome } = module_backends_tools_home;
@@ -6546,11 +6881,10 @@ function dotnetEnv(program, env = process.env) {
     return dirname(program) === home ? { DOTNET_ROOT: home, DOTNET_CLI_TELEMETRY_OPTOUT: "1", DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1" } : {};
 }
 const run = (argv, cwd, env) => new Promise(done => {
-    const childEnvironment = childEnv(env);
-    const file = launchFile(argv[0], childEnvironment);
+    const file = commandProgram(argv[0], cwd, env);
     if (file === undefined)
         return done({ code: null, stdout: "", stderr: notOnPath(argv[0]) });
-    const child = spawn(file, argv.slice(1), { cwd, env: childEnvironment, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawnProgram(file, argv.slice(1), { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", chunk => { stdout += String(chunk); });
@@ -6673,7 +7007,7 @@ const { pathFrom, repositoryPath, shownPath } = module_workflows_lib_repository_
 const { escapeReport, scanFStarSource, tacticAdmit } = module_backends_fstar_kit_report;
 const { readFStarOutput } = module_readers_fstar;
 const { readSourceRanges } = module_readers_palcs_ranges;
-const { childEnv, launchFile, notOnPath } = module_program_launch;
+const { commandProgram, notOnPath, spawnProgram } = module_program_launch;
 const { TrustLedger } = module_trust_ledger;
 const { matchTrusted, readSourceText } = module_backends_trust_kit_sites;
 const { dotnetEnv, dotnetProgram, dotnetSdk, projectSdk } = module_backends_pulse_csharp_dotnet;
@@ -7080,11 +7414,11 @@ foreach (var (palTree, buildTree) in pairs)
 `;
 const escapeXml = (text) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("\"", "&quot;");
 const runIn = (argv, cwd, env = {}) => new Promise(done => {
-    const childEnvironment = childEnv({ ...process.env, ...env });
-    const file = launchFile(argv[0], childEnvironment);
+    const childEnvironment = { ...process.env, ...env };
+    const file = commandProgram(argv[0], cwd, childEnvironment);
     if (file === undefined)
         return done({ code: null, stdout: "", stderr: notOnPath(argv[0]) });
-    const child = spawn(file, argv.slice(1), { cwd, env: childEnvironment, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawnProgram(file, argv.slice(1), { cwd, env: childEnvironment, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", chunk => { stdout += String(chunk); });
@@ -7462,7 +7796,7 @@ const module_backends_trust_kit_main = (() => {
  * backend, prints how to call it, for that backend or for every one, and returns 0; anywhere else it is a mistake.
  */
 const { lemmascriptTrust } = module_backends_lemmascript_trust;
-const { programOnPath } = module_backends_path_program;
+const { resolveProgram, spawnProgramSync } = module_program_launch;
 const { palTrust } = module_backends_pulse_c_trust;
 const { csharpProjectFiles, palcsTrust } = module_backends_pulse_csharp_trust;
 /** How the gate is called for each backend it runs; each also takes --root <dir>, the repository, by default git's top level. */
@@ -7481,8 +7815,8 @@ const usageOf = (backend) => {
 const refused = (backend, why) => ({ text: `${why}\n${usageOf(backend)}`, exitCode: 2 });
 /** The repository the current folder is in: git's top level, asked of the git PATH's absolute folders name, else the current folder. */
 function repositoryRoot() {
-    const git = programOnPath("git");
-    const top = git === undefined ? undefined : spawnSync(git, ["rev-parse", "--show-toplevel"], { encoding: "utf8" });
+    const git = resolveProgram("git");
+    const top = git === undefined ? undefined : spawnProgramSync(git, ["rev-parse", "--show-toplevel"], { encoding: "utf8" });
     return top?.status === 0 && top.stdout.trim() ? top.stdout.trim() : process.cwd();
 }
 /** Runs the gate `args` name, `auditProgram` being PddKitAudit.lean unless `--audit` names another, and gives back what to print and the exit code. */
@@ -7790,6 +8124,7 @@ return trustGateModule;
 
 const verusGate = await (async () => {
 // platform-rules.ts
+const module_backends_verus_platform_rules = (() => {
 /**
  * The rules system.ts applies to name a machine's platform and to choose a pinned tool's build for it, apart from asking
  * the machine, which Node's report and the sh lines in system.ts do: the name a platform gets, the one of a pin's builds
@@ -7849,8 +8184,12 @@ function platformLabel(platform) {
         return platform + " with glibc";
     return platform;
 }
+return { platformName, buildFor, rowFor, platformLabel };
+})();
 
 // system.ts
+const module_backends_verus_system = (() => {
+const { buildFor, platformLabel, platformName, rowFor } = module_backends_verus_platform_rules;
 /**
  * The machine a tool's install runs on, as pdd-kit names it to choose the tool's build: Node's `<platform>-<arch>`
  * (`linux-x64`, `darwin-arm64`, `win32-x64`, ...), with `-musl` after it on a Linux whose C library is musl, such as
@@ -7924,8 +8263,11 @@ const buildHere = (platforms, here = hostPlatform()) => {
     const pick = buildFor([...platforms], here);
     return pick.found ? pick.build : undefined;
 };
+return { hostPlatform, systemLineOf, systemLine, systemPatterns, platformsText, buildGuardLine, patternsOf, buildHere };
+})();
 
 // unzip.ts
+const module_backends_verus_unzip = (() => {
 /**
  * The sh lines that find what unpacks a zip on this machine, for `unzipLine`: the system's own unzip where there is
  * one; else, under Git for Windows or MSYS2 (`MINGW*`, `MSYS*`), Windows' own tar.exe, a bsdtar that reads zips from
@@ -7949,8 +8291,11 @@ const findUnzipLines = [
  * bsdtar refuses an entry with one, and both take an absolute path as one inside `into`.
  */
 const unzipLine = (zip, into) => `if [ -n "$unzip_program" ]; then command -p unzip -oq ${zip} -d ${into}; elif [ -n "$unzip_tar" ]; then command -p mkdir -p ${into}; "$unzip_tar" -xf "$(command -p cygpath -w ${zip})" -C "$(command -p cygpath -w ${into})"; else case "$system" in MINGW* | MSYS*) echo "there is no unzip in the system's folders, so nothing was installed: on Windows, Git for Windows 2.56.1(2) and later ship no unzip, and Windows 10 1803 and later have their own tar.exe in System32, which unpacks a zip" ;; *) echo "there is no unzip in the system's folders, so nothing was installed: install unzip with the system's package manager" ;; esac >&2; exit 1; fi`;
+return { findUnzipLines, unzipLine };
+})();
 
 // rusttext.ts
+const module_backends_verus_rusttext = (() => {
 /**
  * Reading Rust source as rustc lexes it, enough for the checks that need to know where code, comments and strings are:
  * line and block comments (block comments nest), string, byte-string, C-string and raw-string literals (`r`, `br` and
@@ -8114,8 +8459,12 @@ function wordEndingAt(code, end) {
         start--;
     return code.slice(start + 1, end + 1);
 }
+return { maskRust, closingBracket, lineOf, verusBlocks, attributes, wordEndingAt };
+})();
 
 // derives.ts
+const module_backends_verus_derives = (() => {
+const { closingBracket, maskRust } = module_backends_verus_rusttext;
 /**
  * Which macro rustc ran for each derive, read from rustc's own record of its macro expansions: the hygiene data that
  * `-Zunpretty=expanded,hygiene -Zverbose-internals` prints after the expanded crate. For each expansion it records the
@@ -8403,8 +8752,12 @@ function unmarkedOffset(marks) {
         return offset < end ? undefined : offset - before[last] - marks[last].length;
     };
 }
+return { readSpan, readHygiene, derivingExpansion, deriveEntries, aroundLookup, aroundIndex, rustTokens, recordFreeTokens, unmarkedOffset };
+})();
 
 // ascii.ts
+const module_backends_verus_ascii = (() => {
+const { maskRust } = module_backends_verus_rusttext;
 /**
  * Verus's `--log vir` panics on an identifier that isn't ASCII, such as `fn 未验证`, and leaves a partial log. The vir tool
  * then reads a renamed copy of the crate instead: each non-ASCII identifier becomes an ASCII stand-in in the copy, and every
@@ -8460,8 +8813,11 @@ function fromStandIns(text, standIns) {
         out = out.replace(whole(standIn), name);
     return out;
 }
+return { asciiStandIns, toStandIns, fromStandIns };
+})();
 
 // vir.ts
+const module_backends_verus_vir = (() => {
 /**
  * Reader for the VIR log Verus writes with `--log vir`, `crate.vir` in the log directory: the crate Verus verifies, as
  * Verus itself elaborated it, after macro expansion and name resolution, merged with the crates it imports, pruned,
@@ -8910,8 +9266,12 @@ function ghostPaths(log) {
         ghost.delete(friendlyName(path));
     return ghost;
 }
+return { VirLogError, eachVirForm, parseVir, fieldsOf, atomText, parseSpan, readVirPath, rustName, lastRustSegment, parentPath, friendlyName, printNode, pathText, readVirLog, isVstdPath, readImplNames, ghostTraitPaths, ghostPaths };
+})();
 
 // trust.ts
+const module_backends_verus_trust = (() => {
+const { fieldsOf, friendlyName, isVstdPath, parentPath, printNode } = module_backends_verus_vir;
 /**
  * The `FunctionAttrs` flags that are proof strategy or Verus's modelling of the function, and never trust; and
  * `no_cheating_trusted`, which `#[verus::trusted]` sets to let `--no-cheating` accept the function's assumptions, each of
@@ -9076,8 +9436,11 @@ function compareTrust(items, expected, file) {
     lines.push(lines.length === 1 ? trustMatches(file) : `trust account: DIFFERS from ${file}`);
     return lines;
 }
+return { trustItems, describeTrustItems, trustMatches, compareTrust };
+})();
 
 // attribute-rules.ts
+const module_backends_verus_attribute_rules = (() => {
 /**
  * The rules the Verus trust account reads a Rust attribute by, from its text with comments and literals masked: the
  * attribute rustc reads, whether it names one of the six linking attributes or can't be read, and whether one the build
@@ -10178,8 +10541,17 @@ function spotCharacterClasses() {
 function spotRawAfterBracket() {
     return plainAttribute("x(r#cfg)");
 }
+return { isWordChar, isIdentStart, isSpaceChar, rawPrefixAt, keptAt, plainPrefix, plainAttribute, wordAt, linkingNameAt, firstLinkingName, pathFrom, readsAsPath, appliedFrom, isAppliedAttribute, linkingOf, cfgAttrHeadFrom, trailingEnd, leadingEnd, trimmed, buildOnlyOf, pathReadFrom, isDigit, preludeFrom, attributePath, cfgAttrHeadEnd, trailingEndOf, leadingEndOf, trimText, readBuildOnly, readPath, preludeEnd, attributePathOf, isBuiltinAttribute, depthAfter, hasTopLevelComma, segmentStartFrom, lastSegment, entryNamesFrom, buildOnlyNames, segmentStart, lastSegmentOf, entryNames, namesOf, buildOnlyRefusal, mentions, mentionsAll, takenOnTrust, spotRawIdentifierPlain, spotRawAfterWordKept, spotRawUsedApplied, spotUnsafeUsedApplied, spotCfgAttrUsedConditional, spotMacroVariableUnread, spotUnusedNone, spotBuildOnlyPayload, spotPreludePath, spotPathRefused, spotTwoAttributesRefused, spotBracketedCommaKept, spotDeriveNames, spotNamedTaken, spotUnnamedNotTaken, spotRefusedNotTaken, spotSplitNamesNotTaken, spotEveryBuiltin, spotEveryLinkingName, spotCharacterClasses, spotRawAfterBracket };
+})();
 
 // justify.ts
+const module_backends_verus_justify = (() => {
+const { existsSync, realpathSync } = node_fs;
+const { readFile } = node_fs_promises;
+const { basename, dirname, isAbsolute, join, relative, resolve, sep } = node_path;
+const { attributePathOf, buildOnlyRefusal, firstLinkingName, lastSegmentOf, linkingOf, mentions, namesOf, plainAttribute, readBuildOnly, takenOnTrust } = module_backends_verus_attribute_rules;
+const { attributes, closingBracket, lineOf, maskRust, verusBlocks, wordEndingAt } = module_backends_verus_rusttext;
+const { friendlyName } = module_backends_verus_vir;
 /**
  * Whether every assumption a crate's proofs rest on carries its reason where it is written: a `// TRUSTED: <why>` comment
  * in the comments and attributes directly above it, the way Rust's `// SAFETY:` comment sits above an `unsafe` block.
@@ -10842,8 +11214,14 @@ function justify(items, sources, crate, root, files, buildScripts = [], resolved
     }
     return { lines, missing, stray, elsewhere };
 }
+return { readSource, blockTop, itemLine, traitImpls, pastAttributes, buildOnlyAttributes, listedBuildOnlyAttributes, buildOnlyModules, listedBuildOnlyModules, linkingAttributes, unmatchedLinking, realPathAsStored, resolveFile, justify };
+})();
 
 // expand.ts
+const module_backends_verus_expand = (() => {
+const { readFile } = node_fs_promises;
+const { attributes, closingBracket, maskRust, wordEndingAt } = module_backends_verus_rusttext;
+const { rustName } = module_backends_verus_vir;
 /**
  * Whether the verifier compiles what the build compiles. The crate is expanded twice with rustc's own
  * `-Zunpretty=expanded`: once as a plain build (`cargo rustc`), and once by Verus itself (`cargo verus verify -- -Zunpretty=expanded`),
@@ -11682,8 +12060,11 @@ async function buildScriptProblem(path) {
     const match = lookingForVerus.exec(maskRust(text).code.replace(/\s+/g, " ") + text.replace(/\s+/g, " "));
     return match ? `BUILD SCRIPT ${path} mentions \`${match[0]}\`: a build script that can tell a verifier run from a build can hand the verifier other cfgs or code than what ships` : undefined;
 }
+return { expandedItems, ghostNames, firstPass, withoutGenerics, erasedPass, useTreePaths, expansionDifferences, macroDefinitions, itemHeads, functionCount, placesOf, implsIn, implTraitWritten, implSelfWritten, implTrait, buildScriptProblem };
+})();
 
-// readers/verus-run.ts
+// verus-run.ts
+const module_readers_verus_run = (() => {
 /** The records cargo's `--message-format=json` writes that say nothing a refutation reads. */
 const quietReasons = new Set(["compiler-artifact", "build-script-executed", "build-finished"]);
 const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -11784,8 +12165,27 @@ function readVerusRun(stdout) {
     }
     return { records: { diagnostics, documents }, unread };
 }
+return { readVerusRun };
+})();
 
 // account.ts
+const module_backends_verus_account = (() => {
+const { spawn } = node_child_process;
+const { createHash, randomBytes } = node_crypto;
+const { accessSync, constants, existsSync, lstatSync, readdirSync, readlinkSync, statSync } = node_fs;
+const { cp, mkdtemp, readdir, readFile, rm, stat, writeFile } = node_fs_promises;
+const { homedir, tmpdir } = node_os;
+const { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } = node_path;
+const { asciiStandIns, fromStandIns, toStandIns } = module_backends_verus_ascii;
+const { hostPlatform, patternsOf, platformsText, systemLine } = module_backends_verus_system;
+const { findUnzipLines, unzipLine } = module_backends_verus_unzip;
+const { aroundIndex, deriveEntries, derivingExpansion, readHygiene, recordFreeTokens, unmarkedOffset } = module_backends_verus_derives;
+const { buildScriptProblem, erasedPass, expandedItems, expansionDifferences, firstPass, functionCount, ghostNames, implSelfWritten, implsIn, implTrait, implTraitWritten, itemHeads, macroDefinitions, placesOf, withoutGenerics } = module_backends_verus_expand;
+const { justify, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttributes, readSource, realPathAsStored, resolveFile, traitImpls, unmatchedLinking } = module_backends_verus_justify;
+const { attributes, closingBracket, lineOf, maskRust, wordEndingAt } = module_backends_verus_rusttext;
+const { readVerusRun } = module_readers_verus_run;
+const { compareTrust, describeTrustItems, trustItems, trustMatches } = module_backends_verus_trust;
+const { eachVirForm, fieldsOf, friendlyName, ghostPaths, ghostTraitPaths, isVstdPath, lastRustSegment, parentPath, pathText, printNode, readImplNames, readVirLog, rustName, VirLogError } = module_backends_verus_vir;
 /**
  * Verus's trust account of a crate compared with the plan's list of trusted pieces, as `pdd-kit tool verus trust` prints
  * it and as `node .github/pdd-kit/trust-gate.mjs verus`, the trust gate a project commits, runs it in CI. Both run this code: the
@@ -14978,7 +15378,11 @@ async function checkTrust(args, release) {
     process.stdout.write(`${account.lines.join("\n")}\n`);
     return account.matches ? 0 : 1;
 }
-return { checkTrust };
+return { cargoPackages, accountTarget, accountTargetProblem, accountFolders, cutShort, logDrift, specModuleName, specModulePaths, itemMarkPlaces, langTraits, refutedItems, judgeRefute, refuteTargets, refuteRuns, refuteNameProblem, buildEnvironment, verusBundleName, verusPlatforms, verusInstallLines, verusToolsBundle, missingVerus, accountRunner, onPath, buildConfigProblems, configEntries, trustJustified, trustAccount, spawnCommand, verusGateCall, noFiles, filesWithExpect, verusGateOptions, nameVerusZ3, checkTrust };
+})();
+
+const verusGateModule = module_backends_verus_account;
+return verusGateModule;
 })();
 
 const served = ["lemmascript","verus"];

@@ -22,7 +22,6 @@
  *
  * It imports only Node's own modules and pdd-kit modules that do, since the committed trust gate carries it.
  */
-import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
@@ -30,14 +29,14 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 
-import { nativeAxioms, parseLeanAudit, standardAxioms, type AuditedConstant } from "../lean-kit/audit-records.ts";
+import { parseLeanAudit, type AuditedConstant } from "../lean-kit/audit-records.ts";
+import { isAllowedAxiom, isNativeAxiom, passesGate } from "../lean-kit/audit-rules.ts";
 import { legacyRoot } from "../layout.ts";
 import { blockTop, matchTrusted, readSourceText, verdict, type Site, type SourceText } from "../trust-kit/sites.ts";
 import { pinnedLeanEnvironment } from "../lean-kit/elan.ts";
 import { readLeanCommands, type ByteRange, type LeanCommand, type LeanHeader } from "../../readers/lean-commands.ts";
-import { childEnv, launchFile, notOnPath } from "../../program-launch.ts";
+import { commandProgram, notOnPath, resolveProgram, spawnProgram } from "../../program-launch.ts";
 import { realPathAsStored, shownPath } from "../../workflows/lib/repository-paths.ts";
-import { programOnPath } from "../path-program.ts";
 import { lscHome, lscPackage } from "./lsc-package.ts";
 import { lscPin } from "./pins.ts";
 
@@ -47,10 +46,9 @@ export type Run = (argv: readonly string[], cwd: string, env?: NodeJS.ProcessEnv
 
 /** Node's own process runner, as the committed trust gate has it. */
 export const spawnRun: Run = (argv, cwd, env) => new Promise(done => {
-  const childEnvironment = childEnv(env ?? process.env);
-  const file = launchFile(argv[0]!, childEnvironment);
+  const file = commandProgram(argv[0]!, cwd, env ?? process.env);
   if (file === undefined) return done({ code: null, stdout: "", stderr: notOnPath(argv[0]!) });
-  const child = spawn(file, argv.slice(1), { cwd, env: childEnvironment, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawnProgram(file, argv.slice(1), { cwd, env: env ?? process.env, stdio: ["ignore", "pipe", "pipe"] });
   let stdout = "";
   let stderr = "";
   child.stdout.on("data", chunk => { stdout += String(chunk); });
@@ -550,7 +548,7 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
   if (refutes.size) {
     const ts = needTypeScript("which files import a refuted SPOT");
     if (ts !== undefined) {
-      const git = programOnPath("git");
+      const git = resolveProgram("git");
       const listed = git === undefined ? { code: null, stdout: "", stderr: "no git in an absolute folder of PATH" } : await run([git, "ls-files", "-z", "--", "*.ts", "*.tsx", "*.mts", "*.cts", "*.js", "*.jsx", "*.mjs", "*.cjs"], root);
       if (listed.code !== 0) fail(`PROBLEM    git ls-files failed, so which files import a refuted SPOT can't be read: ${listed.stderr.trim().slice(0, 200)}`);
       for (const importer of listed.stdout.split("\0").filter(Boolean).map(path => resolve(root, path)).filter(path => !isTestFile(path) && !path.split(sep).includes("node_modules"))) {
@@ -597,11 +595,12 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
       if (theorem?.kind === "theorem" && triple?.kind === "def" && parsed.states.get(theorem.name) === triple.name) account.lines.push(`proved     ${name}  ${show(file)}  ${theorem.module} proves ${name}.spec, the generated ${name}.spec_triple`);
       else failed(`NO PROOF   ${name}  ${show(file)}  no theorem ${name}.spec states the generated ${name}.spec_triple: write prove_correct ${name} in its .proof.lean`);
     }
-    const names = new Set([...generated].map(entry => entry.split("\0")[1]!));
-    const allowed = (axiom: string) => standardAxioms.includes(axiom) || names.has(axiom);
+    const externAxioms = [...new Set([...generated].map(entry => entry.split("\0")[1]!))];
     for (const constant of parsed.constants) {
-      const why = escapes(constant, allowed, generated);
-      if (why.length) failed(`LEAN       ${constant.module} ${constant.kind} ${constant.user_name}: ${why.join("; ")}`);
+      const externAxiom = generated.has(`${constant.module}\0${constant.name}`);
+      if (!passesGate(constant.axioms, externAxioms, constant.kind, externAxiom, constant.extern, constant.implemented_by !== null)) {
+        failed(`LEAN       ${constant.module} ${constant.kind} ${constant.user_name}: ${escapes(constant, externAxioms, externAxiom).join("; ")}`);
+      }
     }
     const refuted = refutes.get(file);
     if (refuted !== undefined) for (const result of await refuteCheck({ file, source: sources.get(file)!, refutes: refuted, root, pkg, lean, lsc: lsc!, run, env, show, typescript })) if (result.ok) account.lines.push(result.line); else failed(result.line);
@@ -615,15 +614,15 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
   return { text: lines.join("\n"), ok: problems === 0 };
 }
 
-/** What makes one audited constant fail the gate, whatever comment the source has. */
-function escapes(constant: AuditedConstant, allowed: (axiom: string) => boolean, generated: ReadonlySet<string>): string[] {
+/** Why one audited constant fails the gate, whatever comment the source has: `externAxioms` are the axioms lsc wrote for externs, and `externAxiom` whether the constant is one. */
+function escapes(constant: AuditedConstant, externAxioms: string[], externAxiom: boolean): string[] {
   const why: string[] = [];
   if (constant.axioms.includes("sorryAx")) why.push("it depends on sorryAx, a proof left open");
-  const native = constant.axioms.filter(axiom => nativeAxioms.includes(axiom) || axiom.includes("native_decide"));
+  const native = constant.axioms.filter(isNativeAxiom);
   if (native.length) why.push(`native_decide trusts the compiler: ${native.join(", ")}`);
-  const other = constant.axioms.filter(axiom => axiom !== "sorryAx" && !native.includes(axiom) && !allowed(axiom));
+  const other = constant.axioms.filter(axiom => axiom !== "sorryAx" && !isNativeAxiom(axiom) && !isAllowedAxiom(axiom, externAxioms));
   if (other.length) why.push(`it depends on an axiom lsc didn't write for an extern: ${other.join(", ")}`);
-  if (constant.kind === "axiom" && !generated.has(`${constant.module}\0${constant.name}`)) why.push("an axiom lsc didn't write for an extern");
+  if (constant.kind === "axiom" && !externAxiom) why.push("an axiom lsc didn't write for an extern");
   if (constant.extern) why.push("@[extern]: compiled code runs foreign code in its place");
   if (constant.implemented_by !== null) why.push(`@[implemented_by ${constant.implemented_by}]`);
   return why;
@@ -644,11 +643,19 @@ type LeanMessage = { severity: string; line: number; column: number; text: strin
 
 /**
  * The messages about `path` in the output of `lake lean <path> -- --json`: one JSON object a line, beside lake's own log
- * lines, which are left out. `elsewhere` holds the errors Lean reports about any other file, each with its file's name,
- * which no account of `path` may pass over; other files' information and warnings are left out. `malformed` when a line
- * about `path` doesn't have the shape Lean gives a message, so what Lean said can't be read.
+ * lines, which are left out. Lake names the file by its real path, which differs from `path` when a link is on the way (as
+ * macOS's /var is to /private/var), so a message is about `path` when it names either. `elsewhere` holds the errors Lean
+ * reports about any other file, each with its file's name, which no account of `path` may pass over; other files'
+ * information and warnings are left out. `malformed` when a line about `path` doesn't have the shape Lean gives a
+ * message, so what Lean said can't be read.
  */
 function leanMessages(stdout: string, path: string): { messages: LeanMessage[]; elsewhere: (LeanMessage & { file: string })[]; malformed: boolean } {
+  const names = new Set([path]);
+  try {
+    names.add(realPathAsStored(path));
+  } catch {
+    // A file that is gone has no real path: only its own name names it.
+  }
   const messages: LeanMessage[] = [];
   const elsewhere: (LeanMessage & { file: string })[] = [];
   let malformed = false;
@@ -663,7 +670,7 @@ function leanMessages(stdout: string, path: string): { messages: LeanMessage[]; 
     const message = value as { fileName?: unknown; severity?: unknown; pos?: { line?: unknown; column?: unknown }; data?: unknown };
     const shaped = typeof message?.severity === "string" && typeof message.pos?.line === "number" && typeof message.pos.column === "number" && typeof message.data === "string";
     const read = shaped ? { severity: message.severity as string, line: message.pos!.line as number, column: message.pos!.column as number, text: message.data as string } : undefined;
-    if (message?.fileName !== path) {
+    if (typeof message?.fileName !== "string" || !names.has(message.fileName)) {
       if (typeof message?.fileName === "string" && message.severity === "error") elsewhere.push({ ...read ?? { severity: "error", line: 0, column: 0, text: "" }, file: message.fileName });
       continue;
     }
