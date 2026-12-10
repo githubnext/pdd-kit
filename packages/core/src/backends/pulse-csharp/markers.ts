@@ -22,13 +22,14 @@ export const trustMarkers: readonly string[] = [
  * fakes an attribute: a block comment, a verbatim string and a raw string run on over lines, a verbatim string ends
  * only at a quote not doubled, and a literal that is exactly `PAL`, a raw or interpolated one too, stays the
  * conditional's argument; a raw one over several lines by its value, its closing line's indentation taken off. An
- * interpolated string's holes are read as code, the literals in them too; one that runs past the line, holds a comment
- * or doesn't close fails, since the check can't follow it. A preprocessor line opens no literal or comment: a
- * conditional one (`#if`, `#elif`, `#else`, `#endif`, `#define`, `#undef`) reads as `#` and ends a run of attributes,
- * and any other (`#pragma`, `#region`) reads as a blank line. A conditional one inside a comment or a literal that runs
- * on over lines fails, since the check can't tell that from text in an inactive region. A line ending at a carriage
- * return before its newline is read without it, as C# reads CRLF. The attributes are the run of lines from one that
- * starts with `[` until the member, an attribute's own lines included however many it spans.
+ * interpolated string's holes are read as code, the literals in them too, and a format after a hole's own colon as
+ * text; one that runs past the line, holds a comment or doesn't close fails, since the check can't follow it. A
+ * preprocessor line opens no literal or comment: a conditional one (`#if`, `#elif`, `#else`, `#endif`, `#define`,
+ * `#undef`) reads as `#` and ends a run of attributes, and any other (`#pragma`, `#region`) reads as a blank line. A
+ * conditional one inside a comment or a literal that runs on over lines fails, since the check can't tell that from
+ * text in an inactive region. A line ending at a carriage return before its newline is read without it, as C# reads
+ * CRLF. The attributes are the run of lines from one that starts with `[` until the member, an attribute's own lines
+ * included however many it spans.
  */
 export const lemmaConditionalAwk = [
   "function count(text, pattern,   copy) { copy = text; return gsub(pattern, \"\", copy) }",
@@ -72,10 +73,18 @@ export const lemmaConditionalAwk = [
   "  }",
   "  return value",
   "}",
-  "function holeEnd(line, i, n, braces,   depth, c, r, e) {",
-  "  depth = 0",
+  "function holeEnd(line, i, n, braces,   depth, parens, c, r, e) {",
+  "  depth = 0; parens = 0",
   "  while (i <= n) {",
   "    c = substr(line, i, 1)",
+  "    if (c == \"(\" || c == \"[\") { parens++; i++; continue }",
+  "    if ((c == \")\" || c == \"]\") && parens > 0) { parens--; i++; continue }",
+  "    if (c == \":\" && depth == 0 && parens == 0 && substr(line, i + 1, 1) != \":\" && substr(line, i - 1, 1) != \":\") {",
+  "      while (i <= n && substr(line, i, 1) != \"}\") i++",
+  "      r = 0; while (substr(line, i + r, 1) == \"}\") r++",
+  "      if (i > n || r < braces) return -1",
+  "      return i + braces",
+  "    }",
   "    if (c == \"{\") { depth++; i++; continue }",
   "    if (c == \"}\") {",
   "      if (depth > 0) { depth--; i++; continue }",
