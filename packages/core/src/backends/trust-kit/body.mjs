@@ -7347,11 +7347,12 @@ const dotnetInstall = {
 /**
  * opam's own release binary for each platform pal-csharp's Z3 has a build for (see palcsFStar), by its SHA-256: what
  * pdd-kit downloads, checks and runs where a machine has no opam. Each file's SHA-512 is the one opam's own install
- * script lists for it (shell/install.sh at 670a1898880ff856291536db9c108f4aaa3bc34b).
+ * script lists for it (shell/install.sh at 670a1898880ff856291536db9c108f4aaa3bc34b). `commit` is the commit its tag names.
  */
 const opamPin = {
     tool: "opam",
     version: "2.3.0",
+    commit: "e13109411952d4f723a165c2a24b8c03c4945041",
     source: "https://github.com/ocaml/opam/releases/tag/2.3.0",
     binaries: {
         "linux-x64": { url: "https://github.com/ocaml/opam/releases/download/2.3.0/opam-2.3.0-x86_64-linux", sha256: "324e78e3f33efeba279aacf9f9610cfec7b2df7d7e0e1640f75f09de85f96cc9" },
@@ -7367,13 +7368,15 @@ const opamBinary = (platform) => opamPin.binaries[platform];
  * before anything is downloaded, and so does a folder named ~/.local/bin/opam. They download it with the system's own
  * curl (`command -p`), reading no curl configuration file (`--disable`, which curl takes only as its first argument),
  * over https, into a new file beside where it goes; check its SHA-256 with the system's own tools; and only when it is
- * the one `opamPin` lists, rename it to ~/.local/bin/opam, which replaces a file of that name whole.
+ * the one `opamPin` lists, rename it to ~/.local/bin/opam with the system's own perl. Its rename is rename(2)'s, which
+ * replaces a file of that name whole and fails on a folder there, as `mv` doesn't: `mv` moves a file into a folder.
  */
 const opamLines = [
     "if ! command -v opam >/dev/null 2>&1; then",
     systemLine,
     sh `case "$system" in (Linux-x86_64) url=${opamBinary("linux-x64").url} pinned=${opamBinary("linux-x64").sha256} ;; (Linux-aarch64 | Linux-arm64) url=${opamBinary("linux-arm64").url} pinned=${opamBinary("linux-arm64").sha256} ;; (Darwin-x86_64) url=${opamBinary("darwin-x64").url} pinned=${opamBinary("darwin-x64").sha256} ;; (Darwin-arm64) url=${opamBinary("darwin-arm64").url} pinned=${opamBinary("darwin-arm64").sha256} ;; (*) printf '%s (%s)%s\\n' ${`opam ${opamPin.version} has no build for this machine`} "$system" ${`, so nothing was installed: pdd-kit installs it on ${platformsText(Object.keys(opamPin.binaries))}. Install opam yourself, then run this again`} >&2; exit 1 ;; esac`.text,
     `curl="$(command -p -v curl)" || { echo "there is no curl in the system's folders, so opam was not installed" >&2; exit 1; }`,
+    `perl="$(command -p -v perl)" || { echo "there is no perl in the system's folders, which installs opam by its exact name, so opam was not installed" >&2; exit 1; }`,
     'bin="$HOME/.local/bin"',
     `[ ! -d "$bin/opam" ] || { printf '%s is a folder, so opam was not installed there\\n' "$bin/opam" >&2; exit 1; }`,
     'command -p mkdir -p "$bin"',
@@ -7383,7 +7386,7 @@ const opamLines = [
     'sum="$(command -p sha256sum "$new" 2>/dev/null || command -p shasum -a 256 "$new")"',
     `[ "\${sum%% *}" = "$pinned" ] || { printf '%s has SHA-256 %s, not the %s pdd-kit pins, so it was not installed\\n' "$url" "\${sum%% *}" "$pinned" >&2; exit 1; }`,
     'command -p chmod +x "$new"',
-    'command -p mv -f "$new" "$bin/opam"',
+    `"$perl" -e 'rename $ARGV[0], $ARGV[1] or die "$ARGV[1]: $!, so opam was not installed there\\n"' "$new" "$bin/opam" || exit 1`,
     'export PATH="$bin:$PATH"',
     "fi",
 ];

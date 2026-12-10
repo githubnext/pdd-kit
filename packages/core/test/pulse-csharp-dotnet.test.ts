@@ -448,7 +448,8 @@ test("a tools folder whose --list-sdks holds a line that isn't an SDK runs palcs
  * A PATH folder for ocamlInstall's opam lines with no opam on it: the system's own programs they run, and a stand-in curl
  * that records what it was asked for in `<root>/log` and serves `<root>/served` as any address, a stand-in opam that
  * records its own calls there too. `run` runs ocamlInstall's script as the machine `system` names, in a home of its own
- * that `prepare` can lay out first, with the stand-in curl as the system's own.
+ * that `prepare` can lay out first, with the stand-in curl as the system's own. Where that home holds `.race`, the stand-in
+ * curl makes a folder named ~/.local/bin/opam while it downloads, as something else could after the lines looked.
  */
 async function opamStandIns(t: { after(fn: () => Promise<void>): void }) {
   const root = temporary("pdd-kit-opam-");
@@ -462,7 +463,7 @@ async function opamStandIns(t: { after(fn: () => Promise<void>): void }) {
   const log = join(root, "log");
   const served = join(root, "served");
   await writeFile(served, `#!/bin/sh\necho "opam $*" >> "${log}"\n`);
-  await writeFile(join(bin, "curl"), `#!/bin/sh\necho "curl $*" >> "${log}"\nwhile [ "$#" -gt 1 ]; do [ "$1" = -o ] && exec cp "${served}" "$2"; shift; done\nexit 7\n`);
+  await writeFile(join(bin, "curl"), `#!/bin/sh\necho "curl $*" >> "${log}"\n[ ! -e "$HOME/.race" ] || mkdir "$HOME/.local/bin/opam"\nwhile [ "$#" -gt 1 ]; do [ "$1" = -o ] && exec cp "${served}" "$2"; shift; done\nexit 7\n`);
   await chmod(join(bin, "curl"), 0o755);
   let homes = 0;
   const run = async (system: string, script = ocamlInstall.argv[2]!, prepare = async (_home: string) => {}) => {
@@ -495,6 +496,11 @@ test("ocamlInstall downloads opam's own build for the machine it runs on, and in
   assert.match(folder.stderr, /\/\.local\/bin\/opam is a folder, so opam was not installed there/);
   assert.equal(folder.log, "", "a folder where opam goes stops it before anything is downloaded");
   assert.deepEqual(await readdir(join(folder.home, ".local", "bin", "opam")), [], "and nothing goes inside it");
+  const race = await run("Linux-x86_64", ocamlInstall.argv[2]!.replaceAll(/pinned='[0-9a-f]{64}'/g, `pinned='${servedSha256}'`), home => mkdir(home, { recursive: true }).then(() => writeFile(join(home, ".race"), "")));
+  assert.equal(race.status, 1, "a folder named opam that appears during the download stops the install");
+  assert.match(race.stderr, /\/\.local\/bin\/opam: Is a directory, so opam was not installed there/);
+  assert.deepEqual(await readdir(join(race.home, ".local", "bin", "opam")), [], "nothing goes inside it");
+  assert.deepEqual(await readdir(join(race.home, ".local", "bin")), ["opam"], "and the download is gone");
 });
 
 test("ocamlInstall stops before downloading anything on a machine opam has no build for, naming the machines it has one for", { skip: skipOnWindows }, async t => {
