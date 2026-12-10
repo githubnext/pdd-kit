@@ -23,6 +23,7 @@ import {
   spotNumberThenCharLiteral,
   spotOpenThenSlashStaysOpen,
   spotPrimeGoesOnName,
+  spotQualifiedNameThenString,
   spotRawStringBackslash,
   spotRawStringHashes,
   spotScopedInstance,
@@ -158,6 +159,13 @@ export function refuteClosingQuoteKept(): string {
   return spotEscapeLiteralThenName();
 }
 
+// pdd_refute: qualified_r_opens_raw_string
+//@ skip
+//@ ensures \result === "Foo.r\" \"\"      "
+export function refuteQualifiedROpensRawString(): string {
+  return spotQualifiedNameThenString();
+}
+
 test("spotLineCommentBlanked", () => assert.equal(spotLineCommentBlanked(), "x         \ny"));
 test("spotNestedBlockBlanked", () => assert.equal(spotNestedBlockBlanked(), " ".repeat(21) + "x"));
 test("spotStringBlanked", () => assert.equal(spotStringBlanked(), "s := \"     \""));
@@ -194,3 +202,4 @@ test("spotEscapeLiteralThenName", () => assert.equal(spotEscapeLiteralThenName()
 test("spotNumberThenCharLiteral", () => assert.equal(spotNumberThenCharLiteral(), "1    sorry"));
 test("spotGuillemetNameHoldsQuote", () => assert.equal(spotGuillemetNameHoldsQuote(), "«a\"b» sorry"));
 test("spotHexEscapeLiteral", () => assert.equal(spotHexEscapeLiteral(), "      sorry"));
+test("spotQualifiedNameThenString", () => assert.equal(spotQualifiedNameThenString(), "Foo.r\"  \" sorry"));

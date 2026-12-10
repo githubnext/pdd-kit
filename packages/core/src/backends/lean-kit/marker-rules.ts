@@ -34,7 +34,7 @@ function isDigit(c: string): boolean {
   return c !== "" && "0123456789".indexOf(c) >= 0;
 }
 
-/** Whether `c` is one hexadecimal digit or `_`, what a number in base 16, 8 or 2 is made of after its `0x`, `0o` or `0b`. */
+/** Whether `c` is one hexadecimal digit or `_`, what a number in base 16 is made of after its `0x`. */
 //@ pure
 function isBaseDigit(c: string): boolean {
   return c !== "" && "0123456789abcdefABCDEF_".indexOf(c) >= 0;
@@ -69,13 +69,16 @@ function isNameRest(u: string): boolean {
 
 /**
  * The word after `c`, whose next character is `next`, when `word` is a number's and `c` goes on with it, or -1 when the
- * number ends before `c`. Word 7 is a `0` before its base letter, 6 the digits after `0x`, `0o` or `0b`, 2 the digits of
- * a decimal, 3 the digits after its `.`, 4 its `e`, and 5 the exponent's sign and digits.
+ * number ends before `c`. Word 7 is a `0` before its base letter; 6, 8 and 9 the digits after `0x`, `0o` and `0b`; 2
+ * the digits of a decimal, 3 the digits after its `.`, 4 its `e`, and 5 the exponent's sign and digits. It is looser
+ * than Lean only in where `_` may stand among the digits, which Lean refuses, so a file it reads otherwise doesn't build.
  */
 //@ pure
 function numberWord(word: number, c: string, next: string): number {
-  if (word === 7) return 6;
+  if (word === 7) return c === "x" || c === "X" ? 6 : c === "o" || c === "O" ? 8 : 9;
   if (word === 6) return isBaseDigit(c) ? 6 : 0 - 1;
+  if (word === 8) return c !== "" && "01234567_".indexOf(c) >= 0 ? 8 : 0 - 1;
+  if (word === 9) return c === "0" || c === "1" || c === "_" ? 9 : 0 - 1;
   if (word === 5) return isDigit(c) || c === "_" ? 5 : 0 - 1;
   if (word === 4) return isDigit(c) || c === "+" || c === "-" ? 5 : 0 - 1;
   if ((word === 2 || word === 3) && (c === "e" || c === "E") && (isDigit(next) || next === "+" || next === "-")) return 4;
@@ -88,7 +91,8 @@ function numberWord(word: number, c: string, next: string): number {
 /**
  * The state after the code character `c`, whose next character is `next` ("" at the end), from `state`, in mode 0 and
  * outside comments. A word of 0 is the start of a token, 1 a name, and 2 to 7 a number; `seen` of 1 says `c` is the
- * second half of a character outside the BMP whose first half was read already.
+ * second half of a character outside the BMP whose first half was read already. A dot before a letter or `«` goes on
+ * the name before it, as in `Foo.r`, whose `r` starts no raw string.
  */
 //@ pure
 function codeStep(state: LexState, c: string, next: string): LexState {
@@ -99,6 +103,7 @@ function codeStep(state: LexState, c: string, next: string): LexState {
   if (c === "\"") return { depth: state.depth, mode: 2, word: 0, count: 0, seen: 0 };
   if (c === "\u00ab") return { depth: state.depth, mode: 5, word: 0, count: 0, seen: 0 };
   if (c === "'" && state.word === 1) return state;
+  if (c === "." && state.word === 1 && (isNameStart(next) || isHalf(next) || next === "\u00ab")) return { depth: state.depth, mode: 0, word: 1, count: 0, seen: 0 };
   if (c === "'" && next !== "'") return { depth: state.depth, mode: 6, word: 0, count: 0, seen: 0 };
   const number = state.word >= 2 ? numberWord(state.word, c, next) : 0 - 1;
   if (number >= 0) return { depth: state.depth, mode: 0, word: number, count: 0, seen: 0 };
@@ -572,6 +577,12 @@ export function spotGuillemetNameHoldsQuote(): string {
 //@ ensures \result === "      sorry"
 export function spotHexEscapeLiteral(): string {
   return blankLean("'\\x41'sorry");
+}
+
+// pdd_spot: an r after a name and a dot goes on the name, so the quote after it opens an ordinary string, escapes and all.
+//@ ensures \result === "Foo.r\"  \" sorry"
+export function spotQualifiedNameThenString(): string {
+  return blankLean("Foo.r\"\\\"\" sorry");
 }
 
 // pdd_spot: a watched word at the start of a line is reported.

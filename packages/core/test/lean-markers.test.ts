@@ -76,9 +76,10 @@ test("a long comment is read in one pass: the sorry after 100,000 characters of 
   assert.deepEqual(reported(source), ["2 sorry " + source.split("\n")[1]!.trim().slice(0, 160)]);
 });
 
-test("a character literal holding a quote and a raw string ending in a backslash open no string, so the sorry on the next line is reported", () => {
+test("a character literal holding a quote, a raw string ending in a backslash and a name before a string hide no code, so the sorry on the next line is reported", () => {
   assert.deepEqual(reported("def c := '\"'\ntheorem t : False := sorry\ndef s := \"x\"\n"), ["2 sorry theorem t : False := sorry"]);
   assert.deepEqual(reported("def s := r\"\\\"\ntheorem t : False := sorry\ndef u := \"x\"\n"), ["2 sorry theorem t : False := sorry"]);
   assert.deepEqual(reported("def c := f '\\n'sorry\n"), ["1 sorry def c := f '\\n'sorry"]);
   assert.deepEqual(reported("def «a\"b» := 1\ntheorem t : False := sorry\ndef s := \"x\"\n"), ["2 sorry theorem t : False := sorry"]);
+  assert.deepEqual(reported("def s := Foo.r\"\\\"\"\ntheorem t : False := sorry\n"), ["2 sorry theorem t : False := sorry"]);
 });
