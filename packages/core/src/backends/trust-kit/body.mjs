@@ -3521,16 +3521,26 @@ async function lemmascriptTrust(options) {
         }
         return typescript;
     };
-    /** One TypeScript program over the checked files and their tsconfig.json's, per tsconfig.json, as lsc loads a project. */
-    const programs = new Map();
+    /**
+     * The TypeScript program lsc reads `file` in, as its SourceProjects loads one: the project of the nearest tsconfig.json,
+     * shared by the files it holds; a project of its own for a file that config doesn't hold (its files and that file); and
+     * for a file with no tsconfig.json, a project of its own with lsc's default options. Only the shared projects are kept
+     * for other files, so no file's globals or augmentations reach another's.
+     */
+    const configured = new Map();
     const programFor = (ts, file) => {
-        const config = ts.findConfigFile(dirname(file), path => ts.sys.fileExists(path)) ?? "";
-        let program = programs.get(config);
+        const config = ts.findConfigFile(dirname(file), path => ts.sys.fileExists(path));
+        if (config === undefined)
+            return ts.createProgram({ rootNames: [file], options: { strict: true, target: ts.ScriptTarget.ESNext, lib: ["lib.esnext.d.ts"] } });
+        const read = ts.readConfigFile(config, path => ts.sys.readFile(path)).config;
+        const parsed = ts.parseJsonConfigFileContent(read, ts.sys, dirname(config));
+        const names = parsed.fileNames ?? [];
+        if (!names.some(name => resolve(name) === resolve(file)))
+            return ts.createProgram({ rootNames: [...names, file], options: parsed.options });
+        let program = configured.get(config);
         if (program === undefined) {
-            const read = config ? ts.readConfigFile(config, path => ts.sys.readFile(path)).config : undefined;
-            const parsed = read === undefined ? { options: {}, fileNames: [] } : ts.parseJsonConfigFileContent(read, ts.sys, dirname(config));
-            program = ts.createProgram({ rootNames: [...new Set([...parsed.fileNames ?? [], ...files])], options: { ...parsed.options, allowJs: true, noEmit: true } });
-            programs.set(config, program);
+            program = ts.createProgram({ rootNames: names, options: parsed.options });
+            configured.set(config, program);
         }
         return program;
     };
