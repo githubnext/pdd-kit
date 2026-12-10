@@ -24,6 +24,10 @@ import {
   spotVstdSet,
   spotWorkspaceLintsNoted,
   spotWorkspaceTrue,
+  spotFirstOfTwoHeaders,
+  spotLineAtEndNotRead,
+  spotRefuteMentionedKept,
+  spotWorkspaceLintsFirst,
 } from "./scaffold-rules.ts";
 
 // The spot functions sit in scaffold-rules.ts, beside the pure functions their contracts name. Each runs here, and each
@@ -51,6 +55,10 @@ test("spotVstdNotSet", () => assert.deepEqual(spotVstdNotSet(), false));
 test("spotVstdSet", () => assert.deepEqual(spotVstdSet(), true));
 test("spotWorkspaceLintsNoted", () => assert.deepEqual(spotWorkspaceLintsNoted(), true));
 test("spotWorkspaceTrue", () => assert.deepEqual(spotWorkspaceTrue(), true));
+test("spotFirstOfTwoHeaders", () => assert.deepEqual(spotFirstOfTwoHeaders(), 0));
+test("spotLineAtEndNotRead", () => assert.deepEqual(spotLineAtEndNotRead(), false));
+test("spotRefuteMentionedKept", () => assert.deepEqual(spotRefuteMentionedKept(), true));
+test("spotWorkspaceLintsFirst", () => assert.deepEqual(spotWorkspaceLintsFirst(), true));
 
 // pdd_refute: indented_header_not_found
 //@ skip
@@ -120,4 +128,31 @@ export function refuteDeclarationBeforeAttribute(): string {
 //@ ensures \result === "//! Shop.\n\n\n#[cfg(verus_only)]\nmod verus_specs;\n\npub mod handlers;\n"
 export function refuteBlankLineDoubled(): string {
   return spotBlankLineKept();
+}
+// pdd_refute: second_header_taken
+//@ skip
+//@ ensures \result === 2
+export function refuteSecondHeaderTaken(): number {
+  return spotFirstOfTwoHeaders();
+}
+
+// pdd_refute: line_at_end_read
+//@ skip
+//@ ensures \result === true
+export function refuteLineAtEndRead(): boolean {
+  return spotLineAtEndNotRead();
+}
+
+// pdd_refute: mentioned_refute_noted
+//@ skip
+//@ ensures \result === false
+export function refuteMentionedRefuteNoted(): boolean {
+  return spotRefuteMentionedKept();
+}
+
+// pdd_refute: rust_lints_noted_over_workspace
+//@ skip
+//@ ensures \result === false
+export function refuteRustLintsNotedOverWorkspace(): boolean {
+  return spotWorkspaceLintsFirst();
 }

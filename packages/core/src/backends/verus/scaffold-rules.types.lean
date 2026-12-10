@@ -47,26 +47,26 @@ termination_by j
 
 def trimmedOf (line : String) : String :=
   let start := spaceEnd line 0
-  let end := spaceStart line line.length
-  if start < «end» then
-    JSString.slice line start «end»
+  let stop := spaceStart line line.length
+  if start < stop then
+    JSString.slice line start stop
   else
     ""
 
 def setsKey (line : String) (key : String) (marks : String) : Bool :=
-  let at := spaceEnd line 0
-  if JSString.slice line «at» («at» + key.length) ≠ key then
+  let first := spaceEnd line 0
+  if JSString.slice line first (first + key.length) ≠ key then
     false
   else
-    let after := spaceEnd line («at» + key.length)
+    let after := spaceEnd line (first + key.length)
     after < line.length ∧ JSString.indexOf marks (JSString.slice line after (after + 1)) ≥ 0
 
 def setsTrue (line : String) (key : String) (wholeLine : Bool) : Bool :=
-  let at := spaceEnd line 0
-  if JSString.slice line «at» («at» + key.length) ≠ key then
+  let first := spaceEnd line 0
+  if JSString.slice line first (first + key.length) ≠ key then
     false
   else
-    let equals := spaceEnd line («at» + key.length)
+    let equals := spaceEnd line (first + key.length)
     if JSString.slice line equals (equals + 1) ≠ "=" then
       false
     else
@@ -89,8 +89,8 @@ def lineHas (line : String) (test : LineTest) (key : String) (marks : String) : 
         JSString.indexOf line key ≥ 0
 
 def opensTable (line : String) : Bool :=
-  let at := spaceEnd line 0
-  JSString.slice line «at» («at» + 1) = "["
+  let first := spaceEnd line 0
+  JSString.slice line first (first + 1) = "["
 
 def headerFrom (lines : Array String) (header : String) (i : Nat) : Int :=
   if i ≥ lines.size then
@@ -132,9 +132,11 @@ def withDeclaration (text : String) (header : Nat) (declaration : String) : Stri
     declaration ++ "\n" ++ text
   else
     let lineEnd := JSString.indexOf (JSString.slice text header (text.length : Int)) "\n"
-    let cut := if lineEnd < 0 then text.length else header + lineEnd + 1
-    let rest := JSString.slice text cut (text.length : Int)
-    JSString.slice text 0 cut ++ "\n" ++ declaration ++ (if JSString.slice rest 0 1 = "\n" then "" else "\n") ++ rest
+    if lineEnd < 0 then
+      text ++ "\n" ++ declaration ++ "\n"
+    else
+      let cut := header + lineEnd + 1
+      JSString.slice text 0 cut ++ "\n" ++ declaration ++ (if JSString.slice text cut (cut + 1) = "\n" then "" else "\n") ++ JSString.slice text cut (text.length : Int)
 
 def spotFreshManifest  : Bool :=
   let plan := manifestPlan false false false false false false false
@@ -155,6 +157,14 @@ def spotWorkspaceLintsNoted  : Bool :=
 def spotUnexpectedCfgsNoted  : Bool :=
   let plan := manifestPlan true true true false true false true
   ¬(plan.addLint) ∧ plan.noteUnexpectedCfgs
+
+def spotRefuteMentionedKept  : Bool :=
+  let plan := manifestPlan true true true false true true true
+  ¬(plan.addLint) ∧ ¬(plan.noteUnexpectedCfgs)
+
+def spotWorkspaceLintsFirst  : Bool :=
+  let plan := manifestPlan true true true true true false true
+  plan.noteWorkspaceLints ∧ ¬(plan.noteUnexpectedCfgs) ∧ ¬(plan.addLint)
 
 def spotRustLintsWithoutCfgs  : Bool :=
   let plan := manifestPlan true true true false true false false

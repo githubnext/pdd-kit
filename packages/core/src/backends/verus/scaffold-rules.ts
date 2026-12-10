@@ -8,9 +8,15 @@
  * the 25 characters JavaScript's `\s` and `trim` count. The pure functions below are the specification, and run only in
  * this file's proofs; the functions scaffold runs are loops.
  *
- * The proof counts Unicode characters where Node counts UTF-16 code units, so an index means something else in each and
- * only the answers carry over. A line with an unpaired surrogate has no value in the proof, and is checked in Node only,
- * by `test/scaffold-rules-domain.test.ts`.
+ * The rules decide from what they are given: reading and writing the files is scaffold's, and isn't proved. A manifest
+ * splits only at `\n`, as TOML's lines do (a CRLF line ends in white space); U+2028 and U+2029 are characters of a
+ * line, where the regular expressions scaffold read with before began a new line at them.
+ *
+ * The proof counts Unicode characters where Node counts UTF-16 code units. The answers carry over when every key, mark
+ * and header the callers pass is ASCII, as they are, and `withDeclaration`'s `header` stands at the same place in the
+ * text for both: the caller finds it in UTF-16 code units, so on a crate root with an astral character before it the
+ * number differs from the proof's, and Node's answer is checked by `test/scaffold-rules-domain.test.ts`. A line with an
+ * unpaired surrogate has no value in the proof, and is checked in Node only, by the same test.
  */
 
 /** Which test a line passes: it sets the key, sets it to true, sets it to true and nothing after, or holds the key. */
@@ -86,16 +92,16 @@ export function spaceStart(text: string, j: number): number {
 //@ pure
 export function trimmedOf(line: string): string {
   const start = spaceEnd(line, 0);
-  const end = spaceStart(line, line.length);
-  return start < end ? line.slice(start, end) : "";
+  const stop = spaceStart(line, line.length);
+  return start < stop ? line.slice(start, stop) : "";
 }
 
 /** Whether, after its leading white space, `line` starts with `key`, then white space, then one of `marks`. */
 //@ pure
 export function setsKey(line: string, key: string, marks: string): boolean {
-  const at = spaceEnd(line, 0);
-  if (line.slice(at, at + key.length) !== key) return false;
-  const after = spaceEnd(line, at + key.length);
+  const first = spaceEnd(line, 0);
+  if (line.slice(first, first + key.length) !== key) return false;
+  const after = spaceEnd(line, first + key.length);
   return after < line.length && marks.indexOf(line.slice(after, after + 1)) >= 0;
 }
 
@@ -105,9 +111,9 @@ export function setsKey(line: string, key: string, marks: string): boolean {
  */
 //@ pure
 export function setsTrue(line: string, key: string, wholeLine: boolean): boolean {
-  const at = spaceEnd(line, 0);
-  if (line.slice(at, at + key.length) !== key) return false;
-  const equals = spaceEnd(line, at + key.length);
+  const first = spaceEnd(line, 0);
+  if (line.slice(first, first + key.length) !== key) return false;
+  const equals = spaceEnd(line, first + key.length);
   if (line.slice(equals, equals + 1) !== "=") return false;
   const value = spaceEnd(line, equals + 1);
   if (line.slice(value, value + 4) !== "true") return false;
@@ -126,8 +132,8 @@ export function lineHas(line: string, test: LineTest, key: string, marks: string
 /** Whether the first character of `line` other than white space is `[`, which opens a table. */
 //@ pure
 export function opensTable(line: string): boolean {
-  const at = spaceEnd(line, 0);
-  return line.slice(at, at + 1) === "[";
+  const first = spaceEnd(line, 0);
+  return line.slice(first, first + 1) === "[";
 }
 
 /** The index of the first line from `i` that is `[header]` once trimmed, or -1 when there is none. */
@@ -167,12 +173,11 @@ function skipSpace(text: string, i: number): number {
   //@ type \result nat
   //@ type i nat
   //@ type k nat
-  //@ requires i <= text.length
   //@ ensures \result === spaceEnd(text, i)
   let k = i;
   let more = k < text.length && isSpace(text.slice(k, k + 1));
   while (more) {
-    //@ invariant i <= k && k <= text.length
+    //@ invariant i <= k
     //@ invariant spaceEnd(text, k) === spaceEnd(text, i)
     //@ invariant more === (k < text.length && isSpace(text.slice(k, k + 1)))
     //@ decreases text.length - k
@@ -189,11 +194,14 @@ function skipSpaceBack(text: string, j: number): number {
   //@ type k nat
   //@ ensures \result === spaceStart(text, j)
   let k = j;
-  while (k > 0 && isSpace(text.slice(k - 1, k))) {
+  let more = k > 0 && isSpace(text.slice(k - 1, k));
+  while (more) {
     //@ invariant k <= j
     //@ invariant spaceStart(text, k) === spaceStart(text, j)
+    //@ invariant more === (k > 0 && isSpace(text.slice(k - 1, k)))
     //@ decreases k
     k = k - 1;
+    more = k > 0 && isSpace(text.slice(k - 1, k));
   }
   return k;
 }
@@ -203,8 +211,8 @@ export function trimmed(line: string): string {
   // The trim rule takes off the white space at both ends of a line that JavaScript's trim takes off, and nothing else
   //@ ensures \result === trimmedOf(line)
   const start = skipSpace(line, 0);
-  const end = skipSpaceBack(line, line.length);
-  return start < end ? line.slice(start, end) : "";
+  const stop = skipSpaceBack(line, line.length);
+  return start < stop ? line.slice(start, stop) : "";
 }
 
 /** Whether `line` passes `test` for `key`, with `marks` the characters that may follow a key that is set. */
@@ -212,9 +220,9 @@ export function passes(line: string, test: LineTest, key: string, marks: string)
   // The line rule reads a key at the start of a line after white space, and a value after white space and =, as the manifest regular expressions read one line
   //@ ensures \result === lineHas(line, test, key, marks)
   if (test === "holds") return line.indexOf(key) >= 0;
-  const at = skipSpace(line, 0);
-  if (line.slice(at, at + key.length) !== key) return false;
-  const after = skipSpace(line, at + key.length);
+  const first = skipSpace(line, 0);
+  if (line.slice(first, first + key.length) !== key) return false;
+  const after = skipSpace(line, first + key.length);
   if (test === "sets") return after < line.length && marks.indexOf(line.slice(after, after + 1)) >= 0;
   if (line.slice(after, after + 1) !== "=") return false;
   const value = skipSpace(line, after + 1);
@@ -228,11 +236,16 @@ export function tableStart(lines: string[], header: string): number {
   //@ type k nat
   //@ ensures \result === headerFrom(lines, header, 0)
   let k = 0;
-  while (k < lines.length && trimmed(lines[k]!) !== "[" + header + "]") {
+  let more = k < lines.length;
+  if (more) more = trimmed(lines[k]!) !== "[" + header + "]";
+  while (more) {
     //@ invariant k <= lines.length
     //@ invariant headerFrom(lines, header, k) === headerFrom(lines, header, 0)
+    //@ invariant more === (k < lines.length && trimmedOf(lines[k]) !== "[" + header + "]")
     //@ decreases lines.length - k
     k = k + 1;
+    more = k < lines.length;
+    if (more) more = trimmed(lines[k]!) !== "[" + header + "]";
   }
   return k < lines.length ? k : 0 - 1;
 }
@@ -240,8 +253,8 @@ export function tableStart(lines: string[], header: string): number {
 /** Whether the first character of `line` other than white space is `[`. */
 function opensTableNow(line: string): boolean {
   //@ ensures \result === opensTable(line)
-  const at = skipSpace(line, 0);
-  return line.slice(at, at + 1) === "[";
+  const first = skipSpace(line, 0);
+  return line.slice(first, first + 1) === "[";
 }
 
 /** The index of the first line after `start` that opens a table, or the number of lines. */
@@ -252,29 +265,39 @@ export function tableEnd(lines: string[], start: number): number {
   //@ requires start < lines.length
   //@ ensures \result === tableEndFrom(lines, start + 1)
   let k = start + 1;
-  while (k < lines.length && !opensTableNow(lines[k]!)) {
+  let more = k < lines.length;
+  if (more) more = !opensTableNow(lines[k]!);
+  while (more) {
     //@ invariant start + 1 <= k && k <= lines.length
     //@ invariant tableEndFrom(lines, k) === tableEndFrom(lines, start + 1)
+    //@ invariant more === (k < lines.length && !opensTable(lines[k]))
     //@ decreases lines.length - k
     k = k + 1;
+    more = k < lines.length;
+    if (more) more = !opensTableNow(lines[k]!);
   }
   return k;
 }
 
-/** Whether a line from index `start` up to `end` passes `test` for `key`. */
-export function anyLine(lines: string[], start: number, end: number, test: LineTest, key: string, marks: string): boolean {
+/** Whether a line from index `start` up to `stop` passes `test` for `key`. */
+export function anyLine(lines: string[], start: number, stop: number, test: LineTest, key: string, marks: string): boolean {
   //@ type start nat
-  //@ type end nat
+  //@ type stop nat
   //@ type k nat
-  //@ ensures \result === anyLineFrom(lines, start, end, test, key, marks)
+  //@ ensures \result === anyLineFrom(lines, start, stop, test, key, marks)
   let k = start;
-  while (k < end && k < lines.length && !passes(lines[k]!, test, key, marks)) {
+  let more = k < stop && k < lines.length;
+  if (more) more = !passes(lines[k]!, test, key, marks);
+  while (more) {
     //@ invariant start <= k
-    //@ invariant anyLineFrom(lines, k, end, test, key, marks) === anyLineFrom(lines, start, end, test, key, marks)
-    //@ decreases end - k
+    //@ invariant anyLineFrom(lines, k, stop, test, key, marks) === anyLineFrom(lines, start, stop, test, key, marks)
+    //@ invariant more === (k < stop && k < lines.length && !lineHas(lines[k], test, key, marks))
+    //@ decreases stop - k
     k = k + 1;
+    more = k < stop && k < lines.length;
+    if (more) more = !passes(lines[k]!, test, key, marks);
   }
-  return k < end && k < lines.length;
+  return k < stop && k < lines.length;
 }
 
 /**
@@ -317,9 +340,9 @@ export function withDeclaration(text: string, header: number, declaration: strin
   //@ ensures header !== 0 && text.slice(header).indexOf("\n") >= 0 && text.slice(header + text.slice(header).indexOf("\n") + 1, header + text.slice(header).indexOf("\n") + 2) !== "\n" ==> \result === text.slice(0, header + text.slice(header).indexOf("\n") + 1) + "\n" + declaration + "\n" + text.slice(header + text.slice(header).indexOf("\n") + 1)
   if (header === 0) return declaration + "\n" + text;
   const lineEnd = text.slice(header).indexOf("\n");
-  const cut = lineEnd < 0 ? text.length : header + lineEnd + 1;
-  const rest = text.slice(cut);
-  return text.slice(0, cut) + "\n" + declaration + (rest.slice(0, 1) === "\n" ? "" : "\n") + rest;
+  if (lineEnd < 0) return text + "\n" + declaration + "\n";
+  const cut = header + lineEnd + 1;
+  return text.slice(0, cut) + "\n" + declaration + (text.slice(cut, cut + 1) === "\n" ? "" : "\n") + text.slice(cut);
 }
 
 // The spot functions: exact answers, each proved from the contracts above alone, and each run by scaffold-rules.test.ts.
@@ -349,6 +372,13 @@ export function spotTableStart(): number {
 //@ ensures \result === 0 - 1
 export function spotNoTable(): number {
   const lines = ["[package]", "name = \"shop\""];
+  return tableStart(lines, "dependencies");
+}
+
+// pdd_spot: with the header twice, the table is the first one.
+//@ ensures \result === 0
+export function spotFirstOfTwoHeaders(): number {
+  const lines = ["[dependencies]", "serde = \"1\"", "[dependencies]", "vstd = \"0.0\""];
   return tableStart(lines, "dependencies");
 }
 
@@ -403,6 +433,13 @@ export function spotVstdInTable(): boolean {
   return anyLine(lines, 1, 2, "sets", "vstd", "=.") && !anyLine(lines, 2, 4, "sets", "vstd", "=.");
 }
 
+// pdd_spot: a line that sets vstd just past the range isn't read.
+//@ ensures \result === false
+export function spotLineAtEndNotRead(): boolean {
+  const lines = ["[dependencies]", "serde = \"1\"", "vstd = \"0.0\""];
+  return anyLine(lines, 1, 2, "sets", "vstd", "=.");
+}
+
 // pdd_spot: a manifest with none of the three gets all three, and no note.
 //@ ensures \result === true
 export function spotFreshManifest(): boolean {
@@ -436,6 +473,20 @@ export function spotWorkspaceLintsNoted(): boolean {
 export function spotUnexpectedCfgsNoted(): boolean {
   const plan = manifestPlan(true, true, true, false, true, false, true);
   return !plan.addLint && plan.noteUnexpectedCfgs;
+}
+
+// pdd_spot: a [lints.rust] that mentions pdd_refute is left as it is, though it sets unexpected_cfgs too.
+//@ ensures \result === true
+export function spotRefuteMentionedKept(): boolean {
+  const plan = manifestPlan(true, true, true, false, true, true, true);
+  return !plan.addLint && !plan.noteUnexpectedCfgs;
+}
+
+// pdd_spot: the workspace's lints come first: only they are noted, whatever [lints.rust] holds.
+//@ ensures \result === true
+export function spotWorkspaceLintsFirst(): boolean {
+  const plan = manifestPlan(true, true, true, true, true, false, true);
+  return plan.noteWorkspaceLints && !plan.noteUnexpectedCfgs && !plan.addLint;
 }
 
 // pdd_spot: a [lints.rust] with neither pdd_refute nor unexpected_cfgs gets the lint.
