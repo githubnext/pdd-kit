@@ -109,7 +109,8 @@ export declare function containedOpen(from: string): number
 
 /**
  * The UTF-8 text of the regular file `parts` names below bound folder `folder`, read through the same handles a write
- * walks, or nothing when it, or a folder on the way, isn't there. A link on the way, or at the file, is refused.
+ * walks, or nothing when it, or a folder on the way, isn't there. A link on the way, or at the file, is refused, and so
+ * is anything but a regular file.
  */
 export declare function containedRead(folder: number, parts: Array<string>): string | null
 
