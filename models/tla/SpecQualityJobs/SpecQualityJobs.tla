@@ -23,10 +23,14 @@
 (*   model;                                                                *)
 (* - each step here is code between two awaits, which Node runs whole: it  *)
 (*   runs one callback at a time, and a signal's handler between them. A   *)
-(*   rerun alone is two steps: RerunBegin, from the loop's look for a      *)
-(*   cancel through its tree's refresh to its check's start, and RerunRun, *)
-(*   RerunCut or RerunCancelled, which settle it; the budget's timer and   *)
-(*   the caller's cancel come between them, and no worker runs then;       *)
+(*   rerun alone is two steps: RerunBegin marks the start of its           *)
+(*   preparation, once the loop's look for a cancel has passed; RerunRun,  *)
+(*   RerunCut or RerunCancelled settles it. Its tree's refresh, mutant     *)
+(*   write and environment setup yield between them, and the budget's      *)
+(*   timer or the caller's cancel can come during that preparation or its  *)
+(*   check: the model takes them as coming between RerunBegin and the step *)
+(*   that settles the rerun, whose runProcess then refuses to start the    *)
+(*   check or kills it. No worker runs then;                               *)
 (* - every tree copy, cache write and report write succeeds: one that      *)
 (*   fails rejects the run, which the model leaves out, so its runs fail   *)
 (*   only when cancelled.                                                  *)
@@ -211,8 +215,8 @@ RerunStep ==
                     /\ results' = [results EXCEPT ![p] = None] /\ phase' = "report" /\ UNCHANGED rerunI
     /\ UNCHANGED <<next, wst, wpos, stop, stopAt, timeUp, cancelled, rerunList, started, treeWork, report, rerunning>>
 
-\* A rerun begins, within the budget and before the caller cancels: runMutant refreshes tree 1, writes the mutant and
-\* starts its check. Before the fix, a rerun began after the caller's cancel too.
+\* A rerun begins, within the budget and before the caller cancels: runMutant starts to refresh tree 1, write the mutant
+\* and start its check, which can yield. Before the fix, a rerun began after the caller's cancel too.
 RerunBegin ==
     /\ phase = "rerun" /\ ~rerunning /\ (Fixed => ~cancelled) /\ ~timeUp
     /\ rerunI <= Len(rerunList)
