@@ -400,11 +400,12 @@ export function rustLifetimeEnd(units: string[], nameAt: boolean[], wide: boolea
 }
 
 /**
- * The end of the number that starts at `at`, or `at` when no digit is there, grouped as rustc's lexer groups one: its run
+ * The end of the number that starts at `at`, or `at` when no digit is there, as the mutation scanner groups one: its run
  * of digits and `_`s, after a base prefix (`0x`, `0o`, `0b`), hex digits only after `0x`; a fraction when a `.` follows
  * that starts neither a range nor a name, so `1.5`, `2.` and the `0.1` of `x.0.1` are each one number, while `1..3` and
  * `1.max(2)` aren't; an exponent (`1e-3`); and, when a name can start where that ends, the name as its suffix (`1u32`,
- * `1.5f64`, `0.5real`). So the run of `1ab.5` stops at `a`, and the number is `1ab`, its suffix `ab`.
+ * `1.5f64`, `0.5real`). So the run of `1ab.5` stops at `a`, and the number is `1ab`, its suffix `ab`. This needn't be
+ * where rustc's lexer ends a number: `0x.1` is one number here, while rustc's ends an empty hex number before the dot.
  */
 export function rustNumberEnd(units: string[], nameAt: boolean[], startAt: boolean[], wide: boolean[], at: number): Offset {
   //@ type at nat
