@@ -2,14 +2,14 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync } from "node:fs";
 import { access, lstat, mkdir, open as openFile, readFile, rename, rm, rmdir, stat, writeFile, type FileHandle } from "node:fs/promises";
-import { basename, delimiter, dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { BUILD_COMMAND, loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
 
+import { childEnv, launchFile } from "../program-launch.ts";
 import { processFailure, runProcess, shellQuote, type ProcessOptions, type ProcessResult } from "../workflows/lib/processes.ts";
-import { shProgram } from "./sh.ts";
 import { buildHere, hostPlatform, platformsText } from "./system.ts";
 import { isMarkFor, isPlainName, markLine } from "./tool-mark.ts";
 import { toolsHome } from "./tools-home.ts";
@@ -441,20 +441,23 @@ type InstallLock = {
 };
 
 /**
- * What a command run under the lock on Windows starts as: it waits for one line on its stdin, which the install sends
- * once the command is in the install's job, and only then runs the command, `$@`; without that line it exits 97 and
- * runs nothing.
+ * What a command run under the lock on Windows starts as: Node, which waits for one line on its stdin, which the install
+ * sends once Node is in the install's job, and only then starts the command, `verbatim file …args` after `--`, with the
+ * rest of its stdin, and exits with its status; without that line it exits 97 and starts nothing. The gate is Node, not
+ * Git for Windows' sh, which globs an argument such as git's sparse pattern `/*` and rewrites one that looks like a
+ * POSIX path: the command starts as the install would start it itself.
  */
-const jobGate = 'IFS= read -r _gate || exit 97; exec "$@"';
-
-/**
- * The environment `jobGate` runs `argv` with. Git for Windows' sh rewrites an argument that looks like a POSIX path, such
- * as git's sparse pattern `/*`, when it starts a program that isn't its own: a command that isn't a shell gets every
- * argument as written, as it did started without sh. A shell's script keeps the conversion its own commands had.
- */
-function gatedEnv(argv: readonly string[], env: NodeJS.ProcessEnv | undefined): NodeJS.ProcessEnv | undefined {
-  return /^(?:ba|da)?sh(?:\.exe)?$/i.test(basename(argv[0] ?? "")) ? env : { ...env ?? process.env, MSYS2_ARG_CONV_EXCL: "*" };
-}
+const jobGate = [
+  'const { readSync } = require("node:fs");',
+  'const { spawnSync } = require("node:child_process");',
+  "const byte = Buffer.alloc(1);",
+  'const read = () => { try { return readSync(0, byte, 0, 1, null); } catch (error) { if (error.code === "EOF") return 0; throw error; } };',
+  "do { if (read() === 0) process.exit(97); } while (byte[0] !== 10);",
+  "const [verbatim, file, ...args] = process.argv.slice(1);",
+  'const run = spawnSync(file, args, { stdio: "inherit", windowsHide: true, windowsVerbatimArguments: verbatim === "1" });',
+  'if (run.error) { console.error(`${file} wasn\'t started: ${run.error.message}`); process.exit(127); }',
+  "process.exit(run.status ?? 1);",
+].join("\n");
 
 /**
  * Takes the lock of installing `tool`: an exclusive lock, which the system holds, on the file `<version>.lock` in
@@ -483,10 +486,6 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
     throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed: installs of a tool take turns through PDD Kit's native module, and this platform has no native module; build it with ${BUILD_COMMAND}. ${(error as Error).message}`);
   }
   const windows = process.platform === "win32";
-  const sh = windows ? shProgram() : undefined;
-  if (windows && sh === undefined) {
-    throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed: its install runs its commands through Git for Windows' sh, and there is none here. Install Git for Windows, then run this again.`);
-  }
   // Windows: this process's session, which a job's name belongs to.
   const session = windows ? native.installSession() : 0;
   const folder = recordsFolder(tool);
@@ -731,7 +730,10 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
       // Until the wait after it says otherwise, what the command starts may write the folder.
       quiet = false;
       try {
-        result = await runProcess(windows ? [sh!, "-c", jobGate, "sh", ...argv] : argv, { ...options, ...windows ? { gate, env: gatedEnv(argv, options.env) } : { inherit: [writers] } });
+        // On Windows the command's program is found as runProcess finds one, and the gate starts that file.
+        const file = windows ? launchFile(argv[0]!, childEnv(options.env ?? process.env)) : undefined;
+        const gated = file === undefined ? argv : [process.execPath, "-e", jobGate, "--", options.verbatim ? "1" : "0", file, ...argv.slice(1)];
+        result = await runProcess(gated, { ...options, ...windows ? { gate, verbatim: false } : { inherit: [writers] } });
       } finally {
         settled = await settle(options.timeoutMs === undefined ? Number.POSITIVE_INFINITY : start + options.timeoutMs, options.signal);
         quiet = settled !== "running";
