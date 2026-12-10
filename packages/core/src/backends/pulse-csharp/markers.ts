@@ -124,8 +124,12 @@ export const lemmaConditionalAwk = [
   "function escaped(text) {",
   "  if (text ~ /\\\\[uU][0-9A-Fa-f]/) { print FILENAME \":\" FNR \": an attribute line spells a name with a Unicode escape, which this check does not read; write the name plainly\"; bad = 1 }",
   "}",
-  "function aliased(text, at) {",
+  "function aliased(text, at,   head) {",
   "  if (text !~ /=/) return",
+  // An alias names one word before its `=`; a using declaration names a type, `var` among them, and a variable, so it
+  // is no alias, whatever its right side holds.
+  "  head = text; sub(/[[:space:]]*=.*/, \"\", head); sub(/^using[[:space:]]+/, \"\", head)",
+  "  if (head ~ /[[:space:]]/) return",
   "  if (text ~ /[\\f\\v\\200-\\377]/ || text ~ /\\\\[uU][0-9A-Fa-f]/) { print FILENAME \":\" at \": a using alias with a character outside ASCII, a form feed, a vertical tab or a Unicode escape, which this check does not read; write it plainly\"; bad = 1 }",
   "  else if (text ~ /^using[[:space:]]+(unsafe[[:space:]]+)?@?[A-Za-z_][A-Za-z_0-9]*[[:space:]]*=([^;]*[^A-Za-z_0-9@])?@?Lemma(Attribute)?[[:space:]]*;/) { print FILENAME \":\" at \": a using alias of a Lemma attribute, which this check does not follow; write [Lemma] without an alias\"; bad = 1 }",
   "}",
