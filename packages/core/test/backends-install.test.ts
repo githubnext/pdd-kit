@@ -15,6 +15,7 @@ import { loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
 import { installRemedy, isBuiltCheckout, onPath, pinnedCheckout, pinnedToolHome, platformOf, ToolInstallStop, toolsHome, type PinnedTool } from "../src/backends/install.ts";
 import { lscPin, lscTool } from "../src/backends/lemmascript/lsc.ts";
 import { eventually } from "./support/eventually.ts";
+import { temporary } from "./support/hermetic.ts";
 import { zip } from "./support/zip.ts";
 
 const signal = () => AbortSignal.timeout(60_000);
@@ -769,7 +770,7 @@ test("installs that take turns many times over never run at once", async t => {
 const dotnet = spawnSync("dotnet", ["--version"], { encoding: "utf8" });
 test("a dotnet build run as pal-csharp's install runs it leaves no process holding the install's lock once the install is done", { skip: process.platform !== "linux" ? "this reads which processes hold a file from Linux's /proc" : dotnet.status !== 0 ? "dotnet isn't here" : false, timeout: 600_000 }, async t => {
     const tools = await online(t);
-    const project = await mkdtemp(join(tmpdir(), "pdd-kit-dotnet-"));
+    const project = temporary("pdd-kit-dotnet-");
     t.after(() => rm(project, { recursive: true, force: true }));
     const framework = `net${dotnet.stdout.trim().split(".")[0]}.0`;
     await writeFile(join(project, "app.csproj"), `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>${framework}</TargetFramework></PropertyGroup></Project>\n`);
@@ -885,7 +886,7 @@ test("pdd-kit's own checkout of a tool that builds in place is used only once it
     assert.equal(await lines(counter), 2, "named through a link, pdd-kit's own checkout that its install didn't finish is installed again");
     await rm(alias);
     assert.deepEqual((await readdir(join(tools, "pal"))).filter(name => name !== commit), [], "nothing is left beside it");
-    const project = await mkdtemp(join(tmpdir(), "pdd-kit-project-pal-"));
+    const project = temporary("pdd-kit-project-pal-");
     t.after(() => rm(project, { recursive: true, force: true }));
     await execFileAsync("sh", ["-c", build, "sh", "", commit], { cwd: project });
     assert.equal(await pinnedCheckout(project, "PDD_KIT_TEST_PAL_HOME", pal, program, signal()), project, "a project's checkout that pdd-setup built is used as it is");
@@ -894,7 +895,7 @@ test("pdd-kit's own checkout of a tool that builds in place is used only once it
 
 test("a tool that builds in place starts in an empty folder, as a git clone into it needs", async t => {
     await online(t);
-    const repository = await mkdtemp(join(tmpdir(), "pdd-kit-repository-"));
+    const repository = temporary("pdd-kit-repository-");
     t.after(() => rm(repository, { recursive: true, force: true }));
     const git = (args: string[], cwd: string) => execFileAsync("git", ["-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "init.defaultBranch=main", "-c", "commit.gpgsign=false", ...args], { cwd });
     await git(["init", "-q"], repository);

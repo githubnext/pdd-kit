@@ -20,6 +20,7 @@ import { verusTool } from "../src/backends/verus/bundle.ts";
 import { verusInstallLines, missingVerus } from "../src/backends/verus/account.ts";
 import { verus } from "../src/backends/verus/index.ts";
 import { verusRelease } from "../src/backends/verus/release.ts";
+import { temporary } from "./support/hermetic.ts";
 import { removeTestFolder } from "./support/test-folders.ts";
 import type { Command } from "../src/backends/types.ts";
 
@@ -224,7 +225,7 @@ test("on a musl Linux with the network, lsc and the TLA+ tools install with pdd-
 });
 
 test("on a musl Linux without PDD Kit's native module, an install stops before it runs anything, and says how to build the module", { skip: onMusl && process.env.PDD_KIT_MUSL_NO_NATIVE === "1" ? false : "runs on a musl Linux with the native module removed, PDD_KIT_MUSL_NO_NATIVE=1, as CI's Alpine job runs it" }, async () => {
-  const home = mkdtempSync(join(tmpdir(), "pdd-kit-musl-no-native-"));
+  const home = temporary("pdd-kit-musl-no-native-");
   const saved = { PDD_KIT_TOOLS_HOME: process.env.PDD_KIT_TOOLS_HOME, ATOMIC_OFFLINE: process.env.ATOMIC_OFFLINE, PI_OFFLINE: process.env.PI_OFFLINE };
   process.env.PDD_KIT_TOOLS_HOME = home;
   // Online, so the stop is the native module's and not the offline session's; CI gives the container no network.

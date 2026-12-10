@@ -1,7 +1,7 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
@@ -12,6 +12,7 @@ import { shProgram } from "../src/backends/sh.ts";
 import { spawnCommand } from "../src/backends/verus/account.ts";
 import { processFailure, runProcess } from "../src/workflows/lib/processes.ts";
 import { eventually } from "./support/eventually.ts";
+import { temporary } from "./support/hermetic.ts";
 import { writeStandIn } from "./support/stand-in.ts";
 
 // A check or a proof has no wall-clock limit, so the backend tools that run one give runProcess no timeout.
@@ -47,7 +48,7 @@ test("an abort once a command has exited, while its output is still read, signal
 });
 
 test("a command held at its start runs only once its gate opens, with its input after the gate's line; a gate that fails kills it before it runs anything", { skip: shProgram() === undefined ? "there is no sh" : false }, async () => {
-    const folder = await mkdtemp(join(tmpdir(), "pdd-kit-gate-"));
+    const folder = temporary("pdd-kit-gate-");
     try {
         const sh = shProgram()!;
         const gated = [sh, "-c", 'IFS= read -r _gate || exit 97; exec "$@"', "sh", sh, "-c", 'echo ran > "$1"; cat', "sh", join(folder, "ran")];
