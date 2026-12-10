@@ -6,15 +6,7 @@ import { tmpdir } from "node:os";
 import { basename, delimiter, isAbsolute, join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 
-// What it writes is its own: Node's warning that stripping types is experimental, which loading the unpacker's
-// TypeScript rules gives, isn't for its reader.
-const emitWarning = process.emitWarning;
-process.emitWarning = (warning, ...rest) => {
-	const text = typeof warning === "string" ? warning : warning?.message ?? "";
-	if (text.includes("stripTypeScriptTypes")) return;
-	return emitWarning.call(process, warning, ...rest);
-};
-const { unzip } = await import("./image-unpack.mjs");
+import { unzip } from "./image-unpack.mjs";
 
 /**
  * Installs one archive of a tool the way pdd-kit installs its tools (src/backends/install.ts), with only Node and curl.

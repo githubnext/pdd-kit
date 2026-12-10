@@ -68,6 +68,7 @@ method zip64Sizes (fileSize : Int) (compressedSize : Int) (offset : Int) (values
   ensures ensures_2: (res.ok → res.fileSize = (if fileSize = 4294967295 then values[0]! else fileSize) : Prop)
   ensures ensures_3: (res.ok → res.compressedSize = (if compressedSize = 4294967295 then values[if fileSize = 4294967295 then 1 else 0]! else compressedSize) : Prop)
   ensures ensures_4: (res.ok → res.offset = (if offset = 4294967295 then values[(if fileSize = 4294967295 then 1 else 0) + (if compressedSize = 4294967295 then 1 else 0)]! else offset) : Prop)
+  ensures ensures_5: (¬(res.ok) → res.fileSize = 0 ∧ res.compressedSize = 0 ∧ res.offset = 0 : Prop)
   do
     let mut next : Nat := 0
     let mut size : Int := fileSize
@@ -145,17 +146,23 @@ method spotTrailingDotDotRefused  returns (res : EntryPath)
     let _t5 ← entryPath "bin/.."
     return _t5
 
+method spotLeadingDotDotRefused  returns (res : EntryPath)
+  ensures ensures_1: (¬(res.ok) : Prop)
+  do
+    let _t6 ← entryPath "../x"
+    return _t6
+
 method spotAbsoluteRefused  returns (res : EntryPath)
   ensures ensures_1: (¬(res.ok) : Prop)
   do
-    let _t6 ← entryPath "/etc/passwd"
-    return _t6
+    let _t7 ← entryPath "/etc/passwd"
+    return _t7
 
 method spotBackslashRefused  returns (res : EntryPath)
   ensures ensures_1: (¬(res.ok) : Prop)
   do
-    let _t7 ← entryPath "bin\\..\\x"
-    return _t7
+    let _t8 ← entryPath "bin\\..\\x"
+    return _t8
 
 method spotZip64SizeThenOffset  returns (res : EntrySizes)
   ensures ensures_1: (res.ok : Prop)
@@ -163,8 +170,8 @@ method spotZip64SizeThenOffset  returns (res : EntrySizes)
   ensures ensures_3: (res.compressedSize = 10 : Prop)
   ensures ensures_4: (res.offset = 9 : Prop)
   do
-    let _t8 ← zip64Sizes 4294967295 10 4294967295 #[7, 9]
-    return _t8
+    let _t9 ← zip64Sizes 4294967295 10 4294967295 #[7, 9]
+    return _t9
 
 method spotZip64AllThree  returns (res : EntrySizes)
   ensures ensures_1: (res.ok : Prop)
@@ -172,14 +179,23 @@ method spotZip64AllThree  returns (res : EntrySizes)
   ensures ensures_3: (res.compressedSize = 2 : Prop)
   ensures ensures_4: (res.offset = 3 : Prop)
   do
-    let _t9 ← zip64Sizes 4294967295 4294967295 4294967295 #[1, 2, 3]
-    return _t9
+    let _t10 ← zip64Sizes 4294967295 4294967295 4294967295 #[1, 2, 3]
+    return _t10
+
+method spotZip64CompressedOnly  returns (res : EntrySizes)
+  ensures ensures_1: (res.ok : Prop)
+  ensures ensures_2: (res.fileSize = 10 : Prop)
+  ensures ensures_3: (res.compressedSize = 7 : Prop)
+  ensures ensures_4: (res.offset = 20 : Prop)
+  do
+    let _t11 ← zip64Sizes 10 4294967295 20 #[7]
+    return _t11
 
 method spotZip64Short  returns (res : EntrySizes)
   ensures ensures_1: (¬(res.ok) : Prop)
   do
-    let _t10 ← zip64Sizes 4294967295 4294967295 5 #[7]
-    return _t10
+    let _t12 ← zip64Sizes 4294967295 4294967295 5 #[7]
+    return _t12
 
 method spotZip64None  returns (res : EntrySizes)
   ensures ensures_1: (res.ok : Prop)
@@ -187,8 +203,8 @@ method spotZip64None  returns (res : EntrySizes)
   ensures ensures_3: (res.compressedSize = 3 : Prop)
   ensures ensures_4: (res.offset = 0 : Prop)
   do
-    let _t11 ← zip64Sizes 4 3 0 #[]
-    return _t11
+    let _t13 ← zip64Sizes 4 3 0 #[]
+    return _t13
 
 method spotDirectoryOneHeader  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
@@ -210,6 +226,16 @@ method spotBigEntryStreams  returns (res : Bool)
   do
     return Pure.spotBigEntryStreams
 
+method spotBigCompressedStreams  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    return Pure.spotBigCompressedStreams
+
+method spotSixteenMiBReadWhole  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotSixteenMiBReadWhole
+
 method spotLinkReadWhole  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
@@ -219,3 +245,13 @@ method spotLinkTooLong  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
     return Pure.spotLinkTooLong
+
+method spotLinkLongestFits  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotLinkLongestFits
+
+method spotLinkStoredTooBig  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    return Pure.spotLinkStoredTooBig

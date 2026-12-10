@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
   spotAbsoluteRefused,
   spotBackslashRefused,
+  spotBigCompressedStreams,
   spotBigEntryStreams,
   spotDirectoryOneHeader,
   spotDirectoryOver64MiB,
@@ -11,11 +12,16 @@ import {
   spotDotDotRefused,
   spotDotsInNames,
   spotDroppedParts,
+  spotLeadingDotDotRefused,
+  spotLinkLongestFits,
   spotLinkReadWhole,
+  spotLinkStoredTooBig,
   spotLinkTooLong,
   spotPlainName,
+  spotSixteenMiBReadWhole,
   spotTrailingDotDotRefused,
   spotZip64AllThree,
+  spotZip64CompressedOnly,
   spotZip64None,
   spotZip64Short,
   spotZip64SizeThenOffset,
@@ -144,6 +150,48 @@ export function refuteLinkTooLongAccepted(): boolean {
   return spotLinkTooLong();
 }
 
+// pdd_refute: leading_dot_dot_accepted
+//@ skip
+//@ ensures \result.ok
+export function refuteLeadingDotDotAccepted(): EntryPath {
+  return spotLeadingDotDotRefused();
+}
+
+// pdd_refute: zip64_compressed_kept
+//@ skip
+//@ ensures \result.compressedSize === 4294967295
+export function refuteZip64CompressedKept(): EntrySizes {
+  return spotZip64CompressedOnly();
+}
+
+// pdd_refute: big_compressed_read_whole
+//@ skip
+//@ ensures \result === true
+export function refuteBigCompressedReadWhole(): boolean {
+  return spotBigCompressedStreams();
+}
+
+// pdd_refute: sixteen_mib_streamed
+//@ skip
+//@ ensures \result === false
+export function refuteSixteenMibStreamed(): boolean {
+  return spotSixteenMiBReadWhole();
+}
+
+// pdd_refute: link_longest_refused
+//@ skip
+//@ ensures \result === false
+export function refuteLinkLongestRefused(): boolean {
+  return spotLinkLongestFits();
+}
+
+// pdd_refute: link_stored_too_big_accepted
+//@ skip
+//@ ensures \result === true
+export function refuteLinkStoredTooBigAccepted(): boolean {
+  return spotLinkStoredTooBig();
+}
+
 test("spotPlainName", () => assert.deepEqual(spotPlainName(), { ok: true, parts: ["lib", "krml.h"] }));
 test("spotDroppedParts", () => assert.deepEqual(spotDroppedParts(), { ok: true, parts: ["a", "b"] }));
 test("spotDotsInNames", () => assert.deepEqual(spotDotsInNames(), { ok: true, parts: ["a..b", "..c", "..."] }));
@@ -161,3 +209,9 @@ test("spotDirectoryOver64MiB", () => assert.equal(spotDirectoryOver64MiB(), fals
 test("spotBigEntryStreams", () => assert.equal(spotBigEntryStreams(), false));
 test("spotLinkReadWhole", () => assert.equal(spotLinkReadWhole(), true));
 test("spotLinkTooLong", () => assert.equal(spotLinkTooLong(), false));
+test("spotLeadingDotDotRefused", () => assert.equal(spotLeadingDotDotRefused().ok, false));
+test("spotZip64CompressedOnly", () => assert.deepEqual(spotZip64CompressedOnly(), { ok: true, fileSize: 10, compressedSize: 7, offset: 20 }));
+test("spotBigCompressedStreams", () => assert.equal(spotBigCompressedStreams(), false));
+test("spotSixteenMiBReadWhole", () => assert.equal(spotSixteenMiBReadWhole(), true));
+test("spotLinkLongestFits", () => assert.equal(spotLinkLongestFits(), true));
+test("spotLinkStoredTooBig", () => assert.equal(spotLinkStoredTooBig(), false));

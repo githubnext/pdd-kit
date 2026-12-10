@@ -106,6 +106,7 @@ export function zip64Sizes(fileSize: number, compressedSize: number, offset: num
   //@ ensures \result.ok ==> \result.fileSize === (fileSize === 4294967295 ? values[0] : fileSize)
   //@ ensures \result.ok ==> \result.compressedSize === (compressedSize === 4294967295 ? values[fileSize === 4294967295 ? 1 : 0] : compressedSize)
   //@ ensures \result.ok ==> \result.offset === (offset === 4294967295 ? values[(fileSize === 4294967295 ? 1 : 0) + (compressedSize === 4294967295 ? 1 : 0)] : offset)
+  //@ ensures !\result.ok ==> \result.fileSize === 0 && \result.compressedSize === 0 && \result.offset === 0
   let next = 0;
   let size = fileSize;
   let compressed = compressedSize;
@@ -184,6 +185,12 @@ export function spotTrailingDotDotRefused(): EntryPath {
   return entryPath("bin/..");
 }
 
+// pdd_spot: a name that starts with a `..` part is refused, `..` alone too.
+//@ ensures !\result.ok
+export function spotLeadingDotDotRefused(): EntryPath {
+  return entryPath("../x");
+}
+
 // pdd_spot: an absolute name is refused.
 //@ ensures !\result.ok
 export function spotAbsoluteRefused(): EntryPath {
@@ -206,6 +213,12 @@ export function spotZip64SizeThenOffset(): EntrySizes {
 //@ ensures \result.ok && \result.fileSize === 1 && \result.compressedSize === 2 && \result.offset === 3
 export function spotZip64AllThree(): EntrySizes {
   return zip64Sizes(4294967295, 4294967295, 4294967295, [1, 2, 3]);
+}
+
+// pdd_spot: when only the compressed size is left to ZIP64, it takes the field's first value.
+//@ ensures \result.ok && \result.fileSize === 10 && \result.compressedSize === 7 && \result.offset === 20
+export function spotZip64CompressedOnly(): EntrySizes {
+  return zip64Sizes(10, 4294967295, 20, [7]);
 }
 
 // pdd_spot: a ZIP64 field with fewer values than the record leaves to it is refused.
@@ -244,6 +257,18 @@ export function spotBigEntryStreams(): boolean {
   return readsWhole(false, 16777217, 1);
 }
 
+// pdd_spot: an entry whose compressed bytes are over 16 MiB streams too.
+//@ ensures \result === false
+export function spotBigCompressedStreams(): boolean {
+  return readsWhole(false, 1, 16777217);
+}
+
+// pdd_spot: an entry of 16 MiB exactly is read whole.
+//@ ensures \result === true
+export function spotSixteenMiBReadWhole(): boolean {
+  return readsWhole(false, 16777216, 16777216);
+}
+
 // pdd_spot: a link is read whole, whatever its sizes say.
 //@ ensures \result === true
 export function spotLinkReadWhole(): boolean {
@@ -254,4 +279,16 @@ export function spotLinkReadWhole(): boolean {
 //@ ensures \result === false
 export function spotLinkTooLong(): boolean {
   return linkFits(65536, 10);
+}
+
+// pdd_spot: a link's target of 65,535 bytes, from 16 MiB stored, fits.
+//@ ensures \result === true
+export function spotLinkLongestFits(): boolean {
+  return linkFits(65535, 16777216);
+}
+
+// pdd_spot: a link stored in over 16 MiB is refused, however short its target.
+//@ ensures \result === false
+export function spotLinkStoredTooBig(): boolean {
+  return linkFits(10, 16777217);
 }

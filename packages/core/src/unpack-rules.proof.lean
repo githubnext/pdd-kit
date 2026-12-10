@@ -132,16 +132,31 @@ prove_correct spotBackslashRefused by
   exact fun hok => (ensures_1.mp hok).2.1 3 (by decide) (by decide)
 
 prove_correct spotZip64SizeThenOffset by
-  velvet_vcgen [spotZip64SizeThenOffset] with finish
+  velvet_vcgen [spotZip64SizeThenOffset] with expose_names
+  -- Each clause the example states, on its own: whether it is read, then the size, the compressed size and the offset.
+  · exact ensures_1.mpr (by decide)
+  · rw [ensures_2 (ensures_1.mpr (by decide))]; decide
+  · rw [ensures_3 (ensures_1.mpr (by decide))]; decide
+  · rw [ensures_4 (ensures_1.mpr (by decide))]; decide
 
 prove_correct spotZip64AllThree by
-  velvet_vcgen [spotZip64AllThree] with finish
+  velvet_vcgen [spotZip64AllThree] with expose_names
+  -- Each clause the example states, on its own: whether it is read, then the size, the compressed size and the offset.
+  · exact ensures_1.mpr (by decide)
+  · rw [ensures_2 (ensures_1.mpr (by decide))]; decide
+  · rw [ensures_3 (ensures_1.mpr (by decide))]; decide
+  · rw [ensures_4 (ensures_1.mpr (by decide))]; decide
 
 prove_correct spotZip64Short by
   velvet_vcgen [spotZip64Short] with finish
 
 prove_correct spotZip64None by
-  velvet_vcgen [spotZip64None] with finish
+  velvet_vcgen [spotZip64None] with expose_names
+  -- Each clause the example states, on its own: whether it is read, then the size, the compressed size and the offset.
+  · exact ensures_1.mpr (by decide)
+  · rw [ensures_2 (ensures_1.mpr (by decide))]; decide
+  · rw [ensures_3 (ensures_1.mpr (by decide))]; decide
+  · rw [ensures_4 (ensures_1.mpr (by decide))]; decide
 
 prove_correct spotDirectoryOneHeader by
   velvet_vcgen [spotDirectoryOneHeader] with finish [Pure.spotDirectoryOneHeader, Pure.directoryFits]
@@ -160,3 +175,27 @@ prove_correct spotLinkReadWhole by
 
 prove_correct spotLinkTooLong by
   velvet_vcgen [spotLinkTooLong] with finish [Pure.spotLinkTooLong, Pure.linkFits]
+
+prove_correct spotLeadingDotDotRefused by
+  velvet_vcgen [spotLeadingDotDotRefused] with (expose_names; try finish)
+  exact fun hok => (ensures_1.mp hok).2.2 0 (by decide)
+
+prove_correct spotZip64CompressedOnly by
+  velvet_vcgen [spotZip64CompressedOnly] with expose_names
+  -- Each clause the example states, on its own: whether it is read, then the size, the compressed size and the offset.
+  · exact ensures_1.mpr (by decide)
+  · rw [ensures_2 (ensures_1.mpr (by decide))]; decide
+  · rw [ensures_3 (ensures_1.mpr (by decide))]; decide
+  · rw [ensures_4 (ensures_1.mpr (by decide))]; decide
+
+prove_correct spotBigCompressedStreams by
+  velvet_vcgen [spotBigCompressedStreams] with finish [Pure.spotBigCompressedStreams, Pure.readsWhole]
+
+prove_correct spotSixteenMiBReadWhole by
+  velvet_vcgen [spotSixteenMiBReadWhole] with finish [Pure.spotSixteenMiBReadWhole, Pure.readsWhole]
+
+prove_correct spotLinkLongestFits by
+  velvet_vcgen [spotLinkLongestFits] with finish [Pure.spotLinkLongestFits, Pure.linkFits]
+
+prove_correct spotLinkStoredTooBig by
+  velvet_vcgen [spotLinkStoredTooBig] with finish [Pure.spotLinkStoredTooBig, Pure.linkFits]

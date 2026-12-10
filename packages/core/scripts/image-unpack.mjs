@@ -4,26 +4,33 @@ import { randomBytes } from "node:crypto";
 import { chmodSync, createReadStream, createWriteStream, linkSync, lstatSync, mkdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { dirname, join, posix, sep } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { crc32, createInflateRaw, createZstdDecompress, inflateRawSync, zstdDecompressSync } from "node:zlib";
 
-const run = process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
-
-// As a script, what it writes is its own: Node's warning that stripping types is experimental isn't for its reader.
-if (run) {
-	const emitWarning = process.emitWarning;
-	process.emitWarning = (warning, ...rest) => {
-		const text = typeof warning === "string" ? warning : warning?.message ?? "";
-		if (text.includes("stripTypeScriptTypes")) return;
-		return emitWarning.call(process, warning, ...rest);
-	};
+// The rules are TypeScript, which Node won't load from under node_modules, where pdd-kit's installers run this. Node
+// warns that stripping types is experimental as they load: that is pdd-kit's own business, never its reader's, so the
+// warning is held back while they load, whoever runs this.
+const emitWarning = process.emitWarning;
+process.emitWarning = (warning, ...rest) => {
+	const text = typeof warning === "string" ? warning : warning?.message ?? "";
+	if (text.includes("stripTypeScriptTypes")) return;
+	return emitWarning.call(process, warning, ...rest);
+};
+let rules;
+let paths;
+try {
+	await import("../register-typescript.mjs");
+	rules = await import("../src/unpack-rules.ts");
+	paths = await import("../src/workflows/lib/repository-paths.ts");
+} finally {
+	process.emitWarning = emitWarning;
 }
+const { directoryFits, entryPath, linkFits, readsWhole, zip64Sizes } = rules;
 
-// The rules are TypeScript, which Node won't load from under node_modules, where pdd-kit's installers run this.
-await import("../register-typescript.mjs");
-const { directoryFits, entryPath, linkFits, readsWhole, zip64Sizes } = await import("../src/unpack-rules.ts");
+/** Whether Node runs this file as its script, by whatever link or spelling its command line names it. */
+const run = process.argv[1] !== undefined && paths.realPathAsStored(process.argv[1]) === paths.realPathAsStored(fileURLToPath(import.meta.url));
 
 /**
  * Unpacks toolchain archives with Node alone (tar and gzip, but no zstd and no unzip). Each archive is checked against

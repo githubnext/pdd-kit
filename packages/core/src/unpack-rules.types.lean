@@ -68,10 +68,22 @@ def spotDirectoryOver64MiB  : Bool :=
 def spotBigEntryStreams  : Bool :=
   readsWhole false 16777217 1
 
+def spotBigCompressedStreams  : Bool :=
+  readsWhole false 1 16777217
+
+def spotSixteenMiBReadWhole  : Bool :=
+  readsWhole false 16777216 16777216
+
 def spotLinkReadWhole  : Bool :=
   readsWhole true 16777217 16777217
 
 def spotLinkTooLong  : Bool :=
   linkFits 65536 10
+
+def spotLinkLongestFits  : Bool :=
+  linkFits 65535 16777216
+
+def spotLinkStoredTooBig  : Bool :=
+  linkFits 10 16777217
 
 end Pure
