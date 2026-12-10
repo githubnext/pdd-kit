@@ -50,7 +50,7 @@ The error names the host's platform and the fix. In a checkout, it starts with `
 
 ### If the module is older than the checkout
 
-A module built before you pulled new Rust sources still loads, but it may answer in a shape this PDD Kit doesn't take. A command that reads a project's files through the module then stops with an error that starts with `PDD Kit's native module doesn't match this PDD Kit`. `pdd-kit tool <backend> trust-gate` stops before it writes the trust gate, so the gate keeps every backend it served. Run `npm run build:native` in the checkout, then run the command again.
+A module built before you pulled new Rust sources still loads, but it may answer in a shape this PDD Kit does not take. A command that reads a project's files through the module then stops with an error that starts with `PDD Kit's native module doesn't match this PDD Kit`. `pdd-kit tool BACKEND trust-gate` stops before it writes the trust gate, so the gate keeps every backend it served. Run `npm run build:native` in the checkout, then run the command again.
 
 ## How the module loads
 
