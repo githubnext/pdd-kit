@@ -724,6 +724,36 @@ test("the gate's runner stops reading a command's output soon after the command 
     assert.deepEqual(seen(await spawnCommand(["sh", "-c", "echo out"], { cwd: process.cwd() })), { exit: 0, out: "out\n", stdout: undefined, stderr: undefined, timedOut: false });
 });
 
+test("in place: each proof-oriented test, a function marked /// pdd_spot, needs a test target's verified run that holds it, by its name whatever disambiguator Verus's path adds, so one no test target compiles is unproved where the account was justified, and a mark on no function is refused", async t => {
+    const { crate, env } = await fakeProject(t, [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }] }]);
+    await writeFile(join(crate, "src", "io.rs"), [
+        "use vstd::prelude::*;", "", "verus! {", "", "// TRUSTED: reads standard input, which no proof models.", "#[verifier::external_body]", "pub fn read_input() -> u64 { 0 }", "",
+        "pub mod lemmas {", "    use vstd::prelude::*;", "", "", "    // TRUSTED: the lemma the input's bound rests on, stated by the reader's documentation.", "    #[verifier::external_body]", "    pub proof fn read_input() {}", "}", "", "} // verus!", "",
+    ].join("\n"));
+    // The log's SPOT, increment::increment_spots::spot_increment_three, at spots/increment.rs:6.
+    await mkdir(join(crate, "spots"));
+    await writeFile(join(crate, "spots", "increment.rs"), ["use vstd::prelude::*;", "", "verus! {", "", "/// pdd_spot: three goes to four.", "fn spot_increment_three() {}", "", "} // verus!", ""].join("\n"));
+    const proved = await tool(env, "trust", ["--crate", crate]);
+    assert.equal(verdict(proved.out), "trust account: justified", proved.out);
+    // Verus's path may add a disambiguator to the test's name (vdis%1%spot_…), as it does in a test target: the SPOT is
+    // still the function it names.
+    const disambiguated = join(crate, "..", "..", "disambiguated.vir");
+    await writeFile(disambiguated, (await readFile(vir("lemmas-and-io.vir"), "utf8")).replace("::spot_increment_three", "::vdis%1%spot_increment_three"));
+    await writeFile(join(crate, "..", "..", "packages.json"), JSON.stringify([{ name: "increment", targets: [{ kind: "lib", name: "increment", log: disambiguated }] }]));
+    const named = await tool(env, "trust", ["--crate", crate]);
+    assert.equal(verdict(named.out), "trust account: justified", named.out);
+    await writeFile(join(crate, "..", "..", "packages.json"), JSON.stringify([{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }] }]));
+    await writeFile(join(crate, "src", "orphan.rs"), ["/// pdd_spot: a module no file declares, so no test target compiles it.", "#[test]", "fn spot_orphan() {}", ""].join("\n"));
+    const orphan = await tool(env, "trust", ["--crate", crate]);
+    assert.match(orphan.out, /^UNPROVED {3}src\/orphan\.rs:1 {2}spot src\/orphan\.rs::spot_orphan: the tools' output holds no evidence for it$/m, orphan.out);
+    assert.doesNotMatch(orphan.out, /^UNPROVED .*spot_increment_three/m, orphan.out);
+    assert.match(verdict(orphan.out) ?? "", notJustified, orphan.out);
+    await writeFile(join(crate, "src", "orphan.rs"), ["/// pdd_spot: a mark on a constant, which no test is.", "const ORPHAN: u8 = 1;", ""].join("\n"));
+    const misplaced = await tool(env, "trust", ["--crate", crate]);
+    assert.match(misplaced.out, /^SPOT FORM {2}.*src\/orphan\.rs:1 {2}a \/\/\/ pdd_spot doc line that no function follows/m, misplaced.out);
+    assert.match(verdict(misplaced.out) ?? "", notJustified, misplaced.out);
+});
+
 // The tool exits 125 where the gate exits 1 when cargo refused the crate before Verus verified anything: mutate counts
 // such a mutant unviable, and CI's step fails on either.
 test("pdd-kit tool verus trust and the committed gate exit 0 exactly when the account is justified or matches its list, 1 when it isn't or can't be read (the tool 125 when cargo refused the crate), and 2 when --crate isn't a folder", async t => {

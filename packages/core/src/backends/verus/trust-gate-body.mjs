@@ -7951,6 +7951,185 @@ class TrustLedger {
 return { justifiedLine, TrustLedger };
 })();
 
+// protocol-rules.ts
+const module_mcp_protocol_rules = (() => {
+/** The decisions `pdd-kit mcp` makes on plain values, kept apart from its I/O so that they are proved. */
+/** The protocol version initialize answers with: `requested` when `versions` holds it, else `versions[0]`, the newest. */
+function negotiateVersion(versions, requested) {
+    //@ requires versions.length > 0
+    // The version rule returns the client's protocol version when the server speaks it, and the server's newest version otherwise
+    //@ ensures exists(i: nat, i < versions.length && versions[i] === requested) ==> \result === requested
+    //@ ensures !exists(i: nat, i < versions.length && versions[i] === requested) ==> \result === versions[0]
+    //@ ensures exists(i: nat, i < versions.length && versions[i] === \result)
+    if (versions.includes(requested))
+        return requested;
+    return versions[0];
+}
+/**
+ * Whether a folder counts as a root folder or inside it, read from `relativePath`, what `path.relative(root, folder)`
+ * gives, and whether that is absolute. A relative path whose first segment is `..` is outside, with `/` or `\` ending
+ * the segment; a folder named `..cache` is a folder like any other.
+ */
+function insideFolder(relativePath, isAbsolute) {
+    // The roots rule counts a path as inside a root only when its path relative to that root is empty, or is relative and its first segment, up to the first / or \, isn't ..
+    //@ ensures \result ==> (relativePath === "" || (!isAbsolute && relativePath !== ".." && relativePath.indexOf("../") !== 0 && relativePath.indexOf("..\\") !== 0))
+    //@ ensures (relativePath === "" || (!isAbsolute && relativePath !== ".." && relativePath.indexOf("../") !== 0 && relativePath.indexOf("..\\") !== 0)) ==> \result
+    const start = relativePath.slice(0, 3);
+    return relativePath === "" || (!isAbsolute && relativePath !== ".." && start !== "../" && start !== "..\\");
+}
+return { negotiateVersion, insideFolder };
+})();
+
+// path-rules.ts
+const module_path_rules = (() => {
+const { insideFolder } = module_mcp_protocol_rules;
+/** The first `n` characters of `text`, each `separator` among them written as `/`. */
+//@ pure
+function slashedPrefix(text, separator, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return "";
+    const char = text.slice(n - 1, n);
+    return slashedPrefix(text, separator, n - 1) + (char === separator ? "/" : char);
+}
+/**
+ * A path as a repository shows it, read from `relativePath`, what `path.relative(folder, path)` gives, whether that is
+ * absolute, and the separator the system writes between names, `/` or `\` as `path.sep` gives it: `.` for the folder
+ * itself, undefined for a path the folder rule counts as outside it, and otherwise the same names with `/` between them.
+ * The proof reads strings as Unicode characters and Node as UTF-16 code units; they agree on well-formed strings with
+ * either separator.
+ */
+function fromRelative(relativePath, isAbsolute, separator) {
+    //@ type at nat
+    //@ requires separator === "/" || separator === "\\"
+    // A path as a repository shows it is . for the folder itself, nothing for a path the folder rule counts as outside, and otherwise its names with / for the separator
+    //@ ensures relativePath === "" ==> \result === "."
+    //@ ensures relativePath !== "" && !insideFolder(relativePath, isAbsolute) ==> \result === undefined
+    //@ ensures relativePath !== "" && insideFolder(relativePath, isAbsolute) ==> \result === slashedPrefix(relativePath, separator, relativePath.length)
+    if (relativePath === "")
+        return ".";
+    if (!insideFolder(relativePath, isAbsolute))
+        return undefined;
+    let shown = "";
+    let at = 0;
+    while (at < relativePath.length) {
+        //@ invariant at <= relativePath.length
+        //@ invariant shown === slashedPrefix(relativePath, separator, at)
+        //@ decreases relativePath.length - at
+        const char = relativePath.slice(at, at + 1);
+        shown = shown + (char === separator ? "/" : char);
+        at = at + 1;
+    }
+    return shown;
+}
+// pdd_spot: the folder itself shows as ".".
+//@ ensures \result === "."
+function spotFolderItself() {
+    return fromRelative("", false, "/");
+}
+// pdd_spot: a path inside the folder keeps its names, already joined by "/".
+//@ ensures \result === "src/a.ts"
+function spotPosixPath() {
+    return fromRelative("src/a.ts", false, "/");
+}
+// pdd_spot: Windows' separator becomes "/".
+//@ ensures \result === "src/a.ts"
+function spotWindowsSeparator() {
+    return fromRelative("src\\a.ts", false, "\\");
+}
+// pdd_spot: a name that merely starts with two dots, such as ..cache, is inside.
+//@ ensures \result === "..cache/a"
+function spotDotDotNameInside() {
+    return fromRelative("..cache/a", false, "/");
+}
+// pdd_spot: a path whose first segment is .. is outside.
+//@ ensures \result === undefined
+function spotParentOutside() {
+    return fromRelative("../a.ts", false, "/");
+}
+// pdd_spot: .. itself is outside.
+//@ ensures \result === undefined
+function spotParentItselfOutside() {
+    return fromRelative("..", false, "/");
+}
+// pdd_spot: an absolute path, such as one on another drive, is outside.
+//@ ensures \result === undefined
+function spotAbsoluteOutside() {
+    return fromRelative("D:\\a", true, "\\");
+}
+// pdd_spot: on POSIX, a first name that starts with ..\ is outside too, as the folder rule says.
+//@ ensures \result === undefined
+function spotBackslashParentOnPosix() {
+    return fromRelative("..\\a.c", false, "/");
+}
+return { fromRelative, spotFolderItself, spotPosixPath, spotWindowsSeparator, spotDotDotNameInside, spotParentOutside, spotParentItselfOutside, spotAbsoluteOutside, spotBackslashParentOnPosix };
+})();
+
+// repository-paths.ts
+const module_workflows_lib_repository_paths = (() => {
+const { realpathSync } = node_fs;
+const { isAbsolute, relative, resolve, sep } = node_path;
+const { fromRelative } = module_path_rules;
+/**
+ * Paths as a repository names them, for comparing and showing them alike on every system: the real path of a file,
+ * and its path from the repository's real top with `/` between names. The trust accounts and the spec-quality gate
+ * read paths through these, so a link, a name in another case, or a Windows 8.3 short name is one file to them. It
+ * imports only Node's own modules and the pure path rules, since the committed trust gate carries it.
+ */
+/**
+ * Where `path` really is, named as its file system names it: every link followed, and each name as its folder holds it.
+ * On a file system that compares names without case (macOS's APFS as it comes, Windows) or that knows Windows' 8.3
+ * short names, every spelling of one file gives the same path, which a comparison for trust or containment needs:
+ * Node's realpathSync keeps the spelling it was given. Where the system's own lookup fails, Node's is used, and a path
+ * neither resolves throws, as realpathSync does. With `systemOnly`, only the system's own lookup is asked, and its error
+ * is thrown: for a link whose end must be where the file system says it is, never where Node's reading of its parts,
+ * which can settle a `..` before the folder before it is known, would put it.
+ */
+function realPathAsStored(path, systemOnly = false) {
+    try {
+        return realpathSync.native(path);
+    }
+    catch (error) {
+        if (systemOnly)
+            throw error;
+        return realpathSync(path);
+    }
+}
+/**
+ * `path` as the repository at `root` names it: from the repository's real top to `path`'s real path, each name as its
+ * folder holds it, with `/` between names on every system. Undefined when either real path can't be read or `path`
+ * is outside, as the folder rule decides. Every spelling of one file (through a link, in another case on a case-blind
+ * file system, or by its Windows 8.3 short name) gives one repository path, so a trust account compares and shows
+ * them alike.
+ */
+function repositoryPath(root, path) {
+    let from;
+    try {
+        from = relative(realPathAsStored(root), realPathAsStored(path));
+    }
+    catch {
+        return undefined;
+    }
+    return fromRelative(from, isAbsolute(from), sep);
+}
+/**
+ * `path` from `root` as written, no link followed, with `/` between names on every system; the path as given when it is
+ * outside `root`, as the folder rule decides. A tool that must not act through a link (mutate writes only to a file
+ * reached through none) names files by this, never by their real path, which would name the link's target instead.
+ */
+function pathFrom(root, path) {
+    const from = relative(resolve(root), resolve(path));
+    return (fromRelative(from, isAbsolute(from), sep) ?? path);
+}
+/**
+ * How a trust account names `path` in what it prints: its repository path; else, for a path that isn't there to
+ * resolve, its path from `root` as written.
+ */
+const shownPath = (root, path) => repositoryPath(root, path) ?? pathFrom(root, path);
+return { realPathAsStored, repositoryPath, pathFrom, shownPath };
+})();
+
 // account.ts
 const module_backends_verus_account = (() => {
 const { spawn } = node_child_process;
@@ -7961,6 +8140,7 @@ const { homedir, tmpdir } = node_os;
 const { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } = node_path;
 const { shQuote } = module_shell_words;
 const { asciiStandIns, fromStandIns, toStandIns } = module_backends_verus_ascii;
+const { pathFrom } = module_workflows_lib_repository_paths;
 const { hostPlatform, patternsOf, platformsText, systemLine, systemProgramLine } = module_backends_verus_system;
 const { findUnzipLines, unzipLine } = module_backends_unzip_rules;
 const { aroundIndex, deriveEntries, derivingExpansion, readHygiene, recordFreeTokens, unmarkedOffset } = module_backends_verus_derives;
@@ -9919,7 +10099,7 @@ async function proofTests(ledger, crate, entry, sources, run, verusVersion, meta
     const gated = refuted.flatMap(({ source, items: found }) => found.map(item => ({ ...item, file: source.path })));
     const refutes = [...new Set(gated.map(item => item.name))].sort();
     if (!refutes.length && !unsupported.length && !sources.some(source => /\bpdd_spot\b/.test(source.text)))
-        return { lines: [], problems: [], items: [], complete: true };
+        return { lines: [], problems: [], items: [], complete: true, verified: [] };
     const isLib = (target) => target.kind.some(kind => kind !== "bin" && builtKinds.includes(kind));
     const testTargets = [...entry.targets ?? []]
         .sort((a, b) => Number(isLib(b)) - Number(isLib(a)))
@@ -9929,6 +10109,8 @@ async function proofTests(ledger, crate, entry, sources, run, verusVersion, meta
     const lines = [];
     const problems = [...unsupported];
     const items = [];
+    /** Each function a test target's run verified, with no error and its log read: where Verus places it, and its name. */
+    const verified = [];
     let complete = true;
     for (const { name, flags } of testTargets) {
         const account = settled(ledger, await targetAccount(crate, packageName, name, flags, run, verusVersion, accountTarget(crate, metadata), [], projectRootOf(crate), metadata));
@@ -9938,6 +10120,16 @@ async function proofTests(ledger, crate, entry, sources, run, verusVersion, meta
             complete = false;
         else
             items.push(...account.items);
+        // A run that shows each crate it builds verified whole (see verifiedWhole) shows the functions in its log verified.
+        if (verifiedWhole(account, flags, entry)) {
+            for (const item of account.verified ?? []) {
+                const space = item.indexOf(" ");
+                const file = space < 0 ? undefined : resolveFile(item.slice(space + 1), crate, projectRootOf(crate));
+                // The function's own name, as Rust code names it: Verus's path may add a disambiguator (`vdis%1%spot_x`).
+                if (file !== undefined)
+                    verified.push({ file, name: lastRustSegment(friendlyName(item.slice(0, space))) });
+            }
+        }
         if (account.exit !== 0 || account.errors !== 0)
             problems.push(`SPOTS FAIL ${packageName} ${flags.join(" ")}: with its tests compiled, the crate doesn't verify, so a proof-oriented test's answer doesn't follow from the contracts: ${lastChars(account.output.trim(), 800)}`);
     }
@@ -9946,7 +10138,53 @@ async function proofTests(ledger, crate, entry, sources, run, verusVersion, meta
         lines.push(...refuted.lines);
         problems.push(...refuted.problems);
     }
-    return { lines, problems, items, complete };
+    return { lines, problems, items, complete, verified };
+}
+/**
+ * The proof-oriented tests the sources mark, each a function whose doc comment opens `/// pdd_spot`: the file, the
+ * function's name and the line its doc comment is on; or, for a mark with no function after it, the line refusing it.
+ */
+function spotsIn(source) {
+    const spots = [];
+    for (const comment of source.comments) {
+        if (!/^\/\/\/\s*pdd_spot\b/.test(comment.text.trim()))
+            continue;
+        // Only attributes, other comments and a function's qualifiers stand between the mark and its function.
+        const after = source.code.slice(comment.end).replace(/#\s*\[[^\]]*\]/g, match => " ".repeat(match.length));
+        const fn = /^\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:const|async|unsafe|open|closed|exec|proof)\s+)*fn\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(after);
+        if (fn === null)
+            spots.push({ refused: `SPOT FORM  ${source.path}:${comment.line}  a /// pdd_spot doc line that no function follows, so no proof-oriented test is there for Verus to verify` });
+        else
+            spots.push({ file: source.path, name: fn[1], line: comment.line });
+    }
+    return spots;
+}
+/**
+ * The obligations of the proof-oriented tests in a package's sources: each SPOT, keyed by its file, as the account
+ * shows it, and its name, which only a test target's run that verified it, with no error and its log read, is evidence
+ * of. A SPOT no test target compiles, or one outside verus!, which Verus never verifies, stays unproved. Each file that
+ * marks one is a source of the account. Gives back the lines to print, and the keys of the SPOTs.
+ */
+function spotObligations(ledger, sources, show) {
+    const lines = [];
+    const keys = new Set();
+    for (const source of sources) {
+        const spots = spotsIn(source);
+        if (spots.length)
+            ledger.source(source.path);
+        for (const spot of spots) {
+            if ("refused" in spot) {
+                lines.push(ledger.refusal(spot.refused));
+                continue;
+            }
+            const key = `${show(spot.file)}::${spot.name}`;
+            keys.add(key);
+            const unknown = ledger.obligation(source.path, "spot", key, `${show(spot.file)}:${spot.line}`);
+            if (unknown !== undefined)
+                lines.push(unknown);
+        }
+    }
+    return { lines, keys };
 }
 /** The `-C` keys of rustflags that change only how code is generated or which warnings rustc gives, never what it compiles. */
 const codegenKeys = new Set(["target-cpu", "opt-level", "debuginfo", "codegen-units", "split-debuginfo", "strip", "force-frame-pointers", "incremental", "lto"]);
@@ -11020,6 +11258,18 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
         }
         const tests = await proofTests(ledger, dir, entry, packageSources, run, verusVersion, found.metadata);
         lines.push(...tests.lines);
+        // Without a trust list, each SPOT the package's sources mark is an obligation, and a test target's verified run that
+        // holds it its evidence.
+        if (expectFile === undefined) {
+            const show = (path) => pathFrom(crate, path);
+            const spots = spotObligations(ledger, packageSources, show);
+            lines.push(...spots.lines);
+            for (const fn of tests.verified) {
+                const key = `${show(fn.file)}::${fn.name}`;
+                if (spots.keys.has(key))
+                    ledger.evidence("spot", key, `a test target's run of ${entry.name}`);
+            }
+        }
         problems.push(...tests.problems);
         if (!tests.complete)
             complete = false;
@@ -11267,7 +11517,7 @@ async function checkTrust(args, release) {
     process.stdout.write(`${account.lines.join("\n")}\n`);
     return account.matches ? 0 : 1;
 }
-return { cargoPackages, accountTarget, accountTargetProblem, accountFolders, cutShort, logDrift, specModuleName, specModulePaths, itemMarkPlaces, langTraits, refutedItems, judgeRefute, refuteTargets, refuteRuns, refuteNameProblem, buildEnvironment, verusBundleName, verusPlatforms, verusInstallLines, verusToolsBundle, missingVerus, accountRunner, onPath, buildConfigProblems, configEntries, trustAccount, spawnCommand, verusGateCall, noFiles, filesWithExpect, verusGateOptions, nameVerusZ3, checkTrust };
+return { cargoPackages, accountTarget, accountTargetProblem, accountFolders, cutShort, logDrift, specModuleName, specModulePaths, itemMarkPlaces, langTraits, refutedItems, judgeRefute, refuteTargets, refuteRuns, refuteNameProblem, spotsIn, buildEnvironment, verusBundleName, verusPlatforms, verusInstallLines, verusToolsBundle, missingVerus, accountRunner, onPath, buildConfigProblems, configEntries, trustAccount, spawnCommand, verusGateCall, noFiles, filesWithExpect, verusGateOptions, nameVerusZ3, checkTrust };
 })();
 
 const verusGateModule = module_backends_verus_account;

@@ -29,6 +29,7 @@ import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep 
 
 import { shQuote } from "../../shell-words.ts";
 import { asciiStandIns, fromStandIns, toStandIns } from "./ascii.ts";
+import { pathFrom } from "../../workflows/lib/repository-paths.ts";
 import { hostPlatform, patternsOf, platformsText, systemLine, systemProgramLine } from "./system.ts";
 import { findUnzipLines, unzipLine } from "../unzip-rules.ts";
 import { aroundIndex, deriveEntries, derivingExpansion, readHygiene, recordFreeTokens, unmarkedOffset, type DeriveEntry, type Expansion, type HygieneRecord } from "./derives.ts";
@@ -1963,13 +1964,13 @@ export const refuteNameProblem = (name: string): string | undefined => /^[A-Za-z
  * anywhere; and each refuted one (`#[cfg(pdd_refute = "<name>")]`, off by default) enabled alone, which Verus must
  * reject in some test target: a refuted test that verifies means the contract allows an answer it was meant to rule out.
  */
-async function proofTests(ledger: TrustLedger, crate: string, entry: CargoPackage, sources: readonly Source[], run: RunCommand, verusVersion: string, metadata: CargoMetadata): Promise<{ lines: string[]; problems: string[]; items: TrustItem[]; complete: boolean }> {
+async function proofTests(ledger: TrustLedger, crate: string, entry: CargoPackage, sources: readonly Source[], run: RunCommand, verusVersion: string, metadata: CargoMetadata): Promise<{ lines: string[]; problems: string[]; items: TrustItem[]; complete: boolean; verified: { file: string; name: string }[] }> {
   const packageName = entry.name;
   const refuted = sources.map(source => ({ source, ...refutedItems(source.text) }));
   const unsupported = refuted.flatMap(({ source, unsupported: lines }) => lines.map(line => `REFUTE FORM ${source.path} ${line}`));
   const gated = refuted.flatMap(({ source, items: found }) => found.map(item => ({ ...item, file: source.path })));
   const refutes = [...new Set(gated.map(item => item.name))].sort();
-  if (!refutes.length && !unsupported.length && !sources.some(source => /\bpdd_spot\b/.test(source.text))) return { lines: [], problems: [], items: [], complete: true };
+  if (!refutes.length && !unsupported.length && !sources.some(source => /\bpdd_spot\b/.test(source.text))) return { lines: [], problems: [], items: [], complete: true, verified: [] };
   const isLib = (target: { kind: string[] }) => target.kind.some(kind => kind !== "bin" && builtKinds.includes(kind));
   const testTargets = [...entry.targets ?? []]
     .sort((a, b) => Number(isLib(b)) - Number(isLib(a)))
@@ -1980,6 +1981,8 @@ async function proofTests(ledger: TrustLedger, crate: string, entry: CargoPackag
   const lines: string[] = [];
   const problems: string[] = [...unsupported];
   const items: TrustItem[] = [];
+  /** Each function a test target's run verified, with no error and its log read: where Verus places it, and its name. */
+  const verified: { file: string; name: string }[] = [];
   let complete = true;
   for (const { name, flags } of testTargets) {
     const account = settled(ledger, await targetAccount(crate, packageName, name, flags, run, verusVersion, accountTarget(crate, metadata), [], projectRootOf(crate), metadata));
@@ -1987,6 +1990,15 @@ async function proofTests(ledger: TrustLedger, crate: string, entry: CargoPackag
     problems.push(...account.problems ?? []);
     if (account.items === undefined) complete = false;
     else items.push(...account.items);
+    // A run that shows each crate it builds verified whole (see verifiedWhole) shows the functions in its log verified.
+    if (verifiedWhole(account, flags, entry)) {
+      for (const item of account.verified ?? []) {
+        const space = item.indexOf(" ");
+        const file = space < 0 ? undefined : resolveFile(item.slice(space + 1), crate, projectRootOf(crate));
+        // The function's own name, as Rust code names it: Verus's path may add a disambiguator (`vdis%1%spot_x`).
+        if (file !== undefined) verified.push({ file, name: lastRustSegment(friendlyName(item.slice(0, space) as VirPathText)) });
+      }
+    }
     if (account.exit !== 0 || account.errors !== 0) problems.push(`SPOTS FAIL ${packageName} ${flags.join(" ")}: with its tests compiled, the crate doesn't verify, so a proof-oriented test's answer doesn't follow from the contracts: ${lastChars(account.output.trim(), 800)}`);
   }
   if (gated.length) {
@@ -1994,7 +2006,47 @@ async function proofTests(ledger: TrustLedger, crate: string, entry: CargoPackag
     lines.push(...refuted.lines);
     problems.push(...refuted.problems);
   }
-  return { lines, problems, items, complete };
+  return { lines, problems, items, complete, verified };
+}
+
+/**
+ * The proof-oriented tests the sources mark, each a function whose doc comment opens `/// pdd_spot`: the file, the
+ * function's name and the line its doc comment is on; or, for a mark with no function after it, the line refusing it.
+ */
+export function spotsIn(source: Source): ({ file: string; name: string; line: number } | { refused: string })[] {
+  const spots: ({ file: string; name: string; line: number } | { refused: string })[] = [];
+  for (const comment of source.comments) {
+    if (!/^\/\/\/\s*pdd_spot\b/.test(comment.text.trim())) continue;
+    // Only attributes, other comments and a function's qualifiers stand between the mark and its function.
+    const after = source.code.slice(comment.end).replace(/#\s*\[[^\]]*\]/g, match => " ".repeat(match.length));
+    const fn = /^\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:const|async|unsafe|open|closed|exec|proof)\s+)*fn\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(after);
+    if (fn === null) spots.push({ refused: `SPOT FORM  ${source.path}:${comment.line}  a /// pdd_spot doc line that no function follows, so no proof-oriented test is there for Verus to verify` });
+    else spots.push({ file: source.path, name: fn[1]!, line: comment.line });
+  }
+  return spots;
+}
+
+/**
+ * The obligations of the proof-oriented tests in a package's sources: each SPOT, keyed by its file, as the account
+ * shows it, and its name, which only a test target's run that verified it, with no error and its log read, is evidence
+ * of. A SPOT no test target compiles, or one outside verus!, which Verus never verifies, stays unproved. Each file that
+ * marks one is a source of the account. Gives back the lines to print, and the keys of the SPOTs.
+ */
+function spotObligations(ledger: TrustLedger, sources: readonly Source[], show: (path: string) => string): { lines: string[]; keys: Set<string> } {
+  const lines: string[] = [];
+  const keys = new Set<string>();
+  for (const source of sources) {
+    const spots = spotsIn(source);
+    if (spots.length) ledger.source(source.path);
+    for (const spot of spots) {
+      if ("refused" in spot) { lines.push(ledger.refusal(spot.refused)); continue; }
+      const key = `${show(spot.file)}::${spot.name}`;
+      keys.add(key);
+      const unknown = ledger.obligation(source.path, "spot", key, `${show(spot.file)}:${spot.line}`);
+      if (unknown !== undefined) lines.push(unknown);
+    }
+  }
+  return { lines, keys };
 }
 
 /** The `-C` keys of rustflags that change only how code is generated or which warnings rustc gives, never what it compiles. */
@@ -2962,6 +3014,17 @@ export async function trustAccount(opened: string, expectFile: string | undefine
     }
     const tests = await proofTests(ledger, dir, entry, packageSources, run, verusVersion, found.metadata);
     lines.push(...tests.lines);
+    // Without a trust list, each SPOT the package's sources mark is an obligation, and a test target's verified run that
+    // holds it its evidence.
+    if (expectFile === undefined) {
+      const show = (path: string) => pathFrom(crate, path);
+      const spots = spotObligations(ledger, packageSources, show);
+      lines.push(...spots.lines);
+      for (const fn of tests.verified) {
+        const key = `${show(fn.file)}::${fn.name}`;
+        if (spots.keys.has(key)) ledger.evidence("spot", key, `a test target's run of ${entry.name}`);
+      }
+    }
     problems.push(...tests.problems);
     if (!tests.complete) complete = false;
     // What the tests' logs add: the items of test code, and of anything else only test builds compile.
