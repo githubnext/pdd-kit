@@ -196,7 +196,7 @@ def lexStep (state : LexState) (c : String) (next : String) : LexState :=
                             { depth := state.depth, mode := if c = "\"" then if state.count = 0 then 0 else 12 else 11, word := 0, count := state.count, seen := 0 }
                           else
                             if state.mode = 12 ∧ c = "#" then
-                              { depth := state.depth, mode := if state.seen + 1 = state.count then 0 else 12, word := 0, count := state.count, seen := state.seen + 1 }
+                              { depth := state.depth, mode := if state.seen + 1 = state.count then 0 else 12, word := 0, count := state.count, seen := if state.seen + 1 = state.count then 0 else state.seen + 1 }
                             else
                               if state.mode = 12 then
                                 { depth := state.depth, mode := if c = "\"" then 12 else 11, word := 0, count := state.count, seen := 0 }
@@ -268,11 +268,14 @@ def dotRawCharacter (state : LexState) (c : String) (next : String) (after : Str
   if c = "\n" then
     "\n"
   else
-    let word := if state.mode = 0 then state.word else 0
-    let read := lexStep state c next
-    if c = "." ∧ next = "r" ∧ (after = "\"" ∨ after = "#") ∧ read.mode = 0 ∧ read.depth = 0 ∧ read.word = 1 ∧ word ≠ 1 ∧ word ≠ 10 then
-      "."
-    else
+    if c ≠ "." ∨ next ≠ "r" ∨ after ≠ "\"" ∧ after ≠ "#" then
       " "
+    else
+      let word := if state.mode = 0 then state.word else 0
+      let read := lexStep state c next
+      if read.mode = 0 ∧ read.depth = 0 ∧ read.word = 1 ∧ word ≠ 1 ∧ word ≠ 10 then
+        "."
+      else
+        " "
 
 end Pure

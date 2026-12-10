@@ -154,7 +154,7 @@ function lexStep(state: LexState, c: string, next: string): LexState {
   if (state.mode === 10 && c === "#") return { depth: state.depth, mode: 10, word: 0, count: state.count + 1, seen: 0 };
   if (state.mode === 10 && c === "\"") return { depth: state.depth, mode: 11, word: 0, count: state.count, seen: 0 };
   if (state.mode === 11) return { depth: state.depth, mode: c === "\"" ? (state.count === 0 ? 0 : 12) : 11, word: 0, count: state.count, seen: 0 };
-  if (state.mode === 12 && c === "#") return { depth: state.depth, mode: state.seen + 1 === state.count ? 0 : 12, word: 0, count: state.count, seen: state.seen + 1 };
+  if (state.mode === 12 && c === "#") return { depth: state.depth, mode: state.seen + 1 === state.count ? 0 : 12, word: 0, count: state.count, seen: state.seen + 1 === state.count ? 0 : state.seen + 1 };
   if (state.mode === 12) return { depth: state.depth, mode: c === "\"" ? 12 : 11, word: 0, count: state.count, seen: 0 };
   const code: LexState = state.mode === 0 ? state : { depth: state.depth, mode: 0, word: 0, count: 0, seen: 0 };
   if (c === "/" && next === "-") return { depth: code.depth + 1, mode: 4, word: 0, count: 0, seen: 0 };
@@ -412,9 +412,10 @@ export function dotRawCharacter(state: LexState, c: string, next: string, after:
   // Note: the call is the function itself, which the proofs of the loops that call it rely on.
   //@ ensures \result === dotRawCharacter(state, c, next, after)
   if (c === "\n") return "\n";
+  if (c !== "." || next !== "r" || (after !== "\"" && after !== "#")) return " ";
   const word = state.mode === 0 ? state.word : 0;
   const read = lexStep(state, c, next);
-  if (c === "." && next === "r" && (after === "\"" || after === "#") && read.mode === 0 && read.depth === 0 && read.word === 1 && word !== 1 && word !== 10) return ".";
+  if (read.mode === 0 && read.depth === 0 && read.word === 1 && word !== 1 && word !== 10) return ".";
   return " ";
 }
 
@@ -678,6 +679,12 @@ export function spotFieldIndexThenName(): string {
 //@ ensures \result === "..r#\" \"# x"
 export function spotDotDotThenRawString(): string {
   return blankLean("..r#\"\\\"# x");
+}
+
+// pdd_spot: a raw string's closing hashes end it, so the string right after it opens and closes as Lean reads it.
+//@ ensures \result === "r#\" \"#\" \" sorry"
+export function spotRawStringThenString(): string {
+  return blankLean("r#\"\\\"#\"x\" sorry");
 }
 
 // pdd_spot: a watched word at the start of a line is reported.

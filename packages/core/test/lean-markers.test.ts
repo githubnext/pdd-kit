@@ -92,5 +92,6 @@ test("a character literal holding a quote, a raw string ending in a backslash an
   assert.deepEqual(kinds("def t : String := ?.r#\"\\\"#\ntheorem bad : False := sorry\n"), [[1, "a dot before r and a quote"]], "after a token that starts no name, such as ?, the line is marked");
   assert.deepEqual(kinds("def t : String := x?.r\"\\\"\"\naxiom h : False\n"), [[2, "axiom"]], "after a name ending in ?, the dot goes on the name");
   assert.deepEqual(kinds("#show ..r#\"\\\"#\naxiom h : False\n"), [[2, "axiom"]]);
+  assert.deepEqual(kinds("def g : String := r#\"\\\"#\"x\"\ntheorem bad : False := sorry\n"), [[2, "sorry"]], "a raw string's closing hashes end it, so a string right after it hides nothing");
   assert.deepEqual(kinds("def «.r\"x» : Nat := 0\naxiom h : False\n"), [[2, "axiom"]], "a dot inside a name in guillemets is the name's text, so it gets no mark");
 });

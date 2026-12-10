@@ -33,6 +33,7 @@ import {
   spotQualifiedNameThenString,
   spotRawStringBackslash,
   spotRawStringHashes,
+  spotRawStringThenString,
   spotScopedInstance,
   spotSetOptionAutoImplicit,
   spotSetOptionLinter,
@@ -224,3 +225,4 @@ test("spotDotRawMarked", () => assert.equal(spotDotRawMarked(), "     .       . 
 test("spotDotRawAfterNameIsNone", () => assert.equal(spotDotRawAfterNameIsNone(), " ".repeat(25)));
 test("spotFieldIndexThenName", () => assert.equal(spotFieldIndexThenName(), "s.1.r\"  \" x"));
 test("spotDotDotThenRawString", () => assert.equal(spotDotDotThenRawString(), "..r#\" \"# x"));
+test("spotRawStringThenString", () => assert.equal(spotRawStringThenString(), "r#\" \"#\" \" sorry"));
