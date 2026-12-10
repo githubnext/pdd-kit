@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { basename } from "node:path";
+import { basename } from "node:path/posix";
 import { test } from "node:test";
 
 import {
@@ -29,6 +29,8 @@ const variable = "PDD_KIT_RELEASE_" + "TEST";
 const versionPattern = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$/;
 const tagPattern = /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$/;
 const modulePattern = /^packages\/natives\/pdd-kit-natives\.[^/]+\.node$/;
+// A name is joined with /, and a POSIX file's own name may hold \, so basename is POSIX's on every system. Windows'
+// also splits at \, but no name the release reads there holds one, as no Windows file's own name does.
 const earlierShipped = (path: string) => !path.startsWith("packages/natives/vendor/") || /^(?:LICENSE|NOTICE)/.test(basename(path));
 const earlierMarkers = (text: string) => [marker, variable].filter(each => text.includes(each));
 
