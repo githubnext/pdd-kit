@@ -453,9 +453,22 @@ const namedAsGiven = [
     '    [ -z "$nodejs" ] || return 0',
     `    nodejs="$(on_path node)" || fail "$1, and pulse-c's check reads it with Node.js, which no folder PATH names by its absolute path holds: put node on PATH"`,
     "}",
-    // The databases the check read, one a line, the k-th copied to $lists/db/k; and the files it read one for, the n-th's
-    // command, as the reader prints it, in $lists/command-n (empty for a file with no database above it).
-    'mkdir "$lists/db"; : > "$lists/databases"; : > "$lists/checked"',
+    // The databases the check read, one a line, the k-th copied to $lists/db/k. The files PAL translates that the check
+    // looked up a database for, one a line, the n-th's database in the n-th line of $lists/selected (empty for none) and
+    // its command, as the reader prints it, in $lists/command-n (empty for none, or for a file the check runs no
+    // command of, as a spec header PAL translates on its own).
+    'mkdir "$lists/db"; : > "$lists/databases"; : > "$lists/checked"; : > "$lists/selected"',
+    // The database PAL reads for the absolute file $1, as clang's autoDetectFromSource finds one: the nearest
+    // compile_commands.json, else compile_flags.txt, in the file's folder or above; nothing when there is none.
+    "selected() {",
+    '    q="${1%/*}"',
+    "    while :; do",
+    `        if [ -e "$q/compile_commands.json" ]; then printf '%s\\n' "$q/compile_commands.json"; return 0; fi`,
+    `        if [ -e "$q/compile_flags.txt" ]; then printf '%s\\n' "$q/compile_flags.txt"; return 0; fi`,
+    '        [ -n "$q" ] || return 0',
+    '        q="${q%/*}"',
+    "    done",
+    "}",
     // The check's own copy of the database $1, taken the first time the check reads it.
     "snapshot() {",
     `    k="$(grep -Fxn -e "$1" "$lists/databases" | sed -n '1s/:.*//p')"`,
@@ -465,25 +478,31 @@ const namedAsGiven = [
     "    fi",
     `    printf '%s\\n' "$lists/db/$k"`,
     "}",
-    "as_given() {",
+    // Notes the file $1, which PAL translates, once: the database PAL reads for it, and that database's copy, in $db and
+    // $copy (both empty for none), its line in $lists/checked in $n.
+    "noted() {",
     '    a="$(pal_absolute "$1")"',
-    '    q="${a%/*}"',
-    `    printf '%s\\n' "$a" >> "$lists/checked"; n="$(wc -l < "$lists/checked" | tr -d ' ')"; : > "$lists/command-$n"`,
-    "    while :; do",
-    '        if [ -e "$q/compile_commands.json" ] || [ -e "$q/compile_flags.txt" ]; then',
-    `            pal_node "$1 has a compilation database above it, whose command PAL compiles it with"`,
-    "            pal_clang",
-    '            db="$q/compile_commands.json"; [ -e "$db" ] || db="$q/compile_flags.txt"',
-    '            copy="$(snapshot "$db")"',
-    `            "$nodejs" "$lists/database.cjs" "$a" "$a" "$cc" "$db" "$copy" > "$lists/command-$n" || fail "PAL translates none of $1 with the command its compilation database gives, so pulse-c's check stops"`,
-    "            return 0",
-    "        fi",
-    '        [ -n "$q" ] || return 0',
-    '        q="${q%/*}"',
-    "    done",
+    `    n="$(grep -Fxn -e "$a" "$lists/checked" | sed -n '1s/:.*//p')"`,
+    '    if [ -n "$n" ]; then db="$(sed -n "\${n}p" "$lists/selected")"; copy=""; [ -z "$db" ] || copy="$(snapshot "$db")"; return 0; fi',
+    '    db="$(selected "$a")"; copy=""',
+    `    printf '%s\\n' "$a" >> "$lists/checked"; printf '%s\\n' "$db" >> "$lists/selected"; n="$(wc -l < "$lists/checked" | tr -d ' ')"; : > "$lists/command-$n"`,
+    '    [ -n "$db" ] || return 0',
+    `    pal_node "$1 has a compilation database above it, whose command PAL compiles it with"`,
+    '    copy="$(snapshot "$db")"',
     "}",
-    // Stops the check unless each database it read is still the file it read; $1 says when.
+    "as_given() {",
+    '    noted "$1"',
+    '    [ -n "$db" ] || return 0',
+    "    pal_clang",
+    `    "$nodejs" "$lists/database.cjs" "$a" "$a" "$cc" "$db" "$copy" > "$lists/command-$n" || fail "PAL translates none of $1 with the command its compilation database gives, so pulse-c's check stops"`,
+    "}",
+    // Stops the check unless PAL would still read, for each file the check noted, the database the check read for it, or
+    // none where it read none, and each database the check read is still the file it read; $1 says when.
     "databases_unchanged() {",
+    "    while IFS= read -r a <&5 && IFS= read -r was <&6; do",
+    '        now="$(selected "$a")"',
+    `        [ "$now" = "$was" ] || fail "$1, PAL would read \${now:-no compilation database} for $a, where pulse-c's check read \${was:-none}, and PAL reads it itself, so what PAL compiles can't be told: the check stops"`,
+    '    done 5< "$lists/checked" 6< "$lists/selected"',
     '    [ -s "$lists/databases" ] || return 0',
     `    "$nodejs" "$lists/database-same.cjs" "$lists/databases" "$lists/db" || fail "$1, a compilation database PAL reads is no longer the one pulse-c's check read and checked, and PAL reads it itself, so what PAL compiles can't be told: the check stops"`,
     "}",
@@ -567,7 +586,8 @@ const trustGateInputs = (list: string, indent = "", out = "$w/out", bound = fals
     "while IFS= read -r h <&4; do",
     "    s=$((s + 1))",
     '    set --; while IFS= read -r dir; do set -- "$@" -I "$dir"; done < "$lists/incs"',
-    ...bound ? ['    databases_unchanged "Before PAL translates $h"'] : [],
+    // A spec header PAL translates on its own reads the database above it, which the check notes when it first meets it.
+    ...bound ? ['    noted "$h"', '    databases_unchanged "Before PAL translates $h"'] : [],
     '    "$d/target/debug/pal" -I "$d/test" "$@" --outdir "$w/spec$s" "$h" >/dev/null 2>&1 || true',
     ...bound ? ['    databases_unchanged "While PAL translated $h"'] : [],
     `    printf '%s\\n' --spec "$h" --spec-out "$w/spec$s" >> "$lists/spec-gate"`,

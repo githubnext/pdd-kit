@@ -1179,6 +1179,50 @@ test("pulse-c's check reads a compilation database once, and stops when the proj
   assert.match(replaced.stderr, /compile_commands\.json isn't the file pulse-c's check read: it is another file/, replaced.stderr);
 });
 
+// PAL reads the database clang's autoDetectFromSource finds, the nearest one above the file, so the check also stops when
+// that choice would change: a database appearing where the check found none, or a nearer one shadowing the one it read.
+test("pulse-c's check stops when the database PAL would read for a file isn't the one it read: one that appears where it found none, or a nearer one", { skip: process.platform === "win32" && "the stand-in node and PAL are scripts with a #! line" }, async t => {
+  const dir = await realpath(await folder(t));
+  const project = join(dir, "project");
+  await mkdir(join(project, "src"), { recursive: true });
+  await writeFile(join(project, "src", "ring.h"), "#include \"pal.h\"\nint inc(int x) _ensures(return == x + 1);\n");
+  await writeFile(join(project, "src", "ring.c"), "#include \"ring.h\"\nint inc(int x) { return x + 1; }\n");
+  const entry = join(dir, "entry.json");
+  await writeFile(entry, JSON.stringify([{ directory: project, file: join(project, "src", "ring.c"), arguments: ["cc", "-c", join(project, "src", "ring.c")] }]));
+  const palLog = join(dir, "pal.log");
+  const bin = join(project, ".pdd-kit", "vendor", "pal", "target", "debug");
+  await mkdir(bin, { recursive: true });
+  const standInPal = (during: string) => writeFile(join(bin, "pal"), `#!/bin/sh\necho ran >> '${palLog}'\n${during}\no=""; for a; do [ "\${p:-}" = --outdir ] && o="$a"; p="$a"; done\n[ -z "$o" ] || { mkdir -p "$o"; echo '{}' > "$o/diagnostics.json"; }\n`, { mode: 0o755 });
+  await standInPalClang(project);
+  git(project, "init", "-q", "-b", "main");
+  git(project, "add", "src");
+  git(project, "commit", "-q", "-m", "init");
+  const check = registry.find(backend => backend.id === "pulse-c")!.commands.check({ name: "Ring", language: "c", source: "src/ring.c::inc", files: ["src/ring.c", "src/ring.h"] }).argv;
+  const run = (path = process.env.PATH ?? "") => spawnSync(check[0]!, check.slice(1), { cwd: project, encoding: "utf8", env: { ...process.env, PATH: path, PDD_KIT_PAL_HOME: "" } });
+  const runs = async () => existsSync(palLog) ? (await readFile(palLog, "utf8")).trim().split("\n").length : 0;
+
+  // No database while the check looks, and one PAL finds as it runs.
+  await standInPal(`cp '${entry}' '${join(project, "compile_commands.json")}'`);
+  const appeared = run();
+  assert.notEqual(appeared.status, 0, "a database that appears while PAL runs stops the check");
+  assert.match(appeared.stderr, /PAL would read \S*compile_commands\.json for \S*src\/ring\.c, where pulse-c's check read none/, appeared.stderr);
+  assert.equal(await runs(), 1);
+
+  // The project's database, unchanged, and a nearer one beside the file put in place right after the check first reads
+  // the project's: PAL would read the nearer one, so the check stops before PAL runs.
+  await writeFile(join(project, "compile_commands.json"), await readFile(entry, "utf8"));
+  await rm(palLog);
+  await standInPal("");
+  const nodes = join(dir, "nodes");
+  await mkdir(nodes);
+  const once = join(dir, "shadowed-once");
+  writeStandIn(join(nodes, "node"), `#!/bin/sh\n'${process.execPath}' "$@"; s=$?\n[ -e '${once}' ] || { : > '${once}'; cp '${entry}' '${join(project, "src", "compile_commands.json")}'; }\nexit $s\n`);
+  const shadowed = run(`${nodes}${delimiter}${process.env.PATH ?? ""}`);
+  assert.notEqual(shadowed.status, 0, "a nearer database that shadows the one the check read stops the check");
+  assert.match(shadowed.stderr, /PAL would read \S*src\/compile_commands\.json for \S*src\/ring\.c, where pulse-c's check read \S*project\/compile_commands\.json/, shadowed.stderr);
+  assert.equal(await runs(), 0, "PAL never runs on a database other than the one the check read");
+});
+
 // PAL inserts its -I folders before a database's flags and its spec headers after them (cpp/impl.cpp's parse_file), so
 // a database's own -include comes first; and it runs clang in the database's folder, where a clang-23 in that folder
 // must never stand in for the one PATH's absolute folders hold.
