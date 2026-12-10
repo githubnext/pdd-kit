@@ -697,8 +697,8 @@ mod staged {
     use windows_sys::Win32::Foundation::{LocalFree, HANDLE};
     use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SetSecurityInfo, SE_FILE_OBJECT};
     use windows_sys::Win32::Security::{
-        GetSecurityDescriptorControl, ACL, DACL_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
-        SE_DACL_PROTECTED, UNPROTECTED_DACL_SECURITY_INFORMATION,
+        EqualSid, GetSecurityDescriptorControl, ACL, DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION,
+        PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SE_DACL_PROTECTED, UNPROTECTED_DACL_SECURITY_INFORMATION,
     };
     use windows_sys::Win32::Storage::FileSystem::{
         FileBasicInfo, SetFileInformationByHandle, DELETE, FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_HIDDEN, FILE_BASIC_INFO,
@@ -706,7 +706,7 @@ mod staged {
     };
     use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
-    use super::{create_beside, failure};
+    use super::{create_beside, failure, NOT_WRITTEN};
 
     pub(super) fn replace(folder: &Dir, file: &Path, target: &Path, replaced: Option<&Metadata>, bytes: &[u8]) -> Result<()> {
         let mut options = OpenOptions::new();
@@ -738,7 +738,8 @@ mod staged {
     }
 
     /// Gives `staged` the access control list of the regular file `file` in `folder`, inherited entries and protection
-    /// included, read through one handle that is checked to be that regular file.
+    /// included, read through one handle that is checked to be that regular file. One another user owns is refused, as
+    /// on Linux and macOS: the new file is this user's, and a file's owner can change its list whatever the list says.
     fn copy_access_control(folder: &Dir, file: &Path, staged: &File) -> io::Result<()> {
         let mut options = OpenOptions::new();
         options
@@ -750,11 +751,21 @@ mod staged {
         if !replaced.metadata()?.is_file() {
             return Err(io::Error::other("it changed to something that isn't a file"));
         }
+        let mut owner: PSID = null_mut();
         let mut dacl: *mut ACL = null_mut();
         let mut descriptor: PSECURITY_DESCRIPTOR = null_mut();
         // SAFETY: the handle is open for the call, and the out pointers are valid.
         let status = unsafe {
-            GetSecurityInfo(replaced.as_raw_handle() as HANDLE, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, null_mut(), null_mut(), &mut dacl, null_mut(), &mut descriptor)
+            GetSecurityInfo(
+                replaced.as_raw_handle() as HANDLE,
+                SE_FILE_OBJECT,
+                OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                &mut owner,
+                null_mut(),
+                &mut dacl,
+                null_mut(),
+                &mut descriptor,
+            )
         };
         if status != 0 {
             return Err(io::Error::from_raw_os_error(status as i32));
@@ -765,6 +776,8 @@ mod staged {
         let read = unsafe { GetSecurityDescriptorControl(descriptor, &mut control, &mut revision) } != 0;
         let copied = if !read {
             Err(io::Error::last_os_error())
+        } else if let Err(error) = owned_alike(owner, staged) {
+            Err(error)
         } else {
             let protection = if control & SE_DACL_PROTECTED != 0 { PROTECTED_DACL_SECURITY_INFORMATION } else { UNPROTECTED_DACL_SECURITY_INFORMATION };
             // SAFETY: the handle is open with WRITE_DAC, and `dacl` points into `descriptor`, which is freed only afterwards.
@@ -774,6 +787,24 @@ mod staged {
         // SAFETY: `descriptor` was allocated by GetSecurityInfo with LocalAlloc.
         unsafe { LocalFree(descriptor as _) };
         copied
+    }
+
+    /// Refuses unless `staged` has `owner`, the owner of the file it replaces.
+    fn owned_alike(owner: PSID, staged: &File) -> io::Result<()> {
+        let mut mine: PSID = null_mut();
+        let mut descriptor: PSECURITY_DESCRIPTOR = null_mut();
+        // SAFETY: the handle is open with READ_CONTROL, part of FILE_GENERIC_WRITE, and the out pointers are valid.
+        let status = unsafe {
+            GetSecurityInfo(staged.as_raw_handle() as HANDLE, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &mut mine, null_mut(), null_mut(), null_mut(), &mut descriptor)
+        };
+        if status != 0 {
+            return Err(io::Error::from_raw_os_error(status as i32));
+        }
+        // SAFETY: `owner` points into the replaced file's descriptor and `mine` into this one, both freed only afterwards.
+        let alike = unsafe { EqualSid(owner, mine) } != 0;
+        // SAFETY: `descriptor` was allocated by GetSecurityInfo with LocalAlloc.
+        unsafe { LocalFree(descriptor as _) };
+        if alike { Ok(()) } else { Err(io::Error::other(format!("another user owns it, and a replace can't keep that, so {NOT_WRITTEN}"))) }
     }
 
     /// Gives `staged`, made hidden while it's staged, the attributes of an ordinary new file, so the file it becomes isn't
