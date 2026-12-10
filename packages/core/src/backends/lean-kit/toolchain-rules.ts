@@ -114,8 +114,8 @@ export function toolchainParts(text: string): ToolchainParts {
   // A toolchain name reads as one owner, one repository and a tag split at its first colon, a bare release number as its v tag, and a channel as no toolchain
   //@ ensures text.indexOf(":") < 0 ==> \result.ok && \result.owner === "leanprover" && \result.name === "lean4" && \result.version === text
   //@ ensures text.indexOf(":") >= 0 ==> \result.version === text.slice(text.indexOf(":") + 1, text.length)
-  //@ ensures text.indexOf(":") >= 0 ==> (\result.ok <==> (text.slice(0, text.indexOf(":")).indexOf("/") >= 0 && \result.name.indexOf("/") < 0))
-  //@ ensures text.indexOf(":") >= 0 && \result.ok ==> \result.owner + "/" + \result.name === text.slice(0, text.indexOf(":")) && \result.owner.indexOf("/") < 0
+  //@ ensures text.indexOf(":") >= 0 ==> (\result.ok <==> exists(o: string, exists(n: string, o.indexOf("/") < 0 && n.indexOf("/") < 0 && o + "/" + n === text.slice(0, text.indexOf(":")))))
+  //@ ensures text.indexOf(":") >= 0 && \result.ok ==> \result.owner + "/" + \result.name === text.slice(0, text.indexOf(":")) && \result.owner.indexOf("/") < 0 && \result.name.indexOf("/") < 0
   //@ ensures !\result.ok ==> \result.owner === "" && \result.name === ""
   const colon = text.indexOf(":");
   if (colon < 0) return { ok: true, owner: "leanprover", name: "lean4", version: text };

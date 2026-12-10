@@ -75,8 +75,8 @@ method pinnedSettings (pathName : String) (path : String) (bin : String) (home :
 method toolchainParts (text : String) returns (res : ToolchainParts)
   ensures ensures_1: (JSString.indexOf text ":" < 0 → res.ok ∧ res.owner = "leanprover" ∧ res.name = "lean4" ∧ res.version = text : Prop)
   ensures ensures_2: (JSString.indexOf text ":" ≥ 0 → res.version = JSString.slice text (JSString.indexOf text ":" + 1) text.length : Prop)
-  ensures ensures_3: (JSString.indexOf text ":" ≥ 0 → (res.ok ↔ JSString.indexOf (JSString.slice text 0 (JSString.indexOf text ":")) "/" ≥ 0 ∧ JSString.indexOf res.name "/" < 0) : Prop)
-  ensures ensures_4: (JSString.indexOf text ":" ≥ 0 → res.ok → res.owner ++ "/" ++ res.name = JSString.slice text 0 (JSString.indexOf text ":") ∧ JSString.indexOf res.owner "/" < 0 : Prop)
+  ensures ensures_3: (JSString.indexOf text ":" ≥ 0 → (res.ok ↔ (∃ o : String, ∃ n : String, JSString.indexOf o "/" < 0 ∧ JSString.indexOf n "/" < 0 ∧ o ++ "/" ++ n = JSString.slice text 0 (JSString.indexOf text ":"))) : Prop)
+  ensures ensures_4: (JSString.indexOf text ":" ≥ 0 → res.ok → res.owner ++ "/" ++ res.name = JSString.slice text 0 (JSString.indexOf text ":") ∧ JSString.indexOf res.owner "/" < 0 ∧ JSString.indexOf res.name "/" < 0 : Prop)
   ensures ensures_5: (¬(res.ok) → res.owner = "" ∧ res.name = "" : Prop)
   do
     return Pure.toolchainParts text
