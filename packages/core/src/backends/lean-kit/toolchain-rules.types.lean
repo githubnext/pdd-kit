@@ -137,4 +137,22 @@ def spotTwoSlashes  : Bool :=
 def spotNoSlash  : Bool :=
   (toolchainParts "lean4:v4.34.0").ok
 
+def spotPathFirstOnPosix  : String :=
+  ((pinnedSettings "PATH" "/usr/bin:/bin" "/lean/bin" "/elan" "leanprover/lean4:v4.34.0" "/lean/bin/lean" "/lean" false)[0]!).value
+
+def spotElanHome  : String :=
+  ((pinnedSettings "PATH" "/usr/bin" "/lean/bin" "/elan" "leanprover/lean4:v4.34.0" "/lean/bin/lean" "/lean" false)[1]!).value
+
+def spotLeanProgram  : String :=
+  ((pinnedSettings "PATH" "/usr/bin" "/lean/bin" "/elan" "leanprover/lean4:v4.34.0" "/lean/bin/lean" "/lean" false)[4]!).value
+
+def spotLeanSysroot  : String :=
+  ((pinnedSettings "PATH" "/usr/bin" "/lean/bin" "/elan" "leanprover/lean4:v4.34.0" "/lean/bin/lean" "/lean" false)[5]!).value
+
+def spotEmptyOwnerSplits  : Bool :=
+  (toolchainParts "/:v4.34.0").ok
+
+def spotVersionAfterLeadingColon  : String :=
+  (toolchainParts ":v4.34.0").version
+
 end Pure

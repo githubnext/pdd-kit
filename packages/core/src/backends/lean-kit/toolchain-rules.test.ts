@@ -9,16 +9,21 @@ import {
   spotDropsPath,
   spotDropsToolchainVariable,
   spotElanEmpty,
+  spotElanHome,
+  spotEmptyOwnerSplits,
   spotFirstPath,
   spotForkOwner,
   spotKeepsLongerName,
   spotKeepsOtherVariable,
+  spotLeanProgram,
+  spotLeanSysroot,
   spotNamesPinnedToolchain,
   spotNoColonIsLean,
   spotNoPath,
   spotNoSlash,
   spotOverrideLeanOff,
   spotPathAloneWhenEmpty,
+  spotPathFirstOnPosix,
   spotPathFirstOnWindows,
   spotPathKeepsSpelling,
   spotRcWithoutNumber,
@@ -27,6 +32,7 @@ import {
   spotTaggedRelease,
   spotTwoParts,
   spotTwoSlashes,
+  spotVersionAfterLeadingColon,
 } from "./toolchain-rules.ts";
 
 // The spot functions sit in toolchain-rules.ts, beside the helpers the rules' contracts name: lsc writes an imported
@@ -201,6 +207,48 @@ export function refuteNoSlash(): boolean {
   return spotNoSlash();
 }
 
+// pdd_refute: toolchain_bin_after_posix_path
+//@ skip
+//@ ensures \result === "/usr/bin:/bin:/lean/bin"
+export function refutePathFirstOnPosix(): string {
+  return spotPathFirstOnPosix();
+}
+
+// pdd_refute: elan_home_dropped
+//@ skip
+//@ ensures \result === ""
+export function refuteElanHome(): string {
+  return spotElanHome();
+}
+
+// pdd_refute: lean_from_path
+//@ skip
+//@ ensures \result === "lean"
+export function refuteLeanProgram(): string {
+  return spotLeanProgram();
+}
+
+// pdd_refute: sysroot_is_the_bin_folder
+//@ skip
+//@ ensures \result === "/lean/bin"
+export function refuteLeanSysroot(): string {
+  return spotLeanSysroot();
+}
+
+// pdd_refute: empty_parts_refused_by_the_split
+//@ skip
+//@ ensures \result === false
+export function refuteEmptyOwnerSplits(): boolean {
+  return spotEmptyOwnerSplits();
+}
+
+// pdd_refute: leading_colon_kept_in_version
+//@ skip
+//@ ensures \result === ":v4.34.0"
+export function refuteVersionAfterLeadingColon(): string {
+  return spotVersionAfterLeadingColon();
+}
+
 test("spotKeepsOtherVariable", () => assert.equal(spotKeepsOtherVariable(), true));
 test("spotDropsOverride", () => assert.equal(spotDropsOverride(), false));
 test("spotDropsToolchainVariable", () => assert.equal(spotDropsToolchainVariable(), false));
@@ -226,3 +274,9 @@ test("spotNoColonIsLean", () => assert.equal(spotNoColonIsLean(), "leanprover"))
 test("spotForkOwner", () => assert.equal(spotForkOwner(), "myfork"));
 test("spotTwoSlashes", () => assert.equal(spotTwoSlashes(), false));
 test("spotNoSlash", () => assert.equal(spotNoSlash(), false));
+test("spotPathFirstOnPosix", () => assert.equal(spotPathFirstOnPosix(), "/lean/bin:/usr/bin:/bin"));
+test("spotElanHome", () => assert.equal(spotElanHome(), "/elan"));
+test("spotLeanProgram", () => assert.equal(spotLeanProgram(), "/lean/bin/lean"));
+test("spotLeanSysroot", () => assert.equal(spotLeanSysroot(), "/lean"));
+test("spotEmptyOwnerSplits", () => assert.equal(spotEmptyOwnerSplits(), true));
+test("spotVersionAfterLeadingColon", () => assert.equal(spotVersionAfterLeadingColon(), "v4.34.0"));

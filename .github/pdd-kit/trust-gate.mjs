@@ -1936,7 +1936,7 @@ function keptVariables(uppers) {
  * of variables when none is: the PATH whose value a Lean or Lake process's PATH keeps after the toolchain's `bin`.
  */
 function pathIndex(uppers) {
-    // A Lean process's environment names the pinned toolchain, its home, lean and folder, puts its bin first on PATH, and leaves Lake no Lean or elan to pick on its own
+    // The PATH rule picks the first variable named PATH in any case, the one whose value a Lean process keeps after the toolchain's bin, and none when the environment has none
     //@ ensures \result <= uppers.length
     //@ ensures \result < uppers.length ==> uppers[\result] === "PATH"
     //@ ensures forall(k: nat, k < \result ==> uppers[k] !== "PATH")
@@ -1990,10 +1990,11 @@ function pinnedSettings(pathName, path, bin, home, toolchain, lean, folder, wind
 /**
  * A toolchain's name, with the white space around it already taken off, split as elan reads it: the repository before
  * its first colon and the version after it, or Lean's own repository, leanprover/lean4, and the whole name when it has
- * no colon. The repository must be an owner and a name around one `/`.
+ * no colon. The repository must be an owner and a name around one `/`; either may be empty here, and the caller
+ * checks that each is a folder name.
  */
 function toolchainParts(text) {
-    // A toolchain name reads as one owner, one repository and a tag split at its first colon, a bare release number as its v tag, and a channel as no toolchain
+    // The parts rule splits a toolchain name at its first colon, or reads Lean's own repository when it has none, and takes the repository as an owner and a name only around exactly one slash
     //@ ensures text.indexOf(":") < 0 ==> \result.ok && \result.owner === "leanprover" && \result.name === "lean4" && \result.version === text
     //@ ensures text.indexOf(":") >= 0 ==> \result.version === text.slice(text.indexOf(":") + 1, text.length)
     //@ ensures text.indexOf(":") >= 0 ==> (\result.ok <==> exists(o: string, exists(n: string, o.indexOf("/") < 0 && n.indexOf("/") < 0 && o + "/" + n === text.slice(0, text.indexOf(":")))))
@@ -2038,7 +2039,7 @@ function digitsEnd(s, p) {
  */
 //@ pure
 function isReleaseNumber(t) {
-    // A toolchain name reads as one owner, one repository and a tag split at its first colon, a bare release number as its v tag, and a channel as no toolchain
+    // The tag rule writes a bare release number with a v before it, keeps every other version as written, and refuses a channel, which names no version
     //@ ensures \result <==> exists(p: nat, exists(q: nat, exists(r: nat, 0 < p && p + 1 < q && q + 1 < r && r <= t.length && forall(k: nat, k < p ==> isDigit(t.slice(k, k + 1))) && t.slice(p, p + 1) === "." && forall(k: nat, p < k && k < q ==> isDigit(t.slice(k, k + 1))) && t.slice(q, q + 1) === "." && forall(k: nat, q < k && k < r ==> isDigit(t.slice(k, k + 1))) && (r === t.length || (t.slice(r, r + 3) === "-rc" && r + 3 < t.length && forall(k: nat, r + 3 <= k && k < t.length ==> isDigit(t.slice(k, k + 1))))))))
     const major = digitsEnd(t, 0);
     if (major === 0 || major >= t.length || t.slice(major, major + 1) !== ".")
@@ -2054,7 +2055,7 @@ function isReleaseNumber(t) {
     return t.slice(patch, patch + 3) === "-rc" && patch + 3 < t.length && digitsEnd(t, patch + 3) === t.length;
 }
 function toolchainTag(version) {
-    // A toolchain name reads as one owner, one repository and a tag split at its first colon, a bare release number as its v tag, and a channel as no toolchain
+    // The tag rule writes a bare release number with a v before it, keeps every other version as written, and refuses a channel, which names no version
     //@ ensures isReleaseNumber(version) ==> \result.tag === "v" + version
     //@ ensures !isReleaseNumber(version) ==> \result.tag === version
     //@ ensures \result.ok <==> (\result.tag !== "stable" && \result.tag !== "nightly" && \result.tag !== "beta")
@@ -2194,7 +2195,37 @@ function spotTwoSlashes() {
 function spotNoSlash() {
     return toolchainParts("lean4:v4.34.0").ok;
 }
-return { leanOverrides, replacedName, keptVariables, pathIndex, pinnedSettings, toolchainParts, isDigit, digitsEnd, isReleaseNumber, toolchainTag, spotKeepsOtherVariable, spotDropsOverride, spotDropsToolchainVariable, spotDropsPath, spotKeepsLongerName, spotPathFirstOnWindows, spotPathAloneWhenEmpty, spotPathKeepsSpelling, spotNamesPinnedToolchain, spotOverrideLeanOff, spotElanEmpty, spotFirstPath, spotNoPath, spotBareRelease, spotReleaseCandidate, spotTaggedRelease, spotTwoParts, spotRcWithoutNumber, spotChannel, spotDatedNightly, spotSplitsAtFirstColon, spotNoColonIsLean, spotForkOwner, spotTwoSlashes, spotNoSlash };
+// pdd_spot: on Linux and macOS the toolchain's bin comes first on a nonempty PATH, before it, after a colon.
+//@ ensures \result === "/lean/bin:/usr/bin:/bin"
+function spotPathFirstOnPosix() {
+    return pinnedSettings("PATH", "/usr/bin:/bin", "/lean/bin", "/elan", "leanprover/lean4:v4.34.0", "/lean/bin/lean", "/lean", false)[0].value;
+}
+// pdd_spot: ELAN_HOME is the elan home checked.
+//@ ensures \result === "/elan"
+function spotElanHome() {
+    return pinnedSettings("PATH", "/usr/bin", "/lean/bin", "/elan", "leanprover/lean4:v4.34.0", "/lean/bin/lean", "/lean", false)[1].value;
+}
+// pdd_spot: LEAN is the pinned toolchain's own lean.
+//@ ensures \result === "/lean/bin/lean"
+function spotLeanProgram() {
+    return pinnedSettings("PATH", "/usr/bin", "/lean/bin", "/elan", "leanprover/lean4:v4.34.0", "/lean/bin/lean", "/lean", false)[4].value;
+}
+// pdd_spot: LEAN_SYSROOT is the pinned toolchain's folder.
+//@ ensures \result === "/lean"
+function spotLeanSysroot() {
+    return pinnedSettings("PATH", "/usr/bin", "/lean/bin", "/elan", "leanprover/lean4:v4.34.0", "/lean/bin/lean", "/lean", false)[5].value;
+}
+// pdd_spot: the parts rule splits around one slash even when the owner and the name are empty; the caller refuses them as folder names.
+//@ ensures \result === true
+function spotEmptyOwnerSplits() {
+    return toolchainParts("/:v4.34.0").ok;
+}
+// pdd_spot: a colon that starts the name splits there too, and the version is everything after it.
+//@ ensures \result === "v4.34.0"
+function spotVersionAfterLeadingColon() {
+    return toolchainParts(":v4.34.0").version;
+}
+return { leanOverrides, replacedName, keptVariables, pathIndex, pinnedSettings, toolchainParts, isDigit, digitsEnd, isReleaseNumber, toolchainTag, spotKeepsOtherVariable, spotDropsOverride, spotDropsToolchainVariable, spotDropsPath, spotKeepsLongerName, spotPathFirstOnWindows, spotPathAloneWhenEmpty, spotPathKeepsSpelling, spotNamesPinnedToolchain, spotOverrideLeanOff, spotElanEmpty, spotFirstPath, spotNoPath, spotBareRelease, spotReleaseCandidate, spotTaggedRelease, spotTwoParts, spotRcWithoutNumber, spotChannel, spotDatedNightly, spotSplitsAtFirstColon, spotNoColonIsLean, spotForkOwner, spotTwoSlashes, spotNoSlash, spotPathFirstOnPosix, spotElanHome, spotLeanProgram, spotLeanSysroot, spotEmptyOwnerSplits, spotVersionAfterLeadingColon };
 })();
 
 // backends/lean-kit/elan.ts

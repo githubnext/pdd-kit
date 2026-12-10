@@ -241,3 +241,33 @@ method spotNoSlash  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
     return Pure.spotNoSlash
+
+method spotPathFirstOnPosix  returns (res : String)
+  ensures ensures_1: (res = "/lean/bin:/usr/bin:/bin" : Prop)
+  do
+    return Pure.spotPathFirstOnPosix
+
+method spotElanHome  returns (res : String)
+  ensures ensures_1: (res = "/elan" : Prop)
+  do
+    return Pure.spotElanHome
+
+method spotLeanProgram  returns (res : String)
+  ensures ensures_1: (res = "/lean/bin/lean" : Prop)
+  do
+    return Pure.spotLeanProgram
+
+method spotLeanSysroot  returns (res : String)
+  ensures ensures_1: (res = "/lean" : Prop)
+  do
+    return Pure.spotLeanSysroot
+
+method spotEmptyOwnerSplits  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotEmptyOwnerSplits
+
+method spotVersionAfterLeadingColon  returns (res : String)
+  ensures ensures_1: (res = "v4.34.0" : Prop)
+  do
+    return Pure.spotVersionAfterLeadingColon

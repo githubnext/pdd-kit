@@ -172,3 +172,27 @@ prove_correct spotTwoSlashes by
 prove_correct spotNoSlash by
   velvet_vcgen [spotNoSlash] with (expose_names; try finish)
   decide
+
+prove_correct spotPathFirstOnPosix by
+  velvet_vcgen [spotPathFirstOnPosix] with (expose_names; try finish)
+  decide
+
+prove_correct spotElanHome by
+  velvet_vcgen [spotElanHome] with (expose_names; try finish)
+  decide
+
+prove_correct spotLeanProgram by
+  velvet_vcgen [spotLeanProgram] with (expose_names; try finish)
+  decide
+
+prove_correct spotLeanSysroot by
+  velvet_vcgen [spotLeanSysroot] with (expose_names; try finish)
+  decide
+
+prove_correct spotEmptyOwnerSplits by
+  velvet_vcgen [spotEmptyOwnerSplits] with (expose_names; try finish)
+  decide
+
+prove_correct spotVersionAfterLeadingColon by
+  velvet_vcgen [spotVersionAfterLeadingColon] with (expose_names; try finish)
+  decide
