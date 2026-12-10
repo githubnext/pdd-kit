@@ -21,13 +21,13 @@ def commentRule (text : String) («at» : Nat) (mode : Nat) : Stripped :=
     let c := JSString.slice text «at» («at» + 1)
     if mode = 1 ∨ mode = 2 then
       let after := if mode = 2 then 1 else if c = "\"" then 0 else if c = "\\" then 2 else 1
-      let rest_2 := commentRule text («at» + 1) after
-      { ok := rest_2.ok, text := c ++ rest_2.text }
+      let inString := commentRule text («at» + 1) after
+      { ok := inString.ok, text := c ++ inString.text }
     else
       if mode = 3 then
         if c = "\n" then
-          let rest_3 := commentRule text («at» + 1) 0
-          { ok := rest_3.ok, text := "\n" ++ rest_3.text }
+          let afterLine := commentRule text («at» + 1) 0
+          { ok := afterLine.ok, text := "\n" ++ afterLine.text }
         else
           commentRule text («at» + 1) 3
       else

@@ -22,13 +22,13 @@ export function commentRule(text: string, at: number, mode: number): Stripped {
   const c = text.slice(at, at + 1);
   if (mode === 1 || mode === 2) {
     const after = mode === 2 ? 1 : c === "\"" ? 0 : c === "\\" ? 2 : 1;
-    const rest = commentRule(text, at + 1, after);
-    return { ok: rest.ok, text: c + rest.text };
+    const inString = commentRule(text, at + 1, after);
+    return { ok: inString.ok, text: c + inString.text };
   }
   if (mode === 3) {
     if (c === "\n") {
-      const rest = commentRule(text, at + 1, 0);
-      return { ok: rest.ok, text: "\n" + rest.text };
+      const afterLine = commentRule(text, at + 1, 0);
+      return { ok: afterLine.ok, text: "\n" + afterLine.text };
     }
     return commentRule(text, at + 1, 3);
   }
