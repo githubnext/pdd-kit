@@ -77,7 +77,7 @@ test("test.yml starts one LemmaScript runner for each place unit-shards.ts is gi
 });
 
 /** The TypeScript compiler the pinned lsc carries, where pdd-kit installed it, or why the test that needs it skips. */
-const ts = lscTypeScript({ PATH: join(toolsHome(), "lemmascript", lscPin.version, "node_modules", ".bin") });
+const ts = lscTypeScript(process.env);
 
 test("units group by their imports as the trust gate resolves them, with the pinned lsc's own TypeScript: a ./unit.js names unit.ts", { skip: ts === undefined ? `the pinned lsc ${lscPin.version} isn't installed in ${toolsHome()}` : false }, () => {
   const tree: Record<string, string> = {
@@ -236,12 +236,17 @@ test("a change to a file a unit names only in an import type, in its code or its
     "packages/core/src/other-rules.ts": `export const other = 1;\n`, "packages/core/src/other-rules.def.lean": "",
     "packages/core/src/size.ts": `export type Size = number;\n`,
     "packages/core/src/size-rules.js": `/** @import { Size } from "./size.ts" */\n/** @param {Size} size */\nexport function big(size) { return size > 9; }\n`,
+    "packages/core/package.json": JSON.stringify({ name: "@example/core", type: "module", imports: { "#shape": { import: "./src/shape-esm.ts", require: "./src/shape-cjs.ts" } } }),
+    "packages/core/src/shape-esm.ts": `export type Shape = { width: number };\n`,
+    "packages/core/src/shape-cjs.ts": `export type Shape = { width: number };\n`,
+    "packages/core/src/mode-rules.ts": `export type Wide = import("#shape", { with: { "resolution-mode": "require" } }).Shape;\nexport type Tall = import("#shape").Shape;\n`,
   };
   const repository = { files: Object.keys(tree), read: (path: string) => tree[path] ?? "" };
   const targets = gateTargets(ts!, repository, "/repository");
   assert.deepEqual(targets("packages/core/src/area-rules.ts"), ["packages/core/src/shape.ts"]);
   assert.deepEqual(targets("packages/core/src/kind-rules.js"), ["packages/core/src/kind.ts"], "an import type in JSDoc counts too");
   assert.deepEqual(targets("packages/core/src/size-rules.js"), ["packages/core/src/size.ts"], "and so does a JSDoc @import tag");
+  assert.deepEqual([...new Set(targets("packages/core/src/mode-rules.ts"))].sort(), ["packages/core/src/shape-cjs.ts", "packages/core/src/shape-esm.ts"], "a package's #imports lead to the file under each mode, import and require, as a resolution-mode attribute or the file's own format may pick either");
   const proved = (path: string) => Array.from({ length: 2 }, (_, index) => [...runnerUnits(repository, index + 1, 2, targets, [{ path, deleted: false }]).mine]).flat().sort();
   assert.deepEqual(proved("packages/core/src/shape.ts"), ["packages/core/src/area-rules.def.lean"], "a change confined to the imported type's file proves the unit that names it");
 });

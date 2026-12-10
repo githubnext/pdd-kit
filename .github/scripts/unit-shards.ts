@@ -43,6 +43,11 @@ export function gateTargets(ts: Ts, repository: Repository, top: string = proces
     return named(target).map(path => inRepository(join(workspace.dir, path)));
   };
   const options = new Map<string, object>();
+  // TypeScript resolves an import in the file's own mode, or in the mode its resolution-mode attribute names, and a mode
+  // picks extensions and package conditions; this follows the file each mode leads to, so no mode lsc reads is left out.
+  const compiler = ts as Ts & { ModuleKind: Record<string, number> };
+  const resolveIn = ts.resolveModuleName as (name: string, containing: string, options: object, host: object, cache?: undefined, redirected?: undefined, mode?: number) => { resolvedModule?: { resolvedFileName: string } };
+  const modes = [undefined, compiler.ModuleKind.ESNext, compiler.ModuleKind.CommonJS];
   return (file: string) => {
     const at = resolve(top, file);
     const config = ts.findConfigFile(dirname(at), host.fileExists) ?? "";
@@ -54,8 +59,8 @@ export function gateTargets(ts: Ts, repository: Repository, top: string = proces
     }
     const text = repository.read(file);
     return [...moduleSpecifiers(ts, at, text), ...typeImportSpecifiers(ts, at, text)].flatMap(specifier => {
-      const resolved = ts.resolveModuleName(specifier, at, chosen, host).resolvedModule?.resolvedFileName;
-      return [...resolved === undefined ? [] : [inRepository(resolved)], ...workspaceFiles(specifier)].filter(path => tracked.has(path));
+      const resolved = modes.flatMap(mode => resolveIn(specifier, at, chosen, host, undefined, undefined, mode).resolvedModule?.resolvedFileName ?? []);
+      return [...new Set([...resolved.map(inRepository), ...workspaceFiles(specifier)])].filter(path => tracked.has(path));
     });
   };
 }
