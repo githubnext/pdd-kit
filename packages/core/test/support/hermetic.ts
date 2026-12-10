@@ -72,7 +72,6 @@ if (testFile !== undefined) {
   const urls = [...new Set([testFile, (() => { try { return realpathSync(testFile); } catch { return testFile; } })()].map(path => pathToFileURL(path).href))];
   // Set by the loader, on its own thread, the moment it loads the test file: read here at exit, with no message to wait for.
   const loaded = new Int32Array(new SharedArrayBuffer(4));
-  const ended = Symbol.for("pdd-kit.test-file-ended");
   register(`data:text/javascript,${encodeURIComponent(`
     const urls = ${JSON.stringify(urls)};
     let loaded;
@@ -82,10 +81,12 @@ if (testFile !== undefined) {
       if (!urls.includes(url) || result.source == null) return result;
       Atomics.store(loaded, 0, 1);
       const text = typeof result.source === "string" ? result.source : new TextDecoder().decode(result.source);
-      return { ...result, source: text + "\\n;globalThis[Symbol.for('pdd-kit.test-file-ended')] = true;\\n" };
+      return { ...result, source: text + "\\n;globalThis.pddKitTestFileEnded = true;\\n" };
     }`)}`, { data: { loaded } });
   process.on("exit", () => {
-    if (Atomics.load(loaded, 0) !== 1 || (globalThis as Record<symbol, unknown>)[ended]) return;
+    // A named member, not a computed key: the LemmaScript backend reads the whole project, and a read of globalThis by a
+    // key it can't spell may reach any global, so it would refuse every unit's element reads.
+    if (Atomics.load(loaded, 0) !== 1 || (globalThis as { pddKitTestFileEnded?: true }).pddKitTestFileEnded) return;
     process.stderr.write(`${testFile} ended before the end of its module ran, so the tests after that point never ran: a module-level await after a test, in the file or a module it imports, lets --test-force-exit end the file once the tests before it are done. Register every test before awaiting at module level.\n`);
     process.exitCode = 1;
   });
