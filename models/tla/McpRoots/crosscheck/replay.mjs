@@ -8,6 +8,9 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 
+import { disagreementCount, replayPasses } from "../../../../packages/core/src/backends/tla/replay-rules.ts";
+import { verdictOf } from "./verdict.mjs";
+
 const here = import.meta.dirname;
 const root = resolve(here, "../../../..");
 const pddKit = join(root, "bin", "pdd-kit.mjs");
@@ -303,9 +306,8 @@ async function replay(name, recorded) {
     child.stderr.on("data", chunk => (text += chunk));
     child.on("close", () => done(text));
   });
-  if (/^COUNTEREXAMPLE/m.test(output) && /TraceUnfinished/.test(output)) return "agrees";
-  if (/^PASS/m.test(output)) return "disagrees";
-  return `error: ${output.split("\n").slice(0, 3).join(" ")}`;
+  const verdict = verdictOf(output);
+  return verdict === "error" ? `error: ${output.split("\n").slice(0, 3).join(" ")}` : verdict;
 }
 
 async function pool(items, limit, work) {
@@ -324,7 +326,8 @@ const next = random(seed);
 const generated = Array.from({ length: cases }, (_, n) => ({ name: `generated-${n + 1}`, ...generate(next) }));
 const all = [...edges.map(edge => ({ ...edge, edge: true })), ...generated];
 const logs = {};
-let disagreements = 0;
+// One verdict for each trace: agrees, disagrees, or error for a trace TLC couldn't judge or that couldn't be recorded.
+const verdicts = [];
 const examples = [];
 const errors = [];
 try {
@@ -336,12 +339,13 @@ try {
       if (recordOnly) return;
       const verdict = await replay(script.name, recorded);
       console.log(`${script.name}: ${verdict} (${recorded.log.length} events, exit ${recorded.code})`);
+      verdicts.push(verdict === "agrees" || verdict === "disagrees" ? verdict : "error");
       if (verdict !== "agrees") {
-        if (verdict === "disagrees") disagreements++;
-        else errors.push(`${script.name}: ${verdict}`);
+        if (verdict !== "disagrees") errors.push(`${script.name}: ${verdict}`);
         if (examples.length < 5) examples.push({ trace: script.name, verdict, log: recorded.log });
       }
     } catch (error) {
+      verdicts.push("error");
       errors.push(`${script.name}: ${error.message}`);
       console.log(`${script.name}: error: ${error.message}`);
     }
@@ -356,5 +360,6 @@ try {
   else console.log(`kept ${scratch}`);
 }
 if (errors.length) console.log(`errors: ${errors.join("; ")}`);
-console.log(JSON.stringify({ cases: generated.length, edge_cases: edges.length, disagreements: disagreements + errors.length, examples }));
+if (!recordOnly) console.log(`replay: ${replayPasses(verdicts) ? "passes" : "fails"}, ${disagreementCount(verdicts)} of ${verdicts.length} traces not taken`);
+console.log(JSON.stringify({ cases: generated.length, edge_cases: edges.length, disagreements: disagreementCount(verdicts), examples }));
 if (recordOnly && errors.length) process.exitCode = 1;
