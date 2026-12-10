@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { test } from "node:test";
 
 import type { Resolution } from "../src/backends/types.ts";
@@ -1003,7 +1003,40 @@ test("the bars hold at their edges: one disagreement, 999 cases, one mutant shor
     assert.deepEqual((await judge(cwd, scratch, await reports(cwd, scratch, { differential: { errors: ["run_model printed 6 outputs for 1001 inputs"] } }))).problems, ["Increment: the differential run didn't finish cleanly: run_model printed 6 outputs for 1001 inputs."]);
 });
 
-test("a run with no site to mutate, a report from another project, and a killed count its mutants don't bear out are problems", async () => {
+test("a report made in another folder, such as a CI runner's checkout, counts only on its files' content: each inside this project and unchanged", async () => {
+    const { cwd, scratch } = await project();
+    const given = await reports(cwd, scratch);
+    const spec = given[0]!.mutation[0]!.report;
+    const whole = await mutationReport(cwd, "spec", [qualityFiles.spec]);
+    const stale = async (report: MutationReport) => {
+        await writeFile(spec, JSON.stringify(report));
+        return (await judge(cwd, scratch, given)).problems.filter(problem => problem.startsWith(`Increment: the spec mutation report ${spec} is stale`));
+    };
+    assert.deepEqual(await stale({ ...whole, root: "/home/runner/work/pdd-kit/pdd-kit" }), [], "the same files, hashed in another checkout");
+
+    const [input, ...rest] = whole.inputs;
+    assert.deepEqual(await stale({ ...whole, root: "/elsewhere", inputs: [{ ...input!, sha256: "0".repeat(64) }, ...rest] }), [
+        `Increment: the spec mutation report ${spec} is stale: ${input!.path} changed since the run.`,
+    ]);
+    assert.deepEqual(await stale({ ...whole, root: "/elsewhere", inputs: [{ path: "spec/gone.lean", sha256: "0".repeat(64) }, ...whole.inputs] }), [
+        `Increment: the spec mutation report ${spec} is stale: spec/gone.lean is gone.`,
+    ]);
+
+    const outside = join(dirname(scratch), "outside.txt");
+    await writeFile(outside, "read by the check\n");
+    const hash = createHash("sha256").update("read by the check\n").digest("hex");
+    const named = process.platform === "win32" ? [relative(cwd, outside), outside] : [relative(cwd, outside), outside, "linked.txt"];
+    if (process.platform !== "win32") await symlink(outside, join(cwd, "linked.txt"));
+    for (const path of named) {
+        const why = path === "linked.txt" ? "which leads out of the project through a link" : "which isn't inside the project";
+        assert.deepEqual(await stale({ ...whole, root: "/elsewhere", inputs: [...whole.inputs, { path, sha256: hash }] }), [
+            `Increment: the spec mutation report ${spec} is stale: it was made in /elsewhere, not ${cwd}, and names ${path}, ${why}.`,
+        ], path);
+        assert.deepEqual(await stale({ ...whole, inputs: [...whole.inputs, { path, sha256: hash }] }), [], `a report made in this project may name ${path}`);
+    }
+});
+
+test("a run with no site to mutate, and a killed count its mutants don't bear out, are problems", async () => {
     const { cwd, scratch } = await project();
     const given = await reports(cwd, scratch);
     const empty = "spec/Empty.lean";
@@ -1015,8 +1048,6 @@ test("a run with no site to mutate, a report from another project, and a killed 
 
     const spec = given[0]!.mutation[0]!.report;
     const whole = await mutationReport(cwd, "spec", [qualityFiles.spec]);
-    await writeFile(spec, JSON.stringify({ ...whole, root: "/elsewhere" }));
-    assert.ok((await judge(cwd, scratch, given)).problems.includes(`Increment: the spec mutation report ${spec} is stale: its project is /elsewhere, not ${cwd}.`));
     await writeFile(spec, JSON.stringify({ ...whole, killed: whole.killed - 1 }));
     assert.ok((await judge(cwd, scratch, given)).problems.includes(`Increment: ${spec} doesn't add up: it lists 17 mutants, 17 killed, 0 timed out and 0 unviable, against 17 generated, 16 killed, 0 timed out and 0 unviable.`));
     const { schema: _mark, ...unmarked } = whole;

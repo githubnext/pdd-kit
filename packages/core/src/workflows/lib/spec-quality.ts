@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
-import { readFile, realpath } from "node:fs/promises";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { readFile, realpath, stat } from "node:fs/promises";
+import { isAbsolute, relative, resolve, sep, win32 } from "node:path";
 
 import { Type, type Static, type TSchema } from "typebox";
 import { Check, Errors } from "typebox/value";
 
+import { leavesFolder, realPathWithin } from "../../leaves-folder.ts";
 import { mutantLanguage, mutantsOf } from "./mutants.ts";
 import { shownPath } from "./repository-paths.ts";
 import { claimsTooMany, countProblem, fullRunProblem, gateStatus, mutantsWanted, requiredRuns as requiredRunsOf, scoredMutants, settledStatus, standing, stopReason } from "./score-rules.ts";
@@ -348,15 +349,26 @@ export async function readReport(path: string): Promise<{ mutation: MutationRepo
 }
 
 /**
- * Whether a report's files still hold the text the run mutated or compared: a report on files changed since is stale. Its
- * project is the gate's when both are one folder, every link followed: mutate records the project's real folder, which
- * a --root through a link (macOS's /var for /private/var) names otherwise.
+ * Whether a report's files still hold the text the run mutated or compared: a report on files changed since is stale.
+ * Only the files' content decides, never the folder the run was made in, so a report made in another checkout, such as a
+ * CI runner's, counts when each file it names is inside this project and unchanged. Inside means a relative path with no
+ * `..` that no link leads out of. A report made in this project, its folder compared with every link followed, may also
+ * name a file outside the project, by absolute path.
  */
 async function stale(root: string, cwd: string, files: readonly { path: string; sha256: string }[]): Promise<string[]> {
     const real = (path: string) => realpath(path).catch(() => resolve(path));
-    if (await real(root) !== await real(cwd)) return [`its project is ${root}, not ${cwd}`];
+    const elsewhere = await real(root) !== await real(cwd);
     const changed: string[] = [];
     for (const file of files) {
+        if (elsewhere) {
+            const path = resolve(cwd, file.path);
+            const outside = isAbsolute(file.path) || win32.isAbsolute(file.path) || leavesFolder(relative(cwd, path));
+            const linked = !outside && await realPathWithin(cwd, path) === undefined && await stat(path).then(() => true, () => false);
+            if (outside || linked) {
+                changed.push(`it was made in ${root}, not ${cwd}, and names ${file.path}, ${outside ? "which isn't inside the project" : "which leads out of the project through a link"}`);
+                continue;
+            }
+        }
         const now = await readFile(resolve(cwd, file.path)).then(sha256, () => undefined);
         if (now !== file.sha256) changed.push(now === undefined ? `${file.path} is gone` : `${file.path} changed since the run`);
     }
