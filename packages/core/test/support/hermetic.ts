@@ -60,29 +60,33 @@ process.on("exit", () => {
 
 /*
  * A test file's process exits only after the end of its module has run. Under --test-force-exit, which CI passes, the
- * runner ends a file's process once every test registered so far is done: a module-level await after a test lets that
- * happen while the module still waits, and every test after the await is never registered and never runs, with the file
- * reported as passing. Preloaded (--import), this module marks the test file's source where it starts and where it ends,
- * and a process that ran the start but never reached the end exits 1, saying so. Imported by the test file itself, it
- * comes too late to mark anything and checks nothing.
+ * runner ends a file's process once every test registered so far is done: a module-level await after a test, in the
+ * file or in a module it imports, lets that happen while a module still waits, and every test after the await is never
+ * registered and never runs, with the file reported as passing. Preloaded (--import), this module has the loader note
+ * when it loads the test file, before any module it imports runs, and mark the end of the test file's source; a process
+ * that loaded the file but never reached that end exits 1, saying so. Imported by the test file itself, it comes after
+ * the file was loaded, so it notes nothing and checks nothing.
  */
 const testFile = process.argv[1];
 if (testFile !== undefined) {
   const urls = [...new Set([testFile, (() => { try { return realpathSync(testFile); } catch { return testFile; } })()].map(path => pathToFileURL(path).href))];
-  const started = Symbol.for("pdd-kit.test-file-started");
+  // Set by the loader, on its own thread, the moment it loads the test file: read here at exit, with no message to wait for.
+  const loaded = new Int32Array(new SharedArrayBuffer(4));
   const ended = Symbol.for("pdd-kit.test-file-ended");
   register(`data:text/javascript,${encodeURIComponent(`
     const urls = ${JSON.stringify(urls)};
+    let loaded;
+    export function initialize(data) { loaded = data.loaded; }
     export async function load(url, context, next) {
-      const loaded = await next(url, context);
-      if (!urls.includes(url) || loaded.source == null) return loaded;
-      const text = typeof loaded.source === "string" ? loaded.source : new TextDecoder().decode(loaded.source);
-      return { ...loaded, source: "globalThis[Symbol.for('pdd-kit.test-file-started')] = true; " + text + "\\n;globalThis[Symbol.for('pdd-kit.test-file-ended')] = true;\\n" };
-    }`)}`);
+      const result = await next(url, context);
+      if (!urls.includes(url) || result.source == null) return result;
+      Atomics.store(loaded, 0, 1);
+      const text = typeof result.source === "string" ? result.source : new TextDecoder().decode(result.source);
+      return { ...result, source: text + "\\n;globalThis[Symbol.for('pdd-kit.test-file-ended')] = true;\\n" };
+    }`)}`, { data: { loaded } });
   process.on("exit", () => {
-    const marks = globalThis as Record<symbol, unknown>;
-    if (!marks[started] || marks[ended]) return;
-    process.stderr.write(`${testFile} ended before the end of its module ran, so the tests after that point never ran: a module-level await after a test lets --test-force-exit end the file once the tests before it are done. Register every test before awaiting at module level.\n`);
+    if (Atomics.load(loaded, 0) !== 1 || (globalThis as Record<symbol, unknown>)[ended]) return;
+    process.stderr.write(`${testFile} ended before the end of its module ran, so the tests after that point never ran: a module-level await after a test, in the file or a module it imports, lets --test-force-exit end the file once the tests before it are done. Register every test before awaiting at module level.\n`);
     process.exitCode = 1;
   });
 }

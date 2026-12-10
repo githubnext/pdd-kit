@@ -305,23 +305,53 @@ const networkDownloads: GuardRule = {
 const testModules = new Set(["node:test", "test"]);
 const registrars = new Set(["test", "it", "describe", "suite"]);
 
-/** Whether `call` registers a test or a suite with node:test: test, it, describe or suite, or their .skip, .only or .todo. */
-function registers(call: CallExpression): boolean {
-  const callee = call.getExpression();
-  const name = Node.isPropertyAccessExpression(callee) ? callee.getExpression() : callee;
-  if (!Node.isIdentifier(name)) return false;
+/** How `name` comes from node:test, when it does: as one of its names, as its default export (test), or as the module. */
+function fromNodeTest(name: Node): { imported: string } | "module" | undefined {
   const declaration = name.getSymbol()?.getDeclarations()[0];
-  if (!declaration || !Node.isImportSpecifier(declaration)) return false;
-  return registrars.has(declaration.getName()) && testModules.has(importedFrom(declaration) ?? "");
+  if (!declaration || !testModules.has(importedFrom(declaration) ?? "")) return undefined;
+  if (Node.isImportSpecifier(declaration)) return { imported: declaration.getName() };
+  if (Node.isImportClause(declaration)) return { imported: "test" };
+  if (Node.isNamespaceImport(declaration)) return "module";
+  return undefined;
+}
+
+/**
+ * Whether `call` registers a test or a suite with node:test: test, it, describe or suite, or their .skip, .only or
+ * .todo, imported by name, as the default export, or through the module (`t.test(…)`).
+ */
+function registers(call: CallExpression): boolean {
+  let callee = call.getExpression();
+  if (Node.isPropertyAccessExpression(callee) && ["skip", "only", "todo"].includes(callee.getName())) callee = callee.getExpression();
+  if (Node.isPropertyAccessExpression(callee)) {
+    const base = callee.getExpression();
+    return registrars.has(callee.getName()) && Node.isIdentifier(base) && fromNodeTest(base) === "module";
+  }
+  if (!Node.isIdentifier(callee)) return false;
+  const from = fromNodeTest(callee);
+  return typeof from === "object" && registrars.has(from.imported);
 }
 
 /** Whether `node` runs as the module itself loads, inside no function. */
 const atModuleLevel = (node: Node) => !node.getAncestors().some(ancestor => Node.isFunctionLikeDeclaration(ancestor));
 
 /**
- * HT-6: a module-level await after a test registers, or in a loop that registers one. Under --test-force-exit the runner ends the file's process once the
- * tests registered so far are done, which can happen while the module still waits: every test after the await is then
- * never registered and never runs, and the file reports a pass.
+ * Whether `node` runs again on each pass of `loop`: in its body or, for a while, do or for loop, its condition or step;
+ * not in a for-of or for-in's iterable, or a for loop's initializer, which run once before the first pass.
+ */
+function repeatsWith(node: Node, loop: Node): boolean {
+  const within = (part: Node | undefined) => !!part && (part === node || part.getDescendants().includes(node));
+  if (Node.isForOfStatement(loop) || Node.isForInStatement(loop)) return within(loop.getStatement());
+  if (Node.isForStatement(loop)) return within(loop.getStatement()) || within(loop.getCondition()) || within(loop.getIncrementor());
+  return Node.isWhileStatement(loop) || Node.isDoStatement(loop);
+}
+
+const registersIn = (scope: Node) => scope.getDescendantsOfKind(SyntaxKind.CallExpression).some(registers);
+
+/**
+ * HT-6: a module-level await after a test registers, or one that waits again on each pass of a loop that registers one
+ * (a `for await` that registers in its body included). Under --test-force-exit the runner ends the file's process once
+ * the tests registered so far are done, which can happen while the module still waits: every test after the await is
+ * then never registered and never runs, and the file reports a pass.
  */
 const awaitAfterTest: GuardRule = {
   id: "HT-6",
@@ -330,13 +360,11 @@ const awaitAfterTest: GuardRule = {
   find: project => project.getSourceFiles().flatMap(file => {
     const first = file.getDescendantsOfKind(SyntaxKind.CallExpression).filter(registers).map(call => call.getStart()).sort((a, b) => a - b)[0];
     if (first === undefined) return [];
-    const awaits = [
-      ...file.getDescendantsOfKind(SyntaxKind.AwaitExpression),
-      ...file.getDescendantsOfKind(SyntaxKind.ForOfStatement).filter(loop => loop.getAwaitKeyword() !== undefined),
-    ];
-    // Around one too: an await in a loop that registers a test runs again after the loop's first test registered.
-    const inLoopThatRegisters = (found: Node) => found.getAncestors().some(loop => Node.isIterationStatement(loop) && loop.getDescendantsOfKind(SyntaxKind.CallExpression).some(registers));
-    return awaits.filter(found => atModuleLevel(found) && (found.getStart() > first || inLoopThatRegisters(found))).map(found => hit(found));
+    const forAwaits = file.getDescendantsOfKind(SyntaxKind.ForOfStatement).filter(loop => loop.getAwaitKeyword() !== undefined);
+    const awaits = [...file.getDescendantsOfKind(SyntaxKind.AwaitExpression), ...forAwaits];
+    const inLoopThatRegisters = (found: Node) => found.getAncestors().some(loop => Node.isIterationStatement(loop) && repeatsWith(found, loop) && registersIn(loop));
+    const forAwaitThatRegisters = (found: Node) => Node.isForOfStatement(found) && found.getAwaitKeyword() !== undefined && registersIn(found.getStatement());
+    return awaits.filter(found => atModuleLevel(found) && (found.getStart() > first || inLoopThatRegisters(found) || forAwaitThatRegisters(found))).map(found => hit(found));
   }),
 };
 
@@ -458,7 +486,7 @@ test("HT-5 finds curl or wget a test starts on a URL outside this machine, and n
   }, 3);
 });
 
-test("HT-6 finds a module-level await after a test or suite registers, or in a loop that registers one, and not one before the first, one inside a function, or another module's test", () => {
+test("HT-6 finds a module-level await after a test or suite registers, or one that waits again in a loop that registers one, through any import of node:test, and not one before the first, one read once before a loop, one inside a function, or another module's test", () => {
   plantedViolation(awaitAfterTest, {
     "tests/after.test.ts": [
       'import { describe, test } from "node:test";',
@@ -475,10 +503,22 @@ test("HT-6 finds a module-level await after a test or suite registers, or in a l
       'import { test as check } from "node:test";',
       'for (const name of ["a", "b"]) { await Promise.resolve(name); check(name, () => {}); }',
     ].join("\n"),
+    "tests/for-await.test.ts": [
+      'import test from "node:test";',
+      'for await (const name of [Promise.resolve("a")]) test(name, () => {});',
+    ].join("\n"),
+    "tests/namespace.test.ts": [
+      'import * as node from "node:test";',
+      'for (const name of ["a", "b"]) { node.test.skip(name, () => {}); await Promise.resolve(name); }',
+    ].join("\n"),
+    "tests/once.test.ts": [
+      'import { test } from "node:test";',
+      'for (const name of await Promise.resolve(["a", "b"])) test(name, () => {});',
+    ].join("\n"),
     "tests/own.test.ts": [
       'const test = (name: string) => name;',
       'test("not node:test");',
       'await Promise.resolve(6);',
     ].join("\n"),
-  }, 3);
+  }, 5);
 });
