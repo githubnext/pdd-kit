@@ -158,6 +158,11 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
         refuses: [
             [lines("export function f(x: number): number {", "  return g(-1) + x;", "}", "function g(x: number): number {", "  return x;", "}"), "unary"],
             [lines("export function f(x: number): number {", "  return +x;", "}"), "unary"],
+            // lsc writes the operand after the `-` with no parentheses.
+            [lines("export function f(a: number, b: number): number {", "  return -(a - b);", "}"), "unary"],
+            [lines("export function f(a: number, b: number): number {", "  return -(a + b);", "}"), "unary"],
+            [lines("export function f(p: boolean, a: number, b: number): number {", "  return -(p ? a : b);", "}"), "unary"],
+            [lines("export function f(a: number): number {", "  return -(-a);", "}"), "unary"],
         ],
     },
     "conditional": {
@@ -269,6 +274,22 @@ export const regressionRows: Record<string, Row> = {
     },
     "a negative number as an argument": {
         source: lines("function g(x: number): number {", "  return x;", "}", "export function f(x: number): number {", "  return g(-1) + x;", "}"),
+        call: ["f", [2]], atPin: "agrees", refusedBy: "unary",
+    },
+    "a negated difference": {
+        source: lines("export function f(a: number, b: number): number {", "  return -(a - b);", "}"),
+        call: ["f", [1, 3]], atPin: "diverges", refusedBy: "unary",
+    },
+    "a negated sum": {
+        source: lines("export function f(a: number, b: number): number {", "  return -(a + b);", "}"),
+        call: ["f", [1, 3]], atPin: "diverges", refusedBy: "unary",
+    },
+    "a negated choice": {
+        source: lines("export function f(p: boolean, a: number, b: number): number {", "  return -(p ? a : b);", "}"),
+        call: ["f", [true, 1, 3]], atPin: "agrees", refusedBy: "unary",
+    },
+    "a negated negation": {
+        source: lines("export function f(a: number): number {", "  return -(-a);", "}"),
         call: ["f", [2]], atPin: "agrees", refusedBy: "unary",
     },
     "Math.min and Math.max": {

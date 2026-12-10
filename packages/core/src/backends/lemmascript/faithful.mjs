@@ -747,6 +747,11 @@ const rules = {
     if (node.operator === ts.SyntaxKind.MinusToken) {
       if (!context.is.number(node.operand)) return "negates something that isn't a number";
       if (isArgument(ts, node)) return "is a negative number as an argument, which lsc writes without its parentheses, so the Lean doesn't build. Bind it to a const first";
+      // lsc writes `-` before its operand as it writes it, with no parentheses: `-(a - b)` becomes Lean's `-a - b`.
+      const operand = unwrap(ts, node.operand);
+      if (!ts.isIdentifier(operand) && !ts.isNumericLiteral(operand) && !ts.isPropertyAccessExpression(operand) && !ts.isElementAccessExpression(operand) && !ts.isCallExpression(operand)) {
+        return "negates an expression, which lsc writes after the `-` with no parentheses, so Lean negates only its first part. Bind the expression to a const first, and negate the const";
+      }
       return undefined;
     }
     return "uses an operator the subset doesn't admit";
