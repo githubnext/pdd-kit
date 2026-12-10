@@ -4,7 +4,7 @@ import { dirname, join, resolve, sep } from "node:path";
 
 import { shellQuote } from "../../workflows/lib/processes.ts";
 import { linkOnTheWay } from "../contained.ts";
-import { containedWrites, NativeModuleMissing, type ContainedWrites } from "../contained-writes.ts";
+import { containedWrites, NativeModuleMismatch, NativeModuleMissing, type ContainedWrites } from "../contained-writes.ts";
 import { leanAuditProgram } from "../lean-kit/audit.ts";
 import { resolveProgram, spawnProgramSync } from "../../program-launch.ts";
 import { readNulList } from "../../readers/git-list.ts";
@@ -347,6 +347,11 @@ export async function writeTrustGate(folder: string, backend: GateBackend, check
   const handles = await gateHandles(folder);
   try {
     return await writeThrough(handles, folder, backend, check);
+  } catch (error) {
+    // The gate's files are all read before any is written, so a lookup the native module answers in another shape stops
+    // the writing before it starts: a gate is never written from a misread one, which would drop the backends it served.
+    if (!(error instanceof NativeModuleMismatch)) throw error;
+    throw new Error(`reading the trust gate needs the native module built with this PDD Kit, so nothing was written.\n${error.message}`);
   } finally {
     handles.close();
   }
