@@ -8,6 +8,21 @@ open InstallRules
 prove_correct isOneFolder by
   velvet_vcgen [isOneFolder] with finish [Pure.isOneFolder]
 
+prove_correct isPortableChar by
+  velvet_vcgen [isPortableChar] with finish
+
+prove_correct isLetter by
+  velvet_vcgen [isLetter] with finish
+
+prove_correct isDeviceStem by
+  velvet_vcgen [isDeviceStem] with finish
+
+prove_correct stemOf by
+  velvet_vcgen [stemOf] with finish
+
+prove_correct isPortableName by
+  velvet_vcgen [isPortableName] with finish [Pure.isPortableChar, Pure.isDeviceStem, Pure.stemOf]
+
 prove_correct digitValue by
   velvet_vcgen [digitValue] with finish
 
@@ -98,6 +113,10 @@ prove_correct installRemedy by
 
 prove_correct spotFolders by
   velvet_vcgen [spotFolders] with expose_names
+  all_goals (simp (config := { decide := true }) at * <;> simp_all)
+
+prove_correct spotPortableNames by
+  velvet_vcgen [spotPortableNames] with expose_names
   all_goals (simp (config := { decide := true }) at * <;> simp_all)
 
 prove_correct spotNewerAndOlder by

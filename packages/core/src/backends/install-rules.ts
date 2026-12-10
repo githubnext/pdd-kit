@@ -1,7 +1,8 @@
 /**
  * The decisions pdd-kit's own installs make, kept apart from the files they write and the programs they run so that
  * they are proved with LemmaScript: whether a tool's name and version are each lexically one path component, so that
- * joining them to the tools home names `<tools home>/<tool>/<version>`, whether a Linux's glibc is at least the floor
+ * joining them to the tools home names `<tools home>/<tool>/<version>`, and each a file name every platform opens as
+ * itself, so that no two names open one folder or lock, whether a Linux's glibc is at least the floor
  * of each build an install unpacks, and what a stop for a failed install says to do. The pure recursive functions below
  * are the specification; `glibcAtLeast` and `glibcAllows`, and the field readers they call, run as loops over them, so
  * no version, however long, deepens the stack.
@@ -24,6 +25,75 @@ export function isOneFolder(name: string): boolean {
   // The folder rule takes a tool's name or version only when it is lexically one path component: not empty, . or .., and without / or \, so joining them to the tools home names <tools home>/<tool>/<version>
   //@ ensures \result <==> (name !== "" && name !== "." && name !== ".." && name.indexOf("/") < 0 && name.indexOf("\\") < 0)
   return name !== "" && name !== "." && name !== ".." && name.indexOf("/") < 0 && name.indexOf("\\") < 0;
+}
+
+/** Whether `c`, one character, may appear in a name every platform opens as itself: an ASCII letter or digit, `.`, `_`, `-` or `+`. */
+//@ pure
+export function isPortableChar(c: string): boolean {
+  // Note: a call is the function itself, which isPortableName's loop relies on.
+  //@ ensures \result === isPortableChar(c)
+  return c.length === 1 && (c >= "a" && c <= "z" || c >= "A" && c <= "Z" || c >= "0" && c <= "9" || c === "." || c === "_" || c === "-" || c === "+");
+}
+
+/** Whether `c`, one character, is the letter `upper` or `lower`. */
+//@ pure
+export function isLetter(c: string, upper: string, lower: string): boolean {
+  return c === upper || c === lower;
+}
+
+/** Whether `stem`, a name before its first `.`, is one of Windows' device names, in any case: CON, PRN, AUX, NUL, COM0–COM9 or LPT0–LPT9. */
+//@ pure
+export function isDeviceStem(stem: string): boolean {
+  // Note: a call is the function itself, which isPortableName's contract relies on.
+  //@ ensures \result === isDeviceStem(stem)
+  if (stem.length === 3) {
+    const a = stem.slice(0, 1);
+    const b = stem.slice(1, 2);
+    const c = stem.slice(2, 3);
+    return isLetter(a, "C", "c") && isLetter(b, "O", "o") && isLetter(c, "N", "n")
+      || isLetter(a, "P", "p") && isLetter(b, "R", "r") && isLetter(c, "N", "n")
+      || isLetter(a, "A", "a") && isLetter(b, "U", "u") && isLetter(c, "X", "x")
+      || isLetter(a, "N", "n") && isLetter(b, "U", "u") && isLetter(c, "L", "l");
+  }
+  if (stem.length === 4) {
+    const a = stem.slice(0, 1);
+    const b = stem.slice(1, 2);
+    const c = stem.slice(2, 3);
+    const d = stem.slice(3, 4);
+    return (isLetter(a, "C", "c") && isLetter(b, "O", "o") && isLetter(c, "M", "m") || isLetter(a, "L", "l") && isLetter(b, "P", "p") && isLetter(c, "T", "t")) && d >= "0" && d <= "9";
+  }
+  return false;
+}
+
+/** The part of `name` before its first `.`, or all of it. */
+//@ pure
+export function stemOf(name: string): string {
+  // Note: a call is the function itself, which isPortableName's contract relies on.
+  //@ ensures \result === stemOf(name)
+  if (name.indexOf(".") < 0) return name;
+  return name.slice(0, name.indexOf("."));
+}
+
+/**
+ * Whether `name`, a tool's name or version, is a file name every platform pdd-kit installs on opens as itself, so that
+ * no two names open one folder or lock: not empty, of ASCII letters and digits, `.`, `_`, `-` and `+` only, not ending
+ * in `.`, which Windows drops, and not one of Windows' device names, with or without an extension.
+ */
+export function isPortableName(name: string): boolean {
+  // The portable-name rule takes a tool's name or version only when every platform opens it as itself: letters, digits, . _ - and + only, not ending in ., and no Windows device name
+  //@ type i nat
+  //@ ensures \result <==> (name !== "" && forall(k: nat, k < name.length ==> isPortableChar(name.slice(k, k + 1))) && name.slice(name.length - 1) !== "." && !isDeviceStem(stemOf(name)))
+  if (name === "" || name.slice(name.length - 1) === "." || isDeviceStem(stemOf(name))) return false;
+  let portable = true;
+  let i = 0;
+  while (i < name.length) {
+    //@ invariant i <= name.length
+    //@ invariant portable <==> forall(k: nat, k < i ==> isPortableChar(name.slice(k, k + 1)))
+    //@ decreases name.length - i
+    if (!isPortableChar(name.slice(i, i + 1))) portable = false;
+    i = i + 1;
+  }
+  return portable;
 }
 
 /** The value of `c`, one character, when it is an ASCII digit; -1 when it is anything else. */
@@ -236,6 +306,26 @@ export function installRemedy(tool: string, version: string, hosts: string[], ha
 //@ ensures \result[10] === true
 export function spotFolders(): boolean[] {
   let answers = [isOneFolder("verus"), isOneFolder(""), isOneFolder("0.2026.11.29.f823b28"), isOneFolder("."), isOneFolder("..."), isOneFolder(".."), isOneFolder(".hidden"), isOneFolder("a/b"), isOneFolder("1.100.0"), isOneFolder("a\\b"), isOneFolder("lean4")];
+  return answers;
+}
+
+// pdd_spot: a pin's names are names every platform opens as themselves; a Windows device name, with an extension or in any case, a trailing dot, a space and a colon aren't.
+//@ ensures \result.length === 13
+//@ ensures \result[0] === true
+//@ ensures \result[1] === false
+//@ ensures \result[2] === true
+//@ ensures \result[3] === false
+//@ ensures \result[4] === true
+//@ ensures \result[5] === false
+//@ ensures \result[6] === true
+//@ ensures \result[7] === false
+//@ ensures \result[8] === true
+//@ ensures \result[9] === false
+//@ ensures \result[10] === true
+//@ ensures \result[11] === false
+//@ ensures \result[12] === true
+export function spotPortableNames(): boolean[] {
+  let answers = [isPortableName("verus"), isPortableName("CON"), isPortableName("0.2026.11.29.f823b28"), isPortableName("con.txt"), isPortableName("v4.34.0"), isPortableName("1.2."), isPortableName("pal-csharp"), isPortableName("a b"), isPortableName("x+y_z"), isPortableName("LPT9"), isPortableName("COM10"), isPortableName("a:b"), isPortableName("lean4")];
   return answers;
 }
 

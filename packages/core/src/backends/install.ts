@@ -15,7 +15,7 @@ import { isMarkFor, isPlainName, markLine } from "./tool-mark.ts";
 import { toolsHome } from "./tools-home.ts";
 import type { Command } from "./types.ts";
 import { jobRecordOf, takeover, type JobRecord } from "./install-lock-rules.ts";
-import { glibcAllows, glibcAtLeast, installRemedy as remedyText, isOneFolder } from "./install-rules.ts";
+import { glibcAllows, glibcAtLeast, installRemedy as remedyText, isOneFolder, isPortableName } from "./install-rules.ts";
 
 /**
  * A backend's tool couldn't be installed at the version pdd-kit pins, so nothing about the unit can be checked. Its
@@ -192,9 +192,9 @@ function artifactInstall(tool: PinnedTool, table: ArtifactTable): Command[] {
 
 /**
  * The folder holding `tool` at its pinned version in `toolsHome()`, installing it there first when it isn't: a copy a
- * previous run installed is reused. A tool whose name or version isn't plain (see plainTool) or doesn't name one folder
- * (see isOneFolder), a platform the tool has no archive for, and an offline session (ATOMIC_OFFLINE or PI_OFFLINE set)
- * install nothing. An install that fails, or
+ * previous run installed is reused. A tool whose name or version isn't plain (see plainTool), isn't one path component
+ * (see isOneFolder) or isn't a name every platform opens as itself (see isPortableName), a platform the tool has no
+ * archive for, and an offline session (ATOMIC_OFFLINE or PI_OFFLINE set) install nothing. An install that fails, or
  * that finishes without the tool, throws ToolInstallStop. It leaves no empty folder it made behind, which would hide a
  * copy installed later. Installs of one tool at one version take turns, by the lock `takeInstallLock` takes: one that
  * waited for its turn uses the copy installed meanwhile. Each of its commands is done only once every process it
@@ -206,6 +206,9 @@ export async function pinnedToolHome(tool: PinnedTool, signal: AbortSignal): Pro
   }
   if (!isOneFolder(tool.tool) || !isOneFolder(tool.version)) {
     throw new ToolInstallStop(tool.tool, tool.version, `${JSON.stringify(tool.tool)} ${JSON.stringify(tool.version)}: PDD Kit installs a tool only into <tools home>/<tool>/<version>, so its name and version must each name one folder: not empty, . or .., and without / or \\: nothing was installed.`);
+  }
+  if (!isPortableName(tool.tool) || !isPortableName(tool.version)) {
+    throw new ToolInstallStop(tool.tool, tool.version, `${JSON.stringify(tool.tool)} ${JSON.stringify(tool.version)}: PDD Kit installs a tool only under a name and version every platform opens as themselves, so that no two open one folder: ASCII letters, digits, . _ - and + only, not ending in ., and no Windows device name such as CON or NUL, with or without an extension: nothing was installed.`);
   }
   const dir = join(toolsHome(), tool.tool, tool.version);
   if (await usable(tool, dir, signal)) return dir;

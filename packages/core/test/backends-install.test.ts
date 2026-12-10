@@ -957,6 +957,20 @@ test("a tool whose name or version doesn't name one folder stops before any inst
     assert.deepEqual(await readdir(tools), [], "and nothing was made in the tools folder");
 });
 
+test("a tool whose name or version isn't one every platform opens as itself stops before any install step, and makes no folder", async t => {
+    const tools = await online(t);
+    const counter = join(tools, "installs.log");
+    for (const [name, version] of [["widget", "CON"], ["widget", "nul.txt"], ["widget", "1.2."], ["widget", "1.2 3"], ["widget", "1:2"], ["Com1", "1.2.3"], ["wid*get", "1.2.3"]] as const) {
+        await assert.rejects(pinnedToolHome({ ...tool(counter), tool: name, version }, signal()), (error: unknown) => {
+            assert.ok(error instanceof ToolInstallStop);
+            assert.equal(error.message, `${JSON.stringify(name)} ${JSON.stringify(version)}: PDD Kit installs a tool only under a name and version every platform opens as themselves, so that no two open one folder: ASCII letters, digits, . _ - and + only, not ending in ., and no Windows device name such as CON or NUL, with or without an extension: nothing was installed.`);
+            return true;
+        }, JSON.stringify([name, version]));
+    }
+    assert.equal(await readFile(counter, "utf8").catch(() => undefined), undefined, "no install command ran");
+    assert.deepEqual(await readdir(tools), [], "and nothing was made in the tools folder");
+});
+
 test("an offline session installs nothing and says what is missing", async t => {
     await online(t);
     process.env.ATOMIC_OFFLINE = "1";

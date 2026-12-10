@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { glibcAllows, glibcAtLeast, installRemedy } from "../src/backends/install-rules.ts";
+import { glibcAllows, glibcAtLeast, installRemedy, isPortableName } from "../src/backends/install-rules.ts";
 
 // The install rules' proof reads a version's fields as Lean's integers, which hold any number of digits, and a string
 // as Lean's, a list of Unicode characters. These check the rules in Node against what install.ts computed before them:
@@ -112,5 +112,17 @@ test("installRemedy's text is the one install.ts wrote", () => {
         const network = `Its install downloads from ${hosts.join(", ")}: when a network or sandbox blocks them, allow them; otherwise ${remedy ?? "check the network, or install it with pdd-setup"}. Then run this again.`;
         const old = platform !== "win32" ? network : `This is Windows, and its install ran here as it is: when what it said is pal 124d56f8 itself not installing on Windows, check this unit on Linux, such as in WSL. ${network}`;
         assert.equal(installRemedy("pal", "124d56f8", hosts, remedy !== undefined, remedy ?? "", platform === "win32"), old, JSON.stringify([hosts, remedy, platform]));
+    }
+});
+
+test("isPortableName takes exactly the names of ASCII letters, digits and . _ - + that don't end in . and aren't a Windows device name", () => {
+    const reference = (name: string) => /^[A-Za-z0-9._+-]+$/.test(name) && !name.endsWith(".") && !/^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|$)/i.test(name);
+    const named = ["", ".", "..", "a", "verus", "CON", "con", "cOn.txt", "CON.", "CONX", "xCON", "nul.tar.gz", "COM0", "com9", "COM10", "LPT1.x", "lpt", "AUX", "PRN", "1.2.", "1.2 ", " 1", "a b", "a:b", "a<b", "a|b", "a?b", "a*b", "a\"b", "a/b", "a\\b", "x+y_z", "v4.34.0", "é", "😀", "\uD83D", "a\tb"];
+    for (const name of named) assert.equal(isPortableName(name), reference(name), JSON.stringify(name));
+    const next = generator(19);
+    const alphabet = ["a", "Z", "0", "9", ".", "_", "-", "+", " ", ":", "*", "c", "o", "n", "C", "O", "N", "l", "p", "t", "1", "é", "\uDE00"];
+    for (let i = 0; i < 5000; i++) {
+        const name = Array.from({ length: next(7) }, () => alphabet[next(alphabet.length)]!).join("");
+        assert.equal(isPortableName(name), reference(name), JSON.stringify(name));
     }
 });

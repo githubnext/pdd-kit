@@ -10,6 +10,7 @@ import {
   spotNoGlibcFound,
   spotNumbersNotText,
   spotOwnRemedy,
+  spotPortableNames,
   spotRemedyElsewhere,
   spotRemedyOnWindows,
   spotUnreadableFieldFails,
@@ -26,6 +27,7 @@ test("spotNoFloors", () => assert.deepEqual(spotNoFloors(), true));
 test("spotNoGlibcFound", () => assert.deepEqual(spotNoGlibcFound(), false));
 test("spotNumbersNotText", () => assert.deepEqual(spotNumbersNotText(), [true, false, true, false, true]));
 test("spotOwnRemedy", () => assert.deepEqual(spotOwnRemedy(), "Its install downloads from registry.npmjs.org: when a network or sandbox blocks them, allow them; otherwise run this again online. Then run this again."));
+test("spotPortableNames", () => assert.deepEqual(spotPortableNames(), [true, false, true, false, true, false, true, false, true, false, true, false, true]));
 test("spotRemedyElsewhere", () => assert.deepEqual(spotRemedyElsewhere(), "Its install downloads from github.com, apt.llvm.org: when a network or sandbox blocks them, allow them; otherwise check the network, or install it with pdd-setup. Then run this again."));
 test("spotRemedyOnWindows", () => assert.deepEqual(spotRemedyOnWindows(), "This is Windows, and its install ran here as it is: when what it said is pal 124d56f8 itself not installing on Windows, check this unit on Linux, such as in WSL. Its install downloads from github.com: when a network or sandbox blocks them, allow them; otherwise check the network, or install it with pdd-setup. Then run this again."));
 test("spotUnreadableFieldFails", () => assert.deepEqual(spotUnreadableFieldFails(), [true, false, true, false, true, false, true]));
@@ -56,6 +58,34 @@ export function refuteDotDotOneFolder(): boolean[] {
 //@ ensures \result[7] === true
 export function refuteSlashOneFolder(): boolean[] {
   return spotFolders();
+}
+
+// pdd_refute: device_name_portable
+//@ skip
+//@ ensures \result[1] === true
+export function refuteDeviceNamePortable(): boolean[] {
+  return spotPortableNames();
+}
+
+// pdd_refute: device_name_with_extension_portable
+//@ skip
+//@ ensures \result[3] === true
+export function refuteDeviceNameWithExtensionPortable(): boolean[] {
+  return spotPortableNames();
+}
+
+// pdd_refute: trailing_dot_portable
+//@ skip
+//@ ensures \result[5] === true
+export function refuteTrailingDotPortable(): boolean[] {
+  return spotPortableNames();
+}
+
+// pdd_refute: space_portable
+//@ skip
+//@ ensures \result[7] === true
+export function refuteSpacePortable(): boolean[] {
+  return spotPortableNames();
 }
 
 // pdd_refute: older_glibc_installs
