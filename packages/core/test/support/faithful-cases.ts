@@ -820,6 +820,10 @@ export const clauseCases: Record<string, { admits: string[]; refuses: string[] }
             lines("export function f(xs: number[], idx: number[]): boolean {", "  //@ requires forall(k: nat, k < idx.length ==> 0 <= idx[k] && idx[k] < xs.length)", "  //@ ensures \\result <==> forall(i: int, i < idx.length ==> xs[idx[i]] !== 3)", "  return true;", "}"),
             // A bound on one call says nothing of a call with other arguments.
             lines("//@ pure", "export function dashAt(parts: string[], i: number): number {", "  //@ type i nat", "  //@ type \\result nat", "  //@ decreases parts.length - i", "  if (i >= parts.length) return i;", "  if (parts[i] === \"-\") return i;", "  return dashAt(parts, i + 1);", "}", "export function f(parts: string[]): boolean {", "  //@ ensures \\result <==> (parts.length > dashAt(parts, 1) + 1 && parts[dashAt(parts, 0) + 1] === \"\")", "  return true;", "}"),
+            // A natural number's fact holds only under its own binding: not for a sibling quantifier's name, nor for an
+            // outer one's that an inner quantifier binds again.
+            lines("export function f(xs: number[]): boolean {", "  //@ ensures (forall(j: nat, j >= 0)) ==> forall(j: number, j < xs.length ==> xs[j] === 0)", "  return true;", "}"),
+            lines("export function f(xs: number[]): boolean {", "  //@ ensures forall(j: number, (forall(j: nat, j >= 0)) ==> (j < xs.length ==> xs[j] === 0))", "  return true;", "}"),
         ],
     },
     "clause-subtraction": {

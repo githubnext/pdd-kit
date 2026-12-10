@@ -1224,7 +1224,7 @@ function irLinear(e) {
   if (e.kind === "var") return { term: `v:${e.name}`, constant: 0 };
   // An element, a field or a call whose path is a term, and whose value lsc types as a number, is a term of its own:
   // `n:` for a natural number, which is never negative, as a length isn't, and `v:` for an integer.
-  if ((e.kind === "index" || e.kind === "call" || (e.kind === "field" && e.field !== "length")) && ["int", "nat"].includes(e.ty?.kind) && irPath(e) !== undefined) return { term: `${e.ty.kind === "nat" ? "n" : "v"}:${irPath(e)}`, constant: 0 };
+  if ((e.kind === "index" || e.kind === "call" || (e.kind === "field" && !(e.field === "length" && ["array", "string"].includes(e.obj.ty?.kind)))) && ["int", "nat"].includes(e.ty?.kind) && irPath(e) !== undefined) return { term: `${e.ty.kind === "nat" ? "n" : "v"}:${irPath(e)}`, constant: 0 };
   if (e.kind === "unop" && e.op === "-" && e.expr.kind === "num") return { term: "0", constant: -e.expr.value };
   // Only a string's or an array's length is one, never negative: a record's field named length is a number like any other.
   if (e.kind === "field" && e.field === "length" && ["array", "string"].includes(e.obj.ty?.kind) && irPath(e.obj) !== undefined) return { term: `len:${irPath(e.obj)}`, constant: 0 };
@@ -1319,14 +1319,17 @@ function irNumberNames(e, names = new Set()) {
   return names;
 }
 
-/** The names an IR expression reads or binds that lsc types as natural numbers. */
-function irNaturalNames(e, names = new Set()) {
+/**
+ * The names an IR expression reads free, outside any quantifier that binds them, that lsc types as natural numbers: a
+ * local or a parameter. A quantifier's own name is typed by its binding, which walkClause reads where it holds.
+ */
+function irFreeNaturals(e, bound = new Set(), names = new Set()) {
   if (!e || typeof e !== "object") return names;
-  if (e.kind === "var" && e.ty?.kind === "nat") names.add(e.name);
-  if ((e.kind === "forall" || e.kind === "exists") && e.varTy?.kind === "nat") names.add(e.var);
+  if (e.kind === "var" && e.ty?.kind === "nat" && !bound.has(e.name)) names.add(e.name);
+  const inner = e.kind === "forall" || e.kind === "exists" ? new Set([...bound, e.var]) : bound;
   for (const [key, value] of Object.entries(e)) {
     if (key === "ty" || key === "varTy") continue;
-    for (const child of Array.isArray(value) ? value : [value]) if (child && typeof child === "object") irNaturalNames(child, names);
+    for (const child of Array.isArray(value) ? value : [value]) if (child && typeof child === "object") irFreeNaturals(child, inner, names);
   }
   return names;
 }
@@ -1741,15 +1744,16 @@ export function clauseProblems(info, subset, pin) {
   const inClause = (clause, facts) => {
     const found = [];
     const names = irNumberNames(clause);
-    // A name lsc types as a natural number is never negative, as a length isn't.
-    const naturals = irNaturalNames(clause);
-    walkClause(clause, undefined, facts, (e, parent, facts) => {
+    // A free name lsc types as a natural number is never negative: a fact of the clause's root, which a quantifier that
+    // binds the name again hides, as it does every outer fact of that name.
+    const naturals = [...irFreeNaturals(clause)].map(name => ({ a: "0", b: `v:${name}`, c: 0 }));
+    walkClause(clause, undefined, [...facts, ...naturals], (e, parent, facts) => {
       // A read's index may be bounded by a schema of the group or the requires, read at a number name of the clause.
       const at = [...facts.filter(fact => !fact.schema), ...e.kind === "index" ? instances(names, facts) : []];
       for (const entry of entries) {
         const verdict = clauseRules[entry.id](e, parent, (a, b) => {
           const terms = [...new Set([a, b])].filter(term => term !== "0");
-          const lengths = [...new Set([...at.flatMap(fact => [fact.a, fact.b]), ...terms])].filter(term => term.startsWith("len:") || term.startsWith("n:") || (term.startsWith("v:") && naturals.has(term.slice(2)))).map(term => ({ a: "0", b: term, c: 0 }));
+          const lengths = [...new Set([...at.flatMap(fact => [fact.a, fact.b]), ...terms])].filter(term => term.startsWith("len:") || term.startsWith("n:")).map(term => ({ a: "0", b: term, c: 0 }));
           return close([...at, ...lengths], terms)(a, b);
         }, intTrees);
         if (verdict !== false && verdict !== undefined) found.push({ construct: entry.id, read: irText(e), detail: `\`${irText(e)}\` ${verdict}` });
@@ -1821,7 +1825,7 @@ function integerTrees(fn) {
       case "unop": return e.op === "-" && intLeaf(e.expr, bound, depth);
       case "conditional": return intLeaf(e.then, bound, depth) && intLeaf(e.else, bound, depth);
       case "var": return intVar(e.name, bound, depth);
-      case "field": return e.field !== "length" && e.ty?.kind === "int";
+      case "field": return !(e.field === "length" && ["array", "string"].includes(e.obj.ty?.kind)) && e.ty?.kind === "int";
       // An element of an array whose type lsc writes: a parameter's, a field's (a structure's fields carry their types), or
       // a `let mut`'s. A `const`'s array literal carries none, and Lean may hold its elements as natural numbers.
       case "index": return e.ty?.kind === "int" && (e.obj.kind === "field" || (e.obj.kind === "var" && (params.get(e.obj.name) === "array" || (lets.get(e.obj.name) ?? []).some(stmt => stmt.mutable && stmt.ty?.kind === "array") && (lets.get(e.obj.name) ?? []).every(stmt => stmt.mutable))));
