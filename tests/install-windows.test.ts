@@ -126,7 +126,7 @@ function world(checkoutName = "pdd-kit") {
   writeFileSync(fake, fakeScript);
   // A node.exe that says it runs on another processor, as one on Windows on ARM64 does: the installer picks the build by it.
   const archPreload = join(root, "node-arch.cjs");
-  writeFileSync(archPreload, 'Object.defineProperty(process, "arch", { value: process.env.FAKE_NODE_ARCH });\n');
+  writeFileSync(archPreload, 'if (process.env.FAKE_NODE_ARCH === "fail") {\n  // A probe that prints an answer and then fails.\n  if (process.execArgv.includes("process.arch")) { process.stdout.write("arm64\\n"); process.exit(3); }\n} else if (process.env.FAKE_NODE_ARCH) Object.defineProperty(process, "arch", { value: process.env.FAKE_NODE_ARCH });\n');
   for (const name of ["gh", "npm"]) writeFileSync(join(bin, `${name}.cmd`), `@node "${fake}" ${name} %*\r\n`);
   const calls = join(root, "calls.log");
   const system = join(process.env.SystemRoot ?? "C:\\Windows", "System32");
@@ -146,6 +146,9 @@ function world(checkoutName = "pdd-kit") {
     RELEASES: releases,
     LATEST: "v0.3.0",
     RELEASE_LIST: releaseList(["v0.3.0", false], ["v0.2.0", false]),
+    // Every node the installer starts runs on x64 unless a test says otherwise, whatever the runner's processor.
+    NODE_OPTIONS: `--require ${JSON.stringify(archPreload)}`,
+    FAKE_NODE_ARCH: "x64",
     ...extra,
   });
   const result = (spawned: ReturnType<typeof spawnSync>) => ({ status: spawned.status, out: `${spawned.stdout}${spawned.stderr}` });
@@ -174,7 +177,7 @@ function world(checkoutName = "pdd-kit") {
       runCmd(command, args, { cwd, env: { ...env(), PATH: path } }).stdout.trim(),
     env,
     /** The environment that makes every node.exe the installer starts say it runs on processor `arch`. */
-    nodeArch: (arch: string) => ({ NODE_OPTIONS: `--require ${JSON.stringify(archPreload)}`, FAKE_NODE_ARCH: arch }),
+    nodeArch: (arch: string) => ({ FAKE_NODE_ARCH: arch }),
   };
 }
 
@@ -469,6 +472,15 @@ test("a 200 answer with no release tag, or an odd one, stops the install, never 
     assert.match(out, /The release of githubnext\/pdd-kit to install has no release tag, such as v0\.2\.0, so nothing was installed\./);
     assert.doesNotMatch(out, /prerelease|\.\.\//);
   }
+});
+
+test("stops before any release request when node.exe can't say which processor it runs on, even after printing one", { skip }, () => {
+  const w = world();
+  const { status, out } = w.ps1(["-Minimal"], w.nodeArch("fail"));
+  assert.equal(status, 1, out);
+  assert.match(out.replace(/\r?\n/g, " "), /Could not ask .*node\.exe which processor it runs on \(node -p process\.arch failed\), so nothing was installed\./);
+  assert.ok(!w.calls().some(call => call.startsWith("gh api") || call.startsWith("gh release")), w.calls().join("\n"));
+  assert.ok(!existsSync(w.app));
 });
 
 test("refuses a machine no release is built for before it downloads anything, and names the platforms that have one", { skip }, () => {

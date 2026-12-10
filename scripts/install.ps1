@@ -183,7 +183,11 @@ function New-Staging {
 # carries loads into that node.exe, so it, not the environment, picks the build: Windows on ARM64 runs an x64 PowerShell
 # emulated, and that PowerShell, and .NET within it, read the machine as x64.
 function Get-NodeArch {
-  return ((& $Programs.Node -p 'process.arch') | Out-String).Trim()
+  $ErrorActionPreference = 'Continue'
+  $arch = (($null | & $Programs.Node -p 'process.arch' 2>$null) | Out-String).Trim()
+  # A probe that fails is never read as an answer, even if it printed one first.
+  if ($LASTEXITCODE -ne 0) { Fail "Could not ask $($Programs.Node) which processor it runs on (node -p process.arch failed), so nothing was installed." }
+  return $arch
 }
 
 # The name in release file names of the build for a node.exe on processor $Arch, or nothing when no release is built for

@@ -157,7 +157,7 @@ function world({ gh = true } = {}) {
   // A node that says it runs on another processor, as an ARM64 node in a Rosetta terminal does: the installer picks the
   // build by it, not by uname -m.
   const archPreload = join(root, "node-arch.cjs");
-  writeFileSync(archPreload, 'Object.defineProperty(process, "arch", { value: process.env.FAKE_NODE_ARCH });\n');
+  writeFileSync(archPreload, 'if (process.env.FAKE_NODE_ARCH === "fail") {\n  // A probe that prints an answer and then fails.\n  if (process.execArgv.includes("process.arch")) { process.stdout.write("arm64\\n"); process.exit(3); }\n} else if (process.env.FAKE_NODE_ARCH) Object.defineProperty(process, "arch", { value: process.env.FAKE_NODE_ARCH });\n');
   // musl's ldd prints its version on stderr and exits 1, as Alpine's does.
   fakeCommand(bin, "ldd", `[ -z "$FAKE_MUSL" ] && echo "ldd (GNU libc) 2.39" || { echo "musl libc (x86_64)" >&2; exit 1; }`);
   const calls = join(root, "calls.log");
@@ -168,6 +168,9 @@ function world({ gh = true } = {}) {
     RELEASES: releases,
     LATEST: "v0.3.0",
     RELEASE_LIST: releaseList(["v0.3.0", false], ["v0.2.0", false]),
+    // Every node the installer starts runs on x64 unless a test says otherwise, whatever the runner's processor.
+    NODE_OPTIONS: `--require ${JSON.stringify(archPreload)}`,
+    FAKE_NODE_ARCH: "x64",
     ...extra,
   });
   const result = (spawned: ReturnType<typeof spawnSync>) => ({ status: spawned.status, out: `${spawned.stdout}${spawned.stderr}` });
@@ -188,7 +191,7 @@ function world({ gh = true } = {}) {
       result(spawnSync("bash", ["--norc", "--noprofile", "-c", 'exec 2>&1; exec bash --norc --noprofile -s -- "$@"', "bash", ...args], { cwd: root, env: env(extra), input: readFileSync(installer, "utf8"), encoding: "utf8" })),
     /** install.sh run from the checkout. */
     /** The environment that makes every node the installer starts say it runs on processor `arch`. */
-    nodeArch: (arch: string) => ({ NODE_OPTIONS: `--require ${JSON.stringify(archPreload)}`, FAKE_NODE_ARCH: arch }),
+    nodeArch: (arch: string) => ({ FAKE_NODE_ARCH: arch }),
     run: (args: string[] = [], extra: Record<string, string> = {}) =>
       result(spawnSync("bash", ["--norc", "--noprofile", join(checkout, "scripts", "install.sh"), ...args], { env: env(extra), encoding: "utf8" })),
   };
@@ -434,6 +437,15 @@ test("picks the build by the processor of the node that runs PDD Kit, not by una
   assert.match(out, /Installing PDD Kit v0\.3\.0 \(darwin-arm64\)/);
   assert.match(out, /Release v0\.3\.0 has no build for this machine \(darwin-arm64\)/);
   assert.ok(!w.calls().some(call => call.includes("darwin-x64")), w.calls().join("\n"));
+});
+
+test("stops before any release request when node can't say which processor it runs on, even after printing one", { skip }, () => {
+  const w = world();
+  const { status, out } = w.pipe([], w.nodeArch("fail"));
+  assert.equal(status, 1, out);
+  assert.match(out, /Could not ask node which processor it runs on \(node -p process\.arch failed\), so nothing was installed\./);
+  assert.ok(!w.calls().some(call => call.startsWith("gh api") || call.startsWith("gh release")), w.calls().join("\n"));
+  assert.ok(!existsSync(w.app));
 });
 
 test("installs the musl release on Linux with musl, such as Alpine, for its processor", { skip }, () => {
