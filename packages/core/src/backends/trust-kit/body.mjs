@@ -2524,7 +2524,7 @@ function execProgramSync(program, args, options = {}) {
     const started = prepared(program, args, options);
     return execFileSync(started.file, started.args, started.options);
 }
-return { notOnPath, childEnv, searchPathOnly, resolveProgram, commandProgram, programAt, thisNode, programEnvironment, invocation, spawnProgram, spawnProgramSync, execProgram, execProgramSync };
+return { notOnPath, childEnv, windowsFolder, searchPathOnly, resolveProgram, commandProgram, programAt, thisNode, programEnvironment, invocation, spawnProgram, spawnProgramSync, execProgram, execProgramSync };
 })();
 
 // leaves-folder.ts

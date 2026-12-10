@@ -47,6 +47,27 @@ test("an abort once a command has exited, while its output is still read, signal
     assert.deepEqual(signalled, []);
 });
 
+// A timeout ends what the command started too. On Windows, where no process group can be signalled, a Verus check's
+// sh, cargo and rustc went on running after its timeout ended sh alone, holding the mutant's folder open.
+test("a timeout ends the processes the command started, and theirs, on every system", async t => {
+    const dir = temporary("pdd-kit-timeout-tree-");
+    const pidFile = join(dir, "grandchild.pid");
+    const script = [
+        "const { spawn } = require('node:child_process');",
+        "const { writeFileSync } = require('node:fs');",
+        "const grandchild = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });",
+        `writeFileSync(${JSON.stringify(pidFile)}, String(grandchild.pid));`,
+        "setInterval(() => {}, 1000);",
+    ].join("\n");
+    let grandchild: number | undefined;
+    t.after(() => { if (grandchild !== undefined) try { process.kill(grandchild); } catch {} });
+    const ended = await runProcess([process.execPath, "-e", script], { cwd: dir, timeoutMs: 3_000, signal: t.signal });
+    assert.equal(ended.timed_out, true);
+    grandchild = Number(await readFile(pidFile, "utf8"));
+    const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    await eventually(() => !alive(grandchild!), { signal: t.signal });
+});
+
 test("a command held at its start runs only once its gate opens, with its input after the gate's line; a gate that fails kills it before it runs anything", { skip: shProgram() === undefined ? "there is no sh" : false }, async () => {
     const folder = temporary("pdd-kit-gate-");
     try {

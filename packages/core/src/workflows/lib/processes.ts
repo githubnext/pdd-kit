@@ -1,4 +1,6 @@
-import { commandProgram, notOnPath, spawnProgram } from "../../program-launch.ts";
+import { win32 } from "node:path";
+
+import { commandProgram, notOnPath, programAt, spawnProgram, spawnProgramSync, windowsFolder } from "../../program-launch.ts";
 import { stopChildProcessGroup } from "../../process-group.ts";
 
 export { shellQuote } from "../../shell-lines.ts";
@@ -45,7 +47,20 @@ const ownGroup = process.platform !== "win32";
 const outputGraceMs = 1_000;
 
 /**
- * Runs `command` as argv, without a shell, in its own process group so a timeout or abort kills everything it started.
+ * On Windows, which has no process group to signal, ends the process `pid` and every process it started, and theirs:
+ * Windows' own taskkill, by its path in System32, with /T for the tree and /F, since a process there takes no signal.
+ * It is asked only while the command runs, so Node still holds the process and Windows hasn't given its pid to another.
+ * A tree taskkill can't end is left to `child.kill`, which ends the command itself, as before.
+ */
+function endTree(pid: number | undefined): void {
+  if (pid === undefined) return;
+  const taskkill = programAt(win32.join(windowsFolder(process.env), "taskkill.exe"), "win32");
+  spawnProgramSync(taskkill, ["/PID", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true, timeout: 10_000 });
+}
+
+/**
+ * Runs `command` as argv, without a shell, in its own process group so a timeout or abort kills everything it started
+ * (on Windows, which has no process group, its tree of processes: {@link endTree}).
  * A timeout resolves with `timed_out`; an abort rejects with the signal's reason. Once the command itself has exited,
  * its output is read for at most a short grace period, so a descendant that left the group and kept stdout open can't
  * hold the call past the command's end or its timeout. Stdout past `maxStdoutBytes` is drained and dropped, and the
@@ -80,6 +95,7 @@ export function runProcess(command: readonly string[], options: ProcessOptions):
     let exitCode: number | null | undefined;
     let graceTimer: NodeJS.Timeout | undefined;
     const kill = () => {
+      if (!ownGroup) endTree(child.pid);
       stopChildProcessGroup(child, "SIGKILL", ownGroup);
     };
     const stopReading = () => {
