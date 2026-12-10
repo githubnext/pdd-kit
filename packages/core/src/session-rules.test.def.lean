@@ -11,36 +11,36 @@ method spotVerusThenBin  returns (res : Array String)
   ensures ensures_2: (res[0]! = "/home/me/.pdd-kit/tools/verus" : Prop)
   ensures ensures_3: (res[1]! = "/opt/pdd-kit/bin" : Prop)
   do
-    return Pure.spotVerusThenBin 
+    return Pure.spotVerusThenBin
 
 method spotBinOnly  returns (res : Array String)
   ensures ensures_1: (res.size = 1 : Prop)
   ensures ensures_2: (res[0]! = "/opt/pdd-kit/bin" : Prop)
   do
-    return Pure.spotBinOnly 
+    return Pure.spotBinOnly
 
 method spotFolderWithoutVerusDropped  returns (res : Array String)
   ensures ensures_1: (res.size = 1 : Prop)
   ensures ensures_2: (res[0]! = "/opt/pdd-kit/bin" : Prop)
   do
-    return Pure.spotFolderWithoutVerusDropped 
+    return Pure.spotFolderWithoutVerusDropped
 
 method spotZ3Named  returns (res : String)
   ensures ensures_1: (res = "/v/z3" : Prop)
   do
-    return Pure.spotZ3Named 
+    return Pure.spotZ3Named
 
 method spotZ3KeepsExisting  returns (res : String)
   ensures ensures_1: (res = "" : Prop)
   do
-    return Pure.spotZ3KeepsExisting 
+    return Pure.spotZ3KeepsExisting
 
 method spotZ3Missing  returns (res : String)
   ensures ensures_1: (res = "" : Prop)
   do
-    return Pure.spotZ3Missing 
+    return Pure.spotZ3Missing
 
 method spotZ3WithoutVerus  returns (res : String)
   ensures ensures_1: (res = "" : Prop)
   do
-    return Pure.spotZ3WithoutVerus 
+    return Pure.spotZ3WithoutVerus
