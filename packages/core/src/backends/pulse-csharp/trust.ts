@@ -73,6 +73,7 @@ const markersProgram = `using System.Text.Json;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Operations;
 
 var compilation = Pal.Compiler.Frontend.Loader.Create(args);
 void Print(string kind, Location location, string name, string? message = null)
@@ -114,18 +115,27 @@ bool ExceptionClass(INamedTypeSymbol? t)
     for (var at = t; at is not null; at = at.BaseType) if (at.ToDisplayString() == "System.Exception") return true;
     return false;
 }
-// Whether converting a value to the target type runs no code: an identity or a built-in implicit conversion, never a
-// user-defined one.
+// Whether converting a value to the target type runs no code: an identity conversion, or an implicit numeric, constant,
+// null or default literal, enumeration, reference, boxing or nullable one, never to a tuple; not a user-defined one,
+// one bound at run time (dynamic), or any other kind, which may call code (a tuple's elements, an interpolated string
+// handler, a span, a collection or a target-typed new).
 bool PlainConversion(ExpressionSyntax value, ITypeSymbol? target, SemanticModel model)
 {
     if (target is null) return false;
     var conversion = model.ClassifyConversion(value, target);
-    return conversion.Exists && !conversion.IsUserDefined && (conversion.IsIdentity || conversion.IsImplicit);
+    if (!conversion.Exists || conversion.IsUserDefined || conversion.IsDynamic) return false;
+    return conversion.IsIdentity || conversion.IsImplicit && (conversion.IsNumeric || conversion.IsConstantExpression || conversion.IsNullLiteral
+        || conversion.IsDefaultLiteral || conversion.IsEnumeration || conversion.IsReference || conversion.IsBoxing
+        || conversion.IsNullable && target is INamedTypeSymbol { TypeArguments: [{ IsTupleType: false }] });
 }
 // Whether a constructor of the type only stores parameters and constants in the new object's own instance fields and
 // auto-properties, as pal-csharp models it, the record it builds: each store's destination an instance field or an
 // auto-property the type declares, through no setter code and no user-defined conversion; and the constructor it chains
-// to, if any, one that does the same, or System.Exception's own, given only parameters and constants.
+// to, written or not, one that does the same, or System.Object's or System.Exception's own, given only parameters and
+// constants.
+bool ChainsToStores(IMethodSymbol target, int depth) => target.ContainingType.SpecialType == SpecialType.System_Object
+    || target.ContainingType.ToDisplayString() == "System.Exception"
+    || target.DeclaringSyntaxReferences.Length > 0 && target.DeclaringSyntaxReferences.All(r => r.GetSyntax() is ConstructorDeclarationSyntax next && OnlyStores(next, compilation.GetSemanticModel(next.SyntaxTree), target.ContainingType, depth + 1));
 bool OnlyStores(ConstructorDeclarationSyntax c, SemanticModel model, INamedTypeSymbol type, int depth = 0)
 {
     bool Plain(ExpressionSyntax x) => model.GetConstantValue(x).HasValue || model.GetSymbolInfo(x).Symbol is IParameterSymbol;
@@ -140,14 +150,20 @@ bool OnlyStores(ConstructorDeclarationSyntax c, SemanticModel model, INamedTypeS
         && (a.Left is IdentifierNameSyntax || a.Left is MemberAccessExpressionSyntax { Expression: ThisExpressionSyntax })
         && model.GetSymbolInfo(a.Left).Symbol is { } destination && Own(destination) && Plain(a.Right)
         && PlainConversion(a.Right, model.GetTypeInfo(a.Left).Type, model);
+    if (depth > 8) return false;
     if (c.Initializer is { } chained)
     {
-        if (depth > 8 || model.GetSymbolInfo(chained).Symbol is not IMethodSymbol target) return false;
+        if (model.GetSymbolInfo(chained).Symbol is not IMethodSymbol target || !ChainsToStores(target, depth)) return false;
         if (!chained.ArgumentList.Arguments.All(argument => Plain(argument.Expression) && PlainConversion(argument.Expression, model.GetTypeInfo(argument.Expression).ConvertedType, model))) return false;
-        var exceptionBase = target.ContainingType.ToDisplayString() == "System.Exception";
-        var stores = target.DeclaringSyntaxReferences.Length > 0 && target.DeclaringSyntaxReferences.All(r => r.GetSyntax() is ConstructorDeclarationSyntax next && OnlyStores(next, compilation.GetSemanticModel(next.SyntaxTree), target.ContainingType, depth + 1));
-        if (!exceptionBase && !stores) return false;
     }
+    // Without an initializer, a class's constructor still calls its base type's, the one the compiler binds, given only
+    // the constant defaults of its optional parameters; a struct's calls none.
+    else if ((model.GetOperation(c) as IConstructorBodyOperation)?.Initializer is { } implicitCall)
+    {
+        if (implicitCall is not IExpressionStatementOperation { Operation: IInvocationOperation call } || !ChainsToStores(call.TargetMethod, depth)
+            || !call.Arguments.All(argument => argument.ArgumentKind == ArgumentKind.DefaultValue && argument.Value.ConstantValue.HasValue)) return false;
+    }
+    else if (!type.IsValueType) return false;
     if (c.ExpressionBody is { } arrow) return Store(arrow.Expression);
     return c.Body is null || c.Body.Statements.All(statement => statement is ExpressionStatementSyntax { Expression: var x } && Store(x));
 }

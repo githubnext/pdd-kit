@@ -20,6 +20,7 @@ import { registry } from "../src/backends/registry.ts";
 import { resolveBackend } from "../src/backends/resolve.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import type { ProofBackend, Unit } from "../src/backends/types.ts";
+import { temporary } from "./support/hermetic.ts";
 import { offlineWithNoTools } from "./support/offline-tools.ts";
 import { pddKitShim } from "./support/pdd-kit-shim.ts";
 import { writeTrustGate } from "../src/backends/trust-kit/file.ts";
@@ -286,15 +287,14 @@ test("real palcs and F*: setup's readiness check passes, the check command verif
     assert.match(report, /C# src\/Assumed\.cs:9: Assume/);
 });
 
-test("real palcs: in each of pal-csharp's own test programs palcs translates, the trust account asks to verify exactly the members, getters and setters apart, that palcs emits a function for, at the C# start palcs records, and finds no code it can't classify; pal-csharp skips one annotated struct method without a word, which the account refuses", { skip: realPalcs, timeout: 3_600_000 }, async t => {
+test("real palcs: in each of pal-csharp's own test programs palcs translates, the trust account asks to verify exactly the members, getters and setters apart, that palcs emits a function for, at the C# start palcs records, and finds no code it can't classify; pal-csharp skips one annotated struct method without a word, which the account refuses", { skip: realPalcs, timeout: 3_600_000 }, async () => {
     const home = process.env.PDD_KIT_PALCS_HOME!;
     const differences: string[] = [];
     for (const name of (await readdir(join(home, "test"))).sort()) {
         const dir = join(home, "test", name);
         const files = (await readdir(dir).catch(() => [] as string[])).filter(file => file.endsWith(".cs")).map(file => join(dir, file));
         if (!files.length) continue;
-        const out = await mkdtemp(join(tmpdir(), "pdd-kit-palcs-corpus-"));
-        t.after(() => rm(out, { recursive: true, force: true }));
+        const out = temporary("pdd-kit-palcs-corpus-");
         // A program palcs refuses is one no trust account sees justified, so only the ones it translates are compared.
         if (await execFileAsync(palcsPaths(home).palcs, ["-o", out, ...files], { cwd: dir }).then(() => false, () => true)) continue;
         const markers = await boundMarkers(home, files, dir);
@@ -314,8 +314,7 @@ test("real palcs: in each of pal-csharp's own test programs palcs translates, th
     assert.deepEqual(differences, ["ordereddict Ordered.cs:613:28: asked, and palcs emits no function for it"]);
 
     // Executable code in a shape the account doesn't classify is printed as such, never passed over or exempt.
-    const odd = await mkdtemp(join(tmpdir(), "pdd-kit-palcs-unclassified-"));
-    t.after(() => rm(odd, { recursive: true, force: true }));
+    const odd = temporary("pdd-kit-palcs-unclassified-");
     const file = join(odd, "Odd.cs");
     await writeFile(file, [
         "using System;",
@@ -354,6 +353,13 @@ test("real palcs: in each of pal-csharp's own test programs palcs translates, th
         "    public Node(int v) { _v = v; }",
         "    public Node(int a, int b) { _v = a / b; }",
         "}",
+        "public class Noisy : Exception { public static int Count; public Noisy() { Count++; } }",
+        "public class Quiet : Noisy { private int _q; public Quiet(int q) { _q = q; } }",
+        "public class Bare : Exception { }",
+        "public class Child : Bare { private int _c; public Child(int c) { _c = c; } }",
+        "public class Calm : MyEx { private int _d; public Calm(int d) : base(d) { _d = d; } }",
+        "public class Late : Exception { private int _n; public Late(dynamic n) { _n = n; } }",
+        "public class Pair : Exception { private (Cents, int) _p; public Pair((int, int) p) { _p = p; } }",
         "",
     ].join("\n"));
     const read = await boundMarkers(home, [file], odd);
@@ -368,12 +374,15 @@ test("real palcs: in each of pal-csharp's own test programs palcs translates, th
     ]);
     // An exception class's or a [Region] class's constructor is exempt only when it just stores parameters and constants
     // in the new object's own instance fields and auto-properties, through no setter and no user-defined conversion,
-    // chaining only to one that does the same or to System.Exception's own; any other code there is asked for.
+    // chaining, with an initializer or without one, only to one that does the same or to System.Object's or
+    // System.Exception's own; any other code there, a base constructor the compiler declares, or a conversion that may
+    // call code (one bound at run time, or a tuple's) is asked for.
     const exempt = (name: string) => read.find(marker => marker.kind === "member" && marker.name === name)?.message ?? null;
     assert.match(String(exempt("MyEx.MyEx(int)")), /^an exception class's constructor that only stores its parameters/);
     assert.match(String(exempt("MyEx.MyEx(string)")), /^an exception class's constructor that only stores its parameters/);
     assert.match(String(exempt("MyEx.MyEx(int, bool)")), /^an exception class's constructor that only stores its parameters/);
-    for (const asked of ["MyEx.MyEx(string, int)", "MyEx.MyEx(short)", "MyEx.Bad(int)", "Wallet.Wallet(int)", "Hooked.Hooked(int)", "Node.Node(int, int)"]) assert.equal(exempt(asked), null, asked);
+    for (const asked of ["MyEx.MyEx(string, int)", "MyEx.MyEx(short)", "MyEx.Bad(int)", "Wallet.Wallet(int)", "Hooked.Hooked(int)", "Node.Node(int, int)", "Noisy.Noisy()", "Quiet.Quiet(int)", "Child.Child(int)", "Late.Late(dynamic)", "Pair.Pair((int, int))"]) assert.equal(exempt(asked), null, asked);
+    assert.match(String(exempt("Calm.Calm(int)")), /^an exception class's constructor that only stores its parameters/);
     assert.match(String(exempt("Node.Node(int)")), /^a \[Region\] class's constructor that only stores its parameters/);
 });
 
