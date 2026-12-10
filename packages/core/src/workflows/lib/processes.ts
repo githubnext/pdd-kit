@@ -62,6 +62,12 @@ const outputGraceMs = 1_000;
 /** How long a Windows command's job may take to empty once it ended what it holds, before the call settles all the same. */
 const jobEndMs = 10_000;
 
+/**
+ * How long the job of a Windows command that ended by itself may take to hold no process before what it still holds is
+ * told as left running: Windows can count the command in its job a moment after Node sees it exit.
+ */
+const jobQuietMs = 1_000;
+
 /** What of pdd-kit's native module keeps a Windows command's job ({@link loadJobs}). */
 type Jobs = Pick<Awaited<ReturnType<typeof loadNativeBinding>>, "processJobStart" | "processJobEnd" | "processJobActive" | "processJobClose">;
 
@@ -206,17 +212,9 @@ function started(file: ResolvedProgram, args: readonly string[], options: Proces
       }
     });
     stdin.on("error", () => {});
-    /** Why what a command that ended by itself started may still run, or undefined when its process group or job holds none. */
+    const remains = (count?: number) => `${count === undefined ? "processes" : `${count} processes`} it started still ran in its ${ownGroup ? "process group" : "job"} when it ended`;
+    /** Why what a command that ended by itself started may still run, or undefined when its process group holds none. */
     const stillRunning = (): string | undefined => {
-      const remains = (count?: number) => `${count === undefined ? "processes" : `${count} processes`} it started still ran in its ${ownGroup ? "process group" : "job"} when it ended`;
-      if (job !== undefined && live !== undefined) {
-        try {
-          const active = live.processJobActive(job);
-          return active > 0 ? remains(active) : undefined;
-        } catch (error) {
-          return `Windows couldn't tell whether what it started still runs: ${(error as Error).message}`;
-        }
-      }
       if (exitCode === undefined) return undefined;
       if (noJob !== undefined) return `whether what it started still runs can't be told: ${noJob}`;
       if (!ownGroup) return undefined;
@@ -227,19 +225,50 @@ function started(file: ResolvedProgram, args: readonly string[], options: Proces
         return (error as NodeJS.ErrnoException).code === "EPERM" ? remains() : undefined;
       }
     };
+    /**
+     * Waits, the call unsettled, until the job of a Windows command that ended by itself holds no process, at most
+     * jobQuietMs; what it still holds then is what the command left running.
+     */
+    const awaitQuiet = (jobs: Jobs, held: number) => {
+      treePending = true;
+      const until = performance.now() + jobQuietMs;
+      const done = (why: string | undefined) => {
+        outlived = why;
+        treePending = false;
+        finish();
+      };
+      const quiet = () => {
+        let active: number;
+        try {
+          active = jobs.processJobActive(held);
+        } catch (error) {
+          return done(`Windows couldn't tell whether what it started still runs: ${(error as Error).message}`);
+        }
+        if (active === 0) return done(undefined);
+        if (performance.now() >= until) return done(remains(active));
+        setTimeout(quiet, 10);
+      };
+      quiet();
+    };
     let settled = false;
     let gateFailure: { error: unknown } | undefined;
+    let outlived: string | undefined;
+    let outlivedAsked = false;
     function finish() {
       if (settled) return;
       if (treePending) {
         finishWanted = true;
         return;
       }
+      // What a command that ended by itself left in its process group or job runs on, and a caller that asks is told,
+      // once. A group's id may be another's once its leader has exited, which can only make one seem to remain; the
+      // group of a caller that doesn't ask is left alone.
+      if (!outlivedAsked && options.onLeftRunning !== undefined && !killing) {
+        outlivedAsked = true;
+        if (job !== undefined && live !== undefined) return awaitQuiet(live, job);
+        outlived = stillRunning();
+      }
       settled = true;
-      // What a command that ended by itself left in its process group or job runs on, and a caller that asks is told. A
-      // group's id may be another's once its leader has exited, which can only make one seem to remain; the group of a
-      // caller that doesn't ask is left alone.
-      const outlived = options.onLeftRunning === undefined || killing ? undefined : stillRunning();
       // The job lets go of what a command that ended by itself started, as POSIX leaves it running; one ended for a
       // timeout or an abort ends anything still in it.
       if (job !== undefined && live !== undefined) {
