@@ -9,84 +9,84 @@ set_option velvet.semantics.termination "total"
 method spotSameKindAndKeyMatch  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotSameKindAndKeyMatch 
+    return Pure.spotSameKindAndKeyMatch
 
 method spotOtherKindNoMatch  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotOtherKindNoMatch 
+    return Pure.spotOtherKindNoMatch
 
 method spotDeclaredSourceAccounted  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotDeclaredSourceAccounted 
+    return Pure.spotDeclaredSourceAccounted
 
 method spotOtherSourceNotAccounted  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotOtherSourceNotAccounted 
+    return Pure.spotOtherSourceNotAccounted
 
 method spotCoveredJustified  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotCoveredJustified 
+    return Pure.spotCoveredJustified
 
 method spotNoSourceRefused  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotNoSourceRefused 
+    return Pure.spotNoSourceRefused
 
 method spotDeclaredEmptyJustified  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotDeclaredEmptyJustified 
+    return Pure.spotDeclaredEmptyJustified
 
 method spotSkippedSourceRefused  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotSkippedSourceRefused 
+    return Pure.spotSkippedSourceRefused
 
 method spotUnreadRefused  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotUnreadRefused 
+    return Pure.spotUnreadRefused
 
 method spotIncompleteRefused  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotIncompleteRefused 
+    return Pure.spotIncompleteRefused
 
 method spotRefusalRefused  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotRefusalRefused 
+    return Pure.spotRefusalRefused
 
 method spotOtherKindRefused  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotOtherKindRefused 
+    return Pure.spotOtherKindRefused
 
 method spotUncoveredRefused  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotUncoveredRefused 
+    return Pure.spotUncoveredRefused
 
 method spotStrayRefused  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotStrayRefused 
+    return Pure.spotStrayRefused
 
 method spotRepeatedEvidenceJustified  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotRepeatedEvidenceJustified 
+    return Pure.spotRepeatedEvidenceJustified
 
 method spotCoveredCountsNone  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotCoveredCountsNone 
+    return Pure.spotCoveredCountsNone
 
 method spotNoSourceCounts  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotNoSourceCounts 
+    return Pure.spotNoSourceCounts
