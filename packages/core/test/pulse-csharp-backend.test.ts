@@ -329,15 +329,24 @@ test("real palcs: in each of pal-csharp's own test programs palcs translates, th
         "    private int _x = 1 / Zero();",
         "    private static readonly Func<int, int> Bad = x => 1 / x;",
         "    private int[] _none = Array.Empty<int>();",
+        "    public event Action? Fired = Noop;",
         "    public static int Zero() => 0;",
+        "    public static void Noop() { }",
         "}",
         "public class MyEx : Exception",
         "{",
         "    private readonly int _code;",
+        "    private static int s_last;",
         "    public MyEx(int code) { _code = code; }",
+        "    public MyEx(string m) : base(m) { }",
+        "    public MyEx(int code, bool chained) : this(code) { }",
         "    public MyEx(string m, int x) : base(m) { int z = 1 / x; }",
+        "    public MyEx(short code) { s_last = code; }",
         "    public int Bad(int x) => 1 / x;",
         "}",
+        "public readonly struct Cents { public static implicit operator Cents(int n) => default; }",
+        "public class Wallet : Exception { private Cents _c; public Wallet(int n) { _c = n; } }",
+        "public class Hooked : Exception { private int _v; public int V { get => _v; set => _v = value * 2; } public Hooked(int v) { V = v; } }",
         "[Region]",
         "public class Node",
         "{",
@@ -355,16 +364,17 @@ test("real palcs: in each of pal-csharp's own test programs palcs translates, th
         [8, "a local function, a member shape the trust account doesn't classify"],
         [9, "a field initializer that runs code, which the trust account doesn't classify"],
         [10, "a field initializer that runs code, which the trust account doesn't classify"],
+        [12, "an event's initializer that runs code, which the trust account doesn't classify"],
     ]);
-    // An exception class's or a [Region] class's constructor is exempt only when it just stores its parameters; any other
-    // code there is asked for, and palcs passes it over.
-    assert.deepEqual(read.filter(marker => marker.kind === "member" && marker.line >= 14).map(marker => [marker.name, marker.message ?? null]), [
-        ["MyEx.MyEx(int)", "an exception class's constructor that only stores its parameters, in palcs's Exceptions module (R19.1)"],
-        ["MyEx.MyEx(string, int)", null],
-        ["MyEx.Bad(int)", null],
-        ["Node.Node(int)", "a [Region] class's constructor that only stores its parameters (R27.16)"],
-        ["Node.Node(int, int)", null],
-    ]);
+    // An exception class's or a [Region] class's constructor is exempt only when it just stores parameters and constants
+    // in the new object's own instance fields and auto-properties, through no setter and no user-defined conversion,
+    // chaining only to one that does the same or to System.Exception's own; any other code there is asked for.
+    const exempt = (name: string) => read.find(marker => marker.kind === "member" && marker.name === name)?.message ?? null;
+    assert.match(String(exempt("MyEx.MyEx(int)")), /^an exception class's constructor that only stores its parameters/);
+    assert.match(String(exempt("MyEx.MyEx(string)")), /^an exception class's constructor that only stores its parameters/);
+    assert.match(String(exempt("MyEx.MyEx(int, bool)")), /^an exception class's constructor that only stores its parameters/);
+    for (const asked of ["MyEx.MyEx(string, int)", "MyEx.MyEx(short)", "MyEx.Bad(int)", "Wallet.Wallet(int)", "Hooked.Hooked(int)", "Node.Node(int, int)"]) assert.equal(exempt(asked), null, asked);
+    assert.match(String(exempt("Node.Node(int)")), /^a \[Region\] class's constructor that only stores its parameters/);
 });
 
 /** A project that compiles every C# file beside it against pal-csharp's annotations, its Release build checking overflow when `checked`. */

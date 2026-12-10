@@ -5791,22 +5791,48 @@ bool ExceptionClass(INamedTypeSymbol? t)
     for (var at = t; at is not null; at = at.BaseType) if (at.ToDisplayString() == "System.Exception") return true;
     return false;
 }
-// Whether a constructor only stores parameters and constants in the object's own fields and properties, passing only
-// those to the constructor it chains to.
-bool OnlyStores(ConstructorDeclarationSyntax c, SemanticModel model)
+// Whether converting a value to the target type runs no code: an identity or a built-in implicit conversion, never a
+// user-defined one.
+bool PlainConversion(ExpressionSyntax value, ITypeSymbol? target, SemanticModel model)
+{
+    if (target is null) return false;
+    var conversion = model.ClassifyConversion(value, target);
+    return conversion.Exists && !conversion.IsUserDefined && (conversion.IsIdentity || conversion.IsImplicit);
+}
+// Whether a constructor of the type only stores parameters and constants in the new object's own instance fields and
+// auto-properties, as pal-csharp models it, the record it builds: each store's destination an instance field or an
+// auto-property the type declares, through no setter code and no user-defined conversion; and the constructor it chains
+// to, if any, one that does the same, or System.Exception's own, given only parameters and constants.
+bool OnlyStores(ConstructorDeclarationSyntax c, SemanticModel model, INamedTypeSymbol type, int depth = 0)
 {
     bool Plain(ExpressionSyntax x) => model.GetConstantValue(x).HasValue || model.GetSymbolInfo(x).Symbol is IParameterSymbol;
+    bool Own(ISymbol? destination) => destination switch
+    {
+        IFieldSymbol { IsStatic: false } field => SymbolEqualityComparer.Default.Equals(field.ContainingType, type),
+        IPropertySymbol { IsStatic: false } property => SymbolEqualityComparer.Default.Equals(property.ContainingType, type)
+            && type.GetMembers().OfType<IFieldSymbol>().Any(f => SymbolEqualityComparer.Default.Equals(f.AssociatedSymbol, property)),
+        _ => false,
+    };
     bool Store(ExpressionSyntax x) => x is AssignmentExpressionSyntax a && a.IsKind(SyntaxKind.SimpleAssignmentExpression)
         && (a.Left is IdentifierNameSyntax || a.Left is MemberAccessExpressionSyntax { Expression: ThisExpressionSyntax })
-        && model.GetSymbolInfo(a.Left).Symbol is IFieldSymbol or IPropertySymbol && Plain(a.Right);
-    if (c.Initializer is { } chained && !chained.ArgumentList.Arguments.All(argument => Plain(argument.Expression))) return false;
+        && model.GetSymbolInfo(a.Left).Symbol is { } destination && Own(destination) && Plain(a.Right)
+        && PlainConversion(a.Right, model.GetTypeInfo(a.Left).Type, model);
+    if (c.Initializer is { } chained)
+    {
+        if (depth > 8 || model.GetSymbolInfo(chained).Symbol is not IMethodSymbol target) return false;
+        if (!chained.ArgumentList.Arguments.All(argument => Plain(argument.Expression) && PlainConversion(argument.Expression, model.GetTypeInfo(argument.Expression).ConvertedType, model))) return false;
+        var exceptionBase = target.ContainingType.ToDisplayString() == "System.Exception";
+        var stores = target.DeclaringSyntaxReferences.Length > 0 && target.DeclaringSyntaxReferences.All(r => r.GetSyntax() is ConstructorDeclarationSyntax next && OnlyStores(next, compilation.GetSemanticModel(next.SyntaxTree), target.ContainingType, depth + 1));
+        if (!exceptionBase && !stores) return false;
+    }
     if (c.ExpressionBody is { } arrow) return Store(arrow.Expression);
     return c.Body is null || c.Body.Statements.All(statement => statement is ExpressionStatementSyntax { Expression: var x } && Store(x));
 }
 // Whether an initializer runs no code of its own: a constant, a default, or an empty array (new T[0], Array.Empty<T>(),
 // which pal-csharp reads as a fresh empty array, R22.8), with any ! or parentheses around it.
-bool NoCode(ExpressionSyntax value, SemanticModel model)
+bool NoCode(ExpressionSyntax value, SemanticModel model, ITypeSymbol? target)
 {
+    if (!PlainConversion(value, target, model)) return false;
     while (value is PostfixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.SuppressNullableWarningExpression } or ParenthesizedExpressionSyntax)
         value = value is PostfixUnaryExpressionSyntax suppressed ? suppressed.Operand : ((ParenthesizedExpressionSyntax)value).Expression;
     if (model.GetConstantValue(value).HasValue || value.IsKind(SyntaxKind.DefaultLiteralExpression) || value is DefaultExpressionSyntax) return true;
@@ -5830,7 +5856,7 @@ string? Exempt(ISymbol symbol)
     // object's own fields: pal-csharp models it as the record it builds and never compiles its body. Any other code in
     // such a class is asked for, and unproved when palcs passes it over.
     if (symbol is IMethodSymbol { MethodKind: MethodKind.Constructor } ctor && (ExceptionClass(symbol.ContainingType) || PalNamed(symbol.ContainingType, "RegionAttribute"))
-        && ctor.DeclaringSyntaxReferences.All(r => r.GetSyntax() is ConstructorDeclarationSyntax c && OnlyStores(c, compilation.GetSemanticModel(c.SyntaxTree))))
+        && ctor.DeclaringSyntaxReferences.All(r => r.GetSyntax() is ConstructorDeclarationSyntax c && OnlyStores(c, compilation.GetSemanticModel(c.SyntaxTree), ctor.ContainingType)))
         return ExceptionClass(symbol.ContainingType) ? "an exception class's constructor that only stores its parameters, in palcs's Exceptions module (R19.1)" : "a [Region] class's constructor that only stores its parameters (R27.16)";
     // A property's or an indexer's contract may sit on the property or on an accessor (R22.13).
     var annotated = Annotated(symbol) || symbol is IMethodSymbol { AssociatedSymbol: { } owner } && Annotated(owner)
@@ -5889,7 +5915,7 @@ foreach (var tree in compilation.SyntaxTrees.Where(t => given.Contains(Path.GetF
             {
                 if (model.GetDeclaredSymbol(property) is not IPropertySymbol symbol) continue;
                 var token = property is PropertyDeclarationSyntax named ? named.Identifier : ((IndexerDeclarationSyntax)property).ThisKeyword;
-                if (property is PropertyDeclarationSyntax { Initializer.Value: var value } && !NoCode(value, model) && InitializerAsked(symbol))
+                if (property is PropertyDeclarationSyntax { Initializer.Value: var value } && !NoCode(value, model, symbol.Type) && InitializerAsked(symbol))
                     PrintMember(token, symbol.ToDisplayString(), "", "a property initializer that runs code, which the trust account doesn't classify", "unclassified");
                 var arrow = property is PropertyDeclarationSyntax p ? p.ExpressionBody : ((IndexerDeclarationSyntax)property).ExpressionBody;
                 if (arrow is not null)
@@ -5912,11 +5938,12 @@ foreach (var tree in compilation.SyntaxTrees.Where(t => given.Contains(Path.GetF
             }
             // A field's or an auto-property's initializer that runs code when the object, or the type, is made; palcs passes
             // such code over.
-            case VariableDeclaratorSyntax { Initializer.Value: var value, Parent.Parent: FieldDeclarationSyntax } variable when !NoCode(value, model):
+            case VariableDeclaratorSyntax { Initializer.Value: var value, Parent.Parent: FieldDeclarationSyntax or EventFieldDeclarationSyntax } variable
+                when !NoCode(value, model, (model.GetDeclaredSymbol(variable) as IFieldSymbol)?.Type ?? (model.GetDeclaredSymbol(variable) as IEventSymbol)?.Type):
             {
                 var field = model.GetDeclaredSymbol(variable);
                 if (field is null || !InitializerAsked(field)) continue;
-                PrintMember(variable.Identifier, field.ToDisplayString(), "", "a field initializer that runs code, which the trust account doesn't classify", "unclassified");
+                PrintMember(variable.Identifier, field.ToDisplayString(), "", $"{(field is IEventSymbol ? "an event's" : "a field")} initializer that runs code, which the trust account doesn't classify", "unclassified");
                 continue;
             }
             // Executable code in a shape the account doesn't classify: never passed over, never exempt.
