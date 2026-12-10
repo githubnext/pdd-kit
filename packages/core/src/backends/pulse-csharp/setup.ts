@@ -177,7 +177,9 @@ const opamBinary = (platform: keyof typeof opamPin.binaries) => opamPin.binaries
  * curl (`command -p`), reading no curl configuration file (`--disable`, which curl takes only as its first argument),
  * over https, into a new file beside where it goes; check its SHA-256 with the system's own tools; and only when it is
  * the one `opamPin` lists, rename it to ~/.local/bin/opam with the system's own perl. Its rename is rename(2)'s, which
- * replaces a file of that name whole and fails on a folder there, as `mv` doesn't: `mv` moves a file into a folder.
+ * replaces a file of that name whole and fails on a folder there, as `mv` doesn't: `mv` moves a file into a folder. perl
+ * runs with an empty environment and no sitecustomize.pl (`env -i`, `-f`), so no PERL5OPT, library path or startup
+ * file of the caller's runs any code.
  */
 const opamLines = [
     "if ! command -v opam >/dev/null 2>&1; then",
@@ -194,7 +196,7 @@ const opamLines = [
     'sum="$(command -p sha256sum "$new" 2>/dev/null || command -p shasum -a 256 "$new")"',
     `[ "\${sum%% *}" = "$pinned" ] || { printf '%s has SHA-256 %s, not the %s pdd-kit pins, so it was not installed\\n' "$url" "\${sum%% *}" "$pinned" >&2; exit 1; }`,
     'command -p chmod +x "$new"',
-    `"$perl" -e 'rename $ARGV[0], $ARGV[1] or die "$ARGV[1]: $!, so opam was not installed there\\n"' "$new" "$bin/opam" || exit 1`,
+    `command -p env -i "$perl" -f -e 'rename $ARGV[0], $ARGV[1] or die "$ARGV[1]: $!, so opam was not installed there\\n"' "$new" "$bin/opam" || exit 1`,
     'export PATH="$bin:$PATH"',
     "fi",
 ];

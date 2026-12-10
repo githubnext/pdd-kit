@@ -449,7 +449,8 @@ test("a tools folder whose --list-sdks holds a line that isn't an SDK runs palcs
  * that records what it was asked for in `<root>/log` and serves `<root>/served` as any address, a stand-in opam that
  * records its own calls there too. `run` runs ocamlInstall's script as the machine `system` names, in a home of its own
  * that `prepare` can lay out first, with the stand-in curl as the system's own. Where that home holds `.race`, the stand-in
- * curl makes a folder named ~/.local/bin/opam while it downloads, as something else could after the lines looked.
+ * curl makes a folder named ~/.local/bin/opam while it downloads, as something else could after the lines looked. The
+ * script's environment asks perl to load a module first (PERL5OPT, PERL5LIB) that leaves `<home>/perl-startup-ran`.
  */
 async function opamStandIns(t: { after(fn: () => Promise<void>): void }) {
   const root = temporary("pdd-kit-opam-");
@@ -465,12 +466,14 @@ async function opamStandIns(t: { after(fn: () => Promise<void>): void }) {
   await writeFile(served, `#!/bin/sh\necho "opam $*" >> "${log}"\n`);
   await writeFile(join(bin, "curl"), `#!/bin/sh\necho "curl $*" >> "${log}"\n[ ! -e "$HOME/.race" ] || mkdir "$HOME/.local/bin/opam"\nwhile [ "$#" -gt 1 ]; do [ "$1" = -o ] && exec cp "${served}" "$2"; shift; done\nexit 7\n`);
   await chmod(join(bin, "curl"), 0o755);
+  await mkdir(join(root, "perl"));
+  await writeFile(join(root, "perl", "Marker.pm"), 'package Marker; open(my $f, ">", "$ENV{HOME}/perl-startup-ran"); 1;\n');
   let homes = 0;
   const run = async (system: string, script = ocamlInstall.argv[2]!, prepare = async (_home: string) => {}) => {
     const home = join(root, `home-${homes++}`);
     await prepare(home);
     await rm(log, { force: true });
-    const ran = spawnSync(posixSh, ["-c", script.replace(systemLine, `system='${system}'`).replace("command -p -v curl", "command -v curl")], { encoding: "utf8", env: { PATH: bin, HOME: home } });
+    const ran = spawnSync(posixSh, ["-c", script.replace(systemLine, `system='${system}'`).replace("command -p -v curl", "command -v curl")], { encoding: "utf8", env: { PATH: bin, HOME: home, PERL5OPT: "-MMarker", PERL5LIB: join(root, "perl") } });
     const opam = join(home, ".local", "bin", "opam");
     return { status: ran.status, stderr: ran.stderr, log: existsSync(log) ? await readFile(log, "utf8") : "", installed: existsSync(opam) && (await stat(opam)).isFile(), home };
   };
@@ -491,6 +494,7 @@ test("ocamlInstall downloads opam's own build for the machine it runs on, and in
   assert.equal(pinned.status, 0, pinned.stderr);
   assert.equal(pinned.installed, true);
   assert.match(pinned.log, /^opam init --bare --yes --disable-sandboxing --no-setup$/m, "the opam it installed runs next");
+  assert.equal(existsSync(join(pinned.home, "perl-startup-ran")), false, "perl ran none of the caller's startup code");
   const folder = await run("Linux-x86_64", ocamlInstall.argv[2]!.replaceAll(/pinned='[0-9a-f]{64}'/g, `pinned='${servedSha256}'`), home => mkdir(join(home, ".local", "bin", "opam"), { recursive: true }).then(() => {}));
   assert.equal(folder.status, 1);
   assert.match(folder.stderr, /\/\.local\/bin\/opam is a folder, so opam was not installed there/);
