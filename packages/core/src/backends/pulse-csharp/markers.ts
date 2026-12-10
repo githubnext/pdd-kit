@@ -17,20 +17,51 @@ export const trustMarkers: readonly string[] = [
 /**
  * An awk program over C# files that prints `<file>:<line>: …` and exits 1 for each `[Lemma]` member whose attributes
  * don't include `[Conditional("PAL")]`. pal-csharp's `[Lemma]` doesn't carry it (src/Pal.Annotations/Attributes.cs at
- * b569258c says to add it), and without it a normal build keeps every call to the lemma. Each line is read with its
- * string literals emptied and its comments dropped, so none of them hides or fakes an attribute; the attributes are the
+ * b569258c says to add it), and without it a normal build keeps every call to the lemma. Each line is read as C# reads
+ * it, with its comments dropped and its string, verbatim, raw and character literals emptied, so none of them hides or
+ * fakes an attribute: a block comment, a verbatim string and a raw string run on over lines, a verbatim string ends only
+ * at a quote not doubled, and a literal that is exactly `PAL` stays the conditional's argument. The attributes are the
  * run of lines from one that starts with `[` until the member, an attribute's own lines included however many it spans.
  */
 export const lemmaConditionalAwk = [
   "function count(text, pattern,   copy) { copy = text; return gsub(pattern, \"\", copy) }",
-  "FNR == 1 { block = \"\"; start = 0; open = 0 }",
-  "{",
-  "  line = $0",
-  "  gsub(/\"PAL\"/, \"__PAL__\", line)",
-  "  gsub(/\"([^\"\\\\]|\\\\.)*\"/, \"\\\"\\\"\", line)",
-  "  gsub(/\\/\\*([^*]|\\*+[^*\\/])*\\*+\\//, \" \", line)",
-  "  sub(/\\/\\/.*$/, \"\", line)",
+  "function literal(text) { return text == \"PAL\" ? \"__PAL__\" : \"\\\"\\\"\" }",
+  "function clean(line,   out, i, j, n, c, k, prefix) {",
+  "  out = \"\"; i = 1; n = length(line)",
+  "  while (i <= n) {",
+  "    c = substr(line, i, 1)",
+  "    if (mode == \"block\") { if (substr(line, i, 2) == \"*/\") { mode = \"\"; out = out \" \"; i += 2 } else i++; continue }",
+  "    if (mode == \"verbatim\") {",
+  "      if (c == \"\\\"\" && substr(line, i + 1, 1) == \"\\\"\") { text = text c; i += 2 }",
+  "      else if (c == \"\\\"\") { out = out literal(text); mode = \"\"; i++ }",
+  "      else { text = text c; i++ }",
+  "      continue",
+  "    }",
+  "    if (mode == \"raw\") { if (substr(line, i, length(raw)) == raw) { out = out \"\\\"\\\"\"; mode = \"\"; i += length(raw) } else i++; continue }",
+  "    if (substr(line, i, 2) == \"//\") break",
+  "    if (substr(line, i, 2) == \"/*\") { mode = \"block\"; i += 2; continue }",
+  "    j = i; prefix = \"\"",
+  "    while (substr(line, j, 1) == \"@\" || substr(line, j, 1) == \"$\") { prefix = prefix substr(line, j, 1); j++ }",
+  "    if (substr(line, j, 1) == \"\\\"\") {",
+  "      k = 0; while (substr(line, j + k, 1) == \"\\\"\") k++",
+  "      if (k >= 3 && prefix !~ /@/) { raw = substr(line, j, k); mode = \"raw\"; i = j + k; continue }",
+  "      if (prefix ~ /@/) { text = \"\"; mode = \"verbatim\"; i = j + 1; continue }",
+  "      text = \"\"; i = j + 1",
+  "      while (i <= n && substr(line, i, 1) != \"\\\"\") { if (substr(line, i, 1) == \"\\\\\") { text = text substr(line, i, 2); i += 2 } else { text = text substr(line, i, 1); i++ } }",
+  "      out = out literal(text); i++; continue",
+  "    }",
+  "    if (c == \"\\047\") {",
+  "      j = substr(line, i + 1, 1) == \"\\\\\" ? i + 3 : i + 2",
+  "      while (j <= n && substr(line, j, 1) != \"\\047\") j++",
+  "      if (j <= n) { out = out \"\\047 \\047\"; i = j + 1; continue }",
+  "    }",
+  "    out = out c; i++",
+  "  }",
+  "  if (mode == \"verbatim\") text = text \"\\n\"",
+  "  return out",
   "}",
+  "FNR == 1 { block = \"\"; start = 0; open = 0; mode = \"\" }",
+  "{ line = clean($0) }",
   "open > 0 { block = block \" \" line; open += count(line, \"\\\\[\") - count(line, \"\\\\]\"); next }",
   "line ~ /^[[:space:]]*$/ { next }",
   "line ~ /^[[:space:]]*\\[/ {",

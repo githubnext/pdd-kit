@@ -178,11 +178,11 @@ test("a [Lemma] without [Conditional(\"PAL\")] fails the check and CI before pal
     }
 });
 
-test("the [Lemma] check reads attributes as C# does: a fake [Conditional(\"PAL\")] in a comment, on another member, or under another symbol fails, and one in a multi-line attribute list passes", { skip: skipOnWindows }, async () => {
+test("the [Lemma] check reads attributes as C# does: a fake [Conditional(\"PAL\")] in a comment, a string, on another member or under another symbol fails, and a [Lemma] after a literal is seen", { skip: skipOnWindows }, async () => {
     const folder = join(fixtures, "pulse-csharp", "lemmas");
     const { readdir } = await import("node:fs/promises");
     const files = (await readdir(folder)).filter(name => name.endsWith(".cs")).sort();
-    assert.ok(files.length >= 14);
+    assert.ok(files.length >= 20);
     for (const name of files) {
         const run = await execFileAsync("awk", [lemmaConditionalAwk, join(folder, name)]).then(() => 0, (error: { code: number }) => error.code);
         assert.equal(run, name.startsWith("ok_") ? 0 : 1, name);
