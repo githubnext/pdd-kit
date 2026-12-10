@@ -13,6 +13,11 @@ export type ProcessResult = {
   timed_out: boolean;
   /** Set when the command printed more than `maxStdoutBytes`: `stdout` holds only the first part. */
   stdout_truncated?: true;
+  /**
+   * Set when the command exited and its stdout was still open when reading stopped, after the grace period, since a
+   * process it started held it: `stdout` may lack what came after.
+   */
+  stdout_open?: true;
   /** Set when stderr ran past what is kept: `stderr` holds only its last part. */
   stderr_truncated?: true;
   error?: string;
@@ -123,6 +128,7 @@ function started(file: ResolvedProgram, args: readonly string[], options: Proces
     let spawnError: string | undefined;
     let exitCode: number | null | undefined;
     let graceTimer: NodeJS.Timeout | undefined;
+    let stdoutEnded = false;
     let leftRunning: string | undefined;
     // On Windows, the command's job, made now, while Node still holds the command's process; or why there is none.
     const live = jobs instanceof Error ? undefined : jobs;
@@ -196,6 +202,7 @@ function started(file: ResolvedProgram, args: readonly string[], options: Proces
       kill();
     };
     options.signal.addEventListener("abort", onAbort, { once: true });
+    stdoutStream.on("end", () => { stdoutEnded = true; });
     stdoutStream.on("data", (chunk: Buffer) => {
       const room = maxStdoutBytes - stdoutBytes;
       if (chunk.length > room) stdoutTruncated = true;
@@ -299,6 +306,7 @@ function started(file: ResolvedProgram, args: readonly string[], options: Proces
         stderr,
         timed_out: timedOut,
         ...(stdoutTruncated ? { stdout_truncated: true as const } : {}),
+        ...(exitCode !== undefined && !timedOut && !stdoutEnded ? { stdout_open: true as const } : {}),
         ...(stderrTruncated ? { stderr_truncated: true as const } : {}),
         ...(spawnError ? { error: spawnError } : {}),
         ...(leftRunning ? { left_running: leftRunning } : {}),

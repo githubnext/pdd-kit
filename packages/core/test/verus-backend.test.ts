@@ -139,7 +139,7 @@ test("a refuted test with a run whose output the runner cut short isn't refuted,
     const ran = await refuteRuns(workspace, entry, items, run, workspace);
     assert.equal(ran.outcome, "unattributed", ran.problems.join("\n"));
     assert.deepEqual(ran.lines, []);
-    assert.match(ran.problems.join("\n"), /^INCOMPLETE --lib --profile test run of t: its output was more than the runner keeps, so it wasn't read whole$/m);
+    assert.match(ran.problems.join("\n"), /^INCOMPLETE --lib --profile test run of t: the runner cut its output short, so it wasn't read whole$/m);
     assert.match(ran.problems.join("\n"), /^NOT REFUTED t: Verus rejects it inside the test, but the output of its --lib --profile test run couldn't be read whole/m);
 });
 
@@ -155,7 +155,7 @@ test("a refuted test's run whose output the runner cut short judges nothing, wha
     const items = [{ name: "rejects", fn: "earlier", start: { line: 1, column: 1 }, end: { line: 5, column: 1 }, file: resolve("/x", "src", "lib.rs") }];
     const read = readVerusRun(verusRunOutput({ crate: "counter", errors: [{ file: "src/lib.rs", line: 3 }] }));
     assert.equal(judgeRefute({ read, truncated: false, exitCode: 1, functions: undefined }, at, items).verdict, "rejected");
-    assert.deepEqual(judgeRefute({ read, truncated: true, exitCode: 1, functions: undefined }, at, items), { verdict: "unattributed", why: "its output was more than the runner keeps, so it can't be read whole" });
+    assert.deepEqual(judgeRefute({ read, truncated: true, exitCode: 1, functions: undefined }, at, items), { verdict: "unattributed", why: "the runner cut its output short, so it can't be read whole" });
 });
 
 // A refuted test is compiled out (#[cfg(pdd_refute = "<name>")]), so the plain check never proves it: a contract weakened
@@ -887,7 +887,7 @@ test("a --no-cheating run counts only when it ran to its end: exit 0, or the com
     assert.match(cutShort(result(101, refusal, true))!, /stopped at its deadline/);
     assert.match(cutShort(result(101, refusal))!, /without the compiler's count/, "deferred diagnostics may not have been printed");
     assert.match(cutShort(result(101, refusal + closing(2)))!, /without the compiler's count/);
-    assert.match(cutShort({ ...result(101, refusal + closing(1)), stderr_truncated: true })!, /more than the runner keeps/, "a count read from part of the output says nothing");
+    assert.match(cutShort({ ...result(101, refusal + closing(1)), stderr_truncated: true })!, /the runner cut its output short/, "a count read from part of the output says nothing");
     assert.match(cutShort({ ...result(null), error: "spawn cargo ENOENT" })!, /couldn't be run: spawn cargo ENOENT/);
 });
 

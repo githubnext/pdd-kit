@@ -42,6 +42,11 @@ import { TrustLedger } from "../../trust/ledger.ts";
 import { eachVirForm, fieldsOf, friendlyName, ghostPaths, ghostTraitPaths, isVstdPath, lastRustSegment, parentPath, pathText, printNode, readImplNames, readVirLog, rustName, VirLogError, type ImplName, type RustName, type VirFunction, type VirLog, type VirNode, type VirPathText } from "./vir.ts";
 
 /** What running a command gives back: its exit code (null when a signal ended it), its output, and whether it ran out of time. */
+/**
+ * What a command the account runs did. `stdout_truncated` when the runner cut its standard output short: it kept only
+ * part, or stopped reading while a process the command started still held it open; `stderr_truncated` when it kept
+ * only part of its standard error.
+ */
 export type CommandResult = { exit_code: number | null; stdout: string; stderr: string; timed_out: boolean; error?: string; stdout_truncated?: true; stderr_truncated?: true };
 /**
  * Runs one command in `cwd`, with no shell, with `env` added to this process's environment (or, with `clean`, as its whole
@@ -255,7 +260,7 @@ async function targetAccount(ledger: TrustLedger, crate: string, packageName: st
     const documents = ledger.records(readVerusDocuments(result.stdout), `${packageName} ${flags.join(" ")}'s output`, lines);
     // Output the runner cut short can't show Verus's whole results for the target: none of it is read as a document.
     if (result.stdout_truncated === true) {
-      lines.push(ledger.incomplete(`INCOMPLETE ${packageName} ${flags.join(" ")}: its standard output was more than the runner keeps, so Verus's results for it can't be read whole`));
+      lines.push(ledger.incomplete(`INCOMPLETE ${packageName} ${flags.join(" ")}: the runner cut its standard output short, so Verus's results for it can't be read whole`));
       documents.length = 0;
     }
     // The errors Verus counted: in the plain lines of the crates of other packages, and in the documents of the package's.
@@ -374,7 +379,7 @@ export function cutShort(result: CommandResult): string | undefined {
   if (result.error !== undefined) return `it couldn't be run: ${result.error}`;
   if (result.timed_out || result.exit_code === null) return `it was stopped${result.timed_out ? " at its deadline" : " by a signal"} before it ran to its end`;
   // The runner keeps only so much output: a count of refusals read from part of it says nothing.
-  if (result.stdout_truncated || result.stderr_truncated) return "its output was more than the runner keeps, so the errors it printed can't all be counted";
+  if (result.stdout_truncated || result.stderr_truncated) return "the runner cut its output short, so the errors it printed can't all be counted";
   if (result.exit_code === 0) return undefined;
   const output = `${result.stdout}${result.stderr}`;
   const closings = [...output.matchAll(/^error: could not compile `[^`]+` \([^)]*\) due to (\d+) previous errors?(?:; \d+ warnings? emitted)?$/gm)].map(match => Number(match[1]));
@@ -1772,7 +1777,7 @@ const sameIdentifier = (a: string, b: string) => a.normalize("NFC") === b.normal
 export function judgeRefute(run: RefuteRun, at: RefuteTarget, items: readonly RefutedPlace[]): RefuteVerdict {
   const { read, exitCode } = run;
   if (exitCode === null || exitCode >= 126) return { verdict: "interrupted", why: exitCode === null ? "the run was stopped by a signal" : `the run exited ${exitCode}, a program that couldn't run` };
-  if (run.truncated) return { verdict: "unattributed", why: "its output was more than the runner keeps, so it can't be read whole" };
+  if (run.truncated) return { verdict: "unattributed", why: "the runner cut its output short, so it can't be read whole" };
   if (read.unread.length) return { verdict: "unattributed", why: `its output holds ${read.unread.length} record(s) that can't be read, each shown as UNREAD` };
   const { crate } = at;
   if (at.shared) return { verdict: "unattributed", why: `the run also builds another target of the package whose crate is ${crate}, and Verus's results name a crate, so this target's can't be told apart` };
@@ -1880,7 +1885,7 @@ export async function refuteRuns(crate: string, entry: CargoPackage, items: read
       // so is an output the runner cut short; either way the run wasn't read whole.
       const unread = (run: RefuteRun) => {
         for (const entry of run.read.unread) problems.push(`UNREAD     ${flags.join(" ")} run of ${name}: ${entry}`);
-        if (run.truncated) problems.push(`INCOMPLETE ${flags.join(" ")} run of ${name}: its output was more than the runner keeps, so it wasn't read whole`);
+        if (run.truncated) problems.push(`INCOMPLETE ${flags.join(" ")} run of ${name}: the runner cut its output short, so it wasn't read whole`);
         if (run.read.unread.length || run.truncated) partialRuns.push(flags.join(" "));
       };
       let ran = await logged();
@@ -2626,12 +2631,27 @@ function compilersItemsOf(items: readonly TrustItem[], implNames: ReadonlyMap<Vi
   });
 }
 
+/** The crate types Cargo links into a package's other targets (its `is_linkable`), so their runs build the library too. */
+const linkedKinds = ["lib", "rlib", "dylib", "proc-macro"];
+
 /**
- * The obligation of one library or binary target the account runs Verus on, its source: `verified`, which only Verus's
- * own JSON documents of the crates of the target's package the run builds (`--output-json`, which the root package's
- * crates alone are given), one for each, each of the entire crate, a success with no error, from a run that exits 0
- * with its log read, are evidence of. A run without them proves nothing, whatever its exit status and whatever a crate
- * of another package prints.
+ * Whether the run of the target `flags` name, in `entry`, shows each crate it builds verified whole. `cargo verus` gives
+ * `--output-json` to every crate of the target's package the run builds, and each writes its own document: the
+ * target's and, for any target but the library, the library's when the target links it (a cdylib or staticlib alone it
+ * doesn't). A document names no crate and the crates may finish in either order, so there must be exactly one for each
+ * crate, each of the entire crate, a success with no error, from a run that exits 0 with its log read: then the
+ * target's is one of them. A run whose standard output the runner cut short holds none.
+ */
+function verifiedWhole(account: TargetAccount, flags: readonly string[], entry: CargoPackage): boolean {
+  const documents = account.documents ?? [];
+  const linked = flags[0] !== "--lib" && (entry.targets ?? []).some(target => target.kind.some(kind => linkedKinds.includes(kind)));
+  return account.exit === 0 && account.items !== undefined && documents.length === (linked ? 2 : 1) && documents.every(each => each.entire && each.success && each.errors === 0 && !each.virError);
+}
+
+/**
+ * The obligation of one library or binary target the account runs Verus on, its source: `verified`, which only a run
+ * that shows each crate it builds verified whole (see verifiedWhole) is evidence of, whatever a crate of another
+ * package prints.
  */
 function targetObligation(ledger: TrustLedger, target: string): string | undefined {
   ledger.source(target);
@@ -2737,15 +2757,10 @@ export async function trustAccount(opened: string, expectFile: string | undefine
       // for a crate it refuses before its solver runs.
       if ((account.errors ?? 0) === 0 && account.exit !== null && account.exit > 0 && account.exit < 126) refusedTargets++;
       if ((account.errors ?? 0) > 0) failedTargets++;
-      // Verus's own account of the target is in the documents its run writes, one for each crate of the package it builds:
-      // the target's, and before a binary's, its package's library's, which the binary depends on. A document names no
-      // crate and the crates may finish in either order, so each must be of the entire crate, a success with no error, and
-      // there must be exactly as many as crates: then the target's is one of them. A run whose standard output can't be
-      // read whole, or holds any other documents, proves nothing.
-      const documents = account.documents ?? [];
-      const crates = flags[0] === "--bin" && (entry.targets ?? []).some(isLibrary) ? 2 : 1;
-      if (documents.some(each => !each.entire)) problems.push(`PARTIAL    ${label}: Verus verified only part of a crate (a --verify-* flag), so its results say nothing of the rest`);
-      if (account.exit === 0 && account.items !== undefined && documents.length === crates && documents.every(each => each.entire && each.success && each.errors === 0 && !each.virError)) ledger.evidence("verified", label, `Verus's run of ${label}`);
+      // Verus's own account of the target is in the documents its run writes (see verifiedWhole); results of part of any
+      // crate say nothing of the rest.
+      if ((account.documents ?? []).some(each => !each.entire)) problems.push(`PARTIAL    ${label}: Verus verified only part of a crate (a --verify-* flag), so its results say nothing of the rest`);
+      if (verifiedWhole(account, flags, entry)) ledger.evidence("verified", label, `Verus's run of ${label}`);
       if (account.exit !== 0 || (account.errors ?? 0) > 0) problems.push(`NOT VERIFIED ${entry.name} ${flags.join(" ")}: cargo verus verify exits ${account.exit ?? "with no code"}${account.errors === undefined ? "" : ` with ${account.errors} verification error(s)`}${account.items === undefined ? "" : ", so its log accounts for code Verus didn't verify"}: ${lastChars(account.output.trim(), 600)}`);
       if (account.items === undefined) complete = false;
       else own.push(...account.items);

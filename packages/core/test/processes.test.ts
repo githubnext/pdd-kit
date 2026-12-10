@@ -143,6 +143,15 @@ test("a command that ends by itself while its process group or job still holds w
     assert.deepEqual([alone.exit_code, quiet], [0, []]);
 });
 
+// A command's output is read only for a short grace once it has exited: what a process it started, holding its stdout
+// open, prints after that is missing, and the result says so.
+test("a command that exits while a process it started holds its stdout open exits 0 with its stdout marked still open; one that closes it doesn't", { skip: process.platform === "win32" ? "process groups are POSIX's" : false }, async () => {
+    const held = await runProcess(["sh", "-c", "(sleep 5) & echo first"], { cwd: process.cwd(), signal: AbortSignal.timeout(30_000) });
+    assert.deepEqual({ exit: held.exit_code, out: held.stdout, open: held.stdout_open }, { exit: 0, out: "first\n", open: true });
+    const closed = await runProcess(["sh", "-c", "echo first"], { cwd: process.cwd(), signal: AbortSignal.timeout(30_000) });
+    assert.deepEqual({ exit: closed.exit_code, out: closed.stdout, open: closed.stdout_open }, { exit: 0, out: "first\n", open: undefined });
+});
+
 test("a command held at its start runs only once its gate opens, with its input after the gate's line; a gate that fails kills it before it runs anything", { skip: shProgram() === undefined ? "there is no sh" : false }, async () => {
     const folder = temporary("pdd-kit-gate-");
     try {

@@ -136,10 +136,11 @@ test("the trust gate a Verus-only project commits imports only Node's own module
 /**
  * A target of a stand-in crate: the log real Verus wrote that its `cargo verus verify` hands over, or none, as when Verus
  * stops before writing one; `quiet` when its run hands over the log and exits 0 but writes no results, `partial`
- * when its results are of part of the crate, as under a `--verify-*` flag, and `lone` when a binary's run writes its
- * library's results alone.
+ * when its results are of part of the crate, as under a `--verify-*` flag, `lone` when a binary's run writes its
+ * library's results alone, and `held` when its run leaves a process holding its standard output open for a while
+ * after it exits. A library's `crateTypes` are its `[lib] crate-type`, `lib` when not given.
  */
-type FakeTarget = { kind: "lib" | "bin"; name: string; log?: string; src?: string; quiet?: boolean; partial?: boolean; lone?: boolean };
+type FakeTarget = { kind: "lib" | "bin"; name: string; log?: string; src?: string; quiet?: boolean; partial?: boolean; lone?: boolean; held?: boolean; crateTypes?: string[] };
 /** A package as `cargo metadata` lists it; `metadata` is its [package.metadata] table, null when it has none. */
 type FakePackage = { name: string; targets: FakeTarget[]; metadata?: unknown };
 
@@ -174,7 +175,7 @@ async function fakeProject(t: TestContext, packages: readonly FakePackage[], ver
         "const args = process.argv.slice(2);",
         `appendFileSync(${JSON.stringify(calls)}, \`cargo \${args.join(' ')}\\n\${process.env.PDD_KIT_CALLER_ONLY ? 'leak cargo\\n' : ''}\`);`,
         `const packages = JSON.parse(readFileSync(${JSON.stringify(join(root, "packages.json"))}, 'utf8'));`,
-        "if (args[0] === 'metadata') console.log(JSON.stringify({ packages: packages.map(p => ({ id: 'path+file:///x#' + p.name + '@0.1.0', name: p.name, ...'metadata' in p ? { metadata: p.metadata } : {}, targets: p.targets.map(t => ({ kind: [t.kind], name: t.name, ...t.src ? { src_path: require('node:path').join(process.cwd(), t.src) } : {} })) })) }));",
+        "if (args[0] === 'metadata') console.log(JSON.stringify({ packages: packages.map(p => ({ id: 'path+file:///x#' + p.name + '@0.1.0', name: p.name, ...'metadata' in p ? { metadata: p.metadata } : {}, targets: p.targets.map(t => ({ kind: t.crateTypes ?? [t.kind], name: t.name, ...t.src ? { src_path: require('node:path').join(process.cwd(), t.src) } : {} })) })) }));",
         "else if (args[0] === 'clean') {}",
         "else if (args[0] === 'config') console.log(args.includes('json') ? '{}' : '');",
         "else if (args.includes('-Zunpretty=expanded')) {",
@@ -199,9 +200,10 @@ async function fakeProject(t: TestContext, packages: readonly FakePackage[], ver
         "  if (!target?.log) { console.error('verification results:: 2357 verified, 0 errors'); console.error(`error: could not compile \\`${name}\\``); process.exit(101); }",
         "  copyFileSync(target.log, require('node:path').join(args[args.indexOf('--log-dir') + 1], 'crate.vir'));",
         // The root package's results: each crate's JSON document on standard output, as `--output-json` writes it, else
-        // Verus's plain line. A binary's run builds the package's library too, which writes its own document.
+        // Verus's plain line. A binary's run builds the package's library too when it links it, which writes its own document.
+        "  if (target.held) require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 3000)'], { stdio: ['ignore', 'inherit', 'ignore'], detached: true }).unref();",
         "  if (target.quiet) {}",
-        "  else if (args.includes('--output-json')) for (const last of !lib && !target.lone && packages.find(p => p.name === name).targets.some(t => t.kind === 'lib') ? [false, true] : [true]) console.log(JSON.stringify({ 'func-details': {}, 'verification-results': { 'encountered-error': false, 'encountered-vir-error': false, ...last && target.partial ? {} : { success: true }, verified: 1, errors: 0, 'is-verifying-entire-crate': !(last && target.partial) } }, null, 2));",
+        "  else if (args.includes('--output-json')) for (const last of !lib && !target.lone && packages.find(p => p.name === name).targets.some(t => t.kind === 'lib' && (t.crateTypes ?? ['lib']).some(k => ['lib', 'rlib', 'dylib', 'proc-macro'].includes(k))) ? [false, true] : [true]) console.log(JSON.stringify({ 'func-details': {}, 'verification-results': { 'encountered-error': false, 'encountered-vir-error': false, ...last && target.partial ? {} : { success: true }, verified: 1, errors: 0, 'is-verifying-entire-crate': !(last && target.partial) } }, null, 2));",
         "  else console.error('verification results:: 1 verified, 0 errors');",
         "} else if (args[0] === 'verus') console.error('verification results:: 1 verified, 0 errors');",
     ].join("\n"));
@@ -615,7 +617,7 @@ test("in place, with no trust list: the tool and the committed script decide ali
     assert.equal(run.code, 1);
 });
 
-test("in place: Verus's own results of the target's crate, of the entire crate, are the evidence that a target was verified, so a run that writes its log and exits 0 but no results, results of part of the crate, or a binary's run with its library's results alone, leaves the target unproved, where the account was justified", async t => {
+test("in place: Verus's own results of the target's crate, of the entire crate, are the evidence that a target was verified, so a run that writes its log and exits 0 but no results, results of part of the crate, output the runner cut short, or a binary's run with the results of the library it links alone, leaves the target unproved, where the account was justified", async t => {
     const { crate, env } = await fakeProject(t, [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir"), quiet: true }] }]);
     // The log's two assumptions, at src/io.rs:7 and src/io.rs:15, each with its TRUSTED comment.
     await writeFile(join(crate, "src", "io.rs"), [
@@ -641,12 +643,17 @@ test("in place: Verus's own results of the target's crate, of the entire crate, 
         const result = await spawnCommand(argv, options);
         return argv.includes("--output-json") ? { ...result, stdout_truncated: true as const } : result;
     }, verusRelease));
-    assert.match(cut.lines.join("\n"), /^INCOMPLETE increment --lib: its standard output was more than the runner keeps/m, cut.lines.join("\n"));
+    assert.match(cut.lines.join("\n"), /^INCOMPLETE increment --lib: the runner cut its standard output short/m, cut.lines.join("\n"));
     assert.match(cut.lines.join("\n"), /^UNPROVED {3}increment --lib {2}verified increment --lib: /m, cut.lines.join("\n"));
     assert.equal(cut.matches, false);
+    // So is output a process the run started still held open when the runner stopped reading it.
+    await writeFile(join(crate, "..", "..", "packages.json"), JSON.stringify([{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir"), held: true }] }]));
+    const held = await tool(env, "trust", ["--crate", crate]);
+    assert.match(held.out, /^INCOMPLETE increment --lib: the runner cut its standard output short/m, held.out);
+    assert.match(held.out, /^UNPROVED {3}increment --lib {2}verified increment --lib: /m, held.out);
     // A binary's run writes its library's results too, so its library's alone are no evidence of the binary,
     // and a binary's results of part of its crate, beside its library's whole ones, are no evidence of it either.
-    const withBinary = (binary: Partial<FakeTarget>) => JSON.stringify([{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }, { kind: "bin", name: "tool", src: "src/lib.rs", log: vir("lemmas-and-io.vir"), ...binary }] }]);
+    const withBinary = (binary: Partial<FakeTarget>, library: Partial<FakeTarget> = {}) => JSON.stringify([{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir"), ...library }, { kind: "bin", name: "tool", src: "src/lib.rs", log: vir("lemmas-and-io.vir"), ...binary }] }]);
     await writeFile(join(crate, "..", "..", "packages.json"), withBinary({ lone: true }));
     const lone = await tool(env, "trust", ["--crate", crate]);
     assert.match(lone.out, /^UNPROVED {3}increment --bin tool {2}verified increment --bin tool: /m, lone.out);
@@ -658,6 +665,10 @@ test("in place: Verus's own results of the target's crate, of the entire crate, 
     await writeFile(join(crate, "..", "..", "packages.json"), withBinary({}));
     const both = await tool(env, "trust", ["--crate", crate]);
     assert.doesNotMatch(both.out, /^UNPROVED|^PARTIAL/m, both.out);
+    // A binary beside a library it doesn't link, a cdylib, builds the binary alone: its one document is its evidence.
+    await writeFile(join(crate, "..", "..", "packages.json"), withBinary({}, { crateTypes: ["cdylib"] }));
+    const unlinked = await tool(env, "trust", ["--crate", crate]);
+    assert.doesNotMatch(unlinked.out, /^UNPROVED|^PARTIAL/m, unlinked.out);
 });
 
 // The tool exits 125 where the gate exits 1 when cargo refused the crate before Verus verified anything: mutate counts
