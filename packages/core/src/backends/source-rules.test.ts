@@ -14,6 +14,32 @@ export function spotLetterTwoChars(): boolean {
   return isLetterOrDigit("ab");
 }
 
+// pdd_spot: an uppercase A is a letter.
+//@ ensures \result === true
+export function spotLetterUpperA(): boolean {
+  return isLetterOrDigit("A");
+}
+
+// pdd_refute: upper_a_refused
+//@ skip
+//@ ensures \result === false
+export function refuteLetterUpperA(): boolean {
+  return isLetterOrDigit("A");
+}
+
+// pdd_spot: a lowercase z is a letter.
+//@ ensures \result === true
+export function spotLetterLowerZ(): boolean {
+  return isLetterOrDigit("z");
+}
+
+// pdd_refute: lower_z_refused
+//@ skip
+//@ ensures \result === false
+export function refuteLetterLowerZ(): boolean {
+  return isLetterOrDigit("z");
+}
+
 // pdd_spot: an uppercase Z is a letter.
 //@ ensures \result === true
 export function spotLetterUpperZ(): boolean {
@@ -415,3 +441,5 @@ test("spotFullCommitLong", () => assert.equal(spotFullCommitLong(), false));
 test("spotPinnedCheckoutLong", () => assert.equal(spotPinnedCheckoutLong(), false));
 test("spotLinkEntryTab", () => assert.equal(spotLinkEntryTab(), false));
 test("spotLinkEntrySevenDigits", () => assert.equal(spotLinkEntrySevenDigits(), false));
+test("spotLetterUpperA", () => assert.equal(spotLetterUpperA(), true));
+test("spotLetterLowerZ", () => assert.equal(spotLetterLowerZ(), true));

@@ -39,6 +39,12 @@ def spotLetterAfterNine  : Bool :=
 def spotLetterTwoChars  : Bool :=
   isLetterOrDigit "ab"
 
+def spotLetterUpperA  : Bool :=
+  isLetterOrDigit "A"
+
+def spotLetterLowerZ  : Bool :=
+  isLetterOrDigit "z"
+
 def spotLetterUpperZ  : Bool :=
   isLetterOrDigit "Z"
 

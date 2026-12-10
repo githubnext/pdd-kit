@@ -16,6 +16,16 @@ method spotLetterTwoChars  returns (res : Bool)
   do
     return Pure.spotLetterTwoChars
 
+method spotLetterUpperA  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotLetterUpperA
+
+method spotLetterLowerZ  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotLetterLowerZ
+
 method spotLetterUpperZ  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do

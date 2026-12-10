@@ -12,6 +12,16 @@ prove_correct spotLetterTwoChars by
   unfold Pure.spotLetterTwoChars
   exact Bool.eq_false_iff.mpr fun h => absurd ((isLetterOrDigit_spec _).mp h) (by decide)
 
+prove_correct spotLetterUpperA by
+  velvet_vcgen [spotLetterUpperA]
+  unfold Pure.spotLetterUpperA
+  exact (isLetterOrDigit_spec _).mpr (by decide)
+
+prove_correct spotLetterLowerZ by
+  velvet_vcgen [spotLetterLowerZ]
+  unfold Pure.spotLetterLowerZ
+  exact (isLetterOrDigit_spec _).mpr (by decide)
+
 prove_correct spotLetterUpperZ by
   velvet_vcgen [spotLetterUpperZ]
   unfold Pure.spotLetterUpperZ
