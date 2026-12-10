@@ -1507,7 +1507,8 @@ test("a unit's Lean files are named as lsc names them, after the first //@ lean-
         ];
         await mkdir(join(dir, "src"));
         for (const [name, text] of cases) await writeFile(join(dir, "src", name), text);
-        const shell = (call: string) => execFileSync("sh", ["-c", [...leanBaseFunctions, call].join("\n")], { cwd: dir, encoding: "utf8" }).trim();
+        // Only the line break the function prints goes: JavaScript's trim would take a leading U+FEFF too.
+        const shell = (call: string) => execFileSync("sh", ["-c", [...leanBaseFunctions, call].join("\n")], { cwd: dir, encoding: "utf8" }).replace(/\n$/, "");
         for (const [name, text, expected] of cases) {
             const base = leanBase(join(dir, "src", name), text);
             assert.deepEqual(base, { dir: join(dir, "src"), name: expected }, name);
