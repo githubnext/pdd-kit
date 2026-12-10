@@ -931,7 +931,7 @@ test("setup pins LemmaScript and installs lsc, Lean and the two checkouts; the r
 
     assert.match(ls.ci.steps[0]!.run.argv[2]!, /git diff --exit-code -- '\*\.types\.lean' '\*\.def\.lean'/);
     assert.match(ls.ci.steps[1]!.run.argv[2]!, /grep -Eq "declaration uses \.\?sorry"/);
-    assert.match(ls.ci.steps[1]!.run.argv[2]!, /for pkg in \$\(for g in \$\(git ls-files '\*\.def\.lean'\); do lake_package "\$\(lean_unit "\$g"\)"; done \| sort -u\); do[\s\S]*\( cd "\$pkg"\nnamed=[^\n]*\n[^\n]*lean-toolchain names[^\n]*\nout="\$\("\$LAKE" build \$mods 2>&1\)"/, "CI builds every committed unit's modules, wherever its TypeScript lives, in its package's Lake package");
+    assert.match(ls.ci.steps[1]!.run.argv[2]!, /for pkg in \$\(for g in \$\(git ls-files '\*\.def\.lean'\); do f="\$\(lean_unit "\$g"\)"; \[ -z "\$f" \] \|\| lake_package "\$f"; done \| sort -u\); do[\s\S]*\( cd "\$pkg"\nnamed=[^\n]*\n[^\n]*lean-toolchain names[^\n]*\nout="\$\("\$LAKE" build \$mods 2>&1\)"/, "CI builds every committed unit's modules, wherever its TypeScript lives, in its package's Lake package");
     assert.ok(ls.ci.steps.every(step => !step.run.argv.join(" ").includes("pdd-kit ")), "CI needs no pdd-kit command");
     assert.deepEqual(ls.translators[0]!.run(unit(), "out").argv, ["lsc", "gen", "--backend=lean", "src/clamp.ts"]);
 });
@@ -1499,6 +1499,9 @@ test("a unit's Lean files are named as lsc names them, after the first //@ lean-
             ["dots.ts", "//@ lean-module ..\n", ".."],
             ["module.mts", "export function f(): number { return 1; }\n", "module.mts"],
             ["bare.ts", "//@ lean-module\n// lean-module other\n", "bare"],
+            ["other.cts", "//@ lean-module ctsnamed\n", "ctsnamed"],
+            ["dupa.ts", "//@ lean-module dup\n", "dup"],
+            ["dupb.ts", "//@ lean-module dup\n", "dup"],
         ];
         await mkdir(join(dir, "src"));
         for (const [name, text] of cases) await writeFile(join(dir, "src", name), text);
@@ -1512,8 +1515,11 @@ test("a unit's Lean files are named as lsc names them, after the first //@ lean-
         }
         assert.equal(shell("lean_unit src/plain.def.lean"), "src/plain.ts");
         assert.equal(shell("lean_unit src/renamed.def.lean"), "src/named.ts", "the file whose //@ lean-module names the .def.lean");
-        assert.equal(shell("lean_unit src/named.def.lean"), "src/named.ts", "no file is named for it: the name it would have without one");
         assert.equal(shell("lean_unit src/...def.lean"), "src/dots.ts");
+        assert.equal(shell("lean_unit src/module.mts.def.lean"), "src/module.mts", "an .mts file, named with its extension, as lsc names it");
+        assert.equal(shell("lean_unit src/ctsnamed.def.lean"), "src/other.cts", "a renamed .cts file");
+        assert.equal(shell("lean_unit src/named.def.lean"), "", "no file is named named, though named.ts has that stem: its //@ lean-module names it renamed");
+        assert.throws(() => execFileSync("sh", ["-c", [...leanBaseFunctions, "set -e", 'f="$(lean_unit src/dup.def.lean)"', "echo reached"].join("\n")], { cwd: dir, encoding: "utf8", stdio: "pipe" }), (error: { status: number; stdout: string; stderr: string }) => error.status === 1 && error.stdout === "" && /^src\/dup\.def\.lean is named for both src\/dupa\.ts and src\/dupb\.ts: give one of them a \/\/@ lean-module of its own$/m.test(error.stderr), "two files named for one .def.lean stop the step");
     } finally {
         await rm(dir, { recursive: true, force: true });
     }

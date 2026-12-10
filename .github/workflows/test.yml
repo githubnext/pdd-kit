@@ -773,12 +773,15 @@ jobs:
           }
           lean_unit() {
             lean_want="$(basename "$1" .def.lean)"
-            for lean_ts in "${1%.def.lean}.ts" "$(dirname "$1")"/*.ts; do
+            lean_found=
+            for lean_ts in "$(dirname "$1")"/*.ts "$(dirname "$1")"/*.mts "$(dirname "$1")"/*.cts; do
               [ -f "$lean_ts" ] || continue
               lean_b="$(lean_base "$lean_ts")"
-              [ "${lean_b##*/}" != "$lean_want" ] || { printf '\''%s\n'\'' "$lean_ts"; return 0; }
+              [ "${lean_b##*/}" = "$lean_want" ] || continue
+              [ -z "$lean_found" ] || { printf '\''%s\n'\'' "$1 is named for both $lean_found and $lean_ts: give one of them a //@ lean-module of its own" >&2; return 1; }
+              lean_found="$lean_ts"
             done
-            printf '\''%s\n'\'' "${1%.def.lean}.ts"
+            [ -z "$lean_found" ] || printf '\''%s\n'\'' "$lean_found"
           }
           git ls-files '\''*.def.lean'\'' | while read -r generated; do source="$(lean_unit "$generated")"; [ ! -f "$source" ] || lsc gen --backend=lean "$source"; done
           git diff --exit-code -- '\''*.types.lean'\'' '\''*.def.lean'\'''
@@ -838,19 +841,23 @@ jobs:
           }
           lean_unit() {
             lean_want="$(basename "$1" .def.lean)"
-            for lean_ts in "${1%.def.lean}.ts" "$(dirname "$1")"/*.ts; do
+            lean_found=
+            for lean_ts in "$(dirname "$1")"/*.ts "$(dirname "$1")"/*.mts "$(dirname "$1")"/*.cts; do
               [ -f "$lean_ts" ] || continue
               lean_b="$(lean_base "$lean_ts")"
-              [ "${lean_b##*/}" != "$lean_want" ] || { printf '\''%s\n'\'' "$lean_ts"; return 0; }
+              [ "${lean_b##*/}" = "$lean_want" ] || continue
+              [ -z "$lean_found" ] || { printf '\''%s\n'\'' "$1 is named for both $lean_found and $lean_ts: give one of them a //@ lean-module of its own" >&2; return 1; }
+              lean_found="$lean_ts"
             done
-            printf '\''%s\n'\'' "${1%.def.lean}.ts"
+            [ -z "$lean_found" ] || printf '\''%s\n'\'' "$lean_found"
           }
           top="$(pwd)"
           status=0
-          for pkg in $(for g in $(git ls-files '\''*.def.lean'\''); do lake_package "$(lean_unit "$g")"; done | sort -u); do
+          for pkg in $(for g in $(git ls-files '\''*.def.lean'\''); do f="$(lean_unit "$g")"; [ -z "$f" ] || lake_package "$f"; done | sort -u); do
             mods=""
             for g in $(git ls-files '\''*.def.lean'\''); do
               f="$(lean_unit "$g")"
+              [ -n "$f" ] || continue
               [ "$(lake_package "$f")" = "$pkg" ] || continue
               b="$(lean_base "$f")"
               for part in types def spec proof; do [ ! -e "$b.$part.lean" ] || mods="$mods +«$(basename "$b").${part}»"; done
@@ -923,12 +930,15 @@ jobs:
           }
           lean_unit() {
             lean_want="$(basename "$1" .def.lean)"
-            for lean_ts in "${1%.def.lean}.ts" "$(dirname "$1")"/*.ts; do
+            lean_found=
+            for lean_ts in "$(dirname "$1")"/*.ts "$(dirname "$1")"/*.mts "$(dirname "$1")"/*.cts; do
               [ -f "$lean_ts" ] || continue
               lean_b="$(lean_base "$lean_ts")"
-              [ "${lean_b##*/}" != "$lean_want" ] || { printf '\''%s\n'\'' "$lean_ts"; return 0; }
+              [ "${lean_b##*/}" = "$lean_want" ] || continue
+              [ -z "$lean_found" ] || { printf '\''%s\n'\'' "$1 is named for both $lean_found and $lean_ts: give one of them a //@ lean-module of its own" >&2; return 1; }
+              lean_found="$lean_ts"
             done
-            printf '\''%s\n'\'' "${1%.def.lean}.ts"
+            [ -z "$lean_found" ] || printf '\''%s\n'\'' "$lean_found"
           }
           set --
           for g in $(git ls-files '\''*.def.lean'\''); do f="$(lean_unit "$g")"; [ ! -f "$f" ] || set -- "$@" "$f"; done
