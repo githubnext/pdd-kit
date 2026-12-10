@@ -68,9 +68,9 @@ def spaceFreeFrom (word : String) (i : Nat) : Bool :=
       spaceFreeFrom word (i + 1)
 termination_by word.length - i
 
-def nameRule (line : String) (prefix : String) : String :=
-  let rest := JSString.slice line prefix.length line.length
-  if JSString.slice line 0 prefix.length = prefix ∧ rest.length > 0 ∧ spaceFreeFrom rest 0 then
+def nameRule (line : String) (head : String) : String :=
+  let rest := JSString.slice line head.length line.length
+  if JSString.slice line 0 head.length = head ∧ rest.length > 0 ∧ spaceFreeFrom rest 0 then
     rest
   else
     ""

@@ -88,6 +88,8 @@ export function splitOutput(output: string): string[] {
 
 /** Whether `c` is one character JavaScript's `\s` reads as a space. */
 export function isJsSpace(c: string): boolean {
+  // Note: the rule itself, so a loop that calls this function reads its answer as the rule.
+  //@ ensures \result === isJsSpace(c)
   return c === "\t" || c === "\n" || c === "\v" || c === "\f" || c === "\r" || c === " " || c === "\u00a0" || c === "\u1680" ||
     c.length === 1 && c >= "\u2000" && c <= "\u200a" || c === "\u2028" || c === "\u2029" || c === "\u202f" || c === "\u205f" ||
     c === "\u3000" || c === "\ufeff";
@@ -106,12 +108,12 @@ export function spaceFreeFrom(word: string, i: number): boolean {
 /** Whether `word` is one character or more and none of them a space as `\s` reads one: what `\S+` matches whole. */
 export function isWord(word: string): boolean {
   //@ type i nat
-  //@ ensures \result === (word.length > 0 && spaceFreeFrom(word, 0))
+  //@ ensures \result <==> (word.length > 0 && spaceFreeFrom(word, 0))
   let none = true;
   let i = 0;
   while (i < word.length) {
     //@ invariant i <= word.length
-    //@ invariant (none && spaceFreeFrom(word, i)) === spaceFreeFrom(word, 0)
+    //@ invariant (none && spaceFreeFrom(word, i)) <==> spaceFreeFrom(word, 0)
     //@ decreases word.length - i
     if (isJsSpace(word.slice(i, i + 1))) none = false;
     i = i + 1;
@@ -119,19 +121,19 @@ export function isWord(word: string): boolean {
   return word.length > 0 && none;
 }
 
-/** A rule: the name `line` gives after `prefix`, when it is `prefix` and then a word; "" when it isn't. */
+/** A rule: the name `line` gives after `head`, when it is `head` and then a word; "" when it isn't. */
 //@ pure
-export function nameRule(line: string, prefix: string): string {
-  const rest = line.slice(prefix.length, line.length);
-  if (line.slice(0, prefix.length) === prefix && rest.length > 0 && spaceFreeFrom(rest, 0)) return rest;
+export function nameRule(line: string, head: string): string {
+  const rest = line.slice(head.length, line.length);
+  if (line.slice(0, head.length) === head && rest.length > 0 && spaceFreeFrom(rest, 0)) return rest;
   return "";
 }
 
-/** The name `line` gives after `prefix`, when it is `prefix` and then a word; "" when it isn't. */
-export function nameAfter(line: string, prefix: string): string {
-  //@ ensures \result === nameRule(line, prefix)
-  const rest = line.slice(prefix.length, line.length);
-  if (line.slice(0, prefix.length) === prefix && isWord(rest)) return rest;
+/** The name `line` gives after `head`, when it is `head` and then a word; "" when it isn't. */
+export function nameAfter(line: string, head: string): string {
+  //@ ensures \result === nameRule(line, head)
+  const rest = line.slice(head.length, line.length);
+  if (line.slice(0, head.length) === head && isWord(rest)) return rest;
   return "";
 }
 
@@ -179,6 +181,8 @@ export function isManyErrorsLine(line: string): boolean {
  * digits are at most 15.
  */
 export function errorCount(line: string): number {
+  // Note: the rule itself, so a function that calls this one reads its answer as the rule.
+  //@ ensures \result === errorCount(line)
   if (line === "1 error was reported (see above)") return 1;
   if (line === "All verification conditions discharged successfully") return 0;
   if (isManyErrorsLine(line)) return valueFrom(line.slice(0, line.indexOf(" ")), 0, 0);

@@ -61,6 +61,7 @@ method splitOutput (output : String) returns (res : Array String)
     return lines
 
 method isJsSpace (c : String) returns (res : Bool)
+  ensures ensures_1: (res = Pure.isJsSpace c : Prop)
   do
     return Pure.isJsSpace c
 
@@ -69,13 +70,13 @@ method spaceFreeFrom (word : String) (i : Nat) returns (res : Bool)
     return Pure.spaceFreeFrom word i
 
 method isWord (word : String) returns (res : Bool)
-  ensures ensures_1: (res = (word.length > 0 ∧ Pure.spaceFreeFrom word 0) : Prop)
+  ensures ensures_1: (res ↔ word.length > 0 ∧ Pure.spaceFreeFrom word 0 : Prop)
   do
     let mut none : Bool := true
     let mut i : Nat := 0
     while i < word.length
       invariant invariant_1: (i ≤ word.length : Prop)
-      invariant invariant_2: ((none ∧ Pure.spaceFreeFrom word i) = Pure.spaceFreeFrom word 0 : Prop)
+      invariant invariant_2: (none ∧ Pure.spaceFreeFrom word i ↔ Pure.spaceFreeFrom word 0 : Prop)
       decreasing word.length - i
     do
       let _t2 ← isJsSpace (JSString.slice word i (i + 1))
@@ -84,15 +85,15 @@ method isWord (word : String) returns (res : Bool)
       i := i + 1
     return word.length > 0 && none
 
-method nameRule (line : String) (prefix : String) returns (res : String)
+method nameRule (line : String) (head : String) returns (res : String)
   do
-    return Pure.nameRule line prefix
+    return Pure.nameRule line head
 
-method nameAfter (line : String) (prefix : String) returns (res : String)
-  ensures ensures_1: (res = Pure.nameRule line prefix : Prop)
+method nameAfter (line : String) (head : String) returns (res : String)
+  ensures ensures_1: (res = Pure.nameRule line head : Prop)
   do
-    let rest := JSString.slice line prefix.length line.length
-    let mut _branch0 : Bool := JSString.slice line 0 prefix.length = prefix
+    let rest := JSString.slice line head.length line.length
+    let mut _branch0 : Bool := JSString.slice line 0 head.length = head
     if _branch0 then
       let _t3 ← isWord rest
       _branch0 := _t3
@@ -121,6 +122,7 @@ method isManyErrorsLine (line : String) returns (res : Bool)
     return Pure.isManyErrorsLine line
 
 method errorCount (line : String) returns (res : Int)
+  ensures ensures_1: (res = Pure.errorCount line : Prop)
   do
     return Pure.errorCount line
 
