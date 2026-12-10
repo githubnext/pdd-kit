@@ -9076,14 +9076,14 @@ const palcsInstall = {
             'FSTAR_OPAM_DEPS=1 OPAMCONFIRMLEVEL=unsafe-yes GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 ADMIT=1 make -C "$d" -W tools/install-fstar.sh tools',
             `fstar_built || { echo "pal-csharp's F* in $d/tools/fstar isn't the pinned build after make tools, so nothing more was installed" >&2; exit 1; }`,
             // palcs builds with the pinned SDK alone: its global.json in the checkout, read from there, by the pinned folder's
-            // dotnet when it has that SDK. pal-csharp doesn't track global.json, so a checkout can hold a link of that name:
-            // the file is written new beside it, then renamed with the system's perl, whose rename is rename(2)'s. That
-            // replaces a link of that name, never what it names, and fails on a folder there.
+            // dotnet when it has that SDK. pal-csharp doesn't track global.json, so a checkout can hold a link of that name.
+            // The system's perl enters the checkout once, so each name below is found in that folder, makes a new file there
+            // (O_EXCL, so never one that is there, a link included), writes it through the handle it made it with, and renames
+            // it to global.json with rename(2), which replaces a link of that name, never what it names, and fails on a folder
+            // there.
             systemProgramLine,
             `perl="$(system_program perl)" || { echo "there is no perl in the system's folders, which writes palcs's global.json by its exact name, so palcs was not built" >&2; exit 1; }`,
-            'json="$(system_run mktemp "$d/.global.json.XXXXXX")"',
-            `printf '%s\\n' '${sdkGlobalJson.trim()}' > "$json"`,
-            `system_run env -i "$perl" -f -e 'rename $ARGV[0], $ARGV[1] or die "$ARGV[1]: $!, so palcs was not built\\n"' "$json" "$d/global.json" || { system_run rm -f "$json"; exit 1; }`,
+            `system_run env -i "$perl" -f -e 'use Fcntl; my ($dir, $text) = @ARGV; chdir $dir or die "$dir: $!, so palcs was not built\\n"; my ($fh, $name); for (1 .. 100) { $name = ".global.json.$$." . int(rand(1e9)); last if sysopen($fh, $name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0644); die "$dir/$name: $!, so palcs was not built\\n" unless $!{EEXIST}; undef $fh; } die "$dir: no new file could be made there, so palcs was not built\\n" unless $fh; unless ((print {$fh} $text, "\\n") && close $fh) { my $e = $!; unlink $name; die "$dir/$name: $e, so palcs was not built\\n"; } rename $name, "global.json" or do { my $e = $!; unlink $name; die "$dir/global.json: $e, so palcs was not built\\n" };' "$d" '${sdkGlobalJson.trim()}' || exit 1`,
             ...pinnedDotnetLines,
             // `command` runs the dotnet program itself, never a shell function of that name. No MSBuild node or compiler
             // server outlives the build (MSBuild reads UseSharedCompilation from the environment, as a property): the
