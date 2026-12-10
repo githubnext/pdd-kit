@@ -4766,6 +4766,8 @@ async function refuteRuns(crate, entry, items, run, workspace, targetDir) {
             continue;
         }
         const reported = [];
+        /** The runs whose output held records that can't be read: with one, no outcome of the test's runs is taken as whole. */
+        const unreadRuns = [];
         let found;
         for (const { target, crate: crateName, flags, shared } of targets) {
             const dir = targetDir === undefined ? [] : ["--target-dir", targetDir];
@@ -4789,8 +4791,12 @@ async function refuteRuns(crate, entry, items, run, workspace, targetDir) {
                 }
             };
             // Each record a run's output holds that the reader can't read is a line of its own, never dropped or folded.
-            const unread = (run) => { for (const entry of run.read.unread)
-                problems.push(`UNREAD     ${flags.join(" ")} run of ${name}: ${entry}`); };
+            const unread = (run) => {
+                for (const entry of run.read.unread)
+                    problems.push(`UNREAD     ${flags.join(" ")} run of ${name}: ${entry}`);
+                if (run.read.unread.length)
+                    unreadRuns.push(flags.join(" "));
+            };
             let ran = await logged();
             unread(ran);
             // The pinned Verus's VIR printer stops on a name it can't print (a non-ASCII identifier) before it verifies
@@ -4810,7 +4816,13 @@ async function refuteRuns(crate, entry, items, run, workspace, targetDir) {
             if (found === undefined || verdictOrder.indexOf(verdict.verdict) > verdictOrder.indexOf(found))
                 found = verdict.verdict;
         }
-        if (found === "rejected")
+        // A rejection in one target doesn't make up for a run whose output couldn't be read whole: the test isn't refuted,
+        // as its UNREAD lines already fail the account.
+        if (found === "rejected" && unreadRuns.length) {
+            problems.push(`NOT REFUTED ${name}: Verus rejects it inside the test, but the output of its ${unreadRuns.join(", ")} run held records that can't be read (each an UNREAD line above), so its runs weren't read whole`);
+            found = "unattributed";
+        }
+        else if (found === "rejected")
             lines.push(`refuted    ${name}  (Verus rejects it, as it must)`);
         else
             problems.push(`NOT REFUTED ${name}: with --cfg pdd_refute="${name}" Verus rejects it inside the test in no test target (${reported.join("; ") || "the package has none"}), so the contract allows the answer this test was written to rule out, or its failure can't be told to be the test's`);

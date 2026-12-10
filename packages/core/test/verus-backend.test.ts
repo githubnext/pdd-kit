@@ -225,6 +225,13 @@ test("Verus's check step runs each refuted test alone in each test target, and c
         await answer("verifies", inside(9), 1);
         await answer("verifies", verusRunOutput({ crate: "spots", package: "counter", target: { name: "spots", kind: ["test"] }, errors: [{ file: "src/lib.rs", line: 4 }] }), 1, ".test");
         assert.equal((await check()).exitCode, 0);
+        // A run whose output couldn't be read whole leaves the test unrefuted, even when another target rejects it, as the
+        // account's UNREAD lines fail it: the step exits 125, never 0.
+        await answer("verifies", `${inside(9)}error: aborting\n`, 1);
+        const partly = await check();
+        assert.equal(partly.exitCode, 125, partly.output);
+        assert.match(partly.output, /^NOT REFUTED verifies: Verus rejects it inside the test, but the output of its --lib --profile test run held records that can't be read/m);
+        await answer("verifies", inside(9), 1);
         // A refuted test only the integration test target compiles, its function named in Unicode: the library's clean
         // run doesn't declare it, so it says nothing of it, and the test target's run decides.
         await mkdir(join(dir, "tests"));
@@ -258,6 +265,12 @@ test("Verus's check step runs each refuted test alone in each test target, and c
         const rerun = await check();
         assert.equal(rerun.exitCode, 0, rerun.output);
         assert.deepEqual(rerun.calls.filter(line => line.startsWith("--test spots pdd_refute=\"in_spots\"")), ["--test spots pdd_refute=\"in_spots\"", "--test spots pdd_refute=\"in_spots\" --output-json"], "with the log, then once more without it");
+        // A logged attempt whose output couldn't be read whole, then a rerun Verus rejects the test in: still not refuted.
+        await answer("in_spots", spots({ errors: [{ file: "tests/spots.rs", line: 4, column: 5, endColumn: 18 }] }), 1, ".test", { panics: `${stopped.panics}not a record\n` });
+        const recovered = await check();
+        assert.equal(recovered.exitCode, 125, recovered.output);
+        assert.match(recovered.output, /^UNREAD {5}--test spots run of in_spots: "not a record"$/m);
+        assert.match(recovered.output, /^NOT REFUTED in_spots: Verus rejects it inside the test, but the output of its --test spots run held records that can't be read/m);
         await elsewhere(spots({ functions: ["spots::vérifier"] }), stopped, /--test spots: the pinned Verus stops with no results when asked for a VIR log of this run \(its log can't print some names, such as a non-ASCII identifier\)/);
         await rm(join(dir, "tests"), { recursive: true });
         // A name on two refuted tests enables both at once, so Verus's error can't be told to be either's: refused, and
