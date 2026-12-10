@@ -31,7 +31,13 @@ const inCheckout = (folder: string): boolean => {
 // the checkout's: the folder goes in the system's own temporary folder then, so no test's outcome hangs on where its
 // runner keeps its own.
 const system = windows ? join(process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"), "Temp") : "/tmp";
-const parent = inCheckout(runner) && !inCheckout(system) ? system : runner;
+// With both in a checkout, no folder here keeps a test's outcome its own: the process stops, naming both.
+const outsideCheckouts = (): string => {
+  if (!inCheckout(runner)) return runner;
+  if (!inCheckout(system)) return system;
+  throw new Error(`The tests need a temporary folder outside any git checkout, and the runner's (${runner}) and the system's (${system}) are both inside one: point ${windows ? "TEMP" : "TMPDIR"} at a folder outside it.`);
+};
+const parent = outsideCheckouts();
 const own = mkdtempSync(join(parent, "pdd-kit-tmp-"));
 const linked = join(own, "link");
 mkdirSync(join(own, "real"));

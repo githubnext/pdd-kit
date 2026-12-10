@@ -47,6 +47,19 @@ test("a test file's process makes its temporary folder outside any git checkout,
   }
 });
 
+// On Windows the system's own temporary folder is LOCALAPPDATA's: with it inside a checkout too, no folder keeps a test's
+// outcome its own, so the process stops and names both, never falling back to the runner's.
+test("with the runner's and the system's temporary folders both inside a checkout, a test file's process stops and names them", { skip: !windows && "the system's temporary folder is /tmp, which a test can't place in a checkout" }, () => {
+  const checkout = temporary("pdd-kit-checkout-");
+  mkdirSync(join(checkout, ".git"));
+  for (const folder of ["scratch", join("local", "Temp")]) mkdirSync(join(checkout, folder), { recursive: true });
+  const runner = join(checkout, "scratch");
+  const env = { ...process.env, TEMP: runner, TMP: runner, LOCALAPPDATA: join(checkout, "local") };
+  const run = spawnSync(process.execPath, ["--import", hermetic, "-e", "console.log('ran')"], { env, encoding: "utf8" });
+  assert.notEqual(run.status, 0, run.stdout);
+  assert.match(run.stderr, /The tests need a temporary folder outside any git checkout, and the runner's \(.*scratch\) and the system's \(.*Temp\) are both inside one: point TEMP at a folder outside it\./);
+});
+
 test("temporary() makes a new, empty folder for each call in the same place, whatever its prefix, and refuses a prefix that is a path", () => {
   const made = [temporary(), temporary("named-"), temporary(".."), temporary("."), temporary("")];
   for (const folder of made) assert.deepEqual(readdirSync(folder), []);
