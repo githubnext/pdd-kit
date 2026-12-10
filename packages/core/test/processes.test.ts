@@ -101,13 +101,15 @@ test("on Windows, a timeout ends a process the command started detached, since t
     running = [];
 });
 
-// What a command that ends by itself started runs on, on every system: only a timeout or an abort ends it.
+// What a command that ends by itself started runs on, on every system: only a timeout or an abort ends it. The command
+// starts it detached, since a Node on Windows puts the processes it starts otherwise in a job of its own, which ends
+// them with it.
 test("a command that ends by itself leaves what it started running, as a process group does on POSIX", async t => {
     const dir = temporary("pdd-kit-ended-by-itself-");
     const pidFile = join(dir, "started.pid");
     let running: number[] = [];
     t.after(() => { for (const pid of running) if (isValidPositivePid(pid)) try { process.kill(pid); } catch {} });
-    const ended = await runProcess([process.execPath, "-e", startsANode(pidFile, "{ stdio: 'ignore' }", "process.exit(0);")], { cwd: dir, timeoutMs: 30_000, signal: t.signal });
+    const ended = await runProcess([process.execPath, "-e", startsANode(pidFile, "{ detached: true, stdio: 'ignore' }", "process.exit(0);")], { cwd: dir, timeoutMs: 30_000, signal: t.signal });
     assert.equal(ended.exit_code, 0, ended.stderr);
     const started = Number(await readFile(pidFile, "utf8"));
     assert.ok(isValidPositivePid(started), `the started Node wrote its pid: ${started}`);

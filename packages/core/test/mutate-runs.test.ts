@@ -394,6 +394,22 @@ test("mutate takes a file and an --input in a folder whose name starts with `..`
     } finally { await rm(outside, { force: true }); }
 });
 
+// A check that left processes running, in this run or an earlier one in --work, may have left them holding a worker's
+// folders: that worker goes on in new ones, which retired.json in --work names for every later run.
+test("a worker whose folders an earlier run in --work left to processes still running goes on in new ones, and a retired.json mutate can't read stops it", async () => {
+    const { root, scratch } = await project("");
+    const log = join(scratch, "folders.log");
+    await writeFile(join(root, "check.mjs"), `import { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(log)}, process.cwd() + "\\n");\n`);
+    const work = join(scratch, "work");
+    await mkdir(work);
+    await writeFile(join(work, "retired.json"), "{\"1\": 2}\n");
+    await run(root, scratch, "work", ["--jobs", "1", "--max", "2"]);
+    const folders = (await readFile(log, "utf8")).trim().split("\n");
+    assert.ok(folders.length > 0 && folders.every(folder => basename(folder) === "tree-1-2"), folders.join("\n"));
+    await writeFile(join(work, "retired.json"), "[1, 2]\n");
+    await assert.rejects(run(root, scratch, "work", ["--jobs", "1", "--max", "2"]), /retired\.json doesn't list which workers' folders an earlier run left processes running in/);
+});
+
 test("a mutated script keeps its mode, so a check that runs it directly can still run it", posix, async () => {
     const { root, scratch } = await project("");
     await writeFile(join(root, "prog.mjs"), `#!${process.execPath}\nconst x = 2;\nif (x < 0) process.exit(3);\nprocess.exit(x + 1 === 3 ? 0 : 1);\n`, { mode: 0o755 });

@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { constants, existsSync } from "node:fs";
+import { constants, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { cp, lstat, mkdir, open, readdir, readFile, readlink, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { availableParallelism, cpus, homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -190,7 +190,36 @@ async function freshTree(snapshot: string, tree: string): Promise<void> {
 const outsideCopy = (cwd: string) => `the backend's own check runs in ${cwd}, which isn't a folder inside the project's copy, so it would check files mutate never changed: pass --check with a command of your own.`;
 
 /** What mutate makes in --work, each removed and made again: the project must never be among them. */
-const madeInWork = /^(snapshot|tree-\d+|tmp-\d+|cargo-\d+(-[0-9a-f]{12})?|git|git-\d+|bin|cache)$/;
+const madeInWork = /^(snapshot|tree-\d+(-\d+)?|tmp-\d+(-\d+)?|cargo-\d+(-\d+)?(-[0-9a-f]{12})?|git|git-\d+(-\d+)?|bin|cache|retired\.json)$/;
+
+/** The file in --work naming each worker whose folders a check left processes running in, and how many times. */
+const retiredFile = "retired.json";
+
+/**
+ * The workers `retiredFile` in `scratch` names, each with how many times its folders were left to processes a check
+ * left running, in this run or an earlier one in --work; none when there is no such file. A file that isn't such a list
+ * stops mutate, since it can't tell which folders may still be in use.
+ */
+function retiredWorkers(scratch: string): Map<number, number> {
+    let text: string;
+    try {
+        text = readFileSync(join(scratch, retiredFile), "utf8");
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return new Map();
+        throw error;
+    }
+    let read: unknown;
+    try {
+        read = JSON.parse(text);
+    } catch {
+        read = undefined;
+    }
+    const entries = typeof read === "object" && read !== null && !Array.isArray(read) ? Object.entries(read) : undefined;
+    if (entries === undefined || !entries.every(([worker, times]) => /^[1-9]\d{0,5}$/.test(worker) && Number.isSafeInteger(times) && (times as number) > 0)) {
+        throw new Error(`${join(scratch, retiredFile)} doesn't list which workers' folders an earlier run left processes running in, so mutate can't tell which may still be in use: once nothing of that run runs, remove it, or choose another --work.`);
+    }
+    return new Map(entries.map(([worker, times]) => [Number(worker), times as number]));
+}
 
 /** Whether `path` is `directory` or inside it; a name that merely starts with two dots, such as `..dep.js`, is inside. */
 const inside = (directory: string, path: string) => {
@@ -807,10 +836,16 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         const within = optionValue(args, "--cwd") ?? ".";
         const started = new Date().toISOString();
         // A worker whose check left processes running, which may still hold or write its tree, temporary folder, git folder
-        // and Cargo build folder, goes on in new ones, never in what they hold.
-        const retired = new Map<number, number>();
+        // and Cargo build folder, goes on in new ones, never in what they hold: in this run, and in a later one in --work,
+        // which reads retired.json, written through a file of its own renamed into place.
+        const retired = retiredWorkers(scratch);
         const folderOf = (kind: string, worker: number) => join(scratch, `${kind}-${worker}${retired.has(worker) ? `-${retired.get(worker)}` : ""}`);
-        const retire = (worker: number) => { retired.set(worker, (retired.get(worker) ?? 0) + 1); };
+        const retire = (worker: number) => {
+            retired.set(worker, (retired.get(worker) ?? 0) + 1);
+            const temporary = join(scratch, `${retiredFile}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`);
+            writeFileSync(temporary, `${JSON.stringify(Object.fromEntries(retired))}\n`, { flag: "wx" });
+            renameSync(temporary, join(scratch, retiredFile));
+        };
         const treeOf = (worker: number) => folderOf("tree", worker);
         /**
          * The environment worker `worker`'s check `command` runs in: a TMPDIR emptied for each check, and a CARGO_TARGET_DIR
