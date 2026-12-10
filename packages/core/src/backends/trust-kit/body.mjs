@@ -1247,7 +1247,8 @@ const module_backends_lemmascript_trust = (() => {
  *   but Lean's three standard ones and the `<f>_spec` lsc writes for an extern;
  * - an extern lsc assumes (an `opaque <f>` and its `axiom <f>_spec` in `.types.lean`) that isn't an `//@ extern` site
  *   carrying a TRUSTED comment, unless it is a function imported from a file of the repository the gate also checks,
- *   which proves it there; and any TRUSTED comment that sits on no `//@ extern`;
+ *   which proves it there (a function it defines: an extern there is an assumption, not a proof); and any TRUSTED
+ *   comment that sits on no `//@ extern`;
  * - such an import whose definition gives a parameter or the result another type than the importing file's opaque (a
  *   `//@ type` line, as `nat` for a `number`), whose axiom then holds for values the proof never covered.
  *
@@ -1323,45 +1324,74 @@ function readExtract(stdout) {
     }
     return { functions, signatures, typed, externs, types };
 }
+/** The declarations compared for each exporter and importer, by name: what `typeDifference` found, kept as long as the reports are. */
+const comparedDeclarations = new WeakMap();
+const declarationsCompared = (exporter, importer) => {
+    const byImporter = comparedDeclarations.get(exporter) ?? new WeakMap();
+    comparedDeclarations.set(exporter, byImporter);
+    const declarations = byImporter.get(importer) ?? new Map();
+    byImporter.set(importer, declarations);
+    return declarations;
+};
 /**
  * Why two Lean types lsc reports, `there` in the definition's file and `here` in the importing file's, may not be the
  * same type, or nothing when they are: the same structure, where a `user` type names a declaration of each file's Lean
  * (`typeDecls`) that is the same in both, field by field and recursively. A `user` type a file declares nowhere in its
  * report can't be shown the same. The declarations' TypeScript spellings (`tsType`) aren't compared, only lsc's types.
+ *
+ * Each pair of declarations is walked once for an exporter and importer (`declarationsCompared`). One still being walked,
+ * reached again through a cycle, is taken as the same; so a pair found the same during a comparison that ends
+ * different may have rested on that, and is forgotten. A difference never rests on one, and is kept.
  */
-function typeDifference(there, here, exporter, importer, seen = new Set()) {
-    if (Array.isArray(there) || Array.isArray(here)) {
-        if (!Array.isArray(there) || !Array.isArray(here) || there.length !== here.length)
+function typeDifference(there, here, exporter, importer) {
+    const declarations = declarationsCompared(exporter, importer);
+    const tentative = [];
+    const walk = (there, here) => {
+        if (Array.isArray(there) || Array.isArray(here)) {
+            if (!Array.isArray(there) || !Array.isArray(here) || there.length !== here.length)
+                return "of another shape";
+            for (const [index, item] of there.entries()) {
+                const why = walk(item, here[index]);
+                if (why !== undefined)
+                    return why;
+            }
+            return undefined;
+        }
+        if (typeof there !== "object" || there === null || typeof here !== "object" || here === null)
+            return there === here ? undefined : "of another shape";
+        const a = there;
+        const b = here;
+        if (a.kind === "user" && b.kind === "user" && typeof a.name === "string" && a.name === b.name) {
+            const name = a.name;
+            if (declarations.has(name))
+                return declarations.get(name);
+            const mine = exporter.types.get(name);
+            const theirs = importer.types.get(name);
+            let why = `whose declaration of ${name} lsc's report doesn't give in both files`;
+            if (mine !== undefined && theirs !== undefined) {
+                declarations.set(name, undefined);
+                tentative.push(name);
+                why = walk(mine, theirs) === undefined ? undefined : `whose ${name} the two files' Lean declares otherwise`;
+            }
+            declarations.set(name, why);
+            return why;
+        }
+        const keys = (record) => Object.keys(record).filter(key => key !== "tsType").sort();
+        if (JSON.stringify(keys(a)) !== JSON.stringify(keys(b)))
             return "of another shape";
-        for (const [index, item] of there.entries()) {
-            const why = typeDifference(item, here[index], exporter, importer, seen);
+        for (const key of keys(a)) {
+            const why = walk(a[key], b[key]);
             if (why !== undefined)
                 return why;
         }
         return undefined;
-    }
-    if (typeof there !== "object" || there === null || typeof here !== "object" || here === null)
-        return there === here ? undefined : "of another shape";
-    const a = there;
-    const b = here;
-    if (a.kind === "user" && b.kind === "user" && typeof a.name === "string" && a.name === b.name) {
-        if (seen.has(a.name))
-            return undefined;
-        const mine = exporter.types.get(a.name);
-        const theirs = importer.types.get(a.name);
-        if (mine === undefined || theirs === undefined)
-            return `whose declaration of ${a.name} lsc's report doesn't give in both files`;
-        return typeDifference(mine, theirs, exporter, importer, new Set([...seen, a.name])) === undefined ? undefined : `whose ${a.name} the two files' Lean declares otherwise`;
-    }
-    const keys = (record) => Object.keys(record).filter(key => key !== "tsType").sort();
-    if (JSON.stringify(keys(a)) !== JSON.stringify(keys(b)))
-        return "of another shape";
-    for (const key of keys(a)) {
-        const why = typeDifference(a[key], b[key], exporter, importer, seen);
-        if (why !== undefined)
-            return why;
-    }
-    return undefined;
+    };
+    const why = walk(there, here);
+    if (why !== undefined)
+        for (const name of tentative)
+            if (declarations.get(name) === undefined)
+                declarations.delete(name);
+    return why;
 }
 /**
  * Why the importing file's opaque `extern` may not be the definition of `name` in `exporter` that the proof there
@@ -1371,8 +1401,7 @@ function typeDifference(there, here, exporter, importer, seen = new Set()) {
  * it can't be compared, and isn't proved. So the gate proves an import only on the evidence of both reports.
  */
 function typedImport(extern, exporter, importer, name) {
-    const reexported = exporter.externs.find(other => other.qualified === name)?.signature;
-    const own = exporter.signatures.get(name) ?? (reexported === undefined ? {} : { ...reexported, ...reexported.params === undefined ? {} : { positions: reexported.params.map(param => ({ kind: "simple", binds: [param.name] })) } });
+    const own = exporter.signatures.get(name) ?? {};
     const typed = exporter.typed.get(name) ?? [];
     const differs = typed.map(entry => `where //@ type gives ${entry.name === "\\result" ? "its result" : `its parameter ${entry.name}`} the type ${entry.type}`);
     const theirs = extern.signature;
@@ -1670,7 +1699,7 @@ async function lemmascriptTrust(options) {
             // The import is proved by the file this gate checked only under the very name it imports: each name of one source
             // reads its own imports from where that name puts it, so another name of it is another module of that source.
             const input = checkedAs !== undefined && checkedAs === from ? checkedAs : undefined;
-            const proved = input !== undefined && name !== undefined && name !== "default" && (extracted.get(input)?.functions.includes(name) || extracted.get(input)?.externs.some(other => other.qualified === name));
+            const proved = input !== undefined && name !== undefined && name !== "default" && extracted.get(input)?.functions.includes(name) === true;
             const which = checkedAs !== undefined && input === undefined
                 ? `which this gate checks only as ${show(checkedAs)}, another name of that source, which reads its own imports from where that name puts it`
                 : "which no file this gate checks proves";

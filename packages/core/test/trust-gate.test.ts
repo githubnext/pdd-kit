@@ -936,6 +936,41 @@ test("LemmaScript: an import of a checked file's function is proved only when ls
   assert.equal((await importing(userP, callP, { there: [record_(int)], here: [record_(int)] })).ok, true, "one record, declared alike in both files");
   refused(await importing(userP, callP, { there: [record_(nat)], here: [record_(int)] }), /where its parameter p \(argument 1\) is \{"kind":"user","name":"P"\}, not \{"kind":"user","name":"P"\} as here, whose P the two files' Lean declares otherwise: /);
   refused(await importing(userP, callP, { there: [record_(int)] }), /where its parameter p \(argument 1\) is .*, whose declaration of P lsc's report doesn't give in both files: /);
+  // Declarations that share others are compared once each: forty records, each holding the next twice, compare at once.
+  const chain = (leaf: object) => Array.from({ length: 41 }, (_, k) => ({ name: `D${k}`, kind: "record", fields: k === 40 ? [{ name: "v", tsType: "number", type: leaf }] : [{ name: "l", type: { kind: "user", name: `D${k + 1}` } }, { name: "r", type: { kind: "user", name: `D${k + 1}` } }] }));
+  const deep = { params: [arg("d", { kind: "user", name: "D0" })], tsParams: simple("d") };
+  assert.equal((await importing(deep, { params: [arg("d", { kind: "user", name: "D0" })] }, { there: chain(int), here: chain(int) })).ok, true, "a shared declaration is walked once");
+  refused(await importing(deep, { params: [arg("d", { kind: "user", name: "D0" })] }, { there: chain(nat), here: chain(int) }), /where its parameter d \(argument 1\) is .*, whose D0 the two files' Lean declares otherwise: /);
+
+  // A declaration taken as the same while a cycle through it is walked is forgotten when the walk finds a difference:
+  // P holds a Q, which holds a P, and P's own n differs, so Q, which holds that P, differs too, for every import of it.
+  const cyclic = (n: object) => [{ name: "P", kind: "record", fields: [{ name: "q", type: { kind: "user", name: "Q" } }, { name: "n", type: n }] }, { name: "Q", kind: "record", fields: [{ name: "p", type: { kind: "user", name: "P" } }] }];
+  const twice = await project(t, {
+    "package.json": "{}\n", "lakefile.lean": "",
+    "src/price.ts": "import { again, bump } from \"./bump\";\n\nexport function total(x: number): number {\n  return bump(x) + again(x);\n}\n",
+    "src/price.def.lean": "", "src/price.proof.lean": "", "src/price.types.lean": "",
+    "src/bump.ts": "export function bump(x: number): number {\n  return x;\n}\nexport function again(x: number): number {\n  return x;\n}\n",
+    "src/bump.def.lean": "", "src/bump.proof.lean": "",
+  });
+  const both = await lemmascriptTrust({
+    files: [join(twice, "src/price.ts"), join(twice, "src/bump.ts")], root: twice, auditProgram: "PddKitAudit.lean", typescript: checkoutTypeScript,
+    run: fakeRun({ extract: {
+      "price.ts": { functions: [fn("total")], externs: [{ ...extern("bump", []), params: [arg("p", { kind: "user", name: "P" })] }, { ...extern("again", []), params: [arg("q", { kind: "user", name: "Q" })] }], typeDecls: cyclic(int) },
+      "bump.ts": { functions: [{ ...fn("bump"), params: [arg("p", { kind: "user", name: "P" })], tsParams: simple("p") }, { ...fn("again"), params: [arg("q", { kind: "user", name: "Q" })], tsParams: simple("q") }], externs: [], typeDecls: cyclic(nat) },
+    }, audit: { price: [...provedAudit("price", "total", ["propext", "bump_spec", "again_spec"]), record("bump_spec", "«price.types»", "axiom", { axioms: ["bump_spec"] }), record("again_spec", "«price.types»", "axiom", { axioms: ["again_spec"] })], bump: [...provedAudit("bump", "bump"), ...provedAudit("bump", "again")] } }),
+  });
+  assert.match(both.text, /^IMPORT {5}src\/price\.ts:1 {2}imports bump from src\/bump\.ts, where its parameter p \(argument 1\) is .*, whose P the two files' Lean declares otherwise: /m);
+  assert.match(both.text, /^IMPORT {5}src\/price\.ts:1 {2}imports again from src\/bump\.ts, where its parameter q \(argument 1\) is .*, whose (?:P|Q) the two files' Lean declares otherwise: /m);
+  assert.doesNotMatch(both.text, /^proved {5}again {2}imported/m);
+
+  // A checked file that only assumes the function (an //@ extern there) proves nothing: the import needs its own TRUSTED comment.
+  const assumed = await lemmascriptTrust({
+    files: [join(root, "src/price.ts"), join(root, "src/bump.ts")], root, auditProgram: "PddKitAudit.lean", typescript: checkoutTypeScript,
+    run: fakeRun({ audit, extract: { "price.ts": { functions: [fn("total")], externs: [{ ...extern("bump", ["\\result >= x"]), params: [arg("n", int)] }] }, "bump.ts": { functions: [], externs: [{ ...extern("bump", ["\\result >= x"]), params: [arg("n", int)] }] } } }),
+  });
+  assert.equal(assumed.ok, false, assumed.text);
+  assert.match(assumed.text, /^MISSING {4}imported bump, which no file this gate checks proves \(lsc's opaque bump, assumed deterministic and pure, whose contract is the axiom bump_spec\) {2}src\/price\.ts:1 /m);
+  assert.doesNotMatch(assumed.text, /^proved {5}bump {2}imported/m);
 });
 
 test("LemmaScript: a file named through a link in the project has its //@ verify copy written beside the link, and a file named twice, by the link and by where it leads, is refused", { skip: process.platform === "win32" && "a link to a file needs privileges on Windows" }, async t => {
