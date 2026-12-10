@@ -115,9 +115,9 @@ test("installRemedy's text is the one install.ts wrote", () => {
     }
 });
 
-test("isPortableName takes exactly the names of ASCII letters, digits and . _ - + that don't end in . and aren't a Windows device name", () => {
-    const reference = (name: string) => /^[A-Za-z0-9._+-]+$/.test(name) && !name.endsWith(".") && !/^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|$)/i.test(name);
-    const named = ["", ".", "..", "a", "verus", "CON", "con", "cOn.txt", "CON.", "CONX", "xCON", "nul.tar.gz", "COM0", "com9", "COM10", "LPT1.x", "lpt", "AUX", "PRN", "1.2.", "1.2 ", " 1", "a b", "a:b", "a<b", "a|b", "a?b", "a*b", "a\"b", "a/b", "a\\b", "x+y_z", "v4.34.0", "é", "😀", "\uD83D", "a\tb"];
+test("isPortableName takes exactly the names of lowercase ASCII letters, digits and . _ - + that don't end in . and aren't a Windows device name", () => {
+    const reference = (name: string) => /^[a-z0-9._+-]+$/.test(name) && !name.endsWith(".") && !/^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|$)/i.test(name);
+    const named = ["", ".", "..", "a", "verus", "CON", "con", "cOn.txt", "CON.", "CONX", "xCON", "nul.tar.gz", "COM0", "com9", "COM10", "LPT1.x", "lpt", "AUX", "PRN", "1.2.", "1.2 ", " 1", "a b", "a:b", "a<b", "a|b", "a?b", "a*b", "a\"b", "a/b", "a\\b", "x+y_z", "v4.34.0", "é", "😀", "\uD83D", "a\tb", "Widget", "WIDGET", "a".repeat(300), `${"a".repeat(299)}.`];
     for (const name of named) assert.equal(isPortableName(name), reference(name), JSON.stringify(name));
     const next = generator(19);
     const alphabet = ["a", "Z", "0", "9", ".", "_", "-", "+", " ", ":", "*", "c", "o", "n", "C", "O", "N", "l", "p", "t", "1", "é", "\uDE00"];

@@ -127,11 +127,10 @@ method glibcAtLeast (version : String) (floor : String) returns (res : Bool)
     let mut «open» : Bool := true
     let mut atLeast : Bool := true
     while «open» && k ≤ version.length + floor.length
-      invariant invariant_1: (k ≤ version.length + floor.length + 1 : Prop)
-      invariant invariant_2: (h = Pure.fieldStart version k : Prop)
-      invariant invariant_3: (n = Pure.fieldStart floor k : Prop)
-      invariant invariant_4: («open» → atLeast ∧ Pure.atLeastFrom version floor k = Pure.atLeastFrom version floor 0 : Prop)
-      invariant invariant_5: (¬(«open») → atLeast = Pure.atLeastFrom version floor 0 : Prop)
+      invariant invariant_1: (h = Pure.fieldStart version k : Prop)
+      invariant invariant_2: (n = Pure.fieldStart floor k : Prop)
+      invariant invariant_3: («open» → atLeast ∧ Pure.atLeastFrom version floor k = Pure.atLeastFrom version floor 0 : Prop)
+      invariant invariant_4: (¬(«open») → atLeast = Pure.atLeastFrom version floor 0 : Prop)
       decreasing version.length + floor.length + 1 - k
     do
       let _t4 ← readField version h
@@ -204,7 +203,7 @@ method spotFolders  returns (res : Array Bool)
     return answers
 
 method spotPortableNames  returns (res : Array Bool)
-  ensures ensures_1: (res.size = 13 : Prop)
+  ensures ensures_1: (res.size = 17 : Prop)
   ensures ensures_2: (res[0]! = true : Prop)
   ensures ensures_3: (res[1]! = false : Prop)
   ensures ensures_4: (res[2]! = true : Prop)
@@ -218,21 +217,29 @@ method spotPortableNames  returns (res : Array Bool)
   ensures ensures_12: (res[10]! = true : Prop)
   ensures ensures_13: (res[11]! = false : Prop)
   ensures ensures_14: (res[12]! = true : Prop)
+  ensures ensures_15: (res[13]! = false : Prop)
+  ensures ensures_16: (res[14]! = true : Prop)
+  ensures ensures_17: (res[15]! = false : Prop)
+  ensures ensures_18: (res[16]! = true : Prop)
   do
     let _t18 ← isPortableName "verus"
-    let _t19 ← isPortableName "CON"
+    let _t19 ← isPortableName "NUL"
     let _t20 ← isPortableName "0.2026.11.29.f823b28"
-    let _t21 ← isPortableName "con.txt"
+    let _t21 ← isPortableName "nul.txt"
     let _t22 ← isPortableName "v4.34.0"
-    let _t23 ← isPortableName "1.2."
+    let _t23 ← isPortableName "COM1"
     let _t24 ← isPortableName "pal-csharp"
-    let _t25 ← isPortableName "a b"
+    let _t25 ← isPortableName "1.2."
     let _t26 ← isPortableName "x+y_z"
-    let _t27 ← isPortableName "LPT9"
-    let _t28 ← isPortableName "COM10"
-    let _t29 ← isPortableName "a:b"
+    let _t27 ← isPortableName "a:b"
+    let _t28 ← isPortableName "com10"
+    let _t29 ← isPortableName "x "
     let _t30 ← isPortableName "lean4"
-    let mut answers : Array Bool := #[_t18, _t19, _t20, _t21, _t22, _t23, _t24, _t25, _t26, _t27, _t28, _t29, _t30]
+    let _t31 ← isPortableName "Widget"
+    let _t32 ← isPortableName "tla2tools"
+    let _t33 ← isPortableName "lpt9"
+    let _t34 ← isPortableName "apalache"
+    let mut answers : Array Bool := #[_t18, _t19, _t20, _t21, _t22, _t23, _t24, _t25, _t26, _t27, _t28, _t29, _t30, _t31, _t32, _t33, _t34]
     return answers
 
 method spotNewerAndOlder  returns (res : Array Bool)
@@ -241,10 +248,10 @@ method spotNewerAndOlder  returns (res : Array Bool)
   ensures ensures_3: (res[1]! = false : Prop)
   ensures ensures_4: (res[2]! = true : Prop)
   do
-    let _t31 ← glibcAtLeast "2.39" "2.38"
-    let _t32 ← glibcAtLeast "2.35" "2.38"
-    let _t33 ← glibcAtLeast "2.38" "2.38"
-    let mut answers : Array Bool := #[_t31, _t32, _t33]
+    let _t35 ← glibcAtLeast "2.39" "2.38"
+    let _t36 ← glibcAtLeast "2.35" "2.38"
+    let _t37 ← glibcAtLeast "2.38" "2.38"
+    let mut answers : Array Bool := #[_t35, _t36, _t37]
     return answers
 
 method spotNumbersNotText  returns (res : Array Bool)
@@ -255,12 +262,12 @@ method spotNumbersNotText  returns (res : Array Bool)
   ensures ensures_5: (res[3]! = false : Prop)
   ensures ensures_6: (res[4]! = true : Prop)
   do
-    let _t34 ← glibcAtLeast "2.38" "2.4"
-    let _t35 ← glibcAtLeast "2.4" "2.38"
-    let _t36 ← glibcAtLeast "2.038" "2.38"
-    let _t37 ← glibcAtLeast "2.19" "2.20"
-    let _t38 ← glibcAtLeast "10" "9"
-    let mut answers : Array Bool := #[_t34, _t35, _t36, _t37, _t38]
+    let _t38 ← glibcAtLeast "2.38" "2.4"
+    let _t39 ← glibcAtLeast "2.4" "2.38"
+    let _t40 ← glibcAtLeast "2.038" "2.38"
+    let _t41 ← glibcAtLeast "2.19" "2.20"
+    let _t42 ← glibcAtLeast "10" "9"
+    let mut answers : Array Bool := #[_t38, _t39, _t40, _t41, _t42]
     return answers
 
 method spotMissingFieldIsZero  returns (res : Array Bool)
@@ -271,12 +278,12 @@ method spotMissingFieldIsZero  returns (res : Array Bool)
   ensures ensures_5: (res[3]! = false : Prop)
   ensures ensures_6: (res[4]! = true : Prop)
   do
-    let _t39 ← glibcAtLeast "2" "2.0"
-    let _t40 ← glibcAtLeast "2" "2.1"
-    let _t41 ← glibcAtLeast "2.0" "2"
-    let _t42 ← glibcAtLeast "" "0.1"
-    let _t43 ← glibcAtLeast "2.38.1" "2.38"
-    let mut answers : Array Bool := #[_t39, _t40, _t41, _t42, _t43]
+    let _t43 ← glibcAtLeast "2" "2.0"
+    let _t44 ← glibcAtLeast "2" "2.1"
+    let _t45 ← glibcAtLeast "2.0" "2"
+    let _t46 ← glibcAtLeast "" "0.1"
+    let _t47 ← glibcAtLeast "2.38.1" "2.38"
+    let mut answers : Array Bool := #[_t43, _t44, _t45, _t46, _t47]
     return answers
 
 method spotUnreadableFieldFails  returns (res : Array Bool)
@@ -289,29 +296,29 @@ method spotUnreadableFieldFails  returns (res : Array Bool)
   ensures ensures_7: (res[5]! = false : Prop)
   ensures ensures_8: (res[6]! = true : Prop)
   do
-    let _t44 ← glibcAtLeast "3.x" "2.38"
-    let _t45 ← glibcAtLeast "3.x" "3.0"
-    let _t46 ← glibcAtLeast "2.38" "1.y"
-    let _t47 ← glibcAtLeast "2.38" "2.y"
-    let _t48 ← glibcAtLeast "2.x" "1.0"
-    let _t49 ← glibcAtLeast "2.38" "2.38-1"
-    let _t50 ← glibcAtLeast "9.x.y" "2.38"
-    let mut answers : Array Bool := #[_t44, _t45, _t46, _t47, _t48, _t49, _t50]
+    let _t48 ← glibcAtLeast "3.x" "2.38"
+    let _t49 ← glibcAtLeast "3.x" "3.0"
+    let _t50 ← glibcAtLeast "2.38" "1.y"
+    let _t51 ← glibcAtLeast "2.38" "2.y"
+    let _t52 ← glibcAtLeast "2.x" "1.0"
+    let _t53 ← glibcAtLeast "2.38" "2.38-1"
+    let _t54 ← glibcAtLeast "9.x.y" "2.38"
+    let mut answers : Array Bool := #[_t48, _t49, _t50, _t51, _t52, _t53, _t54]
     return answers
 
 method spotNoFloors  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
     let mut floors : Array String := #[]
-    let _t51 ← glibcAllows false "" floors
-    let mut allowed : Bool := _t51
+    let _t55 ← glibcAllows false "" floors
+    let mut allowed : Bool := _t55
     return allowed
 
 method spotNoGlibcFound  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    let _t52 ← glibcAllows false "" #["2.17"]
-    let mut allowed : Bool := _t52
+    let _t56 ← glibcAllows false "" #["2.17"]
+    let mut allowed : Bool := _t56
     return allowed
 
 method spotEveryFloor  returns (res : Array Bool)
@@ -321,30 +328,30 @@ method spotEveryFloor  returns (res : Array Bool)
   ensures ensures_4: (res[2]! = false : Prop)
   ensures ensures_5: (res[3]! = true : Prop)
   do
-    let _t53 ← glibcAllows true "2.35" #["2.17", "2.38"]
-    let _t54 ← glibcAllows true "2.38" #["2.17", "2.38"]
-    let _t55 ← glibcAllows true "2.35" #["2.38", "2.17"]
-    let _t56 ← glibcAllows true "2.39" #["2.38", "2.17"]
-    let mut answers : Array Bool := #[_t53, _t54, _t55, _t56]
+    let _t57 ← glibcAllows true "2.35" #["2.17", "2.38"]
+    let _t58 ← glibcAllows true "2.38" #["2.17", "2.38"]
+    let _t59 ← glibcAllows true "2.35" #["2.38", "2.17"]
+    let _t60 ← glibcAllows true "2.39" #["2.38", "2.17"]
+    let mut answers : Array Bool := #[_t57, _t58, _t59, _t60]
     return answers
 
 method spotRemedyElsewhere  returns (res : String)
   ensures ensures_1: (res = "Its install downloads from github.com, apt.llvm.org: when a network or sandbox blocks them, allow them; otherwise check the network, or install it with pdd-setup. Then run this again." : Prop)
   do
-    let _t57 ← installRemedy "pal" "124d56f8" #["github.com", "apt.llvm.org"] false "" false
-    let mut text : String := _t57
+    let _t61 ← installRemedy "pal" "124d56f8" #["github.com", "apt.llvm.org"] false "" false
+    let mut text : String := _t61
     return text
 
 method spotOwnRemedy  returns (res : String)
   ensures ensures_1: (res = "Its install downloads from registry.npmjs.org: when a network or sandbox blocks them, allow them; otherwise run this again online. Then run this again." : Prop)
   do
-    let _t58 ← installRemedy "lemmascript" "0.6.19" #["registry.npmjs.org"] true "run this again online" false
-    let mut text : String := _t58
+    let _t62 ← installRemedy "lemmascript" "0.6.19" #["registry.npmjs.org"] true "run this again online" false
+    let mut text : String := _t62
     return text
 
 method spotRemedyOnWindows  returns (res : String)
   ensures ensures_1: (res = "This is Windows, and its install ran here as it is: when what it said is pal 124d56f8 itself not installing on Windows, check this unit on Linux, such as in WSL. Its install downloads from github.com: when a network or sandbox blocks them, allow them; otherwise check the network, or install it with pdd-setup. Then run this again." : Prop)
   do
-    let _t59 ← installRemedy "pal" "124d56f8" #["github.com"] false "" true
-    let mut text : String := _t59
+    let _t63 ← installRemedy "pal" "124d56f8" #["github.com"] false "" true
+    let mut text : String := _t63
     return text

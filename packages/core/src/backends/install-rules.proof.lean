@@ -84,18 +84,18 @@ prove_correct glibcAtLeast by
     | (rw [fieldStart_succ])
     | (rw [Pure.fieldStart]; simp)
     | (by_cases ho : «open» = true
-       · obtain ⟨ha, hk⟩ := invariant_4 ho
+       · obtain ⟨ha, hk⟩ := invariant_3 ho
          rw [atLeastFrom_end version floor k (by have := h_done_with ho; omega)] at hk
          rw [ha, hk]
-       · exact invariant_5 ho)
+       · exact invariant_4 ho)
     | (intro _
-       obtain ⟨_, hk⟩ := invariant_4 h_loop.1
+       obtain ⟨_, hk⟩ := invariant_3 h_loop.1
        rw [← hk, atLeastFrom_bad version floor k h_loop.2 if_cond])
     | (intro _
-       obtain ⟨_, hk⟩ := invariant_4 h_loop.1
+       obtain ⟨_, hk⟩ := invariant_3 h_loop.1
        rw [← hk, atLeastFrom_diff version floor k h_loop.2 if_cond if_cond_1])
     | (intro ho
-       obtain ⟨ha, hk⟩ := invariant_4 ho
+       obtain ⟨ha, hk⟩ := invariant_3 ho
        exact ⟨ha, by rw [← hk, atLeastFrom_same version floor k h_loop.2 if_cond (by simpa using if_cond_1)]⟩)
     | simp
 

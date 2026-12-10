@@ -1,8 +1,9 @@
 /**
  * The decisions pdd-kit's own installs make, kept apart from the files they write and the programs they run so that
  * they are proved with LemmaScript: whether a tool's name and version are each lexically one path component, so that
- * joining them to the tools home names `<tools home>/<tool>/<version>`, and each a file name every platform opens as
- * itself, so that no two names open one folder or lock, whether a Linux's glibc is at least the floor
+ * joining them to the tools home names `<tools home>/<tool>/<version>`, and each of a portable-name syntax that leaves
+ * out what Windows reads otherwise (device names, a trailing dot) and names differing only in case, whether a Linux's
+ * glibc is at least the floor
  * of each build an install unpacks, and what a stop for a failed install says to do. The pure recursive functions below
  * are the specification; `glibcAtLeast` and `glibcAllows`, and the field readers they call, run as loops over them, so
  * no version, however long, deepens the stack.
@@ -27,12 +28,15 @@ export function isOneFolder(name: string): boolean {
   return name !== "" && name !== "." && name !== ".." && name.indexOf("/") < 0 && name.indexOf("\\") < 0;
 }
 
-/** Whether `c`, one character, may appear in a name every platform opens as itself: an ASCII letter or digit, `.`, `_`, `-` or `+`. */
+/**
+ * Whether `c`, one character, may appear in a portable name: a lowercase ASCII letter, a digit, `.`, `_`, `-` or `+`.
+ * Capitals are left out, so two names that differ only in case are never both taken.
+ */
 //@ pure
 export function isPortableChar(c: string): boolean {
   // Note: a call is the function itself, which isPortableName's loop relies on.
   //@ ensures \result === isPortableChar(c)
-  return c.length === 1 && (c >= "a" && c <= "z" || c >= "A" && c <= "Z" || c >= "0" && c <= "9" || c === "." || c === "_" || c === "-" || c === "+");
+  return c.length === 1 && (c >= "a" && c <= "z" || c >= "0" && c <= "9" || c === "." || c === "_" || c === "-" || c === "+");
 }
 
 /** Whether `c`, one character, is the letter `upper` or `lower`. */
@@ -75,12 +79,13 @@ export function stemOf(name: string): string {
 }
 
 /**
- * Whether `name`, a tool's name or version, is a file name every platform pdd-kit installs on opens as itself, so that
- * no two names open one folder or lock: not empty, of ASCII letters and digits, `.`, `_`, `-` and `+` only, not ending
- * in `.`, which Windows drops, and not one of Windows' device names, with or without an extension.
+ * Whether `name`, a tool's name or version, is of the portable-name syntax: not empty, of lowercase ASCII letters,
+ * digits, `.`, `_`, `-` and `+` only, not ending in `.`, which Windows drops, and not one of Windows' device names, with
+ * or without an extension. It is a check of the text only: whether a filesystem accepts the name (its length
+ * included), or opens another name's folder for it, is the filesystem's.
  */
 export function isPortableName(name: string): boolean {
-  // The portable-name rule takes a tool's name or version only when every platform opens it as itself: letters, digits, . _ - and + only, not ending in ., and no Windows device name
+  // The portable-name rule takes a tool's name or version only when it is lowercase letters, digits, . _ - and + only, not empty, doesn't end in ., and isn't a Windows device name with or without an extension
   //@ type i nat
   //@ ensures \result <==> (name !== "" && forall(k: nat, k < name.length ==> isPortableChar(name.slice(k, k + 1))) && name.slice(name.length - 1) !== "." && !isDeviceStem(stemOf(name)))
   if (name === "" || name.slice(name.length - 1) === "." || isDeviceStem(stemOf(name))) return false;
@@ -229,7 +234,6 @@ export function glibcAtLeast(version: string, floor: string): boolean {
   let open = true;
   let atLeast = true;
   while (open && k <= version.length + floor.length) {
-    //@ invariant k <= version.length + floor.length + 1
     //@ invariant h === fieldStart(version, k) && n === fieldStart(floor, k)
     //@ invariant open ==> (atLeast && atLeastFrom(version, floor, k) === atLeastFrom(version, floor, 0))
     //@ invariant !open ==> atLeast === atLeastFrom(version, floor, 0)
@@ -309,8 +313,8 @@ export function spotFolders(): boolean[] {
   return answers;
 }
 
-// pdd_spot: a pin's names are names every platform opens as themselves; a Windows device name, with an extension or in any case, a trailing dot, a space and a colon aren't.
-//@ ensures \result.length === 13
+// pdd_spot: a pin's names are portable, com10 included; a Windows device name in any case, with or without an extension, a trailing dot, a colon, a trailing space and a capital aren't.
+//@ ensures \result.length === 17
 //@ ensures \result[0] === true
 //@ ensures \result[1] === false
 //@ ensures \result[2] === true
@@ -324,8 +328,12 @@ export function spotFolders(): boolean[] {
 //@ ensures \result[10] === true
 //@ ensures \result[11] === false
 //@ ensures \result[12] === true
+//@ ensures \result[13] === false
+//@ ensures \result[14] === true
+//@ ensures \result[15] === false
+//@ ensures \result[16] === true
 export function spotPortableNames(): boolean[] {
-  let answers = [isPortableName("verus"), isPortableName("CON"), isPortableName("0.2026.11.29.f823b28"), isPortableName("con.txt"), isPortableName("v4.34.0"), isPortableName("1.2."), isPortableName("pal-csharp"), isPortableName("a b"), isPortableName("x+y_z"), isPortableName("LPT9"), isPortableName("COM10"), isPortableName("a:b"), isPortableName("lean4")];
+  let answers = [isPortableName("verus"), isPortableName("NUL"), isPortableName("0.2026.11.29.f823b28"), isPortableName("nul.txt"), isPortableName("v4.34.0"), isPortableName("COM1"), isPortableName("pal-csharp"), isPortableName("1.2."), isPortableName("x+y_z"), isPortableName("a:b"), isPortableName("com10"), isPortableName("x "), isPortableName("lean4"), isPortableName("Widget"), isPortableName("tla2tools"), isPortableName("lpt9"), isPortableName("apalache")];
   return answers;
 }
 

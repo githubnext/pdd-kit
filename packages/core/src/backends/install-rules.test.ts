@@ -27,7 +27,7 @@ test("spotNoFloors", () => assert.deepEqual(spotNoFloors(), true));
 test("spotNoGlibcFound", () => assert.deepEqual(spotNoGlibcFound(), false));
 test("spotNumbersNotText", () => assert.deepEqual(spotNumbersNotText(), [true, false, true, false, true]));
 test("spotOwnRemedy", () => assert.deepEqual(spotOwnRemedy(), "Its install downloads from registry.npmjs.org: when a network or sandbox blocks them, allow them; otherwise run this again online. Then run this again."));
-test("spotPortableNames", () => assert.deepEqual(spotPortableNames(), [true, false, true, false, true, false, true, false, true, false, true, false, true]));
+test("spotPortableNames", () => assert.deepEqual(spotPortableNames(), [true, false, true, false, true, false, true, false, true, false, true, false, true, false, true, false, true]));
 test("spotRemedyElsewhere", () => assert.deepEqual(spotRemedyElsewhere(), "Its install downloads from github.com, apt.llvm.org: when a network or sandbox blocks them, allow them; otherwise check the network, or install it with pdd-setup. Then run this again."));
 test("spotRemedyOnWindows", () => assert.deepEqual(spotRemedyOnWindows(), "This is Windows, and its install ran here as it is: when what it said is pal 124d56f8 itself not installing on Windows, check this unit on Linux, such as in WSL. Its install downloads from github.com: when a network or sandbox blocks them, allow them; otherwise check the network, or install it with pdd-setup. Then run this again."));
 test("spotUnreadableFieldFails", () => assert.deepEqual(spotUnreadableFieldFails(), [true, false, true, false, true, false, true]));
@@ -74,17 +74,38 @@ export function refuteDeviceNameWithExtensionPortable(): boolean[] {
   return spotPortableNames();
 }
 
-// pdd_refute: trailing_dot_portable
+// pdd_refute: numbered_device_name_portable
 //@ skip
 //@ ensures \result[5] === true
+export function refuteNumberedDeviceNamePortable(): boolean[] {
+  return spotPortableNames();
+}
+
+// pdd_refute: trailing_dot_portable
+//@ skip
+//@ ensures \result[7] === true
 export function refuteTrailingDotPortable(): boolean[] {
   return spotPortableNames();
 }
 
-// pdd_refute: space_portable
+// pdd_refute: colon_portable
 //@ skip
-//@ ensures \result[7] === true
-export function refuteSpacePortable(): boolean[] {
+//@ ensures \result[9] === true
+export function refuteColonPortable(): boolean[] {
+  return spotPortableNames();
+}
+
+// pdd_refute: trailing_space_portable
+//@ skip
+//@ ensures \result[11] === true
+export function refuteTrailingSpacePortable(): boolean[] {
+  return spotPortableNames();
+}
+
+// pdd_refute: capital_portable
+//@ skip
+//@ ensures \result[13] === true
+export function refuteCapitalPortable(): boolean[] {
   return spotPortableNames();
 }
 

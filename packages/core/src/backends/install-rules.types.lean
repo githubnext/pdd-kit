@@ -10,7 +10,7 @@ def isOneFolder (name : String) : Bool :=
   name ≠ "" ∧ name ≠ "." ∧ name ≠ ".." ∧ JSString.indexOf name "/" < 0 ∧ JSString.indexOf name "\\" < 0
 
 def isPortableChar (c : String) : Bool :=
-  c.length = 1 ∧ (c ≥ "a" ∧ c ≤ "z" ∨ c ≥ "A" ∧ c ≤ "Z" ∨ c ≥ "0" ∧ c ≤ "9" ∨ c = "." ∨ c = "_" ∨ c = "-" ∨ c = "+")
+  c.length = 1 ∧ (c ≥ "a" ∧ c ≤ "z" ∨ c ≥ "0" ∧ c ≤ "9" ∨ c = "." ∨ c = "_" ∨ c = "-" ∨ c = "+")
 
 def isLetter (c : String) (upper : String) (lower : String) : Bool :=
   c = upper ∨ c = lower
