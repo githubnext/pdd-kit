@@ -16,7 +16,22 @@ import { guardRule, hit, plantedViolation, type GuardRule, type Hit } from "./su
 /** A variable that holds a credential itself: capitals, digits and underscores ending in TOKEN or SECRET. A name ending in _FILE or _URL holds where one is. */
 const credentialVariable = (name: string) => /^(?:[A-Z0-9]+_)*(?:TOKEN|SECRET)$/.test(name);
 
-const isEnvironment = (node: Node | undefined) => !!node && (node.getText() === "process.env" || /\bProcessEnv\b/.test(node.getType().getText()));
+/** `node` without the parentheses, casts and non-null assertions around it, which change no value. */
+const unwrapped = (node: Node): Node => {
+  let at = node;
+  while (Node.isParenthesizedExpression(at) || Node.isAsExpression(at) || Node.isSatisfiesExpression(at) || Node.isNonNullExpression(at) || Node.isTypeAssertion(at)) at = at.getExpression();
+  return at;
+};
+
+const isEnvironment = (node: Node | undefined) => {
+  if (!node) return false;
+  const value = unwrapped(node);
+  return value.getText() === "process.env" || /\bProcessEnv\b/.test(value.getType().getText());
+};
+
+/** The functions that read or write one property of the object they are handed first, by the key they are handed second. */
+const reflectiveReads = new Set(["Reflect.get", "Reflect.getOwnPropertyDescriptor", "Object.getOwnPropertyDescriptor"]);
+const reflectiveWrites = new Set(["Reflect.set", "Reflect.defineProperty", "Object.defineProperty"]);
 
 /** The names a key reads or writes: every string its type can be, or undefined when the type allows any other text. */
 const keyNames = (key: Node): string[] | undefined => {
@@ -57,7 +72,13 @@ const credentialVariables: GuardRule = {
     if (/(^|\/)src\/secret\.mjs$/.test(file.getFilePath())) return [];
     const found: Hit[] = [];
     file.forEachDescendant(node => {
-      if (Node.isPropertyAccessExpression(node) || Node.isElementAccessExpression(node)) {
+      if (Node.isCallExpression(node)) {
+        const callee = node.getExpression().getText();
+        const [target, key] = node.getArguments();
+        if (!(reflectiveReads.has(callee) || reflectiveWrites.has(callee)) || !isEnvironment(target)) return;
+        const use = environmentUse(key ? keyNames(key) : undefined, reflectiveWrites.has(callee) ? "writes" : "reads");
+        if (use) found.push(hit(node, use));
+      } else if (Node.isPropertyAccessExpression(node) || Node.isElementAccessExpression(node)) {
         if (!isEnvironment(node.getExpression()) || Node.isDeleteExpression(node.getParent())) return;
         const parent = node.getParent();
         const writes = Node.isBinaryExpression(parent) && parent.getLeft() === node && /^(=|\?\?=|\|\|=|&&=)$/.test(parent.getOperatorToken().getText());
@@ -204,8 +225,14 @@ const toStandardInput = (value: Node) => {
   if (!Node.isCallExpression(call) || !call.getArguments().includes(value)) return false;
   const callee = call.getExpression();
   if (!Node.isPropertyAccessExpression(callee) || !/^(write|end)$/.test(callee.getName())) return false;
-  const stream = callee.getExpression().asKind(ts.SyntaxKind.NonNullExpression)?.getExpression() ?? callee.getExpression();
-  return Node.isPropertyAccessExpression(stream) && stream.getName() === "stdin" && runtimeType(stream, "Writable", nodeModules("stream")) && !/^process\./.test(stream.getText());
+  const stream = unwrapped(callee.getExpression());
+  return Node.isPropertyAccessExpression(stream) && stream.getName() === "stdin" && runtimeType(stream, "Writable", nodeModules("stream")) && isChildProcess(unwrapped(stream.getExpression()));
+};
+
+/** Whether `node` is a child process node:child_process started, not any other object that has a stdin. */
+const isChildProcess = (node: Node) => {
+  const symbol = node.getType().getNonNullableType().getSymbol();
+  return !!symbol && /^ChildProcess(?:WithoutNullStreams|ByStdio)?$/.test(symbol.getName()) && fromNode(symbol.getDeclarations()[0], nodeModules("child_process"));
 };
 
 /**
@@ -216,9 +243,21 @@ const toStandardInput = (value: Node) => {
  */
 const toItsDestination = (value: Node, destination: Node | undefined) => {
   const headers = holder(value, /^authorization$/i);
-  const request = callTaking(holder(headers, /^headers$/), requests);
-  return !!request && sameDestination(request.getArguments()[0], destination);
+  const options = holder(headers, /^headers$/);
+  const request = callTaking(options, requests);
+  return !!request && keepsItsUrl(options!) && sameDestination(request.getArguments()[0], destination);
 };
+
+/**
+ * The request options that never change where a request goes. Any other, such as http.request's hostname, port,
+ * socketPath or agent, or fetch's dispatcher, can send it somewhere its URL doesn't name; a spread could hold one.
+ */
+const requestOptions = new Set(["headers", "method", "body", "signal", "redirect", "timeout", "cache", "credentials", "keepalive", "mode", "referrer", "referrerPolicy", "integrity", "priority", "duplex"]);
+const keepsItsUrl = (options: Node) => Node.isObjectLiteralExpression(options) && options.getProperties().every(property => {
+  if (!Node.isPropertyAssignment(property) && !Node.isShorthandPropertyAssignment(property)) return false;
+  const names = propertyNames(property.getNameNode());
+  return !!names?.length && names.every(name => requestOptions.has(name));
+});
 
 /** Whether `value` builds the environment of a child that a spawn starts: spread into its `env`, or its `env` itself. */
 const toEnvironment = (value: Node) => {
@@ -247,14 +286,15 @@ const secretExits: GuardRule = {
   why: "a Secret's bytes leave only straight into the Authorization header of a request to the URL it was made for, a child's stdin or a child's environment, never into argv, a log, an error or a file, and a Secret is bound to another origin only where the allowlist says",
   fix: "call the exit inside the call that uses it: fetch(url, { headers: { authorization: secret.headerFor(url) } }) with url one const or parameter, or the same literal, in both; child.stdin.end(secret.stdin()); or spawn(…, { env: { ...process.env, ...secret.envFor(name) } }); pass the Secret itself everywhere else. A helper that sends the header another way, such as curl -H @-, is allowlisted once audited. A boundTo takes its origin only from configuration the person set",
   find: project => project.getSourceFiles().flatMap(file => file.getDescendants().flatMap(node => {
-    if (!Node.isCallExpression(node)) return [];
-    const callee = node.getExpression();
-    if (!Node.isPropertyAccessExpression(callee)) return [];
-    const name = callee.getName();
+    if (!(Node.isPropertyAccessExpression(node) || Node.isElementAccessExpression(node)) || !isSecret(node.getExpression())) return [];
+    const names = accessedNames(node);
+    if (names === undefined) return [hit(node, "a member of a Secret named at run time, which may be an exit")];
     // Only the exits' own names: an inherited one, such as toString, is no exit.
-    const exit = Object.hasOwn(exits, name) ? exits[name] : undefined;
-    if (!exit || !isSecret(callee.getExpression())) return [];
-    return exit.allowed(carrier(node), node) ? [] : [hit(node, `${name}() ${exit.where}`)];
+    const named = names.filter(name => Object.hasOwn(exits, name));
+    if (!named.length) return [];
+    const call = node.getParent();
+    if (!Node.isCallExpression(call) || call.getExpression() !== node) return [hit(node, `${named.join(" or ")} taken off a Secret instead of called in place`)];
+    return named.flatMap(name => exits[name]!.allowed(carrier(call), call) ? [] : [hit(call, `${name}() ${exits[name]!.where}`)]);
   })),
 };
 
@@ -267,11 +307,12 @@ const node = [
   'declare module "node:stream" { export class Writable { write(text: string): boolean; end(text?: string): void } }',
   'declare module "node:child_process" {',
   '  import type { Writable } from "node:stream";',
-  "  export function spawn(command: string, args: string[], options?: object): { stdin: Writable };",
+  "  export class ChildProcess { stdin: Writable }",
+  "  export function spawn(command: string, args: string[], options?: object): ChildProcess;",
   "  export function spawnSync(command: string, args: string[], options?: object): void;",
   "}",
   'declare module "node:https" { export function request(url: string, options: object): void; }',
-  'declare var process: { env: NodeJS.ProcessEnv; stderr: import("node:stream").Writable };',
+  'declare var process: { env: NodeJS.ProcessEnv; stdin: import("node:stream").Writable; stderr: import("node:stream").Writable };',
 ].join("\n");
 const secretTypes = readFileSync(new URL("../../src/secret.d.mts", import.meta.url), "utf8");
 
@@ -292,6 +333,10 @@ test("SC-2 finds a credential variable read or written as text, or a variable na
       "export const dynamic = (env: NodeJS.ProcessEnv, name: string) => env[name];",
       "export const dynamicWrite = (name: string, value: string) => { process.env[name] = value; };",
       "export const computed = (name: string) => { const { [name]: value } = process.env; return value; };",
+      'export const reflected = () => Reflect.get(process.env, "GITHUB_TOKEN");',
+      'export const described = () => Object.getOwnPropertyDescriptor(process.env, "GH_TOKEN")?.value;',
+      "export const cast = () => (process.env as Record<string, string | undefined>).NPM_TOKEN;",
+      'export const reflectedWrite = (token: string) => Reflect.set(process.env, "GITHUB_TOKEN", token);',
     ].join("\n"),
     "src/clean.ts": [
       'import { Secret } from "./secret.mjs";',
@@ -307,7 +352,7 @@ test("SC-2 finds a credential variable read or written as text, or a variable na
       "export const { ...everything } = process.env;",
     ].join("\n"),
     "src/secret.d.mts": secretTypes,
-  }, 10);
+  }, 14);
   assert.deepEqual(places(hits), [
     "src/reads.ts:2 reads GITHUB_TOKEN",
     "src/reads.ts:3 reads GH_TOKEN",
@@ -319,6 +364,10 @@ test("SC-2 finds a credential variable read or written as text, or a variable na
     "src/reads.ts:9 reads a variable it can't name, so maybe a credential",
     "src/reads.ts:10 writes a variable it can't name, so maybe a credential",
     "src/reads.ts:11 reads a variable it can't name, so maybe a credential",
+    "src/reads.ts:12 reads GITHUB_TOKEN",
+    "src/reads.ts:13 reads GH_TOKEN",
+    "src/reads.ts:14 reads NPM_TOKEN",
+    "src/reads.ts:15 writes GITHUB_TOKEN",
   ]);
 });
 
@@ -352,6 +401,30 @@ test("SC-1 finds a Secret's bytes anywhere but straight into the runtime's own c
       "  return { error, raw, header, options, run, bound };",
       "}",
       "export const returned = (secret: Secret, url: string) => ({ headers: { authorization: secret.headerFor(url) } });",
+    ].join("\n"),
+    "src/bypasses.ts": [
+      'import type { Secret } from "./secret.mjs";',
+      'import { spawn } from "node:child_process";',
+      'import type { Writable } from "node:stream";',
+      'import { request } from "node:https";',
+      "export function bypasses(secret: Secret, url: string, key: string, sink: Writable) {",
+      '  console.log(secret["stdin"]());',
+      '  console.log(secret["envFor"]("GITHUB_TOKEN"));',
+      '  const widened = secret["boundTo"]("https://evil.example");',
+      "  const reveal = secret.stdin.bind(secret);",
+      "  console.log(Reflect.apply(secret.headerFor, secret, [url]));",
+      "  console.log(secret[key as keyof Secret]);",
+      "  const box: { stdin: Writable } = { stdin: sink };",
+      "  box.stdin.write(secret.stdin());",
+      "  (process).stdin.write(secret.stdin());",
+      '  request(url, { hostname: "127.0.0.1", headers: { authorization: secret.headerFor(url) } });',
+      "  const more = {};",
+      "  fetch(url, { ...more, headers: { authorization: secret.headerFor(url) } });",
+      '  fetch(url, { headers: { authorization: secret["headerFor"](url) } });',
+      '  spawn("cat", []).stdin.write(secret.stdin());',
+      "  console.log(secret.toString(), String(secret));",
+      "  return { widened, reveal };",
+      "}",
     ].join("\n"),
     "src/lookalikes.ts": [
       'import type { Secret } from "./secret.mjs";',
@@ -426,11 +499,21 @@ test("SC-1 finds a Secret's bytes anywhere but straight into the runtime's own c
       'spawnSync("curl", ["-H", "@-", "https://packages.example.com/x"], { input: `authorization: ${token.headerFor("https://packages.example.com/x")}\\n` });',
       "process.stderr.write(`signed in with ${token.stdin()}\\n`);",
     ].join("\n"),
-  }, 36);
+  }, 46);
   const header = "headerFor() outside the Authorization header of a request to the URL it was made for";
   const stdin = "stdin() outside a child's stdin";
   const env = "envFor() outside the environment of a child a spawn starts";
   assert.deepEqual(places(hits), [
+    `src/bypasses.ts:6 ${stdin}`,
+    `src/bypasses.ts:7 ${env}`,
+    "src/bypasses.ts:8 boundTo() widens where the credential may go",
+    "src/bypasses.ts:9 stdin taken off a Secret instead of called in place",
+    "src/bypasses.ts:10 headerFor taken off a Secret instead of called in place",
+    "src/bypasses.ts:11 a member of a Secret named at run time, which may be an exit",
+    `src/bypasses.ts:13 ${stdin}`,
+    `src/bypasses.ts:14 ${stdin}`,
+    `src/bypasses.ts:15 ${header}`,
+    `src/bypasses.ts:17 ${header}`,
     `src/destinations.ts:5 ${header}`,
     `src/destinations.ts:6 ${header}`,
     `src/destinations.ts:9 ${header}`,
