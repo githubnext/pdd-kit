@@ -23,11 +23,12 @@
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { accessSync, constants, existsSync, lstatSync, readdirSync, readlinkSync, statSync } from "node:fs";
-import { cp, lstat, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { shQuote } from "../../shell-words.ts";
+import { linkBelow } from "../link-walk.ts";
 import { asciiStandIns, fromStandIns, toStandIns } from "./ascii.ts";
 import { hostPlatform, patternsOf, platformsText, systemLine, systemProgramLine } from "./system.ts";
 import { findUnzipLines, unzipLine } from "../unzip-rules.ts";
@@ -1028,7 +1029,7 @@ async function forgetBinary(target: string, packageName: string, binary: string)
       for (const unit of await readdir(units).catch(() => [] as string[])) {
         const dir = join(units, unit, "fingerprint");
         if (!(await readdir(dir).catch(() => [] as string[])).includes(`bin-${binary}`)) continue;
-        const link = await linkBelow(target, dir);
+        const link = linkBelow(target, dir);
         if (link !== undefined) return `the binary ${binary} can't be compiled again for its expansion: its Cargo fingerprint, ${dir}, is reached through the symbolic link ${link}, so nothing was removed`;
         await rm(dir, { recursive: true, force: true });
       }
@@ -1037,15 +1038,6 @@ async function forgetBinary(target: string, packageName: string, binary: string)
   return undefined;
 }
 
-/** The first symbolic link below `from` on the way to `path`, which is inside it, `path` included, or nothing. */
-async function linkBelow(from: string, path: string): Promise<string | undefined> {
-  let at = from;
-  for (const part of relative(from, path).split(sep).filter(Boolean)) {
-    at = join(at, part);
-    if ((await lstat(at).catch(() => undefined))?.isSymbolicLink()) return at;
-  }
-  return undefined;
-}
 
 /**
  * A trait impl the build compiles: the names its trait may have (the last segment written, and each name a `use … as`

@@ -6278,15 +6278,60 @@ function readVerusRun(stdout) {
 return { readVerusRun };
 })();
 
+// link-walk.ts
+const module_backends_link_walk = (() => {
+const { lstatSync } = node_fs;
+const { dirname, resolve } = node_path;
+/**
+ * The one walk pdd-kit makes below a folder that a tool writes by path itself, before its own use there by path. It
+ * imports only Node's own modules, since the committed trust gates carry it.
+ */
+/**
+ * The first symbolic link below `from` on the way to `path`, which is inside it, `path` included, or nothing: each part
+ * is read with `lstat`, synchronously, so a handler of the process's exit can ask too. It is a check before a use by
+ * path, for a folder a tool writes by path itself (Cargo's target, git's own folder, a TMPDIR), where folder handles
+ * would contain pdd-kit's writes and none of the tool's; changing the folder between the check and the use needs the
+ * right to write in it, which the person's own folder only they have.
+ */
+function linkBelow(from, path) {
+    // Each folder from `from` down to `path`, found by walking up from `path`: no part of the path is cut out by hand.
+    const chain = [];
+    for (let at = resolve(path); at !== resolve(from); at = dirname(at)) {
+        if (dirname(at) === at) {
+            throw new Error(`${path} isn't below ${from}, so no link on the way to it could be ruled out.`);
+        }
+        chain.unshift(at);
+    }
+    for (const at of chain) {
+        let found;
+        try {
+            found = lstatSync(at);
+        }
+        catch (error) {
+            // Only a part that isn't there ends the walk: nothing below it is there either. Any other failure, such as a
+            // folder that can't be read, rules nothing out, and stops the caller.
+            if (error.code === "ENOENT")
+                return undefined;
+            throw error;
+        }
+        if (found.isSymbolicLink())
+            return at;
+    }
+    return undefined;
+}
+return { linkBelow };
+})();
+
 // account.ts
 const module_backends_verus_account = (() => {
 const { spawn } = node_child_process;
 const { createHash, randomBytes } = node_crypto;
 const { accessSync, constants, existsSync, lstatSync, readdirSync, readlinkSync, statSync } = node_fs;
-const { cp, lstat, mkdtemp, readdir, readFile, rm, stat, writeFile } = node_fs_promises;
+const { cp, mkdtemp, readdir, readFile, rm, stat, writeFile } = node_fs_promises;
 const { homedir, tmpdir } = node_os;
 const { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } = node_path;
 const { shQuote } = module_shell_words;
+const { linkBelow } = module_backends_link_walk;
 const { asciiStandIns, fromStandIns, toStandIns } = module_backends_verus_ascii;
 const { hostPlatform, patternsOf, platformsText, systemLine, systemProgramLine } = module_backends_verus_system;
 const { findUnzipLines, unzipLine } = module_backends_unzip_rules;
@@ -7304,22 +7349,12 @@ async function forgetBinary(target, packageName, binary) {
                 const dir = join(units, unit, "fingerprint");
                 if (!(await readdir(dir).catch(() => [])).includes(`bin-${binary}`))
                     continue;
-                const link = await linkBelow(target, dir);
+                const link = linkBelow(target, dir);
                 if (link !== undefined)
                     return `the binary ${binary} can't be compiled again for its expansion: its Cargo fingerprint, ${dir}, is reached through the symbolic link ${link}, so nothing was removed`;
                 await rm(dir, { recursive: true, force: true });
             }
         }
-    }
-    return undefined;
-}
-/** The first symbolic link below `from` on the way to `path`, which is inside it, `path` included, or nothing. */
-async function linkBelow(from, path) {
-    let at = from;
-    for (const part of relative(from, path).split(sep).filter(Boolean)) {
-        at = join(at, part);
-        if ((await lstat(at).catch(() => undefined))?.isSymbolicLink())
-            return at;
     }
     return undefined;
 }
