@@ -138,12 +138,12 @@ export function stepVerdict(unusable: number, refuted: number, packagesListed: b
 }
 
 /**
- * The line the prove command runs the trust account with: against the crate's trusted.txt when that is a file with
- * something in it (`-s`), and otherwise against the crate's TRUSTED comments, over the unit's files only in that branch,
- * and only when the unit names some.
+ * The line the prove command runs the trust account with: against the crate's trusted.txt when `[ -s trusted.txt ]`
+ * succeeds, and otherwise against the crate's TRUSTED comments, over the unit's files only in that branch, and only when
+ * the unit names some.
  */
 export function trustLine(hasFiles: boolean): string {
-  // The prove rule checks a crate against its trusted.txt when the file is there and not empty, and otherwise against its TRUSTED comments, over the unit's files when the unit names any
+  // The prove rule checks a crate against its trusted.txt when [ -s trusted.txt ] succeeds, and otherwise against its TRUSTED comments, over the unit's files when the unit names any
   //@ ensures hasFiles ==> \result === "if [ -s trusted.txt ]; then pdd-kit tool verus trust --crate . --expect trusted.txt; else pdd-kit tool verus trust --crate . --files \"$files\"; fi"
   //@ ensures !hasFiles ==> \result === "if [ -s trusted.txt ]; then pdd-kit tool verus trust --crate . --expect trusted.txt; else pdd-kit tool verus trust --crate .; fi"
   return "if [ -s trusted.txt ]; then pdd-kit tool verus trust --crate . --expect trusted.txt; else pdd-kit tool verus trust --crate ." + (hasFiles ? " --files \"$files\"" : "") + "; fi";
