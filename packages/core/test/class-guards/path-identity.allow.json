@@ -204,13 +204,6 @@
   },
   {
     "rule": "PI-1",
-    "file": "packages/core/src/workflows/lib/spec-quality.ts",
-    "symbol": "stale.real",
-    "count": 1,
-    "reason": "Not yet on the door: move to realPathAsStored or repositoryPath (packages/core/src/workflows/lib/repository-paths.ts)."
-  },
-  {
-    "rule": "PI-1",
     "file": "packages/setup/src/programs.ts",
     "symbol": "realPathAsStored",
     "count": 2,
