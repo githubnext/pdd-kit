@@ -69,6 +69,9 @@ BadTrace(s) ==
       [] s = "rerunAfterCancel" -> <<[Rerun(R(T, K, K)) EXCEPT !.cancelled = TRUE], [Rerun(R(T, K, K)) EXCEPT !.cancelled = TRUE, !.rerunning = TRUE]>>
       [] s = "rerunAfterBudget" -> <<[Rerun(R(T, K, K)) EXCEPT !.timeUp = TRUE], [Rerun(R(T, K, K)) EXCEPT !.timeUp = TRUE, !.rerunning = TRUE]>>
       [] s = "failedRerunStays" -> <<[Rerun(R(T, K, K)) EXCEPT !.phase = "failed", !.cancelled = TRUE, !.rerunning = TRUE]>>
+      [] s = "startsAtSurvivor" -> <<[Start EXCEPT !.next = 1, !.started = {0}, !.results = R(K, S, X), !.stopAt = 1],
+                                     [Start EXCEPT !.next = 2, !.started = {0}, !.results = R(K, S, X), !.stopAt = 1, !.wst = [Start.wst EXCEPT ![2] = "prep"],
+                                      !.wpos = [Start.wpos EXCEPT ![2] = 1], !.treeWork = [Start.treeWork EXCEPT ![2] = TRUE]]>>
       [] s = "fullRun" -> <<Start, Rerun(R(K, S, K)), [Rerun(R(K, S, K)) EXCEPT !.phase = "report"], Done(R(K, S, K), <<K, S, K>>)>>
       [] s = "rerunFixed" -> <<Rerun(R(T, K, K)), [Rerun(R(T, K, K)) EXCEPT !.rerunning = TRUE], [Rerun(R(K, K, K)) EXCEPT !.rerunI = 2], [Rerun(R(K, K, K)) EXCEPT !.rerunI = 4, !.phase = "report"],
                                [Done(R(K, K, K), <<K, K, K>>) EXCEPT !.rerunI = 4]>>
@@ -83,7 +86,7 @@ BadCases ==
     ELSE {"lastOutcomeChanged", "settledRerun", "otherThanCurrent", "droppedWithBudgetLeft", "reportDiffers", "reportListsNone",
           "reportShort", "failedWithReport", "failedUncancelled", "cancelledReports", "failedWorkerStays", "neverEnds", "startsTwice",
           "startAfterCancel", "checkAfterStop", "refreshWhileChecking", "rerunBeforeWorkersEnd", "rerunAfterCancel", "rerunAfterBudget",
-          "failedRerunStays"}
+          "failedRerunStays", "startsAtSurvivor"}
 GoodCases ==
     IF W = 1 THEN {}
     ELSE IF Iterating THEN {"iterationStopped"}
@@ -121,6 +124,7 @@ RefutedSpecFullStartsTwice == [][story = "startsTwice" => Intended!StartsWithinL
 RefutedSpecFullStartAfterCancel == [][story = "startAfterCancel" => Intended!StartsWithinLimits]_badVars
 RefutedSpecFullCheckAfterStop == [][story = "checkAfterStop" => Intended!StartsWithinLimits]_badVars
 RefutedSpecFullRefreshWhileChecking == [][story = "refreshWhileChecking" => Intended!RefreshesOnlyFree]_badVars
+RefutedSpecFullStartsAtSurvivor == [][story = "startsAtSurvivor" => Intended!StartsWithinLimits]_badVars
 RefutedSpecFullRerunAfterCancel == [][story = "rerunAfterCancel" => Intended!StartsWithinLimits]_badVars
 RefutedSpecFullRerunAfterBudget == [][story = "rerunAfterBudget" => Intended!StartsWithinLimits]_badVars
 RefutedSpecFullFailedRerunStays == story = "failedRerunStays" => Intended!RunEnds

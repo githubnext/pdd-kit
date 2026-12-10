@@ -10,6 +10,7 @@
     "models/tla/SpecQualityJobs/crosscheck/TraceSpecQualityJobs.tla",
     "models/tla/SpecQualityJobs/crosscheck/replay.mjs",
     "models/tla/SpecQualityJobs/crosscheck/check.sh",
+    "models/tla/SpecQualityJobs/crosscheck/verdict.mjs",
     "models/tla/SpecQualityJobs/crosscheck/coverage.mjs",
     "models/tla/McpRoots/crosscheck/coverage.mjs"
   ]

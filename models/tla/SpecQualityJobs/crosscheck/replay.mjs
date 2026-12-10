@@ -10,6 +10,7 @@ import { spawn } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { exitCodeOf, plannedVerdicts, runVerdict, savedRunProblem, settingsProblem, summaryLine, tlaEntry, wholeSetting } from "./verdict.mjs";
 
 const here = import.meta.dirname;
 const root = resolve(here, "../../../..");
@@ -17,12 +18,27 @@ const pddKit = join(root, "bin", "pdd-kit.mjs");
 const { mutantLanguage, mutantOrder, runMutants } = await import(join(root, "packages", "core", "src", "workflows", "lib", "mutants.ts"));
 const { workerCount } = await import(join(root, "packages", "core", "src", "backends", "mutate-job-rules.ts"));
 const seed = process.env.PDD_SEED ?? "1";
-const cases = Number(process.env.PDD_CASES ?? "100");
-const parallel = Number(process.env.PDD_PARALLEL ?? "4");
-// PDD_RECORDED names a file of logs an earlier run saved with PDD_SAVE, so a model mutant replays the same runs.
-// PDD_RECORD_ONLY records the runs and replays none: coverage.mjs runs it so, with NODE_V8_COVERAGE in its environment.
+const cases = wholeSetting(process.env.PDD_CASES, 100, 0);
+const parallel = wholeSetting(process.env.PDD_PARALLEL, 4, 1);
+if (cases === undefined || parallel === undefined) {
+  console.error(`PDD_CASES must be a whole number from 0 and PDD_PARALLEL one from 1 (they are ${JSON.stringify(process.env.PDD_CASES)} and ${JSON.stringify(process.env.PDD_PARALLEL)}): nothing ran`);
+  process.exit(2);
+}
+// PDD_RECORDED names a file of logs an earlier run saved with PDD_SAVE, so a model mutant replays the same runs; each
+// trace must be in it, in the shape savedRunProblem checks. PDD_RECORD_ONLY records the runs and replays none:
+// coverage.mjs runs it so, with NODE_V8_COVERAGE in its environment.
+const recordedFile = process.env.PDD_RECORDED || undefined;
+if (recordedFile !== undefined && !existsSync(recordedFile)) {
+  console.error(`PDD_RECORDED names ${recordedFile}, which isn't there: nothing ran`);
+  process.exit(2);
+}
 const recordOnly = process.env.PDD_RECORD_ONLY === "1";
-const saved = process.env.PDD_RECORDED && existsSync(process.env.PDD_RECORDED) ? JSON.parse(readFileSync(process.env.PDD_RECORDED, "utf8")) : undefined;
+const clash = settingsProblem({ recordOnly, recorded: recordedFile });
+if (clash) {
+  console.error(`${clash}: nothing ran`);
+  process.exit(2);
+}
+const saved = recordedFile === undefined ? undefined : JSON.parse(readFileSync(recordedFile, "utf8"));
 
 const timeout = 1;
 const mutateSeed = "trace";
@@ -123,13 +139,19 @@ async function record(script) {
     cached = first.report.mutants.filter(mutant => settled.has(mutant.outcome)).map(mutant => ({ position: ids.indexOf(mutant.id.slice(file.length + 1)), outcome: mutant.outcome }));
   }
   const { log } = await mutate(world, { ...script.run, label: "traced" });
-  const n = Math.min(script.run.max, script.run.sample ?? script.run.max);
-  const iterating = script.run.sample !== undefined || script.run.budget !== undefined;
+  const { N, Iterating } = expectedConstants(script);
   // Only an iteration run reads the cache.
-  const reused = iterating ? cached.filter(each => each.position < n) : [];
+  const reused = Iterating ? cached.filter(each => each.position < N) : [];
+  return { constants: { ...expectedConstants(script), W: workerCount(script.run.jobs, N, reused.length), Cached: reused }, log };
+}
+
+/** The constants a script fixes: its tried and planned mutants, and whether it iterates or has a budget. */
+function expectedConstants(script) {
   return {
-    constants: { W: workerCount(script.run.jobs, n, reused.length), N: n, Planned: script.run.max, Iterating: iterating, Budgeted: script.run.budget !== undefined, Cached: reused },
-    log,
+    N: Math.min(script.run.max, script.run.sample ?? script.run.max),
+    Planned: script.run.max,
+    Iterating: script.run.sample !== undefined || script.run.budget !== undefined,
+    Budgeted: script.run.budget !== undefined,
   };
 }
 
@@ -192,7 +214,7 @@ async function replay(name, recorded) {
   const cachedOutcome = constants.Cached.length
     ? `[p \\in {${constants.Cached.map(each => each.position).join(", ")}} |-> CASE ${constants.Cached.map(each => `p = ${each.position} -> ${tla(each.outcome)}`).join(" [] ")}]`
     : `[p \\in {} |-> "killed"]`;
-  writeFileSync(join(dir, "MCTrace.tla"), `---- MODULE MCTrace ----\nEXTENDS TraceSpecQualityJobs\nTheCached == ${cachedOutcome}\nTheLog == <<\n  ${log.map(tla).join(",\n  ")}\n>>\n====\n`);
+  writeFileSync(join(dir, "MCTrace.tla"), `---- MODULE MCTrace ----\nEXTENDS TraceSpecQualityJobs\nTheCached == ${cachedOutcome}\nTheLog == <<\n  ${log.map(tlaEntry).join(",\n  ")}\n>>\n====\n`);
   writeFileSync(join(dir, "MCTrace.cfg"), [
     "CONSTANTS",
     `    W = ${constants.W}`,
@@ -210,17 +232,17 @@ async function replay(name, recorded) {
     "CHECK_DEADLOCK FALSE",
     "",
   ].join("\n"));
-  const output = await new Promise(done => {
+  const run = await new Promise(done => {
     const env = { ...process.env, JAVA_TOOL_OPTIONS: `-Djava.io.tmpdir=${join(dir, "tmp")}` };
     const child = spawn(process.execPath, [pddKit, "tool", "tla", "tlc", "--config", join(dir, "MCTrace.cfg"), join(dir, "MCTrace.tla"), "-workers", "1"], { cwd: dir, env, stdio: ["ignore", "pipe", "pipe"] });
-    let text = "";
-    child.stdout.on("data", chunk => (text += chunk));
-    child.stderr.on("data", chunk => (text += chunk));
-    child.on("close", () => done(text));
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", chunk => (stdout += chunk));
+    child.stderr.on("data", chunk => (stderr += chunk));
+    child.on("close", (code, signal) => done({ stdout, stderr, code, signal }));
   });
-  if (/^COUNTEREXAMPLE/m.test(output) && /TraceUnfinished/.test(output)) return "agrees";
-  if (/^PASS/m.test(output)) return "disagrees";
-  return `error: ${output.split("\n").slice(0, 3).join(" ")}`;
+  const { verdict, detail } = runVerdict(run);
+  return verdict === "error" ? `error: ${detail}` : verdict;
 }
 
 async function pool(items, limit, work) {
@@ -237,24 +259,32 @@ const next = random(seed);
 const generated = Array.from({ length: cases }, (_, n) => generate(next, `generated-${n + 1}`));
 const scripts = [...edges, ...generated];
 const recordings = {};
-let disagreements = 0;
+// One verdict for each trace: agrees, disagrees, or error for a trace TLC couldn't judge or that couldn't be recorded.
+const verdicts = [];
 const examples = [];
 const errors = [];
 try {
   await pool(scripts, parallel, async script => {
     try {
-      const recorded = saved?.[script.name] ?? await record(script);
+      let recorded;
+      if (saved === undefined) recorded = await record(script);
+      else {
+        const problem = savedRunProblem(saved[script.name], expectedConstants(script));
+        if (problem) throw new Error(`the saved run in ${recordedFile} can't be replayed: ${problem}`);
+        recorded = saved[script.name];
+      }
       recordings[script.name] = recorded;
       if (recordOnly) return;
       const verdict = await replay(script.name, recorded);
       const starts = recorded.log.filter(entry => entry.k === "start" || entry.k === "rerun").length;
       console.log(`${script.name}: ${verdict} (${starts} checks, ${recorded.log.at(-1).k}${recorded.log.some(entry => entry.k === "cancel") ? ", SIGINT" : ""})`);
+      verdicts.push(verdict === "agrees" || verdict === "disagrees" ? verdict : "error");
       if (verdict !== "agrees") {
-        if (verdict === "disagrees") disagreements++;
-        else errors.push(`${script.name}: ${verdict}`);
+        if (verdict !== "disagrees") errors.push(`${script.name}: ${verdict}`);
         if (examples.length < 5) examples.push({ trace: script.name, verdict, script, ...recorded });
       }
     } catch (error) {
+      if (!recordOnly) verdicts.push("error");
       errors.push(`${script.name}: ${error.message}`);
       console.log(`${script.name}: error: ${error.message}`);
     }
@@ -267,6 +297,10 @@ try {
     rmSync(scratch, { recursive: true });
   } else console.log(`kept ${scratch}`);
 }
+// A planned trace that gave no verdict, or no recording, never counts as checked.
+const missing = scripts.length - (recordOnly ? Object.keys(recordings).length : verdicts.length);
+if (missing > 0) errors.push(`${missing} of ${scripts.length} planned traces gave ${recordOnly ? "no recording" : "no verdict"}`);
+const judged = recordOnly ? verdicts : plannedVerdicts(verdicts, scripts.length);
 if (errors.length) console.log(`errors: ${errors.join("; ")}`);
-console.log(JSON.stringify({ cases: generated.length, edge_cases: edges.length, disagreements: disagreements + errors.length, examples }));
-if (recordOnly && errors.length) process.exitCode = 1;
+console.log(summaryLine({ recordOnly, cases: generated.length, edgeCases: edges.length, recorded: Object.keys(recordings).length, verdicts: judged, errors: errors.length, examples }));
+process.exitCode = exitCodeOf({ recordOnly, verdicts: judged, errors: errors.length });

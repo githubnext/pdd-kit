@@ -9,6 +9,15 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { makeRunFolder, readReports, removeRunFolder } from "../../McpRoots/crosscheck/coverage.mjs";
 
+/**
+ * The environment coverage records in: a fresh recording, so without a PDD_RECORDED the caller's environment names, which
+ * would replay saved runs that run no code, and without the PDD_SAVE a replay writes.
+ */
+export function recordingEnv(env, folder) {
+  const { PDD_RECORDED: _saved, PDD_SAVE: _save, ...inherited } = env;
+  return { ...inherited, PDD_RECORD_ONLY: "1", NODE_V8_COVERAGE: folder };
+}
+
 /** The share of the scheduling's lines that ran, by the innermost V8 range at each line's first character, in any run. */
 export function lineCoverage(reports, file) {
   const url = pathToFileURL(file).href;
@@ -44,7 +53,7 @@ if (import.meta.main) {
   try {
     const recorded = spawnSync(process.execPath, [join(import.meta.dirname, "replay.mjs")], {
       cwd: import.meta.dirname,
-      env: { ...process.env, PDD_RECORD_ONLY: "1", NODE_V8_COVERAGE: run.folder },
+      env: recordingEnv(process.env, run.folder),
       stdio: ["ignore", "ignore", "inherit"],
     });
     if (recorded.status !== 0) throw new Error(`replay.mjs exited ${recorded.status ?? recorded.signal} while recording for coverage`);
