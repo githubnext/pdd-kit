@@ -51,12 +51,14 @@ SetupFinishes == ended = "setup" => (endedFailed \/ SetUp) /\ RecordTrue
 \* An uninstall that runs to its end after runs stopped partway removes what setup and the installer added, but what it leaves in place and names, and leaves setup's record true
 UninstallFinishes == ended = "uninstall" => Removed
 
+KeepsOthers ==
+    run # "idle" =>
+        /\ qMarket = "other" => qMarket' = "other"
+        /\ power.own = "other" => power' = power
+        /\ pldb \in {"same", "custom"} => pldb' = pldb
+
 \* Setup and uninstall never take, change or remove a marketplace, power or pldb server that another source put there, also one exactly like setup's
-OthersKept ==
-    [][run # "idle" =>
-         /\ qMarket = "other" => qMarket' = "other"
-         /\ power.own = "other" => power' = power
-         /\ pldb \in {"same", "custom"} => pldb' = pldb]_vars
+OthersKept == [][KeepsOthers]_vars
 
 \* Only an uninstall stopped after it removed the pdd-kit command leaves PDD Kit where neither setup nor uninstall can run
 CommandGoesFirst == run = "idle" /\ copy # "ours" => cmd = "none"

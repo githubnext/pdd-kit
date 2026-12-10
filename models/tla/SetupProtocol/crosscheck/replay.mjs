@@ -15,6 +15,8 @@ const driver = join(root, "packages", "setup", "test", "run-in-child.ts");
 const seed = process.env.PDD_SEED ?? "1";
 const cases = Number(process.env.PDD_CASES ?? "30");
 const parallel = Number(process.env.PDD_PARALLEL ?? "4");
+// PDD_RECORDED names a file of logs an earlier run saved with PDD_SAVE, so a model mutant replays the same runs.
+const saved = process.env.PDD_RECORDED && existsSync(process.env.PDD_RECORDED) ? JSON.parse(readFileSync(process.env.PDD_RECORDED, "utf8")) : undefined;
 
 const pluginRoot = (name) => (existsSync(join(root, "apps", name, ".plugin-root")) ? join(root, "apps", name, ".plugin-root") : join(root, "apps", name));
 const kiroSource = pluginRoot("kiro-cli");
@@ -284,14 +286,16 @@ async function pool(items, limit, work) {
 const next = random(seed);
 const generated = Array.from({ length: cases }, (_, n) => generate(next, `generated-${n + 1}`));
 const all = [...edges.map(edge => ({ ...edge, edge: true })), ...generated];
+const logs = {};
 let disagreements = 0;
 const examples = [];
 const errors = [];
 try {
-  calibrate();
+  if (all.some(script => saved?.[script.name] === undefined)) calibrate();
   await pool(all, parallel, async script => {
     try {
-      const log = record(script);
+      const log = saved?.[script.name] ?? record(script);
+      logs[script.name] = log;
       const verdict = await replay(script.name, log);
       console.log(`${script.name}: ${verdict} (${log.length - 1} steps, ${log.filter(entry => entry.killed !== "none").length} killed)`);
       if (verdict !== "agrees") {
@@ -304,6 +308,7 @@ try {
       console.log(`${script.name}: error: ${error.message}`);
     }
   });
+  if (process.env.PDD_SAVE) writeFileSync(process.env.PDD_SAVE, JSON.stringify(logs));
 } finally {
   if (!process.env.PDD_KEEP) {
     const found = lstatSync(scratch);
