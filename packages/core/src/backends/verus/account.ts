@@ -2023,6 +2023,12 @@ function rustflagProblems(flags: readonly string[], where: (index: number) => st
 const passedVariables = /^(?:HOME|USER|LOGNAME|USERNAME|LANG|TMPDIR|TMP|TEMP|SystemRoot|SYSTEMROOT|SystemDrive|windir|ComSpec|USERPROFILE|HOMEDRIVE|HOMEPATH|APPDATA|LOCALAPPDATA|ProgramData|ProgramFiles|ProgramFiles\(x86\)|ProgramW6432|CommonProgramFiles|NUMBER_OF_PROCESSORS|PROCESSOR_ARCHITECTURE|OS|HTTPS?_PROXY|https?_proxy|NO_PROXY|no_proxy|SSL_CERT_FILE|SSL_CERT_DIR|SSH_AUTH_SOCK|CARGO_HOME|RUSTUP_HOME|RUSTUP_TOOLCHAIN|CARGO_REGISTRY_TOKEN|CARGO_REGISTRIES_[A-Z0-9_]+_TOKEN|CARGO_(?:HTTP|NET)_[A-Z0-9_]+)$/;
 
 /**
+ * A verus on PATH the account refuses to run: where it really is, the file PATH names, and why, as a person reads it. The
+ * account keeps it as it is, beside the problem line that prints it, so missingVerus never reads a path back out of text.
+ */
+type RefusedVerus = { found: string; file: string; reason: string };
+
+/**
  * The environment a crate's account runs in, and what in the caller's environment `env` would make the build that ships
  * there other than what Verus checked (see the trust boundary at the top of this module). `env` in the result is the
  * whole environment of every command the account runs (see accountRunner): only {@link passedVariables}; PATH with only
@@ -2036,8 +2042,9 @@ const passedVariables = /^(?:HOME|USER|LOGNAME|USERNAME|LANG|TMPDIR|TMP|TEMP|Sys
  * exemption; CARGO_HOME or RUSTUP_HOME in the project; a VERUS_Z3_PATH naming another Z3; and each variable that hands
  * rustc, a C compiler, the linker or the loader other code, flags or programs.
  */
-export function buildEnvironment(crate: string, verusVersion: string, env: Readonly<Record<string, string | undefined>> = process.env, platform: NodeJS.Platform = process.platform): { env: Record<string, string>; untrusted: string[]; trusted: string[]; problems: string[]; lines: string[] } {
+export function buildEnvironment(crate: string, verusVersion: string, env: Readonly<Record<string, string | undefined>> = process.env, platform: NodeJS.Platform = process.platform): { env: Record<string, string>; untrusted: string[]; trusted: string[]; problems: string[]; lines: string[]; refused: RefusedVerus[] } {
   const problems: string[] = [];
+  const refused: RefusedVerus[] = [];
   const lines: string[] = [];
   const windows = platform === "win32";
   // The caller's temporary folder, as os.tmpdir() reads it from the environment.
@@ -2097,6 +2104,7 @@ export function buildEnvironment(crate: string, verusVersion: string, env: Reado
       if (problem !== undefined && !reported.has(problem)) {
         reported.add(problem);
         problems.push(problem);
+        if (entry !== undefined && /^verus(?:\.exe)?$/i.test(program)) refused.push({ found, file, reason: inside(real) || inside(found) ? "in a folder of the project or the temporary folder" : "outside the folders the system, the Rust toolchain and PDD Kit install programs in" });
       }
     }
   }
@@ -2143,7 +2151,10 @@ export function buildEnvironment(crate: string, verusVersion: string, env: Reado
     if (beside === undefined) return false;
     const real = realPath(beside);
     const problem = `BUILD ENV PATH: verus is ${printedPath(found)}${found === file ? "" : ` (${printedPath(file)})`}, whose ${printedPath(basename(beside))} beside it, ${printedPath(real)}, is ${inside(real) ? "in a folder of the project or the temporary folder" : "outside the folders the system, the Rust toolchain and PDD Kit install programs in"}, so the build that ships here may not be what Verus checked: install Verus in pdd-kit's tools folder with its own ${printedPath(basename(beside))}`;
-    if (!problems.includes(problem)) problems.push(problem);
+    if (!problems.includes(problem)) {
+      problems.push(problem);
+      refused.push({ found, file, reason: `whose ${printedPath(basename(beside))} beside it, ${printedPath(real)}, is ${inside(real) ? "in a folder of the project or the temporary folder" : "outside the folders the system, the Rust toolchain and PDD Kit install programs in"}` });
+    }
     return true;
   }).some(Boolean);
   // Fail closed: a trusted folder holding a program the account's own PATH would run that really is somewhere not trusted
@@ -2197,7 +2208,7 @@ export function buildEnvironment(crate: string, verusVersion: string, env: Reado
   clean[pathName] = kept.join(delimiter);
   if (windows) clean.PATHEXT = cleanPathExtensions;
   if (bundled !== undefined) clean.VERUS_Z3_PATH = bundled;
-  return { env: clean, untrusted, trusted, problems, lines };
+  return { env: clean, untrusted, trusted, problems, lines, refused };
 }
 
 /**
@@ -2287,16 +2298,14 @@ export const verusToolsBundle = (version: string, platform: string = process.pla
  * trust it, or none at all; then, after taking a refused one off PATH, the command that installs the release in pdd-kit's
  * tools folder, where the account finds it itself. Undefined when that PATH has a verus.
  */
-export function missingVerus(environment: Pick<ReturnType<typeof buildEnvironment>, "env" | "problems">, release: VerusRelease, platform: NodeJS.Platform = process.platform): { why: string; fix: string } | undefined {
+export function missingVerus(environment: Pick<ReturnType<typeof buildEnvironment>, "env" | "refused">, release: VerusRelease, platform: NodeJS.Platform = process.platform): { why: string; fix: string } | undefined {
   if (accountVerus(environment, platform) !== undefined) return undefined;
-  const refused = environment.problems.map(line => /^BUILD ENV PATH: verus(?:\.exe)? is (.+?)(?: \(([^)]*)\))?, (in a folder of the project or the temporary folder|outside the folders the system, the Rust toolchain and PDD Kit install programs in|whose \S+ beside it, .+? is (?:in a folder of the project or the temporary folder|outside the folders the system, the Rust toolchain and PDD Kit install programs in)), /.exec(line)).find(found => found !== null);
+  const refused = environment.refused[0];
   const why = refused === undefined ? "there is no verus on PATH"
-    : refused[3]!.startsWith("whose ") ? `the verus on PATH, ${refused[1]}, would run ${refused[3]!.slice("whose ".length).replace(/ beside it, /, " from beside it, ")}, where the account never runs a program`
-    : `the verus on PATH, ${refused[1]}, is ${refused[3]}, where the account never runs a program`;
+    : refused.reason.startsWith("whose ") ? `the verus on PATH, ${printedPath(refused.found)}, would run ${refused.reason.slice("whose ".length).replace(/ beside it, /, " from beside it, ")}, where the account never runs a program`
+    : `the verus on PATH, ${printedPath(refused.found)}, is ${refused.reason}, where the account never runs a program`;
   // The account finds the release in pdd-kit's tools folder itself: PATH needs nothing, but a Verus it refuses has to leave it.
-  // The refusal names the verus through printedPath, so a quoted name is JSON's, read back to the path before its folder is taken.
-  const named = (text: string) => text.startsWith('"') ? JSON.parse(text) as string : text;
-  const leave = refused === undefined ? "" : `Take ${printedPath(dirname(named(refused[2] ?? refused[1]!)))} off PATH, and i`;
+  const leave = refused === undefined ? "" : `Take ${printedPath(dirname(refused.file))} off PATH, and i`;
   // A platform the release has no bundle for, such as a Linux whose C library is musl, has nothing to install.
   const here = hostPlatform(platform);
   if (!verusPlatforms(release).includes(here)) return { why, fix: `Verus ${release.version} has no build for this platform, ${here}, so pdd-kit can't install it here: pdd-kit installs it on ${platformsText(verusPlatforms(release))}. Check this crate on one of those platforms.` };

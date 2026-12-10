@@ -1862,10 +1862,20 @@ test("an account that stops before it reads a VIR log prints the trust list it w
     }
 });
 
-test("an account that refuses the verus on PATH in a folder named with a control character says to take that folder off PATH, quoted with the control escaped", () => {
-    const problem = 'BUILD ENV PATH: verus is "/work/ring\\u0007ing/verus", in a folder of the project or the temporary folder, so the build that ships here may not be what Verus checked';
-    const refused = missingVerus({ env: { PATH: "/nonexistent" }, problems: [problem] }, verusRelease, "linux");
+test("an account that refuses the verus on PATH in a folder whose name holds a control character or a parenthesis says to take that folder off PATH, quoted with the control escaped", { skip: process.platform === "win32" ? "a name with a control character is a POSIX name" : false }, async t => {
+    const dir = temporary("pdd-kit-refused-verus-");
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    // A verus in the project, reached through a link on PATH from a folder whose name holds a bell and a closing parenthesis.
+    const crate = join(dir, "crate");
+    await mkdir(crate, { recursive: true });
+    await writeFile(join(crate, "verus"), "#!/bin/sh\n", { mode: 0o755 });
+    const bin = join(dir, "ring\u0007ing) bin");
+    await mkdir(bin);
+    await symlink(join(crate, "verus"), join(bin, "verus"));
+    const environment = buildEnvironment(crate, verusRelease.version, { PATH: [bin, "/usr/bin", "/bin"].join(delimiter), CARGO_HOME: join(dir, "cargo-home"), PDD_KIT_TOOLS_HOME: join(dir, "tools") }, "linux");
+    const refused = missingVerus(environment, verusRelease, "linux");
     assert.ok(refused !== undefined);
-    assert.match(refused.why, /^the verus on PATH, "\/work\/ring\\u0007ing\/verus", is in a folder of the project or the temporary folder/);
-    assert.match(refused.fix, /^Take "\/work\/ring\\u0007ing" off PATH, and install Verus /);
+    assert.match(refused.why, /^the verus on PATH, \S*crate\/verus, is in a folder of the project or the temporary folder/);
+    assert.match(refused.fix, /^Take "\/\S*\/ring\\u0007ing\) bin" off PATH, and install Verus /);
+    assert.doesNotMatch(`${refused.why}\n${refused.fix}`, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
 });
