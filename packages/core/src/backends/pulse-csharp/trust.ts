@@ -23,7 +23,12 @@
  *   (R22.14), and an unreachable point is a proof obligation (R27.48);
  * - C# the project's Release build compiles otherwise than palcs read it, as `dotnet msbuild` evaluates that build and
  *   the C# compiler reads both (see `markersProgram`), and `[Wrapping]` where that build checks overflow, since it
- *   throws where palcs takes the arithmetic to wrap.
+ *   throws where palcs takes the arithmetic to wrap;
+ * - a member pal-csharp must verify with no function in a module F* verified cleanly at the C# start palcs's provenance
+ *   (`source_range_info.json`) records for it: each method, constructor, operator, property or indexer with a body in
+ *   the files given, and each lambda palcs lifts, as the C# compiler reads them (`palcsObligations`), unless
+ *   pal-csharp's own rules exempt it, which the account prints. A module counts only when F* says it verified it, with
+ *   no error and no escape, so a member palcs silently skips, or one F* never verified, is unproved.
  *
  * It imports only Node's own modules and pdd-kit modules that do, since the committed trust gate carries it.
  */
@@ -34,9 +39,12 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
 import { pathFrom, repositoryPath, shownPath } from "../../workflows/lib/repository-paths.ts";
-import { escapeReport, readFStarMessages, scanFStarSource, tacticAdmit } from "../fstar-kit/report.ts";
+import { escapeReport, scanFStarSource, tacticAdmit } from "../fstar-kit/report.ts";
+import { readFStarOutput } from "../../readers/fstar.ts";
+import { readSourceRanges } from "../../readers/palcs-ranges.ts";
 import { childEnv, launchFile, notOnPath } from "../../program-launch.ts";
-import { matchTrusted, readSourceText, verdict, type Site, type SourceText } from "../trust-kit/sites.ts";
+import { TrustLedger } from "../trust-kit/ledger.ts";
+import { matchTrusted, readSourceText, type Site, type SourceText } from "../trust-kit/sites.ts";
 import { dotnetEnv, dotnetProgram, dotnetSdk, projectSdk } from "./dotnet.ts";
 import { sdkGlobalJson } from "./setup.ts";
 
@@ -82,6 +90,84 @@ foreach (var tree in compilation.SyntaxTrees)
         var type = (info.Symbol ?? info.CandidateSymbols.FirstOrDefault())?.ContainingType;
         if (type is null) Print("unbound", attribute.GetLocation(), attribute.Name.ToString());
         else if (type.ContainingNamespace?.ToDisplayString() == "PalLang") Print("attribute", attribute.GetLocation(), type.Name);
+    }
+}
+
+// The members pal-csharp must verify, each a \`member\` line at the token palcs's provenance records for it: each method,
+// constructor, operator, property or indexer with a body in the files given, and each lambda in one. A member pal-csharp's
+// own rules exempt carries why in its message: a ghost member, an override of a [Model], a specification binding, a
+// member of a specification type, of an exception class, a [Region] class's constructor, or, under
+// [assembly: TranslateAnnotatedOnly], an unannotated member; and a lambda passed to PalLang or to another assembly.
+bool PalAttribute(AttributeData a) => a.AttributeClass?.ContainingNamespace?.ToDisplayString() == "PalLang";
+bool PalNamed(ISymbol? s, params string[] names) => s is not null && s.GetAttributes().Any(a => PalAttribute(a) && names.Contains(a.AttributeClass!.Name));
+bool Annotated(ISymbol? s) => s is not null && s.GetAttributes().Any(PalAttribute);
+var annotatedOnly = compilation.Assembly.GetAttributes().Any(a => PalAttribute(a) && a.AttributeClass!.Name == "TranslateAnnotatedOnlyAttribute");
+bool SpecTypeDeclaration(INamedTypeSymbol? t) => t is not null && (PalNamed(t, "SpecTypeAttribute") || t.GetMembers().Any(m => PalNamed(m, "SpecOpAttribute", "SpecCtorAttribute", "RegionOpAttribute")));
+bool ModelChain(ISymbol? s) => s switch
+{
+    IPropertySymbol p => PalNamed(p, "ModelAttribute") || ModelChain(p.OverriddenProperty),
+    IMethodSymbol m => PalNamed(m, "ModelAttribute") || ModelChain(m.OverriddenMethod),
+    _ => false,
+};
+bool ExceptionClass(INamedTypeSymbol? t)
+{
+    for (var at = t; at is not null; at = at.BaseType) if (at.ToDisplayString() == "System.Exception") return true;
+    return false;
+}
+string? Exempt(ISymbol symbol)
+{
+    if (PalNamed(symbol, "SpecAttribute", "LemmaAttribute", "ModelAttribute")) return "ghost: a [Spec], [Lemma] or [Model]";
+    if (ModelChain(symbol)) return "an override of a [Model], a specification (R9.6)";
+    if (PalNamed(symbol, "SpecOpAttribute", "SpecCtorAttribute", "SpecCaseAttribute", "SpecBindingAttribute")) return "a specification binding, its F* meaning trusted as written";
+    if (SpecTypeDeclaration(symbol.ContainingType)) return "a member of a specification type (R11.1a)";
+    if (ExceptionClass(symbol.ContainingType)) return "a member of an exception class, declared in palcs's Exceptions module (R19.1)";
+    if (symbol is IMethodSymbol { MethodKind: MethodKind.Constructor } && PalNamed(symbol.ContainingType, "RegionAttribute")) return "a [Region] class's constructor (R27.16)";
+    // A property's or an indexer's contract may sit on the property or on an accessor (R22.13).
+    var annotated = Annotated(symbol) || symbol is IMethodSymbol { AssociatedSymbol: { } owner } && Annotated(owner)
+        || symbol is IPropertySymbol p && (Annotated(p.GetMethod) || Annotated(p.SetMethod));
+    if (annotatedOnly && !annotated) return "unannotated, outside [assembly: TranslateAnnotatedOnly]'s scope (R20.1, R22.3)";
+    return null;
+}
+void PrintMember(Location location, string name, string? exempt)
+{
+    var span = location.GetLineSpan();
+    Console.WriteLine(JsonSerializer.Serialize(new { kind = "member", file = span.Path, line = span.StartLinePosition.Line + 1, character = span.StartLinePosition.Character, name, message = exempt }));
+}
+var given = new HashSet<string>(args.Select(Path.GetFullPath));
+foreach (var tree in compilation.SyntaxTrees.Where(t => given.Contains(Path.GetFullPath(t.FilePath))))
+{
+    var model = compilation.GetSemanticModel(tree);
+    foreach (var node in tree.GetRoot().DescendantNodes())
+    {
+        bool Bodied(AccessorListSyntax? list) => list?.Accessors.Any(a => a.Body is not null || a.ExpressionBody is not null) ?? false;
+        SyntaxToken? token = node switch
+        {
+            MethodDeclarationSyntax m when m.Body is not null || m.ExpressionBody is not null => m.Identifier,
+            ConstructorDeclarationSyntax c when c.Body is not null || c.ExpressionBody is not null => c.Identifier,
+            OperatorDeclarationSyntax o when o.Body is not null || o.ExpressionBody is not null => o.OperatorToken,
+            ConversionOperatorDeclarationSyntax o when o.Body is not null || o.ExpressionBody is not null => o.Type.GetFirstToken(),
+            PropertyDeclarationSyntax p when p.ExpressionBody is not null || Bodied(p.AccessorList) => p.Identifier,
+            IndexerDeclarationSyntax ix when ix.ExpressionBody is not null || Bodied(ix.AccessorList) => ix.ThisKeyword,
+            _ => null,
+        };
+        if (token is null || model.GetDeclaredSymbol(node) is not { } symbol) continue;
+        var exempt = Exempt(symbol);
+        PrintMember(token.Value.GetLocation(), symbol.ToDisplayString(), exempt);
+        if (exempt is not null) continue;
+        // A lambda palcs lifts into a function of its own: one passed, with each lambda around it, to a method the
+        // compilation declares. One passed to PalLang (Pal.Forall) is specification, and one passed to a method from
+        // another assembly (LINQ) is read through that method's image, so neither is a function of its own.
+        foreach (var lambda in node.DescendantNodes().OfType<AnonymousFunctionExpressionSyntax>())
+        {
+            var lifted = true;
+            for (SyntaxNode? at = lambda; at is not null && at != node; at = at.Parent)
+            {
+                if (at is not AnonymousFunctionExpressionSyntax || at.Parent is not ArgumentSyntax { Parent.Parent: InvocationExpressionSyntax call }) continue;
+                var target = model.GetSymbolInfo(call).Symbol as IMethodSymbol;
+                if (target is null || target.ContainingNamespace?.ToDisplayString() == "PalLang" || target.OriginalDefinition.DeclaringSyntaxReferences.IsEmpty) lifted = false;
+            }
+            PrintMember(lambda.GetLocation(), $"a lambda in {symbol.ToDisplayString()}", lifted ? null : "passed to PalLang or to a method another assembly declares, so no function of its own");
+        }
     }
 }
 
@@ -245,8 +331,12 @@ const runIn = (argv: readonly string[], cwd: string, env: Record<string, string>
   child.on("close", code => done({ code, stdout, stderr }));
 });
 
-/** What the markers program prints: an attribute, an error or an unbound attribute palcs's compilation has, or a drift from the build, with what it says. */
-export type Marker = { kind: "attribute" | "error" | "unbound" | "drift"; file: string; line: number; name: string; message?: string };
+/**
+ * What the markers program prints: an attribute, an error or an unbound attribute palcs's compilation has, a drift from
+ * the build, with what it says, or a member pal-csharp must verify, at the token palcs's provenance records for it (its
+ * 0-based character), with why pal-csharp's rules exempt it when they do.
+ */
+export type Marker = { kind: "attribute" | "error" | "unbound" | "drift" | "member"; file: string; line: number; name: string; message?: string | null; character?: number };
 
 /**
  * What the build that ships compiles, as MSBuild evaluates the project's Release configuration: what to call it, its
@@ -390,6 +480,29 @@ export type PalcsTrustOptions = {
   build?: ReleaseBuild | string;
 };
 
+/**
+ * The obligation source of a palcs run: each member the markers program reads that pal-csharp's rules don't exempt, an
+ * obligation of kind `verified` keyed by its file and the 0-based line and character palcs's provenance records for it,
+ * from the file it is in. An exempt member gets a line saying why. A file the markers were read for whole with nothing
+ * to verify is declared to hold nothing to check; when the markers couldn't be read, no file is.
+ */
+export function palcsObligations(ledger: TrustLedger, members: readonly Marker[] | undefined, files: readonly string[], show: (path: string) => string, key: (path: string) => string): string[] {
+  const lines: string[] = [];
+  const asked = new Set<string>();
+  for (const member of members ?? []) {
+    const from = show(member.file);
+    if (member.message) {
+      lines.push(`EXEMPT     ${from}:${member.line}  ${member.name}: ${member.message}`);
+      continue;
+    }
+    asked.add(key(member.file));
+    const unknown = ledger.obligation(from, "verified", `${key(member.file)}:${member.line - 1}:${member.character ?? -1}`, `${from}:${member.line} ${member.name}`);
+    if (unknown !== undefined) lines.push(unknown);
+  }
+  if (members !== undefined) for (const file of files) if (!asked.has(key(file))) ledger.nothingToCheck(show(file));
+  return lines;
+}
+
 /** The trust account of one palcs run, as lines ending with the verdict, and whether it holds. */
 export async function palcsTrust(options: PalcsTrustOptions): Promise<{ text: string; ok: boolean }> {
   const root = resolve(options.root);
@@ -398,18 +511,20 @@ export async function palcsTrust(options: PalcsTrustOptions): Promise<{ text: st
   /** One key for every spelling of a file the tools and the build report (a link, a Windows 8.3 short name): its repository path. */
   const key = (path: string) => repositoryPath(root, path) ?? resolve(path);
   const lines: string[] = [];
-  let problems = 0;
-  const fail = (line: string) => { problems++; lines.push(line); };
+  const ledger = new TrustLedger();
+  const fail = (line: string) => { lines.push(ledger.refusal(line)); };
+  const files = options.files.map(file => resolve(root, file));
+  for (const file of files) ledger.source(show(file));
 
   const diagnostics = await readFile(join(out, "diagnostics.json"), "utf8").catch(() => undefined);
-  if (diagnostics === undefined) fail(`PALCS      ${show(out)}/diagnostics.json is missing`);
+  if (diagnostics === undefined) lines.push(ledger.incomplete(`PALCS      ${show(out)}/diagnostics.json is missing`));
   else {
     let entries: { severity?: string; code?: string; message?: string; file?: string; range?: { start?: { line?: number } } }[] = [];
     try {
       entries = JSON.parse(diagnostics);
       if (!Array.isArray(entries)) throw new Error("not a list");
     } catch (error) {
-      fail(`PALCS      diagnostics.json isn't a list of diagnostics: ${error instanceof Error ? error.message : String(error)}`);
+      lines.push(ledger.incomplete(`PALCS      diagnostics.json isn't a list of diagnostics: ${error instanceof Error ? error.message : String(error)}`));
     }
     for (const entry of entries) {
       const at = `${show(resolve(root, entry.file ?? ""))}:${(entry.range?.start?.line ?? -1) + 1}`;
@@ -418,29 +533,46 @@ export async function palcsTrust(options: PalcsTrustOptions): Promise<{ text: st
     }
   }
 
+  // The modules F* verified with no error and no escape, by module name: the evidence a member was verified comes only from these.
+  const verified = new Set<string>();
   const modules = (await readdir(out).catch(() => [] as string[])).filter(name => name.endsWith(".fst") || name.endsWith(".fsti")).sort();
   for (const name of modules) {
     const messages = await readFile(join(out, `${name}.messages`), "utf8").catch(() => undefined);
-    if (messages === undefined) fail(`F*         ${name}: F* wasn't run on it, or its messages weren't kept in ${name}.messages`);
+    let clean = messages !== undefined;
+    if (messages === undefined) lines.push(ledger.incomplete(`F*         ${name}: F* wasn't run on it, or its messages weren't kept in ${name}.messages`));
     else {
-      const read = readFStarMessages(messages);
-      for (const line of read.unreadable) fail(`F*         ${name}: a line F* printed that pdd-kit can't read: ${line.slice(0, 200)}`);
+      const before = lines.length;
+      const read = ledger.records(readFStarOutput(messages), `${name}.messages`, lines);
+      if (lines.length > before) clean = false;
+      const issues = read.flatMap(record => record.kind === "issue" ? [record.issue] : []);
+      const errorsReported = Math.max(0, ...read.flatMap(record => record.kind === "errors" ? [record.count] : []));
       // F*'s own count of the errors it reported is evidence of an error even when none of them is in the file.
-      if (read.errorsReported > 0 && !read.messages.some(message => message.level === "Error")) fail(`F*         ${name}: F* says it reported ${read.errorsReported} error(s), and none of them is in its messages`);
-      for (const message of read.messages) {
-        const at = `${basename(message.file ?? name)}:${message.line}`;
-        if (message.level === "Error") fail(`F*         ERROR ${message.number} ${at}: ${message.text.slice(0, 300)}`);
-        else if (message.number === escapeReport || message.number === tacticAdmit) fail(`ESCAPE     F* reports ${message.number}, ${at}: ${message.text.slice(0, 300)}`);
+      if (errorsReported > 0 && !issues.some(issue => issue.level === "Error")) { clean = false; fail(`F*         ${name}: F* says it reported ${errorsReported} error(s), and none of them is in its messages`); }
+      for (const issue of issues) {
+        const at = `${basename(issue.file ?? name)}:${issue.line}`;
+        if (issue.level === "Error") { clean = false; fail(`F*         ERROR ${issue.number ?? -1} ${at}: ${issue.text.slice(0, 300)}`); }
+        else if (issue.number === escapeReport || issue.number === tacticAdmit) { clean = false; fail(`ESCAPE     F* reports ${issue.number}, ${at}: ${issue.text.slice(0, 300)}`); }
       }
+      if (clean) for (const record of read) if (record.kind === "verified" && !record.iface && `${record.module}.fst` === name) verified.add(record.module);
     }
-    for (const marker of scanFStarSource(await readFile(join(out, name), "utf8"))) fail(`ESCAPE     generated ${name}:${marker.line}: ${marker.marker}: ${marker.text}  (an assume or admit is never trusted, whatever comment it has: prove it instead)`);
+    const escapes = scanFStarSource(await readFile(join(out, name), "utf8"));
+    if (escapes.length) verified.delete(name.replace(/\.fsti?$/, ""));
+    for (const marker of escapes) fail(`ESCAPE     generated ${name}:${marker.line}: ${marker.marker}: ${marker.text}  (an assume or admit is never trusted, whatever comment it has: prove it instead)`);
+  }
+  // Each function palcs emitted for a member, from a module F* verified cleanly: the member's evidence, at its C# start.
+  const ranges = await readFile(join(out, "source_range_info.json"), "utf8").catch(() => undefined);
+  if (ranges === undefined) lines.push(ledger.incomplete(`PALCS      ${show(out)}/source_range_info.json is missing: palcs's record of the C# each construct came from wasn't kept`));
+  else {
+    for (const construct of ledger.records(readSourceRanges(ranges), "source_range_info.json", lines)) {
+      if (!construct.construct.startsWith("func_") || construct.module !== `Func_${construct.construct.slice(5)}` || !verified.has(construct.module)) continue;
+      ledger.evidence("verified", `${key(resolve(root, construct.file))}:${construct.line}:${construct.character}`, construct.module);
+    }
   }
 
-  const files = options.files.map(file => resolve(root, file));
   const sources = new Map<string, SourceText>();
   for (const path of files) {
     const text = await readFile(path, "utf8").catch(() => undefined);
-    if (text === undefined) fail(`PROBLEM    ${show(path)} can't be read`);
+    if (text === undefined) lines.push(ledger.incomplete(`PROBLEM    ${show(path)} can't be read`));
     else sources.set(key(path), readSourceText(path, text, "csharp"));
   }
   const sites: Site[] = [];
@@ -458,9 +590,10 @@ export async function palcsTrust(options: PalcsTrustOptions): Promise<{ text: st
     if (options.project !== undefined) for (const file of build.files.filter(entry => !files.includes(entry))) fail(`DRIFT      ${pathFrom(root, file)}  ${build.name} compiles it, and palcs translated it with none of the project's other files`);
   }
   const markers = options.markers ?? await boundMarkers(options.palcs, files, root, typeof build === "string" ? undefined : build);
-  if (typeof markers === "string") fail(`PROBLEM    ${markers}`);
+  if (typeof markers === "string") lines.push(ledger.incomplete(`PROBLEM    ${markers}`));
   else {
     for (const marker of markers) {
+      if (marker.kind === "member") continue;
       if (marker.kind === "error") fail(`C#         ${show(marker.file)}:${marker.line}  the compiler can't compile it as palcs does: ${marker.name}`);
       else if (marker.kind === "unbound") fail(`C#         ${show(marker.file)}:${marker.line}  the compiler binds the attribute [${marker.name}] to nothing, so what it is can't be read`);
       else if (marker.kind === "drift") fail(`DRIFT      ${show(marker.file)}:${marker.line}  ${marker.name ? `${marker.name}: ` : ""}${marker.message ?? ""}`);
@@ -471,15 +604,16 @@ export async function palcsTrust(options: PalcsTrustOptions): Promise<{ text: st
       }
     }
   }
+  lines.push(...palcsObligations(ledger, typeof markers === "string" ? undefined : markers.filter(marker => marker.kind === "member"), files, show, key));
   const ir = await readFile(join(out, palcsIrFile), "utf8").catch(() => undefined);
-  if (ir === undefined) fail(`PALCS      ${show(out)}/${palcsIrFile} is missing: the IR \`palcs --print-ir\` prints, which shows each Pal.InlinePulse, wasn't kept`);
+  if (ir === undefined) lines.push(ledger.incomplete(`PALCS      ${show(out)}/${palcsIrFile} is missing: the IR \`palcs --print-ir\` prints, which shows each Pal.InlinePulse, wasn't kept`));
   else for (const inline of irInlinePulses(ir, root)) sites.push(place("Pal.InlinePulse, raw Pulse pal-csharp takes as written", inline.file, inline.line));
 
   const trust = matchTrusted(sites, [...sources.values()], options.owned ?? (() => true), root);
-  lines.push(...trust.lines);
-  problems += trust.problems;
-  lines.push(verdict(problems));
-  return { text: lines.join("\n"), ok: problems === 0 };
+  for (const line of trust.lines) lines.push(/^(?:MISSING|STRAY) /.test(line) ? ledger.refusal(line) : line);
+  const verdict = ledger.verdict();
+  lines.push(...verdict.lines);
+  return { text: lines.join("\n"), ok: verdict.justified };
 }
 
 /**

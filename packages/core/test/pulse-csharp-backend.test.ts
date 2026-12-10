@@ -1,9 +1,9 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { chmod, cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -12,7 +12,8 @@ import { palDefinedIn } from "../src/backends/pulse-csharp/il.ts";
 import { csharpMarkers, lemmaConditionalAwk } from "../src/backends/pulse-csharp/markers.ts";
 import { palcsFStar, palcsTool, pulseCsharp } from "../src/backends/pulse-csharp/index.ts";
 import { ToolInstallStop, toolsHome } from "../src/backends/install.ts";
-import { dotnetInstall, ocamlInstall, palcsInstall, palcsPin, palcsSmoke } from "../src/backends/pulse-csharp/setup.ts";
+import { dotnetInstall, ocamlInstall, palcsInstall, palcsPaths, palcsPin, palcsSmoke } from "../src/backends/pulse-csharp/setup.ts";
+import { readSourceRanges } from "../src/readers/palcs-ranges.ts";
 import { boundMarkers, palcsBin } from "../src/backends/pulse-csharp/trust.ts";
 import { missingSkills, registryProblems } from "../src/backends/registry-rules.ts";
 import { registry } from "../src/backends/registry.ts";
@@ -283,6 +284,31 @@ test("real palcs and F*: setup's readiness check passes, the check command verif
     const report = await print("report", assumed);
     assert.match(report, /WARNING PALCS0902/);
     assert.match(report, /C# src\/Assumed\.cs:9: Assume/);
+});
+
+test("real palcs: in each of pal-csharp's own test programs palcs translates, the trust account asks to verify exactly the members palcs emits a function for, at the C# start palcs records; pal-csharp skips one annotated struct method without a word, which the account refuses", { skip: realPalcs, timeout: 3_600_000 }, async t => {
+    const home = process.env.PDD_KIT_PALCS_HOME!;
+    const differences: string[] = [];
+    for (const name of (await readdir(join(home, "test"))).sort()) {
+        const dir = join(home, "test", name);
+        const files = (await readdir(dir).catch(() => [] as string[])).filter(file => file.endsWith(".cs")).map(file => join(dir, file));
+        if (!files.length) continue;
+        const out = await mkdtemp(join(tmpdir(), "pdd-kit-palcs-corpus-"));
+        t.after(() => rm(out, { recursive: true, force: true }));
+        // A program palcs refuses is one no trust account sees justified, so only the ones it translates are compared.
+        if (await execFileAsync(palcsPaths(home).palcs, ["-o", out, ...files], { cwd: dir }).then(() => false, () => true)) continue;
+        const markers = await boundMarkers(home, files, dir);
+        assert.ok(typeof markers !== "string", `${name}: ${markers}`);
+        const asked = new Set(markers.filter(marker => marker.kind === "member" && !marker.message).map(marker => `${basename(marker.file)}:${marker.line - 1}:${marker.character}`));
+        const read = readSourceRanges(await readFile(join(out, "source_range_info.json"), "utf8"));
+        assert.deepEqual(read.unread, [], name);
+        const emitted = new Set(read.records.filter(entry => entry.construct.startsWith("func_") && entry.module === `Func_${entry.construct.slice(5)}`).map(entry => `${basename(entry.file)}:${entry.line}:${entry.character}`));
+        for (const member of asked) if (!emitted.has(member)) differences.push(`${name} ${member}: asked, and palcs emits no function for it`);
+        for (const member of emitted) if (!asked.has(member)) differences.push(`${name} ${member}: palcs emits a function the account doesn't ask for`);
+    }
+    // At the pinned pal-csharp, ordereddict's Bag<T>.Cell.Count(), a struct method with [Ensures] under
+    // [assembly: TranslateAnnotatedOnly], is neither translated nor refused. The account asks for it and refuses.
+    assert.deepEqual(differences, ["ordereddict Ordered.cs:613:28: asked, and palcs emits no function for it"]);
 });
 
 /** A project that compiles every C# file beside it against pal-csharp's annotations, its Release build checking overflow when `checked`. */
