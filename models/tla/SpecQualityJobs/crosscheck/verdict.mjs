@@ -1,21 +1,12 @@
 // What one replayed trace of SpecQualityJobs says, and the checks around it: the harness reads `pdd-kit tool tla tlc`'s
-// exit and the outcome line TLC's run of the trace spec printed, and decides each trace's verdict with traceVerdict,
-// the rule McpRoots' replay uses (a follow-up imports the shared proved rule once it lands). It also checks the
-// harness's settings, each saved run's shape, and the summary the differential reads.
+// exit and the outcome line TLC's run of the trace spec printed, and the proved rules in
+// packages/core/src/backends/tla/replay-rules.ts decide each trace's verdict and count the ones that didn't agree. It
+// also checks the harness's settings, each saved run's shape, and the summary the differential reads.
 import { workerCount } from "../../../../packages/core/src/backends/mutate-job-rules.ts";
+import { disagreementCount, traceVerdict } from "../../../../packages/core/src/backends/tla/replay-rules.ts";
 
 /** The trace spec's invariant that the trace is unfinished: TLC reporting it violated means the model took every step. */
 export const traceEnd = "TraceUnfinished";
-
-/**
- * A trace agrees when TLC reports the trace spec's end invariant violated, disagrees when TLC finished with no error,
- * and is an error otherwise: a run TLC didn't finish, couldn't check, or that broke another property says nothing.
- */
-export function traceVerdict(kind, violated, end) {
-  if (kind === "counterexample" && end !== "" && violated === end) return "agrees";
-  if (kind === "pass") return "disagrees";
-  return "error";
-}
 
 /**
  * The outcome `pdd-kit tool tla tlc` printed as the first line of its standard output (PASS, COUNTEREXAMPLE, UNCHECKED
@@ -80,14 +71,14 @@ export function exitCodeOf({ recordOnly, verdicts, errors }) {
 
 /**
  * The harness's last line. A replay that judged at least one trace prints the summary `pdd-kit tool tla differential`
- * reads, {"cases", "edge_cases", "disagreements", "examples"}, counting every trace that didn't agree. A run that only
- * recorded (for coverage), or a replay that judged no trace, checked nothing, so it prints a line with no cases and no
- * disagreements, which the differential refuses as a replay's summary.
+ * reads, {"cases", "edge_cases", "disagreements", "examples"}, with the disagreements disagreementCount gives. A run
+ * that only recorded (for coverage), or a replay that judged no trace, checked nothing, so it prints a line with no
+ * cases and no disagreements, which the differential refuses as a replay's summary.
  */
 export function summaryLine({ recordOnly, cases, edgeCases, recorded, verdicts, errors, examples }) {
   if (recordOnly) return JSON.stringify({ recording_only: true, recorded, errors });
   if (verdicts.length === 0) return JSON.stringify({ replayed: 0, errors });
-  return JSON.stringify({ cases, edge_cases: edgeCases, disagreements: verdicts.filter(verdict => verdict !== "agrees").length, examples });
+  return JSON.stringify({ cases, edge_cases: edgeCases, disagreements: disagreementCount(verdicts), examples });
 }
 
 const outcomes = ["killed", "survived", "unviable", "timeout", "error"];

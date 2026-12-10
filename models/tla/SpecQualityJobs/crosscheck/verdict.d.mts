@@ -1,5 +1,4 @@
 export const traceEnd: string;
-export function traceVerdict(kind: string, violated: string, end: string): "agrees" | "disagrees" | "error";
 export function tlcResult(stdout: string): { kind: "pass" | "counterexample" | "unchecked" | "error"; violated: string };
 export function verdictOf(stdout: string): "agrees" | "disagrees" | "error";
 export function runVerdict(run: { stdout: string; stderr: string; code: number | null; signal: string | null }): { verdict: "agrees" | "disagrees" | "error"; detail: string };
