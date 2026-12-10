@@ -25,12 +25,17 @@ export type CReading = { code: boolean[]; comment: boolean[]; comments: { start:
 const trigraphs: Record<string, string> = { "=": "#", "/": "\\", "'": "^", "(": "[", ")": "]", "!": "|", "<": "{", ">": "}", "-": "~" };
 const identifierChar = (char: string | undefined) => char !== undefined && /[A-Za-z0-9_]/.test(char);
 
+/** How many characters the newline at `index` of `text` takes: `\r\n` two, a lone `\r` or `\n` one, anything else none. */
+const newlineWidth = (text: string, index: number) => text[index] === "\r" ? (text[index + 1] === "\n" ? 2 : 1) : text[index] === "\n" ? 1 : 0;
+
 /**
  * `text` after translation phases 1 and 2 as `dialect` performs them: each trigraph one character where the dialect
- * reads trigraphs, and each backslash before a newline gone with the newline. `at[k]` is where logical character k starts
- * in `text`, and `at[chars.length]` is the text's length.
+ * reads trigraphs, each newline (`\r\n`, `\r` or `\n`) one `\n`, and each backslash before a newline gone with the
+ * newline. gcc and clang also splice a backslash that spaces and tabs separate from its newline, and the standard
+ * doesn't: `spacedSplices` says which. `at[k]` is where logical character k starts in `text`, and `at[chars.length]` is
+ * the text's length.
  */
-function logicalChars(text: string, dialect: CDialect): { chars: string[]; at: number[] } {
+function logicalChars(text: string, dialect: CDialect, spacedSplices: boolean): { chars: string[]; at: number[] } {
   const chars: string[] = [];
   const at: number[] = [];
   let index = 0;
@@ -38,31 +43,35 @@ function logicalChars(text: string, dialect: CDialect): { chars: string[]; at: n
     const replaced = dialect.trigraphs && text.startsWith("??", index) ? trigraphs[text[index + 2] ?? ""] : undefined;
     const char = replaced ?? text[index]!;
     const width = replaced === undefined ? 1 : 3;
-    if (char === "\\" && text[index + width] === "\n") {
-      index += width + 1;
-      continue;
+    if (char === "\\") {
+      let after = index + width;
+      if (spacedSplices) while (text[after] === " " || text[after] === "\t" || text[after] === "\v" || text[after] === "\f") after++;
+      if (newlineWidth(text, after) > 0) {
+        index = after + newlineWidth(text, after);
+        continue;
+      }
     }
-    chars.push(char);
+    chars.push(newlineWidth(text, index) > 0 ? "\n" : char);
     at.push(index);
-    index += width;
+    index += newlineWidth(text, index) || width;
   }
   at.push(text.length);
   return { chars, at };
 }
 
 /**
- * `text` as `dialect` lexes it. A preprocessor line (a `#` first on its logical line, block comments aside) is blanked in
- * the code to the newline that ends it, and its comments are neither recorded nor blanked in the uncommented text, as
- * the gates have always read it.
+ * `text` as `dialect` lexes it, with gcc's and clang's spaced line splices or with the standard's bare ones. A
+ * preprocessor line (a `#` first on its logical line, block comments aside) is blanked in the code to the newline that
+ * ends it, and its comments are neither recorded nor blanked in the uncommented text, as the gates have always read it.
  */
-export function readC(text: string, dialect: CDialect): CReading {
+export function readC(text: string, dialect: CDialect, spacedSplices = true): CReading {
   const code = new Array<boolean>(text.length).fill(false);
   const comment = new Array<boolean>(text.length).fill(false);
   const comments: { start: number; end: number }[] = [];
-  const { chars, at } = logicalChars(text, dialect);
+  const { chars, at } = logicalChars(text, dialect, spacedSplices);
   const blank = (from: number, to: number, isComment: boolean) => {
     for (let index = from; index < to; index++) {
-      if (text[index] === "\n") continue;
+      if (text[index] === "\n" || text[index] === "\r") continue;
       code[index] = true;
       if (isComment) comment[index] = true;
     }
@@ -160,12 +169,13 @@ export function readC(text: string, dialect: CDialect): CReading {
 
 /**
  * `text` with comments and literal contents blanked to spaces (newlines kept) and C's preprocessor lines blanked too;
- * the same with only the comments blanked; and its line comments, each with the 1-based line it starts on. A character is
- * blanked only where every dialect blanks it, and a line comment counts only where every dialect reads it from the
- * same slash to the same newline.
+ * the same with only the comments blanked; and its line comments, each with the 1-based line it starts on (`\r\n`, `\r`
+ * and `\n` each end a line). Each dialect is read with gcc's and clang's spaced line splices and with the standard's
+ * bare ones. A character is blanked only where every reading blanks it, and a line comment counts only where every
+ * reading reads it from the same slash to the same newline.
  */
 export function maskC(text: string): { code: string; uncommented: string; comments: { line: number; text: string }[] } {
-  const readings = cDialects.map(dialect => readC(text, dialect));
+  const readings = cDialects.flatMap(dialect => [readC(text, dialect, true), readC(text, dialect, false)]);
   // One UTF-16 code unit at a time, as the readings index the text.
   const blanked = (blank: (reading: CReading) => boolean[]) => Array.from({ length: text.length }, (_, index) => readings.every(reading => blank(reading)[index]) ? " " : text[index]!).join("");
   const code = blanked(reading => reading.code);
@@ -174,7 +184,7 @@ export function maskC(text: string): { code: string; uncommented: string; commen
   let line = 1;
   let counted = 0;
   const comments = agreed.map(({ start, end }) => {
-    for (; counted < start; counted++) if (text[counted] === "\n") line++;
+    for (; counted < start; counted++) if (text[counted] === "\r" || (text[counted] === "\n" && text[counted - 1] !== "\r")) line++;
     return { line, text: text.slice(start, end) };
   });
   return { code, uncommented, comments };

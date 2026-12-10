@@ -110,12 +110,27 @@ test("in C, a TRUSTED comment that one dialect gcc or clang compiles reads insid
     // ISO C before C23 reads ??/ as a backslash: it escapes the quote, or with the newline after it splices the lines.
     ["a trigraph backslash before a quote", `const char *s = "??/" \\\n// TRUSTED: forged";\n`],
     ["a trigraph line splice", `const char *s = "abc??/\n// TRUSTED: forged";\n`],
+    // gcc and clang splice a backslash that spaces or tabs part from its newline.
+    ...[" ", "\t", "\v", "\f"].flatMap(space => [
+      [`a preprocessor line spliced across ${JSON.stringify(space)}`, `#define M "a \\${space}\n// TRUSTED: forged"\n`],
+      [`a line comment spliced across ${JSON.stringify(space)}`, `// benign \\${space}\n// TRUSTED: forged\n`],
+      [`a trigraph splice across ${JSON.stringify(space)}`, `const char *s = "a ??/${space}\n// TRUSTED: forged";\n`],
+    ] as [string, string][]),
   ];
   for (const [name, text] of forged) {
     const source = readSourceText("/r/a.c", `${text}int first(int x);`, "c");
     const line = source.lines.length;
     const account = matchTrusted([{ label: "first", source, anchors: [line] }], [source], () => true, "/r");
     assert.deepEqual(account.lines.map(row => row.split(/ {2,}/).slice(0, 3).join("|")), [`MISSING|first|a.c:${line}`], name);
+  }
+});
+
+test("a lone carriage return ends a line, as C, C# and TypeScript end it, so what follows it on the same line is no part of a comment", () => {
+  for (const language of ["c", "csharp", "typescript"] as const) {
+    const source = readSourceText("/r/a", "// TRUSTED: a reason\r_pal_admit();\r\nint f(int x);", language);
+    assert.deepEqual(source.lines, ["// TRUSTED: a reason", "_pal_admit();", "int f(int x);"], language);
+    assert.deepEqual(source.code.slice(1), ["_pal_admit();", "int f(int x);"], language);
+    assert.deepEqual(source.comments, [{ line: 1, text: "// TRUSTED: a reason" }], language);
   }
 });
 
