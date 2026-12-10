@@ -1897,11 +1897,11 @@ function entryAt(index, names, name) {
     //@ ensures \result === entryFrom(names, name, 0)
     const k = index.get(name.join(""));
     // A place that isn't a whole number is no place in names, whatever else the caller's map holds. Lean reads every number
-    // as whole, so there Math.trunc(k) is k: the test is JavaScript's, and the key, Math.trunc(k), is a number by how it is
-    // built, as the backend's check of element reads asks, where k comes from a lookup.
+    // as whole, so there Math.trunc(k) is k and the test is JavaScript's alone.
     if (k === undefined || k < 0 || k >= names.length || Math.trunc(k) !== k)
         return names.length;
-    return samePoints(names[Math.trunc(k)], name) ? k : names.length;
+    // The key is k - 0, a number by how it is built, for the backend's check of element reads: k comes from a lookup.
+    return samePoints(names[k - 0], name) ? k : names.length;
 }
 /** Whether `word` occurs whole in `text` at `p`. */
 function wholeWordAt(text, partChars, word, p) {

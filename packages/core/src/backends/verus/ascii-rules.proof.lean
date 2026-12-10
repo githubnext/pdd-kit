@@ -91,6 +91,7 @@ prove_correct entryAt by
     obtain ⟨⟨h0, hlt⟩, -⟩ := if_cond_1
     change ¬((names.size : Int) ≤ k) at hlt
     have hk := Int.toNat_of_nonneg (show 0 ≤ k by omega)
+    simp only [Int.sub_zero]
     by_cases hs : Pure.samePointsFrom names[k.toNat]! name 0 = true
     · rw [ite_eq_left hs]
       have hle := entryFrom_le_hit names name 0 k.toNat (Nat.zero_le _) (by omega) hs
