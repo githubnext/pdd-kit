@@ -376,10 +376,10 @@ method readVirForm (text : String) (start : Nat) returns (res : VirFormScan)
       problem := "unclosed"
     return { kinds := kinds, starts := starts, ends := ends, depths := depths, next := «at», problem := problem, «at» := «where», bad := bad }
 
-method isDigit (c : String) returns (res : Bool)
-  ensures ensures_1: (res = Pure.isDigit c : Prop)
+method isDecimalDigit (c : String) returns (res : Bool)
+  ensures ensures_1: (res = Pure.isDecimalDigit c : Prop)
   do
-    return Pure.isDigit c
+    return Pure.isDecimalDigit c
 
 method digitRunEnd (text : String) («from» : Nat) returns (res : Int)
   do
@@ -396,7 +396,7 @@ method digitRun (text : String) («from» : Nat) returns (res : VirStop)
       invariant invariant_3: (¬(more) → Pure.digitRunEnd text «from» = «at» : Prop)
       decreasing text.length - «at» + (if more then 1 else 0)
     do
-      let _t22 ← isDigit (JSString.slice text «at» («at» + 1))
+      let _t22 ← isDecimalDigit (JSString.slice text «at» («at» + 1))
       if _t22 then
         «at» := «at» + 1
       else

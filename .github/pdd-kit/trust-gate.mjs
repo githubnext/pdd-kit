@@ -9226,9 +9226,9 @@ function readVirForm(text, start) {
 }
 /** Whether `c` is one decimal digit. */
 //@ pure
-function isDigit(c) {
+function isDecimalDigit(c) {
     // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
-    //@ ensures \result === isDigit(c)
+    //@ ensures \result === isDecimalDigit(c)
     return c.length === 1 && "0123456789".indexOf(c) >= 0;
 }
 /** Where the run of decimal digits that starts at `from` in `text` ends. */
@@ -9236,7 +9236,7 @@ function isDigit(c) {
 function digitRunEnd(text, from) {
     //@ type from nat
     //@ decreases text.length - from
-    if (from >= text.length || !isDigit(text.slice(from, from + 1)))
+    if (from >= text.length || !isDecimalDigit(text.slice(from, from + 1)))
         return from;
     return digitRunEnd(text, from + 1);
 }
@@ -9252,7 +9252,7 @@ function digitRun(text, from) {
         //@ invariant more ==> digitRunEnd(text, from) === digitRunEnd(text, at)
         //@ invariant !more ==> digitRunEnd(text, from) === at
         //@ decreases text.length - at + (more ? 1 : 0)
-        if (isDigit(text.slice(at, at + 1)))
+        if (isDecimalDigit(text.slice(at, at + 1)))
             at = at + 1;
         else
             more = false;
@@ -9580,7 +9580,7 @@ function spotTripleColon() {
 function spotNoCrate() {
     return readVirPathParts("::a");
 }
-return { isVirBlank, endsAtom, isControl, isPrintable, virStop, atomEnd, firstControl, stringStop, scanVirString, hexDigit, hexRunEnd, hexValue, escapesFrom, readVirEscapes, virStep, readToken, readVirForm, isDigit, digitRunEnd, digitRun, startsWithText, segmentRead, markOf, isNumberedMark, readVirSegment, segmentsFrom, joinSegments, splitSegments, readVirPathParts, spotTopAtom, spotAtomEnd, spotOnlyBlanks, spotStrayClose, spotStrayCloseProblem, spotBlankStep, spotStrayCloseStep, spotVerticalTabProblem, spotUnclosedForm, spotUnclosedString, spotRawNewlineInString, spotVerticalTab, spotTabAfterAtom, spotControlInAtom, spotEscapedQuote, spotNoBackslash, spotEscapes, spotSurrogateEscape, spotUppercaseDigit, spotTypeName, spotTypeMarkAlone, spotDisambiguated, spotLeadingZero, spotBareCtor, spotImplWithoutNumber, spotClosure, spotForeignBlock, spotOwnMarkName, spotRootModule, spotPathSegments, spotTripleColon, spotNoCrate };
+return { isVirBlank, endsAtom, isControl, isPrintable, virStop, atomEnd, firstControl, stringStop, scanVirString, hexDigit, hexRunEnd, hexValue, escapesFrom, readVirEscapes, virStep, readToken, readVirForm, isDecimalDigit, digitRunEnd, digitRun, startsWithText, segmentRead, markOf, isNumberedMark, readVirSegment, segmentsFrom, joinSegments, splitSegments, readVirPathParts, spotTopAtom, spotAtomEnd, spotOnlyBlanks, spotStrayClose, spotStrayCloseProblem, spotBlankStep, spotStrayCloseStep, spotVerticalTabProblem, spotUnclosedForm, spotUnclosedString, spotRawNewlineInString, spotVerticalTab, spotTabAfterAtom, spotControlInAtom, spotEscapedQuote, spotNoBackslash, spotEscapes, spotSurrogateEscape, spotUppercaseDigit, spotTypeName, spotTypeMarkAlone, spotDisambiguated, spotLeadingZero, spotBareCtor, spotImplWithoutNumber, spotClosure, spotForeignBlock, spotOwnMarkName, spotRootModule, spotPathSegments, spotTripleColon, spotNoCrate };
 })();
 
 // vir.ts

@@ -481,9 +481,9 @@ export function readVirForm(text: string, start: number): VirFormScan {
 
 /** Whether `c` is one decimal digit. */
 //@ pure
-export function isDigit(c: string): boolean {
+export function isDecimalDigit(c: string): boolean {
   // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
-  //@ ensures \result === isDigit(c)
+  //@ ensures \result === isDecimalDigit(c)
   return c.length === 1 && "0123456789".indexOf(c) >= 0;
 }
 
@@ -492,7 +492,7 @@ export function isDigit(c: string): boolean {
 export function digitRunEnd(text: string, from: number): number {
   //@ type from nat
   //@ decreases text.length - from
-  if (from >= text.length || !isDigit(text.slice(from, from + 1))) return from;
+  if (from >= text.length || !isDecimalDigit(text.slice(from, from + 1))) return from;
   return digitRunEnd(text, from + 1);
 }
 
@@ -508,7 +508,7 @@ export function digitRun(text: string, from: number): VirStop {
     //@ invariant more ==> digitRunEnd(text, from) === digitRunEnd(text, at)
     //@ invariant !more ==> digitRunEnd(text, from) === at
     //@ decreases text.length - at + (more ? 1 : 0)
-    if (isDigit(text.slice(at, at + 1))) at = at + 1;
+    if (isDecimalDigit(text.slice(at, at + 1))) at = at + 1;
     else more = false;
   }
   return virStop(at);

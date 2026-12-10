@@ -26,8 +26,8 @@ prove_correct atomEnd by
 prove_correct firstControl by
   velvet_vcgen [firstControl] with (expose_names; try finish)
 
-prove_correct isDigit by
-  velvet_vcgen [isDigit] with (expose_names; try finish)
+prove_correct isDecimalDigit by
+  velvet_vcgen [isDecimalDigit] with (expose_names; try finish)
 
 prove_correct digitRunEnd by
   velvet_vcgen [digitRunEnd] with (expose_names; try finish)
