@@ -744,15 +744,34 @@ function spotBackslashParentOnPosix() {
 return { fromRelative, spotFolderItself, spotPosixPath, spotWindowsSeparator, spotDotDotNameInside, spotParentOutside, spotParentItselfOutside, spotAbsoluteOutside, spotBackslashParentOnPosix };
 })();
 
+// workflows/lib/printed-path.ts
+const module_workflows_lib_printed_path = (() => {
+/**
+ * How an account prints a path a project chose. It imports nothing, since the committed trust gates carry it.
+ */
+/**
+ * A path as an account prints it: as it is, unless it holds a control character a terminal acts on (C0, DEL or C1) or
+ * starts with `"`. Then it is quoted as JSON writes a string, with DEL and each C1 control written as `\u00XX` too, so a
+ * name can't drive the terminal, and no two paths print alike.
+ */
+function printedPath(path) {
+    if (!/^"|[\u0000-\u001f\u007f-\u009f]/.test(path))
+        return path;
+    return JSON.stringify(path).replace(/[\u007f-\u009f]/g, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+return { printedPath };
+})();
+
 // workflows/lib/repository-paths.ts
 const module_workflows_lib_repository_paths = (() => {
 /**
  * Paths as a repository names them, for comparing and showing them alike on every system: the real path of a file,
  * and its path from the repository's real top with `/` between names. The trust accounts and the spec-quality gate
  * read paths through these, so a link, a name in another case, or a Windows 8.3 short name is one file to them. It
- * imports only Node's own modules and the pure path rules, since the committed trust gate carries it.
+ * imports only Node's own modules, the pure path rules and printed-path.ts, since the committed trust gate carries it.
  */
 const { fromRelative } = module_path_rules;
+const { printedPath } = module_workflows_lib_printed_path;
 /**
  * Where `path` really is, named as its file system names it: every link followed, and each name as its folder holds it.
  * On a file system that compares names without case (macOS's APFS as it comes, Windows) or that knows Windows' 8.3
@@ -800,9 +819,9 @@ function pathFrom(root, path) {
 }
 /**
  * How a trust account names `path` in what it prints: its repository path; else, for a path that isn't there to
- * resolve, its path from `root` as written.
+ * resolve, its path from `root` as written. Either is printed as printedPath gives it.
  */
-const shownPath = (root, path) => repositoryPath(root, path) ?? pathFrom(root, path);
+const shownPath = (root, path) => printedPath(repositoryPath(root, path) ?? pathFrom(root, path));
 return { realPathAsStored, repositoryPath, pathFrom, shownPath };
 })();
 
@@ -18705,6 +18724,24 @@ function readVerusRun(stdout) {
 return { readVerusRun };
 })();
 
+// printed-path.ts
+const module_workflows_lib_printed_path = (() => {
+/**
+ * How an account prints a path a project chose. It imports nothing, since the committed trust gates carry it.
+ */
+/**
+ * A path as an account prints it: as it is, unless it holds a control character a terminal acts on (C0, DEL or C1) or
+ * starts with `"`. Then it is quoted as JSON writes a string, with DEL and each C1 control written as `\u00XX` too, so a
+ * name can't drive the terminal, and no two paths print alike.
+ */
+function printedPath(path) {
+    if (!/^"|[\u0000-\u001f\u007f-\u009f]/.test(path))
+        return path;
+    return JSON.stringify(path).replace(/[\u007f-\u009f]/g, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+return { printedPath };
+})();
+
 // account.ts
 const module_backends_verus_account = (() => {
 const { spawn } = node_child_process;
@@ -18724,6 +18761,7 @@ const { justify, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttribut
 const { closingBracket, lineOf } = module_backends_verus_rust_text_rules;
 const { attributes, maskRust, wordEndingAt } = module_backends_verus_rusttext;
 const { readVerusRun } = module_readers_verus_run;
+const { printedPath } = module_workflows_lib_printed_path;
 const { compareTrust, describeTrustItems, trustItems, trustMatches } = module_backends_verus_trust;
 const { eachVirForm, fieldsOf, friendlyName, ghostPaths, ghostTraitPaths, isVstdPath, lastRustSegment, parentPath, pathText, printNode, readImplNames, readVirLog, rustName, VirLogError } = module_backends_verus_vir;
 /**
@@ -19214,7 +19252,7 @@ async function markedSpecs(crate, project, run, log, crateName, metadata) {
             marks.set(source.path, { source, at: new Set() });
         marks.get(source.path).at.add(at);
     };
-    const where = (path, code, at) => `${relative(build.base, realPath(path)).split(sep).join("/")}:${lineOf(code, at)}`;
+    const where = (path, code, at) => `${printedPath(relative(build.base, realPath(path)).split(sep).join("/"))}:${lineOf(code, at)}`;
     for (const folder of build.packages) {
         for (const path of await rustSources(folder)) {
             const source = await readSource(path);
@@ -19980,7 +20018,7 @@ async function compiledImpls(crate, packageName, crateName, flags, edition, run,
         // Each mark comes back once at most, but an impl's in a `macro_rules!` body's, once per call.
         for (const [index, count] of seen)
             if (count > 1 && !sites[index].inMacro)
-                return { error: `the ${sites[index].kind === "site" ? "impl" : "item"} written at ${relative(project, sites[index].source.path)}:${sites[index].line} comes back ${count} times, so where each impl is written can't be told` };
+                return { error: `the ${sites[index].kind === "site" ? "impl" : "item"} written at ${printedPath(relative(project, sites[index].source.path))}:${sites[index].line} comes back ${count} times, so where each impl is written can't be told` };
         const text = expanded.stdout;
         const mask = maskRust(text);
         const region = regions(sites, marks, mask.code);
@@ -20269,7 +20307,7 @@ function writtenByBuiltin(record, copyCrate, copied, packageDir) {
         if (!sourceLines.has(site.source))
             sourceLines.set(site.source, lineIndex(site.source.text));
         const lines = sourceLines.get(site.source);
-        const where = (entry) => `#[derive(${entry.path})] at ${relative(packageDir, site.source.path).split(sep).join("/")}:${lines.lineOf(entry.start)}`;
+        const where = (entry) => `#[derive(${entry.path})] at ${printedPath(relative(packageDir, site.source.path).split(sep).join("/"))}:${lines.lineOf(entry.start)}`;
         const named = deriveEntriesOf(site, name).filter(entry => entry.name === writer.name);
         // Another attribute macro around a derive of that name could hand rustc's built-in derive tokens placed where the
         // code wrote the derive, and so pass for it.
@@ -20542,7 +20580,7 @@ async function refuteRuns(crate, entry, items, run, workspace, targetDir) {
         // Under --cfg pdd_refute="<name>" every item so gated changes: a name on two tests can't tell whose error it is.
         const named = items.filter(item => item.name === name);
         if (named.length > 1) {
-            problems.push(`REFUTE NAME "${name}" names ${named.length} refuted tests (${named.map(item => `${relative(crate, item.file)} line ${item.start.line}`).join(", ")}): give each its own name, so Verus's error can be told to be one test's`);
+            problems.push(`REFUTE NAME "${name}" names ${named.length} refuted tests (${named.map(item => `${printedPath(relative(crate, item.file))} line ${item.start.line}`).join(", ")}): give each its own name, so Verus's error can be told to be one test's`);
             if (verdictOrder.indexOf("unattributed") > verdictOrder.indexOf(outcome))
                 outcome = "unattributed";
             continue;
@@ -21542,7 +21580,7 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
                 problems.push(`UNREAD ${entry.name} ${flags.join(" ")}: Verus's log wasn't read, so which impls it verified is unknown`);
             else {
                 const vir = account.vir;
-                const where = (source, line) => `${relative(dir, source.path).split(sep).join("/")}:${line}`;
+                const where = (source, line) => `${printedPath(relative(dir, source.path).split(sep).join("/"))}:${line}`;
                 // Verified: the compiler's own record says Verus checked it. Each impl path in the log whose every method starts
                 // inside this impl's exact span (and in no impl written inside it) belongs to it alone; the impl is verified
                 // when as many paths belong to it as the expansion has copies of it (one per call of the macro_rules! it is
@@ -21687,16 +21725,16 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
                     continue;
                 const path = resolveFile(item.file, dir, root);
                 if (path === undefined || !specFiles.includes(path))
-                    problems.push(`OUTSIDE THE SPEC MODULE ${item.id} ${friendlyName(item.path)}  ${item.file}:${item.line}  (a spec of code outside verus! goes in ${relative(dir, join(specDir, `${specModuleName}.rs`)).split(sep).join("/")}, the one place for it: Verus refuses a second spec of one type, and two plans writing one each pass alone and break the crate together)`);
+                    problems.push(`OUTSIDE THE SPEC MODULE ${item.id} ${friendlyName(item.path)}  ${printedPath(item.file)}:${item.line}  (a spec of code outside verus! goes in ${printedPath(relative(dir, join(specDir, `${specModuleName}.rs`)).split(sep).join("/"))}, the one place for it: Verus refuses a second spec of one type, and two plans writing one each pass alone and break the crate together)`);
             }
             for (const source of packageSources.filter(source => specFiles.includes(source.path))) {
                 if (/\bmacro_rules\s*!|#\s*\[\s*macro_export\b/.test(source.code))
-                    problems.push(`MACRO IN THE SPEC MODULE ${relative(dir, source.path).split(sep).join("/")}: a macro defined there writes its specs wherever it is called, out of the one place for them`);
+                    problems.push(`MACRO IN THE SPEC MODULE ${printedPath(relative(dir, source.path).split(sep).join("/"))}: a macro defined there writes its specs wherever it is called, out of the one place for them`);
             }
             // A trait's spec with no method leaves no item in Verus's log, so its place is read from the source.
             for (const source of packageSources.filter(source => !specFiles.includes(source.path))) {
                 for (const match of source.code.matchAll(/#\s*\[\s*verifier\s*(?:::|\()\s*external_trait_specification\b/g))
-                    problems.push(`OUTSIDE THE SPEC MODULE external_trait_specification  ${relative(dir, source.path).split(sep).join("/")}:${source.code.slice(0, match.index).split("\n").length}  (a spec of code outside verus! goes in ${relative(dir, join(specDir, `${specModuleName}.rs`)).split(sep).join("/")}, the one place for it)`);
+                    problems.push(`OUTSIDE THE SPEC MODULE external_trait_specification  ${printedPath(relative(dir, source.path).split(sep).join("/"))}:${source.code.slice(0, match.index).split("\n").length}  (a spec of code outside verus! goes in ${printedPath(relative(dir, join(specDir, `${specModuleName}.rs`)).split(sep).join("/"))}, the one place for it)`);
             }
         }
         const tests = await proofTests(dir, entry, packageSources, run, verusVersion, found.metadata);

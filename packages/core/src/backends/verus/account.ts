@@ -38,6 +38,7 @@ import { justify, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttribu
 import { closingBracket, lineOf } from "./rust-text-rules.ts";
 import { attributes, maskRust, wordEndingAt } from "./rusttext.ts";
 import { readVerusRun, type VerusRun } from "../../readers/verus-run.ts";
+import { printedPath } from "../../workflows/lib/printed-path.ts";
 import { compareTrust, describeTrustItems, trustItems, trustMatches, type TrustItem } from "./trust.ts";
 import { eachVirForm, fieldsOf, friendlyName, ghostPaths, ghostTraitPaths, isVstdPath, lastRustSegment, parentPath, pathText, printNode, readImplNames, readVirLog, rustName, VirLogError, type ImplName, type RustName, type VirFunction, type VirLog, type VirNode, type VirPathText } from "./vir.ts";
 
@@ -516,7 +517,7 @@ async function markedSpecs(crate: string, project: string, run: RunCommand, log:
     if (!marks.has(source.path)) marks.set(source.path, { source, at: new Set() });
     marks.get(source.path)!.at.add(at);
   };
-  const where = (path: string, code: string, at: number) => `${relative(build.base, realPath(path)).split(sep).join("/")}:${lineOf(code, at)}`;
+  const where = (path: string, code: string, at: number) => `${printedPath(relative(build.base, realPath(path)).split(sep).join("/"))}:${lineOf(code, at)}`;
   for (const folder of build.packages) {
     for (const path of await rustSources(folder)) {
       const source = await readSource(path);
@@ -1283,7 +1284,7 @@ async function compiledImpls(crate: string, packageName: string, crateName: stri
       if (mark[1] === "item") marks.push({ at: match.index!, index: Number(mark[2]) });
     }
     // Each mark comes back once at most, but an impl's in a `macro_rules!` body's, once per call.
-    for (const [index, count] of seen) if (count > 1 && !sites[index]!.inMacro) return { error: `the ${sites[index]!.kind === "site" ? "impl" : "item"} written at ${relative(project, sites[index]!.source.path)}:${sites[index]!.line} comes back ${count} times, so where each impl is written can't be told` };
+    for (const [index, count] of seen) if (count > 1 && !sites[index]!.inMacro) return { error: `the ${sites[index]!.kind === "site" ? "impl" : "item"} written at ${printedPath(relative(project, sites[index]!.source.path))}:${sites[index]!.line} comes back ${count} times, so where each impl is written can't be told` };
     const text = expanded.stdout;
     const mask = maskRust(text);
     const region = regions(sites, marks, mask.code);
@@ -1546,7 +1547,7 @@ function writtenByBuiltin(record: HygieneRecord | undefined, copyCrate: string, 
   return (site, name, writer, producer) => {
     if (!sourceLines.has(site.source)) sourceLines.set(site.source, lineIndex(site.source.text));
     const lines = sourceLines.get(site.source)!;
-    const where = (entry: DeriveEntry) => `#[derive(${entry.path})] at ${relative(packageDir, site.source.path).split(sep).join("/")}:${lines.lineOf(entry.start)}`;
+    const where = (entry: DeriveEntry) => `#[derive(${entry.path})] at ${printedPath(relative(packageDir, site.source.path).split(sep).join("/"))}:${lines.lineOf(entry.start)}`;
     const named = deriveEntriesOf(site, name).filter(entry => entry.name === writer.name);
     // Another attribute macro around a derive of that name could hand rustc's built-in derive tokens placed where the
     // code wrote the derive, and so pass for it.
@@ -1837,7 +1838,7 @@ export async function refuteRuns(crate: string, entry: CargoPackage, items: read
     // Under --cfg pdd_refute="<name>" every item so gated changes: a name on two tests can't tell whose error it is.
     const named = items.filter(item => item.name === name);
     if (named.length > 1) {
-      problems.push(`REFUTE NAME "${name}" names ${named.length} refuted tests (${named.map(item => `${relative(crate, item.file)} line ${item.start.line}`).join(", ")}): give each its own name, so Verus's error can be told to be one test's`);
+      problems.push(`REFUTE NAME "${name}" names ${named.length} refuted tests (${named.map(item => `${printedPath(relative(crate, item.file))} line ${item.start.line}`).join(", ")}): give each its own name, so Verus's error can be told to be one test's`);
       if (verdictOrder.indexOf("unattributed") > verdictOrder.indexOf(outcome)) outcome = "unattributed";
       continue;
     }
@@ -2742,7 +2743,7 @@ export async function trustAccount(opened: string, expectFile: string | undefine
       else if (account.vir === undefined) problems.push(`UNREAD ${entry.name} ${flags.join(" ")}: Verus's log wasn't read, so which impls it verified is unknown`);
       else {
         const vir = account.vir;
-        const where = (source: Source, line: number) => `${relative(dir, source.path).split(sep).join("/")}:${line}`;
+        const where = (source: Source, line: number) => `${printedPath(relative(dir, source.path).split(sep).join("/"))}:${line}`;
         // Verified: the compiler's own record says Verus checked it. Each impl path in the log whose every method starts
         // inside this impl's exact span (and in no impl written inside it) belongs to it alone; the impl is verified
         // when as many paths belong to it as the expansion has copies of it (one per call of the macro_rules! it is
@@ -2866,14 +2867,14 @@ export async function trustAccount(opened: string, expectFile: string | undefine
       for (const item of own) {
         if (!outsideSpecs.has(item.id)) continue;
         const path = resolveFile(item.file, dir, root);
-        if (path === undefined || !specFiles.includes(path)) problems.push(`OUTSIDE THE SPEC MODULE ${item.id} ${friendlyName(item.path)}  ${item.file}:${item.line}  (a spec of code outside verus! goes in ${relative(dir, join(specDir, `${specModuleName}.rs`)).split(sep).join("/")}, the one place for it: Verus refuses a second spec of one type, and two plans writing one each pass alone and break the crate together)`);
+        if (path === undefined || !specFiles.includes(path)) problems.push(`OUTSIDE THE SPEC MODULE ${item.id} ${friendlyName(item.path)}  ${printedPath(item.file)}:${item.line}  (a spec of code outside verus! goes in ${printedPath(relative(dir, join(specDir, `${specModuleName}.rs`)).split(sep).join("/"))}, the one place for it: Verus refuses a second spec of one type, and two plans writing one each pass alone and break the crate together)`);
       }
       for (const source of packageSources.filter(source => specFiles.includes(source.path))) {
-        if (/\bmacro_rules\s*!|#\s*\[\s*macro_export\b/.test(source.code)) problems.push(`MACRO IN THE SPEC MODULE ${relative(dir, source.path).split(sep).join("/")}: a macro defined there writes its specs wherever it is called, out of the one place for them`);
+        if (/\bmacro_rules\s*!|#\s*\[\s*macro_export\b/.test(source.code)) problems.push(`MACRO IN THE SPEC MODULE ${printedPath(relative(dir, source.path).split(sep).join("/"))}: a macro defined there writes its specs wherever it is called, out of the one place for them`);
       }
       // A trait's spec with no method leaves no item in Verus's log, so its place is read from the source.
       for (const source of packageSources.filter(source => !specFiles.includes(source.path))) {
-        for (const match of source.code.matchAll(/#\s*\[\s*verifier\s*(?:::|\()\s*external_trait_specification\b/g)) problems.push(`OUTSIDE THE SPEC MODULE external_trait_specification  ${relative(dir, source.path).split(sep).join("/")}:${source.code.slice(0, match.index).split("\n").length}  (a spec of code outside verus! goes in ${relative(dir, join(specDir, `${specModuleName}.rs`)).split(sep).join("/")}, the one place for it)`);
+        for (const match of source.code.matchAll(/#\s*\[\s*verifier\s*(?:::|\()\s*external_trait_specification\b/g)) problems.push(`OUTSIDE THE SPEC MODULE external_trait_specification  ${printedPath(relative(dir, source.path).split(sep).join("/"))}:${source.code.slice(0, match.index).split("\n").length}  (a spec of code outside verus! goes in ${printedPath(relative(dir, join(specDir, `${specModuleName}.rs`)).split(sep).join("/"))}, the one place for it)`);
       }
     }
     const tests = await proofTests(dir, entry, packageSources, run, verusVersion, found.metadata);
