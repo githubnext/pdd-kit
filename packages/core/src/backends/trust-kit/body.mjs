@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { accessSync, constants, existsSync, realpathSync, statSync } from "node:fs";
-import { access, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { access, lstat, mkdir, mkdtemp, open, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, extname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path";
@@ -1247,7 +1247,10 @@ const module_backends_lemmascript_trust = (() => {
  *   but Lean's three standard ones and the `<f>_spec` lsc writes for an extern;
  * - an extern lsc assumes (an `opaque <f>` and its `axiom <f>_spec` in `.types.lean`) that isn't an `//@ extern` site
  *   carrying a TRUSTED comment, unless it is a function imported from a file of the repository the gate also checks,
- *   which proves it there; and any TRUSTED comment that sits on no `//@ extern`.
+ *   which proves it there (a function it defines: an extern there is an assumption, not a proof); and any TRUSTED
+ *   comment that sits on no `//@ extern`;
+ * - such an import whose definition gives a parameter or the result another type than the importing file's opaque (a
+ *   `//@ type` line, as `nat` for a `number`), whose axiom then holds for values the proof never covered.
  *
  * It imports only Node's own modules and pdd-kit modules that do, since the committed trust gate carries it.
  */
@@ -1272,6 +1275,12 @@ const spawnRun = (argv, cwd, env) => new Promise(done => {
     child.on("error", error => done({ code: null, stdout, stderr: `${stderr}${error.message}` }));
     child.on("close", code => done({ code, stdout, stderr }));
 });
+/** The signature of a function or an extern in lsc's report. */
+function signatureOf(entry) {
+    const params = Array.isArray(entry.params) ? entry.params.map((param, index) => ({ name: typeof param?.name === "string" ? param.name : `#${index + 1}`, ...param?.type === undefined ? {} : { type: param.type } })) : undefined;
+    const positions = Array.isArray(entry.tsParams) ? entry.tsParams.map(position => ({ kind: typeof position?.kind === "string" ? position.kind : "", binds: strings(position?.binds) ? position.binds : [] })) : undefined;
+    return { ...params === undefined ? {} : { params }, ...positions === undefined ? {} : { positions }, ...entry.returnTy === undefined ? {} : { result: entry.returnTy } };
+}
 const strings = (value) => Array.isArray(value) && value.every(entry => typeof entry === "string");
 /** `lsc extract`'s report, read for what the gate needs: each function's name and each extern's names and contract. */
 function readExtract(stdout) {
@@ -1285,19 +1294,155 @@ function readExtract(stdout) {
     const report = value;
     if (!Array.isArray(report?.functions) || !Array.isArray(report.externs))
         return "its report has no functions and externs";
+    const types = new Map();
+    for (const entry of Array.isArray(report.typeDecls) ? report.typeDecls : [])
+        if (typeof entry?.name === "string")
+            types.set(entry.name, entry);
     const functions = [];
+    const signatures = new Map();
+    const typed = new Map();
     for (const entry of report.functions) {
         if (typeof entry?.name !== "string")
             return "a function in its report has no name";
         functions.push(entry.name);
+        const own = signatureOf(entry);
+        signatures.set(entry.name, own);
+        const annotations = Array.isArray(entry.typeAnnotations) ? entry.typeAnnotations : [];
+        const names = new Set([...(own.params ?? []).map(param => param.name), "\\result"]);
+        // One per name: lsc reports a line before the function and the same line in its body each.
+        const named = new Map();
+        for (const annotation of annotations)
+            if (typeof annotation?.name === "string" && typeof annotation.type === "string" && names.has(annotation.name) && !named.has(annotation.name))
+                named.set(annotation.name, annotation.type);
+        typed.set(entry.name, [...named].map(([name, type]) => ({ name, type })));
     }
     const externs = [];
     for (const entry of report.externs) {
         if (typeof entry?.qualified !== "string" || !strings(entry.requires) || !strings(entry.ensures))
             return "an extern in its report has no name or contract";
-        externs.push({ qualified: entry.qualified, flat: typeof entry.flat === "string" ? entry.flat : entry.qualified.replace(/\./g, "_"), requires: entry.requires, ensures: entry.ensures });
+        externs.push({ qualified: entry.qualified, flat: typeof entry.flat === "string" ? entry.flat : entry.qualified.replace(/\./g, "_"), requires: entry.requires, ensures: entry.ensures, signature: signatureOf(entry) });
     }
-    return { functions, externs };
+    return { functions, signatures, typed, externs, types };
+}
+/** The declarations compared for each exporter and importer, by name: what `typeDifference` found, kept as long as the reports are. */
+const comparedDeclarations = new WeakMap();
+const declarationsCompared = (exporter, importer) => {
+    const byImporter = comparedDeclarations.get(exporter) ?? new WeakMap();
+    comparedDeclarations.set(exporter, byImporter);
+    const declarations = byImporter.get(importer) ?? new Map();
+    byImporter.set(importer, declarations);
+    return declarations;
+};
+/**
+ * Why two Lean types lsc reports, `there` in the definition's file and `here` in the importing file's, may not be the
+ * same type, or nothing when they are: the same structure, where a `user` type names a declaration of each file's Lean
+ * (`typeDecls`) that is the same in both, field by field and recursively. A `user` type a file declares nowhere in its
+ * report can't be shown the same. The declarations' TypeScript spellings (`tsType`) aren't compared, only lsc's types.
+ *
+ * Each pair of declarations is walked once for an exporter and importer (`declarationsCompared`). One still being walked,
+ * reached again through a cycle, is taken as the same; so a pair found the same during a comparison that ends
+ * different may have rested on that, and is forgotten. A difference never rests on one, and is kept.
+ */
+function typeDifference(there, here, exporter, importer) {
+    const declarations = declarationsCompared(exporter, importer);
+    const tentative = [];
+    const walk = (there, here) => {
+        if (Array.isArray(there) || Array.isArray(here)) {
+            if (!Array.isArray(there) || !Array.isArray(here) || there.length !== here.length)
+                return "of another shape";
+            for (const [index, item] of there.entries()) {
+                const why = walk(item, here[index]);
+                if (why !== undefined)
+                    return why;
+            }
+            return undefined;
+        }
+        if (typeof there !== "object" || there === null || typeof here !== "object" || here === null)
+            return there === here ? undefined : "of another shape";
+        const a = there;
+        const b = here;
+        if (a.kind === "user" && b.kind === "user" && typeof a.name === "string" && a.name === b.name) {
+            const name = a.name;
+            if (declarations.has(name))
+                return declarations.get(name);
+            const mine = exporter.types.get(name);
+            const theirs = importer.types.get(name);
+            let why = `whose declaration of ${name} lsc's report doesn't give in both files`;
+            if (mine !== undefined && theirs !== undefined) {
+                declarations.set(name, undefined);
+                tentative.push(name);
+                why = walk(mine, theirs) === undefined ? undefined : `whose ${name} the two files' Lean declares otherwise`;
+            }
+            declarations.set(name, why);
+            return why;
+        }
+        const keys = (record) => Object.keys(record).filter(key => key !== "tsType").sort();
+        if (JSON.stringify(keys(a)) !== JSON.stringify(keys(b)))
+            return "of another shape";
+        for (const key of keys(a)) {
+            const why = walk(a[key], b[key]);
+            if (why !== undefined)
+                return why;
+        }
+        return undefined;
+    };
+    const why = walk(there, here);
+    if (why !== undefined)
+        for (const name of tentative)
+            if (declarations.get(name) === undefined)
+                declarations.delete(name);
+    return why;
+}
+/**
+ * Why the importing file's opaque `extern` may not be the definition of `name` in `exporter` that the proof there
+ * proves, or nothing when it is: each parameter or result a `//@ type` line types; and unless lsc's two reports show the
+ * same Lean type for each argument and the result, the gate grants no proof. Arguments are matched by place, since the
+ * call's signature may name them otherwise; a destructured argument binds names the call's signature doesn't have, so
+ * it can't be compared, and isn't proved. So the gate proves an import only on the evidence of both reports.
+ */
+function typedImport(extern, exporter, importer, name) {
+    const own = exporter.signatures.get(name) ?? {};
+    const typed = exporter.typed.get(name) ?? [];
+    const differs = typed.map(entry => `where //@ type gives ${entry.name === "\\result" ? "its result" : `its parameter ${entry.name}`} the type ${entry.type}`);
+    const theirs = extern.signature;
+    const arguments_ = (count) => `${count} argument${count === 1 ? "" : "s"}`;
+    const show = (type) => JSON.stringify(type);
+    if (own.positions === undefined || own.params === undefined || theirs.params === undefined)
+        differs.push("whose arguments lsc's report doesn't list for both the definition and the call, so the gate can't compare them");
+    else if (own.positions.length !== theirs.params.length)
+        differs.push(`which takes ${arguments_(own.positions.length)} there, not ${arguments_(theirs.params.length)} as here`);
+    else
+        own.positions.forEach((position, index) => {
+            if (position.kind !== "simple" && position.kind !== "rest") {
+                differs.push(`whose argument ${index + 1} is destructured (${position.binds.join(", ")}), which the gate can't compare with the call's: take it whole and read its fields in the body`);
+                return;
+            }
+            const param = own.params.find(candidate => candidate.name === position.binds[0]);
+            if (param === undefined) {
+                differs.push(`whose argument ${index + 1} lsc's report doesn't name, so the gate can't compare it`);
+                return;
+            }
+            if (typed.some(entry => entry.name === param.name))
+                return;
+            const other = theirs.params[index];
+            if (param.type === undefined || other.type === undefined) {
+                differs.push(`whose parameter ${param.name} (argument ${index + 1}) lsc's report gives no Lean type on both sides, so the gate can't compare it`);
+                return;
+            }
+            const why = typeDifference(param.type, other.type, exporter, importer);
+            if (why !== undefined)
+                differs.push(`where its parameter ${param.name} (argument ${index + 1}) is ${show(param.type)}, not ${show(other.type)} as here, ${why}`);
+        });
+    if (!typed.some(entry => entry.name === "\\result")) {
+        if (own.result === undefined || theirs.result === undefined)
+            differs.push("whose result lsc's report gives no Lean type on both sides, so the gate can't compare it");
+        else {
+            const why = typeDifference(own.result, theirs.result, exporter, importer);
+            if (why !== undefined)
+                differs.push(`where its result is ${show(own.result)}, not ${show(theirs.result)} as here, ${why}`);
+        }
+    }
+    return { typed: typed.length > 0, differs };
 }
 /** lsc's line directive, as it reads one: `//@ <keyword>` first on its line (tools/src/extract.ts, hasLineDirective). */
 const directive = (keyword) => new RegExp(`^[ \\t]*//@ ${keyword}\\b`);
@@ -1516,9 +1661,19 @@ async function lemmascriptTrust(options) {
         }
         // //@ verify: lsc then extracts only the functions that carry it, so the rest would pass unproved.
         if (source.lines.some(line => directive("verify").test(line))) {
-            const copy = join(dirname(file), `${basename(file).replace(/\.[cm]?ts$/, "")}.pdd-kit-noverify-${process.pid}.ts`);
+            // The copy goes beside the file, where lsc reads the file's imports and settings from, under a name no one can know
+            // before. Opening it with "wx" is what makes it the check's own: from then on it is removed, however the write or
+            // lsc goes; a refused open leaves whatever was there. The name doesn't hold the file's, so a file whose name is near
+            // the system's limit still has room for its copy.
+            const copy = join(dirname(file), `.pdd-kit-noverify-${randomBytes(8).toString("hex")}.ts`);
+            const owned = await open(copy, "wx");
             try {
-                await writeFile(copy, source.lines.map(line => line.replace(/^([ \t]*)\/\/@ verify\b/, "$1//  verify")).join("\n"));
+                try {
+                    await owned.writeFile(source.lines.map(line => line.replace(/^([ \t]*)\/\/@ verify\b/, "$1//  verify")).join("\n"));
+                }
+                finally {
+                    await owned.close();
+                }
                 const all = await run(["lsc", "extract", copy], root, env);
                 const every = all.code === 0 ? readExtract(all.stdout) : "it failed";
                 if (typeof every === "string")
@@ -1554,11 +1709,17 @@ async function lemmascriptTrust(options) {
             // The import is proved by the file this gate checked only under the very name it imports: each name of one source
             // reads its own imports from where that name puts it, so another name of it is another module of that source.
             const input = checkedAs !== undefined && checkedAs === from ? checkedAs : undefined;
-            const proved = input !== undefined && name !== undefined && name !== "default" && (extracted.get(input)?.functions.includes(name) || extracted.get(input)?.externs.some(other => other.qualified === name));
+            const proved = input !== undefined && name !== undefined && name !== "default" && extracted.get(input)?.functions.includes(name) === true;
             const which = checkedAs !== undefined && input === undefined
                 ? `which this gate checks only as ${show(checkedAs)}, another name of that source, which reads its own imports from where that name puts it`
                 : "which no file this gate checks proves";
-            if (proved)
+            // The importing file's Lean takes the function as an opaque over its TypeScript types, and its contract as an axiom
+            // over every value of them: a binder the definition gives another type, as a //@ type line does (nat for a
+            // number), makes that axiom say what the proof never covered, which can prove anything (upstream LemmaScript#469).
+            const mismatch = proved ? typedImport(extern, extracted.get(input), report, name) : { typed: false, differs: [] };
+            if (mismatch.differs.length)
+                fail(`IMPORT     ${show(file)}${binding === undefined ? "" : `:${binding.line}`}  imports ${extern.qualified} from ${show(input)}, ${mismatch.differs.join(", ")}: lsc's opaque ${extern.flat} here takes the types the call declares, and its axiom ${extern.flat}_spec holds for every value of them, so unless lsc shows they are the definition's, it can prove what the proof there never covered. ${mismatch.typed ? "Drop the //@ type line and state the bound as a //@ requires, or don't import the function" : "Declare the function's parameters and result alike in both files, with no destructured parameter and no alias lsc types otherwise, or don't import the function"}`);
+            else if (proved)
                 lines.push(`proved     ${extern.qualified}  imported from ${show(input)}, which this gate checks too`);
             else
                 sites.push({ label: `imported ${extern.qualified}, ${which} (lsc's opaque ${extern.flat}, assumed deterministic and pure, ${contract})`, ...binding === undefined ? {} : { source }, anchors: binding === undefined ? [] : [binding.line] });
@@ -2890,6 +3051,46 @@ function readDepfile(dependencies, cwd) {
 return { readDepfile };
 })();
 
+// readers/git-list.ts
+const module_readers_git_list = (() => {
+/**
+ * The reader of a NUL-separated listing git prints with `-z` (`git ls-files -z`, `git diff --name-only -z`): each entry
+ * ends with a NUL, so a path is read exactly as git names it, whatever characters it holds. A listing that doesn't end
+ * with a NUL was cut short, and an empty entry is none git prints, so each is unread rather than read as a path or as
+ * nothing. Given the bytes git printed, a listing that isn't UTF-8 is unread too, never read with a name changed.
+ */
+/** The entries of a `-z` listing, in git's order, and each part of it that isn't one. */
+function readNulList(output) {
+    let text;
+    if (typeof output === "string")
+        text = output;
+    else {
+        try {
+            text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(output);
+        }
+        catch {
+            return { records: [], unread: ["the listing isn't UTF-8, so a name in it can't be read as git wrote it"] };
+        }
+    }
+    if (text === "")
+        return { records: [], unread: [] };
+    const parts = text.split("\0");
+    const last = parts.pop();
+    const unread = [];
+    if (last !== "")
+        unread.push(`"${last}" ends the listing without a NUL, so it may be cut short`);
+    const records = [];
+    for (const [at, part] of parts.entries()) {
+        if (part === "")
+            unread.push(`entry ${at + 1} is empty, which git never lists`);
+        else
+            records.push(part);
+    }
+    return { records, unread };
+}
+return { readNulList };
+})();
+
 // readers/nm.ts
 const module_readers_nm = (() => {
 /**
@@ -3150,7 +3351,7 @@ function shellWords(command) {
         else if (char === "\"") {
             index++;
             for (; index < command.length && command[index] !== "\""; index++)
-                word += command[index] === "\\" && /["\\$`]/.test(command[index + 1] ?? "") ? command[++index] : command[index];
+                word += command[index] === "\\" && /["\\$\x60]/.test(command[index + 1] ?? "") ? command[++index] : command[index];
             started = true;
         }
         else {
@@ -3163,65 +3364,246 @@ function shellWords(command) {
     return words;
 }
 /**
+ * The `--driver-mode=` clang takes from a program's name, as its driver does when no flag gives one (clang's
+ * `ToolChain::getTargetAndModeFromProgramName` and `Driver::getDriverMode` in LLVM 20, which PAL's ClangTool runs): the
+ * first of clang's suffixes the name ends with, tried again without `.exe`, then without a trailing version, then
+ * without its last `-part`. None for a C compiler's name, or one clang doesn't know.
+ */
+function driverMode(program) {
+    const windows = process.platform === "win32";
+    let name = program.split(windows ? /[\\/]/ : /\//).pop() ?? "";
+    if (windows)
+        name = name.toLowerCase();
+    const suffixes = [["clang"], ["clang++", "g++"], ["clang-c++", "g++"], ["clang-cc"], ["clang-cpp", "cpp"], ["clang-g++", "g++"], ["clang-gcc"], ["clang-cl", "cl"], ["cc"], ["cpp", "cpp"], ["cl", "cl"], ["++", "g++"], ["flang", "flang"], ["flang-new", "flang"], ["clang-dxc", "dxc"]];
+    const find = (candidate) => suffixes.find(([suffix]) => candidate.endsWith(suffix));
+    let found = find(name);
+    if (found === undefined && name.endsWith(".exe"))
+        found = find(name = name.slice(0, -4));
+    if (found === undefined)
+        found = find(name = name.replace(/[0-9.]+$/, ""));
+    if (found === undefined && name.includes("-"))
+        found = find(name.slice(0, name.lastIndexOf("-")));
+    return found?.[1] === undefined ? undefined : "--driver-mode=" + found[1];
+}
+/**
+ * The target clang's tooling reads from a program's name (clang's addTargetAndModeForProgramName and
+ * ToolChain::getTargetAndModeFromProgramName in LLVM 20, which PAL's database runs through): what comes before the last
+ * `-` ahead of the driver suffix the name ends with, found as `driverMode` finds it (arm-none-eabi-gcc-13 gives
+ * arm-none-eabi). None when the name has no such part. Clang puts `--target=` it first only when it is a target LLVM
+ * knows, which the reading can't ask, so a command whose program's name has one must give its target itself.
+ */
+function programTarget(program) {
+    const windows = process.platform === "win32";
+    let original = program.split(windows ? /[\\/]/ : /\//).pop() ?? "";
+    if (windows)
+        original = original.toLowerCase();
+    const suffixes = ["clang", "clang++", "clang-c++", "clang-cc", "clang-cpp", "clang-g++", "clang-gcc", "clang-cl", "cc", "cpp", "cl", "++", "flang", "flang-new", "clang-dxc"];
+    const at = (candidate) => {
+        const suffix = suffixes.find(one => candidate.endsWith(one));
+        return suffix === undefined ? -1 : candidate.length - suffix.length;
+    };
+    let name = original;
+    let pos = at(name);
+    if (pos < 0 && name.endsWith(".exe"))
+        pos = at(name = name.slice(0, -4));
+    if (pos < 0)
+        pos = at(name = name.replace(/[0-9.]+$/, ""));
+    if (pos < 0 && name.includes("-"))
+        pos = at(name.slice(0, name.lastIndexOf("-")));
+    const last = pos < 0 ? -1 : original.lastIndexOf("-", pos);
+    return last < 0 ? undefined : original.slice(0, last);
+}
+/** A path as PAL spells it in what it compares: with `/` for `\` on Windows. */
+function palSpelled(path) {
+    return process.platform === "win32" ? path.split("\\").join("/") : path;
+}
+/**
+ * A database's command for `file`, from its compiler (none for compile_flags.txt) and its other words. The words are
+ * split at the first `--` before any is read, as clang's driver reads every word after it as an input. Output flags are
+ * taken out before it, as PAL's ClangTool takes them out. The file is taken out where a word spells it exactly as PAL's
+ * input, which must be one word, never an option's operand as well: the driver's input (see `driverInput`) is the one
+ * the check and the gate compare with PAL's.
+ */
+function databaseEntry(database, directory, compiler, words, file) {
+    const marker = words.indexOf("--");
+    const before = marker < 0 ? words : words.slice(0, marker);
+    const tail = marker < 0 ? undefined : words.slice(marker + 1);
+    const isFile = (word) => palSpelled(word) === palSpelled(file);
+    const spelled = words.filter(isFile).length;
+    const mode = [...words].reverse().find(word => word.startsWith("--driver-mode=")) ?? (compiler === undefined ? undefined : driverMode(compiler));
+    // What the reading can't rebuild as clang reads it: words an argument file holds, which clang reads in its place; a -x
+    // after the file, which the rebuilt command would put before it, where it changes the file's language; and a target
+    // the program's name gives, which clang's tooling puts first when LLVM knows it.
+    const indirect = words.find(word => word.startsWith("@"));
+    const at = before.findIndex(isFile);
+    const language = at < 0 ? undefined : before.slice(at + 1).find(word => word.startsWith("-x") || word.startsWith("--language"));
+    const target = compiler === undefined || words.some(word => word.startsWith("--target=") || word === "-target") ? undefined : programTarget(compiler);
+    const problem = indirect !== undefined ? "it reads words from the argument file " + indirect + ", which the reading doesn't expand as clang does"
+        : compiler === undefined ? undefined
+            : spelled === 0 ? "its words never spell " + file + " as the absolute path PAL is given, and PAL translates none of a file its command names any other way: write the command with the file's absolute path, as CMake and Bear do"
+                : spelled !== 1 ? "its words spell " + file + " " + spelled + " times, so the file it compiles can't be told from an option's operand"
+                    : language !== undefined ? "its " + language + " comes after the file, where clang applies it to no file, and the rebuilt command, the file last, would apply it to the file: put it before the file"
+                        : target !== undefined ? "its compiler's name begins with " + target + ", which clang reads as the target to compile for when LLVM knows it: give the command --target=" + target + ", or name the compiler without it"
+                            : undefined;
+    return {
+        database, directory, compiler, flags: withoutOutput(before.filter(word => !isFile(word))),
+        ...compiler === undefined ? {} : { words: [...words] },
+        ...tail === undefined ? {} : { after: tail.filter(word => !isFile(word)) },
+        ...mode === undefined ? {} : { mode },
+        ...problem === undefined ? {} : { problem },
+    };
+}
+/**
  * The command the nearest compilation database above `file` gives it, as clang's `autoDetectFromSource`, which PAL
  * uses, finds it: none when there is no database, and why when the database has no single entry for the file.
  */
 async function databaseCommand(file) {
+    return databaseLookup(file);
+}
+/**
+ * `databaseCommand`'s reading, synchronous and in plain JavaScript once its types are taken out, so `databaseScript`
+ * carries its very text.
+ */
+function databaseLookup(given) {
+    // The file as a database names it: absolute, with no . or .. part, as ./-name.c has one.
+    const file = resolve(given);
     for (let dir = dirname(file);; dir = dirname(dir)) {
         const json = join(dir, "compile_commands.json");
         if (existsSync(json)) {
             let entries;
             try {
-                entries = JSON.parse(await readFile(json, "utf8"));
+                entries = JSON.parse(readFileSync(json, "utf8"));
             }
             catch (error) {
-                return `${json} can't be read: ${error instanceof Error ? error.message : String(error)}`;
+                return json + " can't be read: " + (error instanceof Error ? error.message : String(error));
             }
             const mine = (Array.isArray(entries) ? entries : []).filter(entry => typeof entry.file === "string" && resolve(entry.directory ?? dir, entry.file) === file);
             if (mine.length !== 1)
-                return `${json} has ${mine.length ? "more than one entry" : "no entry"} for ${file}, so PAL has no single command for it`;
+                return json + " has " + (mine.length ? "more than one entry" : "no entry") + " for " + file + ", so PAL has no single command for it";
             const entry = mine[0];
             const argv = Array.isArray(entry.arguments) ? entry.arguments : shellWords(entry.command ?? "");
-            const directory = resolve(dir, entry.directory ?? ".");
-            const named = argv.slice(1).filter((word, at, words) => words[at - 1] !== "-o" && !word.startsWith("-") && resolve(directory, word) === file);
-            return { database: json, directory, compiler: argv[0], flags: withoutOutput(argv.slice(1), file, directory), named };
+            return databaseEntry(json, resolve(dir, entry.directory ?? "."), argv[0] ?? "", argv.slice(1), file);
         }
+        // One flag a line, as clang's FixedCompilationDatabase reads it: split at each line feed, the whitespace around each
+        // trimmed, a blank line left out. Its program is "clang-tool", with no driver mode of its own, and the file follows.
         const flags = join(dir, "compile_flags.txt");
         if (existsSync(flags))
-            return { database: flags, directory: dir, compiler: undefined, flags: (await readFile(flags, "utf8")).split(/\r?\n/).filter(Boolean) };
+            return databaseEntry(flags, dir, undefined, readFileSync(flags, "utf8").split("\n").map(line => line.replace(/^[ \t\n\v\f\r]+|[ \t\n\v\f\r]+$/g, "")).filter(Boolean), file);
         if (dirname(dir) === dir)
             return undefined;
     }
 }
-/** A compile command's flags with the file it compiles, `-c` and `-o <file>` taken out. */
-function withoutOutput(flags, file, directory) {
+/**
+ * The one input of the one compiler job in what clang's driver prints for `-###`, spelled as the command's words name
+ * it, or why there is no such input: `-###` prints each job as one line of quoted words, the `-cc1` job ending in `-x`,
+ * the input's language, and the input.
+ */
+function compiledInput(printed) {
+    const jobs = printed.split(/\r?\n/).filter(line => /^\s*"[^"]*"\s+"-cc1"(?:\s|$)/.test(line));
+    if (jobs.length !== 1)
+        return { problem: "the driver makes " + jobs.length + " compiler jobs of it, where PAL needs one" };
+    const job = [...jobs[0].matchAll(/"((?:[^"\\]|\\.)*)"/g)].map(match => match[1].replace(/\\(.)/g, "$1"));
+    const [x, , input] = job.slice(-3);
+    if (x !== "-x" || input === undefined)
+        return { problem: "the driver's compiler job ends in no input" };
+    return { input };
+}
+/**
+ * A Node.js script, which the check writes to a file and runs with node, that prints the compilation database PAL
+ * reads for the absolute file its first argument names, by `databaseLookup`'s own text: nothing when there is none,
+ * else the folder its command runs in, its driver mode (or an empty line), each flag, one a line, and then `--` and
+ * what follows it when the command has one.
+ * It exits 2, saying why, when the database has no single command for the file, can't be read, or has a flag with a
+ * line break, which a line can't hold; and when the reader finds a problem with the command, before any clang runs on
+ * it and any flag of it is printed. Given PAL's absolute input for the file and the clang PAL is built with as its
+ * second and third arguments, it also asks that clang's driver, in the command's folder and mode, which file the
+ * command compiles (`compiledInput`), and exits 2 unless it is PAL's input, spelled as PAL spells it, named by one word.
+ */
+const databaseScript = () => [
+    'const { existsSync, readFileSync } = require("node:fs");',
+    'const { spawnSync } = require("node:child_process");',
+    'const { dirname, join, resolve } = require("node:path");',
+    shellWords.toString(),
+    withoutOutput.toString(),
+    driverMode.toString(),
+    programTarget.toString(),
+    palSpelled.toString(),
+    databaseEntry.toString(),
+    databaseLookup.toString(),
+    compiledInput.toString(),
+    "const found = databaseLookup(process.argv[2]);",
+    'if (typeof found === "string") { console.error(found); process.exit(2); }',
+    // A command the reader can't rebuild as clang reads it stops here, before any clang runs on it or any flag of it is printed.
+    'if (found !== undefined && found.problem !== undefined) { console.error(found.database + "\'s command for " + process.argv[2] + " can\'t be read as PAL reads it: " + found.problem); process.exit(2); }',
+    "const [input, clang] = process.argv.slice(3);",
+    "if (input !== undefined && found !== undefined && found.words !== undefined) {",
+    '  const ran = spawnSync(clang, [...found.mode === undefined ? [] : [found.mode], "-###", "-fsyntax-only", ...found.words], { cwd: found.directory, encoding: "utf8" });',
+    '  const driven = ran.status === 0 ? compiledInput((ran.stdout ?? "") + (ran.stderr ?? "")) : { problem: clang + " -### exits " + (ran.status ?? ran.error) + ": " + ((ran.stderr ?? "").trim().split("\\n").pop() ?? "") };',
+    '  const why = "problem" in driven ? "can\'t be read as the driver of PAL\'s clang reads it (" + driven.problem + "), so which file PAL translates can\'t be told" : palSpelled(driven.input) !== palSpelled(input) ? "compiles " + driven.input + ", and PAL translates none of a file its command names any other way than as the absolute path PAL is given, " + palSpelled(input) + ": write the command with the absolute path of the file, as CMake and Bear do" : undefined;',
+    '  if (why !== undefined) { console.error(found.database + "\'s command for " + input + " " + why); process.exit(2); }',
+    "}",
+    'const lines = found === undefined ? [] : [found.directory, found.mode ?? "", ...found.flags, ...found.after === undefined ? [] : ["--", ...found.after]];',
+    'if (lines.some(line => line.includes("\\n"))) { console.error(found.database + " has a flag with a line break, which a line can\'t hold"); process.exit(2); }',
+    'process.stdout.write(lines.map(line => line + "\\n").join(""));',
+].join("\n");
+/**
+ * The file the driver of the clang PAL is built with compiles for a compilation database's command, as PAL's ClangTool
+ * runs that driver from the command's folder (cpp/impl.cpp's parse_file at the pinned commit): the one input of its one
+ * compiler job, spelled as the command's words name it, read from what `-###` prints (`compiledInput`); or why it can't
+ * be told. Only the driver tells a file it compiles from an option's operand that names the same file. The driver runs
+ * in the command's mode, its last `--driver-mode=` or the one clang takes from the compiler's name (`driverMode`).
+ */
+async function driverInput(command, directory, compiler, words) {
+    const mode = [...words].reverse().find(word => word.startsWith("--driver-mode=")) ?? (compiler === undefined ? undefined : driverMode(compiler));
+    const argv = [palClang(command), ...mode === undefined ? [] : [mode], "-###", "-fsyntax-only", ...words];
+    const ran = await runCommand(argv, directory);
+    if (ran.code !== 0)
+        return { problem: `${showCommand(argv)} exits ${ran.code ?? "without starting"}: ${errorTail(ran)}` };
+    return compiledInput(`${ran.stdout}${ran.stderr}`);
+}
+/**
+ * A compile command's flags as PAL's ClangTool runs them, by the argument adjusters every ClangTool applies (clang's
+ * Tooling.cpp and ArgumentsAdjusters.cpp in LLVM 20, which the pinned PAL links): no output (`-o` with its value, and
+ * any flag that starts with `-o`), no `-c`, `-S`, `-save-temps` or diagnostic colors (with a `-Xclang` before one), and
+ * no dependency file (`-MF`, `-MT` and `-MQ` with their values, any other flag that starts with `-M`, and
+ * `/showIncludes`). So a command that writes a dependency file beside its object writes none here.
+ */
+function withoutOutput(flags) {
     const kept = [];
     for (let index = 0; index < flags.length; index++) {
         const flag = flags[index];
-        if (flag === "-o")
+        if (flag === "-o" || flag === "-MF" || flag === "-MT" || flag === "-MQ")
             index++;
-        else if (flag === "-c" || flag.startsWith("-o") && flag.length > 2)
+        else if (flag.startsWith("-o") || flag.startsWith("-M") || flag.startsWith("/showIncludes") || flag.startsWith("-showIncludes"))
             continue;
-        else if (!flag.startsWith("-") && resolve(directory, flag) === file)
-            continue;
+        else if (flag === "-c" || flag === "-S" || flag.startsWith("-save-temps") || flag.startsWith("--save-temps") || flag.startsWith("-fcolor-diagnostics") || flag.startsWith("-fdiagnostics-color")) {
+            if (kept.at(-1) === "-Xclang")
+                kept.pop();
+        }
         else
             kept.push(flag);
     }
     return kept;
 }
-/** The preprocessor as PAL runs it on `file`, printing what PAL reads with `-E`, and with `mode`'s further flags. */
+/**
+ * The preprocessor as PAL runs it on `file`, printing what PAL reads with `-E`, and with `mode`'s further flags: in the
+ * database's driver mode, and every flag before a database command's `--`, with the file after it.
+ */
 function palPreprocessor(command, database, file, cwd, mode = []) {
     return {
-        argv: [palClang(command), ...command.options, "-DC2PULSE", "-fno-builtin", "-D_FORTIFY_SOURCE=0", ...database?.flags ?? [], "-E", ...mode, file, ...command.includes.flatMap(header => ["-include", header])],
+        argv: [
+            palClang(command), ...database?.mode === undefined ? [] : [database.mode], ...command.options, "-DC2PULSE", "-fno-builtin", "-D_FORTIFY_SOURCE=0", ...database?.flags ?? [],
+            "-E", ...mode, ...command.includes.flatMap(header => ["-include", header]), ...database?.after === undefined ? [] : ["--", ...database.after], file,
+        ],
         cwd: database?.directory ?? cwd,
     };
 }
 /** Splits a flags variable such as `$CFLAGS` into words, the way a shell does unquoted. */
 const envWords = (name) => (process.env[name] ?? "").split(/\s+/).filter(Boolean);
-/** The build's compiler on `file`, with `mode` (`-E` to preprocess, or `-c -o <object>`) before the file; `includes` are the `-I` folders PAL had, which a build with no database gets too. */
+/** The build's compiler on `file`, with `mode` (`-E` to preprocess, or `-c -o <object>`) before the file and before a database command's `--`; `includes` are the `-I` folders PAL had, which a build with no database gets too. */
 function buildCommand(database, includes, file, mode, cwd) {
     if (database !== undefined)
-        return { argv: [database.compiler ?? (process.env.CC || "cc"), ...database.flags, ...mode, file], cwd: database.directory };
+        return { argv: [database.compiler ?? (process.env.CC || "cc"), ...database.flags, ...mode, ...database.after === undefined ? [] : ["--", ...database.after], file], cwd: database.directory };
     return { argv: [process.env.CC || "cc", ...envWords("CPPFLAGS"), ...envWords("CFLAGS"), ...includes.flatMap(dir => ["-I", dir]), ...mode, file], cwd };
 }
 /** `argv` as one line to print, each word quoted when it needs it. */
@@ -3288,7 +3670,7 @@ async function preprocessProbe(source, command) {
         await rm(dir, { recursive: true, force: true });
     }
 }
-return { palArgvFile, runCommand, readPalCommand, databaseCommand, palPreprocessor, buildCommand, showCommand, errorTail, objectSymbols, preprocessProbe };
+return { palArgvFile, runCommand, readPalCommand, databaseCommand, databaseLookup, databaseScript, driverInput, palPreprocessor, buildCommand, showCommand, errorTail, objectSymbols, preprocessProbe };
 })();
 
 // backends/pulse-c/preprocessed.ts
@@ -4014,8 +4396,9 @@ const { programOnPath } = module_backends_path_program;
 const { escapeReport, readFStarMessages, scanFStarSource, tacticAdmit } = module_backends_fstar_kit_report;
 const { matchTrusted, readSourceText, verdict } = module_backends_trust_kit_sites;
 const { readDepfile } = module_readers_depfile;
+const { readNulList } = module_readers_git_list;
 const { symbolClass } = module_readers_nm;
-const { buildCommand, databaseCommand, errorTail, objectSymbols, palArgvFile, palPreprocessor, preprocessProbe, readPalCommand, runCommand, showCommand, } = module_backends_pulse_c_build;
+const { buildCommand, databaseCommand, driverInput, errorTail, objectSymbols, palArgvFile, palPreprocessor, preprocessProbe, readPalCommand, runCommand, showCommand, } = module_backends_pulse_c_build;
 const { assertExpansion, assertProbeSource, differences, lineDirectives, palAnnotations, preprocessedTokens, shown, topLevelDeclarations, withBuildAssert, withLiteralKeys, withPalAssert, withoutPalAnnotations, } = module_backends_pulse_c_preprocessed;
 /** The file `pal --print-ir` is kept in, beside the modules PAL wrote. */
 const palIrFile = "pal.ir";
@@ -4118,32 +4501,84 @@ function standardFix(pal) {
 const located = (tokens, cwd) => tokens.map(token => token.file.startsWith("<") ? token : { ...token, file: resolve(cwd, token.file) });
 /** The `-I` folders PAL had that the build has too: all but the PAL checkout's own `test`, which holds its pal.h. */
 const buildIncludes = (command) => command.options.flatMap((option, index) => option === "-I" && command.options[index + 1] !== join(command.home, "test") ? [command.options[index + 1]] : []);
-/** Every C file the git PATH's absolute folders name tracks in the repository at `root`, else every C file under it outside hidden folders. */
+/**
+ * Every C file the git PATH's absolute folders name tracks in the repository at `root`; when no git repository holds `root`,
+ * every C file under it outside hidden folders and node_modules; or why which C files the repository holds can't be told:
+ * git's listing fails or can't be read, or a folder the walk must read can't be, or holds a name that isn't UTF-8.
+ */
 async function repositoryCFiles(root) {
     const git = programOnPath("git");
-    const listed = git === undefined ? undefined : spawnSync(git, ["ls-files", "-z", "--", "*.c"], { cwd: root, encoding: "utf8" });
-    if (listed?.status === 0)
-        return listed.stdout.split("\0").filter(Boolean).map(file => resolve(root, file));
+    // Read as the bytes git printed, so a name that isn't UTF-8 is refused rather than changed in the decoding.
+    const listed = git === undefined ? undefined : spawnSync(git, ["ls-files", "-z", "--", "*.c"], { cwd: root, env: { ...process.env, LC_ALL: "C" }, maxBuffer: 1 << 28 });
+    if (listed?.status === 0) {
+        const read = readNulList(listed.stdout);
+        return read.unread.length ? `git ls-files -z lists them in a way pdd-kit can't read (${read.unread.slice(0, 3).join("; ")})` : read.records.map(file => resolve(root, file));
+    }
+    // In a repository the walk is no listing: git can track C files in the hidden folders and node_modules it skips.
+    const repository = await gitRepositoryOf(root);
+    if (repository !== undefined) {
+        if (listed === undefined)
+            return `git isn't in the PATH's absolute folders, and ${repository}`;
+        const failed = listed.error ? `can't be run (${listed.error.message})` : listed.signal ? `is stopped by ${listed.signal}` : `exits ${listed.status}`;
+        return `git ls-files -z ${failed} (run it in ${root} to see why)`;
+    }
     const found = [];
+    const unreadable = [];
+    const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
     const walk = async (dir) => {
-        for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
-            if (entry.name.startsWith(".") || entry.name === "node_modules")
+        // Names read as the bytes the folder holds, so one that isn't UTF-8 is refused rather than changed in the decoding.
+        const entries = await readdir(dir, { withFileTypes: true, encoding: "buffer" }).catch((error) => { unreadable.push(`the folder ${dir} can't be read (${error.code ?? error.message})`); return []; });
+        for (const entry of entries) {
+            let name;
+            try {
+                name = utf8.decode(entry.name);
+            }
+            catch {
+                unreadable.push(`the folder ${dir} holds a name that isn't UTF-8`);
+                continue;
+            }
+            if (name.startsWith(".") || name === "node_modules")
                 continue;
             if (entry.isDirectory())
-                await walk(join(dir, entry.name));
-            else if (entry.name.endsWith(".c"))
-                found.push(join(dir, entry.name));
+                await walk(join(dir, name));
+            else if (name.endsWith(".c"))
+                found.push(join(dir, name));
         }
     };
     await walk(root);
-    return found;
+    return unreadable.length ? unreadable.slice(0, 3).join("; ") : found;
+}
+/**
+ * What makes `root` part of a git repository, as git finds one from the folder it runs in: GIT_DIR, or a .git in that folder's
+ * real path or a folder above it; or that whether one does can't be told. None when no folder from the real path up to the
+ * filesystem's root holds a .git. A real path that can't be found, or a .git that can't be looked at, counts as one.
+ */
+async function gitRepositoryOf(root) {
+    if (process.env.GIT_DIR)
+        return `GIT_DIR=${process.env.GIT_DIR} names a git repository`;
+    // git looks up from the folder the system gives it, a path with no links in it: the folders above a link are not its.
+    let real;
+    try {
+        real = realPathAsStored(root);
+    }
+    catch (error) {
+        return `whether a git repository holds ${root} can't be told, since its real path can't be found (${error.code ?? String(error)})`;
+    }
+    for (let dir = real;; dir = dirname(dir)) {
+        const marker = join(dir, ".git");
+        const absent = await lstat(marker).then(() => false, (error) => error.code === "ENOENT" || error.code === "ENOTDIR");
+        if (!absent)
+            return `${marker} makes this a git repository`;
+        if (dirname(dir) === dir)
+            return undefined;
+    }
 }
 /**
  * What PAL read of `file` and what the build compiles of it, from both preprocessors' `-E` output, or why they can't
- * be read. The build's assert is read from its expansion of a probe, built the same way.
+ * be read. The build's assert is read from its expansion of a probe, built the same way. `database` is the command the
+ * gate checked for the file, never one read again: what both preprocessors run is what was checked.
  */
-async function readBoth(file, command, cwd, expansions) {
-    const database = await databaseCommand(file);
+async function readBoth(file, command, cwd, expansions, database) {
     if (typeof database === "string")
         return database;
     const includes = buildIncludes(command);
@@ -4322,6 +4757,8 @@ async function palTrust(options) {
             await rm(dir, { recursive: true, force: true });
         }
     };
+    /** Each file whose database command the gate refused, by why: no compiler runs on it for any later check. */
+    const refused = new Map();
     const symbols = new Map();
     /** The symbols of the object the build compiles of `file`, once each; a file with no build command is one it can't compile. */
     const symbolsOf = (file) => {
@@ -4330,7 +4767,15 @@ async function palTrust(options) {
                 if (!databases.has(file))
                     databases.set(file, databaseCommand(file));
                 const database = await databases.get(file);
-                return typeof database === "string" ? { reason: database, compiled: false } : objectSymbols(file, (source, mode) => buildCommand(database, [...includes], source, mode, cwd));
+                if (typeof database === "string")
+                    return { reason: database, compiled: false };
+                // A command the gate refused is never run, for this check either: its object may define anything, so it counts as one compiled.
+                if (refused.has(file))
+                    return { reason: refused.get(file), compiled: true };
+                // A command the reading can't rebuild is never run: its object may define anything, so it counts as one compiled.
+                if (database?.problem !== undefined)
+                    return { reason: `${database.database}'s command for it can't be read as PAL reads it: ${database.problem}`, compiled: true };
+                return objectSymbols(file, (source, mode) => buildCommand(database, [...includes], source, mode, cwd));
             })());
         }
         return symbols.get(file);
@@ -4490,10 +4935,30 @@ async function palTrust(options) {
             if (!databases.has(file))
                 databases.set(file, databaseCommand(file));
             const database = await databases.get(file);
-            if (typeof database === "object" && database.named !== undefined && (!database.named.length || database.named.some(name => palSpelling(name) !== input))) {
-                fail(`PAL        ${show(file)}  ${show(database.database)}'s command for it ${database.named.length ? `names it ${database.named.join(" and ")}` : "doesn't name it"}, and PAL translates none of a file its command names any other way than as the absolute path PAL is given, ${input}: write the command with the file's absolute path, as CMake and Bear do`);
+            // A command the reading can't rebuild as clang reads it is refused before any compiler runs on it: its driver, its
+            // preprocessors and its object are never asked, and nothing more of the file is read. The file is taken out of the
+            // command's other words where one spells it as PAL's input; a word an option takes that spells it too would leave
+            // the build's command and PAL's preprocessor without that option's operand.
+            const refuse = (why) => {
+                refused.set(file, why);
+                fail(`PAL        ${show(file)}  ${why}`);
+            };
+            if (typeof database === "object" && database.problem !== undefined) {
+                refuse(`${show(database.database)}'s command for it can't be read as PAL reads it: ${database.problem}`);
+                continue;
             }
-            const reading = await readBoth(file, command, cwd, expansions);
+            if (typeof database === "object" && database.words !== undefined) {
+                const driven = await driverInput(command, database.directory, database.compiler, database.words);
+                if ("problem" in driven) {
+                    refuse(`${show(database.database)}'s command for it can't be read as the driver of PAL's clang reads it (${driven.problem}), so which file PAL translates can't be told`);
+                    continue;
+                }
+                if (palSpelling(driven.input) !== input) {
+                    refuse(`${show(database.database)}'s command for it compiles ${driven.input}, and PAL translates none of a file its command names any other way than as the absolute path PAL is given, ${input}: write the command with the file's absolute path, as CMake and Bear do`);
+                    continue;
+                }
+            }
+            const reading = await readBoth(file, command, cwd, expansions, database);
             if (typeof reading === "string") {
                 fail(`DRIFT      ${show(file)}  ${reading}, so what PAL proved can't be compared with what the build compiles`);
                 // Directives are lexical: the file holds them whether or not a preprocessor read it, and one may be why it didn't.
@@ -4635,7 +5100,8 @@ async function palTrust(options) {
     // definition (nm's T), and no other object of the repository's C defines it. What the object holds is what the link
     // can bind, whatever the C says.
     const checked = new Set();
-    const repository = links.length ? await repositoryCFiles(root) : [];
+    const listing = links.length ? await repositoryCFiles(root) : [];
+    const repository = typeof listing === "string" ? [] : listing;
     const object = (file) => show(file).replace(/\.c$/, ".o");
     const holds = (name, types) => !types.length ? `no symbol ${name}`
         : types.map(type => type === "U" ? `only U ${name}, a call it leaves to another object`
@@ -4646,7 +5112,7 @@ async function palTrust(options) {
             continue;
         checked.add(`${link.name}\0${link.binder}`);
         const definitions = [];
-        const unread = [];
+        const unread = typeof listing === "string" ? [`the repository's C files can't be told, since ${listing}, so whether another of them defines ${link.name} can't be told`] : [];
         let mine = [];
         /** The prefix each object's build puts on a C name: objects whose builds disagree can name one linker symbol with two C names. */
         const prefixes = new Map();
@@ -4953,8 +5419,10 @@ const palcsInstall = {
             // dotnet when it has that SDK.
             `printf '%s\\n' '${sdkGlobalJson.trim()}' > "$d/global.json"`,
             ...pinnedDotnetLines,
-            // `command` runs the dotnet program itself, never a shell function of that name.
-            '(cd "$d" && command "$dotnet" build Pal.slnx)',
+            // `command` runs the dotnet program itself, never a shell function of that name. No MSBuild node or compiler
+            // server outlives the build (MSBuild reads UseSharedCompilation from the environment, as a property): the
+            // install would wait for one, which holds what the install gives its commands.
+            '(cd "$d" && export MSBUILDDISABLENODEREUSE=1 UseSharedCompilation=false && command "$dotnet" build Pal.slnx)',
             'make -C "$d" lib',
         ].join("\n")],
 };

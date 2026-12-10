@@ -75,6 +75,21 @@ Each backend is tried at most one time, so resolution always ends. The tests are
   - **Pulse for C#:** `pulse-csharp/setup.ts`.
   - **TLA+:** `tla/pins.ts`.
 - `pinnedToolHome()` in `install.ts` installs each tool into `PDD_KIT_TOOLS_HOME/<tool>/<version>/` (default `~/.pdd-kit/tools`), and reuses a copy that an earlier run installed. A relocatable tool installs into a temporary folder beside that place, and moves in whole when it is complete. A tool that is not relocatable, such as the PAL and `pal-csharp` checkouts, which build in place, installs in its folder directly.
+- Installs of one tool at one version take turns:
+  - The install that runs holds an exclusive lock on the file `<tools>/.pdd-kit/<tool>/<version>.lock`. The system keeps that lock, through PDD Kit's native module. The file is never removed or moved.
+  - Another install waits for the lock. As soon as the first install has made the tool, the waiting install uses that copy.
+  - A command can start a process that runs after the command ends. The install waits for such processes to end, as the next items tell for each system. Only then does it run the next command, mark the tool ready, or remove its temporary folder.
+  - A process that still runs at the end of the command's time limit makes the install fail. On Windows, the install ends it first.
+  - On Linux and macOS, each command gets a descriptor of the file `<version>.running` in the same folder. The install holds an exclusive lock on that file, and each process that keeps the descriptor holds it too. After a command ends, the install waits until it can lock that file again. When an install was killed, the next install waits for that lock in the same way. On a tools folder on NFS, Linux holds such a lock for the installing process alone.
+  - On Linux and macOS, the install does not find a process that closes the descriptor, such as a background server. This is also true after an install was killed. For this reason, pal-csharp's build disables the .NET build servers. On Windows, the job finds every process.
+  - On Windows, the system releases the lock when the install's process ends. Each command starts only after it joins a job object that the install makes for itself. No process can leave that job. After a command ends, the install waits until no process is in the job.
+  - The install writes the name of its job, and the number of its Windows session, in the file `<version>.job` in the same folder. It clears the file when no process of its commands runs. An install that waits for the lock opens the job that this file names, and keeps it open.
+  - When the install that held the lock was killed, the next install ends all processes in that job. It waits up to 30 seconds until they are gone, and stops if they are not.
+  - When no install has the job open, the system ends all processes in it. Then the next install cannot see them, and it does not wait for them. It writes which of the two it found. Tests on the Windows runners showed that such processes write nothing after the killed install has ended (`githubnext/pdd-kit` Actions run 48354935933).
+  - The name of a job belongs to one Windows session. An install in another session stops if the file names a session that still exists. Run it again in that session, or after that session has ended.
+  - A tool that builds in place, such as PAL, keeps a record in the same folder, `<version>.install.json`. Its folder is used only when the record says that its install finished, or when there is no record because an earlier pdd-kit built it. If an install that pdd-kit started died, the next install empties the folder and starts again.
+  - Two `pdd-setup` runs in the same project do not take turns: the lock covers only the tools folder.
+  - Without the native module, an install stops and says how to build it.
 - For PAL and `pal-csharp`, `pinnedCheckout()` first looks for a checkout. It takes the one that `PDD_KIT_PAL_HOME` or `PDD_KIT_PALCS_HOME` names, or else the one that the `pdd-setup` skill makes in `.pdd-kit/vendor/` in the project. It uses that checkout only when it is built at the pinned commit. Otherwise, it installs one into the tools folder, and sets the variable to it for the rest of the process.
 - When `ATOMIC_OFFLINE` or `PI_OFFLINE` is set to a value other than empty, `0`, `false`, `no`, or `off`, `pinnedToolHome()` downloads nothing. It throws `ToolInstallStop` when a pin is missing.
 - `pdd-kit tool BACKEND source` (`source.ts`) clones the tool's upstream repository at its exact pinned commit.
@@ -119,10 +134,10 @@ The `install matrix` workflow ([`.github/workflows/install-matrix.yml`](../../.g
 The install ends in one of three states:
 
 - **Ready:** the second ready check passed.
-- **Refused:** an install command stopped with pdd-kit's message for a machine that its pins have no build for (`… for this machine (…), so nothing was installed`, or `… only, so it installs nothing here`), and the install left no tool folder: a refusal comes before anything is installed. The job passes, and its summary names the refusal.
+- **Refused:** an install stopped with pdd-kit's unsupported-machine message (`… for this machine (…), so nothing was installed`, or `… only, so it installs nothing here`). Refusals happen before any install and leave no tool folder. The job passes, and its summary names the refusal.
 - **Failed:** anything else, including installs that exit 0 while the ready check still fails. The job fails.
 
-A new backend needs a cell in `cells` in `scripts/install-matrix.ts`: the project it lays out, the unit it proves, the unit it refutes with the checker's message, and its real-tool tests. `tests/install-matrix.test.ts` fails until the backend has one.
+A new backend needs a `cells` entry in `scripts/install-matrix.ts` for its layout, proved unit, refuted unit with expected message, and real-tool tests. `tests/install-matrix.test.ts` fails until the backend has one.
 
 ### Verus trust account
 
@@ -228,9 +243,9 @@ Each backend's own checks, beside routing and the trust gate:
 
 LemmaScript translates TypeScript `//@` contracts to Lean with `lsc` (Velvet), inside the Lake project of the TypeScript package. It has three checks:
 
-- **Soundness checks (`support.ts`):** Catches four things that `lsc` accepts unsoundly: mutable closure captures, non-literal default parameters, module-scope state, and union reads outside an allowlist (`union-fields.ts`). The closure and module-state check (`closures.ts`) reads the TypeScript with the compiler of the pinned `lsc`, which parses it as `lsc` does, so it needs no native module. It also refuses a bare block that declares a name, a `for` counter named like any outer binding, and shadowing inside functions. Also refuses array or object mutations that `lsc` does not follow and calls it cannot read (`mutations.ts`). Also refuses anything that could define or redefine a property, which `lsc` reads as plain data (`accessors.ts`).
+- **Soundness checks (`support.ts`):** Catches four things that `lsc` accepts unsoundly: mutable closure captures, non-literal default parameters, module-scope state, and union reads outside an allowlist (`union-fields.ts`). The closure and module-state check (`closures.ts`) reads the TypeScript with the compiler of the pinned `lsc`, which parses it as `lsc` does, so it needs no native module. It also refuses a bare block that declares a name, a `for` counter named like any outer binding, and shadowing inside functions. Also refuses array or object mutations that `lsc` does not follow and calls it cannot read (`mutations.ts`). Also refuses anything that could define or redefine a property, which `lsc` reads as plain data (`accessors.ts`). Also refuses importing a function with a `//@ type` line on a parameter or result, because callers assume the TypeScript types.
 - **Axiom audit (`report --axioms`):** Replays the file's compiled `.olean` modules through the Lean kernel. It runs no project command.
-- **Trust gate:** Each function that `lsc extract` reads needs a `<f>.spec` theorem. That theorem states its generated `<f>.spec_triple`, proved by `prove_correct <f>`. `PddKitAudit.lean` checks it. The gate resolves imports with the TypeScript compiler of `lsc`.
+- **Trust gate:** Each function that `lsc extract` reads needs a `<f>.spec` theorem. That theorem states its generated `<f>.spec_triple`, proved by `prove_correct <f>`. `PddKitAudit.lean` checks it. The gate resolves imports with the TypeScript compiler of `lsc`. It proves an import from a checked file only when both `lsc` reports match each argument type and the result type. A `//@ type` line on the function or a type alias, a destructured parameter, or a missing type fails the import.
 
 </details>
 

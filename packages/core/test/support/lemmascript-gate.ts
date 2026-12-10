@@ -75,7 +75,7 @@ export function fakeRun(answers: { extract: Record<string, object>; audit: Recor
     }
     if (tool === pinnedLake() && command === "lean") return fakeLakeLean(argv[2]!, answers.refute ?? {});
     if (tool === "lsc" && command === "extract") {
-      const name = argv[2]!.split(/[\\/]/).at(-1)!.replace(/\.pdd-kit-noverify-\d+\.ts$/, ".noverify.ts");
+      const name = argv[2]!.split(/[\\/]/).at(-1)!.replace(/^\.pdd-kit-noverify-[0-9a-f]{16}\.ts$/, "noverify.ts");
       const report = answers.extract[name];
       return report === undefined ? { code: 1, stdout: "", stderr: `ERROR: no report for ${name}` } : { code: 0, stdout: JSON.stringify(report), stderr: "" };
     }
@@ -102,5 +102,6 @@ export const provedAudit = (stem: string, name: string, axioms: string[] = ["pro
   record(`${name}.spec`, `«${stem}.proof»`, "theorem", { type: `triple of ${name}`, axioms }),
   states(`${name}.spec`, `${name}.spec_triple`),
 ];
-export const fn = (name: string) => ({ name, line: 1, params: [], returnType: "number", requires: [], ensures: [], contract: [] });
-export const extern = (qualified: string, ensures: string[] = ["\\result >= 0"]) => ({ qualified, flat: qualified.replace(/\./g, "_"), typeParams: [], params: [], returnType: "number", requires: [], ensures, impure: false });
+/** A function and an extern as lsc 0.6.19's report gives them: with no parameters, its arguments listed, and an Int result. */
+export const fn = (name: string) => ({ name, line: 1, params: [], tsParams: [], returnType: "number", returnTy: { kind: "int" }, requires: [], ensures: [], contract: [] });
+export const extern = (qualified: string, ensures: string[] = ["\\result >= 0"]) => ({ qualified, flat: qualified.replace(/\./g, "_"), typeParams: [], params: [], returnType: "number", returnTy: { kind: "int" }, requires: [], ensures, impure: false });
