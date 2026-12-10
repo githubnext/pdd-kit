@@ -15,7 +15,7 @@ import { fstarBuilds, fstarInstallCommand, fstarPin, fstarArchive, fstarChecksum
 import { specQualityTools } from "../spec-quality-tools.ts";
 import { sourceTool } from "../source.ts";
 import { trustGateFile, trustGateFolder } from "../trust-kit/file.ts";
-import { databaseScript, palArgvFile } from "./build.ts";
+import { databaseCopyScript, databaseSameScript, databaseScript, palArgvFile } from "./build.ts";
 import { palIrFile } from "./trust.ts";
 import { palLlvmMajor, palLlvmPackages, palLlvmReady } from "./llvm.ts";
 import { pulseCSources } from "./sources.ts";
@@ -360,60 +360,6 @@ function palAndFStar(unit: Pick<Unit, "files" | "spots">, strict: boolean): Comm
 }
 
 /**
- * The script that copies a compilation database, `$1`, into the check's own file `$2`, read once through one open file,
- * with its identity in `$2.id`: its device, inode, size and modification time, as that open file has them; and in
- * `$2.path` the path as Node.js was given it, which on Windows is the native one the shell translated, so the database
- * is opened by the same path each time.
- */
-const databaseCopyScript = [
-    'const { closeSync, fstatSync, openSync, readFileSync, writeFileSync } = require("node:fs");',
-    "const [path, copy] = process.argv.slice(2);",
-    'const fd = openSync(path, "r");',
-    "const before = fstatSync(fd, { bigint: true });",
-    "const bytes = readFileSync(fd);",
-    "const after = fstatSync(fd, { bigint: true });",
-    "closeSync(fd);",
-    'if (before.size !== after.size || before.mtimeNs !== after.mtimeNs || BigInt(bytes.length) !== after.size) { console.error(path + " changed while pulse-c\'s check read it"); process.exit(2); }',
-    'writeFileSync(copy, bytes, { flag: "wx", mode: 0o600 });',
-    'writeFileSync(copy + ".id", [after.dev, after.ino, after.size, after.mtimeNs].join(" ") + "\\n", { flag: "wx", mode: 0o600 });',
-    'writeFileSync(copy + ".path", path, { flag: "wx", mode: 0o600 });',
-];
-
-/**
- * The script that says whether each compilation database the check read, one a line of `$1`, the k-th copied to `$2/k`,
- * is still the very file the check read: the same bytes, and the same device, inode, size and modification time, through
- * one open file that nothing writes while it is read. It opens each by the path its copy was taken from (`$2/k.path`).
- * Each that isn't prints why.
- */
-const databaseSameScript = [
-    'const { closeSync, fstatSync, openSync, readFileSync } = require("node:fs");',
-    "const [list, folder] = process.argv.slice(2);",
-    "let changed = false;",
-    'readFileSync(list, "utf8").split("\\n").filter(Boolean).forEach((_, index) => {',
-    '  const copy = folder + "/" + (index + 1);',
-    '  const path = readFileSync(copy + ".path", "utf8");',
-    "  let why;",
-    "  try {",
-    '    const fd = openSync(path, "r");',
-    "    try {",
-    "      const before = fstatSync(fd, { bigint: true });",
-    "      const bytes = readFileSync(fd);",
-    "      const after = fstatSync(fd, { bigint: true });",
-    '      if (before.size !== after.size || before.mtimeNs !== after.mtimeNs) why = "it was written while the check compared it";',
-    '      else if (!bytes.equals(readFileSync(copy))) why = "its bytes differ from the ones the check read";',
-    '      else if ([after.dev, after.ino, after.size, after.mtimeNs].join(" ") !== readFileSync(copy + ".id", "utf8").trim()) why = "it is another file, or the same one written again (its device, inode, size or modification time differ)";',
-    "    } finally {",
-    "      closeSync(fd);",
-    "    }",
-    "  } catch (error) {",
-    '    why = "it can\'t be read: " + error.message;',
-    "  }",
-    '  if (why !== undefined) { console.error(path + " isn\'t the file pulse-c\'s check read: " + why); changed = true; }',
-    "});",
-    "process.exit(changed ? 2 : 0);",
-];
-
-/**
  * Shell lines that stop the check for a source or SPOT whose compile_commands.json command compiles it any other way
  * than as the absolute path PAL is given, `pal_absolute`'s. The driver of the clang PAL is built with says which file
  * the command compiles, as PAL's ClangTool runs that driver in the command's folder, so an option's operand that names
@@ -431,11 +377,10 @@ const databaseSameScript = [
  * go unseen, until PAL can be given the check's own copy.
  */
 const namedAsGiven = [
-    // The scripts Node.js reads, copies and compares a database with, build.ts's own code and the two above, as files of
-    // the check's own.
+    // The scripts Node.js reads, copies and compares a database with, build.ts's own code, as files of the check's own.
     listOf('"$lists/database.cjs"', databaseScript().split("\n")),
-    listOf('"$lists/database-copy.cjs"', databaseCopyScript),
-    listOf('"$lists/database-same.cjs"', databaseSameScript),
+    listOf('"$lists/database-copy.cjs"', databaseCopyScript().split("\n")),
+    listOf('"$lists/database-same.cjs"', databaseSameScript().split("\n")),
     // A program by its absolute path from PATH's absolute folders, never one a relative folder names from wherever it runs.
     `on_path() { ( IFS=:; set -f; for p in $PATH; do case "$p" in (/*) [ -f "$p/$1" ] && [ -x "$p/$1" ] && { printf '%s\\n' "$p/$1"; exit 0; };; esac; done; exit 1 ); }`,
     // The clang PAL is built with, in $cc, by its absolute path, since a database's command runs in a folder of its own;

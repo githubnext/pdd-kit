@@ -9,7 +9,7 @@
  * carries it.
  */
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync, type BigIntStats } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -220,10 +220,54 @@ export function databaseLookup(given: string): DatabaseCommand | undefined | str
   for (let dir = dirname(file); ; dir = dirname(dir)) {
     for (const name of ["compile_commands.json", "compile_flags.txt"]) {
       const path = join(dir, name);
-      if (existsSync(path)) return databaseIn(path, readFileSync(path, "utf8"), file);
+      if (!existsSync(path)) continue;
+      const read = databaseText(path);
+      return typeof read === "string" ? databaseIn(path, read, file) : path + " " + read.problem;
     }
     if (dirname(dir) === dir) return undefined;
   }
+}
+
+/** The most bytes a compilation database pdd-kit reads may hold: one past it is refused, never read into memory. */
+export const databaseLimit = 256 * 1024 * 1024;
+
+/**
+ * The bytes of the compilation database at `path`, with its status after they were read, or why they can't be read:
+ * through one open file that waits on no writer (a FIFO opens at once), only when that file is a regular one, only when
+ * it holds at most `databaseLimit` bytes, and only when nothing wrote it while it was read. So a database that isn't a
+ * file never blocks the reading, and one too large is never read whole.
+ */
+export function databaseBytes(path: string): { bytes: Buffer; stat: BigIntStats } | { problem: string } {
+  let fd: number;
+  try {
+    fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+  } catch (error) {
+    return { problem: "can't be opened: " + (error instanceof Error ? error.message : String(error)) };
+  }
+  try {
+    const before = fstatSync(fd, { bigint: true });
+    if (!before.isFile()) return { problem: "isn't a regular file, so it can't be read as a compilation database" };
+    if (before.size > BigInt(databaseLimit)) return { problem: "holds " + before.size + " bytes, more than the " + databaseLimit + " a compilation database may hold" };
+    // One byte more than the file held, so a file that grows as it is read is seen to.
+    const bytes = Buffer.alloc(Number(before.size) + 1);
+    let read = 0;
+    while (read < bytes.length) {
+      const count = readSync(fd, bytes, read, bytes.length - read, null);
+      if (count === 0) break;
+      read += count;
+    }
+    const after = fstatSync(fd, { bigint: true });
+    if (BigInt(read) !== before.size || after.size !== before.size || after.mtimeNs !== before.mtimeNs) return { problem: "was written while it was read" };
+    return { bytes: bytes.subarray(0, read), stat: after };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** The text of the compilation database at `path`, read as `databaseBytes` reads it, or why it can't be read. */
+export function databaseText(path: string): string | { problem: string } {
+  const read = databaseBytes(path);
+  return "problem" in read ? read : read.bytes.toString("utf8");
 }
 
 /**
@@ -274,7 +318,8 @@ function compiledInput(printed: string): { input: string } | { problem: string }
  * command compiles (`compiledInput`), and exits 2 unless it is PAL's input, spelled as PAL spells it, named by one word.
  */
 export const databaseScript = () => [
-  'const { existsSync, readFileSync } = require("node:fs");',
+  'const { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync } = require("node:fs");',
+  "const databaseLimit = " + databaseLimit + ";",
   'const { spawnSync } = require("node:child_process");',
   'const { basename, dirname, join, resolve } = require("node:path");',
   shellWords.toString(),
@@ -284,6 +329,8 @@ export const databaseScript = () => [
   palSpelled.toString(),
   databaseEntry.toString(),
   databaseIn.toString(),
+  databaseBytes.toString(),
+  databaseText.toString(),
   databaseLookup.toString(),
   compiledInput.toString(),
   // Given a database and the check's own copy of it, the copy is read in its place, and no other database is looked for.
@@ -301,6 +348,52 @@ export const databaseScript = () => [
   'const lines = found === undefined ? [] : [found.directory, found.mode ?? "", ...found.flags, ...found.after === undefined ? [] : ["--", ...found.after]];',
   'if (lines.some(line => line.includes("\\n"))) { console.error(found.database + " has a flag with a line break, which a line can\'t hold"); process.exit(2); }',
   'process.stdout.write(lines.map(line => line + "\\n").join(""));',
+].join("\n");
+
+/** The lines every database script starts with: Node.js's own modules, and `databaseBytes` with its limit. */
+const databaseReading = () => [
+  'const { closeSync, constants, fstatSync, openSync, readFileSync, readSync, writeFileSync } = require("node:fs");',
+  "const databaseLimit = " + databaseLimit + ";",
+  databaseBytes.toString(),
+];
+
+/**
+ * The script that copies a compilation database, its first argument, into the check's own file, its second, read once
+ * as `databaseBytes` reads it, with the file's identity beside the copy in `.id` (its device, inode, size and
+ * modification time, as the open file had them) and in `.path` the path as Node.js was given it, which on Windows is
+ * the native one the shell translated, so the database is opened by the same path each time.
+ */
+export const databaseCopyScript = () => [
+  ...databaseReading(),
+  "const [path, copy] = process.argv.slice(2);",
+  "const found = databaseBytes(path);",
+  'if ("problem" in found) { console.error(path + " " + found.problem); process.exit(2); }',
+  'writeFileSync(copy, found.bytes, { flag: "wx", mode: 0o600 });',
+  'writeFileSync(copy + ".id", [found.stat.dev, found.stat.ino, found.stat.size, found.stat.mtimeNs].join(" ") + "\\n", { flag: "wx", mode: 0o600 });',
+  'writeFileSync(copy + ".path", path, { flag: "wx", mode: 0o600 });',
+].join("\n");
+
+/**
+ * The script that says whether each compilation database the check read, one a line of its first argument, the k-th
+ * copied to `<second argument>/k`, is still the very file the check read: read as the copy was, by the path its copy was
+ * taken from (`k.path`), with the same bytes and the same device, inode, size and modification time. Each that isn't
+ * prints why.
+ */
+export const databaseSameScript = () => [
+  ...databaseReading(),
+  "const [list, folder] = process.argv.slice(2);",
+  "let changed = false;",
+  'readFileSync(list, "utf8").split("\\n").filter(Boolean).forEach((_, index) => {',
+  '  const copy = folder + "/" + (index + 1);',
+  '  const path = readFileSync(copy + ".path", "utf8");',
+  "  const found = databaseBytes(path);",
+  '  const why = "problem" in found ? "it " + found.problem'
+    + ' : !found.bytes.equals(readFileSync(copy)) ? "its bytes differ from the ones the check read"'
+    + ' : [found.stat.dev, found.stat.ino, found.stat.size, found.stat.mtimeNs].join(" ") !== readFileSync(copy + ".id", "utf8").trim() ? "it is another file, or the same one written again (its device, inode, size or modification time differ)"'
+    + " : undefined;",
+  '  if (why !== undefined) { console.error(path + " isn\'t the file pulse-c\'s check read: " + why); changed = true; }',
+  "});",
+  "process.exit(changed ? 2 : 0);",
 ].join("\n");
 
 /**

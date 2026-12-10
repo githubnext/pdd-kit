@@ -3,11 +3,12 @@ import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { delimiter, isAbsolute, join } from "node:path";
 import { test, type TestContext } from "node:test";
 
 import { palcsSdkPin } from "../src/backends/pulse-csharp/setup.ts";
+import { databaseLimit } from "../src/backends/pulse-c/build.ts";
 import { registry } from "../src/backends/registry.ts";
 import { shArgv } from "../src/backends/sh.ts";
 import type { BackendTool } from "../src/backends/types.ts";
@@ -1221,6 +1222,47 @@ test("pulse-c's check stops when the database PAL would read for a file isn't th
   assert.notEqual(shadowed.status, 0, "a nearer database that shadows the one the check read stops the check");
   assert.match(shadowed.stderr, /PAL would read \S*src\/compile_commands\.json for \S*src\/ring\.c, where pulse-c's check read \S*project\/compile_commands\.json/, shadowed.stderr);
   assert.equal(await runs(), 0, "PAL never runs on a database other than the one the check read");
+});
+
+// The check reads a compilation database only as a regular file of at most databaseLimit bytes, opened without waiting
+// on a writer: a FIFO at its name, or a file larger than that, stops the check at once, and nothing reads it whole.
+test("pulse-c's check refuses a compilation database that isn't a regular file or holds more than it reads, and never waits on one", { skip: process.platform === "win32" && "a FIFO is POSIX's" }, async t => {
+  const dir = await realpath(await folder(t));
+  const project = join(dir, "project");
+  await mkdir(join(project, "src"), { recursive: true });
+  await writeFile(join(project, "src", "ring.h"), "#include \"pal.h\"\nint inc(int x) _ensures(return == x + 1);\n");
+  await writeFile(join(project, "src", "ring.c"), "#include \"ring.h\"\nint inc(int x) { return x + 1; }\n");
+  const bin = join(project, ".pdd-kit", "vendor", "pal", "target", "debug");
+  await mkdir(bin, { recursive: true });
+  await writeFile(join(bin, "pal"), "#!/bin/sh\no=\"\"; for a; do [ \"${p:-}\" = --outdir ] && o=\"$a\"; p=\"$a\"; done\n[ -z \"$o\" ] || { mkdir -p \"$o\"; echo '{}' > \"$o/diagnostics.json\"; }\n", { mode: 0o755 });
+  await standInPalClang(project);
+  git(project, "init", "-q", "-b", "main");
+  git(project, "add", "src");
+  git(project, "commit", "-q", "-m", "init");
+  const check = registry.find(backend => backend.id === "pulse-c")!.commands.check({ name: "Ring", language: "c", source: "src/ring.c::inc", files: ["src/ring.c", "src/ring.h"] }).argv;
+  const database = join(project, "compile_commands.json");
+  const run = () => spawnSync(check[0]!, check.slice(1), { cwd: project, encoding: "utf8", env: { ...process.env, PDD_KIT_PAL_HOME: "" }, timeout: 60_000 });
+
+  assert.equal(spawnSync("mkfifo", [database]).status, 0);
+  const fifo = run();
+  assert.equal(fifo.signal, null, "the check never waits on a FIFO at a database's name");
+  assert.notEqual(fifo.status, 0);
+  assert.match(fifo.stderr, /compile_commands\.json isn't a regular file, so it can't be read as a compilation database/, fifo.stderr);
+
+  // A folder at a database's name is no database either.
+  await rm(database);
+  await mkdir(database);
+  const folderNamed = run();
+  assert.notEqual(folderNamed.status, 0);
+  assert.match(folderNamed.stderr, /compile_commands\.json isn't a regular file, so it can't be read as a compilation database/, folderNamed.stderr);
+
+  // A file one byte larger than the check reads, which holds no data on disk.
+  await rm(database, { recursive: true });
+  await writeFile(database, "");
+  await truncate(database, databaseLimit + 1);
+  const large = run();
+  assert.notEqual(large.status, 0);
+  assert.match(large.stderr, new RegExp(`compile_commands\\.json holds ${databaseLimit + 1} bytes, more than the ${databaseLimit} a compilation database may hold`), large.stderr);
 });
 
 // PAL inserts its -I folders before a database's flags and its spec headers after them (cpp/impl.cpp's parse_file), so
