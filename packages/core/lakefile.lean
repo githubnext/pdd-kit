@@ -35,6 +35,12 @@ lean_lib PathRules where
   srcDir := "src"
   roots := #[`«path-rules.types», `«path-rules.def», `«path-rules.spec», `«path-rules.proof», `«path-rules.test.def»]
 
+-- src/plans/plan-verdict-rules.ts and its tests
+lean_lib PlanVerdictRules where
+  srcDir := "src/plans"
+  roots := #[`«plan-verdict-rules.types», `«plan-verdict-rules.def», `«plan-verdict-rules.proof»,
+    `«plan-verdict-rules.test.types», `«plan-verdict-rules.test.def», `«plan-verdict-rules.test.proof»]
+
 -- src/backends/verus/platform-rules.ts and its tests
 lean_lib PlatformRules where
   srcDir := "src/backends/verus"
@@ -50,6 +56,12 @@ lean_lib ProcessGroupRules where
 lean_lib ProcessStatRules where
   srcDir := "src"
   roots := #[`«process-stat-rules.types», `«process-stat-rules.def», `«process-stat-rules.spec», `«process-stat-rules.proof», `«process-stat-rules.test.def»]
+
+-- src/plans/promise-rules.ts and its tests
+lean_lib PromiseRules where
+  srcDir := "src/plans"
+  roots := #[`«promise-rules.types», `«promise-rules.def», `«promise-rules.spec», `«promise-rules.proof», `«promise-rules.test.types»,
+    `«promise-rules.test.def», `«promise-rules.test.proof»]
 
 -- src/backends/registry-check-rules.ts and its tests
 lean_lib RegistryCheckRules where
@@ -75,3 +87,8 @@ lean_lib ShellWords where
 lean_lib ToolMark where
   srcDir := "src/backends"
   roots := #[`«tool-mark.types», `«tool-mark.def», `«tool-mark.spec», `«tool-mark.proof», `«tool-mark.test.types», `«tool-mark.test.def», `«tool-mark.test.proof»]
+
+-- src/backends/unit-rules.ts and its tests
+lean_lib UnitRules where
+  srcDir := "src/backends"
+  roots := #[`«unit-rules.types», `«unit-rules.def», `«unit-rules.spec», `«unit-rules.proof», `«unit-rules.test.def»]
