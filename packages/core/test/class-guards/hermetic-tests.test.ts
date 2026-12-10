@@ -286,8 +286,8 @@ const downloaders = new Set(["curl", "wget"]);
 const processLaunches = /(^|\.)(execFile|execFileSync|spawn|spawnSync)$|^promisify\(\s*execFile\s*\)$/;
 const loopbackHost = /^(127\.0\.0\.1|localhost|\[::1\])$/i;
 
-/** The hosts outside this machine that a URL written in `node` names. */
-const remoteHosts = (node: Node) => [...node.getText().matchAll(/\b(?:https?|ftp):\/\/([^/\s"'`:$]+)/gi)].map(match => match[1]!).filter(host => !loopbackHost.test(host));
+/** The hosts outside this machine that a URL written in `node` names: the whole host, a bracketed IPv6 address included. */
+const remoteHosts = (node: Node) => [...node.getText().matchAll(/\b(?:https?|ftp):\/\/(\[[^\]\s]*\]|[^/\s"'`:$?#\[]+)/gi)].map(match => match[1]!).filter(host => !loopbackHost.test(host));
 
 /** HT-5: a test that starts curl or wget on a URL outside this machine, so a slow or failing server can fail it. */
 const networkDownloads: GuardRule = {
@@ -411,9 +411,11 @@ test("HT-5 finds curl or wget a test starts on a URL outside this machine, and n
       'execFileSync("wget", ["-q", "https://example.com/x"]);',
       'spawn("curl", ["-fsS", "http://127.0.0.1:9/x"]);',
       'execFileSync("curl", ["--max-time", "5", "http://localhost:8080/health"]);',
+      'execFileSync("curl", ["-g", "http://[::1]:8080/health"]);',
+      'execFileSync("curl", ["-g", "http://[2001:db8::1]:8080/x"]);',
       'execFileSync("git", ["clone", "https://github.com/o/r"]);',
       'const stage = { fake: (name: string, script: string) => [name, script] };',
       'stage.fake("curl", "#!/bin/sh\\necho https://pddkit.com/api");',
     ].join("\n"),
-  }, 2);
+  }, 3);
 });
