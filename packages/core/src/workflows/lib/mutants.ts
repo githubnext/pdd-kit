@@ -230,14 +230,25 @@ function rustNumber(text: string, at: number): number | undefined {
  * leaves after a backslash doesn't end it. Trigraphs aren't read, as C23 and GNU C read none: a `??/` is no backslash.
  */
 function lexC(text: string): { code: boolean[]; tokens: Token[] } {
-    const all = text.split("");
+    const all = cUnits(text);
     const offsets = spliceOffsets(all);
-    const logical = offsets.map(at => text[at]).join("");
-    const units = logical.split("");
-    const segments = cSegments(units, units.map((_, at) => nameCharAt(logical, at)), units.map((_, at) => logical.codePointAt(at)! > 0xffff));
+    const read = Buffer.alloc(2 * offsets.length);
+    const units = Buffer.alloc(offsets.length);
+    offsets.forEach((at, k) => {
+        read.writeUInt16LE(text.charCodeAt(at), 2 * k);
+        units[k] = all.charCodeAt(at);
+    });
+    const logical = read.toString("utf16le");
+    const names = Buffer.alloc(offsets.length, "0");
+    const wides = Buffer.alloc(offsets.length, "0");
+    for (let at = 0; at < logical.length; at++) {
+        if (nameCharAt(logical, at)) names[at] = 0x31;
+        if (logical.codePointAt(at)! > 0xffff) wides[at] = 0x31;
+    }
+    const segments = cSegments(units.toString("latin1"), names.toString("latin1"), wides.toString("latin1"));
     const tokens: Token[] = [];
     segments.kinds.forEach((kind, k) => {
-        if (kind === "space" || kind === "comment") return;
+        if (kind === "comment") return;
         const start = segments.starts[k]!;
         const end = segments.ends[k]!;
         tokens.push({ text: logical.slice(start, end), kind: kind as Token["kind"], start: offsets[start]!, end: offsets[end - 1]! + 1 });
@@ -245,6 +256,19 @@ function lexC(text: string): { code: boolean[]; tokens: Token[] } {
     const code = new Array<boolean>(text.length).fill(false);
     for (const token of tokens) if (token.kind !== "literal") for (let at = token.start; at < token.end; at++) code[at] = !spliceAt(all, at);
     return { code, tokens };
+}
+
+/**
+ * The text as c-lex-rules.ts reads it, a byte per UTF-16 code unit: each ASCII unit as itself, each other unit that `\s`
+ * reads as white space as a space, and each other unit as `~`.
+ */
+function cUnits(text: string): string {
+    const bytes = Buffer.alloc(text.length);
+    for (let at = 0; at < text.length; at++) {
+        const unit = text.charCodeAt(at);
+        bytes[at] = unit < 0x80 ? unit : /\s/.test(text[at]!) ? 0x20 : 0x7e;
+    }
+    return bytes.toString("latin1");
 }
 
 /** The offset just past the string or the escaped char literal that opens at `at`; with `lines`, it may run over lines. */

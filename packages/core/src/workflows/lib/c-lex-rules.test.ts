@@ -11,9 +11,11 @@ import {
   spotLongestPunctuation,
   spotMixedTextKinds,
   spotMixedTextSegments,
+  spotOnlyWhiteSpaceHasNoSegment,
   spotOpenCharTakesItsNewline,
   spotRawNameIsOneWord,
   spotSpliceLeftOut,
+  spotWhiteSpaceIsSkipped,
   spotWideNameCharacterTakesTwoUnits,
 } from "./c-lex-rules.ts";
 
@@ -24,6 +26,8 @@ import {
 test("spotSpliceLeftOut", () => assert.equal(spotSpliceLeftOut(), 3));
 test("spotCrLfSpliceLeftOut", () => assert.equal(spotCrLfSpliceLeftOut(), 0));
 test("spotBackslashBeforeSpliceKept", () => assert.equal(spotBackslashBeforeSpliceKept(), 1));
+test("spotWhiteSpaceIsSkipped", () => assert.equal(spotWhiteSpaceIsSkipped(), 2));
+test("spotOnlyWhiteSpaceHasNoSegment", () => assert.equal(spotOnlyWhiteSpaceHasNoSegment(), 0));
 test("spotLineCommentEndsBeforeNewline", () => assert.equal(spotLineCommentEndsBeforeNewline(), 3));
 test("spotBlockCommentClosesAtFirstClose", () => assert.equal(spotBlockCommentClosesAtFirstClose(), 4));
 test("spotEscapedQuoteStaysInString", () => assert.equal(spotEscapedQuoteStaysInString(), 4));
@@ -33,7 +37,7 @@ test("spotWideNameCharacterTakesTwoUnits", () => assert.equal(spotWideNameCharac
 test("spotRawNameIsOneWord", () => assert.equal(spotRawNameIsOneWord(), 3));
 test("spotArrowIsOneToken", () => assert.equal(spotArrowIsOneToken(), 3));
 test("spotMixedTextSegments", () => assert.equal(spotMixedTextSegments(), true));
-test("spotMixedTextKinds", () => assert.equal(spotMixedTextKinds(), "word space comment space literal punct word"));
+test("spotMixedTextKinds", () => assert.equal(spotMixedTextKinds(), "word comment literal punct word"));
 
 // pdd_refute: splice_read_as_text
 //@ skip
@@ -54,6 +58,20 @@ export function refuteCrLfSpliceReadAsText(): number {
 //@ ensures \result === 0
 export function refuteDoubleBackslashDropsBoth(): number {
   return spotBackslashBeforeSpliceKept();
+}
+
+// pdd_refute: white_space_is_a_segment
+//@ skip
+//@ ensures \result === 0
+export function refuteWhiteSpaceIsASegment(): number {
+  return spotWhiteSpaceIsSkipped();
+}
+
+// pdd_refute: white_space_alone_is_one_segment
+//@ skip
+//@ ensures \result === 1
+export function refuteWhiteSpaceAloneIsOneSegment(): number {
+  return spotOnlyWhiteSpaceHasNoSegment();
 }
 
 // pdd_refute: line_comment_takes_its_newline
@@ -114,14 +132,14 @@ export function refuteArrowSplitsInTwo(): number {
 
 // pdd_refute: mixed_text_ends_on_punctuation
 //@ skip
-//@ ensures \result === "word space comment space literal punct punct"
+//@ ensures \result === "word comment literal punct punct"
 export function refuteMixedTextEndsOnPunctuation(): string {
   return spotMixedTextKinds();
 }
 
 // pdd_refute: mixed_text_comment_is_punctuation
 //@ skip
-//@ ensures \result === "word space punct space literal punct word"
+//@ ensures \result === "word punct literal punct word"
 export function refuteMixedTextCommentIsPunctuation(): string {
   return spotMixedTextKinds();
 }

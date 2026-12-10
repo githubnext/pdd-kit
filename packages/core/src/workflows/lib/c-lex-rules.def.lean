@@ -3,37 +3,45 @@
   Do not edit — re-run `lsc gen` to regenerate.
 -/
 import «c-lex-rules.types»
+import LemmaScript.JSString
 
 set_option velvet.semantics.termination "total"
 
-method unitIs (units : Array String) («at» : Int) (unit : String) returns (res : Bool)
-  ensures ensures_1: (res = Pure.unitIs units «at» unit : Prop)
+method unitAt (units : String) («at» : Nat) returns (res : String)
+  ensures ensures_1: (res = Pure.unitAt units «at» : Prop)
   do
-    return Pure.unitIs units «at» unit
+    return Pure.unitAt units «at»
 
-method pairAt (units : Array String) («at» : Int) (first : String) (second : String) returns (res : Bool)
+method flagAt (flags : String) («at» : Nat) returns (res : Bool)
+  ensures ensures_1: (res = Pure.flagAt flags «at» : Prop)
+  do
+    return Pure.flagAt flags «at»
+
+method pairAt (units : String) («at» : Nat) (first : String) (second : String) returns (res : Bool)
   ensures ensures_1: (res = Pure.pairAt units «at» first second : Prop)
   do
     return Pure.pairAt units «at» first second
 
-method spliceAt (units : Array String) («at» : Int) returns (res : Bool)
+method spliceAt (units : String) («at» : Nat) returns (res : Bool)
   ensures ensures_1: (res = Pure.spliceAt units «at» : Prop)
   do
     return Pure.spliceAt units «at»
 
-method spliceOffsets (units : Array String) returns (res : Array Int)
-  ensures ensures_1: (∀ k : Nat, k < res.size → 0 ≤ res[k]! ∧ res[k]! < units.size ∧ ¬(Pure.spliceAt units res[k]!) : Prop)
-  ensures ensures_2: (∀ k : Nat, k + 1 < res.size → res[k]! < res[k + 1]! : Prop)
-  ensures ensures_3: (∀ p : Nat, p < units.size → ¬(Pure.spliceAt units p) → ∃ k : Nat, k < res.size ∧ res[k]! = p : Prop)
+method spliceOffsets (units : String) returns (res : Array Int)
+  ensures ensures_1: (∀ k : Nat, k < res.size → 0 ≤ res[k]! ∧ res[k]! < units.length : Prop)
+  ensures ensures_2: (∀ k : Nat, ∀ s : Nat, k < res.size → s = res[k]! → ¬(Pure.spliceAt units s) : Prop)
+  ensures ensures_3: (∀ k : Nat, k + 1 < res.size → res[k]! < res[k + 1]! : Prop)
+  ensures ensures_4: (∀ p : Nat, p < units.length → ¬(Pure.spliceAt units p) → ∃ k : Nat, k < res.size ∧ res[k]! = p : Prop)
   do
     let mut offsets : Array Int := #[]
     let mut «at» : Offset := 0
-    while «at» < units.size
-      invariant invariant_1: («at» ≤ units.size : Prop)
-      invariant invariant_2: (∀ k : Nat, k < offsets.size → 0 ≤ offsets[k]! ∧ offsets[k]! < «at» ∧ ¬(Pure.spliceAt units offsets[k]!) : Prop)
-      invariant invariant_3: (∀ k : Nat, k + 1 < offsets.size → offsets[k]! < offsets[k + 1]! : Prop)
-      invariant invariant_4: (∀ p : Nat, p < «at» → ¬(Pure.spliceAt units p) → ∃ k : Nat, k < offsets.size ∧ offsets[k]! = p : Prop)
-      decreasing units.size - «at»
+    while «at» < units.length
+      invariant invariant_1: («at» ≤ units.length : Prop)
+      invariant invariant_2: (∀ k : Nat, k < offsets.size → 0 ≤ offsets[k]! ∧ offsets[k]! < «at» : Prop)
+      invariant invariant_3: (∀ k : Nat, ∀ s : Nat, k < offsets.size → s = offsets[k]! → ¬(Pure.spliceAt units s) : Prop)
+      invariant invariant_4: (∀ k : Nat, k + 1 < offsets.size → offsets[k]! < offsets[k + 1]! : Prop)
+      invariant invariant_5: (∀ p : Nat, p < «at» → ¬(Pure.spliceAt units p) → ∃ k : Nat, k < offsets.size ∧ offsets[k]! = p : Prop)
+      decreasing units.length - «at»
     do
       let _t0 ← spliceAt units «at»
       if !(_t0) then
@@ -41,249 +49,272 @@ method spliceOffsets (units : Array String) returns (res : Array Int)
       «at» := «at» + 1
     return offsets
 
-method spaceAt (units : Array String) («at» : Int) returns (res : Bool)
+method spaceAt (units : String) («at» : Nat) returns (res : Bool)
   ensures ensures_1: (res = Pure.spaceAt units «at» : Prop)
   do
     return Pure.spaceAt units «at»
 
-method lineRule (units : Array String) («at» : Nat) returns (res : Int)
+method skipRule (units : String) («at» : Nat) returns (res : Offset)
+  ensures ensures_1: (res = Pure.skipRule units «at» : Prop)
+  do
+    return Pure.skipRule units «at»
+
+method lineRule (units : String) («at» : Nat) returns (res : Offset)
   ensures ensures_1: (res = Pure.lineRule units «at» : Prop)
   do
     return Pure.lineRule units «at»
 
-method closeRule (units : Array String) («at» : Nat) returns (res : Int)
+method closeRule (units : String) («at» : Nat) returns (res : Offset)
   ensures ensures_1: (res = Pure.closeRule units «at» : Prop)
   do
     return Pure.closeRule units «at»
 
-method quoteRule (units : Array String) («open» : Nat) (scan : Nat) returns (res : Int)
+method quoteRule (units : String) («open» : Nat) (scan : Nat) returns (res : Offset)
   ensures ensures_1: (res = Pure.quoteRule units «open» scan : Prop)
   do
     return Pure.quoteRule units «open» scan
 
-method nameRule (units : Array String) (names : Array Bool) (wides : Array Bool) («at» : Nat) returns (res : Int)
+method nameRule (units : String) (names : String) (wides : String) («at» : Nat) returns (res : Offset)
   ensures ensures_1: (res = Pure.nameRule units names wides «at» : Prop)
   do
     return Pure.nameRule units names wides «at»
 
-method punctLength (units : Array String) («at» : Int) returns (res : Offset)
+method punctLength (units : String) («at» : Nat) returns (res : Offset)
   ensures ensures_1: (res = Pure.punctLength units «at» : Prop)
   do
     return Pure.punctLength units «at»
 
-method kindAt (units : Array String) (names : Array Bool) («at» : Nat) returns (res : String)
+method kindAt (units : String) (names : String) («at» : Nat) returns (res : String)
   ensures ensures_1: (res = Pure.kindAt units names «at» : Prop)
   do
     return Pure.kindAt units names «at»
 
-method endAt (units : Array String) (names : Array Bool) (wides : Array Bool) («at» : Nat) returns (res : Int)
+method endAt (units : String) (names : String) (wides : String) («at» : Nat) returns (res : Offset)
   ensures ensures_1: (res = Pure.endAt units names wides «at» : Prop)
   do
     return Pure.endAt units names wides «at»
 
-method lineEnd (units : Array String) («at» : Offset) returns (res : Offset)
-  requires require_1: («at» ≤ units.size : Prop)
+method lineEnd (units : String) («at» : Offset) returns (res : Offset)
   ensures ensures_1: (res = Pure.lineRule units «at» : Prop)
   do
     let mut «end» : Offset := «at»
-    while «end» < units.size && units[«end»]! ≠ "\n"
-      invariant invariant_1: («at» ≤ «end» : Prop)
-      invariant invariant_2: («end» ≤ units.size : Prop)
-      invariant invariant_3: (Pure.lineRule units «end» = Pure.lineRule units «at» : Prop)
-      decreasing units.size - «end»
+    while «end» < units.length && JSString.slice units «end» («end» + 1) ≠ "\n"
+      invariant invariant_1: (Pure.lineRule units «end» = Pure.lineRule units «at» : Prop)
+      decreasing units.length - «end»
     do
       «end» := «end» + 1
-    return «end»
+    return if «end» < units.length then «end» else units.length
 
-method closeEnd (units : Array String) («at» : Offset) returns (res : Offset)
-  requires require_1: («at» ≤ units.size : Prop)
+method closeEnd (units : String) («at» : Offset) returns (res : Offset)
   ensures ensures_1: (res = Pure.closeRule units «at» : Prop)
   do
     let mut scan : Offset := «at»
-    while scan + 1 < units.size && !(units[scan]! = "*" && units[scan + 1]! = "/")
-      invariant invariant_1: («at» ≤ scan : Prop)
-      invariant invariant_2: (scan ≤ units.size : Prop)
-      invariant invariant_3: (Pure.closeRule units scan = Pure.closeRule units «at» : Prop)
-      decreasing units.size - scan
+    while scan + 1 < units.length && !(JSString.slice units scan (scan + 1) = "*" && JSString.slice units (scan + 1) (scan + 2) = "/")
+      invariant invariant_1: (Pure.closeRule units scan = Pure.closeRule units «at» : Prop)
+      decreasing units.length - scan
     do
       scan := scan + 1
-    return if scan + 1 < units.size then scan + 2 else units.size
+    return if scan + 1 < units.length then scan + 2 else units.length
 
-method quoteEnd (units : Array String) («at» : Offset) returns (res : Offset)
-  requires require_1: («at» < units.size : Prop)
+method quoteEnd (units : String) («at» : Offset) returns (res : Offset)
   ensures ensures_1: (res = Pure.quoteRule units «at» («at» + 1) : Prop)
   do
     let mut scan : Offset := «at» + 1
-    while scan < units.size && units[scan]! ≠ units[«at»]! && units[scan]! ≠ "\n"
-      invariant invariant_1: («at» + 1 ≤ scan : Prop)
-      invariant invariant_2: (Pure.quoteRule units «at» scan = Pure.quoteRule units «at» («at» + 1) : Prop)
-      decreasing units.size + 1 - scan
+    while scan < units.length && JSString.slice units scan (scan + 1) ≠ JSString.slice units «at» («at» + 1) && JSString.slice units scan (scan + 1) ≠ "\n"
+      invariant invariant_1: (Pure.quoteRule units «at» scan = Pure.quoteRule units «at» («at» + 1) : Prop)
+      decreasing units.length + 1 - scan
     do
-      scan := scan + (if units[scan]! = "\\" then 2 else 1)
-    return if scan < units.size then scan + 1 else units.size
+      let _t1 ← unitAt units scan
+      scan := scan + (if _t1 = "\\" then 2 else 1)
+    return if scan < units.length then scan + 1 else units.length
 
-method nameEnd (units : Array String) (names : Array Bool) (wides : Array Bool) («at» : Offset) returns (res : Offset)
-  requires require_1: («at» ≤ units.size : Prop)
+method nameEnd (units : String) (names : String) (wides : String) («at» : Offset) returns (res : Offset)
   ensures ensures_1: (res = Pure.nameRule units names wides «at» : Prop)
   do
     let mut «end» : Offset := «at»
-    while «end» < units.size && names[«end»]!
-      invariant invariant_1: («at» ≤ «end» : Prop)
-      invariant invariant_2: («end» ≤ units.size : Prop)
-      invariant invariant_3: (Pure.nameRule units names wides «end» = Pure.nameRule units names wides «at» : Prop)
-      decreasing units.size - «end»
+    while «end» < units.length && JSString.slice names «end» («end» + 1) = "1"
+      invariant invariant_1: (Pure.nameRule units names wides «end» = Pure.nameRule units names wides «at» : Prop)
+      decreasing units.length - «end»
     do
-      «end» := «end» + (if wides[«end»]! && «end» + 1 < units.size then 2 else 1)
+      let _t2 ← flagAt wides «end»
+      «end» := «end» + (if _t2 && «end» + 1 < units.length then 2 else 1)
     return «end»
 
-method cSegments (units : Array String) (names : Array Bool) (wides : Array Bool) returns (res : CSegments)
+method segmentEnd (units : String) (names : String) (wides : String) («at» : Offset) returns (res : Offset)
+  ensures ensures_1: (res = Pure.endAt units names wides «at» : Prop)
+  do
+    let _t3 ← pairAt units «at» "/" "/"
+    if _t3 then
+      let _t4 ← lineEnd units «at»
+      return _t4
+    let _t5 ← pairAt units «at» "/" "*"
+    if _t5 then
+      let _t6 ← closeEnd units («at» + 2)
+      return _t6
+    let _t7 ← unitAt units «at»
+    let mut _branch0 : Bool := _t7 = "\""
+    if !(_branch0) then
+      let _t8 ← unitAt units «at»
+      _branch0 := _t8 = "'"
+    if _branch0 then
+      let _t9 ← quoteEnd units «at»
+      return _t9
+    let mut _branch1 : Bool := «at» < units.length
+    if _branch1 then
+      let _t10 ← flagAt names «at»
+      _branch1 := _t10
+    if _branch1 then
+      let _t11 ← pairAt units «at» "r" "#"
+      let mut _branch2 : Bool := _t11 && «at» + 2 < units.length
+      if _branch2 then
+        let _t12 ← flagAt names («at» + 2)
+        _branch2 := _t12
+      if _branch2 then
+        let _t13 ← nameEnd units names wides («at» + 2)
+        return _t13
+      let _t14 ← nameEnd units names wides «at»
+      return _t14
+    let _t15 ← punctLength units «at»
+    return «at» + _t15
+
+method cSegments (units : String) (names : String) (wides : String) returns (res : CSegments)
   ensures ensures_1: ((res.starts).size = (res.ends).size : Prop)
   ensures ensures_2: ((res.starts).size = (res.kinds).size : Prop)
-  ensures ensures_3: (units.size = 0 → (res.starts).size = 0 : Prop)
-  ensures ensures_4: (units.size > 0 → (res.starts).size > 0 ∧ res.starts[0]! = 0 ∧ res.ends[(res.ends).size - 1]! = units.size : Prop)
-  ensures ensures_5: (∀ k : Nat, k + 1 < (res.starts).size → res.ends[k]! = res.starts[k + 1]! : Prop)
-  ensures ensures_6: (∀ k : Nat, k < (res.starts).size → res.starts[k]! < res.ends[k]! : Prop)
-  ensures ensures_7: (∀ k : Nat, ∀ s : Nat, k < (res.starts).size → s = res.starts[k]! → s < units.size ∧ res.kinds[k]! = Pure.kindAt units names s ∧ res.ends[k]! = Pure.endAt units names wides s : Prop)
+  ensures ensures_3: ((res.starts).size = 0 → Pure.skipRule units 0 = units.length : Prop)
+  ensures ensures_4: ((res.starts).size > 0 → res.starts[0]! = Pure.skipRule units 0 : Prop)
+  ensures ensures_5: (∀ k : Nat, ∀ e : Nat, k + 1 < (res.starts).size → e = res.ends[k]! → res.starts[k + 1]! = Pure.skipRule units e : Prop)
+  ensures ensures_6: (∀ e : Nat, (res.starts).size > 0 → e = res.ends[(res.ends).size - 1]! → Pure.skipRule units e = units.length : Prop)
+  ensures ensures_7: (∀ k : Nat, ∀ s : Nat, k < (res.starts).size → s = res.starts[k]! → s < res.ends[k]! ∧ res.ends[k]! ≤ units.length ∧ res.kinds[k]! = Pure.kindAt units names s ∧ res.ends[k]! = Pure.endAt units names wides s : Prop)
   do
     let mut starts : Array Int := #[]
     let mut ends : Array Int := #[]
     let mut kinds : Array String := #[]
     let mut «at» : Offset := 0
-    while «at» < units.size
-      invariant invariant_1: («at» ≤ units.size : Prop)
+    while «at» < units.length
+      invariant invariant_1: («at» ≤ units.length : Prop)
       invariant invariant_2: (starts.size = ends.size : Prop)
       invariant invariant_3: (starts.size = kinds.size : Prop)
-      invariant invariant_4: (starts.size = 0 → «at» = 0 : Prop)
-      invariant invariant_5: (starts.size > 0 → starts[0]! = 0 ∧ ends[ends.size - 1]! = «at» : Prop)
-      invariant invariant_6: (∀ k : Nat, k + 1 < starts.size → ends[k]! = starts[k + 1]! : Prop)
-      invariant invariant_7: (∀ k : Nat, k < starts.size → starts[k]! < ends[k]! : Prop)
-      invariant invariant_8: (∀ k : Nat, ∀ s : Nat, k < starts.size → s = starts[k]! → s < units.size ∧ kinds[k]! = Pure.kindAt units names s ∧ ends[k]! = Pure.endAt units names wides s : Prop)
-      decreasing units.size - «at»
+      invariant invariant_4: (starts.size = 0 → Pure.skipRule units «at» = Pure.skipRule units 0 : Prop)
+      invariant invariant_5: (starts.size > 0 → starts[0]! = Pure.skipRule units 0 : Prop)
+      invariant invariant_6: (∀ k : Nat, ∀ e : Nat, k + 1 < starts.size → e = ends[k]! → starts[k + 1]! = Pure.skipRule units e : Prop)
+      invariant invariant_7: (∀ e : Nat, starts.size > 0 → e = ends[ends.size - 1]! → Pure.skipRule units e = Pure.skipRule units «at» : Prop)
+      invariant invariant_8: (∀ k : Nat, ∀ s : Nat, k < starts.size → s = starts[k]! → s < ends[k]! ∧ ends[k]! ≤ units.length ∧ kinds[k]! = Pure.kindAt units names s ∧ ends[k]! = Pure.endAt units names wides s : Prop)
+      decreasing units.length - «at»
     do
-      let mut «end» : Offset := «at» + 1
-      let _t1 ← spaceAt units «at»
-      if _t1 then
-        «end» := «at» + 1
+      let _t16 ← spaceAt units «at»
+      if _t16 then
+        «at» := «at» + 1
       else
-        let _t2 ← pairAt units «at» "/" "/"
-        if _t2 then
-          let _t3 ← lineEnd units «at»
-          «end» := _t3
-        else
-          let _t4 ← pairAt units «at» "/" "*"
-          if _t4 then
-            let _t5 ← closeEnd units («at» + 2)
-            «end» := _t5
-          else
-            let _t6 ← unitIs units «at» "\""
-            let mut _branch0 : Bool := _t6
-            if !(_branch0) then
-              let _t7 ← unitIs units «at» "'"
-              _branch0 := _t7
-            if _branch0 then
-              let _t8 ← quoteEnd units «at»
-              «end» := _t8
-            else if names[«at»]! then
-              let _t10 ← pairAt units «at» "r" "#"
-              let _t9 ← nameEnd units names wides (if _t10 && «at» + 2 < units.size && names[«at» + 2]! then «at» + 2 else «at»)
-              «end» := _t9
-            else
-              let _t11 ← punctLength units «at»
-              «end» := «at» + _t11
-      starts := Array.push starts «at»
-      ends := Array.push ends «end»
-      let _t12 ← kindAt units names «at»
-      kinds := Array.push kinds _t12
-      «at» := «end»
+        let _t17 ← segmentEnd units names wides «at»
+        let «end» := _t17
+        starts := Array.push starts «at»
+        ends := Array.push ends «end»
+        let _t18 ← kindAt units names «at»
+        kinds := Array.push kinds _t18
+        «at» := «end»
     return { starts := starts, ends := ends, kinds := kinds }
 
 method spotSpliceLeftOut  returns (res : Int)
   ensures ensures_1: (res = 3 : Prop)
   do
-    let _t13 ← spliceOffsets #["a", "\\", "\n", "b"]
-    let mut offsets : Array Int := _t13
+    let _t19 ← spliceOffsets "a\\\nb"
+    let mut offsets : Array Int := _t19
     return offsets[1]!
 
 method spotCrLfSpliceLeftOut  returns (res : Int)
   ensures ensures_1: (res = 0 : Prop)
   do
-    let _t14 ← spliceOffsets #["\\", "", "\n"]
-    let mut offsets : Array Int := _t14
+    let _t20 ← spliceOffsets "\\\n"
+    let mut offsets : Array Int := _t20
     return offsets.size
 
 method spotBackslashBeforeSpliceKept  returns (res : Int)
   ensures ensures_1: (res = 1 : Prop)
   do
-    let _t15 ← spliceOffsets #["\\", "\\", "\n"]
-    let mut offsets : Array Int := _t15
+    let _t21 ← spliceOffsets "\\\\\n"
+    let mut offsets : Array Int := _t21
     return offsets.size
+
+method spotWhiteSpaceIsSkipped  returns (res : Int)
+  ensures ensures_1: (res = 2 : Prop)
+  do
+    let _t22 ← cSegments "  x" "001" "000"
+    let segments := _t22
+    return segments.starts[0]!
+
+method spotOnlyWhiteSpaceHasNoSegment  returns (res : Int)
+  ensures ensures_1: (res = 0 : Prop)
+  do
+    let _t23 ← cSegments " 	\n" "000" "000"
+    let segments := _t23
+    return (segments.starts).size
 
 method spotLineCommentEndsBeforeNewline  returns (res : Int)
   ensures ensures_1: (res = 3 : Prop)
   do
-    let _t16 ← cSegments #["/", "/", "x", "\n", "y"] #[false, false, true, false, true] #[false, false, false, false, false]
-    let segments := _t16
+    let _t24 ← cSegments "//x\ny" "00101" "00000"
+    let segments := _t24
     return segments.ends[0]!
 
 method spotBlockCommentClosesAtFirstClose  returns (res : Int)
   ensures ensures_1: (res = 4 : Prop)
   do
-    let _t17 ← cSegments #["/", "*", "*", "/", "*", "/"] #[false, false, false, false, false, false] #[false, false, false, false, false, false]
-    let segments := _t17
+    let _t25 ← cSegments "/**/*/" "000000" "000000"
+    let segments := _t25
     return segments.ends[0]!
 
 method spotEscapedQuoteStaysInString  returns (res : Int)
   ensures ensures_1: (res = 4 : Prop)
   do
-    let _t18 ← cSegments #["\"", "\\", "\"", "\""] #[false, false, false, false] #[false, false, false, false]
-    let segments := _t18
+    let _t26 ← cSegments "\"\\\"\"" "0000" "0000"
+    let segments := _t26
     return segments.ends[0]!
 
 method spotOpenCharTakesItsNewline  returns (res : Int)
   ensures ensures_1: (res = 3 : Prop)
   do
-    let _t19 ← cSegments #["'", "a", "\n", "b"] #[false, true, false, true] #[false, false, false, false]
-    let segments := _t19
+    let _t27 ← cSegments "'a\nb" "0101" "0000"
+    let segments := _t27
     return segments.ends[0]!
 
 method spotLongestPunctuation  returns (res : Int)
   ensures ensures_1: (res = 4 : Prop)
   do
-    let _t20 ← cSegments #["<", "=", "=", ">", "x"] #[false, false, false, false, true] #[false, false, false, false, false]
-    let segments := _t20
+    let _t28 ← cSegments "<==>x" "00001" "00000"
+    let segments := _t28
     return segments.ends[0]!
 
 method spotWideNameCharacterTakesTwoUnits  returns (res : Int)
   ensures ensures_1: (res = 3 : Prop)
   do
-    let _t21 ← cSegments #["a", "b", "c", " "] #[true, false, true, false] #[true, false, false, false]
-    let segments := _t21
+    let _t29 ← cSegments "~~c " "1010" "1000"
+    let segments := _t29
     return segments.ends[0]!
 
 method spotRawNameIsOneWord  returns (res : Int)
   ensures ensures_1: (res = 3 : Prop)
   do
-    let _t22 ← cSegments #["r", "#", "x", " "] #[true, false, true, false] #[false, false, false, false]
-    let segments := _t22
+    let _t30 ← cSegments "r#x " "1010" "0000"
+    let segments := _t30
     return segments.ends[0]!
 
 method spotArrowIsOneToken  returns (res : Int)
   ensures ensures_1: (res = 3 : Prop)
   do
-    let _t23 ← cSegments #["a", "-", ">", "b"] #[true, false, false, true] #[false, false, false, false]
-    let segments := _t23
+    let _t31 ← cSegments "a->b" "1001" "0000"
+    let segments := _t31
     return segments.ends[1]!
 
 method spotMixedTextSegments  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    let _t24 ← cSegments #["x", " ", "/", "/", "y", "\n", "\"", "s", "\"", "-", ">", "z"] #[true, false, false, false, true, false, false, true, false, false, false, true] #[false, false, false, false, false, false, false, false, false, false, false, false]
-    let segments := _t24
-    return (String.intercalate " " segments.kinds.toList) = "word space comment space literal punct word" && (segments.starts).size = 7 && segments.starts[0]! = 0 && segments.starts[1]! = 1 && segments.starts[2]! = 2 && segments.starts[3]! = 5 && segments.starts[4]! = 6 && segments.starts[5]! = 9 && segments.starts[6]! = 11
+    let _t32 ← cSegments "x //y\n\"s\"->z" "100010010001" "000000000000"
+    let segments := _t32
+    return (String.intercalate " " segments.kinds.toList) = "word comment literal punct word" && (segments.starts).size = 5 && segments.starts[0]! = 0 && segments.starts[1]! = 2 && segments.starts[2]! = 6 && segments.starts[3]! = 9 && segments.starts[4]! = 11
 
 method spotMixedTextKinds  returns (res : String)
-  ensures ensures_1: (res = "word space comment space literal punct word" : Prop)
+  ensures ensures_1: (res = "word comment literal punct word" : Prop)
   do
-    let _t25 ← cSegments #["x", " ", "/", "/", "y", "\n", "\"", "s", "\"", "-", ">", "z"] #[true, false, false, false, true, false, false, true, false, false, false, true] #[false, false, false, false, false, false, false, false, false, false, false, false]
-    let segments := _t25
+    let _t33 ← cSegments "x //y\n\"s\"->z" "100010010001" "000000000000"
+    let segments := _t33
     return (String.intercalate " " segments.kinds.toList)

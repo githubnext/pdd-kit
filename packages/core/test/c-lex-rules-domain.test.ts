@@ -1,14 +1,17 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 
 import { spliceAt, spliceOffsets } from "../src/workflows/lib/c-lex-rules.ts";
 import { codeMask, sourceTokens } from "../src/workflows/lib/mutants.ts";
 
-// The proof of c-lex-rules.ts reads the text as an array of units, one string each, and mutants.ts hands it the text's
-// UTF-16 code units (`text.split("")`), with each unit's name-character test and code-point width read by Unicode's
-// tables. This test runs lexC in Node against the lexer it replaced, kept below as it was on main, on text built from
-// astral characters, lone and out-of-order surrogates, line splices, line terminators, escapes, names, comments, quotes
-// and every punctuation the lexer tells apart.
+// The proof of c-lex-rules.ts reads the text as an ASCII string as long as the text in UTF-16 code units, which mutants.ts
+// builds with each ASCII unit as itself, each other unit that `\s` reads as white space as a space and each other unit as
+// `~`, and two tables of 0s and 1s it reads from Unicode for each offset: whether a name character starts there, and
+// whether the character there takes two units. LemmaScript's string model is JavaScript's on ASCII strings, so the proof
+// and Node read the same offsets. This test runs lexC in Node against the lexer it replaced, kept below as it was on main,
+// on text built from astral characters, lone and out-of-order surrogates, line splices, line terminators, white space,
+// escapes, names, comments, quotes and every punctuation the lexer tells apart.
 
 type Token = { text: string; kind: "word" | "literal" | "lifetime" | "punct"; start: number; end: number };
 
@@ -133,9 +136,15 @@ test("each splice offset is left out of the offsets C reads, and every other off
   for (let run = 0; run < 5000; run++) {
     let text = "";
     for (let count = next(9); count > 0; count--) text += bits[next(bits.length)];
-    const units = text.split("");
-    const offsets = spliceOffsets(units);
-    assert.deepEqual(offsets, spliced(text), JSON.stringify(text));
-    for (let at = 0; at < units.length; at++) assert.equal(spliceAt(units, at), isSplice(text, at), `${JSON.stringify(text)} at ${at}`);
+    assert.deepEqual(spliceOffsets(text), spliced(text), JSON.stringify(text));
+    for (let at = 0; at < text.length; at++) assert.equal(spliceAt(text, at), isSplice(text, at), `${JSON.stringify(text)} at ${at}`);
   }
+});
+
+test("a C file with a 4 MiB comment masks in a 128 MB heap, since the rules' text and tables take a byte per code unit", () => {
+  const mutants = new URL("../src/workflows/lib/mutants.ts", import.meta.url).href;
+  // The comment's 4,194,308 code units, then a function whose 22 code units of tokens are code.
+  const script = `import { codeMask } from ${JSON.stringify(mutants)};\nconst text = "/*" + "x".repeat(4 * 1024 * 1024) + "*/\\nint f(void) { return 1 + 2; }\\n";\nif (codeMask(text, "c").filter(Boolean).length !== 22) process.exit(1);`;
+  const run = spawnSync(process.execPath, ["--max-old-space-size=128", "--input-type=module", "--eval", script], { encoding: "utf8" });
+  assert.equal(run.status, 0, run.stderr.slice(-2000));
 });
