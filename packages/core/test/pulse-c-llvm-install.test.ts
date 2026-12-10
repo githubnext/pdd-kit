@@ -24,7 +24,7 @@ const pinnedKey = fileURLToPath(new URL("./fixtures/pulse-c/apt.llvm.org.asc", i
  * candidate for the packages: always, only after apt-get update, or never. curl downloads LLVM's apt key, or another
  * file under `key: "other"`. apt-get update then reads apt.llvm.org's archive, or fails on it under `archive: "fails"`.
  */
-async function fakeApt(t: TestContext, distro: "now" | "after-update" | "never", archive: "works" | "fails", llvm: "missing" | "works" | "broken" = "missing", key: "pinned" | "other" = "pinned", scratch: "works" | "fails" = "works") {
+async function fakeApt(t: TestContext, distro: "now" | "after-update" | "never", archive: "works" | "fails", llvm: "missing" | "works" | "broken" = "missing", key: "pinned" | "other" = "pinned", scratch: "works" | "fails" = "works", write: "works" | "fails" = "works") {
     const root = await mkdtemp(join(tmpdir(), "pdd-kit-llvm-install-"));
     t.after(() => rm(root, { recursive: true, force: true }));
     const bin = join(root, "bin");
@@ -54,6 +54,8 @@ async function fakeApt(t: TestContext, distro: "now" | "after-update" | "never",
         ].join("\n"),
         "apt-config": `printf "%s\\n" "parts='${parts}/'" "etc='${etc}/'"`,
         ...scratch === "fails" ? { mktemp: `echo "mktemp: failed to create directory via template: No space left on device" >&2; exit 1` } : {},
+        // A write that stops partway, as on a full disk: the first bytes reach the file, then cat fails.
+        ...write === "fails" ? { cat: `head -c 5; echo "cat: write error: No space left on device" >&2; exit 1` } : {},
         curl: [
             `while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2;; -*) shift;; *) url="$1"; shift;; esac; done`,
             `echo "curl $url" >> "${log}"`,
@@ -137,6 +139,16 @@ test("a source or key another install already wrote there is neither written ove
     assert.match(refused.stderr, /keyrings\/apt\.llvm\.org\.asc is there already, or couldn't be written, so nothing was added/);
     assert.equal(await readFile(join(key.etc, "keyrings", "apt.llvm.org.asc"), "utf8"), "another install's key\n", "its key stays as it was");
     assert.deepEqual((await readdir(key.parts)).sort(), ["llvm-19.list", "ubuntu.sources"], "and no source is added");
+});
+
+test("a key or source whose write fails partway is never given its name, and leaves no file behind, so the next install isn't refused", { skip: skipWithoutRelease }, async t => {
+    const fake = await fakeApt(t, "never", "works", "missing", "pinned", "works", "fails");
+    const run = await fake.run();
+    assert.equal(run.code, 1);
+    assert.equal(run.stderr.trim().split("\n").at(-1), `Clang 23 isn't installed: apt has no ${packages} here, and ${fake.etc}/keyrings/apt.llvm.org.asc is there already, or couldn't be written, so nothing was added. That install downloads from apt.llvm.org: allow it, or install those packages, then run this again.`);
+    assert.deepEqual(await readdir(join(fake.etc, "keyrings")), [], "no partial key, under its name or another");
+    assert.deepEqual((await readdir(fake.parts)).sort(), ["llvm-19.list", "ubuntu.sources"], "and no source");
+    assert.ok(!(await fake.calls()).includes(`sudo apt-get install -y ${packages}`));
 });
 
 test("an install from apt.llvm.org's archive that fails removes the source and key it added, and stops naming Clang 23, what failed and apt.llvm.org", { skip: skipWithoutRelease }, async t => {
