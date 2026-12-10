@@ -401,7 +401,7 @@
   {
     "rule": "PI-4",
     "file": "packages/core/src/backends/contained-writes.ts",
-    "symbol": "containedWrites.parts",
+    "symbol": "bound.parts",
     "count": 1,
     "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
   },
