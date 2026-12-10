@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
@@ -223,13 +223,21 @@ test("Verus's channel step puts the cargo beside a rustup on PATH without it, su
     symlinkSync(join("..", "Cellar", "rustup", "1.28.2", "bin", "rustup"), join(linked, "rustup"));
     const githubPath = join(root, "github-path");
     const channel = verus.setup.install[1]!;
-    const run = () => {
+    const run = (onPath = linked) => {
       writeFileSync(githubPath, "");
-      return spawnSync("/bin/sh", channel.argv.slice(1), { encoding: "utf8", env: { PATH: linked, HOME: root, GITHUB_PATH: githubPath } });
+      return spawnSync("/bin/sh", channel.argv.slice(1), { encoding: "utf8", env: { PATH: onPath, HOME: root, GITHUB_PATH: githubPath } });
     };
     const found = run();
     assert.equal(found.status, 0, found.stderr);
-    assert.equal(readFileSync(githubPath, "utf8"), `${keg}\n`, "the folder of the rustup the link names, where its cargo is, for the job's later steps");
+    assert.equal(readFileSync(githubPath, "utf8"), `${realpathSync(keg)}\n`, "the folder of the rustup the link names, where its cargo is, as the system names it, for the job's later steps");
+    // The folder on PATH a link itself, from a folder at another depth: rustup's link to ../Cellar/… then leads where the
+    // system resolves it, not where a shell's logical cd would take bin/.. to be.
+    const elsewhere = join(root, "elsewhere", "bin");
+    mkdirSync(join(root, "elsewhere"));
+    symlinkSync(linked, elsewhere);
+    const throughLink = run(elsewhere);
+    assert.equal(throughLink.status, 0, throughLink.stderr);
+    assert.equal(readFileSync(githubPath, "utf8"), `${realpathSync(keg)}\n`, "through a folder on PATH that is a link, the folder its cargo is in");
     rmSync(join(keg, "cargo"));
     const none = run();
     assert.equal(none.status, 1, none.stderr);
