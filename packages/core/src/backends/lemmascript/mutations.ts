@@ -42,7 +42,7 @@ import { mutationProblems, type ExtractedFunction, type MutationProblem } from "
 import { lscPin } from "./pins.ts";
 
 /** The slice of ts-morph this file touches: the project lsc reads a file into, and the TypeScript compiler it carries. */
-type Morph = {
+export type Morph = {
   ts: { ScriptTarget: { ESNext: number }; findConfigFile(from: string, exists: (path: string) => boolean): string | undefined; sys: { fileExists(path: string): boolean } };
   Project: new (options: object) => {
     addSourceFileAtPath(path: string): unknown;
@@ -124,13 +124,13 @@ export function changeProblems(file: string, unit: ReadonlyMap<string, readonly 
  * lsc's own program for `path`, as its runFile loads it (tools/src/source-projects.ts): the nearest tsconfig.json with
  * the files it names, and the file with what it imports only when that project leaves it out; or strict ESNext with the
  * ESNext library, then the file and what it imports. `also`'s files and what they import join it, when a check needs
- * the unit's other files beside it.
+ * the unit's other files beside it. `options` are compiler options set over the project's own.
  */
-export function lscProgram(morph: Morph, path: string, also: readonly string[] = []): LscProgram {
+export function lscProgram(morph: Morph, path: string, also: readonly string[] = [], options: Record<string, unknown> = {}): LscProgram {
   const tsConfigFilePath = morph.ts.findConfigFile(dirname(path), other => morph.ts.sys.fileExists(other));
   const project = tsConfigFilePath === undefined
-    ? new morph.Project({ compilerOptions: { strict: true, target: morph.ts.ScriptTarget.ESNext, lib: ["lib.esnext.d.ts"] } })
-    : new morph.Project({ tsConfigFilePath });
+    ? new morph.Project({ compilerOptions: { strict: true, target: morph.ts.ScriptTarget.ESNext, lib: ["lib.esnext.d.ts"], ...options } })
+    : new morph.Project({ tsConfigFilePath, compilerOptions: options });
   // A file the configured project leaves out comes in with what it imports, as SourceProjects adds it.
   const left = [path, ...also].filter(file => tsConfigFilePath === undefined || project.getSourceFile(file) === undefined);
   for (const file of left) project.addSourceFileAtPath(file);

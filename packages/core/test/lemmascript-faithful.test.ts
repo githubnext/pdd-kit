@@ -1,16 +1,17 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { Project, ts } from "ts-morph";
 
-import { faithfulSubset } from "../src/backends/lemmascript/faithful.ts";
+import { faithfulProgram, faithfulSubset } from "../src/backends/lemmascript/faithful.ts";
 import { clauseEvidenceProblems, clauseProblems, conjunctCount, faithfulProblems, type FaithfulSubset } from "../src/backends/lemmascript/faithful.mjs";
 import { lscPin } from "../src/backends/lemmascript/lsc.ts";
-import { clauseCases, entryCases, families, handWritten, regressionRows } from "./support/faithful-cases.ts";
+import { clauseCases, entryCases, families, handWritten, lines, regressionRows } from "./support/faithful-cases.ts";
+import { temporary } from "./support/hermetic.ts";
 
 // ts-morph is this checkout's devDependency, the version the pinned lsc carries, so these read TypeScript as lsc's own
 // compiler does. pdd-kit itself loads only the ts-morph of the lsc on PATH.
@@ -31,6 +32,18 @@ const problems = (source: string, subset: FaithfulSubset = faithfulSubset, file 
     const program = project.getProgram().compilerObject;
     return faithfulProblems(ts, program, program.getSourceFile(file), subset, pin);
 };
+
+// lsc writes a value declared optional as an Option whatever the project's strictNullChecks says, so the subset reads
+// types with strictNullChecks on: in a project without it, an optional number is still no string slice's bound.
+test("in a project without strictNullChecks, a string's slice at an optional number or a Map's get is still refused", () => {
+    const folder = temporary("pdd-kit-faithful-loose-");
+    writeFileSync(join(folder, "tsconfig.json"), JSON.stringify({ compilerOptions: { strict: false, strictNullChecks: false, target: "ESNext", module: "NodeNext", moduleResolution: "NodeNext" }, include: ["*.ts"] }));
+    const unit = join(folder, "unit.ts");
+    writeFileSync(unit, lines("export function f(s: string, a: number | undefined, m: Map<string, number>): string {", "  return s.slice(a, 2) + s.slice(m.get(\"k\"));", "}"));
+    const program = faithfulProgram({ ts, Project }, unit);
+    const found = faithfulProblems(ts, program, program.getSourceFile(unit), faithfulSubset, faithfulSubset.lsc);
+    assert.deepEqual(found.filter(problem => problem.construct === "property").map(problem => [problem.line, /slices a string at `([^`]*)`/.exec(problem.detail)?.[1]]), [[2, "a"], [2, "m.get(\"k\")"]], JSON.stringify(found));
+});
 
 test("faithful-subset.json was checked against the pinned lsc, every entry at its commit", () => {
     assert.deepEqual(faithfulSubset.lsc, { version: lscPin.version, commit: lscPin.commit });
