@@ -29,8 +29,18 @@ try {
 }
 const { directoryFits, entryPath, linkFits, readsWhole, zip64Sizes } = rules;
 
-/** Whether Node runs this file as its script, by whatever link or spelling its command line names it. */
-const run = process.argv[1] !== undefined && paths.realPathAsStored(process.argv[1]) === paths.realPathAsStored(fileURLToPath(import.meta.url));
+/**
+ * Whether Node runs this file as its script, by whatever link or spelling its command line names it. A first argument
+ * that names no file, as `node -e` gives when it imports this, is not this file.
+ */
+const runsAsScript = () => {
+	try {
+		return process.argv[1] !== undefined && paths.realPathAsStored(process.argv[1]) === paths.realPathAsStored(fileURLToPath(import.meta.url));
+	} catch {
+		return false;
+	}
+};
+const run = runsAsScript();
 
 /**
  * Unpacks toolchain archives with Node alone (tar and gzip, but no zstd and no unzip). Each archive is checked against
