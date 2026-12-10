@@ -7,9 +7,11 @@ import { derivedContext, entryAt, keptToken, localExpansionOf, readSpanText } fr
 
 // The proofs of derive-rules.ts read strings as Unicode characters, and Node reads them as UTF-16 code units. The rules
 // compare characters only with ASCII or with the one-character texts JavaScript's \s matches, all below U+FFFF, and cut
-// a text only next to such a character, so the two readings agree on every well-formed string, an astral character
-// included. Lean has no character for a lone surrogate, so texts with lone or out-of-order surrogates are checked here,
-// in Node, against the code the rules replaced. Every number is a whole index or a count of digits below 2^53.
+// a text only next to such a character. So on a well-formed string, an astral character included, the two readings find
+// the same characters at the same character boundaries, each giving offsets in its own units: in 😀 derive (X) the ( is
+// at 10 in UTF-16 code units and at 9 in characters. Lean has no character for a lone surrogate, so texts with lone or
+// out-of-order surrogates are checked here, in Node, against the code the rules replaced. Every number is a whole index
+// or a count of digits below 2^53.
 
 // The code before the rules moved into derive-rules.ts, as derives.ts had it.
 function oldReadSpan(text: string) {

@@ -457,7 +457,7 @@ method aroundOf (starts : Array Int) (ends : Array Int) (differs : Array Bool) (
     if count = 0 then
       return 0 - 1
     let best := furthest[(count - 1).toNat]!
-    if best < 0 || ends[best.toNat]! < «end» then
+    if best < 0 || ends[(best - 0).toNat]! < «end» then
       return 0 - 1
     return best
 

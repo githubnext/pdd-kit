@@ -3,11 +3,12 @@
  * so that they are proved with LemmaScript: where a derive's list opens and what each of its entries says, which
  * syntax context an impl's `automatically_derived` names, how a span and a local expansion read, which token a record's
  * comparison drops, which place lies around a stretch, and where an offset in a marked text came from. The proofs read
- * strings as Unicode characters and Node reads them as UTF-16 code units; the rules compare characters only with ASCII
- * or with one-character texts JavaScript's `\s` matches, all of them below U+FFFF, so the two readings agree on every
- * well-formed string, and the tests check lone surrogates in Node. A syntax context and an expansion's number come back
- * as their digits, which the caller reads with `Number` as before; every other number is an offset, a length or an
- * index, whole and below 2^53 where Node counts them exactly.
+ * strings as Unicode characters and Node reads them as UTF-16 code units. The rules compare characters only with ASCII
+ * or with one-character texts JavaScript's `\s` matches, all of them below U+FFFF. So on a well-formed string the two
+ * readings find the same characters at the same character boundaries, each giving offsets in its own units: in
+ * `😀 derive (X)` the `(` is at 10 in UTF-16 code units and at 9 in characters. The tests check lone surrogates in Node.
+ * A syntax context and an expansion's number come back as their digits, which the caller reads with `Number` as
+ * before; every other number is an offset, a length or an index, whole and below 2^53 where Node counts them exactly.
  */
 
 /** Whether `c` is one character JavaScript's `\s` matches: a white space or a line terminator, all that `trim` removes. */
@@ -530,7 +531,8 @@ export function aroundOf(starts: number[], ends: number[], differs: boolean[], f
   const count = countStartsUpTo(starts, start);
   if (count === 0) return 0 - 1;
   const best = furthest[count - 1]!;
-  if (best < 0 || ends[best]! < end) return 0 - 1;
+  // The key is best - 0, a number by how it is built, for the backend's check of element reads: best comes from a lookup.
+  if (best < 0 || ends[best - 0]! < end) return 0 - 1;
   return best;
 }
 

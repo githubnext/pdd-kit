@@ -384,7 +384,7 @@ prove_correct furthestDiffering by
 
 prove_correct aroundOf by
   velvet_vcgen [aroundOf] with (expose_names; try finish)
-  all_goals simp only [natCast_int, Bool.or_eq_true, decide_eq_true_eq] at *
+  all_goals simp only [natCast_int, Int.sub_zero, Bool.or_eq_true, decide_eq_true_eq] at *
   · intro _ j hj hd hs
     have hja : (j : Int) < a := by
       by_contra hc
