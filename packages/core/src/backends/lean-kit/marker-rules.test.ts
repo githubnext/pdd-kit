@@ -2,9 +2,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  spotCharLiteralHoldsQuote,
   spotDigitStartsNoWord,
   spotEmptyStringThenCode,
+  spotEscapeLiteralThenName,
   spotEscapedQuoteStaysInString,
+  spotGuillemetNameHoldsQuote,
+  spotHexEscapeLiteral,
   spotHiddenCharacter,
   spotLetterOrDigitBesideIsNone,
   spotLineCommentBlanked,
@@ -16,7 +20,11 @@ import {
   spotNestedBlockBlanked,
   spotNoHiddenCharacter,
   spotNonlocalIsNone,
+  spotNumberThenCharLiteral,
   spotOpenThenSlashStaysOpen,
+  spotPrimeGoesOnName,
+  spotRawStringBackslash,
+  spotRawStringHashes,
   spotScopedInstance,
   spotSetOptionAutoImplicit,
   spotSetOptionLinter,
@@ -129,6 +137,27 @@ export function refutePpOptionMissed(): boolean {
   return spotSetOptionPp();
 }
 
+// pdd_refute: char_literal_opens_string
+//@ skip
+//@ ensures \result === "c := '\"       "
+export function refuteCharLiteralOpensString(): string {
+  return spotCharLiteralHoldsQuote();
+}
+
+// pdd_refute: raw_backslash_escapes
+//@ skip
+//@ ensures \result === "r\"        "
+export function refuteRawBackslashEscapes(): string {
+  return spotRawStringBackslash();
+}
+
+// pdd_refute: closing_quote_kept
+//@ skip
+//@ ensures \result === "f '  'sorry"
+export function refuteClosingQuoteKept(): string {
+  return spotEscapeLiteralThenName();
+}
+
 test("spotLineCommentBlanked", () => assert.equal(spotLineCommentBlanked(), "x         \ny"));
 test("spotNestedBlockBlanked", () => assert.equal(spotNestedBlockBlanked(), " ".repeat(21) + "x"));
 test("spotStringBlanked", () => assert.equal(spotStringBlanked(), "s := \"     \""));
@@ -157,3 +186,11 @@ test("spotSetOptionSkipKernelTC", () => assert.equal(spotSetOptionSkipKernelTC()
 test("spotSetOptionAutoImplicit", () => assert.equal(spotSetOptionAutoImplicit(), true));
 test("spotSetOptionPp", () => assert.equal(spotSetOptionPp(), true));
 test("spotSetOptionLinter", () => assert.equal(spotSetOptionLinter(), true));
+test("spotCharLiteralHoldsQuote", () => assert.equal(spotCharLiteralHoldsQuote(), "c :=     sorry"));
+test("spotRawStringBackslash", () => assert.equal(spotRawStringBackslash(), "r\" \" sorry"));
+test("spotRawStringHashes", () => assert.equal(spotRawStringHashes(), "r#\" \" \"# sorry"));
+test("spotPrimeGoesOnName", () => assert.equal(spotPrimeGoesOnName(), "x'\" \" sorry"));
+test("spotEscapeLiteralThenName", () => assert.equal(spotEscapeLiteralThenName(), "f     sorry"));
+test("spotNumberThenCharLiteral", () => assert.equal(spotNumberThenCharLiteral(), "1    sorry"));
+test("spotGuillemetNameHoldsQuote", () => assert.equal(spotGuillemetNameHoldsQuote(), "«a\"b» sorry"));
+test("spotHexEscapeLiteral", () => assert.equal(spotHexEscapeLiteral(), "      sorry"));

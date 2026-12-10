@@ -17,6 +17,39 @@ method isNameCharacter (c : String) returns (res : Bool)
   do
     return Pure.isNameCharacter c
 
+method isDigit (c : String) returns (res : Bool)
+  do
+    return Pure.isDigit c
+
+method isBaseDigit (c : String) returns (res : Bool)
+  do
+    return Pure.isBaseDigit c
+
+method isHalf (c : String) returns (res : Bool)
+  do
+    return Pure.isHalf c
+
+method isLetterLike (u : String) returns (res : Bool)
+  do
+    return Pure.isLetterLike u
+
+method isNameStart (u : String) returns (res : Bool)
+  do
+    return Pure.isNameStart u
+
+method isNameRest (u : String) returns (res : Bool)
+  do
+    return Pure.isNameRest u
+
+method numberWord (word : Int) (c : String) (next : String) returns (res : Int)
+  do
+    return Pure.numberWord word c next
+
+method codeStep (state : LexState) (c : String) (next : String) returns (res : LexState)
+  ensures ensures_1: (res = Pure.codeStep state c next : Prop)
+  do
+    return Pure.codeStep state c next
+
 method lexStep (state : LexState) (c : String) (next : String) returns (res : LexState)
   ensures ensures_1: (res = Pure.lexStep state c next : Prop)
   do
@@ -36,7 +69,7 @@ method blankLean (source : String) returns (res : String)
   ensures ensures_2: (∀ k : Nat, k < source.length → (JSString.slice res k (k + 1) = "\n" ↔ JSString.slice source k (k + 1) = "\n") : Prop)
   ensures ensures_3: (∀ k : Nat, k < source.length → JSString.slice res k (k + 1) = Pure.blankCharacter (Pure.lexStateAt source k) (JSString.slice source k (k + 1)) (JSString.slice source (k + 1) (k + 2)) : Prop)
   do
-    let mut state : LexState := { depth := 0, mode := 0 }
+    let mut state : LexState := { depth := 0, mode := 0, word := 0, count := 0, seen := 0 }
     let mut out : String := ""
     let mut i : Nat := 0
     while i < source.length
@@ -354,50 +387,98 @@ method spotEscapedQuoteStaysInString  returns (res : String)
     let _t33 ← blankLean "\"a\\\"sorry\" x"
     return _t33
 
+method spotCharLiteralHoldsQuote  returns (res : String)
+  ensures ensures_1: (res = "c :=     sorry" : Prop)
+  do
+    let _t34 ← blankLean "c := '\"' sorry"
+    return _t34
+
+method spotRawStringBackslash  returns (res : String)
+  ensures ensures_1: (res = "r\" \" sorry" : Prop)
+  do
+    let _t35 ← blankLean "r\"\\\" sorry"
+    return _t35
+
+method spotRawStringHashes  returns (res : String)
+  ensures ensures_1: (res = "r#\" \" \"# sorry" : Prop)
+  do
+    let _t36 ← blankLean "r#\"a\"b\"# sorry"
+    return _t36
+
+method spotPrimeGoesOnName  returns (res : String)
+  ensures ensures_1: (res = "x'\" \" sorry" : Prop)
+  do
+    let _t37 ← blankLean "x'\"a\" sorry"
+    return _t37
+
+method spotEscapeLiteralThenName  returns (res : String)
+  ensures ensures_1: (res = "f     sorry" : Prop)
+  do
+    let _t38 ← blankLean "f '\\n'sorry"
+    return _t38
+
+method spotNumberThenCharLiteral  returns (res : String)
+  ensures ensures_1: (res = "1    sorry" : Prop)
+  do
+    let _t39 ← blankLean "1'\"' sorry"
+    return _t39
+
+method spotGuillemetNameHoldsQuote  returns (res : String)
+  ensures ensures_1: (res = "«a\"b» sorry" : Prop)
+  do
+    let _t40 ← blankLean "«a\"b» sorry"
+    return _t40
+
+method spotHexEscapeLiteral  returns (res : String)
+  ensures ensures_1: (res = "      sorry" : Prop)
+  do
+    let _t41 ← blankLean "'\\x41'sorry"
+    return _t41
+
 method spotWordAtLineStart  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    let _t34 ← watchedWords "sorry" #["sorry"]
-    return _t34.contains "sorry"
+    let _t42 ← watchedWords "sorry" #["sorry"]
+    return _t42.contains "sorry"
 
 method spotLetterOrDigitBesideIsNone  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    let _t35 ← watchedWords "Xsorry 0sorry sorryX sorry0" #["sorry"]
-    return _t35.contains "sorry"
+    let _t43 ← watchedWords "Xsorry 0sorry sorryX sorry0" #["sorry"]
+    return _t43.contains "sorry"
 
 method spotDigitStartsNoWord  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    let _t36 ← watchedWords "1sorry" #["1sorry"]
-    return _t36.contains "1sorry"
+    let _t44 ← watchedWords "1sorry" #["1sorry"]
+    return _t44.contains "1sorry"
 
 method spotLocalInstanceAtLineEnd  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    let _t37 ← usesLocalInstance "local instance" " "
-    return _t37
+    let _t45 ← usesLocalInstance "local instance" " "
+    return _t45
 
 method spotSetOptionSkipKernelTC  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    let _t38 ← usesSetOption "set_option debug.skipKernelTC true" " "
-    return _t38
+    let _t46 ← usesSetOption "set_option debug.skipKernelTC true" " "
+    return _t46
 
 method spotSetOptionAutoImplicit  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    let _t39 ← usesSetOption "set_option autoImplicit false" " "
-    return _t39
+    let _t47 ← usesSetOption "set_option autoImplicit false" " "
+    return _t47
 
 method spotSetOptionPp  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    let _t40 ← usesSetOption "set_option pp.all true" " "
-    return _t40
+    let _t48 ← usesSetOption "set_option pp.all true" " "
+    return _t48
 
 method spotSetOptionLinter  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    let _t41 ← usesSetOption "set_option linter.unusedVariables false" " "
-    return _t41
+    let _t49 ← usesSetOption "set_option linter.unusedVariables false" " "
+    return _t49

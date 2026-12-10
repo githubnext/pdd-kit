@@ -22,7 +22,8 @@ test("each rule answers as its contract reads in Node, on source with characters
   const pieces = [
     "sorry", "axiom", "x", " ", "\t", "\n", "\r", "-", "/", "--", "/-", "-/", "\"", "\\", "'", ".", "«", "_", "0", "x'",
     "local", "scoped", "instance", "set_option", "maxRecDepth", "pp.", "linter.x", "\u00a0", "\u2028", "\u200e",
-    "\u{1F600}", "\uD800", "\uDC00",
+    "\u{1F600}", "\uD800", "\uDC00", "r", "#", "r\"", "r#\"", "\"#", "\u00bb", "'a'", "'\\n'", "\\x41", "1", "0x", "e", "\u03bb",
+    "\u03b1", "\u{1D538}", "\u1d62", "\u2081", "!",
   ];
   let seed = 20261209;
   const next = (n: number) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };

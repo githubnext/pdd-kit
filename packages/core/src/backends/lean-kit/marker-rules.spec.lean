@@ -78,7 +78,7 @@ theorem blankCharacter_newline (state : LexState) (c next : String) :
       · simp only [h, iff_false]
         decide
 
-theorem lexStateAt_zero (s : String) : Pure.lexStateAt s 0 = { depth := 0, mode := 0 } := by
+theorem lexStateAt_zero (s : String) : Pure.lexStateAt s 0 = { depth := 0, mode := 0, word := 0, count := 0, seen := 0 } := by
   rw [Pure.lexStateAt]
   simp
 

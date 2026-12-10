@@ -1,13 +1,16 @@
 /**
- * The rules of the Lean marker scan, as functions of plain values. `blankLean` blanks Lean's comments and strings, and
- * keeps every other character and every newline where it was, so the lines it gives are the file's lines. The other
- * rules read one blanked line: the watched words it uses, and whether it uses a local or scoped instance or a
- * set_option of a watched option. The last reads the file's own line, for a hidden character. markers.ts splits the
- * lines and reports what these find.
+ * The rules of the Lean marker scan, as functions of plain values. `blankLean` blanks Lean's comments, strings and
+ * character literals, and keeps every other character and every newline where it was, so the lines it gives are the
+ * file's lines. The other rules read one blanked line: the watched words it uses, and whether it uses a local or scoped
+ * instance or a set_option of a watched option. The last reads the file's own line, for a hidden character. markers.ts
+ * splits the lines and reports what these find.
  */
 
-/** Where the scan is in Lean source: inside `depth` block comments, in a `mode` of {@link lexStep}'s. */
-export type LexState = { depth: number; mode: number };
+/**
+ * Where the scan is in Lean source: inside `depth` block comments, in a `mode` of {@link lexStep}'s, after a `word` of
+ * code that tells how the next character reads, and with the counts `count` and `seen` that some modes keep.
+ */
+export type LexState = { depth: number; mode: number; word: number; count: number; seen: number };
 
 /** Whether `c` is a character of `\w`: an ASCII letter, a digit or `_`. */
 //@ pure
@@ -25,25 +28,123 @@ function isNameCharacter(c: string): boolean {
   return isWordCharacter(c) || c === "'";
 }
 
+/** Whether `c` is one ASCII digit. */
+//@ pure
+function isDigit(c: string): boolean {
+  return c !== "" && "0123456789".indexOf(c) >= 0;
+}
+
+/** Whether `c` is one hexadecimal digit or `_`, what a number in base 16, 8 or 2 is made of after its `0x`, `0o` or `0b`. */
+//@ pure
+function isBaseDigit(c: string): boolean {
+  return c !== "" && "0123456789abcdefABCDEF_".indexOf(c) >= 0;
+}
+
+/** Whether `c` is half of a character outside the BMP, as Node reads such a character in two halves. */
+//@ pure
+function isHalf(c: string): boolean {
+  return c > "\ud7ff" && c < "\ue000";
+}
+
+/** Whether `u`, one character, is one Lean reads as a letter in a name (`isLetterLike` in Lean's `Init/Meta/Defs.lean`). */
+//@ pure
+function isLetterLike(u: string): boolean {
+  return (u >= "\u03b1" && u <= "\u03c9" && u !== "\u03bb") || (u >= "\u0391" && u <= "\u03a9" && u !== "\u03a0" && u !== "\u03a3") ||
+    (u >= "\u03ca" && u <= "\u03fb") || (u >= "\u1f00" && u <= "\u1ffe") || (u >= "\u2100" && u <= "\u214f") ||
+    (u >= "\u{1d49c}" && u <= "\u{1d59f}") || (u >= "\u00c0" && u <= "\u00ff" && u !== "\u00d7" && u !== "\u00f7") || (u >= "\u0100" && u <= "\u017f");
+}
+
+/** Whether `u`, one character, starts a Lean name: an ASCII letter, `_`, or a letter {@link isLetterLike} reads. */
+//@ pure
+function isNameStart(u: string): boolean {
+  return (u !== "" && "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_".indexOf(u) >= 0) || isLetterLike(u);
+}
+
+/** Whether `u`, one character, goes on a Lean name: what starts one, a digit, `'`, `!`, `?`, or a subscript letter or digit. */
+//@ pure
+function isNameRest(u: string): boolean {
+  return isNameStart(u) || (u !== "" && "0123456789'!?".indexOf(u) >= 0) || (u >= "\u2080" && u <= "\u2089") || (u >= "\u2090" && u <= "\u209c") ||
+    (u >= "\u1d62" && u <= "\u1d6a") || u === "\u2c7c";
+}
+
 /**
- * The state after the character `c`, whose next character is `next` ("" at the end), from `state`. Mode 0 is code, or
- * the inside of a block comment when `depth` is above 0; 1 is a line comment; 2 a string; 3 the character after a
- * backslash in a string; and 4 the second character of a block comment's `/-` or `-/`.
+ * The word after `c`, whose next character is `next`, when `word` is a number's and `c` goes on with it, or -1 when the
+ * number ends before `c`. Word 7 is a `0` before its base letter, 6 the digits after `0x`, `0o` or `0b`, 2 the digits of
+ * a decimal, 3 the digits after its `.`, 4 its `e`, and 5 the exponent's sign and digits.
+ */
+//@ pure
+function numberWord(word: number, c: string, next: string): number {
+  if (word === 7) return 6;
+  if (word === 6) return isBaseDigit(c) ? 6 : 0 - 1;
+  if (word === 5) return isDigit(c) || c === "_" ? 5 : 0 - 1;
+  if (word === 4) return isDigit(c) || c === "+" || c === "-" ? 5 : 0 - 1;
+  if ((word === 2 || word === 3) && (c === "e" || c === "E") && (isDigit(next) || next === "+" || next === "-")) return 4;
+  if (word === 3) return isDigit(c) || c === "_" ? 3 : 0 - 1;
+  if (word === 2 && c === "." && next !== ".") return 3;
+  if (word === 2) return isDigit(c) || c === "_" ? 2 : 0 - 1;
+  return 0 - 1;
+}
+
+/**
+ * The state after the code character `c`, whose next character is `next` ("" at the end), from `state`, in mode 0 and
+ * outside comments. A word of 0 is the start of a token, 1 a name, and 2 to 7 a number; `seen` of 1 says `c` is the
+ * second half of a character outside the BMP whose first half was read already.
+ */
+//@ pure
+function codeStep(state: LexState, c: string, next: string): LexState {
+  // Note: the call is the function itself, which the proofs of the loops that call it rely on.
+  //@ ensures \result === codeStep(state, c, next)
+  if (state.seen === 1) return { depth: state.depth, mode: 0, word: state.word, count: 0, seen: 0 };
+  if (c === "-" && next === "-") return { depth: state.depth, mode: 1, word: 0, count: 0, seen: 0 };
+  if (c === "\"") return { depth: state.depth, mode: 2, word: 0, count: 0, seen: 0 };
+  if (c === "\u00ab") return { depth: state.depth, mode: 5, word: 0, count: 0, seen: 0 };
+  if (c === "'" && state.word === 1) return state;
+  if (c === "'" && next !== "'") return { depth: state.depth, mode: 6, word: 0, count: 0, seen: 0 };
+  const number = state.word >= 2 ? numberWord(state.word, c, next) : 0 - 1;
+  if (number >= 0) return { depth: state.depth, mode: 0, word: number, count: 0, seen: 0 };
+  const unit = isHalf(c) && isHalf(next) ? c + next : c;
+  const seen = isHalf(c) && isHalf(next) ? 1 : 0;
+  if (state.word === 1 && isNameRest(unit)) return { depth: state.depth, mode: 0, word: 1, count: 0, seen: seen };
+  if (c === "r" && (next === "\"" || next === "#")) return { depth: state.depth, mode: 10, word: 0, count: 0, seen: 0 };
+  if (isNameStart(unit)) return { depth: state.depth, mode: 0, word: 1, count: 0, seen: seen };
+  if (c === "0" && (next === "x" || next === "X" || next === "o" || next === "O" || next === "b" || next === "B")) return { depth: state.depth, mode: 0, word: 7, count: 0, seen: 0 };
+  if (isDigit(c)) return { depth: state.depth, mode: 0, word: 2, count: 0, seen: 0 };
+  return { depth: state.depth, mode: 0, word: 0, count: 0, seen: seen };
+}
+
+/**
+ * The state after the character `c`, whose next character is `next` ("" at the end), from `state`, as Lean's lexer at
+ * the pinned toolchain reads them (`Lean/Parser/Basic.lean`). Mode 0 is code, or the inside of a block comment when
+ * `depth` is above 0; 1 is a line comment; 2 a string; 3 the character after a backslash in a string; 4 the second
+ * character of a block comment's `/-` or `-/`; 5 a name in `«` `»`; 6 to 9 and 13 a character literal: its character,
+ * the character after its backslash, the hex digits of its `\x` or `\u` (`count` of them left), its closing `'`, and
+ * the second half of a character outside the BMP; and 10 to 12 a raw string: the `#`s after its `r` (`count` of them),
+ * its text, and the `#`s after a `"` in it (`seen` of them).
  */
 //@ pure
 function lexStep(state: LexState, c: string, next: string): LexState {
   // Note: the call is the function itself, which the proofs of the loops that call it rely on.
   //@ ensures \result === lexStep(state, c, next)
-  if (state.mode === 4) return { depth: state.depth, mode: 0 };
-  if (state.mode === 3) return { depth: state.depth, mode: 2 };
-  if (state.mode === 2) return { depth: state.depth, mode: c === "\\" ? 3 : c === "\"" ? 0 : 2 };
-  if (state.mode === 1) return { depth: state.depth, mode: c === "\n" ? 0 : 1 };
-  if (c === "/" && next === "-") return { depth: state.depth + 1, mode: 4 };
-  if (state.depth > 0 && c === "-" && next === "/") return { depth: state.depth - 1, mode: 4 };
-  if (state.depth > 0) return state;
-  if (c === "-" && next === "-") return { depth: state.depth, mode: 1 };
-  if (c === "\"") return { depth: state.depth, mode: 2 };
-  return state;
+  if (state.mode === 4) return { depth: state.depth, mode: 0, word: 0, count: 0, seen: 0 };
+  if (state.mode === 3) return { depth: state.depth, mode: 2, word: 0, count: 0, seen: 0 };
+  if (state.mode === 2) return { depth: state.depth, mode: c === "\\" ? 3 : c === "\"" ? 0 : 2, word: 0, count: 0, seen: 0 };
+  if (state.mode === 1) return { depth: state.depth, mode: c === "\n" ? 0 : 1, word: 0, count: 0, seen: 0 };
+  if (state.mode === 5) return { depth: state.depth, mode: c === "\u00bb" ? 0 : 5, word: 0, count: 0, seen: 0 };
+  if (state.mode === 6) return { depth: state.depth, mode: c === "\\" ? 7 : isHalf(c) && isHalf(next) ? 13 : 9, word: 0, count: 0, seen: 0 };
+  if (state.mode === 7) return { depth: state.depth, mode: c === "x" || c === "u" ? 8 : 9, word: 0, count: c === "x" ? 2 : c === "u" ? 4 : 0, seen: 0 };
+  if (state.mode === 8) return { depth: state.depth, mode: state.count <= 1 ? 9 : 8, word: 0, count: state.count - 1, seen: 0 };
+  if (state.mode === 13) return { depth: state.depth, mode: 9, word: 0, count: 0, seen: 0 };
+  if (state.mode === 9 && c === "'") return { depth: state.depth, mode: 0, word: 0, count: 0, seen: 0 };
+  if (state.mode === 10 && c === "#") return { depth: state.depth, mode: 10, word: 0, count: state.count + 1, seen: 0 };
+  if (state.mode === 10 && c === "\"") return { depth: state.depth, mode: 11, word: 0, count: state.count, seen: 0 };
+  if (state.mode === 11) return { depth: state.depth, mode: c === "\"" ? (state.count === 0 ? 0 : 12) : 11, word: 0, count: state.count, seen: 0 };
+  if (state.mode === 12 && c === "#") return { depth: state.depth, mode: state.seen + 1 === state.count ? 0 : 12, word: 0, count: state.count, seen: state.seen + 1 };
+  if (state.mode === 12) return { depth: state.depth, mode: c === "\"" ? 12 : 11, word: 0, count: state.count, seen: 0 };
+  const code: LexState = state.mode === 0 ? state : { depth: state.depth, mode: 0, word: 0, count: 0, seen: 0 };
+  if (c === "/" && next === "-") return { depth: code.depth + 1, mode: 4, word: 0, count: 0, seen: 0 };
+  if (code.depth > 0 && c === "-" && next === "/") return { depth: code.depth - 1, mode: 4, word: 0, count: 0, seen: 0 };
+  if (code.depth > 0) return code;
+  return codeStep(code, c, next);
 }
 
 /** The state before character `k` of `source`. */
@@ -51,30 +152,32 @@ function lexStep(state: LexState, c: string, next: string): LexState {
 export function lexStateAt(source: string, k: number): LexState {
   //@ type k nat
   //@ decreases k
-  if (k === 0) return { depth: 0, mode: 0 };
+  if (k === 0) return { depth: 0, mode: 0, word: 0, count: 0, seen: 0 };
   return lexStep(lexStateAt(source, k - 1), source.slice(k - 1, k), source.slice(k, k + 1));
 }
 
 /**
  * What the scan reads in place of the character `c`, whose next character is `next`, in `state`: a newline for a
- * newline; `c` itself in code, where a string's quotes are code; and a space for every other character of a comment or
- * a string.
+ * newline; `c` itself in code, in a name in `«` `»` and in a raw string's `r#"`, where a string's quotes are code too;
+ * a raw string's closing `"` and `#`s; and a space for every other character of a comment, a string or a character
+ * literal, its quotes included.
  */
 //@ pure
 export function blankCharacter(state: LexState, c: string, next: string): string {
   // Note: the call is the function itself, which the proofs of the loops that call it rely on.
   //@ ensures \result === blankCharacter(state, c, next)
   if (c === "\n") return "\n";
-  if (state.mode === 0 && state.depth === 0 && !(c === "/" && next === "-") && !(c === "-" && next === "-")) return c;
-  if (state.mode === 2 && c === "\"") return c;
+  if ((state.mode === 0 && state.depth === 0 && !(c === "/" && next === "-") && !(c === "-" && next === "-") && !(c === "'" && state.word !== 1 && next !== "'" && state.seen !== 1)) || state.mode === 5 || state.mode === 10) return c;
+  if ((state.mode === 2 && c === "\"") || ((state.mode === 11 || state.mode === 12) && (c === "\"" || c === "#"))) return c;
   return " ";
 }
 
 /**
- * `source` with its comments and strings blanked, and every other character and every newline where it was. The
- * comments and strings are those {@link lexStep} reads: `--` line comments, nested `/-` `-/` block comments, and `"`
- * strings with backslash escapes. A character literal such as `'"'` is read as code with a string after it, and a raw
- * string such as `r"\"` as an ordinary string, so the scan can miss what follows either.
+ * `source` with its comments, strings and character literals blanked, and every other character and every newline where
+ * it was. The comments, strings and character literals are those {@link lexStep} reads as Lean's lexer does: `--` line
+ * comments, nested `/-` `-/` block comments, `"` strings with backslash escapes, raw strings such as `r#"…"#`, and
+ * character literals such as `'"'`, which start only where a name doesn't go on (`x'` is a name), so the quote in one
+ * never opens a string and a raw string's backslash never escapes its closing quote.
  */
 export function blankLean(source: string): string {
   //@ type i nat
@@ -82,7 +185,7 @@ export function blankLean(source: string): string {
   //@ ensures \result.length === source.length
   //@ ensures forall(k: nat, k < source.length ==> (\result.slice(k, k + 1) === "\n" <==> source.slice(k, k + 1) === "\n"))
   //@ ensures forall(k: nat, k < source.length ==> \result.slice(k, k + 1) === blankCharacter(lexStateAt(source, k), source.slice(k, k + 1), source.slice(k + 1, k + 2)))
-  let state: LexState = { depth: 0, mode: 0 };
+  let state: LexState = { depth: 0, mode: 0, word: 0, count: 0, seen: 0 };
   let out = "";
   let i = 0;
   while (i < source.length) {
@@ -421,6 +524,54 @@ export function spotEmptyStringThenCode(): string {
 //@ ensures \result === "\"        \" x"
 export function spotEscapedQuoteStaysInString(): string {
   return blankLean("\"a\\\"sorry\" x");
+}
+
+// pdd_spot: a character literal holding a quote is blanked whole, so no string starts in it and the sorry after it is kept.
+//@ ensures \result === "c :=     sorry"
+export function spotCharLiteralHoldsQuote(): string {
+  return blankLean("c := '\"' sorry");
+}
+
+// pdd_spot: a raw string's backslash escapes nothing, so its second quote ends it and the sorry after it is kept.
+//@ ensures \result === "r\" \" sorry"
+export function spotRawStringBackslash(): string {
+  return blankLean("r\"\\\" sorry");
+}
+
+// pdd_spot: a raw string with a # ends only at a quote and a #, and its text is blanked.
+//@ ensures \result === "r#\" \" \"# sorry"
+export function spotRawStringHashes(): string {
+  return blankLean("r#\"a\"b\"# sorry");
+}
+
+// pdd_spot: a prime after a name goes on the name, so the quote after it opens a string.
+//@ ensures \result === "x'\" \" sorry"
+export function spotPrimeGoesOnName(): string {
+  return blankLean("x'\"a\" sorry");
+}
+
+// pdd_spot: a character literal's closing quote is blanked, so the name right after it is a word of its own.
+//@ ensures \result === "f     sorry"
+export function spotEscapeLiteralThenName(): string {
+  return blankLean("f '\\n'sorry");
+}
+
+// pdd_spot: a prime right after a number starts a character literal, as one after a name doesn't.
+//@ ensures \result === "1    sorry"
+export function spotNumberThenCharLiteral(): string {
+  return blankLean("1'\"' sorry");
+}
+
+// pdd_spot: a quote inside a name in guillemets opens no string.
+//@ ensures \result === "«a\"b» sorry"
+export function spotGuillemetNameHoldsQuote(): string {
+  return blankLean("«a\"b» sorry");
+}
+
+// pdd_spot: a character literal's hex escape is blanked with it, up to its closing quote.
+//@ ensures \result === "      sorry"
+export function spotHexEscapeLiteral(): string {
+  return blankLean("'\\x41'sorry");
 }
 
 // pdd_spot: a watched word at the start of a line is reported.
