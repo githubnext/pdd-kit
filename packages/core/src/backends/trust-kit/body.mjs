@@ -461,6 +461,302 @@ const shownPath = (root, path) => repositoryPath(root, path) ?? pathFrom(root, p
 return { realPathAsStored, repositoryPath, pathFrom, shownPath };
 })();
 
+// backends/trust-kit/site-rules.ts
+const module_backends_trust_kit_site_rules = (() => {
+/**
+ * The decisions the trust gates' site matching makes within one group of sites, as functions of plain values: which
+ * lines form the block of comments above a site, which of a site's anchors it sits at, how the sites sharing one block
+ * are ordered and stand, which comment counts as a TRUSTED one, and where a quoted literal ends. `sites.ts` reads the
+ * source text, groups the sites, attaches the comments and writes the gate's last line, and passes in what it found.
+ */
+/** The characters JavaScript's `\s` and `trim` count as white space, each one UTF-16 code unit. */
+function spaceChars() {
+    return " \t\n\r\u000b\u000c\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
+}
+/** Whether `c` is one character JavaScript's `\s` and `trim` count as white space. */
+function isSpace(c) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given character.
+    //@ ensures \result <==> (c.length === 1 && spaceChars().indexOf(c) >= 0)
+    return c.length === 1 && spaceChars().indexOf(c) >= 0;
+}
+/** The first index of `text` at or after `from` that holds no white space, or its length when there is none. */
+function skipSpaces(text, from) {
+    //@ requires from >= 0 && from <= text.length
+    //@ type i nat
+    // Note: the rule itself, so a proof that imports this file can apply it to a given text.
+    //@ ensures \result >= from && \result <= text.length
+    //@ ensures forall(k: nat, k >= from && k < \result ==> isSpace(text.slice(k, k + 1)))
+    //@ ensures \result === text.length || !isSpace(text.slice(\result, \result + 1))
+    let found = text.length;
+    let i = 0;
+    while (i < text.length) {
+        //@ invariant i <= text.length
+        //@ invariant found === text.length || (found >= from && found < i && !isSpace(text.slice(found, found + 1)))
+        //@ invariant forall(k: nat, k >= from && k < i && k < found ==> isSpace(text.slice(k, k + 1)))
+        //@ decreases text.length - i
+        if (found === text.length && i >= from && !isSpace(text.slice(i, i + 1)))
+            found = i;
+        i = i + 1;
+    }
+    return found;
+}
+/** Whether a line holds a comment and no code: its code, with comments and literal contents blanked, is all white space, and the line itself isn't. */
+function commentOnlyLine(code, line) {
+    // A line is comment-only exactly when its code is all white space and the line itself is not
+    //@ ensures \result <==> (forall(k: nat, k < code.length ==> isSpace(code.slice(k, k + 1))) && exists(k: nat, k < line.length && !isSpace(line.slice(k, k + 1))))
+    return skipSpaces(code, 0) === code.length && skipSpaces(line, 0) < line.length;
+}
+/**
+ * Whether the text of a line comment is a TRUSTED one, as the gates read it once its ends are trimmed: `//`, optional
+ * white space, `TRUSTED:`, optional white space, then a reason, at least one character that isn't white space.
+ */
+function isTrustedText(text) {
+    // A comment counts as TRUSTED exactly when, past any white space, it reads two slashes, optional white space, TRUSTED and a colon, optional white space and then a reason
+    //@ ensures \result <==> exists(s: nat, exists(w: nat, w >= s + 2 && forall(k: nat, k < s ==> isSpace(text.slice(k, k + 1))) && text.slice(s, s + 2) === "//" && forall(k: nat, k >= s + 2 && k < w ==> isSpace(text.slice(k, k + 1))) && text.slice(w, w + 8) === "TRUSTED:" && exists(r: nat, r >= w + 8 && r < text.length && !isSpace(text.slice(r, r + 1)))))
+    const start = skipSpaces(text, 0);
+    if (text.slice(start, start + 2) !== "//")
+        return false;
+    const word = skipSpaces(text, start + 2);
+    if (text.slice(word, word + 8) !== "TRUSTED:")
+        return false;
+    return skipSpaces(text, word + 8) < text.length;
+}
+/**
+ * The first line of the block of comments directly above `line`: the run of lines just above it that are
+ * comment-only or attribute lines (`inBlock[k]` says so of line k + 1), or `line` itself when the line above isn't one.
+ */
+function blockStart(inBlock, line) {
+    //@ type line nat
+    //@ type top nat
+    //@ requires line >= 1
+    // The block above a line is the run of comment-only and attribute lines directly above it, ending at the first line that is neither or at the file's start
+    //@ ensures \result >= 1 && \result <= line
+    //@ ensures forall(k: number, k >= \result && k < line ==> inBlock[k - 1])
+    //@ ensures \result === 1 || !inBlock[\result - 2]
+    let top = line;
+    while (top > 1 && inBlock[top - 2]) {
+        //@ invariant top >= 1 && top <= line
+        //@ invariant forall(k: number, k >= top && k < line ==> inBlock[k - 1])
+        //@ decreases top
+        top = top - 1;
+    }
+    return top;
+}
+/**
+ * Which of a site's anchors, in order of preference, it sits at: the first whose block holds a TRUSTED comment
+ * (`trusted[k]` is how many the block of anchor k holds), else the first.
+ */
+function anchorIndex(trusted) {
+    //@ requires trusted.length >= 1
+    //@ type k nat
+    // A site sits at the first of its anchors whose block holds a TRUSTED comment, and at its first anchor when none does
+    //@ ensures \result >= 0 && \result < trusted.length
+    //@ ensures forall(j: nat, j < \result ==> trusted[j] <= 0)
+    //@ ensures trusted[\result] > 0 || (\result === 0 && forall(j: nat, j < trusted.length ==> trusted[j] <= 0))
+    let k = 0;
+    while (k < trusted.length && trusted[k] <= 0) {
+        //@ invariant k <= trusted.length
+        //@ invariant forall(j: nat, j < k ==> trusted[j] <= 0)
+        //@ decreases trusted.length - k
+        k = k + 1;
+    }
+    return k < trusted.length ? k : 0;
+}
+/** How two sites that share one block order: required before optional, then by line. Negative puts `a` first. */
+function siteOrder(aOptional, aLine, bOptional, bLine) {
+    // The gate takes a group's required sites before its optional ones, and sites of one kind by their line
+    //@ ensures (!aOptional && bOptional) ==> \result === 0 - 1
+    //@ ensures (aOptional && !bOptional) ==> \result === 1
+    //@ ensures aOptional === bOptional ==> \result === aLine - bLine
+    if (aOptional !== bOptional)
+        return aOptional ? 1 : 0 - 1;
+    return aLine - bLine;
+}
+/**
+ * The standing of the site in place `index` (from 0, in the group's order) of a group whose block holds `comments`
+ * TRUSTED comments: "justified" by the comment in the same place, else "MISSING" for a required site, else "unclaimed".
+ */
+function siteStanding(index, optional, comments) {
+    //@ requires index >= 0
+    // The site in place k of a group is justified exactly when the group's block holds more than k TRUSTED comments, and a required site that isn't is MISSING
+    //@ ensures \result === "justified" <==> index < comments
+    //@ ensures \result === "MISSING" <==> (index >= comments && !optional)
+    //@ ensures \result === "justified" || \result === "MISSING" || \result === "unclaimed"
+    if (index < comments)
+        return "justified";
+    return optional ? "unclaimed" : "MISSING";
+}
+/** How many of the `comments` TRUSTED comments in the block of a group of `sites` sites sit past one for each site. */
+function strayComments(sites, comments) {
+    // Every TRUSTED comment in a group's block past one for each of its sites is a STRAY problem, so within a group one comment never covers two of its sites
+    //@ ensures comments <= sites ==> \result === 0
+    //@ ensures comments > sites ==> \result === comments - sites
+    return comments > sites ? comments - sites : 0;
+}
+/** Whether a comment in a source is a STRAY: a TRUSTED comment in a source the run owns that no site claimed. */
+function strayInSource(owned, trusted, claimed) {
+    // A TRUSTED comment in a source the run owns is a STRAY problem exactly when no site claimed it
+    //@ ensures \result <==> (owned && trusted && !claimed)
+    return owned && trusted && !claimed;
+}
+/**
+ * Where a quoted literal that opens at `at` on `quote` ends: past its closing quote, a backslash escaping the next
+ * character; a literal on a quote other than a backtick also ends at the end of its line, and any literal at the end
+ * of the text. A quote or newline is escaped exactly when an odd number of backslashes run directly before it, after
+ * the opening quote. `quote` is one of the three quotes the masking opens a literal on: `"`, `'` or a backtick, each one
+ * UTF-16 code unit, so JavaScript and the proof read it alike. Positions count the host string's units: UTF-16 code
+ * units in JavaScript and characters in the proof, which number alike only on text with no astral character.
+ */
+function quotedEnd(text, at, quote) {
+    //@ type at nat
+    //@ requires quote === "\"" || quote === "'" || quote === "`"
+    //@ type end nat
+    //@ ensures \result <= text.length
+    // A quoted literal ends just past the first quote, or newline unless it opened on a backtick, that no odd run of backslashes escapes, or else at the end of the text
+    //@ ensures \result === text.length || ((text.slice(\result - 1, \result) === quote || (quote !== "`" && text.slice(\result - 1, \result) === "\n")) && exists(j: nat, j > at && j <= \result - 1 && forall(m: nat, m >= j && m + 1 < \result ==> text.slice(m, m + 1) === "\\") && (j === at + 1 || text.slice(j - 1, j) !== "\\") && (\result - 1 - j) % 2 === 0))
+    //@ ensures forall(k: nat, k > at && k + 1 < \result && (text.slice(k, k + 1) === quote || (quote !== "`" && text.slice(k, k + 1) === "\n")) ==> forall(j: nat, j > at && j <= k && forall(m: nat, m >= j && m < k ==> text.slice(m, m + 1) === "\\") && (j === at + 1 || text.slice(j - 1, j) !== "\\") ==> (k - j) % 2 === 1))
+    let end = at + 1;
+    while (end < text.length && text.slice(end, end + 1) !== quote && !(quote !== "`" && text.slice(end, end + 1) === "\n")) {
+        //@ invariant exists(j: nat, j > at && j <= end && forall(m: nat, m >= j && m < end ==> text.slice(m, m + 1) === "\\") && (j === at + 1 || text.slice(j - 1, j) !== "\\") && (end - j) % 2 === 0)
+        //@ invariant forall(k: nat, k > at && k < end && (text.slice(k, k + 1) === quote || (quote !== "`" && text.slice(k, k + 1) === "\n")) ==> forall(j: nat, j > at && j <= k && forall(m: nat, m >= j && m < k ==> text.slice(m, m + 1) === "\\") && (j === at + 1 || text.slice(j - 1, j) !== "\\") ==> (k - j) % 2 === 1))
+        //@ decreases text.length - end
+        end = end + (text.slice(end, end + 1) === "\\" ? 2 : 1);
+    }
+    return end + 1 < text.length ? end + 1 : text.length;
+}
+// pdd_spot: a TRUSTED comment with a reason counts.
+//@ ensures \result === true
+function spotTrustedReason() {
+    return isTrustedText("// TRUSTED: the binding is F*'s own");
+}
+// pdd_spot: the white space around the slashes and the word is optional, and the comment's ends are trimmed.
+//@ ensures \result === true
+function spotTrustedSpacing() {
+    return isTrustedText("  //TRUSTED:x  ");
+}
+// pdd_spot: tabs count as white space around the slashes and the word.
+//@ ensures \result === true
+function spotTrustedTabs() {
+    return isTrustedText("//\t TRUSTED:\t the reason");
+}
+// pdd_spot: TRUSTED with no reason after the colon, only white space, doesn't count.
+//@ ensures \result === false
+function spotTrustedNoReason() {
+    return isTrustedText("// TRUSTED:   ");
+}
+// pdd_spot: a lowercase trusted doesn't count.
+//@ ensures \result === false
+function spotTrustedLowercase() {
+    return isTrustedText("// trusted: a reason");
+}
+// pdd_spot: a block comment doesn't count.
+//@ ensures \result === false
+function spotTrustedBlockComment() {
+    return isTrustedText("/* TRUSTED: a reason */");
+}
+// pdd_spot: TRUSTED without its colon doesn't count.
+//@ ensures \result === false
+function spotTrustedNoColon() {
+    return isTrustedText("// TRUSTED reason");
+}
+// pdd_spot: a TRUSTED word that isn't the comment's first doesn't count.
+//@ ensures \result === false
+function spotTrustedNotFirst() {
+    return isTrustedText("// see TRUSTED: a reason");
+}
+// pdd_spot: a line whose code is blank and which holds a comment is comment-only.
+//@ ensures \result === true
+function spotCommentOnlyLine() {
+    return commentOnlyLine("   ", "   // TRUSTED: a reason");
+}
+// pdd_spot: a blank line is not comment-only.
+//@ ensures \result === false
+function spotBlankLine() {
+    return commentOnlyLine("  ", "  ");
+}
+// pdd_spot: a line with code is not comment-only, even with a comment after the code.
+//@ ensures \result === false
+function spotCodeLine() {
+    return commentOnlyLine("int x;", "int x; // a comment");
+}
+// pdd_spot: comments on lines 2 and 3 above line 4, under code on line 1, make a block from line 2.
+//@ ensures \result === 2
+function spotBlockOverComments() {
+    return blockStart([false, true, true], 4);
+}
+// pdd_spot: comments from the file's first line make a block from line 1.
+//@ ensures \result === 1
+function spotBlockFromFileStart() {
+    return blockStart([true, true], 3);
+}
+// pdd_spot: a blank line or code right above a line leaves it no block: the line is its own top.
+//@ ensures \result === 3
+function spotNoBlock() {
+    return blockStart([true, false], 3);
+}
+// pdd_spot: a site on the file's first line has no block above it: the line is its own top.
+//@ ensures \result === 1
+function spotFirstLine() {
+    return blockStart([], 1);
+}
+// pdd_spot: a string literal ends just past its closing quote, before the code that follows it.
+//@ ensures \result === 4
+function spotLiteralEnds() {
+    return quotedEnd("\"ab\" + x", 0, "\"");
+}
+// pdd_spot: a string literal with no closing quote runs to the end of the text.
+//@ ensures \result === 4
+function spotUnclosedLiteral() {
+    return quotedEnd("\"abc", 0, "\"");
+}
+// pdd_spot: a quote after a backslash is escaped: the literal ends at the next quote.
+//@ ensures \result === 4
+function spotEscapedQuote() {
+    return quotedEnd("\"\\\"\"", 0, "\"");
+}
+// pdd_spot: two backslashes escape each other, so the quote after them closes the literal.
+//@ ensures \result === 4
+function spotEvenBackslashes() {
+    return quotedEnd("\"\\\\\"x", 0, "\"");
+}
+// pdd_spot: an empty literal ends at its second quote, before a quote that follows it.
+//@ ensures \result === 2
+function spotAdjacentQuotes() {
+    return quotedEnd("\"\"\"", 0, "\"");
+}
+// pdd_spot: a literal on a double quote ends at the end of its line.
+//@ ensures \result === 3
+function spotLineEnds() {
+    return quotedEnd("\"a\nb\"", 0, "\"");
+}
+// pdd_spot: a literal on a backtick runs on past the end of its line.
+//@ ensures \result === 3
+function spotBacktickSpansLines() {
+    return quotedEnd("`\n`x", 0, "`");
+}
+// pdd_spot: a literal opening on the text's last character ends at the end of the text.
+//@ ensures \result === 1
+function spotLiteralAtEnd() {
+    return quotedEnd("\"", 0, "\"");
+}
+// pdd_spot: a literal opening at the text's end ends there.
+//@ ensures \result === 0
+function spotLiteralPastEnd() {
+    return quotedEnd("", 0, "\"");
+}
+// pdd_spot: a literal on a single quote ends just past its closing single quote.
+//@ ensures \result === 3
+function spotSingleQuoteLiteral() {
+    return quotedEnd("'a' x", 0, "'");
+}
+// pdd_spot: a literal opening past the text's start ends just past its own closing quote, whatever comes before it.
+//@ ensures \result === 5
+function spotLiteralAfterStart() {
+    return quotedEnd("x\\\"a\"y", 2, "\"");
+}
+return { spaceChars, isSpace, skipSpaces, commentOnlyLine, isTrustedText, blockStart, anchorIndex, siteOrder, siteStanding, strayComments, strayInSource, quotedEnd, spotTrustedReason, spotTrustedSpacing, spotTrustedTabs, spotTrustedNoReason, spotTrustedLowercase, spotTrustedBlockComment, spotTrustedNoColon, spotTrustedNotFirst, spotCommentOnlyLine, spotBlankLine, spotCodeLine, spotBlockOverComments, spotBlockFromFileStart, spotNoBlock, spotFirstLine, spotLiteralEnds, spotUnclosedLiteral, spotEscapedQuote, spotEvenBackslashes, spotAdjacentQuotes, spotLineEnds, spotBacktickSpansLines, spotLiteralAtEnd, spotLiteralPastEnd, spotSingleQuoteLiteral, spotLiteralAfterStart };
+})();
+
 // backends/trust-kit/sites.ts
 const module_backends_trust_kit_sites = (() => {
 /**
@@ -473,13 +769,7 @@ const module_backends_trust_kit_sites = (() => {
  * committed trust gate carries it.
  */
 const { shownPath } = module_workflows_lib_repository_paths;
-/** Where a quoted literal that opens at `at` (on `quote`) ends, past its closing quote, a backslash escaping the next character. */
-function quotedEnd(text, at, quote) {
-    let end = at + 1;
-    while (end < text.length && text[end] !== quote && !(quote !== "`" && text[end] === "\n"))
-        end += text[end] === "\\" ? 2 : 1;
-    return Math.min(end + 1, text.length);
-}
+const { anchorIndex, blockStart, commentOnlyLine, isTrustedText, quotedEnd, siteOrder, siteStanding, strayComments, strayInSource } = module_backends_trust_kit_site_rules;
 /** A C or C# character literal: one character or escape sequence between quotes. */
 const charLiteral = /^'(?:\\(?:x[0-9A-Fa-f]{1,4}|u[0-9A-Fa-f]{4}|[0-7]{1,3}|[^\n])|[^\\'\n])'/;
 /** `text` with comments and literal contents blanked to spaces (newlines kept), the same with only the comments blanked, and its line comments. */
@@ -642,21 +932,18 @@ function attributeOnlyLines(code) {
 function readSourceText(path, text, language) {
     const normalized = text.replace(/\r\n/g, "\n");
     const { code, uncommented, comments } = maskSource(normalized, language);
-    return { path, language, lines: normalized.split("\n"), code: code.split("\n"), uncommented: uncommented.split("\n"), comments, attributeOnly: language === "csharp" ? attributeOnlyLines(code) : new Set() };
+    const lines = normalized.split("\n");
+    const codeLines = code.split("\n");
+    const attributeOnly = language === "csharp" ? attributeOnlyLines(code) : new Set();
+    const inBlock = lines.map((line, index) => commentOnlyLine(codeLines[index] ?? "", line) || attributeOnly.has(index + 1));
+    return { path, language, lines, code: codeLines, uncommented: uncommented.split("\n"), comments, attributeOnly, inBlock };
 }
-const trustedComment = /^\/\/\s*TRUSTED:\s*\S/;
-const isTrusted = (comment) => trustedComment.test(comment.text.trim());
-/** Whether line `line` of `source` holds a comment and no code. */
-const commentOnly = (source, line) => (source.code[line - 1] ?? "").trim() === "" && (source.lines[line - 1] ?? "").trim() !== "";
+const isTrusted = (comment) => isTrustedText(comment.text);
 /** The first line of the comments (and, in C#, attribute lines) directly above `line`; a blank line or code ends them. `line` itself when there are none. */
 function blockTop(source, line) {
-    let top = line;
-    for (let at = line - 1; at >= 1; at--) {
-        if (!commentOnly(source, at) && !source.attributeOnly.has(at))
-            break;
-        top = at;
-    }
-    return top;
+    if (line <= 1 || line > source.inBlock.length + 1)
+        return line;
+    return blockStart(source.inBlock, line);
 }
 /** The TRUSTED comments of `source` from line `top` to line `line`, inclusive. */
 const trustedBetween = (source, top, line) => source.comments.filter(comment => comment.line >= top && comment.line <= line && isTrusted(comment));
@@ -680,7 +967,7 @@ function matchTrusted(sites, sources, owned, root) {
             continue;
         }
         const source = site.source;
-        const line = site.anchors.find(anchor => trustedBetween(source, blockTop(source, anchor), anchor).length) ?? site.anchors[0];
+        const line = site.anchors[anchorIndex(site.anchors.map(anchor => trustedBetween(source, blockTop(source, anchor), anchor).length))];
         const top = blockTop(source, line);
         const key = `${source.path}\0${top}`;
         const group = groups.get(key) ?? { source, top, bottom: line, sites: [] };
@@ -691,30 +978,31 @@ function matchTrusted(sites, sources, owned, root) {
     const claimed = new Set();
     for (const group of [...groups.values()].sort((a, b) => a.source.path.localeCompare(b.source.path) || a.top - b.top)) {
         const comments = trustedBetween(group.source, group.top, group.bottom);
-        group.sites.sort((a, b) => Number(a.optional) - Number(b.optional) || a.line - b.line);
+        group.sites.sort((a, b) => siteOrder(a.optional, a.line, b.optional, b.line));
         const required = group.sites.filter(site => !site.optional).length;
         for (const comment of comments.slice(0, group.sites.length))
             claimed.add(comment);
         for (const [index, site] of group.sites.entries()) {
-            const comment = comments[index];
-            if (comment !== undefined)
-                lines.push(`justified  ${site.label}  ${where(group.source, site.line, root)}  ${comment.text.trim()}`);
-            else if (!site.optional) {
+            const standing = siteStanding(index, site.optional, comments.length);
+            if (standing === "justified")
+                lines.push(`justified  ${site.label}  ${where(group.source, site.line, root)}  ${comments[index].text.trim()}`);
+            else if (standing === "MISSING") {
                 problems++;
                 lines.push(`MISSING    ${site.label}  ${where(group.source, site.line, root)}  (${comments.length ? `${required} assumptions share the comments above it and only ${comments.length} TRUSTED comment(s) sit there: each needs its own` : "no \"// TRUSTED: <why>\" in the comments directly above it"})`);
             }
         }
-        for (const extra of comments.slice(group.sites.length)) {
+        for (const extra of comments.slice(comments.length - strayComments(group.sites.length, comments.length))) {
             problems++;
             claimed.add(extra);
             lines.push(`STRAY      ${where(group.source, extra.line, root)}  "${extra.text.trim()}" is one TRUSTED comment more than the ${group.sites.length} assumption(s) it sits above`);
         }
     }
     for (const source of sources) {
-        if (!owned(source.path))
+        const mine = owned(source.path);
+        if (!mine)
             continue;
         for (const comment of source.comments) {
-            if (!isTrusted(comment) || claimed.has(comment))
+            if (!strayInSource(mine, isTrusted(comment), claimed.has(comment)))
                 continue;
             problems++;
             lines.push(`STRAY      ${where(source, comment.line, root)}  "${comment.text.trim()}" sits on nothing the tool takes on trust`);
@@ -1527,7 +1815,7 @@ function windowsText(folders) {
 }
 /**
  * The text of a Windows PATH that holds exactly `folders`, in their order: each folder that holds `;` in double quotes,
- * and the folders joined by `;`. An encoding rule for a child's PATH; no shipped code writes a child's PATH with it yet.
+ * and the folders joined by `;`. childEnv and programEnvironment in program-launch.ts write a child's PATH with it.
  */
 function windowsPathText(folders) {
     // The PATH writer encodes folders as a Windows PATH that reads back as exactly those folders, in their order, when each folder is plain
@@ -1547,9 +1835,9 @@ function posixText(folders) {
     return folders[0] + ":" + posixText(folders.slice(1));
 }
 /**
- * The text of a POSIX PATH that holds exactly `folders`, in their order, joined by `:`. An encoding rule for a child's
- * PATH; no shipped code writes a child's PATH with it yet. An empty list encodes to `""`: a caller with no admissible
- * folder left refuses to look a program up on PATH at all, since an empty PATH, or none, still lets a bare name be found.
+ * The text of a POSIX PATH that holds exactly `folders`, in their order, joined by `:`. programEnvironment in
+ * program-launch.ts writes a child's PATH with it. An empty list encodes to `""`: a caller with no admissible folder
+ * left refuses to look a program up on PATH at all, since an empty PATH, or none, still lets a bare name be found.
  */
 function posixPathText(folders) {
     // Note: the POSIX side of the PATH writer: every folder, and nothing else, read back in order.
@@ -1716,6 +2004,7 @@ return { qualified, windowsPathFolders, absolutePathFolders, programOnPath, abso
 
 // program-launch.ts
 const module_program_launch = (() => {
+const { posixPathText, windowsPathText } = module_backends_path_folders;
 const { absolutePathFolders, programOnPath, qualified } = module_backends_path_program;
 /** Why a launch started nothing, when {@link resolveProgram} or {@link commandProgram} found no program for `program`. */
 const notOnPath = (program) => `${program} isn't in any absolute folder of PATH, so it wasn't started`;
@@ -1725,18 +2014,19 @@ const notOnPath = (program) => `${program} isn't in any absolute folder of PATH,
  * (`node` in npm's shims), then searches PATH only, never first the folder it runs in, which can hold a program of the
  * same name. pdd-kit's plugin launchers and installer set it for the same reason. Its PATH keeps only the folders that
  * name their drive or share (`absolutePathFolders`), as `resolveProgram` reads it: the variable keeps the search out
- * of the folder only where PATH doesn't name it, and a relative entry names a folder wherever the program runs. Each of
- * the two is kept once: of PATH's spellings, the one Node hands a child on Windows, the first in sort order. A PATH
- * with no such folder, or none at all, becomes Windows' own folder (`windowsFolder`): an empty or missing PATH names the
- * folder a shell such as Git for Windows' sh runs in, and Node hands a child with none the parent's own.
+ * of the folder only where PATH doesn't name it, and a relative entry names a folder wherever the program runs.
+ * `windowsPathText` writes them, so the child's PATH reads back as exactly those folders. Each of the two is kept once:
+ * of PATH's spellings, the one Node hands a child on Windows, the first in sort order. A PATH with no such folder, or
+ * none at all, becomes Windows' own folder (`windowsFolder`): an empty or missing PATH names the folder a shell such as
+ * Git for Windows' sh runs in, and Node hands a child with none the parent's own.
  */
 function childEnv(env = process.env, platform = process.platform) {
     if (platform !== "win32")
         return env;
     const path = Object.keys(env).filter(name => name.toUpperCase() === "PATH").sort()[0] ?? "Path";
     const others = Object.entries(env).filter(([name]) => !["PATH", "NODEFAULTCURRENTDIRECTORYINEXEPATH"].includes(name.toUpperCase()));
-    const folders = absolutePathFolders({ [path]: env[path] }, platform).map(folder => folder.includes(";") ? `"${folder}"` : folder);
-    return { ...Object.fromEntries(others), [path]: folders.length ? folders.join(";") : windowsFolder(env), NoDefaultCurrentDirectoryInExePath: "1" };
+    const folders = absolutePathFolders({ [path]: env[path] }, platform);
+    return { ...Object.fromEntries(others), [path]: folders.length ? windowsPathText(folders) : windowsFolder(env), NoDefaultCurrentDirectoryInExePath: "1" };
 }
 /**
  * Windows' own programs' folder: `System32` in SystemRoot when that names its drive or share and holds no `;` or `"`,
@@ -1824,8 +2114,9 @@ const shellState = (name) => name === "BASH_ENV" || name === "SHELLOPTS" || name
 /**
  * The environment a program pdd-kit starts gets: PATH keeps only its absolute folders, in their order, as the shell
  * lines pdd-kit writes do (absolutePathLines), so a program the started one looks up by its bare name can't come from
- * the folder it runs in either; with none, PATH is left out and the system's own default applies. Of PATH's spellings
- * on Windows, the one {@link pathName} picks is read and kept, the one a program is looked up in. A shell's startup state
+ * the folder it runs in either. `windowsPathText` or `posixPathText` writes them, so PATH reads back as exactly those
+ * folders; with none, PATH is left out and the system's own default applies. Of PATH's spellings on Windows, the one
+ * {@link pathName} picks is read and kept, the one a program is looked up in. A shell's startup state
  * ({@link shellState}) is left out, so a shell it starts runs what it is given and nothing else. On Windows it also gets
  * {@link childEnv}'s variable, which keeps cmd.exe's lookups out of the current folder.
  */
@@ -1837,7 +2128,7 @@ function programEnvironment(env = process.env, platform = process.platform) {
         return childEnv(kept, platform);
     const folders = absolutePathFolders({ [path]: env[path] }, platform);
     if (folders.length > 0) {
-        kept[path] = platform === "win32" ? folders.map(folder => folder.includes(";") ? `"${folder}"` : folder).join(";") : folders.join(":");
+        kept[path] = platform === "win32" ? windowsPathText(folders) : posixPathText(folders);
     }
     return childEnv(kept, platform);
 }
@@ -2089,9 +2380,11 @@ const module_backends_lemmascript_trust = (() => {
  * LemmaScript's trust gate, which the prove command runs through `pdd-kit tool lemmascript trust` and CI through the
  * committed trust gate: what the proofs of a set of TypeScript files assume is what `lsc` and Lean say they assume, and
  * each assumption carries its own `// TRUSTED: <why>` comment. For each file it reads `lsc extract` (the functions lsc
- * takes into its model and the externs it assumes) and Lean's audit of the built modules (PddKitAudit.lean, which
- * replays every constant through the kernel), and fails on
+ * takes into its model and the externs it assumes) and Lean's audit of its modules (PddKitAudit.lean, which replays
+ * every constant through the kernel), after `lake build` of them in their Lake package, and fails on
  *
+ * - a build that fails or reports a declaration that uses sorry: the audit reads each module's .olean as the last build
+ *   left it, never its source, so a proof edited since would be audited as it was;
  * - a function lsc extracts with no theorem `<f>.spec` whose statement Lean's kernel finds definitionally equal to the
  *   generated def `<f>.spec_triple`, the theorem `prove_correct <f>` proves;
  * - a `//@ skip` (lsc leaves the statement or function out of the model), except on a whole function of a `*.test.ts`
@@ -2424,6 +2717,62 @@ async function lakePackage(file, root) {
     return await hasLakefile(legacy) ? legacy : undefined;
 }
 const leanParts = ["types", "def", "spec", "proof"];
+/** The Lean modules beside the TypeScript file `file`, by name: each of its `.types`, `.def`, `.spec` and `.proof` files there is. */
+async function leanModules(file) {
+    const base = file.replace(/\.[cm]?ts$/, "");
+    const modules = [];
+    for (const part of leanParts)
+        if (await readFile(`${base}.${part}.lean`).then(() => true, () => false))
+            modules.push(`«${basename(base)}.${part}»`);
+    return modules;
+}
+/**
+ * Each file's proof, built, or the line refusing it. Lean's audit reads a module's .olean as the last build left it,
+ * never its source, so each file's Lake package and modules are found once, each package's modules are built with one
+ * `lake build` of them all, and a file's proof is credited only when that build exited 0 and reported no declaration
+ * that uses sorry (Lake replays the warnings of modules it doesn't rebuild). The audit then reads exactly those modules,
+ * in that package, with that Lean. The files are taken not to change while the gate runs.
+ */
+async function buildProofs(files, root, run, env, show) {
+    const proofs = new Map();
+    const packages = new Map();
+    for (const file of files) {
+        const pkg = await lakePackage(file, root);
+        if (pkg === undefined) {
+            proofs.set(file, { problem: `PROBLEM    ${show(file)} has no Lake package (no lakefile beside its package.json), so Lean's audit can't read its proof` });
+            continue;
+        }
+        if (!packages.has(pkg)) {
+            const lean = await pinnedLeanEnvironment(pkg, env);
+            packages.set(pkg, "problem" in lean ? { problem: lean.problem } : { lean, files: [] });
+        }
+        const plan = packages.get(pkg);
+        if ("problem" in plan)
+            proofs.set(file, { problem: `PROBLEM    Lean's audit of ${show(file)} didn't run: ${plan.problem}` });
+        else
+            plan.files.push({ file, modules: await leanModules(file) });
+    }
+    for (const [pkg, plan] of packages) {
+        if ("problem" in plan)
+            continue;
+        const modules = [...new Set(plan.files.flatMap(entry => entry.modules))];
+        let why;
+        if (modules.length) {
+            const build = await run([plan.lean.lake, "build", ...modules.map(name => `+${name}`)], pkg, plan.lean.env);
+            const output = `${build.stdout}\n${build.stderr}`;
+            const error = output.split("\n").find(line => /^error\b/.test(line.trim()));
+            if (build.code !== 0)
+                why = `exited ${build.code ?? "without starting"}: ${error === undefined ? tail(build) : shown(error.trim())}`;
+            else if (/declaration uses .?sorry/.test(output))
+                why = "reports a declaration that uses sorry";
+        }
+        for (const { file, modules: built } of plan.files) {
+            proofs.set(file, why === undefined ? { pkg, lean: plan.lean, modules: built }
+                : { problem: `PROBLEM    Lean's audit of ${show(file)} didn't run: lake build of its Lake package's modules ${why}, and the audit would read the .olean files an earlier build left` });
+        }
+    }
+    return proofs;
+}
 /**
  * `work` on each of `items`, at most `jobs` at once (a whole number from 1; anything else is 1), with its results in the
  * items' order. When one item's work throws, no more start, and it throws that error once the work already started has
@@ -2545,22 +2894,12 @@ async function lemmascriptTrust(options) {
         const report = extracted.get(file);
         if (source === undefined || report === undefined)
             continue;
-        // //@ skip: never, but on a refuted SPOT. lsc reads a directive on any line of a comment, a block comment's too, so every line is read.
-        for (const [index, raw] of source.lines.entries()) {
-            if (!directive("skip").test(raw))
-                continue;
-            const comment = { line: index + 1 };
-            const at = codeAfter(source, comment.line + 1);
-            const top = at === undefined ? undefined : blockTop(source, at);
-            // A refuted SPOT is a whole top-level function: its declaration starts the line, below a block of comments that holds the skip and its pdd_refute.
-            const name = at === undefined || top === undefined || comment.line < top || /^\s/.test(source.code[at - 1]) ? undefined : declaredFunction(source.code[at - 1]);
-            const refuted = isTestFile(file) && name !== undefined && source.comments.some(other => other.line >= top && other.line < at && /^\/\/\s*pdd_refute:\s*\S/.test(other.text.trim()));
-            if (!refuted) {
-                fail(`SKIP       ${show(file)}:${comment.line}  //@ skip leaves ${name === undefined ? "a statement" : `${name}`} out of what lsc verifies, whatever comment it has: verify it instead (only a refuted SPOT, a whole function of a *.test.ts marked // pdd_refute: <name>, may carry it)`);
-                continue;
-            }
-            refutes.set(file, [...refutes.get(file) ?? [], { name, at: at, skip: comment.line }]);
-        }
+        // //@ skip: never, but on a refuted SPOT.
+        const skipped = skipsOf(file, source);
+        for (const other of skipped.others)
+            fail(`SKIP       ${show(file)}:${other.line}  //@ skip leaves ${other.name ?? "a statement"} out of what lsc verifies, whatever comment it has: verify it instead (only a refuted SPOT, a whole function of a *.test.ts marked // pdd_refute: <name>, may carry it)`);
+        if (skipped.refutes.length)
+            refutes.set(file, skipped.refutes);
         // //@ verify: lsc then extracts only the functions that carry it, so the rest would pass unproved.
         if (source.lines.some(line => directive("verify").test(line))) {
             // The copy goes beside the file, where lsc reads the file's imports and settings from, under a name no one can know
@@ -2652,30 +2991,24 @@ async function lemmascriptTrust(options) {
     const trust = matchTrusted(sites, [...sources.values()], () => true, root);
     lines.push(...trust.lines);
     problems += trust.problems;
-    // Lean's own account of each file's built modules, one file at a time in each Lean run: a SPOT file's types declare
-    // the opaque functions its code file defines, so the two can't load into one environment. The files' runs go side by
-    // side, at most `jobs` at once, and their lines come out in the files' order.
+    // Lean's own account of each file's modules, built first, one file at a time in each Lean run: a SPOT file's types
+    // declare the opaque functions its code file defines, so the two can't load into one environment. The builds come
+    // first, one package at a time; then the files' runs go side by side, at most `jobs` at once, and their lines come out
+    // in the files' order.
+    const proofs = await buildProofs(files.filter(file => extracted.has(file)), root, run, env, show);
     const accounts = await eachAtMost(files, options.jobs ?? 1, async (file) => {
         const account = { lines: [], problems: 0 };
         const failed = (line) => { account.problems++; account.lines.push(line); };
         const report = extracted.get(file);
-        if (report === undefined)
+        const proof = proofs.get(file);
+        if (report === undefined || proof === undefined)
             return account;
-        const pkg = await lakePackage(file, root);
-        if (pkg === undefined) {
-            failed(`PROBLEM    ${show(file)} has no Lake package (no lakefile beside its package.json), so Lean's audit can't read its proof`);
+        if ("problem" in proof) {
+            failed(proof.problem);
             return account;
         }
+        const { pkg, lean, modules } = proof;
         const base = file.replace(/\.[cm]?ts$/, "");
-        const modules = [];
-        for (const part of leanParts)
-            if (await readFile(`${base}.${part}.lean`).then(() => true, () => false))
-                modules.push(`«${basename(base)}.${part}»`);
-        const lean = await pinnedLeanEnvironment(pkg, env);
-        if ("problem" in lean) {
-            failed(`PROBLEM    Lean's audit of ${show(file)} didn't run: ${lean.problem}`);
-            return account;
-        }
         const audit = await run([lean.lake, "env", lean.lean, "--run", options.auditProgram, ...modules], pkg, lean.env);
         const parsed = parseLeanAudit(audit.stdout, modules);
         if (audit.code !== 0)
@@ -2734,6 +3067,107 @@ function escapes(constant, externAxioms, externAxiom) {
     if (constant.implemented_by !== null)
         why.push(`@[implemented_by ${constant.implemented_by}]`);
     return why;
+}
+/**
+ * Each `//@ skip` of the TypeScript file `file`: the refuted SPOTs, and the line of every other skip with the function
+ * it is on, if any. lsc reads a directive on any line of a comment, a block comment's too, so every line is read. A
+ * refuted SPOT is a whole top-level function of a test file: its declaration starts the line, below a block of comments
+ * that holds the skip and its `// pdd_refute:`.
+ */
+function skipsOf(file, source) {
+    const refutes = [];
+    const others = [];
+    for (const [index, raw] of source.lines.entries()) {
+        if (!directive("skip").test(raw))
+            continue;
+        const line = index + 1;
+        const at = codeAfter(source, line + 1);
+        const top = at === undefined ? undefined : blockTop(source, at);
+        const name = at === undefined || top === undefined || line < top || /^\s/.test(source.code[at - 1]) ? undefined : declaredFunction(source.code[at - 1]);
+        const refuted = isTestFile(file) && name !== undefined && source.comments.some(other => other.line >= top && other.line < at && /^\/\/\s*pdd_refute:\s*\S/.test(other.text.trim()));
+        if (refuted)
+            refutes.push({ name, at: at, skip: line });
+        else
+            others.push({ line, name });
+    }
+    return { refutes, others };
+}
+/** Where `path` really is, as the system stores it: the folder a process started there runs in. `path` where that can't be read. */
+const realPathOr = (path) => {
+    try {
+        return realPathAsStored(path);
+    }
+    catch {
+        return path;
+    }
+};
+/**
+ * The refuted SPOTs of the test files among `files`, each checked as the trust account checks it (refuteCheck), in the
+ * Lake package and pinned Lean the account finds for its file: the lines, and what they came to: refuted when Lean
+ * proves none, verified when it proves one (the contract allows the answer that SPOT rules out), else unattributed when
+ * one couldn't be checked. A `//@ skip` on anything else is the account's to refuse, not this check's. `run` runs Lean
+ * and lsc; a file with no refuted SPOT runs nothing.
+ */
+async function refuteSpots(options) {
+    const run = options.run ?? spawnRun;
+    const root = resolve(options.root);
+    const env = options.env ?? process.env;
+    const show = (path) => shownPath(root, path);
+    const lines = [];
+    let verified = false;
+    let unattributed = false;
+    const problem = (line) => { lines.push(line); unattributed = true; };
+    // The pinned lsc pdd-kit installed, run by this Node.js, as the trust gate runs it: never an lsc on PATH. It and the
+    // TypeScript compiler it carries come from the tools home the check's own shell uses: `env`'s PDD_KIT_TOOLS_HOME, or
+    // else its home's as it is (as Node's homedir() reads HOME, or USERPROFILE on Windows), a relative one resolved from
+    // the folder the shell's processes really run in, the project copy's real path, as lscHomeSource resolves it there.
+    // Looked for only once a refuted SPOT needs it.
+    const home = env.PDD_KIT_TOOLS_HOME?.trim() || join((process.platform === "win32" ? env.USERPROFILE : env.HOME) || homedir(), ".pdd-kit", "tools");
+    const tools = { ...env, PDD_KIT_TOOLS_HOME: resolve(realPathOr(root), home) };
+    let lsc;
+    const pinnedLsc = () => {
+        try {
+            lsc ??= lscPackage(lscPin.version, lscHome(tools)).entry;
+        }
+        catch (error) {
+            lsc = error instanceof Error ? error : new Error(String(error));
+        }
+        return lsc;
+    };
+    for (const file of options.files.map(file => resolve(root, file)).filter(isTestFile)) {
+        const text = await readFile(file, "utf8").catch(() => undefined);
+        if (text === undefined) {
+            problem(`PROBLEM    ${show(file)} can't be read, so its refuted SPOTs can't be checked`);
+            continue;
+        }
+        const source = readSourceText(file, text, "typescript");
+        const { refutes } = skipsOf(file, source);
+        if (!refutes.length)
+            continue;
+        const pkg = await lakePackage(file, root);
+        if (pkg === undefined) {
+            problem(`PROBLEM    ${show(file)} has no Lake package (no lakefile beside its package.json), so its refuted SPOTs can't be checked`);
+            continue;
+        }
+        const lean = await pinnedLeanEnvironment(pkg, env);
+        if ("problem" in lean) {
+            problem(`PROBLEM    the refuted SPOTs of ${show(file)} can't be checked: ${lean.problem}`);
+            continue;
+        }
+        const entry = pinnedLsc();
+        if (entry instanceof Error) {
+            problem(`PROBLEM    the refuted SPOTs of ${show(file)} can't be checked: the pinned lsc can't run: ${entry.message}`);
+            continue;
+        }
+        for (const result of await refuteCheck({ file, source, refutes, root, pkg, lean, lsc: entry, run, env, show, typescript: options.typescript ?? lscTypeScript(tools) })) {
+            lines.push(result.line);
+            if (result.verified)
+                verified = true;
+            else if (!result.ok)
+                unattributed = true;
+        }
+    }
+    return { lines, outcome: verified ? "verified" : unattributed ? "unattributed" : "refuted" };
 }
 /** `text` as one line of an account: its first line, without control characters, at most 300 characters. */
 const shown = (text) => text.split("\n")[0].replace(/[\x00-\x1f\x7f]/g, "").slice(0, 300);
@@ -3078,11 +3512,12 @@ async function refuteCheck(options) {
             }
             finally {
                 await rm(paths.ts, { force: true });
+                // lsc may have written them before an abort stopped it: they go with the rest, however its run ended.
+                for (const path of [paths.types, paths.def])
+                    if (existsSync(path))
+                        created.push(path);
             }
         });
-        for (const path of [paths.types, paths.def])
-            if (existsSync(path))
-                created.push(path);
         if (gen.code !== 0)
             return whole(`lsc gen exited ${gen.code ?? "without starting"}: ${tail(gen)}`);
         const wrote = gen.stdout.split("\n").map(line => /^Generated: (.+)$/.exec(line.trim())?.[1]).filter(path => path !== undefined).map(path => resolve(root, path));
@@ -3202,7 +3637,7 @@ async function refuteCheck(options) {
             const mine = errors.filter(message => inside(message, at));
             const other = mine.find(message => message.line !== at.line || message.column !== at.column || !message.text.startsWith(`${marker}\n`) && message.text !== marker);
             if (!mine.length)
-                results.push({ ok: false, line: `NOT REFUTED ${where}  with its //@ skip off, Lean proves it, so the contract allows the answer this refuted SPOT was written to rule out` });
+                results.push({ ok: false, verified: true, line: `NOT REFUTED ${where}  with its //@ skip off, Lean proves it, so the contract allows the answer this refuted SPOT was written to rule out` });
             else if (other === undefined)
                 results.push({ ok: true, line: `refuted    ${where}  Lean doesn't prove it with its //@ skip off, as it must` });
             else
@@ -3216,7 +3651,7 @@ async function refuteCheck(options) {
         await rm(folder, { recursive: true, force: true });
     }
 }
-return { spawnRun, readExtract, lscTypeScript, importBindings, moduleSpecifiers, lakePackage, lemmascriptTrust, attemptTactic, refuteCopy };
+return { spawnRun, readExtract, lscTypeScript, importBindings, moduleSpecifiers, lakePackage, lemmascriptTrust, refuteSpots, attemptTactic, refuteCopy };
 })();
 
 // readers/fstar.ts
@@ -4001,14 +4436,17 @@ const escapeReport = 335;
 const tacticAdmit = 296;
 /**
  * Each issue F* printed in `output`, read by readers/fstar.ts, its number -1 when F* gives none; the most errors F* says it
- * reported, 0 when it says none; and each line that isn't an issue or one of F*'s own lines of what it verified or
- * reported, which a reader can't use.
+ * reported, 0 when it says none; each module F* says it verified as an implementation (`Verified module: <name>`);
+ * whether F* says it discharged every verification condition; and each line that isn't an issue or one of F*'s own
+ * lines of what it verified or reported, which a reader can't use.
  */
 function readFStarMessages(output) {
     const read = readFStarOutput(output);
     const messages = read.records.flatMap(record => record.kind === "issue" ? [{ ...record.issue, number: record.issue.number ?? -1 }] : []);
     const errorsReported = Math.max(0, ...read.records.flatMap(record => record.kind === "errors" ? [record.count] : []));
-    return { messages, errorsReported, unreadable: read.unread };
+    const verified = read.records.flatMap(record => record.kind === "verified" && !record.iface ? [record.module] : []);
+    const discharged = read.records.some(record => record.kind === "errors" && record.count === 0);
+    return { messages, errorsReported, verified, discharged, unreadable: read.unread };
 }
 /**
  * What F* said, as lines to read: each module it verified, each error, each escape hatch it reported (335, from
@@ -4070,6 +4508,346 @@ function fstarEnvironmentNotes(env) {
         .map(([name, value]) => `${name}=${value}`);
 }
 return { escapeReport, tacticAdmit, readFStarMessages, describeFStarOutput, escapeNames, solverOverrides, scanFStarSource, fstarEnvironmentNotes };
+})();
+
+// trust/ledger-rules.ts
+const module_trust_ledger_rules = (() => {
+/**
+ * The decision behind every trust account's verdict, on plain data. An account records the inputs it was given
+ * (sources), what it had to check in them (obligations), what the tools' own output shows was checked (evidence), what
+ * it found wrong (refusals), the tool records it couldn't read (unread) and the sources it couldn't read whole
+ * (incomplete). It is justified only on positive evidence for every obligation, with every source accounted for:
+ * noticing nothing wrong is never enough. ledger.ts prints the lines; this file only decides, so LemmaScript proves it.
+ */
+/** Whether `among` holds a fact of `fact`'s kind and key. */
+function hasMatch(fact, among) {
+    //@ type k nat
+    // Note: the match rule itself, by kind and key, so a proof that imports this file can apply it.
+    //@ ensures \result <==> exists(j: nat, j < among.length && among[j].kind === fact.kind && among[j].key === fact.key)
+    let found = false;
+    let k = 0;
+    while (k < among.length) {
+        //@ invariant k <= among.length
+        //@ invariant found <==> exists(j: nat, j < k && among[j].kind === fact.kind && among[j].key === fact.key)
+        //@ decreases among.length - k
+        if (among[k].kind === fact.kind && among[k].key === fact.key)
+            found = true;
+        k = k + 1;
+    }
+    return found;
+}
+/** How many of `facts` have no fact of their kind and key in `among`. */
+function unmatchedCount(facts, among) {
+    //@ type i nat
+    // Note: a count, never negative, that is 0 exactly when every fact has a match, which problemCount's proof uses.
+    //@ ensures \result >= 0
+    //@ ensures \result === 0 <==> forall(m: nat, m < facts.length ==> exists(j: nat, j < among.length && among[j].kind === facts[m].kind && among[j].key === facts[m].key))
+    let count = 0;
+    let i = 0;
+    while (i < facts.length) {
+        //@ invariant i <= facts.length
+        //@ invariant count >= 0
+        //@ invariant count === 0 <==> forall(m: nat, m < i ==> exists(j: nat, j < among.length && among[j].kind === facts[m].kind && among[j].key === facts[m].key))
+        //@ decreases facts.length - i
+        if (!hasMatch(facts[i], among))
+            count = count + 1;
+        i = i + 1;
+    }
+    return count;
+}
+/** Whether the source `name` is accounted for: an obligation was enumerated from it, or `empty` lists it. */
+function accountedFor(name, obligations, empty) {
+    //@ type k nat
+    //@ type d nat
+    // Note: the rule itself, so a proof that imports this file can apply it.
+    //@ ensures \result <==> (exists(j: nat, j < obligations.length && obligations[j].source === name) || exists(d: nat, d < empty.length && empty[d] === name))
+    let found = false;
+    let k = 0;
+    while (k < obligations.length) {
+        //@ invariant k <= obligations.length
+        //@ invariant found <==> exists(j: nat, j < k && obligations[j].source === name)
+        //@ decreases obligations.length - k
+        if (obligations[k].source === name)
+            found = true;
+        k = k + 1;
+    }
+    let listed = false;
+    let d = 0;
+    while (d < empty.length) {
+        //@ invariant d <= empty.length
+        //@ invariant listed <==> exists(e: nat, e < d && empty[e] === name)
+        //@ decreases empty.length - d
+        if (empty[d] === name)
+            listed = true;
+        d = d + 1;
+    }
+    return found || listed;
+}
+/** How many of `sources` aren't accounted for. */
+function unaccountedCount(sources, obligations, empty) {
+    //@ type i nat
+    // Note: a count, never negative, that is 0 exactly when every source is accounted for, which problemCount's proof uses.
+    //@ ensures \result >= 0
+    //@ ensures \result === 0 <==> forall(s: nat, s < sources.length ==> (exists(j: nat, j < obligations.length && obligations[j].source === sources[s]) || exists(d: nat, d < empty.length && empty[d] === sources[s])))
+    let count = 0;
+    let i = 0;
+    while (i < sources.length) {
+        //@ invariant i <= sources.length
+        //@ invariant count >= 0
+        //@ invariant count === 0 <==> forall(s: nat, s < i ==> (exists(j: nat, j < obligations.length && obligations[j].source === sources[s]) || exists(d: nat, d < empty.length && empty[d] === sources[s])))
+        //@ decreases sources.length - i
+        if (!accountedFor(sources[i], obligations, empty))
+            count = count + 1;
+        i = i + 1;
+    }
+    return count;
+}
+/**
+ * How many problems the account's verdict names: each refusal, unread record and incomplete source, a missing set of
+ * sources, each source not accounted for, each obligation with no evidence of its kind and key, and each piece of
+ * evidence with no obligation.
+ */
+function problemCount(ledger) {
+    // Note: a count, never negative, which the verdict's last line names.
+    //@ ensures \result >= 0
+    // A trust account counts no problem when, and only when, nothing was refused, left unread or read only in part, it has sources, each accounted for, and its obligations and evidence match
+    //@ ensures \result === 0 <==> (ledger.refusals.length === 0 && ledger.unread.length === 0 && ledger.incomplete.length === 0 && ledger.sources.length > 0 && forall(s: nat, s < ledger.sources.length ==> (exists(j: nat, j < ledger.obligations.length && ledger.obligations[j].source === ledger.sources[s]) || exists(d: nat, d < ledger.empty.length && ledger.empty[d] === ledger.sources[s]))) && forall(m: nat, m < ledger.obligations.length ==> exists(j: nat, j < ledger.evidence.length && ledger.evidence[j].kind === ledger.obligations[m].kind && ledger.evidence[j].key === ledger.obligations[m].key)) && forall(j: nat, j < ledger.evidence.length ==> exists(m: nat, m < ledger.obligations.length && ledger.obligations[m].kind === ledger.evidence[j].kind && ledger.obligations[m].key === ledger.evidence[j].key)))
+    let missing = 0;
+    if (ledger.sources.length === 0)
+        missing = 1;
+    const unaccounted = unaccountedCount(ledger.sources, ledger.obligations, ledger.empty);
+    const uncovered = unmatchedCount(ledger.obligations, ledger.evidence);
+    const stray = unmatchedCount(ledger.evidence, ledger.obligations);
+    return ledger.refusals.length + ledger.unread.length + ledger.incomplete.length + missing + unaccounted + uncovered + stray;
+}
+/** Whether the account is justified: it has no problem at all. */
+function justified(ledger) {
+    // A trust account is justified when, and only when, nothing was refused, left unread or read only in part, it has sources, each accounted for, and its obligations and evidence match
+    //@ ensures \result <==> (ledger.refusals.length === 0 && ledger.unread.length === 0 && ledger.incomplete.length === 0 && ledger.sources.length > 0 && forall(s: nat, s < ledger.sources.length ==> (exists(j: nat, j < ledger.obligations.length && ledger.obligations[j].source === ledger.sources[s]) || exists(d: nat, d < ledger.empty.length && ledger.empty[d] === ledger.sources[s]))) && forall(m: nat, m < ledger.obligations.length ==> exists(j: nat, j < ledger.evidence.length && ledger.evidence[j].kind === ledger.obligations[m].kind && ledger.evidence[j].key === ledger.obligations[m].key)) && forall(j: nat, j < ledger.evidence.length ==> exists(m: nat, m < ledger.obligations.length && ledger.obligations[m].kind === ledger.evidence[j].kind && ledger.obligations[m].key === ledger.evidence[j].key)))
+    return problemCount(ledger) === 0;
+}
+return { hasMatch, unmatchedCount, accountedFor, unaccountedCount, problemCount, justified };
+})();
+
+// trust/ledger.ts
+const module_trust_ledger = (() => {
+/**
+ * The ledger a trust account fills as it reads, and the verdict it ends with. An account records each input it was
+ * given (a source), each obligation it has to check, which names the source it was enumerated from, and each piece of
+ * evidence the tools' own output shows; each problem it finds, each tool record it can't read and each source it can't
+ * read whole, printing their lines as it goes. The verdict adds a line for a missing set of sources, each source not
+ * accounted for, each obligation with no evidence and each piece of evidence with no obligation, then the last line,
+ * which ledger-rules.ts decides: `trust account: justified` only on positive evidence for every obligation, with every
+ * source accounted for. A ledger's facts are private to it, so only this module adds to them or reads them, and only a
+ * ledger this module made can be judged. It imports only ledger-rules.ts, so the committed trust gate can carry it.
+ */
+const { accountedFor, hasMatch, justified, problemCount } = module_trust_ledger_rules;
+/** The last line of an account that holds, which the prove command and CI read. */
+const justifiedLine = "trust account: justified";
+/** The line for an obligation no evidence covers. */
+const uncoveredLine = (fact) => `UNPROVED   ${fact.where}  ${fact.kind} ${fact.key}: the tools' output holds no evidence for it`;
+/** The line for evidence that covers no obligation. */
+const strayLine = (fact) => `STRAY      ${fact.where}  ${fact.kind} ${fact.key}: evidence for nothing the account had to check`;
+/** One trust account's ledger. A new one has no source, so nothing it could be justified on. */
+class TrustLedger {
+    #facts = { sources: [], empty: [], obligations: [], evidence: [], refusals: [], unread: [], incomplete: [] };
+    /**
+     * Records `name`, an input the account was given, which it must account for: by an obligation enumerated from it, or
+     * by its obligation source's word that it holds nothing to check.
+     */
+    source(name) {
+        this.#facts.sources.push(name);
+    }
+    /**
+     * Records something the account has to check, enumerated from the source `from`: `kind` names what checks it, `key`
+     * which one, so that evidence of the same kind and key, and only that, covers it; `where` is only shown. A source the
+     * account wasn't given is a problem, and the line naming it comes back for the account to print.
+     */
+    obligation(from, kind, key, where) {
+        this.#facts.obligations.push({ kind, key, source: from, where });
+        return this.#unknown(from);
+    }
+    /** Records what the tools' own output shows was checked, for the obligation of the same kind and key. */
+    evidence(kind, key, where) {
+        this.#facts.evidence.push({ kind, key, source: "", where });
+    }
+    /** Records a problem the account found, and gives back `line`, its line, for the account to print. */
+    refusal(line) {
+        this.#facts.refusals.push(line);
+        return line;
+    }
+    /** Records a tool record the account can't read, and gives back `line`, its line, for the account to print. */
+    unread(line) {
+        this.#facts.unread.push(line);
+        return line;
+    }
+    /** Records a source the account couldn't read whole, and gives back `line`, its line, for the account to print. */
+    incomplete(line) {
+        this.#facts.incomplete.push(line);
+        return line;
+    }
+    /**
+     * The records a tool-output reader read, after recording each record it couldn't read as unread, its line, `UNREAD`
+     * and `subject` before the reader's own words, added to `lines` for the account to print.
+     */
+    records(read, subject, lines) {
+        for (const entry of read.unread)
+            lines.push(this.unread(`UNREAD     ${subject}: ${entry}`));
+        return read.records;
+    }
+    /**
+     * Says that the obligation source read all of the source `name` and found nothing in it to check. Only that source
+     * calls it, after reading everything: a read that fails records the source as incomplete instead. A source the account
+     * wasn't given is a problem, and the line naming it comes back for the account to print.
+     */
+    nothingToCheck(name) {
+        this.#facts.empty.push(name);
+        return this.#unknown(name);
+    }
+    /** The refusal of a source the account wasn't given, which an obligation or a declaration named: its line. */
+    #unknown(name) {
+        return this.#facts.sources.includes(name) ? undefined : this.refusal(`UNKNOWN    ${name}: not a source the account was given`);
+    }
+    /**
+     * The lines the verdict adds after the account's own, ending with its last line, and whether the account holds: a
+     * line for a missing set of sources, each source not accounted for, each obligation no evidence of its kind and key
+     * covers, and each piece of evidence that covers no obligation, then `trust account: justified` only when the ledger
+     * has no problem at all, else how many.
+     */
+    verdict() {
+        const facts = this.#facts;
+        const lines = [];
+        if (facts.sources.length === 0)
+            lines.push("EMPTY      the account was given nothing to check: an account with no source proves nothing");
+        for (const name of facts.sources)
+            if (!accountedFor(name, facts.obligations, facts.empty))
+                lines.push(`SKIPPED    ${name}: no obligation was enumerated from it, and nothing says it holds none`);
+        for (const fact of facts.obligations)
+            if (!hasMatch(fact, facts.evidence))
+                lines.push(uncoveredLine(fact));
+        for (const fact of facts.evidence)
+            if (!hasMatch(fact, facts.obligations))
+                lines.push(strayLine(fact));
+        const holds = justified(facts);
+        lines.push(holds ? justifiedLine : `trust account: ${problemCount(facts)} problem(s): read the lines above`);
+        return { lines, justified: holds };
+    }
+}
+return { justifiedLine, TrustLedger };
+})();
+
+// readers/clang-ast.ts
+const module_readers_clang_ast = (() => {
+/**
+ * A reader of the AST clang prints with `-Xclang -ast-dump=json` (LLVM 20's JSONNodeDumper): every function declaration
+ * it holds, with where clang places it, its earlier declaration, its storage class, its body and its annotate
+ * attributes. It reads the AST whole: a declaration it can't read is unread, for the caller to refuse on, never left out.
+ *
+ * clang prints a place's file only when it differs from the place printed before it, and its line only when the file or
+ * the line does, so each place is read in the order clang printed it, from the places before it. A place a macro made
+ * holds two: where its text is spelled and where the macro was expanded.
+ */
+const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+/** Whether `value` is a place as clang prints one: a byte offset, a column and a token's length. */
+const isPlace = (value) => typeof value.offset === "number" && typeof value.col === "number" && typeof value.tokLen === "number";
+/** The place a source location stands for: the expanded one of a place a macro made, or the spelled one. */
+function located(places, location, which) {
+    if (!isObject(location))
+        return undefined;
+    const place = isObject(location[which]) ? location[which] : location;
+    return places.get(place);
+}
+/**
+ * The function declarations of clang's JSON AST, `json`: each `FunctionDecl` at any depth, but the ones clang made up
+ * itself (a builtin it declares). One clang wrote without an id, a name, a start in a file, or an earlier declaration
+ * that names one, is unread.
+ */
+function readClangAst(json) {
+    let root;
+    try {
+        root = JSON.parse(json);
+    }
+    catch (error) {
+        return { records: [], unread: [`it isn't JSON: ${error instanceof Error ? error.message : String(error)}`] };
+    }
+    if (!isObject(root) || root.kind !== "TranslationUnitDecl")
+        return { records: [], unread: ["it isn't a translation unit's AST"] };
+    // clang prints the list of a translation unit's declarations even when it holds none: a tree without it is cut short.
+    if (!Array.isArray(root.inner))
+        return { records: [], unread: ["its translation unit holds no list of declarations"] };
+    // Every place, read in the order clang printed it, from the file and line of the place before it. A declaration is a
+    // node of a tree, in an `inner` list; one an expression refers to (`referencedDecl`) is only its name.
+    const places = new Map();
+    const functions = [];
+    const unread = [];
+    let file;
+    let line;
+    const stack = [{ value: root, node: true }];
+    while (stack.length) {
+        const { value, node } = stack.pop();
+        if (Array.isArray(value)) {
+            for (let index = value.length - 1; index >= 0; index--)
+                stack.push({ value: value[index], node });
+            continue;
+        }
+        if (node && !isObject(value)) {
+            unread.push(`a node of its tree is ${JSON.stringify(value)?.slice(0, 80)}, not a declaration, statement or attribute`);
+            continue;
+        }
+        if (!isObject(value))
+            continue;
+        if (isPlace(value)) {
+            if (typeof value.file === "string")
+                file = value.file;
+            if (typeof value.line === "number")
+                line = value.line;
+            places.set(value, file === undefined || line === undefined ? undefined : { file, line, offset: value.offset });
+        }
+        if (node && value.kind === "FunctionDecl")
+            functions.push(value);
+        if (node && value.inner !== undefined && !Array.isArray(value.inner))
+            unread.push(`a ${String(value.kind)} node's children aren't a list`);
+        const children = Object.entries(value);
+        for (let index = children.length - 1; index >= 0; index--)
+            stack.push({ value: children[index][1], node: children[index][0] === "inner" && Array.isArray(children[index][1]) });
+    }
+    const records = [];
+    for (const node of functions) {
+        if (node.isImplicit === true)
+            continue;
+        const id = node.id;
+        const name = node.name;
+        const shown = typeof name === "string" ? name : "a function";
+        if (typeof id !== "string" || typeof name !== "string") {
+            unread.push(`${shown} has no id or name`);
+            continue;
+        }
+        if (node.previousDecl !== undefined && typeof node.previousDecl !== "string") {
+            unread.push(`${name} names its earlier declaration in no way clang does`);
+            continue;
+        }
+        const start = isObject(node.range) ? located(places, node.range.begin, "expansionLoc") : undefined;
+        if (start === undefined) {
+            unread.push(`${name} (${id}) starts at no place in a file`);
+            continue;
+        }
+        const inner = Array.isArray(node.inner) ? node.inner.filter(isObject) : [];
+        const body = inner.find(child => child.kind === "CompoundStmt");
+        records.push({
+            id, name, previous: node.previousDecl, start,
+            type: isObject(node.type) && typeof node.type.qualType === "string" ? node.type.qualType : "",
+            static: node.storageClass === "static",
+            body: body === undefined ? undefined : { empty: !Array.isArray(body.inner) || body.inner.length === 0 },
+            annotations: inner.filter(child => child.kind === "AnnotateAttr").map(attribute => ({
+                spelled: isObject(attribute.range) ? located(places, attribute.range.begin, "spellingLoc") : undefined,
+                args: Array.isArray(attribute.inner) ? attribute.inner.length : 0,
+                inherited: attribute.inherited === true,
+            })),
+        });
+    }
+    return { records, unread };
+}
+return { readClangAst };
 })();
 
 // readers/depfile-names.ts
@@ -4796,12 +5574,15 @@ const { palLlvmLinks, palLlvmMajor } = module_backends_pulse_c_llvm;
 /** The file PAL's command line is kept in, beside the modules PAL wrote: one argument a line, PAL's own path first, then every argument before `--outdir`. */
 const palArgvFile = "pal.argv";
 /** Runs `argv` in `cwd` with `env`, giving back its exit code and output. */
-function runCommand(argv, cwd, env = process.env) {
+function runCommand(argv, cwd, env = process.env, input) {
     return new Promise(done => {
         const file = commandProgram(argv[0], cwd, env);
         if (file === undefined)
             return done({ code: null, stdout: "", stderr: notOnPath(argv[0]) });
-        const child = spawnProgram(file, argv.slice(1), { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+        const child = spawnProgram(file, argv.slice(1), { cwd, env, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
+        // A program that exits before it reads all of `input` closes the pipe: its exit code says how it ended.
+        child.stdin?.on("error", () => undefined);
+        child.stdin?.end(input);
         const stdout = [];
         const stderr = [];
         child.stdout.on("data", chunk => stdout.push(chunk));
@@ -5112,6 +5893,21 @@ function palPreprocessor(command, database, file, cwd, mode = []) {
         cwd: database?.directory ?? cwd,
     };
 }
+/**
+ * clang's AST, as JSON, of C that `palPreprocessor` printed, read from the standard input: the clang PAL is built with, in
+ * the database's driver mode, with the command's flags and `-fno-builtin` as PAL has them, reading the input as C already
+ * preprocessed, so the AST is of exactly the text given. The preprocessor's own flags (`-I`, `-D`, `-include`) have
+ * nothing left to do.
+ */
+function palAst(command, database, cwd) {
+    return {
+        argv: [
+            palClang(command), ...database?.mode === undefined ? [] : [database.mode], "-fno-builtin", ...database?.flags ?? [],
+            "-x", "cpp-output", "-fsyntax-only", "-Wno-unused-command-line-argument", "-Xclang", "-ast-dump=json", "-",
+        ],
+        cwd: database?.directory ?? cwd,
+    };
+}
 /** Splits a flags variable such as `$CFLAGS` into words, the way a shell does unquoted. */
 const envWords = (name) => (process.env[name] ?? "").split(/\s+/).filter(Boolean);
 /** The build's compiler on `file`, with `mode` (`-E` to preprocess, or `-c -o <object>`) before the file and before a database command's `--`; `includes` are the `-I` folders PAL had, which a build with no database gets too. */
@@ -5184,7 +5980,7 @@ async function preprocessProbe(source, command) {
         await rm(dir, { recursive: true, force: true });
     }
 }
-return { palArgvFile, runCommand, readPalCommand, databaseCommand, databaseLookup, databaseScript, driverInput, palPreprocessor, buildCommand, showCommand, errorTail, objectSymbols, preprocessProbe };
+return { palArgvFile, runCommand, readPalCommand, databaseCommand, databaseLookup, databaseScript, driverInput, palPreprocessor, palAst, buildCommand, showCommand, errorTail, objectSymbols, preprocessProbe };
 })();
 
 // backends/pulse-c/preprocessed.ts
@@ -5269,6 +6065,27 @@ function preprocessedTokens(output) {
         line++;
     }
     return tokens;
+}
+/**
+ * The place of each line of a preprocessor's `-E` output, `output`'s line n at index n - 1: the file and line its line
+ * markers give, as `preprocessedTokens` reads them; undefined for a line marker itself.
+ */
+function outputPlaces(output) {
+    const places = [];
+    let file = "";
+    let line = 1;
+    for (const text of output.replace(/\r\n/g, "\n").split("\n")) {
+        const mark = marker.exec(text);
+        if (mark) {
+            line = Number(mark[1]);
+            file = markerFile(mark[2]);
+            places.push(undefined);
+            continue;
+        }
+        places.push({ file, line });
+        line++;
+    }
+    return places;
 }
 /**
  * The lines of a C source that hold a `#line` directive or a GNU line marker (`# 12 "file"`), as the preprocessor reads
@@ -5853,7 +6670,7 @@ function shown(tokens) {
     const texts = tokens.map(token => token.text);
     return texts.length > 16 ? `${texts.slice(0, 16).join(" ")} …` : texts.join(" ");
 }
-return { preprocessedTokens, lineDirectives, withLiteralKeys, stringAt, matching, palAnnotations, withoutPalAnnotations, withPalAssert, assertProbeExpression, assertProbeLine, assertProbeSource, assertExpansion, withBuildAssert, topLevelDeclarations, difference, differences, shown };
+return { preprocessedTokens, outputPlaces, lineDirectives, withLiteralKeys, stringAt, matching, palAnnotations, withoutPalAnnotations, withPalAssert, assertProbeExpression, assertProbeLine, assertProbeSource, assertExpansion, withBuildAssert, topLevelDeclarations, difference, differences, shown };
 })();
 
 // backends/pulse-c/trust.ts
@@ -5897,23 +6714,34 @@ const module_backends_pulse_c_trust = (() => {
  *   exempt;
  * - a C file whose compilation database command names it any other way than as the absolute path PAL is given, of which
  *   PAL keeps nothing;
+ * - a function a run's C file defines with no module PAL wrote for that definition with a body, which F* verified with
+ *   no error and no escape, at the line the definition starts on, in that run, by the name PAL gives it
+ *   (`palObligations` reads the definitions from clang's AST of the file); and a module of that kind PAL places in no
+ *   file of its run and no header its preprocessor opened;
  * - a module that isn't one of PAL's own kinds (`Func_`, `Global_`, `Struct_`, `Union_`, `Type_`, `Let_`, `Funcptr_`,
  *   `ArrayFill`, `TranslationErrors`), so `_include_pulse` text, however it got into the translation, without its TRUSTED
  *   comment at the place PAL's output gives it; and each `_inline_pulse` PAL's IR shows in a declaration without its
  *   own TRUSTED comment at, or above, that declaration;
  * - and a TRUSTED comment that sits on none of them.
  *
+ * The account is a ledger's (src/trust/ledger.ts): each C file of a run is a source, each function it defines an
+ * obligation, each proved module evidence, and each finding above a refusal, so only the ledger's verdict says it holds.
+ *
  * It imports only Node's own modules and pdd-kit modules that do, since the committed trust gate carries it.
  */
-const { realPathAsStored, shownPath } = module_workflows_lib_repository_paths;
+const { pathFrom, realPathAsStored, repositoryPath, shownPath } = module_workflows_lib_repository_paths;
+const { leavesFolder } = module_leaves_folder;
 const { resolveProgram, spawnProgramSync } = module_program_launch;
 const { escapeReport, readFStarMessages, scanFStarSource, tacticAdmit } = module_backends_fstar_kit_report;
-const { matchTrusted, readSourceText, verdict } = module_backends_trust_kit_sites;
+const { blankFStar } = module_backends_fstar_kit_fstar_scan_rules;
+const { TrustLedger } = module_trust_ledger;
+const { matchTrusted, readSourceText } = module_backends_trust_kit_sites;
+const { readClangAst } = module_readers_clang_ast;
 const { readDepfile } = module_readers_depfile;
 const { readNulList } = module_readers_git_list;
 const { symbolClass } = module_readers_nm;
-const { buildCommand, databaseCommand, driverInput, errorTail, objectSymbols, palArgvFile, palPreprocessor, preprocessProbe, readPalCommand, runCommand, showCommand, } = module_backends_pulse_c_build;
-const { assertExpansion, assertProbeSource, differences, lineDirectives, palAnnotations, preprocessedTokens, shown, topLevelDeclarations, withBuildAssert, withLiteralKeys, withPalAssert, withoutPalAnnotations, } = module_backends_pulse_c_preprocessed;
+const { buildCommand, databaseCommand, driverInput, errorTail, objectSymbols, palArgvFile, palAst, palPreprocessor, preprocessProbe, readPalCommand, runCommand, showCommand, } = module_backends_pulse_c_build;
+const { assertExpansion, assertProbeSource, differences, lineDirectives, palAnnotations, preprocessedTokens, shown, topLevelDeclarations, withBuildAssert, outputPlaces, withLiteralKeys, withPalAssert, withoutPalAnnotations, } = module_backends_pulse_c_preprocessed;
 /** The file `pal --print-ir` is kept in, beside the modules PAL wrote. */
 const palIrFile = "pal.ir";
 const targetFact = /^assume Palow_(?:little_endian : Pulse\.Lib\.C\.Palow\.Target\.little_endian == (?:true|false)|ptr_64 : Pulse\.Lib\.C\.Palow\.Target\.ptr_64 == (?:true|false)|max_align : FStar\.SizeT\.v Pulse\.Lib\.C\.Palow\.Target\.max_align == \d+)$/;
@@ -5980,6 +6808,33 @@ function contractOf(name, fst, fsti) {
         return { text: lines.slice(at).join("\n").trim(), divergent: lines[at - 1] === "divergent" };
     const pure = new RegExp(`^(?:assume val|let(?: rec)?) func_${escapeRegex(name)} ([^]*?)(?: =\\n|\\n\\n|$)`, "m").exec(fst);
     return pure ? { text: pure[1].trim(), divergent: false } : undefined;
+}
+/**
+ * Whether PAL's generated `text` defines `func_<name>` with a body (emit_palow.rs at the pinned commit): a Pulse `fn`, its
+ * signature's lines indented under it and then its body's `{`, or a `let` with its value, each starting a line. The
+ * text is read as F*'s lexer reads it (`blankFStar`), so a comment or a string spelling a definition is none.
+ */
+function definesBody(text, name) {
+    const lines = blankFStar(text).split("\n");
+    const head = new RegExp(`^(fn|let)(?: rec)? func_${escapeRegex(name)}(?: |$)`);
+    for (const [at, line] of lines.entries()) {
+        const found = head.exec(line);
+        if (found === null)
+            continue;
+        if (found[1] === "let") {
+            // A let's declaration runs to the blank line after it, and its value follows the ` =` its head ends with.
+            const end = lines.indexOf("", at);
+            if (lines.slice(at, end < 0 ? undefined : end).some(later => later.endsWith(" =")))
+                return true;
+            continue;
+        }
+        let next = at + 1;
+        while (next < lines.length && /^\s+\S/.test(lines[next]))
+            next++;
+        if (lines[next] === "{")
+            return true;
+    }
+    return false;
 }
 /** One declaration of PAL's IR: the name it declares (none for an `_include_pulse` or what has no call shape) and how many `_inline_pulse` it holds. */
 function irDeclarations(ir) {
@@ -6140,6 +6995,9 @@ async function readBoth(file, command, cwd, expansions, database) {
         build: withLiteralKeys(withBuildAssert(withoutPalAnnotations(located(preprocessedTokens(buildOutput.stdout), build.cwd)), expansions.get(key))),
         command: build,
         opened: { pal: opened.pal.records, build: opened.build.records },
+        output: palOutput.stdout,
+        outputCwd: pal.cwd,
+        built: new Set(preprocessedTokens(buildOutput.stdout).map(token => token.text)),
     };
 }
 /** The tokens of a declaration outside every bracket: its specifiers, qualifiers and names. */
@@ -6173,6 +7031,191 @@ function palInput(path) {
     const parts = (path.startsWith("/") ? path : `${process.cwd()}/${path}`).split("/").filter(part => part !== "" && part !== ".");
     return `${lead}${parts.join("/")}`;
 }
+/**
+ * The prefix PAL gives the TU-local names of each file of a run of more than one, which tells them apart from another
+ * file's (src/pass/linkage.rs, `identities` and `prefix`, at the pinned commit): `__pal_tu_`, the 64-bit FNV-1a of the
+ * file's real path from the deepest folder all of the run's files are under, its parts joined by `/`, and `_`. A run of
+ * one file has none. Undefined when a real path can't be read, as PAL then translates nothing.
+ */
+function unitPrefixes(files) {
+    if (files.length < 2)
+        return new Map(files.map(file => [file, ""]));
+    let reals;
+    try {
+        reals = files.map(file => realPathAsStored(file, true));
+    }
+    catch {
+        return undefined;
+    }
+    let top = dirname(reals[0]);
+    for (const real of reals) {
+        while (leavesFolder(relative(top, dirname(real)))) {
+            if (dirname(top) === top)
+                return undefined;
+            top = dirname(top);
+        }
+    }
+    const prefixes = new Map();
+    for (const [index, real] of reals.entries()) {
+        let hash = 0xcbf29ce484222325n;
+        for (const byte of Buffer.from(pathFrom(top, real), "utf8"))
+            hash = ((hash ^ BigInt(byte)) * 0x100000001b3n) & 0xffffffffffffffffn;
+        prefixes.set(files[index], `__pal_tu_${hash.toString(16).padStart(16, "0")}_`);
+    }
+    return prefixes;
+}
+/** The name the account gives a run's C file, a source it must account for: the file and the run, since one file can be in two. */
+const runSource = (root, run, file) => `${shownPath(root, file)} in run ${run + 1}`;
+/** The key of a function a run's C file defines and of the module PAL proved for it: PAL's name for it, the file, the line its definition starts on, and the run. */
+const functionKey = (run, file, name, line) => `${name} at ${file}:${line} in run ${run + 1}`;
+/** PAL's anchors for pal.h's Pulse blocks, by the start of the name and the annotation pal.h gives each (cpp/impl.cpp's HandleDecl at the pinned commit). */
+const palAnchors = [
+    ["__pal_include_anchor", "pal-includes"], ["__pal_let_anchor", "pal-let"], ["__pal_let_rec_anchor", "pal-let-rec"],
+    ["__pal_letimpure_anchor", "pal-letimpure"], ["__pal_type_anchor", "pal-type"],
+];
+/**
+ * The annotation an annotate attribute names, read from the text clang parsed where it starts: `annotate`,
+ * `__annotate__` or a `clang::` one, `(`, a string literal, then `)` when it has no other argument or `,` when it has,
+ * with only spaces and tabs between them, so that no other line, which a macro's end or a directive could make other
+ * tokens, lies between. Undefined for any other text, a macro or a split string among them: an annotation it can't read
+ * exempts no function.
+ */
+function annotationAt(text, offset) {
+    const match = /^(?:(?:clang|_Clang|__clang__)[ \t]*::[ \t]*)?(?:annotate|__annotate__)[ \t]*\([ \t]*"([^"\\\r\n]*)"[ \t]*([),])/.exec(text.subarray(offset, offset + 4096).toString("latin1"));
+    return match === null ? undefined : { name: match[1], more: match[2] === "," };
+}
+/**
+ * pulse-c's obligation source: each function a run's C file itself defines, which PAL must have proved, read from
+ * clang's AST of the C PAL's preprocessor printed for the file, the very text the account compared with the build's
+ * (`palAst` reads it from the standard input), and placed by that text's line markers. Each is keyed by the name PAL
+ * gives it (the file's prefix before a TU-local one's in a run of several files, `unitPrefixes`), its file, the line
+ * its definition starts on and the run. PAL keeps a declaration only where clang places its start in the file PAL is
+ * given (src/pass/prune.rs), and leaves out, by its documentation, only these, each of which prints a SKIP line:
+ *
+ * - a function `_pal_ignore` marks on every declaration of it, as `isIgnored` in cpp/impl.cpp reads it: an annotate
+ *   attribute `pal-ignore` with no argument;
+ * - PAL's own anchor for pal.h's `_include_pulse`, `_let`, `_let_rec`, `_letimpure` and `_type` blocks, which it reads
+ *   as Pulse: a function of that name with the block's annotation and its two arguments, no parameter, no result, an
+ *   empty body, and a name the build's preprocessor never prints for the file, so the build compiles no such function;
+ * - a definition a header holds (doc/internals.md, "Prune"): PAL translates it only where the run's code calls it.
+ *
+ * Every annotation is read from that same text, where clang says it starts, so what exempts a function is what clang
+ * parsed and the account compared. A file whose AST clang can't make is incomplete; a declaration it can't read or
+ * place, or one whose earlier declaration the AST doesn't hold, is unread.
+ */
+async function palObligations(ledger, lines, run) {
+    const show = (path) => shownPath(run.root, path);
+    /** The SKIP lines printed for the definitions of headers, which each file of the run that includes them holds. */
+    const shown = new Set();
+    for (const { file, database, output, outputCwd, built } of run.read) {
+        const source = runSource(run.root, run.index, file);
+        const main = repositoryPath(run.root, file);
+        let real;
+        try {
+            real = realPathAsStored(file, true);
+        }
+        catch {
+            lines.push(ledger.incomplete(`AST        ${show(file)}  its real path can't be read, so which declarations clang places in it can't be told`));
+            continue;
+        }
+        if (main === undefined) {
+            lines.push(ledger.incomplete(`AST        ${show(file)}  isn't in the repository, so the functions it defines can't be keyed`));
+            continue;
+        }
+        const text = Buffer.from(output, "utf8");
+        const ast = palAst(run.command, database, run.cwd);
+        const ran = await runCommand(ast.argv, ast.cwd, { ...process.env, LC_ALL: "C" }, text);
+        if (ran.code !== 0) {
+            lines.push(ledger.incomplete(`AST        ${show(file)}  clang's AST of it, which tells the functions it defines, can't be made: ${showCommand(ast.argv)} exits ${ran.code ?? "without starting"}: ${errorTail(ran)}`));
+            continue;
+        }
+        const unread = (line) => lines.push(ledger.unread(`UNREAD     clang's AST of ${show(file)}: ${line}`));
+        const before = lines.length;
+        const declarations = ledger.records(readClangAst(ran.stdout), `clang's AST of ${show(file)}`, lines);
+        let complete = lines.length === before;
+        const byId = new Map(declarations.map(declaration => [declaration.id, declaration]));
+        const places = outputPlaces(output);
+        /** The annotations of `declaration`, each read from the text clang parsed where it says the annotation starts; undefined for each it can't read. */
+        const annotations = (declaration) => declaration.annotations.map(annotation => {
+            const read = annotation.spelled?.file === "<stdin>" ? annotationAt(text, annotation.spelled.offset) : undefined;
+            return read === undefined ? undefined : { ...read, args: annotation.args };
+        });
+        const reals = new Map();
+        const realOf = (path) => {
+            if (!reals.has(path)) {
+                try {
+                    reals.set(path, realPathAsStored(path, true));
+                }
+                catch {
+                    reals.set(path, undefined);
+                }
+            }
+            return reals.get(path);
+        };
+        let asked = 0;
+        for (const definition of declarations) {
+            if (definition.body === undefined)
+                continue;
+            const { name } = definition;
+            // Where the definition starts, by the line markers of the text clang parsed.
+            const place = definition.start.file === "<stdin>" ? places[definition.start.line - 1] : undefined;
+            const path = place === undefined || place.file.startsWith("<") ? undefined : resolve(outputCwd, place.file);
+            const at = path === undefined ? undefined : realOf(path);
+            if (place === undefined || path === undefined || at === undefined) {
+                unread(`${name} starts at ${place === undefined ? `no line the preprocessor's markers place (${definition.start.file}:${definition.start.line})` : `${place.file}:${place.line}, a file whose real path can't be read`}, so whether it is in the file PAL translates can't be told`);
+                complete = false;
+                continue;
+            }
+            const where = `${show(path)}:${place.line}`;
+            if (at !== real) {
+                const line = `SKIP       ${where}  ${name}: a header's definition, which PAL proves only where the code it translates calls it`;
+                if (repositoryPath(run.root, at) !== undefined && basename(at) !== "pal.h" && !shown.has(line))
+                    lines.push(line);
+                shown.add(line);
+                continue;
+            }
+            // Every declaration of it, from the definition back to the first, each by the id its later one names.
+            const chain = [definition];
+            for (let previous = definition.previous; previous !== undefined && chain.length <= declarations.length; previous = chain.at(-1).previous) {
+                const earlier = byId.get(previous);
+                if (earlier === undefined)
+                    break;
+                chain.push(earlier);
+            }
+            if (chain.at(-1).previous !== undefined) {
+                unread(`${name} at ${where}: its earlier declaration ${chain.at(-1).previous} isn't a function declaration of the AST`);
+                complete = false;
+                continue;
+            }
+            const anchor = palAnchors.find(([prefix]) => name.startsWith(prefix));
+            if (anchor !== undefined && definition.body.empty && definition.type === "void (void)" && !built.has(name)
+                && annotations(definition).some(read => read?.name === anchor[1] && read.more && read.args === 2)) {
+                lines.push(`SKIP       ${where}  ${name}: PAL's anchor for a pal.h Pulse block, which it reads as Pulse and the build's C never holds`);
+                continue;
+            }
+            if (chain.every(declaration => annotations(declaration).some(read => read?.name === "pal-ignore" && !read.more && read.args === 0))) {
+                lines.push(`SKIP       ${where}  ${name}: _pal_ignore on every declaration of it, so PAL leaves it out`);
+                continue;
+            }
+            // A function is TU-local when any declaration of it says static, which the later ones inherit.
+            const prefix = chain.some(declaration => declaration.static) ? run.prefixes?.get(file) : "";
+            if (prefix === undefined) {
+                lines.push(ledger.incomplete(`AST        ${where}  ${name}: the run's files can't all be read by their real paths, so the name PAL gives this static function can't be told`));
+                complete = false;
+                continue;
+            }
+            const unknown = ledger.obligation(source, "pal-function", functionKey(run.index, main, `${prefix}${name}`, place.line), `${where} ${name}`);
+            if (unknown !== undefined)
+                lines.push(unknown);
+            asked++;
+        }
+        if (!asked && complete) {
+            const unknown = ledger.nothingToCheck(source);
+            if (unknown !== undefined)
+                lines.push(unknown);
+        }
+    }
+}
 /** The tokens of each file, in the order the preprocessor printed them. */
 function byFile(tokens) {
     const files = new Map();
@@ -6198,8 +7241,8 @@ async function palTrust(options) {
     const root = resolve(options.root);
     const show = (path) => shownPath(root, path);
     const lines = [];
-    let problems = 0;
-    const fail = (line) => { problems++; lines.push(line); };
+    const ledger = new TrustLedger();
+    const fail = (line) => { lines.push(ledger.refusal(line)); };
     const sources = new Map();
     const read = async (path) => {
         if (!sources.has(path)) {
@@ -6295,6 +7338,10 @@ async function palTrust(options) {
         return symbols.get(file);
     };
     for (const [index, run] of options.runs.entries()) {
+        // Each C file of the run is a source the account must account for: by the functions it defines, or by its AST's word
+        // that it defines none.
+        for (const entry of run.files)
+            ledger.source(runSource(root, index, resolve(root, entry)));
         const out = resolve(root, run.out);
         const diagnostics = (await readFile(join(out, "diagnostics.json"), "utf8").catch(() => undefined))?.trim();
         if (diagnostics !== "{}")
@@ -6325,6 +7372,8 @@ async function palTrust(options) {
             }
         }
         const errored = new Set();
+        /** Each implementation F* says it verified, discharging every verification condition: its own positive word. */
+        const verified = new Set();
         for (const name of names) {
             const module = name.replace(/\.fsti?$/, "");
             const messages = await readFile(join(out, `${name}.messages`), "utf8").catch(() => undefined);
@@ -6333,7 +7382,9 @@ async function palTrust(options) {
                 errored.add(module);
                 continue;
             }
-            const { messages: read_, errorsReported, unreadable } = readFStarMessages(messages);
+            const { messages: read_, errorsReported, verified: modules, discharged, unreadable } = readFStarMessages(messages);
+            if (name.endsWith(".fst") && discharged && modules.includes(module))
+                verified.add(module);
             for (const line of unreadable)
                 fail(`F*         ${name}: a line F* printed that pdd-kit can't read: ${line.slice(0, 200)}`);
             // F*'s own count of the errors it reported is evidence of an error even when none of them is in the file.
@@ -6395,7 +7446,10 @@ async function palTrust(options) {
             }
             if (origin === undefined || module !== `Func_${origin.declName}`)
                 continue;
-            functions.push({ run: index, module, origin, kind: assumed ?? "defined", contract: contractOf(origin.declName, text, fsti), clean: !escapes && !errored.has(module) });
+            functions.push({
+                run: index, module, origin, kind: assumed ?? "defined", contract: contractOf(origin.declName, text, fsti), clean: !escapes && !errored.has(module),
+                proved: assumed === undefined && definesBody(text, origin.declName) && verified.has(module),
+            });
         }
         // Each _inline_pulse PAL's IR shows, at the declaration PAL's output places.
         const ir = await readFile(join(out, palIrFile), "utf8").catch(() => undefined);
@@ -6481,6 +7535,46 @@ async function palTrust(options) {
             }
             here.push(reading);
             lines.push(`compared   ${show(file)}  as PAL reads it and as the build compiles it: ${showCommand(reading.command.argv.filter((word, at, argv) => word !== "-MD" && word !== "-MF" && argv[at - 1] !== "-MF"))}`);
+        }
+        // What the run had to prove: each function its C files define, read from clang's AST of each file read whole, the
+        // database command the gate checked for it and nothing read again.
+        const whole = [];
+        for (const reading of here) {
+            const database = await databases.get(reading.file);
+            whole.push({ file: reading.file, database: typeof database === "object" ? database : undefined, output: reading.output, outputCwd: reading.outputCwd, built: reading.built });
+        }
+        await palObligations(ledger, lines, { index, root, cwd, command, read: whole, prefixes: unitPrefixes(run.files.map(entry => resolve(root, entry))) });
+        // What PAL proved of them: each function module it wrote with a body that F* verified with no error and no escape, by
+        // the file and line PAL places it at. One PAL places in a header its preprocessor opened is the header's function,
+        // which the run's code calls and no obligation names; one it places anywhere else proves what can't be told.
+        const runFiles = new Set(run.files.map(entry => repositoryPath(root, resolve(root, entry))).filter((path) => path !== undefined));
+        const headers = new Set();
+        for (const reading of here) {
+            for (const opened of reading.opened.pal) {
+                try {
+                    headers.add(realPathAsStored(opened, true));
+                }
+                catch {
+                    // A header whose real path can't be read places no module.
+                }
+            }
+        }
+        for (const proved of functions.filter(entry => entry.run === index && entry.clean && entry.proved)) {
+            const { origin } = proved;
+            const path = origin.file === undefined ? undefined : repositoryPath(root, origin.file);
+            if (path !== undefined && runFiles.has(path)) {
+                ledger.evidence("pal-function", functionKey(index, path, origin.declName, origin.start.line), proved.module);
+                continue;
+            }
+            let header = false;
+            try {
+                header = origin.file !== undefined && headers.has(realPathAsStored(origin.file, true));
+            }
+            catch {
+                header = false;
+            }
+            if (!header)
+                lines.push(ledger.unread(`UNREAD     ${proved.module}: PAL places it in ${origin.file === undefined ? "no file" : show(origin.file)}, neither a C file of its run nor a header its preprocessor opened, so what it proves can't be told`));
         }
         // _pal_admit, however a macro spelled it: the annotation PAL reads it by.
         const admits = new Map();
@@ -6576,7 +7670,7 @@ async function palTrust(options) {
             fail(`ASSUMPTION ${at(declarations.find(declaration => declaration.body).tokens[0])}  ${name} has a body that PAL took as an outside function's (_pal_admit, however it is spelled), whatever comment it has: prove it instead`);
             continue;
         }
-        const proved = functions.find(other => other.kind === "defined" && other.clean && other.origin.declName === name && other.contract !== undefined && contract !== undefined
+        const proved = functions.find(other => other.clean && other.proved && other.origin.declName === name && other.contract !== undefined && contract !== undefined
             && other.contract.text === contract.text && (!other.contract.divergent || contract.divergent));
         const label = `${assumed.kind === "pure" ? "the _pure" : "the"} outside function ${name}, whose contract PAL assumes`;
         if (proved !== undefined && proved.origin.file !== undefined) {
@@ -6675,10 +7769,11 @@ async function palTrust(options) {
         fail(`LINK       ${link.name}  PAL proved its body in ${show(link.binder)}, which the link must bind, but ${why.join(", and ")}`);
     }
     const trust = matchTrusted(sites, [...sources.values()], options.owned ?? (() => true), root);
-    lines.push(...trust.lines);
-    problems += trust.problems;
-    lines.push(verdict(problems));
-    return { text: lines.join("\n"), ok: problems === 0 };
+    for (const line of trust.lines)
+        lines.push(/^(?:MISSING|STRAY) /.test(line) ? ledger.refusal(line) : line);
+    const verdict = ledger.verdict();
+    lines.push(...verdict.lines);
+    return { text: lines.join("\n"), ok: verdict.justified };
 }
 return { palIrFile, irDeclarations, palTrust };
 })();
@@ -6730,232 +7825,6 @@ function readSourceRanges(text) {
     return { records, unread };
 }
 return { readSourceRanges };
-})();
-
-// trust/ledger-rules.ts
-const module_trust_ledger_rules = (() => {
-/**
- * The decision behind every trust account's verdict, on plain data. An account records the inputs it was given
- * (sources), what it had to check in them (obligations), what the tools' own output shows was checked (evidence), what
- * it found wrong (refusals), the tool records it couldn't read (unread) and the sources it couldn't read whole
- * (incomplete). It is justified only on positive evidence for every obligation, with every source accounted for:
- * noticing nothing wrong is never enough. ledger.ts prints the lines; this file only decides, so LemmaScript proves it.
- */
-/** Whether `among` holds a fact of `fact`'s kind and key. */
-function hasMatch(fact, among) {
-    //@ type k nat
-    // Note: the match rule itself, by kind and key, so a proof that imports this file can apply it.
-    //@ ensures \result <==> exists(j: nat, j < among.length && among[j].kind === fact.kind && among[j].key === fact.key)
-    let found = false;
-    let k = 0;
-    while (k < among.length) {
-        //@ invariant k <= among.length
-        //@ invariant found <==> exists(j: nat, j < k && among[j].kind === fact.kind && among[j].key === fact.key)
-        //@ decreases among.length - k
-        if (among[k].kind === fact.kind && among[k].key === fact.key)
-            found = true;
-        k = k + 1;
-    }
-    return found;
-}
-/** How many of `facts` have no fact of their kind and key in `among`. */
-function unmatchedCount(facts, among) {
-    //@ type i nat
-    // Note: a count, never negative, that is 0 exactly when every fact has a match, which problemCount's proof uses.
-    //@ ensures \result >= 0
-    //@ ensures \result === 0 <==> forall(m: nat, m < facts.length ==> exists(j: nat, j < among.length && among[j].kind === facts[m].kind && among[j].key === facts[m].key))
-    let count = 0;
-    let i = 0;
-    while (i < facts.length) {
-        //@ invariant i <= facts.length
-        //@ invariant count >= 0
-        //@ invariant count === 0 <==> forall(m: nat, m < i ==> exists(j: nat, j < among.length && among[j].kind === facts[m].kind && among[j].key === facts[m].key))
-        //@ decreases facts.length - i
-        if (!hasMatch(facts[i], among))
-            count = count + 1;
-        i = i + 1;
-    }
-    return count;
-}
-/** Whether the source `name` is accounted for: an obligation was enumerated from it, or `empty` lists it. */
-function accountedFor(name, obligations, empty) {
-    //@ type k nat
-    //@ type d nat
-    // Note: the rule itself, so a proof that imports this file can apply it.
-    //@ ensures \result <==> (exists(j: nat, j < obligations.length && obligations[j].source === name) || exists(d: nat, d < empty.length && empty[d] === name))
-    let found = false;
-    let k = 0;
-    while (k < obligations.length) {
-        //@ invariant k <= obligations.length
-        //@ invariant found <==> exists(j: nat, j < k && obligations[j].source === name)
-        //@ decreases obligations.length - k
-        if (obligations[k].source === name)
-            found = true;
-        k = k + 1;
-    }
-    let listed = false;
-    let d = 0;
-    while (d < empty.length) {
-        //@ invariant d <= empty.length
-        //@ invariant listed <==> exists(e: nat, e < d && empty[e] === name)
-        //@ decreases empty.length - d
-        if (empty[d] === name)
-            listed = true;
-        d = d + 1;
-    }
-    return found || listed;
-}
-/** How many of `sources` aren't accounted for. */
-function unaccountedCount(sources, obligations, empty) {
-    //@ type i nat
-    // Note: a count, never negative, that is 0 exactly when every source is accounted for, which problemCount's proof uses.
-    //@ ensures \result >= 0
-    //@ ensures \result === 0 <==> forall(s: nat, s < sources.length ==> (exists(j: nat, j < obligations.length && obligations[j].source === sources[s]) || exists(d: nat, d < empty.length && empty[d] === sources[s])))
-    let count = 0;
-    let i = 0;
-    while (i < sources.length) {
-        //@ invariant i <= sources.length
-        //@ invariant count >= 0
-        //@ invariant count === 0 <==> forall(s: nat, s < i ==> (exists(j: nat, j < obligations.length && obligations[j].source === sources[s]) || exists(d: nat, d < empty.length && empty[d] === sources[s])))
-        //@ decreases sources.length - i
-        if (!accountedFor(sources[i], obligations, empty))
-            count = count + 1;
-        i = i + 1;
-    }
-    return count;
-}
-/**
- * How many problems the account's verdict names: each refusal, unread record and incomplete source, a missing set of
- * sources, each source not accounted for, each obligation with no evidence of its kind and key, and each piece of
- * evidence with no obligation.
- */
-function problemCount(ledger) {
-    // Note: a count, never negative, which the verdict's last line names.
-    //@ ensures \result >= 0
-    // A trust account counts no problem when, and only when, nothing was refused, left unread or read only in part, it has sources, each accounted for, and its obligations and evidence match
-    //@ ensures \result === 0 <==> (ledger.refusals.length === 0 && ledger.unread.length === 0 && ledger.incomplete.length === 0 && ledger.sources.length > 0 && forall(s: nat, s < ledger.sources.length ==> (exists(j: nat, j < ledger.obligations.length && ledger.obligations[j].source === ledger.sources[s]) || exists(d: nat, d < ledger.empty.length && ledger.empty[d] === ledger.sources[s]))) && forall(m: nat, m < ledger.obligations.length ==> exists(j: nat, j < ledger.evidence.length && ledger.evidence[j].kind === ledger.obligations[m].kind && ledger.evidence[j].key === ledger.obligations[m].key)) && forall(j: nat, j < ledger.evidence.length ==> exists(m: nat, m < ledger.obligations.length && ledger.obligations[m].kind === ledger.evidence[j].kind && ledger.obligations[m].key === ledger.evidence[j].key)))
-    let missing = 0;
-    if (ledger.sources.length === 0)
-        missing = 1;
-    const unaccounted = unaccountedCount(ledger.sources, ledger.obligations, ledger.empty);
-    const uncovered = unmatchedCount(ledger.obligations, ledger.evidence);
-    const stray = unmatchedCount(ledger.evidence, ledger.obligations);
-    return ledger.refusals.length + ledger.unread.length + ledger.incomplete.length + missing + unaccounted + uncovered + stray;
-}
-/** Whether the account is justified: it has no problem at all. */
-function justified(ledger) {
-    // A trust account is justified when, and only when, nothing was refused, left unread or read only in part, it has sources, each accounted for, and its obligations and evidence match
-    //@ ensures \result <==> (ledger.refusals.length === 0 && ledger.unread.length === 0 && ledger.incomplete.length === 0 && ledger.sources.length > 0 && forall(s: nat, s < ledger.sources.length ==> (exists(j: nat, j < ledger.obligations.length && ledger.obligations[j].source === ledger.sources[s]) || exists(d: nat, d < ledger.empty.length && ledger.empty[d] === ledger.sources[s]))) && forall(m: nat, m < ledger.obligations.length ==> exists(j: nat, j < ledger.evidence.length && ledger.evidence[j].kind === ledger.obligations[m].kind && ledger.evidence[j].key === ledger.obligations[m].key)) && forall(j: nat, j < ledger.evidence.length ==> exists(m: nat, m < ledger.obligations.length && ledger.obligations[m].kind === ledger.evidence[j].kind && ledger.obligations[m].key === ledger.evidence[j].key)))
-    return problemCount(ledger) === 0;
-}
-return { hasMatch, unmatchedCount, accountedFor, unaccountedCount, problemCount, justified };
-})();
-
-// trust/ledger.ts
-const module_trust_ledger = (() => {
-/**
- * The ledger a trust account fills as it reads, and the verdict it ends with. An account records each input it was
- * given (a source), each obligation it has to check, which names the source it was enumerated from, and each piece of
- * evidence the tools' own output shows; each problem it finds, each tool record it can't read and each source it can't
- * read whole, printing their lines as it goes. The verdict adds a line for a missing set of sources, each source not
- * accounted for, each obligation with no evidence and each piece of evidence with no obligation, then the last line,
- * which ledger-rules.ts decides: `trust account: justified` only on positive evidence for every obligation, with every
- * source accounted for. A ledger's facts are private to it, so only this module adds to them or reads them, and only a
- * ledger this module made can be judged. It imports only ledger-rules.ts, so the committed trust gate can carry it.
- */
-const { accountedFor, hasMatch, justified, problemCount } = module_trust_ledger_rules;
-/** The last line of an account that holds, which the prove command and CI read. */
-const justifiedLine = "trust account: justified";
-/** The line for an obligation no evidence covers. */
-const uncoveredLine = (fact) => `UNPROVED   ${fact.where}  ${fact.kind} ${fact.key}: the tools' output holds no evidence for it`;
-/** The line for evidence that covers no obligation. */
-const strayLine = (fact) => `STRAY      ${fact.where}  ${fact.kind} ${fact.key}: evidence for nothing the account had to check`;
-/** One trust account's ledger. A new one has no source, so nothing it could be justified on. */
-class TrustLedger {
-    #facts = { sources: [], empty: [], obligations: [], evidence: [], refusals: [], unread: [], incomplete: [] };
-    /**
-     * Records `name`, an input the account was given, which it must account for: by an obligation enumerated from it, or
-     * by its obligation source's word that it holds nothing to check.
-     */
-    source(name) {
-        this.#facts.sources.push(name);
-    }
-    /**
-     * Records something the account has to check, enumerated from the source `from`: `kind` names what checks it, `key`
-     * which one, so that evidence of the same kind and key, and only that, covers it; `where` is only shown. A source the
-     * account wasn't given is a problem, and the line naming it comes back for the account to print.
-     */
-    obligation(from, kind, key, where) {
-        this.#facts.obligations.push({ kind, key, source: from, where });
-        return this.#unknown(from);
-    }
-    /** Records what the tools' own output shows was checked, for the obligation of the same kind and key. */
-    evidence(kind, key, where) {
-        this.#facts.evidence.push({ kind, key, source: "", where });
-    }
-    /** Records a problem the account found, and gives back `line`, its line, for the account to print. */
-    refusal(line) {
-        this.#facts.refusals.push(line);
-        return line;
-    }
-    /** Records a tool record the account can't read, and gives back `line`, its line, for the account to print. */
-    unread(line) {
-        this.#facts.unread.push(line);
-        return line;
-    }
-    /** Records a source the account couldn't read whole, and gives back `line`, its line, for the account to print. */
-    incomplete(line) {
-        this.#facts.incomplete.push(line);
-        return line;
-    }
-    /**
-     * The records a tool-output reader read, after recording each record it couldn't read as unread, its line, `UNREAD`
-     * and `subject` before the reader's own words, added to `lines` for the account to print.
-     */
-    records(read, subject, lines) {
-        for (const entry of read.unread)
-            lines.push(this.unread(`UNREAD     ${subject}: ${entry}`));
-        return read.records;
-    }
-    /**
-     * Says that the obligation source read all of the source `name` and found nothing in it to check. Only that source
-     * calls it, after reading everything: a read that fails records the source as incomplete instead. A source the account
-     * wasn't given is a problem, and the line naming it comes back for the account to print.
-     */
-    nothingToCheck(name) {
-        this.#facts.empty.push(name);
-        return this.#unknown(name);
-    }
-    /** The refusal of a source the account wasn't given, which an obligation or a declaration named: its line. */
-    #unknown(name) {
-        return this.#facts.sources.includes(name) ? undefined : this.refusal(`UNKNOWN    ${name}: not a source the account was given`);
-    }
-    /**
-     * The lines the verdict adds after the account's own, ending with its last line, and whether the account holds: a
-     * line for a missing set of sources, each source not accounted for, each obligation no evidence of its kind and key
-     * covers, and each piece of evidence that covers no obligation, then `trust account: justified` only when the ledger
-     * has no problem at all, else how many.
-     */
-    verdict() {
-        const facts = this.#facts;
-        const lines = [];
-        if (facts.sources.length === 0)
-            lines.push("EMPTY      the account was given nothing to check: an account with no source proves nothing");
-        for (const name of facts.sources)
-            if (!accountedFor(name, facts.obligations, facts.empty))
-                lines.push(`SKIPPED    ${name}: no obligation was enumerated from it, and nothing says it holds none`);
-        for (const fact of facts.obligations)
-            if (!hasMatch(fact, facts.evidence))
-                lines.push(uncoveredLine(fact));
-        for (const fact of facts.evidence)
-            if (!hasMatch(fact, facts.obligations))
-                lines.push(strayLine(fact));
-        const holds = justified(facts);
-        lines.push(holds ? justifiedLine : `trust account: ${problemCount(facts)} problem(s): read the lines above`);
-        return { lines, justified: holds };
-    }
-}
-return { justifiedLine, TrustLedger };
 })();
 
 // readers/dotnet-sdks.ts
@@ -7736,7 +8605,7 @@ const pins = [
     palcsPin,
     palcsSdkPin,
     { tool: "ocaml", version: "5.3.0, with opam's ocamlfind batteries pprint ppx_deriving ppx_deriving_yojson stdint yojson zarith", source: "https://opam.ocaml.org" },
-    { tool: "fstar", version: palcsFStar.commit, source: "pal-csharp's tools/fstar-source.txt: FStarLang/FStar PR #4798 merged with master, built by make tools" },
+    { tool: "fstar", version: palcsFStar.commit, source: "pal-csharp's tools/fstar-source.txt: FStarLang/FStar PR #4798 merged with master, built by make tools with its own libraries' proofs admitted (ADMIT=1), as F*'s release builds are" },
     { tool: "z3", version: palcsFStar.z3, source: "pal-csharp's tools/fstar-source.txt" },
 ];
 /**
@@ -7836,7 +8705,10 @@ const palcsInstall = {
             // pinned result; it runs without the user's global or system git configuration, which could sign the merge and
             // change its hash.
             // FSTAR_OPAM_DEPS=1 has pal-csharp's script install F*'s own opam dependencies (memtrace and the rest) first.
-            'FSTAR_OPAM_DEPS=1 OPAMCONFIRMLEVEL=unsafe-yes GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 make -C "$d" tools',
+            // ADMIT=1 has F*'s build skip the proofs of its own libraries (ulib and Pulse's, `--admit_smt_queries true`), as the
+            // F* team builds its release and nightly binaries (`make package ADMIT=1`): those libraries are trusted as F*
+            // ships them. Every proof of the project's own, and of pal-csharp's Pulse library (`make lib`), is still checked.
+            'FSTAR_OPAM_DEPS=1 OPAMCONFIRMLEVEL=unsafe-yes GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 ADMIT=1 make -C "$d" tools',
             // palcs builds with the pinned SDK alone: its global.json in the checkout, read from there, by the pinned folder's
             // dotnet when it has that SDK.
             `printf '%s\\n' '${sdkGlobalJson.trim()}' > "$d/global.json"`,
