@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -575,6 +575,34 @@ test("with pal-csharp's F* at the pin already in the checkout's folder, as CI re
   assert.equal(await readFile(join(project, palcsCheckout, "tools", "fstar-source.txt"), "utf8"), "a pin\n");
   assert.equal(await readFile(join(fstar, "version.txt"), "utf8"), `${palcsFStar.commit}\n`, "around the F* the cache held");
   assert.deepEqual((await readFile(log, "utf8")).trim().split("\n"), ["make -C .pdd-kit/vendor/pal-csharp -W tools/install-fstar.sh tools"], "make runs install-fstar.sh, which finds F* built; opam never runs");
+
+  // The rest of the install writes the checkout's global.json, which pal-csharp doesn't track, so a prepared checkout can
+  // hold a link of that name: the install replaces the link, never writing through it to the file it names.
+  const outsideJson = join(root, "outside.json");
+  await writeFile(outsideJson, "mine\n");
+  await symlink(outsideJson, join(project, palcsCheckout, "global.json"));
+  await writeFile(join(bin, "dotnet"), `#!/bin/sh\necho "dotnet $*" >> "${log}"\n`);
+  await chmod(join(bin, "dotnet"), 0o755);
+  const whole = palcsInstall.argv[2]!.replaceAll("https://github.com/FStarLang/pal-csharp", origin).replaceAll(palcsPin.version, pin);
+  const install = () => spawnSync(posixSh, ["-c", whole], { cwd: project, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", PDD_KIT_TOOLS_HOME: join(root, "tools") } });
+  const built = install();
+  assert.equal(built.status, 0, built.stderr);
+  assert.equal(await readFile(outsideJson, "utf8"), "mine\n", "the file the link named is as it was");
+  assert.equal((await lstat(join(project, palcsCheckout, "global.json"))).isFile(), true, "global.json is a file of the checkout's own");
+  assert.deepEqual(JSON.parse(await readFile(join(project, palcsCheckout, "global.json"), "utf8")), { sdk: { version: "10.0.405", rollForward: "disable" } });
+  assert.deepEqual((await readdir(join(project, palcsCheckout))).filter(name => name.includes("global.json")), ["global.json"], "and no staged file is left");
+  assert.match(await readFile(log, "utf8"), /^dotnet build Pal\.slnx$/m, "then palcs builds with it");
+  // A folder of that name stops the install before palcs builds, and leaves no staged file.
+  await rm(join(project, palcsCheckout, "global.json"));
+  await mkdir(join(project, palcsCheckout, "global.json"));
+  await rm(log, { force: true });
+  const folder = install();
+  assert.equal(folder.status, 1, folder.stderr);
+  assert.match(folder.stderr, /\.pdd-kit\/vendor\/pal-csharp\/global\.json: [^\n]+, so palcs was not built$/m);
+  assert.doesNotMatch(await readFile(log, "utf8"), /^dotnet /m, "palcs isn't built");
+  assert.deepEqual((await readdir(join(project, palcsCheckout))).filter(name => name.includes("global.json")), ["global.json"]);
+  await rm(join(project, palcsCheckout, "global.json"), { recursive: true });
+  await rm(log, { force: true });
 
   // What isn't F* built at the pin: another build's version.txt, as a stale cache or an older install can leave, or a
   // folder named fstar.exe beside the pinned version.txt. OCaml's install goes on, palcsInstall sets up opam and has make
