@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
@@ -193,8 +193,8 @@ test("Verus's CI installs rustup with the same checked bootstrap as setup, then 
   assert.match(channel.name, /Rust channel/);
   const root = temporary("pdd-kit-rustup-ci-");
   try {
-    // A stand-in rustup-init that installs a stand-in rustup where rustup-init puts it, which logs every call.
-    const installer = `#!/bin/sh\nmkdir -p "$CARGO_HOME/bin"\nprintf '#!/bin/sh\\necho "$*" >> "%s"\\n' "$LOG" > "$CARGO_HOME/bin/rustup"\nchmod +x "$CARGO_HOME/bin/rustup"\n`;
+    // A stand-in rustup-init that installs a stand-in rustup, which logs every call, and its cargo, where rustup-init puts them.
+    const installer = `#!/bin/sh\nmkdir -p "$CARGO_HOME/bin"\nprintf '#!/bin/sh\\necho "$*" >> "%s"\\n' "$LOG" > "$CARGO_HOME/bin/rustup"\nchmod +x "$CARGO_HOME/bin/rustup"\nprintf '#!/bin/sh\\n' > "$CARGO_HOME/bin/cargo"\nchmod +x "$CARGO_HOME/bin/cargo"\n`;
     const folder = join(root, "archive", "9.9.9", here!.triple);
     mkdirSync(folder, { recursive: true });
     writeFileSync(join(folder, "rustup-init"), installer);
@@ -206,6 +206,35 @@ test("Verus's CI installs rustup with the same checked bootstrap as setup, then 
     assert.equal(second.status, 0, second.stderr);
     const calls = readFileSync(join(root, "rustup.log"), "utf8");
     assert.match(calls, /^toolchain install \S+$/m, "the channel step runs the rustup the bootstrap installed, not a rustup PATH lacks");
+  } finally {
+    removeTestFolder(root);
+  }
+});
+
+test("Verus's channel step puts the cargo beside a rustup on PATH without it, such as Homebrew's, on a CI job's PATH, and stops when there is none", { skip: process.platform === "win32" && "links a rustup as Homebrew does" }, () => {
+  const root = temporary("pdd-kit-rustup-linked-");
+  try {
+    // Homebrew keeps rustup and its proxies in rustup's own folder, and links only rustup into a folder on PATH.
+    const keg = join(root, "Cellar", "rustup", "1.28.2", "bin");
+    mkdirSync(keg, { recursive: true });
+    for (const name of ["rustup", "cargo"]) writeFileSync(join(keg, name), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const linked = join(root, "bin");
+    mkdirSync(linked);
+    symlinkSync(join("..", "Cellar", "rustup", "1.28.2", "bin", "rustup"), join(linked, "rustup"));
+    const githubPath = join(root, "github-path");
+    const channel = verus.setup.install[1]!;
+    const run = () => {
+      writeFileSync(githubPath, "");
+      return spawnSync("/bin/sh", channel.argv.slice(1), { encoding: "utf8", env: { PATH: linked, HOME: root, GITHUB_PATH: githubPath } });
+    };
+    const found = run();
+    assert.equal(found.status, 0, found.stderr);
+    assert.equal(readFileSync(githubPath, "utf8"), `${keg}\n`, "the folder of the rustup the link names, where its cargo is, for the job's later steps");
+    rmSync(join(keg, "cargo"));
+    const none = run();
+    assert.equal(none.status, 1, none.stderr);
+    assert.match(none.stderr, /cargo isn't on PATH, and the rustup at \S+ has none beside it/);
+    assert.equal(readFileSync(githubPath, "utf8"), "");
   } finally {
     removeTestFolder(root);
   }
