@@ -1,29 +1,33 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { Node, ts, type CallExpression } from "ts-morph";
+import { Node, ts } from "ts-morph";
 
 import { guardRule, hit, plantedViolation, type GuardRule } from "./support/guard.ts";
+
+type Project = ReturnType<Node["getProject"]>;
 
 /** The globals with no declaration of their own: TypeScript knows them by name. */
 const undeclared = ["globalThis", "undefined", "NaN", "Infinity"];
 
+/** Whether TypeScript node `declaration` is declared by the standard library (`lib.*.d.ts`). */
+const standard = (project: Project, declaration: ts.Node) => project.getProgram().compilerObject.isSourceFileDefaultLibrary(declaration.getSourceFile());
+
 /**
  * Whether identifier `name` is a global the runtime defines: one that only the standard library's declarations declare,
  * or, with `declarationFiles`, any declaration file (Node's `process`, `require` and `global` too). A local that only
- * shares the name is never one.
+ * shares the name is never one, and a destructuring's shorthand (`({ Math } = …)`) names the value it writes.
  */
 function global(name: Node, declarationFiles: boolean): boolean {
   if (!Node.isIdentifier(name)) return false;
-  const symbol = name.getSymbol();
+  const checker = name.getProject().getTypeChecker().compilerObject;
+  const parent = name.getParent();
+  const symbol = parent && Node.isShorthandPropertyAssignment(parent) && parent.getNameNode() === name
+    ? checker.getShorthandAssignmentValueSymbol(parent.compilerNode) : checker.getSymbolAtLocation(name.compilerNode);
   if (symbol === undefined) return false;
-  const declarations = symbol.getDeclarations();
+  const declarations = symbol.declarations ?? [];
   if (declarations.length === 0) return undeclared.includes(name.getText());
-  const program = name.getProject().getProgram().compilerObject;
-  return declarations.every(declaration => {
-    const file = declaration.getSourceFile();
-    return program.isSourceFileDefaultLibrary(file.compilerNode) || (declarationFiles && file.isDeclarationFile());
-  });
+  return declarations.every(declaration => standard(name.getProject(), declaration) || (declarationFiles && declaration.getSourceFile().isDeclarationFile));
 }
 
 /** `node` without the parentheses, casts and non-null assertions around its value. */
@@ -67,28 +71,77 @@ function places(target: Node): Node[] {
 /** The places `node` writes: an assignment's target (compound ones and destructurings too), `++`, `--`, `delete`, or a for-of or for-in head. */
 function written(node: Node): Node[] {
   if (Node.isBinaryExpression(node) && assignments.has(node.getOperatorToken().getKind())) return places(node.getLeft());
-  if ((Node.isPrefixUnaryExpression(node) || Node.isPostfixUnaryExpression(node)) && [ts.SyntaxKind.PlusPlusToken, ts.SyntaxKind.MinusMinusToken].includes(node.getOperatorToken())) return [node.getOperand()];
-  if (Node.isDeleteExpression(node)) return [node.getExpression()];
+  if ((Node.isPrefixUnaryExpression(node) || Node.isPostfixUnaryExpression(node)) && [ts.SyntaxKind.PlusPlusToken, ts.SyntaxKind.MinusMinusToken].includes(node.getOperatorToken())) return places(node.getOperand());
+  if (Node.isDeleteExpression(node)) return places(node.getExpression());
   if ((Node.isForOfStatement(node) || Node.isForInStatement(node)) && !Node.isVariableDeclarationList(node.getInitializer())) return places(node.getInitializer());
   return [];
 }
 
-/** The reflective calls that define, write or delete a member of their first argument, or set its prototype. */
-const reflectiveWriters: Record<string, readonly string[]> = {
-  Object: ["defineProperty", "defineProperties", "assign", "setPrototypeOf"],
-  Reflect: ["set", "defineProperty", "deleteProperty", "setPrototypeOf"],
-};
+/** The standard library's functions that define, write or delete a member of their first argument, or set its prototype. */
+const writers = new Map([["ObjectConstructor", ["defineProperty", "defineProperties", "assign", "setPrototypeOf"]], ["Reflect", ["set", "defineProperty", "deleteProperty", "setPrototypeOf"]]]);
 
-/** Whether call `node` is `Object.defineProperty(…)` or another of `reflectiveWriters`, on the global `Object` or `Reflect`. */
-function reflectiveWrite(node: CallExpression): boolean {
-  const callee = unwrapped(node.getExpression());
-  if (!Node.isPropertyAccessExpression(callee)) return false;
-  const owner = unwrapped(callee.getExpression());
-  return Node.isIdentifier(owner) && (reflectiveWriters[owner.getText()] ?? []).includes(callee.getName()) && global(owner, false);
+/** Whether TypeScript declaration `declaration` is one of `writers`: `defineProperty` of `ObjectConstructor`, `set` of the namespace `Reflect`, and so on. */
+function writer(project: Project, declaration: ts.Node | undefined): boolean {
+  if (declaration === undefined || !standard(project, declaration) || !(ts.isMethodSignature(declaration) || ts.isFunctionDeclaration(declaration)) || !declaration.name) return false;
+  const owner = ts.isModuleBlock(declaration.parent) ? declaration.parent.parent : declaration.parent;
+  const name = (ts.isInterfaceDeclaration(owner) || ts.isModuleDeclaration(owner)) ? owner.name.getText() : undefined;
+  return name !== undefined && (writers.get(name) ?? []).includes(declaration.name.getText());
 }
 
-/** Text that, run as code by a sloppy-mode function, hands back the global object. */
-const returnsThis = /\breturn\s+this\s*;?\s*$/;
+/**
+ * Whether call `node` calls one of `writers`, by whatever name or notation reaches it: `Object.defineProperty(…)`,
+ * `Object["defineProperty"](…)`, `globalThis.Reflect.set(…)`, or a name it was destructured or copied to. The type
+ * checker resolves the function the call runs, whatever its spelling.
+ */
+const writerCall = (node: Node) => Node.isCallExpression(node) && writer(node.getProject(), node.getProject().getTypeChecker().compilerObject.getResolvedSignature(node.compilerNode)?.declaration);
+
+/**
+ * Whether expression `node` takes one of `writers` as a value without calling it there (`Object.defineProperty.call`,
+ * `Reflect.apply(Reflect.set, …)`, `const set = Reflect.set`): a call made through it later can't be read.
+ */
+function writerTaken(node: Node): boolean {
+  if (!(Node.isPropertyAccessExpression(node) || Node.isElementAccessExpression(node) || Node.isIdentifier(node))) return false;
+  const parent = node.getParent();
+  if (Node.isIdentifier(node) && (parent === undefined || (Node.isPropertyAccessExpression(parent) && parent.getNameNode() === node) || ((Node.isBindingElement(parent) || Node.isVariableDeclaration(parent)) && parent.getNameNode() === node))) return false;
+  let outer: Node = node;
+  for (let at = outer.getParent(); at && (Node.isParenthesizedExpression(at) || Node.isAsExpression(at) || Node.isNonNullExpression(at) || Node.isSatisfiesExpression(at)); at = at.getParent()) outer = at;
+  const call = outer.getParent();
+  if (call && Node.isCallExpression(call) && call.getExpression() === outer) return false;
+  const project = node.getProject();
+  const checker = project.getTypeChecker().compilerObject;
+  return checker.getTypeAtLocation(node.compilerNode).getCallSignatures().some(signature => writer(project, signature.declaration));
+}
+
+/**
+ * Text that, run as code, hands back the global object from a sloppy-mode function: `return` and `this`, with spaces,
+ * comments or `(` between them, and `this` not followed on its line by a name (which reads as prose: "return this value").
+ */
+const returnsThis = /\breturn\b(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n|\()*this\b(?![ \t]*[A-Za-z0-9_$])/;
+
+/**
+ * The text string expression `node` builds from its literal parts: a string or template literal, a template with its
+ * substitutions left out (`` `return ${""}this` ``), or a `+` of such parts, a part that isn't one counting as empty.
+ * Undefined for any other node, and for a part of a larger `+` or template, which is read with the whole.
+ */
+function builtText(node: Node): string | undefined {
+  const parent = node.getParent();
+  if (parent && ((Node.isBinaryExpression(parent) && parent.getOperatorToken().getKind() === ts.SyntaxKind.PlusToken) || Node.isTemplateSpan(parent) || Node.isParenthesizedExpression(parent))) {
+    if (literalText(parent) !== undefined || Node.isTemplateSpan(parent)) return undefined;
+  }
+  return literalText(node);
+}
+
+function literalText(node: Node): string | undefined {
+  if (Node.isStringLiteral(node) || Node.isNoSubstitutionTemplateLiteral(node)) return node.getLiteralText();
+  if (Node.isTemplateExpression(node)) return node.getHead().getLiteralText() + node.getTemplateSpans().map(span => (literalText(span.getExpression()) ?? "") + span.getLiteral().getLiteralText()).join("");
+  if (Node.isParenthesizedExpression(node)) return literalText(node.getExpression());
+  if (Node.isBinaryExpression(node) && node.getOperatorToken().getKind() === ts.SyntaxKind.PlusToken) {
+    const left = literalText(node.getLeft());
+    const right = literalText(node.getRight());
+    return left === undefined && right === undefined ? undefined : (left ?? "") + (right ?? "");
+  }
+  return undefined;
+}
 
 /**
  * BI-1: shipped code leaves the runtime's built-ins as they are, as ESLint's no-extend-native and no-global-assign
@@ -105,11 +158,13 @@ const builtinsUnchanged: GuardRule = {
       if (Node.isIdentifier(place)) return global(place, true) ? [hit(node, `assigns the global ${place.getText()}`)] : [];
       return builtinMember(place) ? [hit(node, `writes a member of the built-in ${root(place).getText()}`)] : [];
     });
-    if (Node.isCallExpression(node) && reflectiveWrite(node)) {
+    if (Node.isCallExpression(node) && writerCall(node)) {
       const [target] = node.getArguments();
       if (target && (builtinMember(target) || global(unwrapped(target), true))) found.push(hit(node, `writes a member of the built-in ${root(target).getText()}`));
     }
-    if ((Node.isStringLiteral(node) || Node.isNoSubstitutionTemplateLiteral(node)) && returnsThis.test(node.getLiteralText())) found.push(hit(node, "code text that returns the global object"));
+    if (writerTaken(node)) found.push(hit(node, "takes a reflective writer without calling it, so its target can't be read"));
+    const text = builtText(node);
+    if (text !== undefined && returnsThis.test(text)) found.push(hit(node, "code text that returns the global object"));
     return found;
   })),
 };
@@ -126,16 +181,37 @@ test("BI-1 finds writes to a built-in, assignments to a global, and code text re
       "[Math.round] = [Math.trunc];",
       "globalThis.fetch = async () => new Response();",
       "global.setTimeout = global.setInterval;",
+      "(Math as any)++;",
+      "++(globalThis as any);",
+      "({ Math } = { Math: {} as Math });",
       "",
     ].join("\n"),
     "src/reflective.ts": [
       "Object.defineProperty(Array.prototype, \"last\", { value: 1 });",
       "Reflect.set(globalThis, \"Math\", {});",
       "Object.assign(Math, { floor: Math.ceil });",
+      "Object[\"defineProperty\"](Array.prototype, \"last\", { value: 1 });",
+      "globalThis.Object.defineProperty(Math, \"floor\", { value: () => 0 });",
+      "globalThis.Reflect.set(Math, \"floor\", () => 0);",
+      "const { defineProperty } = Object;",
+      "defineProperty(Math, \"floor\", { value: () => 0 });",
+      "const set = Reflect.set;",
+      "set(Math, \"floor\", () => 0);",
+      "Object.defineProperty.call(null, Math, \"floor\", {});",
+      "Object[\"setPrototypeOf\"](Math, {});",
       "",
     ].join("\n"),
     "src/globals.ts": "Math = {} as Math;\nundefined = 1 as never;\n",
-    "src/text.ts": "export const code = \"return this\";\nexport const strict = `'use strict'; return this;`;\n",
+    "src/text.ts": [
+      "export const code = \"return this\";",
+      "export const strict = `'use strict'; return this;`;",
+      "export const commented = \"return this /* bypass */\";",
+      "export const called = \"(function () { return this; })()\";",
+      "export const parenthesized = \"return(this);\";",
+      "export const interpolated = `return ${\"\"}this`;",
+      "export const joined = \"return \" + \"this\";",
+      "",
+    ].join("\n"),
     "types/node.d.ts": "declare var process: { env: Record<string, string | undefined>; exitCode?: number };\ndeclare var global: typeof globalThis;\n",
     "src/near-misses.ts": [
       "process.env.PDD_KIT_HOME = \"/tmp\";",
@@ -152,13 +228,16 @@ test("BI-1 finds writes to a built-in, assignments to a global, and code text re
       "export const read = Math.floor(1.5) + Array.prototype.length;",
       "export const sentence = \"the tool may return this value\";",
       "for (const name of Object.keys(table)) table[name] = 0;",
+      "const constructor = { x(): number { return 1; } };",
+      "export const called = constructor.x() + Object.assign({}, { a: 1 }).a;",
       "",
     ].join("\n"),
-  }, 14);
+  }, 30);
+  const at = (file: string, lines: number[]) => lines.map(line => `src/${file}:${line}`);
   assert.deepEqual(hits.map(found => `${found.file}:${found.line}`).sort(), [
-    "src/globals.ts:1", "src/globals.ts:2",
-    ...[1, 2, 3, 4, 5, 6, 7].map(line => `src/members.ts:${line}`),
-    ...[1, 2, 3].map(line => `src/reflective.ts:${line}`),
-    "src/text.ts:1", "src/text.ts:2",
+    ...at("globals.ts", [1, 2]),
+    ...at("members.ts", [1, 10, 2, 3, 4, 5, 6, 7, 8, 9]),
+    ...at("reflective.ts", [1, 10, 11, 12, 2, 3, 4, 5, 6, 8, 9]),
+    ...at("text.ts", [1, 2, 3, 4, 5, 6, 7]),
   ]);
 });
