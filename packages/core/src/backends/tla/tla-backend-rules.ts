@@ -56,6 +56,8 @@ export function optionsFrom(args: string[], name: string, spec: string, i: numbe
  */
 //@ pure
 export function configFolder(path: string, root: string): string {
+  // Note: a call is the function itself, which the configuration rule's loop relies on.
+  //@ ensures \result === configFolder(path, root)
   // Note: the rule itself, which the configuration rule's contract names.
   //@ ensures path.slice(0, root.length + 1) === root + "/" && path.slice(root.length + 1, path.length).indexOf("/") >= 0 ==> \result === root + "/" + path.slice(root.length + 1, path.length).slice(0, path.slice(root.length + 1, path.length).indexOf("/"))
   //@ ensures !(path.slice(0, root.length + 1) === root + "/" && path.slice(root.length + 1, path.length).indexOf("/") >= 0) ==> \result === ""
