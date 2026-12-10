@@ -39,8 +39,11 @@ method isFolderName (text : String) returns (res : Bool)
     if text.length < 1 then
       return false
     let _t1 ← isLetterOrDigit (JSString.slice text 0 1)
-    let _t2 ← allFolderChars text
-    return _t1 && JSString.indexOf text ".." < 0 && _t2
+    let mut _branch0 : Bool := _t1 && JSString.indexOf text ".." < 0
+    if _branch0 then
+      let _t2 ← allFolderChars text
+      _branch0 := _t2
+    return _branch0
 
 method isLowerHexDigit (c : String) returns (res : Bool)
   ensures ensures_1: (res ↔ c.length = 1 ∧ (c ≥ "0" ∧ c ≤ "9" ∨ c ≥ "a" ∧ c ≤ "f") : Prop)

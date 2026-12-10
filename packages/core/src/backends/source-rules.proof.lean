@@ -13,14 +13,19 @@ prove_correct allFolderChars by
 
 prove_correct isFolderName by
   velvet_vcgen [isFolderName] with (expose_names; try finish)
-  simp only [not_lt] at if_cond
-  rw [Bool.and_eq_true, Bool.and_eq_true, ensures_1, ensures_1_1, decide_eq_true_eq]
-  simp only [Pure.isLetterOrDigit, decide_eq_true_eq]
-  constructor
-  · rintro ⟨⟨ha, hd⟩, hn⟩
-    exact ⟨if_cond, ha, hn, hd⟩
-  · rintro ⟨_, ha, hn, hd⟩
-    exact ⟨⟨ha, hd⟩, hn⟩
+  · simp only [Bool.and_eq_true, decide_eq_true_eq] at if_cond_1
+    rw [ensures_1_1]
+    constructor
+    · intro hall
+      exact ⟨by omega, by simpa [Pure.isLetterOrDigit] using ensures_1.mp if_cond_1.1, hall, if_cond_1.2⟩
+    · rintro ⟨_, _, hall, _⟩
+      exact hall
+  · simp only [Bool.and_eq_true, decide_eq_true_eq] at if_cond_1 ⊢
+    constructor
+    · intro h
+      exact absurd h if_cond_1
+    · rintro ⟨_, ha, _, hn⟩
+      exact absurd ⟨ensures_1.mpr (by simpa [Pure.isLetterOrDigit] using ha), hn⟩ if_cond_1
 
 prove_correct isLowerHexDigit by
   velvet_vcgen [isLowerHexDigit] with finish [Pure.isLowerHexDigit]

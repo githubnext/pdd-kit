@@ -9,204 +9,204 @@ set_option velvet.semantics.termination "total"
 method spotLetterAfterNine  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotLetterAfterNine 
+    return Pure.spotLetterAfterNine
 
 method spotLetterTwoChars  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotLetterTwoChars 
+    return Pure.spotLetterTwoChars
 
 method spotLetterUpperZ  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotLetterUpperZ 
+    return Pure.spotLetterUpperZ
 
 method spotLetterDigitNine  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotLetterDigitNine 
+    return Pure.spotLetterDigitNine
 
 method spotFolderCharUnderscore  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotFolderCharUnderscore 
+    return Pure.spotFolderCharUnderscore
 
 method spotFolderCharPlus  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotFolderCharPlus 
+    return Pure.spotFolderCharPlus
 
 method spotFolderCharBackslash  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotFolderCharBackslash 
+    return Pure.spotFolderCharBackslash
 
 method spotAllFolderChars  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotAllFolderChars 
+    return Pure.spotAllFolderChars
 
 method spotAllFolderCharsSlash  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotAllFolderCharsSlash 
+    return Pure.spotAllFolderCharsSlash
 
 method spotFolderNameVersion  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotFolderNameVersion 
+    return Pure.spotFolderNameVersion
 
 method spotFolderNamePlus  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotFolderNamePlus 
+    return Pure.spotFolderNamePlus
 
 method spotFolderNameUpperStart  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotFolderNameUpperStart 
+    return Pure.spotFolderNameUpperStart
 
 method spotFolderNameDigitStart  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotFolderNameDigitStart 
+    return Pure.spotFolderNameDigitStart
 
 method spotFolderNameUnderscore  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotFolderNameUnderscore 
+    return Pure.spotFolderNameUnderscore
 
 method spotFolderNameEmpty  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotFolderNameEmpty 
+    return Pure.spotFolderNameEmpty
 
 method spotFolderNameDotDot  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotFolderNameDotDot 
+    return Pure.spotFolderNameDotDot
 
 method spotFolderNameInnerDots  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotFolderNameInnerDots 
+    return Pure.spotFolderNameInnerDots
 
 method spotFolderNameHidden  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotFolderNameHidden 
+    return Pure.spotFolderNameHidden
 
 method spotFolderNamePath  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotFolderNamePath 
+    return Pure.spotFolderNamePath
 
 method spotFolderNameBackslash  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotFolderNameBackslash 
+    return Pure.spotFolderNameBackslash
 
 method spotHexDigitF  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotHexDigitF 
+    return Pure.spotHexDigitF
 
 method spotHexDigitG  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotHexDigitG 
+    return Pure.spotHexDigitG
 
 method spotHexDigitUpper  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotHexDigitUpper 
+    return Pure.spotHexDigitUpper
 
 method spotAllHexDigits  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotAllHexDigits 
+    return Pure.spotAllHexDigits
 
 method spotFullCommit  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotFullCommit 
+    return Pure.spotFullCommit
 
 method spotFullCommitShort  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotFullCommitShort 
+    return Pure.spotFullCommitShort
 
 method spotFullCommitLong  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotFullCommitLong 
+    return Pure.spotFullCommitLong
 
 method spotFullCommitUpper  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotFullCommitUpper 
+    return Pure.spotFullCommitUpper
 
 method spotFullCommitBranch  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotFullCommitBranch 
+    return Pure.spotFullCommitBranch
 
 method spotPinnedCheckout  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotPinnedCheckout 
+    return Pure.spotPinnedCheckout
 
 method spotPinnedCheckoutOtherCommit  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotPinnedCheckoutOtherCommit 
+    return Pure.spotPinnedCheckoutOtherCommit
 
 method spotPinnedCheckoutLong  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotPinnedCheckoutLong 
+    return Pure.spotPinnedCheckoutLong
 
 method spotPinnedCheckoutUnpinned  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotPinnedCheckoutUnpinned 
+    return Pure.spotPinnedCheckoutUnpinned
 
 method spotPinnedCheckoutBranch  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotPinnedCheckoutBranch 
+    return Pure.spotPinnedCheckoutBranch
 
 method spotPinnedCheckoutFork  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotPinnedCheckoutFork 
+    return Pure.spotPinnedCheckoutFork
 
 method spotPinnedCheckoutNoOrigin  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotPinnedCheckoutNoOrigin 
+    return Pure.spotPinnedCheckoutNoOrigin
 
 method spotLinkEntry  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotLinkEntry 
+    return Pure.spotLinkEntry
 
 method spotLinkEntryFile  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotLinkEntryFile 
+    return Pure.spotLinkEntryFile
 
 method spotLinkEntryTab  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotLinkEntryTab 
+    return Pure.spotLinkEntryTab
 
 method spotLinkEntrySevenDigits  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotLinkEntrySevenDigits 
+    return Pure.spotLinkEntrySevenDigits
 
 method spotLinkEntryEmpty  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotLinkEntryEmpty 
+    return Pure.spotLinkEntryEmpty
