@@ -18,9 +18,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../.." && pwd)
 limit=${SPEC_CHECK_PARALLEL:-2}
 case "$limit" in
-  ''|*[!0-9]*) echo "SPEC_CHECK_PARALLEL must be a whole number from 1 to 16, not '$limit': nothing ran" >&2; exit 2 ;;
+  1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16) ;;
+  *) echo "SPEC_CHECK_PARALLEL must be a whole number from 1 to 16, not '$limit': nothing ran" >&2; exit 2 ;;
 esac
-if [ "$limit" -lt 1 ] || [ "$limit" -gt 16 ]; then echo "SPEC_CHECK_PARALLEL must be a whole number from 1 to 16, not '$limit': nothing ran" >&2; exit 2; fi
 work=$(mktemp -d) || exit 1
 trap 'rm -rf "$work"' EXIT
 cp "$here"/*.tla "$here"/*.cfg "$work"/
