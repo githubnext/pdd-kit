@@ -690,6 +690,12 @@ export function spotTypeName(): VirSegmentRead {
   return readVirSegment("t%io");
 }
 
+// pdd_spot: t% with no name after it is one Verus never writes.
+//@ ensures \result.kind === "bad"
+export function spotTypeMarkAlone(): VirSegmentRead {
+  return readVirSegment("t%");
+}
+
 // pdd_spot: vdis%12%helper is the name helper in the value namespace, with rustc's disambiguator 12.
 //@ ensures \result.kind === "name" && \result.type === false && \result.digits === "12" && \result.name === "helper"
 export function spotDisambiguated(): VirSegmentRead {

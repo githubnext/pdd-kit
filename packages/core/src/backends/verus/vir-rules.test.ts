@@ -20,6 +20,7 @@ import {
   spotStrayCloseProblem,
   spotTopAtom,
   spotTripleColon,
+  spotTypeMarkAlone,
   spotTypeName,
   spotUnclosedForm,
   spotUnclosedString,
@@ -87,6 +88,7 @@ test("spotControlInAtom", () => assert.deepEqual([spotControlInAtom().problem, s
 test("spotEscapedQuote", () => assert.deepEqual([spotEscapedQuote().close, spotEscapedQuote().closed], [5, true]));
 test("spotNoBackslash", () => assert.deepEqual(spotNoBackslash(), { ok: true, texts: ["a b"], codes: [] }));
 test("spotTypeName", () => assert.deepEqual(spotTypeName(), { kind: "name", type: true, digits: "", name: "io", foreign: false }));
+test("spotTypeMarkAlone", () => assert.equal(spotTypeMarkAlone().kind, "bad"));
 test("spotDisambiguated", () => assert.deepEqual(spotDisambiguated(), { kind: "name", type: false, digits: "12", name: "helper", foreign: false }));
 test("spotLeadingZero", () => assert.equal(spotLeadingZero().kind, "bad"));
 test("spotBareCtor", () => assert.deepEqual([spotBareCtor().kind, spotBareCtor().name, spotBareCtor().foreign], ["unnamed", "ctor%", false]));

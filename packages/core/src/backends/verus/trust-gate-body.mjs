@@ -1319,6 +1319,11 @@ function spotNoBackslash() {
 function spotTypeName() {
     return readVirSegment("t%io");
 }
+// pdd_spot: t% with no name after it is one Verus never writes.
+//@ ensures \result.kind === "bad"
+function spotTypeMarkAlone() {
+    return readVirSegment("t%");
+}
 // pdd_spot: vdis%12%helper is the name helper in the value namespace, with rustc's disambiguator 12.
 //@ ensures \result.kind === "name" && \result.type === false && \result.digits === "12" && \result.name === "helper"
 function spotDisambiguated() {
@@ -1369,7 +1374,7 @@ function spotTripleColon() {
 function spotNoCrate() {
     return readVirPathParts("::a");
 }
-return { isVirBlank, endsAtom, isControl, isPrintable, virStop, atomEnd, firstControl, stringStop, scanVirString, hexDigit, readVirEscapes, virStep, readToken, readVirForm, isDigit, digitRunEnd, digitRun, startsWithText, segmentRead, markOf, isNumberedMark, readVirSegment, segmentsFrom, joinSegments, splitSegments, readVirPathParts, spotTopAtom, spotOnlyBlanks, spotStrayClose, spotStrayCloseProblem, spotVerticalTabProblem, spotUnclosedForm, spotUnclosedString, spotRawNewlineInString, spotVerticalTab, spotControlInAtom, spotEscapedQuote, spotNoBackslash, spotTypeName, spotDisambiguated, spotLeadingZero, spotBareCtor, spotImplWithoutNumber, spotForeignBlock, spotOwnMarkName, spotRootModule, spotPathSegments, spotTripleColon, spotNoCrate };
+return { isVirBlank, endsAtom, isControl, isPrintable, virStop, atomEnd, firstControl, stringStop, scanVirString, hexDigit, readVirEscapes, virStep, readToken, readVirForm, isDigit, digitRunEnd, digitRun, startsWithText, segmentRead, markOf, isNumberedMark, readVirSegment, segmentsFrom, joinSegments, splitSegments, readVirPathParts, spotTopAtom, spotOnlyBlanks, spotStrayClose, spotStrayCloseProblem, spotVerticalTabProblem, spotUnclosedForm, spotUnclosedString, spotRawNewlineInString, spotVerticalTab, spotControlInAtom, spotEscapedQuote, spotNoBackslash, spotTypeName, spotTypeMarkAlone, spotDisambiguated, spotLeadingZero, spotBareCtor, spotImplWithoutNumber, spotForeignBlock, spotOwnMarkName, spotRootModule, spotPathSegments, spotTripleColon, spotNoCrate };
 })();
 
 // vir.ts

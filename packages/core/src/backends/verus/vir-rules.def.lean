@@ -594,42 +594,48 @@ method spotTypeName  returns (res : VirSegmentRead)
     let _t49 ← readVirSegment "t%io"
     return _t49
 
+method spotTypeMarkAlone  returns (res : VirSegmentRead)
+  ensures ensures_1: (res.kind = "bad" : Prop)
+  do
+    let _t50 ← readVirSegment "t%"
+    return _t50
+
 method spotDisambiguated  returns (res : VirSegmentRead)
   ensures ensures_1: (res.kind = "name" : Prop)
   ensures ensures_2: (res.type = false : Prop)
   ensures ensures_3: (res.digits = "12" : Prop)
   ensures ensures_4: (res.name = "helper" : Prop)
   do
-    let _t50 ← readVirSegment "vdis%12%helper"
-    return _t50
+    let _t51 ← readVirSegment "vdis%12%helper"
+    return _t51
 
 method spotLeadingZero  returns (res : VirSegmentRead)
   ensures ensures_1: (res.kind = "bad" : Prop)
   do
-    let _t51 ← readVirSegment "tdis%01%A"
-    return _t51
+    let _t52 ← readVirSegment "tdis%01%A"
+    return _t52
 
 method spotBareCtor  returns (res : VirSegmentRead)
   ensures ensures_1: (res.kind = "unnamed" : Prop)
   ensures ensures_2: (res.name = "ctor%" : Prop)
   ensures ensures_3: (res.foreign = false : Prop)
   do
-    let _t52 ← readVirSegment "ctor%"
-    return _t52
+    let _t53 ← readVirSegment "ctor%"
+    return _t53
 
 method spotImplWithoutNumber  returns (res : VirSegmentRead)
   ensures ensures_1: (res.kind = "bad" : Prop)
   do
-    let _t53 ← readVirSegment "impl&%"
-    return _t53
+    let _t54 ← readVirSegment "impl&%"
+    return _t54
 
 method spotForeignBlock  returns (res : VirSegmentRead)
   ensures ensures_1: (res.kind = "unnamed" : Prop)
   ensures ensures_2: (res.name = "foreign_mod%3" : Prop)
   ensures ensures_3: (res.foreign = true : Prop)
   do
-    let _t54 ← readVirSegment "foreign_mod%3"
-    return _t54
+    let _t55 ← readVirSegment "foreign_mod%3"
+    return _t55
 
 method spotOwnMarkName  returns (res : VirSegmentRead)
   ensures ensures_1: (res.kind = "name" : Prop)
@@ -637,16 +643,16 @@ method spotOwnMarkName  returns (res : VirSegmentRead)
   ensures ensures_3: (res.digits = "" : Prop)
   ensures ensures_4: (res.name = "clone_clause_autoderived%" : Prop)
   do
-    let _t55 ← readVirSegment "clone_clause_autoderived%"
-    return _t55
+    let _t56 ← readVirSegment "clone_clause_autoderived%"
+    return _t56
 
 method spotRootModule  returns (res : VirPathParts)
   ensures ensures_1: (res.crate = true : Prop)
   ensures ensures_2: (res.krate = "increment" : Prop)
   ensures ensures_3: ((res.segments).size = 0 : Prop)
   do
-    let _t56 ← readVirPathParts "increment::"
-    return _t56
+    let _t57 ← readVirPathParts "increment::"
+    return _t57
 
 method spotPathSegments  returns (res : VirPathParts)
   ensures ensures_1: (res.crate = true : Prop)
@@ -655,8 +661,8 @@ method spotPathSegments  returns (res : VirPathParts)
   ensures ensures_4: (res.segments[0]! = "t%io" : Prop)
   ensures ensures_5: (res.segments[1]! = "read_input" : Prop)
   do
-    let _t57 ← readVirPathParts "app::t%io::read_input"
-    return _t57
+    let _t58 ← readVirPathParts "app::t%io::read_input"
+    return _t58
 
 method spotTripleColon  returns (res : VirPathParts)
   ensures ensures_1: (res.crate = true : Prop)
@@ -664,11 +670,11 @@ method spotTripleColon  returns (res : VirPathParts)
   ensures ensures_3: ((res.segments).size = 1 : Prop)
   ensures ensures_4: (res.segments[0]! = ":b" : Prop)
   do
-    let _t58 ← readVirPathParts "a:::b"
-    return _t58
+    let _t59 ← readVirPathParts "a:::b"
+    return _t59
 
 method spotNoCrate  returns (res : VirPathParts)
   ensures ensures_1: (res.crate = false : Prop)
   do
-    let _t59 ← readVirPathParts "::a"
-    return _t59
+    let _t60 ← readVirPathParts "::a"
+    return _t60

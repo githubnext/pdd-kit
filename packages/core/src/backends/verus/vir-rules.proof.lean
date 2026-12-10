@@ -1057,6 +1057,13 @@ prove_correct spotTypeName by
   · exact h3
   · rw [h4]; decide
 
+prove_correct spotTypeMarkAlone by
+  velvet_vcgen [spotTypeMarkAlone]
+  all_goals expose_names
+  all_goals try exact termination_semantics
+  have hm : Pure.markOf "t%" = "t%" := by decide +kernel
+  exact (ensures_8 hm).2 (by decide)
+
 prove_correct spotDisambiguated by
   velvet_vcgen [spotDisambiguated]
   all_goals expose_names
