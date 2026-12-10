@@ -459,6 +459,33 @@ test("a new agent's plugin entry alone gives the launcher and the session hook i
   assert.equal(readFileSync(envFile, "utf8"), `export FAKE_AGENT_RAN_IN='${project}'\n`);
 });
 
+test("the session hook writes to the env file the proved rule picks: the first of two set variables, and none when no variable is set", { skip: posix ? false : "the hook writes sh exports on macOS and Linux" }, () => {
+  const scripts = join(scratch("plugin root"), "scripts");
+  mkdirSync(scripts);
+  for (const script of ["pdd-kit.mjs", "session-env.mjs"]) copyFileSync(join(repoRoot, launcherDir, script), join(scripts, script));
+  // A second agent whose env-file variable comes after CLAUDE_ENV_FILE in the table.
+  const fake = { root: "apps/fake-agent/.plugin-root", sessionHook: true, envFileVariable: "FAKE_AGENT_ENV_FILE" };
+  writeFileSync(join(scripts, agentVariablesScript), agentVariablesModule([...plugins, fake]));
+  const names = ["CLAUDE_ENV_FILE", "FAKE_AGENT_ENV_FILE"];
+  const home = scratch("install");
+  mkdirSync(join(home, "bin"));
+  writeFileSync(join(home, "bin", "pdd-kit"), `#!/bin/sh\n[ "$*" = "tool env --shell sh" ] || exit 9\necho "export FROM_PDD_KIT=1"\n`);
+  chmodSync(join(home, "bin", "pdd-kit"), 0o755);
+  let combinations: (string | undefined)[][] = [[]];
+  for (const name of names) combinations = combinations.flatMap(prefix => [undefined, "", name].map(value => [...prefix, value]));
+  for (const values of combinations) {
+    const files = scratch("env files");
+    const paths = values.map(value => (value ? join(files, `${value}.sh`) : value));
+    const env: Record<string, string> = { PATH: join(home, "bin") };
+    names.forEach((name, index) => { if (paths[index] !== undefined) env[name] = paths[index]; });
+    const result = spawnSync(process.execPath, [join(scripts, "session-env.mjs")], { cwd: scratch("project"), encoding: "utf8", env, timeout: 30_000 });
+    assert.equal(result.status, 0, result.stderr);
+    const chosen = firstSet(paths.map(path => path ?? ""), "");
+    assert.deepEqual(readdirSync(files), chosen ? [basename(chosen)] : [], JSON.stringify(values));
+    if (chosen) assert.equal(readFileSync(chosen, "utf8"), "export FROM_PDD_KIT=1\n");
+  }
+});
+
 const claudeAvailable = spawnSync("claude", ["--version"], { encoding: "utf8" }).status === 0;
 
 test("Claude Code accepts the plugin and its marketplace", { skip: claudeAvailable ? false : "claude isn't installed" }, () => {

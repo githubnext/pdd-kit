@@ -1,16 +1,20 @@
 /**
  * The agent variable rules: which variables the plugins' launchers read, and which value they take. The generator
- * (`scripts/sync-skill-copies.ts`) lists each plugin's variable once, in the plugins' order, and writes the list into
- * every plugin's `agent-variables.mjs`. A launcher takes the first of those variables that the agent set to a
- * non-empty value: `pdd-kit.mjs` its project folder, else the folder it runs in, and `session-env.mjs` its hook file.
- * Proved with LemmaScript. The launchers are plain JavaScript copies that run without this package, so they keep
- * the rule inline, and `tests/plugins.test.ts` checks them against it.
+ * (`scripts/sync-skill-copies.ts`) lists each plugin's variable once, in the plugins' order, through `distinctNames`,
+ * and writes the list into every plugin's `agent-variables.mjs`. `firstSet` is the reference rule for the value: the
+ * first of those variables set to a non-empty value, else a fallback. Both are proved with LemmaScript.
+ *
+ * The launchers (`pdd-kit.mjs` for its project folder, falling back to the folder it runs in, and `session-env.mjs`
+ * for its hook file) are plain JavaScript copies that run without this package, so they keep the rule inline and the
+ * proof doesn't cover them. `tests/plugins.test.ts` runs them under combinations of their variables and checks they
+ * agree with `firstSet` at run time.
  */
 
 /** `names`' first `n` entries, each name kept at its first place only. */
 //@ pure
 export function firstPlaces(names: string[], n: number): string[] {
   //@ type n nat
+  //@ requires n <= names.length
   //@ decreases n
   if (n === 0) return [];
   const before = firstPlaces(names, n - 1);
@@ -40,10 +44,10 @@ export function distinctNames(names: string[]): string[] {
   return out;
 }
 
-/** The first of `values` that isn't empty, or `fallback` when every one is: the value a launcher takes. */
+/** The first of `values` that isn't empty, or `fallback` when every one is: the reference rule the launchers follow. */
 export function firstSet(values: string[], fallback: string): string {
   //@ type k nat
-  // A launcher takes the first agent variable set to a non-empty value, in the list's order, and its fallback when none is
+  // The reference rule takes the first agent variable set to a non-empty value, in the list's order, and the fallback when none is
   //@ ensures forall(k: nat, k < values.length && values[k] !== "" && forall(j: nat, j < k ==> values[j] === "") ==> \result === values[k])
   //@ ensures forall(j: nat, j < values.length ==> values[j] === "") ==> \result === fallback
   let k = 0;
