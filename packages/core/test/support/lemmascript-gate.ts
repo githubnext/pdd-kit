@@ -4,6 +4,7 @@
  * a table, and the records the audit prints. The pinned Lake is the one under the ELAN_HOME the tests set with
  * fakeElanHome.
  */
+import { realpathSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
 
@@ -49,9 +50,9 @@ export type FakeRefute = { blocks?: Record<string, "refuted" | "proves" | "unrea
 /** What the fake lsc gen and lake lean were given, by path, as it was when they read it. */
 export const fakeRead = new Map<string, string>();
 
-/** The fake `lake lean <file> -- … --json`: a lake log line, then Lean's messages about `file`, as Lean prints them. */
+/** The fake `lake lean <file> -- … --json`: a lake log line, then Lean's messages about `file`, as Lean prints them, naming it by its real path as lake does. */
 export async function fakeLakeLean(file: string, refute: FakeRefute): Promise<{ code: number | null; stdout: string; stderr: string }> {
-  const message = (line: number, column: number, data: string, about = file, severity = "error") => JSON.stringify({ caption: "", data, endPos: { column: column + 4, line }, fileName: about, isSilent: false, keepFullRange: false, kind: "[anonymous]", pos: { column, line }, severity });
+  const message = (line: number, column: number, data: string, about = realpathSync(file), severity = "error") => JSON.stringify({ caption: "", data, endPos: { column: column + 4, line }, fileName: about, isSilent: false, keepFullRange: false, kind: "[anonymous]", pos: { column, line }, severity });
   const other = join(dirname(file), "clamp.test.spec.lean");
   const log = "⚠ [1038/1041] Replayed LemmaScript.HashSet";
   fakeRead.set(file, await readFile(file, "utf8"));
@@ -152,11 +153,15 @@ export async function fakeCommands(kind: string, file: string, required: string,
   return { code: 0, stdout: out.join("\n"), stderr: "" };
 }
 
-/** A fake lsc, lake and git for the LemmaScript gate: each answers from `answers`, keyed by the command and the file's base name. */
-export function fakeRun(answers: { extract: Record<string, object>; audit: Record<string, string[]>; files?: string[]; refute?: FakeRefute }): Run {
+/**
+ * A fake lsc, lake and git for the LemmaScript gate: each answers from `answers`, keyed by the command and the file's base
+ * name. `lake build` answers `build`, a clean build by default.
+ */
+export function fakeRun(answers: { extract: Record<string, object>; audit: Record<string, string[]>; files?: string[]; refute?: FakeRefute; build?: { code: number | null; stdout: string; stderr: string } }): Run {
   return async (run, cwd) => {
     const argv = asLsc(run);
     const [tool, command] = argv;
+    if (tool === pinnedLake() && command === "build") return answers.build ?? { code: 0, stdout: "Build completed successfully.", stderr: "" };
     if (tool === "lsc" && command === "gen") {
       const refute = answers.refute ?? {};
       if (refute.gen !== undefined) return { ...refute.gen, stdout: "" };
