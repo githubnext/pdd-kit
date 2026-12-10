@@ -82,6 +82,13 @@ test("each module keeps its own names in the joined gate: a global another modul
     assert.equal(await run(`${join("const label = \"words\";\nexport const first = label;\n", "import { first } from \"../../words.js\";\nconst label = \"account\";\nexport const result = `${first}/${label}`;\n")}\nexport const result = verusGateModule.result;`), "words/account", "a name two modules declare");
 });
 
+test("the generator refuses a name one scope of the joined gate declares twice, where a function body would keep the last one without a word", () => {
+    const words = ["../../words.js", "export const quote = (text) => text;\n"] as const;
+    const account = (text: string) => joinEmitted(new Map([words, ["account.js", text]]), ["../../words", "account"]);
+    assert.throws(() => account("export function line() { return 1; }\nfunction line() { return 2; }\n"), /module_backends_verus_account's scope declares line twice/);
+    assert.throws(() => account('import { quote } from "../../words.js";\nfunction quote() { return "mine"; }\nexport const line = quote("x");\n'), /module_backends_verus_account's scope declares quote twice/);
+});
+
 test("the generator refuses what it can't carry exactly: an import other than by name, a module listed after its importer, a name it doesn't export, a re-export, an export list, a default and a name of the gate's own", () => {
     const words = ["../../words.js", "export const quote = (text) => text;\n"] as const;
     const account = (text: string, modules = ["../../words", "account"]) => joinEmitted(new Map([words, ["account.js", text]]), modules);
