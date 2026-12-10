@@ -1,8 +1,11 @@
 /** One place a diagnostic's span covers: its file as cargo names it, from its first to its last character, lines and columns counted from 1. */
 export type DiagnosticSpan = { file: string; lineStart: number; columnStart: number; lineEnd: number; columnEnd: number; primary: boolean };
 
-/** A diagnostic cargo gave for one of the run's targets: the target, its level (`error`, `warning`, …), its message and its spans. */
-export type CargoDiagnostic = { target: { name: string; kind: string[] }; level: string; message: string; spans: DiagnosticSpan[] };
+/**
+ * A diagnostic cargo gave for one of the run's targets: the package (its id, as cargo metadata names it) and the target
+ * it is of, its level (`error`, `warning`, …), its message and its spans.
+ */
+export type CargoDiagnostic = { packageId: string; target: { name: string; kind: string[] }; level: string; message: string; spans: DiagnosticSpan[] };
 
 /** What Verus's `--output-json` says of one crate it verified: the functions it lists, by their full names, and its results. */
 export type VerusDocument = { functions: string[]; verified: number; errors: number; virError: boolean };
@@ -21,6 +24,7 @@ const isPlace = (value: unknown): value is number => typeof value === "number" &
 function diagnosticOf(record: Record<string, unknown>): CargoDiagnostic | undefined {
   const target = record.target;
   const message = record.message;
+  if (typeof record.package_id !== "string") return undefined;
   if (!isObject(target) || typeof target.name !== "string" || !Array.isArray(target.kind) || !target.kind.every(kind => typeof kind === "string")) return undefined;
   if (!isObject(message) || typeof message.level !== "string" || typeof message.message !== "string" || !Array.isArray(message.spans)) return undefined;
   const spans: DiagnosticSpan[] = [];
@@ -29,7 +33,7 @@ function diagnosticOf(record: Record<string, unknown>): CargoDiagnostic | undefi
     if (!isPlace(span.line_start) || !isPlace(span.column_start) || !isPlace(span.line_end) || !isPlace(span.column_end)) return undefined;
     spans.push({ file: span.file_name, lineStart: span.line_start, columnStart: span.column_start, lineEnd: span.line_end, columnEnd: span.column_end, primary: span.is_primary });
   }
-  return { target: { name: target.name, kind: target.kind as string[] }, level: message.level, message: message.message, spans };
+  return { packageId: record.package_id, target: { name: target.name, kind: target.kind as string[] }, level: message.level, message: message.message, spans };
 }
 
 /** A Verus `--output-json` document, or undefined when it doesn't hold what one holds. */
@@ -43,8 +47,8 @@ function documentOf(value: unknown): VerusDocument | undefined {
 /**
  * The standard output of `cargo verus verify --message-format=json -- --output-json`, read whole. It holds these lines,
  * as the pinned cargo and Verus write them:
- * - One JSON line per cargo record (`{"reason": …}`). A `compiler-message` gives a diagnostic with its target, level and
- *   spans. A compiler-artifact, build-script-executed or build-finished record says nothing a refutation reads.
+ * - One JSON line per cargo record (`{"reason": …}`). A `compiler-message` gives a diagnostic with its package, target,
+ *   level and spans. A compiler-artifact, build-script-executed or build-finished record says nothing a refutation reads.
  * - Verus's JSON document for each crate it was given `--output-json` for, over many lines from a line `{` to a line `}`.
  * - Verus's plain `verification results:: N verified, M errors` line for a crate it wasn't given that flag for, such as
  *   vstd, and blank lines.

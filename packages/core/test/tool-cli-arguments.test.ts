@@ -14,7 +14,7 @@ import type { BackendTool } from "../src/backends/types.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
 import { writeStandIn } from "./support/stand-in.ts";
-import { verusRunOutput } from "./support/verus-run.ts";
+import { packageId, verusLog, verusRunOutput } from "./support/verus-run.ts";
 
 async function folder(t: TestContext): Promise<string> {
   const path = await mkdtemp(join(tmpdir(), "pdd-kit-tool-args-"));
@@ -434,9 +434,12 @@ test("mutate's own Verus check kills a spec mutant that lets a refuted test veri
   await mkdir(bin);
   await writeFile(join(dir, "rejected.out"), verusRunOutput({ crate: "counter", errors: [{ file: "src/lib.rs", line: 15, column: 26, endColumn: 45 }] }));
   await writeFile(join(dir, "verified.out"), verusRunOutput({ crate: "counter", functions: ["counter::inc", "counter::inc_one_is_three"] }));
+  await writeFile(join(dir, "crate.vir"), verusLog([{ path: "counter::inc", file: "src/lib.rs", line: 3 }, { path: "counter::inc_one_is_three", file: "src/lib.rs", line: 15 }]));
   await writeFile(join(bin, "cargo"), [
     "#!/bin/sh",
-    `if [ "$1" = metadata ]; then printf '{"packages":[{"name":"counter","manifest_path":"%s/Cargo.toml","targets":[{"kind":["lib"],"name":"counter"}]}],"workspace_root":"%s"}\\n' "$PWD" "$PWD"; exit 0; fi`,
+    `if [ "$1" = metadata ]; then printf '{"packages":[{"id":"${packageId("counter")}","name":"counter","manifest_path":"%s/Cargo.toml","targets":[{"kind":["lib"],"name":"counter"}]}],"workspace_root":"%s"}\\n' "$PWD" "$PWD"; exit 0; fi`,
+    // Verus writes its VIR log in --log-dir.
+    `logs=""; last=""; for a; do [ "$last" = --log-dir ] && logs="$a"; last="$a"; done; [ -z "$logs" ] || cp ${JSON.stringify(join(dir, "crate.vir"))} "$logs/crate.vir"`,
     `case " $* " in *pdd_refute=*) if grep -qF "r == x + 1," src/lib.rs; then cat ${JSON.stringify(join(dir, "rejected.out"))}; exit 1; else cat ${JSON.stringify(join(dir, "verified.out"))}; exit 0; fi;; esac`,
     'echo "verification results:: 1 verified, 0 errors"',
     "",

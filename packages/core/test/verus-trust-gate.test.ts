@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
 import { emittedVerusGateBody, joinEmitted } from "../scripts/verus-trust-gate.ts";
-import { verusRunOutput } from "./support/verus-run.ts";
+import { verusLog, verusRunOutput } from "./support/verus-run.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import { verusProve } from "../src/backends/verus/index.ts";
 import { verusRelease } from "../src/backends/verus/release.ts";
@@ -111,13 +111,22 @@ async function fakeProject(t: TestContext, packages: readonly FakePackage[], ver
         "const args = process.argv.slice(2);",
         `appendFileSync(${JSON.stringify(calls)}, \`cargo \${args.join(' ')}\\n\${process.env.PDD_KIT_CALLER_ONLY ? 'leak cargo\\n' : ''}\`);`,
         `const packages = JSON.parse(readFileSync(${JSON.stringify(join(root, "packages.json"))}, 'utf8'));`,
-        "if (args[0] === 'metadata') console.log(JSON.stringify({ packages: packages.map(p => ({ name: p.name, ...'metadata' in p ? { metadata: p.metadata } : {}, targets: p.targets.map(t => ({ kind: [t.kind], name: t.name, ...t.src ? { src_path: require('node:path').join(process.cwd(), t.src) } : {} })) })) }));",
+        "if (args[0] === 'metadata') console.log(JSON.stringify({ packages: packages.map(p => ({ id: 'path+file:///x#' + p.name + '@0.1.0', name: p.name, ...'metadata' in p ? { metadata: p.metadata } : {}, targets: p.targets.map(t => ({ kind: [t.kind], name: t.name, ...t.src ? { src_path: require('node:path').join(process.cwd(), t.src) } : {} })) })) }));",
         "else if (args[0] === 'clean') {}",
         "else if (args[0] === 'config') console.log(args.includes('json') ? '{}' : '');",
         "else if (args.includes('-Zunpretty=expanded')) {",
         "  const extra = require('node:path').join(process.cwd(), 'verifier-extra.rs');",
         "  const pass = '#![feature(prelude_import)]\\n' + readFileSync(require('node:path').join(process.cwd(), 'src', 'lib.rs'), 'utf8') + (args[0] === 'verus' && args.includes('--bin') && require('node:fs').existsSync(extra) ? readFileSync(extra, 'utf8') : '');",
         "  console.log(pass.repeat(args[0] === 'verus' ? 2 : 1));",
+        "}",
+        // A refuted test's run answers as refutes.json beside the crate says for its name, when it says: what it prints, the
+        // VIR log it writes, and its exit status, or a signal.
+        "else if (args[0] === 'verus' && args.includes('--cfg') && require('node:fs').existsSync(require('node:path').join(process.cwd(), 'refutes.json'))) {",
+        "  const answer = JSON.parse(readFileSync(require('node:path').join(process.cwd(), 'refutes.json'), 'utf8'))[/pdd_refute=\"(.*)\"/.exec(args[args.indexOf('--cfg') + 1])[1]];",
+        "  if (answer.vir !== undefined && args.includes('--log-dir')) require('node:fs').writeFileSync(require('node:path').join(args[args.indexOf('--log-dir') + 1], 'crate.vir'), answer.vir);",
+        "  process.stdout.write(answer.out);",
+        "  if (answer.signal) process.kill(process.pid, 'SIGKILL');",
+        "  process.exit(answer.exit);",
         "}",
         "else if (args[0] === 'verus' && args.includes('--log-dir')) {",
         "  const name = args[args.indexOf('-p') + 1];",
@@ -127,13 +136,6 @@ async function fakeProject(t: TestContext, packages: readonly FakePackage[], ver
         "  if (!target?.log) { console.error('verification results:: 2357 verified, 0 errors'); console.error(`error: could not compile \\`${name}\\``); process.exit(101); }",
         "  copyFileSync(target.log, require('node:path').join(args[args.indexOf('--log-dir') + 1], 'crate.vir'));",
         "  console.error('verification results:: 1 verified, 0 errors');",
-        // A refuted test's run answers as refutes.json beside the crate says for its name, when it says: what it prints, and
-        // its exit status, or a signal.
-        "} else if (args[0] === 'verus' && args.includes('--cfg') && require('node:fs').existsSync(require('node:path').join(process.cwd(), 'refutes.json'))) {",
-        "  const answer = JSON.parse(readFileSync(require('node:path').join(process.cwd(), 'refutes.json'), 'utf8'))[/pdd_refute=\"(.*)\"/.exec(args[args.indexOf('--cfg') + 1])[1]];",
-        "  process.stdout.write(answer.out);",
-        "  if (answer.signal) process.kill(process.pid, 'SIGKILL');",
-        "  process.exit(answer.exit);",
         "} else if (args[0] === 'verus') console.error('verification results:: 1 verified, 0 errors');",
     ].join("\n"));
     writeStandIn(join(bin, "cargo"), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(join(bin, "cargo.cjs"))} "$@"\n`);
@@ -799,7 +801,7 @@ test("a refuted test whose name isn't a Rust identifier fails the account, and V
     assert.equal(run.code, 1, run.out);
     assert.match(run.out, /REFUTE NAME "two words": a refuted test's name in #\[cfg\(pdd_refute = "<name>"\)\] must be a Rust identifier/);
     assert.match(run.out, /REFUTE NAME "": /);
-    assert.deepEqual((await calls()).filter(line => line.includes("pdd_refute")).map(line => line.replace(/^.* -- /, "")), ["--cfg pdd_refute=\"raw_name\" --output-json"], "only the identifier is enabled");
+    assert.deepEqual((await calls()).filter(line => line.includes("pdd_refute")).map(line => line.replace(/^.* -- /, "").replace(/ --log-dir \S+$/, "")), ["--cfg pdd_refute=\"raw_name\" --output-json --log vir"], "only the identifier is enabled");
 });
 
 // Verus rejects a refuted test only by failing with an error, in its own target's results, that points inside the test:
@@ -813,13 +815,19 @@ test("a refuted test is refuted only by a failing run whose own target's error p
         "#[cfg(pdd_refute = \"interrupted\")]", "#[test]", "fn d() { assert(false); }",
         "#[cfg(pdd_refute = \"elsewhere\")]", "#[test]", "fn f() { assert(false); }",
         "#[cfg(pdd_refute = \"other_file\")]", "#[test]", "fn g() { assert(false); }",
-        "fn e() { let pdd_refute = true; let _ = pdd_refute; }", "",
+        "fn e() { let pdd_refute = true; let _ = pdd_refute; }",
+        "#[cfg(pdd_refute = \"verified\")]", "#[test]", "fn h() { assert(false); }",
+        "#[cfg(pdd_refute = \"named_elsewhere\")]", "#[test]", "fn k() { assert(false); }", "",
     ].join("\n"));
     // Verus's error, at a line of a file, the span the assertion's, as the pinned Verus prints it with --output-json.
     const errorAt = (line: number, file = "src/lib.rs") => verusRunOutput({ crate: "increment", errors: [{ file, line, column: 10, endColumn: 23 }] });
     await writeFile(join(crate, "refutes.json"), JSON.stringify({
         rejected: { out: errorAt(3), exit: 1 }, passes_with_errors: { out: errorAt(6), exit: 0 }, interrupted: { out: errorAt(9), exit: 0, signal: true },
         elsewhere: { out: errorAt(16), exit: 1 }, other_file: { out: errorAt(15, "other/src/lib.rs"), exit: 1 },
+        // A clean run whose VIR log declares the test's function verifies it; one that declares only a function of its
+        // name elsewhere says nothing of it.
+        verified: { out: verusRunOutput({ crate: "increment", functions: ["increment::h"] }), exit: 0, vir: verusLog([{ path: "increment::h", file: "src/lib.rs", line: 19 }]) },
+        named_elsewhere: { out: verusRunOutput({ crate: "increment", functions: ["increment::m::k"] }), exit: 0, vir: verusLog([{ path: "increment::t%m::k", file: "src/lib.rs", line: 16 }]) },
     }));
     const run = await tool(env, "trust", ["--crate", crate]);
     assert.equal(run.code, 1, run.out);
@@ -828,6 +836,8 @@ test("a refuted test is refuted only by a failing run whose own target's error p
     assert.match(run.out, /^NOT REFUTED interrupted: [^\n]*the run was stopped by a signal/m);
     assert.match(run.out, /^NOT REFUTED elsewhere: [^\n]*none of them inside the refuted test/m);
     assert.match(run.out, /^NOT REFUTED other_file: [^\n]*none of them inside the refuted test/m);
+    assert.match(run.out, /^NOT REFUTED verified: [^\n]*\(--lib --profile test: Verus verifies it\)/m);
+    assert.match(run.out, /^NOT REFUTED named_elsewhere: [^\n]*Verus's VIR log for increment declares no function of the test/m);
     assert.doesNotMatch(run.out, /REFUTE NAME|REFUTE FORM/, "the variable names no refuted test");
     // A spelling the account doesn't read, here a cfg_attr, is refused rather than left out.
     await writeFile(join(crate, "src", "forms.rs"), "#[cfg_attr(pdd_refute = \"attributed\", allow(dead_code))]\nfn b() {}\n");

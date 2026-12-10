@@ -1,15 +1,19 @@
+/** The id cargo gives the package `name` at /x, in its metadata and in each record of its builds. */
+export const packageId = (name: string) => `path+file:///x#${name}@0.1.0`;
+
 /**
  * What `cargo verus verify --message-format=json -- --output-json` writes on standard output for one test target, as the
- * pinned cargo and Verus write it: vstd's plain result line, a compiler-message for each error given (at `file`, a line
- * and its columns, the primary span), Verus's JSON document for the target's crate, and cargo's build-finished record.
+ * pinned cargo and Verus write it: vstd's plain result line, a compiler-message of the package (`package`, else the
+ * crate's name) for each error given (at `file`, a line and its columns, the primary span), Verus's JSON document for the
+ * target's crate, and cargo's build-finished record.
  */
-export function verusRunOutput(options: { crate: string; target?: { name: string; kind: string[] }; errors?: readonly { file: string; line: number; column?: number; endColumn?: number; message?: string }[]; verified?: number; vir?: boolean; functions?: readonly string[] }): string {
+export function verusRunOutput(options: { crate: string; package?: string; target?: { name: string; kind: string[] }; errors?: readonly { file: string; line: number; column?: number; endColumn?: number; message?: string }[]; verified?: number; vir?: boolean; functions?: readonly string[] }): string {
   const target = options.target ?? { name: options.crate, kind: ["lib"] };
   const errors = options.errors ?? [];
   const lines = ["verification results:: 2357 verified, 0 errors"];
   for (const error of errors) {
     lines.push(JSON.stringify({
-      reason: "compiler-message", package_id: `path+file:///x#${options.crate}@0.1.0`, manifest_path: "/x/Cargo.toml", target: { kind: target.kind, crate_types: target.kind, name: target.name, src_path: "/x/src/lib.rs", edition: "2021", doc: true, doctest: true, test: true },
+      reason: "compiler-message", package_id: packageId(options.package ?? options.crate), manifest_path: "/x/Cargo.toml", target: { kind: target.kind, crate_types: target.kind, name: target.name, src_path: "/x/src/lib.rs", edition: "2021", doc: true, doctest: true, test: true },
       message: {
         rendered: `error: ${error.message ?? "precondition not satisfied"}\n`, $message_type: "diagnostic", children: [], code: null, level: "error", message: error.message ?? "precondition not satisfied",
         spans: [
@@ -27,4 +31,16 @@ export function verusRunOutput(options: { crate: string; target?: { name: string
   }, null, 2));
   lines.push(JSON.stringify({ reason: "build-finished", success: errors.length === 0 }));
   return `${lines.join("\n")}\n`;
+}
+
+/**
+ * A VIR log (`--log vir`'s crate.vir) as the pinned Verus writes one, declaring each function given: its path as the log
+ * prints it (`counter::t%spots::refute`) and where it is declared.
+ */
+export function verusLog(functions: readonly { path: string; file: string; line: number; column?: number }[]): string {
+  // A function's module, as the log prints it: a crate's root module is `counter::`.
+  const moduleOf = (path: string) => path.slice(0, path.lastIndexOf("::")).includes("::") ? path.slice(0, path.lastIndexOf("::")) : `${path.slice(0, path.lastIndexOf("::"))}::`;
+  const forms = functions.map(({ path, file, line, column = 1 }) =>
+    `(@ "${file}:${line}:${column}: ${line}:${column + 20} (#0)" (Function :name (Fun :path ${path}) :owning_module ${moduleOf(path)} :mode Exec :item_kind (ItemKind Function) :attrs (FunctionAttrs) :proxy None :require () :ensure ()))\n`);
+  return `${forms.join("")}(arch_word_bits (ArchWordBits Either32Or64))\n`;
 }

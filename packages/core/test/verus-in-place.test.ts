@@ -1594,7 +1594,7 @@ test("real Verus: a proof-oriented test is a #[test] in the crate's own tests th
 
     await writeFile(join(dir, "src", "lib.rs"), (await readFile(join(dir, "src", "lib.rs"), "utf8")).replace("runtime_assert(r == 5)", "runtime_assert(r == 4)"));
     const accepted = await trustAccount(dir, undefined, spawnCommand, verusRelease);
-    assert.match(accepted.lines.join("\n"), /^NOT REFUTED inc_three_is_five: with --cfg pdd_refute="inc_three_is_five" Verus rejects it in no test target \(--lib --profile test: 0 error\(s\)\)/m);
+    assert.match(accepted.lines.join("\n"), /^NOT REFUTED inc_three_is_five: with --cfg pdd_refute="inc_three_is_five" Verus rejects it inside the test in no test target \(--lib --profile test: Verus verifies it\)/m);
 });
 
 /** A crate of everyday `verus!` code: spec and proof functions, public and private, an impl of specs and one that mixes them with code that runs, a trait with spec methods and its impl, a spec const, a nested module, and derives. */

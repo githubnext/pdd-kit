@@ -23,12 +23,13 @@ import { verusSupports } from "../src/backends/verus/support.ts";
 import { fakeVerus } from "./support/fake-verus.ts";
 import { shArgv } from "./support/stand-in.ts";
 import { describeResults, jsonObjects } from "../src/backends/verus/tools.ts";
-import { accountRunner, accountTarget, accountTargetProblem, buildConfigProblems, buildEnvironment, configEntries, cutShort, logDrift, missingVerus, spawnCommand, trustAccount, verusBundleName, type RunCommand } from "../src/backends/verus/account.ts";
+import { accountRunner, accountTarget, accountTargetProblem, buildConfigProblems, buildEnvironment, configEntries, cutShort, judgeRefute, logDrift, missingVerus, spawnCommand, trustAccount, verusBundleName, type RunCommand } from "../src/backends/verus/account.ts";
+import { readVerusRun } from "../src/readers/verus-run.ts";
 import { compareTrust, describeTrustItems, trustItems, trustMatches, type TrustItem } from "../src/backends/verus/trust.ts";
 import { asciiStandIns, fromStandIns, toStandIns } from "../src/backends/verus/ascii.ts";
 import { friendlyName, parseVir, printNode, readImplNames, readVirLog, readVirPath, VirLogError, type VirPathText } from "../src/backends/verus/vir.ts";
 import { ownTargetDir } from "./support/cargo-target.ts";
-import { verusRunOutput } from "./support/verus-run.ts";
+import { packageId, verusLog, verusRunOutput } from "./support/verus-run.ts";
 import { shellQuote } from "../src/workflows/lib/processes.ts";
 import { offlineWithNoTools } from "./support/offline-tools.ts";
 import { skillsRoot } from "./support/repo.ts";
@@ -105,6 +106,15 @@ test("Verus's check exits 125 when cargo or rustc refuses the crate and no verif
     }
 });
 
+// The runner keeps only so much of a run's output; what it cut short may have held anything, so it is no evidence.
+test("a refuted test's run whose output the runner cut short judges nothing, whatever the part kept holds", () => {
+    const at = { packageId: packageId("counter"), target: { name: "counter", kind: ["lib"] }, crate: "counter", workspace: "/x" };
+    const items = [{ name: "rejects", fn: "earlier", start: { line: 1, column: 1 }, end: { line: 5, column: 1 }, file: "/x/src/lib.rs" }];
+    const read = readVerusRun(verusRunOutput({ crate: "counter", errors: [{ file: "src/lib.rs", line: 3 }] }));
+    assert.equal(judgeRefute({ read, truncated: false, exitCode: 1, functions: undefined }, at, items).verdict, "rejected");
+    assert.deepEqual(judgeRefute({ read, truncated: true, exitCode: 1, functions: undefined }, at, items), { verdict: "unattributed", why: "its output was more than the runner keeps, so it can't be read whole" });
+});
+
 // A refuted test is compiled out (#[cfg(pdd_refute = "<name>")]), so the plain check never proves it: a contract weakened
 // until the answer it rules out follows would pass. The check's step runs each one alone, as prove's account does.
 test("Verus's check step runs each refuted test alone in each test target, and counts it refuted only when Verus's error is inside it", { skip: process.platform === "win32" ? "the stand-in cargo is an sh script" : false }, async () => {
@@ -121,32 +131,37 @@ test("Verus's check step runs each refuted test alone in each test target, and c
             "const S: &str = \"pdd_refute = \\\"in_a_string\\\"\";", "",
         ].join("\n");
         await writeFile(join(dir, "src", "lib.rs"), lib);
-        // A cargo that logs its arguments, says the crate's metadata, and answers each refuted test's run with the case's files.
+        // A cargo that logs its arguments, says the crate's metadata, and answers each refuted test's run with the case's
+        // files: what it prints, its exit status, and the VIR log Verus writes in --log-dir, when the case has one.
         await writeFile(join(dir, "bin", "cargo"), [
             "#!/bin/sh",
             'printf \'%s\\n\' "$*" >> "$CASE/calls"',
-            `if [ "$1" = metadata ]; then printf '%s\\n' ${shellQuote(JSON.stringify({ packages: [{ name: "counter", manifest_path: join(dir, "Cargo.toml"), targets: [{ kind: ["lib"], name: "counter" }, { kind: ["test"], name: "spots" }] }], workspace_root: dir }))}; exit 0; fi`,
-            'n=""; t=lib; for a; do case "$a" in pdd_refute=*) n="${a#pdd_refute=\\"}"; n="${n%\\"}";; --test) t=test;; esac; done',
+            `if [ "$1" = metadata ]; then printf '%s\\n' ${shellQuote(JSON.stringify({ packages: [{ id: packageId("counter"), name: "counter", manifest_path: join(dir, "Cargo.toml"), targets: [{ kind: ["lib"], name: "counter" }, { kind: ["test"], name: "spots" }] }], workspace_root: dir }))}; exit 0; fi`,
+            'n=""; t=lib; logs=""; last=""; for a; do case "$a" in pdd_refute=*) n="${a#pdd_refute=\\"}"; n="${n%\\"}";; --test) t=test;; esac; [ "$last" = --log-dir ] && logs="$a"; last="$a"; done',
+            'if [ -n "$logs" ]; then cp "$CASE/$n.$t.vir" "$logs/crate.vir" 2>/dev/null || cp "$CASE/$n.vir" "$logs/crate.vir" 2>/dev/null; fi',
             'cat "$CASE/$n.$t.out" 2>/dev/null || cat "$CASE/$n.out" 2>/dev/null; exit "$(cat "$CASE/$n.$t.exit" 2>/dev/null || cat "$CASE/$n.exit" 2>/dev/null || echo 0)"',
             "",
         ].join("\n"), { mode: 0o755 });
-        const answer = async (name: string, out: string, exit: number | "signal", target = "") => {
+        const answer = async (name: string, out: string, exit: number | "signal", target = "", vir?: string) => {
             await writeFile(join(dir, "case", `${name}${target}.out`), out);
             await writeFile(join(dir, "case", `${name}${target}.exit`), exit === "signal" ? "137\n" : `${exit}\n`);
+            await (vir === undefined ? rm(join(dir, "case", `${name}${target}.vir`), { force: true }) : writeFile(join(dir, "case", `${name}${target}.vir`), vir));
         };
         const step = verus.commands.checkStep!(rustUnit({ source: "src/lib.rs::earlier", files: ["src/lib.rs"] }), dir)!;
         const check = async () => {
             await rm(join(dir, "case", "calls"), { force: true });
             const ran = await step.run(dir, { PATH: `${join(dir, "bin")}${delimiter}/usr/bin${delimiter}/bin`, CASE: join(dir, "case") }, AbortSignal.timeout(60_000));
             const calls = await readFile(join(dir, "case", "calls"), "utf8").then(text => text.trim().split("\n"), () => []);
-            return { ...ran, calls: calls.filter(line => line.includes("pdd_refute")).map(line => line.replace(/^.*-p counter /, "").replace(/ --message-format=json -- --cfg /, " ").replace(/ --output-json$/, "")) };
+            return { ...ran, calls: calls.filter(line => line.includes("pdd_refute")).map(line => line.replace(/^.*-p counter /, "").replace(/ --message-format=json -- --cfg /, " ").replace(/ --output-json --log vir --log-dir \S+$/, "")) };
         };
         const inside = (line: number, file = "src/lib.rs") => verusRunOutput({ crate: "counter", errors: [{ file, line, column: 5, endColumn: 18 }] });
-        // A clean run's results hold each function the target compiles, the refuted tests among them.
+        // A clean run's results hold each function the target compiles, the refuted tests among them, and its VIR log
+        // declares each where it is written.
         const clean = verusRunOutput({ crate: "counter", functions: ["counter::earlier", "counter::later", "vstd::pervasive::runtime_assert"] });
+        const cleanLog = verusLog([{ path: "counter::later", file: "src/lib.rs", line: 3 }, { path: "counter::earlier", file: "src/lib.rs", line: 8 }]);
         // The first refuted test is rejected inside it; the second verifies, so the contract allows its answer.
         await answer("rejects", inside(9), 1);
-        await answer("verifies", clean, 0);
+        await answer("verifies", clean, 0, "", cleanLog);
         const notRefuted = await check();
         assert.equal(notRefuted.exitCode, 1, notRefuted.output);
         assert.deepEqual(notRefuted.calls, [
@@ -172,6 +187,7 @@ test("Verus's check step runs each refuted test alone in each test target, and c
         await unattributed(verusRunOutput({ crate: "counter", errors: [{ file: "src/lib.rs", line: 4 }], vir: true }), 1, /Verus stopped at a VIR error/);
         await unattributed(verusRunOutput({ crate: "other", errors: [{ file: "src/lib.rs", line: 4 }] }), 1, /Verus wrote no results for counter/);
         await unattributed(verusRunOutput({ crate: "counter", target: { name: "spots", kind: ["test"] }, errors: [{ file: "src/lib.rs", line: 4 }] }), 1, /none of them inside the refuted test/);
+        await unattributed(verusRunOutput({ crate: "counter", package: "other", errors: [{ file: "src/lib.rs", line: 4 }] }), 1, /none of them inside the refuted test/);
         await unattributed(`${inside(4)}error: aborting\n`, 1, /its output can't be read: "error: aborting"/);
         await unattributed("", 101, /Verus wrote no results for counter/);
         // A span that starts inside the test and runs past its end isn't inside it.
@@ -181,21 +197,33 @@ test("Verus's check step runs each refuted test alone in each test target, and c
         assert.equal((await check()).exitCode, null);
         // In the integration test target, it counts too, when the lib target's run couldn't tell.
         await answer("verifies", inside(9), 1);
-        await answer("verifies", verusRunOutput({ crate: "spots", target: { name: "spots", kind: ["test"] }, errors: [{ file: "src/lib.rs", line: 4 }] }), 1, ".test");
+        await answer("verifies", verusRunOutput({ crate: "spots", package: "counter", target: { name: "spots", kind: ["test"] }, errors: [{ file: "src/lib.rs", line: 4 }] }), 1, ".test");
         assert.equal((await check()).exitCode, 0);
-        // A refuted test only the integration test target compiles: the library's clean run doesn't hold it, so it says
-        // nothing of it, and the test target's run decides.
+        // A refuted test only the integration test target compiles, its function named in Unicode: the library's clean
+        // run doesn't declare it, so it says nothing of it, and the test target's run decides.
         await mkdir(join(dir, "tests"));
-        await writeFile(join(dir, "tests", "spots.rs"), ["#[cfg(pdd_refute = \"in_spots\")]", "#[test]", "fn in_spots() {", "    assert(false);", "}", ""].join("\n"));
-        await answer("in_spots", clean, 0);
-        await answer("in_spots", verusRunOutput({ crate: "spots", target: { name: "spots", kind: ["test"] }, errors: [{ file: "src/lib.rs", line: 4 }] }), 1, ".test");
+        await writeFile(join(dir, "tests", "spots.rs"), ["#[cfg(pdd_refute = \"in_spots\")]", "#[test]", "fn vérifier() {", "    assert(false);", "}", ""].join("\n"));
+        const spots = (options: Omit<Parameters<typeof verusRunOutput>[0], "crate">) => verusRunOutput({ crate: "spots", package: "counter", target: { name: "spots", kind: ["test"] }, ...options });
+        await answer("in_spots", clean, 0, "", cleanLog);
+        await answer("in_spots", spots({ errors: [{ file: "src/lib.rs", line: 4 }] }), 1, ".test");
         const leftOut = await check();
         assert.equal(leftOut.exitCode, 125, leftOut.output);
-        assert.match(leftOut.output, /^NOT REFUTED in_spots: [^\n]*--lib --profile test: Verus's results for counter don't hold the test, so this target doesn't compile it; --test spots: 1 verification error\(s\), none of them inside the refuted test/m);
-        await answer("in_spots", verusRunOutput({ crate: "spots", target: { name: "spots", kind: ["test"] }, functions: ["spots::in_spots"] }), 0, ".test");
-        assert.equal((await check()).exitCode, 1, "the test target holds it, and Verus verifies it there");
-        await answer("in_spots", verusRunOutput({ crate: "spots", target: { name: "spots", kind: ["test"] } }), 0, ".test");
-        assert.equal((await check()).exitCode, 125, "a test no target compiles can't be judged");
+        assert.match(leftOut.output, /^NOT REFUTED in_spots: [^\n]*--lib --profile test: Verus's VIR log for counter declares no function of the test, so this target doesn't compile it; --test spots: 1 verification error\(s\), none of them inside the refuted test/m);
+        const own = verusLog([{ path: "spots::vérifier", file: "tests/spots.rs", line: 3 }]);
+        await answer("in_spots", spots({ functions: ["spots::vérifier"] }), 0, ".test", own);
+        assert.equal((await check()).exitCode, 1, "the test target declares it, and Verus verifies it there");
+        // A clean run is the test verified only by the test's own function, declared inside it: a function of its name
+        // elsewhere in the target is no evidence, and neither is a run whose VIR log was cut short, or results that don't list it.
+        const elsewhere = async (out: string, vir: string | undefined, why: RegExp) => {
+            await answer("in_spots", out, 0, ".test", vir);
+            const ran = await check();
+            assert.equal(ran.exitCode, 125, ran.output);
+            assert.match(ran.output, why);
+        };
+        await elsewhere(spots({ functions: ["spots::other::vérifier"] }), verusLog([{ path: "spots::t%other::vérifier", file: "tests/spots.rs", line: 20 }]), /--test spots: Verus's VIR log for spots declares no function of the test/);
+        await elsewhere(spots({ functions: ["spots::vérifier"] }), own.slice(0, 40), /--test spots: Verus wrote no VIR log that can be read/);
+        await elsewhere(spots({ functions: ["spots::other"] }), own, /--test spots: Verus's results for spots don't list spots::vérifier/);
+        await elsewhere(spots({}), verusLog([]), /--test spots: Verus's VIR log for spots declares no function of the test/);
         await rm(join(dir, "tests"), { recursive: true });
         await rm(join(dir, "case", "verifies.test.out"));
         await rm(join(dir, "case", "verifies.test.exit"));

@@ -8802,6 +8802,8 @@ const isPlace = (value) => typeof value === "number" && Number.isInteger(value) 
 function diagnosticOf(record) {
     const target = record.target;
     const message = record.message;
+    if (typeof record.package_id !== "string")
+        return undefined;
     if (!isObject(target) || typeof target.name !== "string" || !Array.isArray(target.kind) || !target.kind.every(kind => typeof kind === "string"))
         return undefined;
     if (!isObject(message) || typeof message.level !== "string" || typeof message.message !== "string" || !Array.isArray(message.spans))
@@ -8814,7 +8816,7 @@ function diagnosticOf(record) {
             return undefined;
         spans.push({ file: span.file_name, lineStart: span.line_start, columnStart: span.column_start, lineEnd: span.line_end, columnEnd: span.column_end, primary: span.is_primary });
     }
-    return { target: { name: target.name, kind: target.kind }, level: message.level, message: message.message, spans };
+    return { packageId: record.package_id, target: { name: target.name, kind: target.kind }, level: message.level, message: message.message, spans };
 }
 /** A Verus `--output-json` document, or undefined when it doesn't hold what one holds. */
 function documentOf(value) {
@@ -8828,8 +8830,8 @@ function documentOf(value) {
 /**
  * The standard output of `cargo verus verify --message-format=json -- --output-json`, read whole. It holds these lines,
  * as the pinned cargo and Verus write them:
- * - One JSON line per cargo record (`{"reason": …}`). A `compiler-message` gives a diagnostic with its target, level and
- *   spans. A compiler-artifact, build-script-executed or build-finished record says nothing a refutation reads.
+ * - One JSON line per cargo record (`{"reason": …}`). A `compiler-message` gives a diagnostic with its package, target,
+ *   level and spans. A compiler-artifact, build-script-executed or build-finished record says nothing a refutation reads.
  * - Verus's JSON document for each crate it was given `--output-json` for, over many lines from a line `{` to a line `}`.
  * - Verus's plain `verification results:: N verified, M errors` line for a crate it wasn't given that flag for, such as
  *   vstd, and blank lines.
@@ -10600,27 +10602,39 @@ function refutedItems(text) {
         }
         const raw = /^r(#*)"([^]*)"\1$/.exec(written);
         const plain = /^"([^"\\]*)"$/.exec(written);
-        const fn = /^\s*(?:r#)?([A-Za-z_][A-Za-z0-9_]*)/.exec(code.slice(last.end + head[0].length))?.[1] ?? "";
+        // The function's name is a Rust identifier, which may be any Unicode one (`fn vérifier`).
+        const fn = /^\s*(?:r#)?([\p{XID_Start}_]\p{XID_Continue}*)/u.exec(code.slice(last.end + head[0].length))?.[1] ?? "";
         items.push({ name: raw?.[2] ?? plain?.[1] ?? written, fn, start: placeOf(text, members[0].start), end: placeOf(text, closingBracket(code, open) - 1) });
     }
     return { items, unsupported };
 }
+/** Whether two Rust identifiers are one, as rustc reads them: in Unicode's NFC form. */
+const sameIdentifier = (a, b) => a.normalize("NFC") === b.normalize("NFC");
 /**
- * What one run of a refuted test, enabled alone in one test target, came to, from the run's output as readVerusRun read
- * it (`read`) and its exit status. Verus rejected it only when all of these hold: the run failed (1 to 125); the Verus document of
- * the target's crate (`crate`, its functions named `<crate>::…`) counts an error and no VIR error; and a diagnostic of
- * that cargo target (`target`), at the error level, has a primary span whose file, from cargo metadata's workspace root
- * (`workspace`), is one of the test's items' (`items`) files, and whose every character lies inside that item. A run that
- * couldn't run (126, 127) or that a signal ended judged nothing. A run that exits 0 with no error is the test verified,
- * so the contract allows the answer it rules out, when that document holds the test's function (`<crate>::…::<fn>`); one
- * that doesn't hold it is a target that doesn't compile the test (absent). A function of the same name elsewhere in the
- * target is read as the test's. Anything else can't be told to be the test's failure.
+ * What one run of a refuted test, enabled alone in one test target (`at`), came to. Each outcome is bound to the
+ * package, the target and the test's own item (`items`, from its first attribute to its closing brace):
+ * - Rejected only when all of these hold: the run failed (1 to 125); the Verus document of the target's crate (its
+ *   functions named `<crate>::…`) counts an error and no VIR error; and a diagnostic of that package and cargo target,
+ *   at the error level, has a primary span whose file, from the workspace root, is the item's file, and whose every
+ *   character lies inside the item.
+ * - Verified when the run exits 0, that document counts no error, and the one function the run's VIR log declares inside
+ *   the item, in its file and named as the test's function, is among the document's functions: the contract allows the
+ *   answer the test rules out.
+ * - Absent when the run exits 0 with no error and its VIR log declares no such function: the target doesn't compile the
+ *   test, so its run says nothing of it.
+ * - Interrupted when the run couldn't run (126, 127) or a signal ended it: it judged nothing.
+ * Anything else can't be told to be the test's own outcome: output the runner cut short or that can't be read, no VIR
+ * log to tell which function is the test, two such functions, a VIR error, an error elsewhere.
  */
-function judgeRefute(read, exitCode, target, crate, items, workspace) {
+function judgeRefute(run, at, items) {
+    const { read, exitCode } = run;
     if (exitCode === null || exitCode >= 126)
         return { verdict: "interrupted", why: exitCode === null ? "the run was stopped by a signal" : `the run exited ${exitCode}, a program that couldn't run` };
+    if (run.truncated)
+        return { verdict: "unattributed", why: "its output was more than the runner keeps, so it can't be read whole" };
     if (read.unread.length)
         return { verdict: "unattributed", why: `its output can't be read: ${read.unread.slice(0, 2).join("; ")}` };
+    const { crate } = at;
     const documents = read.records.documents.filter(document => document.functions.some(name => name.startsWith(`${crate}::`)));
     if (documents.length !== 1)
         return { verdict: "unattributed", why: documents.length ? `Verus wrote ${documents.length} results for ${crate}` : `Verus wrote no results for ${crate}` };
@@ -10630,13 +10644,23 @@ function judgeRefute(read, exitCode, target, crate, items, workspace) {
     if (exitCode === 0 && document.errors !== 0)
         return { verdict: "unattributed", why: `the run exits 0 with ${document.errors} error(s)` };
     if (exitCode === 0) {
-        const holds = items.some(item => document.functions.some(name => name.startsWith(`${crate}::`) && (name.endsWith(`::${item.fn}`) || name.endsWith(`::r#${item.fn}`))));
-        return holds ? { verdict: "verified", why: "Verus verifies it" } : { verdict: "absent", why: `Verus's results for ${crate} don't hold the test, so this target doesn't compile it` };
+        if (run.functions === undefined)
+            return { verdict: "unattributed", why: "Verus wrote no VIR log that can be read, so which of its functions is the test can't be told" };
+        const declared = run.functions.filter(fn => fn.name.startsWith(`${crate}::`) && items.some(item => sameIdentifier(fn.name.split("::").at(-1), item.fn)
+            && resolve(at.workspace, fn.file) === item.file && atOrBefore(item.start, fn) && atOrBefore(fn, item.end)));
+        if (!declared.length)
+            return { verdict: "absent", why: `Verus's VIR log for ${crate} declares no function of the test, so this target doesn't compile it` };
+        if (declared.length > 1)
+            return { verdict: "unattributed", why: `Verus's VIR log for ${crate} declares ${declared.length} functions of the test's name inside it` };
+        const own = declared[0].name;
+        return document.functions.includes(own) ? { verdict: "verified", why: "Verus verifies it" } : { verdict: "unattributed", why: `Verus's results for ${crate} don't list ${own}` };
     }
     if (document.errors === 0)
         return { verdict: "unattributed", why: `the run exits ${exitCode} with no verification error` };
-    const inside = read.records.diagnostics.some(diagnostic => diagnostic.level === "error" && diagnostic.target.name === target.name && diagnostic.target.kind.join() === target.kind.join()
-        && diagnostic.spans.some(span => span.primary && items.some(item => resolve(workspace, span.file) === item.file
+    if (at.packageId === undefined)
+        return { verdict: "unattributed", why: "cargo metadata gives the package no id, so its diagnostics can't be told from another package's" };
+    const inside = read.records.diagnostics.some(diagnostic => diagnostic.level === "error" && diagnostic.packageId === at.packageId && diagnostic.target.name === at.target.name && diagnostic.target.kind.join() === at.target.kind.join()
+        && diagnostic.spans.some(span => span.primary && items.some(item => resolve(at.workspace, span.file) === item.file
             && atOrBefore(item.start, { line: span.lineStart, column: span.columnStart }) && atOrBefore({ line: span.lineEnd, column: span.columnEnd }, item.end))));
     return inside ? { verdict: "rejected", why: "Verus rejects it, as it must" } : { verdict: "unattributed", why: `${document.errors} verification error(s), none of them inside the refuted test` };
 }
@@ -10680,9 +10704,19 @@ async function refuteRuns(crate, entry, items, run, workspace, targetDir) {
             const dir = targetDir === undefined ? [] : ["--target-dir", targetDir];
             if (targetDir !== undefined)
                 await run(["cargo", "clean", "-p", entry.name, ...dir], { cwd: crate });
-            // In the C locale, as the reader reads what the tools print.
-            const result = await run(["cargo", "verus", "verify", ...dir, "--fwd-verus-args-to", "roots", "-p", entry.name, ...flags, "--message-format=json", "--", "--cfg", `pdd_refute="${name}"`, "--output-json"], { cwd: crate, env: { LC_ALL: "C" } });
-            const verdict = judgeRefute(readVerusRun(result.stdout), result.exit_code, target, crateName, items.filter(item => item.name === name), workspace);
+            // In the C locale, as the reader reads what the tools print, with a VIR log of its own, which tells which function is the test.
+            const logs = await mkdtemp(join(tmpdir(), "pdd-kit-verus-refute-"));
+            let verdict;
+            try {
+                const result = await run(["cargo", "verus", "verify", ...dir, "--fwd-verus-args-to", "roots", "-p", entry.name, ...flags, "--message-format=json", "--", "--cfg", `pdd_refute="${name}"`, "--output-json", "--log", "vir", "--log-dir", logs], { cwd: crate, env: { LC_ALL: "C" } });
+                const functions = await readFile(join(logs, "crate.vir"), "utf8")
+                    .then(text => readVirLog(text).functions.map(fn => ({ name: friendlyName(fn.path), file: fn.span.file, line: fn.span.line, column: fn.span.column ?? 1 })))
+                    .catch(() => undefined);
+                verdict = judgeRefute({ read: readVerusRun(result.stdout), truncated: result.stdout_truncated === true, exitCode: result.exit_code, functions }, { packageId: entry.id, target, crate: crateName, workspace }, items.filter(item => item.name === name));
+            }
+            finally {
+                await rm(logs, { recursive: true, force: true });
+            }
             if (verdict.verdict === "rejected") {
                 found = "rejected";
                 break;

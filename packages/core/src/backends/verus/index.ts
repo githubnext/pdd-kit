@@ -133,7 +133,10 @@ function verusCheckStep(unit: Pick<Unit, "files">, project?: string): CheckStep 
       if (!items.length) return { exitCode: 0, output: "" };
       const run: RunCommand = async (argv, options) => {
         const result = await runProcess(argv, { cwd: options.cwd, signal, env: { ...env, ...options.env } });
-        return { exit_code: result.exit_code, stdout: result.stdout, stderr: result.stderr, timed_out: result.timed_out, ...result.error === undefined ? {} : { error: result.error } };
+        return {
+          exit_code: result.exit_code, stdout: result.stdout, stderr: result.stderr, timed_out: result.timed_out, ...result.error === undefined ? {} : { error: result.error },
+          ...result.stdout_truncated ? { stdout_truncated: true as const } : {}, ...result.stderr_truncated ? { stderr_truncated: true as const } : {},
+        };
       };
       const packages = await cargoPackages(folder, run, false);
       if (packages.error !== undefined) return { exitCode: 125, output: `${packages.error}\n` };
