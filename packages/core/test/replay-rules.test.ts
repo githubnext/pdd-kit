@@ -1,13 +1,13 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { disagreementCount, disagreementsFrom, replayPasses, traceVerdict } from "../src/backends/tla/replay-rules.ts";
 import { exitCodeOf, runVerdict, summaryLine, tlcResult, verdictOf } from "../../../models/tla/McpRoots/crosscheck/verdict.mjs";
 import { runTool } from "../src/backends/tool-cli.ts";
+import { temporary } from "./support/hermetic.ts";
 
 // The proofs of replay-rules.ts read strings as Unicode characters, and Node reads them as UTF-16 code units. The rules
 // only compare whole strings for equality and count array elements, never a length or a position in a string, so the
@@ -85,7 +85,7 @@ test("the McpRoots harness judges a trace only from a run of pdd-kit tool tla tl
 });
 
 test("pdd-kit tool tla differential takes the harness's replay summary, and refuses the line a recording-only run prints", async t => {
-  const harness = mkdtempSync(join(tmpdir(), "pdd-kit-replay-summary-"));
+  const harness = temporary("pdd-kit-replay-summary-");
   t.after(() => rmSync(harness, { recursive: true, force: true }));
   const run = async (line: string) => {
     writeFileSync(join(harness, "print.mjs"), `console.log(${JSON.stringify(line)});\n`);
