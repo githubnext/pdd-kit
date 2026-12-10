@@ -9011,8 +9011,9 @@ const palcsInstall = {
             `[ -d "$d/.git" ] || git init --quiet "$d"`,
             // The repository git finds in a folder is the folder's own: its work tree is the folder, and its git folder and
             // common folder are the folder's .git, so no core.worktree, commondir or .git file takes git's writes elsewhere.
-            // Every path is absolute, so CDPATH plays no part.
-            `git_own() { top="$(cd "$PWD/$1" && pwd -P)" && [ "$(git -C "$PWD/$1" rev-parse --show-toplevel)" = "$top" ] && [ "$(git -C "$PWD/$1" rev-parse --absolute-git-dir)" = "$top/.git" ] && [ "$(cd "$(git -C "$PWD/$1" rev-parse --path-format=absolute --git-common-dir)" && pwd -P)" = "$top/.git" ] || { printf '%s is not a git repository of its own, so the install stopped before git wrote to it\\n' "$1" >&2; exit 1; }; }`,
+            // Every path is absolute, so CDPATH plays no part: git's relative common folder is read from the folder's own path,
+            // as `--path-format=absolute` (git 2.31 on) would print it.
+            `git_own() { top="$(cd "$PWD/$1" && pwd -P)" && common="$(git -C "$PWD/$1" rev-parse --git-common-dir)" && case "$common" in (/*) ;; (*) common="$PWD/$1/$common" ;; esac && [ "$(git -C "$PWD/$1" rev-parse --show-toplevel)" = "$top" ] && [ "$(git -C "$PWD/$1" rev-parse --absolute-git-dir)" = "$top/.git" ] && [ "$(cd "$common" && pwd -P)" = "$top/.git" ] || { printf '%s is not a git repository of its own, so the install stopped before git wrote to it\\n' "$1" >&2; exit 1; }; }`,
             'git_own "$d"',
             `git -C "$d" remote get-url origin >/dev/null 2>&1 || git -C "$d" remote add origin https://github.com/FStarLang/pal-csharp`,
             `git -C "$d" fetch --quiet origin ${palcsPin.version}`,
@@ -9030,9 +9031,9 @@ const palcsInstall = {
             // could set them; and the F* source repository install-fstar.sh builds in again is the folder's own.
             "unset FSTAR_SRC",
             sh `unset ${gitRepositoryVariables}`.text,
-            '[ ! -e "$d/tools/fstar-src/.git" ] || git_own "$d/tools/fstar-src"',
             // opam's environment rewrites PATH: keep only its absolute folders again before anything else runs.
             ...absolutePathLines,
+            '[ ! -e "$d/tools/fstar-src/.git" ] || git_own "$d/tools/fstar-src"',
             // pal-csharp's F* build makes a merge commit with a fixed identity and date, so `fstar.exe --version` names the
             // pinned result; it runs without the user's global or system git configuration, which could sign the merge and
             // change its hash.

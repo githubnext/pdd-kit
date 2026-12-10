@@ -474,7 +474,7 @@ test("with pal-csharp's F* at the pin already in the checkout's folder, as CI re
   const makeEnv = join(root, "make-env");
   await mkdir(bin);
   for (const program of ["opam", "make"]) {
-    await writeFile(join(bin, program), `#!/bin/sh\necho "${program} $*" >> "${log}"\n${program === "make" ? `echo "FSTAR_SRC=\${FSTAR_SRC-unset} GIT_DIR=\${GIT_DIR-unset}" >> "${makeEnv}"\n` : `[ "$1" != env ] || echo "FSTAR_SRC='${join(root, "elsewhere")}'; GIT_DIR='${join(root, "elsewhere", ".git")}'; export FSTAR_SRC GIT_DIR"\n`}`);
+    await writeFile(join(bin, program), `#!/bin/sh\necho "${program} $*" >> "${log}"\n${program === "make" ? `echo "FSTAR_SRC=\${FSTAR_SRC-unset} GIT_DIR=\${GIT_DIR-unset}" >> "${makeEnv}"\n` : `[ "$1" != env ] || echo "FSTAR_SRC='${join(root, "elsewhere")}'; GIT_DIR='${join(root, "elsewhere", ".git")}'; PATH=\"planted:\$PATH\"; export FSTAR_SRC GIT_DIR PATH"\n`}`);
     await chmod(join(bin, program), 0o755);
   }
   const ocaml = spawnSync(posixSh, ["-c", ocamlInstall.argv[2]!], { cwd: project, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin` } });
@@ -585,6 +585,19 @@ test("with pal-csharp's F* at the pin already in the checkout's folder, as CI re
   assert.equal(viaSource.status, 1, viaSource.stderr);
   assert.match(viaSource.stderr, /\.pdd-kit\/vendor\/pal-csharp\/tools\/fstar-src is not a git repository of its own, so the install stopped before git wrote to it/);
   assert.doesNotMatch(await readFile(log, "utf8"), /^make /m, "make never ran");
+
+  // The F* source repository is checked with the git of PATH's absolute folders, as F*'s build runs it: a git in a
+  // relative folder that opam's environment put first on PATH never runs.
+  const plantedProject = join(root, "planted-project");
+  await mkdir(join(plantedProject, "planted"), { recursive: true });
+  await writeFile(join(plantedProject, "planted", "git"), `#!/bin/sh\necho planted > "${join(root, "planted-git-ran")}"\nexit 1\n`);
+  await chmod(join(plantedProject, "planted", "git"), 0o755);
+  spawnSync(posixSh, ["-c", script], { cwd: plantedProject, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
+  await mkdir(join(plantedProject, palcsCheckout, "tools", "fstar-src"), { recursive: true });
+  git(join(plantedProject, palcsCheckout, "tools", "fstar-src"), "init", "-q");
+  const viaPlanted = spawnSync(posixSh, ["-c", script], { cwd: plantedProject, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
+  assert.match(viaPlanted.stderr, /isn't the pinned build after make tools/, "the F* source repository passes the check, and make runs");
+  assert.equal(existsSync(join(root, "planted-git-ran")), false, "the git opam's environment put first on PATH never ran");
 
   await notBuilt(() => writeFile(join(fstar, "version.txt"), "an older build\n"));
   await notBuilt(async () => {
