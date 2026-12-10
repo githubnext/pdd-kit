@@ -45,17 +45,27 @@ test("a launch starts a program as its argv names it, except a bare name on Wind
 });
 
 // Git for Windows' sh reads a quoted word of its command line as a glob pattern, which keeps 8,191 characters and one
-// backslash of each two. A Windows launch gives sh the script in its environment instead. Here a comment longer than
-// that comes first, so a script cut short would print nothing and exit 0.
-test("on Windows, sh gets an sh -c script whole, and runs it with the $0, arguments and environment it has elsewhere", { skip: shProgram() === undefined && "no sh" }, () => {
+// backslash of each two. A Windows launch gives an MSYS2 sh the script in its environment instead. Here a comment
+// longer than that comes first, so a script cut short would print nothing and exit 0. Elsewhere this system's sh runs
+// the launch Git for Windows' sh would get.
+test("on Windows, an MSYS2 sh gets an sh -c script whole, and runs it with the $0, arguments and environment it has elsewhere", { skip: shProgram() === undefined && "no sh" }, () => {
   const sh = shProgram()!;
+  const msys = (path: string) => path === "C:\\Git\\usr\\bin\\msys-2.0.dll";
   const script = `# ${"x".repeat(9_000)}\nprintf '%s\\n' "$0" "$@" "\${PDD_KIT_SH_SCRIPT-unset}" 'a\\\\b'\nexit 7`;
-  const launch = launchArgs(sh, ["-c", script, "name", "a b", "c"], { ...process.env, pdd_kit_sh_script: "echo another" }, "win32");
+  const args = ["-c", script, "name", "a b", "c"];
+  const env = { ...process.env, pdd_kit_sh_script: "echo another" };
+  const launch = process.platform === "win32" ? launchArgs(sh, args, env) : launchArgs("C:\\Git\\usr\\bin\\sh.exe", args, env, "win32", msys);
   assert.deepEqual(Object.keys(launch.env).filter(name => name.toUpperCase() === "PDD_KIT_SH_SCRIPT"), ["PDD_KIT_SH_SCRIPT"], "Windows reads a variable's name in any case: the script's is the only one");
   const ran = spawnSync(sh, launch.args, { encoding: "utf8", env: launch.env });
   assert.equal(ran.stderr, "");
   assert.equal(ran.stdout, "name\na b\nc\nunset\na\\\\b\n");
   assert.equal(ran.status, 7);
+  // Git for Windows' bin\sh.exe starts usr\bin's sh, so it gets the script so too; any other program keeps its arguments.
+  assert.equal(launchArgs("C:\\Git\\bin\\sh.exe", ["-c", "x"], {}, "win32", msys).env.PDD_KIT_SH_SCRIPT, "x");
+  for (const file of ["C:\\tools\\sh.exe", "C:\\Git\\usr\\bin\\bash.exe", "sh.exe"]) {
+    assert.deepEqual(launchArgs(file, ["-c", "x"], {}, "win32", path => msys(path) || path.startsWith("msys")), { args: ["-c", "x"], env: {} }, file);
+  }
+  assert.deepEqual(launchArgs("/bin/sh", ["-c", "x"], {}, "linux", msys), { args: ["-c", "x"], env: {} }, "elsewhere a launch is as given");
 });
 
 test("a program pdd-kit starts gets an environment that keeps Windows' search out of the folder it runs in, and an unchanged one elsewhere", () => {

@@ -1233,6 +1233,37 @@ function launchFile(program, env = process.env, platform = process.platform) {
         return program;
     return programOnPath(program.replace(/\.exe$/i, ""), env, platform);
 }
+/** The environment variable that carries an `sh -c` script to sh on Windows (`launchArgs`). */
+const scriptVariable = "PDD_KIT_SH_SCRIPT";
+/**
+ * What sh runs in place of a script `launchArgs` passes in `PDD_KIT_SH_SCRIPT`: the script as a new sh's own `-c`
+ * script, with this sh's `$0` and arguments, once the variable is unset, so it is never in the new sh's environment.
+ * One MSYS2 program passes another its arguments whole, with no Windows command line between them.
+ */
+const scriptFromVariable = 'set -- "$PDD_KIT_SH_SCRIPT" "$0" "$@"; unset PDD_KIT_SH_SCRIPT; exec /bin/sh -c "$@"';
+/**
+ * Whether `file`, by its absolute Windows path, is an MSYS2 program: msys2's runtime, msys-2.0.dll, is in its folder,
+ * as in Git for Windows' usr\bin, or in the usr\bin beside it, as for Git for Windows' bin\sh.exe, which starts
+ * usr\bin's sh with its own command line.
+ */
+const msysProgram = (file, exists) => qualified(file) && [win32.join(win32.dirname(file), "msys-2.0.dll"), win32.join(win32.dirname(file), "..", "usr", "bin", "msys-2.0.dll")].some(exists);
+/**
+ * The arguments and environment a launch gives `file`, the program `launchFile` found. They are `args` and `env` as
+ * given, except for an `sh -c` script on Windows when `file` is an MSYS2 sh, such as Git for Windows'. An MSYS2
+ * program that a Windows program starts rebuilds its arguments from the single command line Windows passes it. It reads
+ * a quoted word as a glob pattern (msys2-runtime's `build_argv` and `globify`, winsup/cygwin/dcrt0.cc), which keeps at
+ * most 8,191 characters (MAXPATHLEN in winsup/cygwin/glob.cc) and turns each `\\` not before a `"` into one backslash.
+ * pulse-c's check, longer than that, reached sh cut short. So the script goes to sh in an environment variable instead,
+ * which Windows passes whole, as the only variable of that name in any case, and sh runs `scriptFromVariable`. The
+ * script, and every program it runs, sees the same environment, `$0` and arguments as anywhere else.
+ */
+function launchArgs(file, args, env, platform = process.platform, exists = existsSync) {
+    const script = args[1];
+    if (platform !== "win32" || args[0] !== "-c" || script === undefined || !/^sh(?:\.exe)?$/i.test(win32.basename(file)) || !msysProgram(file, exists))
+        return { args: [...args], env };
+    const others = Object.entries(env).filter(([name]) => name.toUpperCase() !== scriptVariable);
+    return { args: ["-c", scriptFromVariable, ...args.slice(2)], env: { ...Object.fromEntries(others), [scriptVariable]: script } };
+}
 /** Why a launch started nothing, when `launchFile` found no file for `program`. */
 const notOnPath = (program) => `${program} isn't in any folder PATH names by its drive or share, so it wasn't started`;
 /**
@@ -1276,7 +1307,7 @@ function searchPathOnly(env = process.env, platform = process.platform) {
             delete env[name];
     env.NoDefaultCurrentDirectoryInExePath = "1";
 }
-return { launchFile, notOnPath, childEnv, searchPathOnly };
+return { launchFile, launchArgs, notOnPath, childEnv, searchPathOnly };
 })();
 
 // backends/lemmascript/trust.ts

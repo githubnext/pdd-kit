@@ -12,7 +12,7 @@ import { registry } from "../src/backends/registry.ts";
 import { shArgv } from "../src/backends/sh.ts";
 import type { BackendTool } from "../src/backends/types.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
-import { launchArgs } from "../src/program-launch.ts";
+import { launchArgs, launchFile } from "../src/program-launch.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
 import { writeStandIn } from "./support/stand-in.ts";
 import { packageId, verusLog, verusRunOutput } from "./support/verus-run.ts";
@@ -1015,10 +1015,11 @@ test("pulse-c's own check takes as a source a C file that includes the unit's he
   assert.ok(runs.some(run => run.endsWith("[src/ring.c]") && !run.includes("ring_spots")), "src/ring.c is translated as the header's source");
 });
 
-/** Runs a backend's argv as pdd-kit's runner launches it (`launchArgs`), which on Windows gives sh an `sh -c` script whole. */
+/** Runs a backend's argv as pdd-kit's runner launches it (`launchFile`, `launchArgs`), which on Windows gives Git for Windows' sh an `sh -c` script whole. */
 function launched(argv: readonly string[], cwd: string, env: NodeJS.ProcessEnv) {
-  const launch = launchArgs(argv[0]!, argv.slice(1), env);
-  return spawnSync(argv[0]!, launch.args, { cwd, encoding: "utf8", env: launch.env });
+  const file = launchFile(argv[0]!, env) ?? argv[0]!;
+  const launch = launchArgs(file, argv.slice(1), env);
+  return spawnSync(file, launch.args, { cwd, encoding: "utf8", env: launch.env });
 }
 
 // PAL compiles each file with the flags of the nearest compilation database above it, as clang's autoDetectFromSource
