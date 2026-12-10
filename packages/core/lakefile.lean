@@ -46,6 +46,11 @@ lean_lib ByteRules where
   roots := #[`«byte-rules.types», `«byte-rules.def», `«byte-rules.proof», `«byte-rules.test.types», `«byte-rules.test.def»,
     `«byte-rules.test.proof»]
 
+-- src/workflows/lib/c-lex-rules.ts and its tests
+lean_lib CLexRules where
+  srcDir := "src/workflows/lib"
+  roots := #[`«c-lex-rules.types», `«c-lex-rules.def», `«c-lex-rules.proof», `«c-lex-rules.test.def»]
+
 -- src/cli-route.ts and its tests
 lean_lib CliRoute where
   srcDir := "src"
@@ -66,6 +71,11 @@ lean_lib ContractNameRules where
 lean_lib DepfileNames where
   srcDir := "src/readers"
   roots := #[`«depfile-names.types», `«depfile-names.def», `«depfile-names.spec», `«depfile-names.proof», `«depfile-names.test.def»]
+
+-- src/backends/lemmascript/drift-rules.ts and its tests
+lean_lib DriftRules where
+  srcDir := "src/backends/lemmascript"
+  roots := #[`«drift-rules.types», `«drift-rules.def», `«drift-rules.proof», `«drift-rules.test.def»]
 
 -- src/backends/trust-kit/gate-file-rules.ts and its tests
 lean_lib GateFileRules where
@@ -175,6 +185,11 @@ lean_lib RegistryCheckRules where
   srcDir := "src/backends"
   roots := #[`«registry-check-rules.types», `«registry-check-rules.def», `«registry-check-rules.proof», `«registry-check-rules.test.types», `«registry-check-rules.test.def», `«registry-check-rules.test.proof»]
 
+-- src/release-rules.ts and its tests
+lean_lib ReleaseRules where
+  srcDir := "src"
+  roots := #[`«release-rules.types», `«release-rules.def», `«release-rules.spec», `«release-rules.proof», `«release-rules.test.def»]
+
 -- src/backends/tla/replay-rules.ts and its tests
 lean_lib ReplayRules where
   srcDir := "src/backends/tla"
@@ -252,10 +267,20 @@ lean_lib UnitRules where
   srcDir := "src/backends"
   roots := #[`«unit-rules.types», `«unit-rules.def», `«unit-rules.spec», `«unit-rules.proof», `«unit-rules.test.def»]
 
+-- src/unpack-rules.ts and its tests
+lean_lib UnpackRules where
+  srcDir := "src"
+  roots := #[`«unpack-rules.types», `«unpack-rules.def», `«unpack-rules.spec», `«unpack-rules.proof», `«unpack-rules.test.def»]
+
 -- src/backends/unzip-rules.ts and its tests
 lean_lib UnzipRules where
   srcDir := "src/backends"
   roots := #[`«unzip-rules.types», `«unzip-rules.def», `«unzip-rules.proof», `«unzip-rules.test.types», `«unzip-rules.test.def», `«unzip-rules.test.proof»]
+
+-- src/backends/verus/backend-rules.ts and its tests
+lean_lib VerusBackendRules where
+  srcDir := "src/backends/verus"
+  roots := #[`«backend-rules.types», `«backend-rules.def», `«backend-rules.spec», `«backend-rules.proof», `«backend-rules.test.def»]
 
 -- src/backends/verus/verus-result-rules.ts and its tests
 lean_lib VerusResultRules where
