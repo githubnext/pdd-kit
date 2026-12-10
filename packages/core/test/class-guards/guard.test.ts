@@ -91,7 +91,7 @@ function scratchRepository(): { root: string; git: (...args: string[]) => string
   return { root, git, guard };
 }
 
-test("a run compares its hits with its base commit: where a branch left origin/main, a pull request's or merge group's first parent, or a push's own commit", t => {
+test("a run compares its hits with its base commit: where a branch left origin/main, or a pull request's or merge group's first parent; a push's run uses the allowlist alone", t => {
   const { root, git, guard } = scratchRepository();
   t.after(() => rm(root, { recursive: true, force: true }));
   const newOnly = (run: { status: number | null; output: string }) => {
@@ -104,8 +104,13 @@ test("a run compares its hits with its base commit: where a branch left origin/m
   git("merge", "-q", "--no-ff", "-m", "merge work", "work");
   newOnly(guard({ GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "pull_request" }));
   newOnly(guard({ GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "merge_group" }));
-  const push = guard({ GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "push" });
-  assert.equal(push.status, 0, push.output);
+  // After the merge, main holds both hits and the list neither, so its own run fails on each until someone lists or fixes it.
+  for (const event of ["push", "schedule"]) {
+    const main = guard({ GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: event });
+    assert.equal(main.status, 1, main.output);
+    assert.match(main.output, /NEW {4}EV-1 {2}src\/a\.ts:1 in one: eval\("1"\)/);
+    assert.match(main.output, /NEW {4}EV-1 {2}src\/a\.ts:2 in two: eval\("2"\)/);
+  }
 });
 
 test("with no base commit in the checkout, the allowlist alone decides", t => {

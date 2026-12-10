@@ -6,9 +6,10 @@
  * (packages/core/test/class-guards/support).
  *
  * A rule finds hits in the shipped sources with ts-morph, whose type checker it may use. A hit fails unless the allowlist
- * holds it or the run's base commit already had it (see `baseCommit`), so a change can't add a hit, and a rule that lands
- * after other changes doesn't have to list each hit they brought. An allowlist entry that allows more hits than remain
- * fails too, so the allowlist can only shrink.
+ * holds it or, in a pull request's or merge group's run, the main it merges onto already had it (see `baseCommit`). So a
+ * change can't add a hit, and a rule waiting to merge doesn't have to list each hit main gains meanwhile. Main's own runs
+ * use the allowlist alone, so such a hit fails there until its class owner lists it with a reason or fixes it. An
+ * allowlist entry that allows more hits than remain fails too, so the allowlist can only shrink.
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -151,13 +152,13 @@ function git(...args: string[]): string | undefined {
 
 /**
  * The commit a run compares its hits with: in a pull request's or merge group's run on GitHub Actions, the merge commit's
- * first parent, which is the main it merges onto (so the checkout needs a fetch depth of 2); in any other run there, such
- * as a push to main or the nightly run, the commit itself; elsewhere, where this branch left origin/main. Undefined when
- * that commit isn't in the checkout, and then the allowlist alone decides.
+ * first parent, which is the main it merges onto (so the checkout needs a fetch depth of 2); elsewhere, where this branch
+ * left origin/main. Undefined in any other run on GitHub Actions, such as a push to main or the nightly run, and when the
+ * commit isn't in the checkout; then the allowlist alone decides.
  */
 function baseCommit(): string | undefined {
   const merging = ["pull_request", "pull_request_target", "merge_group"].includes(process.env.GITHUB_EVENT_NAME ?? "");
-  const named = process.env.GITHUB_ACTIONS === "true" ? merging ? "HEAD^1" : "HEAD" : git("merge-base", "HEAD", "origin/main")?.trim();
+  const named = process.env.GITHUB_ACTIONS !== "true" ? git("merge-base", "HEAD", "origin/main")?.trim() : merging ? "HEAD^1" : undefined;
   return named ? git("rev-parse", "--verify", "--quiet", `${named}^{commit}`)?.trim() || undefined : undefined;
 }
 
@@ -390,7 +391,7 @@ export function guardRule(rule: GuardRule, allowlist: URL, read: (() => Project)
         ({ problems, allowed, fromBase } = checkAllowlist(rule.id, hits, allowlist, reads.flatMap(one => rule.find(asOf(one, base)))));
         compared = `Compared with ${base.slice(0, 12)}, the run's base commit: a hit it already had is allowed, so a NEW hit is one this change adds.`;
       } else {
-        compared = "No base commit is in this checkout, so the allowlist alone decides.";
+        compared = "This run has no base commit to compare with, so the allowlist alone decides: list each hit with a reason, or fix it.";
       }
     }
     t.diagnostic(`${rule.id}: ${hits.length} hit(s) in the ${sources}, ${allowed} allowed by the list${fromBase ? `, ${fromBase} more that the base commit already had` : ""}`);
