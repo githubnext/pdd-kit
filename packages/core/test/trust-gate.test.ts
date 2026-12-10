@@ -27,7 +27,7 @@ import { fakeElanHome } from "./support/lemmascript-project.ts";
 import { asLsc, extern, fakeLscTools, fakeRead, fakeRun, fn, pinnedLake, provedAudit, record, states, type FakeRefute } from "./support/lemmascript-gate.ts";
 import { needsLinks } from "./support/links.ts";
 import { external, iface, message, palcsOut, palHeader, palOut, proved, targetFacts, targetMessages, testPalHeader } from "./support/pal-output.ts";
-import { writeStandIn } from "./support/stand-in.ts";
+import { programFile, writeStandIn } from "./support/stand-in.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -35,12 +35,14 @@ const execFileAsync = promisify(execFile);
 // the shell running the tests sets, as the stand-in for PAL's clang is.
 for (const name of ["CC", "CPPFLAGS", "CFLAGS"]) delete process.env[name];
 
-// Windows has no cc. There, a stand-in cc first on PATH runs the C compiler the machine has, gcc, whose nm reads its
-// objects, as Linux's cc and nm do.
+// Windows has no cc. There, a stand-in cc first on PATH runs clang, which the stand-in for PAL's clang runs too, so the
+// C the build preprocesses is C clang reads: MinGW's gcc puts C23 in its headers' output (stddef.h's nullptr_t), which
+// clang's default C refuses, so the account could make no AST. It targets MinGW, whose C keeps C99's inline, as Linux's
+// cc does: for its MSVC target clang emits a C inline function's body as a definition. The machine's nm reads its objects.
 if (process.platform === "win32") {
   const bin = temporary("pdd-kit-trust-gate-cc-");
   process.on("exit", () => rmSync(bin, { recursive: true, force: true }));
-  writeStandIn(join(bin, "cc"), "#!/bin/sh\nexec gcc \"$@\"\n");
+  writeStandIn(join(bin, "cc"), "#!/bin/sh\nexec clang --target=x86_64-w64-mingw32 \"$@\"\n");
   process.env.PATH = `${bin}${delimiter}${process.env.PATH}`;
 }
 
@@ -1652,15 +1654,16 @@ test("LemmaScript: each Lake package's modules are built before Lean's audit rea
   const answers = { extract: { "a.ts": { functions: [fn("a")], externs: [] }, "b.ts": { functions: [fn("b")], externs: [] } }, audit: { a: provedAudit("a", "a"), b: provedAudit("b", "b") } };
   const gate = async (build?: { code: number | null; stdout: string; stderr: string }) => {
     const lakeRuns: string[][] = [];
-    const run: Run = async (argv, cwd, env) => { if (argv[0]!.endsWith("lake")) lakeRuns.push([...argv]); return fakeRun({ ...answers, build })(argv, cwd, env); };
+    const run: Run = async (argv, cwd, env) => { if (/(?:^|[\\/])lake(?:\.exe)?$/.test(argv[0]!)) lakeRuns.push([...argv]); return fakeRun({ ...answers, build })(argv, cwd, env); };
     return { ...await lemmascriptTrust({ files: [join(root, "src/a.ts"), join(root, "src/b.ts")], root, auditProgram: "PddKitAudit.lean", run }), lakeRuns };
   };
   const built = await gate();
   assert.equal(built.ok, true, built.text);
   assert.deepEqual(built.lakeRuns.map(argv => argv.slice(1)), [
     ["build", "+«a.def»", "+«a.proof»", "+«b.types»", "+«b.def»", "+«b.proof»"],
-    ["env", join(dirname(pinnedLake()), "lean"), "--run", "PddKitAudit.lean", "«a.def»", "«a.proof»"],
-    ["env", join(dirname(pinnedLake()), "lean"), "--run", "PddKitAudit.lean", "«b.types»", "«b.def»", "«b.proof»"],
+    // Lean by the name this system gives its program: lean.exe on Windows.
+    ["env", join(dirname(pinnedLake()), programFile("lean")), "--run", "PddKitAudit.lean", "«a.def»", "«a.proof»"],
+    ["env", join(dirname(pinnedLake()), programFile("lean")), "--run", "PddKitAudit.lean", "«b.types»", "«b.def»", "«b.proof»"],
   ], "one build of the package's modules, then each file's audit");
 
   const broken = await gate({ code: 1, stdout: "✖ [3/5] Building «b.proof»\nerror: ././src/b.proof.lean:6:2: unsolved goals\nx : Int\n⊢ False\nerror: build failed", stderr: "" });
@@ -1739,7 +1742,7 @@ test("LemmaScript: each refuted SPOT is proved with its //@ skip off, in a scrat
   assert.equal(runs.filter(argv => argv[1] === "lean" && argv[2]!.endsWith(".check.lean")).length, 1, "one Lean run checks them both");
   assert.deepEqual(runs.filter(argv => argv[1] === "lean" && !argv[2]!.endsWith(".check.lean")).map(argv => argv[2]!.split(".").slice(-2, -1)[0]), ["types", "spec", "def"], "the scratch modules build one at a time, in order");
   const scratch = runs.find(argv => argv[0] === "lsc" && argv[1] === "gen")![3]!;
-  assert.match(scratch, /src[\\/]clamp\.test\.pdd-kit-refute-\d+-[0-9a-f]{12}\.ts$/);
+  assert.match(scratch, /src[\\/]pdd-kit-refute-\d+-[0-9a-f]{12}\.ts$/, "the scratch copy is named apart from the test file, beside it");
   const copy = fakeRead.get(scratch)!.split("\n");
   assert.deepEqual([copy[1], copy[10], copy[17]], ["//  lean-module clampspots", "//  skip", "//  skip"], "the copy has the refuted SPOTs' //@ skip off, and lsc's //@ lean-module, which names the files it writes");
   assert.deepEqual(copy.filter((line, index) => line !== spots.split("\n")[index]).length, 3, "and nothing else changed, a string that names no module included");
@@ -1855,15 +1858,38 @@ test("LemmaScript: each refuted SPOT is proved with its //@ skip off, in a scrat
   await writeFile(proofFile, "import «clampspots.def»\n\n/-\nimport «clampspots.types»\n-/\n\nprove_correct inside by\n  velvet_vcgen [inside]\n  simp only [Pure.inside]\n  exact clamp_spec 5 0 10\n");
   assert.equal((await gate()).ok, true);
   const commented = fakeRead.get([...fakeRead.keys()].filter(path => path.endsWith(".check.lean")).at(-1)!)!;
-  assert.match(commented, /^import «clamp\.test\.pdd-kit-refute-\d+-[0-9a-f]{12}\.def»\n\n\/-\nimport «clampspots\.types»\n-\/$/m, "the header's import names the scratch copy's module, and the comment keeps its text");
+  assert.match(commented, /^import «pdd-kit-refute-\d+-[0-9a-f]{12}\.def»\n\n\/-\nimport «clampspots\.types»\n-\/$/m, "the header's import names the scratch copy's module, and the comment keeps its text");
   // When the header doesn't import the test's def, the copy's def is imported after the header's own imports, as Lean read it.
   await writeFile(proofFile, "-- the SPOTs' proofs\nimport «clampspots.types»\n\nprove_correct inside by\n  velvet_vcgen [inside]\n  simp only [Pure.inside]\n  exact clamp_spec 5 0 10\n");
   assert.equal((await gate()).ok, true);
   const added = fakeRead.get([...fakeRead.keys()].filter(path => path.endsWith(".check.lean")).at(-1)!)!;
-  assert.match(added, /^-- the SPOTs' proofs\nimport «clamp\.test\.pdd-kit-refute-\d+-[0-9a-f]{12}\.types»\nimport «clamp\.test\.pdd-kit-refute-\d+-[0-9a-f]{12}\.def»\n\n/, "after the header's own imports, never above the file");
+  assert.match(added, /^-- the SPOTs' proofs\nimport «pdd-kit-refute-\d+-[0-9a-f]{12}\.types»\nimport «pdd-kit-refute-\d+-[0-9a-f]{12}\.def»\n\n/, "after the header's own imports, never above the file");
   await writeFile(proofFile, "import «clampspots.def»\n\nset_option velvet.semantics.termination \"total\"\n\ntheorem helper : True := trivial\n\nprove_correct inside by\n  velvet_vcgen [inside]\n  simp only [Pure.inside]\n  exact clamp_spec 5 0 10\n");
   assert.equal(await readFile(join(root, "src/clamp.def.lean"), "utf8"), "", "a file lsc says it wrote that isn't the scratch copy's stays");
   assert.deepEqual(await scratchLeft(), [], "whatever went wrong, the scratch files are gone");
+});
+
+test("LemmaScript: a test file whose name is near the system's 255-byte limit still has room for its refuted SPOTs' scratch copies", { skip: needsTypeScript }, async t => {
+  const stem = `${"n".repeat(225)}.test`;
+  const spots = [
+    "import { clamp } from \"./clamp\";", "",
+    "// pdd_spot: inside", "//@ ensures \\result === 5", "export function inside(): number {", "  return clamp(5, 0, 10);", "}", "",
+    "// pdd_refute: inside", "//@ skip", "//@ ensures \\result === 6", "export function refuted(): number {", "  return clamp(5, 0, 10);", "}", "",
+  ].join("\n");
+  const root = await project(t, {
+    "package.json": "{}\n", "lakefile.lean": "",
+    "src/clamp.ts": "export function clamp(x: number, lo: number, hi: number): number { return x; }\n",
+    "src/clamp.def.lean": "", "src/clamp.proof.lean": "",
+    [`src/${stem}.ts`]: spots,
+    [`src/${stem}.spec.lean`]: `import «${stem}.types»\n`,
+    [`src/${stem}.def.lean`]: "",
+    [`src/${stem}.proof.lean`]: `import «${stem}.def»\n\nprove_correct inside by\n  velvet_vcgen [inside]\n  simp only [Pure.inside]\n  exact clamp_spec 5 0 10\n`,
+  });
+  const files = ["src/clamp.ts", `src/${stem}.ts`];
+  const answers = { extract: { [`${stem}.ts`]: { functions: [fn("inside")], externs: [extern("clamp", [])] }, "clamp.ts": { functions: [fn("clamp")], externs: [] } }, audit: { [stem]: provedAudit(stem, "inside"), clamp: provedAudit("clamp", "clamp") }, files };
+  const result = await lemmascriptTrust({ files: files.map(file => join(root, file)), root, auditProgram: "PddKitAudit.lean", typescript: typescript!, run: fakeRun(answers) });
+  assert.match(result.text, new RegExp(`^refuted {4}refuted {2}src/${stem}\\.ts:12 {2}Lean doesn't prove it with its //@ skip off, as it must$`, "m"), result.text);
+  assert.deepEqual((await readdir(join(root, "src"))).filter(name => name.includes("pdd-kit")), [], "the scratch files are gone");
 });
 
 test("LemmaScript: files' Lean runs go side by side, but one lsc gen at a time, with only its own scratch copy there; every file reports and the lines keep the files' order, whatever jobs says; a run that throws stops the rest only after the runs started end", { skip: needsTypeScript }, async t => {
@@ -2394,8 +2420,9 @@ test("a native module built from older sources stops the trust gate's writing, n
   const natives = pathToFileURL(createRequire(import.meta.url).resolve("@githubnext/pdd-kit-natives")).href;
   // The native module as built before its contained read said which file it read, which gives the file's text alone, and
   // one whose kind lookup answers in a shape this PDD Kit doesn't take, as the gate asks of a trust-check.mjs beside it.
+  // The read answers through a promise, as this module's does; an older one answering at once reads the same, awaited.
   const olderModules = [
-    ["containedRead", "(folder, parts) => containedRead(folder, parts)?.text ?? null", "a string, where this PDD Kit takes a file's text and which file it is"],
+    ["containedRead", "async (folder, parts) => (await containedRead(folder, parts))?.text ?? null", "a string, where this PDD Kit takes a file's text and which file it is"],
     ["containedKind", "() => 1", "a number, where this PDD Kit takes one of missing, file, folder, other"],
   ] as const;
   for (const [name, answer, said] of olderModules) {
@@ -2415,7 +2442,7 @@ test("a native module built from older sources stops the trust gate's writing, n
     ].join("\n"));
     const run = spawnSync(process.execPath, ["--import", pathToFileURL(older).href, fileURLToPath(new URL("../bin/pdd-kit.mjs", import.meta.url)), "tool", "lemmascript", "trust-gate", "--dir", join(dir, ".github", "pdd-kit")], { encoding: "utf8", timeout: 60_000, killSignal: "SIGKILL" });
     assert.equal(run.status, 1, `${name}: ${run.stdout}${run.stderr}`);
-    assert.match(run.stderr, new RegExp(`^lemmascript trust-gate couldn't run: reading the trust gate needs the native module built with this PDD Kit, so nothing was written\\.\\nPDD Kit's native module doesn't match this PDD Kit, as one built from older sources doesn't: its ${name} gave ${said}\\.\\nRebuild it in the PDD Kit checkout: cd ".+" && npm run build:native \\(it needs Rust, from https://rustup\\.rs, and a C compiler\\)\\.\\n$`), name);
+    assert.match(run.stderr, new RegExp(`^lemmascript trust-gate couldn't run: reading the trust gate needs the native module built with this PDD Kit, so nothing was written\\.\\nPDD Kit's native module doesn't match this PDD Kit, as one built from older sources doesn't: its ${name} gave ${said}\\.\\nRebuild it: in the PDD Kit checkout, .+, run npm run build:native \\(it needs Rust, from https://rustup\\.rs, and a C compiler\\)\\.\\n$`), name);
     assert.equal(await gateOf(dir), before, `${name}: the gate still serves lemmascript and verus`);
   }
 });

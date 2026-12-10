@@ -41,6 +41,7 @@ method cutsOf («from» : Array Int) (n : Int) returns (res : Array Int)
   ensures ensures_2: (res[0]! = n : Prop)
   ensures ensures_3: (res[res.size - 1]! = 0 : Prop)
   ensures ensures_4: (∀ i : Nat, i + 1 < res.size → res[i + 1]! = «from»[(res[i]!).toNat]! ∧ res[i + 1]! < res[i]! : Prop)
+  ensures ensures_5: (∀ i : Nat, i < res.size → 0 ≤ res[i]! ∧ res[i]! ≤ n : Prop)
   do
     let mut cuts : Array Int := #[n]
     let mut k : Int := n
@@ -55,6 +56,7 @@ method cutsOf («from» : Array Int) (n : Int) returns (res : Array Int)
       invariant invariant_7: (cuts[0]! = n : Prop)
       invariant invariant_8: (cuts[cuts.size - 1]! = k : Prop)
       invariant invariant_9: (∀ i : Nat, i + 1 < cuts.size → cuts[i + 1]! = «from»[(cuts[i]!).toNat]! ∧ cuts[i + 1]! < cuts[i]! : Prop)
+      invariant invariant_10: (∀ i : Nat, i < cuts.size → 0 ≤ cuts[i]! ∧ cuts[i]! ≤ n : Prop)
       decreasing j
     do
       if j = k then
@@ -187,8 +189,8 @@ method commentCut (trimmed : String) (style : Int) (closer : String) (spaces : S
     if closer ≠ "" then
       let close := JSString.indexOf trimmed closer
       let «end» := if close ≥ 0 then close else trimmed.length
-      let start := if «end» > 0 && JSString.slice trimmed 0 1 = "*" then 1 else 0
-      return { comment := true, start := start, «end» := «end», closer := if close ≥ 0 then "" else closer }
+      let blockStart := if «end» > 0 && JSString.slice trimmed 0 1 = "*" then 1 else 0
+      return { comment := true, start := blockStart, «end» := «end», closer := if close ≥ 0 then "" else closer }
     if style = 1 && JSString.slice trimmed 0 3 = "//@" then
       let _t4 ← contractEnd trimmed spaces
       let words := _t4
@@ -198,8 +200,8 @@ method commentCut (trimmed : String) (style : Int) (closer : String) (spaces : S
     if style = 1 && JSString.slice trimmed 0 2 = "//" then
       let _t5 ← runEnd trimmed 0 "/"
       let slashes := _t5
-      let start := if JSString.slice trimmed slashes (slashes + 1) = "!" then slashes + 1 else slashes
-      return { comment := true, start := start, «end» := trimmed.length, closer := "" }
+      let lineStart := if JSString.slice trimmed slashes (slashes + 1) = "!" then slashes + 1 else slashes
+      return { comment := true, start := lineStart, «end» := trimmed.length, closer := "" }
     if style = 1 && JSString.slice trimmed 0 2 = "/*" then
       let _t6 ← blockCut trimmed "*/"
       return _t6
