@@ -23,9 +23,14 @@ describe("ast_grep parity contract", () => {
     await assert.rejects(runAstGrep({ pat: "fn", paths: [path], skip: 4294967295.5 }, { cwd: packageRoot }), /skip must be a number from 0 to 4294967295/);
     await assert.rejects(runAstGrep({ pat: "fn", paths: [path], skip: Number.NaN }, { cwd: packageRoot }), /skip must be a number from 0 to 4294967295/);
     // Refused at the boundary: -Infinity, which has no integer reading, and finite skips past the u32 range (2 ** 53 + 1
-    // is 2 ** 53 as a double). validateSkip refuses a value that isn't finite, then hands the raw double to the skip rule.
+    // is 2 ** 53 as a double). validateSkip refuses a skip that isn't a finite number up to the maximum, then asks the
+    // skip rule of the floored skip.
     for (const skip of [Number.NEGATIVE_INFINITY, 1e300, 2 ** 53 + 1, Number.MAX_SAFE_INTEGER]) {
       await assert.rejects(runAstGrep({ pat: "fn", paths: [path], skip }, { cwd: packageRoot }), /skip must be a number from 0 to 4294967295/, String(skip));
+    }
+    // An untyped caller can pass a skip that isn't a number at all: it's refused as it is, never read as a number.
+    for (const skip of [null, "", "5", false, true, [], 1n, Symbol("skip")]) {
+      await assert.rejects(runAstGrep({ pat: "fn", paths: [path], skip: skip as unknown as number }, { cwd: packageRoot }), { name: "ToolError", message: /skip must be a number from 0 to 4294967295/ }, String(skip));
     }
     const largest = await runAstGrep({ pat: "fn $NAME($$$) { $$$ }", paths: [path], skip: 4294967295 }, { cwd: packageRoot });
     assert.equal(largest.content[0]?.text, "2 matches in 1 file; nothing at skip 4294967295");
