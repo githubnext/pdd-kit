@@ -119,6 +119,29 @@ test("a reader's whole result comes through the ledger but for what it couldn't 
   assert.deepEqual(twinLines, lines, "records() and readWhole() print an unread entry alike");
 });
 
+test("an unread entry prints without the control characters a terminal acts on and at most 300 characters, each entry still its own unread fact", () => {
+  const ledger = new TrustLedger();
+  ledger.source("a.proof.lean");
+  const lines: string[] = [];
+  const long = "x".repeat(1000);
+  ledger.readWhole({ records: [], unread: ["\u001b[31mred\u001b[0m and\u0007 a bell\u009b2J", long, "same\u0000", "same\u007f"] }, "Lean's reading", lines);
+  assert.deepEqual(lines, [
+    "UNREAD     Lean's reading: red and a bell",
+    `UNREAD     Lean's reading: ${"x".repeat(300)}…`,
+    "UNREAD     Lean's reading: same",
+    "UNREAD     Lean's reading: same",
+  ], "CSI sequences, C0 and C1 controls and DEL go; a long entry is cut to 300 and says so");
+  ledger.nothingToCheck("a.proof.lean");
+  assert.equal(ledger.verdict().lines.at(-1), "trust account: 4 problem(s): read the lines above", "two entries that print alike are two unread facts");
+  const pair = "\u{1F600}".repeat(301);
+  const cut: string[] = [];
+  new TrustLedger().readWhole({ unread: [pair] }, "s", cut);
+  assert.equal(cut[0], `UNREAD     s: ${"\u{1F600}".repeat(300)}…`, "300 code points, no surrogate pair split");
+  const twin: string[] = [];
+  new TrustLedger().records({ records: [], unread: ["\u001b[31mred\u001b[0m and\u0007 a bell\u009b2J", long] }, "Lean's reading", twin);
+  assert.deepEqual(twin, lines.slice(0, 2), "records() prints an entry as readWhole() does");
+});
+
 test("only a ledger the door made can be judged: an object shaped like one has no private facts", () => {
   const forged = Object.create(TrustLedger.prototype) as TrustLedger;
   assert.throws(() => forged.verdict(), TypeError);
