@@ -7,6 +7,7 @@ import {
   spotAstralWidth,
   spotBareColonKept,
   spotCapitalAKept,
+  spotCapitalOfTwoCharacters,
   spotColonJoinedRange,
   spotContestNotTest,
   spotDashFirstKept,
@@ -169,6 +170,13 @@ export function refuteCapitalADropped(): string {
   return spotCapitalAKept();
 }
 
+// pdd_refute: two_characters_capitalized
+//@ skip
+//@ ensures \result === "Ab"
+export function refuteTwoCharactersCapitalized(): string {
+  return spotCapitalOfTwoCharacters();
+}
+
 // pdd_refute: tests_folder_missed
 //@ skip
 //@ ensures \result === false
@@ -306,6 +314,7 @@ test("spotDotTestName", () => assert.equal(spotDotTestName(), true));
 test("spotTrailingDotNotTest", () => assert.equal(spotTrailingDotNotTest(), false));
 test("spotZeroInRange", () => assert.equal(spotZeroInRange(), "src/a.c"));
 test("spotCapitalAKept", () => assert.equal(spotCapitalAKept(), "AToZ"));
+test("spotCapitalOfTwoCharacters", () => assert.equal(spotCapitalOfTwoCharacters(), "ab"));
 test("spotTestsFolder", () => assert.equal(spotTestsFolder(), true));
 test("spotSpecFolderNotTest", () => assert.equal(spotSpecFolderNotTest(), false));
 test("spotTestName", () => assert.equal(spotTestName(), true));

@@ -150,4 +150,7 @@ def moduleWordsPrefix (name : String) (n : Nat) : String :=
       moduleWordsPrefix name (n - 1) ++ (if starts then capitalOf c else c)
 termination_by n
 
+def spotCapitalOfTwoCharacters  : String :=
+  capitalOf "ab"
+
 end Pure

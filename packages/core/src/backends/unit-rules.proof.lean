@@ -492,3 +492,7 @@ prove_correct spotAstralWidth by
   simp at ensures_1 ensures_2
   have hr : a = 0 - 1 ∨ a = 0 ∨ a = 1 := by omega
   rcases hr with rfl | rfl | rfl <;> simp [f0, e0, f1, e1] at ensures_3 h40 h50 h41 h51 ⊢
+
+prove_correct spotCapitalOfTwoCharacters by
+  velvet_vcgen [spotCapitalOfTwoCharacters] with (expose_names; try finish)
+  decide

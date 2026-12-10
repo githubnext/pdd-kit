@@ -689,6 +689,12 @@ export function spotCapitalAKept(): string {
   return tlaModuleName("A to Z");
 }
 
+// pdd_spot: the capital rule leaves a text that isn't one character as it is.
+//@ ensures \result === "ab"
+export function spotCapitalOfTwoCharacters(): string {
+  return capitalOf("ab");
+}
+
 // pdd_spot: a letter outside ASCII ends a word.
 //@ ensures \result === "CafAuLait"
 export function spotNonAsciiSplits(): string {

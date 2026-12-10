@@ -593,6 +593,11 @@ method spotCapitalAKept  returns (res : String)
     let _t51 ← tlaModuleName "A to Z"
     return _t51
 
+method spotCapitalOfTwoCharacters  returns (res : String)
+  ensures ensures_1: (res = "ab" : Prop)
+  do
+    return Pure.spotCapitalOfTwoCharacters
+
 method spotNonAsciiSplits  returns (res : String)
   ensures ensures_1: (res = "CafAuLait" : Prop)
   do
