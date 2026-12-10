@@ -1,17 +1,25 @@
 --------------------------- MODULE InstallLockSpots ---------------------------
 (***************************************************************************)
-(* SPOTs: what an install that returns has, and stories the model must     *)
-(* allow. Each Spot* invariant must hold. Each Refuted* invariant is a     *)
-(* claim the intent rejects, and TLC must give a counterexample for it:    *)
-(* Refuted* over Spec shows a story can happen; RefutedNoDrain* over       *)
-(* NoDrainSpec shows the drains are what keep the guarantees; and          *)
-(* RefutedNoKillOnClose* (Windows, KillOnClose FALSE) shows the guarantee  *)
-(* on Windows rests on a job's processes writing nothing once its last     *)
-(* handle has closed.                                                      *)
+(* SPOTs: that the guarantees count one install, what an install that      *)
+(* returns has, and stories the model must allow. Each Spot* invariant     *)
+(* must hold. Each Refuted* invariant is a claim the intent rejects, and   *)
+(* TLC must give a counterexample for it: Refuted* over Spec shows a story *)
+(* can happen; RefutedNoDrain* over NoDrainSpec shows the drains are what  *)
+(* keep the guarantees; and RefutedNoKillOnClose* (Windows, KillOnClose    *)
+(* FALSE) shows the guarantee on Windows rests on a job's processes        *)
+(* writing nothing once its last handle has closed.                        *)
 (***************************************************************************)
 EXTENDS InstallLock
 
 Intended == INSTANCE InstallLockSpec
+
+\* The guarantees count one: two installs whose processes both run, and which both hold the lock, break them, and one
+\* install's alone doesn't.
+TwoInstalls == CHOOSE two \in SUBSET Procs : Cardinality(two) = 2
+OneInstall == {CHOOSE one \in Procs : TRUE}
+Two == INSTANCE InstallLockSpec WITH cmd <- [q \in Procs |-> q \in TwoInstalls], holdsM <- [q \in Procs |-> q \in TwoInstalls]
+One == INSTANCE InstallLockSpec WITH cmd <- [q \in Procs |-> q \in OneInstall], holdsM <- [q \in Procs |-> q \in OneInstall]
+SpotGuaranteesCountOne == ~Two!OneInstallWrites /\ ~Two!OneHolder /\ One!OneInstallWrites /\ One!OneHolder
 
 \* Every install that returns the tool, returns it finished.
 SpotReturnedIsFinished == \A p \in Procs : pc[p] = "done" /\ alive[p] => folder = "finished"
