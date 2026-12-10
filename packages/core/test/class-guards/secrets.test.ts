@@ -250,9 +250,11 @@ const secretExits: GuardRule = {
     if (!Node.isCallExpression(node)) return [];
     const callee = node.getExpression();
     if (!Node.isPropertyAccessExpression(callee)) return [];
-    const exit = exits[callee.getName()];
+    const name = callee.getName();
+    // Only the exits' own names: an inherited one, such as toString, is no exit.
+    const exit = Object.hasOwn(exits, name) ? exits[name] : undefined;
     if (!exit || !isSecret(callee.getExpression())) return [];
-    return exit.allowed(carrier(node), node) ? [] : [hit(node, `${callee.getName()}() ${exit.where}`)];
+    return exit.allowed(carrier(node), node) ? [] : [hit(node, `${name}() ${exit.where}`)];
   })),
 };
 
@@ -388,6 +390,7 @@ test("SC-1 finds a Secret's bytes anywhere but straight into the runtime's own c
       "  send(url, { headers: { authorization: secret!.headerFor(url) } });",
       "  const other = { headerFor: (to: string) => to, stdin: () => url, boundTo: (to: string) => to };",
       "  console.log(other.headerFor(url), other.stdin(), other.boundTo(url));",
+      "  console.log(secret!.toString(), String(secret));",
       "}",
     ].join("\n"),
     "src/destinations.ts": [
