@@ -1,6 +1,6 @@
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { accessSync, closeSync, constants, existsSync, fstatSync, openSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { accessSync, closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
 import { access, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
@@ -9051,24 +9051,37 @@ function repositoryRoot() {
     const top = git === undefined ? undefined : spawnProgramSync(git, ["rev-parse", "--show-toplevel"], { encoding: "utf8" });
     return top?.status === 0 && top.stdout.trim() ? top.stdout.trim() : process.cwd();
 }
+/** The most bytes the carried audit program may hold, far more than the PddKitAudit.lean pdd-kit ships. */
+const auditProgramLimit = 1 << 20;
 /**
  * Whether the file at `a` holds the program at `b`, the same bytes once each `\r\n` is read as `\n`, as trust-gate
- * --check reads the files it wrote: a checkout on Windows can write either line end. `a` is read only when it is a
- * regular file no longer than the program with every line end doubled, opened so that a pipe can't block the read.
+ * --check reads the files it wrote: a checkout on Windows can write either line end. The program is read up to
+ * `auditProgramLimit` bytes, and `a` up to the program's length with every line end doubled; a file that is no regular
+ * file, or holds a byte past its limit however it grows while it is read, isn't it. Each is opened so that a pipe can't
+ * block the read.
  */
 function sameText(a, b) {
     const text = (path, limit) => {
         const fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
         try {
-            const stat = fstatSync(fd);
-            return stat.isFile() && stat.size <= limit ? readFileSync(fd, "latin1").replaceAll("\r\n", "\n") : undefined;
+            if (!fstatSync(fd).isFile())
+                return undefined;
+            const buffer = Buffer.alloc(limit + 1);
+            let length = 0;
+            while (length < buffer.length) {
+                const read = readSync(fd, buffer, length, buffer.length - length, null);
+                if (read === 0)
+                    break;
+                length += read;
+            }
+            return length > limit ? undefined : buffer.toString("latin1", 0, length).replaceAll("\r\n", "\n");
         }
         finally {
             closeSync(fd);
         }
     };
     try {
-        const program = text(b, Number.MAX_SAFE_INTEGER);
+        const program = text(b, auditProgramLimit);
         return program !== undefined && text(a, 2 * program.length) === program;
     }
     catch {
