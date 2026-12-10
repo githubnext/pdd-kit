@@ -6346,7 +6346,7 @@ function useTreePaths(tree) {
     // Note: the reading that runs.
     //@ ensures \result === pathsFrom(tree, 0, [""], "")
     const paths = [];
-    const prefixes = [""];
+    let prefixes = [""];
     let segment = "";
     let stopped = false;
     let i = 0;
@@ -6370,14 +6370,14 @@ function useTreePaths(tree) {
                 if (prefixes.length === 1)
                     stopped = true;
                 else
-                    prefixes.pop();
+                    prefixes = prefixes.slice(0, prefixes.length - 1);
             }
         }
         else
             segment = segment + c;
         i = i + 1;
     }
-    if (!stopped && segment !== "")
+    if (!stopped && segment !== "" && prefixes.length > 0)
         paths.push(prefixes[prefixes.length - 1] + segment);
     return paths;
 }

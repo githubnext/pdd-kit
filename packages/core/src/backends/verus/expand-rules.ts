@@ -298,7 +298,7 @@ export function useTreePaths(tree: string): string[] {
   // Note: the reading that runs.
   //@ ensures \result === pathsFrom(tree, 0, [""], "")
   const paths: string[] = [];
-  const prefixes: string[] = [""];
+  let prefixes: string[] = [""];
   let segment = "";
   let stopped = false;
   let i = 0;
@@ -318,12 +318,12 @@ export function useTreePaths(tree: string): string[] {
       segment = "";
       if (c === "}") {
         if (prefixes.length === 1) stopped = true;
-        else prefixes.pop();
+        else prefixes = prefixes.slice(0, prefixes.length - 1);
       }
     } else segment = segment + c;
     i = i + 1;
   }
-  if (!stopped && segment !== "") paths.push(prefixes[prefixes.length - 1]! + segment);
+  if (!stopped && segment !== "" && prefixes.length > 0) paths.push(prefixes[prefixes.length - 1]! + segment);
   return paths;
 }
 

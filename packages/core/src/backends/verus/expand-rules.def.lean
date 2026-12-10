@@ -230,11 +230,11 @@ method useTreePaths (tree : String) returns (res : Array String)
           if prefixes.size = 1 then
             stopped := true
           else
-            prefixes := if prefixes.size > 0 then prefixes.extract 0 (prefixes.size - 1) else prefixes
+            prefixes := prefixes.extract 0 (prefixes.size - 1)
       else
         segment := segment ++ c
       i := i + 1
-    if !(stopped) && segment ≠ "" then
+    if !(stopped) && segment ≠ "" && prefixes.size > 0 then
       paths := Array.push paths (prefixes[prefixes.size - 1]! ++ segment)
     return paths
 
