@@ -1,4 +1,4 @@
-import { temporary } from "./support/hermetic.ts";
+import { temporary, withVariables } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
@@ -233,18 +233,11 @@ async function fakeProject(t: TestContext, packages: readonly FakePackage[], ver
 
 /** What `pdd-kit tool <backend> <tool> …` prints and the code it exits with, with the variables in `env` set while it runs. */
 async function tool(env: Record<string, string>, name: string, args: string[], timeoutMs = 120_000): Promise<{ code: number; out: string }> {
-    const saved = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
-    Object.assign(process.env, env);
-    try {
+    return withVariables(env, async () => {
         const out: string[] = [];
         const code = await runTool("verus", name, args, { out: text => out.push(text), err: text => out.push(text) }, AbortSignal.timeout(timeoutMs));
         return { code, out: out.join("") };
-    } finally {
-        for (const [key, value] of Object.entries(saved)) {
-            if (value === undefined) delete process.env[key];
-            else process.env[key] = value;
-        }
-    }
+    });
 }
 
 /**
