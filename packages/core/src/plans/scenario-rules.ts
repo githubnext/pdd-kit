@@ -23,6 +23,8 @@ export function isLineBreak(c: string): boolean {
 /** The first place from `from` up to `to` that isn't a space, or `to`: where a line trimmed starts. */
 //@ pure
 export function trimmedStart(text: string, from: number, to: number): number {
+  // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
+  //@ ensures \result === trimmedStart(text, from, to)
   //@ type from nat
   //@ type to nat
   //@ type \result nat
@@ -34,6 +36,8 @@ export function trimmedStart(text: string, from: number, to: number): number {
 /** The place after the last character from `from` up to `to` that isn't a space, or `from`: where a line trimmed ends. */
 //@ pure
 export function trimmedEnd(text: string, from: number, to: number): number {
+  // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
+  //@ ensures \result === trimmedEnd(text, from, to)
   //@ type from nat
   //@ type to nat
   //@ type \result nat
@@ -45,6 +49,8 @@ export function trimmedEnd(text: string, from: number, to: number): number {
 /** Whether `text` holds `word` at `at`. */
 //@ pure
 export function holdsAt(text: string, at: number, word: string): boolean {
+  // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
+  //@ ensures \result === holdsAt(text, at, word)
   //@ type at nat
   return text.slice(at, at + word.length) === word;
 }
@@ -102,6 +108,8 @@ export function lineKind(text: string, start: number, end: number): string {
 /** A scenario's title on its trimmed line `text[start, end)`: what follows its keyword, its leading spaces left out. */
 //@ pure
 export function titleOf(text: string, start: number, end: number): string {
+  // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
+  //@ ensures \result === titleOf(text, start, end)
   //@ type start nat
   //@ type end nat
   return text.slice(trimmedStart(text, start + scenarioKeyword(text, start, end), end), end);
@@ -138,6 +146,7 @@ export function lineTags(text: string, start: number, end: number): string[] {
   while (at < end) {
     //@ invariant start <= at && at <= end
     //@ invariant tagsFrom(text, at, end, tag, open, tags) === tagsFrom(text, start, end, "", false, [])
+    //@ invariant !open ==> tag === ""
     //@ decreases end - at
     const c = text.slice(at, at + 1);
     if (isSpace(c)) {
@@ -168,6 +177,8 @@ export interface GherkinScenarios {
 /** No scenario. */
 //@ pure
 export function noScenarios(): GherkinScenarios {
+  // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
+  //@ ensures \result === noScenarios()
   return { titles: [], tags: [], own: [] };
 }
 
@@ -294,6 +305,8 @@ export function endsTarget(c: string): boolean {
 /** The first place from `from` on that ends a link's target, or the text's end. */
 //@ pure
 export function targetEnd(text: string, from: number): number {
+  // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
+  //@ ensures \result === targetEnd(text, from)
   //@ type from nat
   //@ type \result nat
   //@ decreases text.length - from

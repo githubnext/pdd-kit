@@ -193,7 +193,7 @@ lean_lib ScaffoldRules where
 -- src/plans/scenario-rules.ts and its tests
 lean_lib ScenarioRules where
   srcDir := "src/plans"
-  roots := #[`«scenario-rules.types», `«scenario-rules.def», `«scenario-rules.test.def»]
+  roots := #[`«scenario-rules.types», `«scenario-rules.def», `«scenario-rules.spec», `«scenario-rules.proof», `«scenario-rules.test.def»]
 
 -- src/workflows/lib/score-rules.ts and its tests
 lean_lib ScoreRules where
