@@ -303,13 +303,18 @@ prove_correct explainedFrom by
 prove_correct showsInCode by
   velvet_vcgen [showsInCode] with (expose_names; try finish)
   case ensures_1 =>
-    have h : Pure.anyWordFrom a name m = false := by
-      unfold Pure.anyWordFrom
-      simp [show m ≥ a.size by omega]
-    simp only [h] at invariant_2
     subst_vars
-    cases hit <;> simp_all
+    cases hit
+    · have hm : ¬ m < (Pure.codeFrom term 0 false 0 #[]).size := by simpa using h_done_with
+      have h : Pure.anyWordFrom (Pure.codeFrom term 0 false 0 #[]) name m = false := by
+        unfold Pure.anyWordFrom
+        simp [show m ≥ (Pure.codeFrom term 0 false 0 #[]).size by omega]
+      simp_all
+    · simp_all
   all_goals
+    simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at h_loop
+    obtain ⟨hm, hh⟩ := h_loop
+    subst hh
     rw [← invariant_2]
     conv => rhs; rhs; unfold Pure.anyWordFrom
     simp only [show ¬ m ≥ a.size by omega, ite_false]
@@ -320,12 +325,17 @@ prove_correct showsInCode by
 prove_correct explained by
   velvet_vcgen [explained] with (expose_names; try finish)
   case ensures_1 =>
-    have h : Pure.explainedFrom terms name k = false := by
-      unfold Pure.explainedFrom
-      simp [show k ≥ terms.size by omega]
-    simp only [h] at invariant_1
-    cases hit <;> simp_all
+    cases hit
+    · have hk : ¬ k < terms.size := by simpa using h_done_with
+      have h : Pure.explainedFrom terms name k = false := by
+        unfold Pure.explainedFrom
+        simp [show k ≥ terms.size by omega]
+      simp_all
+    · simp_all
   all_goals
+    simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at h_loop
+    obtain ⟨hk, hh⟩ := h_loop
+    subst hh
     rw [← invariant_1]
     conv => rhs; rhs; unfold Pure.explainedFrom
     simp only [show ¬ k ≥ terms.size by omega, ite_false]

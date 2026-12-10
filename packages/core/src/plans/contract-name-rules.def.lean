@@ -427,7 +427,7 @@ method showsInCode (term : String) (name : String) returns (res : Bool)
     let mut spans : Array String := _t22
     let mut hit : Bool := false
     let mut m : Nat := 0
-    while m < spans.size
+    while m < spans.size && !(hit)
       invariant invariant_1: (spans = Pure.codeFrom term 0 false 0 #[] : Prop)
       invariant invariant_2: (hit ∨ Pure.anyWordFrom spans name m ↔ Pure.anyWordFrom spans name 0 : Prop)
       decreasing spans.size - m
@@ -435,9 +435,7 @@ method showsInCode (term : String) (name : String) returns (res : Bool)
       let _t23 ← hasWord spans[m]! name
       if _t23 then
         hit := true
-        m := spans.size
-      else
-        m := m + 1
+      m := m + 1
     return hit
 
 method explained (terms : Array String) (name : String) returns (res : Bool)
@@ -445,7 +443,7 @@ method explained (terms : Array String) (name : String) returns (res : Bool)
   do
     let mut hit : Bool := false
     let mut k : Nat := 0
-    while k < terms.size
+    while k < terms.size && !(hit)
       invariant invariant_1: (hit ∨ Pure.explainedFrom terms name k ↔ Pure.explainedFrom terms name 0 : Prop)
       decreasing terms.size - k
     do
@@ -456,9 +454,7 @@ method explained (terms : Array String) (name : String) returns (res : Bool)
         _branch7 := _t25 = name
       if _branch7 then
         hit := true
-        k := terms.size
-      else
-        k := k + 1
+      k := k + 1
     return hit
 
 method unexplainedFrom (names : Array String) (terms : Array String) (k : Nat) (found : Array Nat) returns (res : Array Nat)

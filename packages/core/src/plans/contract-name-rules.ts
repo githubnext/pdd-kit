@@ -623,14 +623,12 @@ export function showsInCode(term: string, name: string): boolean {
   const spans = codeSpans(term);
   let hit = false;
   let m = 0;
-  while (m < spans.length) {
+  while (m < spans.length && !hit) {
     //@ invariant spans === codeFrom(term, 0, false, 0, [])
     //@ invariant (hit || anyWordFrom(spans, name, m)) <==> anyWordFrom(spans, name, 0)
     //@ decreases spans.length - m
-    if (hasWord(spans[m]!, name)) {
-      hit = true;
-      m = spans.length;
-    } else m = m + 1;
+    if (hasWord(spans[m]!, name)) hit = true;
+    m = m + 1;
   }
   return hit;
 }
@@ -642,13 +640,11 @@ export function explained(terms: string[], name: string): boolean {
   //@ type k nat
   let hit = false;
   let k = 0;
-  while (k < terms.length) {
+  while (k < terms.length && !hit) {
     //@ invariant (hit || explainedFrom(terms, name, k)) <==> explainedFrom(terms, name, 0)
     //@ decreases terms.length - k
-    if (showsInCode(terms[k]!, name) || trimmed(terms[k]!) === name) {
-      hit = true;
-      k = terms.length;
-    } else k = k + 1;
+    if (showsInCode(terms[k]!, name) || trimmed(terms[k]!) === name) hit = true;
+    k = k + 1;
   }
   return hit;
 }
