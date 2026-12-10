@@ -33,7 +33,7 @@ export function objectTextsFrom(text: string, i: number, depth: number, inString
  * string escapes the character after it. A loop, so a long output needs no stack.
  */
 export function jsonObjectTexts(text: string): string[] {
-  // The Verus output reader takes each top-level object in the output from its opening brace to the brace that closes it, counting no brace inside a string
+  // The Verus output reader takes each top-level brace-delimited text in the output, from an opening brace to the brace that closes it, counting no brace inside a string
   //@ ensures \result === objectTextsFrom(text, 0, 0, false, 0, [])
   //@ type i nat
   //@ type depth nat
@@ -154,7 +154,7 @@ export function reportLinesFrom(reports: ReportSummary[], r: number, lines: stri
 
 /** What the report tool prints of the verification results Verus printed. Loops, so a long report needs no stack. */
 export function describeReports(reports: ReportSummary[]): string[] {
-  // The Verus report reader says Verus checked nothing exactly when its output holds no verification results
+  // The Verus report reader prints only the line that says Verus printed no verification results exactly when it is given no report
   //@ ensures reports.length === 0 <==> (\result.length === 1 && \result[0] === "Verus printed no verification results: either it didn't run (cargo found the crate fresh), the package sets no `verify = true` under [package.metadata.verus], or the run failed before verifying. Read the output below.")
   // The Verus report reader prints each report's header and then one line for each function, verified or FAILED as its verdict says
   //@ ensures reports.length > 0 ==> \result === reportLinesFrom(reports, 0, [])
@@ -204,7 +204,7 @@ export function jsonLinesFrom(output: string, i: number, start: number, found: s
  * diagnostic, among whatever else was printed. A loop, so a long output needs no stack.
  */
 export function jsonLines(output: string): string[] {
-  // The Verus probe reads a diagnostic from each line of the output that starts with a brace, and from no other line
+  // The Verus probe takes as diagnostic candidates exactly the lines of the output, cut at each newline, that start with a brace
   //@ ensures \result === jsonLinesFrom(output, 0, 0, [])
   //@ type i nat
   //@ type start nat
@@ -295,7 +295,7 @@ export function movedLinesFrom(lines: string[], at: number, mode: number, depth:
  * `verus!`. A loop, so a long file needs no stack.
  */
 export function innerAttributeLines(lines: string[]): boolean[] {
-  // The Verus probe moves before verus! only the inner doc comments and inner attributes a file opens with, and stops at its first other line
+  // The Verus probe marks to move before verus! exactly the opening marker lines a file starts with, passing over plain comment lines, and stops at its first other line
   //@ ensures \result === movedLinesFrom(lines, 0, 0, 0, [])
   //@ type at nat
   const moved: boolean[] = [];
