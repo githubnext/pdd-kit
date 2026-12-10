@@ -154,17 +154,26 @@ const lscStageScript = [
 
 /**
  * A script for `node -e <script> -- <new> <folder>` that renames the folder `new` to exactly `folder`, as install.ts's
- * moveInto does: when a folder is there, it is renamed aside first and removed after. A rename never moves a folder into
- * another one, so when another install puts a folder at `folder` meanwhile, the rename fails and leaves both alone.
+ * moveInto does: when a folder is there, it is renamed aside first. A rename never moves a folder into another one, so
+ * when another install puts a folder at `folder` meanwhile, the rename fails and leaves that one alone. When the new
+ * folder can't be put in place, the old one is renamed back, so the old install stays; it is removed only when another
+ * install's folder is there instead. Once the new folder is in place the install has succeeded: an old folder that can't
+ * be removed is said, and left.
  */
 const lscPublishScript = [
   'const { randomBytes } = require("node:crypto");',
-  'const { renameSync, rmSync } = require("node:fs");',
+  'const { existsSync, renameSync, rmSync } = require("node:fs");',
   "const [stage, home] = process.argv.slice(1);",
   "try { renameSync(stage, home); } catch {",
   '  const stale = home + ".stale-" + randomBytes(6).toString("hex");',
   "  try { renameSync(home, stale); } catch {}",
-  "  try { renameSync(stage, home); } finally { rmSync(stale, { recursive: true, force: true }); }",
+  "  try { renameSync(stage, home); } catch (error) {",
+  "    try { renameSync(stale, home); } catch { if (existsSync(home)) rmSync(stale, { recursive: true, force: true }); }",
+  "    throw error;",
+  "  }",
+  "  try { rmSync(stale, { recursive: true, force: true }); } catch (error) {",
+  '    process.stderr.write("The new install is in place, but the old one, renamed to " + stale + ", couldn\'t be removed: " + error.message + ". Remove it when nothing uses it.\\n");',
+  "  }",
   "}",
 ].join("\n");
 

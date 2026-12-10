@@ -566,12 +566,18 @@ jobs:
           npm ci --no-audit --no-fund
           cd -- "$lsc_stage/.."
           node -e '\''const { randomBytes } = require("node:crypto");
-          const { renameSync, rmSync } = require("node:fs");
+          const { existsSync, renameSync, rmSync } = require("node:fs");
           const [stage, home] = process.argv.slice(1);
           try { renameSync(stage, home); } catch {
             const stale = home + ".stale-" + randomBytes(6).toString("hex");
             try { renameSync(home, stale); } catch {}
-            try { renameSync(stage, home); } finally { rmSync(stale, { recursive: true, force: true }); }
+            try { renameSync(stage, home); } catch (error) {
+              try { renameSync(stale, home); } catch { if (existsSync(home)) rmSync(stale, { recursive: true, force: true }); }
+              throw error;
+            }
+            try { rmSync(stale, { recursive: true, force: true }); } catch (error) {
+              process.stderr.write("The new install is in place, but the old one, renamed to " + stale + ", couldn'\''\'\'''\''t be removed: " + error.message + ". Remove it when nothing uses it.\n");
+            }
           }'\'' -- "$lsc_new" "$lsc_home"'
 
       - name: 'Install the pinned elan'

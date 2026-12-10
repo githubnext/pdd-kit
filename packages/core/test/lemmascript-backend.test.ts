@@ -2312,6 +2312,30 @@ test("the install lines put the new install in place only once npm ci succeeds, 
         assert.notEqual(raced.status, 0, raced.stderr);
         assert.deepEqual(await readdir(home), ["other"], "the other install's folder is as it put it");
         assert.deepEqual((await readdir(join(root, "tools", "lemmascript"))).sort(), ["0.6.19", "0.6.6.new-1"], "and this run's folders are gone");
+        // Node.js failing where the lines touch the folders, as a disk can: `fails` gives the error, `when` the call it fails.
+        await writeFile(join(root, "fail.cjs"), [
+            'const fs = require("node:fs");',
+            "const fail = (name, when) => { const real = fs[name]; fs[name] = (...args) => { if (when(...args.map(String))) throw Object.assign(new Error(\"EIO: i/o error, \" + name), { code: \"EIO\" }); return real(...args); }; };",
+            'if (process.env.FAIL === "publish") fail("renameSync", from => /\\.new-[A-Za-z0-9]{6}$/.test(from));',
+            'if (process.env.FAIL === "cleanup") fail("rmSync", path => /\\.stale-[0-9a-f]{12}$/.test(path));',
+        ].join("\n"));
+        const failing = async (where: string) => {
+            await rm(home, { recursive: true, force: true });
+            await mkdir(join(home, "node_modules"), { recursive: true });
+            await writeFile(join(home, "node_modules", "marker"), "old\n");
+            return spawnSync("/bin/sh", ["-c", ["set -eu", ...lscInstallLines].join("\n")], { cwd: root, encoding: "utf8", env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}`, PDD_KIT_TOOLS_HOME: join(root, "tools"), NODE_OPTIONS: `--require=${join(root, "fail.cjs")}`, FAIL: where } });
+        };
+        // The new folder can't be put in place: the old install is renamed back and stays, and the install fails.
+        const unpublished = await failing("publish");
+        assert.notEqual(unpublished.status, 0, unpublished.stderr);
+        assert.equal(await readFile(join(home, "node_modules", "marker"), "utf8"), "old\n", "the old install is back");
+        assert.deepEqual((await readdir(join(root, "tools", "lemmascript"))).sort(), ["0.6.19", "0.6.6.new-1"], "and no other folder is left");
+        // The old folder can't be removed once the new one is in place: the install has succeeded, and says what is left.
+        const uncleaned = await failing("cleanup");
+        assert.equal(uncleaned.status, 0, uncleaned.stderr);
+        assert.equal(await readFile(join(home, "node_modules", "marker"), "utf8"), "new\n");
+        assert.match(uncleaned.stderr, /The new install is in place, but the old one, renamed to .*0\.6\.19\.stale-[0-9a-f]{12}, couldn't be removed: EIO/);
+        assert.equal((await readdir(join(root, "tools", "lemmascript"))).filter(name => /^0\.6\.19\.stale-[0-9a-f]{12}$/.test(name)).length, 1);
     } finally { await rm(root, { recursive: true, force: true }); }
 });
 
