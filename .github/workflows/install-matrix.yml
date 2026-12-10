@@ -364,14 +364,16 @@ jobs:
       - name: install (${{ matrix.backend }})
         run: in-leg node scripts/install-matrix.ts install "$BACKEND" --project "$PROJECT"
 
-      # Only a whole build at the pin is kept: install-fstar.sh writes version.txt last.
+      # Only a whole build at the pin is kept: an executable fstar.exe, and the pinned commit in version.txt, which
+      # install-fstar.sh writes last.
       - name: Check pal-csharp's F* is the pinned build
         id: fstar-built
         if: always() && matrix.backend == 'pulse-csharp' && steps.fstar-cache.outputs.cache-hit != 'true'
         env:
           COMMIT: ${{ steps.fstar.outputs.commit }}
         run: |
-          if [ -n "$COMMIT" ] && [ "$(cat "$PROJECT/.pdd-kit/vendor/pal-csharp/tools/fstar/version.txt" 2>/dev/null)" = "$COMMIT" ]; then
+          fstar="$PROJECT/.pdd-kit/vendor/pal-csharp/tools/fstar"
+          if [ -n "$COMMIT" ] && [ -f "$fstar/bin/fstar.exe" ] && [ -x "$fstar/bin/fstar.exe" ] && [ "$(cat "$fstar/version.txt" 2>/dev/null)" = "$COMMIT" ]; then
             echo "built=true" >> "$GITHUB_OUTPUT"
           fi
 

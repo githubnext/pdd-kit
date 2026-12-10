@@ -480,23 +480,34 @@ test("with pal-csharp's F* at the pin already in the checkout's folder, as CI re
   assert.equal(existsSync(log), false, "OCaml's install does nothing, and opam never runs");
   // palcsInstall's lines up to F*'s build and its check, with pal-csharp's address and pin the local repository's.
   const lines = palcsInstall.argv[2]!.split("\n");
-  const script = lines.slice(0, lines.findIndex(line => line.includes('make -C "$d" tools')) + 2).join("\n")
+  const script = lines.slice(0, lines.findIndex(line => line.includes('make -C "$d" -W tools/install-fstar.sh tools')) + 2).join("\n")
     .replaceAll("https://github.com/FStarLang/pal-csharp", origin).replaceAll(palcsPin.version, pin);
   const ran = spawnSync(posixSh, ["-c", script], { cwd: project, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
   assert.equal(ran.status, 0, ran.stderr);
   assert.equal(git(join(project, palcsCheckout), "rev-parse", "HEAD"), pin, "the checkout is at the pin");
   assert.equal(await readFile(join(project, palcsCheckout, "tools", "fstar-source.txt"), "utf8"), "a pin\n");
   assert.equal(await readFile(join(fstar, "version.txt"), "utf8"), `${palcsFStar.commit}\n`, "around the F* the cache held");
-  assert.deepEqual((await readFile(log, "utf8")).trim().split("\n"), ["make -C .pdd-kit/vendor/pal-csharp tools"], "make tools runs, and finds F* built; opam never runs");
+  assert.deepEqual((await readFile(log, "utf8")).trim().split("\n"), ["make -C .pdd-kit/vendor/pal-csharp -W tools/install-fstar.sh tools"], "make runs install-fstar.sh, which finds F* built; opam never runs");
 
-  // An F* that isn't the pinned build, newer than everything make compares it with, as a stale cache or an older
-  // install can leave: OCaml's install goes on, and palcsInstall removes the executable, so make runs install-fstar.sh;
-  // when make leaves no pinned build, as the stand-in doesn't, it stops before anything else is built.
-  await writeFile(join(fstar, "version.txt"), "an older build\n");
-  await rm(log);
-  const stale = spawnSync(posixSh, ["-c", script], { cwd: project, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
-  assert.equal(stale.status, 1, stale.stderr);
-  assert.match(stale.stderr, /pal-csharp's F\* in \.pdd-kit\/vendor\/pal-csharp\/tools\/fstar isn't the pinned build after make tools, so nothing more was installed/);
-  assert.equal(existsSync(join(fstar, "bin", "fstar.exe")), false, "the F* that isn't the pinned build is gone");
-  assert.deepEqual((await readFile(log, "utf8")).trim().split("\n"), ["opam env --switch pal-csharp --set-switch", "make -C .pdd-kit/vendor/pal-csharp tools"]);
+  // What isn't F* built at the pin: another build's version.txt, as a stale cache or an older install can leave, or a
+  // folder named fstar.exe beside the pinned version.txt. OCaml's install goes on, palcsInstall sets up opam and has make
+  // run install-fstar.sh, which builds the pinned F*; when that leaves no pinned build, as the stand-in make doesn't, the
+  // install stops before anything else is built.
+  const notBuilt = async (lay: () => Promise<void>) => {
+    await lay();
+    await rm(log, { force: true });
+    // OCaml's install up to its check, then an exit that shows it went on.
+    const ocaml = spawnSync(posixSh, ["-c", `${ocamlInstall.argv[2]!.split("\n").slice(0, 4).join("\n")}\nexit 3`], { cwd: project, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin` } });
+    assert.equal(ocaml.status, 3, `OCaml's install goes on: ${ocaml.stderr}`);
+    const ran = spawnSync(posixSh, ["-c", script], { cwd: project, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
+    assert.equal(ran.status, 1, ran.stderr);
+    assert.match(ran.stderr, /pal-csharp's F\* in \.pdd-kit\/vendor\/pal-csharp\/tools\/fstar isn't the pinned build after make tools, so nothing more was installed/);
+    assert.deepEqual((await readFile(log, "utf8")).trim().split("\n"), ["opam env --switch pal-csharp --set-switch", "make -C .pdd-kit/vendor/pal-csharp -W tools/install-fstar.sh tools"]);
+  };
+  await notBuilt(() => writeFile(join(fstar, "version.txt"), "an older build\n"));
+  await notBuilt(async () => {
+    await writeFile(join(fstar, "version.txt"), `${palcsFStar.commit}\n`);
+    await rm(join(fstar, "bin", "fstar.exe"));
+    await mkdir(join(fstar, "bin", "fstar.exe"));
+  });
 });
