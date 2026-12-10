@@ -871,12 +871,12 @@ function natNames(context, node) {
   return new Set(fn ? [...annotationLines(ts, fn, source, "type").map(text => /^(\S+)\s+nat\b/.exec(text)?.[1]).filter(name => name !== undefined), ...aliasNames(context, fn)] : []);
 }
 
-/** The parameters and bindings of `fn`, its own and its inner functions', that a `//@ type nat` alias of the file types. */
+/** The parameters and bindings of `fn`, its own and its inner functions', that a `//@ type nat` alias types, the file's or an import's. */
 function aliasNames(context, fn) {
   const { ts } = context;
   const found = [];
   const walk = at => {
-    if ((ts.isParameter(at) || ts.isVariableDeclaration(at)) && ts.isIdentifier(at.name) && natAlias(context, at.type)) found.push(at.name.text);
+    if ((ts.isParameter(at) || ts.isVariableDeclaration(at)) && ts.isIdentifier(at.name) && natAliasOf(context, at.type)) found.push(at.name.text);
     ts.forEachChild(at, walk);
   };
   walk(fn);
@@ -898,8 +898,6 @@ function natAliasOf(context, type) {
   return (ts.getLeadingCommentRanges(text, declaration.getFullStart()) ?? []).some(range => natLine(text.slice(range.pos, range.end))) ? declaration : undefined;
 }
 
-/** Whether `type` names a `//@ type nat` alias of this file. (One of another file may be a natural number too: what refuses an integer reads natAliasOf.) */
-const natAlias = (context, type) => natAliasOf(context, type)?.getSourceFile() === context.source;
 
 const natLine = comment => /^\/\/@\s*type\s+nat\s*$/.test(comment.trim());
 

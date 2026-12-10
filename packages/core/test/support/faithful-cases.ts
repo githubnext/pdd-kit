@@ -92,6 +92,8 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             [lines("export function f(x: number): number {", "  x = x + 1;", "  return x;", "}"), "assignment"],
             // A let of a `//@ type nat` alias is a natural number in lsc's Lean.
             [lines("//@ type nat", "type Index = number;", "export function f(x: number): number {", "  let at: Index = 0;", "  at = 0 - 1;", "  return at + x;", "}"), "assignment"],
+            // An imported //@ type nat alias is a natural number in Lean too (offset.ts is a helper file of the cases).
+            [lines("import type { Offset } from \"./offset.ts\";", "export function f(x: number): number {", "  let at: Offset = 0;", "  at = x;", "  return at;", "}"), "assignment"],
             // A natural-number name below 0 is 0 in Lean.
             [lines("export function f(): number {", "  //@ type i nat", "  let i = 0;", "  i = 0 - 1;", "  return i;", "}"), "assignment"],
             [lines("export function f(): number {", "  //@ type i nat", "  let i = 0;", "  i--;", "  return i;", "}"), "assignment"],
@@ -137,6 +139,7 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             // An element of an array of a `//@ type nat` alias is a natural number too: Lean's `Array Offset` holds Nats.
             [lines("//@ type nat", "type Offset = number;", "export function f(xs: Offset[], i: number): number {", "  //@ requires 0 <= i && i < xs.length", "  const d = xs[i]! - 5;", "  return d;", "}"), "arithmetic"],
             [lines("//@ type nat", "type Offset = number;", "export function f(xs: readonly Offset[]): number {", "  //@ requires xs.length > 0", "  const d = xs[0]! - 5;", "  return d;", "}"), "arithmetic"],
+            [lines("import type { Offset } from \"./offset.ts\";", "export function f(xs: Array<Offset>): number {", "  //@ requires xs.length > 0", "  const d = xs[0]! - 5;", "  return d;", "}"), "arithmetic"],
             [lines("export function f(n: number): boolean {", "  //@ type n nat", "  return n - 1 < 0;", "}"), "arithmetic"],
             // A name bound to a length, a literal or a natural number is one in Lean too.
             [lines("export function f(s: string): boolean {", "  const n = s.length;", "  return n - 3 < 0;", "}"), "arithmetic"],

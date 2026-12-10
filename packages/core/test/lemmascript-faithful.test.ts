@@ -18,6 +18,7 @@ const repository = fileURLToPath(new URL("../../..", import.meta.url));
 const helpers = {
     "/double.ts": "export function double(x: number): number {\n  return x * 2;\n}\n",
     "/helper.ts": "export function twice(x: number): number {\n  return x * 2;\n}\n",
+    "/offset.ts": "//@ type nat\nexport type Offset = number;\n",
     "/setup.ts": "export {};\n",
 };
 
