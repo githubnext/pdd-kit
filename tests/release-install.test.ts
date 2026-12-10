@@ -38,8 +38,12 @@ function built(): string {
   return named;
 }
 const assets = process.env.PDD_KIT_RELEASE_TEST_ASSETS;
-/** Whether PDD_KIT_RELEASE_TEST_ASSETS holds a published release's files rather than a build not yet published. */
-const published = Boolean(assets) && process.env.PDD_KIT_RELEASE_TEST_PUBLISHED === "1";
+/**
+ * Whether PDD_KIT_RELEASE_TEST_ASSETS holds a published release's files rather than a build not yet published. In that
+ * mode the folder and its tag must be given: the test never falls back to looking the release up, or skips.
+ */
+const published = process.env.PDD_KIT_RELEASE_TEST_PUBLISHED === "1";
+if (process.env.PDD_KIT_RELEASE_TEST && published && !assets) throw new Error("PDD_KIT_RELEASE_TEST_PUBLISHED=1 names no folder of the release's files in PDD_KIT_RELEASE_TEST_ASSETS");
 const tag = !process.env.PDD_KIT_RELEASE_TEST ? "" : assets ? built() : newest() ?? "";
 const skip = !process.env.PDD_KIT_RELEASE_TEST ? "installs a published release: set PDD_KIT_RELEASE_TEST, with gh signed in"
   : tag ? false : "githubnext/pdd-kit has no published release yet, so there is none to install";
@@ -76,10 +80,11 @@ function ghStandIn(): Record<string, string> {
 const standIn = tag ? ghStandIn() : {};
 
 /**
- * Whether an install must show it checked the built release's build provenance with the real gh: always, but off a
- * tag when the workflow asks the stand-in to answer as a gh that can't, since nothing is attested there yet.
+ * Whether an install from PDD_KIT_RELEASE_TEST_ASSETS must show it checked the release's build provenance with the real
+ * gh: always for a published release, and for a built one but off a tag when the workflow asks the stand-in to answer as
+ * a gh that can't, since nothing is attested there yet.
  */
-const mustVerify = Boolean(assets) && !published && !(process.env.PDD_KIT_RELEASE_TEST_UNATTESTED === "1" && process.env.GITHUB_REF_TYPE !== "tag");
+const mustVerify = Boolean(assets) && (published || !(process.env.PDD_KIT_RELEASE_TEST_UNATTESTED === "1" && process.env.GITHUB_REF_TYPE !== "tag"));
 
 let homes = 0;
 /** A home folder of its own, and the environment that makes it the person's. */
