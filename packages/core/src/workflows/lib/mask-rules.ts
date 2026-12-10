@@ -508,7 +508,7 @@ interface Reader {
 function readToken(units: string[], reader: Reader, start: Offset, end: Offset, operand: boolean, reads: boolean): Reader {
   if (!reads) return reader;
   return {
-    lastEnd: end, operand: operand, operandBefore: reader.operand, breakBefore: lineBreakIn(units, reader.lastEnd, start),
+    lastEnd: end, operand: operand, operandBefore: reader.operand, breakBefore: lineBreakIn(units, Math.trunc(reader.lastEnd), start),
     wordStart: reader.wordStart, property: reader.property, wordBefore: reader.wordBefore, heads: reader.heads,
     objects: reader.objects, conditionals: reader.conditionals, conditionalColon: reader.conditionalColon,
   };
@@ -547,7 +547,7 @@ function endsOperand(units: string[], at: Offset, reader: Reader): boolean {
   if (unitIs(units, at, "]")) return true;
   if (unitIs(units, at, "}")) return reader.objects.length > 0 && reader.objects[reader.objects.length - 1]!;
   // A `.` right after a number's digits, as in `1.`, is its decimal point.
-  if (unitIs(units, at, ".")) return wordBeforeEnd(units, reader.lastEnd) && reader.lastEnd === at && digitAt(units, reader.wordStart);
+  if (unitIs(units, at, ".")) return wordBeforeEnd(units, reader.lastEnd) && reader.lastEnd === at && digitAt(units, Math.trunc(reader.wordStart));
   // A `++` or `--` is postfix, and ends an operand, when an operand comes before it on its line.
   if (reader.lastEnd > 0 && reader.lastEnd === at && ((unitIs(units, at, "+") && unitIs(units, reader.lastEnd - 1, "+")) || (unitIs(units, at, "-") && unitIs(units, reader.lastEnd - 1, "-")))) {
     return reader.operandBefore && !reader.breakBefore;
@@ -611,7 +611,7 @@ function readConditional(units: string[], at: Offset, reader: Reader): Reader {
 function readCode(units: string[], at: Offset, reader: Reader, language: string, reads: boolean): Reader {
   if (!regexLanguage(language) || !reads || spaceAt(units, at)) return reader;
   // Since the last token, only white space and comments: whether a line ended in them.
-  const breakSince = lineBreakIn(units, reader.lastEnd, at);
+  const breakSince = lineBreakIn(units, Math.trunc(reader.lastEnd), at);
   const worded = readWord(units, at, reader);
   const operand = endsOperand(units, at, worded);
   const bracketed = readConditional(units, at, readBrace(units, at, readParen(units, at, worded), breakSince));
