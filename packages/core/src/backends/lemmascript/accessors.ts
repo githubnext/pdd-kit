@@ -18,10 +18,11 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { accessorProblems, type AccessorProblem } from "./accessors.mjs";
+import { lscHome } from "./lsc-package.ts";
 import { lscMorph, lscProgram } from "./mutations.ts";
 
 /** The plain-data assumption, as `report` prints it. */
-export const plainDataAssumption = "values the unit reads from its callers are plain data of the types they declare, with no getters, setters or proxies, and the JavaScript standard library is unchanged: the backend checks this only inside the unit";
+export const plainDataAssumption = "values the unit reads from its callers are plain data of the types they declare, with no getters, setters or proxies, and the JavaScript standard library is unchanged: the backend checks this only inside the unit, and of the rest of the program it refuses only a write that names Math, so a write through a computed key on an untyped value outside the unit is assumed not to replace a Math built-in";
 
 /** How a unit keys an element read so the check admits it. */
 const numberKey = "Index an array or a string only with a number built from number literals, arithmetic and `Math` calls, or a `let`, `const` or parameter that only ever holds one";
@@ -56,16 +57,19 @@ function detail(problem: AccessorProblem): string {
  * problem with no line when the check can't run (the TypeScript compiler of the pinned lsc can't be loaded, or the file
  * can't be read). `unit` is the unit's files, read beside it so the calls each makes count.
  */
-export function accessorProblemsIn(file: string, unit: readonly string[] = [file], env: NodeJS.ProcessEnv = process.env): { line?: number; detail: string }[] {
-  const morph = lscMorph(env);
+export function accessorProblemsIn(file: string, unit: readonly string[] = [file], folder = lscHome()): { line?: number; detail: string }[] {
+  const morph = lscMorph(folder);
   if (typeof morph === "string") return [{ detail: `can't be read for accessors and proxies, since the TypeScript compiler of the pinned lsc can't be loaded: ${morph}` }];
   const path = resolve(file);
   if (!existsSync(path)) return [{ detail: "can't be read for accessors and proxies" }];
   try {
-    const program = lscProgram(morph, path, unit.map(other => resolve(other)).filter(other => other !== path && existsSync(other)));
+    const others = unit.map(other => resolve(other)).filter(other => other !== path && existsSync(other));
+    const program = lscProgram(morph, path, others);
     const source = program.getSourceFile(path);
     if (source === undefined) return [{ detail: "can't be read for accessors and proxies" }];
-    return accessorProblems(morph.ts, program, source).map(problem => ({ line: problem.line, detail: detail(problem) }));
+    // The unit's own files, with what they import: lsc's program holds the whole tsconfig project besides.
+    const files = [source, ...others.map(other => program.getSourceFile(other))].filter(file => file !== undefined);
+    return accessorProblems(morph.ts, program, source, files).map(problem => ({ line: problem.line, detail: detail(problem) }));
   } catch (error) {
     return [{ detail: `can't be read for accessors and proxies: ${error instanceof Error ? error.message : String(error)}` }];
   }

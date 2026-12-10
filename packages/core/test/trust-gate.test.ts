@@ -2,17 +2,16 @@ import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { existsSync, realpathSync, rmSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
 
 import { bundleEmitted, emittedTrustGateBody } from "../scripts/trust-gate.ts";
+import { lscPackage } from "../src/backends/lemmascript/lsc-package.ts";
 import { lscTypeScript, lemmascriptTrust, refuteCopy, type Run } from "../src/backends/lemmascript/trust.ts";
 import { lscPin } from "../src/backends/lemmascript/lsc.ts";
-import { toolsHome } from "../src/backends/install.ts";
 import { preprocessedTokens } from "../src/backends/pulse-c/preprocessed.ts";
 import { palTrust } from "../src/backends/pulse-c/trust.ts";
 import { palcsTrust } from "../src/backends/pulse-csharp/trust.ts";
@@ -23,7 +22,7 @@ import { trustGate } from "../src/backends/trust-kit/main.ts";
 import { matchTrusted, readSourceText } from "../src/backends/trust-kit/sites.ts";
 import { temporary } from "./support/hermetic.ts";
 import { fakeElanHome } from "./support/lemmascript-project.ts";
-import { extern, fakeRead, fakeRun, fn, provedAudit, record, states, type FakeRefute } from "./support/lemmascript-gate.ts";
+import { asLsc, extern, fakeLscTools, fakeRead, fakeRun, fn, pinnedLake, provedAudit, record, states, type FakeRefute } from "./support/lemmascript-gate.ts";
 import { needsLinks } from "./support/links.ts";
 import { external, iface, message, palcsOut, palHeader, palOut, proved, targetFacts, targetMessages, testPalHeader } from "./support/pal-output.ts";
 import { writeStandIn } from "./support/stand-in.ts";
@@ -37,7 +36,7 @@ for (const name of ["CC", "CPPFLAGS", "CFLAGS"]) delete process.env[name];
 // Windows has no cc. There, a stand-in cc first on PATH runs the C compiler the machine has, gcc, whose nm reads its
 // objects, as Linux's cc and nm do.
 if (process.platform === "win32") {
-  const bin = await mkdtemp(join(tmpdir(), "pdd-kit-trust-gate-cc-"));
+  const bin = temporary("pdd-kit-trust-gate-cc-");
   process.on("exit", () => rmSync(bin, { recursive: true, force: true }));
   writeStandIn(join(bin, "cc"), "#!/bin/sh\nexec gcc \"$@\"\n");
   process.env.PATH = `${bin}${delimiter}${process.env.PATH}`;
@@ -46,9 +45,14 @@ if (process.platform === "win32") {
 // LemmaScript's gate runs Lean only through the pinned toolchain, which a set-up machine has under ELAN_HOME.
 process.env.ELAN_HOME = await fakeElanHome();
 
+// And lsc only as the pinned package pdd-kit installs in its tools folder, never one on PATH: a stand-in there, whose
+// runs the gate's tests answer (see fakeRun). The tests that need TypeScript's compiler read the one the real pinned lsc
+// carries, where pdd-kit installed it on this machine.
+const installedTools = await fakeLscTools();
+
 /** A scratch project of `files`; a Lake package among them names the pinned toolchain in its lean-toolchain unless it says otherwise. */
 async function project(t: TestContext, files: Record<string, string>): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "pdd-kit-trust-gate-"));
+  const root = temporary("pdd-kit-trust-gate-");
   t.after(() => rm(root, { recursive: true, force: true }));
   const toolchains = Object.keys(files).filter(path => path.endsWith("lakefile.lean")).map(path => join(dirname(path), "lean-toolchain"));
   for (const path of toolchains) files = { [path]: "leanprover/lean4:v4.34.0\n", ...files };
@@ -619,6 +623,33 @@ test("pulse-c: the preprocessors run the database command the gate checked, neve
   assert.equal(existsSync(log), false, `the swapped compiler ran: ${result.text}`);
 });
 
+// A command the gate refused for one run is never started for another check: the link check of another file reads every
+// C file's object, and a refused file's object counts as one that may define anything, built by no compiler.
+test("pulse-c: a database command the gate refused is never run, even by the link check of another file", { skip: process.platform === "win32" ? "the stand-in compilers are scripts with a #! line" : hasClang ? false : "no clang on PATH to read a command as its driver does" }, async t => {
+  const root = await project(t, {
+    "src/pal.h": testPalHeader,
+    "src/a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t keep(int32_t x) { return x; }\n",
+    "src/b.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n",
+  });
+  await symlink(join(root, "src"), join(root, "alias"), "dir");
+  const log = join(root, "launched.log");
+  const logging = join(root, "bin", "cc");
+  await mkdir(join(root, "bin"));
+  await writeFile(logging, `#!/bin/sh\necho cc >> '${log}'\nexec cc "$@"\n`, { mode: 0o755 });
+  const [a, b] = [join(root, "src/a.c"), join(root, "src/b.c")];
+  // a.c's command names the file only in an -MT operand; the driver compiles it through a link, so the gate refuses it.
+  await writeFile(join(root, "compile_commands.json"), JSON.stringify([
+    { directory: root, file: "src/a.c", arguments: [logging, "-c", "alias/a.c", "-MT", a] },
+    { directory: root, file: "src/b.c", arguments: [process.env.CC || "cc", "-c", b] },
+  ]));
+  await palOut(root, [], { out: "a-out" });
+  await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "src/b.c", line: 3, end: [3, 70] }], { out: "b-out" });
+  const result = await palTrust({ runs: [{ files: [a], specs: [], out: join(root, "a-out") }, { files: [b], specs: [], out: join(root, "b-out") }], root });
+  assert.match(result.text, /^PAL {8}src\/a\.c {2}compile_commands\.json's command for it compiles alias\/a\.c/m, result.text);
+  assert.match(result.text, /^LINK {7}pay {2}PAL proved its body in src\/b\.c, which the link must bind, but src\/a\.o can't be read/m, result.text);
+  assert.equal(existsSync(log), false, `a refused command ran: ${result.text}`);
+});
+
 // clang takes a driver mode from its program's name as LLVM 20's table has it, a version after the name included: a
 // clang-cl-20 command's options are MSVC's, so its /c is a flag and the file the one input, never /c a second one.
 test("pulse-c: a database command's driver mode comes from its program's name as clang's does, a versioned clang-cl-20 reading MSVC's options", { skip: hasClang ? false : "no clang on PATH to read a command as its driver does" }, async t => {
@@ -784,6 +815,75 @@ test("pulse-c: another C file the build compiles but whose object's symbols can'
   assert.equal(result.ok, false);
 });
 
+test("pulse-c: a listing of the repository's C files git prints but pdd-kit can't read refuses the link, rather than guess which files the repository holds", { skip: process.platform === "win32" ? "the stand-in git is a script with a #! line" : false }, async t => {
+  const root = await project(t, { "pal.h": testPalHeader, "a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n" });
+  await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "a.c", line: 3, end: [3, 70] }]);
+  const bin = join(root, "stand-in");
+  await mkdir(bin);
+  // git lists a.c with no NUL after it, as a listing cut short ends.
+  await writeFile(join(bin, "git"), "#!/bin/sh\nprintf 'a.c'\n", { mode: 0o755 });
+  const saved = process.env.PATH;
+  t.after(() => { process.env.PATH = saved; });
+  process.env.PATH = `${bin}${delimiter}${saved ?? ""}`;
+  const result = await palTrust({ runs: [{ files: [join(root, "a.c")], specs: [], out: join(root, "out") }], root });
+  assert.match(result.text, /^LINK {7}pay {2}.*the repository's C files can't be told, since git ls-files -z lists them in a way pdd-kit can't read \("a\.c" ends the listing without a NUL, so it may be cut short\), so whether another of them defines pay can't be told$/m, result.text);
+  assert.equal(result.ok, false);
+});
+
+test("pulse-c: in a git repository whose git ls-files fails, the link is refused rather than told by a walk of the folder", { skip: process.platform === "win32" ? "the stand-in git is a script with a #! line" : false }, async t => {
+  // b.c, which the walk would find, holds no pay: a walk would justify the link, so only the failed listing refuses it.
+  const root = await project(t, { "pal.h": testPalHeader, "a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n", "b.c": "int other(void) { return 1; }\n" });
+  await mkdir(join(root, ".git"));
+  await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "a.c", line: 3, end: [3, 70] }]);
+  const bin = join(root, "stand-in");
+  await mkdir(bin);
+  await writeFile(join(bin, "git"), "#!/bin/sh\necho 'fatal: detected dubious ownership in repository' >&2\nexit 128\n", { mode: 0o755 });
+  const saved = process.env.PATH;
+  t.after(() => { process.env.PATH = saved; });
+  process.env.PATH = `${bin}${delimiter}${saved ?? ""}`;
+  const result = await palTrust({ runs: [{ files: [join(root, "a.c")], specs: [], out: join(root, "out") }], root });
+  assert.match(result.text, /^LINK {7}pay {2}.*the repository's C files can't be told, since git ls-files -z exits 128 \(run it in .+ to see why\), so whether another of them defines pay can't be told$/m, result.text);
+  assert.equal(result.ok, false);
+});
+
+test("pulse-c: outside a git repository, a folder the walk for C files can't read refuses the link", { skip: process.platform === "win32" ? "a folder's mode doesn't stop Windows reading it" : process.getuid?.() === 0 ? "root reads every folder" : false }, async t => {
+  const root = await project(t, { "pal.h": testPalHeader, "a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n", "locked/b.c": "int other(void) { return 1; }\n" });
+  await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "a.c", line: 3, end: [3, 70] }]);
+  await chmod(join(root, "locked"), 0o000);
+  // Opened again before the test's folder is removed, which needs to read it.
+  const result = await palTrust({ runs: [{ files: [join(root, "a.c")], specs: [], out: join(root, "out") }], root }).finally(() => chmod(join(root, "locked"), 0o755));
+  assert.match(result.text, /^LINK {7}pay {2}.*the repository's C files can't be told, since the folder .*locked can't be read \(EACCES\), so whether another of them defines pay can't be told$/m, result.text);
+  assert.equal(result.ok, false);
+});
+
+test("pulse-c: a project folder reached through a link is in the git repository its real path is in, so git ls-files failing there refuses the link", { skip: process.platform === "win32" ? "the stand-in git is a script with a #! line" : false }, async t => {
+  const base = await project(t, { "repo/sub/pal.h": testPalHeader, "repo/sub/a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n", "repo/sub/b.c": "int other(void) { return 1; }\n" });
+  await mkdir(join(base, "repo", ".git"));
+  // The folders above the link hold no .git; git, run in it, looks up from repo/sub and finds repo's.
+  const root = join(base, "link");
+  await symlink(join(base, "repo", "sub"), root);
+  await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "a.c", line: 3, end: [3, 70] }]);
+  const bin = join(base, "stand-in");
+  await mkdir(bin);
+  await writeFile(join(bin, "git"), "#!/bin/sh\nexit 128\n", { mode: 0o755 });
+  const saved = process.env.PATH;
+  t.after(() => { process.env.PATH = saved; });
+  process.env.PATH = `${bin}${delimiter}${saved ?? ""}`;
+  const result = await palTrust({ runs: [{ files: [join(root, "a.c")], specs: [], out: join(root, "out") }], root });
+  assert.match(result.text, /^LINK {7}pay {2}.*the repository's C files can't be told, since git ls-files -z exits 128 \(run it in .+ to see why\), so whether another of them defines pay can't be told$/m, result.text);
+  assert.equal(result.ok, false);
+});
+
+test("pulse-c: outside a git repository, a name the walk for C files finds that isn't UTF-8 refuses the link, rather than be read as another name", { skip: process.platform === "linux" ? false : "only Linux keeps a file name's bytes whatever they are" }, async t => {
+  const root = await project(t, { "pal.h": testPalHeader, "a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n" });
+  await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "a.c", line: 3, end: [3, 70] }]);
+  // The file "\xff.c": a name Linux keeps as its bytes, which UTF-8 can't decode.
+  await writeFile(Buffer.concat([Buffer.from(`${root}/`), Buffer.from([0xff]), Buffer.from(".c")]), "int other(void) { return 1; }\n");
+  const result = await palTrust({ runs: [{ files: [join(root, "a.c")], specs: [], out: join(root, "out") }], root });
+  assert.match(result.text, /^LINK {7}pay {2}.*the repository's C files can't be told, since the folder .+ holds a name that isn't UTF-8, so whether another of them defines pay can't be told$/m, result.text);
+  assert.equal(result.ok, false);
+});
+
 test("pulse-c: another object that holds the function as an indirect function, whose nm letter doesn't tell whether the link binds it, refuses the link", { skip: process.platform === "linux" ? false : "an indirect function is an ELF symbol of GNU systems" }, async t => {
   const root = await project(t, {
     "pal.h": testPalHeader,
@@ -800,7 +900,7 @@ test("pulse-c: another object that holds the function as an indirect function, w
 
 test("pulse-c: the repository's root reached through a symbolic link still reads each file a compiler opened as the repository's, so a #line directive in one is refused", async t => {
   const root = await project(t, { "pal.h": testPalHeader, "a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x) _ensures(return == 0) {\n    (void)x;\n#line 5 \"a.c\"\n    return 0;\n}\n" });
-  const links = await mkdtemp(join(tmpdir(), "pdd-kit-trust-gate-link-"));
+  const links = temporary("pdd-kit-trust-gate-link-");
   t.after(() => rm(links, { recursive: true, force: true }));
   const linked = join(links, "repository");
   await symlink(root, linked, "dir");
@@ -909,10 +1009,99 @@ test("pulse-csharp: what palcs proved is what the Release build compiles: each d
   assert.equal(unknown.ok, false);
 });
 
+test("pulse-csharp: the account is justified only when every member palcs must verify has a function in a module F* verified cleanly, at its C# start; one silently dropped or one with an escape is unproved", async t => {
+  const text = [
+    "using PalLang;",
+    "",
+    "public static class Inc",
+    "{",
+    "    [Ensures(\"Result == x + 1\")]",
+    "    public static int Up(int x) => x + 1;",
+    "    public static int Down(int x) => x - 1;",
+    "    [Spec]",
+    "    public static int Twice(int x) => 2 * x;",
+    "}",
+  ].join("\n");
+  const root = await project(t, { "Inc.cs": text, "Spec.cs": "using PalLang;\n\npublic static class Specs\n{\n    [Spec]\n    public static int One() => 1;\n}\n" });
+  const file = join(root, "Inc.cs");
+  const specs = join(root, "Spec.cs");
+  const verifiedModule = (name: string) => `Verified module: ${name}\nAll verification conditions discharged successfully\n`;
+  const construct = (name: string, line: number) => ({ module: `Func_Inc_${name}`, file: `Func_Inc_${name}.fst`, construct: `func_Inc_${name}`, source: { file, range: { start: { line, character: 22 }, end: { line, character: 22 + name.length } } } });
+  const markers = [
+    { kind: "member" as const, file, line: 6, character: 22, name: "Inc.Up(int)", message: null },
+    { kind: "member" as const, file, line: 7, character: 22, name: "Inc.Down(int)", message: null },
+    { kind: "member" as const, file, line: 9, character: 22, name: "Inc.Twice(int)", message: "ghost: a [Spec], [Lemma] or [Model]" },
+    { kind: "member" as const, file: specs, line: 6, character: 22, name: "Specs.One()", message: "ghost: a [Spec], [Lemma] or [Model]" },
+  ];
+  const build = { project: join(root, "Unit.csproj"), name: "the Release build of Unit.csproj", defines: "TRACE;RELEASE", langVersion: "14.0", checksOverflow: false, files: [file, specs], usings: "", sdk: "10.0.405" };
+  const account = async (modules: Record<string, string>, constructs: object[]) => {
+    await rm(join(root, "out"), { recursive: true, force: true });
+    await palcsOut(root, [], Object.fromEntries(Object.keys(modules).map(name => [name, `module ${name.replace(/\.fst$/, "")}\n`])));
+    for (const [name, messages] of Object.entries(modules)) await writeFile(join(root, "out", `${name}.messages`), messages);
+    await writeFile(join(root, "out", "source_range_info.json"), JSON.stringify(constructs));
+    return palcsTrust({ files: [file, specs], out: join(root, "out"), root, palcs: "unused", markers, build });
+  };
+
+  // palcs emitted nothing for Down, and said nothing: the account can't be justified on Up alone.
+  const dropped = await account({ "Func_Inc_Up.fst": verifiedModule("Func_Inc_Up") }, [construct("Up", 5)]);
+  assert.match(dropped.text, /^UNPROVED {3}Inc\.cs:7 Inc\.Down\(int\) {2}verified Inc\.cs:6:22: the tools' output holds no evidence for it$/m, dropped.text);
+  assert.match(dropped.text, /^EXEMPT {5}Inc\.cs:9 {2}Inc\.Twice\(int\): ghost: a \[Spec\], \[Lemma\] or \[Model\]$/m);
+  assert.match(dropped.text, /^trust account: 1 problem\(s\): read the lines above$/m);
+  assert.equal(dropped.ok, false);
+
+  // Both verified, at their C# starts: justified, Spec.cs holding nothing to check.
+  const both = await account({ "Func_Inc_Up.fst": verifiedModule("Func_Inc_Up"), "Func_Inc_Down.fst": verifiedModule("Func_Inc_Down") }, [construct("Up", 5), construct("Down", 6)]);
+  assert.equal(both.text.split("\n").at(-1), "trust account: justified", both.text);
+  assert.equal(both.ok, true);
+
+  // F* verified Down's module but reported an escape in it: no evidence for Down, and the escape refused.
+  const escape = JSON.stringify({ msg: ["Assumed: x"], level: "Warning", range: null, number: 335, ctx: [] });
+  const escaped = await account({ "Func_Inc_Up.fst": verifiedModule("Func_Inc_Up"), "Func_Inc_Down.fst": `${escape}\n${verifiedModule("Func_Inc_Down")}` }, [construct("Up", 5), construct("Down", 6)]);
+  assert.match(escaped.text, /^ESCAPE {5}F\* reports 335/m);
+  assert.match(escaped.text, /^UNPROVED {3}Inc\.cs:7 Inc\.Down\(int\) /m);
+  assert.equal(escaped.ok, false);
+});
+
+test("pulse-csharp: a property's getter and setter are each a member to verify, so a verified getter never covers a setter palcs dropped; executable code the account can't classify is unread", async t => {
+  const root = await project(t, { "Box.cs": "using PalLang;\n\npublic sealed class Box\n{\n    private int n;\n    public int N { get => n; set => n = value; }\n    ~Box() { }\n}\n" });
+  const file = join(root, "Box.cs");
+  await palcsOut(root, [], { "Func_Box_N.fst": "module Func_Box_N\n" });
+  await writeFile(join(root, "out", "Func_Box_N.fst.messages"), "Verified module: Func_Box_N\nAll verification conditions discharged successfully\n");
+  await writeFile(join(root, "out", "source_range_info.json"), JSON.stringify([{ module: "Func_Box_N", file: "Func_Box_N.fst", construct: "func_Box_N", source: { file, range: { start: { line: 5, character: 15 }, end: { line: 5, character: 16 } } } }]));
+  const build = { project: join(root, "Unit.csproj"), name: "the Release build of Unit.csproj", defines: "TRACE;RELEASE", langVersion: "14.0", checksOverflow: false, files: [file], usings: "", sdk: "10.0.405" };
+  const markers = [
+    { kind: "member" as const, file, line: 6, character: 15, name: "Box.N.get", role: "get", message: null },
+    { kind: "member" as const, file, line: 6, character: 15, name: "Box.N.set", role: "set", message: null, function: "Box_set_N" },
+  ];
+  const setterDropped = await palcsTrust({ files: [file], out: join(root, "out"), root, palcs: "unused", markers, build });
+  assert.match(setterDropped.text, /^UNPROVED {3}Box\.cs:6 Box\.N\.set {2}verified Box\.cs:5:15:set: the tools' output holds no evidence for it$/m, setterDropped.text);
+  assert.doesNotMatch(setterDropped.text, /UNPROVED {3}Box\.cs:6 Box\.N\.get/);
+  assert.equal(setterDropped.ok, false);
+
+  // A getter whose function's name only looks like a setter's (A_set_B.my_set_x) is the getter's evidence: a setter's
+  // function is the one palcs names for that setter.
+  await writeFile(join(root, "out", "source_range_info.json"), JSON.stringify([{ module: "Func_A_set_B_my_set_x", file: "Func_A_set_B_my_set_x.fst", construct: "func_A_set_B_my_set_x", source: { file, range: { start: { line: 5, character: 15 }, end: { line: 5, character: 16 } } } }]));
+  await writeFile(join(root, "out", "Func_A_set_B_my_set_x.fst"), "module Func_A_set_B_my_set_x\n");
+  await writeFile(join(root, "out", "Func_A_set_B_my_set_x.fst.messages"), "Verified module: Func_A_set_B_my_set_x\nAll verification conditions discharged successfully\n");
+  const lookalike = await palcsTrust({ files: [file], out: join(root, "out"), root, palcs: "unused", build, markers: [{ kind: "member" as const, file, line: 6, character: 15, name: "A_set_B.my_set_x.get", role: "get", message: null }] });
+  assert.equal(lookalike.ok, true, lookalike.text);
+  await rm(join(root, "out", "Func_A_set_B_my_set_x.fst"));
+  await rm(join(root, "out", "Func_A_set_B_my_set_x.fst.messages"));
+  await writeFile(join(root, "out", "source_range_info.json"), JSON.stringify([{ module: "Func_Box_N", file: "Func_Box_N.fst", construct: "func_Box_N", source: { file, range: { start: { line: 5, character: 15 }, end: { line: 5, character: 16 } } } }, { module: "Func_Box_set_N", file: "Func_Box_set_N.fst", construct: "func_Box_set_N", source: { file, range: { start: { line: 5, character: 15 }, end: { line: 5, character: 16 } } } }]));
+  await writeFile(join(root, "out", "Func_Box_set_N.fst"), "module Func_Box_set_N\n");
+  await writeFile(join(root, "out", "Func_Box_set_N.fst.messages"), "Verified module: Func_Box_set_N\nAll verification conditions discharged successfully\n");
+  const both = await palcsTrust({ files: [file], out: join(root, "out"), root, palcs: "unused", markers, build });
+  assert.equal(both.ok, true, both.text);
+
+  const destructor = await palcsTrust({ files: [file], out: join(root, "out"), root, palcs: "unused", build, markers: [markers[0]!, { kind: "unclassified" as const, file, line: 7, character: 4, name: "Box.~Box()", role: "", message: "a destructor, a member shape the trust account doesn't classify" }] });
+  assert.match(destructor.text, /^UNREAD {5}Box\.cs:7 {2}Box\.~Box\(\): a destructor, a member shape the trust account doesn't classify$/m, destructor.text);
+  assert.equal(destructor.ok, false);
+});
+
 test("pulse-csharp: a file the Release build compiles through a link to one palcs read is refused, since the compiler helper matches the build's files to palcs's as written", async t => {
   const root = await project(t, { "Inc.cs": "using PalLang;\n\npublic static class Inc\n{\n    public static int Same(int a) => a;\n}\n" });
   await palcsOut(root, [], { "Func_Inc_Same.fst": "module Func_Inc_Same\n" });
-  const links = await mkdtemp(join(tmpdir(), "pdd-kit-palcs-alias-"));
+  const links = temporary("pdd-kit-palcs-alias-");
   t.after(() => rm(links, { recursive: true, force: true }));
   await symlink(root, join(links, "repository"), process.platform === "win32" ? "junction" : "dir");
   const alias = join(links, "repository", "Inc.cs");
@@ -923,8 +1112,8 @@ test("pulse-csharp: a file the Release build compiles through a link to one palc
 });
 
 /** The TypeScript compiler the pinned lsc carries, where pdd-kit installed it, or why the tests that need it skip. */
-const typescript = lscTypeScript({ PATH: join(toolsHome(), "lemmascript", lscPin.version, "node_modules", ".bin") });
-const needsTypeScript = typescript === undefined ? `the pinned lsc ${lscPin.version} isn't installed in ${toolsHome()}, so TypeScript's compiler it carries isn't there` : false;
+const typescript = lscTypeScript({ PDD_KIT_TOOLS_HOME: installedTools });
+const needsTypeScript = typescript === undefined ? `the pinned lsc ${lscPin.version} isn't installed in ${installedTools}, so TypeScript's compiler it carries isn't there` : false;
 
 test("LemmaScript: every function has the theorem prove_correct states, an //@ extern carries its TRUSTED comment, and an import is proved only by a checked file, else its import carries one too, with a contract or without", { skip: needsTypeScript }, async t => {
   const root = await project(t, {
@@ -1139,14 +1328,15 @@ test("LemmaScript: an import of a checked file's function is proved only when ls
 
 test("LemmaScript: a file named through a link in the project has its //@ verify copy written beside the link, and a file named twice, by the link and by where it leads, is refused", { skip: process.platform === "win32" && "a link to a file needs privileges on Windows" }, async t => {
   const root = await project(t, { "package.json": "{}\n", "lakefile.lean": "", "src/a.def.lean": "", "src/a.proof.lean": "" });
-  const outside = await mkdtemp(join(tmpdir(), "pdd-kit-trust-gate-outside-"));
+  const outside = temporary("pdd-kit-trust-gate-outside-");
   t.after(() => rm(outside, { recursive: true, force: true }));
   await writeFile(join(outside, "a.ts"), "//@ verify\n//@ ensures \\result >= x\nexport function checked(x: number): number {\n  return x + 1;\n}\n");
   await symlink(join(outside, "a.ts"), join(root, "src", "a.ts"), "file");
   const fake = fakeRun({ extract: { "a.ts": { functions: [fn("checked")], externs: [] }, "noverify.ts": { functions: [fn("checked")], externs: [] } }, audit: { a: provedAudit("a", "checked") } });
   const copies: { copy: string; outside: string[] }[] = [];
   const run: Run = async (argv, cwd, env) => {
-    if (argv[0] === "lsc" && /(^|[\\/])\.pdd-kit-noverify-[0-9a-f]{16}\.ts$/.test(argv[2] ?? "")) copies.push({ copy: argv[2]!, outside: await readdir(outside) });
+    const [tool, , file] = asLsc(argv);
+    if (tool === "lsc" && /(^|[\\/])\.pdd-kit-noverify-[0-9a-f]{16}\.ts$/.test(file ?? "")) copies.push({ copy: file!, outside: await readdir(outside) });
     return fake(argv, cwd, env);
   };
   await lemmascriptTrust({ files: [join(root, "src", "a.ts")], root, auditProgram: "PddKitAudit.lean", run });
@@ -1211,7 +1401,7 @@ test("LemmaScript: a refuted SPOT may carry //@ skip on its whole function in a 
   for (const importer of ["app\\.tsx", "barrel\\.ts", "legacy\\.cjs", "lazy\\.mjs"]) assert.match(leaked.text, new RegExp(`^SKIP {7}src/${importer} imports src/clamp\\.test\\.ts, which holds a refuted SPOT`, "m"));
   // With the project named through a link and its files as created, the importer git lists is read through the link,
   // and the refuted file it imports is still the one the gate was given.
-  const links = await mkdtemp(join(tmpdir(), "pdd-kit-trust-gate-refuted-link-"));
+  const links = temporary("pdd-kit-trust-gate-refuted-link-");
   t.after(() => rm(links, { recursive: true, force: true }));
   await symlink(root, join(links, "project"), process.platform === "win32" ? "junction" : "dir");
   const linked = await lemmascriptTrust({ files: files.map(file => join(root, file)), root: join(links, "project"), auditProgram: "PddKitAudit.lean", run: fakeRun({ ...answers, files: [...files, "src/app.tsx"] }), typescript: typescript! });
@@ -1241,7 +1431,7 @@ test("LemmaScript: each refuted SPOT is proved with its //@ skip off, in a scrat
   const files = ["src/clamp.ts", "src/clamp.test.ts"];
   const answers = { extract: { "clamp.test.ts": { functions: [fn("inside")], externs: [extern("clamp", [])] }, "clamp.ts": { functions: [fn("clamp")], externs: [] } }, audit: { "clamp.test": provedAudit("clamp.test", "inside"), clamp: provedAudit("clamp", "clamp") }, files };
   const runs: string[][] = [];
-  const gate = (refute: FakeRefute = {}) => lemmascriptTrust({ files: files.map(file => join(root, file)), root, auditProgram: "PddKitAudit.lean", typescript: typescript!, run: (argv, cwd, env) => { runs.push([...argv]); return fakeRun({ ...answers, refute })(argv, cwd, env); } });
+  const gate = (refute: FakeRefute = {}) => lemmascriptTrust({ files: files.map(file => join(root, file)), root, auditProgram: "PddKitAudit.lean", typescript: typescript!, run: (argv, cwd, env) => { runs.push(asLsc(argv)); return fakeRun({ ...answers, refute })(argv, cwd, env); } });
   const where = (name: string, line: number) => `${name} {2}src/clamp\\.test\\.ts:${line} {2}`;
   const scratchLeft = async () => (await readdir(join(root, "src"))).filter(name => name.includes("pdd-kit-refute"));
 
@@ -1314,8 +1504,107 @@ test("LemmaScript: each refuted SPOT is proved with its //@ skip off, in a scrat
   assert.equal((await gate()).ok, true);
   assert.match(fakeRead.get([...fakeRead.keys()].filter(path => path.endsWith(".check.lean")).at(-1)!)!, /^theorem dots : True := trivial$/m, "a module named .. is lsc's ...proof.lean in the test's folder, never a file above it");
   await writeFile(join(root, "src/clamp.test.ts"), spots);
+  // Lean reads the proof file command by command. A prove_correct goes whole, with the commands its `in`s chain, and an
+  // attempt from its script carries the set_option and open commands among them; every other command stays whole.
+  const proofFile = join(root, "src/clampspots.proof.lean");
+  const scopedProof = (scope: string) => writeFile(proofFile, `import «clampspots.def»\n\nset_option velvet.semantics.termination "total"\n\nset_option maxRecDepth 2000 in\ntheorem helper : True := trivial\n\n${scope}prove_correct inside by\n  velvet_vcgen [inside]\n  simp only [Pure.inside]\n  exact clamp_spec 5 0 10\n`);
+  await scopedProof("set_option synthInstance.maxSize 4096 in\nopen Nat in\nset_option linter.unusedTactic false in\n");
+  assert.equal((await gate()).ok, true);
+  const scoped = fakeRead.get([...fakeRead.keys()].filter(path => path.endsWith(".check.lean")).at(-1)!)!;
+  assert.match(scoped, /^set_option maxRecDepth 2000 in\ntheorem helper : True := trivial$/m, "a command another one scopes stays whole, with its scope");
+  assert.doesNotMatch(scoped, /^(set_option synthInstance|open Nat|set_option linter)/m, "nothing that scoped a prove_correct is left to scope another command");
+  assert.match(scoped, /^ {4}\| set_option synthInstance\.maxSize 4096 in\n {6}open Nat in\n {6}set_option linter\.unusedTactic false in\n {6}pdd_kit_attempt \(\n {8}velvet_vcgen \[refuted\]\n {8}simp only \[Pure\.refuted\]\n {8}exact clamp_spec 5 0 10\n {6}\)$/m, "an attempt from that proof's script carries the commands that scope it, as Lean's tactics");
+  await scopedProof("attribute [local simp] Nat.add_comm in\n");
+  await whole({}, /src\/clampspots\.proof\.lean:8: `attribute \[local simp\] Nat\.add_comm` scopes a prove_correct, and an attempt from its script can't carry it, since Lean's tactics have only `set_option … in` and `open … in`: write it inside the proof, or for the whole file$/);
+  await whole({ unreadable: true }, /Lean stops reading src\/clampspots\.proof\.lean:3: unexpected token 'in'; expected command$/);
+  // Lean, not a line's first word, says which lines are imports: an import's text in a comment stays where it is, as it is.
+  await writeFile(proofFile, "import «clampspots.def»\n\n/-\nimport «clampspots.types»\n-/\n\nprove_correct inside by\n  velvet_vcgen [inside]\n  simp only [Pure.inside]\n  exact clamp_spec 5 0 10\n");
+  assert.equal((await gate()).ok, true);
+  const commented = fakeRead.get([...fakeRead.keys()].filter(path => path.endsWith(".check.lean")).at(-1)!)!;
+  assert.match(commented, /^import «clamp\.test\.pdd-kit-refute-\d+-[0-9a-f]{12}\.def»\n\n\/-\nimport «clampspots\.types»\n-\/$/m, "the header's import names the scratch copy's module, and the comment keeps its text");
+  // When the header doesn't import the test's def, the copy's def is imported after the header's own imports, as Lean read it.
+  await writeFile(proofFile, "-- the SPOTs' proofs\nimport «clampspots.types»\n\nprove_correct inside by\n  velvet_vcgen [inside]\n  simp only [Pure.inside]\n  exact clamp_spec 5 0 10\n");
+  assert.equal((await gate()).ok, true);
+  const added = fakeRead.get([...fakeRead.keys()].filter(path => path.endsWith(".check.lean")).at(-1)!)!;
+  assert.match(added, /^-- the SPOTs' proofs\nimport «clamp\.test\.pdd-kit-refute-\d+-[0-9a-f]{12}\.types»\nimport «clamp\.test\.pdd-kit-refute-\d+-[0-9a-f]{12}\.def»\n\n/, "after the header's own imports, never above the file");
+  await writeFile(proofFile, "import «clampspots.def»\n\nset_option velvet.semantics.termination \"total\"\n\ntheorem helper : True := trivial\n\nprove_correct inside by\n  velvet_vcgen [inside]\n  simp only [Pure.inside]\n  exact clamp_spec 5 0 10\n");
   assert.equal(await readFile(join(root, "src/clamp.def.lean"), "utf8"), "", "a file lsc says it wrote that isn't the scratch copy's stays");
   assert.deepEqual(await scratchLeft(), [], "whatever went wrong, the scratch files are gone");
+});
+
+test("LemmaScript: files' Lean runs go side by side, but one lsc gen at a time, with only its own scratch copy there; every file reports and the lines keep the files' order, whatever jobs says; a run that throws stops the rest only after the runs started end", { skip: needsTypeScript }, async t => {
+  const spots = (module: string) => [
+    "import { clamp } from \"./clamp\";", `//@ lean-module ${module}`, "",
+    "// pdd_spot: inside", "//@ ensures \\result === 5", "export function inside(): number {", "  return clamp(5, 0, 10);", "}", "",
+    "// pdd_refute: inside", "//@ skip", "//@ ensures \\result === 6", "export function refuted(): number {", "  return clamp(5, 0, 10);", "}", "",
+  ].join("\n");
+  const proof = (module: string) => `import «${module}.def»\n\nprove_correct inside by\n  velvet_vcgen [inside]\n  simp only [Pure.inside]\n  exact clamp_spec 5 0 10\n`;
+  const root = await project(t, {
+    "package.json": "{}\n", "lakefile.lean": "",
+    "src/clamp.ts": "export function clamp(x: number, lo: number, hi: number): number { return x; }\n",
+    "src/clamp.def.lean": "", "src/clamp.proof.lean": "",
+    "src/first.test.ts": spots("firstspots"), "src/first.test.def.lean": "", "src/firstspots.proof.lean": proof("firstspots"),
+    "src/second.test.ts": spots("secondspots"), "src/second.test.def.lean": "", "src/secondspots.proof.lean": proof("secondspots"),
+  });
+  const files = ["src/clamp.ts", "src/first.test.ts", "src/second.test.ts"];
+  const answers = {
+    extract: { "clamp.ts": { functions: [fn("clamp")], externs: [] }, "first.test.ts": { functions: [fn("inside")], externs: [extern("clamp", [])] }, "second.test.ts": { functions: [fn("inside")], externs: [extern("clamp", [])] } },
+    audit: { clamp: provedAudit("clamp", "clamp"), "first.test": provedAudit("first.test", "inside"), "second.test": provedAudit("second.test", "inside") },
+    files,
+  };
+  const fake = fakeRun(answers);
+  const gate = async (jobs: number) => {
+    let running = 0;
+    let most = 0;
+    const scratch: string[][] = [];
+    const run: Run = async (argv, cwd, env) => {
+      if (argv[0] !== "lsc" || argv[1] !== "gen") return await fake(argv, cwd, env);
+      running++;
+      most = Math.max(most, running);
+      // lsc reads every TypeScript file of the project: no other refute check's scratch copy may be there while it does.
+      scratch.push((await readdir(join(root, "src"))).filter(name => name.includes("pdd-kit-refute") && name.endsWith(".ts")));
+      // Give the other files' runs every turn they need to reach their own lsc gen, if nothing stops them.
+      for (let turn = 0; turn < 200 && running === 1; turn++) await new Promise(done => setImmediate(done));
+      try {
+        return await fake(argv, cwd, env);
+      } finally {
+        running--;
+      }
+    };
+    const result = await lemmascriptTrust({ files: files.map(file => join(root, file)), root, auditProgram: "PddKitAudit.lean", typescript: typescript!, run, jobs });
+    return { ...result, most, scratch };
+  };
+  const one = await gate(1);
+  assert.equal(one.ok, true, one.text);
+  assert.equal(one.text.match(/^refuted {4}refuted {2}src\/(?:first|second)\.test\.ts:13 /gm)?.length, 2, one.text);
+  for (const jobs of [4, 2, 0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    const side = await gate(jobs);
+    assert.equal(side.text, one.text, `jobs ${jobs}: every file reports, in the files' order`);
+    assert.equal(side.most, 1, `jobs ${jobs}: one lsc gen at a time`);
+    assert.deepEqual(side.scratch.map(names => names.length), [1, 1], `jobs ${jobs}: each lsc gen sees only its own scratch copy`);
+  }
+  assert.deepEqual((await readdir(join(root, "src"))).filter(name => name.includes("pdd-kit-refute")), [], "the scratch files are gone");
+
+  // When one file's run throws, no file's run starts after it, and the gate throws only once the runs already started
+  // have ended.
+  let active = 0;
+  const audited: string[] = [];
+  const crashing: Run = async (argv, cwd, env) => {
+    active++;
+    try {
+      const audit = argv[0] === pinnedLake() && argv[1] === "env";
+      if (audit) audited.push(argv.at(-1)!);
+      if (audit && argv.some(arg => arg.includes("first.test"))) throw new Error("the audit crashed");
+      // The other file's audit takes its time, so the crash comes while it runs.
+      if (audit) for (let turn = 0; turn < 50; turn++) await new Promise(done => setImmediate(done));
+      return await fake(argv, cwd, env);
+    } finally {
+      active--;
+    }
+  };
+  await assert.rejects(lemmascriptTrust({ files: files.map(file => join(root, file)), root, auditProgram: "PddKitAudit.lean", typescript: typescript!, run: crashing, jobs: 2 }), /the audit crashed/);
+  assert.equal(active, 0, "every run already started has ended");
+  assert.ok(!audited.some(module => module.includes("second.test")), `no file's run starts after the crash: ${audited.join(", ")}`);
 });
 
 test("LemmaScript: the refuted-SPOT check's copy changes only its //@ skip and //@ lean-module directive lines, so the pinned lsc extracts every clause byte for byte as the test file states it, a string holding the directive's text included; a //@ lean-module <name> anywhere else stops it", { skip: needsTypeScript }, async t => {
@@ -1328,10 +1617,11 @@ test("LemmaScript: the refuted-SPOT check's copy changes only its //@ skip and /
   const copy = refuteCopy(readSourceText(join(root, "src/label.test.ts"), text, "typescript"), new Set([10]), typescript!);
   assert.ok("text" in copy, JSON.stringify(copy));
   assert.deepEqual(copy.text.split("\n").filter((line, index) => line !== text.split("\n")[index]), ["//  lean-module labelspots", "//  skip"]);
-  const lsc = join(toolsHome(), "lemmascript", lscPin.version, "node_modules", ".bin", "lsc");
+  // The real pinned lsc, where pdd-kit installed it on this machine, run as pdd-kit runs it.
+  const lsc = lscPackage(lscPin.version, join(installedTools, "lemmascript", lscPin.version)).entry;
   const extract = async (name: string, body: string) => {
     await writeFile(join(root, "src", name), body);
-    return (JSON.parse((await execFileAsync(lsc, ["extract", join(root, "src", name)], { cwd: root, env: { ...process.env, LSC_RUN_LOG: "false" } })).stdout) as { functions: unknown[] }).functions;
+    return (JSON.parse((await execFileAsync(process.execPath, [lsc, "extract", join(root, "src", name)], { cwd: root, env: { ...process.env, LSC_RUN_LOG: "false" } })).stdout) as { functions: unknown[] }).functions;
   };
   const skipOff = await extract("skipoff.test.ts", text.replace("//@ skip", "//  skip"));
   assert.equal(JSON.stringify(await extract("copy.test.ts", copy.text)), JSON.stringify(skipOff), "lsc reads the copy exactly as the test file with its //@ skip off");
@@ -1597,6 +1887,19 @@ test("the advice to retire an earlier trust-check.mjs fills in the repository's 
   assert.ok((await say({ "backend/Cargo.toml": verusCrate }, false)).includes(`${step("CRATE", "CRATE")} and check that it passes;`), "outside a git repository, none is known");
 });
 
+test("the advice to retire an earlier trust-check.mjs keeps CRATE when a crate folder git lists isn't UTF-8, rather than name only the others", { skip: process.platform === "linux" ? false : "only Linux keeps a file name's bytes whatever they are" }, async t => {
+  const verusCrate = "[package]\nname = \"c\"\n\n[package.metadata.verus]\nverify = true\n";
+  const dir = await project(t, { ".github/pdd-kit/trust-check.mjs": retiredCheck(), "core/Cargo.toml": verusCrate });
+  // The folder "c\xff": a name Linux keeps as its bytes, which git lists as they are and UTF-8 can't decode.
+  const odd = Buffer.concat([Buffer.from(`${dir}/`), Buffer.from([0x63, 0xff])]);
+  await mkdir(odd);
+  await writeFile(Buffer.concat([odd, Buffer.from("/Cargo.toml")]), verusCrate);
+  execFileSync("git", ["init", "-q", dir]);
+  execFileSync("git", ["-C", dir, "add", "-A"]);
+  const out = (await writeGate(dir, "verus", "--check")).out;
+  assert.ok(out.includes("change your CI's Verus step from `node .github/pdd-kit/trust-check.mjs --crate CRATE` to `node .github/pdd-kit/trust-gate.mjs verus --crate CRATE` and check that it passes;"), out);
+});
+
 test("a trust-check.mjs pdd-kit didn't write is the project's own: writing the gate leaves it, doesn't name it, and doesn't add Verus for it", async t => {
   for (const text of ["// our own release check\nconsole.log(1);\n", retiredCheck().replace("process.exitCode = await checkTrust", "process.exitCode = await ourCheck"), `// a note\n${retiredCheck()}`]) {
     const dir = await project(t, { ".github/pdd-kit/trust-check.mjs": text });
@@ -1683,7 +1986,7 @@ test("a gate that would serve no backend is never written", async () => {
 });
 
 test("pdd-kit never writes or checks the trust gate through a symbolic link a repository commits: a linked gate, audit program, or folder on the way is refused, naming it, and what it points to is left as it was", { skip: needsLinks }, async t => {
-  const outside = await mkdtemp(join(tmpdir(), "pdd-kit-gate-outside-"));
+  const outside = temporary("pdd-kit-gate-outside-");
   t.after(() => rm(outside, { recursive: true, force: true }));
   const cases: [string, (dir: string) => Promise<string>, string][] = [
     ["the gate", async dir => {
@@ -1736,7 +2039,7 @@ test("the trust gate is written through a file of its own beside it, renamed int
 });
 
 test("verus scaffold never writes a crate's files through a symbolic link a repository commits: a linked manifest, crate root file (src/lib.rs) or src folder is refused before anything runs, and what it points to is left as it was", { skip: needsLinks }, async t => {
-  const outside = await mkdtemp(join(tmpdir(), "pdd-kit-scaffold-outside-"));
+  const outside = temporary("pdd-kit-scaffold-outside-");
   t.after(() => rm(outside, { recursive: true, force: true }));
   await writeFile(join(outside, "Cargo.toml"), "[package]\nname = \"victim\"\n");
   await mkdir(join(outside, "src"));
@@ -1762,7 +2065,7 @@ test("verus scaffold never writes a crate's files through a symbolic link a repo
 });
 
 test("a folder the user names that is a link the repository commits, even to another checkout, is refused, and so is one outside any repository; an earlier trust-check.mjs that is a link is never opened", { skip: needsLinks }, async t => {
-  const outside = await mkdtemp(join(tmpdir(), "pdd-kit-linked-checkout-"));
+  const outside = temporary("pdd-kit-linked-checkout-");
   t.after(() => rm(outside, { recursive: true, force: true }));
   // Another checkout, with a .git of its own, a crate, and a gate folder.
   await mkdir(join(outside, "other", ".git"), { recursive: true });
@@ -1795,7 +2098,7 @@ test("a folder the user names that is a link the repository commits, even to ano
   assert.ok(nestedScaffold.join("").startsWith(`verus scaffold couldn't run: ${join(nested, "shelf")} is a symbolic link. scaffold never writes`), nestedScaffold.join(""));
   // The same, with the outer checkout reached through the user's own link to it: that link is allowed, the one inside
   // the checkout isn't.
-  const shortcuts = await mkdtemp(join(tmpdir(), "pdd-kit-shortcuts-"));
+  const shortcuts = temporary("pdd-kit-shortcuts-");
   t.after(() => rm(shortcuts, { recursive: true, force: true }));
   await symlink(nested, join(shortcuts, "work"));
   const viaShortcut: string[] = [];
@@ -1805,7 +2108,7 @@ test("a folder the user names that is a link the repository commits, even to ano
   assert.equal(await runTool("pulse-c", "trust-gate", ["--dir", join(shortcuts, "work", ".github", "pdd-kit")], { out: text => throughShortcut.push(text), err: text => throughShortcut.push(text) }, AbortSignal.timeout(60_000)), 0, "the user's own link to their checkout is allowed");
   assert.ok(existsSync(join(nested, ".github", "pdd-kit", "trust-gate.mjs")), throughShortcut.join(""));
   // Outside any repository, the folder named is itself held to the rule.
-  const loose = await mkdtemp(join(tmpdir(), "pdd-kit-no-repository-"));
+  const loose = temporary("pdd-kit-no-repository-");
   t.after(() => rm(loose, { recursive: true, force: true }));
   await symlink(join(outside, "other", ".github", "pdd-kit"), join(loose, "gate"));
   const looseGate: string[] = [];

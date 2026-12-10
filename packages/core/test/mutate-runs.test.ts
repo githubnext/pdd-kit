@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { link, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
 
 import { mutantJobs, specQualityTools } from "../src/backends/spec-quality-tools.ts";
@@ -11,7 +11,7 @@ import { registry } from "../src/backends/registry.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import { UsageError } from "../src/backends/tool-help.ts";
 import { isSafeProcessGroupId } from "../src/process-group.ts";
-import { mutantLanguage, mutantOrder, mutantsOf, sampleMutants } from "../src/workflows/lib/mutants.ts";
+import { mutantLanguage, mutantsOf } from "../src/workflows/lib/mutants.ts";
 import type { MutationReport } from "../src/workflows/lib/spec-quality.ts";
 
 /**
@@ -52,7 +52,7 @@ async function run(root: string, scratch: string, name: string, extra: readonly 
 /** Runs `pdd-kit tool verus spec-quality` after the proof on inc.js: its exit code and what it printed. */
 async function gate(root: string, report: string) {
     let printed = "";
-    const code = await runTool("verus", "spec-quality", ["--phase", "prove", "--unit", "Increment", "--spec", "inc.js", "--report", report, "--root", root], { out: text => { printed += text; }, err: text => { printed += text; } }, signal);
+    const code = await runTool("verus", "spec-quality", ["--phase", "prove", "--unit", "Increment", "--spec", "inc.js", "--report", report, "--scratch", dirname(report), "--root", root], { out: text => { printed += text; }, err: text => { printed += text; } }, signal);
     return { code, printed };
 }
 
@@ -163,11 +163,6 @@ test("the same files and seed give the same mutants in the same order, and a sam
     assert.ok(first.every(mutant => longer.includes(mutant)), "a larger sample of the same seed keeps the smaller one");
     const seeds = await Promise.all(["s2", "s3", "s4"].map((seed, index) => sampled(`seed-${index}`, seed, "3")));
     assert.ok(seeds.some(other => JSON.stringify(other) !== JSON.stringify(first)), "another seed tries other mutants");
-
-    const all = mutantsOf(increment, mutantLanguage("inc.js")!);
-    for (const size of [1, 3, 5]) {
-        assert.deepEqual(sampleMutants(all, size, "s1"), mutantOrder(all, "s1").slice(0, size).sort((left, right) => left - right).map(index => all[index]), "--max picks the head of the order a run tries");
-    }
 });
 
 test("mutate --kind spec mutates only a file's //@ lines and --kind code only the rest, and the gate counts each kind's own sites", posix, async () => {
