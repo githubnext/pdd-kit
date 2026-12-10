@@ -7,6 +7,7 @@ import { pathToFileURL } from "node:url";
 
 import { addMarketplace, type MarketplaceAgent, removeMarketplace } from "../src/agents.ts";
 import { AgentProgram, machineFor } from "../src/machine.ts";
+import { trustedEnv } from "../src/programs.ts";
 import { app, apps, pluginRoot, skip, world } from "./world.ts";
 
 test("sets up PDD Kit for every agent on PATH with each agent's own commands", { skip }, async () => {
@@ -45,7 +46,8 @@ test("sets up PDD Kit for every agent on PATH with each agent's own commands", {
   assert.equal(readlinkSync(ampLink), pluginRoot("amp-plugin"));
   assert.match(out, /^Claude Code +installed +claude plugin details pdd-kit@pdd-kit$/m);
   assert.match(out, /What's left:\n.*Restart Claude Code\./s);
-  assert.match(out.trimEnd().split("\n").at(-1)!, /^ast_grep(: PDD Kit's native module loads\.| is unavailable: PDD Kit's native module doesn't load here\.)/);
+  // Last, after a blank line: whether ast_grep's native module loads, or the loader's own account of why not.
+  assert.match(out.slice(out.lastIndexOf("\n\n") + 2), /^ast_grep(: PDD Kit's native module loads\.\n$| is unavailable: PDD Kit can't load its native module for [\w-]+[.:])/);
 });
 
 const setupAll = (w: ReturnType<typeof world>) => w.setup();
@@ -316,4 +318,15 @@ test("starts each agent with only the absolute folders of PATH", { skip }, async
   w.env.PATH = `tools:.::${w.bin}:/usr/bin:/bin`;
   await w.setup();
   assert.equal(readFileSync(join(w.state, "path"), "utf8").trim(), `${w.bin}:/usr/bin:/bin`);
+});
+
+test("on Windows each program setup starts gets PATH's absolute folders and one NoDefaultCurrentDirectoryInExePath, so cmd.exe never looks in the folder setup runs in first; elsewhere only the absolute folders", () => {
+  assert.deepEqual(trustedEnv({ Path: "C:\\agents;tools;.;;D:\\node", nodefaultcurrentdirectoryinexepath: "0", Other: "kept" }, "win32"), { Path: "C:\\agents;D:\\node", Other: "kept", NoDefaultCurrentDirectoryInExePath: "1" });
+  assert.deepEqual(trustedEnv({ PATH: "/usr/bin:tools:.::/bin", Other: "kept" }, "linux"), { PATH: "/usr/bin:/bin", Other: "kept" });
+  // An empty or missing PATH names the folder a program runs in to a shell or env, so it is never handed on.
+  assert.deepEqual(trustedEnv({ PATH: "tools:.:", Other: "kept" }, "linux"), { PATH: "/usr/bin:/bin", Other: "kept" }, "no absolute folder: the system's own");
+  assert.deepEqual(trustedEnv({ Other: "kept" }, "darwin"), { PATH: "/usr/bin:/bin", Other: "kept" });
+  assert.deepEqual(trustedEnv({ Path: "tools;.", SystemRoot: "D:\\Win" }, "win32"), { Path: "D:\\Win\\System32", SystemRoot: "D:\\Win", NoDefaultCurrentDirectoryInExePath: "1" }, "no drive or share folder: Windows' own");
+  for (const SystemRoot of ["D:\\a;tools", "D:\\\"a;b\""]) assert.equal(trustedEnv({ Path: ".", SystemRoot }, "win32").Path, "C:\\Windows\\System32", `SystemRoot ${SystemRoot}, which PATH would read as more than one folder: Windows' usual one`);
+  assert.deepEqual(trustedEnv({ ...{ Path: "C:\\old;tools" }, PATH: "C:\\new;.;\"E:\\a;b\"", Other: "kept" }, "win32"), { PATH: "C:\\new;\"E:\\a;b\"", Other: "kept", NoDefaultCurrentDirectoryInExePath: "1" }, "one PATH, the spelling Node hands a child (the first in sort order), a folder with ; still quoted");
 });

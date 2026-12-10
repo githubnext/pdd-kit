@@ -7,6 +7,7 @@ import { runProcess, shellQuote, tail } from "../../workflows/lib/processes.ts";
 import { describeFStarOutput, fstarEnvironmentNotes, pulseLibraries, scanFStarSource } from "../fstar-kit/index.ts";
 import { UsageError, type ToolHelp } from "../tool-help.ts";
 import type { BackendGate, BackendTool } from "../types.ts";
+import { justifiedLine } from "../trust-kit/ledger.ts";
 import { trustGateTool, trustTool } from "../trust-kit/tools.ts";
 import { cMarkers } from "./markers.ts";
 import { requireBuilt, requireStarted } from "../programs.ts";
@@ -102,7 +103,8 @@ const report: BackendTool = {
       const names = (await readdir(out).catch(() => [] as string[])).filter(name => name.endsWith(".fst") || name.endsWith(".fsti"));
       for (const name of [...names.filter(entry => entry.endsWith(".fsti")).sort(), ...names.filter(entry => entry.endsWith(".fst")).sort()]) {
         const argv = ["fstar.exe", ...fstarFlags(home, out), name];
-        const run = await runProcess(["sh", "-c", 'exec "$@" 2>&1', "sh", ...argv], { cwd: out, signal });
+        // F*'s output is read as F* prints it with no locale of the user's, as every tool output pdd-kit reads is.
+        const run = await runProcess(["sh", "-c", 'exec "$@" 2>&1', "sh", ...argv], { cwd: out, signal, env: { ...process.env, LC_ALL: "C" } });
         lines.push(`$ ${argv.map(shellQuote).join(" ")}`, `exit ${run.exit_code ?? "none"}${run.timed_out ? ", timed out" : ""}`, ...describeFStarOutput(run.stdout));
         if (run.exit_code !== 0) lines.push(`--- last output ---`, tail(run.stdout, 1_500));
         lines.push(...scanFStarSource(await readFile(join(out, name), "utf8")).map(marker => `generated ${name}:${marker.line}: ${marker.marker}: ${marker.text}`));
@@ -196,7 +198,7 @@ const trustHelp: ToolHelp = {
     { term: "2", description: "An argument or option was missing or invalid." },
   ],
   example: "pdd-kit tool pulse-c trust --run /tmp/pal-out src/ring.c",
-  expectedOutput: "assumptions: 0\ntrust account: justified",
+  expectedOutput: `assumptions: 0\n${justifiedLine}`,
 };
 
 const trust = trustTool("pulse-c", trustHelp);

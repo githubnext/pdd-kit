@@ -16,7 +16,9 @@
  *   commit): those target facts, a global's `addr_var_`, `var_`, `acquire_var_`, `elem_off_var_` and `acquire_elem_var_`
  *   in its `Global_` module, a literal's `acquire_literal_<n>` share, and an outside function's assumed contract, the body
  *   `(* external: the contract is assumed *) assume (pure False); unreachable ()` or a `_pure` one's `assume val
- *   func_<name>`;
+ *   func_<name>`. What PAL writes excuses only the one `assume` its declaration starts with: never a second `assume` or
+ *   another mark on its line, and nothing in a file with a line end other than a line feed, which F* reads as a new
+ *   line where this gate sees none;
  * - `_pal_admit`, however a macro spelled it: an `annotate("pal-admit")` attribute anywhere in the C as PAL's
  *   preprocessor prints it (see preprocessed.ts), and an assumed contract of a function whose declaration, where PAL's
  *   output places it, has a body there;
@@ -33,6 +35,8 @@
  *   too, so it is the one definition the link binds; the same holds for every function PAL proved a body for with
  *   external linkage, whose file's object must hold it as T, never only U, nothing or W; only one declared static is
  *   exempt;
+ * - a C file whose compilation database command names it any other way than as the absolute path PAL is given, of which
+ *   PAL keeps nothing;
  * - a module that isn't one of PAL's own kinds (`Func_`, `Global_`, `Struct_`, `Union_`, `Type_`, `Let_`, `Funcptr_`,
  *   `ArrayFill`, `TranslationErrors`), so `_include_pulse` text, however it got into the translation, without its TRUSTED
  *   comment at the place PAL's output gives it; and each `_inline_pulse` PAL's IR shows in a declaration without its
@@ -42,10 +46,10 @@
  * It imports only Node's own modules and pdd-kit modules that do, since the committed trust gate carries it.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { existsSync, realpathSync } from "node:fs";
+import { lstat, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { realPathAsStored, shownPath } from "../../workflows/lib/repository-paths.ts";
@@ -53,9 +57,10 @@ import { programOnPath } from "../path-program.ts";
 import { escapeReport, readFStarMessages, scanFStarSource, tacticAdmit } from "../fstar-kit/report.ts";
 import { matchTrusted, readSourceText, verdict, type Site, type SourceText } from "../trust-kit/sites.ts";
 import { readDepfile } from "../../readers/depfile.ts";
+import { readNulList } from "../../readers/git-list.ts";
 import { symbolClass } from "../../readers/nm.ts";
 import {
-  buildCommand, databaseCommand, errorTail, objectSymbols, palArgvFile, palPreprocessor, preprocessProbe, readPalCommand, runCommand, showCommand,
+  buildCommand, databaseCommand, driverInput, errorTail, objectSymbols, palArgvFile, palPreprocessor, preprocessProbe, readPalCommand, runCommand, showCommand,
   type DatabaseCommand, type FileCommand, type ObjectProblem, type ObjectSymbols, type PalCommand,
 } from "./build.ts";
 import {
@@ -191,29 +196,77 @@ const located = (tokens: CToken[], cwd: string) => tokens.map(token => token.fil
 /** The `-I` folders PAL had that the build has too: all but the PAL checkout's own `test`, which holds its pal.h. */
 const buildIncludes = (command: PalCommand) => command.options.flatMap((option, index) => option === "-I" && command.options[index + 1] !== join(command.home, "test") ? [command.options[index + 1]!] : []);
 
-/** Every C file the git PATH's absolute folders name tracks in the repository at `root`, else every C file under it outside hidden folders. */
-async function repositoryCFiles(root: string): Promise<string[]> {
+/**
+ * Every C file the git PATH's absolute folders name tracks in the repository at `root`; when no git repository holds `root`,
+ * every C file under it outside hidden folders and node_modules; or why which C files the repository holds can't be told:
+ * git's listing fails or can't be read, or a folder the walk must read can't be, or holds a name that isn't UTF-8.
+ */
+async function repositoryCFiles(root: string): Promise<string[] | string> {
   const git = programOnPath("git");
-  const listed = git === undefined ? undefined : spawnSync(git, ["ls-files", "-z", "--", "*.c"], { cwd: root, encoding: "utf8" });
-  if (listed?.status === 0) return listed.stdout.split("\0").filter(Boolean).map(file => resolve(root, file));
+  // Read as the bytes git printed, so a name that isn't UTF-8 is refused rather than changed in the decoding.
+  const listed = git === undefined ? undefined : spawnSync(git, ["ls-files", "-z", "--", "*.c"], { cwd: root, env: { ...process.env, LC_ALL: "C" }, maxBuffer: 1 << 28 });
+  if (listed?.status === 0) {
+    const read = readNulList(listed.stdout);
+    return read.unread.length ? `git ls-files -z lists them in a way pdd-kit can't read (${read.unread.slice(0, 3).join("; ")})` : read.records.map(file => resolve(root, file));
+  }
+  // In a repository the walk is no listing: git can track C files in the hidden folders and node_modules it skips.
+  const repository = await gitRepositoryOf(root);
+  if (repository !== undefined) {
+    if (listed === undefined) return `git isn't in the PATH's absolute folders, and ${repository}`;
+    const failed = listed.error ? `can't be run (${listed.error.message})` : listed.signal ? `is stopped by ${listed.signal}` : `exits ${listed.status}`;
+    return `git ls-files -z ${failed} (run it in ${root} to see why)`;
+  }
   const found: string[] = [];
+  const unreadable: string[] = [];
+  const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   const walk = async (dir: string) => {
-    for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
-      if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
-      if (entry.isDirectory()) await walk(join(dir, entry.name));
-      else if (entry.name.endsWith(".c")) found.push(join(dir, entry.name));
+    // Names read as the bytes the folder holds, so one that isn't UTF-8 is refused rather than changed in the decoding.
+    const entries = await readdir(dir, { withFileTypes: true, encoding: "buffer" }).catch((error: NodeJS.ErrnoException) => { unreadable.push(`the folder ${dir} can't be read (${error.code ?? error.message})`); return []; });
+    for (const entry of entries) {
+      let name: string;
+      try {
+        name = utf8.decode(entry.name);
+      } catch {
+        unreadable.push(`the folder ${dir} holds a name that isn't UTF-8`);
+        continue;
+      }
+      if (name.startsWith(".") || name === "node_modules") continue;
+      if (entry.isDirectory()) await walk(join(dir, name));
+      else if (name.endsWith(".c")) found.push(join(dir, name));
     }
   };
   await walk(root);
-  return found;
+  return unreadable.length ? unreadable.slice(0, 3).join("; ") : found;
+}
+
+/**
+ * What makes `root` part of a git repository, as git finds one from the folder it runs in: GIT_DIR, or a .git in that folder's
+ * real path or a folder above it; or that whether one does can't be told. None when no folder from the real path up to the
+ * filesystem's root holds a .git. A real path that can't be found, or a .git that can't be looked at, counts as one.
+ */
+async function gitRepositoryOf(root: string): Promise<string | undefined> {
+  if (process.env.GIT_DIR) return `GIT_DIR=${process.env.GIT_DIR} names a git repository`;
+  // git looks up from the folder the system gives it, a path with no links in it: the folders above a link are not its.
+  let real: string;
+  try {
+    real = realPathAsStored(root);
+  } catch (error) {
+    return `whether a git repository holds ${root} can't be told, since its real path can't be found (${(error as NodeJS.ErrnoException).code ?? String(error)})`;
+  }
+  for (let dir = real; ; dir = dirname(dir)) {
+    const marker = join(dir, ".git");
+    const absent = await lstat(marker).then(() => false, (error: NodeJS.ErrnoException) => error.code === "ENOENT" || error.code === "ENOTDIR");
+    if (!absent) return `${marker} makes this a git repository`;
+    if (dirname(dir) === dir) return undefined;
+  }
 }
 
 /**
  * What PAL read of `file` and what the build compiles of it, from both preprocessors' `-E` output, or why they can't
- * be read. The build's assert is read from its expansion of a probe, built the same way.
+ * be read. The build's assert is read from its expansion of a probe, built the same way. `database` is the command the
+ * gate checked for the file, never one read again: what both preprocessors run is what was checked.
  */
-async function readBoth(file: string, command: PalCommand, cwd: string, expansions: Map<string, ReturnType<typeof assertExpansion>>): Promise<Reading | string> {
-  const database = await databaseCommand(file);
+async function readBoth(file: string, command: PalCommand, cwd: string, expansions: Map<string, ReturnType<typeof assertExpansion>>, database: DatabaseCommand | undefined | string): Promise<Reading | string> {
   if (typeof database === "string") return database;
   const includes = buildIncludes(command);
   const dependencies = await mkdtemp(join(tmpdir(), "pdd-kit-dependencies-"));
@@ -268,6 +321,24 @@ function outermost(tokens: readonly CToken[]): CToken[] {
     else if (depth === 0) kept.push(token);
   }
   return kept;
+}
+
+/**
+ * A path spelled as PAL spells a file on Windows (src/vfs.rs at the pinned commit), `/` for each `\`, to be compared
+ * with the absolute path PAL makes of its input; as it is elsewhere. It names no repository path and keys nothing.
+ */
+const palSpelling = (path: string) => sep === "\\" ? path.replace(/\\/g, "/") : path;
+
+/**
+ * The path PAL makes of an input it is given (Rust's std::path::absolute, src/vfs.rs and src/main.rs at the pinned
+ * commit): on POSIX the current folder, as getcwd gives it, then the path's parts with `.` parts and repeated slashes
+ * dropped and `..` kept; on Windows the full path, with / for \.
+ */
+function palInput(path: string): string {
+  if (sep === "\\") return palSpelling(resolve(path));
+  const lead = path.startsWith("//") && !path.startsWith("///") ? "//" : "/";
+  const parts = (path.startsWith("/") ? path : `${process.cwd()}/${path}`).split("/").filter(part => part !== "" && part !== ".");
+  return `${lead}${parts.join("/")}`;
 }
 
 /** The tokens of each file, in the order the preprocessor printed them. */
@@ -363,6 +434,8 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
       await rm(dir, { recursive: true, force: true });
     }
   };
+  /** Each file whose database command the gate refused, by why: no compiler runs on it for any later check. */
+  const refused = new Map<string, string>();
   const symbols = new Map<string, Promise<ObjectSymbols | ObjectProblem>>();
   /** The symbols of the object the build compiles of `file`, once each; a file with no build command is one it can't compile. */
   const symbolsOf = (file: string): Promise<ObjectSymbols | ObjectProblem> => {
@@ -370,7 +443,12 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
       symbols.set(file, (async () => {
         if (!databases.has(file)) databases.set(file, databaseCommand(file));
         const database = await databases.get(file)!;
-        return typeof database === "string" ? { reason: database, compiled: false } : objectSymbols(file, (source, mode) => buildCommand(database, [...includes], source, mode, cwd));
+        if (typeof database === "string") return { reason: database, compiled: false };
+        // A command the gate refused is never run, for this check either: its object may define anything, so it counts as one compiled.
+        if (refused.has(file)) return { reason: refused.get(file)!, compiled: true };
+        // A command the reading can't rebuild is never run: its object may define anything, so it counts as one compiled.
+        if (database?.problem !== undefined) return { reason: `${database.database}'s command for it can't be read as PAL reads it: ${database.problem}`, compiled: true };
+        return objectSymbols(file, (source, mode) => buildCommand(database, [...includes], source, mode, cwd));
       })());
     }
     return symbols.get(file)!;
@@ -404,8 +482,10 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
       const module = name.replace(/\.fsti?$/, "");
       const messages = await readFile(join(out, `${name}.messages`), "utf8").catch(() => undefined);
       if (messages === undefined) { fail(`F*         ${name}: F* wasn't run on it, or its messages weren't kept in ${name}.messages`); errored.add(module); continue; }
-      const { messages: read_, unreadable } = readFStarMessages(messages);
-      for (const line of unreadable) fail(`F*         ${name}: a line F* printed that isn't a JSON message: ${line.slice(0, 200)}`);
+      const { messages: read_, errorsReported, unreadable } = readFStarMessages(messages);
+      for (const line of unreadable) fail(`F*         ${name}: a line F* printed that pdd-kit can't read: ${line.slice(0, 200)}`);
+      // F*'s own count of the errors it reported is evidence of an error even when none of them is in the file.
+      if (errorsReported > 0 && !read_.some(message => message.level === "Error")) { fail(`F*         ${name}: F* says it reported ${errorsReported} error(s), and none of them is in its messages`); errored.add(module); }
       for (const message of read_) {
         const at = `${basename(message.file ?? name)}:${message.line}`;
         if (message.level === "Error") { fail(`F*         ERROR ${message.number} ${at}: ${message.text.slice(0, 300)}`); errored.add(basename(message.file ?? name).replace(/\.fsti?$/, "")); }
@@ -430,8 +510,11 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
       let escapes = 0;
       for (const [file, body] of [[name, text], ...fsti === undefined ? [] : [[`${module}.fsti`, fsti]]] as const) {
         const generated = body.split("\n");
+        const lineFeedsOnly = !/[\r\u2028\u2029]/.test(body);
+        if (!lineFeedsOnly) fail(`ESCAPE     generated ${file}: a line end other than a line feed (a carriage return alone, or U+2028 or U+2029), which F* reads as a new line, so no line counts as one PAL wrote`);
         for (const marker of scanFStarSource(body)) {
-          const wrote = palWrote(generated, marker.line - 1, module, origin);
+          const declaration = /^ */.exec(generated[marker.line - 1]!)![0].length;
+          const wrote = lineFeedsOnly && marker.marker === "assume" && marker.columns.length === 1 && marker.columns[0] === declaration ? palWrote(generated, marker.line - 1, module, origin) : undefined;
           if (wrote === "pal") continue;
           if ((wrote === "external" || wrote === "pure") && file === name) { assumed = wrote; continue; }
           escapes++;
@@ -474,8 +557,54 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
       continue;
     }
     for (const dir of buildIncludes(command)) includes.add(dir);
-    for (const file of run.files.map(entry => resolve(root, entry))) {
-      const reading = await readBoth(file, command, cwd, expansions);
+    for (const entry of run.files) {
+      const file = resolve(root, entry);
+      const input = palInput(entry);
+      // PAL opens its input as the system reads it, where `..` after a link leads out of the link's target; the gate reads
+      // the file by its path with `..` folded. Unless both name one file, what PAL read can't be told. Only the system's own
+      // lookup tells: Node's JavaScript realpath folds `..` itself before it looks, so it is never the fallback here.
+      if (palInput(file) !== input) {
+        let same = false;
+        try {
+          same = realpathSync.native(input) === realpathSync.native(file);
+        } catch {
+          same = false;
+        }
+        if (!same) {
+          fail(`PAL        ${show(file)}  PAL is given ${input}, whose \`..\` doesn't reach the same file as ${file}, so what PAL read can't be told: name the file without \`..\``);
+          continue;
+        }
+      }
+      // PAL keeps a declaration only when clang names its file exactly as the absolute path PAL makes of its input
+      // (std::path::absolute, with / for \ on Windows: src/vfs.rs and src/main.rs; src/pass/prune.rs), and clang names the
+      // file as the compilation database's command spells it, from the command's folder: spelled any other way, as a path
+      // relative to that folder is, PAL keeps none of the file.
+      if (!databases.has(file)) databases.set(file, databaseCommand(file));
+      const database = await databases.get(file)!;
+      // A command the reading can't rebuild as clang reads it is refused before any compiler runs on it: its driver, its
+      // preprocessors and its object are never asked, and nothing more of the file is read. The file is taken out of the
+      // command's other words where one spells it as PAL's input; a word an option takes that spells it too would leave
+      // the build's command and PAL's preprocessor without that option's operand.
+      const refuse = (why: string) => {
+        refused.set(file, why);
+        fail(`PAL        ${show(file)}  ${why}`);
+      };
+      if (typeof database === "object" && database.problem !== undefined) {
+        refuse(`${show(database.database)}'s command for it can't be read as PAL reads it: ${database.problem}`);
+        continue;
+      }
+      if (typeof database === "object" && database.words !== undefined) {
+        const driven = await driverInput(command, database.directory, database.compiler, database.words);
+        if ("problem" in driven) {
+          refuse(`${show(database.database)}'s command for it can't be read as the driver of PAL's clang reads it (${driven.problem}), so which file PAL translates can't be told`);
+          continue;
+        }
+        if (palSpelling(driven.input) !== input) {
+          refuse(`${show(database.database)}'s command for it compiles ${driven.input}, and PAL translates none of a file its command names any other way than as the absolute path PAL is given, ${input}: write the command with the file's absolute path, as CMake and Bear do`);
+          continue;
+        }
+      }
+      const reading = await readBoth(file, command, cwd, expansions, database);
       if (typeof reading === "string") {
         fail(`DRIFT      ${show(file)}  ${reading}, so what PAL proved can't be compared with what the build compiles`);
         // Directives are lexical: the file holds them whether or not a preprocessor read it, and one may be why it didn't.
@@ -601,7 +730,8 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
   // definition (nm's T), and no other object of the repository's C defines it. What the object holds is what the link
   // can bind, whatever the C says.
   const checked = new Set<string>();
-  const repository = links.length ? await repositoryCFiles(root) : [];
+  const listing = links.length ? await repositoryCFiles(root) : [];
+  const repository = typeof listing === "string" ? [] : listing;
   const object = (file: string) => show(file).replace(/\.c$/, ".o");
   const holds = (name: string, types: readonly string[]) => !types.length ? `no symbol ${name}`
     : types.map(type => type === "U" ? `only U ${name}, a call it leaves to another object`
@@ -611,7 +741,7 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
     if (checked.has(`${link.name}\0${link.binder}`)) continue;
     checked.add(`${link.name}\0${link.binder}`);
     const definitions: { file: string; type: string }[] = [];
-    const unread: string[] = [];
+    const unread: string[] = typeof listing === "string" ? [`the repository's C files can't be told, since ${listing}, so whether another of them defines ${link.name} can't be told`] : [];
     let mine: string[] = [];
     /** The prefix each object's build puts on a C name: objects whose builds disagree can name one linker symbol with two C names. */
     const prefixes = new Map<string, string>();

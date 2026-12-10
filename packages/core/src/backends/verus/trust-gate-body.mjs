@@ -5,6 +5,67 @@ import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
 
+// platform-rules.ts
+/**
+ * The rules system.ts applies to name a machine's platform and to choose a pinned tool's build for it, apart from asking
+ * the machine, which Node's report and the sh lines in system.ts do: the name a platform gets, the one of a pin's builds
+ * that runs here, the `case` patterns a platform's row of an install's sh guard takes, and how a person reads a
+ * platform's name. It lives in verus/ because the Verus part of trust-gate.mjs is built from that folder's modules
+ * alone, and both system.ts and verus/system.ts call it.
+ */
+/** A platform as pdd-kit names it: Node's `<platform>-<arch>`, with `-musl` after it when the C library is musl. */
+function platformName(platform, arch, musl) {
+    // The platform rule names a machine by its os and arch, with -musl after them exactly when its C library is musl
+    //@ ensures musl ==> \result === platform + "-" + arch + "-musl"
+    //@ ensures !musl ==> \result === platform + "-" + arch
+    if (musl)
+        return platform + "-" + arch + "-musl";
+    return platform + "-" + arch;
+}
+/**
+ * The one of `platforms`, a pin's builds, whose build runs on `here`: `here` itself, else, on Windows on ARM64,
+ * win32-x64, whose build it runs emulated.
+ */
+function buildFor(platforms, here) {
+    // The build rule takes a pin's build only when it is named exactly for this machine, or win32-x64 for an ARM64 Windows, which runs it emulated, so a musl machine never gets a glibc build
+    //@ ensures \result.found <==> ((here in platforms) || (here === "win32-arm64" && ("win32-x64" in platforms)))
+    //@ ensures (here in platforms) ==> \result.build === here
+    //@ ensures \result.found ==> (\result.build === here || (here === "win32-arm64" && \result.build === "win32-x64"))
+    //@ ensures \result.found ==> (\result.build in platforms)
+    //@ ensures !\result.found ==> \result.build === ""
+    if (platforms.includes(here))
+        return { found: true, build: here };
+    if (here === "win32-arm64" && platforms.includes("win32-x64"))
+        return { found: true, build: "win32-x64" };
+    return { found: false, build: "" };
+}
+/**
+ * The row of `platform`, whose machines' `$system` matches `patterns`, among the rows of `platforms`, a pin's builds:
+ * there only when `platforms` has `platform`, and win32-x64's takes an ARM64 Windows too, by `arm64Patterns`, when
+ * `platforms` has no win32-arm64 build, as {@link buildFor} takes win32-x64's build for it.
+ */
+function rowFor(platform, patterns, arm64Patterns, platforms) {
+    // The install's machine check has a platform's row only when the pin has that platform's build, and an ARM64 Windows joins the win32-x64 row only when the pin has no win32-arm64 build
+    //@ ensures \result.listed <==> (platform in platforms)
+    //@ ensures !\result.listed ==> \result.patterns === ""
+    //@ ensures (platform in platforms) && platform === "win32-x64" && !("win32-arm64" in platforms) ==> \result.patterns === arm64Patterns + " | " + patterns
+    //@ ensures (platform in platforms) && (platform !== "win32-x64" || ("win32-arm64" in platforms)) ==> \result.patterns === patterns
+    if (!platforms.includes(platform))
+        return { listed: false, patterns: "" };
+    if (platform === "win32-x64" && !platforms.includes("win32-arm64"))
+        return { listed: true, patterns: arm64Patterns + " | " + patterns };
+    return { listed: true, patterns: patterns };
+}
+/** `platform` as a person reads it: a Linux platform named without `-musl`, `linux-<arch>`, is named a glibc one. */
+function platformLabel(platform) {
+    // A Linux platform named with no C library reads as a glibc one, and every other platform reads as its own name
+    //@ ensures platform.slice(0, 6) === "linux-" && platform.length > 6 && platform.slice(6, platform.length).indexOf("-") < 0 ==> \result === platform + " with glibc"
+    //@ ensures !(platform.slice(0, 6) === "linux-" && platform.length > 6 && platform.slice(6, platform.length).indexOf("-") < 0) ==> \result === platform
+    if (platform.slice(0, 6) === "linux-" && platform.length > 6 && platform.slice(6, platform.length).indexOf("-") < 0)
+        return platform + " with glibc";
+    return platform;
+}
+
 // system.ts
 /**
  * The machine a tool's install runs on, as pdd-kit names it to choose the tool's build: Node's `<platform>-<arch>`
@@ -27,7 +88,7 @@ function onMusl() {
  * A platform as pdd-kit names it (see the module), for `platform` and `arch` as Node names them; with `-musl` when this
  * process runs on a musl Linux and `platform` is Linux.
  */
-const hostPlatform = (platform = process.platform, arch = process.arch, musl = platform === "linux" && onMusl()) => `${platform}-${arch}${musl ? "-musl" : ""}`;
+const hostPlatform = (platform = process.platform, arch = process.arch, musl = platform === "linux" && onMusl()) => platformName(platform, arch, musl);
 /**
  * The sh line that sets `$system` to what `uname -s` and `uname -m` print, joined by a dash, with `-musl` after it on a
  * Linux whose C library is musl. musl's `ldd --version` prints its name on stderr and exits 1, so its words are read,
@@ -55,7 +116,7 @@ const systemPatterns = [
     ["win32-x64", "MINGW*-x86_64 | MSYS*-x86_64"],
 ].flatMap(([platform, patterns]) => platform.startsWith("linux-") ? [[platform, patterns], [`${platform}-musl`, patterns.split(" | ").map(pattern => `${pattern}-musl`).join(" | ")]] : [[platform, patterns]]);
 /** `platforms`, as a person reads them: a Linux one without `-musl` is named a glibc one. */
-const platformsText = (platforms) => platforms.map(platform => /^linux-[^-]+$/.test(platform) ? `${platform} with glibc` : platform).join(", ");
+const platformsText = (platforms) => platforms.map(platform => platformLabel(platform)).join(", ");
 /**
  * The sh line, after systemLine, that stops an install before it downloads anything on a machine `what` has no build
  * for: `builds` are the names its pin gives its builds (platforms, or target triples), in the pin's order, and `rows`
@@ -68,16 +129,17 @@ const buildGuardLine = (what, builds, rows = patternsOf(builds)) => `case "$syst
  * ARM64 Windows too, whether its shell reads the machine as ARM64 or as x86_64 (see buildHere).
  */
 const patternsOf = (platforms) => systemPatterns.flatMap(([platform, patterns]) => {
-    if (!platforms.includes(platform))
-        return [];
-    const arm64 = systemPatterns.find(([other]) => other === "win32-arm64")[1];
-    return [[platform, platform === "win32-x64" && !platforms.includes("win32-arm64") ? `${arm64} | ${patterns}` : patterns]];
+    const row = rowFor(platform, patterns, systemPatterns.find(([other]) => other === "win32-arm64")[1], [...platforms]);
+    return row.listed ? [[platform, row.patterns]] : [];
 });
 /**
  * The one of `platforms`, such as those a pin has a build for, whose build runs on `here`: `here` itself, else on Windows
  * on ARM64 win32-x64, whose build it runs emulated, as {@link patternsOf}'s rows take it; undefined when none does.
  */
-const buildHere = (platforms, here = hostPlatform()) => platforms.includes(here) ? here : here === "win32-arm64" && platforms.includes("win32-x64") ? "win32-x64" : undefined;
+const buildHere = (platforms, here = hostPlatform()) => {
+    const pick = buildFor([...platforms], here);
+    return pick.found ? pick.build : undefined;
+};
 
 // unzip.ts
 /**
@@ -1306,14 +1368,25 @@ function lineStarts(code) {
         return low + 1;
     };
 }
-/** The last path segment of a trait or type written in source, generics left out: `core::cmp::PartialEq<Q>` is `PartialEq`. */
-const lastSegment = (path) => path.replace(/<[^]*$/, "").trim().split("::").at(-1).trim();
+/**
+ * The last path segment of a trait or type written in source, generics left out and a raw identifier read as its name:
+ * `core::cmp::PartialEq<Q>` is `PartialEq`, and `r#Drop` is `Drop`.
+ */
+const lastSegment = (path) => path.replace(/<[^]*$/, "").trim().split("::").at(-1).trim().replace(/^r#/, "");
+/** An attribute's masked text with each raw identifier read as rustc reads it, by its plain name: `r#cfg` is `cfg`. */
+const plainAttribute = (inner) => inner.replace(/(?<![A-Za-z0-9_])r#(?=[A-Za-z_])/g, "");
+/** Whether the attribute at `start` of masked `code` is an inner one, `#![…]`, spaces allowed between `#` and `!` as rustc allows them. */
+function isInnerAttribute(code, start) {
+    const inner = /#\s*!/y;
+    inner.lastIndex = start;
+    return inner.test(code);
+}
 const externalAttribute = /^\s*verifier\s*(?:::\s*external|\(\s*external\s*\))\s*$/;
 /** The stretches of `source` Verus skips inside `verus!`: each item marked `#[verifier::external]`, a module's whole body included. */
 function externalRegions(source) {
     const regions = [];
     for (const attribute of attributes(source.code)) {
-        if (!externalAttribute.test(attribute.inner))
+        if (!externalAttribute.test(plainAttribute(attribute.inner)))
             continue;
         const start = pastAttributes(source.code, attribute.end);
         let end = start;
@@ -1427,9 +1500,9 @@ const builtinAttributes = new Set([
 function buildOnlyAttributes(source) {
     const found = [];
     for (const attribute of attributes(source.code)) {
-        if (source.code[attribute.start + 1] === "!" || !inVerus(source, attribute.start))
+        if (isInnerAttribute(source.code, attribute.start) || !inVerus(source, attribute.start))
             continue;
-        const listed = /^\s*cfg_attr\s*\(\s*not\s*\(\s*verus_keep_ghost\s*\)\s*,([^]*)\)\s*$/.exec(attribute.inner);
+        const listed = /^\s*cfg_attr\s*\(\s*not\s*\(\s*verus_keep_ghost\s*\)\s*,([^]*)\)\s*$/.exec(plainAttribute(attribute.inner));
         if (!listed)
             continue;
         const payload = listed[1].trim();
@@ -1472,7 +1545,7 @@ function listedBuildOnlyAttributes(sources) {
 function buildOnlyModules(source) {
     const found = [];
     for (const attribute of attributes(source.code)) {
-        if (source.code[attribute.start + 1] === "!" || !/^\s*cfg\s*\(\s*not\s*\(\s*verus_keep_ghost\s*\)\s*\)\s*$/.test(attribute.inner))
+        if (isInnerAttribute(source.code, attribute.start) || !/^\s*cfg\s*\(\s*not\s*\(\s*verus_keep_ghost\s*\)\s*\)\s*$/.test(plainAttribute(attribute.inner)))
             continue;
         const start = pastAttributes(source.code, attribute.end);
         const item = /^(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*[;{]/.exec(source.code.slice(start));
@@ -1492,21 +1565,237 @@ function listedBuildOnlyModules(sources) {
     }
     return names;
 }
-/** An attribute that links or installs an item by other means than its name, in masked code; global, to count them. */
-const linkingAttributePattern = /#\s*\[\s*(?:unsafe\s*\(\s*)?(?:no_mangle|export_name|link_section|global_allocator|panic_handler|used)\b/g;
+const linkingName = /(?<![A-Za-z0-9_])(no_mangle|export_name|link_section|global_allocator|panic_handler|used)(?![A-Za-z0-9_])/;
+/**
+ * What an attribute's masked `inner` text links, read as rustc reads its names: the linking attribute's name, and `how`:
+ * `applied` when the attribute is that one itself (`#[no_mangle]`, `#[unsafe(no_mangle)]`), which rustc applies wherever
+ * it stands; `conditional` when the name stands elsewhere in it, as in `#[cfg_attr(<cfg>, no_mangle)]`; and `unread` for
+ * an attribute whose name this can't read, such as a macro's `#[$attr]`, which may be any attribute, so it counts too.
+ */
+function linkingOf(inner) {
+    const plain = plainAttribute(inner);
+    if (plain.includes("$") || !/^\s*(?:::\s*)?[A-Za-z_][A-Za-z0-9_]*(?:\s*::\s*[A-Za-z_][A-Za-z0-9_]*)*\s*(?:[=([{]|$)/.test(plain))
+        return { name: plain.replace(/\s+/g, " ").trim(), how: "unread" };
+    const name = linkingName.exec(plain)?.[1];
+    if (name === undefined)
+        return undefined;
+    return { name, how: new RegExp(`^\\s*(?:unsafe\\s*\\(\\s*)?${name}(?![A-Za-z0-9_])`).test(plain) ? "applied" : "conditional" };
+}
 /**
  * Each attribute of `source` that links or installs its item by other means than its name (`#[no_mangle]`,
  * `#[export_name]`, `#[link_section]`, `#[global_allocator]`, `#[panic_handler]`, `#[used]`): it can change what verified
- * code does at link or run time, so it is trust. `line` is the line of its item.
+ * code does at link or run time, so it is trust. An attribute counts wherever such a name stands in it as a whole word,
+ * so one written with a raw identifier (`#[r#no_mangle]`), inside `unsafe(…)`, applied through `cfg_attr`, or written
+ * inside its item (`#![no_mangle]` in a function's body) counts too, and so does one whose name can't be read (see
+ * linkingOf). `line` is the line of its item.
  */
 function linkingAttributes(source) {
     return attributes(source.code).flatMap(attribute => {
-        const name = /^\s*(?:unsafe\s*\(\s*)?(no_mangle|export_name|link_section|global_allocator|panic_handler|used)\b/.exec(attribute.inner)?.[1];
-        return name === undefined || source.code[attribute.start + 1] === "!" ? [] : [{ name, line: itemLine(source, lineOf(source.code, attribute.start)) }];
+        const found = linkingOf(attribute.inner);
+        return found === undefined ? [] : [{ ...found, line: itemLine(source, lineOf(source.code, attribute.start)) }];
     });
 }
-/** How many of the linking attributes of `source` carry a TRUSTED comment. */
-const listedLinkingAttributes = (source) => linkingAttributes(source).filter(found => trustedBetween(source, blockTop(source, found.line), found.line).length).length;
+/** The inline modules of masked Rust `code`, `mod <name> { … }`, each with where it starts, at its `pub` when it has one, and its braces. */
+function inlineModules(code) {
+    return [...code.matchAll(/(?<![A-Za-z0-9_])(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)\s*\{/g)].map(match => {
+        const open = match.index + match[0].length - 1;
+        return { name: match[1], at: match.index, open, close: closingBracket(code, open) };
+    });
+}
+/** The brace of masked Rust `code` that `at` sits directly inside, or -1 at the top; a `verus!` call's braces hold items as their module does, so they enclose nothing. */
+function enclosingBrace(code, at) {
+    let depth = 0;
+    for (let back = at - 1; back >= 0; back--) {
+        const char = code[back];
+        if (char === "}")
+            depth++;
+        else if (char === "{") {
+            if (depth > 0)
+                depth--;
+            else if (!/(?<![A-Za-z0-9_:])verus\s*!\s*$/.test(code.slice(Math.max(0, back - 32), back)))
+                return back;
+        }
+    }
+    return -1;
+}
+/** The attributes of masked Rust `code` written directly before offset `at`, nearest last. */
+function attributesBefore(code, at) {
+    const found = [];
+    let cursor = at;
+    for (const attribute of attributes(code).filter(entry => entry.end <= at).reverse()) {
+        if (code.slice(attribute.end, cursor).trim() !== "")
+            break;
+        cursor = attribute.start;
+        found.unshift(attribute);
+    }
+    return found;
+}
+/**
+ * Whether one of an item's or a module's attributes can leave it out of the build or move it: any `cfg` but the
+ * build-only `cfg(not(verus_keep_ghost))`, which the build always keeps, and any `cfg_attr`, whose payload, a `cfg`, a
+ * `path` or a macro, can drop, move or rewrite the item even where its condition holds.
+ */
+const guarded = (inners) => inners.some(inner => {
+    const plain = plainAttribute(inner);
+    return /^\s*cfg_attr\s*\(/.test(plain) || (/^\s*cfg\s*\(/.test(plain) && !/^\s*cfg\s*\(\s*not\s*\(\s*verus_keep_ghost\s*\)\s*\)\s*$/.test(plain));
+});
+/** The `macro_rules!` bodies of masked Rust `code`, where a `mod` declares nothing until the macro is used. */
+function macroBodies(code) {
+    return [...code.matchAll(/\bmacro_rules\s*!\s*(?:r#)?[A-Za-z_][A-Za-z0-9_]*\s*[({[]/g)].map(match => {
+        const open = match.index + match[0].length - 1;
+        return { open, close: closingBracket(code, open) };
+    });
+}
+const itemHead = /^(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:const|async|unsafe|safe|default)\s+|extern(?:\s+"[^"]*")?\s+)*(?:fn|static(?:\s+mut)?|const|struct|enum|union|trait|type|mod)\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)/;
+/**
+ * Where a linking attribute of Rust `text` stands: the linking attribute's name, its `spelled` text with its arguments
+ * (see attributeSpelling), so that one attribute matches only another with the same arguments, the item it is on (one written
+ * after it, or for an inner one the function or module it is written in, from its `pub` or qualifiers on, so that the
+ * attributes before it are read), the inline modules around that item,
+ * outermost first, whether the attribute holds a macro's `$` (`unread`), whether it is in a `macro_rules!` body
+ * (`inMacro`), a template no build applies until the macro is used, and whether the attribute, the item or one of those
+ * modules is `guarded`. `item` is undefined when the item isn't one a module holds directly, by name: one in a
+ * function's body or an impl, or none.
+ */
+/**
+ * The attribute between `start` and `end` of Rust `text`, as one spelling compares it with another: its literals as they
+ * are written, every other space and comment left out, and each raw identifier by its plain name. `code` is `text` with
+ * comments and literals masked, and `literals` where they are.
+ */
+function attributeSpelling(text, code, literals, start, end) {
+    let spelled = "";
+    for (let at = start; at < end; at++) {
+        if (literals.some(literal => literal.start <= at && at < literal.end))
+            spelled += text[at];
+        else if (code.startsWith("r#", at) && /[A-Za-z_]/.test(code[at + 2] ?? "") && !/[A-Za-z0-9_]/.test(code[at - 1] ?? ""))
+            at++;
+        else if (!/\s/.test(code[at]))
+            spelled += code[at];
+    }
+    return spelled;
+}
+function linkingPlaces(text) {
+    const { code, literals } = maskRust(text);
+    const mods = inlineModules(code);
+    const macros = macroBodies(code);
+    return attributes(code).flatMap(attribute => {
+        const plain = plainAttribute(attribute.inner);
+        const name = linkingName.exec(plain)?.[1];
+        if (name === undefined)
+            return [];
+        let itemAt;
+        let item;
+        if (isInnerAttribute(code, attribute.start)) {
+            const brace = enclosingBrace(code, attribute.start);
+            const headStart = brace < 0 ? -1 : Math.max(code.lastIndexOf(";", brace), code.lastIndexOf("}", brace), code.lastIndexOf("{", brace - 1)) + 1;
+            const head = brace < 0 ? undefined : [...code.slice(headStart, brace).matchAll(/(?<![A-Za-z0-9_])(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:const|async|unsafe|safe|default)\s+|extern(?:\s+"[^"]*")?\s+)*(?:fn|mod)\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)/g)].at(-1);
+            itemAt = head === undefined ? attribute.start : headStart + head.index;
+            item = head?.[1];
+        }
+        else {
+            itemAt = pastAttributes(code, attribute.end);
+            item = itemHead.exec(code.slice(itemAt, itemAt + 400))?.[1];
+        }
+        const around = enclosingBrace(code, itemAt);
+        const inside = mods.filter(mod => mod.open < itemAt && itemAt < mod.close).sort((a, b) => a.open - b.open);
+        if (around >= 0 && !mods.some(mod => mod.open === around))
+            item = undefined;
+        const own = attributesBefore(code, itemAt).map(entry => entry.inner);
+        return [{ name, at: attribute.start, spelled: attributeSpelling(text, code, literals, attribute.start, attribute.end).replace(/^#!?/, "#"), item, modules: inside.map(mod => mod.name), unread: plain.includes("$"), inMacro: macros.some(body => body.open < attribute.start && attribute.start < body.close), guarded: guarded([attribute.inner, ...own, ...inside.flatMap(mod => attributesBefore(code, mod.at).map(entry => entry.inner))]) }];
+    });
+}
+/**
+ * The module of each source file a crate builds, from its root file down the `mod <name>;` declarations rustc follows
+ * (`<dir>/<name>.rs` or `<dir>/<name>/mod.rs`), and whether a declaration on the way can leave it out of the build. A
+ * declaration with a `path` attribute, on it or on an inline module around it, isn't followed, since where rustc reads
+ * it from isn't told here, and neither is one in a `macro_rules!` body, which declares nothing until the macro is used.
+ */
+function moduleFiles(sources, roots) {
+    const real = (path) => realPathAsStored(path);
+    const byPath = new Map(sources.map(source => [real(source.path), source]));
+    const found = new Map();
+    const queue = roots.filter(root => existsSync(root)).map(real).filter(root => byPath.has(root)).map(path => ({ path, modules: [], guarded: false, root: true }));
+    while (queue.length) {
+        const file = queue.shift();
+        if (found.has(file.path))
+            continue;
+        found.set(file.path, { modules: file.modules, guarded: file.guarded });
+        const source = byPath.get(file.path);
+        const mods = inlineModules(source.code);
+        const macros = macroBodies(source.code);
+        const dir = file.root || basename(file.path) === "mod.rs" ? dirname(file.path) : join(dirname(file.path), basename(file.path, ".rs"));
+        for (const declared of source.code.matchAll(/(?<![A-Za-z0-9_])(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)\s*;/g)) {
+            const at = declared.index;
+            if (macros.some(body => body.open < at && at < body.close))
+                continue;
+            const own = attributesBefore(source.code, at).map(entry => entry.inner);
+            const inside = mods.filter(mod => mod.open < at && at < mod.close).sort((a, b) => a.open - b.open);
+            const routed = [...own, ...inside.flatMap(mod => attributesBefore(source.code, mod.at).map(entry => entry.inner))];
+            if (routed.some(inner => /(?<![A-Za-z0-9_])path\s*=/.test(plainAttribute(inner))))
+                continue;
+            const folder = join(dir, ...inside.map(mod => mod.name));
+            const modules = [...file.modules, ...inside.map(mod => mod.name), declared[1]];
+            const isGuarded = file.guarded || guarded([...own, ...inside.flatMap(mod => attributesBefore(source.code, mod.at).map(entry => entry.inner))]);
+            for (const candidate of [join(folder, `${declared[1]}.rs`), join(folder, declared[1], "mod.rs")]) {
+                if (existsSync(candidate) && byPath.has(real(candidate)))
+                    queue.push({ path: real(candidate), modules, guarded: isGuarded, root: false });
+            }
+        }
+    }
+    return found;
+}
+/**
+ * The linking attributes of a glue binary's build that no TRUSTED linking attribute of its sources stands for, each as a
+ * reason. `expanded` is the Rust text of the build's expansion, and `roots` its crate's root files. Each linking
+ * attribute the build holds is matched, one to one, with a TRUSTED one of the sources by the attribute as it is spelled,
+ * its arguments included (an `export_name` or a `link_section` names what it does), the modules around its item and the
+ * item's name. A `macro_rules!` body is a template on both sides: the expansion keeps
+ * the definition, and what each use wrote stands where the use is; a TRUSTED attribute in one stands for none, since
+ * where and how often the macro is used isn't told here. One that a macro wrote, one on no item a module holds
+ * directly, and one whose only match is a site that may be missing from the build or moved in it (see guarded) each
+ * stands unmatched.
+ */
+function unmatchedLinking(expanded, sources, roots) {
+    const files = moduleFiles(sources, roots);
+    const listed = new Map();
+    const guardedSites = new Map();
+    for (const source of sources) {
+        const file = files.get(realPathAsStored(source.path));
+        if (file === undefined)
+            continue;
+        for (const place of linkingPlaces(source.text)) {
+            if (place.item === undefined || place.unread || place.inMacro)
+                continue;
+            const line = itemLine(source, lineOf(source.code, place.at));
+            if (!trustedBetween(source, blockTop(source, line), line).length)
+                continue;
+            const key = `${place.spelled} on ${[...file.modules, ...place.modules, place.item].join("::")}`;
+            if (file.guarded || place.guarded)
+                guardedSites.set(key, `${source.path}:${line}`);
+            else
+                listed.set(key, (listed.get(key) ?? 0) + 1);
+        }
+    }
+    const reasons = [];
+    for (const place of linkingPlaces(expanded)) {
+        // A macro_rules! definition stays in the expansion; what each use of it wrote stands where the use is.
+        if (place.inMacro)
+            continue;
+        if (place.item === undefined) {
+            reasons.push(`${place.spelled} at line ${lineOf(expanded, place.at)} of what it builds stands on no item a module holds directly, so which TRUSTED attribute stands for it can't be told`);
+            continue;
+        }
+        const key = `${place.spelled} on ${[...place.modules, place.item].join("::")}`;
+        const left = listed.get(key) ?? 0;
+        if (left > 0)
+            listed.set(key, left - 1);
+        else if (guardedSites.has(key))
+            reasons.push(`${key}, whose TRUSTED attribute at ${guardedSites.get(key)} a cfg can leave out of the build, so it can't be told to be the one the build holds`);
+        else
+            reasons.push(`${key}, which no TRUSTED attribute of the sources is on (a macro may have written it: write it by hand, with its comment)`);
+    }
+    return reasons;
+}
 /** The folders whose files are never a project's own source: build output, version control, and installed packages. */
 const notSource = new Set(["target", ".git", "node_modules", ".lake"]);
 /**
@@ -1611,7 +1900,7 @@ function justify(items, sources, crate, root, files, buildScripts = [], resolved
     }
     for (const source of sources) {
         for (const attribute of attributes(source.code)) {
-            if (/^\s*automatically_derived\s*$/.test(attribute.inner)) {
+            if (/(?<![A-Za-z0-9_])automatically_derived(?![A-Za-z0-9_])/.test(plainAttribute(attribute.inner))) {
                 missing++;
                 lines.push(`HAND-WRITTEN #[automatically_derived]  ${where(source, lineOf(source.code, attribute.start))}  (Verus reads an impl marked so as a derive's own and checks it differently, so only a derive may write it)`);
             }
@@ -1623,7 +1912,7 @@ function justify(items, sources, crate, root, files, buildScripts = [], resolved
             add({ label: `external_trait_specification ${after?.[1] ?? "?"}`, source, line, item: `external_trait_specification ${after?.[1] ?? "?"} ${line}` });
         }
         for (const found of linkingAttributes(source))
-            add({ label: `#[${found.name}] on the item here, which links or installs it outside Rust's names and can change what verified code does at link or run time`, source, line: found.line, item: `linking ${found.name} ${found.line}` });
+            add({ label: found.how === "unread" ? `#[${found.name}] on the item here, whose name pdd-kit can't read, so it may link or install the item outside Rust's names and change what verified code does at link or run time` : `#[${found.name}] on the item here, which links or installs it outside Rust's names and can change what verified code does at link or run time`, source, line: found.line, item: `linking ${found.name} ${found.line}` });
         for (const found of buildOnlyModules(source))
             add({ label: `unverified build-only code: mod ${found.name}, which only the build compiles`, source, line: found.line, item: `build-only mod ${found.name} ${found.line}` });
         for (const found of buildOnlyAttributes(source)) {
@@ -2550,6 +2839,108 @@ async function buildScriptProblem(path) {
     return match ? `BUILD SCRIPT ${path} mentions \`${match[0]}\`: a build script that can tell a verifier run from a build can hand the verifier other cfgs or code than what ships` : undefined;
 }
 
+// readers/verus-run.ts
+/** The records cargo's `--message-format=json` writes that say nothing a refutation reads. */
+const quietReasons = new Set(["compiler-artifact", "build-script-executed", "build-finished"]);
+const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+const isCount = (value) => typeof value === "number" && Number.isInteger(value) && value >= 0;
+const isPlace = (value) => typeof value === "number" && Number.isInteger(value) && value >= 1;
+/** A cargo compiler-message's diagnostic, or undefined when it doesn't hold what one holds. */
+function diagnosticOf(record) {
+    const target = record.target;
+    const message = record.message;
+    if (typeof record.package_id !== "string")
+        return undefined;
+    if (!isObject(target) || typeof target.name !== "string" || !Array.isArray(target.kind) || !target.kind.every(kind => typeof kind === "string"))
+        return undefined;
+    if (!isObject(message) || typeof message.level !== "string" || typeof message.message !== "string" || !Array.isArray(message.spans))
+        return undefined;
+    const spans = [];
+    for (const span of message.spans) {
+        if (!isObject(span) || typeof span.file_name !== "string" || typeof span.is_primary !== "boolean")
+            return undefined;
+        if (!isPlace(span.line_start) || !isPlace(span.column_start) || !isPlace(span.line_end) || !isPlace(span.column_end))
+            return undefined;
+        spans.push({ file: span.file_name, lineStart: span.line_start, columnStart: span.column_start, lineEnd: span.line_end, columnEnd: span.column_end, primary: span.is_primary });
+    }
+    return { packageId: record.package_id, target: { name: target.name, kind: target.kind }, level: message.level, message: message.message, spans };
+}
+/** A Verus `--output-json` document, or undefined when it doesn't hold what one holds. */
+function documentOf(value) {
+    if (!isObject(value) || !isObject(value["func-details"]) || !isObject(value["verification-results"]))
+        return undefined;
+    const results = value["verification-results"];
+    if (!isCount(results.verified) || !isCount(results.errors) || typeof results["encountered-vir-error"] !== "boolean")
+        return undefined;
+    return { functions: Object.keys(value["func-details"]), verified: results.verified, errors: results.errors, virError: results["encountered-vir-error"] };
+}
+/**
+ * The standard output of `cargo verus verify --message-format=json -- --output-json`, read whole. It holds these lines,
+ * as the pinned cargo and Verus write them:
+ * - One JSON line per cargo record (`{"reason": …}`). A `compiler-message` gives a diagnostic with its package, target,
+ *   level and spans. A compiler-artifact, build-script-executed or build-finished record says nothing a refutation reads.
+ * - Verus's JSON document for each crate it was given `--output-json` for, over many lines from a line `{` to a line `}`.
+ * - Verus's plain `verification results:: N verified, M errors` line for a crate it wasn't given that flag for, such as
+ *   vstd, and blank lines.
+ * Every other line, a record of another reason, and a record or document that doesn't hold what it must, is unread,
+ * named in the words the caller prints.
+ */
+function readVerusRun(stdout) {
+    const diagnostics = [];
+    const documents = [];
+    const unread = [];
+    const lines = stdout.split(/\r?\n/);
+    for (let at = 0; at < lines.length; at++) {
+        const line = lines[at];
+        if (!line.trim() || /^verification results:: \d+ verified, \d+ errors?$/.test(line.trim()))
+            continue;
+        if (line === "{") {
+            const end = lines.indexOf("}", at);
+            if (end < 0) {
+                unread.push("a Verus document that never ends");
+                break;
+            }
+            let parsed;
+            try {
+                parsed = JSON.parse(lines.slice(at, end + 1).join("\n"));
+            }
+            catch {
+                parsed = undefined;
+            }
+            const document = documentOf(parsed);
+            if (document === undefined)
+                unread.push(`a Verus document that isn't one, at line ${at + 1}`);
+            else
+                documents.push(document);
+            at = end;
+            continue;
+        }
+        let record;
+        try {
+            record = line.startsWith("{") ? JSON.parse(line) : undefined;
+        }
+        catch {
+            record = undefined;
+        }
+        if (!isObject(record) || typeof record.reason !== "string") {
+            unread.push(`"${line.length > 200 ? `${line.slice(0, 200)}…` : line}"`);
+            continue;
+        }
+        if (quietReasons.has(record.reason))
+            continue;
+        if (record.reason !== "compiler-message") {
+            unread.push(`a cargo record of reason "${record.reason}"`);
+            continue;
+        }
+        const diagnostic = diagnosticOf(record);
+        if (diagnostic === undefined)
+            unread.push(`a compiler-message that isn't one, at line ${at + 1}`);
+        else
+            diagnostics.push(diagnostic);
+    }
+    return { records: { diagnostics, documents }, unread };
+}
+
 // account.ts
 /**
  * Verus's trust account of a crate compared with the plan's list of trusted pieces, as `pdd-kit tool verus trust` prints
@@ -2588,10 +2979,10 @@ async function cargoMetadata(crate, run, graph) {
     }
     return { metadata: JSON.parse(result.stdout) };
 }
-/** The packages `cargo metadata` lists for the crate at `crate`: its own, or with `graph` every package of its build graph. */
+/** The packages `cargo metadata` lists for the crate at `crate`: its own, or with `graph` every package of its build graph; and its workspace's root, where it says. */
 async function cargoPackages(crate, run, graph) {
     const found = await cargoMetadata(crate, run, graph);
-    return found.error !== undefined ? found : { packages: found.metadata.packages };
+    return found.error !== undefined ? found : { packages: found.metadata.packages, ...found.metadata.workspace_root === undefined ? {} : { workspaceRoot: found.metadata.workspace_root } };
 }
 /** The facts `VirFacts` holds, read from the log of the crate `crate`: trait-impl methods of every mode, spec and proof ones among them. */
 function virFacts(log, crate) {
@@ -4197,16 +4588,260 @@ async function langTraits(run, cwd) {
         })());
     return rustcTraits.get(toolchain);
 }
-/** The names of the refuted proof-oriented tests in `source`: each `pdd_refute = "<name>"` in its code, never in a comment. */
-function refutedTests(source) {
-    const names = [];
-    for (const match of source.code.matchAll(/\bpdd_refute\s*=/g)) {
-        const name = /^\s*"([^"]+)"/.exec(source.text.slice(match.index + match[0].length))?.[1];
-        if (name !== undefined)
-            names.push(name);
+/** The place of offset `at` of `text`. */
+const placeOf = (text, at) => {
+    const lineStart = text.lastIndexOf("\n", at - 1) + 1;
+    return { line: lineOf(text, at), column: Array.from(text.slice(lineStart, at)).length + 1 };
+};
+/** Whether place `a` comes at or before place `b`. */
+const atOrBefore = (a, b) => a.line < b.line || (a.line === b.line && a.column <= b.column);
+/**
+ * The refuted proof-oriented tests in `text`, and each spelling of one the checks don't read. A refuted test is a test
+ * function gated by exactly `#[cfg(pdd_refute = <literal>)]` (or `#[r#cfg(…)]`), one equality and nothing else: a `fn`
+ * whose outer attributes, in any order, are that one and `#[test]` among others. Under `--cfg pdd_refute="<name>"` only
+ * the items so gated change, so a verification error inside one is that test's. Its item runs from its first outer
+ * attribute to its body's closing brace. The literal is read as rustc reads it, with comments allowed between `=` and it:
+ * a plain string gives what is between its quotes, and a raw string (`r"…"`, `r#"…"#`) what is between its delimiters;
+ * anything else (an escape, another kind of literal) is given as written, so refuteNameProblem refuses it. Every other
+ * `pdd_refute = <string>` in the code is a spelling the checks don't read, given back so it is refused rather than left
+ * out: in a cfg predicate of any other shape (`all(…)`, `not(…)`), on an item that isn't a test function, in a
+ * `#[cfg_attr]`, an inner `#![cfg]`, a `cfg!` or another macro. A `pdd_refute` set to anything else (a
+ * `let pdd_refute = …`) is code.
+ */
+function refutedItems(text) {
+    const { code, literals } = maskRust(text);
+    const outer = attributes(code).filter(attribute => !/^#\s*!/.test(code.slice(attribute.start, attribute.end)));
+    /** The outer attributes around `attribute` that stand together before one item, only blanks between them. */
+    const group = (attribute) => {
+        const members = [attribute];
+        for (let at = outer.indexOf(attribute); at > 0 && !code.slice(outer[at - 1].end, outer[at].start).trim(); at--)
+            members.unshift(outer[at - 1]);
+        for (let at = outer.indexOf(attribute); at < outer.length - 1 && !code.slice(outer[at].end, outer[at + 1].start).trim(); at++)
+            members.push(outer[at + 1]);
+        return members;
+    };
+    const items = [];
+    const unsupported = [];
+    const refuse = (at, written, why) => unsupported.push(`line ${lineOf(text, at)}: pdd_refute = ${written} ${why}, where the checks don't read it: write #[cfg(pdd_refute = "<name>")] and #[test] on the refuted test function itself`);
+    for (const match of code.matchAll(/\bpdd_refute\s*=/g)) {
+        const after = match.index + match[0].length;
+        const literal = literals.find(entry => entry.start >= after);
+        const written = literal === undefined || code.slice(after, literal.start).trim() ? undefined : text.slice(literal.start, literal.end);
+        const gate = outer.find(attribute => attribute.start <= match.index && match.index < attribute.end && /^\s*(?:r#)?cfg\s*\(/.test(attribute.inner));
+        if (gate === undefined) {
+            if (written !== undefined && /^[bc]?r?#*"/.test(written))
+                refuse(match.index, written, "outside an outer #[cfg(…)] attribute");
+            continue;
+        }
+        const shown = written ?? text.slice(after, text.indexOf("\n", after) < 0 ? text.length : text.indexOf("\n", after)).trim();
+        // The predicate is this one equality: with the literal blanked, nothing but `cfg(pdd_refute =` and `)`.
+        if (written === undefined || !/^\s*(?:r#)?cfg\s*\(\s*pdd_refute\s*=\s*\)\s*$/.test(gate.inner)) {
+            refuse(match.index, shown, "in a cfg predicate that isn't the single equality");
+            continue;
+        }
+        const members = group(gate);
+        const last = members[members.length - 1];
+        const head = /^\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:const|async|unsafe|extern(?:\s*"[^"]*")?|exec|proof|spec|open|closed|default)\s+)*fn\b/.exec(code.slice(last.end));
+        const open = head === null ? -1 : code.indexOf("{", last.end + head[0].length);
+        if (head === null || open < 0 || !members.some(attribute => /^\s*test\s*$/.test(attribute.inner))) {
+            refuse(match.index, shown, "on an item that isn't a #[test] function");
+            continue;
+        }
+        const raw = /^r(#*)"([^]*)"\1$/.exec(written);
+        const plain = /^"([^"\\]*)"$/.exec(written);
+        // The function's name is a Rust identifier, which may be any Unicode one (`fn vérifier`).
+        const fn = /^\s*(?:r#)?([\p{XID_Start}_]\p{XID_Continue}*)/u.exec(code.slice(last.end + head[0].length))?.[1] ?? "";
+        items.push({ name: raw?.[2] ?? plain?.[1] ?? written, fn, start: placeOf(text, members[0].start), end: placeOf(text, closingBracket(code, open) - 1) });
     }
-    return names;
+    return { items, unsupported };
 }
+/** Whether two Rust identifiers are one, as rustc reads them: in Unicode's NFC form. */
+const sameIdentifier = (a, b) => a.normalize("NFC") === b.normalize("NFC");
+/**
+ * What one run of a refuted test, enabled alone in one test target (`at`), came to. Each outcome is bound to the
+ * package, the target and the test's own item (`items`, from its first attribute to its closing brace):
+ * - Rejected only when all of these hold: the run failed (1 to 125); the Verus document of the target's crate (its
+ *   functions named `<crate>::…`) counts an error and no VIR error; and a diagnostic of that package and cargo target,
+ *   at the error level, has a primary span whose file, from the workspace root, is the item's file, and whose every
+ *   character lies inside the item.
+ * - Verified when the run exits 0, that document counts no error, and the one function the run's VIR log declares inside
+ *   the item, in its file and named as the test's function, is among the document's functions: the contract allows the
+ *   answer the test rules out.
+ * - Absent when the run exits 0 with no error and its VIR log declares no such function: the target doesn't compile the
+ *   test, so its run says nothing of it.
+ * - Interrupted when the run couldn't run (126, 127) or a signal ended it: it judged nothing.
+ * Anything else can't be told to be the test's own outcome: output the runner cut short or that can't be read, no VIR
+ * log to tell which function is the test, two such functions, a VIR error, an error elsewhere.
+ */
+function judgeRefute(run, at, items) {
+    const { read, exitCode } = run;
+    if (exitCode === null || exitCode >= 126)
+        return { verdict: "interrupted", why: exitCode === null ? "the run was stopped by a signal" : `the run exited ${exitCode}, a program that couldn't run` };
+    if (run.truncated)
+        return { verdict: "unattributed", why: "its output was more than the runner keeps, so it can't be read whole" };
+    if (read.unread.length)
+        return { verdict: "unattributed", why: `its output holds ${read.unread.length} record(s) that can't be read, each shown as UNREAD` };
+    const { crate } = at;
+    if (at.shared)
+        return { verdict: "unattributed", why: `the run also builds another target of the package whose crate is ${crate}, and Verus's results name a crate, so this target's can't be told apart` };
+    const documents = read.records.documents.filter(document => document.functions.some(name => name.startsWith(`${crate}::`)));
+    if (documents.length !== 1)
+        return { verdict: "unattributed", why: documents.length ? `Verus wrote ${documents.length} results for ${crate}` : `Verus wrote no results for ${crate}` };
+    const document = documents[0];
+    if (document.virError)
+        return { verdict: "unattributed", why: "Verus stopped at a VIR error" };
+    if (exitCode === 0 && document.errors !== 0)
+        return { verdict: "unattributed", why: `the run exits 0 with ${document.errors} error(s)` };
+    if (exitCode === 0) {
+        if (run.functions === undefined) {
+            return { verdict: "unattributed", why: run.logRefused
+                    ? "the pinned Verus stops with no results when asked for a VIR log of this run (its log can't print some names, such as a non-ASCII identifier), so which of its functions is the test can't be told"
+                    : "Verus wrote no VIR log that can be read, so which of its functions is the test can't be told" };
+        }
+        const declared = run.functions.filter(fn => fn.name.startsWith(`${crate}::`) && items.some(item => sameIdentifier(fn.name.split("::").at(-1), item.fn)
+            && resolve(at.workspace, fn.file) === item.file && atOrBefore(item.start, fn) && atOrBefore(fn, item.end)));
+        if (!declared.length)
+            return { verdict: "absent", why: `Verus's VIR log for ${crate} declares no function of the test, so this target doesn't compile it` };
+        if (declared.length > 1)
+            return { verdict: "unattributed", why: `Verus's VIR log for ${crate} declares ${declared.length} functions of the test's name inside it` };
+        const own = declared[0].name;
+        return document.functions.includes(own) ? { verdict: "verified", why: "Verus verifies it" } : { verdict: "unattributed", why: `Verus's results for ${crate} don't list ${own}` };
+    }
+    if (document.errors === 0)
+        return { verdict: "unattributed", why: `the run exits ${exitCode} with no verification error` };
+    if (at.packageId === undefined)
+        return { verdict: "unattributed", why: "cargo metadata gives the package no id, so its diagnostics can't be told from another package's" };
+    const inside = read.records.diagnostics.some(diagnostic => diagnostic.level === "error" && diagnostic.packageId === at.packageId && diagnostic.target.name === at.target.name && diagnostic.target.kind.join() === at.target.kind.join()
+        && diagnostic.spans.some(span => span.primary && items.some(item => resolve(at.workspace, span.file) === item.file
+            && atOrBefore(item.start, { line: span.lineStart, column: span.columnStart }) && atOrBefore({ line: span.lineEnd, column: span.columnEnd }, item.end))));
+    return inside ? { verdict: "rejected", why: "Verus rejects it, as it must" } : { verdict: "unattributed", why: `${document.errors} verification error(s), none of them inside the refuted test` };
+}
+/**
+ * The test targets of a package whose refuted tests Verus runs, one at a time: its library's and each binary's unit
+ * tests, and each integration test. `shared` is whether the run builds another target of the package whose crate has the
+ * same name: a binary's or an integration test's run also builds the library, and an integration test's builds each
+ * binary, and Verus's results name a crate, never a target, so those of two crates of one name can't be told apart.
+ */
+function refuteTargets(entry) {
+    const isLib = (target) => target.kind.some(kind => kind !== "bin" && builtKinds.includes(kind));
+    const all = entry.targets ?? [];
+    const sharedWith = (target, kinds) => all.some(other => other !== target && kinds(other) && crateNameOf(other.name) === crateNameOf(target.name));
+    return [...all]
+        .sort((a, b) => Number(isLib(b)) - Number(isLib(a)))
+        .flatMap(target => isLib(target) ? [{ target, crate: crateNameOf(target.name), flags: ["--lib", "--profile", "test"], shared: false }]
+        : target.kind.includes("bin") ? [{ target, crate: crateNameOf(target.name), flags: ["--bin", target.name, "--profile", "test"], shared: sharedWith(target, isLib) }]
+            : target.kind.includes("test") ? [{ target, crate: crateNameOf(target.name), flags: ["--test", target.name], shared: sharedWith(target, other => isLib(other) || other.kind.includes("bin")) }] : []);
+}
+/**
+ * The order of what a refuted test's runs came to, best first: a later one is what the test came to over all its runs.
+ * A target that doesn't compile the test says nothing of it, so a test every target leaves out can't be judged.
+ */
+const verdictOrder = ["rejected", "absent", "interrupted", "unattributed", "verified"];
+/**
+ * Each refuted test of `items` enabled alone in each test target of the package `entry` at `crate`, until one target's
+ * run rejects it (judgeRefute): its lines and problems as the account prints them, and what the runs came to over all
+ * the tests: refuted when Verus rejected each; else verified when it verified one in a target that compiles it; else
+ * unattributed when one's failure can't be told to be its own, or no target compiles one; else interrupted. `targetDir`, when given, is where cargo builds, cleaned of the package
+ * before each run; else cargo builds where its environment says.
+ */
+async function refuteRuns(crate, entry, items, run, workspace, targetDir) {
+    const lines = [];
+    const problems = [];
+    let outcome = "rejected";
+    const targets = refuteTargets(entry);
+    for (const name of [...new Set(items.map(item => item.name))].sort()) {
+        const unusable = refuteNameProblem(name);
+        if (unusable !== undefined) {
+            problems.push(unusable);
+            if (verdictOrder.indexOf("unattributed") > verdictOrder.indexOf(outcome))
+                outcome = "unattributed";
+            continue;
+        }
+        // Under --cfg pdd_refute="<name>" every item so gated changes: a name on two tests can't tell whose error it is.
+        const named = items.filter(item => item.name === name);
+        if (named.length > 1) {
+            problems.push(`REFUTE NAME "${name}" names ${named.length} refuted tests (${named.map(item => `${relative(crate, item.file)} line ${item.start.line}`).join(", ")}): give each its own name, so Verus's error can be told to be one test's`);
+            if (verdictOrder.indexOf("unattributed") > verdictOrder.indexOf(outcome))
+                outcome = "unattributed";
+            continue;
+        }
+        const reported = [];
+        /** The runs whose output wasn't read whole (a record that can't be read, or cut short): with one, no outcome of the test's runs is taken as whole. */
+        const partialRuns = [];
+        let found;
+        for (const { target, crate: crateName, flags, shared } of targets) {
+            const dir = targetDir === undefined ? [] : ["--target-dir", targetDir];
+            // In the C locale, as the reader reads what the tools print.
+            const verify = async (verusArgs, functions) => {
+                if (targetDir !== undefined)
+                    await run(["cargo", "clean", "-p", entry.name, ...dir], { cwd: crate });
+                const result = await run(["cargo", "verus", "verify", ...dir, "--fwd-verus-args-to", "roots", "-p", entry.name, ...flags, "--message-format=json", "--", "--cfg", `pdd_refute="${name}"`, "--output-json", ...verusArgs], { cwd: crate, env: { LC_ALL: "C" } });
+                return { read: readVerusRun(result.stdout), truncated: result.stdout_truncated === true, exitCode: result.exit_code, functions: await functions?.() };
+            };
+            /** The run with a VIR log of its own, which tells which function is the test. */
+            const logged = async () => {
+                const logs = await mkdtemp(join(tmpdir(), "pdd-kit-verus-refute-"));
+                try {
+                    return await verify(["--log", "vir", "--log-dir", logs], () => readFile(join(logs, "crate.vir"), "utf8")
+                        .then(text => readVirLog(text).functions.map(fn => ({ name: friendlyName(fn.path), file: fn.span.file, line: fn.span.line, column: fn.span.column ?? 1 })))
+                        .catch(() => undefined));
+                }
+                finally {
+                    await rm(logs, { recursive: true, force: true });
+                }
+            };
+            // Each record a run's output holds that the reader can't read is a line of its own, never dropped or folded, and
+            // so is an output the runner cut short; either way the run wasn't read whole.
+            const unread = (run) => {
+                for (const entry of run.read.unread)
+                    problems.push(`UNREAD     ${flags.join(" ")} run of ${name}: ${entry}`);
+                if (run.truncated)
+                    problems.push(`INCOMPLETE ${flags.join(" ")} run of ${name}: its output was more than the runner keeps, so it wasn't read whole`);
+                if (run.read.unread.length || run.truncated)
+                    partialRuns.push(flags.join(" "));
+            };
+            let ran = await logged();
+            unread(ran);
+            // The pinned Verus's VIR printer stops on a name it can't print (a non-ASCII identifier) before it verifies
+            // anything: the run fails with no log and no verification error counted. It runs once more without the log: its
+            // error spans still tell a rejection, and a clean run is then one no function can be told to be the test of.
+            const counted = ran.read.records.documents.some(document => document.errors > 0 && document.functions.some(fn => fn.startsWith(`${crateName}::`)));
+            if (ran.functions === undefined && !counted && !ran.truncated && ran.exitCode !== null && ran.exitCode > 0 && ran.exitCode < 126) {
+                ran = { ...await verify([]), logRefused: true };
+                unread(ran);
+            }
+            const verdict = judgeRefute(ran, { packageId: entry.id, target, crate: crateName, workspace, shared }, named);
+            if (verdict.verdict === "rejected") {
+                found = "rejected";
+                break;
+            }
+            reported.push(`${flags.join(" ")}: ${verdict.why}`);
+            if (found === undefined || verdictOrder.indexOf(verdict.verdict) > verdictOrder.indexOf(found))
+                found = verdict.verdict;
+        }
+        // A rejection in one target doesn't make up for a run whose output couldn't be read whole: the test isn't refuted,
+        // as its UNREAD and INCOMPLETE lines already fail the account.
+        if (found === "rejected" && partialRuns.length) {
+            problems.push(`NOT REFUTED ${name}: Verus rejects it inside the test, but the output of its ${partialRuns.join(", ")} run couldn't be read whole (an UNREAD or INCOMPLETE line above), so its runs weren't read whole`);
+            found = "unattributed";
+        }
+        else if (found === "rejected")
+            lines.push(`refuted    ${name}  (Verus rejects it, as it must)`);
+        else
+            problems.push(`NOT REFUTED ${name}: with --cfg pdd_refute="${name}" Verus rejects it inside the test in no test target (${reported.join("; ") || "the package has none"}), so the contract allows the answer this test was written to rule out, or its failure can't be told to be the test's`);
+        const came = found === undefined || found === "absent" ? "unattributed" : found;
+        if (verdictOrder.indexOf(came) > verdictOrder.indexOf(outcome))
+            outcome = came;
+    }
+    return { lines, problems, outcome: outcome === "rejected" ? "refuted" : outcome };
+}
+/**
+ * Why Verus can't be run with the refuted test `name` (a `pdd_refute = "<name>"`), or undefined when it can: the name is
+ * a Rust identifier, ASCII letters, digits and _, not starting with a digit, so `--cfg pdd_refute="<name>"` reads it as
+ * written, as one argument or one shell word.
+ */
+const refuteNameProblem = (name) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? undefined
+    : `REFUTE NAME ${JSON.stringify(name)}: a refuted test's name in #[cfg(pdd_refute = "<name>")] must be a Rust identifier (ASCII letters, digits and _, not starting with a digit), so Verus reads --cfg pdd_refute="<name>" as written: rename it`;
 /**
  * Each proof-oriented test of the crate (a `#[test]` the verifier proves, marked `pdd_spot`) verified in every test
  * target the package has (its library's and each binary's unit tests, `--profile test`, and each integration test),
@@ -4216,8 +4851,11 @@ function refutedTests(source) {
  */
 async function proofTests(crate, entry, sources, run, verusVersion, metadata) {
     const packageName = entry.name;
-    const refutes = [...new Set(sources.flatMap(refutedTests))].sort();
-    if (!refutes.length && !sources.some(source => /\bpdd_spot\b/.test(source.text)))
+    const refuted = sources.map(source => ({ source, ...refutedItems(source.text) }));
+    const unsupported = refuted.flatMap(({ source, unsupported: lines }) => lines.map(line => `REFUTE FORM ${source.path} ${line}`));
+    const gated = refuted.flatMap(({ source, items: found }) => found.map(item => ({ ...item, file: source.path })));
+    const refutes = [...new Set(gated.map(item => item.name))].sort();
+    if (!refutes.length && !unsupported.length && !sources.some(source => /\bpdd_spot\b/.test(source.text)))
         return { lines: [], problems: [], items: [], complete: true };
     const isLib = (target) => target.kind.some(kind => kind !== "bin" && builtKinds.includes(kind));
     const testTargets = [...entry.targets ?? []]
@@ -4226,7 +4864,7 @@ async function proofTests(crate, entry, sources, run, verusVersion, metadata) {
         : target.kind.includes("bin") ? [{ name: crateNameOf(target.name), flags: ["--bin", target.name, "--profile", "test"] }]
             : target.kind.includes("test") ? [{ name: crateNameOf(target.name), flags: ["--test", target.name] }] : []);
     const lines = [];
-    const problems = [];
+    const problems = [...unsupported];
     const items = [];
     let complete = true;
     for (const { name, flags } of testTargets) {
@@ -4240,23 +4878,10 @@ async function proofTests(crate, entry, sources, run, verusVersion, metadata) {
         if (account.exit !== 0 || account.errors !== 0)
             problems.push(`SPOTS FAIL ${packageName} ${flags.join(" ")}: with its tests compiled, the crate doesn't verify, so a proof-oriented test's answer doesn't follow from the contracts: ${lastChars(account.output.trim(), 800)}`);
     }
-    for (const name of refutes) {
-        let rejected = false;
-        const reported = [];
-        for (const { flags } of testTargets) {
-            await run(["cargo", "clean", "-p", packageName, "--target-dir", accountTarget(crate, metadata)], { cwd: crate });
-            const result = await run(["cargo", "verus", "verify", "--target-dir", accountTarget(crate, metadata), "--fwd-verus-args-to", "roots", "-p", packageName, ...flags, "--", "--cfg", `pdd_refute="${name}"`], { cwd: crate });
-            const errors = verificationErrors(`${result.stdout}${result.stderr}`);
-            if (errors !== undefined && errors > 0) {
-                rejected = true;
-                break;
-            }
-            reported.push(`${flags.join(" ")}: ${errors === undefined ? `no verification result (exit ${result.exit_code ?? "none"})` : `${errors} error(s)`}`);
-        }
-        if (rejected)
-            lines.push(`refuted    ${name}  (Verus rejects it, as it must)`);
-        else
-            problems.push(`NOT REFUTED ${name}: with --cfg pdd_refute="${name}" Verus rejects it in no test target (${reported.join("; ")}), so the contract allows the answer this test was written to rule out, or the test never reached Verus`);
+    if (gated.length) {
+        const refuted = await refuteRuns(crate, entry, gated, run, metadata.workspace_root ?? crate, accountTarget(crate, metadata));
+        lines.push(...refuted.lines);
+        problems.push(...refuted.problems);
     }
     return { lines, problems, items, complete };
 }
@@ -5096,8 +5721,8 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
                     libraryItems.add(item);
             // A binary whose own crate Verus's log, read whole, shows nothing of (no function, no type, beside its library's)
             // holds no code any proof is about: it is unverified glue, trusted as a whole, and its expansions aren't compared. A
-            // library never is: other crates' proofs may rest on it. A linking attribute in
-            // what it builds still needs its TRUSTED comment, since it can change what verified code does at link or run time.
+            // library never is: other crates' proofs may rest on it. Each linking attribute in what it builds still needs a
+            // TRUSTED attribute of its own in the sources, since it can change what verified code does at link or run time.
             if (flags[0] === "--bin" && account.items !== undefined && account.verified !== undefined && [...account.verified].every(item => libraryItems.has(item))) {
                 glue.push(`unverified glue  ${entry.name} ${flags.join(" ")}  the crate ${crateNameOf(target.name)} holds no code Verus verifies (no function or type of its own in Verus's log), so what it compiles is trusted as a whole, and its build isn't compared with what the verifier compiles`);
                 const shipped = await plainExpansion(crate, entry.name, flags, run, found.metadata);
@@ -5106,10 +5731,13 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
                 else if (shipped.exit_code !== 0)
                     problems.push(`UNEXPANDED ${entry.name} ${flags.join(" ")}: the crate as it ships doesn't expand, so it doesn't build: ${lastChars(shipped.stderr.trim(), 600)}`);
                 else {
-                    const linking = [...maskRust(shipped.stdout).code.matchAll(linkingAttributePattern)].length;
-                    const listed = packageSources.reduce((sum, source) => sum + listedLinkingAttributes(source), 0);
-                    if (linking > listed)
-                        problems.push(`LINKING ATTRIBUTES IN GLUE ${entry.name} ${flags.join(" ")}: what it builds holds ${linking} #[no_mangle], #[export_name], #[link_section], #[global_allocator], #[panic_handler] or #[used], and the sources hold ${listed} under a TRUSTED comment (a macro may have written one: write it by hand, with its comment)`);
+                    // Each linking attribute it builds is matched with its own TRUSTED site, never a total: a TRUSTED attribute on
+                    // an item the build leaves out, or in another target's files, must not stand for another one.
+                    if (target.src_path === undefined)
+                        problems.push(`UNREAD ${entry.name} ${flags.join(" ")}: cargo metadata names no root file for the binary, so which of the sources it builds, and so which TRUSTED attribute stands for each linking attribute it holds, can't be told`);
+                    else
+                        for (const reason of unmatchedLinking(shipped.stdout, packageSources, [resolve(target.src_path)]))
+                            problems.push(`LINKING ATTRIBUTES IN GLUE ${entry.name} ${flags.join(" ")}: what it builds holds ${reason}`);
                 }
                 continue;
             }
@@ -5365,7 +5993,28 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
 }
 /** Runs a command the way the committed script does, with Node's own `spawn`. */
 const spawnCommand = (argv, options) => new Promise(done => {
-    const child = spawn(argv[0], argv.slice(1), { cwd: options.cwd, env: options.clean ? { ...options.env } : { ...process.env, ...options.env }, stdio: ["ignore", "pipe", "pipe"] });
+    const env = options.clean ? { ...options.env } : { ...process.env, ...options.env };
+    // On Windows Node looks for a program named by its bare name in the folder it runs in before PATH, and so does what that
+    // program starts by name unless NoDefaultCurrentDirectoryInExePath is set: there the program is found here, in the
+    // command's own PATH folders that name their drive or share (never an empty or relative entry, which names the folder
+    // the runner is in), and the variable is set.
+    const windows = process.platform === "win32";
+    const pathName = Object.keys(env).filter(name => name.toUpperCase() === "PATH").sort()[0];
+    const folders = (pathName === undefined ? "" : env[pathName] ?? "").split(";").filter(folder => /^([A-Za-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)/.test(folder));
+    // The extensions as onPath reads them from the whole environment: PATHEXT by whichever spelling comes first.
+    const extensions = Object.keys(env).find(name => name.toUpperCase() === "PATHEXT");
+    const program = !windows || /[\\/:]/.test(argv[0]) ? argv[0] : folders.length ? onPath(argv[0], { PATH: folders.join(";"), PATHEXT: extensions === undefined ? undefined : env[extensions] }, "win32") : undefined;
+    if (program === undefined) {
+        const missing = `${argv[0]} isn't on the command's PATH, so it wasn't started`;
+        return done({ exit_code: null, stdout: "", stderr: missing, timed_out: false, error: missing });
+    }
+    if (windows) {
+        for (const name of Object.keys(env))
+            if (name.toUpperCase() === "NODEFAULTCURRENTDIRECTORYINEXEPATH")
+                delete env[name];
+        env.NoDefaultCurrentDirectoryInExePath = "1";
+    }
+    const child = spawn(program, argv.slice(1), { cwd: options.cwd, env, stdio: ["ignore", "pipe", "pipe"] });
     const stdout = [];
     const stderr = [];
     let timedOut = false;

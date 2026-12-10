@@ -45,7 +45,7 @@ A code-search tool that finds code by its structure, not by its text. It knows 6
 
 ## Native module
 
-A compiled part of PDD Kit that [`ast_grep`](#ast_grep) runs on. A release build includes it. When the installer builds PDD Kit from source, it builds the module only if Rust and a C compiler are installed. Without the module, PDD Kit works, but `ast_grep` is not available, and your agent can use its own text search instead. `ast_grep` itself never falls back to a text search. To fix a missing module, see [Structural source search](../../packages/core/docs/ast-grep.md).
+A compiled part of PDD Kit that [`ast_grep`](#ast_grep) runs on. Each release build includes it, so an install from a release needs no compiler. A checkout builds the module with Rust and a C compiler. Without the module, PDD Kit works, but `ast_grep` is not available, and your agent can use its own text search instead. `ast_grep` itself never falls back to a text search. To fix a missing module, see [Structural source search](../../packages/core/docs/ast-grep.md).
 
 ## `pldb`
 
@@ -65,7 +65,9 @@ A Small Proof-Oriented Test: a small concrete behavior that the [spec](#spec) mu
 
 ## Plan
 
-The folder `.pdd-kit/plans/SLUG/` that PDD Kit writes in your project for a request. `SLUG` is the folder name that the agent chooses and reports when it writes the plan. `plan.md` holds the plan. `decisions.md` starts with a `Status:` line, `draft` or `ready to prove`, and then holds the questions and your answers. The agent sets `ready to prove` when the plan check passes and two [reviewers](#reviewers-and-adversaries) approve the spec. When the plan is `ready to prove`, you approve it when you tell the agent `Prove the plan.` Your reply does not change the status. To read a plan, see [Read a PDD Kit plan](../../packages/core/docs/readable-plan.md).
+The folder `.pdd-kit/plans/SLUG/` that PDD Kit writes in your project for a request. `SLUG` is the folder name that the agent chooses and reports when it writes the plan. `plan.md` holds the plan. `decisions.md` starts with a `Status:` line, `draft` or `ready to prove`, and then holds the questions and your answers.
+
+The agent sets `ready to prove` when the plan check passes and two [reviewers](#reviewers-and-adversaries) approve the spec. When the plan is `ready to prove`, you approve it when you tell the agent `Prove the plan.` Your reply does not change the status. To read a plan, see [Read a PDD Kit plan](../../packages/core/docs/readable-plan.md).
 
 ## Proof backend
 

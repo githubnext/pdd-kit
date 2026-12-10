@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { delimiter, isAbsolute, join, resolve } from "node:path";
+import { delimiter, isAbsolute, join, resolve, win32 } from "node:path";
 
 /** What a program printed, and how it exited. */
 export interface Ran {
@@ -12,14 +12,45 @@ export interface Ran {
 /** Whether a PATH entry is an absolute folder: a relative one resolves against whatever folder a program runs in. */
 const absoluteFolder = (folder: string, platform: NodeJS.Platform) => (platform === "win32" ? /^([A-Za-z]:[\\/]|\\\\)/.test(folder) : isAbsolute(folder));
 
+/** PATH's folders as Windows reads them: `;` ends one, except inside double quotes, which are no part of a folder. */
+function windowsPathFolders(path: string): string[] {
+  const folders: string[] = [];
+  let folder = "";
+  let quoted = false;
+  for (const character of path) {
+    if (character === "\"") quoted = !quoted;
+    else if (character === ";" && !quoted) {
+      folders.push(folder);
+      folder = "";
+    } else folder += character;
+  }
+  folders.push(folder);
+  return folders.map(entry => entry.trim()).filter(Boolean);
+}
+
 /**
  * `env` with only the absolute folders of its PATH, for the programs setup starts: an agent's command is often a
- * wrapper that looks up node or another program on PATH itself.
+ * wrapper that looks up node or another program on PATH itself. On Windows it also sets NoDefaultCurrentDirectoryInExePath,
+ * since cmd.exe, running an agent's .cmd file such as npm's shims, otherwise looks for each program the file names
+ * (`node`) in the folder setup runs in before PATH, and that folder can be a project holding one of that name. Windows
+ * reads a variable's name in any case, and Node hands a child only the first spelling in sort order, so of PATH's
+ * spellings that one is read and the only one kept, as Windows reads it, a folder that holds `;` still quoted. A PATH
+ * with no absolute folder, or none at all, becomes the system's own folders (`/usr/bin:/bin`, or Windows' `System32`):
+ * an empty or missing PATH names the folder a program runs in to a shell or to `env`.
  */
 export function trustedEnv(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): NodeJS.ProcessEnv {
-  const key = platform === "win32" ? Object.keys(env).find(name => name.toUpperCase() === "PATH") ?? "Path" : "PATH";
-  const separator = platform === "win32" ? ";" : delimiter;
-  return { ...env, [key]: (env[key] ?? "").split(separator).filter(folder => absoluteFolder(folder, platform)).join(separator) };
+  if (platform !== "win32") {
+    const folders = (env.PATH ?? "").split(":").filter(folder => absoluteFolder(folder, platform));
+    return { ...env, PATH: folders.length ? folders.join(":") : "/usr/bin:/bin" };
+  }
+  const key = Object.keys(env).filter(name => name.toUpperCase() === "PATH").sort()[0] ?? "Path";
+  const others = Object.entries(env).filter(([name]) => !["PATH", "NODEFAULTCURRENTDIRECTORYINEXEPATH"].includes(name.toUpperCase()));
+  const folders = windowsPathFolders(env[key] ?? "").filter(folder => absoluteFolder(folder, platform)).map(folder => folder.includes(";") ? `"${folder}"` : folder);
+  const systemRoot = Object.keys(env).filter(name => name.toUpperCase() === "SYSTEMROOT").sort()[0];
+  const root = systemRoot === undefined ? undefined : env[systemRoot];
+  // A SystemRoot holding `;` or `"` would be read as more than one folder: then Windows' usual one.
+  const windows = win32.join(root !== undefined && absoluteFolder(root, platform) && !/[;"]/.test(root) ? root : "C:\\Windows", "System32");
+  return { ...Object.fromEntries(others), [key]: folders.length ? folders.join(";") : windows, NoDefaultCurrentDirectoryInExePath: "1" };
 }
 
 /**

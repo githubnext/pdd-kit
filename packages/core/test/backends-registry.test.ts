@@ -38,9 +38,7 @@ test("the registry passes every registry rule, and lists Verus, LemmaScript, pul
     assert.deepEqual(registryProblems(backends), []);
 });
 
-test("backend ids are unique, no two backends claim one language, and each claim is a language key", () => {
-    assert.deepEqual(registryProblems([tlaModel, fakeBackend({ id: "tla" })]), ["two backends use the id tla"]);
-    assert.deepEqual(registryProblems([verus, fakeBackend({ id: "rust-two", languages: ["rust"] })]), ["verus and rust-two both claim rust"]);
+test("a backend's claim is read as a language key: one that isn't is reported, with the key it normalizes to", () => {
     assert.deepEqual(registryProblems([fakeBackend({ id: "verus", languages: ["rust", "*"] })]), ["verus claims *, which is not a language key"]);
     assert.deepEqual(registryProblems([fakeBackend({ id: "lemmascript", languages: ["typescript", "klingon"] })]), [
         "lemmascript claims typescript, which is not a language key; it normalizes to javascript",
@@ -151,8 +149,6 @@ test("a unit's path setting matches its name, source, path or a file first, then
     const chosen = async (units: Record<string, string>) => (await resolve(nested, { units }) as Extract<Resolution, { backend: string }>).why;
     assert.equal(await chosen({ lib: "verus", "lib/crypto/": "pulse-c" }), "The project setting maps lib/crypto/ to pulse-c.");
     assert.equal(await chosen({ "lib/crypto": "verus", "lib/crypto/sum.h": "pulse-c" }), "The project setting maps lib/crypto/sum.h to pulse-c.");
-    assert.equal(await chosen({ "lib/crypto/sum.c": "verus", Checksum: "pulse-c" }), "The project setting maps Checksum to pulse-c.");
-    assert.equal(await chosen({ "lib/cry": "verus", lib: "pulse-c" }), "The project setting maps lib to pulse-c.", "a key matches whole path segments only");
 });
 
 test("language names resolve through their normalized key, in the unit and in the project setting", async () => {

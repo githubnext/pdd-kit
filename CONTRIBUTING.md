@@ -58,6 +58,8 @@ Replace `NAME` with part of a test's name.
 
 The tests use a temporary home folder and temporary agent configuration. They never install into your agents.
 
+`npm test` gives each test file's process a temporary folder of its own, through `packages/core/test/support/hermetic.ts`. `TMPDIR` points to a link to that folder, as on macOS, where `/var` is a link to `/private/var`. The folder is removed when the process exits. To run one file the same way, add `--import ./packages/core/test/support/hermetic.ts` to the `node --test` command. In a test, make a folder with `temporary()`, a `HOME` with `home()`, and a folder for a Unix socket with `shortSocketFolder()`. The hermetic-tests class guard fails a test that reads the runner's temporary folder or home directly.
+
 ## Where things live
 
 The skills are in `apps/skills/core/`, and each agent's integration is in `apps/<agent>/`. The `pdd-kit` command, the proof backends and `ast_grep` are in `packages/core/`, with the native module in `packages/natives/`. Tests are in `tests/` and in each package's `test/` folder.
@@ -93,6 +95,7 @@ Find your task in this table:
 | Change the installer, setup or uninstall | [Installing and removing](docs/agent-guides/installing.md) |
 | Cut a release | [Publish a release](docs/agent-guides/releasing.md#publish-a-release) |
 | Fix a failed check on a pull request | [Debug a failing check](#debug-a-failing-check) |
+| Run mutation testing on a proved unit | [Run mutation testing in CI](#run-mutation-testing-in-ci) |
 
 After you add or change a skill, copy it into the plugins, then test:
 
@@ -105,6 +108,18 @@ Commit the plugins' copies with the skill. `npm test` fails while a copy differs
 
 Every change also follows the hard rules in [AGENTS.md](AGENTS.md).
 
+### Run mutation testing in CI
+
+Mutation testing of a proved unit takes many builds, so run it on GitHub's runners. Start the `mutate` workflow on your branch, with the unit's files and the files its check reads:
+
+```bash
+gh workflow run mutate.yml --ref BRANCH -f backend=lemmascript \
+  -f files="packages/core/src/backends/tool-mark.ts" \
+  -f inputs="packages/core/src/backends/tool-mark.test.ts" -f kinds="spec code"
+```
+
+The spec and code mutants each run on their own runner. Start one run for each unit you want tested. Each runner installs the backend's pinned tools, runs `pdd-kit tool BACKEND mutate`, and uploads its report as an artifact. To download the spec report for `pdd-kit tool BACKEND spec-quality`, run `gh run download RUN_ID -n mutate-spec`.
+
 ## Debug a failing check
 
 Find the check's name on the pull request, and open its **Details** to read the job's log. To run the check on your machine, find its local command in this table. The install of the newest release runs only in CI.
@@ -112,26 +127,32 @@ Find the check's name on the pull request, and open its **Details** to read the 
 <details>
 <summary>Each check, what it runs, and its local command</summary>
 
+A pull request runs only the test files that its change can affect. Those are files that import a changed file, directly or transitively, or name one such as a script or skill. Tests that list a folder's files always run. A change that no test reaches runs every test file.
+
+Changes to `package.json`, a lockfile, `tsconfig.json`, `.github/`, the native module, or test support files run every test file. Pushes to `main`, the merge queue, and nightly runs execute every file before any change reaches `main`. The `plan the test runs` job lists the chosen files.
+
 A pull request runs these checks:
 
 | Check | What it runs | Run it locally |
 | --- | --- | --- |
-| `test (ubuntu-latest)` | `npm ci`, the native build, the type check, ShellCheck and `npm test`, then an install of the newest release | The commands in [Run the tests](#run-the-tests) |
-| `test (ubuntu-latest, newest Node)` | The same build, type check and `npm test` on the newest Node release, since `engines` in `package.json` lets people run any later Node. A pull request can merge while it fails, for now | The commands in [Run the tests](#run-the-tests), with the newest Node |
-| `test (macos-latest)` | The same build, type check and `npm test` on macOS. A pull request can merge while it fails, for now | On macOS: the commands in [Run the tests](#run-the-tests) |
+| `test (ubuntu-latest)` | Passes when every `test (ubuntu-latest, N/TOTAL)` runner passes. Each runner runs `npm ci`, the native build, the type check and its part of the test files; the first also runs ShellCheck, checks the committed trust gate and installs the newest release | The commands in [Run the tests](#run-the-tests) |
+| `test (ubuntu-latest, newest Node, N/TOTAL)` | The same build, type check and part of the test files on the newest Node release, since `engines` in `package.json` lets people run any later Node. A pull request can merge while it fails, for now | The commands in [Run the tests](#run-the-tests), with the newest Node |
+| `test (macos-latest, N/TOTAL)` | The same build, type check and part of the test files on macOS. A pull request can merge while it fails, for now | On macOS: the commands in [Run the tests](#run-the-tests) |
 | `install (macos-latest)` | The tests of `scripts/install.sh` under macOS's bash 3.2, an install of the newest release, and the tests of the Atomic and Pi integrations | On macOS: `node --test --test-force-exit tests/install.test.ts`, then the Atomic and Pi tests as the next paragraph shows |
-| `install (windows-latest)` | The Windows tests of `scripts/install.ps1`, `scripts/install.cmd`, `pdd-kit setup` and the plugins' start scripts, an install of the newest release, and the tests of the Atomic and Pi integrations | The installer and setup tests run only in CI, because `install.ps1` changes the user's `PATH` in the registry. Read their output in the job's log. On Windows: `node --test --test-force-exit tests/plugins.test.ts`, then the Atomic and Pi tests as the next paragraph shows |
+| `install (windows-latest)` | Passes when every `install (windows-latest, …)` runner passes. Six runners share the Windows tests of `scripts/install.ps1`, `scripts/install.cmd`, `pdd-kit setup` and the plugins' start scripts by test; one more installs the newest release and tests the Atomic and Pi integrations | The installer and setup tests run only in CI, because `install.ps1` changes the user's `PATH` in the registry. Read their output in the job's log. On Windows: `node --test --test-force-exit tests/plugins.test.ts`, then the Atomic and Pi tests as the next paragraph shows |
 | `musl installs (Alpine, RUNNER)` | In an Alpine Linux container on x64 and on arm64, with no network: the install of each proof tool with no build for musl stops before it downloads anything. Then, with the network: `lsc` and the TLA+ tools install. A pull request can merge while it fails, for now | With Docker: `docker run --rm --network none -v "$PWD:/repo" -w /repo node:24-alpine node --test --test-force-exit packages/core/test/musl-installs.test.ts` |
 | `Analyze (LANGUAGE)` | CodeQL code scanning of `actions`, `csharp`, `javascript-typescript` or `rust` code | Open the alert on the pull request, or under **Security** > **Code scanning**, and fix the code it names |
 | `dependency review` | Fails when the pull request adds a dependency with a known vulnerability of moderate severity or higher | Read the summary comment on the pull request, then update or remove that dependency |
 | `build PLATFORM`, `install OS` and the other `release` jobs | The release build, on a pull request that changes release files | See [Test a release without publishing](docs/agent-guides/releasing.md#test-a-release-without-publishing) |
-| `source install (…)` | An install from source with this checkout's installer, on a pull request that changes the installers or the native module | `PDD_KIT_SOURCE_TEST=sh node --test --test-force-exit tests/source-install.test.ts`, with `gh` signed in (it takes minutes) |
+| `source install (…)` | An install from source with this checkout's installer, on a pull request that changes the installers or the native module | `PDD_KIT_SOURCE_TEST=sh node --test --test-force-exit tests/source-install.test.ts`, with Rust and a C compiler (it takes minutes) |
 
-The install of the newest release downloads the latest published release, and installs it with this checkout's installer. Before PDD Kit's first release, it is skipped, and the job's log says why. If `gh` can't list the releases, it fails.
+The install of the newest release downloads the latest published release, and installs it with this checkout's installer. Before PDD Kit's first release, it is skipped, and the job's log says why. If `gh` cannot list the releases, it fails.
 
-Every night, and when you run the `test` workflow by hand from the **Actions** tab, `test` also runs on `windows-latest`. A pull request doesn't run it there until the suite passes on Windows.
+Every night, and when you run the `test` workflow by hand from the **Actions** tab, `test` also runs on `windows-latest`. A pull request does not run it there until the suite passes on Windows.
 
-The `install matrix` workflow runs every night and when you run it by hand, but not on pull requests. Its jobs are `pdd-kit (PLATFORM)`, which installs the newest release and then installs with no options, each with this checkout's installer, and `BACKEND (PLATFORM)`, which installs the backend's pinned tools with its own install commands and checks that it proves one small unit and refutes another. A job stays red until the gap that it found is fixed, so a pull request that changes `.github/workflows/install-matrix.yml` or `scripts/install-matrix.ts` runs the workflow on its branch, with `gh workflow run install-matrix.yml --ref BRANCH`, and links the run. See [The install matrix](docs/agent-guides/backends.md#the-install-matrix). To run one `BACKEND (PLATFORM)` job on your machine, use a fresh `HOME`, so that the tools install outside your own `~/.pdd-kit`: run `HOME="$(mktemp -d)"`, then `node scripts/install-matrix.ts PHASE BACKEND --project "$HOME/project"` for each `PHASE` in `install`, `prove`, `refute` and `real-tests`. It takes minutes to an hour.
+The `install matrix` workflow runs every night and on manual dispatch, never on pull requests. Its `pdd-kit (PLATFORM)` job installs the newest release, then installs with no options, both with this checkout's installer. Its `BACKEND (PLATFORM)` job installs pinned tools with their own install commands, proves one small unit, and refutes another. A job stays red until a fix closes the gap it found.
+
+Pull requests that change `.github/workflows/install-matrix.yml` or `scripts/install-matrix.ts` run the workflow with `gh workflow run install-matrix.yml --ref BRANCH` and link the run. See [The install matrix](docs/agent-guides/backends.md#the-install-matrix). To run one `BACKEND (PLATFORM)` job locally outside your `~/.pdd-kit`, start with a fresh `HOME`: run `HOME="$(mktemp -d)"`. Then run `node scripts/install-matrix.ts PHASE BACKEND --project "$HOME/project"` for `install`, `prove`, `refute`, and `real-tests` (minutes to an hour).
 
 The install jobs do not build the native module, so they skip the Atomic and Pi tests' `ast_grep` search. To run those tests as CI does, run:
 
@@ -149,4 +170,4 @@ node --test --test-force-exit --test-skip-pattern="^ast_grep finds" apps/atomic-
 1. Complete the pull request template: what changed, why, and how you tested it.
 1. Make sure that every required check passes, and resolve each review thread.
 
-A maintainer reviews the pull request and squash-merges it.
+A maintainer reviews the pull request and adds it to the merge queue, for example with `gh pr merge --auto --squash --match-head-commit SHA`. The queue merges each pull request onto the newest `main`, together with the others ahead of it, and runs the required checks on that result. It squash-merges the pull request only when they pass, so two changes that pass on their own but break together never reach `main`.

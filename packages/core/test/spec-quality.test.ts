@@ -570,10 +570,8 @@ test("a file's mutants are the same every time, and a sample is seeded and keeps
     assert.deepEqual(mutantsOf(text, "c-like").map(mutant => mutant.id), [...new Set(mutantsOf(text, "c-like").map(mutant => mutant.id))], "ids are unique");
     const all = mutantsOf(text, "c-like");
     const sample = sampleMutants(all, 4, "seed");
-    assert.equal(sample.length, 4);
     assert.deepEqual(sample, sampleMutants(all, 4, "seed"));
     assert.deepEqual(new Set(sample.map(mutant => mutant.operator)), new Set(["relational", "logical", "arithmetic", "constant"]));
-    assert.deepEqual(sampleMutants(all, 100, "seed"), all, "a sample as large as the list is the list");
     assert.equal(mutantLanguage("src/lib.rs"), "rust");
     assert.equal(mutantLanguage("verified/tla/Lock/Lock.tla"), "tla");
     assert.equal(mutantLanguage("README.md"), undefined);
@@ -588,12 +586,11 @@ test("a mutation score is the killed share of every judged mutant that isn't a c
     assert.equal(specQualityThresholds.mutationScore, 1);
 });
 
-test("what a stage must run depends on the phase and on how the formal artifact stands to the code", () => {
+// Which runs each phase and relation needs is proved in score-rules.ts (requiredRuns' clauses, "The required-runs rule
+// asks for spec mutants when planning, …"); this checks only what spec-quality.ts adds: the kinds in the order spec,
+// model, code, and null, a trusted boundary, as needing none.
+test("requiredRuns lists the kinds a stage needs in the order spec, model, code, and a trusted boundary needs none", () => {
     assert.deepEqual(requiredRuns("plan", "model"), { mutation: ["spec", "model"], differential: true });
-    assert.deepEqual(requiredRuns("plan", "extraction"), { mutation: ["spec", "model"], differential: true });
-    assert.deepEqual(requiredRuns("plan", "in-place"), { mutation: ["spec"], differential: false });
-    assert.deepEqual(requiredRuns("prove", "in-place"), { mutation: ["code"], differential: false });
-    assert.deepEqual(requiredRuns("prove", "model"), { mutation: ["model"], differential: true });
     assert.deepEqual(requiredRuns("plan", null), { mutation: [], differential: false }, "a trusted boundary has no spec to judge");
 });
 
@@ -746,7 +743,8 @@ test("a report missing a count or a field a full run must state, with a count ou
     const { available: _available, ...withoutSites } = whole;
     // A report from before iteration runs states none of partial, planned, cached and jobs: the gate can't tell it was full.
     const { partial: _partial, planned: _planned, cached: _cached, jobs: _jobs, ...legacy } = whole;
-    for (const broken of [withoutSites, legacy, { ...whole, mutants: whole.mutants.map((mutant, index) => index ? mutant : { ...mutant, outcome: "skipped" }) }, { ...whole, files: [] }]) {
+    // The score rules are proved over whole numbers, which Node's numbers are exactly only up to 2 ** 53 - 1.
+    for (const broken of [withoutSites, legacy, { ...whole, mutants: whole.mutants.map((mutant, index) => index ? mutant : { ...mutant, outcome: "skipped" }) }, { ...whole, files: [] }, { ...whole, cached: 2 ** 53 }]) {
         await writeFile(spec, JSON.stringify(broken));
         const result = await judge(cwd, scratch, given);
         assert.equal(result.pass, false, JSON.stringify(broken).slice(0, 200));

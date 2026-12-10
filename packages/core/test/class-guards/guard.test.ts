@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { test } from "node:test";
+import { join, resolve } from "node:path";
+import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
 
-import { callsTo, checkAllowlist, hit, plantedProject, sourceProject, testProject, type Hit } from "./support/guard.ts";
+import { callsTo, checkAllowlist, guardRule, hit, plantedProject, sourceProject, testProject, type Hit } from "./support/guard.ts";
 
 const at = (symbol: string, line: number, file = "src/a.ts"): Hit => ({ file, symbol, line, text: "spawn(\"git\")" });
 
@@ -37,6 +38,21 @@ test("an allowlist holds exactly the hits it counts: one more is NEW, one fewer 
   assert.deepEqual(checkAllowlist("R-1", [at("fresh", 1, "src/b.ts")], await allowlist(t, [])).problems, ["NEW    R-1  src/b.ts:1 in fresh: spawn(\"git\")"]);
 });
 
+// A rule over both the shipped code and the tests, with one allowlist holding a hit in each: the test guardRule
+// registers passes only if it checks the hits of both projects against the whole list at once.
+const bothFolder = mkdtempSync(join(tmpdir(), "pdd-kit-class-guard-"));
+after(() => rmSync(bothFolder, { recursive: true, force: true }));
+writeFileSync(join(bothFolder, "both.allow.json"), JSON.stringify([
+  { rule: "R-BOTH", file: "src/a.ts", symbol: "runGit", count: 1, reason: "moves to the door" },
+  { rule: "R-BOTH", file: "tests/a.test.ts", symbol: "<module>", count: 2, reason: "the test plants it" },
+]));
+guardRule({
+  id: "R-BOTH",
+  why: "one allowlist holds a rule's hits in both the shipped code and the tests",
+  fix: "none: this rule only tests guardRule",
+  find: project => project === testProject() ? [at("<module>", 4, "tests/a.test.ts"), at("<module>", 8, "tests/a.test.ts")] : [at("runGit", 3)],
+}, pathToFileURL(join(bothFolder, "both.allow.json")), [sourceProject, testProject]);
+
 test("an allowlist entry names its rule, file and symbol, allows a whole number of hits from 1, and says why", async t => {
   for (const entry of [
     { rule: "R-1", file: "src/a.ts", symbol: "f", count: 0, reason: "zero" },
@@ -61,7 +77,8 @@ test("a hit names its file from the root and the declarations it sits in, outerm
       "declare function spawn(): void;",
     ].join("\n"),
   });
-  const calls = project.getSourceFileOrThrow("/repository/src/places.ts").getDescendants().filter(node => node.getKindName() === "CallExpression");
+  // plantedProject puts its files under the folder "/repository" names on this system: on Windows, on the current drive.
+  const calls = project.getSourceFileOrThrow(join(resolve("/repository"), "src", "places.ts")).getDescendants().filter(node => node.getKindName() === "CallExpression");
   assert.deepEqual(calls.map(node => [hit(node).file, hit(node).symbol, hit(node).line]), [
     ["src/places.ts", "runGit", 1],
     ["src/places.ts", "Planner.attach", 2],

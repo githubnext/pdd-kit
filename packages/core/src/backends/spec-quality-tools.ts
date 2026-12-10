@@ -8,17 +8,18 @@ import { fileURLToPath } from "node:url";
 import { Check } from "typebox/value";
 
 import { mutantLanguage, mutantOrder, mutantsOf, applyMutant, type Mutant } from "../workflows/lib/mutants.ts";
+import { shQuote } from "../shell-words.ts";
 import { runProcess, tail, type ProcessResult } from "../workflows/lib/processes.ts";
 import {
     differentialReportSchemaId, gateReportSchemaId, judgeSpecQuality, mutationKinds, mutationReportSchemaId, mutationScore, readReport, specQualityThresholds, stoppedBecause,
     type DifferentialReport, type MutationKind, type MutationReport, type ReportedMutant, type SpecQualityJudgement, type UnitRuns,
 } from "../workflows/lib/spec-quality.ts";
-import { pathFrom } from "../workflows/lib/repository-paths.ts";
+import { pathFrom, realPathAsStored } from "../workflows/lib/repository-paths.ts";
 import { equivalenceReviewSchema, type EquivalenceReview } from "../workflows/lib/verdicts.ts";
 import { programOnPath } from "./path-program.ts";
 import { posixSh, shArgv } from "./sh.ts";
 import { UsageError, type ToolHelp } from "./tool-help.ts";
-import type { ArtifactRelation, BackendGate, BackendTool, ToolContext, ToolPin } from "./types.ts";
+import type { ArtifactRelation, BackendGate, BackendTool, CheckStep, ToolContext, ToolPin } from "./types.ts";
 
 /**
  * The three tools every backend shares for judging a spec's quality: `mutate`, which runs a check on each small mutant
@@ -141,7 +142,7 @@ const pddKitEntry = fileURLToPath(new URL("../../bin/pdd-kit.mjs", import.meta.u
  * on every system.
  */
 async function ownPddKit(folder: string): Promise<void> {
-    const quoted = (path: string) => `'${(process.platform === "win32" ? path.replaceAll("\\", "/") : path).replaceAll("'", "'\\''")}'`;
+    const quoted = (path: string) => shQuote(process.platform === "win32" ? path.replaceAll("\\", "/") : path);
     await writeFile(join(folder, "pdd-kit"), `#!/bin/sh\nexec ${quoted(process.execPath)} ${quoted(pddKitEntry)} "$@"\n`, { mode: 0o700 });
 }
 
@@ -187,6 +188,23 @@ const inside = (directory: string, path: string) => {
 
 /** Why mutate refuses a backend's own check when the copy holds a link, `link`, that leads out of it. */
 const linkOutOfCopy = (link: string) => `${link} is a link out of the project's copy, so the backend's own check could read files there that mutate never changed: make it a folder or a link inside the project, or pass --check with a command of your own.`;
+
+/** Why mutate refuses a backend's own check when the copy holds a link, `link`, whose end it can't read, as a loop's. */
+const linkUnfollowed = (link: string) => `${link} is a link mutate can't follow to its end in the project's copy, so the backend's own check could read files mutate never changed: remove it, or pass --check with a command of your own.`;
+
+/**
+ * Where the link at `path` leads, every link on the way followed, as the system's own lookup says; null when that says
+ * it leads to nothing (ENOENT); undefined when it can't say, which the caller refuses: a loop, a folder that can't be
+ * read, or on Windows a link made for a file that leads to a folder, which Windows can't open and a check's sh follows
+ * all the same.
+ */
+function linkTarget(path: string): string | null | undefined {
+    try {
+        return realPathAsStored(path, true);
+    } catch (error) {
+        return (error as NodeJS.ErrnoException).code === "ENOENT" ? null : undefined;
+    }
+}
 
 /** Every symbolic link in `directory`, by its path there and its target, found without following any. */
 async function linksIn(directory: string): Promise<{ path: string; target: string }[]> {
@@ -614,7 +632,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         // --input SPOTs go to every backend's command, which verifies them the SPOT way. Any other gets the command for each mutated file alone,
         // since one for several files is their unit's, which can read only some of them (Verus's runs in the first file's
         // crate, LemmaScript's leaves out a test file). Files with the same command share it.
-        type OwnCheck = { line: string; cwd?: string; argv: string[] };
+        type OwnCheck = { line: string; cwd?: string; argv: string[]; step?: CheckStep };
         const own = new Map<string, OwnCheck>();
         /** How the backend read the files its translator compiles with the mutated ones, when it told them. */
         let toldHow: string | undefined;
@@ -645,8 +663,8 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         }
         /** The files' distinct checks, in the files' order. */
         const checks = [...new Set(own.values())];
-        /** The check as the report and its cache key read it: the command given, or the backend's own lines, one for each distinct check. */
-        const check = given ?? checks.map(command => command.line).join("\n");
+        /** The check as the report and its cache key read it: the command given, or the backend's own lines, one for each distinct check, each with the step pdd-kit runs after it. */
+        const check = given ?? checks.map(command => command.step === undefined ? command.line : `${command.line}\n# then, in pdd-kit: ${command.step.describe}`).join("\n");
         /** git by its absolute path, which mutate runs to give the backend's own check the project's git in each copy. */
         const git = given === undefined ? programOnPath("git") : undefined;
         // git's variables that name a repository, which would take the backend's own check's git past its copy's: those
@@ -656,6 +674,22 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         const dropped = new Set(["CDPATH", ...gitRepositoryVariables, ...variables?.stdout.split("\n").map(name => name.trim()).filter(Boolean) ?? []].map(name => name.toUpperCase()));
         /** `env` for the backend's own check: no CDPATH, which could take a script's cd to another checkout, and none of git's variables that name a repository, whatever their case (Windows reads names in any). */
         const ownEnv = (env: NodeJS.ProcessEnv = process.env) => Object.fromEntries(Object.entries(env).filter(([name]) => !dropped.has(name.toUpperCase())));
+        /**
+         * On Windows, the file that holds a backend's own command line, for sh to run: Windows hands a program its arguments as
+         * one command line, and the one Git for Windows' sh reads back from it loses the line's newlines and the backslash of
+         * its `'\''`. One file for each line, written once, whichever worker asks first, as a new file in the bin folder mutate
+         * makes anew in --work for each run, so nothing left in --work can take what is written elsewhere.
+         */
+        const ownScripts = new Map<string, Promise<string>>();
+        const ownScript = (line: string) => {
+            let file = ownScripts.get(line);
+            if (file === undefined) {
+                const path = join(bin!, `own-check-${ownScripts.size}.sh`);
+                file = writeFile(path, line, { flag: "wx" }).then(() => path);
+                ownScripts.set(line, file);
+            }
+            return file;
+        };
         /**
          * How a check runs in worker `worker`'s tree: the backend's own line in sh from the tree's root, or the given command in
          * --cwd. Just before the backend's own runs, the folder its cd enters and every link the copy holds are checked in this
@@ -671,8 +705,9 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
                 if (folder === undefined || !inside(real, folder)) throw new Error(outsideCopy(command.cwd));
             }
             for (const link of links) {
-                const target = await realpath(join(tree, link)).catch(() => undefined);
-                if (target !== undefined && !inside(real, target) && !shared.some(folder => inside(folder, target))) throw new Error(linkOutOfCopy(link));
+                const target = linkTarget(join(tree, link));
+                if (target === undefined) throw new Error(linkUnfollowed(pathFrom(tree, join(tree, link))));
+                if (target !== null && !inside(real, target) && !shared.some(folder => inside(folder, target))) throw new Error(linkOutOfCopy(pathFrom(tree, join(tree, link))));
             }
             if (projectRepository !== undefined) {
                 const folder = join(scratch, `git-${worker}`);
@@ -682,7 +717,19 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             }
             // With no git folder of its own, a tree's git stops at --work rather than finding a repository around it.
             // pdd-kit, which a prove command calls by name, is the one running mutate: its folder comes first on PATH.
-            return await runProcess(command.argv, { ...options, cwd: tree, env: { ...withFirstOnPath(ownEnv(options.env), bin!), GIT_CEILING_DIRECTORIES: realScratch } });
+            const argv = process.platform === "win32" ? [command.argv[0]!, await ownScript(command.line)] : command.argv;
+            const env = { ...withFirstOnPath(ownEnv(options.env), bin!), GIT_CEILING_DIRECTORIES: realScratch };
+            const started = Date.now();
+            const result = await runProcess(argv, { ...options, cwd: tree, env });
+            if (command.step === undefined || result.exit_code !== 0 || result.timed_out) return result;
+            // The backend's step after its line runs in this tree too, within what is left of the mutant's time.
+            const left = options.timeoutMs === undefined ? undefined : options.timeoutMs - (Date.now() - started);
+            if (left !== undefined && left <= 0) return { ...result, exit_code: null, timed_out: true };
+            const limit = left === undefined ? undefined : AbortSignal.timeout(left);
+            const stop = limit === undefined ? options.signal : options.signal === undefined ? limit : AbortSignal.any([options.signal, limit]);
+            const stepped = await command.step.run(tree, Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined)), stop ?? new AbortController().signal);
+            const timedOut = limit?.aborted === true;
+            return { ...result, exit_code: timedOut ? null : stepped.exitCode, timed_out: timedOut, stdout: `${result.stdout}${stepped.output}` };
         };
         const texts = new Map<string, string>();
         const all: (Mutant & { file: string })[] = [];
