@@ -2033,13 +2033,17 @@ export function spotsIn(source: Source): ({ file: string; name: string; line: nu
   const code = blank.join("");
   for (const comment of source.comments) {
     if (!/^\/\/\/\s*pdd_spot\b/.test(comment.text.trim())) continue;
-    const fn = /^(\s*)(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:const|async|unsafe|open|closed|exec|proof)\s+)*fn\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(code.slice(comment.end));
+    // A function's head as refutedItems reads one, its name any Unicode identifier, raw (`r#type`) or not.
+    const fn = /^(\s*)(?:(pub(?:\s*\([^)]*\))?)\s+)?((?:(?:const|async|unsafe|extern(?:\s*"[^"]*")?|exec|proof|spec|open|closed|default)\s+)*)fn\s+(?:r#)?([\p{XID_Start}_]\p{XID_Continue}*)/u.exec(code.slice(comment.end));
     if (fn === null) spots.push({ refused: `SPOT FORM  ${source.path}:${comment.line}  a /// pdd_spot doc line that no function follows, so no proof-oriented test is there for Verus to verify` });
     else {
-      // Where its declaration starts, past its attributes, as Verus's log places a function: its line, and its column in
-      // characters from 1.
-      const before = source.text.slice(0, comment.end + fn[1]!.length).split("\n");
-      spots.push({ file: source.path, name: fn[2]!, line: comment.line, at: { line: before.length, column: [...before.at(-1)!].length + 1 } });
+      // Where its declaration starts, past its attributes, as Verus's log places a function: at its visibility; with none,
+      // at its first Rust qualifier (const, async, unsafe, extern, default), or at `fn`, past Verus's own exec, proof,
+      // spec, open or closed. Its line, and its column in characters from 1.
+      const rust = /\b(?:const|async|unsafe|extern|default)\b/.exec(fn[3]!);
+      const start = comment.end + fn[1]!.length + (fn[2] !== undefined ? 0 : rust !== null ? rust.index : fn[3]!.length);
+      const before = source.text.slice(0, start).split("\n");
+      spots.push({ file: source.path, name: fn[4]!.normalize("NFC"), line: comment.line, at: { line: before.length, column: [...before.at(-1)!].length + 1 } });
     }
   }
   return spots;

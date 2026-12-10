@@ -764,6 +764,16 @@ test("in place: each proof-oriented test, a function marked /// pdd_spot, needs 
     await spotFile(["const \u{1d538}\u{1d538}: u8 = 0;", "/// pdd_spot: three goes to four.", "#[allow(dead_code)] #[expect_args([1, 2])]", "fn spot_increment_three() {}"]);
     const astral = await tool(env, "trust", ["--crate", crate]);
     assert.equal(verdict(astral.out), "trust account: justified", astral.out);
+    // Verus's log starts a function at its visibility, else at its first Rust qualifier or `fn`, never at its own exec or
+    // proof: `exec fn` at a line's start begins at column 6. A raw name (`r#…`) is the name without its prefix.
+    await placed(6, 6);
+    await spotFile(["/// pdd_spot: three goes to four.", "exec fn r#spot_increment_three() {}"]);
+    const moded = await tool(env, "trust", ["--crate", crate]);
+    assert.equal(verdict(moded.out), "trust account: justified", moded.out);
+    await placed(6, 1);
+    await spotFile(["/// pdd_spot: three goes to four.", "pub proof fn spot_increment_three() {}"]);
+    const visible = await tool(env, "trust", ["--crate", crate]);
+    assert.equal(verdict(visible.out), "trust account: justified", visible.out);
     // A checked function of the SPOT's name on the SPOT's own line, in another module, is no evidence for it either.
     const sameLine = "#[cfg(never)] fn spot_increment_three() { assert(false); } } mod a { fn spot_increment_three() {} }";
     await placed(6, sameLine.lastIndexOf("fn ") + 1);
