@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { cDialects, readC } from "../src/backends/trust-kit/c-comments.ts";
 import { maskSource } from "../src/backends/trust-kit/sites.ts";
+import { temporary } from "./support/hermetic.ts";
 
 // clang's raw lexer is the oracle: `clang -cc1 -dump-raw-tokens` prints each token of a C file as the dialect -std
 // names lexes it, comments included, with no macro expanded and no #if read.
@@ -61,49 +61,41 @@ function seededTexts(seed: number, count: number, pieces: string[], longest: num
 const pieces = ["//", "/*", "*/", "\"", "'", "\\", "\n", "\\\n", "??/", "??/\n", "\\ \n", "\\\t\n", "??/ \n", "\r", "\r\n", "\\\r", "\\\r\n", "R\"x(", ")x\"", "u8R\"(", ")\"", "1'0", "'ab'", " ", "x", "0", "u8", "L", ".", "e+"];
 
 test("in each C dialect, the reading records a line comment exactly where clang's raw lexer starts one", { skip }, () => {
-  const folder = mkdtempSync(join(tmpdir(), "pdd-kit-c-comments-"));
-  try {
-    for (const dialect of cDialects) {
-      const std = clangStd(dialect.std, folder);
-      for (const text of seededTexts(20261210, 60, pieces, 12)) {
-        const read = readC(text, dialect).comments.map(comment => comment.start);
-        assert.deepEqual(read, clangLineComments(text, std, folder), JSON.stringify([dialect.std, text]));
-      }
+  const folder = temporary("pdd-kit-c-comments-");
+  for (const dialect of cDialects) {
+    const std = clangStd(dialect.std, folder);
+    for (const text of seededTexts(20261210, 60, pieces, 12)) {
+      const read = readC(text, dialect).comments.map(comment => comment.start);
+      assert.deepEqual(read, clangLineComments(text, std, folder), JSON.stringify([dialect.std, text]));
     }
-  } finally {
-    rmSync(folder, { recursive: true, force: true });
   }
 });
 
 test("a C source's line comments are comments in every dialect clang reads, preprocessor lines and trigraphs among them", { skip }, () => {
-  const folder = mkdtempSync(join(tmpdir(), "pdd-kit-c-comments-"));
-  try {
-    const stds = cDialects.map(dialect => clangStd(dialect.std, folder));
-    let recorded = 0;
-    for (const text of seededTexts(4242, 150, [...pieces, "#", "??=", "#define X \\\n", "\n", "\n", "// c", "// c"], 12)) {
-      // A comment runs to the newline that ends it, or to the text's end: where its text ends so on its line is where it starts.
-      const lineStarts = [0];
-      for (let index = 0; index < text.length; index++) {
-        if (text[index] === "\r" && text[index + 1] === "\n") index++;
-        if (text[index] === "\r" || text[index] === "\n") lineStarts.push(index + 1);
-      }
-      const starts = maskSource(text, "c").comments.map(comment => {
-        let at = lineStarts[comment.line - 1]!;
-        const ends = (end: number) => end === text.length || text[end] === "\n" || text[end] === "\r";
-        while (at < text.length && !(text.startsWith(comment.text, at) && ends(at + comment.text.length))) at++;
-        assert.ok(at < text.length, JSON.stringify([text, comment]));
-        return at;
-      });
-      recorded += starts.length;
-      for (const std of stds) {
-        const comments = clangLineComments(text, std, folder);
-        for (const start of starts) assert.ok(comments.includes(start), JSON.stringify([std, text, start]));
-      }
+  const folder = temporary("pdd-kit-c-comments-");
+  const stds = cDialects.map(dialect => clangStd(dialect.std, folder));
+  let recorded = 0;
+  for (const text of seededTexts(4242, 150, [...pieces, "#", "??=", "#define X \\\n", "\n", "\n", "// c", "// c"], 12)) {
+    // A comment runs to the newline that ends it, or to the text's end: where its text ends so on its line is where it starts.
+    const lineStarts = [0];
+    for (let index = 0; index < text.length; index++) {
+      if (text[index] === "\r" && text[index + 1] === "\n") index++;
+      if (text[index] === "\r" || text[index] === "\n") lineStarts.push(index + 1);
     }
-    assert.ok(recorded > 25, `only ${recorded} comments recorded: the texts hardly test the reading`);
-  } finally {
-    rmSync(folder, { recursive: true, force: true });
+    const starts = maskSource(text, "c").comments.map(comment => {
+      let at = lineStarts[comment.line - 1]!;
+      const ends = (end: number) => end === text.length || text[end] === "\n" || text[end] === "\r";
+      while (at < text.length && !(text.startsWith(comment.text, at) && ends(at + comment.text.length))) at++;
+      assert.ok(at < text.length, JSON.stringify([text, comment]));
+      return at;
+    });
+    recorded += starts.length;
+    for (const std of stds) {
+      const comments = clangLineComments(text, std, folder);
+      for (const start of starts) assert.ok(comments.includes(start), JSON.stringify([std, text, start]));
+    }
   }
+  assert.ok(recorded > 25, `only ${recorded} comments recorded: the texts hardly test the reading`);
 });
 
 test("a C source's masked texts keep its length one UTF-16 code unit at a time, astral characters and lone surrogates among them", () => {
