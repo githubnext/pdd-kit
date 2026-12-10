@@ -368,6 +368,22 @@ test("real palcs and F*: setup's readiness check passes, the check command verif
     assert.match(report, /C# src\/Assumed\.cs:9: Assume/);
 });
 
+// An initializer is code-free only when it calls the framework's own Array.Empty<T>(), as the compiler knows it: a
+// System.Array the project declares itself shares the name, not the member.
+test("real palcs: an initializer that calls an Empty of a System.Array the project declares is code the account asks about, and the framework's Array.Empty<T>() isn't", { skip: realPalcs, timeout: 600_000 }, async () => {
+    const home = process.env.PDD_KIT_PALCS_HOME!;
+    const dir = temporary("pdd-kit-palcs-empty-");
+    await writeFile(join(dir, "Fake.cs"), ["namespace System { public class Array { public static int Count; public static T[] Empty<T>() { Count++; return new T[0]; } } }", "public class Uses { private int[] _none = System.Array.Empty<int>(); }", ""].join("\n"));
+    await writeFile(join(dir, "Real.cs"), ["using System;", "public class Plain { private int[] _none = Array.Empty<int>(); }", ""].join("\n"));
+    const unclassified = async (file: string) => {
+        const read = await boundMarkers(home, [join(dir, file)], dir);
+        assert.ok(typeof read !== "string", String(read));
+        return read.filter(marker => marker.kind === "unclassified").map(marker => [marker.line, marker.message]);
+    };
+    assert.deepEqual(await unclassified("Fake.cs"), [[2, "a field initializer that runs code, which the trust account doesn't classify"]]);
+    assert.deepEqual(await unclassified("Real.cs"), []);
+});
+
 // The marker program's answer is the source of the account's obligations: an empty one says a file holds nothing to
 // verify. So it is built for each read where the read alone writes, and a program left where it was built before never runs.
 test("the program that reads palcs's compilation is built for each read in a folder of its own, so a program left where an earlier read built it never runs", { skip: process.platform === "win32" ? "the stand-in dotnet is an sh script" : false }, async t => {
