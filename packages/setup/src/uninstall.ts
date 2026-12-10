@@ -275,6 +275,17 @@ export async function runUninstall(args: readonly string[], io: UninstallIo, env
 
   const state = readState(machine);
   const problems: string[] = [];
+  // Setup's record is rewritten only while it is the one --purge listed, if it listed one: one put in its place while
+  // uninstall asked stays as it is, and --purge keeps it. It is saved after each agent, so a run stopped at a later agent
+  // keeps what the earlier agents' removal changed in it.
+  const record = join(data, "setup.json");
+  const save = () => {
+    const listedRecord = shownPurge.get(record);
+    if ((!present(data) || realFolder(data)) && (!shownPurge.has(record) || (listedRecord !== undefined && purgedIdentity(record) === listedRecord))) {
+      writeState(machine, state);
+      if (shownPurge.has(record)) shownPurge.set(record, purgedIdentity(record));
+    }
+  };
   for (const { agent, file } of found) {
     if (file === undefined) continue;
     io.out(`Removing PDD Kit from ${agent.label}\n`);
@@ -286,15 +297,9 @@ export async function runUninstall(args: readonly string[], io: UninstallIo, env
     }
     if (outcome.ok) io.out(`  ${outcome.done}\n`);
     else problems.push(`${agent.label}: ${outcome.why}`);
+    save();
   }
-  // Setup's record is rewritten only while it is the one --purge listed, if it listed one: one put in its place while
-  // uninstall asked stays as it is, and --purge keeps it.
-  const record = join(data, "setup.json");
-  const listedRecord = shownPurge.get(record);
-  if ((!present(data) || realFolder(data)) && (!shownPurge.has(record) || (listedRecord !== undefined && purgedIdentity(record) === listedRecord))) {
-    writeState(machine, state);
-    if (shownPurge.has(record)) shownPurge.set(record, purgedIdentity(record));
-  }
+  save();
   // A command or folder stays when an agent still holds PDD Kit, so the person can run uninstall again after fixing it.
   if (problems.length) {
     io.err(`\nUninstall stopped before removing the pdd-kit command:\n${problems.map(problem => `  ${problem}`).join("\n")}\nFix these, then run pdd-kit uninstall again.\n`);
@@ -308,9 +313,14 @@ export async function runUninstall(args: readonly string[], io: UninstallIo, env
     io.err(`Uninstall couldn't take ${now.pathEntry} off your PATH, so it kept the pdd-kit command. Run pdd-kit uninstall again, or remove that folder from your PATH in Settings > Environment variables.\n`);
     return 1;
   }
-  // From here on the pdd-kit command is gone, so a run that stops can only be finished with the installer's command again.
   try {
     for (const file of now.files) rmSync(file, { force: true });
+  } catch (error) {
+    io.err(`\nUninstall couldn't remove the pdd-kit command: ${(error as Error).message}\nFix that, then run pdd-kit uninstall again.\n`);
+    return 1;
+  }
+  // From here on the pdd-kit command is gone, so a run that stops can only be finished with the installer's command again.
+  try {
     if (platform === "win32") for (const folder of [join(machine.command, ".."), join(machine.command, "..", "..")]) removeIfEmpty(folder);
     // What was kept, by path: the installer's copy and the data folder are read again, as the command was.
     const kept: string[] = linkedData && !purge ? [linkedData] : [];

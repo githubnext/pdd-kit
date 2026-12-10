@@ -19,7 +19,10 @@ export const apps = (name: string) => join(app, "apps", name);
 /** The folder an agent loads as the plugin, as setup picks it: apps/<name>/.plugin-root when it exists. */
 export const pluginRoot = (name: string) => (existsSync(join(apps(name), ".plugin-root")) ? join(apps(name), ".plugin-root") : apps(name));
 
-/** Each fake agent records its calls in calls.log, and keeps what is added to it the way the real agent shows it. */
+/**
+ * Each fake agent records its calls in calls.log, and keeps what is added to it the way the real agent shows it. Kiro
+ * CLI's fake writes a power of its own, or, with kiro-exact in the state folder, copies the power's folder exactly.
+ */
 const fakes: Record<string, string> = {
   atomic: "",
   pi: `case "$*" in remove*) [ -f "$STATE/pi" ] || { echo "No matching package found for $2" >&2; exit 1; } ;; install*) touch "$STATE/pi" ;; esac`,
@@ -60,15 +63,20 @@ esac`,
   "kiro-cli": `
 power="$HOME/.kiro/powers/installed/pdd-kit"
 case "$*" in
-  "powers install "*) killed before-powers-install; mkdir -p "$power" && echo '{"name":"pdd-kit","repository":"https://github.com/githubnext/pdd-kit","version":"'"$(cat "$STATE/kiro-version" 2>/dev/null)"'"}' > "$power/plugin.json"; killed powers-install ;;
-  "powers uninstall pdd-kit") rm -rf "$power" ;;
+  "powers install "*)
+    killed before-powers-install
+    if [ -f "$STATE/fail-powers-install" ]; then exit 1; fi
+    if [ -f "$STATE/kiro-exact" ]; then rm -rf "$power" && mkdir -p "$(dirname "$power")" && cp -R "$3" "$power"
+    else mkdir -p "$power" && echo '{"name":"pdd-kit","repository":"https://github.com/githubnext/pdd-kit","version":"'"$(cat "$STATE/kiro-version" 2>/dev/null)"'"}' > "$power/plugin.json"; fi
+    killed powers-install ;;
+  "powers uninstall pdd-kit") rm -rf "$power"; killed powers-uninstall ;;
 esac`,
   opencode: "",
   amp: `
 settings="$XDG_CONFIG_HOME/amp/settings.json"
 case "$*" in
   "mcp add pldb "*) killed before-mcp-add; mkdir -p "$(dirname "$settings")" && echo '{"amp.mcpServers":{"pldb":{"url":"'"$4"'"}}}' > "$settings"; killed mcp-add ;;
-  "mcp remove pldb") echo '{}' > "$settings" ;;
+  "mcp remove pldb") killed before-mcp-remove; echo '{}' > "$settings" ;;
 esac`,
 };
 

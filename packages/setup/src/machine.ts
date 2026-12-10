@@ -11,11 +11,15 @@ export interface SetupState {
   /** A fingerprint of every file of the Kiro CLI power setup installed: Kiro CLI keeps no record of a power's source. */
   kiroPower?: string;
   /**
-   * Setup's claim on Kiro CLI's power named pdd-kit, saved before it runs `kiro-cli powers install` and dropped once it
-   * has the installed power's fingerprint: a run stopped in between leaves a power that is setup's, with no fingerprint.
+   * The fingerprint of the folder setup was about to have Kiro CLI copy, saved before it runs `kiro-cli powers install`
+   * and dropped once it has recorded what that installed. After a run stopped in between, a power with exactly this
+   * fingerprint is the copy setup asked for; any other power stays as it is.
    */
-  kiroPending?: boolean;
-  /** Whether setup added Amp's pldb MCP server, rather than finding one there already; saved before it adds it. */
+  kiroPending?: string;
+  /**
+   * Whether setup added Amp's pldb MCP server, rather than finding one there already; saved before it adds it. Uninstall
+   * removes only a server whose entry is exactly the one setup adds.
+   */
   ampPldb?: boolean;
 }
 
