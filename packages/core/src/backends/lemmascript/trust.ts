@@ -269,7 +269,7 @@ type TsProgram = {
     getAliasedSymbol(symbol: TsSymbol): TsSymbol;
   };
 };
-type TsSymbol = { flags: number; declarations?: (TsNode & { getSourceFile(): { fileName: string } })[] };
+type TsSymbol = { flags: number; declarations?: (TsNode & { getSourceFile(): TsNode & { fileName: string; getLineAndCharacterOfPosition(at: number): { line: number } } })[] };
 type TsNode = { kind: number; getStart(): number; [key: string]: unknown };
 
 /**
@@ -562,9 +562,11 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
    * callee's text, and the calls in that function's body are read the same way from its file, however deep. lsc keeps
    * the first declaration it meets for a name, so a name two declarations reach can't be tied to one. Every call in
    * `file` is read, not only those in its functions' bodies, so a name is refused rather than tied wrong. Each entry
-   * holds the declaration's file and name and the file of the call that reached it.
+   * holds the declaration's file and name, whether it is a function of that file's top level (the only kind lsc proves
+   * under its name: a method of the same name is another declaration), the file of the call that reached it, and the
+   * line of the import the call's first name is bound by there, when it is bound by one.
    */
-  const externDeclarations = new Map<string, Map<string, { file: string; name: string; site: string }[]>>();
+  const externDeclarations = new Map<string, Map<string, { file: string; name: string; topLevel: boolean; site: string; importLine?: number }[]>>();
   const declarationsOf = (ts: Ts, file: string) => {
     let found = externDeclarations.get(file);
     if (found !== undefined) return found;
@@ -583,6 +585,16 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
     };
     const register = (callee: TsNode & { expression?: TsNode; name?: TsNode & { text?: string } }, site: string) => {
       const at = callee.kind === kind.PropertyAccessExpression ? callee.name! : callee;
+      // The binding the call's first name resolves to at the call: an import there (a named or default import, a
+      // namespace import, `import x = require(…)`), whose line carries the assumption's TRUSTED comment.
+      let head: TsNode = callee;
+      while (head.kind === kind.PropertyAccessExpression) head = head.expression as TsNode;
+      const bound = head.kind === kind.Identifier ? checker.getSymbolAtLocation(head) : undefined;
+      const binding = bound !== undefined && (bound.flags & ts.SymbolFlags.Alias!) !== 0 ? bound.declarations?.[0] : undefined;
+      let statement = binding as (TsNode & { parent?: TsNode }) | undefined;
+      while (statement !== undefined && statement.kind !== kind.ImportDeclaration && statement.kind !== kind.ImportEqualsDeclaration) statement = statement.parent as typeof statement;
+      const importLine = statement !== undefined && resolve(binding!.getSourceFile().fileName) === site
+        ? binding!.getSourceFile().getLineAndCharacterOfPosition(statement.getStart()).line + 1 : undefined;
       let symbol = checker.getSymbolAtLocation(at);
       if (symbol !== undefined && (symbol.flags & ts.SymbolFlags.Alias!) !== 0) symbol = checker.getAliasedSymbol(symbol);
       const declarations = symbol?.declarations ?? [];
@@ -593,8 +605,10 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
       const text = (node: TsNode) => String((node as unknown as { getText(): string }).getText());
       const qualified = callee.kind === kind.PropertyAccessExpression ? `${text(callee.expression!)}.${callee.name!.text}` : text(callee);
       const named = external.name as { text?: string } | undefined;
+      const holder = (external.kind === kind.VariableDeclaration ? ((external.parent as TsNode).parent as TsNode).parent : external.parent) as TsNode | undefined;
+      const topLevel = (external.kind === kind.FunctionDeclaration || external.kind === kind.VariableDeclaration) && holder?.kind === kind.SourceFile;
       const entries = found!.get(qualified) ?? [];
-      if (!entries.some(entry => entry.file === from && entry.name === named?.text && entry.site === site)) entries.push({ file: from, name: named?.text ?? "", site });
+      if (!entries.some(entry => entry.file === from && entry.name === named?.text && entry.site === site && entry.importLine === importLine)) entries.push({ file: from, name: named?.text ?? "", topLevel, site, ...importLine === undefined ? {} : { importLine } });
       found!.set(qualified, entries);
       if (read.has(external)) return;
       read.add(external);
@@ -608,21 +622,23 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
   /**
    * Where the extern named `qualified` in `file`'s Lean comes from (`declarationsOf`): the one declaration every call
    * of that name reaches, or undefined when none does or two do. Its anchor, where a TRUSTED comment may carry the
-   * assumption, is the import of the callee's first name in the file of a call that reaches it: `file` itself, or another
-   * file this gate checks, never a file it doesn't, whose comments it doesn't read.
+   * assumption, is the import the call's first name is bound by at a call that reaches it, in `file` itself or in another
+   * file this gate checks, never in a file it doesn't, whose comments it doesn't read. It has none when any call of the
+   * name is bound by something else there (a parameter, a local), which no import's comment speaks for.
    */
-  const provenanceOf = (ts: Ts, file: string, qualified: string): { from: string; name: string; via: string; anchor?: { binding: Binding; source: SourceText } } | undefined => {
+  const provenanceOf = (ts: Ts, file: string, qualified: string): { from: string; name: string; topLevel: boolean; via: string; anchor?: { line: number; source: SourceText } } | undefined => {
     const entries = declarationsOf(ts, file).get(qualified) ?? [];
-    if (entries.length === 0 || !entries.every(entry => entry.file === entries[0]!.file && entry.name === entries[0]!.name)) return undefined;
-    const head = qualified.split(".")[0]!;
-    const sites = [...new Set(entries.map(entry => entry.site))].sort((a, b) => (a === resolve(file) ? -1 : b === resolve(file) ? 1 : 0));
-    for (const site of sites) {
-      const named = site === resolve(file) ? file : checked(site) === site ? site : undefined;
+    if (entries.length === 0 || !entries.every(entry => entry.file === entries[0]!.file && entry.name === entries[0]!.name && entry.topLevel === entries[0]!.topLevel)) return undefined;
+    const own = resolve(file);
+    const ordered = [...entries].sort((a, b) => (a.site === own ? -1 : b.site === own ? 1 : 0));
+    const declaration = { from: entries[0]!.file, name: entries[0]!.name, topLevel: entries[0]!.topLevel };
+    if (entries.some(entry => entry.importLine === undefined)) return { ...declaration, via: ordered[0]!.site };
+    for (const entry of ordered) {
+      const named = entry.site === own ? file : checked(entry.site) === entry.site ? entry.site : undefined;
       const source = named === undefined ? undefined : sources.get(named);
-      const binding = source === undefined ? undefined : importBindings(ts, named!, source.lines.join("\n")).find(entry => entry.local === head);
-      if (binding !== undefined) return { from: entries[0]!.file, name: entries[0]!.name, via: named!, anchor: { binding, source: source! } };
+      if (source !== undefined && entry.importLine !== undefined) return { ...declaration, via: named!, anchor: { line: entry.importLine, source } };
     }
-    return { from: entries[0]!.file, name: entries[0]!.name, via: sites[0]! };
+    return { ...declaration, via: ordered[0]!.site };
   };
 
   for (const file of files) {
@@ -680,7 +696,7 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
       const ts = needTypeScript(`the import ${extern.qualified} comes from`);
       if (ts === undefined) continue;
       const bound = provenanceOf(ts, file, extern.qualified);
-      const binding = bound?.anchor?.binding;
+      const binding = bound?.anchor;
       const from = bound?.from;
       const through = bound === undefined || bound.via === file || bound.via === resolve(file) ? "" : ` through ${show(bound.via)}`;
       const name = bound?.name;
@@ -688,7 +704,8 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
       // The import is proved by the file this gate checked only under the very name it imports: each name of one source
       // reads its own imports from where that name puts it, so another name of it is another module of that source.
       const input = checkedAs !== undefined && checkedAs === from ? checkedAs : undefined;
-      const proved = input !== undefined && name !== undefined && name !== "default" && extracted.get(input)?.functions.includes(name) === true;
+      // Proved only by the function of that name at the checked file's top level, the one lsc extracts under the name.
+      const proved = input !== undefined && bound?.topLevel === true && name !== undefined && name !== "default" && extracted.get(input)?.functions.includes(name) === true;
       const which = checkedAs !== undefined && input === undefined
         ? `which this gate checks only as ${show(checkedAs)}, another name of that source, which reads its own imports from where that name puts it`
         : "which no file this gate checks proves";
@@ -707,7 +724,7 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
       else {
         // One import carries one assumption: a core's import of an unproved function, which its test's Lean declares too,
         // is counted once for both files, so its one TRUSTED comment carries it.
-        const carriedAt = bound?.anchor === undefined ? undefined : `${bound.via}\u0000${bound.anchor.binding.line}\u0000${extern.flat}\u0000${JSON.stringify([extern.requires, extern.ensures])}`;
+        const carriedAt = bound?.anchor === undefined ? undefined : `${bound.via}\u0000${bound.anchor.line}\u0000${extern.flat}\u0000${JSON.stringify([extern.requires, extern.ensures])}`;
         if (carriedAt !== undefined && carried.has(carriedAt)) continue;
         if (carriedAt !== undefined) carried.add(carriedAt);
         sites.push({ label: `imported ${extern.qualified}${through}, ${which} (lsc's opaque ${extern.flat}, assumed deterministic and pure, ${contract})`, ...bound?.anchor === undefined ? {} : { source: bound.anchor.source }, anchors: binding === undefined ? [] : [binding.line] });

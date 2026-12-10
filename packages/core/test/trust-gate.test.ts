@@ -1452,6 +1452,14 @@ test("LemmaScript: an extern a test's Lean declares for a function its core impo
     "src/core.def.lean": "", "src/core.proof.lean": "", "src/core.types.lean": "",
     "src/core.test.ts": "import { core } from \"./core\";\n\n//@ ensures \\result >= 0\nexport function once(x: number): number {\n  return core(x);\n}\n",
     "src/core.test.def.lean": "", "src/core.test.proof.lean": "", "src/core.test.types.lean": "",
+    // A call of the same spelling through a parameter: the import's comment doesn't speak for it.
+    "src/shadow.ts": "// TRUSTED: lib's ext returns a square\nimport * as lib from \"./ext\";\n\n//@ ensures \\result >= 0\nexport function direct(x: number): number {\n  return lib.ext(x);\n}\n\n//@ ensures \\result >= 0\nexport function passed(lib: typeof import(\"./ext\"), x: number): number {\n  return lib.ext(x);\n}\n",
+    "src/shadow.def.lean": "", "src/shadow.proof.lean": "", "src/shadow.types.lean": "",
+    // A checked file whose top-level function and a method share a name; a call of the method is not the function.
+    "src/defs.ts": "//@ ensures \\result >= 0\nexport function f(x: number): number {\n  return x * x;\n}\n\nexport class C {\n  f(x: number): number {\n    return -x;\n  }\n}\n\nexport const c = new C();\n",
+    "src/defs.def.lean": "", "src/defs.proof.lean": "", "src/defs.types.lean": "",
+    "src/method.ts": "import { c } from \"./defs\";\n\n//@ ensures \\result >= 0\nexport function m(x: number): number {\n  return c.f(x);\n}\n",
+    "src/method.def.lean": "", "src/method.proof.lean": "", "src/method.types.lean": "",
     "src/star.ts": "export * from \"./mid\";\n",
     ...Object.fromEntries(Object.entries({ barrel: ["import { middle } from \"./barrel\";", "middle"], star: ["import { middle } from \"./star\";", "middle"], required: ["import mid = require(\"./mid\");", "mid.middle"] }).flatMap(([stem, [line, call]]) => [
       [`src/${stem}.test.ts`, `import { check } from \"./rules\";\n${line}\n\n//@ ensures \\result >= 0\nexport function both(x: number): number {\n  return check(${call}(x));\n}\n`],
@@ -1522,6 +1530,23 @@ test("LemmaScript: an extern a test's Lean declares for a function its core impo
   });
   assert.equal(shared.ok, true, shared.text);
   assert.equal(shared.text.split("\n").filter(line => /^justified {2}imported ext\b/.test(line)).length, 1, shared.text);
+
+  // `lib.ext` called through a parameter named lib, as well as through the import: the import's TRUSTED comment
+  // carries only calls bound by that import, so the assumption has no anchor.
+  const parameter = await lemmascriptTrust({
+    files: [join(root, "src/shadow.ts")], root, auditProgram: "PddKitAudit.lean", typescript: checkoutTypeScript,
+    run: fakeRun({ extract: { "shadow.ts": { functions: [proving("direct"), proving("passed")], externs: [extern("lib.ext")] } }, audit: { shadow: [...provedAudit("shadow", "direct", ["propext", "lib_ext_spec"]), ...provedAudit("shadow", "passed", ["propext", "lib_ext_spec"]), axiom("shadow", "lib_ext")] } }),
+  });
+  assert.equal(parameter.ok, false, parameter.text);
+  assert.doesNotMatch(parameter.text, /^justified {2}imported lib\.ext/m);
+
+  // The call reaches the method C.f, not the top-level f the checked file proves, though both are named f there.
+  const method = await lemmascriptTrust({
+    files: ["src/defs.ts", "src/method.ts"].map(file => join(root, file)), root, auditProgram: "PddKitAudit.lean", typescript: checkoutTypeScript,
+    run: fakeRun({ extract: { "defs.ts": { functions: [proving("f")], externs: [] }, "method.ts": { functions: [proving("m")], externs: [extern("c.f")] } }, audit: { defs: provedAudit("defs", "f"), method: [...provedAudit("method", "m", ["propext", "c_f_spec"]), axiom("method", "c_f")] } }),
+  });
+  assert.equal(method.ok, false, method.text);
+  assert.doesNotMatch(method.text, /^proved {5}c\.f/m, "a method of the same name isn't the function the checked file proves");
 });
 
 test("LemmaScript: an import of a checked file's function is proved only when lsc's two reports show the definition and the call take the same Lean types, argument by argument, and give the same result", async t => {
