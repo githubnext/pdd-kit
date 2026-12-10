@@ -55,8 +55,8 @@ const treeEndMs = 10_000;
  * On Windows, which has no process group to signal, ends the process `pid` and every process it started, and theirs:
  * Windows' own taskkill, by its path in System32, with /T for the tree and /F, since a process there takes no signal.
  * It runs as a process of its own, so nothing else waits on it, and `done` gets undefined once it ended the tree, or why
- * it didn't. It is asked only while the command runs, so Node still holds the process and Windows hasn't given its pid
- * to another.
+ * it didn't. It is started only while the command runs, while Node still holds its process, so Windows hasn't given the
+ * pid to another; Windows can give it to another only once Node has seen the command exit and let its process go.
  */
 function endTree(pid: number, done: (failure: string | undefined) => void): void {
   let told = false;
@@ -107,6 +107,10 @@ export function runProcess(command: readonly string[], options: ProcessOptions):
     let exitCode: number | null | undefined;
     let graceTimer: NodeJS.Timeout | undefined;
     let leftRunning: string | undefined;
+    // While taskkill ends a Windows command's tree, the call doesn't settle, though the command has exited: what it
+    // started may hold its folder until then, and whether taskkill ended it is part of the result.
+    let treePending = false;
+    let finishWanted = false;
     // Once, whichever of the timeout, the abort and a failed gate comes first. On Windows the command's tree goes first,
     // while the command still runs, and the command itself after it, whatever taskkill did; if taskkill failed, the
     // result says what the command started may still run.
@@ -116,9 +120,12 @@ export function runProcess(command: readonly string[], options: ProcessOptions):
       killing = true;
       const pid = child.pid;
       if (ownGroup || !isValidPositivePid(pid)) return stopChildProcessGroup(child, "SIGKILL", ownGroup);
+      treePending = true;
       endTree(pid, failure => {
+        treePending = false;
         if (failure !== undefined) leftRunning = `what it started may still run: ${failure}`;
         if (exitCode === undefined) stopChildProcessGroup(child, "SIGKILL", ownGroup);
+        else if (finishWanted) finish();
       });
     };
     const stopReading = () => {
@@ -157,6 +164,10 @@ export function runProcess(command: readonly string[], options: ProcessOptions):
     let gateFailure: { error: unknown } | undefined;
     function finish() {
       if (settled) return;
+      if (treePending) {
+        finishWanted = true;
+        return;
+      }
       settled = true;
       clearTimeout(timer);
       clearTimeout(graceTimer);
@@ -182,7 +193,7 @@ export function runProcess(command: readonly string[], options: ProcessOptions):
     });
     child.on("exit", code => {
       exitCode = code;
-      if (timedOut || options.signal.aborted) return finish();
+      if (timedOut || options.signal.aborted || gateFailure) return finish();
       graceTimer = setTimeout(finish, outputGraceMs);
     });
     child.on("close", code => {
