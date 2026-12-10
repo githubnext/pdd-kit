@@ -15,20 +15,23 @@
  * form, a string escape or a path segment that release never writes, or a function that lacks a field the reader needs.
  */
 
-import { readVirEscapes, readVirForm, readVirPathParts, readVirSegment, type VirFormScan, type VirToken } from "./vir-rules.ts";
+import { readVirEscapes, readVirForm, readVirPathParts, readVirSegment, type VirFormScan } from "./vir-rules.ts";
 
 export type VirNode = { t: "atom"; s: string } | { t: "str"; s: string } | { t: "list"; i: VirNode[] };
 
 export class VirLogError extends Error {}
 
-/** The value of the quoted string `token` of `text`, its escapes undone as readVirEscapes reads them; fails on an escape the pinned Verus never writes. */
-function stringValue(text: string, token: VirToken): string {
-  const { ok, texts, codes } = readVirEscapes(text.slice(token.start + 1, token.end - 1));
-  if (!ok) throw new VirLogError(`the string at offset ${token.start} has an escape Verus never writes: ${text.slice(token.start, Math.min(token.end, token.start + 200))}`);
+/** The value of the quoted string of `text` from `start` to `end`, its escapes undone as readVirEscapes reads them, or undefined for an escape the pinned Verus never writes. */
+function stringValue(text: string, start: number, end: number): string | undefined {
+  const { ok, texts, codes } = readVirEscapes(text.slice(start + 1, end - 1));
+  if (!ok) return undefined;
   let value = texts[0]!;
   for (const [index, code] of codes.entries()) value += String.fromCodePoint(code) + texts[index + 1]!;
   return value;
 }
+
+/** The refusal of the quoted string of `text` from `start` to `end`, whose escapes Verus never writes. */
+const escapeProblem = (text: string, start: number, end: number) => new VirLogError(`the string at offset ${start} has an escape Verus never writes: ${text.slice(start, Math.min(end, start + 200))}`);
 
 /** Why the log can't be read where `scan` stopped, in words. */
 function formProblem(text: string, scan: VirFormScan): string {
@@ -53,21 +56,45 @@ export function eachVirForm(text: string, onForm: (form: VirNode) => void): void
   let index = 0;
   while (index < text.length) {
     const scan = readVirForm(text, index);
-    // The strings come first: each lies before where reading stopped, so a bad escape is named before the problem there.
-    const stack: VirNode[][] = [[]];
-    for (const token of scan.tokens) {
-      if (token.kind === "(") stack.push([]);
-      else if (token.kind === ")") {
-        const items = stack.pop()!;
-        stack.at(-1)!.push({ t: "list", i: items });
-      } else if (token.kind === "atom") stack.at(-1)!.push({ t: "atom", s: text.slice(token.start, token.end) });
-      else stack.at(-1)!.push({ t: "str", s: stringValue(text, token) });
+    if (scan.problem !== "") {
+      // Each string read lies before where reading stopped, so a bad escape in one is named before the problem there.
+      for (const [k, kind] of scan.kinds.entries()) {
+        if (kind === "str" && stringValue(text, scan.starts[k]!, scan.ends[k]!) === undefined) throw escapeProblem(text, scan.starts[k]!, scan.ends[k]!);
+      }
+      throw new VirLogError(formProblem(text, scan));
     }
-    if (scan.problem !== "") throw new VirLogError(formProblem(text, scan));
-    if (!scan.tokens.length) return;
-    onForm(stack[0]![0]!);
+    if (!scan.kinds.length) return;
+    onForm(formNode(text, scan));
     index = scan.next;
   }
+}
+
+/**
+ * The node of the form `scan` read whole: built from its last token back, each token taken off `scan`'s lists as it is
+ * read, so a large form's tokens and its nodes are never both held whole. Fails on the form's first string, from its
+ * start, with an escape Verus never writes.
+ */
+function formNode(text: string, scan: VirFormScan): VirNode {
+  const { kinds, starts, ends } = scan;
+  scan.depths.length = 0;
+  const stack: VirNode[][] = [[]];
+  let refused: VirLogError | undefined;
+  for (let kind = kinds.pop(); kind !== undefined; kind = kinds.pop()) {
+    const start = starts.pop()!;
+    const end = ends.pop()!;
+    if (kind === ")") stack.push([]);
+    else if (kind === "(") {
+      const items = stack.pop()!.reverse();
+      stack.at(-1)!.push({ t: "list", i: items });
+    } else if (kind === "atom") stack.at(-1)!.push({ t: "atom", s: text.slice(start, end) });
+    else {
+      const value = stringValue(text, start, end);
+      if (value === undefined) refused = escapeProblem(text, start, end);
+      stack.at(-1)!.push({ t: "str", s: value ?? "" });
+    }
+  }
+  if (refused) throw refused;
+  return stack[0]![0]!;
 }
 
 /** The S-expressions in `text`: each top-level form, a `(…)` list of atoms, quoted strings (unescaped) and lists. */

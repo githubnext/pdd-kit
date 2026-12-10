@@ -92,10 +92,6 @@ prove_correct hexDigit by
       split_ifs <;> (simp_all; try omega)
     · simp [hc]
 
-prove_correct virToken by
-  velvet_vcgen [virToken] with (expose_names; try finish)
-  all_goals simp [Pure.virToken]
-
 prove_correct startsWithText by
   velvet_vcgen [startsWithText] with (expose_names; try finish)
 
@@ -188,52 +184,58 @@ set_option maxHeartbeats 4000000 in
 prove_correct readVirForm by
   velvet_vcgen [readVirForm]
   all_goals expose_names
+  all_goals try simp only [VirRules.natCast_int] at *
   all_goals try assumption
   all_goals try (simp; done)
   all_goals try (intros; omega)
   -- At the loop's end, reading stopped with a list open.
-  · exact fun h => (invariant_10 h).2
+  · exact fun h => (invariant_13 h).2
   · intro _
     simp only [Bool.and_eq_true, decide_eq_true_eq] at if_cond
     obtain ⟨hp, hd⟩ := if_cond
-    have hs : 0 < tokens.size := by
-      rcases Nat.eq_zero_or_pos tokens.size with h | h
-      · have := invariant_6 h; omega
+    have hs : 0 < kinds.size := by
+      rcases Nat.eq_zero_or_pos kinds.size with h | h
+      · have := invariant_9 h; omega
       · exact h
     have hdone : done = false := by
       cases done
       · rfl
-      · have := (invariant_5 rfl hp).2.1; have := invariant_7 hs; omega
+      · have h1 := (invariant_8 rfl hp).2.1
+        have h2 := invariant_10 hs
+        omega
     simp only [hdone, Bool.not_false, Bool.true_and, decide_eq_true_eq, Nat.not_lt] at h_done_with
-    exact ⟨by omega, hs, by rw [← invariant_7 hs]; exact hd⟩
+    refine ⟨by omega, hs, ?_⟩
+    rw [← invariant_10 hs]
+    exact_mod_cast hd
   -- At the loop's end otherwise.
-  · rcases invariant_3 with h | h | h | h | h <;> simp [h]
+  · rcases invariant_6 with h | h | h | h | h <;> simp [h]
   · intro hp hs
-    have hd : depth = 0 := invariant_6 hs
+    have hd : depth = 0 := invariant_9 hs
     have hdone : done = false := by
       cases done
       · rfl
-      · have := (invariant_5 rfl hp).1; omega
+      · have := (invariant_8 rfl hp).1; omega
     simp only [hdone, Bool.not_false, Bool.true_and, decide_eq_true_eq, Nat.not_lt] at h_done_with
     have hat : «at» = text.length := by omega
     subst hat
-    exact ⟨rfl, invariant_9 hs⟩
-  · exact fun h => (invariant_10 h).2
+    exact ⟨rfl, invariant_12 hs⟩
+  · exact fun h => (invariant_13 h).2
   · intro hp hs
     simp only [Bool.and_eq_true, decide_eq_true_eq, not_and, Nat.not_lt] at if_cond
     have hd : depth = 0 := by have := if_cond hp; omega
     have hdone : done = true := by
       cases done
-      · have := invariant_8 (by simp) hs; omega
+      · have := invariant_11 (by simp) hs; omega
       · rfl
-    exact (invariant_5 hdone hp).2.2
+    exact (invariant_8 hdone hp).2.2
   · intro hp hs
     simp only [Bool.and_eq_true, decide_eq_true_eq, not_and, Nat.not_lt] at if_cond
     have hd : depth = 0 := by have := if_cond hp; omega
-    rw [← invariant_7 hs]; exact hd
+    rw [← invariant_10 hs]
+    exact_mod_cast hd
   · intro h
-    rcases invariant_3 with h' | h' | h' | h' | h' <;> simp [h'] at h
-  · exact fun h _ => invariant_26 h
+    rcases invariant_6 with h' | h' | h' | h' | h' <;> simp [h'] at h
+  · exact fun h _ => invariant_29 h
   -- The step that finds a problem.
   · have hl : done = false ∧ «at» < text.length := by simpa using h_loop
     exact hl.2
@@ -243,11 +245,11 @@ prove_correct readVirForm by
   · intro h
     have hl : done = false ∧ «at» < text.length := by simpa using h_loop
     obtain ⟨hc, hd⟩ := ensures_9 h
-    have hs : tokens.size = 0 := by
-      rcases Nat.eq_zero_or_pos tokens.size with h0 | h0
+    have hs : kinds.size = 0 := by
+      rcases Nat.eq_zero_or_pos kinds.size with h0 | h0
       · exact h0
-      · have := invariant_8 (by simp [hl.1]) h0; omega
-    exact ⟨hs, invariant_1, hl.2, hc, invariant_9 hs⟩
+      · have := invariant_11 (by simp [hl.1]) h0; omega
+    exact ⟨hs, invariant_1, hl.2, hc, invariant_12 hs⟩
   · intro h
     have hl : done = false ∧ «at» < text.length := by simpa using h_loop
     exact ⟨hl.2, ensures_10 h⟩
@@ -261,27 +263,25 @@ prove_correct readVirForm by
     omega
   · have hl : done = false ∧ «at» < text.length := by simpa using h_loop
     intro h; simp [hl.1] at h
-  · have hl : done = false ∧ «at» < text.length := by simpa using h_loop
-    have hb := ensures_3 (by simpa using if_cond) if_cond_1
+  · have hb := ensures_3 (by simpa using if_cond) if_cond_1
     intro hs p h1 h2
     rcases Nat.lt_or_ge p «at» with h | h
-    · exact invariant_9 hs p h1 h
+    · exact invariant_12 hs p h1 h
     · have : p = «at» := by omega
       subst this; exact hb
-  · have hl : done = false ∧ «at» < text.length := by simpa using h_loop
-    have hb := ensures_3 (by simpa using if_cond) if_cond_1
+  · have hb := ensures_3 (by simpa using if_cond) if_cond_1
     intro hs
-    obtain ⟨h0, h1⟩ := invariant_10 hs
-    refine ⟨by omega, fun p hp1 hp2 => ?_⟩
+    obtain ⟨h0, h1⟩ := invariant_13 hs
+    refine ⟨by push_cast; omega, fun p hp1 hp2 => ?_⟩
     rcases Nat.lt_or_ge p «at» with h | h
     · exact h1 p hp1 h
     · have : p = «at» := by omega
       subst this; exact hb
   · intro k hk
-    obtain ⟨h1, h2, h3⟩ := invariant_11 k hk
-    exact ⟨h1, h2, by omega⟩
+    obtain ⟨h1, h2, h3⟩ := invariant_14 k hk
+    exact ⟨h1, h2, by push_cast; omega⟩
   · have hl : done = false ∧ «at» < text.length := by simpa using h_loop
-    intro h; have := invariant_4 h; simp [hl.1] at this
+    intro h; have := invariant_7 h; simp [hl.1] at this
   -- The step that reads a token.
   · have hl : done = false ∧ «at» < text.length := by simpa using h_loop
     have e4 := ensures_4 (by simpa using if_cond) if_cond_1
@@ -289,149 +289,176 @@ prove_correct readVirForm by
   · have e4 := ensures_4 (by simpa using if_cond) if_cond_1
     omega
   · exact (ensures_4 (by simpa using if_cond) if_cond_1).2
+  · simp only [Array.size_push, invariant_3]
+  · simp only [Array.size_push, invariant_4]
+  · simp only [Array.size_push, invariant_5]
   · have hl : done = false ∧ «at» < text.length := by simpa using h_loop
-    intro h; have := invariant_4 h; simp [hl.1] at this
+    intro h; have := invariant_7 h; simp [hl.1] at this
   · intro hd _
-    rw [VirRules.push_last]
-    exact ⟨by simp, by rw [ensures_4_1]; simpa using hd, ensures_3_1.symm⟩
-  · intro _; rw [VirRules.push_last, ensures_4_1]
+    rw [Array.size_push, Nat.add_sub_cancel, VirRules.push_at_size depths _ _ invariant_5,
+      VirRules.push_at_size ends _ _ invariant_4]
+    simp at hd
+    exact ⟨by simp, by simp [hd], rfl⟩
+  · intro _
+    rw [Array.size_push, Nat.add_sub_cancel, VirRules.push_at_size depths _ _ invariant_5]
   · intro hd _; simp at hd; omega
   · intro _
-    rw [VirRules.push_last, ensures_3_1]
-    exact ⟨Nat.le_refl _, fun p h1 h2 => absurd h2 (by omega)⟩
+    rw [Array.size_push, Nat.add_sub_cancel, VirRules.push_at_size ends _ _ invariant_4]
+    exact ⟨le_refl _, fun p h1 h2 => absurd h2 (by omega)⟩
   · have e4 := ensures_4 (by simpa using if_cond) if_cond_1
     intro k hk
     rw [Array.size_push] at hk
-    rcases Nat.lt_or_ge k tokens.size with h | h
-    · rw [VirRules.push_lt tokens a_1 k h]
-      obtain ⟨h1, h2, h3⟩ := invariant_11 k h
+    rcases Nat.lt_or_ge k kinds.size with h | h
+    · rw [VirRules.push_lt_size starts _ k _ invariant_3 h, VirRules.push_lt_size ends _ k _ invariant_4 h]
+      obtain ⟨h1, h2, h3⟩ := invariant_14 k h
       exact ⟨h1, h2, by omega⟩
-    · have : k = tokens.size := by omega
+    · have : k = kinds.size := by omega
       subst this
-      rw [VirRules.push_at, ensures_2_1, ensures_3_1]
-      exact ⟨invariant_1, e4.1, Nat.le_refl _⟩
+      rw [VirRules.push_at_size starts _ _ invariant_3, VirRules.push_at_size ends _ _ invariant_4]
+      exact ⟨by exact_mod_cast invariant_1, by exact_mod_cast e4.1, le_refl _⟩
   · intro _ p h1 h2
-    rcases Nat.eq_zero_or_pos tokens.size with h0 | h0
-    · have : tokens.size = 0 := h0
-      rw [show (0 : Nat) = tokens.size from this.symm, VirRules.push_at, ensures_2_1] at h2
-      exact invariant_9 h0 p h1 h2
-    · rw [VirRules.push_lt tokens a_1 0 h0] at h2
-      exact invariant_12 h0 p h1 h2
+    rcases Nat.eq_zero_or_pos kinds.size with h0 | h0
+    · rw [show (0 : Nat) = kinds.size from h0.symm, VirRules.push_at_size starts _ _ invariant_3] at h2
+      exact invariant_12 h0 p h1 (by exact_mod_cast h2)
+    · rw [VirRules.push_lt_size starts _ 0 _ invariant_3 h0] at h2
+      exact invariant_15 h0 p h1 h2
   · intro k hk
     rw [Array.size_push] at hk
-    rcases Nat.lt_or_ge (k + 1) tokens.size with h | h
-    · rw [VirRules.push_lt tokens a_1 k (by omega), VirRules.push_lt tokens a_1 (k + 1) h]
-      exact invariant_13 k h
-    · have : k + 1 = tokens.size := by omega
-      have h0 : 0 < tokens.size := by omega
-      rw [VirRules.push_lt tokens a_1 k (by omega), this, VirRules.push_at, ensures_2_1]
-      have hk' : k = tokens.size - 1 := by omega
+    rcases Nat.lt_or_ge (k + 1) kinds.size with h | h
+    · rw [VirRules.push_lt_size ends _ k _ invariant_4 (by omega), VirRules.push_lt_size starts _ (k + 1) _ invariant_3 h]
+      exact invariant_16 k h
+    · have hk1 : k + 1 = kinds.size := by omega
+      have h0 : 0 < kinds.size := by omega
+      rw [VirRules.push_lt_size ends _ k _ invariant_4 (by omega), hk1, VirRules.push_at_size starts _ _ invariant_3]
+      have hk' : k = kinds.size - 1 := by omega
       rw [hk']
-      exact invariant_10 h0
+      obtain ⟨h1, h2⟩ := invariant_13 h0
+      exact ⟨h1, fun p hp1 hp2 => h2 p hp1 (by exact_mod_cast hp2)⟩
   · intro _
-    rcases Nat.eq_zero_or_pos tokens.size with h0 | h0
-    · have hd : depth = 0 := invariant_6 h0
-      rw [show (0 : Nat) = tokens.size from h0.symm, VirRules.push_at, ensures_1_1, ensures_4_1]
-      have hp : a.problem = "" := by simpa using if_cond
+    have hp : a.problem = "" := by simpa using if_cond
+    rcases Nat.eq_zero_or_pos kinds.size with h0 | h0
+    · have hd : depth = 0 := invariant_9 h0
+      rw [show (0 : Nat) = kinds.size from h0.symm, VirRules.push_at_size kinds _ _ rfl,
+        VirRules.push_at_size depths _ _ invariant_5]
       refine ⟨fun hk => ?_, fun hk => ?_, fun hk => ?_⟩
       · have := (ensures_6 hp hk).2.2; omega
-      · have := (ensures_5 hp hk).2.2; omega
+      · have := (ensures_5 hp hk).2.2; rw [this, hd]; rfl
       · rcases ensures_2 hp with h | h | h | h | h
         · exact absurd h if_cond_1
         · exact absurd h hk
         · have := (ensures_6 hp h).2.2; omega
-        · have := (ensures_8 hp h).2.2; omega
-        · have := (ensures_7 hp h).2.2.2.2; omega
-    · rw [VirRules.push_lt tokens a_1 0 h0]
-      exact invariant_14 h0
+        · have := (ensures_8 hp h).2.2; rw [this, hd]; rfl
+        · have := (ensures_7 hp h).2.2.2.2; rw [this, hd]; rfl
+    · rw [VirRules.push_lt kinds _ 0 h0, VirRules.push_lt_size depths _ 0 _ invariant_5 h0]
+      exact invariant_17 h0
   · intro k hk
     rw [Array.size_push] at hk
-    rcases Nat.lt_or_ge (k + 1) tokens.size with h | h
-    · rw [VirRules.push_lt tokens a_1 k (by omega), VirRules.push_lt tokens a_1 (k + 1) h]
-      exact invariant_15 k h
-    · have : k + 1 = tokens.size := by omega
-      have h0 : 0 < tokens.size := by omega
-      have hdl := invariant_7 h0
-      rw [VirRules.push_lt tokens a_1 k (by omega), this, VirRules.push_at, ensures_1_1, ensures_4_1]
-      have hk' : k = tokens.size - 1 := by omega
+    have hp : a.problem = "" := by simpa using if_cond
+    rcases Nat.lt_or_ge (k + 1) kinds.size with h | h
+    · rw [VirRules.push_lt kinds _ (k + 1) h, VirRules.push_lt_size depths _ (k + 1) _ invariant_5 h,
+        VirRules.push_lt_size depths _ k _ invariant_5 (by omega)]
+      exact invariant_18 k h
+    · have hk1 : k + 1 = kinds.size := by omega
+      have h0 : 0 < kinds.size := by omega
+      have hdl := invariant_10 h0
+      rw [VirRules.push_lt_size depths _ k _ invariant_5 (by omega), hk1, VirRules.push_at_size kinds _ _ rfl,
+        VirRules.push_at_size depths _ _ invariant_5]
+      have hk' : k = kinds.size - 1 := by omega
       rw [hk', ← hdl]
-      have hp : a.problem = "" := by simpa using if_cond
-      refine ⟨fun hk => (ensures_5 hp hk).2.2, fun hk => (ensures_6 hp hk).2.2, fun hk => ?_⟩
-      rcases hk with hk | hk
-      · exact (ensures_8 hp hk).2.2
-      · exact (ensures_7 hp hk).2.2.2.2
+      refine ⟨fun hk => ?_, fun hk => ?_, fun hk => ?_⟩
+      · have := (ensures_5 hp hk).2.2; omega
+      · have := (ensures_6 hp hk).2.2; omega
+      · rcases hk with hk | hk
+        · have := (ensures_8 hp hk).2.2; omega
+        · have := (ensures_7 hp hk).2.2.2.2; omega
   · have hl : done = false ∧ «at» < text.length := by simpa using h_loop
     intro k hk
     rw [Array.size_push] at hk
-    rw [VirRules.push_lt tokens a_1 k (by omega)]
-    rcases Nat.lt_or_ge (k + 1) tokens.size with h | h
-    · exact invariant_16 k h
-    · have h0 : 0 < tokens.size := by omega
-      have hk' : k = tokens.size - 1 := by omega
-      rw [hk', ← invariant_7 h0]
-      exact invariant_8 (by simp [hl.1]) h0
+    rw [VirRules.push_lt_size depths _ k _ invariant_5 (by omega)]
+    rcases Nat.lt_or_ge (k + 1) kinds.size with h | h
+    · exact invariant_19 k h
+    · have h0 : 0 < kinds.size := by omega
+      have hk' : k = kinds.size - 1 := by omega
+      rw [hk', ← invariant_10 h0]
+      have := invariant_11 (by simp [hl.1]) h0
+      omega
   · have hp : a.problem = "" := by simpa using if_cond
     intro k hk
     rw [Array.size_push] at hk
-    rcases Nat.lt_or_ge k tokens.size with h | h
-    · rw [VirRules.push_lt tokens a_1 k h]; exact invariant_17 k h
-    · have : k = tokens.size := by omega
+    rcases Nat.lt_or_ge k kinds.size with h | h
+    · rw [VirRules.push_lt kinds _ k h]; exact invariant_20 k h
+    · have : k = kinds.size := by omega
       subst this
-      rw [VirRules.push_at, ensures_1_1]
+      rw [VirRules.push_at_size kinds _ _ rfl]
       rcases ensures_2 hp with h | h | h | h | h
       · exact absurd h if_cond_1
       all_goals simp [h]
   · have hp : a.problem = "" := by simpa using if_cond
     intro k hk
     rw [Array.size_push] at hk
-    rcases Nat.lt_or_ge k tokens.size with h | h
-    · rw [VirRules.push_lt tokens a_1 k h]; exact invariant_18 k h
-    · have : k = tokens.size := by omega
+    rcases Nat.lt_or_ge k kinds.size with h | h
+    · rw [VirRules.push_lt kinds _ k h, VirRules.push_lt_size starts _ k _ invariant_3 h,
+        VirRules.push_lt_size ends _ k _ invariant_4 h]
+      exact invariant_21 k h
+    · have : k = kinds.size := by omega
       subst this
-      rw [VirRules.push_at, ensures_1_1, ensures_2_1, ensures_3_1]
+      rw [VirRules.push_at_size kinds _ _ rfl, VirRules.push_at_size starts _ _ invariant_3,
+        VirRules.push_at_size ends _ _ invariant_4]
       intro hk
       rcases hk with hk | hk
       · obtain ⟨h1, h2, _⟩ := ensures_5 hp hk
-        rw [hk, h2]; exact ⟨rfl, by push_cast; exact h1⟩
+        rw [hk, h2]; exact ⟨by push_cast; rfl, by push_cast; exact h1⟩
       · obtain ⟨h1, h2, _⟩ := ensures_6 hp hk
-        rw [hk, h2]; exact ⟨rfl, by push_cast; exact h1⟩
+        rw [hk, h2]; exact ⟨by push_cast; rfl, by push_cast; exact h1⟩
   · have hp : a.problem = "" := by simpa using if_cond
     intro k hk
     rw [Array.size_push] at hk
-    rcases Nat.lt_or_ge k tokens.size with h | h
-    · rw [VirRules.push_lt tokens a_1 k h]; exact invariant_19 k h
-    · have : k = tokens.size := by omega
+    rcases Nat.lt_or_ge k kinds.size with h | h
+    · rw [VirRules.push_lt kinds _ k h, VirRules.push_lt_size starts _ k _ invariant_3 h,
+        VirRules.push_lt_size ends _ k _ invariant_4 h]
+      exact invariant_22 k h
+    · have : k = kinds.size := by omega
       subst this
-      rw [VirRules.push_at, ensures_1_1, ensures_2_1, ensures_3_1]
+      rw [VirRules.push_at_size kinds _ _ rfl, VirRules.push_at_size starts _ _ invariant_3,
+        VirRules.push_at_size ends _ _ invariant_4]
       intro hk
       obtain ⟨h1, h2, h3, h4, _⟩ := ensures_7 hp hk
-      exact ⟨h1, h2, h3, h4⟩
+      refine ⟨h1, fun p hp => ?_, by exact_mod_cast h3, h4⟩
+      have : p = «at» + 1 := by omega
+      subst this
+      exact h2
   · have hp : a.problem = "" := by simpa using if_cond
     intro k hk
     rw [Array.size_push] at hk
-    rcases Nat.lt_or_ge k tokens.size with h | h
-    · rw [VirRules.push_lt tokens a_1 k h]; exact invariant_20 k h
-    · have : k = tokens.size := by omega
+    rcases Nat.lt_or_ge k kinds.size with h | h
+    · rw [VirRules.push_lt kinds _ k h, VirRules.push_lt_size starts _ k _ invariant_3 h,
+        VirRules.push_lt_size ends _ k _ invariant_4 h]
+      exact invariant_23 k h
+    · have : k = kinds.size := by omega
       subst this
-      rw [VirRules.push_at, ensures_1_1, ensures_2_1, ensures_3_1]
-      intro hk
-      exact (ensures_8 hp hk).1
+      rw [VirRules.push_at_size kinds _ _ rfl, VirRules.push_at_size starts _ _ invariant_3,
+        VirRules.push_at_size ends _ _ invariant_4]
+      intro hk p h1 h2
+      exact (ensures_8 hp hk).1 p (by exact_mod_cast h1) (by exact_mod_cast h2)
   · have hp : a.problem = "" := by simpa using if_cond
     intro k hk
     rw [Array.size_push] at hk
-    rcases Nat.lt_or_ge k tokens.size with h | h
-    · rw [VirRules.push_lt tokens a_1 k h]; exact invariant_21 k h
-    · have : k = tokens.size := by omega
+    rcases Nat.lt_or_ge k kinds.size with h | h
+    · rw [VirRules.push_lt kinds _ k h, VirRules.push_lt_size ends _ k _ invariant_4 h]
+      exact invariant_24 k h
+    · have : k = kinds.size := by omega
       subst this
-      rw [VirRules.push_at, ensures_1_1, ensures_3_1]
+      rw [VirRules.push_at_size kinds _ _ rfl, VirRules.push_at_size ends _ _ invariant_4]
       intro hk
-      exact (ensures_8 hp hk).2.1
+      rcases (ensures_8 hp hk).2.1 with he | he
+      · exact Or.inl (by exact_mod_cast he)
+      · exact Or.inr he
   · have hl : done = false ∧ «at» < text.length := by simpa using h_loop
     intro h
-    have := invariant_4 (by rw [h]; decide)
+    have := invariant_7 (by rw [h]; decide)
     simp [hl.1] at this
   · have hl : done = false ∧ «at» < text.length := by simpa using h_loop
-    intro h; have := invariant_4 h; simp [hl.1] at this
+    intro h; have := invariant_7 h; simp [hl.1] at this
 
 prove_correct readVirSegment by
   velvet_vcgen [readVirSegment] with (expose_names; try finish)
@@ -473,23 +500,28 @@ prove_correct readVirPathParts by
   · exact ⟨fun h => absurd h (Nat.pos_iff_ne_zero.mp hs), fun h => absurd (hre.mpr h) if_cond_1⟩
   · intro h; exact absurd h (Nat.pos_iff_ne_zero.mp hs)
 
-/-- What a token's first character is, by its kind. -/
-theorem VirRules.token_first (text : String) (r : VirFormScan) (k : Nat) (hk : k < r.tokens.size)
-    (h5 : ∀ k : Nat, k < r.tokens.size → 0 ≤ r.tokens[k]!.start ∧ r.tokens[k]!.start < r.tokens[k]!.end ∧ r.tokens[k]!.end ≤ r.next)
-    (h20 : ∀ k : Nat, k < r.tokens.size → r.tokens[k]!.kind = "(" ∨ r.tokens[k]!.kind = ")" ∨ r.tokens[k]!.kind = "atom" ∨ r.tokens[k]!.kind = "str")
-    (h21 : ∀ k : Nat, k < r.tokens.size → r.tokens[k]!.kind = "(" ∨ r.tokens[k]!.kind = ")" → r.tokens[k]!.end = r.tokens[k]!.start + 1 ∧ JSString.slice text r.tokens[k]!.start r.tokens[k]!.end = r.tokens[k]!.kind)
-    (h22 : ∀ k : Nat, k < r.tokens.size → r.tokens[k]!.kind = "str" → JSString.slice text r.tokens[k]!.start (r.tokens[k]!.start + 1) = "\"" ∧ r.tokens[k]!.end = Pure.stringStop text (r.tokens[k]!.start + 1) false + 1 ∧ r.tokens[k]!.end ≤ text.length ∧ JSString.slice text (r.tokens[k]!.end - 1) r.tokens[k]!.end = "\"")
-    (h23 : ∀ k : Nat, k < r.tokens.size → r.tokens[k]!.kind = "atom" → ∀ p : Nat, r.tokens[k]!.start ≤ p → p < r.tokens[k]!.end → ¬(Pure.endsAtom (JSString.slice text p (p + 1))) ∧ ¬(Pure.isControl (JSString.slice text p (p + 1)))) :
-    (r.tokens[k]!.kind = "(" ∧ JSString.slice text r.tokens[k]!.start (r.tokens[k]!.start + 1) = "(") ∨
-    (r.tokens[k]!.kind = ")" ∧ JSString.slice text r.tokens[k]!.start (r.tokens[k]!.start + 1) = ")") ∨
-    (r.tokens[k]!.kind = "str" ∧ JSString.slice text r.tokens[k]!.start (r.tokens[k]!.start + 1) = "\"") ∨
-    (r.tokens[k]!.kind = "atom" ∧ ¬ Pure.endsAtom (JSString.slice text r.tokens[k]!.start (r.tokens[k]!.start + 1)) = true) := by
-  have hb := (h5 k hk).2.1
-  rcases h20 k hk with h | h | h | h
-  · obtain ⟨he, hs⟩ := h21 k hk (Or.inl h); rw [he] at hs; push_cast at hs; exact Or.inl ⟨h, by rw [hs, h]⟩
-  · obtain ⟨he, hs⟩ := h21 k hk (Or.inr h); rw [he] at hs; push_cast at hs; exact Or.inr (Or.inl ⟨h, by rw [hs, h]⟩)
-  · exact Or.inr (Or.inr (Or.inr ⟨h, (h23 k hk h _ (Nat.le_refl _) hb).1⟩))
-  · exact Or.inr (Or.inr (Or.inl ⟨h, (h22 k hk h).1⟩))
+/-- What a token's first character is, by its kind, for a token that starts at `s`. -/
+theorem VirRules.token_first (text : String) (r : VirFormScan) (k s : Nat) (hk : k < r.kinds.size)
+    (hs : r.starts[k]! = (s : Int)) (hb : r.starts[k]! < r.ends[k]!)
+    (h24 : ∀ k : Nat, k < r.kinds.size → r.kinds[k]! = "(" ∨ r.kinds[k]! = ")" ∨ r.kinds[k]! = "atom" ∨ r.kinds[k]! = "str")
+    (h25 : ∀ k : Nat, k < r.kinds.size → r.kinds[k]! = "(" ∨ r.kinds[k]! = ")" → r.ends[k]! = r.starts[k]! + 1 ∧ JSString.slice text r.starts[k]! r.ends[k]! = r.kinds[k]!)
+    (h26 : ∀ k : Nat, k < r.kinds.size → r.kinds[k]! = "str" → JSString.slice text r.starts[k]! (r.starts[k]! + 1) = "\"" ∧ (∀ p : Nat, (p : Int) = r.starts[k]! + 1 → r.ends[k]! = Pure.stringStop text p false + 1) ∧ r.ends[k]! ≤ text.length ∧ JSString.slice text (r.ends[k]! - 1) r.ends[k]! = "\"")
+    (h27 : ∀ k : Nat, k < r.kinds.size → r.kinds[k]! = "atom" → ∀ p : Nat, r.starts[k]! ≤ p → (p : Int) < r.ends[k]! → ¬(Pure.endsAtom (JSString.slice text p (p + 1))) ∧ ¬(Pure.isControl (JSString.slice text p (p + 1)))) :
+    (r.kinds[k]! = "(" ∧ JSString.slice text s (s + 1) = "(") ∨
+    (r.kinds[k]! = ")" ∧ JSString.slice text s (s + 1) = ")") ∨
+    (r.kinds[k]! = "str" ∧ JSString.slice text s (s + 1) = "\"") ∨
+    (r.kinds[k]! = "atom" ∧ ¬ Pure.endsAtom (JSString.slice text s (s + 1)) = true) := by
+  rcases h24 k hk with h | h | h | h
+  · obtain ⟨he, hsl⟩ := h25 k hk (Or.inl h); rw [he, hs] at hsl; exact Or.inl ⟨h, by rw [hsl, h]⟩
+  · obtain ⟨he, hsl⟩ := h25 k hk (Or.inr h); rw [he, hs] at hsl; exact Or.inr (Or.inl ⟨h, by rw [hsl, h]⟩)
+  · exact Or.inr (Or.inr (Or.inr ⟨h, (h27 k hk h s (by rw [hs]) (by rw [← hs]; exact hb)).1⟩))
+  · have := (h26 k hk h).1; rw [hs] at this; exact Or.inr (Or.inr (Or.inl ⟨h, this⟩))
+
+/-- A token's start, a natural number below the text's length. -/
+theorem VirRules.token_start (r : VirFormScan) (n k : Nat) (h0 : (0 : Int) ≤ r.starts[k]!)
+    (hb : r.starts[k]! < r.ends[k]!) (he : r.ends[k]! ≤ r.next) (hn : r.next ≤ n) :
+    ∃ s : Nat, r.starts[k]! = (s : Int) ∧ s < n :=
+  ⟨r.starts[k]!.toNat, by omega, by omega⟩
 
 prove_correct spotStrayClose by
   velvet_vcgen [spotStrayClose]
@@ -497,41 +529,40 @@ prove_correct spotStrayClose by
   all_goals try exact termination_semantics
   all_goals try decide
   all_goals
+    try simp only [VirRules.natCast_int, Nat.cast_zero] at *
     have hl : (" )" : String).length = 2 := by decide
-    have hs : a.tokens.size = 0 := by
-      rcases Nat.eq_zero_or_pos a.tokens.size with h | h
+    have hs : a.kinds.size = 0 := by
+      rcases Nat.eq_zero_or_pos a.kinds.size with h | h
       · exact h
       · exfalso
-        have hf := VirRules.token_first " )" a 0 h ensures_5 ensures_21 ensures_22 ensures_23 ensures_24
-        have hlt := (ensures_5 0 h).2
-        have hne := (ensures_11 h).1
-        have hn := ensures_2
-        generalize a.tokens[0]!.start = s at hf hlt
-        have : s < 2 := by omega
+        obtain ⟨h0, hb, he⟩ := ensures_8 0 h
+        obtain ⟨s, hs0, hsn⟩ := VirRules.token_start a 2 0 h0 hb he (by omega)
+        have hf := VirRules.token_first " )" a 0 s h hs0 hb ensures_24 ensures_25 ensures_26 ensures_27
+        have hne := (ensures_14 h).1
         interval_cases s <;>
           rcases hf with ⟨hk, hc⟩ | ⟨hk, hc⟩ | ⟨hk, hc⟩ | ⟨hk, hc⟩ <;>
           (first | exact absurd hc (by decide) | exact hne hk)
     have hp : a.problem = "unbalanced" := by
-      rcases ensures_3 with h | h | h | h | h | h
-      · have := (ensures_4 h hs).2 1 (by omega) (by omega); exact absurd this (by decide)
+      rcases ensures_6 with h | h | h | h | h | h
+      · have := (ensures_7 h hs).2 1 (by omega) (by omega); exact absurd this (by decide)
       · exact h
-      · obtain ⟨h1, h2, -⟩ := ensures_17 h
+      · obtain ⟨h1, h2, -⟩ := ensures_20 h
         generalize a.at = x at h1 h2
         have : x < 2 := by omega
         interval_cases x <;> exact absurd h2 (by decide)
-      · obtain ⟨h1, h2, -⟩ := ensures_18 h
+      · obtain ⟨h1, h2, -⟩ := ensures_21 h
         generalize a.at = x at h1 h2
         have : x < 2 := by omega
         interval_cases x <;> exact absurd h2 (by decide)
-      · obtain ⟨h1, h2, h3, h4, h5, -⟩ := ensures_19 h
+      · obtain ⟨h1, h2, h3, h4, h5, -⟩ := ensures_22 h
         generalize a.at = x at h1 h2 h3 h4 h5
         have : x < 2 := by omega
         interval_cases x
         · exact absurd (by decide) h3
         · exact absurd (by decide) h5
-      · exact absurd (ensures_15 h).2.1 (by omega)
+      · exact absurd (ensures_18 h).2.1 (by omega)
   · exact hp
-  · obtain ⟨-, -, h1, h2, -⟩ := ensures_16 hp
+  · obtain ⟨-, -, h1, h2, -⟩ := ensures_19 hp
     generalize a.at = x at h1 h2 ⊢
     have : x < 2 := by omega
     interval_cases x
@@ -544,42 +575,41 @@ prove_correct spotOnlyBlanks by
   all_goals try exact termination_semantics
   all_goals try decide
   all_goals
+    try simp only [VirRules.natCast_int, Nat.cast_zero] at *
     have hl : (" \n" : String).length = 2 := by decide
-    have hs : a.tokens.size = 0 := by
-      rcases Nat.eq_zero_or_pos a.tokens.size with h | h
+    have hs : a.kinds.size = 0 := by
+      rcases Nat.eq_zero_or_pos a.kinds.size with h | h
       · exact h
       · exfalso
-        have hf := VirRules.token_first " \n" a 0 h ensures_5 ensures_21 ensures_22 ensures_23 ensures_24
-        have hlt := (ensures_5 0 h).2
-        have hn := ensures_2
-        generalize a.tokens[0]!.start = s at hf hlt
-        have : s < 2 := by omega
+        obtain ⟨h0, hb, he⟩ := ensures_8 0 h
+        obtain ⟨s, hs0, hsn⟩ := VirRules.token_start a 2 0 h0 hb he (by omega)
+        have hf := VirRules.token_first " \n" a 0 s h hs0 hb ensures_24 ensures_25 ensures_26 ensures_27
         interval_cases s <;>
           rcases hf with ⟨hk, hc⟩ | ⟨hk, hc⟩ | ⟨hk, hc⟩ | ⟨hk, hc⟩ <;>
-          (first | exact absurd hc (by decide))
+          exact absurd hc (by decide)
     have hp : a.problem = "" := by
-      rcases ensures_3 with h | h | h | h | h | h
+      rcases ensures_6 with h | h | h | h | h | h
       · exact h
-      · obtain ⟨-, -, h1, h2, -⟩ := ensures_16 h
+      · obtain ⟨-, -, h1, h2, -⟩ := ensures_19 h
         generalize a.at = x at h1 h2
         have : x < 2 := by omega
         interval_cases x <;> exact absurd h2 (by decide)
-      · obtain ⟨h1, h2, -⟩ := ensures_17 h
+      · obtain ⟨h1, h2, -⟩ := ensures_20 h
         generalize a.at = x at h1 h2
         have : x < 2 := by omega
         interval_cases x <;> exact absurd h2 (by decide)
-      · obtain ⟨h1, h2, -⟩ := ensures_18 h
+      · obtain ⟨h1, h2, -⟩ := ensures_21 h
         generalize a.at = x at h1 h2
         have : x < 2 := by omega
         interval_cases x <;> exact absurd h2 (by decide)
-      · obtain ⟨h1, h2, h3, -⟩ := ensures_19 h
+      · obtain ⟨h1, h2, h3, -⟩ := ensures_22 h
         generalize a.at = x at h1 h2 h3
         have : x < 2 := by omega
         interval_cases x <;> exact absurd (by decide) h3
-      · exact absurd (ensures_15 h).2.1 (by omega)
+      · exact absurd (ensures_18 h).2.1 (by omega)
   · exact hp
   · exact hs
-  · have := (ensures_4 hp hs).1; omega
+  · have := (ensures_7 hp hs).1; omega
 
 prove_correct spotStrayCloseProblem by
   velvet_vcgen [spotStrayCloseProblem]
@@ -587,40 +617,37 @@ prove_correct spotStrayCloseProblem by
   all_goals try exact termination_semantics
   all_goals try decide
   all_goals
+    try simp only [VirRules.natCast_int, Nat.cast_zero] at *
     have hl : (" )" : String).length = 2 := by decide
-    have hs : a.tokens.size = 0 := by
-      rcases Nat.eq_zero_or_pos a.tokens.size with h | h
+    have hs : a.kinds.size = 0 := by
+      rcases Nat.eq_zero_or_pos a.kinds.size with h | h
       · exact h
       · exfalso
-        have hf := VirRules.token_first " )" a 0 h ensures_5 ensures_21 ensures_22 ensures_23 ensures_24
-        have hlt := (ensures_5 0 h).2
-        have hne := (ensures_11 h).1
-        have hn := ensures_2
-        generalize a.tokens[0]!.start = s at hf hlt
-        have : s < 2 := by omega
+        obtain ⟨h0, hb, he⟩ := ensures_8 0 h
+        obtain ⟨s, hs0, hsn⟩ := VirRules.token_start a 2 0 h0 hb he (by omega)
+        have hf := VirRules.token_first " )" a 0 s h hs0 hb ensures_24 ensures_25 ensures_26 ensures_27
+        have hne := (ensures_14 h).1
         interval_cases s <;>
           rcases hf with ⟨hk, hc⟩ | ⟨hk, hc⟩ | ⟨hk, hc⟩ | ⟨hk, hc⟩ <;>
           (first | exact absurd hc (by decide) | exact hne hk)
-    have hp : a.problem = "unbalanced" := by
-      rcases ensures_3 with h | h | h | h | h | h
-      · have := (ensures_4 h hs).2 1 (by omega) (by omega); exact absurd this (by decide)
-      · exact h
-      · obtain ⟨h1, h2, -⟩ := ensures_17 h
-        generalize a.at = x at h1 h2
-        have : x < 2 := by omega
-        interval_cases x <;> exact absurd h2 (by decide)
-      · obtain ⟨h1, h2, -⟩ := ensures_18 h
-        generalize a.at = x at h1 h2
-        have : x < 2 := by omega
-        interval_cases x <;> exact absurd h2 (by decide)
-      · obtain ⟨h1, h2, h3, h4, h5, -⟩ := ensures_19 h
-        generalize a.at = x at h1 h2 h3 h4 h5
-        have : x < 2 := by omega
-        interval_cases x
-        · exact absurd (by decide) h3
-        · exact absurd (by decide) h5
-      · exact absurd (ensures_15 h).2.1 (by omega)
-  exact hp
+    rcases ensures_6 with h | h | h | h | h | h
+    · have := (ensures_7 h hs).2 1 (by omega) (by omega); exact absurd this (by decide)
+    · exact h
+    · obtain ⟨h1, h2, -⟩ := ensures_20 h
+      generalize a.at = x at h1 h2
+      have : x < 2 := by omega
+      interval_cases x <;> exact absurd h2 (by decide)
+    · obtain ⟨h1, h2, -⟩ := ensures_21 h
+      generalize a.at = x at h1 h2
+      have : x < 2 := by omega
+      interval_cases x <;> exact absurd h2 (by decide)
+    · obtain ⟨h1, h2, h3, h4, h5, -⟩ := ensures_22 h
+      generalize a.at = x at h1 h2 h3 h4 h5
+      have : x < 2 := by omega
+      interval_cases x
+      · exact absurd (by decide) h3
+      · exact absurd (by decide) h5
+    · exact absurd (ensures_18 h).2.1 (by omega)
 
 prove_correct spotVerticalTabProblem by
   velvet_vcgen [spotVerticalTabProblem]
@@ -628,34 +655,30 @@ prove_correct spotVerticalTabProblem by
   all_goals try exact termination_semantics
   all_goals try decide
   all_goals
+    try simp only [VirRules.natCast_int, Nat.cast_zero] at *
     have hl : ("\x0b" : String).length = 1 := by decide
-    have hs : a.tokens.size = 0 := by
-      rcases Nat.eq_zero_or_pos a.tokens.size with h | h
+    have hs : a.kinds.size = 0 := by
+      rcases Nat.eq_zero_or_pos a.kinds.size with h | h
       · exact h
       · exfalso
-        have hf := VirRules.token_first "\x0b" a 0 h ensures_5 ensures_21 ensures_22 ensures_23 ensures_24
-        have hlt := (ensures_5 0 h).2
-        have hn := ensures_2
-        have h0 : a.tokens[0]!.start = 0 := by omega
-        rw [h0] at hf
-        rcases hf with ⟨hk, hc⟩ | ⟨hk, hc⟩ | ⟨hk, hc⟩ | ⟨hk, hc⟩ <;>
-          (first | exact absurd hc (by decide))
-    have hp : a.problem = "atom-char" := by
-      rcases ensures_3 with h | h | h | h | h | h
-      · have := (ensures_4 h hs).2 0 (by omega) (by omega); exact absurd this (by decide)
-      · obtain ⟨-, -, h1, h2, -⟩ := ensures_16 h
-        have : a.at = 0 := by omega
-        rw [this] at h2; exact absurd h2 (by decide)
-      · obtain ⟨h1, h2, -⟩ := ensures_17 h
-        have : a.at = 0 := by omega
-        rw [this] at h2; exact absurd h2 (by decide)
-      · obtain ⟨h1, h2, -⟩ := ensures_18 h
-        have : a.at = 0 := by omega
-        rw [this] at h2; exact absurd h2 (by decide)
-      · exact h
-      · exact absurd (ensures_15 h).2.1 (by omega)
-    obtain ⟨h1, h2, -⟩ := ensures_19 hp
-  exact hp
+        obtain ⟨h0, hb, he⟩ := ensures_8 0 h
+        obtain ⟨s, hs0, hsn⟩ := VirRules.token_start a 1 0 h0 hb he (by omega)
+        have hf := VirRules.token_first "\x0b" a 0 s h hs0 hb ensures_24 ensures_25 ensures_26 ensures_27
+        interval_cases s
+        rcases hf with ⟨hk, hc⟩ | ⟨hk, hc⟩ | ⟨hk, hc⟩ | ⟨hk, hc⟩ <;> exact absurd hc (by decide)
+    rcases ensures_6 with h | h | h | h | h | h
+    · have := (ensures_7 h hs).2 0 (by omega) (by omega); exact absurd this (by decide)
+    · obtain ⟨-, -, h1, h2, -⟩ := ensures_19 h
+      have : a.at = 0 := by omega
+      rw [this] at h2; exact absurd h2 (by decide)
+    · obtain ⟨h1, h2, -⟩ := ensures_20 h
+      have : a.at = 0 := by omega
+      rw [this] at h2; exact absurd h2 (by decide)
+    · obtain ⟨h1, h2, -⟩ := ensures_21 h
+      have : a.at = 0 := by omega
+      rw [this] at h2; exact absurd h2 (by decide)
+    · exact h
+    · exact absurd (ensures_18 h).2.1 (by omega)
 
 prove_correct spotUnclosedString by
   velvet_vcgen [spotUnclosedString]
@@ -663,60 +686,55 @@ prove_correct spotUnclosedString by
   all_goals try exact termination_semantics
   all_goals try decide
   all_goals
+    try simp only [VirRules.natCast_int, Nat.cast_zero] at *
     have hl : ("\"ab" : String).length = 3 := by decide
     have hss : Pure.stringStop "\"ab" (0 + 1) false = 3 := by decide +kernel
-    have hs : a.tokens.size = 0 := by
-      rcases Nat.eq_zero_or_pos a.tokens.size with h | h
+    have hs : a.kinds.size = 0 := by
+      rcases Nat.eq_zero_or_pos a.kinds.size with h | h
       · exact h
       · exfalso
-        have hf := VirRules.token_first "\"ab" a 0 h ensures_5 ensures_21 ensures_22 ensures_23 ensures_24
-        have hlt := (ensures_5 0 h).2
-        have hn := ensures_2
-        have hb := ensures_6 h
-        rcases Nat.eq_zero_or_pos a.tokens[0]!.start with h0 | h0
-        · rcases hf with ⟨hk, hc⟩ | ⟨hk, hc⟩ | ⟨hk, hc⟩ | ⟨hk, hc⟩
-          · rw [h0] at hc; exact absurd hc (by decide)
-          · rw [h0] at hc; exact absurd hc (by decide)
-          · obtain ⟨-, he, hle, -⟩ := ensures_23 0 h hk
-            rw [h0, hss] at he
-            have he' : a.tokens[0]!.end = 4 := by exact_mod_cast he
+        obtain ⟨h0, hb, he⟩ := ensures_8 0 h
+        obtain ⟨s, hs0, hsn⟩ := VirRules.token_start a 3 0 h0 hb he (by omega)
+        have hf := VirRules.token_first "\"ab" a 0 s h hs0 hb ensures_24 ensures_25 ensures_26 ensures_27
+        have hbl := ensures_9 h
+        rcases Nat.eq_zero_or_pos s with hz | hz
+        · subst hz
+          rcases hf with ⟨hk, hc⟩ | ⟨hk, hc⟩ | ⟨hk, hc⟩ | ⟨hk, hc⟩
+          · exact absurd hc (by decide)
+          · exact absurd hc (by decide)
+          · obtain ⟨-, hst, hle, -⟩ := ensures_26 0 h hk
+            have h4 := hst (0 + 1) (by rw [hs0]; rfl)
+            rw [hss] at h4
             omega
-          · rw [h0] at hc; exact hc (by decide)
-        · exact absurd (hb 0 (by omega) h0) (by decide)
-    have hblank := ensures_8 hs
+          · exact absurd hc (by decide)
+        · exact absurd (hbl 0 (by omega) (by rw [hs0]; exact_mod_cast hz)) (by decide)
+    have hblank := ensures_11 hs
+    have hat0 : a.problem ≠ "" → a.problem ≠ "unclosed" → a.at = 0 := by
+      intro h1 h2
+      have hat := ensures_23 h1 h2
+      rcases Nat.eq_zero_or_pos a.at with h0 | h0
+      · exact h0
+      · exact absurd (hblank 0 (by omega) (by omega)) (by decide)
     have hp : a.problem = "string-end" := by
-      rcases ensures_3 with h | h | h | h | h | h
-      · have := (ensures_4 h hs).2 0 (by omega) (by omega); exact absurd this (by decide)
-      · obtain ⟨-, -, h1, h2, -⟩ := ensures_16 h
+      rcases ensures_6 with h | h | h | h | h | h
+      · have := (ensures_7 h hs).2 0 (by omega) (by omega); exact absurd this (by decide)
+      · obtain ⟨-, -, h1, h2, -⟩ := ensures_19 h
         generalize a.at = x at h1 h2
         have : x < 3 := by omega
         interval_cases x <;> exact absurd h2 (by decide)
-      · obtain ⟨h1, h2, h3, h4, -⟩ := ensures_17 h
-        have hat := ensures_20 (by rw [h]; decide) (by rw [h]; decide)
-        have h0 : a.at = 0 := by
-          rcases Nat.eq_zero_or_pos a.at with h0 | h0
-          · exact h0
-          · exact absurd (hblank 0 (by omega) (by omega)) (by decide)
+      · obtain ⟨h1, h2, h3, h4, -⟩ := ensures_20 h
+        have h0 := hat0 (by rw [h]; decide) (by rw [h]; decide)
         rw [h0, hss] at h3
         have h3' : a.bad = 3 := by exact_mod_cast h3
         omega
       · exact h
-      · obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := ensures_19 h
-        have hat := ensures_20 (by rw [h]; decide) (by rw [h]; decide)
-        have h0 : a.at = 0 := by
-          rcases Nat.eq_zero_or_pos a.at with h0 | h0
-          · exact h0
-          · exact absurd (hblank 0 (by omega) (by omega)) (by decide)
+      · obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := ensures_22 h
+        have h0 := hat0 (by rw [h]; decide) (by rw [h]; decide)
         rw [h0] at h6
         exact absurd (by decide) h6
-      · exact absurd (ensures_15 h).2.1 (by omega)
+      · exact absurd (ensures_18 h).2.1 (by omega)
   · exact hp
-  · have h0 : a.at = 0 := by
-      rcases Nat.eq_zero_or_pos a.at with h0 | h0
-      · exact h0
-      · have hat := ensures_20 (by rw [hp]; decide) (by rw [hp]; decide)
-        exact absurd (hblank 0 (by omega) (by omega)) (by decide)
-    exact h0
+  · exact hat0 (by rw [hp]; decide) (by rw [hp]; decide)
 
 prove_correct spotRawNewlineInString by
   velvet_vcgen [spotRawNewlineInString]
@@ -724,50 +742,54 @@ prove_correct spotRawNewlineInString by
   all_goals try exact termination_semantics
   all_goals try decide
   all_goals
+    try simp only [VirRules.natCast_int, Nat.cast_zero] at *
     have hl : ("\"a\nb\"" : String).length = 5 := by decide
     have hss : Pure.stringStop "\"a\nb\"" (0 + 1) false = 2 := by decide +kernel
-    have hs : a.tokens.size = 0 := by
-      rcases Nat.eq_zero_or_pos a.tokens.size with h | h
+    have hs : a.kinds.size = 0 := by
+      rcases Nat.eq_zero_or_pos a.kinds.size with h | h
       · exact h
       · exfalso
-        have hf := VirRules.token_first "\"a\nb\"" a 0 h ensures_5 ensures_21 ensures_22 ensures_23 ensures_24
-        have hb := ensures_6 h
-        rcases Nat.eq_zero_or_pos a.tokens[0]!.start with h0 | h0
-        · rcases hf with ⟨hk, hc⟩ | ⟨hk, hc⟩ | ⟨hk, hc⟩ | ⟨hk, hc⟩
-          · rw [h0] at hc; exact absurd hc (by decide)
-          · rw [h0] at hc; exact absurd hc (by decide)
-          · obtain ⟨-, he, -, hq⟩ := ensures_23 0 h hk
-            rw [h0, hss] at he
-            have he' : a.tokens[0]!.end = 3 := by exact_mod_cast he
-            rw [he'] at hq
+        obtain ⟨h0, hb, he⟩ := ensures_8 0 h
+        obtain ⟨s, hs0, hsn⟩ := VirRules.token_start a 5 0 h0 hb he (by omega)
+        have hf := VirRules.token_first "\"a\nb\"" a 0 s h hs0 hb ensures_24 ensures_25 ensures_26 ensures_27
+        have hbl := ensures_9 h
+        rcases Nat.eq_zero_or_pos s with hz | hz
+        · subst hz
+          rcases hf with ⟨hk, hc⟩ | ⟨hk, hc⟩ | ⟨hk, hc⟩ | ⟨hk, hc⟩
+          · exact absurd hc (by decide)
+          · exact absurd hc (by decide)
+          · obtain ⟨-, hst, -, hq⟩ := ensures_26 0 h hk
+            have h4 := hst (0 + 1) (by rw [hs0]; rfl)
+            rw [hss] at h4
+            rw [h4] at hq
             exact absurd hq (by decide)
-          · rw [h0] at hc; exact hc (by decide)
-        · exact absurd (hb 0 (by omega) h0) (by decide)
-    have hblank := ensures_8 hs
+          · exact absurd hc (by decide)
+        · exact absurd (hbl 0 (by omega) (by rw [hs0]; exact_mod_cast hz)) (by decide)
+    have hblank := ensures_11 hs
     have hat0 : a.problem ≠ "" → a.problem ≠ "unclosed" → a.at = 0 := by
       intro h1 h2
-      have hat := ensures_20 h1 h2
+      have hat := ensures_23 h1 h2
       rcases Nat.eq_zero_or_pos a.at with h0 | h0
       · exact h0
       · exact absurd (hblank 0 (by omega) (by omega)) (by decide)
     have hp : a.problem = "string-char" := by
-      rcases ensures_3 with h | h | h | h | h | h
-      · have := (ensures_4 h hs).2 0 (by omega) (by omega); exact absurd this (by decide)
+      rcases ensures_6 with h | h | h | h | h | h
+      · have := (ensures_7 h hs).2 0 (by omega) (by omega); exact absurd this (by decide)
       · have h0 := hat0 (by rw [h]; decide) (by rw [h]; decide)
-        have h2 := (ensures_16 h).2.2.2.1
+        have h2 := (ensures_19 h).2.2.2.1
         rw [h0] at h2; exact absurd h2 (by decide)
       · exact h
       · have h0 := hat0 (by rw [h]; decide) (by rw [h]; decide)
-        have h3 := (ensures_18 h).2.2
+        have h3 := (ensures_21 h).2.2
         rw [h0, hss] at h3; exact absurd h3 (by decide)
       · have h0 := hat0 (by rw [h]; decide) (by rw [h]; decide)
-        have h6 := (ensures_19 h).2.2.2.2.2.1
+        have h6 := (ensures_22 h).2.2.2.2.2.1
         rw [h0] at h6; exact absurd (by decide) h6
-      · exact absurd (ensures_15 h).2.1 (by omega)
+      · exact absurd (ensures_18 h).2.1 (by omega)
     have h0 := hat0 (by rw [hp]; decide) (by rw [hp]; decide)
   · exact hp
   · exact h0
-  · have h3 := (ensures_17 hp).2.2.1
+  · have h3 := (ensures_20 hp).2.2.1
     rw [h0, hss] at h3
     exact_mod_cast h3
 
@@ -777,33 +799,32 @@ prove_correct spotVerticalTab by
   all_goals try exact termination_semantics
   all_goals try decide
   all_goals
+    try simp only [VirRules.natCast_int, Nat.cast_zero] at *
     have hl : ("\x0b" : String).length = 1 := by decide
-    have hs : a.tokens.size = 0 := by
-      rcases Nat.eq_zero_or_pos a.tokens.size with h | h
+    have hs : a.kinds.size = 0 := by
+      rcases Nat.eq_zero_or_pos a.kinds.size with h | h
       · exact h
       · exfalso
-        have hf := VirRules.token_first "\x0b" a 0 h ensures_5 ensures_21 ensures_22 ensures_23 ensures_24
-        have hlt := (ensures_5 0 h).2
-        have hn := ensures_2
-        have h0 : a.tokens[0]!.start = 0 := by omega
-        rw [h0] at hf
-        rcases hf with ⟨hk, hc⟩ | ⟨hk, hc⟩ | ⟨hk, hc⟩ | ⟨hk, hc⟩ <;>
-          (first | exact absurd hc (by decide))
+        obtain ⟨h0, hb, he⟩ := ensures_8 0 h
+        obtain ⟨s, hs0, hsn⟩ := VirRules.token_start a 1 0 h0 hb he (by omega)
+        have hf := VirRules.token_first "\x0b" a 0 s h hs0 hb ensures_24 ensures_25 ensures_26 ensures_27
+        interval_cases s
+        rcases hf with ⟨hk, hc⟩ | ⟨hk, hc⟩ | ⟨hk, hc⟩ | ⟨hk, hc⟩ <;> exact absurd hc (by decide)
     have hp : a.problem = "atom-char" := by
-      rcases ensures_3 with h | h | h | h | h | h
-      · have := (ensures_4 h hs).2 0 (by omega) (by omega); exact absurd this (by decide)
-      · obtain ⟨-, -, h1, h2, -⟩ := ensures_16 h
+      rcases ensures_6 with h | h | h | h | h | h
+      · have := (ensures_7 h hs).2 0 (by omega) (by omega); exact absurd this (by decide)
+      · obtain ⟨-, -, h1, h2, -⟩ := ensures_19 h
         have : a.at = 0 := by omega
         rw [this] at h2; exact absurd h2 (by decide)
-      · obtain ⟨h1, h2, -⟩ := ensures_17 h
+      · obtain ⟨h1, h2, -⟩ := ensures_20 h
         have : a.at = 0 := by omega
         rw [this] at h2; exact absurd h2 (by decide)
-      · obtain ⟨h1, h2, -⟩ := ensures_18 h
+      · obtain ⟨h1, h2, -⟩ := ensures_21 h
         have : a.at = 0 := by omega
         rw [this] at h2; exact absurd h2 (by decide)
       · exact h
-      · exact absurd (ensures_15 h).2.1 (by omega)
-    obtain ⟨h1, h2, -⟩ := ensures_19 hp
+      · exact absurd (ensures_18 h).2.1 (by omega)
+    obtain ⟨h1, h2, -⟩ := ensures_22 hp
   · exact hp
   · omega
   · omega
@@ -814,53 +835,55 @@ prove_correct spotControlInAtom by
   all_goals try exact termination_semantics
   all_goals try decide
   all_goals
+    try simp only [VirRules.natCast_int, Nat.cast_zero] at *
     have hl : ("a\x01b" : String).length = 3 := by decide
-    have hs : a.tokens.size = 0 := by
-      rcases Nat.eq_zero_or_pos a.tokens.size with h | h
+    have hs : a.kinds.size = 0 := by
+      rcases Nat.eq_zero_or_pos a.kinds.size with h | h
       · exact h
       · exfalso
-        have hf := VirRules.token_first "a\x01b" a 0 h ensures_5 ensures_21 ensures_22 ensures_23 ensures_24
-        have hb := ensures_6 h
-        have hlt := (ensures_5 0 h).2
-        have hn := ensures_2
-        rcases Nat.eq_zero_or_pos a.tokens[0]!.start with h0 | h0
-        · rcases hf with ⟨hk, hc⟩ | ⟨hk, hc⟩ | ⟨hk, hc⟩ | ⟨hk, hc⟩
-          · rw [h0] at hc; exact absurd hc (by decide)
-          · rw [h0] at hc; exact absurd hc (by decide)
-          · rw [h0] at hc; exact absurd hc (by decide)
-          · have hin := ensures_24 0 h hk
-            have hend := ensures_25 0 h hk
-            rcases Nat.lt_or_ge 1 a.tokens[0]!.end with he | he
-            · exact (hin 1 (by omega) he).2 (by decide)
-            · have he1 : a.tokens[0]!.end = 1 := by omega
+        obtain ⟨h0, hb, he⟩ := ensures_8 0 h
+        obtain ⟨s, hs0, hsn⟩ := VirRules.token_start a 3 0 h0 hb he (by omega)
+        have hf := VirRules.token_first "a\x01b" a 0 s h hs0 hb ensures_24 ensures_25 ensures_26 ensures_27
+        have hbl := ensures_9 h
+        rcases Nat.eq_zero_or_pos s with hz | hz
+        · subst hz
+          rcases hf with ⟨hk, hc⟩ | ⟨hk, hc⟩ | ⟨hk, hc⟩ | ⟨hk, hc⟩
+          · exact absurd hc (by decide)
+          · exact absurd hc (by decide)
+          · exact absurd hc (by decide)
+          · have hin := ensures_27 0 h hk
+            have hend := ensures_28 0 h hk
+            rcases Int.lt_or_le 1 a.ends[0]! with hE | hE
+            · exact (hin 1 (by rw [hs0]; decide) (by exact_mod_cast hE)).2 (by decide)
+            · have he1 : a.ends[0]! = 1 := by omega
               rw [he1] at hend
               rcases hend with hend | hend
               · exact absurd hend (by decide)
               · exact absurd hend (by decide)
-        · exact absurd (hb 0 (by omega) h0) (by decide)
-    have hblank := ensures_8 hs
+        · exact absurd (hbl 0 (by omega) (by rw [hs0]; exact_mod_cast hz)) (by decide)
+    have hblank := ensures_11 hs
     have hat0 : a.problem ≠ "" → a.problem ≠ "unclosed" → a.at = 0 := by
       intro h1 h2
-      have hat := ensures_20 h1 h2
+      have hat := ensures_23 h1 h2
       rcases Nat.eq_zero_or_pos a.at with h0 | h0
       · exact h0
       · exact absurd (hblank 0 (by omega) (by omega)) (by decide)
     have hp : a.problem = "atom-char" := by
-      rcases ensures_3 with h | h | h | h | h | h
-      · have := (ensures_4 h hs).2 0 (by omega) (by omega); exact absurd this (by decide)
+      rcases ensures_6 with h | h | h | h | h | h
+      · have := (ensures_7 h hs).2 0 (by omega) (by omega); exact absurd this (by decide)
       · have h0 := hat0 (by rw [h]; decide) (by rw [h]; decide)
-        have h2 := (ensures_16 h).2.2.2.1
+        have h2 := (ensures_19 h).2.2.2.1
         rw [h0] at h2; exact absurd h2 (by decide)
       · have h0 := hat0 (by rw [h]; decide) (by rw [h]; decide)
-        have h2 := (ensures_17 h).2.1
+        have h2 := (ensures_20 h).2.1
         rw [h0] at h2; exact absurd h2 (by decide)
       · have h0 := hat0 (by rw [h]; decide) (by rw [h]; decide)
-        have h2 := (ensures_18 h).2.1
+        have h2 := (ensures_21 h).2.1
         rw [h0] at h2; exact absurd h2 (by decide)
       · exact h
-      · exact absurd (ensures_15 h).2.1 (by omega)
+      · exact absurd (ensures_18 h).2.1 (by omega)
     have h0 := hat0 (by rw [hp]; decide) (by rw [hp]; decide)
-    obtain ⟨h1, h2, -, -, -, -, h7, h8⟩ := ensures_19 hp
+    obtain ⟨h1, h2, -, -, -, -, h7, h8⟩ := ensures_22 hp
     rw [h0] at h7 h8
     have hb1 : a.bad = 1 := by
       generalize a.bad = y at h1 h2 h7 h8 ⊢
@@ -879,60 +902,60 @@ prove_correct spotUnclosedForm by
   all_goals try exact termination_semantics
   all_goals try decide
   all_goals
+    try simp only [VirRules.natCast_int, Nat.cast_zero] at *
     have hl : ("(" : String).length = 1 := by decide
     have hpo : a.problem ≠ "string-char" ∧ a.problem ≠ "string-end" ∧ a.problem ≠ "atom-char" := by
       refine ⟨fun h => ?_, fun h => ?_, fun h => ?_⟩
-      · obtain ⟨h1, h2, -⟩ := ensures_17 h
+      · obtain ⟨h1, h2, -⟩ := ensures_20 h
         have : a.at = 0 := by omega
         rw [this] at h2; exact absurd h2 (by decide)
-      · obtain ⟨h1, h2, -⟩ := ensures_18 h
+      · obtain ⟨h1, h2, -⟩ := ensures_21 h
         have : a.at = 0 := by omega
         rw [this] at h2; exact absurd h2 (by decide)
-      · obtain ⟨h1, h2, -, h4, -⟩ := ensures_19 h
+      · obtain ⟨h1, h2, -, h4, -⟩ := ensures_22 h
         have : a.at = 0 := by omega
         rw [this] at h4; exact absurd (by decide) h4
-    have h0 : 0 < a.tokens.size := by
-      rcases Nat.eq_zero_or_pos a.tokens.size with h | h
+    have h0 : 0 < a.kinds.size := by
+      rcases Nat.eq_zero_or_pos a.kinds.size with h | h
       · exfalso
-        rcases ensures_3 with hp | hp | hp | hp | hp | hp
-        · have := (ensures_4 hp h).2 0 (by omega) (by omega); exact absurd this (by decide)
-        · obtain ⟨-, -, h1, h2, -⟩ := ensures_16 hp
+        rcases ensures_6 with hp | hp | hp | hp | hp | hp
+        · have := (ensures_7 hp h).2 0 (by omega) (by omega); exact absurd this (by decide)
+        · obtain ⟨-, -, h1, h2, -⟩ := ensures_19 hp
           have : a.at = 0 := by omega
           rw [this] at h2; exact absurd h2 (by decide)
         · exact hpo.1 hp
         · exact hpo.2.1 hp
         · exact hpo.2.2 hp
-        · exact absurd (ensures_15 hp).2.1 (by omega)
+        · exact absurd (ensures_18 hp).2.1 (by omega)
       · exact h
-    have hf := VirRules.token_first "(" a 0 h0 ensures_5 ensures_21 ensures_22 ensures_23 ensures_24
-    have hlt := (ensures_5 0 h0).2
-    have hn := ensures_2
-    have hs0 : a.tokens[0]!.start = 0 := by omega
-    have hk : a.tokens[0]!.kind = "(" := by
-      rw [hs0] at hf
+    obtain ⟨hz, hb, he⟩ := ensures_8 0 h0
+    obtain ⟨s, hs0, hsn⟩ := VirRules.token_start a 1 0 hz hb he ensures_2
+    have hf := VirRules.token_first "(" a 0 s h0 hs0 hb ensures_24 ensures_25 ensures_26 ensures_27
+    interval_cases s
+    have hk : a.kinds[0]! = "(" := by
       rcases hf with ⟨hk, hc⟩ | ⟨hk, hc⟩ | ⟨hk, hc⟩ | ⟨hk, hc⟩
       · exact hk
       · exact absurd hc (by decide)
       · exact absurd hc (by decide)
       · exact absurd (by decide) hc
-    have hd : a.tokens[0]!.depth = 1 := (ensures_11 h0).2.1 hk
-    have he : a.tokens[0]!.end = 1 := by have := (ensures_22 0 h0 (Or.inl hk)).1; omega
-    have hsz : a.tokens.size = 1 := by
-      rcases Nat.lt_or_ge 1 a.tokens.size with h | h
-      · have h91 : a.tokens[0]!.end ≤ a.tokens[1]!.start := (ensures_9 0 h).1
-        have := (ensures_5 1 h).2
+    have hd : a.depths[0]! = 1 := (ensures_14 h0).2.1 hk
+    have hE : a.ends[0]! = 1 := by have := (ensures_25 0 h0 (Or.inl hk)).1; omega
+    have hsz : a.kinds.size = 1 := by
+      rcases Nat.lt_or_ge 1 a.kinds.size with h | h
+      · have h91 : a.ends[0]! ≤ a.starts[1]! := (ensures_12 0 h).1
+        have := ensures_8 1 h
         omega
       · omega
     have hp : a.problem = "unclosed" := by
-      rcases ensures_3 with h | h | h | h | h | h
-      · have := ensures_14 h h0; rw [hsz] at this; simp at this; omega
-      · exact absurd (ensures_16 h).1 (by omega)
+      rcases ensures_6 with h | h | h | h | h | h
+      · have := ensures_17 h h0; rw [hsz] at this; simp at this; omega
+      · exact absurd (ensures_19 h).1 (by omega)
       · exact absurd h hpo.1
       · exact absurd h hpo.2.1
       · exact absurd h hpo.2.2
       · exact h
   · exact hp
-  · have := (ensures_15 hp).1; omega
+  · have := (ensures_18 hp).1; omega
 
 prove_correct spotTopAtom by
   velvet_vcgen [spotTopAtom]
@@ -940,62 +963,62 @@ prove_correct spotTopAtom by
   all_goals try exact termination_semantics
   all_goals try decide
   all_goals
+    try simp only [VirRules.natCast_int, Nat.cast_zero] at *
     have hl : ("a" : String).length = 1 := by decide
     have hpo : a.problem ≠ "unbalanced" ∧ a.problem ≠ "string-char" ∧ a.problem ≠ "string-end" ∧ a.problem ≠ "atom-char" := by
       refine ⟨fun h => ?_, fun h => ?_, fun h => ?_, fun h => ?_⟩
-      · obtain ⟨-, -, h1, h2, -⟩ := ensures_16 h
+      · obtain ⟨-, -, h1, h2, -⟩ := ensures_19 h
         have : a.at = 0 := by omega
         rw [this] at h2; exact absurd h2 (by decide)
-      · obtain ⟨h1, h2, -⟩ := ensures_17 h
+      · obtain ⟨h1, h2, -⟩ := ensures_20 h
         have : a.at = 0 := by omega
         rw [this] at h2; exact absurd h2 (by decide)
-      · obtain ⟨h1, h2, -⟩ := ensures_18 h
+      · obtain ⟨h1, h2, -⟩ := ensures_21 h
         have : a.at = 0 := by omega
         rw [this] at h2; exact absurd h2 (by decide)
-      · obtain ⟨h1, h2, -, -, -, -, -, h8⟩ := ensures_19 h
+      · obtain ⟨h1, h2, -, -, -, -, -, h8⟩ := ensures_22 h
         have hb : a.bad = 0 := by omega
         rw [hb] at h8
         rcases h8 with ⟨-, h8⟩ | h8 <;> exact absurd h8 (by decide)
-    have h0 : 0 < a.tokens.size := by
-      rcases Nat.eq_zero_or_pos a.tokens.size with h | h
+    have h0 : 0 < a.kinds.size := by
+      rcases Nat.eq_zero_or_pos a.kinds.size with h | h
       · exfalso
-        rcases ensures_3 with hp | hp | hp | hp | hp | hp
-        · have := (ensures_4 hp h).2 0 (by omega) (by omega); exact absurd this (by decide)
+        rcases ensures_6 with hp | hp | hp | hp | hp | hp
+        · have := (ensures_7 hp h).2 0 (by omega) (by omega); exact absurd this (by decide)
         · exact hpo.1 hp
         · exact hpo.2.1 hp
         · exact hpo.2.2.1 hp
         · exact hpo.2.2.2 hp
-        · exact absurd (ensures_15 hp).2.1 (by omega)
+        · exact absurd (ensures_18 hp).2.1 (by omega)
       · exact h
-    have hf := VirRules.token_first "a" a 0 h0 ensures_5 ensures_21 ensures_22 ensures_23 ensures_24
-    have hlt := (ensures_5 0 h0).2
-    have hn := ensures_2
-    have hs0 : a.tokens[0]!.start = 0 := by omega
-    have hk : a.tokens[0]!.kind = "atom" := by
-      rw [hs0] at hf
+    obtain ⟨hz, hb, he⟩ := ensures_8 0 h0
+    obtain ⟨s, hs0, hsn⟩ := VirRules.token_start a 1 0 hz hb he ensures_2
+    have hf := VirRules.token_first "a" a 0 s h0 hs0 hb ensures_24 ensures_25 ensures_26 ensures_27
+    interval_cases s
+    have hk : a.kinds[0]! = "atom" := by
       rcases hf with ⟨hk, hc⟩ | ⟨hk, hc⟩ | ⟨hk, hc⟩ | ⟨hk, hc⟩
       · exact absurd hc (by decide)
       · exact absurd hc (by decide)
       · exact absurd hc (by decide)
       · exact hk
-    have hd : a.tokens[0]!.depth = 0 := (ensures_11 h0).2.2 (by rw [hk]; decide)
-    have he : a.tokens[0]!.end = 1 := by omega
-    have hsz : a.tokens.size = 1 := by
-      rcases Nat.lt_or_ge 1 a.tokens.size with h | h
-      · have h91 : a.tokens[0]!.end ≤ a.tokens[1]!.start := (ensures_9 0 h).1
-        have := (ensures_5 1 h).2
+    have hd : a.depths[0]! = 0 := (ensures_14 h0).2.2 (by rw [hk]; decide)
+    have hE : a.ends[0]! = 1 := by omega
+    have hsz : a.kinds.size = 1 := by
+      rcases Nat.lt_or_ge 1 a.kinds.size with h | h
+      · have h91 : a.ends[0]! ≤ a.starts[1]! := (ensures_12 0 h).1
+        have := ensures_8 1 h
         omega
       · omega
     have hp : a.problem = "" := by
-      rcases ensures_3 with h | h | h | h | h | h
+      rcases ensures_6 with h | h | h | h | h | h
       · exact h
       · exact absurd h hpo.1
       · exact absurd h hpo.2.1
       · exact absurd h hpo.2.2.1
       · exact absurd h hpo.2.2.2
-      · have := (ensures_15 h).2.2; rw [hsz] at this; simp at this; omega
+      · have := (ensures_18 h).2.2; rw [hsz] at this; simp at this; omega
   · exact hp
-  · have := ensures_10 hp h0; rw [hsz] at this; simp at this; omega
+  · have := ensures_13 hp h0; rw [hsz] at this; simp at this; omega
   · exact hsz
 
 prove_correct spotEscapedQuote by

@@ -6,10 +6,13 @@ import { parseVir, readVirPath, VirLogError, type VirNode } from "../src/backend
 import { endsAtom, isControl, isVirBlank, readVirForm, stringStop } from "../src/backends/verus/vir-rules.ts";
 
 // The proofs of vir-rules.ts read a text as Unicode characters, and Node reads it as UTF-16 code units. Each rule tests a
-// character only against ASCII characters and a fixed list of others in the BMP, so an astral character's two halves
-// read as that character does, and so does a lone surrogate. Lean has no character for a lone surrogate, so the first
-// test runs readVirForm's contract as Node reads it, restated in JavaScript, on texts with astral characters and lone
-// surrogates. The second runs vir.ts's reader against the regular expressions it replaced.
+// character only against ASCII characters and a fixed list of others in the BMP, so the two halves of an astral
+// character read in Node as the whole character reads in Lean, and a lone surrogate reads as such a character does. The
+// positions the rules give count code units in Node and characters in Lean, so they differ once an astral character
+// comes before them. Lean holds astral characters but has no lone surrogate, so the first test runs readVirForm's
+// contract as Node reads it, restated in JavaScript, on texts with astral characters and lone surrogates. The second runs
+// vir.ts's reader against the regular expressions it replaced, which is also what tests the values readVirEscapes
+// gives, which its contract doesn't state.
 
 /** A fixed-seed generator, so a failure names an input that comes back on every run. */
 function generator(seed: number) {
@@ -36,7 +39,8 @@ test("readVirForm keeps its contract in Node on astral characters and lone surro
     const t = text(pieces, 12);
     const start = next(t.length + 1);
     const scan = readVirForm(t, start);
-    const tokens = scan.tokens;
+    const tokens = scan.kinds.map((kind, k) => ({ kind, start: scan.starts[k]!, end: scan.ends[k]!, depth: scan.depths[k]! }));
+    assert.ok(scan.starts.length === tokens.length && scan.ends.length === tokens.length && scan.depths.length === tokens.length);
     const shown = JSON.stringify([t, start]);
     assert.ok(start <= scan.next && scan.next <= t.length, shown);
     let from = start;

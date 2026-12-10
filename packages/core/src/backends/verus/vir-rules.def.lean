@@ -191,14 +191,6 @@ method readVirEscapes (raw : String) returns (res : VirEscapes)
     texts := Array.push texts current
     return { ok := ok, texts := texts, codes := codes }
 
-method virToken (kind : String) (start : Nat) («end» : Nat) (depth : Nat) returns (res : VirToken)
-  ensures ensures_1: (res.kind = kind : Prop)
-  ensures ensures_2: (res.start = start : Prop)
-  ensures ensures_3: (res.«end» = «end» : Prop)
-  ensures ensures_4: (res.depth = depth : Prop)
-  do
-    return Pure.virToken kind start «end» depth
-
 method virStep (kind : String) («end» : Nat) (depth : Nat) (problem : String) (bad : Nat) returns (res : VirStep)
   ensures ensures_1: (res.kind = kind : Prop)
   ensures ensures_2: (res.«end» = «end» : Prop)
@@ -267,31 +259,37 @@ method readVirForm (text : String) (start : Nat) returns (res : VirFormScan)
   requires require_1: (start ≤ text.length : Prop)
   ensures ensures_1: (start ≤ res.next : Prop)
   ensures ensures_2: (res.next ≤ text.length : Prop)
-  ensures ensures_3: (res.problem = "" ∨ res.problem = "unbalanced" ∨ res.problem = "string-char" ∨ res.problem = "string-end" ∨ res.problem = "atom-char" ∨ res.problem = "unclosed" : Prop)
-  ensures ensures_4: (res.problem = "" → (res.tokens).size = 0 → res.next = text.length ∧ (∀ p : Nat, start ≤ p → p < text.length → Pure.isVirBlank (JSString.slice text p (p + 1))) : Prop)
-  ensures ensures_5: (∀ k : Nat, k < (res.tokens).size → start ≤ (res.tokens[k]!).start ∧ (res.tokens[k]!).start < (res.tokens[k]!).«end» ∧ (res.tokens[k]!).«end» ≤ res.next : Prop)
-  ensures ensures_6: ((res.tokens).size > 0 → ∀ p : Nat, start ≤ p → p < (res.tokens[0]!).start → Pure.isVirBlank (JSString.slice text p (p + 1)) : Prop)
-  ensures ensures_7: ((res.tokens).size > 0 → ∀ p : Nat, (res.tokens[(res.tokens).size - 1]!).«end» ≤ p → p < res.next → Pure.isVirBlank (JSString.slice text p (p + 1)) : Prop)
-  ensures ensures_8: ((res.tokens).size = 0 → ∀ p : Nat, start ≤ p → p < res.next → Pure.isVirBlank (JSString.slice text p (p + 1)) : Prop)
-  ensures ensures_9: (∀ k : Nat, k + 1 < (res.tokens).size → (res.tokens[k]!).«end» ≤ (res.tokens[k + 1]!).start ∧ (∀ p : Nat, (res.tokens[k]!).«end» ≤ p → p < (res.tokens[k + 1]!).start → Pure.isVirBlank (JSString.slice text p (p + 1))) : Prop)
-  ensures ensures_10: (res.problem = "" → (res.tokens).size > 0 → res.next = (res.tokens[(res.tokens).size - 1]!).«end» : Prop)
-  ensures ensures_11: ((res.tokens).size > 0 → (res.tokens[0]!).kind ≠ ")" ∧ ((res.tokens[0]!).kind = "(" → (res.tokens[0]!).depth = 1) ∧ ((res.tokens[0]!).kind ≠ "(" → (res.tokens[0]!).depth = 0) : Prop)
-  ensures ensures_12: (∀ k : Nat, k + 1 < (res.tokens).size → ((res.tokens[k + 1]!).kind = "(" → (res.tokens[k + 1]!).depth = (res.tokens[k]!).depth + 1) ∧ ((res.tokens[k + 1]!).kind = ")" → (res.tokens[k + 1]!).depth + 1 = (res.tokens[k]!).depth) ∧ ((res.tokens[k + 1]!).kind = "atom" ∨ (res.tokens[k + 1]!).kind = "str" → (res.tokens[k + 1]!).depth = (res.tokens[k]!).depth) : Prop)
-  ensures ensures_13: (∀ k : Nat, k + 1 < (res.tokens).size → (res.tokens[k]!).depth > 0 : Prop)
-  ensures ensures_14: (res.problem = "" → (res.tokens).size > 0 → (res.tokens[(res.tokens).size - 1]!).depth = 0 : Prop)
-  ensures ensures_15: (res.problem = "unclosed" → res.next = text.length ∧ (res.tokens).size > 0 ∧ (res.tokens[(res.tokens).size - 1]!).depth > 0 : Prop)
-  ensures ensures_16: (res.problem = "unbalanced" → (res.tokens).size = 0 ∧ start ≤ res.«at» ∧ res.«at» < text.length ∧ JSString.slice text res.«at» (res.«at» + 1) = ")" ∧ (∀ p : Nat, start ≤ p → p < res.«at» → Pure.isVirBlank (JSString.slice text p (p + 1))) : Prop)
-  ensures ensures_17: (res.problem = "string-char" → res.«at» < text.length ∧ JSString.slice text res.«at» (res.«at» + 1) = "\"" ∧ res.bad = Pure.stringStop text (res.«at» + 1) false ∧ res.bad < text.length ∧ ¬(Pure.isPrintable (JSString.slice text res.bad (res.bad + 1))) : Prop)
-  ensures ensures_18: (res.problem = "string-end" → res.«at» < text.length ∧ JSString.slice text res.«at» (res.«at» + 1) = "\"" ∧ Pure.stringStop text (res.«at» + 1) false = text.length : Prop)
-  ensures ensures_19: (res.problem = "atom-char" → res.«at» ≤ res.bad ∧ res.bad < text.length ∧ ¬(Pure.isVirBlank (JSString.slice text res.«at» (res.«at» + 1))) ∧ JSString.slice text res.«at» (res.«at» + 1) ≠ "(" ∧ JSString.slice text res.«at» (res.«at» + 1) ≠ ")" ∧ JSString.slice text res.«at» (res.«at» + 1) ≠ "\"" ∧ (∀ p : Nat, res.«at» ≤ p → p < res.bad → ¬(Pure.endsAtom (JSString.slice text p (p + 1))) ∧ ¬(Pure.isControl (JSString.slice text p (p + 1)))) ∧ (res.bad = res.«at» ∧ Pure.endsAtom (JSString.slice text res.bad (res.bad + 1)) ∨ Pure.isControl (JSString.slice text res.bad (res.bad + 1))) : Prop)
-  ensures ensures_20: (res.problem ≠ "" → res.problem ≠ "unclosed" → res.next = res.«at» : Prop)
-  ensures ensures_21: (∀ k : Nat, k < (res.tokens).size → (res.tokens[k]!).kind = "(" ∨ (res.tokens[k]!).kind = ")" ∨ (res.tokens[k]!).kind = "atom" ∨ (res.tokens[k]!).kind = "str" : Prop)
-  ensures ensures_22: (∀ k : Nat, k < (res.tokens).size → (res.tokens[k]!).kind = "(" ∨ (res.tokens[k]!).kind = ")" → (res.tokens[k]!).«end» = (res.tokens[k]!).start + 1 ∧ JSString.slice text (res.tokens[k]!).start (res.tokens[k]!).«end» = (res.tokens[k]!).kind : Prop)
-  ensures ensures_23: (∀ k : Nat, k < (res.tokens).size → (res.tokens[k]!).kind = "str" → JSString.slice text (res.tokens[k]!).start ((res.tokens[k]!).start + 1) = "\"" ∧ (res.tokens[k]!).«end» = Pure.stringStop text ((res.tokens[k]!).start + 1) false + 1 ∧ (res.tokens[k]!).«end» ≤ text.length ∧ JSString.slice text ((res.tokens[k]!).«end» - 1) (res.tokens[k]!).«end» = "\"" : Prop)
-  ensures ensures_24: (∀ k : Nat, k < (res.tokens).size → (res.tokens[k]!).kind = "atom" → ∀ p : Nat, (res.tokens[k]!).start ≤ p → p < (res.tokens[k]!).«end» → ¬(Pure.endsAtom (JSString.slice text p (p + 1))) ∧ ¬(Pure.isControl (JSString.slice text p (p + 1))) : Prop)
-  ensures ensures_25: (∀ k : Nat, k < (res.tokens).size → (res.tokens[k]!).kind = "atom" → (res.tokens[k]!).«end» = text.length ∨ Pure.endsAtom (JSString.slice text (res.tokens[k]!).«end» ((res.tokens[k]!).«end» + 1)) : Prop)
+  ensures ensures_3: ((res.starts).size = (res.kinds).size : Prop)
+  ensures ensures_4: ((res.ends).size = (res.kinds).size : Prop)
+  ensures ensures_5: ((res.depths).size = (res.kinds).size : Prop)
+  ensures ensures_6: (res.problem = "" ∨ res.problem = "unbalanced" ∨ res.problem = "string-char" ∨ res.problem = "string-end" ∨ res.problem = "atom-char" ∨ res.problem = "unclosed" : Prop)
+  ensures ensures_7: (res.problem = "" → (res.kinds).size = 0 → res.next = text.length ∧ (∀ p : Nat, start ≤ p → p < text.length → Pure.isVirBlank (JSString.slice text p (p + 1))) : Prop)
+  ensures ensures_8: (∀ k : Nat, k < (res.kinds).size → start ≤ res.starts[k]! ∧ res.starts[k]! < res.ends[k]! ∧ res.ends[k]! ≤ res.next : Prop)
+  ensures ensures_9: ((res.kinds).size > 0 → ∀ p : Nat, start ≤ p → p < res.starts[0]! → Pure.isVirBlank (JSString.slice text p (p + 1)) : Prop)
+  ensures ensures_10: ((res.kinds).size > 0 → ∀ p : Nat, res.ends[(res.kinds).size - 1]! ≤ p → p < res.next → Pure.isVirBlank (JSString.slice text p (p + 1)) : Prop)
+  ensures ensures_11: ((res.kinds).size = 0 → ∀ p : Nat, start ≤ p → p < res.next → Pure.isVirBlank (JSString.slice text p (p + 1)) : Prop)
+  ensures ensures_12: (∀ k : Nat, k + 1 < (res.kinds).size → res.ends[k]! ≤ res.starts[k + 1]! ∧ (∀ p : Nat, res.ends[k]! ≤ p → p < res.starts[k + 1]! → Pure.isVirBlank (JSString.slice text p (p + 1))) : Prop)
+  ensures ensures_13: (res.problem = "" → (res.kinds).size > 0 → res.next = res.ends[(res.kinds).size - 1]! : Prop)
+  ensures ensures_14: ((res.kinds).size > 0 → res.kinds[0]! ≠ ")" ∧ (res.kinds[0]! = "(" → res.depths[0]! = 1) ∧ (res.kinds[0]! ≠ "(" → res.depths[0]! = 0) : Prop)
+  ensures ensures_15: (∀ k : Nat, k + 1 < (res.kinds).size → (res.kinds[k + 1]! = "(" → res.depths[k + 1]! = res.depths[k]! + 1) ∧ (res.kinds[k + 1]! = ")" → res.depths[k + 1]! + 1 = res.depths[k]!) ∧ (res.kinds[k + 1]! = "atom" ∨ res.kinds[k + 1]! = "str" → res.depths[k + 1]! = res.depths[k]!) : Prop)
+  ensures ensures_16: (∀ k : Nat, k + 1 < (res.kinds).size → res.depths[k]! > 0 : Prop)
+  ensures ensures_17: (res.problem = "" → (res.kinds).size > 0 → res.depths[(res.kinds).size - 1]! = 0 : Prop)
+  ensures ensures_18: (res.problem = "unclosed" → res.next = text.length ∧ (res.kinds).size > 0 ∧ res.depths[(res.kinds).size - 1]! > 0 : Prop)
+  ensures ensures_19: (res.problem = "unbalanced" → (res.kinds).size = 0 ∧ start ≤ res.«at» ∧ res.«at» < text.length ∧ JSString.slice text res.«at» (res.«at» + 1) = ")" ∧ (∀ p : Nat, start ≤ p → p < res.«at» → Pure.isVirBlank (JSString.slice text p (p + 1))) : Prop)
+  ensures ensures_20: (res.problem = "string-char" → res.«at» < text.length ∧ JSString.slice text res.«at» (res.«at» + 1) = "\"" ∧ res.bad = Pure.stringStop text (res.«at» + 1) false ∧ res.bad < text.length ∧ ¬(Pure.isPrintable (JSString.slice text res.bad (res.bad + 1))) : Prop)
+  ensures ensures_21: (res.problem = "string-end" → res.«at» < text.length ∧ JSString.slice text res.«at» (res.«at» + 1) = "\"" ∧ Pure.stringStop text (res.«at» + 1) false = text.length : Prop)
+  ensures ensures_22: (res.problem = "atom-char" → res.«at» ≤ res.bad ∧ res.bad < text.length ∧ ¬(Pure.isVirBlank (JSString.slice text res.«at» (res.«at» + 1))) ∧ JSString.slice text res.«at» (res.«at» + 1) ≠ "(" ∧ JSString.slice text res.«at» (res.«at» + 1) ≠ ")" ∧ JSString.slice text res.«at» (res.«at» + 1) ≠ "\"" ∧ (∀ p : Nat, res.«at» ≤ p → p < res.bad → ¬(Pure.endsAtom (JSString.slice text p (p + 1))) ∧ ¬(Pure.isControl (JSString.slice text p (p + 1)))) ∧ (res.bad = res.«at» ∧ Pure.endsAtom (JSString.slice text res.bad (res.bad + 1)) ∨ Pure.isControl (JSString.slice text res.bad (res.bad + 1))) : Prop)
+  ensures ensures_23: (res.problem ≠ "" → res.problem ≠ "unclosed" → res.next = res.«at» : Prop)
+  ensures ensures_24: (∀ k : Nat, k < (res.kinds).size → res.kinds[k]! = "(" ∨ res.kinds[k]! = ")" ∨ res.kinds[k]! = "atom" ∨ res.kinds[k]! = "str" : Prop)
+  ensures ensures_25: (∀ k : Nat, k < (res.kinds).size → res.kinds[k]! = "(" ∨ res.kinds[k]! = ")" → res.ends[k]! = res.starts[k]! + 1 ∧ JSString.slice text res.starts[k]! res.ends[k]! = res.kinds[k]! : Prop)
+  ensures ensures_26: (∀ k : Nat, k < (res.kinds).size → res.kinds[k]! = "str" → JSString.slice text res.starts[k]! (res.starts[k]! + 1) = "\"" ∧ (∀ p : Nat, p = res.starts[k]! + 1 → res.ends[k]! = Pure.stringStop text p false + 1) ∧ res.ends[k]! ≤ text.length ∧ JSString.slice text (res.ends[k]! - 1) res.ends[k]! = "\"" : Prop)
+  ensures ensures_27: (∀ k : Nat, k < (res.kinds).size → res.kinds[k]! = "atom" → ∀ p : Nat, res.starts[k]! ≤ p → p < res.ends[k]! → ¬(Pure.endsAtom (JSString.slice text p (p + 1))) ∧ ¬(Pure.isControl (JSString.slice text p (p + 1))) : Prop)
+  ensures ensures_28: (∀ k : Nat, k < (res.kinds).size → res.kinds[k]! = "atom" → res.ends[k]! = text.length ∨ Pure.endsAtom (JSString.slice text res.ends[k]! (res.ends[k]! + 1)) : Prop)
   do
-    let mut tokens : Array VirToken := #[]
+    let mut kinds : Array String := #[]
+    let mut starts : Array Int := #[]
+    let mut ends : Array Int := #[]
+    let mut depths : Array Int := #[]
     let mut depth : Nat := 0
     let mut «at» : Nat := start
     let mut problem : String := ""
@@ -301,30 +299,33 @@ method readVirForm (text : String) (start : Nat) returns (res : VirFormScan)
     while !(done) && «at» < text.length
       invariant invariant_1: (start ≤ «at» : Prop)
       invariant invariant_2: («at» ≤ text.length : Prop)
-      invariant invariant_3: (problem = "" ∨ problem = "unbalanced" ∨ problem = "string-char" ∨ problem = "string-end" ∨ problem = "atom-char" : Prop)
-      invariant invariant_4: (problem ≠ "" → done : Prop)
-      invariant invariant_5: (done → problem = "" → tokens.size > 0 ∧ (tokens[tokens.size - 1]!).depth = 0 ∧ «at» = (tokens[tokens.size - 1]!).«end» : Prop)
-      invariant invariant_6: (tokens.size = 0 → depth = 0 : Prop)
-      invariant invariant_7: (tokens.size > 0 → depth = (tokens[tokens.size - 1]!).depth : Prop)
-      invariant invariant_8: (¬(done) → tokens.size > 0 → depth > 0 : Prop)
-      invariant invariant_9: (tokens.size = 0 → ∀ p : Nat, start ≤ p → p < «at» → Pure.isVirBlank (JSString.slice text p (p + 1)) : Prop)
-      invariant invariant_10: (tokens.size > 0 → (tokens[tokens.size - 1]!).«end» ≤ «at» ∧ (∀ p : Nat, (tokens[tokens.size - 1]!).«end» ≤ p → p < «at» → Pure.isVirBlank (JSString.slice text p (p + 1))) : Prop)
-      invariant invariant_11: (∀ k : Nat, k < tokens.size → start ≤ (tokens[k]!).start ∧ (tokens[k]!).start < (tokens[k]!).«end» ∧ (tokens[k]!).«end» ≤ «at» : Prop)
-      invariant invariant_12: (tokens.size > 0 → ∀ p : Nat, start ≤ p → p < (tokens[0]!).start → Pure.isVirBlank (JSString.slice text p (p + 1)) : Prop)
-      invariant invariant_13: (∀ k : Nat, k + 1 < tokens.size → (tokens[k]!).«end» ≤ (tokens[k + 1]!).start ∧ (∀ p : Nat, (tokens[k]!).«end» ≤ p → p < (tokens[k + 1]!).start → Pure.isVirBlank (JSString.slice text p (p + 1))) : Prop)
-      invariant invariant_14: (tokens.size > 0 → (tokens[0]!).kind ≠ ")" ∧ ((tokens[0]!).kind = "(" → (tokens[0]!).depth = 1) ∧ ((tokens[0]!).kind ≠ "(" → (tokens[0]!).depth = 0) : Prop)
-      invariant invariant_15: (∀ k : Nat, k + 1 < tokens.size → ((tokens[k + 1]!).kind = "(" → (tokens[k + 1]!).depth = (tokens[k]!).depth + 1) ∧ ((tokens[k + 1]!).kind = ")" → (tokens[k + 1]!).depth + 1 = (tokens[k]!).depth) ∧ ((tokens[k + 1]!).kind = "atom" ∨ (tokens[k + 1]!).kind = "str" → (tokens[k + 1]!).depth = (tokens[k]!).depth) : Prop)
-      invariant invariant_16: (∀ k : Nat, k + 1 < tokens.size → (tokens[k]!).depth > 0 : Prop)
-      invariant invariant_17: (∀ k : Nat, k < tokens.size → (tokens[k]!).kind = "(" ∨ (tokens[k]!).kind = ")" ∨ (tokens[k]!).kind = "atom" ∨ (tokens[k]!).kind = "str" : Prop)
-      invariant invariant_18: (∀ k : Nat, k < tokens.size → (tokens[k]!).kind = "(" ∨ (tokens[k]!).kind = ")" → (tokens[k]!).«end» = (tokens[k]!).start + 1 ∧ JSString.slice text (tokens[k]!).start (tokens[k]!).«end» = (tokens[k]!).kind : Prop)
-      invariant invariant_19: (∀ k : Nat, k < tokens.size → (tokens[k]!).kind = "str" → JSString.slice text (tokens[k]!).start ((tokens[k]!).start + 1) = "\"" ∧ (tokens[k]!).«end» = Pure.stringStop text ((tokens[k]!).start + 1) false + 1 ∧ (tokens[k]!).«end» ≤ text.length ∧ JSString.slice text ((tokens[k]!).«end» - 1) (tokens[k]!).«end» = "\"" : Prop)
-      invariant invariant_20: (∀ k : Nat, k < tokens.size → (tokens[k]!).kind = "atom" → ∀ p : Nat, (tokens[k]!).start ≤ p → p < (tokens[k]!).«end» → ¬(Pure.endsAtom (JSString.slice text p (p + 1))) ∧ ¬(Pure.isControl (JSString.slice text p (p + 1))) : Prop)
-      invariant invariant_21: (∀ k : Nat, k < tokens.size → (tokens[k]!).kind = "atom" → (tokens[k]!).«end» = text.length ∨ Pure.endsAtom (JSString.slice text (tokens[k]!).«end» ((tokens[k]!).«end» + 1)) : Prop)
-      invariant invariant_22: (problem = "unbalanced" → tokens.size = 0 ∧ start ≤ «where» ∧ «where» < text.length ∧ JSString.slice text «where» («where» + 1) = ")" ∧ (∀ p : Nat, start ≤ p → p < «where» → Pure.isVirBlank (JSString.slice text p (p + 1))) : Prop)
-      invariant invariant_23: (problem = "string-char" → «where» < text.length ∧ JSString.slice text «where» («where» + 1) = "\"" ∧ bad = Pure.stringStop text («where» + 1) false ∧ bad < text.length ∧ ¬(Pure.isPrintable (JSString.slice text bad (bad + 1))) : Prop)
-      invariant invariant_24: (problem = "string-end" → «where» < text.length ∧ JSString.slice text «where» («where» + 1) = "\"" ∧ Pure.stringStop text («where» + 1) false = text.length : Prop)
-      invariant invariant_25: (problem = "atom-char" → «where» ≤ bad ∧ bad < text.length ∧ ¬(Pure.isVirBlank (JSString.slice text «where» («where» + 1))) ∧ JSString.slice text «where» («where» + 1) ≠ "(" ∧ JSString.slice text «where» («where» + 1) ≠ ")" ∧ JSString.slice text «where» («where» + 1) ≠ "\"" ∧ (∀ p : Nat, «where» ≤ p → p < bad → ¬(Pure.endsAtom (JSString.slice text p (p + 1))) ∧ ¬(Pure.isControl (JSString.slice text p (p + 1)))) ∧ (bad = «where» ∧ Pure.endsAtom (JSString.slice text bad (bad + 1)) ∨ Pure.isControl (JSString.slice text bad (bad + 1))) : Prop)
-      invariant invariant_26: (problem ≠ "" → «at» = «where» : Prop)
+      invariant invariant_3: (starts.size = kinds.size : Prop)
+      invariant invariant_4: (ends.size = kinds.size : Prop)
+      invariant invariant_5: (depths.size = kinds.size : Prop)
+      invariant invariant_6: (problem = "" ∨ problem = "unbalanced" ∨ problem = "string-char" ∨ problem = "string-end" ∨ problem = "atom-char" : Prop)
+      invariant invariant_7: (problem ≠ "" → done : Prop)
+      invariant invariant_8: (done → problem = "" → kinds.size > 0 ∧ depths[kinds.size - 1]! = 0 ∧ «at» = ends[kinds.size - 1]! : Prop)
+      invariant invariant_9: (kinds.size = 0 → depth = 0 : Prop)
+      invariant invariant_10: (kinds.size > 0 → depth = depths[kinds.size - 1]! : Prop)
+      invariant invariant_11: (¬(done) → kinds.size > 0 → depth > 0 : Prop)
+      invariant invariant_12: (kinds.size = 0 → ∀ p : Nat, start ≤ p → p < «at» → Pure.isVirBlank (JSString.slice text p (p + 1)) : Prop)
+      invariant invariant_13: (kinds.size > 0 → ends[kinds.size - 1]! ≤ «at» ∧ (∀ p : Nat, ends[kinds.size - 1]! ≤ p → p < «at» → Pure.isVirBlank (JSString.slice text p (p + 1))) : Prop)
+      invariant invariant_14: (∀ k : Nat, k < kinds.size → start ≤ starts[k]! ∧ starts[k]! < ends[k]! ∧ ends[k]! ≤ «at» : Prop)
+      invariant invariant_15: (kinds.size > 0 → ∀ p : Nat, start ≤ p → p < starts[0]! → Pure.isVirBlank (JSString.slice text p (p + 1)) : Prop)
+      invariant invariant_16: (∀ k : Nat, k + 1 < kinds.size → ends[k]! ≤ starts[k + 1]! ∧ (∀ p : Nat, ends[k]! ≤ p → p < starts[k + 1]! → Pure.isVirBlank (JSString.slice text p (p + 1))) : Prop)
+      invariant invariant_17: (kinds.size > 0 → kinds[0]! ≠ ")" ∧ (kinds[0]! = "(" → depths[0]! = 1) ∧ (kinds[0]! ≠ "(" → depths[0]! = 0) : Prop)
+      invariant invariant_18: (∀ k : Nat, k + 1 < kinds.size → (kinds[k + 1]! = "(" → depths[k + 1]! = depths[k]! + 1) ∧ (kinds[k + 1]! = ")" → depths[k + 1]! + 1 = depths[k]!) ∧ (kinds[k + 1]! = "atom" ∨ kinds[k + 1]! = "str" → depths[k + 1]! = depths[k]!) : Prop)
+      invariant invariant_19: (∀ k : Nat, k + 1 < kinds.size → depths[k]! > 0 : Prop)
+      invariant invariant_20: (∀ k : Nat, k < kinds.size → kinds[k]! = "(" ∨ kinds[k]! = ")" ∨ kinds[k]! = "atom" ∨ kinds[k]! = "str" : Prop)
+      invariant invariant_21: (∀ k : Nat, k < kinds.size → kinds[k]! = "(" ∨ kinds[k]! = ")" → ends[k]! = starts[k]! + 1 ∧ JSString.slice text starts[k]! ends[k]! = kinds[k]! : Prop)
+      invariant invariant_22: (∀ k : Nat, k < kinds.size → kinds[k]! = "str" → JSString.slice text starts[k]! (starts[k]! + 1) = "\"" ∧ (∀ p : Nat, p = starts[k]! + 1 → ends[k]! = Pure.stringStop text p false + 1) ∧ ends[k]! ≤ text.length ∧ JSString.slice text (ends[k]! - 1) ends[k]! = "\"" : Prop)
+      invariant invariant_23: (∀ k : Nat, k < kinds.size → kinds[k]! = "atom" → ∀ p : Nat, starts[k]! ≤ p → p < ends[k]! → ¬(Pure.endsAtom (JSString.slice text p (p + 1))) ∧ ¬(Pure.isControl (JSString.slice text p (p + 1))) : Prop)
+      invariant invariant_24: (∀ k : Nat, k < kinds.size → kinds[k]! = "atom" → ends[k]! = text.length ∨ Pure.endsAtom (JSString.slice text ends[k]! (ends[k]! + 1)) : Prop)
+      invariant invariant_25: (problem = "unbalanced" → kinds.size = 0 ∧ start ≤ «where» ∧ «where» < text.length ∧ JSString.slice text «where» («where» + 1) = ")" ∧ (∀ p : Nat, start ≤ p → p < «where» → Pure.isVirBlank (JSString.slice text p (p + 1))) : Prop)
+      invariant invariant_26: (problem = "string-char" → «where» < text.length ∧ JSString.slice text «where» («where» + 1) = "\"" ∧ bad = Pure.stringStop text («where» + 1) false ∧ bad < text.length ∧ ¬(Pure.isPrintable (JSString.slice text bad (bad + 1))) : Prop)
+      invariant invariant_27: (problem = "string-end" → «where» < text.length ∧ JSString.slice text «where» («where» + 1) = "\"" ∧ Pure.stringStop text («where» + 1) false = text.length : Prop)
+      invariant invariant_28: (problem = "atom-char" → «where» ≤ bad ∧ bad < text.length ∧ ¬(Pure.isVirBlank (JSString.slice text «where» («where» + 1))) ∧ JSString.slice text «where» («where» + 1) ≠ "(" ∧ JSString.slice text «where» («where» + 1) ≠ ")" ∧ JSString.slice text «where» («where» + 1) ≠ "\"" ∧ (∀ p : Nat, «where» ≤ p → p < bad → ¬(Pure.endsAtom (JSString.slice text p (p + 1))) ∧ ¬(Pure.isControl (JSString.slice text p (p + 1)))) ∧ (bad = «where» ∧ Pure.endsAtom (JSString.slice text bad (bad + 1)) ∨ Pure.isControl (JSString.slice text bad (bad + 1))) : Prop)
+      invariant invariant_29: (problem ≠ "" → «at» = «where» : Prop)
       decreasing text.length - «at» + (if done then 0 else 1)
     do
       let _t21 ← readToken text «at» depth
@@ -338,13 +339,15 @@ method readVirForm (text : String) (start : Nat) returns (res : VirFormScan)
         «at» := «at» + 1
       else
         depth := step.depth
-        let _t22 ← virToken step.kind «at» step.«end» depth
-        tokens := Array.push tokens _t22
+        kinds := Array.push kinds step.kind
+        starts := Array.push starts «at»
+        ends := Array.push ends step.«end»
+        depths := Array.push depths depth
         «at» := step.«end»
         done := depth = 0
     if problem = "" && depth > 0 then
       problem := "unclosed"
-    return { tokens := tokens, next := «at», problem := problem, «at» := «where», bad := bad }
+    return { kinds := kinds, starts := starts, ends := ends, depths := depths, next := «at», problem := problem, «at» := «where», bad := bad }
 
 method isDigit (c : String) returns (res : Bool)
   ensures ensures_1: (res = Pure.isDigit c : Prop)
@@ -366,13 +369,13 @@ method digitRun (text : String) («from» : Nat) returns (res : VirStop)
       invariant invariant_3: (¬(more) → Pure.digitRunEnd text «from» = «at» : Prop)
       decreasing text.length - «at» + (if more then 1 else 0)
     do
-      let _t23 ← isDigit (JSString.slice text «at» («at» + 1))
-      if _t23 then
+      let _t22 ← isDigit (JSString.slice text «at» («at» + 1))
+      if _t22 then
         «at» := «at» + 1
       else
         more := false
-    let _t24 ← virStop «at»
-    return _t24
+    let _t23 ← virStop «at»
+    return _t23
 
 method startsWithText (text : String) (head : String) returns (res : Bool)
   do
@@ -412,38 +415,38 @@ method readVirSegment (segment : String) returns (res : VirSegmentRead)
   ensures ensures_12: (Pure.isNumberedMark (Pure.markOf segment) → (res.kind = "unnamed" ↔ segment.length > (Pure.markOf segment).length ∧ Pure.digitRunEnd segment (Pure.markOf segment).length = segment.length) ∧ res.kind ≠ "name" : Prop)
   ensures ensures_13: (res.kind = "unnamed" → (res.foreign ↔ Pure.markOf segment = "foreign_mod%") : Prop)
   do
-    let _t25 ← markOf segment
-    let mark := _t25
+    let _t24 ← markOf segment
+    let mark := _t24
     if mark = "t%" && segment.length > 2 then
-      let _t26 ← segmentRead "name" true "" (JSString.slice segment 2 segment.length) false
-      return _t26
+      let _t25 ← segmentRead "name" true "" (JSString.slice segment 2 segment.length) false
+      return _t25
     if mark = "tdis%" || mark = "vdis%" then
-      let _t27 ← digitRun segment 5
-      let run := _t27
+      let _t26 ← digitRun segment 5
+      let run := _t26
       let «end» := run.«at»
       if «end» > 5 && JSString.slice segment 5 6 ≠ "0" && JSString.slice segment «end» («end» + 1) = "%" && «end» + 1 < segment.length then
-        let _t28 ← segmentRead "name" (mark = "tdis%") (JSString.slice segment 5 «end») (JSString.slice segment («end» + 1) segment.length) false
-        return _t28
-      let _t29 ← segmentRead "bad" false "" segment false
-      return _t29
+        let _t27 ← segmentRead "name" (mark = "tdis%") (JSString.slice segment 5 «end») (JSString.slice segment («end» + 1) segment.length) false
+        return _t27
+      let _t28 ← segmentRead "bad" false "" segment false
+      return _t28
     if mark = "ctor%" && JSString.slice segment 5 6 ≠ "0" then
-      let _t30 ← digitRun segment 5
-      let run := _t30
+      let _t29 ← digitRun segment 5
+      let run := _t29
       if run.«at» = segment.length then
-        let _t31 ← segmentRead "unnamed" false "" segment false
-        return _t31
-    let _t32 ← isNumberedMark mark
-    if _t32 && segment.length > mark.length then
-      let _t33 ← digitRun segment mark.length
-      let run := _t33
+        let _t30 ← segmentRead "unnamed" false "" segment false
+        return _t30
+    let _t31 ← isNumberedMark mark
+    if _t31 && segment.length > mark.length then
+      let _t32 ← digitRun segment mark.length
+      let run := _t32
       if run.«at» = segment.length then
-        let _t34 ← segmentRead "unnamed" false "" segment (mark = "foreign_mod%")
-        return _t34
+        let _t33 ← segmentRead "unnamed" false "" segment (mark = "foreign_mod%")
+        return _t33
     if segment = "" || mark ≠ "" then
-      let _t35 ← segmentRead "bad" false "" segment false
-      return _t35
-    let _t36 ← segmentRead "name" false "" segment false
-    return _t36
+      let _t34 ← segmentRead "bad" false "" segment false
+      return _t34
+    let _t35 ← segmentRead "name" false "" segment false
+    return _t35
 
 method segmentsFrom (rest : String) («at» : Nat) («from» : Nat) (found : Array String) returns (res : Array String)
   do
@@ -487,91 +490,91 @@ method readVirPathParts (text : String) returns (res : VirPathParts)
     let rest := JSString.slice text («at» + 2) text.length
     if rest = "" then
       return { crate := true, krate := JSString.slice text 0 «at», segments := #[] }
-    let _t37 ← splitSegments rest
-    let mut segments : Array String := _t37
+    let _t36 ← splitSegments rest
+    let mut segments : Array String := _t36
     return { crate := true, krate := JSString.slice text 0 «at», segments := segments }
 
 method spotTopAtom  returns (res : VirFormScan)
   ensures ensures_1: (res.problem = "" : Prop)
   ensures ensures_2: (res.next = 1 : Prop)
-  ensures ensures_3: ((res.tokens).size = 1 : Prop)
+  ensures ensures_3: ((res.kinds).size = 1 : Prop)
   do
-    let _t38 ← readVirForm "a" 0
-    return _t38
+    let _t37 ← readVirForm "a" 0
+    return _t37
 
 method spotOnlyBlanks  returns (res : VirFormScan)
   ensures ensures_1: (res.problem = "" : Prop)
-  ensures ensures_2: ((res.tokens).size = 0 : Prop)
+  ensures ensures_2: ((res.kinds).size = 0 : Prop)
   ensures ensures_3: (res.next = 2 : Prop)
   do
-    let _t39 ← readVirForm " \n" 0
-    return _t39
+    let _t38 ← readVirForm " \n" 0
+    return _t38
 
 method spotStrayClose  returns (res : VirFormScan)
   ensures ensures_1: (res.problem = "unbalanced" : Prop)
   ensures ensures_2: (res.«at» = 1 : Prop)
   do
-    let _t40 ← readVirForm " )" 0
-    return _t40
+    let _t39 ← readVirForm " )" 0
+    return _t39
 
 method spotStrayCloseProblem  returns (res : String)
   ensures ensures_1: (res = "unbalanced" : Prop)
   do
-    let _t41 ← readVirForm " )" 0
-    let scan := _t41
+    let _t40 ← readVirForm " )" 0
+    let scan := _t40
     return scan.problem
 
 method spotVerticalTabProblem  returns (res : String)
   ensures ensures_1: (res = "atom-char" : Prop)
   do
-    let _t42 ← readVirForm "" 0
-    let scan := _t42
+    let _t41 ← readVirForm "" 0
+    let scan := _t41
     return scan.problem
 
 method spotUnclosedForm  returns (res : VirFormScan)
   ensures ensures_1: (res.problem = "unclosed" : Prop)
   ensures ensures_2: (res.next = 1 : Prop)
   do
-    let _t43 ← readVirForm "(" 0
-    return _t43
+    let _t42 ← readVirForm "(" 0
+    return _t42
 
 method spotUnclosedString  returns (res : VirFormScan)
   ensures ensures_1: (res.problem = "string-end" : Prop)
   ensures ensures_2: (res.«at» = 0 : Prop)
   do
-    let _t44 ← readVirForm "\"ab" 0
-    return _t44
+    let _t43 ← readVirForm "\"ab" 0
+    return _t43
 
 method spotRawNewlineInString  returns (res : VirFormScan)
   ensures ensures_1: (res.problem = "string-char" : Prop)
   ensures ensures_2: (res.«at» = 0 : Prop)
   ensures ensures_3: (res.bad = 2 : Prop)
   do
-    let _t45 ← readVirForm "\"a\nb\"" 0
-    return _t45
+    let _t44 ← readVirForm "\"a\nb\"" 0
+    return _t44
 
 method spotVerticalTab  returns (res : VirFormScan)
   ensures ensures_1: (res.problem = "atom-char" : Prop)
   ensures ensures_2: (res.«at» = 0 : Prop)
   ensures ensures_3: (res.bad = 0 : Prop)
   do
-    let _t46 ← readVirForm "" 0
-    return _t46
+    let _t45 ← readVirForm "" 0
+    return _t45
 
 method spotControlInAtom  returns (res : VirFormScan)
   ensures ensures_1: (res.problem = "atom-char" : Prop)
   ensures ensures_2: (res.«at» = 0 : Prop)
   ensures ensures_3: (res.bad = 1 : Prop)
   do
-    let _t47 ← readVirForm "ab" 0
-    return _t47
+    let _t46 ← readVirForm "ab" 0
+    return _t46
 
 method spotEscapedQuote  returns (res : VirStringScan)
   ensures ensures_1: (res.close = 5 : Prop)
   ensures ensures_2: (res.closed = true : Prop)
   do
-    let _t48 ← scanVirString "\"a\\\"b\"" 0
-    return _t48
+    let _t47 ← scanVirString "\"a\\\"b\"" 0
+    return _t47
 
 method spotNoBackslash  returns (res : VirEscapes)
   ensures ensures_1: (res.ok = true : Prop)
@@ -579,8 +582,8 @@ method spotNoBackslash  returns (res : VirEscapes)
   ensures ensures_3: (res.texts[0]! = "a b" : Prop)
   ensures ensures_4: ((res.codes).size = 0 : Prop)
   do
-    let _t49 ← readVirEscapes "a b"
-    return _t49
+    let _t48 ← readVirEscapes "a b"
+    return _t48
 
 method spotTypeName  returns (res : VirSegmentRead)
   ensures ensures_1: (res.kind = "name" : Prop)
@@ -588,8 +591,8 @@ method spotTypeName  returns (res : VirSegmentRead)
   ensures ensures_3: (res.digits = "" : Prop)
   ensures ensures_4: (res.name = "io" : Prop)
   do
-    let _t50 ← readVirSegment "t%io"
-    return _t50
+    let _t49 ← readVirSegment "t%io"
+    return _t49
 
 method spotDisambiguated  returns (res : VirSegmentRead)
   ensures ensures_1: (res.kind = "name" : Prop)
@@ -597,36 +600,36 @@ method spotDisambiguated  returns (res : VirSegmentRead)
   ensures ensures_3: (res.digits = "12" : Prop)
   ensures ensures_4: (res.name = "helper" : Prop)
   do
-    let _t51 ← readVirSegment "vdis%12%helper"
-    return _t51
+    let _t50 ← readVirSegment "vdis%12%helper"
+    return _t50
 
 method spotLeadingZero  returns (res : VirSegmentRead)
   ensures ensures_1: (res.kind = "bad" : Prop)
   do
-    let _t52 ← readVirSegment "tdis%01%A"
-    return _t52
+    let _t51 ← readVirSegment "tdis%01%A"
+    return _t51
 
 method spotBareCtor  returns (res : VirSegmentRead)
   ensures ensures_1: (res.kind = "unnamed" : Prop)
   ensures ensures_2: (res.name = "ctor%" : Prop)
   ensures ensures_3: (res.foreign = false : Prop)
   do
-    let _t53 ← readVirSegment "ctor%"
-    return _t53
+    let _t52 ← readVirSegment "ctor%"
+    return _t52
 
 method spotImplWithoutNumber  returns (res : VirSegmentRead)
   ensures ensures_1: (res.kind = "bad" : Prop)
   do
-    let _t54 ← readVirSegment "impl&%"
-    return _t54
+    let _t53 ← readVirSegment "impl&%"
+    return _t53
 
 method spotForeignBlock  returns (res : VirSegmentRead)
   ensures ensures_1: (res.kind = "unnamed" : Prop)
   ensures ensures_2: (res.name = "foreign_mod%3" : Prop)
   ensures ensures_3: (res.foreign = true : Prop)
   do
-    let _t55 ← readVirSegment "foreign_mod%3"
-    return _t55
+    let _t54 ← readVirSegment "foreign_mod%3"
+    return _t54
 
 method spotOwnMarkName  returns (res : VirSegmentRead)
   ensures ensures_1: (res.kind = "name" : Prop)
@@ -634,16 +637,16 @@ method spotOwnMarkName  returns (res : VirSegmentRead)
   ensures ensures_3: (res.digits = "" : Prop)
   ensures ensures_4: (res.name = "clone_clause_autoderived%" : Prop)
   do
-    let _t56 ← readVirSegment "clone_clause_autoderived%"
-    return _t56
+    let _t55 ← readVirSegment "clone_clause_autoderived%"
+    return _t55
 
 method spotRootModule  returns (res : VirPathParts)
   ensures ensures_1: (res.crate = true : Prop)
   ensures ensures_2: (res.krate = "increment" : Prop)
   ensures ensures_3: ((res.segments).size = 0 : Prop)
   do
-    let _t57 ← readVirPathParts "increment::"
-    return _t57
+    let _t56 ← readVirPathParts "increment::"
+    return _t56
 
 method spotPathSegments  returns (res : VirPathParts)
   ensures ensures_1: (res.crate = true : Prop)
@@ -652,8 +655,8 @@ method spotPathSegments  returns (res : VirPathParts)
   ensures ensures_4: (res.segments[0]! = "t%io" : Prop)
   ensures ensures_5: (res.segments[1]! = "read_input" : Prop)
   do
-    let _t58 ← readVirPathParts "app::t%io::read_input"
-    return _t58
+    let _t57 ← readVirPathParts "app::t%io::read_input"
+    return _t57
 
 method spotTripleColon  returns (res : VirPathParts)
   ensures ensures_1: (res.crate = true : Prop)
@@ -661,11 +664,11 @@ method spotTripleColon  returns (res : VirPathParts)
   ensures ensures_3: ((res.segments).size = 1 : Prop)
   ensures ensures_4: (res.segments[0]! = ":b" : Prop)
   do
-    let _t59 ← readVirPathParts "a:::b"
-    return _t59
+    let _t58 ← readVirPathParts "a:::b"
+    return _t58
 
 method spotNoCrate  returns (res : VirPathParts)
   ensures ensures_1: (res.crate = false : Prop)
   do
-    let _t60 ← readVirPathParts "::a"
-    return _t60
+    let _t59 ← readVirPathParts "::a"
+    return _t59

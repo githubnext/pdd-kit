@@ -74,8 +74,8 @@ export function refuteTripleColonCutLate(): VirPathParts {
   return spotTripleColon();
 }
 
-test("spotTopAtom", () => assert.deepEqual([spotTopAtom().problem, spotTopAtom().next, spotTopAtom().tokens.map(token => token.kind)], ["", 1, ["atom"]]));
-test("spotOnlyBlanks", () => assert.deepEqual([spotOnlyBlanks().problem, spotOnlyBlanks().tokens.length, spotOnlyBlanks().next], ["", 0, 2]));
+test("spotTopAtom", () => assert.deepEqual([spotTopAtom().problem, spotTopAtom().next, spotTopAtom().kinds], ["", 1, ["atom"]]));
+test("spotOnlyBlanks", () => assert.deepEqual([spotOnlyBlanks().problem, spotOnlyBlanks().kinds.length, spotOnlyBlanks().next], ["", 0, 2]));
 test("spotStrayCloseProblem", () => assert.equal(spotStrayCloseProblem(), "unbalanced"));
 test("spotVerticalTabProblem", () => assert.equal(spotVerticalTabProblem(), "atom-char"));
 test("spotStrayClose", () => assert.deepEqual([spotStrayClose().problem, spotStrayClose().at], ["unbalanced", 1]));

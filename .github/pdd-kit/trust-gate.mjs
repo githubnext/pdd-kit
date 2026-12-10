@@ -8893,7 +8893,7 @@ function stringStop(text, at, escaped) {
 }
 /** The scan of the string whose quote is at `open`. */
 function scanVirString(text, open) {
-    // A string reads from its quote to the first quote no backslash escapes, and every character read on the way that no backslash escapes is printable ASCII.
+    // Reading a string stops at the first quote no backslash escapes, at the first character no backslash escapes that isn't printable ASCII, or at the text's end, and says which of the three it stopped at.
     //@ type open nat
     //@ type at nat
     //@ requires open < text.length && text.slice(open, open + 1) === "\""
@@ -9001,14 +9001,6 @@ function readVirEscapes(raw) {
     texts.push(current);
     return { ok, texts, codes };
 }
-/** A token. */
-function virToken(kind, start, end, depth) {
-    //@ type start nat
-    //@ type end nat
-    //@ type depth nat
-    //@ ensures \result.kind === kind && \result.start === start && \result.end === end && \result.depth === depth
-    return { kind, start, end, depth };
-}
 /** A step. */
 function virStep(kind, end, depth, problem, bad) {
     //@ type end nat
@@ -9071,33 +9063,37 @@ function readVirForm(text, start) {
     //@ type bad nat
     //@ requires start <= text.length
     //@ ensures start <= \result.next && \result.next <= text.length
+    //@ ensures \result.starts.length === \result.kinds.length && \result.ends.length === \result.kinds.length && \result.depths.length === \result.kinds.length
     //@ ensures \result.problem === "" || \result.problem === "unbalanced" || \result.problem === "string-char" || \result.problem === "string-end" || \result.problem === "atom-char" || \result.problem === "unclosed"
-    //@ ensures \result.problem === "" && \result.tokens.length === 0 ==> \result.next === text.length && forall(p: nat, start <= p && p < text.length ==> isVirBlank(text.slice(p, p + 1)))
-    //@ ensures forall(k: nat, k < \result.tokens.length ==> start <= \result.tokens[k].start && \result.tokens[k].start < \result.tokens[k].end && \result.tokens[k].end <= \result.next)
-    //@ ensures \result.tokens.length > 0 ==> forall(p: nat, start <= p && p < \result.tokens[0].start ==> isVirBlank(text.slice(p, p + 1)))
-    //@ ensures \result.tokens.length > 0 ==> forall(p: nat, \result.tokens[\result.tokens.length - 1].end <= p && p < \result.next ==> isVirBlank(text.slice(p, p + 1)))
-    //@ ensures \result.tokens.length === 0 ==> forall(p: nat, start <= p && p < \result.next ==> isVirBlank(text.slice(p, p + 1)))
-    //@ ensures forall(k: nat, k + 1 < \result.tokens.length ==> \result.tokens[k].end <= \result.tokens[k + 1].start && forall(p: nat, \result.tokens[k].end <= p && p < \result.tokens[k + 1].start ==> isVirBlank(text.slice(p, p + 1))))
-    //@ ensures \result.problem === "" && \result.tokens.length > 0 ==> \result.next === \result.tokens[\result.tokens.length - 1].end
-    // Every form the VIR reader reads spans balanced parentheses: it closes each list it opens, closes none it didn't, and holds only blanks between its tokens.
-    //@ ensures \result.tokens.length > 0 ==> \result.tokens[0].kind !== ")" && (\result.tokens[0].kind === "(" ==> \result.tokens[0].depth === 1) && (\result.tokens[0].kind !== "(" ==> \result.tokens[0].depth === 0)
-    //@ ensures forall(k: nat, k + 1 < \result.tokens.length ==> (\result.tokens[k + 1].kind === "(" ==> \result.tokens[k + 1].depth === \result.tokens[k].depth + 1) && (\result.tokens[k + 1].kind === ")" ==> \result.tokens[k + 1].depth + 1 === \result.tokens[k].depth) && ((\result.tokens[k + 1].kind === "atom" || \result.tokens[k + 1].kind === "str") ==> \result.tokens[k + 1].depth === \result.tokens[k].depth))
-    //@ ensures forall(k: nat, k + 1 < \result.tokens.length ==> \result.tokens[k].depth > 0)
-    //@ ensures \result.problem === "" && \result.tokens.length > 0 ==> \result.tokens[\result.tokens.length - 1].depth === 0
-    //@ ensures \result.problem === "unclosed" ==> \result.next === text.length && \result.tokens.length > 0 && \result.tokens[\result.tokens.length - 1].depth > 0
+    //@ ensures \result.problem === "" && \result.kinds.length === 0 ==> \result.next === text.length && forall(p: nat, start <= p && p < text.length ==> isVirBlank(text.slice(p, p + 1)))
+    //@ ensures forall(k: nat, k < \result.kinds.length ==> start <= \result.starts[k] && \result.starts[k] < \result.ends[k] && \result.ends[k] <= \result.next)
+    //@ ensures \result.kinds.length > 0 ==> forall(p: nat, start <= p && p < \result.starts[0] ==> isVirBlank(text.slice(p, p + 1)))
+    //@ ensures \result.kinds.length > 0 ==> forall(p: nat, \result.ends[\result.kinds.length - 1] <= p && p < \result.next ==> isVirBlank(text.slice(p, p + 1)))
+    //@ ensures \result.kinds.length === 0 ==> forall(p: nat, start <= p && p < \result.next ==> isVirBlank(text.slice(p, p + 1)))
+    //@ ensures forall(k: nat, k + 1 < \result.kinds.length ==> \result.ends[k] <= \result.starts[k + 1] && forall(p: nat, \result.ends[k] <= p && p < \result.starts[k + 1] ==> isVirBlank(text.slice(p, p + 1))))
+    //@ ensures \result.problem === "" && \result.kinds.length > 0 ==> \result.next === \result.ends[\result.kinds.length - 1]
+    // Every form the VIR reader reads with no problem spans balanced parentheses: it closes each list it opens, closes none it didn't, and holds only blanks between its tokens.
+    //@ ensures \result.kinds.length > 0 ==> \result.kinds[0] !== ")" && (\result.kinds[0] === "(" ==> \result.depths[0] === 1) && (\result.kinds[0] !== "(" ==> \result.depths[0] === 0)
+    //@ ensures forall(k: nat, k + 1 < \result.kinds.length ==> (\result.kinds[k + 1] === "(" ==> \result.depths[k + 1] === \result.depths[k] + 1) && (\result.kinds[k + 1] === ")" ==> \result.depths[k + 1] + 1 === \result.depths[k]) && ((\result.kinds[k + 1] === "atom" || \result.kinds[k + 1] === "str") ==> \result.depths[k + 1] === \result.depths[k]))
+    //@ ensures forall(k: nat, k + 1 < \result.kinds.length ==> \result.depths[k] > 0)
+    //@ ensures \result.problem === "" && \result.kinds.length > 0 ==> \result.depths[\result.kinds.length - 1] === 0
+    //@ ensures \result.problem === "unclosed" ==> \result.next === text.length && \result.kinds.length > 0 && \result.depths[\result.kinds.length - 1] > 0
     // The VIR reader refuses a form where it stops reading it: at a ) that closes no list, at a string's first character Verus writes escaped or at its missing end, and at an atom's first character no atom holds.
-    //@ ensures \result.problem === "unbalanced" ==> \result.tokens.length === 0 && start <= \result.at && \result.at < text.length && text.slice(\result.at, \result.at + 1) === ")" && forall(p: nat, start <= p && p < \result.at ==> isVirBlank(text.slice(p, p + 1)))
+    //@ ensures \result.problem === "unbalanced" ==> \result.kinds.length === 0 && start <= \result.at && \result.at < text.length && text.slice(\result.at, \result.at + 1) === ")" && forall(p: nat, start <= p && p < \result.at ==> isVirBlank(text.slice(p, p + 1)))
     //@ ensures \result.problem === "string-char" ==> \result.at < text.length && text.slice(\result.at, \result.at + 1) === "\"" && \result.bad === stringStop(text, \result.at + 1, false) && \result.bad < text.length && !isPrintable(text.slice(\result.bad, \result.bad + 1))
     //@ ensures \result.problem === "string-end" ==> \result.at < text.length && text.slice(\result.at, \result.at + 1) === "\"" && stringStop(text, \result.at + 1, false) === text.length
     //@ ensures \result.problem === "atom-char" ==> \result.at <= \result.bad && \result.bad < text.length && !isVirBlank(text.slice(\result.at, \result.at + 1)) && text.slice(\result.at, \result.at + 1) !== "(" && text.slice(\result.at, \result.at + 1) !== ")" && text.slice(\result.at, \result.at + 1) !== "\"" && forall(p: nat, \result.at <= p && p < \result.bad ==> !endsAtom(text.slice(p, p + 1)) && !isControl(text.slice(p, p + 1))) && ((\result.bad === \result.at && endsAtom(text.slice(\result.bad, \result.bad + 1))) || isControl(text.slice(\result.bad, \result.bad + 1)))
     //@ ensures \result.problem !== "" && \result.problem !== "unclosed" ==> \result.next === \result.at
-    //@ ensures forall(k: nat, k < \result.tokens.length ==> \result.tokens[k].kind === "(" || \result.tokens[k].kind === ")" || \result.tokens[k].kind === "atom" || \result.tokens[k].kind === "str")
-    //@ ensures forall(k: nat, k < \result.tokens.length && (\result.tokens[k].kind === "(" || \result.tokens[k].kind === ")") ==> \result.tokens[k].end === \result.tokens[k].start + 1 && text.slice(\result.tokens[k].start, \result.tokens[k].end) === \result.tokens[k].kind)
-    //@ ensures forall(k: nat, k < \result.tokens.length && \result.tokens[k].kind === "str" ==> text.slice(\result.tokens[k].start, \result.tokens[k].start + 1) === "\"" && \result.tokens[k].end === stringStop(text, \result.tokens[k].start + 1, false) + 1 && \result.tokens[k].end <= text.length && text.slice(\result.tokens[k].end - 1, \result.tokens[k].end) === "\"")
+    //@ ensures forall(k: nat, k < \result.kinds.length ==> \result.kinds[k] === "(" || \result.kinds[k] === ")" || \result.kinds[k] === "atom" || \result.kinds[k] === "str")
+    //@ ensures forall(k: nat, k < \result.kinds.length && (\result.kinds[k] === "(" || \result.kinds[k] === ")") ==> \result.ends[k] === \result.starts[k] + 1 && text.slice(\result.starts[k], \result.ends[k]) === \result.kinds[k])
+    //@ ensures forall(k: nat, k < \result.kinds.length && \result.kinds[k] === "str" ==> text.slice(\result.starts[k], \result.starts[k] + 1) === "\"" && forall(p: nat, p === \result.starts[k] + 1 ==> \result.ends[k] === stringStop(text, p, false) + 1) && \result.ends[k] <= text.length && text.slice(\result.ends[k] - 1, \result.ends[k]) === "\"")
     // Every atom the VIR reader reads is a whole run of the log's characters with no blank, parenthesis, quote or control character in it, read back exactly as the log wrote it.
-    //@ ensures forall(k: nat, k < \result.tokens.length && \result.tokens[k].kind === "atom" ==> forall(p: nat, \result.tokens[k].start <= p && p < \result.tokens[k].end ==> !endsAtom(text.slice(p, p + 1)) && !isControl(text.slice(p, p + 1))))
-    //@ ensures forall(k: nat, k < \result.tokens.length && \result.tokens[k].kind === "atom" ==> \result.tokens[k].end === text.length || endsAtom(text.slice(\result.tokens[k].end, \result.tokens[k].end + 1)))
-    const tokens = [];
+    //@ ensures forall(k: nat, k < \result.kinds.length && \result.kinds[k] === "atom" ==> forall(p: nat, \result.starts[k] <= p && p < \result.ends[k] ==> !endsAtom(text.slice(p, p + 1)) && !isControl(text.slice(p, p + 1))))
+    //@ ensures forall(k: nat, k < \result.kinds.length && \result.kinds[k] === "atom" ==> \result.ends[k] === text.length || endsAtom(text.slice(\result.ends[k], \result.ends[k] + 1)))
+    const kinds = [];
+    const starts = [];
+    const ends = [];
+    const depths = [];
     let depth = 0;
     let at = start;
     let problem = "";
@@ -9106,25 +9102,26 @@ function readVirForm(text, start) {
     let done = false;
     while (!done && at < text.length) {
         //@ invariant start <= at && at <= text.length
+        //@ invariant starts.length === kinds.length && ends.length === kinds.length && depths.length === kinds.length
         //@ invariant problem === "" || problem === "unbalanced" || problem === "string-char" || problem === "string-end" || problem === "atom-char"
         //@ invariant problem !== "" ==> done
-        //@ invariant done && problem === "" ==> tokens.length > 0 && tokens[tokens.length - 1].depth === 0 && at === tokens[tokens.length - 1].end
-        //@ invariant (tokens.length === 0 ==> depth === 0) && (tokens.length > 0 ==> depth === tokens[tokens.length - 1].depth)
-        //@ invariant !done && tokens.length > 0 ==> depth > 0
-        //@ invariant tokens.length === 0 ==> forall(p: nat, start <= p && p < at ==> isVirBlank(text.slice(p, p + 1)))
-        //@ invariant tokens.length > 0 ==> tokens[tokens.length - 1].end <= at && forall(p: nat, tokens[tokens.length - 1].end <= p && p < at ==> isVirBlank(text.slice(p, p + 1)))
-        //@ invariant forall(k: nat, k < tokens.length ==> start <= tokens[k].start && tokens[k].start < tokens[k].end && tokens[k].end <= at)
-        //@ invariant tokens.length > 0 ==> forall(p: nat, start <= p && p < tokens[0].start ==> isVirBlank(text.slice(p, p + 1)))
-        //@ invariant forall(k: nat, k + 1 < tokens.length ==> tokens[k].end <= tokens[k + 1].start && forall(p: nat, tokens[k].end <= p && p < tokens[k + 1].start ==> isVirBlank(text.slice(p, p + 1))))
-        //@ invariant tokens.length > 0 ==> tokens[0].kind !== ")" && (tokens[0].kind === "(" ==> tokens[0].depth === 1) && (tokens[0].kind !== "(" ==> tokens[0].depth === 0)
-        //@ invariant forall(k: nat, k + 1 < tokens.length ==> (tokens[k + 1].kind === "(" ==> tokens[k + 1].depth === tokens[k].depth + 1) && (tokens[k + 1].kind === ")" ==> tokens[k + 1].depth + 1 === tokens[k].depth) && ((tokens[k + 1].kind === "atom" || tokens[k + 1].kind === "str") ==> tokens[k + 1].depth === tokens[k].depth))
-        //@ invariant forall(k: nat, k + 1 < tokens.length ==> tokens[k].depth > 0)
-        //@ invariant forall(k: nat, k < tokens.length ==> tokens[k].kind === "(" || tokens[k].kind === ")" || tokens[k].kind === "atom" || tokens[k].kind === "str")
-        //@ invariant forall(k: nat, k < tokens.length && (tokens[k].kind === "(" || tokens[k].kind === ")") ==> tokens[k].end === tokens[k].start + 1 && text.slice(tokens[k].start, tokens[k].end) === tokens[k].kind)
-        //@ invariant forall(k: nat, k < tokens.length && tokens[k].kind === "str" ==> text.slice(tokens[k].start, tokens[k].start + 1) === "\"" && tokens[k].end === stringStop(text, tokens[k].start + 1, false) + 1 && tokens[k].end <= text.length && text.slice(tokens[k].end - 1, tokens[k].end) === "\"")
-        //@ invariant forall(k: nat, k < tokens.length && tokens[k].kind === "atom" ==> forall(p: nat, tokens[k].start <= p && p < tokens[k].end ==> !endsAtom(text.slice(p, p + 1)) && !isControl(text.slice(p, p + 1))))
-        //@ invariant forall(k: nat, k < tokens.length && tokens[k].kind === "atom" ==> tokens[k].end === text.length || endsAtom(text.slice(tokens[k].end, tokens[k].end + 1)))
-        //@ invariant problem === "unbalanced" ==> tokens.length === 0 && start <= where && where < text.length && text.slice(where, where + 1) === ")" && forall(p: nat, start <= p && p < where ==> isVirBlank(text.slice(p, p + 1)))
+        //@ invariant done && problem === "" ==> kinds.length > 0 && depths[kinds.length - 1] === 0 && at === ends[kinds.length - 1]
+        //@ invariant (kinds.length === 0 ==> depth === 0) && (kinds.length > 0 ==> depth === depths[kinds.length - 1])
+        //@ invariant !done && kinds.length > 0 ==> depth > 0
+        //@ invariant kinds.length === 0 ==> forall(p: nat, start <= p && p < at ==> isVirBlank(text.slice(p, p + 1)))
+        //@ invariant kinds.length > 0 ==> ends[kinds.length - 1] <= at && forall(p: nat, ends[kinds.length - 1] <= p && p < at ==> isVirBlank(text.slice(p, p + 1)))
+        //@ invariant forall(k: nat, k < kinds.length ==> start <= starts[k] && starts[k] < ends[k] && ends[k] <= at)
+        //@ invariant kinds.length > 0 ==> forall(p: nat, start <= p && p < starts[0] ==> isVirBlank(text.slice(p, p + 1)))
+        //@ invariant forall(k: nat, k + 1 < kinds.length ==> ends[k] <= starts[k + 1] && forall(p: nat, ends[k] <= p && p < starts[k + 1] ==> isVirBlank(text.slice(p, p + 1))))
+        //@ invariant kinds.length > 0 ==> kinds[0] !== ")" && (kinds[0] === "(" ==> depths[0] === 1) && (kinds[0] !== "(" ==> depths[0] === 0)
+        //@ invariant forall(k: nat, k + 1 < kinds.length ==> (kinds[k + 1] === "(" ==> depths[k + 1] === depths[k] + 1) && (kinds[k + 1] === ")" ==> depths[k + 1] + 1 === depths[k]) && ((kinds[k + 1] === "atom" || kinds[k + 1] === "str") ==> depths[k + 1] === depths[k]))
+        //@ invariant forall(k: nat, k + 1 < kinds.length ==> depths[k] > 0)
+        //@ invariant forall(k: nat, k < kinds.length ==> kinds[k] === "(" || kinds[k] === ")" || kinds[k] === "atom" || kinds[k] === "str")
+        //@ invariant forall(k: nat, k < kinds.length && (kinds[k] === "(" || kinds[k] === ")") ==> ends[k] === starts[k] + 1 && text.slice(starts[k], ends[k]) === kinds[k])
+        //@ invariant forall(k: nat, k < kinds.length && kinds[k] === "str" ==> text.slice(starts[k], starts[k] + 1) === "\"" && forall(p: nat, p === starts[k] + 1 ==> ends[k] === stringStop(text, p, false) + 1) && ends[k] <= text.length && text.slice(ends[k] - 1, ends[k]) === "\"")
+        //@ invariant forall(k: nat, k < kinds.length && kinds[k] === "atom" ==> forall(p: nat, starts[k] <= p && p < ends[k] ==> !endsAtom(text.slice(p, p + 1)) && !isControl(text.slice(p, p + 1))))
+        //@ invariant forall(k: nat, k < kinds.length && kinds[k] === "atom" ==> ends[k] === text.length || endsAtom(text.slice(ends[k], ends[k] + 1)))
+        //@ invariant problem === "unbalanced" ==> kinds.length === 0 && start <= where && where < text.length && text.slice(where, where + 1) === ")" && forall(p: nat, start <= p && p < where ==> isVirBlank(text.slice(p, p + 1)))
         //@ invariant problem === "string-char" ==> where < text.length && text.slice(where, where + 1) === "\"" && bad === stringStop(text, where + 1, false) && bad < text.length && !isPrintable(text.slice(bad, bad + 1))
         //@ invariant problem === "string-end" ==> where < text.length && text.slice(where, where + 1) === "\"" && stringStop(text, where + 1, false) === text.length
         //@ invariant problem === "atom-char" ==> where <= bad && bad < text.length && !isVirBlank(text.slice(where, where + 1)) && text.slice(where, where + 1) !== "(" && text.slice(where, where + 1) !== ")" && text.slice(where, where + 1) !== "\"" && forall(p: nat, where <= p && p < bad ==> !endsAtom(text.slice(p, p + 1)) && !isControl(text.slice(p, p + 1))) && ((bad === where && endsAtom(text.slice(bad, bad + 1))) || isControl(text.slice(bad, bad + 1)))
@@ -9142,14 +9139,17 @@ function readVirForm(text, start) {
         }
         else {
             depth = step.depth;
-            tokens.push(virToken(step.kind, at, step.end, depth));
+            kinds.push(step.kind);
+            starts.push(at);
+            ends.push(step.end);
+            depths.push(depth);
             at = step.end;
             done = depth === 0;
         }
     }
     if (problem === "" && depth > 0)
         problem = "unclosed";
-    return { tokens, next: at, problem, at: where, bad };
+    return { kinds, starts, ends, depths, next: at, problem, at: where, bad };
 }
 /** Whether `c` is one decimal digit. */
 //@ pure
@@ -9342,12 +9342,12 @@ function readVirPathParts(text) {
 // sit here, beside the helpers their contracts name: lsc 0.6.6 writes an imported function's contract into another
 // module with those helpers unqualified and without their module, so a spot in vir-rules.test.ts can't build.
 // pdd_spot: an atom at the top of the log is one form, read whole.
-//@ ensures \result.problem === "" && \result.next === 1 && \result.tokens.length === 1
+//@ ensures \result.problem === "" && \result.next === 1 && \result.kinds.length === 1
 function spotTopAtom() {
     return readVirForm("a", 0);
 }
 // pdd_spot: only blanks left is no form and no problem.
-//@ ensures \result.problem === "" && \result.tokens.length === 0 && \result.next === 2
+//@ ensures \result.problem === "" && \result.kinds.length === 0 && \result.next === 2
 function spotOnlyBlanks() {
     return readVirForm(" \n", 0);
 }
@@ -9458,7 +9458,7 @@ function spotTripleColon() {
 function spotNoCrate() {
     return readVirPathParts("::a");
 }
-return { isVirBlank, endsAtom, isControl, isPrintable, virStop, atomEnd, firstControl, stringStop, scanVirString, hexDigit, readVirEscapes, virToken, virStep, readToken, readVirForm, isDigit, digitRunEnd, digitRun, startsWithText, segmentRead, markOf, isNumberedMark, readVirSegment, segmentsFrom, joinSegments, splitSegments, readVirPathParts, spotTopAtom, spotOnlyBlanks, spotStrayClose, spotStrayCloseProblem, spotVerticalTabProblem, spotUnclosedForm, spotUnclosedString, spotRawNewlineInString, spotVerticalTab, spotControlInAtom, spotEscapedQuote, spotNoBackslash, spotTypeName, spotDisambiguated, spotLeadingZero, spotBareCtor, spotImplWithoutNumber, spotForeignBlock, spotOwnMarkName, spotRootModule, spotPathSegments, spotTripleColon, spotNoCrate };
+return { isVirBlank, endsAtom, isControl, isPrintable, virStop, atomEnd, firstControl, stringStop, scanVirString, hexDigit, readVirEscapes, virStep, readToken, readVirForm, isDigit, digitRunEnd, digitRun, startsWithText, segmentRead, markOf, isNumberedMark, readVirSegment, segmentsFrom, joinSegments, splitSegments, readVirPathParts, spotTopAtom, spotOnlyBlanks, spotStrayClose, spotStrayCloseProblem, spotVerticalTabProblem, spotUnclosedForm, spotUnclosedString, spotRawNewlineInString, spotVerticalTab, spotControlInAtom, spotEscapedQuote, spotNoBackslash, spotTypeName, spotDisambiguated, spotLeadingZero, spotBareCtor, spotImplWithoutNumber, spotForeignBlock, spotOwnMarkName, spotRootModule, spotPathSegments, spotTripleColon, spotNoCrate };
 })();
 
 // vir.ts
@@ -9482,16 +9482,18 @@ const { readVirEscapes, readVirForm, readVirPathParts, readVirSegment } = module
  */
 class VirLogError extends Error {
 }
-/** The value of the quoted string `token` of `text`, its escapes undone as readVirEscapes reads them; fails on an escape the pinned Verus never writes. */
-function stringValue(text, token) {
-    const { ok, texts, codes } = readVirEscapes(text.slice(token.start + 1, token.end - 1));
+/** The value of the quoted string of `text` from `start` to `end`, its escapes undone as readVirEscapes reads them, or undefined for an escape the pinned Verus never writes. */
+function stringValue(text, start, end) {
+    const { ok, texts, codes } = readVirEscapes(text.slice(start + 1, end - 1));
     if (!ok)
-        throw new VirLogError(`the string at offset ${token.start} has an escape Verus never writes: ${text.slice(token.start, Math.min(token.end, token.start + 200))}`);
+        return undefined;
     let value = texts[0];
     for (const [index, code] of codes.entries())
         value += String.fromCodePoint(code) + texts[index + 1];
     return value;
 }
+/** The refusal of the quoted string of `text` from `start` to `end`, whose escapes Verus never writes. */
+const escapeProblem = (text, start, end) => new VirLogError(`the string at offset ${start} has an escape Verus never writes: ${text.slice(start, Math.min(end, start + 200))}`);
 /** Why the log can't be read where `scan` stopped, in words. */
 function formProblem(text, scan) {
     switch (scan.problem) {
@@ -9514,27 +9516,51 @@ function eachVirForm(text, onForm) {
     let index = 0;
     while (index < text.length) {
         const scan = readVirForm(text, index);
-        // The strings come first: each lies before where reading stopped, so a bad escape is named before the problem there.
-        const stack = [[]];
-        for (const token of scan.tokens) {
-            if (token.kind === "(")
-                stack.push([]);
-            else if (token.kind === ")") {
-                const items = stack.pop();
-                stack.at(-1).push({ t: "list", i: items });
+        if (scan.problem !== "") {
+            // Each string read lies before where reading stopped, so a bad escape in one is named before the problem there.
+            for (const [k, kind] of scan.kinds.entries()) {
+                if (kind === "str" && stringValue(text, scan.starts[k], scan.ends[k]) === undefined)
+                    throw escapeProblem(text, scan.starts[k], scan.ends[k]);
             }
-            else if (token.kind === "atom")
-                stack.at(-1).push({ t: "atom", s: text.slice(token.start, token.end) });
-            else
-                stack.at(-1).push({ t: "str", s: stringValue(text, token) });
-        }
-        if (scan.problem !== "")
             throw new VirLogError(formProblem(text, scan));
-        if (!scan.tokens.length)
+        }
+        if (!scan.kinds.length)
             return;
-        onForm(stack[0][0]);
+        onForm(formNode(text, scan));
         index = scan.next;
     }
+}
+/**
+ * The node of the form `scan` read whole: built from its last token back, each token taken off `scan`'s lists as it is
+ * read, so a large form's tokens and its nodes are never both held whole. Fails on the form's first string, from its
+ * start, with an escape Verus never writes.
+ */
+function formNode(text, scan) {
+    const { kinds, starts, ends } = scan;
+    scan.depths.length = 0;
+    const stack = [[]];
+    let refused;
+    for (let kind = kinds.pop(); kind !== undefined; kind = kinds.pop()) {
+        const start = starts.pop();
+        const end = ends.pop();
+        if (kind === ")")
+            stack.push([]);
+        else if (kind === "(") {
+            const items = stack.pop().reverse();
+            stack.at(-1).push({ t: "list", i: items });
+        }
+        else if (kind === "atom")
+            stack.at(-1).push({ t: "atom", s: text.slice(start, end) });
+        else {
+            const value = stringValue(text, start, end);
+            if (value === undefined)
+                refused = escapeProblem(text, start, end);
+            stack.at(-1).push({ t: "str", s: value ?? "" });
+        }
+    }
+    if (refused)
+        throw refused;
+    return stack[0][0];
 }
 /** The S-expressions in `text`: each top-level form, a `(…)` list of atoms, quoted strings (unescaped) and lists. */
 function parseVir(text) {

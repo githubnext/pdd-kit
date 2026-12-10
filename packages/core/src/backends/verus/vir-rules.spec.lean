@@ -401,4 +401,16 @@ theorem push_lt {α : Type} [Inhabited α] (a : Array α) (x : α) (k : Nat) (h 
 theorem push_at {α : Type} [Inhabited α] (a : Array α) (x : α) : (a.push x)[a.size]! = x := by
   rw [getElem!_pos (a.push x) a.size (by simp), Array.getElem_push_eq]
 
+/-- The element of an array with one pushed, at the array's old size, is the one pushed. -/
+theorem push_at_size {α : Type} [Inhabited α] (a : Array α) (x : α) (n : Nat) (h : a.size = n) : (a.push x)[n]! = x := by
+  subst h; exact push_at a x
+
+/-- An element of an array with one pushed, before the array's old size, is the array's own. -/
+theorem push_lt_size {α : Type} [Inhabited α] (a : Array α) (x : α) (k n : Nat) (h : a.size = n) (hk : k < n) :
+    (a.push x)[k]! = a[k]! := by
+  subst h; exact push_lt a x k hk
+
+/-- A natural number's integer, as the generated Lean writes it, is its cast, as `omega` reads it. -/
+theorem natCast_int (n : Nat) : (NatCast.natCast n : Int) = (Nat.cast n : Int) := rfl
+
 end VirRules
