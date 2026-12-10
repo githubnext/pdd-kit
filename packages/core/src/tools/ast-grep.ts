@@ -389,7 +389,7 @@ async function validateAndResolvePaths(paths: string[], cwd: string): Promise<Re
     }
   }
   if (resolved.length === 0) {
-    throw new ToolError(`ast_grep path does not exist: ${missing[0] ?? scopePaths[0]}`);
+    throw new ToolError(`ast_grep path does not exist: ${printedPath(missing[0] ?? scopePaths[0] ?? "")}`);
   }
   return {
     paths: resolved,

@@ -151,7 +151,7 @@ export async function scaffoldCrate(input: ScaffoldInput, signal: AbortSignal): 
     const fresh = existing === undefined;
     if (fresh && input.name === undefined) throw new UsageError(`${printedPath(manifest)} doesn't exist: scaffold sets up an existing crate in place. Name the crate with --crate <dir>, or a new one with --crate <dir> --name <package>.`);
     const name = input.name ?? basename(crate);
-    if (fresh && !/^[A-Za-z][A-Za-z0-9_-]*$/.test(name)) throw new UsageError(`"${name}" isn't a Cargo package name, so nothing was written: name it with --name.`);
+    if (fresh && !/^[A-Za-z][A-Za-z0-9_-]*$/.test(name)) throw new UsageError(`"${printedPath(name)}" isn't a Cargo package name, so nothing was written: name it with --name.`);
     if (existing !== undefined && tableStart(existing.split("\n"), "package") < 0) throw new UsageError(`${printedPath(manifest)} is a workspace's manifest: name one of its member crates with --crate, so nothing was written.`);
 
     // The pinned Verus, found where pdd-kit looks for it or installed in its tools folder, first on PATH for `cargo verus`.

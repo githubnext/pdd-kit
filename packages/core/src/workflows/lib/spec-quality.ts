@@ -345,7 +345,7 @@ export async function readReport(path: string): Promise<{ mutation: MutationRepo
     try {
         value = JSON.parse(await readFile(path, "utf8"));
     } catch (error) {
-        return { problem: `${printedPath(path)} can't be read: ${(error as Error).message}` };
+        return { problem: `${printedPath(path)} can't be read: ${printedPath((error as Error).message)}` };
     }
     const stamp = typeof value === "object" && value !== null ? (value as { schema?: unknown }).schema : undefined;
     if (stamp === earlierMutationReport) return { problem: `${printedPath(path)} is a mutation report from an earlier pdd-kit, which counted a mutant the backend's tool refused to read as killed; run mutate again` };
@@ -353,7 +353,7 @@ export async function readReport(path: string): Promise<{ mutation: MutationRepo
         if (!Check(mutationReportSchema, value)) return { problem: `${printedPath(path)} isn't a whole mutation report: ${firstErrors(mutationReportSchema, value)}` };
         const files = new Set(value.files.map(file => file.path));
         const strays = [...new Set(value.mutants.filter(mutant => !files.has(mutant.file)).map(mutant => mutant.file))];
-        if (strays.length) return { problem: `${printedPath(path)} lists mutants of ${strays.join(", ")}, which it doesn't hash` };
+        if (strays.length) return { problem: `${printedPath(path)} lists mutants of ${strays.map(printedPath).join(", ")}, which it doesn't hash` };
         return { mutation: value };
     }
     if (stamp === differentialReportSchemaId) {

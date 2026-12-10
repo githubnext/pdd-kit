@@ -171,7 +171,7 @@ const toolchain: BackendTool = {
     await compare("lib/krml", () => sha256Tree(join(install, "lib", "krml")), pinned.krmllib);
     await compare(`lib/fstar/z3-${fstarPin.z3}/bin/${z3Program}`, () => sha256(join(install, "lib", "fstar", `z3-${fstarPin.z3}`, "bin", z3Program)), pinned.z3);
     const z3 = await realpath(join(install, "lib", "fstar", `z3-${fstarPin.z3}`, "bin", z3Program)).catch(() => undefined);
-    if (z3 !== undefined && !z3.startsWith(`${printedPath(install)}${sep}`)) lines.push(`NOTE the bundled Z3 resolves to ${z3}, outside the install at ${printedPath(install)}`);
+    if (z3 !== undefined && !z3.startsWith(`${install}${sep}`)) lines.push(`NOTE the bundled Z3 resolves to ${printedPath(z3)}, outside the install at ${printedPath(install)}`);
     lines.push("A Z3 that answers unsat to every query verifies a false claim. pdd-kit's canary: a `fn` with `ensures pure False` must be rejected.");
     return lines.join("\n");
   },

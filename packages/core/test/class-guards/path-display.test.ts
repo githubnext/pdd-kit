@@ -95,12 +95,17 @@ function setTo(name: Node): Node[] {
  * - what a function named for a path gives, such as `physicalPath(resolve(work))` or `await realpath(root)`, or one
  *   declared once to give a path;
  * - a string named for a path;
- * - either branch of a condition that is one of these;
+ * - either branch of a condition, or either side of `??` or `||`, that is one of these;
+ * - an element of a list of paths, such as `files[0]`, or what `.catch` keeps of a promised path;
  * - a name declared once and set to any of these.
  */
 function pathValue(node: Node, pathCalls: ReadonlySet<Node>, depth = 0): boolean {
   if (Node.isParenthesizedExpression(node) || Node.isNonNullExpression(node) || Node.isAsExpression(node) || Node.isAwaitExpression(node)) return pathValue(node.getExpression(), pathCalls, depth);
   if (Node.isConditionalExpression(node)) return pathValue(node.getWhenTrue(), pathCalls, depth) || pathValue(node.getWhenFalse(), pathCalls, depth);
+  // `resolved ?? checkout`, `found || file`: either side may be what prints.
+  if (Node.isBinaryExpression(node) && ["??", "||"].includes(node.getOperatorToken().getText())) return pathValue(node.getLeft(), pathCalls, depth) || pathValue(node.getRight(), pathCalls, depth);
+  // `files[0]`: an element of a list of paths.
+  if (Node.isElementAccessExpression(node)) return computedString(node) && pathList(node.getExpression(), pathCalls, depth);
   if (Node.isCallExpression(node)) {
     if (pathCalls.has(node) || callsDeclared(node, pathDoors)) return true;
     if (callsDeclared(node, printers)) return false;
@@ -114,6 +119,8 @@ function pathValue(node: Node, pathCalls: ReadonlySet<Node>, depth = 0): boolean
       }
       return false;
     }
+    // `realpath(path).catch(() => undefined)`: the path, when the promise keeps it.
+    if (Node.isPropertyAccessExpression(callee) && callee.getName() === "catch") return pathValue(callee.getExpression(), pathCalls, depth);
     const parent = node.getParent();
     if (!computedString(parent !== undefined && Node.isAwaitExpression(parent) ? parent : node)) return false;
     if (Node.isPropertyAccessExpression(callee)) return pathMethods.has(callee.getName()) && pathValue(callee.getExpression(), pathCalls, depth);
@@ -137,7 +144,16 @@ function pathValue(node: Node, pathCalls: ReadonlySet<Node>, depth = 0): boolean
  */
 function pathList(node: Node, pathCalls: ReadonlySet<Node>, depth = 0): boolean {
   if (Node.isParenthesizedExpression(node) || Node.isNonNullExpression(node) || Node.isAsExpression(node)) return pathList(node.getExpression(), pathCalls, depth);
-  if (Node.isArrayLiteralExpression(node)) return node.getElements().length > 0 && node.getElements().every(element => pathValue(element, pathCalls, depth));
+  if (Node.isArrayLiteralExpression(node)) {
+    const elements = node.getElements();
+    // `[...new Set(files)]` or `[...files]`: the same paths, each once.
+    if (elements.length === 1 && Node.isSpreadElement(elements[0]!)) {
+      const spread = elements[0].getExpression();
+      if (Node.isNewExpression(spread) && spread.getExpression().getText() === "Set") return spread.getArguments().length === 1 && pathList(spread.getArguments()[0]!, pathCalls, depth);
+      return pathList(spread, pathCalls, depth);
+    }
+    return elements.length > 0 && elements.every(element => pathValue(element, pathCalls, depth));
+  }
   if (Node.isCallExpression(node)) {
     const callee = node.getExpression();
     if (!Node.isPropertyAccessExpression(callee)) return false;
@@ -245,6 +261,40 @@ const pathDisplay: GuardRule = {
 
 guardRule(pathDisplay, new URL("./path-display.allow.json", import.meta.url));
 
+/** A comparison of a string, or a check of one against a pattern or a collection. */
+const comparing = /^(?:startsWith|endsWith|includes|indexOf|lastIndexOf|has|get|test|match|localeCompare)$/;
+
+/**
+ * PI-6's hits in `file`: each call to printedPath whose result a comparison reads, through a template or not. What
+ * printedPath gives is for a person to read, and a quoted path never equals, starts or holds the path it quotes.
+ */
+function comparedPrints(file: SourceFile): Hit[] {
+  const hits: Hit[] = [];
+  for (const call of file.getDescendants().filter(Node.isCallExpression)) {
+    if (!callsDeclared(call, printers)) continue;
+    let at: Node = call;
+    let parent = at.getParent();
+    while (parent !== undefined && (Node.isTemplateSpan(parent) || Node.isTemplateExpression(parent) || Node.isParenthesizedExpression(parent) || Node.isBinaryExpression(parent) && parent.getOperatorToken().getText() === "+")) {
+      at = parent;
+      parent = at.getParent();
+    }
+    if (parent === undefined) continue;
+    const compared = Node.isBinaryExpression(parent) && ["===", "!==", "==", "!=", "<", ">", "<=", ">="].includes(parent.getOperatorToken().getText())
+      || Node.isCallExpression(parent) && Node.isPropertyAccessExpression(parent.getExpression()) && (comparing.test((parent.getExpression() as import("ts-morph").PropertyAccessExpression).getName()) || parent.getArguments().includes(at) && comparing.test((parent.getExpression() as import("ts-morph").PropertyAccessExpression).getName()));
+    if (compared) hits.push(hit(call));
+  }
+  return hits;
+}
+
+const printedCompared: GuardRule = {
+  id: "PI-6",
+  why: "no comparison reads what printedPath or shownPath prints: a quoted path never equals, starts or holds the path it quotes",
+  fix: "compare the path itself, and print it through printedPath only in the message",
+  find: (project: Project) => project.getSourceFiles().flatMap(comparedPrints),
+};
+
+guardRule(printedCompared, new URL("./path-display.allow.json", import.meta.url));
+
 test("PI-5 finds a path a message prints raw, and not one printedPath or shownPath prints, a constant, or a path a run builds", () => {
   plantedViolation(pathDisplay, {
     "src/workflows/lib/printed-path.ts": "export function printedPath(path: string): string { return path; }\n",
@@ -281,10 +331,32 @@ test("PI-5 finds a path a message prints raw, and not one printedPath or shownPa
       "  if (outside.length) throw new Error(`${outside.join(\", \")} are outside`);",
       // One hit: a path in each element of a list a map makes and a join joins into an account's line.
       "  lines.push(`TRUSTED RESOLUTION ${[source].map(at => `${at.path}:1`).join(\", \")}`);",
+      // Three hits: an element of a list of paths, a path behind `??`, and a list of paths spread from a Set.
+      "  const strays: string[] = [...new Set(outside)];",
+      "  if (outside.length) problems.push(`DRIFT ${outside[0]} first, then ${strays.join(\", \")}`);",
+      "  const resolved: string | undefined = outside[1];",
+      "  if (named) problems.push(`BUILD at ${resolved ?? \"no build\"}`);",
       // None: a list a person reads through printedPath.
       "  if (outside.length) throw new Error(`${outside.map(printedPath).join(\", \")} are outside`);",
       "  return [refusal, repo, target, unsupported];",
       "}",
     ].join("\n"),
-  }, 11);
+  }, 14);
+});
+
+test("PI-6 finds a comparison that reads what printedPath prints, and not one of the path itself", () => {
+  plantedViolation(printedCompared, {
+    "src/workflows/lib/printed-path.ts": "export function printedPath(path: string): string { return path; }\n",
+    "src/compare.ts": [
+      'import { printedPath } from "./workflows/lib/printed-path.ts";',
+      "export function inside(z3: string, install: string, seen: Set<string>, lines: string[]) {",
+      // Three hits: a prefix, an equality and a set's lookup, each of a printed path.
+      "  if (!z3.startsWith(`${printedPath(install)}/`)) lines.push(`outside ${printedPath(install)}`);",
+      "  if (printedPath(z3) === install) lines.push(\"same\");",
+      "  if (seen.has(printedPath(z3))) lines.push(\"seen\");",
+      // None: the path itself is compared, and printed only in the message.
+      "  if (!z3.startsWith(`${install}/`)) lines.push(`NOTE ${printedPath(z3)} is outside ${printedPath(install)}`);",
+      "}",
+    ].join("\n"),
+  }, 3);
 });
