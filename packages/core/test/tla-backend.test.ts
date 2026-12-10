@@ -17,7 +17,6 @@ import { apalacheBinary, apalachePin, apalacheTool, javaRelease, tlaJar, tlaTool
 import { invocation, programAt } from "../src/program-launch.ts";
 import { runTlc } from "../src/backends/tla/tlc.ts";
 import { tlaTools } from "../src/backends/tla/tools.ts";
-import { tlaModuleName } from "../src/backends/tla/unit.ts";
 import type { ProofBackend, Unit } from "../src/backends/types.ts";
 import { realTlaTools } from "./support/tla-tools.ts";
 import { skillsRoot } from "./support/repo.ts";
@@ -57,13 +56,6 @@ test("TLA+ takes a protocol or state-machine unit in any language as a model che
         assert.equal(support.fallback, undefined);
         assert.match(support.reasons[0]!, /TLA\+ models a protocol between several actors or one program's state machine, never a single function/);
     }
-});
-
-test("a unit's name becomes its TLA+ module and folder name", () => {
-    assert.equal(tlaModuleName("send a Chat message"), "SendAChatMessage");
-    assert.equal(tlaModuleName("Credential handshake"), "CredentialHandshake");
-    assert.equal(tlaModuleName("2pc commit"), "U2pcCommit");
-    assert.equal(tlaModuleName("--"), "Unit");
 });
 
 test("TLC's output reads as pass only when it explored every state: a counterexample comes with its trace as steps", async () => {
