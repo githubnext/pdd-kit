@@ -365,14 +365,14 @@ export async function readReport(path: string): Promise<{ mutation: MutationRepo
  * Whether a report's files still hold the text the run mutated or compared: a report on files changed since is stale.
  * Only the files' content decides, never the folder the report says it was made in, which it states about itself; which
  * files the gate may read comes only from the caller. So a report, wherever it was made, counts only when it names each
- * file inside the project as the repository writes it, with no `.`, `..` or other spelling, or outside the project as
- * a file the plan names or a file inside the checker's scratch folder (`allowed`). Each file is read once through a
- * folder handle: the project's, the scratch folder's, or for a plan's file outside the project its own folder's. A link
- * anywhere on the way down, anything but a regular file, or text that isn't UTF-8 makes the report stale. A file the
- * report names twice, mutated and as an input, is read once and both records are compared with that one text. The
- * texts read come back with the problems, so the gate reads those files no more.
+ * file inside the project as the repository writes it, with no `.`, `..` or other spelling, or outside the project as a
+ * file the plan names or, for a check's input (`held`), a file inside the checker's scratch folder. Each file is read
+ * once through a folder handle: the project's, the scratch folder's, or for a plan's file outside the project its own
+ * folder's. A link anywhere on the way down, anything but a regular file, or text that isn't UTF-8 makes the report
+ * stale. A file the report names twice, mutated and as an input, is read once and both records are compared with that
+ * one text. The texts read come back with the problems, so the gate reads those files no more.
  */
-async function stale(contained: ContainedFiles, cwd: string, files: readonly { path: string; sha256: string }[], allowed: { planned: ReadonlySet<string>; scratch?: string }): Promise<{ changed: string[]; read: Map<string, string> }> {
+async function stale(contained: ContainedFiles, cwd: string, files: readonly { path: string; sha256: string; held?: boolean }[], allowed: { planned: ReadonlySet<string>; scratch?: string }): Promise<{ changed: string[]; read: Map<string, string> }> {
     const changed: string[] = [];
     const read = new Map<string, string>();
     const folders: Awaited<ReturnType<ContainedFiles>>[] = [];
@@ -390,9 +390,9 @@ async function stale(contained: ContainedFiles, cwd: string, files: readonly { p
             const inside = !isAbsolute(file.path) && !win32.isAbsolute(file.path) && pathFrom(cwd, path) === file.path;
             const outside = !inside && leavesFolder(relative(cwd, path));
             const planned = outside && allowed.planned.has(path);
-            const held = outside && !planned && allowed.scratch !== undefined && !leavesFolder(relative(allowed.scratch, path));
+            const held = outside && !planned && file.held === true && allowed.scratch !== undefined && !leavesFolder(relative(allowed.scratch, path));
             if (!inside && !planned && !held) {
-                changed.push(`it names ${file.path}, which isn't a path inside the project as the repository writes it, a file the plan names, or a file in the scratch folder (--scratch)`);
+                changed.push(`it names ${file.path}, which isn't a path inside the project as the repository writes it, a file the plan names, or a check's input in the scratch folder (--scratch)`);
                 continue;
             }
             if (!once.has(path)) {
@@ -502,7 +502,7 @@ export async function judgeSpecQuality(input: JudgeInput): Promise<SpecQualityJu
             let counted = 0;
             for (const { report, path, claims } of ofKind) {
                 reports.push(path);
-                const { changed, read } = await stale(input.contained, input.cwd, [...report.files, ...report.inputs], allowed);
+                const { changed, read } = await stale(input.contained, input.cwd, [...report.files, ...report.inputs.map(file => ({ ...file, held: true }))], allowed);
                 // A report counts only whole: none of a stale report's files is read again, by any name.
                 if (changed.length) {
                     problems.push(`${unit.name}: the ${kind} mutation report ${path} is stale: ${changed.join("; ")}.`);

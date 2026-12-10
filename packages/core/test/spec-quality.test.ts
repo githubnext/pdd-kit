@@ -1030,7 +1030,7 @@ test("a report counts only on its files' content, each read once inside the proj
     await mkdir(outside);
     for (const root of [cwd, "/elsewhere"]) {
         for (const path of [relative(cwd, outside), outside, `spec/../${qualityFiles.spec}`, `./${qualityFiles.spec}`]) {
-            assert.deepEqual(await judged({ ...whole, root, files: [...whole.files, { path, sha256: "0".repeat(64) }] }), stale(`it names ${path}, which isn't a path inside the project as the repository writes it, a file the plan names, or a file in the scratch folder (--scratch)`), `${root} ${path}`);
+            assert.deepEqual(await judged({ ...whole, root, files: [...whole.files, { path, sha256: "0".repeat(64) }] }), stale(`it names ${path}, which isn't a path inside the project as the repository writes it, a file the plan names, or a check's input in the scratch folder (--scratch)`), `${root} ${path}`);
         }
     }
 
@@ -1041,6 +1041,8 @@ test("a report counts only on its files' content, each read once inside the proj
     const heldHash = createHash("sha256").update("the held-out cases\n").digest("hex");
     assert.deepEqual(await judged({ ...whole, inputs: [...whole.inputs, { path: held, sha256: heldHash }] }), [], "a held-out check in the scratch folder");
     assert.deepEqual(await judged({ ...whole, inputs: [...whole.inputs, { path: held, sha256: "0".repeat(64) }] }), stale(`${held} changed since the run`));
+    // Only as a check's input: a file in the scratch folder is never one the run mutated.
+    assert.deepEqual(await judged({ ...whole, files: [...whole.files, { path: held, sha256: heldHash }] }), stale(`it names ${held}, which isn't a path inside the project as the repository writes it, a file the plan names, or a check's input in the scratch folder (--scratch)`));
     if (process.platform !== "win32") {
         await symlink(outside, join(scratch, "linked-out"));
         const problems = await judged({ ...whole, inputs: [...whole.inputs, { path: join(scratch, "linked-out"), sha256: heldHash }] });
