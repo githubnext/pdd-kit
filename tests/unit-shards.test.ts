@@ -5,7 +5,10 @@ import { test } from "node:test";
 
 import { load } from "js-yaml";
 
-import { provesEverything, runnerParts, runnerPlace, runnerUnits, touchedUnits, unitGroups } from "../.github/scripts/unit-shards.ts";
+import { gateTargets, provesEverything, runnerParts, runnerPlace, runnerUnits, touchedUnits, unitGroups, type Repository, type Targets } from "../.github/scripts/unit-shards.ts";
+import { toolsHome } from "../packages/core/src/backends/install.ts";
+import { lscPin } from "../packages/core/src/backends/lemmascript/lsc.ts";
+import { lscTypeScript } from "../packages/core/src/backends/lemmascript/trust.ts";
 
 const files: Record<string, string> = {
   "packages/core/src/folder-rules.ts": `export const inside = 1;\n`,
@@ -20,8 +23,13 @@ const files: Record<string, string> = {
 const repository = { files: Object.keys(files), read: (path: string) => files[path] ?? "" };
 const units = Object.keys(files).filter(path => path !== "packages/core/src/plain.ts");
 
+/** A stand-in for the gate's resolution in these trees: each relative import of a tracked file by its own path. */
+const relativeTargets = (repository: Repository): Targets => file => [...repository.read(file).matchAll(/from "(\.[^"]+)"/g)]
+  .map(match => join(file, "..", match[1]!).split("\\").join("/"))
+  .filter(path => repository.files.includes(path));
+
 test("a unit shares a group with each unit it imports from, and theirs in turn, but not with one it reaches through another module or names", () => {
-  const groups = unitGroups(repository, units).map(group => [...group].sort()).sort((left, right) => left[0]!.localeCompare(right[0]!));
+  const groups = unitGroups(repository, units, relativeTargets(repository)).map(group => [...group].sort()).sort((left, right) => left[0]!.localeCompare(right[0]!));
   assert.deepEqual(groups, [
     ["packages/core/src/folder-rules.test.ts", "packages/core/src/folder-rules.ts", "packages/core/src/path-rules.test.ts", "packages/core/src/path-rules.ts"],
     ["packages/core/src/name-rules.ts"],
@@ -47,7 +55,7 @@ test("the runners' parts hold every tracked .def.lean exactly once, one with no 
   };
   const repository = { files: Object.keys(generated), read: (path: string) => generated[path as keyof typeof generated] ?? "" };
   for (const total of [1, 2, 3, 5]) {
-    const parts = Array.from({ length: total }, (_, index) => [...runnerUnits(repository, index + 1, total).mine]);
+    const parts = Array.from({ length: total }, (_, index) => [...runnerUnits(repository, index + 1, total, relativeTargets(repository)).mine]);
     assert.deepEqual(parts.flat().sort(), Object.keys(generated).filter(file => file.endsWith(".def.lean")).sort(), `${total} runners`);
   }
 });
@@ -66,6 +74,28 @@ test("test.yml starts one LemmaScript runner for each place unit-shards.ts is gi
   const total = Number(/\/(\d+)$/.exec(step?.run ?? "")?.[1]);
   assert.ok(total >= 1, "the unit-shards step names its total");
   assert.deepEqual(job.strategy?.matrix?.shard, Array.from({ length: total }, (_, index) => index + 1));
+});
+
+/** The TypeScript compiler the pinned lsc carries, where pdd-kit installed it, or why the test that needs it skips. */
+const ts = lscTypeScript({ PATH: join(toolsHome(), "lemmascript", lscPin.version, "node_modules", ".bin") });
+
+test("units group by their imports as the trust gate resolves them, with the pinned lsc's own TypeScript: a ./unit.js names unit.ts", { skip: ts === undefined ? `the pinned lsc ${lscPin.version} isn't installed in ${toolsHome()}` : false }, () => {
+  const tree: Record<string, string> = {
+    "tsconfig.json": JSON.stringify({ compilerOptions: { module: "nodenext", moduleResolution: "nodenext", allowImportingTsExtensions: true } }),
+    "packages/core/src/folder-rules.ts": `export const inside = 1;\n`,
+    "packages/core/src/path-rules.ts": `import { inside } from "./folder-rules.js";\nexport const path = inside;\n`,
+    "packages/core/src/slug-rules.ts": `export const slug = 1;\n`,
+    "packages/core/src/slug-rules.test.ts": `import { slug } from "./slug-rules.ts";\n`,
+    "packages/core/src/loose.ts": `import { inside } from "../elsewhere/folder-rules.js";\nexport const loose = inside;\n`,
+  };
+  const repository = { files: Object.keys(tree), read: (path: string) => tree[path] ?? "" };
+  const units = ["packages/core/src/folder-rules.ts", "packages/core/src/path-rules.ts", "packages/core/src/slug-rules.ts", "packages/core/src/slug-rules.test.ts", "packages/core/src/loose.ts"];
+  const groups = unitGroups(repository, units, gateTargets(ts!, repository, "/repository")).map(group => [...group].sort()).sort((left, right) => left[0]!.localeCompare(right[0]!));
+  assert.deepEqual(groups, [
+    ["packages/core/src/folder-rules.ts", "packages/core/src/path-rules.ts"],
+    ["packages/core/src/loose.ts"],
+    ["packages/core/src/slug-rules.test.ts", "packages/core/src/slug-rules.ts"],
+  ]);
 });
 
 test("a pull request proves every unit when it changes CI, the trust gate, the proof backends, a Lake package, the dependencies or tsconfig, or deletes a TypeScript or Lean file", () => {
@@ -92,7 +122,7 @@ test("a change touches a unit through its own TypeScript or Lean files, a Lean f
     "packages/core/src/stray.lean": "",
   };
   const repository = { files: Object.keys(tree), read: (path: string) => tree[path] ?? "" };
-  const touched = (...changed: string[]) => { const result = touchedUnits(repository, units, changed); return typeof result === "string" ? result : [...result].sort(); };
+  const touched = (...changed: string[]) => { const result = touchedUnits(repository, units, changed, relativeTargets(repository)); return typeof result === "string" ? result : [...result].sort(); };
   assert.deepEqual(touched("packages/core/src/name-rules.ts"), ["packages/core/src/name-rules.ts"]);
   assert.deepEqual(touched("packages/core/src/name-rules.def.lean"), ["packages/core/src/name-rules.ts"]);
   assert.deepEqual(touched("packages/core/src/slug-rules.test.proof.lean"), ["packages/core/src/slug-rules.test.ts"], "a test's Lean file is the test unit's, not its code unit's");
@@ -112,11 +142,11 @@ test("a pull request's runners share only the groups its change touches, each ch
     "packages/core/src/name-rules.def.lean": "",
   };
   const repository = { files: Object.keys(generated), read: (path: string) => generated[path as keyof typeof generated] ?? "" };
-  const proved = (changed?: { path: string; deleted: boolean }[]) => Array.from({ length: 5 }, (_, index) => [...runnerUnits(repository, index + 1, 5, changed).mine]).flat().sort();
+  const proved = (changed?: { path: string; deleted: boolean }[]) => Array.from({ length: 5 }, (_, index) => [...runnerUnits(repository, index + 1, 5, relativeTargets(repository), changed).mine]).flat().sort();
   const all = Object.keys(generated).filter(file => file.endsWith(".def.lean")).sort();
   assert.deepEqual(proved(), all, "a push proves every unit");
   assert.deepEqual(proved([{ path: "packages/core/src/path-rules.ts", deleted: false }]), ["packages/core/src/folder-rules.def.lean", "packages/core/src/path-rules.def.lean"], "the touched unit's whole group: path-rules imports folder-rules");
   assert.deepEqual(proved([{ path: "README.md", deleted: false }]), [], "a change no unit reads proves none");
   assert.deepEqual(proved([{ path: "packages/core/src/path-rules.ts", deleted: false }, { path: "lakefile.lean", deleted: false }]), all);
-  assert.match(runnerUnits(repository, 1, 5, [{ path: "tsconfig.json", deleted: false }]).why, /^every unit: tsconfig\.json changes how TypeScript/);
+  assert.match(runnerUnits(repository, 1, 5, relativeTargets(repository), [{ path: "tsconfig.json", deleted: false }]).why, /^every unit: tsconfig\.json changes how TypeScript/);
 });

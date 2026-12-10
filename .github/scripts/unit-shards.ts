@@ -1,7 +1,53 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { dirname, relative, resolve } from "node:path";
 
-import { imports, type Repository } from "./test-plan.ts";
+import { lscTypeScript, moduleSpecifiers } from "../../packages/core/src/backends/lemmascript/trust.ts";
+
+/** The repository as the shards read it: its tracked files, by their paths from its top, and each one's text. */
+export type Repository = { files: readonly string[]; read(path: string): string };
+
+/** The tracked files a tracked file's imports, re-exports and loads lead to. */
+export type Targets = (file: string) => string[];
+
+type Ts = NonNullable<ReturnType<typeof lscTypeScript>>;
+
+/**
+ * Where each tracked file's imports lead, as the trust gate finds them: the pinned lsc's own TypeScript compiler parses
+ * every module the file names and resolves it with the nearest tsconfig.json's options and JavaScript allowed, so a
+ * `./unit.js` that names `unit.ts` leads there. Only tracked files count, by their paths from the repository's top.
+ */
+export function gateTargets(ts: Ts, repository: Repository, top: string = process.cwd()): Targets {
+  const tracked = new Set(repository.files);
+  const inRepository = (path: string) => relative(top, resolve(top, path)).split("\\").join("/");
+  const host = {
+    fileExists: (path: string) => tracked.has(inRepository(path)),
+    readFile: (path: string) => (tracked.has(inRepository(path)) ? repository.read(inRepository(path)) : undefined),
+  };
+  const options = new Map<string, object>();
+  return file => {
+    const at = resolve(top, file);
+    const config = ts.findConfigFile(dirname(at), host.fileExists) ?? "";
+    let chosen = options.get(config);
+    if (chosen === undefined) {
+      const read = config ? ts.readConfigFile(config, host.readFile).config : undefined;
+      chosen = { ...read === undefined ? {} : ts.parseJsonConfigFileContent(read, ts.sys, dirname(config)).options, allowJs: true };
+      options.set(config, chosen);
+    }
+    return moduleSpecifiers(ts, at, repository.read(file))
+      .map(specifier => ts.resolveModuleName(specifier, at, chosen, host).resolvedModule?.resolvedFileName)
+      .filter((found): found is string => found !== undefined)
+      .map(inRepository)
+      .filter(found => tracked.has(found));
+  };
+}
+
+/** Each tracked TypeScript or JavaScript file's import targets. */
+export function imports(repository: Repository, targets: Targets): Map<string, Set<string>> {
+  const edges = new Map<string, Set<string>>();
+  for (const path of repository.files) if (/\.(?:[cm]?ts|[cm]?js|tsx|jsx)$/.test(path)) edges.set(path, new Set(targets(path)));
+  return edges;
+}
 
 /**
  * Committed units, each by its TypeScript source, grouped so that a unit and every unit it imports from share a group,
@@ -9,8 +55,8 @@ import { imports, type Repository } from "./test-plan.ts";
  * checks the file the import names, so a trust gate run over one group finds every proof the group's units import. A
  * unit that reaches another only through a module that isn't a unit, or by naming its file, imports no proof from it.
  */
-export function unitGroups(repository: Repository, units: readonly string[]): string[][] {
-  const edges = imports(repository);
+export function unitGroups(repository: Repository, units: readonly string[], targets: Targets): string[][] {
+  const edges = imports(repository, targets);
   const group = new Map(units.map(unit => [unit, unit]));
   const find = (unit: string): string => {
     const parent = group.get(unit)!;
@@ -49,17 +95,17 @@ function unitOf(tracked: ReadonlySet<string>, file: string): string {
  * it needs every unit proved; without, they share every group. Either way the runners' parts together hold each chosen
  * `.def.lean` just once.
  */
-export function runnerUnits(repository: Repository, shard: number, total: number, changed?: readonly Change[]): { generated: string[]; mine: Set<string>; why: string } {
+export function runnerUnits(repository: Repository, shard: number, total: number, targets: Targets, changed?: readonly Change[]): { generated: string[]; mine: Set<string>; why: string } {
   const tracked = new Set(repository.files);
   const generated = repository.files.filter(file => file.endsWith(".def.lean"));
   const units = generated.map(file => unitOf(tracked, file));
-  let groups = unitGroups(repository, units);
+  let groups = unitGroups(repository, units, targets);
   let why = "every unit";
   if (changed !== undefined) {
     const everything = provesEverything(changed);
     if (everything !== undefined) why = `every unit: ${everything}`;
     else {
-      const touched = touchedUnits(repository, units, changed.map(change => change.path));
+      const touched = touchedUnits(repository, units, changed.map(change => change.path), targets);
       if (typeof touched === "string") why = `every unit: ${touched}`;
       else {
         groups = groups.filter(group => group.some(unit => touched.has(unit)));
@@ -97,8 +143,8 @@ export function provesEverything(changed: readonly Change[]): string | undefined
  * after its `//@ lean-module`, and a unit whose TypeScript imports, however deep, reach a changed file, since lsc reads
  * what a unit imports. A string, why every unit is touched, when a changed Lean file is named after no unit.
  */
-export function touchedUnits(repository: Repository, units: readonly string[], changed: readonly string[]): Set<string> | string {
-  const edges = imports(repository);
+export function touchedUnits(repository: Repository, units: readonly string[], changed: readonly string[], targets: Targets): Set<string> | string {
+  const edges = imports(repository, targets);
   // Each Lean file's unit is the one with the longest name it starts with, so `x.test.def.lean` is x.test's, not x's.
   const owner = new Map<string, { unit: string; stem: string }>();
   for (const unit of units) {
@@ -158,9 +204,15 @@ function main(argv: readonly string[]): number {
     return 2;
   }
   const files = execFileSync("git", ["ls-files", "-z"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).split("\0").filter(Boolean);
+  const ts = lscTypeScript();
+  if (ts === undefined) {
+    console.error("The pinned lsc isn't on PATH, so its TypeScript compiler can't find the units' imports as the trust gate does: install the pinned lemmascript package first.");
+    return 1;
+  }
+  const repository: Repository = { files, read: path => readFileSync(path, "utf8") };
   // A pull request proves the units its change touches; anything else, or a change that can't be read, proves them all.
   const changed = process.env.GITHUB_EVENT_NAME === "pull_request" ? pullRequestChange() : undefined;
-  const { generated, mine, why } = runnerUnits({ files, read: path => readFileSync(path, "utf8") }, place.shard, place.total, changed);
+  const { generated, mine, why } = runnerUnits(repository, place.shard, place.total, gateTargets(ts, repository), changed);
   console.log(`The runners prove ${why}.`);
   console.log(`Runner ${place.shard} of ${place.total} proves ${mine.size} of the ${generated.length} units' generated files:`);
   for (const file of mine) console.log(`  ${file}`);
