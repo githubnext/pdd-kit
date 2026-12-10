@@ -131,10 +131,10 @@ export declare function containedOpen(from: string): number
 
 /**
  * The UTF-8 text of the regular file `parts` names below bound folder `folder`, read through the same handles a write
- * walks, or nothing when it, or a folder on the way, isn't there. A link on the way, or at the file, is refused, and so
- * is anything but a regular file.
+ * walks, and which file it is, or nothing when it, or a folder on the way, isn't there. A link on the way, or at the
+ * file, is refused, and so is anything but a regular file.
  */
-export declare function containedRead(folder: number, parts: Array<string>): string | null
+export declare function containedRead(folder: number, parts: Array<string>): ContainedText | null
 
 /**
  * Removes what `parts` names below bound folder `folder`, through the same handles a write walks: a file; a link as
@@ -161,6 +161,17 @@ export declare function containedRemove(folder: number, parts: Array<string>): b
  * file in place; one whose checked file was removed, rather than moved away, isn't seen.
  */
 export declare function containedReplace(folder: number, parts: Array<string>, bytes: Buffer): void
+
+/** A file's text, and which file it was read from. */
+export interface ContainedText {
+  text: string
+  /**
+   * The file the text was read from, as its device and file number (on Windows, its volume's serial number and file
+   * index), from the very handle the text was read through: two names of one file, as a folder that compares names
+   * without case, a short alias or a hard link gives, read as one file.
+   */
+  file: string
+}
 
 /**
  * Creates the file `parts` names below bound folder `folder`, with every missing folder on the way, and writes `text`
@@ -229,6 +240,25 @@ export declare function installSession(): number
  * taken for gone. False elsewhere.
  */
 export declare function installSessionLive(id: number): boolean
+
+/** How many processes are in the command's job `id`, on Windows: one leaves it once it has exited. 0 elsewhere. */
+export declare function processJobActive(id: number): number
+
+/**
+ * Closes the command's job `id`, on Windows. With `keep`, what it holds runs on, as what a command started does on
+ * POSIX once the command has ended; without, Windows ends it. Nothing elsewhere.
+ */
+export declare function processJobClose(id: number, keep: boolean): void
+
+/** Ends every process in the command's job `id`, on Windows, without waiting for them to end; nothing elsewhere. */
+export declare function processJobEnd(id: number): void
+
+/**
+ * Puts process `pid`, a command pdd-kit started a moment ago, in a job object of its own, on Windows: its id. The job
+ * takes every process the command starts after, and ends what it holds once its last handle closes, as when pdd-kit's
+ * own process ends. Throws when Windows won't put the process in a job, as when a job it is in forbids it. Elsewhere 0.
+ */
+export declare function processJobStart(pid: number): number
 
 /** Why an edit left its file as it was: the file can't be written, though it reads. */
 export interface WriteRefusal {

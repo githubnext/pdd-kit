@@ -103,10 +103,16 @@ export interface BackendCommands {
  */
 export interface CheckStep {
   describe: string;
-  run(root: string, env: Readonly<Record<string, string>>, signal: AbortSignal): Promise<{ exitCode: number | null; output: string }>;
+  /** `onLeftRunning` is told what runProcess tells it of each program the step starts: what that started may still run. */
+  run(root: string, env: Readonly<Record<string, string>>, signal: AbortSignal, onLeftRunning?: (why: string) => void): Promise<{ exitCode: number | null; output: string }>;
 }
 
-export interface CiStep { name: string; run: Command; cacheKey?: readonly string[] }
+/**
+ * A CI install step. `cachePath` is a folder, relative to the project, that the step builds and CI keeps between runs
+ * under `cacheKey` and the runner's platform: restored before the install steps, and saved after this step when the
+ * restore missed, so only a run with a new key builds it.
+ */
+export interface CiStep { name: string; run: Command; cacheKey?: readonly string[]; cachePath?: string }
 /** A check a CI step runs that the project commits with its verified code, and the command that writes it, run once outside CI. */
 export interface CiFile { path: string; write: Command; describe: string }
 /**

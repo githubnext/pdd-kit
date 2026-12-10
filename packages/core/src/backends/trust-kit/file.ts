@@ -4,12 +4,13 @@ import { dirname, join, resolve, sep } from "node:path";
 
 import { shellQuote } from "../../workflows/lib/processes.ts";
 import { linkOnTheWay } from "../contained.ts";
-import { containedWrites, NativeModuleMissing, type ContainedWrites } from "../contained-writes.ts";
+import { containedWrites, NativeModuleMismatch, NativeModuleMissing, type ContainedWrites } from "../contained-writes.ts";
 import { leanAuditProgram } from "../lean-kit/audit.ts";
 import { resolveProgram, spawnProgramSync } from "../../program-launch.ts";
 import { readNulList } from "../../readers/git-list.ts";
 import { verusGateCall } from "../verus/account.ts";
 import { verusRelease } from "../verus/release.ts";
+import { gateStanding, lineEndingsAside, looksRetired, servesBackend, type CommittedFile } from "./gate-file-rules.ts";
 import { trustGateUsages } from "./main.ts";
 
 /** The backends the one committed trust gate serves, in the order its usage lists them. */
@@ -34,8 +35,7 @@ const retiredVerusCheck = "trust-check.mjs";
  * file as one to remove; a file of that name with other first or last lines is the project's own, and goes unmentioned.
  */
 function isRetiredVerusCheck(text: string): boolean {
-  const lines = text.replace(/\r\n/g, "\n").trimEnd().split("\n");
-  return lines[0]!.startsWith("// Verus's trust account of ") && /^process\.exitCode = await checkTrust\(process\.argv\.slice\(2\), import\.meta\.url, (?:"[^"]+"|\{"version":"[^"]+".*\})\);$/.test(lines.at(-1)!);
+  return looksRetired(lineEndingsAside(text));
 }
 
 /**
@@ -58,10 +58,8 @@ const servesPrefix = "// pdd-kit trust gate for: ";
  * served LemmaScript, pulse-c and pulse-csharp, and one that isn't a gate this pdd-kit recognizes serves none.
  */
 function servedBackends(text: string): Set<GateBackend> {
-  const line = text.replace(/\r\n/g, "\n").split("\n").find(entry => entry.startsWith(servesPrefix));
-  if (line === undefined) return new Set(text.includes("trustGateModule") ? ["lemmascript", "pulse-c", "pulse-csharp"] : []);
-  const named = line.slice(servesPrefix.length).split(",").map(name => name.trim());
-  return new Set(gateBackends.filter(backend => named.includes(backend)));
+  const gate = lineEndingsAside(text);
+  return new Set(gateBackends.filter(backend => servesBackend(gate, backend)));
 }
 
 /** A bundled body as its Node imports, by name and as namespaces, each by module, and the code after them. */
@@ -127,6 +125,8 @@ export async function trustGateScript(backends: ReadonlySet<GateBackend>): Promi
   const verus = served.includes("verus") ? splitBody(await readFile(verusGateBody, "utf8")) : undefined;
   const imports = new Map<string, Set<string>>();
   for (const part of [kit, verus]) for (const [module, bindings] of part?.imports ?? []) imports.set(module, new Set([...imports.get(module) ?? [], ...bindings]));
+  // The lines that run the kit's gate find the audit program beside the gate with Node's own reading of a file URL.
+  if (kit) imports.set("node:url", new Set([...imports.get("node:url") ?? [], "fileURLToPath"]));
   const namespaces = new Map<string, Set<string>>();
   for (const part of [kit, verus]) for (const [module, names] of part?.namespaces ?? []) namespaces.set(module, new Set([...namespaces.get(module) ?? [], ...names]));
   const needs = [
@@ -174,7 +174,8 @@ export async function trustGateScript(backends: ReadonlySet<GateBackend>): Promi
     ...verus ? [`else if (backend === "verus") process.exitCode = await verusGate.checkTrust(rest, ${JSON.stringify({ version: verusRelease.version, sha256: verusRelease.sha256 })});`] : [],
     `else if (${kit ? `served.includes(backend) || (backend === "pulse-csharp-files" && served.includes("pulse-csharp"))` : "false"}) {`,
     ...kit ? [
-      `  const gateResult = await kitGate.trustGate(process.argv.slice(2), decodeURIComponent(new URL("./${auditProgramFile}", import.meta.url).pathname));`,
+      // The audit program beside the gate, as a path of this system, a Windows share's server and drive letter included.
+      `  const gateResult = await kitGate.trustGate(process.argv.slice(2), fileURLToPath(new URL("./${auditProgramFile}", import.meta.url)));`,
       "  if (gateResult.exitCode === 2) console.error(gateResult.text);",
       "  else console.log(gateResult.text);",
       "  process.exitCode = gateResult.exitCode;",
@@ -240,21 +241,33 @@ async function linkedGate(folder: string, backend: GateBackend): Promise<GateSta
 
 /** How `folder`'s trust gate stands for `backend`, as {@link trustGateState} says, read through the folder handles `files`. */
 async function stateThrough(files: ContainedWrites, folder: string, backend: GateBackend): Promise<GateState> {
-  const found = await files.read(join(folder, trustGateFile));
+  const found = (await files.read(join(folder, trustGateFile)))?.text;
   const served = found === undefined ? new Set<GateBackend>() : servedBackends(found);
   // The earlier trust-check.mjs is read only when it is a file of its own: a link, which the handles refuse, or anything
   // else, is never opened for it, and only means there is no earlier check to retire.
   const retiredFile = join(folder, retiredVerusCheck);
-  const retired = await files.kind(retiredFile).catch(() => "other") === "file" && isRetiredVerusCheck(await files.read(retiredFile) ?? "");
+  const retired = await files.kind(retiredFile).catch((error: unknown) => {
+    // A native module answering in another shape stops the caller: only a refusal of the name, as of a link, means "other".
+    if (error instanceof NativeModuleMismatch) throw error;
+    return "other";
+  }) === "file" && isRetiredVerusCheck((await files.read(retiredFile))?.text ?? "");
   const wanted = new Set<GateBackend>(gateBackends.filter(entry => served.has(entry) || entry === backend));
-  if (found === undefined) return { state: "missing", file: trustGateFile, served, wanted, retired };
-  if (!served.has(backend)) return { state: "unserved", served, wanted, retired };
-  for (const [name, text] of await committed(served)) {
-    const on = await files.read(join(folder, name));
-    if (on === undefined) return { state: "missing", file: name, served, wanted, retired };
-    if (on.replace(/\r\n/g, "\n") !== text) return { state: "stale", served, wanted, retired };
+  // What writing the gate gives is known only for a gate that serves the backend: one that doesn't, or isn't there, is
+  // decided before it is asked. The files are read in order up to the first that isn't there or holds other text, which
+  // decides; the rule gives the same answer on those as on every file, so the rest are never read.
+  const names: string[] = [];
+  const read: CommittedFile[] = [];
+  if (found !== undefined && served.has(backend)) {
+    for (const [name, written] of await committed(served)) {
+      const text = (await files.read(join(folder, name)))?.text;
+      names.push(name);
+      read.push({ found: text !== undefined, text: text ?? "", written });
+      if (text === undefined || lineEndingsAside(text) !== written) break;
+    }
   }
-  return { state: retired ? "leftover" : "current", served, wanted, retired };
+  const standing = gateStanding(found !== undefined, served.has(backend), retired, read);
+  if (standing.state === "missing") return { state: "missing", file: found === undefined ? trustGateFile : names[standing.missing]!, served, wanted, retired };
+  return { state: standing.state as "current" | "stale" | "unserved" | "leftover", served, wanted, retired };
 }
 
 /** The folder handles a trust gate in `folder` is read and written through, bound once from the repository's top. */
@@ -338,6 +351,11 @@ export async function writeTrustGate(folder: string, backend: GateBackend, check
   const handles = await gateHandles(folder);
   try {
     return await writeThrough(handles, folder, backend, check);
+  } catch (error) {
+    // The gate's files are all read before any is written, so a lookup the native module answers in another shape stops
+    // the writing before it starts: a gate is never written from a misread one, which would drop the backends it served.
+    if (!(error instanceof NativeModuleMismatch)) throw error;
+    throw new Error(`reading the trust gate needs the native module built with this PDD Kit, so nothing was written.\n${error.message}`);
   } finally {
     handles.close();
   }

@@ -82,6 +82,16 @@ test("each module keeps its own names in the joined gate: a global another modul
     assert.equal(await run(`${join("const label = \"words\";\nexport const first = label;\n", "import { first } from \"../../words.js\";\nconst label = \"account\";\nexport const result = `${first}/${label}`;\n")}\nexport const result = verusGateModule.result;`), "words/account", "a name two modules declare");
 });
 
+test("the generator refuses a name one scope of the joined gate declares twice, where a function body would keep the last one without a word", () => {
+    const words = ["../../words.js", "export const quote = (text) => text;\n"] as const;
+    const account = (text: string) => joinEmitted(new Map([words, ["account.js", text]]), ["../../words", "account"]);
+    assert.throws(() => account("export function line() { return 1; }\nfunction line() { return 2; }\n"), /module_backends_verus_account's scope declares line twice/);
+    assert.throws(() => account('import { quote } from "../../words.js";\nfunction quote() { return "mine"; }\nexport const line = quote("x");\n'), /module_backends_verus_account's scope declares quote twice/);
+    // A var in a block belongs to the scope around the block; one in a function of its own doesn't.
+    assert.throws(() => account("export function line() { return 1; }\nfor (const step of [1]) { if (step) { var line = step; } }\n"), /module_backends_verus_account's scope declares line twice/);
+    assert.doesNotThrow(() => account("export function line() { var line = 2; return line; }\nexport const other = () => { var line = 3; return line; };\n"));
+});
+
 test("the generator refuses what it can't carry exactly: an import other than by name, a module listed after its importer, a name it doesn't export, a re-export, an export list, a default and a name of the gate's own", () => {
     const words = ["../../words.js", "export const quote = (text) => text;\n"] as const;
     const account = (text: string, modules = ["../../words", "account"]) => joinEmitted(new Map([words, ["account.js", text]]), modules);
@@ -313,7 +323,7 @@ test("every command the account runs, from the tool and from the committed scrip
     assert.deepEqual(seen.filter(line => line.startsWith("leak")), [], seen.join("\n"));
     // The only process the account's modules start is spawnCommand's, and nothing calls spawnCommand but through
     // accountRunner, which trustAccount and checkTrust hand it to.
-    const sources = await Promise.all(["ascii", "vir-rules", "vir", "trust", "rusttext", "derives", "justify", "expand", "account"].map(name => readFile(join(import.meta.dirname, "..", "src", "backends", "verus", `${name}.ts`), "utf8")));
+    const sources = await Promise.all(["ascii", "ascii-rules", "vir-rules", "vir", "trust", "rusttext", "rust-text-rules", "derives", "justify", "expand", "account"].map(name => readFile(join(import.meta.dirname, "..", "src", "backends", "verus", `${name}.ts`), "utf8")));
     const code = sources.join("\n");
     assert.deepEqual(code.match(/(?<![.\w])(?:spawn|spawnSync|exec|execSync|execFile|execFileSync|fork|runProcess)\(/g), ["spawn("]);
     const runner = /^export const spawnCommand: RunCommand = \(argv, options\) => new Promise\(done => \{\n[\s\S]*?\n\}\);$/m.exec(code)?.[0] ?? "";
@@ -891,7 +901,8 @@ test("a refuted test is refuted only by a failing run whose own target's error p
     assert.equal(run.code, 1, run.out);
     assert.match(run.out, /^refuted {4}rejected {2}/m);
     assert.match(run.out, /^NOT REFUTED passes_with_errors: [^\n]*the run exits 0 with 1 error/m);
-    assert.match(run.out, /^NOT REFUTED interrupted: [^\n]*the run was stopped by a signal/m);
+    // Windows has no signals: a process another ends exits with a code of the ender's choosing, which the run is read by.
+    if (process.platform !== "win32") assert.match(run.out, /^NOT REFUTED interrupted: [^\n]*the run was stopped by a signal/m);
     assert.match(run.out, /^NOT REFUTED elsewhere: [^\n]*none of them inside the refuted test/m);
     assert.match(run.out, /^NOT REFUTED other_file: [^\n]*none of them inside the refuted test/m);
     assert.match(run.out, /^NOT REFUTED verified: [^\n]*\(--lib --profile test: Verus verifies it\)/m);
@@ -919,8 +930,8 @@ test("a crate scaffold hasn't set up is reported as not set up, with the scaffol
     const run = await tool(env, "trust", ["--crate", crate]);
     assert.equal(run.code, 1, "the gate fails");
     const real = await realpath(crate);
-    // The folder as a shell word: a Windows path, with its backslashes, quoted.
-    const realWord = process.platform === "win32" ? `'${real}'` : real;
+    // The folder as a shell word, always quoted, as the proved quoter writes it.
+    const realWord = `'${real}'`;
     assert.ok(run.out.includes(`NOT SET UP ${real}: package increment doesn't set verify = true under [package.metadata.verus], so Verus would check nothing in it. Run pdd-kit tool verus scaffold --crate ${realWord}, which sets it up, then run this again.\n`), run.out);
     assert.ok(run.out.trimEnd().endsWith("\ntrust account: NOT JUSTIFIED (no VIR log was read)"), run.out);
     await commitGate(crate);
