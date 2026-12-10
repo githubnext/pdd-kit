@@ -1,7 +1,7 @@
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { accessSync, closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
-import { access, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { access, link, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path";
@@ -1133,7 +1133,7 @@ function blockStart(inBlock, line) {
     //@ ensures forall(k: number, k >= \result && k < line ==> inBlock[k - 1])
     //@ ensures \result === 1 || !inBlock[\result - 2]
     let top = line;
-    while (top > 1 && inBlock[top - 2]) {
+    while (top > 1 && inBlock[top - 2] === true) {
         //@ invariant top >= 1 && top <= line
         //@ invariant forall(k: number, k >= top && k < line ==> inBlock[k - 1])
         //@ decreases top
@@ -1864,11 +1864,368 @@ const elanToolchainFolder = (toolchain) => toolchain.replaceAll("/", "--").repla
 return { leanToolchainPin, elanPin, elanCommands, elanToolchainFolder };
 })();
 
+// backends/lean-kit/toolchain-rules.ts
+const module_backends_lean_kit_toolchain_rules = (() => {
+/**
+ * The rules pdd-kit's Lean and Lake processes are started by, as functions of plain values: which variables of the
+ * environment such a process never inherits, the ones it gets from the pinned toolchain instead, and how a toolchain's
+ * name splits into the repository and tag elan reads. The callers read the environment, write each name in upper case
+ * with Node's `toUpperCase`, and check that each part of a toolchain's name is one safe folder name.
+ */
+/**
+ * The variables Lake reads, at the pinned Lean, to pick a toolchain or a program it runs, besides PATH, ELAN_HOME and
+ * ELAN_TOOLCHAIN: `findInstall?`, `findLeanInstall?`, `findLakeInstall?` and `findElanInstall?`, and `LeanInstall.get`'s
+ * `findAr` and `setCc`, in Lake's Config/InstallPath.lean, and `getCurl` in Util/Url.lean.
+ */
+//@ pure
+function leanOverrides() {
+    return ["LAKE_OVERRIDE_LEAN", "LEAN", "LEAN_SYSROOT", "LAKE_HOME", "ELAN", "LEAN_CC", "LEAN_AR", "CURL"];
+}
+/** Whether a Lean or Lake process gets the pinned toolchain's own value for a variable named `upper` in upper case. */
+//@ pure
+function replacedName(upper) {
+    // A Lean process keeps every variable of pdd-kit's environment but each spelling, in any case, of PATH, ELAN_HOME, ELAN_TOOLCHAIN and the variables Lake reads to pick a toolchain or program
+    //@ ensures \result <==> (upper === "PATH" || upper === "ELAN_HOME" || upper === "ELAN_TOOLCHAIN" || (upper in leanOverrides()))
+    return upper === "PATH" || upper === "ELAN_HOME" || upper === "ELAN_TOOLCHAIN" || leanOverrides().includes(upper);
+}
+/** Which variables of an environment a Lean or Lake process keeps, given each one's name in upper case, in order. */
+function keptVariables(uppers) {
+    // A Lean process keeps every variable of pdd-kit's environment but each spelling, in any case, of PATH, ELAN_HOME, ELAN_TOOLCHAIN and the variables Lake reads to pick a toolchain or program
+    //@ ensures \result.length === uppers.length
+    //@ ensures forall(k: nat, k < uppers.length ==> (\result[k] <==> !replacedName(uppers[k])))
+    //@ type at nat
+    const kept = [];
+    let at = 0;
+    while (at < uppers.length) {
+        //@ invariant at <= uppers.length
+        //@ invariant kept.length === at
+        //@ invariant forall(k: nat, k < at ==> (kept[k] <==> !replacedName(uppers[k])))
+        //@ decreases uppers.length - at
+        kept.push(!replacedName(uppers[at]));
+        at = at + 1;
+    }
+    return kept;
+}
+/**
+ * The index of the first variable named PATH in any case, given each one's name in upper case, in order, or the number
+ * of variables when none is: the PATH whose value a Lean or Lake process's PATH keeps after the toolchain's `bin`.
+ */
+function pathIndex(uppers) {
+    // The PATH rule picks the first variable named PATH in any case, the one whose value a Lean process keeps after the toolchain's bin, and none when the environment has none
+    //@ ensures \result <= uppers.length
+    //@ ensures \result < uppers.length ==> uppers[\result] === "PATH"
+    //@ ensures forall(k: nat, k < \result ==> uppers[k] !== "PATH")
+    //@ type at nat
+    let at = 0;
+    while (at < uppers.length) {
+        //@ invariant at <= uppers.length
+        //@ invariant forall(k: nat, k < at ==> uppers[k] !== "PATH")
+        //@ decreases uppers.length - at
+        //@ done_with at < uppers.length ==> uppers[at] === "PATH"
+        if (uppers[at] === "PATH")
+            break;
+        at = at + 1;
+    }
+    return at;
+}
+/**
+ * The variables a Lean or Lake process gets from the pinned toolchain: `pathName`, the spelling of PATH the environment
+ * has (PATH when it has none), with the toolchain's `bin` first and the environment's `path` after it, joined by `;` on
+ * Windows and `:` elsewhere; ELAN_HOME the elan home checked; ELAN_TOOLCHAIN naming the toolchain; LAKE_OVERRIDE_LEAN
+ * false, so Lake uses the Lean beside it; LEAN and LEAN_SYSROOT that `lean` and the toolchain's `folder`; and ELAN empty,
+ * so Lake starts no elan.
+ */
+function pinnedSettings(pathName, path, bin, home, toolchain, lean, folder, windows) {
+    // A Lean process's environment names the pinned toolchain, its home, lean and folder, puts its bin first on PATH, and leaves Lake no Lean or elan to pick on its own
+    //@ ensures \result.length === 7
+    //@ ensures \result[0].name === pathName
+    //@ ensures path === "" ==> \result[0].value === bin
+    //@ ensures path !== "" && windows ==> \result[0].value === bin + ";" + path
+    //@ ensures path !== "" && !windows ==> \result[0].value === bin + ":" + path
+    //@ ensures \result[1].name === "ELAN_HOME" && \result[1].value === home
+    //@ ensures \result[2].name === "ELAN_TOOLCHAIN" && \result[2].value === toolchain
+    //@ ensures \result[3].name === "LAKE_OVERRIDE_LEAN" && \result[3].value === "false"
+    //@ ensures \result[4].name === "LEAN" && \result[4].value === lean
+    //@ ensures \result[5].name === "LEAN_SYSROOT" && \result[5].value === folder
+    //@ ensures \result[6].name === "ELAN" && \result[6].value === ""
+    const separator = windows ? ";" : ":";
+    const joined = path === "" ? bin : bin + separator + path;
+    return [
+        { name: pathName, value: joined },
+        { name: "ELAN_HOME", value: home },
+        { name: "ELAN_TOOLCHAIN", value: toolchain },
+        { name: "LAKE_OVERRIDE_LEAN", value: "false" },
+        { name: "LEAN", value: lean },
+        { name: "LEAN_SYSROOT", value: folder },
+        { name: "ELAN", value: "" },
+    ];
+}
+/**
+ * A toolchain's name, with the white space around it already taken off, split as elan reads it: the repository before
+ * its first colon and the version after it, or Lean's own repository, leanprover/lean4, and the whole name when it has
+ * no colon. The repository must be an owner and a name around one `/`; either may be empty here, and the caller
+ * checks that each is a folder name.
+ */
+function toolchainParts(text) {
+    // The parts rule splits a toolchain name at its first colon, or reads Lean's own repository when it has none, and takes the repository as an owner and a name only around exactly one slash
+    //@ ensures text.indexOf(":") < 0 ==> \result.ok && \result.owner === "leanprover" && \result.name === "lean4" && \result.version === text
+    //@ ensures text.indexOf(":") >= 0 ==> \result.version === text.slice(text.indexOf(":") + 1, text.length)
+    //@ ensures text.indexOf(":") >= 0 ==> (\result.ok <==> exists(o: string, exists(n: string, o.indexOf("/") < 0 && n.indexOf("/") < 0 && o + "/" + n === text.slice(0, text.indexOf(":")))))
+    //@ ensures text.indexOf(":") >= 0 && \result.ok ==> \result.owner + "/" + \result.name === text.slice(0, text.indexOf(":")) && \result.owner.indexOf("/") < 0 && \result.name.indexOf("/") < 0
+    //@ ensures !\result.ok ==> \result.owner === "" && \result.name === ""
+    const colon = text.indexOf(":");
+    if (colon < 0)
+        return { ok: true, owner: "leanprover", name: "lean4", version: text };
+    const repository = text.slice(0, colon);
+    const version = text.slice(colon + 1, text.length);
+    const slash = repository.indexOf("/");
+    if (slash < 0)
+        return { ok: false, owner: "", name: "", version: version };
+    const name = repository.slice(slash + 1, repository.length);
+    if (name.indexOf("/") >= 0)
+        return { ok: false, owner: "", name: "", version: version };
+    return { ok: true, owner: repository.slice(0, slash), name: name, version: version };
+}
+/** Whether `c` is one ASCII digit. */
+//@ pure
+function isDigit(c) {
+    // Note: the rule itself, so a proof that calls it reads its answer.
+    //@ ensures \result <==> (c.length === 1 && c >= "0" && c <= "9")
+    return c.length === 1 && c >= "0" && c <= "9";
+}
+/**
+ * Where the run of ASCII digits in `s` that starts at `p` ends: `p` itself when none starts there. A specification,
+ * recursive one character at a time: {@link digitsEndOf} reads the run with a loop.
+ */
+//@ pure
+function digitsEnd(s, p) {
+    // Note: the end of the longest run of digits from `p`, which each part of a release number is.
+    //@ type p nat
+    //@ type \result nat
+    //@ decreases s.length - p
+    //@ ensures p <= \result
+    //@ ensures p <= s.length ==> \result <= s.length
+    //@ ensures forall(k: nat, p <= k && k < \result ==> isDigit(s.slice(k, k + 1)))
+    //@ ensures \result < s.length ==> !isDigit(s.slice(\result, \result + 1))
+    if (p >= s.length || !isDigit(s.slice(p, p + 1)))
+        return p;
+    return digitsEnd(s, p + 1);
+}
+/**
+ * Whether `t` is a release number as elan reads one: three runs of ASCII digits joined by dots, and then, for a release
+ * candidate, `-rc` and a fourth run, with nothing after them. A specification, built on {@link digitsEnd}:
+ * {@link releaseNumberOf} decides it with loops.
+ */
+//@ pure
+function isReleaseNumber(t) {
+    // The tag rule writes a bare release number with a v before it, keeps every other version as written, and refuses a channel, which names no version
+    //@ ensures \result <==> exists(p: nat, exists(q: nat, exists(r: nat, 0 < p && p + 1 < q && q + 1 < r && r <= t.length && forall(k: nat, k < p ==> isDigit(t.slice(k, k + 1))) && t.slice(p, p + 1) === "." && forall(k: nat, p < k && k < q ==> isDigit(t.slice(k, k + 1))) && t.slice(q, q + 1) === "." && forall(k: nat, q < k && k < r ==> isDigit(t.slice(k, k + 1))) && (r === t.length || (t.slice(r, r + 3) === "-rc" && r + 3 < t.length && forall(k: nat, r + 3 <= k && k < t.length ==> isDigit(t.slice(k, k + 1))))))))
+    const major = digitsEnd(t, 0);
+    if (major === 0 || t.slice(major, major + 1) !== ".")
+        return false;
+    const minor = digitsEnd(t, major + 1);
+    if (minor === major + 1 || t.slice(minor, minor + 1) !== ".")
+        return false;
+    const patch = digitsEnd(t, minor + 1);
+    if (patch === minor + 1)
+        return false;
+    if (patch === t.length)
+        return true;
+    return t.slice(patch, patch + 3) === "-rc" && patch + 3 < t.length && digitsEnd(t, patch + 3) === t.length;
+}
+/** Where the run of ASCII digits in `s` that starts at `p` ends, as {@link digitsEnd} says, read with a loop. */
+function digitsEndOf(s, p) {
+    // Note: the loop that reads what digitsEnd specifies, so a long run of digits takes no stack.
+    //@ type p nat
+    //@ type \result nat
+    //@ ensures \result === digitsEnd(s, p)
+    //@ type at nat
+    let at = p;
+    while (at < s.length) {
+        //@ invariant p <= at
+        //@ invariant digitsEnd(s, at) === digitsEnd(s, p)
+        //@ decreases s.length - at
+        //@ done_with at < s.length ==> !isDigit(s.slice(at, at + 1))
+        if (!isDigit(s.slice(at, at + 1)))
+            break;
+        at = at + 1;
+    }
+    return at;
+}
+/** Whether `t` is a release number, as {@link isReleaseNumber} says, decided with {@link digitsEndOf}'s loops. */
+function releaseNumberOf(t) {
+    // The tag rule writes a bare release number with a v before it, keeps every other version as written, and refuses a channel, which names no version
+    //@ ensures \result === isReleaseNumber(t)
+    const major = digitsEndOf(t, 0);
+    if (major === 0 || t.slice(major, major + 1) !== ".")
+        return false;
+    const minor = digitsEndOf(t, major + 1);
+    if (minor === major + 1 || t.slice(minor, minor + 1) !== ".")
+        return false;
+    const patch = digitsEndOf(t, minor + 1);
+    if (patch === minor + 1)
+        return false;
+    if (patch === t.length)
+        return true;
+    if (t.slice(patch, patch + 3) !== "-rc" || patch + 3 >= t.length)
+        return false;
+    const candidate = digitsEndOf(t, patch + 3);
+    return candidate === t.length;
+}
+function toolchainTag(version) {
+    // The tag rule writes a bare release number with a v before it, keeps every other version as written, and refuses a channel, which names no version
+    //@ ensures isReleaseNumber(version) ==> \result.tag === "v" + version
+    //@ ensures !isReleaseNumber(version) ==> \result.tag === version
+    //@ ensures \result.ok <==> (\result.tag !== "stable" && \result.tag !== "nightly" && \result.tag !== "beta")
+    const release = releaseNumberOf(version);
+    const tag = release ? "v" + version : version;
+    return { ok: tag !== "stable" && tag !== "nightly" && tag !== "beta", tag: tag };
+}
+// The spot functions of the rules whose contracts name a helper (replacedName, leanOverrides and isReleaseNumber) sit
+// here: lsc writes an imported function's contract into another module with those helpers unqualified and without
+// their module, so such a spot in toolchain-rules.test.ts can't build. The refuted spots there call these. The parts
+// rule's contract names none, so its spots are in toolchain-rules.test.ts, proved from its contract alone.
+// pdd_spot: a variable Lake doesn't read is kept.
+//@ ensures \result === true
+function spotKeepsOtherVariable() {
+    const kept = keptVariables(["HOME", "LEAN_CC"]);
+    return kept[0];
+}
+// pdd_spot: a variable Lake reads to pick a compiler is dropped.
+//@ ensures \result === false
+function spotDropsOverride() {
+    const kept = keptVariables(["HOME", "LEAN_CC"]);
+    return kept[1];
+}
+// pdd_spot: an inherited ELAN_TOOLCHAIN is dropped.
+//@ ensures \result === false
+function spotDropsToolchainVariable() {
+    const kept = keptVariables(["ELAN_TOOLCHAIN"]);
+    return kept[0];
+}
+// pdd_spot: an inherited PATH is dropped, since the toolchain's own PATH replaces it.
+//@ ensures \result === false
+function spotDropsPath() {
+    const kept = keptVariables(["PATH"]);
+    return kept[0];
+}
+// pdd_spot: a name that only starts with one Lake reads is kept.
+//@ ensures \result === true
+function spotKeepsLongerName() {
+    const kept = keptVariables(["LEAN_CCX"]);
+    return kept[0];
+}
+// pdd_spot: on Windows the toolchain's bin comes first on PATH, before the PATH the environment had, after a semicolon.
+//@ ensures \result === "C:\\lean\\bin;C:\\Windows"
+function spotPathFirstOnWindows() {
+    return pinnedSettings("Path", "C:\\Windows", "C:\\lean\\bin", "C:\\elan", "leanprover/lean4:v4.34.0", "C:\\lean\\bin\\lean.exe", "C:\\lean", true)[0].value;
+}
+// pdd_spot: with no PATH in the environment, PATH is the toolchain's bin alone.
+//@ ensures \result === "/lean/bin"
+function spotPathAloneWhenEmpty() {
+    return pinnedSettings("PATH", "", "/lean/bin", "/elan", "leanprover/lean4:v4.34.0", "/lean/bin/lean", "/lean", false)[0].value;
+}
+// pdd_spot: PATH keeps the spelling the environment gave it.
+//@ ensures \result === "Path"
+function spotPathKeepsSpelling() {
+    return pinnedSettings("Path", "C:\\Windows", "C:\\lean\\bin", "C:\\elan", "leanprover/lean4:v4.34.0", "C:\\lean\\bin\\lean.exe", "C:\\lean", true)[0].name;
+}
+// pdd_spot: ELAN_TOOLCHAIN names the pinned toolchain.
+//@ ensures \result === "leanprover/lean4:v4.34.0"
+function spotNamesPinnedToolchain() {
+    return pinnedSettings("PATH", "/usr/bin", "/lean/bin", "/elan", "leanprover/lean4:v4.34.0", "/lean/bin/lean", "/lean", false)[2].value;
+}
+// pdd_spot: LAKE_OVERRIDE_LEAN is false, so Lake uses the Lean beside it.
+//@ ensures \result === "false"
+function spotOverrideLeanOff() {
+    return pinnedSettings("PATH", "/usr/bin", "/lean/bin", "/elan", "leanprover/lean4:v4.34.0", "/lean/bin/lean", "/lean", false)[3].value;
+}
+// pdd_spot: ELAN is empty, so Lake starts no elan.
+//@ ensures \result === ""
+function spotElanEmpty() {
+    return pinnedSettings("PATH", "/usr/bin", "/lean/bin", "/elan", "leanprover/lean4:v4.34.0", "/lean/bin/lean", "/lean", false)[6].value;
+}
+// pdd_spot: the first spelling of PATH is the one whose value PATH keeps.
+//@ ensures \result === 1
+function spotFirstPath() {
+    return pathIndex(["HOME", "PATH", "PATH"]);
+}
+// pdd_spot: with no PATH, the index is the number of variables.
+//@ ensures \result === 2
+function spotNoPath() {
+    return pathIndex(["HOME", "LANG"]);
+}
+// pdd_spot: a bare release number reads as its v tag.
+//@ ensures \result === "v4.20.0"
+function spotBareRelease() {
+    const read = toolchainTag("4.20.0");
+    return read.tag;
+}
+// pdd_spot: a bare release candidate reads as its v tag.
+//@ ensures \result === "v4.20.0-rc2"
+function spotReleaseCandidate() {
+    const read = toolchainTag("4.20.0-rc2");
+    return read.tag;
+}
+// pdd_spot: a release written with its v stays as written.
+//@ ensures \result === "v4.34.0"
+function spotTaggedRelease() {
+    const read = toolchainTag("v4.34.0");
+    return read.tag;
+}
+// pdd_spot: two parts are no release number, and stay as written.
+//@ ensures \result === "4.20"
+function spotTwoParts() {
+    const read = toolchainTag("4.20");
+    return read.tag;
+}
+// pdd_spot: -rc with no number after it is no release number.
+//@ ensures \result === "4.20.0-rc"
+function spotRcWithoutNumber() {
+    const read = toolchainTag("4.20.0-rc");
+    return read.tag;
+}
+// pdd_spot: a channel names no toolchain.
+//@ ensures \result === false
+function spotChannel() {
+    const read = toolchainTag("stable");
+    return read.ok;
+}
+// pdd_spot: a dated nightly is a tag, not a channel.
+//@ ensures \result === true
+function spotDatedNightly() {
+    const read = toolchainTag("nightly-2026-11-01");
+    return read.ok;
+}
+// pdd_spot: on Linux and macOS the toolchain's bin comes first on a nonempty PATH, before it, after a colon.
+//@ ensures \result === "/lean/bin:/usr/bin:/bin"
+function spotPathFirstOnPosix() {
+    return pinnedSettings("PATH", "/usr/bin:/bin", "/lean/bin", "/elan", "leanprover/lean4:v4.34.0", "/lean/bin/lean", "/lean", false)[0].value;
+}
+// pdd_spot: ELAN_HOME is the elan home checked.
+//@ ensures \result === "/elan"
+function spotElanHome() {
+    return pinnedSettings("PATH", "/usr/bin", "/lean/bin", "/elan", "leanprover/lean4:v4.34.0", "/lean/bin/lean", "/lean", false)[1].value;
+}
+// pdd_spot: LEAN is the pinned toolchain's own lean.
+//@ ensures \result === "/lean/bin/lean"
+function spotLeanProgram() {
+    return pinnedSettings("PATH", "/usr/bin", "/lean/bin", "/elan", "leanprover/lean4:v4.34.0", "/lean/bin/lean", "/lean", false)[4].value;
+}
+// pdd_spot: LEAN_SYSROOT is the pinned toolchain's folder.
+//@ ensures \result === "/lean"
+function spotLeanSysroot() {
+    return pinnedSettings("PATH", "/usr/bin", "/lean/bin", "/elan", "leanprover/lean4:v4.34.0", "/lean/bin/lean", "/lean", false)[5].value;
+}
+return { leanOverrides, replacedName, keptVariables, pathIndex, pinnedSettings, toolchainParts, isDigit, digitsEndOf, releaseNumberOf, toolchainTag, spotKeepsOtherVariable, spotDropsOverride, spotDropsToolchainVariable, spotDropsPath, spotKeepsLongerName, spotPathFirstOnWindows, spotPathAloneWhenEmpty, spotPathKeepsSpelling, spotNamesPinnedToolchain, spotOverrideLeanOff, spotElanEmpty, spotFirstPath, spotNoPath, spotBareRelease, spotReleaseCandidate, spotTaggedRelease, spotTwoParts, spotRcWithoutNumber, spotChannel, spotDatedNightly, spotPathFirstOnPosix, spotElanHome, spotLeanProgram, spotLeanSysroot };
+})();
+
 // backends/lean-kit/elan.ts
 const module_backends_lean_kit_elan = (() => {
 const { buildGuardLine, systemLine, systemProgramLine } = module_backends_system;
 const { findUnzipLines, unzipLine } = module_backends_unzip_rules;
 const { elanPin, elanToolchainFolder, leanToolchainPin } = module_backends_lean_kit_pins;
+const { keptVariables, leanOverrides, pathIndex, pinnedSettings } = module_backends_lean_kit_toolchain_rules;
 /**
  * Each target elan and Lean may publish an archive for, with what `$system` (system.ts's systemLine) reads on the
  * machines it runs on, as `case` patterns: `uname -s` and `uname -m` joined by a dash, and `-musl` after them on a Linux
@@ -2055,7 +2412,7 @@ function pinnedLeanLines() {
         `{ [ -f "$LAKE" ] && [ -x "$LAKE" ] && [ -f "$LEAN" ] && [ -x "$LEAN" ]; } || { printf '%s\\n' "${missingLean("$lean_home")}" >&2; exit 1; }`,
         // Every spelling of ELAN_TOOLCHAIN and of each variable Lake reads to pick a toolchain or a program goes (Windows reads
         // names in any case), then the pinned toolchain's own, as pinnedLeanChildEnvironment gives them.
-        unsetEverySpelling(["ELAN_TOOLCHAIN", ...leanOverrides]),
+        unsetEverySpelling(["ELAN_TOOLCHAIN", ...leanOverrides()]),
         'LAKE_OVERRIDE_LEAN=false',
         'LEAN="$lean_bin/lean$exe"',
         'LEAN_SYSROOT="$lean_home"',
@@ -2084,27 +2441,20 @@ function pinnedLeanPackageLines() {
     ];
 }
 /**
- * The variables Lake reads, at the pinned Lean, to pick a toolchain or a program it runs, besides PATH, ELAN_HOME and
- * ELAN_TOOLCHAIN: `findInstall?`, `findLeanInstall?`, `findLakeInstall?` and `findElanInstall?`, and `LeanInstall.get`'s
- * `findAr` and `setCc`, in Lake's Config/InstallPath.lean, and `getCurl` in Util/Url.lean.
- */
-const leanOverrides = ["LAKE_OVERRIDE_LEAN", "LEAN", "LEAN_SYSROOT", "LAKE_HOME", "ELAN", "LEAN_CC", "LEAN_AR", "CURL"];
-/**
  * The environment for every Lean and Lake process pdd-kit starts: `env` without any spelling of PATH, ELAN_HOME,
  * ELAN_TOOLCHAIN or `leanOverrides` (Windows reads names in any case), then the pinned toolchain's own: its `bin` first
  * on PATH, ELAN_HOME the home checked, ELAN_TOOLCHAIN naming it, LAKE_OVERRIDE_LEAN false, so Lake uses the Lean beside
- * it, LEAN and LEAN_SYSROOT that lean and the toolchain's folder, and ELAN empty, so Lake starts no elan.
+ * it, LEAN and LEAN_SYSROOT that lean and the toolchain's folder, and ELAN empty, so Lake starts no elan. Which variables
+ * go, and what the toolchain's own are, are toolchain-rules.ts's rules; each name is compared in upper case as Node
+ * writes it.
  */
 function pinnedLeanChildEnvironment(env, pinned, platform = process.platform) {
-    const replaced = new Set(["PATH", "ELAN_HOME", "ELAN_TOOLCHAIN", ...leanOverrides]);
-    const pathKey = Object.keys(env).find(key => key.toUpperCase() === "PATH") ?? "PATH";
-    const path = [pinned.bin, ...env[pathKey] ? [env[pathKey]] : []].join(platform === "win32" ? ";" : ":");
-    const kept = Object.fromEntries(Object.entries(env).filter(([key]) => !replaced.has(key.toUpperCase())));
-    return {
-        ...kept,
-        [pathKey]: path, ELAN_HOME: pinned.home, ELAN_TOOLCHAIN: leanToolchainPin.toolchain,
-        LAKE_OVERRIDE_LEAN: "false", LEAN: pinned.lean, LEAN_SYSROOT: pinned.folder, ELAN: "",
-    };
+    const entries = Object.entries(env);
+    const uppers = entries.map(([name]) => name.toUpperCase());
+    const kept = keptVariables(uppers);
+    const [pathName, path] = entries[pathIndex(uppers)] ?? ["PATH", undefined];
+    const settings = pinnedSettings(pathName, path ?? "", pinned.bin, pinned.home, leanToolchainPin.toolchain, pinned.lean, pinned.folder, platform === "win32");
+    return Object.fromEntries([...entries.filter((_, at) => kept[at]), ...settings.map(({ name, value }) => [name, value])]);
 }
 /** What a check says when the pinned toolchain isn't in `folder` with an executable `bin/lean` and `bin/lake`. */
 const missingLean = (folder) => `Lean ${leanToolchainPin.version} isn't where elan finds it (${folder}), so elan didn't run and downloaded nothing: install it with PDD Kit's pinned Lean install first`;
@@ -2158,7 +2508,7 @@ async function pinnedLeanEnvironment(dir, env = process.env) {
     }
     return pinnedLeanInstalled(env, process.platform);
 }
-return { elanInstallLines, leanToolchainInstallLines, pinnedLeanLines, pinnedLeanPackageLines, leanOverrides, pinnedLeanChildEnvironment, pinnedLeanInstalled, pinnedLeanEnvironment };
+return { elanInstallLines, leanToolchainInstallLines, pinnedLeanLines, pinnedLeanPackageLines, pinnedLeanChildEnvironment, pinnedLeanInstalled, pinnedLeanEnvironment };
 })();
 
 // readers/lean-commands.ts
@@ -2843,6 +3193,53 @@ function execProgramSync(program, args, options = {}) {
 return { notOnPath, childEnv, searchPathOnly, resolveProgram, commandProgram, programAt, thisNode, programEnvironment, invocation, spawnProgram, spawnProgramSync, execProgram, execProgramSync };
 })();
 
+// backends/new-file.ts
+const module_backends_new_file = (() => {
+/**
+ * The errors of a hard link that a volume without them gives: EPERM (Linux's FAT), ENOTSUP and EOPNOTSUPP, ENOSYS,
+ * EXDEV, and EISDIR, which Node reports for Windows' ERROR_INVALID_FUNCTION (FAT and exFAT). The image unpacker reads
+ * them the same way.
+ */
+const noHardLink = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV", "EISDIR"]);
+/**
+ * Writes `data` as a new file named `path`, never through what already has that name. It writes the file first in a
+ * folder of its own, made beside `path`, under a name no one can know before, and then gives it its name with a hard
+ * link, which makes a new name or fails, never following or replacing what is there. A file made exclusively in its
+ * place ("wx") would instead be made, on Windows, where a dangling link of its name leads; and on Windows the folder's
+ * mode keeps no other account out, so the name inside it is random too.
+ *
+ * It fails, with a message that says why without naming the file, when the name is taken, and when `path`'s volume
+ * can't make hard links, as FAT can't; it never falls back to writing in place. Once the file has its name, it is the
+ * caller's and the call resolves: a failure to remove the folder it wrote in first leaves only that folder behind.
+ */
+async function writeNewFile(path, data) {
+    const folder = join(dirname(path), `.pdd-kit-new-${randomBytes(8).toString("hex")}`);
+    // Made exclusively, so the folder is this call's own: a name already taken is never written into, or removed.
+    await mkdir(folder, { mode: 0o700 });
+    try {
+        const staged = join(folder, randomBytes(8).toString("hex"));
+        await writeFile(staged, data, { flag: "wx" });
+        try {
+            await link(staged, path);
+        }
+        catch (error) {
+            const code = error.code;
+            if (code === "EEXIST")
+                throw new Error("something already has its name");
+            if (code !== undefined && noHardLink.has(code))
+                throw new Error(`its volume must support hard links, which pdd-kit makes the file with (${code})`);
+            throw error;
+        }
+    }
+    finally {
+        // Its own folder only: a failure to remove it never changes whether the file got its name, which is what the call
+        // says, and never hides why it didn't.
+        await rm(folder, { recursive: true, force: true }).catch(() => undefined);
+    }
+}
+return { writeNewFile };
+})();
+
 // leaves-folder.ts
 const module_leaves_folder = (() => {
 const { insideFolder } = module_mcp_protocol_rules;
@@ -3046,6 +3443,7 @@ const { pinnedLeanEnvironment } = module_backends_lean_kit_elan;
 const { readLeanCommands } = module_readers_lean_commands;
 const { commandProgram, notOnPath, resolveProgram, spawnProgram } = module_program_launch;
 const { realPathAsStored, shownPath } = module_workflows_lib_repository_paths;
+const { writeNewFile } = module_backends_new_file;
 const { lscHome, lscPackage } = module_backends_lemmascript_lsc_package;
 const { lscPin } = module_backends_lemmascript_pins;
 /** Node's own process runner, as the committed trust gate has it. */
@@ -3999,29 +4397,26 @@ async function lemmascriptTrust(options) {
         // //@ verify: lsc then extracts only the functions that carry it, so the rest would pass unproved.
         if (source.lines.some(line => directive("verify").test(line))) {
             // The copy goes beside the file, where lsc reads the file's imports and settings from, under a name no one can know
-            // before. Opening it with "wx" is what makes it the check's own: from then on it is removed, however the write or
-            // lsc goes; a refused open leaves whatever was there. The name doesn't hold the file's, so a file whose name is near
-            // the system's limit still has room for its copy.
+            // before. writeNewFile makes it a new file, never written through what has its name, so once it is written it is
+            // the check's own, and removed however lsc goes; a refused write leaves whatever was there. The name doesn't hold
+            // the file's, so a file whose name is near the system's limit still has room for its copy.
             const copy = join(dirname(file), `.pdd-kit-noverify-${randomBytes(8).toString("hex")}.ts`);
-            const owned = await open(copy, "wx");
-            try {
+            const unwritten = await writeNewFile(copy, source.lines.map(line => line.replace(/^([ \t]*)\/\/@ verify\b/, "$1//  verify")).join("\n")).then(() => undefined, (error) => error.message);
+            if (unwritten !== undefined)
+                fail(`PROBLEM    ${show(file)} has //@ verify, and its copy without it can't be written beside it (${unwritten}), so what it leaves out can't be read`);
+            else
                 try {
-                    await owned.writeFile(source.lines.map(line => line.replace(/^([ \t]*)\/\/@ verify\b/, "$1//  verify")).join("\n"));
+                    const all = await run([process.execPath, lsc, "extract", copy], root, env);
+                    const every = all.code === 0 ? readExtract(all.stdout) : "it failed";
+                    if (typeof every === "string")
+                        fail(`PROBLEM    ${show(file)} has //@ verify, and lsc extract without it ${every}, so what it leaves out can't be read`);
+                    else
+                        for (const left of every.functions.filter(name => !report.functions.includes(name)))
+                            fail(`VERIFY     ${show(file)}: //@ verify leaves ${left} out of what lsc verifies: verify every function, or move it out of the file`);
                 }
                 finally {
-                    await owned.close();
+                    await rm(copy, { force: true });
                 }
-                const all = await run([process.execPath, lsc, "extract", copy], root, env);
-                const every = all.code === 0 ? readExtract(all.stdout) : "it failed";
-                if (typeof every === "string")
-                    fail(`PROBLEM    ${show(file)} has //@ verify, and lsc extract without it ${every}, so what it leaves out can't be read`);
-                else
-                    for (const left of every.functions.filter(name => !report.functions.includes(name)))
-                        fail(`VERIFY     ${show(file)}: //@ verify leaves ${left} out of what lsc verifies: verify every function, or move it out of the file`);
-            }
-            finally {
-                await rm(copy, { force: true });
-            }
         }
         // Each extern lsc assumes: an //@ extern site with its TRUSTED comment, or a function a checked file proves.
         const placed = externSites(source);
@@ -4651,10 +5046,14 @@ async function refuteCheck(options) {
     const own = /\/\/@ lean-module ([A-Za-z0-9_.-]+)/.exec(source.lines.join("\n"))?.[1] ?? basename(file.replace(/\.[cm]?ts$/, ""));
     /** One of the test file's own Lean files beside it, as lsc joins its name: `.` and `..` stay names in its folder. */
     const ownFile = (part) => join(dirname(file), `${own}.${part}.lean`);
-    const stem = `${basename(file.replace(/\.[cm]?ts$/, ""))}.pdd-kit-refute-${process.pid}-${randomBytes(6).toString("hex")}`;
+    // The scratch files' name doesn't hold the test file's, so a file whose name is near the system's limit still has room
+    // for them. Each one the check writes is a new file, never written through what has its name (writeNewFile).
+    const stem = `pdd-kit-refute-${process.pid}-${randomBytes(6).toString("hex")}`;
     const scratch = join(dir, stem);
     const paths = { ts: `${scratch}.ts`, types: `${scratch}.types.lean`, spec: `${scratch}.spec.lean`, def: `${scratch}.def.lean`, check: `${scratch}.check.lean` };
     const created = [];
+    /** Writes `text` as the new scratch file `path`, or says why it can't. */
+    const placed = (path, text) => writeNewFile(path, text).then(() => undefined, (error) => `${show(path)} can't be written: ${error.message}`);
     const folder = await mkdtemp(join(tmpdir(), "pdd-kit-refute-"));
     const ownModule = new RegExp(`«${escaped(own)}\\.(types|spec|def)»`, "g");
     /** An import line with the test file's own modules named as the scratch copy's. */
@@ -4667,12 +5066,16 @@ async function refuteCheck(options) {
             return whole(copy.problem);
         const spec = await readFile(ownFile("spec"), "utf8").catch(() => undefined);
         if (spec !== undefined) {
-            await writeFile(paths.spec, spec.split("\n").map(mapped).join("\n"), { flag: "wx" });
+            const unwritten = await placed(paths.spec, spec.split("\n").map(mapped).join("\n"));
+            if (unwritten !== undefined)
+                return whole(unwritten);
             created.push(paths.spec);
         }
         // The copy is there only while its own lsc gen runs, alone; lake builds what lsc wrote, never the copy.
         const gen = await inTurn(async () => {
-            await writeFile(paths.ts, copy.text, { flag: "wx" });
+            const unwritten = await placed(paths.ts, copy.text);
+            if (unwritten !== undefined)
+                return { unwritten };
             try {
                 return await run([process.execPath, lsc, "gen", "--backend=lean", paths.ts], root, env);
             }
@@ -4684,6 +5087,8 @@ async function refuteCheck(options) {
                         created.push(path);
             }
         });
+        if ("unwritten" in gen)
+            return whole(gen.unwritten);
         if (gen.code !== 0)
             return whole(`lsc gen exited ${gen.code ?? "without starting"}: ${tail(gen)}`);
         const wrote = gen.stdout.split("\n").map(line => /^Generated: (.+)$/.exec(line.trim())?.[1]).filter(path => path !== undefined).map(path => resolve(root, path));
@@ -4777,7 +5182,9 @@ async function refuteCheck(options) {
         const control = spot === undefined ? block(`theorem ${theorem} : True := by`, [{ scope: [], script: ["trivial"] }], []) : block(`prove_correct ${spot} by`, attemptsAt(spot), [`velvet_vcgen [${spot}]`]);
         check.push(`#print axioms ${theorem}`, "");
         const printed = check.length - 1;
-        await writeFile(paths.check, check.join("\n"), { flag: "wx" });
+        const unwritten = await placed(paths.check, check.join("\n"));
+        if (unwritten !== undefined)
+            return whole(unwritten);
         created.push(paths.check);
         const ran = await run([lean.lake, "lean", paths.check, "--", "-R", dir, "--json"], pkg, leanEnv);
         const read = leanMessages(ran.stdout, paths.check);
@@ -6407,16 +6814,16 @@ function readPosixLine(line) {
     let sizeEnd = valueEnd + 1;
     let size = "";
     if (value !== "" && valueEnd < line.length && line.slice(valueEnd, valueEnd + 1) === " ") {
-        const first = isHexDigit(line.slice(sizeEnd, sizeEnd + 1));
-        let hex = sizeEnd < line.length && first;
-        while (hex) {
+        const sizeFirst = isHexDigit(line.slice(sizeEnd, sizeEnd + 1));
+        let sizeHex = sizeEnd < line.length && sizeFirst;
+        while (sizeHex) {
             //@ invariant valueEnd + 1 <= sizeEnd && sizeEnd <= line.length
             //@ invariant forall(i: nat, valueEnd + 1 <= i && i < sizeEnd ==> isHexDigit(line.slice(i, i + 1)))
-            //@ invariant hex <==> (sizeEnd < line.length && isHexDigit(line.slice(sizeEnd, sizeEnd + 1)))
+            //@ invariant sizeHex <==> (sizeEnd < line.length && isHexDigit(line.slice(sizeEnd, sizeEnd + 1)))
             //@ decreases line.length - sizeEnd
             sizeEnd = sizeEnd + 1;
-            const next = isHexDigit(line.slice(sizeEnd, sizeEnd + 1));
-            hex = sizeEnd < line.length && next;
+            const sizeNext = isHexDigit(line.slice(sizeEnd, sizeEnd + 1));
+            sizeHex = sizeEnd < line.length && sizeNext;
         }
         size = line.slice(valueEnd + 1, sizeEnd);
     }
@@ -7207,30 +7614,94 @@ function databaseLookup(given) {
     // The file as a database names it: absolute, with no . or .. part, as ./-name.c has one.
     const file = resolve(given);
     for (let dir = dirname(file);; dir = dirname(dir)) {
-        const json = join(dir, "compile_commands.json");
-        if (existsSync(json)) {
-            let entries;
-            try {
-                entries = JSON.parse(readFileSync(json, "utf8"));
-            }
-            catch (error) {
-                return json + " can't be read: " + (error instanceof Error ? error.message : String(error));
-            }
-            const mine = (Array.isArray(entries) ? entries : []).filter(entry => typeof entry.file === "string" && resolve(entry.directory ?? dir, entry.file) === file);
-            if (mine.length !== 1)
-                return json + " has " + (mine.length ? "more than one entry" : "no entry") + " for " + file + ", so PAL has no single command for it";
-            const entry = mine[0];
-            const argv = Array.isArray(entry.arguments) ? entry.arguments : shellWords(entry.command ?? "");
-            return databaseEntry(json, resolve(dir, entry.directory ?? "."), argv[0] ?? "", argv.slice(1), file);
+        for (const name of ["compile_commands.json", "compile_flags.txt"]) {
+            const path = join(dir, name);
+            if (!existsSync(path))
+                continue;
+            const read = databaseText(path);
+            return typeof read === "string" ? databaseIn(path, read, file) : path + " " + read.problem;
         }
-        // One flag a line, as clang's FixedCompilationDatabase reads it: split at each line feed, the whitespace around each
-        // trimmed, a blank line left out. Its program is "clang-tool", with no driver mode of its own, and the file follows.
-        const flags = join(dir, "compile_flags.txt");
-        if (existsSync(flags))
-            return databaseEntry(flags, dir, undefined, readFileSync(flags, "utf8").split("\n").map(line => line.replace(/^[ \t\n\v\f\r]+|[ \t\n\v\f\r]+$/g, "")).filter(Boolean), file);
         if (dirname(dir) === dir)
             return undefined;
     }
+}
+/** The most bytes a compilation database pdd-kit reads may hold: one past it is refused, never read into memory. */
+const databaseLimit = 256 * 1024 * 1024;
+/**
+ * The bytes of the compilation database at `path`, with its status after they were read, or why they can't be read:
+ * through one open file that waits on no writer (a FIFO opens at once), only when that file is a regular one, only when
+ * it holds at most `databaseLimit` bytes, and only when nothing wrote it while it was read. So a database that isn't a
+ * file never blocks the reading, and one too large is never read whole.
+ */
+function databaseBytes(path) {
+    let fd;
+    try {
+        fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    }
+    catch (error) {
+        return { problem: "can't be opened: " + (error instanceof Error ? error.message : String(error)) };
+    }
+    try {
+        const before = fstatSync(fd, { bigint: true });
+        if (!before.isFile())
+            return { problem: "isn't a regular file, so it can't be read as a compilation database" };
+        if (before.size > BigInt(databaseLimit))
+            return { problem: "holds " + before.size + " bytes, more than the " + databaseLimit + " a compilation database may hold" };
+        // One byte more than the file held, so a file that grows as it is read is seen to.
+        const bytes = Buffer.alloc(Number(before.size) + 1);
+        let read = 0;
+        while (read < bytes.length) {
+            const count = readSync(fd, bytes, read, bytes.length - read, null);
+            if (count === 0)
+                break;
+            read += count;
+        }
+        const after = fstatSync(fd, { bigint: true });
+        if (BigInt(read) !== before.size || after.size !== before.size || after.mtimeNs !== before.mtimeNs)
+            return { problem: "was written while it was read" };
+        return { bytes: bytes.subarray(0, read), stat: after };
+    }
+    catch (error) {
+        // A file whose status or bytes the system can't give (EIO, a file gone from under its descriptor) is one refused.
+        return { problem: "can't be read: " + (error instanceof Error ? error.message : String(error)) };
+    }
+    finally {
+        try {
+            closeSync(fd);
+        }
+        catch {
+            // What was read, or why not, is already decided; a descriptor that won't close changes neither.
+        }
+    }
+}
+/** The text of the compilation database at `path`, read as `databaseBytes` reads it, or why it can't be read. */
+function databaseText(path) {
+    const read = databaseBytes(path);
+    return "problem" in read ? read : read.bytes.toString("utf8");
+}
+/**
+ * The command the compilation database at `path`, which holds `text`, gives the absolute `file`, or why it gives none:
+ * a compile_commands.json's one entry for it, or compile_flags.txt's flags.
+ */
+function databaseIn(path, text, file) {
+    const dir = dirname(path);
+    // One flag a line, as clang's FixedCompilationDatabase reads it: split at each line feed, the whitespace around each
+    // trimmed, a blank line left out. Its program is "clang-tool", with no driver mode of its own, and the file follows.
+    if (basename(path) === "compile_flags.txt")
+        return databaseEntry(path, dir, undefined, text.split("\n").map(line => line.replace(/^[ \t\n\v\f\r]+|[ \t\n\v\f\r]+$/g, "")).filter(Boolean), file);
+    let entries;
+    try {
+        entries = JSON.parse(text);
+    }
+    catch (error) {
+        return path + " can't be read: " + (error instanceof Error ? error.message : String(error));
+    }
+    const mine = (Array.isArray(entries) ? entries : []).filter(entry => typeof entry.file === "string" && resolve(entry.directory ?? dir, entry.file) === file);
+    if (mine.length !== 1)
+        return path + " has " + (mine.length ? "more than one entry" : "no entry") + " for " + file + ", so PAL has no single command for it";
+    const entry = mine[0];
+    const argv = Array.isArray(entry.arguments) ? entry.arguments : shellWords(entry.command ?? "");
+    return databaseEntry(path, resolve(dir, entry.directory ?? "."), argv[0] ?? "", argv.slice(1), file);
 }
 /**
  * The one input of the one compiler job in what clang's driver prints for `-###`, spelled as the command's words name
@@ -7259,22 +7730,27 @@ function compiledInput(printed) {
  * command compiles (`compiledInput`), and exits 2 unless it is PAL's input, spelled as PAL spells it, named by one word.
  */
 const databaseScript = () => [
-    'const { existsSync, readFileSync } = require("node:fs");',
+    'const { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync } = require("node:fs");',
+    "const databaseLimit = " + databaseLimit + ";",
     'const { spawnSync } = require("node:child_process");',
-    'const { dirname, join, resolve } = require("node:path");',
+    'const { basename, dirname, join, resolve } = require("node:path");',
     shellWords.toString(),
     withoutOutput.toString(),
     driverMode.toString(),
     programTarget.toString(),
     palSpelled.toString(),
     databaseEntry.toString(),
+    databaseIn.toString(),
+    databaseBytes.toString(),
+    databaseText.toString(),
     databaseLookup.toString(),
     compiledInput.toString(),
-    "const found = databaseLookup(process.argv[2]);",
+    // Given a database and the check's own copy of it, the copy is read in its place, and no other database is looked for.
+    "const [file, input, clang, database, copy] = process.argv.slice(2);",
+    "const found = database === undefined ? databaseLookup(file) : databaseIn(database, readFileSync(copy, \"utf8\"), resolve(file));",
     'if (typeof found === "string") { console.error(found); process.exit(2); }',
     // A command the reader can't rebuild as clang reads it stops here, before any clang runs on it or any flag of it is printed.
-    'if (found !== undefined && found.problem !== undefined) { console.error(found.database + "\'s command for " + process.argv[2] + " can\'t be read as PAL reads it: " + found.problem); process.exit(2); }',
-    "const [input, clang] = process.argv.slice(3);",
+    'if (found !== undefined && found.problem !== undefined) { console.error(found.database + "\'s command for " + file + " can\'t be read as PAL reads it: " + found.problem); process.exit(2); }',
     "if (input !== undefined && found !== undefined && found.words !== undefined) {",
     '  const ran = spawnSync(clang, [...found.mode === undefined ? [] : [found.mode], "-###", "-fsyntax-only", ...found.words], { cwd: found.directory, encoding: "utf8" });',
     '  const driven = ran.status === 0 ? compiledInput((ran.stdout ?? "") + (ran.stderr ?? "")) : { problem: clang + " -### exits " + (ran.status ?? ran.error) + ": " + ((ran.stderr ?? "").trim().split("\\n").pop() ?? "") };',
@@ -7284,6 +7760,49 @@ const databaseScript = () => [
     'const lines = found === undefined ? [] : [found.directory, found.mode ?? "", ...found.flags, ...found.after === undefined ? [] : ["--", ...found.after]];',
     'if (lines.some(line => line.includes("\\n"))) { console.error(found.database + " has a flag with a line break, which a line can\'t hold"); process.exit(2); }',
     'process.stdout.write(lines.map(line => line + "\\n").join(""));',
+].join("\n");
+/** The lines every database script starts with: Node.js's own modules, and `databaseBytes` with its limit. */
+const databaseReading = () => [
+    'const { closeSync, constants, fstatSync, openSync, readFileSync, readSync, writeFileSync } = require("node:fs");',
+    "const databaseLimit = " + databaseLimit + ";",
+    databaseBytes.toString(),
+];
+/**
+ * The script that copies a compilation database, its first argument, into the check's own file, its second, read once
+ * as `databaseBytes` reads it, with the file's identity beside the copy in `.id` (its device, inode, size and
+ * modification time, as the open file had them) and in `.path` the path as Node.js was given it, which on Windows is
+ * the native one the shell translated, so the database is opened by the same path each time.
+ */
+const databaseCopyScript = () => [
+    ...databaseReading(),
+    "const [path, copy] = process.argv.slice(2);",
+    "const found = databaseBytes(path);",
+    'if ("problem" in found) { console.error(path + " " + found.problem); process.exit(2); }',
+    'writeFileSync(copy, found.bytes, { flag: "wx", mode: 0o600 });',
+    'writeFileSync(copy + ".id", [found.stat.dev, found.stat.ino, found.stat.size, found.stat.mtimeNs].join(" ") + "\\n", { flag: "wx", mode: 0o600 });',
+    'writeFileSync(copy + ".path", path, { flag: "wx", mode: 0o600 });',
+].join("\n");
+/**
+ * The script that says whether each compilation database the check read, one a line of its first argument, the k-th
+ * copied to `<second argument>/k`, is still the very file the check read: read as the copy was, by the path its copy was
+ * taken from (`k.path`), with the same bytes and the same device, inode, size and modification time. Each that isn't
+ * prints why.
+ */
+const databaseSameScript = () => [
+    ...databaseReading(),
+    "const [list, folder] = process.argv.slice(2);",
+    "let changed = false;",
+    'readFileSync(list, "utf8").split("\\n").filter(Boolean).forEach((_, index) => {',
+    '  const copy = folder + "/" + (index + 1);',
+    '  const path = readFileSync(copy + ".path", "utf8");',
+    "  const found = databaseBytes(path);",
+    '  const why = "problem" in found ? "it " + found.problem'
+        + ' : !found.bytes.equals(readFileSync(copy)) ? "its bytes differ from the ones the check read"'
+        + ' : [found.stat.dev, found.stat.ino, found.stat.size, found.stat.mtimeNs].join(" ") !== readFileSync(copy + ".id", "utf8").trim() ? "it is another file, or the same one written again (its device, inode, size or modification time differ)"'
+        + " : undefined;",
+    '  if (why !== undefined) { console.error(path + " isn\'t the file pulse-c\'s check read: " + why); changed = true; }',
+    "});",
+    "process.exit(changed ? 2 : 0);",
 ].join("\n");
 /**
  * The file the driver of the clang PAL is built with compiles for a compilation database's command, as PAL's ClangTool
@@ -7424,7 +7943,7 @@ async function preprocessProbe(source, command) {
         await rm(dir, { recursive: true, force: true });
     }
 }
-return { palArgvFile, runCommand, readPalCommand, databaseCommand, databaseLookup, databaseScript, driverInput, palPreprocessor, palAst, buildCommand, showCommand, errorTail, objectSymbols, preprocessProbe };
+return { palArgvFile, runCommand, readPalCommand, databaseCommand, databaseLookup, databaseLimit, databaseBytes, databaseText, databaseIn, databaseScript, databaseCopyScript, databaseSameScript, driverInput, palPreprocessor, palAst, buildCommand, showCommand, errorTail, objectSymbols, preprocessProbe };
 })();
 
 // backends/pulse-c/preprocessed.ts
@@ -9373,6 +9892,43 @@ const palcsFStar = {
     },
 };
 /**
+ * What pdd-kit's own build of {@link palcsFStar} starts from: opam's release binary for each platform it builds on, with
+ * the SHA-256 pdd-kit took of it (the release lists none), the opam-repository commit every package resolves from, and
+ * the OCaml F* is compiled with, the one F*'s own builds use.
+ */
+const palcsFStarBuild = {
+    opam: {
+        version: "2.3.0",
+        sha256: {
+            "linux-x64": "324e78e3f33efeba279aacf9f9610cfec7b2df7d7e0e1640f75f09de85f96cc9",
+            "linux-arm64": "c363d070b1771b6830c6806eb9fd5ff1a54d0fe97bf389cd2dff20b6d203b2ad",
+            "darwin-arm64": "b35efa25668996f8df807b57b571aaccb5a6f78395cbefd32a3860df6d3eef39",
+            "darwin-x64": "9cf6031b599c862f0a0886f2b0354bb80cd8cad21a349c7894e55fac54209c83",
+            "win32-x64": "925e7059ae6e5aefae729dd8ea66cd92b21450b50d8e6564d185443e41c1cd84",
+        },
+    },
+    opamRepository: { url: "https://github.com/ocaml/opam-repository.git", commit: "2c0f4dd84bac53aa1843680ea8b083b78acdb0fc" },
+    ocaml: "5.3.0",
+};
+/**
+ * The .NET runtime palcs runs on in pdd-kit's own tool set: Microsoft.NETCore.App 10.0.16 from Microsoft's archive for each
+ * platform. `sha512` is the digest the release's releases.json lists
+ * (https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json), and `sha256` is the same file's.
+ */
+const dotnetRuntimePin = {
+    tool: "dotnet-runtime",
+    version: "10.0.16",
+    source: "https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json",
+    archives: {
+        "linux-x64": { url: "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.16/dotnet-runtime-10.0.16-linux-x64.tar.gz", sha256: "44eba45968ab7c657bb4eed34de8833c0e682703ab86d0748bb837f0e349f123", sha512: "b4cd850a1a2e35254220372ee825feca202df3f51d869c14e7b98ea348ee125c3bbc4f6fa41270f73041d3a167cac2010f148aa2e3070c7791eeb75ad706265d" },
+        "linux-arm64": { url: "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.16/dotnet-runtime-10.0.16-linux-arm64.tar.gz", sha256: "219cce608c7d8d1c80190c6417a7ebb92cd8889fab6c709bab765707fc8c580a", sha512: "b49e0acb2ec8c0c0d47b10d7aaef4d400f3bf621823bf3522e589fa3ffe2afd2728a1b8405ef5bc2df6ff5d04ec77389878bc0c0e351d2fe07bfac6e1b8895c7" },
+        "darwin-arm64": { url: "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.16/dotnet-runtime-10.0.16-osx-arm64.tar.gz", sha256: "fa832935df78a4fc7888645bc7adf7fa6ec402acb94b3b032e32d74904409b52", sha512: "33373e33c543962c02936761c1f5f0fa766896b503f878bc4b6bcb153175f1595e2788c40a9c8592bfc338cfc13080189668cc9b97dba396d8370dee1ba727f7" },
+        "darwin-x64": { url: "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.16/dotnet-runtime-10.0.16-osx-x64.tar.gz", sha256: "d8ff8ec4cf6d5b55f30a144e24b6127a0fcf14ba1a0f88eeee29a6c1fe1288d2", sha512: "d0ee2807121728e01e0520f8e87c6cec3f0b450c86e6ceb41e52b73df2a02cf5f13d9845f7c2df0085ae93346710c4de12c91ddafe079d336f5ce78b9a2fa5cb" },
+        "win32-x64": { url: "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.16/dotnet-runtime-10.0.16-win-x64.zip", sha256: "d1259eddbd6dcbceee3ec848373bbd22dffc49961807fea1912e2da29ce61e74", sha512: "49d59abed15d08c1369a9b8b4441dc472ef95a915d38c0c1090d0b2d6b5fa9e430cf4e6a410629afeab54dac4b3b0d102ebcdc07ae3930f5954dcf8fe0c30858" },
+        "win32-arm64": { url: "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.16/dotnet-runtime-10.0.16-win-arm64.zip", sha256: "ffb9ec249a03cbbc6dcd3218b1815c597c19a279ee18211a27e6cf99d199b3e1", sha512: "e72917884cf40bc236d201797916dda0d0f40a1f753163affaecd9b022f115f27bf37fa1e2d44a294370ff27c4233c1c8ef669c5ccf1ef781ef5b498cbf04caf" },
+    },
+};
+/**
  * The .NET SDK pdd-kit's own .NET projects build with (palcs, the trust account's TrustMarkers program, the il tool's stock
  * build, and the tool set's palcs), pinned in each one's global.json with no roll-forward. A user's own project builds
  * with whatever SDK its own global.json selects.
@@ -9429,6 +9985,30 @@ const palcsLines = [
     ...pinnedSdkLines,
     'if pinned_sdk; then palcs_dotnet="$sdk/dotnet"; else palcs_dotnet=""; fi',
     'palcs() { if [ -n "$palcs_dotnet" ]; then "$palcs_dotnet" "$d/src/Pal.Tool/bin/Debug/net10.0/palcs.dll" "$@"; else "$d/src/Pal.Tool/bin/Debug/net10.0/palcs" "$@"; fi; }',
+];
+/**
+ * Every NuGet package restoring pal-csharp's palcs at `palcsPin` brings in, with the SHA-256 of its .nupkg from
+ * api.nuget.org. A build of palcs for pdd-kit's tool set stops unless it restores exactly these.
+ */
+const palcsPackages = [
+    { id: "microsoft.bcl.asyncinterfaces", version: "8.0.0", sha256: "f5a5a68b03092ab2abf68843d4a4aea25dfbcbe8dd0f13c625cb779b6fc1927c" },
+    { id: "microsoft.codeanalysis.analyzers", version: "3.11.0", sha256: "850da5e84e8f3b89bb8be66c7c5944c7ef7752c2cfa38218df00e4346d75fd2c" },
+    { id: "microsoft.codeanalysis.common", version: "4.14.0", sha256: "9deff3c47dc6aa8181e0e7a69c4f28244946e666a2fbfebb01268aab098bd811" },
+    { id: "microsoft.codeanalysis.csharp", version: "4.14.0", sha256: "e4cce3dd791860b9300d6875eebd4d11749b5f0c166103e23a6912325828d496" },
+    { id: "microsoft.netcore.platforms", version: "1.1.0", sha256: "15e338d24b5c39b4099389cc612841eb51ff13c07bb4829f97d39b27420e7023" },
+    { id: "netstandard.library", version: "2.0.3", sha256: "3eb87644f79bcffb3c0331dbdac3c7837265f2cdf58a7bfd93e431776f77c9ba" },
+    { id: "system.buffers", version: "4.5.1", sha256: "c30b3dd2c7e2f4cee4b823d692fd42118309b42ab1f5007f923d329a5b0d6b12" },
+    { id: "system.collections.immutable", version: "9.0.0", sha256: "fbaab954c7a87396e6e1616ca15ea705703d755e696bf3b8c96fa039d8bcc9a7" },
+    { id: "system.memory", version: "4.5.5", sha256: "10f43da352a29fb2b3188e4edd4dcf5100194c8b526e4f61fe2e2b5623775a22" },
+    { id: "system.numerics.vectors", version: "4.4.0", sha256: "6ae5d02b67e52ff2699c1feb11c01c526e2f60c09830432258e0809486aabb65" },
+    { id: "system.numerics.vectors", version: "4.5.0", sha256: "a9d49320581fda1b4f4be6212c68c01a22cdf228026099c20a8eabefcf90f9cf" },
+    { id: "system.reflection.metadata", version: "9.0.0", sha256: "6af1166dc0a1ed7829b127ac9d1dff4a0c568bfe82e4ec6347cf497ff49f4634" },
+    { id: "system.runtime.compilerservices.unsafe", version: "4.5.3", sha256: "96764c52a44ee1161151e48ef07489f72047a851cb55b99e9f01d6908536d1a9" },
+    { id: "system.runtime.compilerservices.unsafe", version: "6.0.0", sha256: "6c41b53e70e9eee298cff3a02ce5acdd15b04125589be0273f0566026720a762" },
+    { id: "system.text.encoding.codepages", version: "7.0.0", sha256: "782293570ba60f4e7564472825c0d54469c8180b04bcaa5f1f7c9d2a5b87c66a" },
+    { id: "system.text.encodings.web", version: "8.0.0", sha256: "21442442457da68d4b0b442caab8a5ab03733ef9dcfb8795beafa10afabc7ef1" },
+    { id: "system.text.json", version: "8.0.5", sha256: "c8ac68e78c39a1d593ea73ebb9456c697e77a0f45efa02b31af2e79f1b703faf" },
+    { id: "system.threading.tasks.extensions", version: "4.5.4", sha256: "a304a963cc0796c5179f9c6b7d8022bbce3b2fa7c029eb6196f631f7b462d678" },
 ];
 /**
  * The lines that stop pal-csharp's install first, before it downloads anything, on a machine its Z3 has no build for
@@ -9552,6 +10132,8 @@ const ocamlInstall = {
             `opam install --switch ${opamSwitch} --yes --confirm-level=unsafe-yes ${opamPackages.join(" ")}`,
         ].join("\n")],
 };
+/** git's variables that name a repository or its config, as `git rev-parse --local-env-vars` lists them. */
+const gitRepositoryVariables = ["GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE", "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX", "GIT_SHALLOW_FILE", "GIT_COMMON_DIR"];
 /** pal-csharp at its pinned commit under .pdd-kit/vendor/pal-csharp, its F* built from source (`make tools`, about 35 minutes on a 4-core runner, and nothing when it is already built there), `palcs` (`dotnet build Pal.slnx`) and its Pulse library (`make lib`). */
 const palcsInstall = {
     argv: [posixSh, "-c", [
@@ -9563,7 +10145,7 @@ const palcsInstall = {
             `d=${palcsCheckout}`,
             // git reads the repository these name, wherever the folder it runs in is (git rev-parse --local-env-vars lists them):
             // none of them reaches git here.
-            "unset GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_DIR GIT_WORK_TREE GIT_IMPLICIT_WORK_TREE GIT_GRAFT_FILE GIT_INDEX_FILE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE GIT_PREFIX GIT_SHALLOW_FILE GIT_COMMON_DIR",
+            sh `unset ${gitRepositoryVariables}`.text,
             // Every write below goes into the checkout: none of the folders on the way to it, or to what git and F*'s install
             // write there, is a link that could take a write elsewhere.
             `stop_at_links() { for p in .pdd-kit .pdd-kit/vendor "$d" "$d/.git" "$d/tools" "$d/tools/fstar" "$d/tools/fstar/bin" "$d/tools/fstar/bin/fstar.exe" "$d/tools/fstar/version.txt" "$d/tools/fstar-src"; do if [ -L "$p" ]; then printf '%s is a link, so the install stopped before it wrote anything through it\\n' "$p" >&2; exit 1; fi; done; }`,
@@ -9572,11 +10154,14 @@ const palcsInstall = {
             `[ ! -e "$d/.git" ] || [ -d "$d/.git" ] || { printf '%s is not a folder, so the install stopped before git wrote through it\\n' "$d/.git" >&2; exit 1; }`,
             // A repository made in place, not a clone, so a tools/fstar that CI restored from its cache into the folder first
             // stays: git ignores it, and a clone refuses a folder that isn't empty.
-            `[ -d "$d/.git" ] || { git init --quiet "$d" && git -C "$d" remote add origin https://github.com/FStarLang/pal-csharp; }`,
-            // The repository git finds there is the checkout's own: its work tree is the checkout, and its git folder and
-            // common folder are the checkout's .git, so no core.worktree or commondir file takes git's writes elsewhere.
-            `git_own() { top="$(cd "$PWD/$d" && pwd -P)" && [ "$(git -C "$d" rev-parse --show-toplevel)" = "$top" ] && [ "$(git -C "$d" rev-parse --absolute-git-dir)" = "$top/.git" ] && [ "$(cd "$PWD/$d" && cd "$(git rev-parse --git-common-dir)" && pwd -P)" = "$top/.git" ]; }`,
-            `git_own || { printf '%s is not a git repository of its own, so the install stopped before git wrote to it\\n' "$d" >&2; exit 1; }`,
+            `[ -d "$d/.git" ] || git init --quiet "$d"`,
+            // The repository git finds in a folder is the folder's own: its work tree is the folder, and its git folder and
+            // common folder are the folder's .git, so no core.worktree, commondir or .git file takes git's writes elsewhere.
+            // Every path is absolute, so CDPATH plays no part: git's relative common folder is read from the folder's own path,
+            // as `--path-format=absolute` (git 2.31 on) would print it.
+            `git_own() { top="$(cd "$PWD/$1" && pwd -P)" && common="$(git -C "$PWD/$1" rev-parse --git-common-dir)" && case "$common" in (/*) ;; (*) common="$PWD/$1/$common" ;; esac && [ "$(git -C "$PWD/$1" rev-parse --show-toplevel)" = "$top" ] && [ "$(git -C "$PWD/$1" rev-parse --absolute-git-dir)" = "$top/.git" ] && [ "$(cd "$common" && pwd -P)" = "$top/.git" ] || { printf '%s is not a git repository of its own, so the install stopped before git wrote to it\\n' "$1" >&2; exit 1; }; }`,
+            'git_own "$d"',
+            `git -C "$d" remote get-url origin >/dev/null 2>&1 || git -C "$d" remote add origin https://github.com/FStarLang/pal-csharp`,
             `git -C "$d" fetch --quiet origin ${palcsPin.version}`,
             `git -C "$d" checkout --quiet --detach ${palcsPin.version}`,
             ...fstarBuiltLines,
@@ -9588,10 +10173,13 @@ const palcsInstall = {
             "if ! fstar_built; then",
             `eval "$(opam env --switch ${opamSwitch} --set-switch)"`,
             "fi",
-            // FSTAR_SRC, which would name another build folder, is unset after opam's environment, which could set it.
+            // FSTAR_SRC, which would name another build folder, and git's variables are unset after opam's environment, which
+            // could set them; and the F* source repository install-fstar.sh builds in again is the folder's own.
             "unset FSTAR_SRC",
+            sh `unset ${gitRepositoryVariables}`.text,
             // opam's environment rewrites PATH: keep only its absolute folders again before anything else runs.
             ...absolutePathLines,
+            '[ ! -e "$d/tools/fstar-src/.git" ] || git_own "$d/tools/fstar-src"',
             // pal-csharp's F* build makes a merge commit with a fixed identity and date, so `fstar.exe --version` names the
             // pinned result; it runs without the user's global or system git configuration, which could sign the merge and
             // change its hash.
@@ -9629,7 +10217,7 @@ const palcsSmoke = {
             `for f in "$w"/out/*.fsti "$w"/out/*.fst; do [ -e "$f" ] || continue; "$d/tools/fstar/bin/fstar.exe" --cache_checked_modules --cache_dir "$w/cache" --already_cached Prims,FStar,Pulse,Pulse.Main,Pulse.Nolib,Pulse.Class,Pulse.Lib,PulseCore --include "$d/pulse" --include "$d/pulse/_cache" --include "$w/out" "$f"; done`,
         ].join("\n")],
 };
-return { palcsPin, palcsFStar, palcsSdkPin, sdkGlobalJson, dotnetSdkFolder, palcsLines, palcsCheckout, opamSwitch, palcsPaths, pins, dotnetInstall, opamPin, ocamlInstall, palcsInstall, palcsSmoke };
+return { palcsPin, palcsFStar, palcsFStarBuild, dotnetRuntimePin, palcsSdkPin, sdkGlobalJson, dotnetSdkFolder, palcsLines, palcsPackages, palcsCheckout, opamSwitch, palcsPaths, pins, dotnetInstall, opamPin, ocamlInstall, palcsInstall, palcsSmoke };
 })();
 
 // backends/pulse-csharp/dotnet.ts

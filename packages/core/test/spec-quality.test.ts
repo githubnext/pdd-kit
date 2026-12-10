@@ -6,13 +6,13 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { link, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join, relative } from "node:path";
+import { basename, dirname, join, posix, relative } from "node:path";
 import { test } from "node:test";
 
 import { containedFolder } from "../src/backends/contained-writes.ts";
 import type { Resolution } from "../src/backends/types.ts";
 import { verusRust } from "../src/backends/verus/release.ts";
-import { applyMutant, codeMask, mutantLanguage, mutantsOf, sampleMutants, sourceTokens } from "../src/workflows/lib/mutants.ts";
+import { applyMutant, codeMask, mutantLanguage, mutantsOf, sampleMutants, sourceTokens, type MutantLanguage } from "../src/workflows/lib/mutants.ts";
 import {
     judgeSpecQuality, mutationScore, requiredRuns, settleSpecQuality, specQualityThresholds,
     type ContainedFiles, type JudgeInput, type MutationReport, type UnitRuns,
@@ -34,6 +34,24 @@ test("mutants edit only code: never a comment, a string, a Rust generic, an arro
     assert.deepEqual(edits("Inv == x <= 3 \\* x < 9\n(* x = 1 *)\n", "tla"), ["relational:<=-><", "constant:3->4", "constant:3->2"]);
     assert.deepEqual(edits("def inc (x : Int) : Int := x + 1 -- x - 1\n/- x * 2 -/\n", "lean"), ["arithmetic:+->-", "constant:1->2", "constant:1->0"]);
     assert.deepEqual(edits('def f(x):\n    """x - 1"""\n    return not x > 0  # x < 2\n', "python"), ["negation:not ->", "relational:>->>=", "constant:0->1"]);
+});
+
+// JavaScript (.js, .mjs, .cjs) reads a single-quoted string as TypeScript does: nothing in one is mutated, and a `"` or
+// `/*` inside one hides nothing after it. Where `'` is a character literal's, as in C++, Go, Java and Dafny, a primed name or a digit separator
+// stays code.
+test("a JavaScript file's single-quoted strings are strings: nothing in one is mutated, and nothing after one is hidden", () => {
+    for (const file of ["a.js", "a.mjs", "a.cjs"]) assert.equal(mutantLanguage(file), "javascript", file);
+    // JSX text isn't JavaScript: an apostrophe in it would open a string and hide the code after it. A .tsx file keeps the
+    // C-like reading, and .jsx has no mutant language.
+    assert.equal(mutantLanguage("a.tsx"), "c-like");
+    assert.equal(mutantLanguage("a.jsx"), undefined);
+    assert.deepEqual(mutantsOf("export const View = (x: number) => <p>don't {x || 0}</p>;\n", mutantLanguage("a.tsx")!).filter(mutant => mutant.operator === "logical").length, 1, "the || after JSX text's apostrophe is code");
+    const logicalLines = (text: string, language: MutantLanguage) => mutantsOf(text, language).filter(mutant => mutant.operator === "logical").map(mutant => mutant.line);
+    assert.deepEqual(logicalLines("const x = 'a \"b\" || c';\nconst y = p || q;\n", "javascript"), [2], "the || inside the string is never mutated");
+    assert.deepEqual(logicalLines("const s = 'case \"$v\" in /*) ;; esac';\nconst y = p || q;\n", "javascript"), [2], "the /* inside the string hides nothing after it");
+    for (const [text, file] of [["var x' := x + 1;\n", "a.dfy"], ["int n = 1'000 + k;\n", "a.cpp"]] as const) {
+        assert.deepEqual(mutantsOf(text, mutantLanguage(file)!).filter(mutant => mutant.operator === "arithmetic").map(mutant => mutant.line), [1], `${file}: the + after a ' is code`);
+    }
 });
 
 test("a spec written where a comment or a string would be is mutated too: LemmaScript's //@ lines and pal-csharp's spec attributes", () => {
@@ -843,7 +861,8 @@ test("a report naming a file another report named otherwise, the same file by it
     const { cwd, scratch } = await project();
     const given = await reports(cwd, scratch);
     const first = given[0]!.mutation[0]!.report;
-    const alias = join(dirname(qualityFiles.spec), "Again.lean");
+    // Named as a report names a file, with /, on every system.
+    const alias = posix.join(posix.dirname(qualityFiles.spec), "Again.lean");
     await link(join(cwd, qualityFiles.spec), join(cwd, alias));
     const again = join(scratch, "spec-again.json");
     await writeFile(again, JSON.stringify(await mutationReport(cwd, "spec", [alias])));

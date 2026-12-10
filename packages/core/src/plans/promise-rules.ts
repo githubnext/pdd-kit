@@ -41,6 +41,7 @@ export function cutsOf(from: number[], n: number): number[] {
   //@ requires forall(k: nat, 0 < k && k <= n && from[k] !== -1 ==> 0 <= from[k] && from[k] < k && from[from[k]] !== -1)
   // The reading rule's runs end at the last line, start at the first, and each starts where its reading reached the boundary it ends at
   //@ ensures \result.length >= 1 && \result[0] === n && \result[\result.length - 1] === 0 && forall(i: nat, i + 1 < \result.length ==> \result[i + 1] === from[\result[i]] && \result[i + 1] < \result[i])
+  //@ ensures forall(i: nat, i < \result.length ==> 0 <= \result[i] && \result[i] <= n)
   //@ type j nat
   const cuts: number[] = [n];
   let k = n;
@@ -49,6 +50,7 @@ export function cutsOf(from: number[], n: number): number[] {
     //@ invariant 0 <= j && j <= n && 0 <= k && k <= j && from[k] !== -1
     //@ invariant cuts.length >= 1 && cuts[0] === n && cuts[cuts.length - 1] === k
     //@ invariant forall(i: nat, i + 1 < cuts.length ==> cuts[i + 1] === from[cuts[i]] && cuts[i + 1] < cuts[i])
+    //@ invariant forall(i: nat, i < cuts.length ==> 0 <= cuts[i] && cuts[i] <= n)
     //@ decreases j
     if (j === k) {
       k = from[j]!;
@@ -192,8 +194,8 @@ export function commentCut(trimmed: string, style: number, closer: string, space
   if (closer !== "") {
     const close = trimmed.indexOf(closer);
     const end = close >= 0 ? close : trimmed.length;
-    const start = end > 0 && trimmed.slice(0, 1) === "*" ? 1 : 0;
-    return { comment: true, start: start, end: end, closer: close >= 0 ? "" : closer };
+    const blockStart = end > 0 && trimmed.slice(0, 1) === "*" ? 1 : 0;
+    return { comment: true, start: blockStart, end: end, closer: close >= 0 ? "" : closer };
   }
   if (style === 1 && trimmed.slice(0, 3) === "//@") {
     const words = contractEnd(trimmed, spaces);
@@ -202,8 +204,8 @@ export function commentCut(trimmed: string, style: number, closer: string, space
   }
   if (style === 1 && trimmed.slice(0, 2) === "//") {
     const slashes = runEnd(trimmed, 0, "/");
-    const start = trimmed.slice(slashes, slashes + 1) === "!" ? slashes + 1 : slashes;
-    return { comment: true, start: start, end: trimmed.length, closer: "" };
+    const lineStart = trimmed.slice(slashes, slashes + 1) === "!" ? slashes + 1 : slashes;
+    return { comment: true, start: lineStart, end: trimmed.length, closer: "" };
   }
   if (style === 1 && trimmed.slice(0, 2) === "/*") return blockCut(trimmed, "*/");
   if (style === 2 && trimmed.slice(0, 2) === "\\*") {
