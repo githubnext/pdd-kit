@@ -90,9 +90,10 @@ function numberWord(word: number, c: string, next: string): number {
 
 /**
  * The state after the code character `c`, whose next character is `next` ("" at the end), from `state`, in mode 0 and
- * outside comments. A word of 0 is the start of a token, 1 a name, and 2 to 7 a number; `seen` of 1 says `c` is the
- * second half of a character outside the BMP whose first half was read already. A dot before a letter or `«` goes on
- * the name before it, as in `Foo.r`, whose `r` starts no raw string.
+ * outside comments. A word of 0 is the start of a token, 1 a name, 2 to 9 a number, and 10 a name that ends with a `»`;
+ * `seen` of 1 says `c` is the second half of a character outside the BMP whose first half was read already. A dot
+ * before a letter or `«` goes on the name before it, as in `Foo.r` or `«a».r`, whose `r` starts no raw string; nothing
+ * else goes on a name after its `»`, so a prime there starts a character literal.
  */
 //@ pure
 function codeStep(state: LexState, c: string, next: string): LexState {
@@ -103,9 +104,9 @@ function codeStep(state: LexState, c: string, next: string): LexState {
   if (c === "\"") return { depth: state.depth, mode: 2, word: 0, count: 0, seen: 0 };
   if (c === "\u00ab") return { depth: state.depth, mode: 5, word: 0, count: 0, seen: 0 };
   if (c === "'" && state.word === 1) return state;
-  if (c === "." && state.word === 1 && (isNameStart(next) || isHalf(next) || next === "\u00ab")) return { depth: state.depth, mode: 0, word: 1, count: 0, seen: 0 };
+  if (c === "." && (state.word === 1 || state.word === 10) && (isNameStart(next) || isHalf(next) || next === "\u00ab")) return { depth: state.depth, mode: 0, word: 1, count: 0, seen: 0 };
   if (c === "'" && next !== "'") return { depth: state.depth, mode: 6, word: 0, count: 0, seen: 0 };
-  const number = state.word >= 2 ? numberWord(state.word, c, next) : 0 - 1;
+  const number = state.word >= 2 && state.word <= 9 ? numberWord(state.word, c, next) : 0 - 1;
   if (number >= 0) return { depth: state.depth, mode: 0, word: number, count: 0, seen: 0 };
   const unit = isHalf(c) && isHalf(next) ? c + next : c;
   const seen = isHalf(c) && isHalf(next) ? 1 : 0;
@@ -134,7 +135,7 @@ function lexStep(state: LexState, c: string, next: string): LexState {
   if (state.mode === 3) return { depth: state.depth, mode: 2, word: 0, count: 0, seen: 0 };
   if (state.mode === 2) return { depth: state.depth, mode: c === "\\" ? 3 : c === "\"" ? 0 : 2, word: 0, count: 0, seen: 0 };
   if (state.mode === 1) return { depth: state.depth, mode: c === "\n" ? 0 : 1, word: 0, count: 0, seen: 0 };
-  if (state.mode === 5) return { depth: state.depth, mode: c === "\u00bb" ? 0 : 5, word: 0, count: 0, seen: 0 };
+  if (state.mode === 5) return { depth: state.depth, mode: c === "\u00bb" ? 0 : 5, word: c === "\u00bb" ? 10 : 0, count: 0, seen: 0 };
   if (state.mode === 6) return { depth: state.depth, mode: c === "\\" ? 7 : isHalf(c) && isHalf(next) ? 13 : 9, word: 0, count: 0, seen: 0 };
   if (state.mode === 7) return { depth: state.depth, mode: c === "x" || c === "u" ? 8 : 9, word: 0, count: c === "x" ? 2 : c === "u" ? 4 : 0, seen: 0 };
   if (state.mode === 8) return { depth: state.depth, mode: state.count <= 1 ? 9 : 8, word: 0, count: state.count - 1, seen: 0 };
@@ -583,6 +584,12 @@ export function spotHexEscapeLiteral(): string {
 //@ ensures \result === "Foo.r\"  \" sorry"
 export function spotQualifiedNameThenString(): string {
   return blankLean("Foo.r\"\\\"\" sorry");
+}
+
+// pdd_spot: a dot after a name in guillemets goes on the name too, so the quote after its r opens an ordinary string.
+//@ ensures \result === "«a».r\"  \" sorry"
+export function spotGuillemetQualifiedThenString(): string {
+  return blankLean("«a».r\"\\\"\" sorry");
 }
 
 // pdd_spot: a watched word at the start of a line is reported.

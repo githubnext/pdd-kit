@@ -114,13 +114,13 @@ def codeStep (state : LexState) (c : String) (next : String) : LexState :=
           if c = "'" ∧ state.word = 1 then
             state
           else
-            if c = "." ∧ state.word = 1 ∧ (isNameStart next ∨ isHalf next ∨ next = "«") then
+            if c = "." ∧ (state.word = 1 ∨ state.word = 10) ∧ (isNameStart next ∨ isHalf next ∨ next = "«") then
               { depth := state.depth, mode := 0, word := 1, count := 0, seen := 0 }
             else
               if c = "'" ∧ next ≠ "'" then
                 { depth := state.depth, mode := 6, word := 0, count := 0, seen := 0 }
               else
-                let number := if state.word ≥ 2 then numberWord state.word c next else 0 - 1
+                let number := if state.word ≥ 2 ∧ state.word ≤ 9 then numberWord state.word c next else 0 - 1
                 if number ≥ 0 then
                   { depth := state.depth, mode := 0, word := number, count := 0, seen := 0 }
                 else
@@ -157,7 +157,7 @@ def lexStep (state : LexState) (c : String) (next : String) : LexState :=
           { depth := state.depth, mode := if c = "\n" then 0 else 1, word := 0, count := 0, seen := 0 }
         else
           if state.mode = 5 then
-            { depth := state.depth, mode := if c = "»" then 0 else 5, word := 0, count := 0, seen := 0 }
+            { depth := state.depth, mode := if c = "»" then 0 else 5, word := if c = "»" then 10 else 0, count := 0, seen := 0 }
           else
             if state.mode = 6 then
               { depth := state.depth, mode := if c = "\\" then 7 else if isHalf c ∧ isHalf next then 13 else 9, word := 0, count := 0, seen := 0 }

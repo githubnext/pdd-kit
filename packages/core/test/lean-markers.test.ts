@@ -82,4 +82,5 @@ test("a character literal holding a quote, a raw string ending in a backslash an
   assert.deepEqual(reported("def c := f '\\n'sorry\n"), ["1 sorry def c := f '\\n'sorry"]);
   assert.deepEqual(reported("def «a\"b» := 1\ntheorem t : False := sorry\ndef s := \"x\"\n"), ["2 sorry theorem t : False := sorry"]);
   assert.deepEqual(reported("def s := Foo.r\"\\\"\"\ntheorem t : False := sorry\n"), ["2 sorry theorem t : False := sorry"]);
+  assert.deepEqual(reported("def s := «a».r\"\\\"\"\naxiom h : False\n"), ["2 axiom axiom h : False"]);
 });
