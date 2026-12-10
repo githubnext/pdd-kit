@@ -99,6 +99,13 @@
   },
   {
     "rule": "HT-3",
+    "file": "packages/core/src/backends/fstar-kit/fstar-scan-rules.test.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
     "file": "packages/core/test/ast-grep-paging-end-to-end.test.ts",
     "symbol": "<module>",
     "count": 1,
@@ -429,6 +436,13 @@
   {
     "rule": "HT-3",
     "file": "packages/core/test/pulse-csharp-dotnet.test.ts",
+    "symbol": "<module>",
+    "count": 14,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "packages/core/test/pulse-csharp-dotnet.test.ts",
     "symbol": "standIn",
     "count": 1,
     "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
@@ -710,7 +724,7 @@
     "rule": "HT-3",
     "file": "packages/core/test/verus-in-place.test.ts",
     "symbol": "<module>",
-    "count": 26,
+    "count": 30,
     "reason": "reads the runner's temporary folder or home, or process.env by a name the guard can't read, from before this guard; moves to support/hermetic.ts"
   },
   {
@@ -915,6 +929,13 @@
     "symbol": "ownCopy",
     "count": 1,
     "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "tests/test-shard.test.ts",
+    "symbol": "<module>",
+    "count": 2,
+    "reason": "reads the runner's temporary folder or home, or process.env by a name the guard can't read, from before this guard; moves to support/hermetic.ts"
   },
   {
     "rule": "HT-3",
