@@ -15,12 +15,6 @@ lean_lib AstGrepPaging where
   srcDir := "src/tools"
   roots := #[`«ast-grep-paging.types», `«ast-grep-paging.def», `«ast-grep-paging.proof», `«ast-grep-paging.test.types», `«ast-grep-paging.test.def», `«ast-grep-paging.test.proof»]
 
--- src/backends/source-rules.ts and its tests
-lean_lib SourceRules where
-  srcDir := "src/backends"
-  roots := #[`«source-rules.types», `«source-rules.def», `«source-rules.proof», `«source-rules.test.types», `«source-rules.test.def»,
-    `«source-rules.test.proof»]
-
 -- src/cli-route.ts and its tests
 lean_lib CliRoute where
   srcDir := "src"
@@ -108,6 +102,12 @@ lean_lib ScoreRules where
 lean_lib ShellWords where
   srcDir := "src"
   roots := #[`«shell-words.types», `«shell-words.def», `«shell-words.spec», `«shell-words.proof», `«shell-words.test.def»]
+
+-- src/backends/source-rules.ts and its tests
+lean_lib SourceRules where
+  srcDir := "src/backends"
+  roots := #[`«source-rules.types», `«source-rules.def», `«source-rules.proof», `«source-rules.test.types», `«source-rules.test.def»,
+    `«source-rules.test.proof»]
 
 -- src/backends/tool-mark.ts and its tests
 lean_lib ToolMark where
