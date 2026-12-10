@@ -3,7 +3,7 @@
 # models/tla/InstallLock, and gives a counterexample for every refuted claim in InstallLockSpots.tla, on POSIX and on
 # Windows: Refuted* are stories the model must allow; RefutedNoDrain* are the guarantees, which the lock without its
 # drains breaks; RefutedNoKillOnClose* is OneInstallWrites on Windows when a job's processes may still write after its
-# last handle closed. Exits 0 only when all hold. Needs java on PATH and the network for the first TLC run: TLC runs
+# last handle closed; RefutedWindows* are stories of Windows alone. Exits 0 only when all hold. Needs java on PATH and the network for the first TLC run: TLC runs
 # through pdd-kit's own wrapper, which installs the pinned TLA+ tools into this check's own scratch home, never the
 # caller's. At most 8 TLC runs go at once, each with a 2 GB heap and its own Java temporary folder.
 set -u
@@ -51,6 +51,7 @@ for windows in FALSE TRUE; do
     kill=TRUE
     case "$name" in
       RefutedNoKillOnClose*) [ "$windows" = TRUE ] || continue; kill=FALSE; spec=Spec ;;
+      RefutedWindows*) [ "$windows" = TRUE ] || continue; spec=Spec ;;
       RefutedNoDrain*) spec=NoDrainSpec ;;
       *) spec=Spec ;;
     esac

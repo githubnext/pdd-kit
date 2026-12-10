@@ -14,8 +14,8 @@
 (* processes it started may run on and write the folder (Write) until      *)
 (* they end (Die). An install's process can be killed at any step (Crash), *)
 (* and an install whose command's processes outlive its wait gives up      *)
-(* (GiveUp): it stops, and gives the lock back with them still running.    *)
-(* Either way, what its command started runs on.                           *)
+(* (GiveUp), waits a grace (EndGrace) and stops, giving the lock back with *)
+(* any still running. Either way, what its command started runs on.        *)
 (*                                                                         *)
 (* POSIX: every process a command starts holds `<version>.running` (W)     *)
 (* through the descriptor 3 it inherits, and the install holds W on its    *)
@@ -162,11 +162,18 @@ AfterCommand(p) ==
   /\ UNCHANGED <<alive, holdsM, ownW, cmd, handle, recorded, folder, ran>>
 
 \* settle's wait ran out, or the signal ended it, while the command's processes still ran: on Windows they are asked to
-\* end (end), which Die covers, and the install stops; it gives the lock back with `<version>.job` still naming its job.
+\* end (end), which Die covers, and settle waits its grace for them.
 GiveUp(p) ==
   /\ pc[p] = "drain"
   /\ cmd[p]
-  /\ pc' = [pc EXCEPT ![p] = "abandon"]
+  /\ pc' = [pc EXCEPT ![p] = "grace"]
+  /\ UNCHANGED <<alive, holdsM, ownW, cmd, handle, recorded, folder, ran>>
+
+\* settle's grace ends, and its answer holds from then on: "running" while some of what the command started still runs
+\* (abandon), "stopped" once all of it ended (abandonquiet). Either way the install stops.
+EndGrace(p) ==
+  /\ pc[p] = "grace"
+  /\ pc' = [pc EXCEPT ![p] = IF cmd[p] THEN "abandon" ELSE "abandonquiet"]
   /\ UNCHANGED <<alive, holdsM, ownW, cmd, handle, recorded, folder, ran>>
 
 \* The install record says finished, or the staging folder is moved into place.
@@ -186,13 +193,13 @@ Release(p) ==
   /\ CloseHandle(p)
   /\ UNCHANGED <<alive, folder, ran>>
 
-\* The release of an install that gave up: while what its command started still runs, the record of its job stays, for
-\* the next install to find; once all of it ended in the grace after the wait, as settle's "stopped", it is cleared.
+\* The release of an install that gave up, by settle's answer, not by what runs now: after "running", the record of its
+\* job stays, for the next install to find, even if the last of it has ended since; after "stopped", it is cleared.
 Abandon(p) ==
-  /\ pc[p] = "abandon"
+  /\ pc[p] \in {"abandon", "abandonquiet"}
   /\ holdsM' = [holdsM EXCEPT ![p] = FALSE]
   /\ ownW' = [ownW EXCEPT ![p] = FALSE]
-  /\ recorded' = IF cmd[p] THEN recorded ELSE NoJob
+  /\ recorded' = IF pc[p] = "abandon" THEN recorded ELSE NoJob
   /\ pc' = [pc EXCEPT ![p] = "stopped"]
   /\ CloseHandle(p)
   /\ UNCHANGED <<alive, folder, ran>>
@@ -219,7 +226,7 @@ Die(q) ==
   /\ cmd' = [cmd EXCEPT ![q] = FALSE]
   /\ UNCHANGED <<pc, alive, holdsM, ownW, handle, recorded, folder, ran>>
 
-Step(p) == alive[p] /\ (Open(p) \/ FindJob(p) \/ Try(p) \/ EndJob(p) \/ Acquired(p) \/ Run(p) \/ ChildExit(p) \/ AfterCommand(p) \/ GiveUp(p) \/ Publish(p) \/ Release(p) \/ Abandon(p))
+Step(p) == alive[p] /\ (Open(p) \/ FindJob(p) \/ Try(p) \/ EndJob(p) \/ Acquired(p) \/ Run(p) \/ ChildExit(p) \/ AfterCommand(p) \/ GiveUp(p) \/ EndGrace(p) \/ Publish(p) \/ Release(p) \/ Abandon(p))
 
 Next == \E p \in Procs : Step(p) \/ Crash(p) \/ Write(p) \/ Die(p)
 

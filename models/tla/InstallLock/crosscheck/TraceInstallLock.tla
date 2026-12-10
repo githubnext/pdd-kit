@@ -8,7 +8,8 @@
 (* InstallLock that do the same in that order, with the installs'          *)
 (* unobserved steps (opening and trying the lock, the drains, publishing,  *)
 (* a command's own process exiting) anywhere between them, Killed's        *)
-(* installs killed at any step, and Stopped's installs giving up (GiveUp). *)
+(* installs killed at any step, and Stopped's installs giving up           *)
+(* (GiveUp, EndGrace).                                                     *)
 (* TLC violating TraceUnfinished means some behavior of the model matches  *)
 (* the whole log; finishing without a violation means none does, a         *)
 (* disagreement between the model and the code.                            *)
@@ -32,7 +33,7 @@ Silent ==
     \E p \in Procs :
         \/ alive[p] /\ (Open(p) \/ FindJob(p) \/ (Try(p) /\ pc'[p] = "end") \/ EndJob(p) \/ Acquired(p) \/ ChildExit(p) \/ AfterCommand(p) \/ Publish(p))
         \/ p \in Killed /\ Crash(p)
-        \/ p \in Stopped /\ alive[p] /\ GiveUp(p)
+        \/ p \in Stopped /\ alive[p] /\ (GiveUp(p) \/ EndGrace(p))
 
 TraceInit == Init /\ i = 0
 
