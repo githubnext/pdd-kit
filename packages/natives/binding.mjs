@@ -164,28 +164,57 @@ export function missingModuleMessage({ platform = platformName(), directory = na
 /** The most characters of the load errors a message shows. */
 const LOAD_ERRORS_LIMIT = 500;
 
+/** A root, a drive or ~ that starts an absolute path, at the start of a word or after punctuation. */
+const ABSOLUTE = /(^|[^\w.~@-])((?:[A-Za-z]:)?[\\/]|~[\\/])/;
+
 /**
  * The load errors as a message shows them, for a person who may paste the message into an issue. It shortens what can
- * be private, as best it can: the home folder to `~`, then each path to its last name, each web address to its scheme
- * and host, and each name=value to name=***. It is one line: each terminal escape, and each Unicode control, format and
- * line-separator character, is a space. It shows at most LOAD_ERRORS_LIMIT characters, cut between two characters.
+ * be private, as well as it can, on the text as the loader wrote it, before anything splits it: the home folder to `~`,
+ * each web address to its scheme and host, and each quoted path to its last name. Then it makes it one line, each
+ * terminal escape and each Unicode control, format and line-separator character a space, and shortens each other
+ * absolute path, with the words after it that go on with it, to its last name, and each name=value to name=***. It shows
+ * at most LOAD_ERRORS_LIMIT characters, cut between two characters.
  */
 function shownLoadErrors(text) {
-	const shown = withoutHome(text)
+	const words = withoutHome(text)
+		// A web address runs to the next space, tab, quote or bracket: whatever else follows it in the loader's text, a line
+		// break or a control character among them, may be its query or fragment.
+		.replace(/([a-z][a-z0-9+.-]*):\/\/(?:[^@/?#\s]*@)?([^/?#@\s'"`<>()]*)[^ \t'"`<>()]*/gi, "$1://$2/…")
+		.replace(/(['"`])([^'"`]*)\1/g, (_, quote, inside) => `${quote}${shownPath(inside)}${quote}`)
 		.replace(/(?:\u001b\[|\u009b)[0-9;?]*[ -\/]*[@-~]/g, " ")
 		.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ")
 		.split(/\s+/)
-		.filter(Boolean)
-		.map(shownWord)
-		.join(" ");
-	const characters = Array.from(shown);
-	return characters.length > LOAD_ERRORS_LIMIT ? `${characters.slice(0, LOAD_ERRORS_LIMIT - 1).join("")}…` : shown;
+		.filter(Boolean);
+	const shown = [];
+	for (let at = 0; at < words.length; at++) {
+		const word = words[at];
+		const absolute = ABSOLUTE.exec(word);
+		if (absolute !== null && !word.includes("…")) {
+			// An absolute path can hold spaces: the words after it that hold a separator go on with it.
+			let end = at;
+			while (end + 1 < words.length && /[\\/]/.test(words[end + 1]) && !words[end + 1].includes("…") && !ABSOLUTE.test(words[end + 1])) end++;
+			const path = words.slice(at, end + 1).join(" ");
+			shown.push(`${path.slice(0, absolute.index + absolute[1].length)}${lastName(path)}`);
+			at = end;
+		} else {
+			const equals = word.indexOf("=");
+			shown.push(equals >= 0 ? `${word.slice(0, equals)}=***` : word);
+		}
+	}
+	const characters = Array.from(shown.join(" "));
+	return characters.length > LOAD_ERRORS_LIMIT ? `${characters.slice(0, LOAD_ERRORS_LIMIT - 1).join("")}…` : characters.join("");
 }
+
+/** `path` as …/ and its last name, which is what follows its last separator. */
+const lastName = path => `…/${path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1)}`;
+
+/** A quoted path's text as shown: an absolute path as its last name; anything else, a relative path among them, as it is. */
+const shownPath = inside => (/^(?:(?:[A-Za-z]:)?[\\/]|~[\\/])/.test(inside) ? lastName(inside) : inside);
 
 /**
  * `text` with the home folder written `~`, matched by the host's rules: either separator and any case on Windows, any
- * case on macOS, and only as whole names, so a folder whose name only starts with the home's last name stays. A home
- * that is a root, such as `/`, names no one and stays.
+ * case on macOS, and only as a whole path from its start, so a folder whose name only starts with the home's last
+ * name, or a path that only ends with the home's, stays. A home that is a root, such as `/`, names no one and stays.
  */
 function withoutHome(text) {
 	const home = homedir();
@@ -193,23 +222,7 @@ function withoutHome(text) {
 	const escaped = home.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 	const separators = process.platform === "win32" ? escaped.replace(/\\\\|\//g, "[\\\\/]+") : escaped;
 	const caseless = process.platform === "win32" || process.platform === "darwin";
-	return text.replace(new RegExp(`${separators}(?![^\\s\\\\/'"\`),;:\\]])`, caseless ? "gi" : "g"), "~");
-}
-
-/**
- * One word of the load errors as shown: a web address as its scheme and host, a name=value as name=***, and an absolute
- * path, from its root, drive or ~, as its last name. A relative path, such as the loader's ./pdd-kit-natives.PLATFORM.node,
- * or a package's @scope/name, stays.
- */
-function shownWord(word) {
-	const url = /([a-z][a-z0-9+.-]*):\/\/(?:[^@/?#]*@)?([^/?#@]*)/i.exec(word);
-	if (url) return `${word.slice(0, url.index)}${url[1]}://${url[2]}/…`;
-	const equals = word.indexOf("=");
-	if (equals >= 0) return `${word.slice(0, equals)}=***`;
-	const absolute = /(^|[^\w.~-])((?:[A-Za-z]:)?[\\/]|~[\\/])/.exec(word);
-	if (absolute === null) return word;
-	const last = Math.max(word.lastIndexOf("/"), word.lastIndexOf("\\"));
-	return `${word.slice(0, absolute.index + absolute[1].length)}…/${word.slice(last + 1)}`;
+	return text.replace(new RegExp(`(?<![\\w.~@\\\\/-])${separators}(?![^\\s\\\\/'"\`),;:\\]])`, caseless ? "gi" : "g"), "~");
 }
 
 /** What `failure` and its causes say, in one line, without napi-rs's reinstall advice or Node's require stacks. */

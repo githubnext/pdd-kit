@@ -101,7 +101,28 @@ describe("missingModuleMessage", () => {
         "from https://someone:ghp_secret@npm.example.com/a/b.tgz?X-Amz-Signature=sig_secret#frag_secret" +
         " and https://cdn.example.com/x.node\u0085?token=tok_secret and TOKEN=env_secret \u001b[31mred\u001b[0m\u2028more\u202e GLIBC_2.38",
     );
-    assert.equal(line, "Load errors: Cannot find module '…/x.node' or …/y.node from https://npm.example.com/… and https://cdn.example.com/… ?token=*** and TOKEN=*** red more GLIBC_2.38");
+    assert.equal(line, "Load errors: Cannot find module '…/x.node' or …/y.node from https://npm.example.com/… and https://cdn.example.com/… and TOKEN=*** red more GLIBC_2.38");
+  });
+
+  test("shortens a path with spaces in it whole, quoted or not, and a web address whose query a line break or a control character splits off", () => {
+    const windows = process.platform === "win32";
+    const home = windows ? "C:\\Users\\pat" : "/home/pat";
+    const sep = windows ? "\\" : "/";
+    const shared = windows ? "C:\\Program Files\\Shared Example\\Local Project" : "/opt/Shared Example/Local Project";
+    assert.equal(
+      loadErrorsLine(
+        home,
+        `dlopen(${shared}${sep}binding.node, 0x0001): tried: '${shared}${sep}binding.node' (required by ${shared}${sep}My Lib.node)` +
+          " from https://cdn.example.com/x.node\u0085?token=tok_secret and https://h.example/x\n#opaque_secret",
+      ),
+      "Load errors: dlopen(…/binding.node, 0x0001): tried: '…/binding.node' (required by …/My Lib.node) from https://cdn.example.com/… and https://h.example/…",
+    );
+  });
+
+  test("writes the home folder ~ only where a path starts with it, never inside another path", () => {
+    const home = process.platform === "win32" ? "C:\\u" : "/home/u";
+    const other = process.platform === "win32" ? "D:\\mnt\\u" : "/mnt/home/u";
+    assert.equal(loadErrorsLine(home, `in ${other} and ${home}`), "Load errors: in …/u and ~");
   });
 
   test("writes a short home folder ~ too, never a folder whose name only starts with it", () => {

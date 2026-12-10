@@ -54,7 +54,7 @@ ast_grep is unavailable: PDD Kit can't load its native module for linux-x64-gnu.
   Run PDD Kit's installer again. If the module still doesn't load, report it at https://github.com/githubnext/pdd-kit/issues with this message and the output of pdd-kit setup --dry-run, after you remove any private path or secret they show.
 ```
 
-PDD Kit shortens the errors on the `Load errors` line as well as it can. It shows your home folder as `~`, each other full path as its last name, each web address as its scheme and host, and each `name=value` as `name=***`. It shows at most 500 characters of the errors. Before you share the message, check it for private paths and secrets.
+PDD Kit shortens the errors on the `Load errors` line as well as it can. It replaces your home folder with `~` and each other full path with its last name. It shortens each web address to its scheme and host, and replaces `name=value` with `name=***`. It shows at most 500 characters of the errors. Before you share the message, check it for private paths and secrets.
 
 In that case, do these steps:
 
