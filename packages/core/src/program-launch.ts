@@ -23,13 +23,14 @@ const scriptVariable = "PDD_KIT_SH_SCRIPT";
  * as a glob pattern (msys2-runtime's `build_argv` and `globify`, winsup/cygwin/dcrt0.cc), which keeps at most 8,191
  * characters (MAXPATHLEN in winsup/cygwin/glob.cc) and turns each `\\` not before a `"` into one backslash. pulse-c's
  * check, longer than that, reached sh cut short. So the script goes to sh in an environment variable instead, which
- * Windows passes whole. sh unsets the variable and then runs the script with `eval`, so the script, and every program it
- * runs, sees the same environment, `$0` and arguments as anywhere else.
+ * Windows passes whole, as the only variable of that name in any case. sh unsets the variable and then runs the script
+ * with `eval`, so the script, and every program it runs, sees the same environment, `$0` and arguments as anywhere else.
  */
 export function launchArgs(file: string, args: readonly string[], env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): { args: string[]; env: NodeJS.ProcessEnv } {
   const script = args[1];
   if (platform !== "win32" || args[0] !== "-c" || script === undefined || !/^(?:ba)?sh(?:\.exe)?$/i.test(win32.basename(file))) return { args: [...args], env };
-  return { args: ["-c", `eval "unset ${scriptVariable}; $${scriptVariable}"`, ...args.slice(2)], env: { ...env, [scriptVariable]: script } };
+  const others = Object.entries(env).filter(([name]) => name.toUpperCase() !== scriptVariable);
+  return { args: ["-c", `eval "unset ${scriptVariable}; $${scriptVariable}"`, ...args.slice(2)], env: { ...Object.fromEntries(others), [scriptVariable]: script } };
 }
 
 /** Why a launch started nothing, when `launchFile` found no file for `program`. */

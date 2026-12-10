@@ -50,7 +50,8 @@ test("a launch starts a program as its argv names it, except a bare name on Wind
 test("on Windows, sh gets an sh -c script whole, and runs it with the $0, arguments and environment it has elsewhere", { skip: shProgram() === undefined && "no sh" }, () => {
   const sh = shProgram()!;
   const script = `# ${"x".repeat(9_000)}\nprintf '%s\\n' "$0" "$@" "\${PDD_KIT_SH_SCRIPT-unset}" 'a\\\\b'\nexit 7`;
-  const launch = launchArgs(sh, ["-c", script, "name", "a b", "c"], process.env, "win32");
+  const launch = launchArgs(sh, ["-c", script, "name", "a b", "c"], { ...process.env, pdd_kit_sh_script: "echo another" }, "win32");
+  assert.deepEqual(Object.keys(launch.env).filter(name => name.toUpperCase() === "PDD_KIT_SH_SCRIPT"), ["PDD_KIT_SH_SCRIPT"], "Windows reads a variable's name in any case: the script's is the only one");
   const ran = spawnSync(sh, launch.args, { encoding: "utf8", env: launch.env });
   assert.equal(ran.stderr, "");
   assert.equal(ran.stdout, "name\na b\nc\nunset\na\\\\b\n");
