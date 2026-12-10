@@ -2027,7 +2027,8 @@ export function spotsIn(source: Source): ({ file: string; name: string; line: nu
   const spots: ({ file: string; name: string; line: number; at: { line: number; column: number } } | { refused: string })[] = [];
   // The code with each attribute blanked, nested brackets and all: only attributes, other comments and a function's
   // qualifiers stand between the mark and its function.
-  const blank = [...source.code];
+  // In UTF-16 code units, as the attribute ranges and comment offsets count; only the column is counted in characters.
+  const blank = source.code.split("");
   for (const attribute of attributes(source.code)) blank.fill(" ", attribute.start, attribute.end);
   const code = blank.join("");
   for (const comment of source.comments) {

@@ -758,6 +758,12 @@ test("in place: each proof-oriented test, a function marked /// pdd_spot, needs 
     await spotFile(["/// pdd_spot: three goes to four.", "#[allow(dead_code)] #[expect_args([1, 2])]", "fn spot_increment_three() {}"]);
     const attributed = await tool(env, "trust", ["--crate", crate]);
     assert.equal(verdict(attributed.out), "trust account: justified", attributed.out);
+    // A character outside the Basic Multilingual Plane before the mark, two UTF-16 units and one character, moves neither
+    // the attributes it blanks nor the column it reads.
+    await placed(8, 1);
+    await spotFile(["const \u{1d538}\u{1d538}: u8 = 0;", "/// pdd_spot: three goes to four.", "#[allow(dead_code)] #[expect_args([1, 2])]", "fn spot_increment_three() {}"]);
+    const astral = await tool(env, "trust", ["--crate", crate]);
+    assert.equal(verdict(astral.out), "trust account: justified", astral.out);
     // A checked function of the SPOT's name on the SPOT's own line, in another module, is no evidence for it either.
     const sameLine = "#[cfg(never)] fn spot_increment_three() { assert(false); } } mod a { fn spot_increment_three() {} }";
     await placed(6, sameLine.lastIndexOf("fn ") + 1);
