@@ -65,6 +65,34 @@ export function refuteExit137IsError(): Outcome {
   return checkOutcome(false, false, 137);
 }
 
+// pdd_spot: a check that exits 128 ended abnormally, as every exit from 128 up does.
+//@ ensures \result === "error"
+export function spotExit128IsError(): Outcome {
+  return checkOutcome(false, false, 128);
+}
+test("spotExit128IsError", () => assert.equal(spotExit128IsError(), "error"));
+
+// pdd_refute: exit_128_kills
+//@ skip
+//@ ensures \result === "killed"
+export function refuteExit128IsError(): Outcome {
+  return checkOutcome(false, false, 128);
+}
+
+// pdd_spot: a check that exits 127, as sh does for a command it can't find, kills its mutant.
+//@ ensures \result === "killed"
+export function spotExit127Kills(): Outcome {
+  return checkOutcome(false, false, 127);
+}
+test("spotExit127Kills", () => assert.equal(spotExit127Kills(), "killed"));
+
+// pdd_refute: exit_127_is_abnormal
+//@ skip
+//@ ensures \result === "error"
+export function refuteExit127Kills(): Outcome {
+  return checkOutcome(false, false, 127);
+}
+
 // pdd_spot: a check that timed out timed out, whatever else ended it.
 //@ ensures \result === "timeout"
 export function spotTimeoutFirst(): Outcome {
@@ -146,6 +174,34 @@ export function spotWorkersAtLeastOne(): number {
   return workerCount(4, 3, 3);
 }
 test("spotWorkersAtLeastOne", () => assert.equal(spotWorkersAtLeastOne(), 1));
+
+// pdd_spot: one job for five mutants runs one worker.
+//@ ensures \result === 1
+export function spotOneJobOneWorker(): number {
+  return workerCount(1, 5, 0);
+}
+test("spotOneJobOneWorker", () => assert.equal(spotOneJobOneWorker(), 1));
+
+// pdd_refute: one_job_runs_every_mutant
+//@ skip
+//@ ensures \result === 5
+export function refuteOneJobOneWorker(): number {
+  return workerCount(1, 5, 0);
+}
+
+// pdd_spot: four jobs with one mutant left, the other two cached, run one worker.
+//@ ensures \result === 1
+export function spotOneMutantLeftOneWorker(): number {
+  return workerCount(4, 3, 2);
+}
+test("spotOneMutantLeftOneWorker", () => assert.equal(spotOneMutantLeftOneWorker(), 1));
+
+// pdd_refute: one_mutant_left_gets_every_job
+//@ skip
+//@ ensures \result === 4
+export function refuteOneMutantLeftOneWorker(): number {
+  return workerCount(4, 3, 2);
+}
 
 // pdd_spot: two jobs for ten mutants run two workers.
 //@ ensures \result === 2

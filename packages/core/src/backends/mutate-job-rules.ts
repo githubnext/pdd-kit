@@ -22,8 +22,8 @@ export function checkOutcome(timedOut: boolean, abnormally: boolean, exit: numbe
   // A mutant's outcome reads its check's end: its timeout, an abnormal end or an exit of 128 or more, then 0 as survived, 125 as unviable, and any other exit as killed
   //@ ensures timedOut ==> \result === "timeout"
   //@ ensures (!timedOut && (abnormally || exit >= 128)) ==> \result === "error"
-  //@ ensures (!timedOut && !abnormally && exit < 128 && exit === 0) ==> \result === "survived"
-  //@ ensures (!timedOut && !abnormally && exit < 128 && exit === 125) ==> \result === "unviable"
+  //@ ensures (!timedOut && !abnormally && exit === 0) ==> \result === "survived"
+  //@ ensures (!timedOut && !abnormally && exit === 125) ==> \result === "unviable"
   //@ ensures (!timedOut && !abnormally && exit < 128 && exit !== 0 && exit !== 125) ==> \result === "killed"
   if (timedOut) return "timeout";
   if (abnormally || exit >= 128) return "error";

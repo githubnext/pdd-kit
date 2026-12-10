@@ -6,7 +6,10 @@
 #   TLC gives a counterexample for StartsOnceWithinLimits, for CancelledRunWritesNoReport and for the SPOT
 #   SpotCancelBetweenChecksFails;
 # - TLC gives a counterexample for every refuted SPOT in SpecQualityJobsSpots.tla, under the constants of the Spots
-#   configuration its second word names (RefutedFull* under SpecQualityJobsSpotsFull.cfg).
+#   configuration its second word names (RefutedFull* under SpecQualityJobsSpotsFull.cfg);
+# - TLC gives a counterexample for every RefutedSpec* property of SpecQualityJobsBad.tla, a broken behavior that one
+#   property of SpecQualityJobsSpec must reject, under the Spots configuration its third word names, and every property
+#   accepts the good behaviors there (SpotSpecAcceptsGood, under the Full and Iterating configurations).
 # Needs java on PATH. Runs pdd-kit's own TLC wrapper, which installs the pinned TLA+ tools. At most 8 TLC runs go at
 # once, each with a 2 GB heap and its own Java temporary folder, where TLC unpacks its standard modules.
 set -u
@@ -46,6 +49,16 @@ for name in $(grep -o '^Refuted[A-Za-z]*' "$here/SpecQualityJobsSpots.tla"); do
   echo "$name" >> "$work/expected"
   { sed -n '/^CONSTANTS/,/^SPECIFICATION/p' "$here/SpecQualityJobsSpots$group.cfg"; printf 'PROPERTY %s\nCHECK_DEADLOCK FALSE\n' "$name"; } > "$work/$name.cfg"
   run COUNTEREXAMPLE "$work/$name.cfg" SpecQualityJobsSpots.tla "$name" &
+  throttle
+done
+for name in $(grep -o '^RefutedSpec[A-Za-z]*' "$here/SpecQualityJobsBad.tla") SpotSpecAcceptsGoodFull SpotSpecAcceptsGoodIterating; do
+  echo "$name" >> "$work/expected"
+  case "$name" in
+    SpotSpecAcceptsGood*) group=${name#SpotSpecAcceptsGood} property=SpotSpecAcceptsGood expected=PASS ;;
+    *) group=$(echo "$name" | sed 's/^RefutedSpec\(Full\|Iterating\|One\).*/\1/') property=$name expected=COUNTEREXAMPLE ;;
+  esac
+  { sed -n '/^CONSTANTS/,/^SPECIFICATION/p' "$here/SpecQualityJobsSpots$group.cfg" | grep -v '^SPECIFICATION'; printf 'SPECIFICATION BadSpec\nPROPERTY %s\nCHECK_DEADLOCK FALSE\n' "$property"; } > "$work/$name.cfg"
+  run "$expected" "$work/$name.cfg" SpecQualityJobsBad.tla "$name" &
   throttle
 done
 wait

@@ -35,26 +35,28 @@ Starts(w) == wst[w] # "prep" /\ wst'[w] = "prep"
 ChecksStart(w) == wst[w] # "running" /\ wst'[w] = "running"
 
 \* A worker refreshes its tree only while no check of its runs there, and the reruns use tree 1 only once every worker has stopped, so no two checks ever share a tree
-TreeFreeBeforeRefresh ==
-    /\ [][\A w \in Workers : Starts(w) => ~treeWork[w]]_vars
-    /\ [](phase \in {"rerun", "report", "done"} => \A w \in Workers : wst[w] = "done" /\ ~treeWork[w])
+RefreshesOnlyFree == \A w \in Workers : Starts(w) => ~treeWork[w]
+RerunsAfterWorkers == phase \in {"rerun", "report", "done"} => \A w \in Workers : wst[w] = "done" /\ ~treeWork[w]
+TreeFreeBeforeRefresh == [][RefreshesOnlyFree]_vars /\ []RerunsAfterWorkers
 
 \* Each mutant starts at most once in the parallel run, none after a published survivor before it, the budget or a cancel, and no check starts once a signal for it fired
-StartsOnceWithinLimits ==
-    [][\A w \in Workers :
-         /\ Starts(w) => (wpos'[w] \notin started /\ wpos'[w] < stopAt /\ ~timeUp /\ ~cancelled)
-         /\ ChecksStart(w) => (~stop[w] /\ ~timeUp /\ ~cancelled)]_vars
+StartsWithinLimits ==
+    \A w \in Workers :
+        /\ Starts(w) => (wpos'[w] \notin started /\ wpos'[w] < stopAt /\ ~timeUp /\ ~cancelled)
+        /\ ChecksStart(w) => (~stop[w] /\ ~timeUp /\ ~cancelled)
+StartsOnceWithinLimits == [][StartsWithinLimits]_vars
 
 \* A survivor's published stop reaches every worker then preparing or checking a later mutant
-SurvivorStopsLaterMutants ==
-    [][stopAt' # stopAt => \A w \in Workers : (wst'[w] \in {"prep", "running"} /\ wpos'[w] > stopAt') => stop'[w]]_vars
+StopReachesLater == stopAt' # stopAt => \A w \in Workers : (wst'[w] \in {"prep", "running"} /\ wpos'[w] > stopAt') => stop'[w]
+SurvivorStopsLaterMutants == [][StopReachesLater]_vars
 
 \* A recorded outcome changes only after the parallel run, for the mutant the alone-rerun loop is at, and only from a timeout or an abnormal end: to its rerun's outcome, or to none when the budget leaves it no time
-OutcomesKeptButUnsettled ==
-    [][\A p \in Positions : (results[p] # "none" /\ results'[p] # results[p]) =>
-          /\ phase = "rerun" /\ W > 1 /\ results[p] \notin Settled
-          /\ rerunI <= Len(rerunList) /\ p = rerunList[rerunI]
-          /\ results'[p] = "none" => timeUp]_vars
+OnlyRerunChanges ==
+    \A p \in Positions : (results[p] # "none" /\ results'[p] # results[p]) =>
+        /\ phase = "rerun" /\ W > 1 /\ results[p] \notin Settled
+        /\ rerunI <= Len(rerunList) /\ p = rerunList[rerunI]
+        /\ results'[p] = "none" => timeUp
+OutcomesKeptButUnsettled == [][OnlyRerunChanges]_vars
 
 \* The report lists the first mutants tried, each with its outcome, up to the first with none, the last mutant, or an iteration run's first survivor
 ReportListsTheOrderedPrefix ==

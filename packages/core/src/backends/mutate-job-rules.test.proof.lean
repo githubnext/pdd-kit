@@ -146,3 +146,27 @@ prove_correct spotNotStopped by
   have h := stoppedReason_spec 5 5 1 true
   simp at h
   simp_all
+
+prove_correct spotExit128IsError by
+  velvet_vcgen [spotExit128IsError] with (expose_names; try finish)
+  unfold Pure.spotExit128IsError
+  grind
+
+prove_correct spotExit127Kills by
+  velvet_vcgen [spotExit127Kills] with (expose_names; try finish)
+  unfold Pure.spotExit127Kills
+  grind
+
+prove_correct spotOneJobOneWorker by
+  velvet_vcgen [spotOneJobOneWorker] with (expose_names; try finish)
+  unfold Pure.spotOneJobOneWorker
+  have h := workerCount_spec 1 5 0
+  simp at h
+  omega
+
+prove_correct spotOneMutantLeftOneWorker by
+  velvet_vcgen [spotOneMutantLeftOneWorker] with (expose_names; try finish)
+  unfold Pure.spotOneMutantLeftOneWorker
+  have h := workerCount_spec 4 3 2
+  simp at h
+  omega

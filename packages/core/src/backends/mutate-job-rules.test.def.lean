@@ -31,6 +31,16 @@ method spotExit137IsError  returns (res : Outcome)
   do
     return Pure.spotExit137IsError
 
+method spotExit128IsError  returns (res : Outcome)
+  ensures ensures_1: (res = Outcome.error : Prop)
+  do
+    return Pure.spotExit128IsError
+
+method spotExit127Kills  returns (res : Outcome)
+  ensures ensures_1: (res = Outcome.killed : Prop)
+  do
+    return Pure.spotExit127Kills
+
 method spotTimeoutFirst  returns (res : Outcome)
   ensures ensures_1: (res = Outcome.timeout : Prop)
   do
@@ -60,6 +70,16 @@ method spotWorkersAtLeastOne  returns (res : Int)
   ensures ensures_1: (res = 1 : Prop)
   do
     return Pure.spotWorkersAtLeastOne
+
+method spotOneJobOneWorker  returns (res : Int)
+  ensures ensures_1: (res = 1 : Prop)
+  do
+    return Pure.spotOneJobOneWorker
+
+method spotOneMutantLeftOneWorker  returns (res : Int)
+  ensures ensures_1: (res = 1 : Prop)
+  do
+    return Pure.spotOneMutantLeftOneWorker
 
 method spotWorkersJobs  returns (res : Int)
   ensures ensures_1: (res = 2 : Prop)

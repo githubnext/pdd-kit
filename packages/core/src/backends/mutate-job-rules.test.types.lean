@@ -19,7 +19,7 @@ inductive StopReason where
 deriving Repr, Inhabited, DecidableEq
 
 opaque checkOutcome (timedOut : Bool) (abnormally : Bool) (exit : Int) : Outcome
-@[grind] axiom checkOutcome_spec (timedOut : Bool) (abnormally : Bool) (exit : Int) : (timedOut → checkOutcome timedOut abnormally exit = Outcome.timeout) ∧ (¬(timedOut) → abnormally ∨ exit ≥ 128 → checkOutcome timedOut abnormally exit = Outcome.error) ∧ (¬(timedOut) → ¬(abnormally) → exit < 128 → exit = 0 → checkOutcome timedOut abnormally exit = Outcome.survived) ∧ (¬(timedOut) → ¬(abnormally) → exit < 128 → exit = 125 → checkOutcome timedOut abnormally exit = Outcome.unviable) ∧ (¬(timedOut) → ¬(abnormally) → exit < 128 → exit ≠ 0 → exit ≠ 125 → checkOutcome timedOut abnormally exit = Outcome.killed)
+@[grind] axiom checkOutcome_spec (timedOut : Bool) (abnormally : Bool) (exit : Int) : (timedOut → checkOutcome timedOut abnormally exit = Outcome.timeout) ∧ (¬(timedOut) → abnormally ∨ exit ≥ 128 → checkOutcome timedOut abnormally exit = Outcome.error) ∧ (¬(timedOut) → ¬(abnormally) → exit = 0 → checkOutcome timedOut abnormally exit = Outcome.survived) ∧ (¬(timedOut) → ¬(abnormally) → exit = 125 → checkOutcome timedOut abnormally exit = Outcome.unviable) ∧ (¬(timedOut) → ¬(abnormally) → exit < 128 → exit ≠ 0 → exit ≠ 125 → checkOutcome timedOut abnormally exit = Outcome.killed)
 
 opaque rerunsAlone (workers : Int) (outcome : Outcome) : Bool
 @[grind] axiom rerunsAlone_spec (workers : Int) (outcome : Outcome) : (rerunsAlone workers outcome ↔ workers > 1 ∧ (outcome = Outcome.timeout ∨ outcome = Outcome.error))
@@ -53,6 +53,12 @@ def spotSignalIsError  : Outcome :=
 def spotExit137IsError  : Outcome :=
   checkOutcome false false 137
 
+def spotExit128IsError  : Outcome :=
+  checkOutcome false false 128
+
+def spotExit127Kills  : Outcome :=
+  checkOutcome false false 127
+
 def spotTimeoutFirst  : Outcome :=
   checkOutcome true true 1
 
@@ -73,6 +79,12 @@ def spotWorkersLeft  : Int :=
 
 def spotWorkersAtLeastOne  : Int :=
   workerCount 4 3 3
+
+def spotOneJobOneWorker  : Int :=
+  workerCount 1 5 0
+
+def spotOneMutantLeftOneWorker  : Int :=
+  workerCount 4 3 2
 
 def spotWorkersJobs  : Int :=
   workerCount 2 10 0
