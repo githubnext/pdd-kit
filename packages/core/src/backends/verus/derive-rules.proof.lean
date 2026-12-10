@@ -436,6 +436,10 @@ prove_correct spotLongerWordOpensNone by
   velvet_vcgen [spotLongerWordOpensNone] with (expose_names)
   exact ensures_2 (fun h => absurd h.1 (by decide))
 
+prove_correct spotWordCharBeforeOpensNone by
+  velvet_vcgen [spotWordCharBeforeOpensNone] with (expose_names)
+  exact ensures_2 (fun h => absurd h.1 (by decide))
+
 prove_correct spotDeriveWithoutListOpensNone by
   velvet_vcgen [spotDeriveWithoutListOpensNone] with (expose_names)
   have hs : Pure.spacesEnd "derive = 1" (0 + 6) = 7 := by simp (config := { decide := true }) [Pure.spacesEnd]

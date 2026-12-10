@@ -2047,6 +2047,11 @@ function spotListOpensAfterSpaces() {
 function spotLongerWordOpensNone() {
     return deriveListOpen("#[my_derive(Clone)]", 5);
 }
+// pdd_spot: a word character right before derive at 1 keeps it from being the word.
+//@ ensures \result === 0 - 1
+function spotWordCharBeforeOpensNone() {
+    return deriveListOpen("_derive(A)", 1);
+}
 // pdd_spot: the word derive with no ( after it opens no list.
 //@ ensures \result === 0 - 1
 function spotDeriveWithoutListOpensNone() {
@@ -2146,7 +2151,7 @@ function spotOffsetInsideMark() {
     const lengths = [2, 3, 1, 2];
     return unmarkedAt(ats, lengths, markedStarts(ats, lengths), 6);
 }
-return { isSpace, isAsciiWordChar, digitOf, spacesEnd, digitsEnd, skipSpaces, skipDigits, deriveWordAt, deriveListOpen, withoutSpaces, firstNonSpace, spacesStart, lastPieceFrom, entryAt, derivedWordAt, contextFrom, derivedContextAt, readDerivedContextAt, derivedContext, allDigits, isLineEnd, digitRunStart, oneLineUpTo, readSpanText, localExpansionOf, keptToken, countAtOrBefore, countStartsUpTo, furthestDiffering, aroundOf, lengthsBefore, markedStarts, unmarkedAt, spotListOpensAfterSpaces, spotLongerWordOpensNone, spotDeriveWithoutListOpensNone, spotEntryPathAndName, spotTripleColonName, spotDerivedContext, spotPrefixedWordNamesNone, spotNoCommentNamesNone, spotSpanRead, spotSpanFileWithColons, spotNoSpan, spotLocalExpansion, spotOtherCrateExpansion, spotCommaBeforeBraceDropped, spotCommaBeforeParenKept, spotPlaceAround, spotEarliestOfEqualEnds, spotSamePlaceNotFound, spotOffsetAfterMarks, spotOffsetInsideMark };
+return { isSpace, isAsciiWordChar, digitOf, spacesEnd, digitsEnd, skipSpaces, skipDigits, deriveWordAt, deriveListOpen, withoutSpaces, firstNonSpace, spacesStart, lastPieceFrom, entryAt, derivedWordAt, contextFrom, derivedContextAt, readDerivedContextAt, derivedContext, allDigits, isLineEnd, digitRunStart, oneLineUpTo, readSpanText, localExpansionOf, keptToken, countAtOrBefore, countStartsUpTo, furthestDiffering, aroundOf, lengthsBefore, markedStarts, unmarkedAt, spotListOpensAfterSpaces, spotLongerWordOpensNone, spotWordCharBeforeOpensNone, spotDeriveWithoutListOpensNone, spotEntryPathAndName, spotTripleColonName, spotDerivedContext, spotPrefixedWordNamesNone, spotNoCommentNamesNone, spotSpanRead, spotSpanFileWithColons, spotNoSpan, spotLocalExpansion, spotOtherCrateExpansion, spotCommaBeforeBraceDropped, spotCommaBeforeParenKept, spotPlaceAround, spotEarliestOfEqualEnds, spotSamePlaceNotFound, spotOffsetAfterMarks, spotOffsetInsideMark };
 })();
 
 // derives.ts

@@ -604,6 +604,12 @@ export function spotLongerWordOpensNone(): number {
   return deriveListOpen("#[my_derive(Clone)]", 5);
 }
 
+// pdd_spot: a word character right before derive at 1 keeps it from being the word.
+//@ ensures \result === 0 - 1
+export function spotWordCharBeforeOpensNone(): number {
+  return deriveListOpen("_derive(A)", 1);
+}
+
 // pdd_spot: the word derive with no ( after it opens no list.
 //@ ensures \result === 0 - 1
 export function spotDeriveWithoutListOpensNone(): number {

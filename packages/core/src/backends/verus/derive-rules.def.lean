@@ -514,11 +514,17 @@ method spotLongerWordOpensNone  returns (res : Int)
     let _t27 ← deriveListOpen "#[my_derive(Clone)]" 5
     return _t27
 
+method spotWordCharBeforeOpensNone  returns (res : Int)
+  ensures ensures_1: (res = 0 - 1 : Prop)
+  do
+    let _t28 ← deriveListOpen "_derive(A)" 1
+    return _t28
+
 method spotDeriveWithoutListOpensNone  returns (res : Int)
   ensures ensures_1: (res = 0 - 1 : Prop)
   do
-    let _t28 ← deriveListOpen "derive = 1" 0
-    return _t28
+    let _t29 ← deriveListOpen "derive = 1" 0
+    return _t29
 
 method spotEntryPathAndName  returns (res : EntryRead)
   ensures ensures_1: (res.path = "core::cmp::Eq" : Prop)
@@ -526,32 +532,32 @@ method spotEntryPathAndName  returns (res : EntryRead)
   ensures ensures_3: (res.start = 1 : Prop)
   ensures ensures_4: (res.«end» = 18 : Prop)
   do
-    let _t29 ← entryAt " core :: cmp :: Eq " 0 19
-    return _t29
+    let _t30 ← entryAt " core :: cmp :: Eq " 0 19
+    return _t30
 
 method spotTripleColonName  returns (res : EntryRead)
   ensures ensures_1: (res.name = ":b" : Prop)
   do
-    let _t30 ← entryAt "a:::b" 0 5
-    return _t30
+    let _t31 ← entryAt "a:::b" 0 5
+    return _t31
 
 method spotDerivedContext  returns (res : String)
   ensures ensures_1: (res = "4" : Prop)
   do
-    let _t31 ← derivedContext "#[automatically_derived /* 442#4 */]"
-    return _t31
+    let _t32 ← derivedContext "#[automatically_derived /* 442#4 */]"
+    return _t32
 
 method spotPrefixedWordNamesNone  returns (res : String)
   ensures ensures_1: (res = "" : Prop)
   do
-    let _t32 ← derivedContext "#[not_automatically_derived /* 1#2 */]"
-    return _t32
+    let _t33 ← derivedContext "#[not_automatically_derived /* 1#2 */]"
+    return _t33
 
 method spotNoCommentNamesNone  returns (res : String)
   ensures ensures_1: (res = "" : Prop)
   do
-    let _t33 ← derivedContext "#[automatically_derived]"
-    return _t33
+    let _t34 ← derivedContext "#[automatically_derived]"
+    return _t34
 
 method spotSpanRead  returns (res : SpanRead)
   ensures ensures_1: (res.ok : Prop)
@@ -560,33 +566,33 @@ method spotSpanRead  returns (res : SpanRead)
   ensures ensures_4: (res.toColumn = "47" : Prop)
   ensures ensures_5: (res.context = "9" : Prop)
   do
-    let _t34 ← readSpanText "src/lib.rs:22:42: 22:47 (#9)"
-    return _t34
+    let _t35 ← readSpanText "src/lib.rs:22:42: 22:47 (#9)"
+    return _t35
 
 method spotSpanFileWithColons  returns (res : SpanRead)
   ensures ensures_1: (res.ok : Prop)
   ensures ensures_2: (res.file = "C:/w/a:b.rs" : Prop)
   do
-    let _t35 ← readSpanText "C:/w/a:b.rs:3:14: 3:19 (#0)"
-    return _t35
+    let _t36 ← readSpanText "C:/w/a:b.rs:3:14: 3:19 (#0)"
+    return _t36
 
 method spotNoSpan  returns (res : SpanRead)
   ensures ensures_1: (¬(res.ok) : Prop)
   do
-    let _t36 ← readSpanText "no-location (#0)"
-    return _t36
+    let _t37 ← readSpanText "no-location (#0)"
+    return _t37
 
 method spotLocalExpansion  returns (res : String)
   ensures ensures_1: (res = "12" : Prop)
   do
-    let _t37 ← localExpansionOf "crate0::{{expn12}}"
-    return _t37
+    let _t38 ← localExpansionOf "crate0::{{expn12}}"
+    return _t38
 
 method spotOtherCrateExpansion  returns (res : String)
   ensures ensures_1: (res = "" : Prop)
   do
-    let _t38 ← localExpansionOf "crate1::{{expn12}}"
-    return _t38
+    let _t39 ← localExpansionOf "crate1::{{expn12}}"
+    return _t39
 
 method spotCommaBeforeBraceDropped  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
@@ -603,15 +609,15 @@ method spotPlaceAround  returns (res : Int)
   do
     let mut ends : Array Int := #[10, 4, 6]
     let mut differs : Array Bool := #[false, true, true]
-    let _t40 ← furthestDiffering ends differs
-    let _t39 ← aroundOf #[0, 2, 5] ends differs _t40 3 4
-    return _t39
+    let _t41 ← furthestDiffering ends differs
+    let _t40 ← aroundOf #[0, 2, 5] ends differs _t41 3 4
+    return _t40
 
 method spotEarliestOfEqualEnds  returns (res : Int)
   ensures ensures_1: (res = 0 : Prop)
   do
-    let _t41 ← furthestDiffering #[5, 5] #[true, true]
-    let mut furthest : Array Int := _t41
+    let _t42 ← furthestDiffering #[5, 5] #[true, true]
+    let mut furthest : Array Int := _t42
     return furthest[1]!
 
 method spotSamePlaceNotFound  returns (res : Int)
@@ -619,9 +625,9 @@ method spotSamePlaceNotFound  returns (res : Int)
   do
     let mut ends : Array Int := #[10, 4, 6]
     let mut differs : Array Bool := #[false, true, true]
-    let _t43 ← furthestDiffering ends differs
-    let _t42 ← aroundOf #[0, 2, 5] ends differs _t43 3 5
-    return _t42
+    let _t44 ← furthestDiffering ends differs
+    let _t43 ← aroundOf #[0, 2, 5] ends differs _t44 3 5
+    return _t43
 
 method spotOffsetAfterMarks  returns (res : Unmarked)
   ensures ensures_1: (¬(res.inside) : Prop)
@@ -629,15 +635,15 @@ method spotOffsetAfterMarks  returns (res : Unmarked)
   do
     let mut ats : Array Int := #[0, 3, 3, 10]
     let mut lengths : Array Int := #[2, 3, 1, 2]
-    let _t45 ← markedStarts ats lengths
-    let _t44 ← unmarkedAt ats lengths _t45 9
-    return _t44
+    let _t46 ← markedStarts ats lengths
+    let _t45 ← unmarkedAt ats lengths _t46 9
+    return _t45
 
 method spotOffsetInsideMark  returns (res : Unmarked)
   ensures ensures_1: (res.inside : Prop)
   do
     let mut ats : Array Int := #[0, 3, 3, 10]
     let mut lengths : Array Int := #[2, 3, 1, 2]
-    let _t47 ← markedStarts ats lengths
-    let _t46 ← unmarkedAt ats lengths _t47 6
-    return _t46
+    let _t48 ← markedStarts ats lengths
+    let _t47 ← unmarkedAt ats lengths _t48 6
+    return _t47

@@ -22,6 +22,7 @@ import {
   spotSpanFileWithColons,
   spotSpanRead,
   spotTripleColonName,
+  spotWordCharBeforeOpensNone,
   type EntryRead,
   type SpanRead,
   type Unmarked,
@@ -43,6 +44,13 @@ export function refuteListOpensAtWordEnd(): number {
 //@ ensures \result === 11
 export function refuteLongerWordOpensList(): number {
   return spotLongerWordOpensNone();
+}
+
+// pdd_refute: word_char_before_opens_list
+//@ skip
+//@ ensures \result === 7
+export function refuteWordCharBeforeOpensList(): number {
+  return spotWordCharBeforeOpensNone();
 }
 
 // pdd_refute: derive_without_list_opens
@@ -173,6 +181,7 @@ export function refuteOffsetInsideMarkRead(): Unmarked {
 
 test("spotListOpensAfterSpaces", () => assert.equal(spotListOpensAfterSpaces(), 9));
 test("spotLongerWordOpensNone", () => assert.equal(spotLongerWordOpensNone(), -1));
+test("spotWordCharBeforeOpensNone", () => assert.equal(spotWordCharBeforeOpensNone(), -1));
 test("spotDeriveWithoutListOpensNone", () => assert.equal(spotDeriveWithoutListOpensNone(), -1));
 test("spotEntryPathAndName", () => assert.deepEqual(spotEntryPathAndName(), { path: "core::cmp::Eq", name: "Eq", start: 1, end: 18 }));
 test("spotTripleColonName", () => assert.deepEqual(spotTripleColonName(), { path: "a:::b", name: ":b", start: 0, end: 5 }));
