@@ -204,6 +204,22 @@ test("a removal refuses a folder on the way that is a link, even one swapped in 
   assert.deepEqual(await readdir(join(plans, "moved")), ["plan.json"]);
 });
 
+test("on Windows a listing leaves out a name the one-name rule refuses, so each name it gives can be removed, and a removal takes the rest", { skip: needsNativeAddon || (!windows ? "Windows only" : false) }, async t => {
+  const root = await folder(t);
+  const plans = join(root, "project", "plans");
+  await mkdir(plans, { recursive: true });
+  await writeFile(join(plans, "plan.json"), "{}\n");
+  // Windows' own path handling drops a trailing dot, and the \\?\ form keeps it.
+  await writeFile(`\\\\?\\${join(plans, "trailing.")}`, "x");
+  assert.deepEqual((await readdir(plans)).sort(), ["plan.json", "trailing."]);
+  const files = await bind(t, join(root, "project"));
+  const listed = await files.list(plans);
+  assert.deepEqual(listed, [{ name: "plan.json", kind: "file" }]);
+  for (const { name } of listed ?? []) assert.equal(await files.remove(join(plans, name)), true);
+  assert.equal(await files.remove(plans), true, "the folder goes with the name the listing left out");
+  assert.deepEqual(await readdir(join(root, "project")), []);
+});
+
 test("the bound folder's identity is its path's while the path names it, and differs once another folder takes that path", { skip: needsNativeAddon || (windows ? "Windows can't move the bound folder while its handle holds it" : false) }, async t => {
   const root = await folder(t);
   const project = join(root, "project");

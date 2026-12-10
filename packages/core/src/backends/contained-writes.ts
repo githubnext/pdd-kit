@@ -34,9 +34,10 @@ export type ContainedWrites = {
    */
   kind(path: string): Promise<"missing" | "file" | "folder" | "other">;
   /**
-   * The entries of the folder `path`, read through the same handles a write walks and sorted by name, each with its kind
-   * read without following it: `link` is a link at that name. Undefined when it, or a folder on the way, isn't there or
-   * is a file. A link on the way, or at `path`, is refused. A name that isn't valid Unicode is left out, so every name
+   * The entries of the folder `path`, below the bound folder, read through the same handles a write walks and sorted by
+   * name, each with its kind read without following it: `link` is a link at that name. Undefined when it, or a folder on
+   * the way, isn't there or is a file. A link on the way, or at `path`, is refused. A name that isn't valid Unicode, or
+   * that the system's one-name rule refuses (on Windows, one ending in a dot or a space), is left out, so every name
    * listed can be removed by that name.
    */
   list(path: string): Promise<{ name: string; kind: "file" | "folder" | "link" | "other" }[] | undefined>;

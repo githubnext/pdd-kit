@@ -29,7 +29,7 @@ use cap_std::fs::{Dir, File};
 use napi::bindgen_prelude::{Buffer, Function};
 use napi::{Error, Result};
 use napi_derive::napi;
-use pdd_kit_natives_kernel::contained::first_not_one_name;
+use pdd_kit_natives_kernel::contained::{first_not_one_name, is_one_name};
 
 #[cfg(windows)]
 use nt as names;
@@ -199,13 +199,12 @@ pub(crate) mod nt {
     };
     use windows_sys::Win32::Security::SECURITY_DESCRIPTOR;
     use windows_sys::Win32::Storage::FileSystem::{
-        FileAttributeTagInfo, FileBasicInfo, FileDispositionInfo, FileDispositionInfoEx, FileFullDirectoryInfo, FileFullDirectoryRestartInfo,
-        FileIdExtdDirectoryInfo, FileIdExtdDirectoryRestartInfo, FileStandardInfo, GetFileInformationByHandle, GetFileInformationByHandleEx,
-        SetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_READONLY,
-        FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_BASIC_INFO, FILE_DISPOSITION_FLAG_DELETE,
-        FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO, FILE_DISPOSITION_INFO_EX,
-        FILE_FULL_DIR_INFO, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_ID_EXTD_DIR_INFO, FILE_INFO_BY_HANDLE_CLASS, FILE_LIST_DIRECTORY,
-        FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO, FILE_TRAVERSE, FILE_WRITE_ATTRIBUTES,
+        FileAttributeTagInfo, FileDispositionInfo, FileDispositionInfoEx, FileFullDirectoryInfo, FileFullDirectoryRestartInfo, FileIdExtdDirectoryInfo,
+        FileIdExtdDirectoryRestartInfo, FileStandardInfo, GetFileInformationByHandle, GetFileInformationByHandleEx, SetFileInformationByHandle,
+        BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO,
+        FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO,
+        FILE_DISPOSITION_INFO_EX, FILE_FULL_DIR_INFO, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_ID_EXTD_DIR_INFO, FILE_INFO_BY_HANDLE_CLASS,
+        FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO, FILE_TRAVERSE,
         SYNCHRONIZE,
     };
     use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
@@ -214,6 +213,10 @@ pub(crate) mod nt {
 
     /// Every kind of sharing, for a handle that must never stop another process using the file.
     pub(crate) const SHARE_ALL: u32 = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+
+    /// Sharing for a handle that holds what it opened where it is: no other process can rename, move or delete it while
+    /// the handle is open.
+    const SHARE_HELD: u32 = FILE_SHARE_READ | FILE_SHARE_WRITE;
 
     /// Opens `name`, one name, in the folder `parent` holds, as itself and with a synchronous handle. `attributes` are a
     /// file's own when the open creates it. NT's status is given as the Win32 error it stands for, so `NotFound`,
@@ -368,7 +371,7 @@ pub(crate) mod nt {
     /// at the name fails to open.
     pub(super) fn open_folder(parent: &Dir, name: &Path, create: bool) -> io::Result<Dir> {
         let disposition = if create { FILE_OPEN_IF } else { FILE_OPEN };
-        let opened = open_child(parent, name, FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, disposition, FILE_DIRECTORY_FILE, 0)?;
+        let opened = open_child(parent, name, FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES, SHARE_HELD, disposition, FILE_DIRECTORY_FILE, 0)?;
         if classify(&opened)? != Kind::Folder {
             return Err(io::Error::new(io::ErrorKind::NotADirectory, "it is a link"));
         }
@@ -458,24 +461,11 @@ pub(crate) mod nt {
         Ok(listed(folder)?.into_iter().filter_map(|(name, kind)| Some((name.into_string().ok()?, kind))).collect())
     }
 
-    /// Clears the read-only attribute of what `opened` holds, through a handle to the same file.
-    fn writable(opened: &impl AsRawHandle) -> io::Result<()> {
-        let attributes = reopen(opened, FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES, 0)?;
-        // SAFETY: FileBasicInfo reads into a FILE_BASIC_INFO.
-        let info: FILE_BASIC_INFO = unsafe { query(&attributes, FileBasicInfo)? };
-        if info.FileAttributes & FILE_ATTRIBUTE_READONLY == 0 {
-            return Ok(());
-        }
-        let left = info.FileAttributes & !FILE_ATTRIBUTE_READONLY;
-        // Times of 0 leave them as they are.
-        let info = FILE_BASIC_INFO { CreationTime: 0, LastAccessTime: 0, LastWriteTime: 0, ChangeTime: 0, FileAttributes: if left == 0 { FILE_ATTRIBUTE_NORMAL } else { left } };
-        // SAFETY: FileBasicInfo takes a FILE_BASIC_INFO.
-        unsafe { set(&attributes, FileBasicInfo, &info) }
-    }
-
-    /// Deletes what `opened` holds, opened with `DELETE`: its name goes at once, as with POSIX's unlink, where the system
-    /// and the volume can. Before Windows 10 1809, which can't ignore the read-only attribute, that attribute is cleared
-    /// first, and where there is no POSIX deletion at all, the name goes once every handle to it is closed.
+    /// Deletes what `opened` holds, opened with `DELETE`, and changes nothing else about it: its name goes at once, as with
+    /// POSIX's unlink, where the system and the volume can, and once every handle to it is closed where they can't. A
+    /// read-only file is deleted only where the system can ignore the attribute (Windows 10 1809 and later); before that,
+    /// the deletion fails and the attribute stays, since clearing it would change the file, and every other name it has,
+    /// if the deletion then failed.
     pub(super) fn delete(opened: &impl AsRawHandle) -> io::Result<()> {
         let posix = FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS;
         // SAFETY: FileDispositionInfoEx takes a FILE_DISPOSITION_INFO_EX.
@@ -483,7 +473,6 @@ pub(crate) mod nt {
             Err(error) if unsupported(&error) => {}
             deleted => return deleted,
         }
-        writable(opened)?;
         // SAFETY: as above.
         match unsafe { set(opened, FileDispositionInfoEx, &FILE_DISPOSITION_INFO_EX { Flags: posix }) } {
             Err(error) if unsupported(&error) => {}
@@ -495,14 +484,17 @@ pub(crate) mod nt {
 
     /// Removes `name` in `parent`, judged by the handle it opens there, never by what a listing said: a link as itself; a
     /// file; or a folder, each entry in it removed the same way relative to the folder's own handle, then the folder.
-    /// False when nothing is there.
+    /// Each is held without delete sharing until it's deleted, so no other process can rename it, or move it out of
+    /// `parent`, meanwhile: a removal stays inside the folder it started in. False when nothing is there.
     pub(super) fn remove(parent: &impl AsRawHandle, name: &Path) -> io::Result<bool> {
-        let opened = match open_child(parent, name, DELETE | FILE_READ_ATTRIBUTES, SHARE_ALL, FILE_OPEN, 0, 0) {
+        let opened = match open_child(parent, name, DELETE | FILE_READ_ATTRIBUTES, SHARE_HELD, FILE_OPEN, 0, 0) {
             Ok(opened) => opened,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
             Err(error) => return Err(error),
         };
         if classify(&opened)? == Kind::Folder {
+            // Shared for delete only with `opened`, which holds the folder with DELETE: the folder's own sharing refuses
+            // DELETE to anyone else.
             let folder = reopen(&opened, FILE_LIST_DIRECTORY | FILE_TRAVERSE, FILE_DIRECTORY_FILE)?;
             for (entry, _) in listed(&folder)? {
                 remove(&folder, Path::new(&entry))?;
@@ -734,7 +726,8 @@ pub struct ContainedEntry {
 /// The entries of the folder `parts` names below bound folder `folder`, read through the same handles a write walks and
 /// sorted by name, or nothing when it, or a folder on the way, isn't there or is a file. A link on the way, or at the
 /// folder itself, is refused. Each entry's kind is read without following it, so a link in the folder is `link`. A name
-/// that isn't valid Unicode is left out, so every name listed can be removed by that name.
+/// that isn't valid Unicode, or that the one-name rule refuses under the rules of the system this runs on (on Windows,
+/// one ending in a dot or a space), is left out, so every name listed can be removed by that name.
 #[napi(js_name = "containedList")]
 pub fn contained_list(folder: u32, parts: Vec<String>) -> Result<Option<Vec<ContainedEntry>>> {
     let (root, path) = bound(folder)?;
@@ -749,6 +742,7 @@ pub fn contained_list(folder: u32, parts: Vec<String>) -> Result<Option<Vec<Cont
     let mut entries: Vec<ContainedEntry> = names::entries(&listed)
         .map_err(|error| failure(&target, error))?
         .into_iter()
+        .filter(|(name, _)| is_one_name(name, cfg!(windows)))
         .map(|(name, kind)| {
             let kind = match kind {
                 Kind::Link => "link",

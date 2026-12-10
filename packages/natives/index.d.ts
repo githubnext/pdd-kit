@@ -118,7 +118,8 @@ export declare function containedKind(folder: number, parts: Array<string>): str
  * The entries of the folder `parts` names below bound folder `folder`, read through the same handles a write walks and
  * sorted by name, or nothing when it, or a folder on the way, isn't there or is a file. A link on the way, or at the
  * folder itself, is refused. Each entry's kind is read without following it, so a link in the folder is `link`. A name
- * that isn't valid Unicode is left out, so every name listed can be removed by that name.
+ * that isn't valid Unicode, or that the one-name rule refuses under the rules of the system this runs on (on Windows,
+ * one ending in a dot or a space), is left out, so every name listed can be removed by that name.
  */
 export declare function containedList(folder: number, parts: Array<string>): Array<ContainedEntry> | null
 
