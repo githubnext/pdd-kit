@@ -1,7 +1,7 @@
-import { win32 } from "node:path";
+import { loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
 
-import { commandProgram, notOnPath, programAt, spawnProgram, windowsFolder } from "../../program-launch.ts";
-import { isValidPositivePid, stopChildProcessGroup } from "../../process-group.ts";
+import { commandProgram, notOnPath, spawnProgram, type ResolvedProgram } from "../../program-launch.ts";
+import { stopChildProcessGroup } from "../../process-group.ts";
 
 export { shellQuote } from "../../shell-lines.ts";
 
@@ -16,7 +16,7 @@ export type ProcessResult = {
   /** Set when stderr ran past what is kept: `stderr` holds only its last part. */
   stderr_truncated?: true;
   error?: string;
-  /** Set when the command was stopped but what it started may still run: on Windows, why taskkill didn't end its tree. */
+  /** Set when the command was stopped but what it started may still run: on Windows, why its job didn't end them. */
   left_running?: string;
 };
 
@@ -48,31 +48,22 @@ const stderrKept = 8_000;
 const ownGroup = process.platform !== "win32";
 const outputGraceMs = 1_000;
 
-/** How long taskkill may take to end a command's tree before the command alone is ended. */
-const treeEndMs = 10_000;
+/** How long a Windows command's job may take to empty once it ended what it holds, before the call settles all the same. */
+const jobEndMs = 10_000;
+
+/** What of pdd-kit's native module keeps a Windows command's job ({@link loadJobs}). */
+type Jobs = Pick<Awaited<ReturnType<typeof loadNativeBinding>>, "processJobStart" | "processJobEnd" | "processJobActive" | "processJobClose">;
+
+let jobsLoaded: Promise<Jobs | Error> | undefined;
+
+/** pdd-kit's native module, which keeps each Windows command's job, loaded once; or why it didn't load. */
+const loadJobs = () => jobsLoaded ??= loadNativeBinding().then(binding => binding, (error: unknown) => error instanceof Error ? error : new Error(String(error)));
 
 /**
- * On Windows, which has no process group to signal, ends the process `pid` and every process it started, and theirs:
- * Windows' own taskkill, by its path in System32, with /T for the tree and /F, since a process there takes no signal.
- * It runs as a process of its own, so nothing else waits on it, and `done` gets undefined once it ended the tree, or why
- * it didn't. It is started only while the command runs, while Node still holds its process, so Windows hasn't given the
- * pid to another; Windows can give it to another only once Node has seen the command exit and let its process go.
- */
-function endTree(pid: number, done: (failure: string | undefined) => void): void {
-  let told = false;
-  const tell = (failure: string | undefined) => {
-    if (told) return;
-    told = true;
-    done(failure);
-  };
-  const taskkill = spawnProgram(programAt(win32.join(windowsFolder(process.env), "taskkill.exe"), "win32"), ["/PID", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true, timeout: treeEndMs });
-  taskkill.on("error", error => tell(`taskkill couldn't start: ${error.message}`));
-  taskkill.on("exit", (code, signal) => tell(code === 0 ? undefined : signal === null ? `taskkill exited ${code}` : `taskkill didn't end within ${treeEndMs / 1000} s`));
-}
-
-/**
- * Runs `command` as argv, without a shell, in its own process group so a timeout or abort kills everything it started
- * (on Windows, which has no process group, its tree of processes: {@link endTree}).
+ * Runs `command` as argv, without a shell, in its own process group so a timeout or abort kills everything it started.
+ * Windows has no process group: there the command runs in a job object of its own, which holds every process it starts,
+ * unless its `gate` puts it in its owner's job. Its job is made just after it starts, while Node still holds its process,
+ * so a process it starts in that moment, before the job holds it, isn't held, and nor is one its job lets go of.
  * A timeout resolves with `timed_out`; an abort rejects with the signal's reason. Once the command itself has exited,
  * its output is read for at most a short grace period, so a descendant that left the group and kept stdout open can't
  * hold the call past the command's end or its timeout. Stdout past `maxStdoutBytes` is drained and dropped, and the
@@ -84,6 +75,15 @@ export function runProcess(command: readonly string[], options: ProcessOptions):
   if (!program) return Promise.resolve({ exit_code: null, stdout: "", stderr: "", timed_out: false, error: "empty command" });
   const file = commandProgram(program, options.cwd, options.env ?? process.env);
   if (file === undefined) return Promise.resolve({ exit_code: null, stdout: "", stderr: "", timed_out: false, error: notOnPath(program) });
+  if (ownGroup || options.gate !== undefined) return started(file, args, options, undefined);
+  return loadJobs().then(jobs => {
+    options.signal.throwIfAborted();
+    return started(file, args, options, jobs);
+  });
+}
+
+/** {@link runProcess} once its program is found, with pdd-kit's native module for the command's job on Windows. */
+function started(file: ResolvedProgram, args: readonly string[], options: ProcessOptions, jobs: Jobs | Error | undefined): Promise<ProcessResult> {
   return new Promise((resolve, reject) => {
     const child = spawnProgram(file, args, {
       cwd: options.cwd,
@@ -107,26 +107,59 @@ export function runProcess(command: readonly string[], options: ProcessOptions):
     let exitCode: number | null | undefined;
     let graceTimer: NodeJS.Timeout | undefined;
     let leftRunning: string | undefined;
-    // While taskkill ends a Windows command's tree, the call doesn't settle, though the command has exited: what it
-    // started may hold its folder until then, and whether taskkill ended it is part of the result.
+    // On Windows, the command's job, made now, while Node still holds the command's process; or why there is none.
+    const live = jobs instanceof Error ? undefined : jobs;
+    let job: number | undefined;
+    let noJob: string | undefined;
+    if (jobs instanceof Error) noJob = `pdd-kit's native module, which keeps a Windows command's job, didn't load: ${jobs.message}`;
+    else if (jobs !== undefined && child.pid !== undefined) {
+      try {
+        job = jobs.processJobStart(child.pid);
+      } catch (error) {
+        noJob = `Windows wouldn't put it in a job of its own: ${(error as Error).message}`;
+      }
+    }
+    // While a Windows command's job ends what it holds, the call doesn't settle, though the command has exited: what it
+    // started may hold its folder until then, and whether its job ended it is part of the result.
     let treePending = false;
     let finishWanted = false;
-    // Once, whichever of the timeout, the abort and a failed gate comes first. On Windows the command's tree goes first,
-    // while the command still runs, and the command itself after it, whatever taskkill did; if taskkill failed, the
-    // result says what the command started may still run.
+    // Once, whichever of the timeout, the abort and a failed gate comes first. On Windows the command's job ends every
+    // process it holds, and the command itself after it, whatever the job did; when the job didn't end them, or there
+    // is no job, the result says what the command started may still run.
     let killing = false;
     const kill = () => {
       if (killing) return;
       killing = true;
-      const pid = child.pid;
-      if (ownGroup || !isValidPositivePid(pid)) return stopChildProcessGroup(child, "SIGKILL", ownGroup);
+      if (job === undefined || live === undefined) {
+        if (noJob !== undefined) leftRunning = `what it started may still run: ${noJob}`;
+        return stopChildProcessGroup(child, "SIGKILL", ownGroup);
+      }
+      const held = job;
       treePending = true;
-      endTree(pid, failure => {
+      const ended = (failure: string | undefined) => {
         treePending = false;
         if (failure !== undefined) leftRunning = `what it started may still run: ${failure}`;
         if (exitCode === undefined) stopChildProcessGroup(child, "SIGKILL", ownGroup);
         else if (finishWanted) finish();
-      });
+      };
+      try {
+        live.processJobEnd(held);
+      } catch (error) {
+        return ended((error as Error).message);
+      }
+      const until = Date.now() + jobEndMs;
+      const emptied = () => {
+        let active: number;
+        try {
+          active = live.processJobActive(held);
+        } catch (error) {
+          return ended((error as Error).message);
+        }
+        if (active === 0) return ended(undefined);
+        if (Date.now() >= until) return ended(`${active} of the processes its job holds still ran ${jobEndMs / 1000} s after the job ended them`);
+        setTimeout(emptied, 10);
+      };
+      emptied();
     };
     const stopReading = () => {
       stdoutStream.destroy();
@@ -169,6 +202,15 @@ export function runProcess(command: readonly string[], options: ProcessOptions):
         return;
       }
       settled = true;
+      // The job lets go of what a command that ended by itself started, as POSIX leaves it running; one ended for a
+      // timeout or an abort ends anything still in it.
+      if (job !== undefined && live !== undefined) {
+        try {
+          live.processJobClose(job, !killing);
+        } catch {
+          // Windows wouldn't let the job go of them: it stays open, so nothing of the command's is ended.
+        }
+      }
       clearTimeout(timer);
       clearTimeout(graceTimer);
       options.signal.removeEventListener("abort", onAbort);

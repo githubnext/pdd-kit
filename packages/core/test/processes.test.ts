@@ -48,6 +48,17 @@ test("an abort once a command has exited, while its output is still read, signal
     assert.deepEqual(signalled, []);
 });
 
+/** A Node script that starts a Node which waits, `options` its spawn options, writes that Node's pid to `pidFile`, and then `then`. */
+const startsANode = (pidFile: string, options: string, then: string) => [
+    "const { spawn } = require('node:child_process');",
+    "const { writeFileSync } = require('node:fs');",
+    `const started = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], ${options});`,
+    `writeFileSync(${JSON.stringify(pidFile)}, String(started.pid));`,
+    then,
+].join("\n");
+
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
 // A timeout ends what the command started too. On Windows, where no process group can be signalled, a Verus check's
 // sh, cargo and rustc went on running after its timeout ended sh alone, holding the mutant's folder open.
 test("a timeout ends the processes the command started, and theirs, on every system", async t => {
@@ -69,8 +80,41 @@ test("a timeout ends the processes the command started, and theirs, on every sys
     const grandchild = Number(await readFile(pidFile, "utf8"));
     assert.ok(isValidPositivePid(grandchild), `the started Node wrote its pid: ${grandchild}`);
     running = [grandchild];
-    const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
     await eventually(() => !alive(grandchild), { signal: t.signal });
+    running = [];
+});
+
+// A process the command starts detached, which leaves the command's process group on POSIX as a daemon does, is still
+// in the command's job on Windows, so the timeout ends it too.
+test("on Windows, a timeout ends a process the command started detached, since the command's job holds it", { skip: process.platform === "win32" ? false : "on POSIX a detached process leaves the command's process group, as a daemon does" }, async t => {
+    const dir = temporary("pdd-kit-timeout-detached-");
+    const pidFile = join(dir, "detached.pid");
+    let running: number[] = [];
+    t.after(() => { for (const pid of running) if (isValidPositivePid(pid)) try { process.kill(pid); } catch {} });
+    const ended = await runProcess([process.execPath, "-e", startsANode(pidFile, "{ detached: true, stdio: 'ignore' }", "setInterval(() => {}, 1000);")], { cwd: dir, timeoutMs: 3_000, signal: t.signal });
+    assert.equal(ended.timed_out, true);
+    assert.equal(ended.left_running, undefined, "the job ended everything it held");
+    const detached = Number(await readFile(pidFile, "utf8"));
+    assert.ok(isValidPositivePid(detached), `the started Node wrote its pid: ${detached}`);
+    running = [detached];
+    assert.equal(alive(detached), false, "the call settles once the job holds no process");
+    running = [];
+});
+
+// What a command that ends by itself started runs on, on every system: only a timeout or an abort ends it.
+test("a command that ends by itself leaves what it started running, as a process group does on POSIX", async t => {
+    const dir = temporary("pdd-kit-ended-by-itself-");
+    const pidFile = join(dir, "started.pid");
+    let running: number[] = [];
+    t.after(() => { for (const pid of running) if (isValidPositivePid(pid)) try { process.kill(pid); } catch {} });
+    const ended = await runProcess([process.execPath, "-e", startsANode(pidFile, "{ stdio: 'ignore' }", "process.exit(0);")], { cwd: dir, timeoutMs: 30_000, signal: t.signal });
+    assert.equal(ended.exit_code, 0, ended.stderr);
+    const started = Number(await readFile(pidFile, "utf8"));
+    assert.ok(isValidPositivePid(started), `the started Node wrote its pid: ${started}`);
+    running = [started];
+    assert.equal(alive(started), true, "the Node it started still runs");
+    process.kill(started);
+    await eventually(() => !alive(started), { signal: t.signal });
     running = [];
 });
 
