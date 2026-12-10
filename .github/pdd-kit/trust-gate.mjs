@@ -19,7 +19,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { accessSync, constants, existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
-import { access, cp, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { access, cp, mkdir, mkdtemp, open, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, extname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path";
@@ -1680,9 +1680,19 @@ async function lemmascriptTrust(options) {
         }
         // //@ verify: lsc then extracts only the functions that carry it, so the rest would pass unproved.
         if (source.lines.some(line => directive("verify").test(line))) {
-            const copy = join(dirname(file), `${basename(file).replace(/\.[cm]?ts$/, "")}.pdd-kit-noverify-${process.pid}.ts`);
+            // The copy goes beside the file, where lsc reads the file's imports and settings from, under a name no one can know
+            // before. Opening it with "wx" is what makes it the check's own: from then on it is removed, however the write or
+            // lsc goes; a refused open leaves whatever was there. The name doesn't hold the file's, so a file whose name is near
+            // the system's limit still has room for its copy.
+            const copy = join(dirname(file), `.pdd-kit-noverify-${randomBytes(8).toString("hex")}.ts`);
+            const owned = await open(copy, "wx");
             try {
-                await writeFile(copy, source.lines.map(line => line.replace(/^([ \t]*)\/\/@ verify\b/, "$1//  verify")).join("\n"));
+                try {
+                    await owned.writeFile(source.lines.map(line => line.replace(/^([ \t]*)\/\/@ verify\b/, "$1//  verify")).join("\n"));
+                }
+                finally {
+                    await owned.close();
+                }
                 const all = await run(["lsc", "extract", copy], root, env);
                 const every = all.code === 0 ? readExtract(all.stdout) : "it failed";
                 if (typeof every === "string")
@@ -4635,6 +4645,8 @@ async function palTrust(options) {
             await rm(dir, { recursive: true, force: true });
         }
     };
+    /** Each file whose database command the gate refused, by why: no compiler runs on it for any later check. */
+    const refused = new Map();
     const symbols = new Map();
     /** The symbols of the object the build compiles of `file`, once each; a file with no build command is one it can't compile. */
     const symbolsOf = (file) => {
@@ -4645,6 +4657,9 @@ async function palTrust(options) {
                 const database = await databases.get(file);
                 if (typeof database === "string")
                     return { reason: database, compiled: false };
+                // A command the gate refused is never run, for this check either: its object may define anything, so it counts as one compiled.
+                if (refused.has(file))
+                    return { reason: refused.get(file), compiled: true };
                 // A command the reading can't rebuild is never run: its object may define anything, so it counts as one compiled.
                 if (database?.problem !== undefined)
                     return { reason: `${database.database}'s command for it can't be read as PAL reads it: ${database.problem}`, compiled: true };
@@ -4812,18 +4827,22 @@ async function palTrust(options) {
             // preprocessors and its object are never asked, and nothing more of the file is read. The file is taken out of the
             // command's other words where one spells it as PAL's input; a word an option takes that spells it too would leave
             // the build's command and PAL's preprocessor without that option's operand.
+            const refuse = (why) => {
+                refused.set(file, why);
+                fail(`PAL        ${show(file)}  ${why}`);
+            };
             if (typeof database === "object" && database.problem !== undefined) {
-                fail(`PAL        ${show(file)}  ${show(database.database)}'s command for it can't be read as PAL reads it: ${database.problem}`);
+                refuse(`${show(database.database)}'s command for it can't be read as PAL reads it: ${database.problem}`);
                 continue;
             }
             if (typeof database === "object" && database.words !== undefined) {
                 const driven = await driverInput(command, database.directory, database.compiler, database.words);
                 if ("problem" in driven) {
-                    fail(`PAL        ${show(file)}  ${show(database.database)}'s command for it can't be read as the driver of PAL's clang reads it (${driven.problem}), so which file PAL translates can't be told`);
+                    refuse(`${show(database.database)}'s command for it can't be read as the driver of PAL's clang reads it (${driven.problem}), so which file PAL translates can't be told`);
                     continue;
                 }
                 if (palSpelling(driven.input) !== input) {
-                    fail(`PAL        ${show(file)}  ${show(database.database)}'s command for it compiles ${driven.input}, and PAL translates none of a file its command names any other way than as the absolute path PAL is given, ${input}: write the command with the file's absolute path, as CMake and Bear do`);
+                    refuse(`${show(database.database)}'s command for it compiles ${driven.input}, and PAL translates none of a file its command names any other way than as the absolute path PAL is given, ${input}: write the command with the file's absolute path, as CMake and Bear do`);
                     continue;
                 }
             }
@@ -5287,8 +5306,10 @@ const palcsInstall = {
             // dotnet when it has that SDK.
             `printf '%s\\n' '${sdkGlobalJson.trim()}' > "$d/global.json"`,
             ...pinnedDotnetLines,
-            // `command` runs the dotnet program itself, never a shell function of that name.
-            '(cd "$d" && command "$dotnet" build Pal.slnx)',
+            // `command` runs the dotnet program itself, never a shell function of that name. No MSBuild node or compiler
+            // server outlives the build (MSBuild reads UseSharedCompilation from the environment, as a property): the
+            // install would wait for one, which holds what the install gives its commands.
+            '(cd "$d" && export MSBUILDDISABLENODEREUSE=1 UseSharedCompilation=false && command "$dotnet" build Pal.slnx)',
             'make -C "$d" lib',
         ].join("\n")],
 };
