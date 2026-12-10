@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   spotCharLiteralHoldsQuote,
   spotDigitStartsNoWord,
+  spotDotNameThenString,
   spotEmptyStringThenCode,
   spotEscapeLiteralThenName,
   spotEscapedQuoteStaysInString,
@@ -207,3 +208,4 @@ test("spotHexEscapeLiteral", () => assert.equal(spotHexEscapeLiteral(), "      s
 test("spotQualifiedNameThenString", () => assert.equal(spotQualifiedNameThenString(), "Foo.r\"  \" sorry"));
 test("spotGuillemetQualifiedThenString", () => assert.equal(spotGuillemetQualifiedThenString(), "«a».r\"  \" sorry"));
 test("spotNameLiteralThenString", () => assert.equal(spotNameLiteralThenString(), "`r\"  \" sorry"));
+test("spotDotNameThenString", () => assert.equal(spotDotNameThenString(), "(x).r\"  \" sorry"));

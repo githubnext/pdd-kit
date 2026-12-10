@@ -453,50 +453,56 @@ method spotNameLiteralThenString  returns (res : String)
     let _t44 ← blankLean "`r\"\\\"\" sorry"
     return _t44
 
+method spotDotNameThenString  returns (res : String)
+  ensures ensures_1: (res = "(x).r\"  \" sorry" : Prop)
+  do
+    let _t45 ← blankLean "(x).r\"\\\"\" sorry"
+    return _t45
+
 method spotWordAtLineStart  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    let _t45 ← watchedWords "sorry" #["sorry"]
-    return _t45.contains "sorry"
+    let _t46 ← watchedWords "sorry" #["sorry"]
+    return _t46.contains "sorry"
 
 method spotLetterOrDigitBesideIsNone  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    let _t46 ← watchedWords "Xsorry 0sorry sorryX sorry0" #["sorry"]
-    return _t46.contains "sorry"
+    let _t47 ← watchedWords "Xsorry 0sorry sorryX sorry0" #["sorry"]
+    return _t47.contains "sorry"
 
 method spotDigitStartsNoWord  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    let _t47 ← watchedWords "1sorry" #["1sorry"]
-    return _t47.contains "1sorry"
+    let _t48 ← watchedWords "1sorry" #["1sorry"]
+    return _t48.contains "1sorry"
 
 method spotLocalInstanceAtLineEnd  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    let _t48 ← usesLocalInstance "local instance" " "
-    return _t48
+    let _t49 ← usesLocalInstance "local instance" " "
+    return _t49
 
 method spotSetOptionSkipKernelTC  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    let _t49 ← usesSetOption "set_option debug.skipKernelTC true" " "
-    return _t49
+    let _t50 ← usesSetOption "set_option debug.skipKernelTC true" " "
+    return _t50
 
 method spotSetOptionAutoImplicit  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    let _t50 ← usesSetOption "set_option autoImplicit false" " "
-    return _t50
+    let _t51 ← usesSetOption "set_option autoImplicit false" " "
+    return _t51
 
 method spotSetOptionPp  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    let _t51 ← usesSetOption "set_option pp.all true" " "
-    return _t51
+    let _t52 ← usesSetOption "set_option pp.all true" " "
+    return _t52
 
 method spotSetOptionLinter  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    let _t52 ← usesSetOption "set_option linter.unusedVariables false" " "
-    return _t52
+    let _t53 ← usesSetOption "set_option linter.unusedVariables false" " "
+    return _t53

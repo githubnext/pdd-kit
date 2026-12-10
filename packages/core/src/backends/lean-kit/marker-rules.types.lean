@@ -114,18 +114,18 @@ def codeStep (state : LexState) (c : String) (next : String) : LexState :=
           if c = "'" ∧ state.word = 1 then
             state
           else
-            if c = "." ∧ (state.word = 1 ∨ state.word = 10) ∧ (isNameStart next ∨ isHalf next ∨ next = "«") then
+            if c = "`" ∧ (isNameStart next ∨ isHalf next ∨ next = "«") then
               { depth := state.depth, mode := 0, word := 1, count := 0, seen := 0 }
             else
-              if c = "`" ∧ (isNameStart next ∨ isHalf next ∨ next = "«") then
-                { depth := state.depth, mode := 0, word := 1, count := 0, seen := 0 }
+              if c = "'" ∧ next ≠ "'" then
+                { depth := state.depth, mode := 6, word := 0, count := 0, seen := 0 }
               else
-                if c = "'" ∧ next ≠ "'" then
-                  { depth := state.depth, mode := 6, word := 0, count := 0, seen := 0 }
+                let number := if state.word ≥ 2 ∧ state.word ≤ 9 then numberWord state.word c next else 0 - 1
+                if number ≥ 0 then
+                  { depth := state.depth, mode := 0, word := number, count := 0, seen := 0 }
                 else
-                  let number := if state.word ≥ 2 ∧ state.word ≤ 9 then numberWord state.word c next else 0 - 1
-                  if number ≥ 0 then
-                    { depth := state.depth, mode := 0, word := number, count := 0, seen := 0 }
+                  if c = "." ∧ (isNameStart next ∨ isHalf next ∨ next = "«") then
+                    { depth := state.depth, mode := 0, word := 1, count := 0, seen := 0 }
                   else
                     let unit := if isHalf c ∧ isHalf next then c ++ next else c
                     let seen := if isHalf c ∧ isHalf next then 1 else 0
