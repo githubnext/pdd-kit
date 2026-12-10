@@ -831,6 +831,8 @@ export const clauseCases: Record<string, { admits: string[]; refuses: string[] }
             lines("//@ type nat", "type Index = number;", "export function f(s: string, start: Index): Index {", "  //@ ensures \\result === s.length || (start + 2 <= \\result && s.slice(\\result - 2, \\result) === \"*)\")", "  return s.length;", "}"),
             // A sum at most a length is each summand when the other is a length, which is never negative.
             lines("export function f(s: string, head: string, tail: string): boolean {", "  //@ ensures \\result <==> (s.length >= head.length + tail.length && s.slice(s.length - tail.length, s.length) === tail)", "  return true;", "}"),
+            // A name lsc types as a natural number is never negative: `stop !== 0` and `stop === i` make i at least 1.
+            lines("export function f(s: string, e: number): number {", "  //@ type e nat", "  //@ type i nat", "  //@ type stop nat", "  let i = e;", "  let stop = 0;", "  while (i > stop) {", "    //@ invariant stop === 0 || (stop === i && s.slice(i - 1, i) !== \" \")", "    //@ decreases i - stop", "    if (s.slice(i - 1, i) === \" \") i = i - 1;", "    else stop = i;", "  }", "  return i;", "}"),
             // A field lsc types as a natural number is never negative.
             lines("export interface Span {", "  lo: number; //@ type nat", "  hi: number; //@ type nat", "}", "export function f(s: string, sp: Span): boolean {", "  //@ ensures \\result <==> (sp.hi === sp.lo + 1 && s.slice(sp.hi - 1, sp.hi) === \"x\")", "  return true;", "}"),
         ],
@@ -846,6 +848,7 @@ export const clauseCases: Record<string, { admits: string[]; refuses: string[] }
             // Only a length is dropped from a sum, and a sum on the larger side bounds neither summand.
             lines("export function f(s: string, n: number, tail: string): boolean {", "  //@ ensures \\result <==> (s.length >= n + tail.length && s.slice(s.length - tail.length, s.length) === tail)", "  return true;", "}"),
             lines("export function f(s: string, head: string, tail: string): boolean {", "  //@ ensures \\result <==> (s.length + head.length >= tail.length && s.slice(s.length - tail.length, s.length) === tail)", "  return true;", "}"),
+            lines("export function f(s: string, e: number): number {", "  //@ type e nat", "  //@ type i nat", "  let i = e;", "  let stop = 0;", "  while (i > stop) {", "    //@ invariant stop === 5 || (stop === i && s.slice(i - 1, i) !== \" \")", "    //@ decreases i - stop", "    if (s.slice(i - 1, i) === \" \") i = i - 1;", "    else stop = i;", "  }", "  return i;", "}"),
             lines("export interface Span {", "  lo: number;", "  hi: number; //@ type nat", "}", "export function f(s: string, sp: Span): boolean {", "  //@ ensures \\result <==> (sp.hi === sp.lo + 1 && s.slice(sp.hi - 1, sp.hi) === \"x\")", "  return true;", "}"),
         ],
     },

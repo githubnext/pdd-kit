@@ -1210,11 +1210,12 @@ function methodCall(context, call) {
 // (the left of `==>` or `&&`, a quantifier's bound), by the function's requires, and by the other clauses of its group
 // (the ensures together, a loop's invariants together), which the proof holds all at once. A path of fields, of
 // elements at linear indices and of calls of spec functions (`backends[j].claims`, `dashFrom(parts, 0)`) is a term, and
-// its length one too, and one lsc types as a natural number is never negative, as a length isn't. A sum on the smaller
-// side of a comparison bounds each summand whose partner is never negative. A clause of the group or a
-// requires of the form `forall(x, guard ==> body)`, or `outer ==> forall(x, guard ==> body)`, gives its body at each number
-// name of the clause a read is in, where the guard and the outer guard hold of that name. A type that names a number type is read as that
-// type, as lsc's `abbrev` does. `decreases` is a measure, read only while the loop runs, and isn't checked.
+// its length one too, and one lsc types as a natural number is never negative, as a length and a name of that type
+// aren't. A sum on the smaller side of a comparison bounds each summand whose partner is never negative. A clause of
+// the group or a requires of the form `forall(x, guard ==> body)`, or `outer ==> forall(x, guard ==> body)`, gives its
+// body at each number name of the clause a read is in, where the guard and the outer guard hold of that name. A type
+// that names a number type is read as that type, as lsc's `abbrev` does. `decreases` is a measure, read only while the
+// loop runs, and isn't checked.
 
 /** An IR expression as `term + constant`, or nothing. */
 function irLinear(e) {
@@ -1314,6 +1315,18 @@ function irNumberNames(e, names = new Set()) {
   for (const [key, value] of Object.entries(e)) {
     if (key === "ty" || key === "varTy") continue;
     for (const child of Array.isArray(value) ? value : [value]) if (child && typeof child === "object") irNumberNames(child, names);
+  }
+  return names;
+}
+
+/** The names an IR expression reads or binds that lsc types as natural numbers. */
+function irNaturalNames(e, names = new Set()) {
+  if (!e || typeof e !== "object") return names;
+  if (e.kind === "var" && e.ty?.kind === "nat") names.add(e.name);
+  if ((e.kind === "forall" || e.kind === "exists") && e.varTy?.kind === "nat") names.add(e.var);
+  for (const [key, value] of Object.entries(e)) {
+    if (key === "ty" || key === "varTy") continue;
+    for (const child of Array.isArray(value) ? value : [value]) if (child && typeof child === "object") irNaturalNames(child, names);
   }
   return names;
 }
@@ -1718,13 +1731,15 @@ export function clauseProblems(info, subset, pin) {
   const inClause = (clause, facts) => {
     const found = [];
     const names = irNumberNames(clause);
+    // A name lsc types as a natural number is never negative, as a length isn't.
+    const naturals = irNaturalNames(clause);
     walkClause(clause, undefined, facts, (e, parent, facts) => {
       // A read's index may be bounded by a schema of the group or the requires, read at a number name of the clause.
       const at = [...facts.filter(fact => !fact.schema), ...e.kind === "index" ? instances(names, facts) : []];
       for (const entry of entries) {
         const verdict = clauseRules[entry.id](e, parent, (a, b) => {
           const terms = [...new Set([a, b])].filter(term => term !== "0");
-          const lengths = [...new Set([...at.flatMap(fact => [fact.a, fact.b]), ...terms])].filter(term => term.startsWith("len:") || term.startsWith("n:")).map(term => ({ a: "0", b: term, c: 0 }));
+          const lengths = [...new Set([...at.flatMap(fact => [fact.a, fact.b]), ...terms])].filter(term => term.startsWith("len:") || term.startsWith("n:") || (term.startsWith("v:") && naturals.has(term.slice(2)))).map(term => ({ a: "0", b: term, c: 0 }));
           return close([...at, ...lengths], terms)(a, b);
         }, intTrees);
         if (verdict !== false && verdict !== undefined) found.push({ construct: entry.id, read: irText(e), detail: `\`${irText(e)}\` ${verdict}` });
