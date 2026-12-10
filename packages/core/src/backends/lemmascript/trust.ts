@@ -219,6 +219,92 @@ function typedImport(extern: Extern, exporter: Extracted, importer: Extracted, n
   return { typed: typed.length > 0, differs };
 }
 
+/** lsc's spec numbers, a bigint's first (tools/src/specparser.ts), read whole as lsc reads them, so no name hides in one. */
+const specNumbers = [
+  /^(?:(?:0[xX][0-9a-fA-F](?:_?[0-9a-fA-F])*)|(?:0[bB][01](?:_?[01])*)|(?:0[oO][0-7](?:_?[0-7])*)|(?:[0-9](?:_?[0-9])*))n/,
+  /^(?:(?:0[xX][0-9a-fA-F](?:_?[0-9a-fA-F])*)|(?:0[bB][01](?:_?[01])*)|(?:0[oO][0-7](?:_?[0-7])*)|(?:(?:[0-9](?:_?[0-9])*)(?:\.(?:[0-9](?:_?[0-9])*)?)?|\.(?:[0-9](?:_?[0-9])*))(?:[eE][+-]?(?:[0-9](?:_?[0-9])*))?)/,
+];
+const specOperators = ["<==>", "==>", "===", "!==", "==", "!=", ">=", "<=", "&&", "||"];
+/** The types lsc's spec reads as its own, whatever a module declares (tools/src/spec-type-parser.ts), which a quantifier's variable may take. */
+const specBuiltinTypes = new Set(["number", "int", "bigint", "nat", "real", "boolean", "string"]);
+
+/**
+ * The names an imported function's //@ clause mentions beyond its parameters, as lsc's spec language reads the clause
+ * (tools/src/specparser.ts). lsc copies the clause's text into the importing file's Lean and resolves each name there,
+ * against that file's own functions, types and imports (tools/src/resolve.ts, resolveModule), so a name the definition's
+ * file resolves to one declaration may name another here, or none. A parameter, `\result`, a literal, a field or method
+ * after `.`, a record key, and a quantifier's variable and its built-in type are the clause's own; anything else, `new`
+ * and a type a quantifier names included, is a name. Undefined for text lsc's spec language doesn't hold, which lsc
+ * refuses too.
+ */
+function clauseNames(clause: string, params: readonly string[]): string[] | undefined {
+  type Token = { type: "ident" | "punc" | "op" | "literal"; value: string };
+  const tokens: Token[] = [];
+  for (let i = 0; i < clause.length;) {
+    const rest = clause.slice(i);
+    const space = /^\s+/.exec(rest);
+    if (space) { i += space[0].length; continue; }
+    if (rest.startsWith("\\result")) { tokens.push({ type: "literal", value: "\\result" }); i += 7; continue; }
+    if (rest[0] === "\"" || rest[0] === "'") {
+      let end = 1;
+      while (end < rest.length && rest[end] !== rest[0]) end += rest[end] === "\\" ? 2 : 1;
+      tokens.push({ type: "literal", value: "string" });
+      i += end + 1;
+      continue;
+    }
+    if (/^(?:[0-9]|\.[0-9])/.test(rest)) {
+      const number = specNumbers[0]!.exec(rest) ?? specNumbers[1]!.exec(rest);
+      if (number === null) return undefined;
+      tokens.push({ type: "literal", value: number[0] });
+      i += number[0].length;
+      continue;
+    }
+    const word = /^[a-zA-Z_][a-zA-Z_0-9]*/.exec(rest);
+    if (word) { tokens.push({ type: "ident", value: word[0] }); i += word[0].length; continue; }
+    const operator = rest.startsWith("...") ? "..." : specOperators.find(op => rest.startsWith(op)) ?? ("+-*/%><!?".includes(rest[0]!) ? rest[0] : undefined);
+    if (operator !== undefined) { tokens.push({ type: operator === "..." ? "punc" : "op", value: operator }); i += operator.length; continue; }
+    if (!"()[],:.{}".includes(rest[0]!)) return undefined;
+    tokens.push({ type: "punc", value: rest[0]! });
+    i += 1;
+  }
+  const own = new Set(params);
+  const names = new Set<string>();
+  const open: { bracket: string; binder?: string }[] = [];
+  const punc = (token: Token | undefined, value: string) => token?.type === "punc" && token.value === value;
+  for (let k = 0; k < tokens.length; k++) {
+    const token = tokens[k]!;
+    const before = tokens[k - 1];
+    if (token.type === "punc" && "([{".includes(token.value)) { open.push({ bracket: token.value }); continue; }
+    if (token.type === "punc" && ")]}".includes(token.value)) {
+      if (open.pop()?.bracket !== "([{"[")]}".indexOf(token.value)]) return undefined;
+      continue;
+    }
+    if (token.type !== "ident" || punc(before, ".")) continue;
+    if ((token.value === "forall" || token.value === "exists")) {
+      // forall(k, P) or forall(k: T, P): k is P's own, and T a type lsc reads in this file unless it is built in.
+      const binder = tokens[k + 2];
+      if (!punc(tokens[k + 1], "(") || binder?.type !== "ident") return undefined;
+      let last = k + 2;
+      if (punc(tokens[k + 3], ":")) {
+        const type = tokens[k + 4];
+        if (type?.type !== "ident") return undefined;
+        if (!specBuiltinTypes.has(type.value)) names.add(type.value);
+        last = k + 4;
+      }
+      if (!punc(tokens[last + 1], ",")) return undefined;
+      open.push({ bracket: "(", binder: binder.value });
+      k = last + 1;
+      continue;
+    }
+    if (token.value === "true" || token.value === "false" || token.value === "null") continue;
+    if (token.value === "in" && before !== undefined && (before.type === "ident" || before.type === "literal" || (before.type === "punc" && ")]}".includes(before.value)))) continue;
+    if ((punc(before, "{") || punc(before, ",")) && open.at(-1)?.bracket === "{" && punc(tokens[k + 1], ":")) continue;
+    if (own.has(token.value) || open.some(frame => frame.binder === token.value)) continue;
+    names.add(token.value);
+  }
+  return open.length ? undefined : [...names];
+}
+
 /** lsc's line directive, as it reads one: `//@ <keyword>` first on its line (tools/src/extract.ts, hasLineDirective). */
 const directive = (keyword: string) => new RegExp(`^[ \\t]*//@ ${keyword}\\b`);
 
@@ -267,9 +353,10 @@ type TsProgram = {
   getTypeChecker(): {
     getSymbolAtLocation(node: TsNode): TsSymbol | undefined;
     getAliasedSymbol(symbol: TsSymbol): TsSymbol;
+    getSymbolsInScope(location: TsNode, meaning: number): TsSymbol[];
   };
 };
-type TsSymbol = { flags: number; declarations?: (TsNode & { getSourceFile(): TsNode & { fileName: string; getLineAndCharacterOfPosition(at: number): { line: number } } })[] };
+type TsSymbol = { flags: number; name: string; declarations?: (TsNode & { getSourceFile(): TsNode & { fileName: string; getLineAndCharacterOfPosition(at: number): { line: number } } })[] };
 type TsNode = { kind: number; getStart(): number; [key: string]: unknown };
 
 /**
@@ -541,30 +628,41 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
    * for other files, so no file's globals or augmentations reach another's.
    */
   const configured = new Map<string, TsProgram>();
+  /** Each folder's nearest tsconfig.json, and each one's files and options as TypeScript parses it, read once a run. */
+  const nearestConfig = new Map<string, string | undefined>();
+  const parsedConfigs = new Map<string, { fileNames: string[]; held: Set<string>; options: Record<string, unknown> }>();
+  const projectConfig = (ts: Ts, file: string) => {
+    const folder = dirname(file);
+    if (!nearestConfig.has(folder)) nearestConfig.set(folder, ts.findConfigFile(folder, path => ts.sys.fileExists(path)));
+    const config = nearestConfig.get(folder);
+    if (config === undefined) return undefined;
+    let parsed = parsedConfigs.get(config);
+    if (parsed === undefined) {
+      const read = ts.parseJsonConfigFileContent(ts.readConfigFile(config, path => ts.sys.readFile(path)).config, ts.sys, dirname(config));
+      const fileNames = read.fileNames ?? [];
+      parsed = { fileNames, held: new Set(fileNames.map(name => resolve(name))), options: read.options };
+      parsedConfigs.set(config, parsed);
+    }
+    return { config, ...parsed };
+  };
   /**
    * The project lsc reads `file` in when it shares one: the nearest tsconfig.json, when that config holds the file. A
    * file it doesn't hold, or with no tsconfig.json, gets a project of its own from lsc, with its own ambient
-   * declarations and augmentations, so it shares none (undefined). Two files in one shared project resolve every name
-   * alike, so an extern's contract, which lsc copies from the definition into the caller's Lean, names there what it
-   * names where it was proved.
+   * declarations and augmentations, so it shares none (undefined). Two files in one shared project see the same
+   * declarations; what an extern's contract names is read apart, since lsc resolves it in the caller's own Lean.
    */
   const sharedProject = (ts: Ts, file: string): string | undefined => {
-    const config = ts.findConfigFile(dirname(file), path => ts.sys.fileExists(path));
-    if (config === undefined) return undefined;
-    const parsed = ts.parseJsonConfigFileContent(ts.readConfigFile(config, path => ts.sys.readFile(path)).config, ts.sys, dirname(config));
-    return (parsed.fileNames ?? []).some(name => resolve(name) === resolve(file)) ? resolve(config) : undefined;
+    const project = projectConfig(ts, file);
+    return project?.held.has(resolve(file)) ? resolve(project.config) : undefined;
   };
   const programFor = (ts: Ts, file: string): TsProgram => {
-    const config = ts.findConfigFile(dirname(file), path => ts.sys.fileExists(path));
-    if (config === undefined) return ts.createProgram({ rootNames: [file], options: { strict: true, target: ts.ScriptTarget.ESNext, lib: ["lib.esnext.d.ts"] } });
-    const read = ts.readConfigFile(config, path => ts.sys.readFile(path)).config;
-    const parsed = ts.parseJsonConfigFileContent(read, ts.sys, dirname(config));
-    const names = parsed.fileNames ?? [];
-    if (!names.some(name => resolve(name) === resolve(file))) return ts.createProgram({ rootNames: [...names, file], options: parsed.options });
-    let program = configured.get(config);
+    const project = projectConfig(ts, file);
+    if (project === undefined) return ts.createProgram({ rootNames: [file], options: { strict: true, target: ts.ScriptTarget.ESNext, lib: ["lib.esnext.d.ts"] } });
+    if (!project.held.has(resolve(file))) return ts.createProgram({ rootNames: [...project.fileNames, file], options: project.options });
+    let program = configured.get(project.config);
     if (program === undefined) {
-      program = ts.createProgram({ rootNames: names, options: parsed.options });
-      configured.set(config, program);
+      program = ts.createProgram({ rootNames: project.fileNames, options: project.options });
+      configured.set(project.config, program);
     }
     return program;
   };
@@ -656,6 +754,21 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
     return { ...declaration, via: ordered[0]!.site };
   };
 
+  /**
+   * The declaration `name` names at `file`'s top level, through any import, as TypeScript resolves it there: where a
+   * contract on one of the file's top-level functions takes the name from. Undefined when the name names nothing there.
+   */
+  const topLevelDeclaration = (ts: Ts, file: string, name: string): { from: string; at: number } | undefined => {
+    const program = programFor(ts, file);
+    const own = program.getSourceFile(file);
+    if (own === undefined) return undefined;
+    const checker = program.getTypeChecker();
+    let symbol = checker.getSymbolsInScope(own, ts.SymbolFlags.Value! | ts.SymbolFlags.Alias!).find(candidate => candidate.name === name);
+    if (symbol !== undefined && (symbol.flags & ts.SymbolFlags.Alias!) !== 0) symbol = checker.getAliasedSymbol(symbol);
+    const declaration = symbol?.declarations?.[0];
+    return declaration === undefined ? undefined : { from: resolve(declaration.getSourceFile().fileName), at: declaration.getStart() };
+  };
+
   for (const file of files) {
     const text = await readFile(file, "utf8").catch(() => undefined);
     if (text === undefined) { fail(`PROBLEM    ${show(file)} can't be read`); continue; }
@@ -720,21 +833,39 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
       // reads its own imports from where that name puts it, so another name of it is another module of that source.
       const input = checkedAs !== undefined && checkedAs === from ? checkedAs : undefined;
       // Proved only by the function of that name at the checked file's top level, the one lsc extracts under the name, and
-      // only when lsc reads that file as it reads this one, so the contract names the same declarations in both.
+      // only when lsc reads that file in the one project it reads this one in.
       const shared = sharedProject(ts, file);
       const sameContext = input === undefined || (shared !== undefined && shared === sharedProject(ts, input));
-      const proved = input !== undefined && sameContext && bound?.topLevel === true && name !== undefined && name !== "default" && extracted.get(input)?.functions.includes(name) === true;
+      const checkedHere = input !== undefined && sameContext && bound?.topLevel === true && name !== undefined && name !== "default" && extracted.get(input)?.functions.includes(name) === true;
+      // lsc resolves the contract's names in this file's Lean, against its own functions, types and imports, so the
+      // contract says here what was proved there only when each name beyond the function's parameters is resolved alike
+      // in both: `undefined`, which lsc reads before any binding (tools/src/resolve.ts, resolveExpr), or a function this
+      // file's Lean takes as an extern from the very declaration the name names in the checked file, which this gate
+      // proves or carries as an extern of this file in its own right.
+      const params = (extern.signature.params ?? []).map(param => param.name);
+      const read = checkedHere ? [...extern.requires, ...extern.ensures].map(clause => clauseNames(clause, params)) : [];
+      const alike = (named: string) => {
+        if (named === "undefined") return true;
+        if (!report.externs.some(other => other.qualified === named) || report.functions.includes(named)) return false;
+        const here = provenanceOf(ts, file, named);
+        const there = topLevelDeclaration(ts, input!, named);
+        return here !== undefined && there !== undefined && here.from === there.from && here.at === there.at;
+      };
+      const foreign = read.some(names => names === undefined) ? "holds text lsc's spec language doesn't" : [...new Set(read.flatMap(names => names ?? []))].filter(named => !alike(named)).map(name => `\`${name}\``).join(", ");
+      const proved = checkedHere && foreign === "";
       const which = checkedAs !== undefined && input === undefined
         ? `which this gate checks only as ${show(checkedAs)}, another name of that source, which reads its own imports from where that name puts it`
         : !sameContext ? `which this gate checks in ${show(input!)}, but lsc reads the two in no one project (one tsconfig.json that holds both), so its contract may name other declarations here`
+        : checkedHere && foreign.startsWith("holds") ? `which this gate checks in ${show(input!)}, but its contract ${foreign}, so what it names here can't be read`
+        : checkedHere ? `which this gate checks in ${show(input!)}, but its contract names ${foreign}, which lsc resolves in this file's Lean against this file's own functions, types and imports, and this file doesn't import it from where ${show(input!)} takes it, so the contract may say something else here than what was proved there`
         : "which no file this gate checks proves";
       // The importing file's Lean takes the function as an opaque over its TypeScript types, and its contract as an axiom
       // over every value of them: a binder the definition gives another type, as a //@ type line does (nat for a
       // number), makes that axiom say what the proof never covered, which can prove anything (upstream LemmaScript#469).
-      const mismatch = proved ? typedImport(extern, extracted.get(input!)!, report, name!) : { typed: false, differs: [] };
+      const mismatch = checkedHere ? typedImport(extern, extracted.get(input!)!, report, name!) : { typed: false, differs: [] };
       // The axiom is the contract lsc writes here, which must be the one the checked file proves: an import lsc reads
       // elsewhere than the gate does gives another.
-      const own = proved ? extracted.get(input!)!.contracts.get(name!) : undefined;
+      const own = checkedHere ? extracted.get(input!)!.contracts.get(name!) : undefined;
       const sameContract = own === undefined || (JSON.stringify(own.requires) === JSON.stringify(extern.requires) && JSON.stringify(own.ensures) === JSON.stringify(extern.ensures));
       const clauses = (contract: { requires: string[]; ensures: string[] }) => [...contract.requires.map(clause => `requires ${clause}`), ...contract.ensures.map(clause => `ensures ${clause}`)].join("; ") || "no contract";
       if (!sameContract) fail(`IMPORT     ${show(bound?.via ?? file)}${binding === undefined ? "" : `:${binding.line}`}  imports ${extern.qualified} from ${show(input!)}${through}, but lsc's axiom ${extern.flat}_spec here states ${clauses(extern)}, and ${show(input!)} proves ${clauses(own!)}: lsc read the function from another import than the gate did, so the proof there doesn't cover the axiom here. Import the function under one name from one module everywhere the file reaches`);

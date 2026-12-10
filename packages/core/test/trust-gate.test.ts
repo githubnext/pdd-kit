@@ -1325,7 +1325,7 @@ test("LemmaScript: every function has the theorem prove_correct states, an //@ e
     "src/bump.def.lean": "", "src/bump.proof.lean": "",
   });
   const answers = {
-    extract: { "price.ts": { functions: [fn("total")], externs: [extern("roundUp"), extern("bump", ["\\result >= x"])] }, "bump.ts": { functions: [{ ...fn("bump"), ensures: ["\\result >= x"] }], externs: [] } },
+    extract: { "price.ts": { functions: [fn("total")], externs: [extern("roundUp"), { ...extern("bump", ["\\result >= x"]), params: [{ name: "x", tsType: "number", type: { kind: "int" } }] }] }, "bump.ts": { functions: [{ ...fn("bump"), ensures: ["\\result >= x"], params: [{ name: "x", tsType: "number", type: { kind: "int" } }], tsParams: [{ kind: "simple", binds: ["x"] }] }], externs: [] } },
     audit: {
       price: [...provedAudit("price", "total", ["propext", "roundUp_spec", "bump_spec"]), record("roundUp_spec", "«price.types»", "axiom", { axioms: ["roundUp_spec"] }), record("bump_spec", "«price.types»", "axiom", { axioms: ["bump_spec"] })],
       bump: provedAudit("bump", "bump"),
@@ -1646,8 +1646,8 @@ test("LemmaScript: an import of a checked file's function is proved only when ls
   const importing = (definition: object, call: object, types: { there?: object[]; here?: object[] } = {}) => lemmascriptTrust({
     files: [join(root, "src/price.ts"), join(root, "src/bump.ts")], root, auditProgram: "PddKitAudit.lean", typescript: checkoutTypeScript,
     run: fakeRun({ audit, extract: {
-      "price.ts": { functions: [fn("total")], externs: [{ ...extern("bump", ["\\result >= x"]), ...call }], typeDecls: types.here ?? [] },
-      "bump.ts": { functions: [{ ...fn("bump"), ensures: ["\\result >= x"], ...definition }], externs: [], typeDecls: types.there ?? [] },
+      "price.ts": { functions: [fn("total")], externs: [{ ...extern("bump", ["\\result >= 0"]), ...call }], typeDecls: types.here ?? [] },
+      "bump.ts": { functions: [{ ...fn("bump"), ensures: ["\\result >= 0"], ...definition }], externs: [], typeDecls: types.there ?? [] },
     } }),
   });
   const refused = (result: { ok: boolean; text: string }, why: RegExp) => {
@@ -1661,6 +1661,21 @@ test("LemmaScript: an import of a checked file's function is proved only when ls
   const same = await importing(agrees, { params: [arg("n", int)] });
   assert.equal(same.ok, true, same.text);
   assert.match(same.text, /^proved {5}bump {2}imported from src\/bump\.ts, which this gate checks too$/m);
+  // lsc resolves the contract's names in price.ts's Lean, where the call's parameters are its own and every other name is
+  // price.ts's own function, constant, type or import: a contract naming one is an assumption there, whatever bump.ts proves.
+  const contract = (clause: string, call = "x") => importing({ ...agrees, ensures: [clause] }, { params: [arg(call, int)], ensures: [clause] });
+  for (const clause of ["\\result >= x && forall(k: nat, 0 <= k && k < x ==> k <= \\result)", "\\result === ({ size: x, ok: x > 0 ? true : null }).size", "x in \\result && 'helper' !== \"x\" && x !== undefined"]) {
+    const own = await contract(clause);
+    assert.match(own.text, /^proved {5}bump {2}imported from src\/bump\.ts, which this gate checks too$/m, `${clause}\n${own.text}`);
+  }
+  for (const [clause, names] of [["\\result === helper(x)", "`helper`"], ["\\result >= LIMIT || Math.max(x, 0) > 1", "`LIMIT`, `Math`"], ["forall(k: Width, k <= \\result)", "`Width`"], ["\\result === ({ size: x > 0 ? LIMIT : 0 }).size", "`LIMIT`"], ["forall(x, x >= 0) && x <= \\result", "`x`"], ["\\result === { x }.x && new Set<P>() !== null", "`new`, `Set`, `P`"]] as const) {
+    const foreign = await contract(clause, clause.startsWith("forall(x") ? "n" : "x");
+    assert.equal(foreign.ok, false, foreign.text);
+    assert.match(foreign.text, new RegExp(`^MISSING {4}imported bump, which this gate checks in src/bump\\.ts, but its contract names ${names}, which lsc resolves in this file's Lean against this file's own functions, types and imports, and this file doesn't import it from where src/bump\\.ts takes it, so the contract may say something else here than what was proved there \\(lsc's opaque bump`, "m"), clause);
+  }
+  // The definition's parameter under another name in the call: the contract's x is whatever price.ts's Lean names x.
+  assert.match((await contract("\\result >= x", "n")).text, /^MISSING {4}imported bump, which this gate checks in src\/bump\.ts, but its contract names `x`, /m);
+  assert.match((await contract("\\result >= x # 1")).text, /^MISSING {4}imported bump, which this gate checks in src\/bump\.ts, but its contract holds text lsc's spec language doesn't, so what it names here can't be read /m);
   // A //@ type line on a parameter (not on a local of the same function): the definition takes Nat, the call Int, and the
   // axiom over every Int can prove anything (upstream LemmaScript#469).
   refused(await importing({ ...agrees, typeAnnotations: [{ name: "x", type: "nat" }, { name: "i", type: "nat" }] }, { params: [arg("n", int)] }),
@@ -1720,6 +1735,58 @@ test("LemmaScript: an import of a checked file's function is proved only when ls
   assert.equal(assumed.ok, false, assumed.text);
   assert.match(assumed.text, /^MISSING {4}imported bump, which no file this gate checks proves \(lsc's opaque bump, assumed deterministic and pure, whose contract is the axiom bump_spec\) {2}src\/price\.ts:1 /m);
   assert.doesNotMatch(assumed.text, /^proved {5}bump {2}imported/m);
+});
+
+test("LemmaScript: an imported function's contract that names a helper is proved where it is imported only when that file imports the very helper the contract names, since lsc resolves the name in that file's Lean", async t => {
+  // bump.ts proves bump against its helper, which returns x + 1, and lsc copies the clause's text into price.ts's Lean,
+  // where helper is whatever price.ts's Lean names helper.
+  const bump = "export function helper(x: number): number {\n  return x + 1;\n}\n\n//@ ensures \\result === helper(x)\nexport function bump(x: number): number {\n  return x + 1;\n}\n";
+  const root = await project(t, {
+    "package.json": "{}\n", "lakefile.lean": "", "tsconfig.json": sharedTsconfig,
+    "src/price.def.lean": "", "src/price.proof.lean": "", "src/price.types.lean": "",
+    "src/bump.ts": bump, "src/bump.def.lean": "", "src/bump.proof.lean": "",
+    "src/other.ts": "export function helper(x: number): number {\n  return 0;\n}\n",
+  });
+  const x = { params: [{ name: "x", tsType: "number", type: { kind: "int" } }] };
+  const defined = (name: string, ensures: string[] = []) => ({ ...fn(name), ...x, tsParams: [{ kind: "simple", binds: ["x"] }], ensures });
+  const gate = async (price: string, priceExtract: object) => {
+    await writeFile(join(root, "src/price.ts"), price);
+    return lemmascriptTrust({
+      files: [join(root, "src/price.ts"), join(root, "src/bump.ts")], root, auditProgram: "PddKitAudit.lean", typescript: checkoutTypeScript,
+      run: fakeRun({
+        extract: { "price.ts": priceExtract, "bump.ts": { functions: [defined("helper"), defined("bump", ["\\result === helper(x)"])], externs: [] } },
+        audit: {
+          price: [...provedAudit("price", "helper"), ...provedAudit("price", "total", ["propext", "bump_spec"]), record("bump_spec", "«price.types»", "axiom", { axioms: ["bump_spec"] })],
+          bump: [...provedAudit("bump", "helper"), ...provedAudit("bump", "bump")],
+        },
+      }),
+    });
+  };
+  const bumpHere = { ...extern("bump", ["\\result === helper(x)"]), ...x };
+  const helperHere = { ...extern("helper", []), ...x };
+
+  // price.ts's own helper, which returns 0: the same clause text says bump x = 0 here, which bump.ts's proof never covered.
+  const ownHelper = "import { bump } from \"./bump\";\n\nexport function helper(x: number): number {\n  return 0;\n}\n\nexport function total(x: number): number {\n  return bump(x);\n}\n";
+  const named = await gate(ownHelper, { functions: [defined("helper"), defined("total")], externs: [bumpHere] });
+  assert.equal(named.ok, false, named.text);
+  assert.doesNotMatch(named.text, /^proved {5}bump {2}imported/m);
+  assert.match(named.text, /^MISSING {4}imported bump, which this gate checks in src\/bump\.ts, but its contract names `helper`, which lsc resolves in this file's Lean against this file's own functions, types and imports, and this file doesn't import it from where src\/bump\.ts takes it, so the contract may say something else here than what was proved there \(lsc's opaque bump, assumed deterministic and pure, whose contract is the axiom bump_spec\) {2}src\/price\.ts:1 /m);
+  const said = await gate(`// TRUSTED: price.ts's helper is not bump.ts's, and the axiom is taken as it reads here\n${ownHelper}`, { functions: [defined("helper"), defined("total")], externs: [bumpHere] });
+  assert.equal(said.ok, true, said.text);
+  assert.match(said.text, /^justified {2}imported bump, .* {2}src\/price\.ts:2 {2}\/\/ TRUSTED: price\.ts's helper is not bump\.ts's/m);
+
+  // A helper of the same name imported from another file: lsc's helper here is that file's.
+  const otherHelper = "import { bump } from \"./bump\";\nimport { helper } from \"./other\";\n\nexport function total(x: number): number {\n  return bump(x) + helper(x);\n}\n";
+  const elsewhere = await gate(otherHelper, { functions: [defined("total")], externs: [bumpHere, helperHere] });
+  assert.match(elsewhere.text, /^MISSING {4}imported bump, which this gate checks in src\/bump\.ts, but its contract names `helper`, /m);
+
+  // bump.ts's own helper, imported here too: lsc's helper here is an extern of that declaration, which this gate proves
+  // apart, so the axiom says what bump.ts proves.
+  const sameHelper = "import { bump, helper } from \"./bump\";\n\nexport function total(x: number): number {\n  return bump(x) + helper(x);\n}\n";
+  const tied = await gate(sameHelper, { functions: [defined("total")], externs: [bumpHere, helperHere] });
+  assert.equal(tied.ok, true, tied.text);
+  assert.match(tied.text, /^proved {5}bump {2}imported from src\/bump\.ts, which this gate checks too$/m);
+  assert.match(tied.text, /^proved {5}helper {2}imported from src\/bump\.ts, which this gate checks too$/m);
 });
 
 test("LemmaScript: a file named through a link in the project has its //@ verify copy written beside the link, and a file named twice, by the link and by where it leads, is refused", { skip: process.platform === "win32" && "a link to a file needs privileges on Windows" }, async t => {
