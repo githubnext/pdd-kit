@@ -98,9 +98,9 @@ export async function palDefinedIn(project: string, files: readonly string[], si
             const run = await runProcess([dotnet, "msbuild", csproj, "-getProperty:DefineConstants", `-p:Configuration=${configuration}`, "-nologo"], { cwd: dirname(csproj), timeoutMs: 300_000, signal });
             const failure = processFailure(run, 300_000);
             const name = relative(project, csproj);
-            if (failure) lines.push(`${name} (${configuration}): dotnet msbuild can't evaluate DefineConstants: ${failure}`);
-            else if (run.stdout.trim().split(";").map(word => word.trim()).includes(palSymbol)) lines.push(`${name} (${configuration}) DEFINES ${palSymbol}: a production build that compiles every annotation in`);
-            else lines.push(`${name} (${configuration}): DefineConstants = ${run.stdout.trim() || "(empty)"}`);
+            if (failure) lines.push(`${printedPath(name)} (${configuration}): dotnet msbuild can't evaluate DefineConstants: ${failure}`);
+            else if (run.stdout.trim().split(";").map(word => word.trim()).includes(palSymbol)) lines.push(`${printedPath(name)} (${configuration}) DEFINES ${palSymbol}: a production build that compiles every annotation in`);
+            else lines.push(`${printedPath(name)} (${configuration}): DefineConstants = ${run.stdout.trim() || "(empty)"}`);
         }
     }
     return lines;

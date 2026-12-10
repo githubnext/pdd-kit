@@ -6,7 +6,7 @@
  */
 import { test } from "node:test";
 
-import { Node, type Project, type SourceFile } from "ts-morph";
+import { Node, ts, type Project, type SourceFile } from "ts-morph";
 
 import { callsTo, guardRule, hit, plantedViolation, type GuardRule, type Hit } from "./support/guard.ts";
 
@@ -65,24 +65,97 @@ function computedString(node: Node): boolean {
   return parts.some(string) && parts.every(part => string(part) || part.isStringLiteral() || part.isUndefined());
 }
 
-/** Whether `node` gives a path: a call that makes one, a path's names joined with `/`, or a string named for a path. */
-function pathValue(node: Node, pathCalls: ReadonlySet<Node>): boolean {
-  if (Node.isParenthesizedExpression(node) || Node.isNonNullExpression(node) || Node.isAsExpression(node)) return pathValue(node.getExpression(), pathCalls);
+/** How many times a name is followed to what it was set to. */
+const followed = 3;
+
+/** A function, by its name, that gives a path: `physicalPath`, `realPathOf`, `realpath`. */
+const pathMaker = /(?:Path|Folder|Dir|Root)(?:Of)?$|^(?:realpath|realpathSync)$/;
+
+/** A string's own methods that keep a path a path. */
+const pathMethods = new Set(["replace", "replaceAll", "trim", "trimEnd", "trimStart", "slice", "substring", "toLowerCase"]);
+
+/** A name that holds paths: `paths`, `files`, `folders` or `dirs`, alone or ending a longer name. */
+const pathsName = /(?:Paths|Files|Folders|Dirs)$|^(?:paths|files|folders|dirs)$/;
+
+/** What a name declared once with `const` was set to; nothing for any other name. */
+function setTo(name: Node): Node[] {
+  const symbol = name.getSymbol();
+  return (symbol?.getDeclarations() ?? []).flatMap(declaration => {
+    if (!Node.isVariableDeclaration(declaration) || !Node.isIdentifier(declaration.getNameNode())) return [];
+    const list = declaration.getParent();
+    const initializer = declaration.getInitializer();
+    return Node.isVariableDeclarationList(list) && list.getFlags() & ts.NodeFlags.Const && initializer !== undefined ? [initializer] : [];
+  });
+}
+
+/**
+ * Whether `node` gives a path. It does when it is:
+ * - a call that makes one, or a path's names joined with `/`;
+ * - what a path's own string method gives, such as `file.replace(/\.ts$/, "")`;
+ * - what a function named for a path gives, such as `physicalPath(resolve(work))` or `await realpath(root)`, or one
+ *   declared once to give a path;
+ * - a string named for a path;
+ * - either branch of a condition that is one of these;
+ * - a name declared once and set to any of these.
+ */
+function pathValue(node: Node, pathCalls: ReadonlySet<Node>, depth = 0): boolean {
+  if (Node.isParenthesizedExpression(node) || Node.isNonNullExpression(node) || Node.isAsExpression(node) || Node.isAwaitExpression(node)) return pathValue(node.getExpression(), pathCalls, depth);
+  if (Node.isConditionalExpression(node)) return pathValue(node.getWhenTrue(), pathCalls, depth) || pathValue(node.getWhenFalse(), pathCalls, depth);
   if (Node.isCallExpression(node)) {
     if (pathCalls.has(node) || callsDeclared(node, pathDoors)) return true;
-    // `relative(…).split(sep).join("/")`: a path, its names joined with `/`.
+    if (callsDeclared(node, printers)) return false;
     const callee = node.getExpression();
+    // `relative(…).split(sep).join("/")`: a path, its names joined with `/`.
     if (Node.isPropertyAccessExpression(callee) && callee.getName() === "join") {
       const split = callee.getExpression();
       if (Node.isCallExpression(split)) {
         const splitCallee = split.getExpression();
-        if (Node.isPropertyAccessExpression(splitCallee) && splitCallee.getName() === "split") return pathValue(splitCallee.getExpression(), pathCalls);
+        if (Node.isPropertyAccessExpression(splitCallee) && splitCallee.getName() === "split") return pathValue(splitCallee.getExpression(), pathCalls, depth);
       }
+      return false;
     }
-    return false;
+    const parent = node.getParent();
+    if (!computedString(parent !== undefined && Node.isAwaitExpression(parent) ? parent : node)) return false;
+    if (Node.isPropertyAccessExpression(callee)) return pathMethods.has(callee.getName()) && pathValue(callee.getExpression(), pathCalls, depth);
+    if (!Node.isIdentifier(callee)) return false;
+    if (pathMaker.test(callee.getText())) return true;
+    // A function declared once whose body gives a path: `const named = (path: string) => pathFrom(cwd, path)`.
+    return depth < followed && setTo(callee).some(value => Node.isArrowFunction(value) && !Node.isBlock(value.getBody()) && pathValue(value.getBody(), pathCalls, depth + 1));
   }
-  if (Node.isIdentifier(node)) return pathName.test(node.getText()) && computedString(node);
+  if (Node.isIdentifier(node)) {
+    if (!computedString(node)) return false;
+    return pathName.test(node.getText()) || depth < followed && setTo(node).some(value => pathValue(value, pathCalls, depth + 1));
+  }
   if (Node.isPropertyAccessExpression(node)) return pathName.test(node.getName()) && computedString(node);
+  return false;
+}
+
+/**
+ * Whether `node` is a list of paths: one a map makes of paths, a filter, sort or slice of one, a list literal of paths, a
+ * list of strings named for paths, or a name declared once and set to any of these. A map through printedPath or
+ * shownPath makes a list a person may read.
+ */
+function pathList(node: Node, pathCalls: ReadonlySet<Node>, depth = 0): boolean {
+  if (Node.isParenthesizedExpression(node) || Node.isNonNullExpression(node) || Node.isAsExpression(node)) return pathList(node.getExpression(), pathCalls, depth);
+  if (Node.isArrayLiteralExpression(node)) return node.getElements().length > 0 && node.getElements().every(element => pathValue(element, pathCalls, depth));
+  if (Node.isCallExpression(node)) {
+    const callee = node.getExpression();
+    if (!Node.isPropertyAccessExpression(callee)) return false;
+    if (callee.getName() === "map") {
+      const [mapper] = node.getArguments();
+      if (mapper === undefined || !(Node.isArrowFunction(mapper) || Node.isFunctionExpression(mapper))) return false;
+      const body = mapper.getBody();
+      return Node.isBlock(body) ? false : pathValue(body, pathCalls, depth);
+    }
+    return ["filter", "sort", "toSorted", "slice", "reverse", "concat"].includes(callee.getName()) && pathList(callee.getExpression(), pathCalls, depth);
+  }
+  if (Node.isIdentifier(node)) {
+    const type = node.getType();
+    if (!type.isArray()) return false;
+    const element = type.getArrayElementTypeOrThrow();
+    const strings = element.isString() || element.isUnion() && element.getUnionTypes().every(part => part.isString() || part.isStringLiteral());
+    return strings && (pathsName.test(node.getText()) || depth < followed && setTo(node).some(value => pathList(value, pathCalls, depth + 1)));
+  }
   return false;
 }
 
@@ -93,17 +166,41 @@ const listName = (node: Node) => Node.isPropertyAccessExpression(node) ? node.ge
 const accountTag = /^[A-Z][A-Z-]{2,}(?: [A-Z][A-Z-]+)*(?: |$)/;
 
 /**
- * Whether a template is a message a person reads: an account's line, by its tag, or by where it ends up, through any
- * parentheses, condition or concatenation.
+ * The `.join(…)` call that joins the list a `.map` or `.flatMap` makes when `node` is the body its function gives for each
+ * element, such as the `${at.file}:${at.line}` of `fn.resolutions.map(at => `${at.file}:${at.line}`).join(", ")`.
+ */
+function joinedMap(node: Node): Node | undefined {
+  const mapper = node.getParent();
+  if (mapper === undefined || !Node.isArrowFunction(mapper) || mapper.getBody() !== node) return undefined;
+  const map = mapper.getParent();
+  if (map === undefined || !Node.isCallExpression(map) || !map.getArguments().includes(mapper)) return undefined;
+  const mapCallee = map.getExpression();
+  if (!Node.isPropertyAccessExpression(mapCallee) || !["map", "flatMap"].includes(mapCallee.getName())) return undefined;
+  const join = map.getParent();
+  if (join === undefined || !Node.isPropertyAccessExpression(join) || join.getName() !== "join") return undefined;
+  const call = join.getParent();
+  return call !== undefined && Node.isCallExpression(call) && call.getExpression() === join ? call : undefined;
+}
+
+/**
+ * Whether a template is a message a person reads. It is when it, or a template it sits in, is an account's line by its
+ * tag, or by where it ends up, through any parentheses, condition, concatenation, or list a map makes and a join joins.
  */
 function message(template: Node): boolean {
-  if (Node.isTemplateExpression(template) && accountTag.test(template.getHead().getLiteralText())) return true;
   let at: Node = template;
-  let parent = at.getParent();
-  while (parent !== undefined && (Node.isParenthesizedExpression(parent) || Node.isConditionalExpression(parent) || Node.isBinaryExpression(parent) && parent.getOperatorToken().getText() === "+" || Node.isTemplateSpan(parent) || Node.isTemplateExpression(parent))) {
-    at = parent;
-    parent = at.getParent();
+  for (;;) {
+    if (Node.isTemplateExpression(at) && accountTag.test(at.getHead().getLiteralText())) return true;
+    const parent = at.getParent();
+    if (parent === undefined) return false;
+    if (Node.isParenthesizedExpression(parent) || Node.isConditionalExpression(parent) || Node.isBinaryExpression(parent) && parent.getOperatorToken().getText() === "+" || Node.isTemplateSpan(parent) || Node.isTemplateExpression(parent)) {
+      at = parent;
+      continue;
+    }
+    const joined = joinedMap(at);
+    if (joined === undefined) break;
+    at = joined;
   }
+  const parent = at.getParent();
   if (parent === undefined) return false;
   if (Node.isThrowStatement(parent)) return true;
   if (Node.isNewExpression(parent)) return /(?:Error|Stop)$/.test(parent.getExpression().getText());
@@ -126,6 +223,11 @@ function unprinted(file: SourceFile, pathCalls: ReadonlySet<Node>): Hit[] {
       const value = span.getExpression();
       if (callsDeclared(value, printers)) continue;
       if (pathValue(value, pathCalls)) hits.push(hit(value));
+      else if (Node.isCallExpression(value)) {
+        // `outside.join(", ")`: a list of paths, which a person reads only through `.map(printedPath)`.
+        const callee = value.getExpression();
+        if (Node.isPropertyAccessExpression(callee) && callee.getName() === "join" && pathList(callee.getExpression(), pathCalls)) hits.push(hit(value, "a list of paths"));
+      }
     }
   }
   return hits;
@@ -148,11 +250,12 @@ test("PI-5 finds a path a message prints raw, and not one printedPath or shownPa
     "src/workflows/lib/printed-path.ts": "export function printedPath(path: string): string { return path; }\n",
     "src/workflows/lib/repository-paths.ts": "export function repositoryPath(root: string, path: string): string | undefined { return path; }\nexport const shownPath = (root: string, path: string) => path;\n",
     "src/messages.ts": [
-      'import { join, relative, sep } from "node:path";',
+      'import { join, relative, resolve, sep } from "node:path";',
       'import * as path from "node:path";',
       'import { printedPath } from "./workflows/lib/printed-path.ts";',
       'import { repositoryPath, shownPath } from "./workflows/lib/repository-paths.ts";',
       "const gateFolder = \".github/pdd-kit\";",
+      "const realPathOf = (path: string) => path;",
       "export function report(root: string, file: string, lines: string[], problems: string[], source: { path: string }) {",
       // Seven hits: an error, a console line, two lines pushed onto lists a person reads, a refusal's and an error's property, and an account line found by its tag.
       "  if (!file) throw new Error(`can't read ${file}`);",
@@ -169,8 +272,19 @@ test("PI-5 finds a path a message prints raw, and not one printedPath or shownPa
       "  const argv: string[] = [];",
       "  argv.push(`--out ${file}`);",
       "  const unsupported = lines.map(line => `REFUTE FORM ${source.path} ${line}`);",
+      // Three hits: a name set to a path, a path a function named for paths makes, and a list of paths joined.
+      // The planted project has no types for node:path, so these say what its functions return.
+      "  const named: string = resolve(root);",
+      "  const scratch = realPathOf(join(root, file));",
+      "  const outside: string[] = [file].map(name => relative(named, name) as string);",
+      "  if (!named) throw new Error(`--root ${named} isn't a folder, --work ${scratch} is inside it`);",
+      "  if (outside.length) throw new Error(`${outside.join(\", \")} are outside`);",
+      // One hit: a path in each element of a list a map makes and a join joins into an account's line.
+      "  lines.push(`TRUSTED RESOLUTION ${[source].map(at => `${at.path}:1`).join(\", \")}`);",
+      // None: a list a person reads through printedPath.
+      "  if (outside.length) throw new Error(`${outside.map(printedPath).join(\", \")} are outside`);",
       "  return [refusal, repo, target, unsupported];",
       "}",
     ].join("\n"),
-  }, 7);
+  }, 11);
 });

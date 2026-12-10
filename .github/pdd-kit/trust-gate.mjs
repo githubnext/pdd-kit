@@ -2270,6 +2270,7 @@ const { buildGuardLine, systemLine, systemProgramLine } = module_backends_system
 const { findUnzipLines, unzipLine } = module_backends_unzip_rules;
 const { elanPin, elanToolchainFolder, leanToolchainPin } = module_backends_lean_kit_pins;
 const { keptVariables, leanOverrides, pathIndex, pinnedSettings } = module_backends_lean_kit_toolchain_rules;
+const { printedPath } = module_workflows_lib_printed_path;
 /**
  * Each target elan and Lean may publish an archive for, with what `$system` (system.ts's systemLine) reads on the
  * machines it runs on, as `case` patterns: `uname -s` and `uname -m` joined by a dash, and `-musl` after them on a Linux
@@ -2548,7 +2549,7 @@ async function pinnedLeanEnvironment(dir, env = process.env) {
     if (named !== leanToolchainPin.toolchain) {
         const shown = file.replace(/[\x00-\x1f\x7f]/g, "");
         const says = toolchainName.test(named) ? `names ${named}, not ${leanToolchainPin.toolchain}` : `doesn't name ${leanToolchainPin.toolchain}`;
-        return { problem: `${shown} ${says}, the toolchain PDD Kit pins and checks, so elan didn't run and downloaded nothing: name ${leanToolchainPin.toolchain} there` };
+        return { problem: `${printedPath(shown)} ${says}, the toolchain PDD Kit pins and checks, so elan didn't run and downloaded nothing: name ${leanToolchainPin.toolchain} there` };
     }
     return pinnedLeanInstalled(env, process.platform);
 }
@@ -18902,7 +18903,7 @@ function accountTargetPlace(crate, metadata) {
     if (inside !== undefined)
         return { target: join(inside, "pdd-kit-account", checkout) };
     const first = join(candidates[0], "pdd-kit-account");
-    return { problem: `ACCOUNT TARGET: the folders the account would build and clean in, ${first}/${checkout} and those beside it, aren't all inside the checkout ${project} below a folder named target where they really are, with links followed (${physicalPath(join(first, checkout)) ?? "a link there leads nowhere"}): set CARGO_TARGET_DIR to a folder for the account's builds, or keep the crate's target folder a real folder inside the checkout` };
+    return { problem: `ACCOUNT TARGET: the folders the account would build and clean in, ${printedPath(first)}/${checkout} and those beside it, aren't all inside the checkout ${printedPath(project)} below a folder named target where they really are, with links followed (${physicalPath(join(first, checkout)) ?? "a link there leads nowhere"}): set CARGO_TARGET_DIR to a folder for the account's builds, or keep the crate's target folder a real folder inside the checkout` };
 }
 /**
  * Whether `path` really is build output of the checkout at `root` (a real path): with its links followed, it is inside
@@ -19008,7 +19009,7 @@ async function checkResolutions(text, log, functions, crate, project, crateName,
         return { lines: [], problems: [] };
     const label = `${packageName} ${flags.join(" ")}`;
     const count = inferred.reduce((sum, fn) => sum + fn.resolutions.length, 0);
-    const problems = inferred.filter(fn => fn.attributes.get("no_cheating_trusted") === "true").map(fn => `TRUSTED RESOLUTION ${label}: ${friendlyName(fn.path)} (${printedPath(fn.span.file)}:${fn.span.line}) is #[verus::trusted], which lets --no-cheating accept its assumes, and holds an assume(has_resolved(…)) at ${fn.resolutions.map(at => `${at.file}:${at.line}`).join(", ")} that reads as Verus's own resolution inference, which a macro can write alike: take #[verus::trusted] off it`);
+    const problems = inferred.filter(fn => fn.attributes.get("no_cheating_trusted") === "true").map(fn => `TRUSTED RESOLUTION ${label}: ${friendlyName(fn.path)} (${printedPath(fn.span.file)}:${fn.span.line}) is #[verus::trusted], which lets --no-cheating accept its assumes, and holds an assume(has_resolved(…)) at ${fn.resolutions.map(at => `${printedPath(at.file)}:${at.line}`).join(", ")} that reads as Verus's own resolution inference, which a macro can write alike: take #[verus::trusted] off it`);
     const shown = functions.filter(fn => fn.attributes.get("no_cheating_trusted") !== "true").reduce((sum, fn) => sum + fn.assumptions.length, 0);
     const lines = [];
     const noCheating = async (where, shownAs) => {
@@ -20319,10 +20320,10 @@ function writtenByBuiltin(record, copyCrate, copied, packageDir) {
         for (const entry of named) {
             const other = attributeMacros(site.source.path, entry.start, entry.end, writer.attribute);
             if (other !== undefined)
-                return { refused: `the attribute written around ${where(entry)} ran ${other.value.macro === undefined ? "no macro rustc found" : other.value.macro.path}, not rustc's built-in derive` };
+                return { refused: `the attribute written around ${where(entry)} ran ${printedPath(other.value.macro === undefined ? "no macro rustc found" : other.value.macro.path)}, not rustc's built-in derive` };
         }
         if (producer === undefined || producer.kind !== "Derive")
-            return { refused: producer === undefined ? "rustc's record doesn't say which macro wrote it" : `rustc's record shows ${producer.macro === undefined ? "a macro" : producer.macro.path} wrote it, not a derive` };
+            return { refused: producer === undefined ? "rustc's record doesn't say which macro wrote it" : `rustc's record shows ${printedPath(producer.macro === undefined ? "a macro" : producer.macro.path)} wrote it, not a derive` };
         const at = placeOf(producer);
         const entry = at === undefined || at.source !== site.source ? undefined : named.find(found => found.start === at.start && found.end === at.end);
         if (entry === undefined)
@@ -20330,11 +20331,11 @@ function writtenByBuiltin(record, copyCrate, copied, packageDir) {
         if (!at.root)
             return { refused: `rustc's record shows a macro wrote ${where(entry)}` };
         if (producer.name !== entry.path || producer.macro?.identity !== writer.identity)
-            return { refused: `rustc ran ${producer.macro === undefined ? "no macro it found" : producer.macro.path} for ${where(entry)}, not its built-in ${printedPath(writer.path)}` };
+            return { refused: `rustc ran ${printedPath(producer.macro === undefined ? "no macro it found" : producer.macro.path)} for ${where(entry)}, not its built-in ${printedPath(writer.path)}` };
         const attribute = producer.parent === undefined ? undefined : record?.expansions[producer.parent];
         const around = placeOf(attribute);
         if (attribute?.kind !== "Attr" || attribute.macro?.identity !== writer.attribute || around === undefined || !around.root || around.source !== site.source || around.start > entry.start || entry.end > around.end) {
-            return { refused: `the derive attribute that ran ${where(entry)} is ${attribute?.macro === undefined ? "no macro rustc found" : attribute.macro.path}${attribute?.macro?.identity === writer.attribute ? " invoked from another place" : ""}, not rustc's built-in derive written there` };
+            return { refused: `the derive attribute that ran ${where(entry)} is ${printedPath(attribute?.macro === undefined ? "no macro rustc found" : attribute.macro.path)}${attribute?.macro?.identity === writer.attribute ? " invoked from another place" : ""}, not rustc's built-in derive written there` };
         }
         return { derive: `#[derive(${entry.path})]`, macro: writer.path, source: site.source, line: lines.lineOf(entry.start) };
     };
@@ -20376,7 +20377,7 @@ async function langTraits(run, cwd) {
             const crates = await Promise.all(["core", "alloc", "std"].map(async (crate) => ({ crate, files: await rustSources(join(library, crate, "src")) })));
             const empty = crates.filter(entry => !entry.files.length).map(entry => entry.crate);
             if (empty.length)
-                return { error: `the standard library's source of ${toolchain} (${empty.join(", ")}) isn't installed in ${library}: run \`rustup component add rust-src --toolchain ${toolchain}\`` };
+                return { error: `the standard library's source of ${toolchain} (${empty.join(", ")}) isn't installed in ${printedPath(library)}: run \`rustup component add rust-src --toolchain ${toolchain}\`` };
             const files = crates.flatMap(entry => entry.files);
             const traits = new Set();
             const found = new Map();
@@ -20408,7 +20409,7 @@ async function langTraits(run, cwd) {
             // A whole source has lang-item and auto traits in core, and lang-item or auto traits in std: one that hasn't is cut short.
             const core = found.get("core");
             if (!core?.lang || !core.auto || !(found.get("std")?.lang || found.get("std")?.auto))
-                return { error: `the standard library's source in ${library} has ${core?.lang ?? 0} lang-item and ${core?.auto ?? 0} auto trait(s) in core and ${(found.get("std")?.lang ?? 0) + (found.get("std")?.auto ?? 0)} in std, so it isn't whole, and the traits rustc uses on its own can't be told: run \`rustup component add rust-src --toolchain ${toolchain}\` again` };
+                return { error: `the standard library's source in ${printedPath(library)} has ${core?.lang ?? 0} lang-item and ${core?.auto ?? 0} auto trait(s) in core and ${(found.get("std")?.lang ?? 0) + (found.get("std")?.auto ?? 0)} in std, so it isn't whole, and the traits rustc uses on its own can't be told: run \`rustup component add rust-src --toolchain ${toolchain}\` again` };
             return traits;
         })());
     return rustcTraits.get(toolchain);
@@ -20852,8 +20853,8 @@ function buildEnvironment(crate, verusVersion, env = process.env, platform = pro
             // The folder PATH names and the program it gives, each where it really is: a link elsewhere is as trusted as the
             // folder it sits in, which can point it at anything later, and the account's own PATH keeps only trusted folders.
             const problem = entry === undefined ? inCrate(program, found, as)
-                : inside(real) || inside(found) ? `BUILD ENV PATH: ${program} is ${found}${as}, in a folder of the project or the temporary folder, so the build that ships here may not be what Verus checked: ${fix(named)}`
-                    : !isTrusted(real) || !isTrusted(found) ? `BUILD ENV PATH: ${program} is ${found}${as}, outside the folders the system, the Rust toolchain and PDD Kit install programs in, so the build that ships here may not be what Verus checked: ${fix(named)}`
+                : inside(real) || inside(found) ? `BUILD ENV PATH: ${program} is ${printedPath(found)}${as}, in a folder of the project or the temporary folder, so the build that ships here may not be what Verus checked: ${fix(named)}`
+                    : !isTrusted(real) || !isTrusted(found) ? `BUILD ENV PATH: ${program} is ${printedPath(found)}${as}, outside the folders the system, the Rust toolchain and PDD Kit install programs in, so the build that ships here may not be what Verus checked: ${fix(named)}`
                         : undefined;
             if (problem !== undefined && !reported.has(problem)) {
                 reported.add(problem);
@@ -20910,7 +20911,7 @@ function buildEnvironment(crate, verusVersion, env = process.env, platform = pro
         if (beside === undefined)
             return false;
         const real = realPath(beside);
-        const problem = `BUILD ENV PATH: verus is ${found}${found === file ? "" : ` (${file})`}, whose ${printedPath(basename(beside))} beside it, ${real}, is ${inside(real) ? "in a folder of the project or the temporary folder" : "outside the folders the system, the Rust toolchain and PDD Kit install programs in"}, so the build that ships here may not be what Verus checked: install Verus in pdd-kit's tools folder with its own ${printedPath(basename(beside))}`;
+        const problem = `BUILD ENV PATH: verus is ${printedPath(found)}${found === file ? "" : ` (${printedPath(file)})`}, whose ${printedPath(basename(beside))} beside it, ${printedPath(real)}, is ${inside(real) ? "in a folder of the project or the temporary folder" : "outside the folders the system, the Rust toolchain and PDD Kit install programs in"}, so the build that ships here may not be what Verus checked: install Verus in pdd-kit's tools folder with its own ${printedPath(basename(beside))}`;
         if (!problems.includes(problem))
             problems.push(problem);
         return true;
@@ -20944,11 +20945,11 @@ function buildEnvironment(crate, verusVersion, env = process.env, platform = pro
     const beside = z3 !== undefined && existsSync(z3) ? realPath(z3) : undefined;
     // The Z3 is run by name too, through VERUS_Z3_PATH: it is held to the same folders as every other program.
     if (beside !== undefined && !isTrusted(beside))
-        problems.push(`BUILD ENV z3: the Z3 beside ${verus}, ${beside}, is ${inside(beside) ? "in a folder of the project or the temporary folder" : "outside the folders the system, the Rust toolchain and PDD Kit install programs in"}, so the account doesn't run Verus with it: install Verus in pdd-kit's tools folder with its own Z3`);
+        problems.push(`BUILD ENV z3: the Z3 beside ${printedPath(verus)}, ${printedPath(beside)}, is ${inside(beside) ? "in a folder of the project or the temporary folder" : "outside the folders the system, the Rust toolchain and PDD Kit install programs in"}, so the account doesn't run Verus with it: install Verus in pdd-kit's tools folder with its own Z3`);
     const bundled = beside !== undefined && isTrusted(beside) ? beside : undefined;
     const variable = (name) => env[name] === undefined || env[name] === "" ? undefined : env[name];
     if (variable("VERUS_Z3_PATH") !== undefined && realPath(variable("VERUS_Z3_PATH")) !== bundled)
-        problems.push(`BUILD ENV VERUS_Z3_PATH=${variable("VERUS_Z3_PATH")} isn't the Z3 of the Verus on PATH${bundled === undefined ? "" : `, ${bundled}`}: the account checks with that one, and anything else this environment runs Verus with may answer otherwise`);
+        problems.push(`BUILD ENV VERUS_Z3_PATH=${variable("VERUS_Z3_PATH")} isn't the Z3 of the Verus on PATH${bundled === undefined ? "" : `, ${printedPath(bundled)}`}: the account checks with that one, and anything else this environment runs Verus with may answer otherwise`);
     for (const name of ["CARGO_HOME", "RUSTUP_HOME"])
         if (variable(name) !== undefined && inside(realPath(variable(name))))
             problems.push(`BUILD ENV ${name}=${variable(name)} is a folder of the project or the temporary folder, whose configuration, crates or toolchains a committed file can be`);
@@ -21362,9 +21363,9 @@ async function buildConfigProblems(crate, run, environment, env = process.env) {
                 problems.push(`BUILD ${where}: the linker ${name} isn't on PATH, so which program links what ships here isn't known: ${fix}`);
         }
         else if (inside(found))
-            problems.push(`BUILD ${where}: the linker ${name} is ${found}, a program of the project or the temporary folder, so what ships may not be what Verus checked: ${fix}`);
+            problems.push(`BUILD ${where}: the linker ${name} is ${printedPath(found)}, a program of the project or the temporary folder, so what ships may not be what Verus checked: ${fix}`);
         else if (!under(found, trusted))
-            problems.push(`BUILD ${where}: the linker ${name} is ${found}, outside the folders the system, the Rust toolchain and PDD Kit install programs in, so what ships may not be what Verus checked: ${fix}`);
+            problems.push(`BUILD ${where}: the linker ${name} is ${printedPath(found)}, outside the folders the system, the Rust toolchain and PDD Kit install programs in, so what ships may not be what Verus checked: ${fix}`);
     }
     // The toolchains rustup's proxies run, with their links followed: the crate's own build's (the caller's
     // RUSTUP_TOOLCHAIN when it names one, else the crate's rust-toolchain.toml or the default) and Verus's.
@@ -21377,7 +21378,7 @@ async function buildConfigProblems(crate, run, environment, env = process.env) {
             continue;
         const found = realPath(sysroot);
         if (inside(found) || !under(found, trusted))
-            problems.push(`BUILD ENV rustc: ${whose} compiles with the toolchain at ${found}, ${inside(found) ? "in a folder of the project or the temporary folder" : "outside the folders the system, the Rust toolchain and PDD Kit install programs in"}, so the build that ships here may not be what Verus checked: install it under ${trusted.join(", ")}`);
+            problems.push(`BUILD ENV rustc: ${whose} compiles with the toolchain at ${printedPath(found)}, ${inside(found) ? "in a folder of the project or the temporary folder" : "outside the folders the system, the Rust toolchain and PDD Kit install programs in"}, so the build that ships here may not be what Verus checked: install it under ${trusted.join(", ")}`);
     }
     return { lines, problems };
 }
@@ -21478,7 +21479,7 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
     const here = workspace.filter(entry => entry.manifest_path === undefined || resolve(dirname(entry.manifest_path)) === resolve(crate));
     // A crate scaffold hasn't set up: Verus would check nothing in it, so say how to set it up instead of checking it.
     if (here.length && !here.some(verifies))
-        return { lines: [`NOT SET UP ${crate}: package ${here.map(entry => entry.name).join(", ")} doesn't set verify = true under [package.metadata.verus], so Verus would check nothing in it. Run pdd-kit tool verus scaffold --crate ${shQuote(crate)}, which sets it up, then run this again.`, expectFile === undefined ? "trust account: NOT JUSTIFIED (no VIR log was read)" : `trust account: DIFFERS from ${expectFile}`], matches: false };
+        return { lines: [`NOT SET UP ${printedPath(crate)}: package ${here.map(entry => entry.name).join(", ")} doesn't set verify = true under [package.metadata.verus], so Verus would check nothing in it. Run pdd-kit tool verus scaffold --crate ${shQuote(crate)}, which sets it up, then run this again.`, expectFile === undefined ? "trust account: NOT JUSTIFIED (no VIR log was read)" : `trust account: DIFFERS from ${expectFile}`], matches: false };
     const lines = [];
     const packages = here.length ? here : workspace.filter(entry => {
         if (verifies(entry))
@@ -21761,7 +21762,7 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
         return { lines: [`${crate} builds no library or binary crate.`], matches: false };
     // An account with nothing verified holds no assumption only because there is nothing to check: it fails, never passes.
     if (verifiedTargets === 0 && complete)
-        problems.push(`NOTHING VERIFIED ${crate}: no target of it holds a function or a type of its own that Verus verifies, so its account has nothing to hold`);
+        problems.push(`NOTHING VERIFIED ${printedPath(crate)}: no target of it holds a function or a type of its own that Verus verifies, so its account has nothing to hold`);
     const declared = all.filter(item => outsideSpecs.has(item.id));
     if (declared.length)
         lines.push("--- outside specs the crate declares (a plan reuses these and never declares one again)", ...declared.map(item => `declared   ${item.id} ${friendlyName(item.path)}`));
@@ -21810,9 +21811,9 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
     });
     const listed = read.filter(path => path.startsWith(`${resolve(crate)}${sep}`)).map(path => relative(crate, path).split(sep).join("/")).sort();
     for (const file of unread)
-        lines.push(`FILES      ${printedPath(file)} names no source the account read, so no TRUSTED comment was checked for it. The crate's sources: ${listed.slice(0, 20).join(", ")}${listed.length > 20 ? `, and ${listed.length - 20} more` : ""}`);
+        lines.push(`FILES      ${printedPath(file)} names no source the account read, so no TRUSTED comment was checked for it. The crate's sources: ${listed.slice(0, 20).map(printedPath).join(", ")}${listed.length > 20 ? `, and ${listed.length - 20} more` : ""}`);
     const justified = justify(all, sources, resolve(crate), root, files === undefined ? undefined : absoluteFiles(crate, files), buildScripts, resolved, complete);
-    lines.push(`--- every assumption and where its reason is written${files === undefined ? "" : `, for the files ${files.join(", ")}`}`, ...justified.lines);
+    lines.push(`--- every assumption and where its reason is written${files === undefined ? "" : `, for the files ${files.map(printedPath).join(", ")}`}`, ...justified.lines);
     const ok = complete && !problems.length && !unread.length && justified.missing === 0 && justified.stray === 0;
     lines.push(ok ? trustJustified : `trust account: NOT JUSTIFIED${complete ? "" : " (a VIR log couldn't be read)"}`);
     return { lines, matches: ok, ...ok ? {} : refusal };
@@ -21940,7 +21941,7 @@ async function checkTrust(args, release) {
     }
     const crate = resolve(options.crate ?? process.cwd());
     if (!(await stat(crate).catch(() => undefined))?.isDirectory()) {
-        process.stderr.write(`trust-gate.mjs verus: --crate ${crate} isn't a folder.\n${verusGateUsage}\n`);
+        process.stderr.write(`trust-gate.mjs verus: --crate ${printedPath(crate)} isn't a folder.\n${verusGateUsage}\n`);
         return 2;
     }
     const { run, environment } = accountRunner(crate, spawnCommand, verusVersion);

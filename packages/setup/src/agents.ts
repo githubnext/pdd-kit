@@ -585,11 +585,11 @@ export const agents: readonly Agent[] = [
       if (present(link) && !linksTo(link, target, machine.platform)) {
         if (!linksTo(link, before, machine.platform)) return failed(`${link} already holds another plugin named pdd-kit; move it away, then run setup again`);
         // Setup's own link to apps/amp-plugin, where the plugin was before it moved into .plugin-root.
-        machine.say(`  ${machine.dryRun ? "would remove" : "removing"} the link ${link} to ${before}`);
+        machine.say(`  ${machine.dryRun ? "would remove" : "removing"} the link ${printedPath(link)} to ${printedPath(before)}`);
         if (!machine.dryRun) (machine.platform === "win32" ? rmdirSync : unlinkSync)(link);
       }
       if (!linksTo(link, target, machine.platform)) {
-        machine.say(`  ${machine.dryRun ? "would link" : "linking"} ${link} to ${target}`);
+        machine.say(`  ${machine.dryRun ? "would link" : "linking"} ${printedPath(link)} to ${printedPath(target)}`);
         if (!machine.dryRun) {
           mkdirSync(dirname(link), { recursive: true });
           symlinkSync(target, link, machine.platform === "win32" ? "junction" : "dir");
@@ -624,7 +624,7 @@ export const agents: readonly Agent[] = [
     uninstall(program, machine, state) {
       const link = ampLink(machine);
       if (linksTo(link, pluginRoot(machine, "amp-plugin"), machine.platform) || linksTo(link, integration(machine, "amp-plugin"), machine.platform)) {
-        machine.say(`  ${machine.dryRun ? "would remove" : "removing"} the link ${link}`);
+        machine.say(`  ${machine.dryRun ? "would remove" : "removing"} the link ${printedPath(link)}`);
         if (!machine.dryRun) (machine.platform === "win32" ? rmdirSync : unlinkSync)(link);
       }
       const server = ampPldb(machine);

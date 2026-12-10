@@ -244,7 +244,7 @@ export async function pinnedToolHome(tool: PinnedTool, signal: AbortSignal): Pro
     // touched.
     const record = tool.relocatable ? "none" : await installRecord(tool);
     if (record === "unknown") {
-      throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed: its install record ${installRecordPath(tool)} can't be read or holds what no PDD Kit install writes, so this install can't tell whether ${printedPath(dir)} is PDD Kit's, and it stopped. Remove that file, and the folder too if PDD Kit made it, then run this again.`);
+      throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed: its install record ${printedPath(installRecordPath(tool))} can't be read or holds what no PDD Kit install writes, so this install can't tell whether ${printedPath(dir)} is PDD Kit's, and it stopped. Remove that file, and the folder too if PDD Kit made it, then run this again.`);
     }
     target = tool.relocatable ? `${dir}.installing-${randomBytes(6).toString("hex")}` : dir;
     let fresh = (await mkdir(target, { recursive: true })) !== undefined;
@@ -717,7 +717,7 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
   }
   if (unknown) {
     await release();
-    throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed: ${jobRecord}, the record of the job an earlier install of it ran its commands in, can't be read or holds what no PDD Kit install writes, so this install can't tell whether what that install started still runs, and it stopped. Once nothing of it runs, remove that file, then run this again.`);
+    throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed: ${printedPath(jobRecord)}, the record of the job an earlier install of it ran its commands in, can't be read or holds what no PDD Kit install writes, so this install can't tell whether what that install started still runs, and it stopped. Once nothing of it runs, remove that file, then run this again.`);
   }
   if (elsewhere !== undefined) {
     await release();
@@ -727,7 +727,7 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
     await release();
     throw new ToolInstallStop(tool.tool, tool.version, windows
       ? `${tool.tool} ${tool.version} isn't installed: a process an earlier install of it started still ran ${jobEndWaitMs / 1000} s after this one ended it, so this one stopped. Run this again once it has ended.`
-      : `${tool.tool} ${tool.version} isn't installed: a process an earlier install of it started still runs and holds ${running}, and this one stopped waiting for it to end. Run this again once it has ended; \`lsof ${running}\` names it.`);
+      : `${tool.tool} ${tool.version} isn't installed: a process an earlier install of it started still runs and holds ${printedPath(running)}, and this one stopped waiting for it to end. Run this again once it has ended; \`lsof ${printedPath(running)}\` names it.`);
   }
   const check = () => {
     if (!atPath(fd, path)) {

@@ -584,10 +584,10 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         // removes anything: through a link, a copy could be the project itself, or --work a folder inside it.
         const named = resolve(optionValue(args, "--root") ?? process.cwd());
         const root = await realpath(named).catch(() => undefined);
-        if (root === undefined || !(await lstat(root)).isDirectory()) throw new UsageError(`--root ${named} isn't a folder.\n${usage}`);
+        if (root === undefined || !(await lstat(root)).isDirectory()) throw new UsageError(`--root ${printedPath(named)} isn't a folder.\n${usage}`);
         const scratch = await physicalPath(resolve(work));
-        if (inside(root, scratch)) throw new UsageError(`--work ${scratch} is inside the project ${printedPath(root)}: put it outside, since mutate copies the project into it.\n${usage}`);
-        if (inside(scratch, root) && madeInWork.test(relative(scratch, root).split(sep)[0] ?? "")) throw new UsageError(`The project ${printedPath(root)} is where mutate makes its copies in --work ${scratch}: choose another --work.\n${usage}`);
+        if (inside(root, scratch)) throw new UsageError(`--work ${printedPath(scratch)} is inside the project ${printedPath(root)}: put it outside, since mutate copies the project into it.\n${usage}`);
+        if (inside(scratch, root) && madeInWork.test(relative(scratch, root).split(sep)[0] ?? "")) throw new UsageError(`The project ${printedPath(root)} is where mutate makes its copies in --work ${printedPath(scratch)}: choose another --work.\n${usage}`);
         const seed = optionValue(args, "--seed") ?? "pdd-kit";
         const max = wholeNumber(maxArgument) ?? specQualityThresholds.mutants[kind] * 3;
         const limit = seconds(optionValue(args, "--timeout"));
@@ -615,7 +615,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         // write a mutant to. Then each file once, however many names it was given by: the first name of each real file.
         const placed = await Promise.all(files.map(async file => ({ file, path: await inProject(file) })));
         const outside = placed.filter(({ path }) => path === undefined).map(({ file }) => relative(named, resolve(named, file)).split(sep).join("/"));
-        if (outside.length) throw new UsageError(`${outside.join(", ")} ${outside.length === 1 ? "is" : "are"} outside the project ${named}: name files inside it, or set --root.`);
+        if (outside.length) throw new UsageError(`${outside.map(printedPath).join(", ")} ${outside.length === 1 ? "is" : "are"} outside the project ${printedPath(named)}: name files inside it, or set --root.`);
         const names = placed.map(({ path }) => path!);
         for (const file of names) {
             if (mutantLanguage(file) === undefined) throw new UsageError(`pdd-kit has no mutation operators for ${printedPath(file)}'s language.`);
@@ -648,7 +648,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             const path = within ? placedInput : "";
             const input = within ? join(root, path) : resolve(named, name);
             const text = await readFile(input).catch(() => undefined);
-            if (text === undefined) throw new Error(`--input ${input} can't be read.`);
+            if (text === undefined) throw new Error(`--input ${printedPath(input)} can't be read.`);
             const real = await realPathOf(input);
             const at = recorded.get(real);
             if (at === undefined) {

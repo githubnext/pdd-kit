@@ -212,7 +212,7 @@ async function exportVerdict(file: string, name: string, scope: Scope): Promise<
   if ("reexport" in found) {
     const target = await resolveImport(found.reexport.specifier, file, scope.root, scope.aliases);
     if (target === undefined) return { why: `which ${printedPath(path)} re-exports from \`${found.reexport.specifier}\`, which doesn't lead to a TypeScript file of the repository` };
-    return await exportVerdict(target, found.reexport.name, scope) ?? { why: `which ${printedPath(path)} re-exports from ${shown(scope, target)}, which doesn't export it in a form the check can follow` };
+    return await exportVerdict(target, found.reexport.name, scope) ?? { why: `which ${printedPath(path)} re-exports from ${printedPath(shown(scope, target))}, which doesn't export it in a form the check can follow` };
   }
   if ("fn" in found) return functionVerdict(analysis, found.fn, file, scope, name);
   const binding = found.binding;

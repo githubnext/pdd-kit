@@ -512,7 +512,7 @@ export async function judgeSpecQuality(input: JudgeInput): Promise<SpecQualityJu
         const named = (path: string) => pathFrom(input.cwd, resolve(input.cwd, path));
         const misnamed = files.filter(file => named(file.path) !== file.path);
         if (misnamed.length) {
-            refuse(`${unit}: the ${what} names ${misnamed.map(file => `${file.path} for ${named(file.path)}`).join(", ")}: a report names each file as pdd-kit's tools write it, so no file counts twice; run it again.`);
+            refuse(`${unit}: the ${what} names ${misnamed.map(file => `${printedPath(file.path)} for ${printedPath(named(file.path))}`).join(", ")}: a report names each file as pdd-kit's tools write it, so no file counts twice; run it again.`);
             return false;
         }
         const own = new Map<string, { sha256: string; report: string }>();
@@ -631,8 +631,8 @@ export async function judgeSpecQuality(input: JudgeInput): Promise<SpecQualityJu
                 const specFiles = new Set(input.specFiles.map(file => inProject(input.cwd, file)));
                 const notSpec = paths.filter(file => !specFiles.has(inProject(input.cwd, file)));
                 const spec = paths.filter(file => specFiles.has(inProject(input.cwd, file)));
-                if (input.specFiles.length && kind === "spec" && notSpec.length) refuse(`${unit.name}: the spec mutation run mutated ${notSpec.join(", ")}, which isn't a spec file of the plan.`);
-                if (kind === "model" && spec.length) refuse(`${unit.name}: the model mutation run mutated the spec file ${spec.join(", ")}; a model run mutates the model.`);
+                if (input.specFiles.length && kind === "spec" && notSpec.length) refuse(`${unit.name}: the spec mutation run mutated ${notSpec.map(printedPath).join(", ")}, which isn't a spec file of the plan.`);
+                if (kind === "model" && spec.length) refuse(`${unit.name}: the model mutation run mutated the spec file ${spec.map(printedPath).join(", ")}; a model run mutates the model.`);
                 const notSurvived = report.mutants.filter(mutant => mutant.outcome === "killed" || mutant.outcome === "timeout").length;
                 const timedOut = report.mutants.filter(mutant => mutant.outcome === "timeout").length;
                 const unviable = report.mutants.filter(mutant => mutant.outcome === "unviable").length;

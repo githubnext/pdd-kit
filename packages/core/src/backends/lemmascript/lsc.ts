@@ -116,7 +116,7 @@ const npmInstallArgs = ["install", "--prefix", ".", "--no-save", "--no-audit", "
 export function lscInstallCommand(platform: NodeJS.Platform = process.platform, execPath = process.execPath): { argv: string[] } {
   if (platform !== "win32") return { argv: ["npm", ...npmInstallArgs] };
   const npm = join(dirname(execPath), "node_modules", "npm", "bin", "npm-cli.js");
-  if (!existsSync(npm)) throw new ToolInstallStop(lscTool.tool, lscTool.version, `${lscTool.tool} ${lscTool.version} isn't installed, and pdd-kit can't install it: on Windows it runs npm's own ${npm}, beside the Node.js that runs it, and that file isn't there. ${installRemedy(lscTool, platform)}`);
+  if (!existsSync(npm)) throw new ToolInstallStop(lscTool.tool, lscTool.version, `${lscTool.tool} ${lscTool.version} isn't installed, and pdd-kit can't install it: on Windows it runs npm's own ${printedPath(npm)}, beside the Node.js that runs it, and that file isn't there. ${installRemedy(lscTool, platform)}`);
   return { argv: [execPath, npm, ...npmInstallArgs] };
 }
 
