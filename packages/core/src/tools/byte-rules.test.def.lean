@@ -10,97 +10,97 @@ method spotWindowInsideFile  returns (res : ByteWindow)
   ensures ensures_1: (res.«from» = 2 : Prop)
   ensures ensures_2: (res.«to» = 7 : Prop)
   do
-    return Pure.spotWindowInsideFile 
+    return Pure.spotWindowInsideFile
 
 method spotWindowStopsAtFileEnd  returns (res : ByteWindow)
   ensures ensures_1: (res.«from» = 3 : Prop)
   ensures ensures_2: (res.«to» = 10 : Prop)
   do
-    return Pure.spotWindowStopsAtFileEnd 
+    return Pure.spotWindowStopsAtFileEnd
 
 method spotReversedWindowIsEmpty  returns (res : ByteWindow)
   ensures ensures_1: (res.«from» = 7 : Prop)
   ensures ensures_2: (res.«to» = 7 : Prop)
   do
-    return Pure.spotReversedWindowIsEmpty 
+    return Pure.spotReversedWindowIsEmpty
 
 method spotWindowPastFileIsEmpty  returns (res : ByteWindow)
   ensures ensures_1: (res.«from» = 10 : Prop)
   ensures ensures_2: (res.«to» = 10 : Prop)
   do
-    return Pure.spotWindowPastFileIsEmpty 
+    return Pure.spotWindowPastFileIsEmpty
 
 method spotWholeFile  returns (res : ByteWindow)
   ensures ensures_1: (res.«from» = 0 : Prop)
   ensures ensures_2: (res.«to» = 10 : Prop)
   do
-    return Pure.spotWholeFile 
+    return Pure.spotWholeFile
 
 method spotEmptyWindowAtFileStart  returns (res : ByteWindow)
   ensures ensures_1: (res.«from» = 0 : Prop)
   ensures ensures_2: (res.«to» = 0 : Prop)
   do
-    return Pure.spotEmptyWindowAtFileStart 
+    return Pure.spotEmptyWindowAtFileStart
 
 method spotWindowStartingAtFileEnd  returns (res : ByteWindow)
   ensures ensures_1: (res.«from» = 10 : Prop)
   ensures ensures_2: (res.«to» = 10 : Prop)
   do
-    return Pure.spotWindowStartingAtFileEnd 
+    return Pure.spotWindowStartingAtFileEnd
 
 method spotWindowEndingWhereItStarts  returns (res : ByteWindow)
   ensures ensures_1: (res.«from» = 4 : Prop)
   ensures ensures_2: (res.«to» = 4 : Prop)
   do
-    return Pure.spotWindowEndingWhereItStarts 
+    return Pure.spotWindowEndingWhereItStarts
 
 method spotZeroEndBeforeStart  returns (res : ByteWindow)
   ensures ensures_1: (res.«from» = 5 : Prop)
   ensures ensures_2: (res.«to» = 5 : Prop)
   do
-    return Pure.spotZeroEndBeforeStart 
+    return Pure.spotZeroEndBeforeStart
 
 method spotNegativeStartCountsFromEnd  returns (res : ByteWindow)
   ensures ensures_1: (res.«from» = 7 : Prop)
   ensures ensures_2: (res.«to» = 10 : Prop)
   do
-    return Pure.spotNegativeStartCountsFromEnd 
+    return Pure.spotNegativeStartCountsFromEnd
 
 method spotStartOneFileBackIsFileStart  returns (res : ByteWindow)
   ensures ensures_1: (res.«from» = 0 : Prop)
   ensures ensures_2: (res.«to» = 5 : Prop)
   do
-    return Pure.spotStartOneFileBackIsFileStart 
+    return Pure.spotStartOneFileBackIsFileStart
 
 method spotStartBeforeFileIsFileStart  returns (res : ByteWindow)
   ensures ensures_1: (res.«from» = 0 : Prop)
   ensures ensures_2: (res.«to» = 5 : Prop)
   do
-    return Pure.spotStartBeforeFileIsFileStart 
+    return Pure.spotStartBeforeFileIsFileStart
 
 method spotNegativeEndCountsFromEnd  returns (res : ByteWindow)
   ensures ensures_1: (res.«from» = 2 : Prop)
   ensures ensures_2: (res.«to» = 7 : Prop)
   do
-    return Pure.spotNegativeEndCountsFromEnd 
+    return Pure.spotNegativeEndCountsFromEnd
 
 method spotNegativeEndAtStartIsEmpty  returns (res : ByteWindow)
   ensures ensures_1: (res.«from» = 7 : Prop)
   ensures ensures_2: (res.«to» = 7 : Prop)
   do
-    return Pure.spotNegativeEndAtStartIsEmpty 
+    return Pure.spotNegativeEndAtStartIsEmpty
 
 method spotNegativeEndBeforeStartIsEmpty  returns (res : ByteWindow)
   ensures ensures_1: (res.«from» = 8 : Prop)
   ensures ensures_2: (res.«to» = 8 : Prop)
   do
-    return Pure.spotNegativeEndBeforeStartIsEmpty 
+    return Pure.spotNegativeEndBeforeStartIsEmpty
 
 method spotEmptyFile  returns (res : ByteWindow)
   ensures ensures_1: (res.«from» = 0 : Prop)
   ensures ensures_2: (res.«to» = 0 : Prop)
   do
-    return Pure.spotEmptyFile 
+    return Pure.spotEmptyFile
 
 method spotBlankingKeepsLineFeed  returns (res : Array Int)
   ensures ensures_1: (res.size = 3 : Prop)
@@ -108,7 +108,7 @@ method spotBlankingKeepsLineFeed  returns (res : Array Int)
   ensures ensures_3: (res[1]! = 10 : Prop)
   ensures ensures_4: (res[2]! = 32 : Prop)
   do
-    return Pure.spotBlankingKeepsLineFeed 
+    return Pure.spotBlankingKeepsLineFeed
 
 method spotBlankingKeepsCarriageReturn  returns (res : Array Int)
   ensures ensures_1: (res.size = 3 : Prop)
@@ -116,7 +116,7 @@ method spotBlankingKeepsCarriageReturn  returns (res : Array Int)
   ensures ensures_3: (res[1]! = 10 : Prop)
   ensures ensures_4: (res[2]! = 32 : Prop)
   do
-    return Pure.spotBlankingKeepsCarriageReturn 
+    return Pure.spotBlankingKeepsCarriageReturn
 
 method spotBlankingTabAndHighByte  returns (res : Array Int)
   ensures ensures_1: (res.size = 3 : Prop)
@@ -124,84 +124,84 @@ method spotBlankingTabAndHighByte  returns (res : Array Int)
   ensures ensures_3: (res[1]! = 32 : Prop)
   ensures ensures_4: (res[2]! = 32 : Prop)
   do
-    return Pure.spotBlankingTabAndHighByte 
+    return Pure.spotBlankingTabAndHighByte
 
 method spotBlankingNothing  returns (res : Array Int)
   ensures ensures_1: (res.size = 0 : Prop)
   do
-    return Pure.spotBlankingNothing 
+    return Pure.spotBlankingNothing
 
 method spotSpanInsideFile  returns (res : ByteWindow)
   ensures ensures_1: (res.«from» = 2 : Prop)
   ensures ensures_2: (res.«to» = 7 : Prop)
   do
-    return Pure.spotSpanInsideFile 
+    return Pure.spotSpanInsideFile
 
 method spotSpanWholeFile  returns (res : ByteWindow)
   ensures ensures_1: (res.«from» = 0 : Prop)
   ensures ensures_2: (res.«to» = 10 : Prop)
   do
-    return Pure.spotSpanWholeFile 
+    return Pure.spotSpanWholeFile
 
 method spotSpanStopsAtFileEnd  returns (res : ByteWindow)
   ensures ensures_1: (res.«from» = 3 : Prop)
   ensures ensures_2: (res.«to» = 10 : Prop)
   do
-    return Pure.spotSpanStopsAtFileEnd 
+    return Pure.spotSpanStopsAtFileEnd
 
 method spotSpanNegativeStartIsFileStart  returns (res : ByteWindow)
   ensures ensures_1: (res.«from» = 0 : Prop)
   ensures ensures_2: (res.«to» = 4 : Prop)
   do
-    return Pure.spotSpanNegativeStartIsFileStart 
+    return Pure.spotSpanNegativeStartIsFileStart
 
 method spotSpanPastFileIsEmpty  returns (res : ByteWindow)
   ensures ensures_1: (res.«from» = 10 : Prop)
   ensures ensures_2: (res.«to» = 10 : Prop)
   do
-    return Pure.spotSpanPastFileIsEmpty 
+    return Pure.spotSpanPastFileIsEmpty
 
 method spotSpanReversedIsEmpty  returns (res : ByteWindow)
   ensures ensures_1: (res.«from» = 7 : Prop)
   ensures ensures_2: (res.«to» = 7 : Prop)
   do
-    return Pure.spotSpanReversedIsEmpty 
+    return Pure.spotSpanReversedIsEmpty
 
 method spotSpanNegativeEndIsEmpty  returns (res : ByteWindow)
   ensures ensures_1: (res.«from» = 2 : Prop)
   ensures ensures_2: (res.«to» = 2 : Prop)
   do
-    return Pure.spotSpanNegativeEndIsEmpty 
+    return Pure.spotSpanNegativeEndIsEmpty
 
 method spotSpanEndingWhereItStartsIsEmpty  returns (res : ByteWindow)
   ensures ensures_1: (res.«from» = 4 : Prop)
   ensures ensures_2: (res.«to» = 4 : Prop)
   do
-    return Pure.spotSpanEndingWhereItStartsIsEmpty 
+    return Pure.spotSpanEndingWhereItStartsIsEmpty
 
 method spotSpanEmptyAtFileStart  returns (res : ByteWindow)
   ensures ensures_1: (res.«from» = 0 : Prop)
   ensures ensures_2: (res.«to» = 0 : Prop)
   do
-    return Pure.spotSpanEmptyAtFileStart 
+    return Pure.spotSpanEmptyAtFileStart
 
 method spotSpanEmptyFile  returns (res : ByteWindow)
   ensures ensures_1: (res.«from» = 0 : Prop)
   ensures ensures_2: (res.«to» = 0 : Prop)
   do
-    return Pure.spotSpanEmptyFile 
+    return Pure.spotSpanEmptyFile
 
 method spotEarlierOffsetFirst  returns (res : Int)
   ensures ensures_1: (res = -1 : Prop)
   do
-    return Pure.spotEarlierOffsetFirst 
+    return Pure.spotEarlierOffsetFirst
 
 method spotEqualOffsetsTie  returns (res : Int)
   ensures ensures_1: (res = 0 : Prop)
   do
-    return Pure.spotEqualOffsetsTie 
+    return Pure.spotEqualOffsetsTie
 
 method spotLaterOffsetLast  returns (res : Int)
   ensures ensures_1: (res = 1 : Prop)
   do
-    return Pure.spotLaterOffsetLast 
+    return Pure.spotLaterOffsetLast
