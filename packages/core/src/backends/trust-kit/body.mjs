@@ -1572,9 +1572,14 @@ async function lakePackage(file, root) {
     return await hasLakefile(legacy) ? legacy : undefined;
 }
 const leanParts = ["types", "def", "spec", "proof"];
-/** As many Lean runs as the machine has cores for, and 4 GiB of memory each, at least one. */
+/**
+ * As many Lean runs as the machine has cores for, and 4 GiB of memory each, at least one. The memory is the least of
+ * the machine's and any limit the system sets this process, such as a container's.
+ */
 function defaultJobs() {
-    return Math.max(1, Math.min(availableParallelism(), Math.floor(totalmem() / 2 ** 32)));
+    const limit = process.constrainedMemory();
+    const memory = limit > 0 ? Math.min(totalmem(), limit) : totalmem();
+    return Math.max(1, Math.min(availableParallelism(), Math.floor(memory / 2 ** 32)));
 }
 /**
  * `work` on each of `items`, at most `jobs` at once (a whole number from 1; anything else is 1), with its results in the

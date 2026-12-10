@@ -363,13 +363,18 @@ export type LemmascriptTrustOptions = {
   run?: Run;
   /** The TypeScript compiler API; by default the one the lsc on PATH carries (see `lscTypeScript`). */
   typescript?: Ts;
-  /** How many files' Lean runs go at once; by default as many as the machine has cores and 4 GiB of memory for. */
+  /** How many files' Lean runs go at once; by default as many as the machine has cores and 4 GiB of memory for, within any memory limit the system sets this process. */
   jobs?: number;
 };
 
-/** As many Lean runs as the machine has cores for, and 4 GiB of memory each, at least one. */
+/**
+ * As many Lean runs as the machine has cores for, and 4 GiB of memory each, at least one. The memory is the least of
+ * the machine's and any limit the system sets this process, such as a container's.
+ */
 function defaultJobs(): number {
-  return Math.max(1, Math.min(availableParallelism(), Math.floor(totalmem() / 2 ** 32)));
+  const limit = process.constrainedMemory();
+  const memory = limit > 0 ? Math.min(totalmem(), limit) : totalmem();
+  return Math.max(1, Math.min(availableParallelism(), Math.floor(memory / 2 ** 32)));
 }
 
 /**
