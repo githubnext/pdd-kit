@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
+import { pathToFileURL } from "node:url";
 
 import { needsNativeAddon } from "../../../tests/support/native-addon.ts";
 import { bindingLoads, ensureNativeModule, loadNativeBinding, missingModuleMessage, platformName } from "../binding.mjs";
@@ -70,9 +71,25 @@ describe("missingModuleMessage", () => {
       [
         "PDD Kit can't load its native module for linux-x64-gnu.",
         "Load errors: GLIBC_2.38 not found",
-        "Run PDD Kit's installer again. If the module still doesn't load, report it at https://github.com/githubnext/pdd-kit/issues with this message and the output of pdd-kit setup --dry-run.",
+        "Run PDD Kit's installer again. If the module still doesn't load, report it at https://github.com/githubnext/pdd-kit/issues with this message and the output of pdd-kit setup --dry-run, after you remove any private path or secret they show.",
       ].join("\n"),
     );
+  });
+
+  test("shows the load errors as one bounded line, with the home folder as ~ and a URL's secrets hidden", () => {
+    const home = homedir();
+    const failure = new Error(
+      `Cannot find module '${join(home, "work", "pdd-kit", "x.node")}' (${pathToFileURL(join(home, "a.node")).href})\n\u001b[31mfrom https://someone:ghp_secret@npm.example.com/x.tgz\u001b[0m` +
+        ` or https://cdn.example.com/x.node?X-Amz-Signature=sig_secret&token=tok_secret#frag_secret\u0085then\u2028more\u202e ${"padding ".repeat(200)}`,
+    );
+    const directory = nativesFolder({ loads: false });
+    writeFileSync(join(directory, "pdd-kit-natives.linux-x64-gnu.node"), "");
+    const line = missingModuleMessage({ platform: "linux-x64-gnu", directory, failure }).split("\n").find(each => each.startsWith("Load errors: "));
+    assert.ok(line !== undefined);
+    assert.ok(line.includes(`Cannot find module '${join("~", "work", "pdd-kit", "x.node")}' (file://~/a.node) from https://***@npm.example.com/x.tgz or https://cdn.example.com/x.node?*** then more padding`), line);
+    assert.ok(!line.includes(home) && !/ghp_secret|someone|sig_secret|tok_secret|frag_secret/.test(line), line);
+    assert.doesNotMatch(line, /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u, "no control, format or line-separator character is left");
+    assert.ok(line.length <= "Load errors: ".length + 500 && line.endsWith("…"), `${line.length}`);
   });
 
   test("points a host no release covers at a checkout build, as CONTRIBUTING.md describes", () => {
@@ -145,7 +162,7 @@ describe("ensureNativeModule", () => {
     assert.equal(exitCode, 1);
     assert.equal(
       written,
-      `PDD Kit can't load its native module for ${platformName()}.\nLoad errors: segfault in dlopen\nRun PDD Kit's installer again. If the module still doesn't load, report it at https://github.com/githubnext/pdd-kit/issues with this message and the output of pdd-kit setup --dry-run.\n`,
+      `PDD Kit can't load its native module for ${platformName()}.\nLoad errors: segfault in dlopen\nRun PDD Kit's installer again. If the module still doesn't load, report it at https://github.com/githubnext/pdd-kit/issues with this message and the output of pdd-kit setup --dry-run, after you remove any private path or secret they show.\n`,
     );
   });
 

@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -146,7 +147,7 @@ export function missingModuleMessage({ platform = platformName(), directory = na
 		: builds.length > 0
 		? [
 			`PDD Kit can't load its native module for ${platform}.`,
-			`Run PDD Kit's installer again. If the module still doesn't load, report it at ${ISSUES_URL} with this message and the output of pdd-kit setup --dry-run.`,
+			`Run PDD Kit's installer again. If the module still doesn't load, report it at ${ISSUES_URL} with this message and the output of pdd-kit setup --dry-run, after you remove any private path or secret they show.`,
 		]
 		: PLATFORMS.includes(platform)
 		? [
@@ -157,7 +158,30 @@ export function missingModuleMessage({ platform = platformName(), directory = na
 			`PDD Kit has no prebuilt native module for ${platform}, only for ${PLATFORMS.join(", ")}.`,
 			`To use ast_grep here, build PDD Kit from a checkout with ${BUILD_COMMAND}, as ${CONTRIBUTING_URL} says; the build needs Rust and a C compiler.`,
 		];
-	return [what, ...(loadErrors ? [`Load errors: ${loadErrors}`] : []), ...fix].join("\n");
+	return [what, ...(loadErrors ? [`Load errors: ${shownLoadErrors(loadErrors)}`] : []), ...fix].join("\n");
+}
+
+/** The most of the load errors a message shows. */
+const LOAD_ERRORS_LIMIT = 500;
+
+/**
+ * The load errors as a message shows them, which a person may paste into an issue: one line, with no Unicode control,
+ * format or line-separator character (so no line break, terminal escape or reordering mark), the home folder written
+ * `~`, as a path and as a file URL, the user and password and the query and fragment of any URL hidden, and at most
+ * LOAD_ERRORS_LIMIT characters.
+ */
+function shownLoadErrors(text) {
+	let shown = text.replace(/(?:\u001b\[|\u009b)[0-9;?]*[ -\/]*[@-~]/g, "").replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ");
+	// A home that is a root folder, such as "/", names no one, and writing it ~ would change every path.
+	const home = homedir().replace(/[\\/]+$/, "");
+	if (home.length > 2) shown = shown.replaceAll(pathToFileURL(home).href, "file://~").replaceAll(home, "~");
+	// A signed URL carries its secret in the query or the fragment, so those go whole, as the user and password do.
+	shown = shown
+		.replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, "$1***@")
+		.replace(/\b([a-z][a-z0-9+.-]*:\/\/[^\s?#]*)[?#]\S*/gi, "$1?***")
+		.replace(/\s+/g, " ")
+		.trim();
+	return shown.length > LOAD_ERRORS_LIMIT ? `${shown.slice(0, LOAD_ERRORS_LIMIT - 1)}…` : shown;
 }
 
 /** What `failure` and its causes say, in one line, without napi-rs's reinstall advice or Node's require stacks. */
