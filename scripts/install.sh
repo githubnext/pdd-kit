@@ -181,7 +181,12 @@ own_app() {
 }
 
 # This machine's name in release file names, or nothing when no release is built for it: FreeBSD, for one. Linux with
-# musl, such as Alpine, has a release of its own, named with -musl.
+# musl, such as Alpine, has a release of its own, named with -musl. The release's native module loads into node, so the
+# architecture is node's own, which differs from the machine's under Rosetta 2 or an emulator.
+node_arch() {
+  node -p process.arch 2>/dev/null </dev/null
+}
+
 platform_name() {
   local os arch libc=""
   case "$(uname -s)" in
@@ -193,9 +198,9 @@ platform_name() {
     Darwin) os=darwin ;;
     *) return 0 ;;
   esac
-  case "$(uname -m)" in
-    x86_64 | amd64) arch=x64 ;;
-    aarch64 | arm64) arch=arm64 ;;
+  case "$(node_arch)" in
+    x64) arch=x64 ;;
+    arm64) arch=arm64 ;;
     *) return 0 ;;
   esac
   printf '%s-%s%s\n' "$os" "$arch" "$libc"
@@ -511,7 +516,7 @@ main() {
     app="$MANAGED_APP"
     platform="$(platform_name)"
     [ -n "$platform" ] ||
-      die "No release of PDD Kit is built for this machine ($(uname -s) $(uname -m)), so nothing was installed. Releases are built for $PLATFORMS. To build PDD Kit from source here, see $CONTRIBUTING_URL."
+      die "No release of PDD Kit is built for this machine ($(uname -s), with Node.js for $(node_arch)), so nothing was installed. Releases are built for $PLATFORMS. To build PDD Kit from source here, see $CONTRIBUTING_URL."
     release_tag
     install_release "$tag" "$platform"
   fi

@@ -181,10 +181,18 @@ function New-Staging {
 
 # This machine's name in release file names, or nothing when no release is built for it.
 function Get-PlatformName {
-  $arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
-  if ($arch -eq 'AMD64') { return 'win32-x64' }
-  if ($arch -eq 'ARM64') { return 'win32-arm64' }
+  $arch = Get-NodeArch
+  if ($arch -eq 'x64') { return 'win32-x64' }
+  if ($arch -eq 'arm64') { return 'win32-arm64' }
   return $null
+}
+
+# The architecture node.exe runs as, such as x64 or arm64. The release's native module loads into node.exe, so a
+# release is picked for node.exe's architecture, not for the PowerShell running the installer: on Windows on Arm, an x64
+# PowerShell runs emulated and says AMD64 while node.exe runs as arm64.
+function Get-NodeArch {
+  $ErrorActionPreference = 'Continue'
+  return (($null | & $Programs.Node -p 'process.arch' 2>$null) | Out-String).Trim()
 }
 
 # Asks GitHub for the latest stable release, which it calls the latest: Found and the tag it names, which may be empty or
@@ -589,7 +597,7 @@ function Install-PddKit {
     $app = $ManagedApp
     $platform = Get-PlatformName
     if (-not $platform) {
-      Fail "No release of PDD Kit is built for this machine (Windows $env:PROCESSOR_ARCHITECTURE), so nothing was installed. Releases are built for $Platforms. To build PDD Kit from source here, see $ContributingUrl."
+      Fail "No release of PDD Kit is built for this machine (Windows, with Node.js for $(Get-NodeArch)), so nothing was installed. Releases are built for $Platforms. To build PDD Kit from source here, see $ContributingUrl."
     }
     Install-Release (Get-ReleaseTag) $platform
   }

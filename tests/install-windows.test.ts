@@ -106,6 +106,11 @@ function releaseList(...releases: [string, boolean][]) {
 let worlds = 0;
 function world(checkoutName = "pdd-kit") {
   const root = join(scratch, `world-${worlds++}`);
+  // Node.js runs as $FAKE_NODE_ARCH when that is set, as on a machine of that processor: every node the installer starts
+  // loads this first.
+  const nodeArch = join(root, "node-arch.cjs");
+  mkdirSync(root, { recursive: true });
+  writeFileSync(nodeArch, 'if (process.env.FAKE_NODE_ARCH) Object.defineProperty(process, "arch", { value: process.env.FAKE_NODE_ARCH });\n');
   // A home whose path has a space and letters outside ASCII, as many Windows profiles do.
   const home = join(root, "home Ñ é");
   const bin = join(root, "fakebin");
@@ -137,6 +142,7 @@ function world(checkoutName = "pdd-kit") {
     USERPROFILE: home,
     LOCALAPPDATA: localAppData,
     PATH: [bin, dirname(process.execPath), system, join(system, "WindowsPowerShell", "v1.0")].join(";"),
+    NODE_OPTIONS: `--require=${nodeArch}`,
     // PSModulePath as the programs a pwsh session starts have it, PowerShell 7's module folders first: CI runs these
     // tests from pwsh, and Windows PowerShell must install all the same.
     ...(process.env.PSModulePath ? { PSModulePath: process.env.PSModulePath } : {}),
@@ -205,9 +211,10 @@ test("installs the latest release, puts the command first on the user's PATH, an
   assert.deepEqual(downloads.map(call => call.split(" -D ")[0]), ["gh release download v0.3.0 -R githubnext/pdd-kit -p SHA256SUMS", "gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-win32-x64.zip"]);
 });
 
-test("installs the win32-arm64 release on an ARM64 machine", { skip }, () => {
+test("installs the win32-arm64 release when Node.js runs as arm64, also from an x64 PowerShell that says AMD64", { skip }, () => {
+  // On Windows on Arm an x64 PowerShell runs emulated and says AMD64; node.exe runs as arm64 and loads the module.
   const w = world();
-  const { status, out } = w.ps1([], { PROCESSOR_ARCHITECTURE: "ARM64" });
+  const { status, out } = w.ps1([], { PROCESSOR_ARCHITECTURE: "AMD64", FAKE_NODE_ARCH: "arm64" });
   assert.equal(status, 0, out);
   assert.match(out, /Installing PDD Kit v0\.3\.0 \(win32-arm64\)/);
   assert.ok(w.calls().some(call => call.startsWith("gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-win32-arm64.zip ")), w.calls().join("\n"));
@@ -469,10 +476,10 @@ test("a 200 answer with no release tag, or an odd one, stops the install, never 
 
 test("refuses a machine no release is built for before it downloads anything, and names the platforms that have one", { skip }, () => {
   const w = world();
-  const { status, out } = w.ps1(["-Minimal"], { PROCESSOR_ARCHITECTURE: "x86" });
+  const { status, out } = w.ps1(["-Minimal"], { FAKE_NODE_ARCH: "ia32" });
   assert.equal(status, 1, out);
   assert.ok(
-    out.replace(/\r?\n/g, " ").includes("No release of PDD Kit is built for this machine (Windows x86), so nothing was installed. Releases are built for darwin-x64, darwin-arm64, linux-x64, linux-arm64, linux-x64-musl, linux-arm64-musl, win32-x64 and win32-arm64. To build PDD Kit from source here, see https://github.com/githubnext/pdd-kit/blob/main/CONTRIBUTING.md."),
+    out.replace(/\r?\n/g, " ").includes("No release of PDD Kit is built for this machine (Windows, with Node.js for ia32), so nothing was installed. Releases are built for darwin-x64, darwin-arm64, linux-x64, linux-arm64, linux-x64-musl, linux-arm64-musl, win32-x64 and win32-arm64. To build PDD Kit from source here, see https://github.com/githubnext/pdd-kit/blob/main/CONTRIBUTING.md."),
     out,
   );
   assert.ok(!w.calls().some(call => call.startsWith("gh ")), w.calls().join("\n"));
@@ -483,7 +490,7 @@ test("says a release that has no build for this machine has none, and installs n
   const w = world();
   const sums = join(w.releases, "v0.3.0", "SHA256SUMS");
   writeFileSync(sums, readFileSync(sums, "utf8").split("\n").filter(line => !line.includes("win32-arm64")).join("\n"));
-  const { status, out } = w.ps1(["-Minimal"], { PROCESSOR_ARCHITECTURE: "ARM64" });
+  const { status, out } = w.ps1(["-Minimal"], { FAKE_NODE_ARCH: "arm64" });
   assert.equal(status, 1, out);
   assert.match(out, /Release v0\.3\.0 has no build for this machine \(win32-arm64\), so nothing was installed\./);
   assert.ok(!w.calls().some(call => call.includes("-p pdd-kit-0.3.0-win32-arm64.zip")), w.calls().join("\n"));
