@@ -6,18 +6,24 @@ strings, that the blanking writes one character for each it reads, and how the l
 
 namespace MarkerRules
 
-theorem toList_slice (s : String) (a b : Int) :
+theorem toList_slice (s : String) (a b : Int) (ha : 0 ≤ a) (hb : 0 ≤ b) :
     (JSString.slice s a b).toList = (s.toList.drop a.toNat).take (b.toNat - a.toNat) := by
-  simp [JSString.slice]
+  simp only [JSString.slice, String.toList_ofList, show ¬a < 0 by omega, show ¬b < 0 by omega, ↓reduceIte]
+  have hl : s.toList.length = s.length := String.length_toList
+  by_cases h : a ≤ s.length
+  · rw [show (min (s.length : Int) a).toNat = a.toNat by omega, List.take_eq_take_iff, List.length_drop]
+    omega
+  · rw [List.drop_of_length_le (l := s.toList) (by omega), List.drop_of_length_le (l := s.toList) (by omega)]
+    simp
 
-theorem slice_eq_iff (s : String) (a b : Int) (t : String) :
+theorem slice_eq_iff (s : String) (a b : Int) (t : String) (ha : 0 ≤ a) (hb : 0 ≤ b) :
     JSString.slice s a b = t ↔ (s.toList.drop a.toNat).take (b.toNat - a.toNat) = t.toList := by
-  rw [← String.toList_inj, toList_slice]
+  rw [← String.toList_inj, toList_slice s a b ha hb]
 
 /-- The character at index `k` of `s`, as a one-character string. -/
 theorem slice_one (s : String) (k : Nat) (hk : k < s.length) :
     JSString.slice s (k : Int) ((k : Int) + 1) = String.singleton (s.toList[k]'(by rw [String.length_toList]; exact hk)) := by
-  rw [slice_eq_iff]
+  rw [slice_eq_iff _ _ _ _ (by omega) (by omega)]
   have hk' : k < s.toList.length := by rw [String.length_toList]; exact hk
   have e : ((k : Int) + 1).toNat - (k : Int).toNat = 1 := by omega
   rw [e, Int.toNat_natCast, List.drop_eq_getElem_cons hk', List.take_succ_cons, List.take_zero]
@@ -30,7 +36,8 @@ theorem slice_one_length (s : String) (k : Nat) (hk : k < s.length) :
 
 theorem slice_append_left (a b : String) (k : Nat) (hk : k < a.length) :
     JSString.slice (a ++ b) (k : Int) ((k : Int) + 1) = JSString.slice a (k : Int) ((k : Int) + 1) := by
-  rw [← String.toList_inj, toList_slice, toList_slice, String.toList_append]
+  rw [← String.toList_inj, toList_slice _ _ _ (by omega) (by omega), toList_slice _ _ _ (by omega) (by omega),
+    String.toList_append]
   have hk' : k < a.toList.length := by rw [String.length_toList]; exact hk
   rw [Int.toNat_natCast, List.drop_append_of_le_length (by omega)]
   have e : ((k : Int) + 1).toNat - k = 1 := by omega
@@ -39,7 +46,7 @@ theorem slice_append_left (a b : String) (k : Nat) (hk : k < a.length) :
 
 theorem slice_append_right (a b : String) (hb : b.length = 1) :
     JSString.slice (a ++ b) (a.length : Int) ((a.length : Int) + 1) = b := by
-  rw [slice_eq_iff, String.toList_append, Int.toNat_natCast]
+  rw [slice_eq_iff _ _ _ _ (by omega) (by omega), String.toList_append, Int.toNat_natCast]
   have e : ((a.length : Int) + 1).toNat - a.length = 1 := by omega
   rw [e, List.drop_left' (by rw [String.length_toList])]
   have : b.toList.length = 1 := by rw [String.length_toList]; exact hb

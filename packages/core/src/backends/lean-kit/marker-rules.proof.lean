@@ -46,9 +46,10 @@ prove_correct wordStartsAt by
 
 prove_correct wordEnd by
   velvet_vcgen [wordEnd] with (expose_names; try finish)
-  · rw [← invariant_2, MarkerRules.nameEnd_stop line «end» (fun h => h_done_with (invariant_3.mpr h))]
-  · obtain ⟨h1, h2⟩ := invariant_3.mp h_loop
-    rw [← invariant_2, MarkerRules.nameEnd_step line «end» h1 h2]
+  all_goals first
+    | rw [← invariant_2, MarkerRules.nameEnd_stop line «end» (fun h => h_done_with (invariant_3.mpr h))]
+    | obtain ⟨h1, h2⟩ := invariant_3.mp h_loop
+      rw [← invariant_2, MarkerRules.nameEnd_step line «end» h1 h2]
 
 prove_correct watchedWords by
   velvet_vcgen [watchedWords] with (expose_names; try finish)
@@ -100,7 +101,10 @@ prove_correct instanceFollows by
   all_goals
     subst_vars
     unfold Pure.instanceAfterAt Pure.keywordAt
-    by_cases h1 : JSString.slice line (↑p) (↑p + ↑keyword.length) = keyword <;> by_cases h2 : p = 0 <;> simp_all [Bool.and_assoc]
+    generalize Pure.spaceEnd line (p + keyword.length) spaces = e at *
+    by_cases h1 : JSString.slice line (↑p) (↑p + ↑keyword.length) = keyword <;> by_cases h2 : p = 0 <;>
+      by_cases h3 : (↑p + ↑keyword.length : Int) < e <;> by_cases h4 : JSString.slice line e (e + 8) = "instance" <;>
+      (try simp_all) <;> exact absurd h3 (Int.not_lt.mpr if_cond_3)
 
 prove_correct usesLocalInstance by
   velvet_vcgen [usesLocalInstance] with finish
@@ -117,7 +121,10 @@ prove_correct setOptionFollows by
     subst_vars
     have h10 : "set_option".length = 10 := rfl
     unfold Pure.setOptionAt Pure.keywordAt
-    by_cases h1 : JSString.slice line (↑p) (↑p + 10) = "set_option" <;> by_cases h2 : p = 0 <;> simp_all
+    simp only [h10] at *
+    generalize Pure.spaceEnd line (p + 10) spaces = e at *
+    by_cases h1 : JSString.slice line (↑p) (↑p + 10) = "set_option" <;> by_cases h2 : p = 0 <;>
+      by_cases h3 : (↑p + 10 : Int) < e <;> (try simp_all) <;> exact absurd h3 (Int.not_lt.mpr if_cond_3)
 
 prove_correct usesSetOption by
   velvet_vcgen [usesSetOption] with finish
@@ -349,7 +356,7 @@ prove_correct spotLocalInstanceAtLineEnd by
   velvet_vcgen [spotLocalInstanceAtLineEnd] with (expose_names; try finish)
   have h := ensures_1
   refine h.mpr ⟨0, by decide, ?_⟩
-  simp (config := {decide := true}) [Pure.isWordCharacter, Pure.instanceAfterAt, Pure.keywordAt, Pure.spaceEnd, JSString.slice, JSString.indexOf, JSString.indexOf.go]
+  simp (config := {decide := true}) [Pure.isWordCharacter, Pure.instanceAfterAt, Pure.keywordAt, Pure.spaceEnd, JSString.slice, JSString.indexOf]
 
 prove_correct spotSetOptionSkipKernelTC by
   velvet_vcgen [spotSetOptionSkipKernelTC] with (expose_names; try finish)

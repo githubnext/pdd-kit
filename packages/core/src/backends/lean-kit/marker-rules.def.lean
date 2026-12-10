@@ -67,8 +67,11 @@ method wordEnd (line : String) (p : Nat) returns (res : Int)
   ensures ensures_1: (res = Pure.nameEnd line p : Prop)
   do
     let mut «end» : Nat := p
-    let _t1 ← isNameCharacter (JSString.slice line «end» («end» + 1))
-    let mut more : Bool := «end» < line.length && _t1
+    let mut _branch0 : Bool := «end» < line.length
+    if _branch0 then
+      let _t1 ← isNameCharacter (JSString.slice line «end» («end» + 1))
+      _branch0 := _t1
+    let mut more : Bool := _branch0
     while more
       invariant invariant_1: («end» ≥ p : Prop)
       invariant invariant_2: (Pure.nameEnd line «end» = Pure.nameEnd line p : Prop)
@@ -76,8 +79,11 @@ method wordEnd (line : String) (p : Nat) returns (res : Int)
       decreasing line.length - «end»
     do
       «end» := «end» + 1
-      let _t2 ← isNameCharacter (JSString.slice line «end» («end» + 1))
-      more := «end» < line.length && _t2
+      let mut _branch1 : Bool := «end» < line.length
+      if _branch1 then
+        let _t2 ← isNameCharacter (JSString.slice line «end» («end» + 1))
+        _branch1 := _t2
+      more := _branch1
     return «end»
 
 method watchedWords (line : String) (watched : Array String) returns (res : Array String)
@@ -131,13 +137,22 @@ method instanceAfterAt (line : String) (p : Nat) (keyword : String) (spaces : St
 method instanceFollows (line : String) (p : Nat) (keyword : String) (spaces : String) returns (res : Bool)
   ensures ensures_1: (res = Pure.instanceAfterAt line p keyword spaces : Prop)
   do
-    let _t5 ← isWordCharacter (JSString.slice line (p - 1) p)
-    if JSString.slice line p (p + keyword.length) ≠ keyword || !(p = 0 || !(_t5)) then
+    let mut _branch3 : Bool := JSString.slice line p (p + keyword.length) ≠ keyword
+    if !(_branch3) then
+      let mut _branch2 : Bool := p = 0
+      if !(_branch2) then
+        let _t5 ← isWordCharacter (JSString.slice line (p - 1) p)
+        _branch2 := !(_t5)
+      _branch3 := !(_branch2)
+    if _branch3 then
       return false
     let _t6 ← spacesEnd line (p + keyword.length) spaces
     let after := _t6
-    let _t7 ← isWordCharacter (JSString.slice line (after + 8) (after + 9))
-    return after > p + keyword.length && JSString.slice line after (after + 8) = "instance" && !(_t7)
+    let mut _branch4 : Bool := after > p + keyword.length && JSString.slice line after (after + 8) = "instance"
+    if _branch4 then
+      let _t7 ← isWordCharacter (JSString.slice line (after + 8) (after + 9))
+      _branch4 := !(_t7)
+    return _branch4
 
 method usesLocalInstance (line : String) (spaces : String) returns (res : Bool)
   ensures ensures_1: (res ↔ (∃ p : Nat, p < line.length ∧ (Pure.instanceAfterAt line p "local" spaces ∨ Pure.instanceAfterAt line p "scoped" spaces)) : Prop)
@@ -150,8 +165,11 @@ method usesLocalInstance (line : String) (spaces : String) returns (res : Bool)
       decreasing line.length - i
     do
       let _t8 ← instanceFollows line i "local" spaces
-      let _t9 ← instanceFollows line i "scoped" spaces
-      if _t8 || _t9 then
+      let mut _branch5 : Bool := _t8
+      if !(_branch5) then
+        let _t9 ← instanceFollows line i "scoped" spaces
+        _branch5 := _t9
+      if _branch5 then
         found := true
       i := i + 1
     return found
@@ -168,13 +186,22 @@ method setOptionAt (line : String) (p : Nat) (spaces : String) returns (res : Bo
 method setOptionFollows (line : String) (p : Nat) (spaces : String) returns (res : Bool)
   ensures ensures_1: (res = Pure.setOptionAt line p spaces : Prop)
   do
-    let _t10 ← isWordCharacter (JSString.slice line (p - 1) p)
-    if JSString.slice line p (p + 10) ≠ "set_option" || !(p = 0 || !(_t10)) then
+    let mut _branch7 : Bool := JSString.slice line p (p + 10) ≠ "set_option"
+    if !(_branch7) then
+      let mut _branch6 : Bool := p = 0
+      if !(_branch6) then
+        let _t10 ← isWordCharacter (JSString.slice line (p - 1) p)
+        _branch6 := !(_t10)
+      _branch7 := !(_branch6)
+    if _branch7 then
       return false
     let _t11 ← spacesEnd line (p + 10) spaces
     let after := _t11
-    let _t12 ← watchedOptionAt line after
-    return after > p + 10 && _t12
+    let mut _branch8 : Bool := after > p + 10
+    if _branch8 then
+      let _t12 ← watchedOptionAt line after
+      _branch8 := _t12
+    return _branch8
 
 method usesSetOption (line : String) (spaces : String) returns (res : Bool)
   ensures ensures_1: (res ↔ (∃ p : Nat, p < line.length ∧ Pure.setOptionAt line p spaces) : Prop)
