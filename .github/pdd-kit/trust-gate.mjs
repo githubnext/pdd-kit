@@ -272,8 +272,329 @@ function parseLeanAudit(stdout, requested) {
 return { isAuditedConstant, parseLeanAudit };
 })();
 
+// shell-words.ts
+const module_shell_words = (() => {
+/**
+ * How `pdd-kit tool env` writes a path or a value so a shell reads it back unchanged, proved with LemmaScript.
+ *
+ * Each runtime function is a loop over the text's characters. The readers below are the specification: what a POSIX
+ * shell and what PowerShell make of the words these functions write. The readers run only in this file's proofs and
+ * tests.
+ */
+/**
+ * What a POSIX shell reads from `word`, starting at index `i`, as quote removal does: `'…'` keeps every character
+ * inside it, `\c` outside quotes is the character `c` (but a backslash before a newline joins lines instead), `:` is
+ * itself, and `"$PATH"` is the value `path` of PATH. `state` is 0 outside quotes, 1 inside single quotes and 2 after a
+ * backslash; `acc` is what was read before `i`. It fails (`ok` false) for anything else: an unquoted space, `$`, `~`
+ * or any other character a shell might expand or split, and a word that ends inside quotes or after a backslash.
+ */
+//@ pure
+function readShFrom(word, i, state, acc, path) {
+    //@ type i nat
+    //@ decreases word.length - i
+    if (i >= word.length)
+        return state === 0 ? { ok: true, text: acc } : { ok: false, text: "" };
+    const c = word.slice(i, i + 1);
+    if (state === 1) {
+        if (c === "'")
+            return readShFrom(word, i + 1, 0, acc, path);
+        return readShFrom(word, i + 1, 1, acc + c, path);
+    }
+    if (state === 2) {
+        if (c === "\n")
+            return { ok: false, text: "" };
+        return readShFrom(word, i + 1, 0, acc + c, path);
+    }
+    if (c === "'")
+        return readShFrom(word, i + 1, 1, acc, path);
+    if (c === "\\")
+        return readShFrom(word, i + 1, 2, acc, path);
+    if (c === ":")
+        return readShFrom(word, i + 1, 0, acc + ":", path);
+    if (word.slice(i, i + 7) === "\"$PATH\"")
+        return readShFrom(word, i + 7, 0, acc + path, path);
+    return { ok: false, text: "" };
+}
+/** What a POSIX shell reads from the whole of `word`, with `path` the value of PATH. */
+//@ pure
+function readShWord(word, path) {
+    // Note: a call is the reader itself, which the spot functions below rely on.
+    //@ ensures \result === readShWord(word, path)
+    return readShFrom(word, 0, 0, "", path);
+}
+/** The value an sh line `export PATH=…` gives PATH, when the shell's PATH was `path`. */
+//@ pure
+function readShPathLine(line, path) {
+    // Note: a call is the reader itself, which the spot functions below rely on.
+    //@ ensures \result === readShPathLine(line, path)
+    if (line.slice(0, 12) !== "export PATH=")
+        return { ok: false, text: "" };
+    return readShFrom(line, 12, 0, "", path);
+}
+/** PowerShell reads ‘ ’ ‚ ‛ as single quotes too. */
+//@ pure
+function isPowershellQuote(c) {
+    // Note: the call is the function itself, which the quoting loop's proof relies on.
+    //@ ensures \result === isPowershellQuote(c)
+    return c === "'" || c === "‘" || c === "’" || c === "‚" || c === "‛";
+}
+/**
+ * What PowerShell makes of the expression `expr` from index `i`: single-quoted strings, where two quotes in a row are
+ * the second of them, `[IO.Path]::PathSeparator` (the value `separator`) and `$env:PATH` (the value `path`), joined by
+ * ` + `. `state` is 0 where a term starts, 1 inside a string and 2 after a term; `acc` is the value so far. It fails
+ * (`ok` false) for anything else, and for an expression that doesn't end after a term.
+ */
+//@ pure
+function readPowershellFrom(expr, i, state, acc, separator, path) {
+    //@ type i nat
+    //@ decreases expr.length - i
+    if (i >= expr.length)
+        return state === 2 ? { ok: true, text: acc } : { ok: false, text: "" };
+    const c = expr.slice(i, i + 1);
+    if (state === 1) {
+        if (isPowershellQuote(c)) {
+            const next = expr.slice(i + 1, i + 2);
+            if (isPowershellQuote(next))
+                return readPowershellFrom(expr, i + 2, 1, acc + next, separator, path);
+            return readPowershellFrom(expr, i + 1, 2, acc, separator, path);
+        }
+        return readPowershellFrom(expr, i + 1, 1, acc + c, separator, path);
+    }
+    if (state === 2) {
+        if (expr.slice(i, i + 3) === " + ")
+            return readPowershellFrom(expr, i + 3, 0, acc, separator, path);
+        return { ok: false, text: "" };
+    }
+    if (isPowershellQuote(c))
+        return readPowershellFrom(expr, i + 1, 1, acc, separator, path);
+    if (expr.slice(i, i + 24) === "[IO.Path]::PathSeparator")
+        return readPowershellFrom(expr, i + 24, 2, acc + separator, separator, path);
+    if (expr.slice(i, i + 9) === "$env:PATH")
+        return readPowershellFrom(expr, i + 9, 2, acc + path, separator, path);
+    return { ok: false, text: "" };
+}
+/** What PowerShell makes of the whole of `expr`. */
+//@ pure
+function readPowershellExpression(expr, separator, path) {
+    // Note: a call is the reader itself, which the spot functions below rely on.
+    //@ ensures \result === readPowershellExpression(expr, separator, path)
+    return readPowershellFrom(expr, 0, 0, "", separator, path);
+}
+/** The value a PowerShell line `$env:PATH = …` gives PATH, when the path separator is `separator` and PATH was `path`. */
+//@ pure
+function readPowershellPathLine(line, separator, path) {
+    // Note: a call is the reader itself, which the spot functions below rely on.
+    //@ ensures \result === readPowershellPathLine(line, separator, path)
+    if (line.slice(0, 12) !== "$env:PATH = ")
+        return { ok: false, text: "" };
+    return readPowershellFrom(line, 12, 0, "", separator, path);
+}
+/** The inside of `text`'s first `n` characters as sh quoting writes them: each `'` as `'\''`. */
+//@ pure
+function shQuotedPrefix(text, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return "";
+    const c = text.slice(n - 1, n);
+    return shQuotedPrefix(text, n - 1) + (c === "'" ? "'\\''" : c);
+}
+/** The inside of `text`'s first `n` characters as PowerShell quoting writes them: each quote twice. */
+//@ pure
+function powershellQuotedPrefix(text, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return "";
+    const c = text.slice(n - 1, n);
+    return powershellQuotedPrefix(text, n - 1) + (isPowershellQuote(c) ? c + c : c);
+}
+/** The first `k` folders of an sh PATH line, after `export PATH=`, as `shPathLine` writes them. */
+//@ pure
+function shPathPrefix(folders, k) {
+    //@ type k nat
+    //@ decreases k
+    if (k === 0)
+        return "export PATH=";
+    const folder = k <= folders.length ? folders[k - 1] : "";
+    return shPathPrefix(folders, k - 1) + (k > 1 ? ":" : "") + "'" + shQuotedPrefix(folder, folder.length) + "'";
+}
+/** The first `k` folders of a PowerShell PATH line, after `$env:PATH = `, as `powershellPathLine` writes them. */
+//@ pure
+function powershellPathPrefix(folders, k) {
+    //@ type k nat
+    //@ decreases k
+    if (k === 0)
+        return "$env:PATH = ";
+    const folder = k <= folders.length ? folders[k - 1] : "";
+    return powershellPathPrefix(folders, k - 1) + "'" + powershellQuotedPrefix(folder, folder.length) + "' + [IO.Path]::PathSeparator + ";
+}
+/** `text` as one sh word: inside single quotes, with each `'` written as `'\''`. */
+function shQuote(text) {
+    //@ type i nat
+    // The sh quoting turns each path or value into one sh word that sh reads back as exactly that text
+    //@ ensures forall(p: string, readShWord(\result, p).ok && readShWord(\result, p).text === text)
+    // Note: the exact word, which the PATH line's proof builds on.
+    //@ ensures \result === "'" + shQuotedPrefix(text, text.length) + "'"
+    let out = "'";
+    let i = 0;
+    while (i < text.length) {
+        //@ invariant i <= text.length
+        //@ invariant out === "'" + shQuotedPrefix(text, i)
+        //@ decreases text.length - i
+        const c = text.slice(i, i + 1);
+        if (c === "'")
+            out = out + "'\\''";
+        else
+            out = out + c;
+        i = i + 1;
+    }
+    return out + "'";
+}
+/** `text` as one PowerShell string: inside single quotes, with each quote written twice. */
+function powershellQuote(text) {
+    //@ type i nat
+    // The PowerShell quoting turns each path or value into one string that PowerShell reads back as exactly that text
+    //@ ensures forall(s: string, forall(p: string, readPowershellExpression(\result, s, p).ok && readPowershellExpression(\result, s, p).text === text))
+    // Note: the exact string, which the PATH line's proof builds on.
+    //@ ensures \result === "'" + powershellQuotedPrefix(text, text.length) + "'"
+    let out = "'";
+    let i = 0;
+    while (i < text.length) {
+        //@ invariant i <= text.length
+        //@ invariant out === "'" + powershellQuotedPrefix(text, i)
+        //@ decreases text.length - i
+        const c = text.slice(i, i + 1);
+        if (isPowershellQuote(c))
+            out = out + c + c;
+        else
+            out = out + c;
+        i = i + 1;
+    }
+    return out + "'";
+}
+/** The sh line that puts `folders` first on PATH, in order, before the PATH the shell had. */
+function shPathLine(folders) {
+    //@ type k nat
+    //@ requires folders.length > 0
+    // The PATH line puts the given folders first, in order, and keeps the PATH the shell had after them
+    //@ ensures forall(p: string, readShPathLine(\result, p).ok && readShPathLine(\result, p).text === folders.join(":") + ":" + p)
+    let out = "export PATH=";
+    let k = 0;
+    while (k < folders.length) {
+        //@ invariant k <= folders.length
+        //@ invariant out === shPathPrefix(folders, k)
+        //@ decreases folders.length - k
+        if (k > 0)
+            out = out + ":";
+        out = out + shQuote(folders[k]);
+        k = k + 1;
+    }
+    return out + ":\"$PATH\"";
+}
+/** The PowerShell line that puts `folders` first on PATH, in order, before the PATH the shell had. */
+function powershellPathLine(folders) {
+    //@ type k nat
+    //@ requires folders.length > 0
+    // The PATH line puts the given folders first, in order, and keeps the PATH the shell had after them
+    //@ ensures forall(s: string, forall(p: string, readPowershellPathLine(\result, s, p).ok && readPowershellPathLine(\result, s, p).text === folders.join(s) + s + p))
+    let out = "$env:PATH = ";
+    let k = 0;
+    while (k < folders.length) {
+        //@ invariant k <= folders.length
+        //@ invariant out === powershellPathPrefix(folders, k)
+        //@ decreases folders.length - k
+        out = out + powershellQuote(folders[k]) + " + [IO.Path]::PathSeparator + ";
+        k = k + 1;
+    }
+    return out + "$env:PATH";
+}
+// The spot functions: exact answers, each proved from the contracts above alone, and each run by shell-words.test.ts.
+// They sit here, beside the helpers their contracts name: lsc 0.6.6 writes an imported function's contract into another
+// module with those helpers unqualified and without their module, so a spot in shell-words.test.ts can't build.
+// pdd_spot: an apostrophe ends the quotes, adds an escaped apostrophe and starts them again.
+//@ ensures \result === "'it'\\''s'"
+function spotShQuoteApostrophe() {
+    return shQuote("it's");
+}
+// pdd_spot: an empty value is still one word, two quotes.
+//@ ensures \result === "''"
+function spotShQuoteEmpty() {
+    return shQuote("");
+}
+// pdd_spot: a right single quotation mark, which PowerShell reads as a quote, is written twice.
+//@ ensures \result === "'a’’b'"
+function spotPowershellQuoteSmartQuote() {
+    return powershellQuote("a’b");
+}
+// pdd_spot: sh reads the PATH line as the folders first, in order, then the PATH it had.
+//@ ensures \result === "/a b:/c:/usr/bin"
+function spotShPathLineOrder() {
+    const line = shPathLine(["/a b", "/c"]);
+    const reading = readShPathLine(line, "/usr/bin");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: PowerShell reads its PATH line as the folders first, in order, each followed by the separator, then the PATH it had.
+//@ ensures \result === "C:/a;D:/b;C:/Windows"
+function spotPowershellPathLineOrder() {
+    const line = powershellPathLine(["C:/a", "D:/b"]);
+    const reading = readPowershellPathLine(line, ";", "C:/Windows");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: sh reads a quoted value with an apostrophe and a space back exactly.
+//@ ensures \result === "a'b c"
+function spotShQuoteRoundTrip() {
+    const word = shQuote("a'b c");
+    const reading = readShWord(word, "/p");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: PowerShell reads a quoted value with smart quotes back exactly.
+//@ ensures \result === "O‘Neil’s"
+function spotPowershellQuoteRoundTrip() {
+    const word = powershellQuote("O‘Neil’s");
+    const reading = readPowershellExpression(word, ";", "C:/x");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: one folder is enough for an sh PATH line.
+//@ ensures \result === "/x:/usr/bin"
+function spotShPathLineOneFolder() {
+    const line = shPathLine(["/x"]);
+    const reading = readShPathLine(line, "/usr/bin");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: one folder is enough for a PowerShell PATH line.
+//@ ensures \result === "C:/x;C:/Windows"
+function spotPowershellPathLineOneFolder() {
+    const line = powershellPathLine(["C:/x"]);
+    const reading = readPowershellPathLine(line, ";", "C:/Windows");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: the sh reader refuses an unquoted space, which a shell would split on.
+//@ ensures \result === false
+function spotShReaderRefusesSpace() {
+    return readShWord("a b", "").ok;
+}
+// pdd_spot: the sh PATH line reader refuses a line that sets another variable.
+//@ ensures \result === false
+function spotShPathLineReaderRefusesOtherLine() {
+    return readShPathLine("export PATHS='/x'", "/usr/bin").ok;
+}
+// pdd_spot: the PowerShell PATH line reader refuses a line that sets another variable.
+//@ ensures \result === false
+function spotPowershellPathLineReaderRefusesOtherLine() {
+    return readPowershellPathLine("$env:PATHS = '/x'", ";", "C:/Windows").ok;
+}
+// pdd_spot: the sh reader reads a quoted word, a colon and "$PATH" as the shell does.
+//@ ensures \result === "x:/p"
+function spotShReaderPath() {
+    return readShWord("'x':\"$PATH\"", "/p").text;
+}
+return { readShFrom, readShWord, readShPathLine, isPowershellQuote, readPowershellFrom, readPowershellExpression, readPowershellPathLine, shQuotedPrefix, powershellQuotedPrefix, shPathPrefix, powershellPathPrefix, shQuote, powershellQuote, shPathLine, powershellPathLine, spotShQuoteApostrophe, spotShQuoteEmpty, spotPowershellQuoteSmartQuote, spotShPathLineOrder, spotPowershellPathLineOrder, spotShQuoteRoundTrip, spotPowershellQuoteRoundTrip, spotShPathLineOneFolder, spotPowershellPathLineOneFolder, spotShReaderRefusesSpace, spotShPathLineReaderRefusesOtherLine, spotPowershellPathLineReaderRefusesOtherLine, spotShReaderPath };
+})();
+
 // backends/layout.ts
 const module_backends_layout = (() => {
+const { shQuote } = module_shell_words;
 /**
  * The folder a model backend (TLA+) keeps its project in: `models/<backend id>`, models, specs, SPOTs and client
  * proofs together. An in-place backend (Verus, LemmaScript, PAL, pal-csharp) has no folder of its own: it proves the
@@ -290,16 +611,15 @@ const legacyRoot = (id) => `verified/${id}`;
  * one is there.
  */
 const modelFolderShell = (id) => `d=${modelRoot(id)}; [ -d "$d" ] || [ ! -d ${legacyRoot(id)} ] || d=${legacyRoot(id)}`;
-const shellWord = (text) => `'${text.replaceAll("'", `'\\''`)}'`;
 /**
  * The command that runs one entry of a unit's crosscheck harness (`field` of its manifest.json, such as `run_model`), in
  * `folder`, or in `legacy`, where the earlier layout kept it, when only that one is there.
  */
 const crosscheckCommand = (field, folder, legacy) => ({
     argv: ["sh", "-c", [
-            `d=${shellWord(folder)}; [ -d "$d" ] || [ ! -d ${shellWord(legacy)} ] || d=${shellWord(legacy)}`,
+            `d=${shQuote(folder)}; [ -d "$d" ] || [ ! -d ${shQuote(legacy)} ] || d=${shQuote(legacy)}`,
             'cd "$d"',
-            `exec node -e ${shellWord(`const { ${field}: [command, ...args] } = JSON.parse(require('node:fs').readFileSync('manifest.json', 'utf8')); process.exit(require('node:child_process').spawnSync(command, args, { stdio: 'inherit' }).status ?? 1)`)}`,
+            `exec node -e ${shQuote(`const { ${field}: [command, ...args] } = JSON.parse(require('node:fs').readFileSync('manifest.json', 'utf8')); process.exit(require('node:child_process').spawnSync(command, args, { stdio: 'inherit' }).status ?? 1)`)}`,
         ].join("\n")],
 });
 /** Where an in-place backend's contract for a unit goes: on the function itself, in the unit's own source file. */
@@ -5091,6 +5411,584 @@ const palLlvmAptKey = { url: "https://apt.llvm.org/llvm-snapshot.gpg.key", sha25
 return { palLlvmMajor, palLlvmLinks, palLlvmPackages, palLlvmReady, palLlvmAptKey };
 })();
 
+// process-group-rules.ts
+const module_process_group_rules = (() => {
+/**
+ * Whether the integer `pid` is safe to pass negated to `process.kill(-pid, signal)`: from 2 to 2147483647 (the largest
+ * signed 32-bit `pid_t`), not this process (`ownPid`), and not this process's group (`ownGroup`, `undefined` when this
+ * process can't read it). The proof covers integers only; the bounds are written so `NaN` is refused too, and the
+ * caller refuses every other non-integer before it asks.
+ */
+function isSafeGroupId(pid, ownPid, ownGroup) {
+    // The process group rule accepts a PID only from 2 to 2147483647, never pdd-kit's own PID, and never its own process group when that group is known
+    //@ ensures \result ==> (2 <= pid && pid <= 2147483647 && pid !== ownPid && (ownGroup === undefined || pid !== ownGroup))
+    //@ ensures (2 <= pid && pid <= 2147483647 && pid !== ownPid && (ownGroup === undefined || pid !== ownGroup)) ==> \result
+    if (!(2 <= pid && pid <= 2147483647))
+        return false;
+    if (pid === ownPid)
+        return false;
+    if (ownGroup !== undefined && pid === ownGroup)
+        return false;
+    return true;
+}
+return { isSafeGroupId };
+})();
+
+// process-stat-rules.ts
+const module_process_stat_rules = (() => {
+/**
+ * How pdd-kit finds its own process group in the text of Linux's `/proc/self/stat`, kept apart from reading the file so
+ * that it is proved with LemmaScript.
+ *
+ * The text reads `pid (comm) state ppid pgrp …`. `comm`, the program's name, can hold spaces and parentheses, so the
+ * fields are counted after the last `)`: the group is the third run of characters other than white space after it. The
+ * pure functions below are the specification, and run only in this file's proofs and tests; `statGroupId` is the reader
+ * pdd-kit runs, a set of loops.
+ *
+ * The proof covers the whole answer `statGroupId` gives for a text, not the fields it skips: it doesn't check that the
+ * state or the parent is well formed. It counts Unicode characters where Node counts UTF-16 code units, so an index
+ * means something else in each and only the answer carries over. A text with an unpaired surrogate has no value in the
+ * proof, and is checked in Node only, by `test/process-stat-rules-domain.test.ts`.
+ */
+/** Whether `c` is one of the 25 characters JavaScript's `\s` and `trimStart` count as white space. */
+//@ pure
+function isStatSpace(c) {
+    // Note: a call is the function itself, which the scans' proofs rely on.
+    //@ ensures \result === isStatSpace(c)
+    return (c === " " ||
+        c === "\t" ||
+        c === "\n" ||
+        c === "\u000b" ||
+        c === "\u000c" ||
+        c === "\r" ||
+        c === "\u00a0" ||
+        c === "\u1680" ||
+        c === "\u2000" ||
+        c === "\u2001" ||
+        c === "\u2002" ||
+        c === "\u2003" ||
+        c === "\u2004" ||
+        c === "\u2005" ||
+        c === "\u2006" ||
+        c === "\u2007" ||
+        c === "\u2008" ||
+        c === "\u2009" ||
+        c === "\u200a" ||
+        c === "\u2028" ||
+        c === "\u2029" ||
+        c === "\u202f" ||
+        c === "\u205f" ||
+        c === "\u3000" ||
+        c === "\ufeff");
+}
+/** One past the index of the last `)` among the first `n` characters of `stat`, or 0 when they hold none. */
+//@ pure
+function parenEnd(stat, n) {
+    //@ type \result nat
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return 0;
+    if (stat.slice(n - 1, n) === ")")
+        return n;
+    return parenEnd(stat, n - 1);
+}
+/** The first index from `i` whose character isn't white space, or the length of `text` when there is none. */
+//@ pure
+function spaceEnd(text, i) {
+    //@ type \result nat
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return i;
+    if (isStatSpace(text.slice(i, i + 1)))
+        return spaceEnd(text, i + 1);
+    return i;
+}
+/** The first index from `i` whose character is white space, or the length of `text` when there is none. */
+//@ pure
+function wordEnd(text, i) {
+    //@ type \result nat
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return i;
+    if (isStatSpace(text.slice(i, i + 1)))
+        return i;
+    return wordEnd(text, i + 1);
+}
+/** Whether every character of `text` from index `i` up to `j` is an ASCII digit. */
+//@ pure
+function allDigits(text, i, j) {
+    //@ type i nat
+    //@ type j nat
+    //@ decreases j
+    if (j <= i)
+        return true;
+    if ("0123456789".indexOf(text.slice(j - 1, j)) < 0)
+        return false;
+    return allDigits(text, i, j - 1);
+}
+/** The number the ASCII digits of `text` from index `i` up to `j` spell. */
+//@ pure
+function digitsValue(text, i, j) {
+    //@ type i nat
+    //@ type j nat
+    //@ decreases j
+    if (j <= i)
+        return 0;
+    return digitsValue(text, i, j - 1) * 10 + "0123456789".indexOf(text.slice(j - 1, j));
+}
+/**
+ * The process group `stat` names: the third run of characters other than white space after the last `)`, when the
+ * text goes on after the run before it, the run is ASCII digits, and they spell a number from 1 to 2147483647, the
+ * largest signed 32-bit PID. 0 when there is none.
+ */
+//@ pure
+function statGroupOf(stat) {
+    const close = parenEnd(stat, stat.length);
+    if (close === 0)
+        return 0;
+    const stateEnd = wordEnd(stat, spaceEnd(stat, close));
+    if (stateEnd >= stat.length)
+        return 0;
+    const parentEnd = wordEnd(stat, spaceEnd(stat, stateEnd));
+    if (parentEnd >= stat.length)
+        return 0;
+    const groupStart = spaceEnd(stat, parentEnd);
+    const groupEnd = wordEnd(stat, groupStart);
+    if (groupStart >= groupEnd || !allDigits(stat, groupStart, groupEnd))
+        return 0;
+    const value = digitsValue(stat, groupStart, groupEnd);
+    if (value < 1 || value > 2147483647)
+        return 0;
+    return value;
+}
+/** One past the index of the last `)` in `stat`, or 0 when it holds none. */
+function lastParenEnd(stat) {
+    //@ type \result nat
+    //@ type n nat
+    //@ ensures \result === parenEnd(stat, stat.length)
+    let n = stat.length;
+    while (n > 0 && stat.slice(n - 1, n) !== ")") {
+        //@ invariant n <= stat.length
+        //@ invariant parenEnd(stat, n) === parenEnd(stat, stat.length)
+        //@ decreases n
+        n = n - 1;
+    }
+    return n;
+}
+/** The first index from `i` whose character isn't white space, or the length of `text`. */
+function skipSpace(text, i) {
+    //@ type \result nat
+    //@ type i nat
+    //@ type k nat
+    //@ requires i <= text.length
+    //@ ensures \result === spaceEnd(text, i)
+    let k = i;
+    let more = k < text.length && isStatSpace(text.slice(k, k + 1));
+    while (more) {
+        //@ invariant i <= k && k <= text.length
+        //@ invariant spaceEnd(text, k) === spaceEnd(text, i)
+        //@ invariant more === (k < text.length && isStatSpace(text.slice(k, k + 1)))
+        //@ decreases text.length - k
+        k = k + 1;
+        more = k < text.length && isStatSpace(text.slice(k, k + 1));
+    }
+    return k;
+}
+/** The first index from `i` whose character is white space, or the length of `text`. */
+function skipWord(text, i) {
+    //@ type \result nat
+    //@ type i nat
+    //@ type k nat
+    //@ requires i <= text.length
+    //@ ensures \result === wordEnd(text, i)
+    let k = i;
+    let more = k < text.length && !isStatSpace(text.slice(k, k + 1));
+    while (more) {
+        //@ invariant i <= k && k <= text.length
+        //@ invariant wordEnd(text, k) === wordEnd(text, i)
+        //@ invariant more === (k < text.length && !isStatSpace(text.slice(k, k + 1)))
+        //@ decreases text.length - k
+        k = k + 1;
+        more = k < text.length && !isStatSpace(text.slice(k, k + 1));
+    }
+    return k;
+}
+/**
+ * The number the characters of `text` from `i` up to `j` spell, when they are ASCII digits and spell a number from 1
+ * to 2147483647, and 0 otherwise. The running value stops growing once it passes 2147483647, so it stays a safe integer.
+ */
+function groupFromDigits(text, i, j) {
+    //@ type i nat
+    //@ type j nat
+    //@ type k nat
+    //@ requires i < j && j <= text.length
+    //@ ensures (allDigits(text, i, j) && 1 <= digitsValue(text, i, j) && digitsValue(text, i, j) <= 2147483647) ==> \result === digitsValue(text, i, j)
+    //@ ensures !(allDigits(text, i, j) && 1 <= digitsValue(text, i, j) && digitsValue(text, i, j) <= 2147483647) ==> \result === 0
+    let value = 0;
+    let k = i;
+    while (k < j && "0123456789".indexOf(text.slice(k, k + 1)) >= 0) {
+        //@ invariant i <= k && k <= j
+        //@ invariant allDigits(text, i, k)
+        //@ invariant digitsValue(text, i, k) <= 2147483647 ==> value === digitsValue(text, i, k)
+        //@ invariant digitsValue(text, i, k) > 2147483647 ==> value > 2147483647
+        //@ invariant 0 <= value && value <= 21474836479
+        //@ decreases j - k
+        const digit = "0123456789".indexOf(text.slice(k, k + 1));
+        if (value <= 2147483647)
+            value = value * 10 + digit;
+        k = k + 1;
+    }
+    if (k < j || value > 2147483647)
+        return 0;
+    return value;
+}
+/** The process group the text of `/proc/self/stat` names, from 1 to 2147483647, or 0 when it names none. */
+function statGroupId(stat) {
+    // The stat reader takes the third field after the last closing parenthesis and returns 0 unless it is ASCII digits that spell a number from 1 to 2147483647
+    //@ ensures \result === statGroupOf(stat)
+    const close = lastParenEnd(stat);
+    if (close === 0)
+        return 0;
+    const stateEnd = skipWord(stat, skipSpace(stat, close));
+    if (stateEnd >= stat.length)
+        return 0;
+    const parentEnd = skipWord(stat, skipSpace(stat, stateEnd));
+    if (parentEnd >= stat.length)
+        return 0;
+    const groupStart = skipSpace(stat, parentEnd);
+    const groupEnd = skipWord(stat, groupStart);
+    if (groupStart >= groupEnd)
+        return 0;
+    return groupFromDigits(stat, groupStart, groupEnd);
+}
+// The spot functions: exact answers, each proved from the contracts above alone, and each run by
+// process-stat-rules.test.ts. They sit here, beside the helper statGroupId's contract names: lsc 0.6.6 writes an
+// imported function's contract into another module with that helper unqualified and without its module, so a spot in
+// process-stat-rules.test.ts can't build.
+// pdd_spot: the group is the fifth field of an ordinary stat line.
+//@ ensures \result === 5
+function spotPlainLine() {
+    return statGroupId("7 (sh) S 1 5 5 0");
+}
+// pdd_spot: a program name holding a space and a closing parenthesis doesn't shift the fields.
+//@ ensures \result === 99
+function spotNameWithParenthesis() {
+    return statGroupId("42 (a) b) S 10 99 99 0");
+}
+// pdd_spot: a tab separates fields as a space does.
+//@ ensures \result === 6
+function spotTabSeparator() {
+    return statGroupId("4 (x)\tS\t1\t6\t0");
+}
+// pdd_spot: leading zeros spell the same number.
+//@ ensures \result === 7
+function spotLeadingZeros() {
+    return statGroupId("4 (x) S 1 007 0");
+}
+// pdd_spot: a group field that starts with digits but holds a letter names no group.
+//@ ensures \result === 0
+function spotDigitsThenLetter() {
+    return statGroupId("4 (x) S 1 5x 0");
+}
+// pdd_spot: 2147483647, the largest signed 32-bit PID, is a group.
+//@ ensures \result === 2147483647
+function spotLargestGroup() {
+    return statGroupId("4 (x) S 1 2147483647 0");
+}
+// pdd_spot: 2147483648, which wraps to a negative pid_t, names no group.
+//@ ensures \result === 0
+function spotWrappingGroup() {
+    return statGroupId("4 (x) S 1 2147483648 0");
+}
+// pdd_spot: group 0 names no group.
+//@ ensures \result === 0
+function spotZeroGroup() {
+    return statGroupId("4 (x) S 1 0 0");
+}
+// pdd_spot: a signed group names no group.
+//@ ensures \result === 0
+function spotSignedGroup() {
+    return statGroupId("4 (x) S 1 -5 0");
+}
+// pdd_spot: a line that ends before the group names no group.
+//@ ensures \result === 0
+function spotShortLine() {
+    return statGroupId("4 (x) S 1");
+}
+// pdd_spot: a line that ends in white space after the parent names no group.
+//@ ensures \result === 0
+function spotEmptyGroup() {
+    return statGroupId("4 (x) S 1 ");
+}
+// pdd_spot: a line with no closing parenthesis names no group.
+//@ ensures \result === 0
+function spotNoParenthesis() {
+    return statGroupId("4 x S 1 5 5");
+}
+return { isStatSpace, parenEnd, spaceEnd, wordEnd, allDigits, digitsValue, statGroupOf, statGroupId, spotPlainLine, spotNameWithParenthesis, spotTabSeparator, spotLeadingZeros, spotDigitsThenLetter, spotLargestGroup, spotWrappingGroup, spotZeroGroup, spotSignedGroup, spotShortLine, spotEmptyGroup, spotNoParenthesis };
+})();
+
+// process-group.ts
+const module_process_group = (() => {
+const { isSafeGroupId } = module_process_group_rules;
+const { statGroupId } = module_process_stat_rules;
+/**
+ * Maximum signed 32-bit POSIX `pid_t`. Node.js passes PIDs through V8 `ToInt32` to libuv `uv_kill(int, int)`, so
+ * larger JS integers wrap: `-(2 ** 32)` becomes `0` (own process group) and `-(2 ** 32 + 1)` becomes `-1` (every
+ * process this user can signal).
+ */
+const maxPosixPid = 0x7fff_ffff;
+/**
+ * Parses the POSIX process group ID (`pgrp`, field 5 — the third token after the closing `)` of `comm`) from the
+ * contents of Linux `/proc/self/stat`, or returns `undefined` when that token is missing or isn't ASCII digits that
+ * spell a number from 1 to `0x7fffffff`.
+ */
+function parseLinuxStatPgrp(stat) {
+    const pgrp = statGroupId(stat);
+    return pgrp === 0 ? undefined : pgrp;
+}
+/**
+ * This process's current POSIX process group ID on Linux, read from `/proc/self/stat`, or `undefined` when unavailable.
+ * When `/proc/self/stat` is unreadable or on non-Linux hosts, {@link isSafeProcessGroupId} still rejects `process.pid`.
+ */
+function currentProcessGroupId() {
+    if (process.platform !== "linux")
+        return undefined;
+    try {
+        return parseLinuxStatPgrp(readFileSync("/proc/self/stat", "utf8"));
+    }
+    catch {
+        return undefined;
+    }
+}
+/** Whether `pid` is a valid positive signed 32-bit PID (`[1, 0x7fffffff]`), safe for single-process liveness probes. */
+function isValidPositivePid(pid) {
+    return typeof pid === "number" && Number.isInteger(pid) && pid >= 1 && pid <= maxPosixPid;
+}
+/**
+ * Whether `pid` is safe to pass negated to `process.kill(-pid, signal)`: a signed 32-bit integer in `[2, 0x7fffffff]`
+ * that is neither this process nor its own process group. Rejects `0`, `-0`, `1`, negatives, floats, `NaN`,
+ * `±Infinity`, `undefined`, non-numbers, values that wrap in 32-bit `pid_t`, `process.pid`, and the caller's own
+ * process group ID.
+ */
+function isSafeProcessGroupId(pid) {
+    if (typeof pid !== "number" || !Number.isInteger(pid))
+        return false;
+    if (!isSafeGroupId(pid, process.pid, undefined))
+        return false;
+    return isSafeGroupId(pid, process.pid, currentProcessGroupId());
+}
+/**
+ * Sends `signal` to POSIX process group `-pid`, refusing any `pid` that fails {@link isSafeProcessGroupId}. Throws
+ * `RangeError` on a refused `pid` without calling `process.kill`. Propagates OS errors (such as `ESRCH` or `EPERM`)
+ * from `process.kill` unchanged.
+ */
+function signalProcessGroup(pid, signal) {
+    if (!isSafeProcessGroupId(pid)) {
+        throw new RangeError(`Refusing to signal process group for unsafe pid: ${String(pid)}`);
+    }
+    process.kill(-pid, signal);
+}
+/**
+ * Stops `child` via its POSIX process group when `ownGroup` is true, or directly otherwise. Snapshots `child.pid` once
+ * and refuses any numeric invalid PID without calling `process.kill` or `child.kill`. On POSIX, falls back to
+ * `child.kill(signal)` only when `process.kill` throws a non-`RangeError` OS error for a validated PID.
+ */
+function stopChildProcessGroup(child, signal, ownGroup) {
+    const pid = child.pid;
+    if (ownGroup) {
+        if (!isSafeProcessGroupId(pid))
+            return;
+        try {
+            signalProcessGroup(pid, signal);
+        }
+        catch (error) {
+            if (!(error instanceof RangeError))
+                child.kill(signal);
+        }
+        return;
+    }
+    if (pid !== undefined && !isSafeProcessGroupId(pid))
+        return;
+    child.kill(signal);
+}
+return { maxPosixPid, parseLinuxStatPgrp, currentProcessGroupId, isValidPositivePid, isSafeProcessGroupId, signalProcessGroup, stopChildProcessGroup };
+})();
+
+// workflows/lib/processes.ts
+const module_workflows_lib_processes = (() => {
+const { commandProgram, notOnPath, spawnProgram } = module_program_launch;
+const { stopChildProcessGroup } = module_process_group;
+const { shQuote } = module_shell_words;
+const defaultMaxStdoutBytes = 64 * 1024 * 1024;
+const stderrKept = 8_000;
+const ownGroup = process.platform !== "win32";
+const outputGraceMs = 1_000;
+/**
+ * Runs `command` as argv, without a shell, in its own process group so a timeout or abort kills everything it started.
+ * A timeout resolves with `timed_out`; an abort rejects with the signal's reason. Once the command itself has exited,
+ * its output is read for at most a short grace period, so a descendant that left the group and kept stdout open can't
+ * hold the call past the command's end or its timeout. Stdout past `maxStdoutBytes` is drained and dropped, and the
+ * result says it was cut.
+ */
+function runProcess(command, options) {
+    options.signal.throwIfAborted();
+    const [program, ...args] = command;
+    if (!program)
+        return Promise.resolve({ exit_code: null, stdout: "", stderr: "", timed_out: false, error: "empty command" });
+    const file = commandProgram(program, options.cwd, options.env ?? process.env);
+    if (file === undefined)
+        return Promise.resolve({ exit_code: null, stdout: "", stderr: "", timed_out: false, error: notOnPath(program) });
+    return new Promise((resolve, reject) => {
+        const child = spawnProgram(file, args, {
+            cwd: options.cwd,
+            env: options.env ?? process.env,
+            stdio: ["pipe", "pipe", "pipe", ...options.inherit ?? []],
+            detached: ownGroup,
+            windowsHide: true,
+        });
+        // Its standard streams are pipes, the descriptors it is also given after them.
+        const [stdin, stdoutStream, stderrStream] = [child.stdin, child.stdout, child.stderr];
+        if (child.pid !== undefined)
+            options.onSpawn?.(child.pid);
+        const maxStdoutBytes = options.maxStdoutBytes ?? defaultMaxStdoutBytes;
+        const maxStderrChars = Math.max(0, options.maxStderrChars ?? stderrKept);
+        const stdoutChunks = [];
+        let stdoutBytes = 0;
+        let stdoutTruncated = false;
+        let stderr = "";
+        let stderrTruncated = false;
+        let timedOut = false;
+        let spawnError;
+        let exitCode;
+        let graceTimer;
+        const kill = () => {
+            stopChildProcessGroup(child, "SIGKILL", ownGroup);
+        };
+        const stopReading = () => {
+            stdoutStream.destroy();
+            stderrStream.destroy();
+        };
+        const timer = options.timeoutMs === undefined ? undefined : setTimeout(() => {
+            if (exitCode !== undefined)
+                return finish();
+            timedOut = true;
+            kill();
+        }, options.timeoutMs);
+        // The command's group is signalled only while the command, its leader, runs: once it has exited, its group's id
+        // may be another's.
+        const onAbort = () => {
+            if (exitCode !== undefined)
+                return finish();
+            kill();
+        };
+        options.signal.addEventListener("abort", onAbort, { once: true });
+        stdoutStream.on("data", (chunk) => {
+            const room = maxStdoutBytes - stdoutBytes;
+            if (chunk.length > room)
+                stdoutTruncated = true;
+            if (room <= 0)
+                return;
+            const kept = chunk.length > room ? chunk.subarray(0, room) : chunk;
+            stdoutChunks.push(kept);
+            stdoutBytes += kept.length;
+        });
+        stderrStream.setEncoding("utf8").on("data", (chunk) => {
+            stderr += chunk;
+            if (stderr.length > maxStderrChars) {
+                stderr = maxStderrChars > 0 ? stderr.slice(-maxStderrChars) : "";
+                stderrTruncated = true;
+            }
+        });
+        stdin.on("error", () => { });
+        let settled = false;
+        let gateFailure;
+        function finish() {
+            if (settled)
+                return;
+            settled = true;
+            clearTimeout(timer);
+            clearTimeout(graceTimer);
+            options.signal.removeEventListener("abort", onAbort);
+            stopReading();
+            if (gateFailure)
+                return reject(gateFailure.error);
+            if (options.signal.aborted)
+                return reject(options.signal.reason);
+            const stdout = Buffer.concat(stdoutChunks).toString("utf8");
+            resolve({
+                exit_code: timedOut || spawnError ? null : exitCode ?? null,
+                stdout,
+                stderr,
+                timed_out: timedOut,
+                ...(stdoutTruncated ? { stdout_truncated: true } : {}),
+                ...(stderrTruncated ? { stderr_truncated: true } : {}),
+                ...(spawnError ? { error: spawnError } : {}),
+            });
+        }
+        child.on("error", error => {
+            spawnError = error.message;
+            if (child.pid === undefined)
+                finish();
+        });
+        child.on("exit", code => {
+            exitCode = code;
+            if (timedOut || options.signal.aborted)
+                return finish();
+            graceTimer = setTimeout(finish, outputGraceMs);
+        });
+        child.on("close", code => {
+            exitCode = code;
+            finish();
+        });
+        const gate = options.gate;
+        if (gate === undefined || child.pid === undefined)
+            stdin.end(options.input ?? "");
+        else {
+            gate(child.pid).then(() => stdin.end(`\n${options.input ?? ""}`), (error) => {
+                gateFailure = { error };
+                if (exitCode === undefined)
+                    kill();
+                else
+                    finish();
+            });
+        }
+    });
+}
+/** What of a command's output was cut, in plain words, or undefined when all of it was kept. */
+function truncationNote(result) {
+    const cut = [
+        ...(result.stdout_truncated ? ["its stdout was cut short"] : []),
+        ...(result.stderr_truncated ? [`only the last ${stderrKept} characters of its stderr were kept`] : []),
+    ];
+    return cut.length ? cut.join(" and ") : undefined;
+}
+/** The plain reason a command failed, or undefined when it exited 0 with all its output kept. */
+function processFailure(result, timeoutMs) {
+    if (result.error)
+        return `could not start: ${result.error}`;
+    if (result.timed_out)
+        return `timed out after ${timeoutMs} ms`;
+    if (result.exit_code !== 0) {
+        const stderr = result.stderr.trim();
+        const shown = stderr.length > 500 || result.stderr_truncated ? ` (stderr cut to its last ${Math.min(stderr.length, 500)} characters)` : "";
+        return `exited ${result.exit_code ?? "by signal"}${stderr ? `${shown}: ${stderr.slice(-500)}` : ""}`;
+    }
+    if (result.stdout_truncated)
+        return "printed more output than is kept, so its output was cut short";
+    return undefined;
+}
+/** The last `length` characters of `text`, where a failing command says why. */
+const tail = (text, length = 4_000) => text.length > length ? text.slice(-length) : text;
+const plainWord = /^[\w@%+=:,./-]+$/;
+/** `word` for a POSIX shell: as it is when every character is plain, otherwise quoted by the proved `shQuote`. */
+const shellQuote = (word) => plainWord.test(word) ? word : shQuote(word);
+return { runProcess, truncationNote, processFailure, tail, shellQuote };
+})();
+
 // backends/pulse-c/build.ts
 const module_backends_pulse_c_build = (() => {
 /**
@@ -5106,6 +6004,7 @@ const module_backends_pulse_c_build = (() => {
 const { commandProgram, notOnPath, spawnProgram } = module_program_launch;
 const { coffSymbols, machOSymbols, objectFormat, posixSymbols, probePrefix } = module_readers_nm;
 const { palLlvmLinks, palLlvmMajor } = module_backends_pulse_c_llvm;
+const { shellQuote } = module_workflows_lib_processes;
 /** The file PAL's command line is kept in, beside the modules PAL wrote: one argument a line, PAL's own path first, then every argument before `--outdir`. */
 const palArgvFile = "pal.argv";
 /** Runs `argv` in `cwd` with `env`, giving back its exit code and output. */
@@ -5434,7 +6333,7 @@ function buildCommand(database, includes, file, mode, cwd) {
     return { argv: [process.env.CC || "cc", ...envWords("CPPFLAGS"), ...envWords("CFLAGS"), ...includes.flatMap(dir => ["-I", dir]), ...mode, file], cwd };
 }
 /** `argv` as one line to print, each word quoted when it needs it. */
-const showCommand = (argv) => argv.map(word => /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, "'\\''")}'`).join(" ");
+const showCommand = (argv) => argv.map(shellQuote).join(" ");
 /** The last lines of a command's error output, on one line. */
 const errorTail = (ran) => (ran.stderr || ran.stdout).trim().split("\n").slice(-3).join(" ");
 /**
@@ -8796,6 +9695,326 @@ return trustGateModule;
 })();
 
 const verusGate = await (async () => {
+// shell-words.ts
+const module_shell_words = (() => {
+/**
+ * How `pdd-kit tool env` writes a path or a value so a shell reads it back unchanged, proved with LemmaScript.
+ *
+ * Each runtime function is a loop over the text's characters. The readers below are the specification: what a POSIX
+ * shell and what PowerShell make of the words these functions write. The readers run only in this file's proofs and
+ * tests.
+ */
+/**
+ * What a POSIX shell reads from `word`, starting at index `i`, as quote removal does: `'…'` keeps every character
+ * inside it, `\c` outside quotes is the character `c` (but a backslash before a newline joins lines instead), `:` is
+ * itself, and `"$PATH"` is the value `path` of PATH. `state` is 0 outside quotes, 1 inside single quotes and 2 after a
+ * backslash; `acc` is what was read before `i`. It fails (`ok` false) for anything else: an unquoted space, `$`, `~`
+ * or any other character a shell might expand or split, and a word that ends inside quotes or after a backslash.
+ */
+//@ pure
+function readShFrom(word, i, state, acc, path) {
+    //@ type i nat
+    //@ decreases word.length - i
+    if (i >= word.length)
+        return state === 0 ? { ok: true, text: acc } : { ok: false, text: "" };
+    const c = word.slice(i, i + 1);
+    if (state === 1) {
+        if (c === "'")
+            return readShFrom(word, i + 1, 0, acc, path);
+        return readShFrom(word, i + 1, 1, acc + c, path);
+    }
+    if (state === 2) {
+        if (c === "\n")
+            return { ok: false, text: "" };
+        return readShFrom(word, i + 1, 0, acc + c, path);
+    }
+    if (c === "'")
+        return readShFrom(word, i + 1, 1, acc, path);
+    if (c === "\\")
+        return readShFrom(word, i + 1, 2, acc, path);
+    if (c === ":")
+        return readShFrom(word, i + 1, 0, acc + ":", path);
+    if (word.slice(i, i + 7) === "\"$PATH\"")
+        return readShFrom(word, i + 7, 0, acc + path, path);
+    return { ok: false, text: "" };
+}
+/** What a POSIX shell reads from the whole of `word`, with `path` the value of PATH. */
+//@ pure
+function readShWord(word, path) {
+    // Note: a call is the reader itself, which the spot functions below rely on.
+    //@ ensures \result === readShWord(word, path)
+    return readShFrom(word, 0, 0, "", path);
+}
+/** The value an sh line `export PATH=…` gives PATH, when the shell's PATH was `path`. */
+//@ pure
+function readShPathLine(line, path) {
+    // Note: a call is the reader itself, which the spot functions below rely on.
+    //@ ensures \result === readShPathLine(line, path)
+    if (line.slice(0, 12) !== "export PATH=")
+        return { ok: false, text: "" };
+    return readShFrom(line, 12, 0, "", path);
+}
+/** PowerShell reads ‘ ’ ‚ ‛ as single quotes too. */
+//@ pure
+function isPowershellQuote(c) {
+    // Note: the call is the function itself, which the quoting loop's proof relies on.
+    //@ ensures \result === isPowershellQuote(c)
+    return c === "'" || c === "‘" || c === "’" || c === "‚" || c === "‛";
+}
+/**
+ * What PowerShell makes of the expression `expr` from index `i`: single-quoted strings, where two quotes in a row are
+ * the second of them, `[IO.Path]::PathSeparator` (the value `separator`) and `$env:PATH` (the value `path`), joined by
+ * ` + `. `state` is 0 where a term starts, 1 inside a string and 2 after a term; `acc` is the value so far. It fails
+ * (`ok` false) for anything else, and for an expression that doesn't end after a term.
+ */
+//@ pure
+function readPowershellFrom(expr, i, state, acc, separator, path) {
+    //@ type i nat
+    //@ decreases expr.length - i
+    if (i >= expr.length)
+        return state === 2 ? { ok: true, text: acc } : { ok: false, text: "" };
+    const c = expr.slice(i, i + 1);
+    if (state === 1) {
+        if (isPowershellQuote(c)) {
+            const next = expr.slice(i + 1, i + 2);
+            if (isPowershellQuote(next))
+                return readPowershellFrom(expr, i + 2, 1, acc + next, separator, path);
+            return readPowershellFrom(expr, i + 1, 2, acc, separator, path);
+        }
+        return readPowershellFrom(expr, i + 1, 1, acc + c, separator, path);
+    }
+    if (state === 2) {
+        if (expr.slice(i, i + 3) === " + ")
+            return readPowershellFrom(expr, i + 3, 0, acc, separator, path);
+        return { ok: false, text: "" };
+    }
+    if (isPowershellQuote(c))
+        return readPowershellFrom(expr, i + 1, 1, acc, separator, path);
+    if (expr.slice(i, i + 24) === "[IO.Path]::PathSeparator")
+        return readPowershellFrom(expr, i + 24, 2, acc + separator, separator, path);
+    if (expr.slice(i, i + 9) === "$env:PATH")
+        return readPowershellFrom(expr, i + 9, 2, acc + path, separator, path);
+    return { ok: false, text: "" };
+}
+/** What PowerShell makes of the whole of `expr`. */
+//@ pure
+function readPowershellExpression(expr, separator, path) {
+    // Note: a call is the reader itself, which the spot functions below rely on.
+    //@ ensures \result === readPowershellExpression(expr, separator, path)
+    return readPowershellFrom(expr, 0, 0, "", separator, path);
+}
+/** The value a PowerShell line `$env:PATH = …` gives PATH, when the path separator is `separator` and PATH was `path`. */
+//@ pure
+function readPowershellPathLine(line, separator, path) {
+    // Note: a call is the reader itself, which the spot functions below rely on.
+    //@ ensures \result === readPowershellPathLine(line, separator, path)
+    if (line.slice(0, 12) !== "$env:PATH = ")
+        return { ok: false, text: "" };
+    return readPowershellFrom(line, 12, 0, "", separator, path);
+}
+/** The inside of `text`'s first `n` characters as sh quoting writes them: each `'` as `'\''`. */
+//@ pure
+function shQuotedPrefix(text, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return "";
+    const c = text.slice(n - 1, n);
+    return shQuotedPrefix(text, n - 1) + (c === "'" ? "'\\''" : c);
+}
+/** The inside of `text`'s first `n` characters as PowerShell quoting writes them: each quote twice. */
+//@ pure
+function powershellQuotedPrefix(text, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return "";
+    const c = text.slice(n - 1, n);
+    return powershellQuotedPrefix(text, n - 1) + (isPowershellQuote(c) ? c + c : c);
+}
+/** The first `k` folders of an sh PATH line, after `export PATH=`, as `shPathLine` writes them. */
+//@ pure
+function shPathPrefix(folders, k) {
+    //@ type k nat
+    //@ decreases k
+    if (k === 0)
+        return "export PATH=";
+    const folder = k <= folders.length ? folders[k - 1] : "";
+    return shPathPrefix(folders, k - 1) + (k > 1 ? ":" : "") + "'" + shQuotedPrefix(folder, folder.length) + "'";
+}
+/** The first `k` folders of a PowerShell PATH line, after `$env:PATH = `, as `powershellPathLine` writes them. */
+//@ pure
+function powershellPathPrefix(folders, k) {
+    //@ type k nat
+    //@ decreases k
+    if (k === 0)
+        return "$env:PATH = ";
+    const folder = k <= folders.length ? folders[k - 1] : "";
+    return powershellPathPrefix(folders, k - 1) + "'" + powershellQuotedPrefix(folder, folder.length) + "' + [IO.Path]::PathSeparator + ";
+}
+/** `text` as one sh word: inside single quotes, with each `'` written as `'\''`. */
+function shQuote(text) {
+    //@ type i nat
+    // The sh quoting turns each path or value into one sh word that sh reads back as exactly that text
+    //@ ensures forall(p: string, readShWord(\result, p).ok && readShWord(\result, p).text === text)
+    // Note: the exact word, which the PATH line's proof builds on.
+    //@ ensures \result === "'" + shQuotedPrefix(text, text.length) + "'"
+    let out = "'";
+    let i = 0;
+    while (i < text.length) {
+        //@ invariant i <= text.length
+        //@ invariant out === "'" + shQuotedPrefix(text, i)
+        //@ decreases text.length - i
+        const c = text.slice(i, i + 1);
+        if (c === "'")
+            out = out + "'\\''";
+        else
+            out = out + c;
+        i = i + 1;
+    }
+    return out + "'";
+}
+/** `text` as one PowerShell string: inside single quotes, with each quote written twice. */
+function powershellQuote(text) {
+    //@ type i nat
+    // The PowerShell quoting turns each path or value into one string that PowerShell reads back as exactly that text
+    //@ ensures forall(s: string, forall(p: string, readPowershellExpression(\result, s, p).ok && readPowershellExpression(\result, s, p).text === text))
+    // Note: the exact string, which the PATH line's proof builds on.
+    //@ ensures \result === "'" + powershellQuotedPrefix(text, text.length) + "'"
+    let out = "'";
+    let i = 0;
+    while (i < text.length) {
+        //@ invariant i <= text.length
+        //@ invariant out === "'" + powershellQuotedPrefix(text, i)
+        //@ decreases text.length - i
+        const c = text.slice(i, i + 1);
+        if (isPowershellQuote(c))
+            out = out + c + c;
+        else
+            out = out + c;
+        i = i + 1;
+    }
+    return out + "'";
+}
+/** The sh line that puts `folders` first on PATH, in order, before the PATH the shell had. */
+function shPathLine(folders) {
+    //@ type k nat
+    //@ requires folders.length > 0
+    // The PATH line puts the given folders first, in order, and keeps the PATH the shell had after them
+    //@ ensures forall(p: string, readShPathLine(\result, p).ok && readShPathLine(\result, p).text === folders.join(":") + ":" + p)
+    let out = "export PATH=";
+    let k = 0;
+    while (k < folders.length) {
+        //@ invariant k <= folders.length
+        //@ invariant out === shPathPrefix(folders, k)
+        //@ decreases folders.length - k
+        if (k > 0)
+            out = out + ":";
+        out = out + shQuote(folders[k]);
+        k = k + 1;
+    }
+    return out + ":\"$PATH\"";
+}
+/** The PowerShell line that puts `folders` first on PATH, in order, before the PATH the shell had. */
+function powershellPathLine(folders) {
+    //@ type k nat
+    //@ requires folders.length > 0
+    // The PATH line puts the given folders first, in order, and keeps the PATH the shell had after them
+    //@ ensures forall(s: string, forall(p: string, readPowershellPathLine(\result, s, p).ok && readPowershellPathLine(\result, s, p).text === folders.join(s) + s + p))
+    let out = "$env:PATH = ";
+    let k = 0;
+    while (k < folders.length) {
+        //@ invariant k <= folders.length
+        //@ invariant out === powershellPathPrefix(folders, k)
+        //@ decreases folders.length - k
+        out = out + powershellQuote(folders[k]) + " + [IO.Path]::PathSeparator + ";
+        k = k + 1;
+    }
+    return out + "$env:PATH";
+}
+// The spot functions: exact answers, each proved from the contracts above alone, and each run by shell-words.test.ts.
+// They sit here, beside the helpers their contracts name: lsc 0.6.6 writes an imported function's contract into another
+// module with those helpers unqualified and without their module, so a spot in shell-words.test.ts can't build.
+// pdd_spot: an apostrophe ends the quotes, adds an escaped apostrophe and starts them again.
+//@ ensures \result === "'it'\\''s'"
+function spotShQuoteApostrophe() {
+    return shQuote("it's");
+}
+// pdd_spot: an empty value is still one word, two quotes.
+//@ ensures \result === "''"
+function spotShQuoteEmpty() {
+    return shQuote("");
+}
+// pdd_spot: a right single quotation mark, which PowerShell reads as a quote, is written twice.
+//@ ensures \result === "'a’’b'"
+function spotPowershellQuoteSmartQuote() {
+    return powershellQuote("a’b");
+}
+// pdd_spot: sh reads the PATH line as the folders first, in order, then the PATH it had.
+//@ ensures \result === "/a b:/c:/usr/bin"
+function spotShPathLineOrder() {
+    const line = shPathLine(["/a b", "/c"]);
+    const reading = readShPathLine(line, "/usr/bin");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: PowerShell reads its PATH line as the folders first, in order, each followed by the separator, then the PATH it had.
+//@ ensures \result === "C:/a;D:/b;C:/Windows"
+function spotPowershellPathLineOrder() {
+    const line = powershellPathLine(["C:/a", "D:/b"]);
+    const reading = readPowershellPathLine(line, ";", "C:/Windows");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: sh reads a quoted value with an apostrophe and a space back exactly.
+//@ ensures \result === "a'b c"
+function spotShQuoteRoundTrip() {
+    const word = shQuote("a'b c");
+    const reading = readShWord(word, "/p");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: PowerShell reads a quoted value with smart quotes back exactly.
+//@ ensures \result === "O‘Neil’s"
+function spotPowershellQuoteRoundTrip() {
+    const word = powershellQuote("O‘Neil’s");
+    const reading = readPowershellExpression(word, ";", "C:/x");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: one folder is enough for an sh PATH line.
+//@ ensures \result === "/x:/usr/bin"
+function spotShPathLineOneFolder() {
+    const line = shPathLine(["/x"]);
+    const reading = readShPathLine(line, "/usr/bin");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: one folder is enough for a PowerShell PATH line.
+//@ ensures \result === "C:/x;C:/Windows"
+function spotPowershellPathLineOneFolder() {
+    const line = powershellPathLine(["C:/x"]);
+    const reading = readPowershellPathLine(line, ";", "C:/Windows");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: the sh reader refuses an unquoted space, which a shell would split on.
+//@ ensures \result === false
+function spotShReaderRefusesSpace() {
+    return readShWord("a b", "").ok;
+}
+// pdd_spot: the sh PATH line reader refuses a line that sets another variable.
+//@ ensures \result === false
+function spotShPathLineReaderRefusesOtherLine() {
+    return readShPathLine("export PATHS='/x'", "/usr/bin").ok;
+}
+// pdd_spot: the PowerShell PATH line reader refuses a line that sets another variable.
+//@ ensures \result === false
+function spotPowershellPathLineReaderRefusesOtherLine() {
+    return readPowershellPathLine("$env:PATHS = '/x'", ";", "C:/Windows").ok;
+}
+// pdd_spot: the sh reader reads a quoted word, a colon and "$PATH" as the shell does.
+//@ ensures \result === "x:/p"
+function spotShReaderPath() {
+    return readShWord("'x':\"$PATH\"", "/p").text;
+}
+return { readShFrom, readShWord, readShPathLine, isPowershellQuote, readPowershellFrom, readPowershellExpression, readPowershellPathLine, shQuotedPrefix, powershellQuotedPrefix, shPathPrefix, powershellPathPrefix, shQuote, powershellQuote, shPathLine, powershellPathLine, spotShQuoteApostrophe, spotShQuoteEmpty, spotPowershellQuoteSmartQuote, spotShPathLineOrder, spotPowershellPathLineOrder, spotShQuoteRoundTrip, spotPowershellQuoteRoundTrip, spotShPathLineOneFolder, spotPowershellPathLineOneFolder, spotShReaderRefusesSpace, spotShPathLineReaderRefusesOtherLine, spotPowershellPathLineReaderRefusesOtherLine, spotShReaderPath };
+})();
+
 // platform-rules.ts
 const module_backends_verus_platform_rules = (() => {
 /**
@@ -13633,6 +14852,7 @@ const { accessSync, constants, existsSync, lstatSync, readdirSync, readlinkSync,
 const { cp, mkdtemp, readdir, readFile, rm, stat, writeFile } = node_fs_promises;
 const { homedir, tmpdir } = node_os;
 const { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } = node_path;
+const { shQuote } = module_shell_words;
 const { asciiStandIns, fromStandIns, toStandIns } = module_backends_verus_ascii;
 const { hostPlatform, patternsOf, platformsText, systemLine } = module_backends_verus_system;
 const { findUnzipLines, unzipLine } = module_backends_verus_unzip;
@@ -14290,8 +15510,6 @@ const specModulePaths = [`src/${specModuleName}.rs`, `src/${specModuleName}/`];
 const absoluteFiles = (crate, files) => new Set(files.map(file => /[\\/]$/.test(file) ? `${resolve(crate, file)}${sep}` : resolve(crate, file)));
 /** The ids of the specs of code outside `verus!`, which belong in the crate's spec module. */
 const outsideSpecs = new Set(["assume_specification", "external_type_specification", "external_trait_specification"]);
-/** `text` as one word of a POSIX shell command: as it is when nothing in it is special to the shell, else in single quotes. */
-const shellWord = (text) => /^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replaceAll("'", `'\\''`)}'`;
 /** Whether a package is one Verus verifies: `verify = true` under `[package.metadata.verus]`, or nothing known of it. */
 const verifies = (entry) => entry.metadata === undefined || entry.metadata?.verus?.verify === true;
 /** The project the crate at `dir` belongs to: the nearest folder at or above it with a `.git`, or `dir` itself. */
@@ -16353,7 +17571,7 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
     const here = workspace.filter(entry => entry.manifest_path === undefined || resolve(dirname(entry.manifest_path)) === resolve(crate));
     // A crate scaffold hasn't set up: Verus would check nothing in it, so say how to set it up instead of checking it.
     if (here.length && !here.some(verifies))
-        return { lines: [`NOT SET UP ${crate}: package ${here.map(entry => entry.name).join(", ")} doesn't set verify = true under [package.metadata.verus], so Verus would check nothing in it. Run pdd-kit tool verus scaffold --crate ${shellWord(crate)}, which sets it up, then run this again.`, expectFile === undefined ? "trust account: NOT JUSTIFIED (no VIR log was read)" : `trust account: DIFFERS from ${expectFile}`], matches: false };
+        return { lines: [`NOT SET UP ${crate}: package ${here.map(entry => entry.name).join(", ")} doesn't set verify = true under [package.metadata.verus], so Verus would check nothing in it. Run pdd-kit tool verus scaffold --crate ${shQuote(crate)}, which sets it up, then run this again.`, expectFile === undefined ? "trust account: NOT JUSTIFIED (no VIR log was read)" : `trust account: DIFFERS from ${expectFile}`], matches: false };
     const lines = [];
     const packages = here.length ? here : workspace.filter(entry => {
         if (verifies(entry))
