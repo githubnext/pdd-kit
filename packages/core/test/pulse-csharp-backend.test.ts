@@ -303,7 +303,9 @@ test("real palcs: in each of pal-csharp's own test programs palcs translates, th
         const asked = new Set(markers.filter(marker => marker.kind === "member" && !marker.message).map(marker => `${basename(marker.file)}:${marker.line - 1}:${marker.character}${marker.role === "set" ? ":set" : ""}`));
         const read = readSourceRanges(await readFile(join(out, "source_range_info.json"), "utf8"));
         assert.deepEqual(read.unread, [], name);
-        const emitted = new Set(read.records.filter(entry => entry.construct.startsWith("func_") && entry.module === `Func_${entry.construct.slice(5)}`).map(entry => `${basename(entry.file)}:${entry.line}:${entry.character}${/_set_/.test(entry.construct) ? ":set" : ""}`));
+        const setters = new Set(markers.filter(marker => marker.kind === "member" && marker.role === "set").map(marker => `${basename(marker.file)}:${marker.line - 1}:${marker.character}:${marker.function}`));
+        const emitted = new Set(read.records.filter(entry => entry.construct.startsWith("func_") && entry.module === `Func_${entry.construct.slice(5)}`)
+            .map(entry => `${basename(entry.file)}:${entry.line}:${entry.character}${setters.has(`${basename(entry.file)}:${entry.line}:${entry.character}:${entry.construct.slice(5)}`) ? ":set" : ""}`));
         for (const member of asked) if (!emitted.has(member)) differences.push(`${name} ${member}: asked, and palcs emits no function for it`);
         for (const member of emitted) if (!asked.has(member)) differences.push(`${name} ${member}: palcs emits a function the account doesn't ask for`);
     }
@@ -315,13 +317,53 @@ test("real palcs: in each of pal-csharp's own test programs palcs translates, th
     const odd = await mkdtemp(join(tmpdir(), "pdd-kit-palcs-unclassified-"));
     t.after(() => rm(odd, { recursive: true, force: true }));
     const file = join(odd, "Odd.cs");
-    await writeFile(file, "using System;\n\npublic class Odd\n{\n    ~Odd() { }\n    public event Action? Changed { add { } remove { } }\n    public int F() { int G() => 1; return G(); }\n}\n");
+    await writeFile(file, [
+        "using System;",
+        "using PalLang;",
+        "",
+        "public class Odd",
+        "{",
+        "    ~Odd() { }",
+        "    public event Action? Changed { add { } remove { } }",
+        "    public int F() { int G() => 1; return G(); }",
+        "    private int _x = 1 / Zero();",
+        "    private static readonly Func<int, int> Bad = x => 1 / x;",
+        "    private int[] _none = Array.Empty<int>();",
+        "    public static int Zero() => 0;",
+        "}",
+        "public class MyEx : Exception",
+        "{",
+        "    private readonly int _code;",
+        "    public MyEx(int code) { _code = code; }",
+        "    public MyEx(string m, int x) : base(m) { int z = 1 / x; }",
+        "    public int Bad(int x) => 1 / x;",
+        "}",
+        "[Region]",
+        "public class Node",
+        "{",
+        "    private int _v;",
+        "    public Node(int v) { _v = v; }",
+        "    public Node(int a, int b) { _v = a / b; }",
+        "}",
+        "",
+    ].join("\n"));
     const read = await boundMarkers(home, [file], odd);
     assert.ok(typeof read !== "string", String(read));
     assert.deepEqual(read.filter(marker => marker.kind === "unclassified").map(marker => [marker.line, marker.message]), [
-        [5, "a destructor, a member shape the trust account doesn't classify"],
-        [6, "an event with accessors, a member shape the trust account doesn't classify"],
-        [7, "a local function, a member shape the trust account doesn't classify"],
+        [6, "a destructor, a member shape the trust account doesn't classify"],
+        [7, "an event with accessors, a member shape the trust account doesn't classify"],
+        [8, "a local function, a member shape the trust account doesn't classify"],
+        [9, "a field initializer that runs code, which the trust account doesn't classify"],
+        [10, "a field initializer that runs code, which the trust account doesn't classify"],
+    ]);
+    // An exception class's or a [Region] class's constructor is exempt only when it just stores its parameters; any other
+    // code there is asked for, and palcs passes it over.
+    assert.deepEqual(read.filter(marker => marker.kind === "member" && marker.line >= 14).map(marker => [marker.name, marker.message ?? null]), [
+        ["MyEx.MyEx(int)", "an exception class's constructor that only stores its parameters, in palcs's Exceptions module (R19.1)"],
+        ["MyEx.MyEx(string, int)", null],
+        ["MyEx.Bad(int)", null],
+        ["Node.Node(int)", "a [Region] class's constructor that only stores its parameters (R27.16)"],
+        ["Node.Node(int, int)", null],
     ]);
 });
 

@@ -971,12 +971,27 @@ test("pulse-csharp: a property's getter and setter are each a member to verify, 
   const build = { project: join(root, "Unit.csproj"), name: "the Release build of Unit.csproj", defines: "TRACE;RELEASE", langVersion: "14.0", checksOverflow: false, files: [file], usings: "", sdk: "10.0.405" };
   const markers = [
     { kind: "member" as const, file, line: 6, character: 15, name: "Box.N.get", role: "get", message: null },
-    { kind: "member" as const, file, line: 6, character: 15, name: "Box.N.set", role: "set", message: null },
+    { kind: "member" as const, file, line: 6, character: 15, name: "Box.N.set", role: "set", message: null, function: "Box_set_N" },
   ];
   const setterDropped = await palcsTrust({ files: [file], out: join(root, "out"), root, palcs: "unused", markers, build });
   assert.match(setterDropped.text, /^UNPROVED {3}Box\.cs:6 Box\.N\.set {2}verified Box\.cs:5:15:set: the tools' output holds no evidence for it$/m, setterDropped.text);
   assert.doesNotMatch(setterDropped.text, /UNPROVED {3}Box\.cs:6 Box\.N\.get/);
   assert.equal(setterDropped.ok, false);
+
+  // A getter whose function's name only looks like a setter's (A_set_B.my_set_x) is the getter's evidence: a setter's
+  // function is the one palcs names for that setter.
+  await writeFile(join(root, "out", "source_range_info.json"), JSON.stringify([{ module: "Func_A_set_B_my_set_x", file: "Func_A_set_B_my_set_x.fst", construct: "func_A_set_B_my_set_x", source: { file, range: { start: { line: 5, character: 15 }, end: { line: 5, character: 16 } } } }]));
+  await writeFile(join(root, "out", "Func_A_set_B_my_set_x.fst"), "module Func_A_set_B_my_set_x\n");
+  await writeFile(join(root, "out", "Func_A_set_B_my_set_x.fst.messages"), "Verified module: Func_A_set_B_my_set_x\nAll verification conditions discharged successfully\n");
+  const lookalike = await palcsTrust({ files: [file], out: join(root, "out"), root, palcs: "unused", build, markers: [{ kind: "member" as const, file, line: 6, character: 15, name: "A_set_B.my_set_x.get", role: "get", message: null }] });
+  assert.equal(lookalike.ok, true, lookalike.text);
+  await rm(join(root, "out", "Func_A_set_B_my_set_x.fst"));
+  await rm(join(root, "out", "Func_A_set_B_my_set_x.fst.messages"));
+  await writeFile(join(root, "out", "source_range_info.json"), JSON.stringify([{ module: "Func_Box_N", file: "Func_Box_N.fst", construct: "func_Box_N", source: { file, range: { start: { line: 5, character: 15 }, end: { line: 5, character: 16 } } } }, { module: "Func_Box_set_N", file: "Func_Box_set_N.fst", construct: "func_Box_set_N", source: { file, range: { start: { line: 5, character: 15 }, end: { line: 5, character: 16 } } } }]));
+  await writeFile(join(root, "out", "Func_Box_set_N.fst"), "module Func_Box_set_N\n");
+  await writeFile(join(root, "out", "Func_Box_set_N.fst.messages"), "Verified module: Func_Box_set_N\nAll verification conditions discharged successfully\n");
+  const both = await palcsTrust({ files: [file], out: join(root, "out"), root, palcs: "unused", markers, build });
+  assert.equal(both.ok, true, both.text);
 
   const destructor = await palcsTrust({ files: [file], out: join(root, "out"), root, palcs: "unused", build, markers: [markers[0]!, { kind: "unclassified" as const, file, line: 7, character: 4, name: "Box.~Box()", role: "", message: "a destructor, a member shape the trust account doesn't classify" }] });
   assert.match(destructor.text, /^UNREAD {5}Box\.cs:7 {2}Box\.~Box\(\): a destructor, a member shape the trust account doesn't classify$/m, destructor.text);

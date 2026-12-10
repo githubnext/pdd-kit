@@ -5791,24 +5791,59 @@ bool ExceptionClass(INamedTypeSymbol? t)
     for (var at = t; at is not null; at = at.BaseType) if (at.ToDisplayString() == "System.Exception") return true;
     return false;
 }
+// Whether a constructor only stores parameters and constants in the object's own fields and properties, passing only
+// those to the constructor it chains to.
+bool OnlyStores(ConstructorDeclarationSyntax c, SemanticModel model)
+{
+    bool Plain(ExpressionSyntax x) => model.GetConstantValue(x).HasValue || model.GetSymbolInfo(x).Symbol is IParameterSymbol;
+    bool Store(ExpressionSyntax x) => x is AssignmentExpressionSyntax a && a.IsKind(SyntaxKind.SimpleAssignmentExpression)
+        && (a.Left is IdentifierNameSyntax || a.Left is MemberAccessExpressionSyntax { Expression: ThisExpressionSyntax })
+        && model.GetSymbolInfo(a.Left).Symbol is IFieldSymbol or IPropertySymbol && Plain(a.Right);
+    if (c.Initializer is { } chained && !chained.ArgumentList.Arguments.All(argument => Plain(argument.Expression))) return false;
+    if (c.ExpressionBody is { } arrow) return Store(arrow.Expression);
+    return c.Body is null || c.Body.Statements.All(statement => statement is ExpressionStatementSyntax { Expression: var x } && Store(x));
+}
+// Whether an initializer runs no code of its own: a constant, a default, or an empty array (new T[0], Array.Empty<T>(),
+// which pal-csharp reads as a fresh empty array, R22.8), with any ! or parentheses around it.
+bool NoCode(ExpressionSyntax value, SemanticModel model)
+{
+    while (value is PostfixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.SuppressNullableWarningExpression } or ParenthesizedExpressionSyntax)
+        value = value is PostfixUnaryExpressionSyntax suppressed ? suppressed.Operand : ((ParenthesizedExpressionSyntax)value).Expression;
+    if (model.GetConstantValue(value).HasValue || value.IsKind(SyntaxKind.DefaultLiteralExpression) || value is DefaultExpressionSyntax) return true;
+    if (value is ArrayCreationExpressionSyntax { Initializer: null } array && array.Type.RankSpecifiers.Count == 1 && array.Type.RankSpecifiers[0].Sizes is [var size] && model.GetConstantValue(size) is { HasValue: true, Value: 0 }) return true;
+    return value is InvocationExpressionSyntax { ArgumentList.Arguments.Count: 0 } call && model.GetSymbolInfo(call).Symbol is IMethodSymbol { Name: "Empty", ContainingType: var type } && type.ToDisplayString() == "System.Array";
+}
+// Whether a field's or a property's initializer is code the account asks about: not a specification's, and under
+// [assembly: TranslateAnnotatedOnly] only in a type pal-csharp's annotations reach.
+bool InitializerAsked(ISymbol member)
+{
+    if (PalNamed(member, "SpecAttribute", "ModelAttribute") || member.ContainingType is not { } owner || SpecTypeDeclaration(owner) || PalNamed(owner, "SpecAttribute")) return false;
+    return !annotatedOnly || owner.GetAttributes().Any(PalAttribute) || owner.GetMembers().Any(m => Annotated(m) || m is IPropertySymbol p && (Annotated(p.GetMethod) || Annotated(p.SetMethod)));
+}
 string? Exempt(ISymbol symbol)
 {
     if (PalNamed(symbol, "SpecAttribute", "LemmaAttribute", "ModelAttribute")) return "ghost: a [Spec], [Lemma] or [Model]";
     if (ModelChain(symbol)) return "an override of a [Model], a specification (R9.6)";
     if (PalNamed(symbol, "SpecOpAttribute", "SpecCtorAttribute", "SpecCaseAttribute", "SpecBindingAttribute")) return "a specification binding, its F* meaning trusted as written";
     if (SpecTypeDeclaration(symbol.ContainingType)) return "a member of a specification type (R11.1a)";
-    if (ExceptionClass(symbol.ContainingType)) return "a member of an exception class, declared in palcs's Exceptions module (R19.1)";
-    if (symbol is IMethodSymbol { MethodKind: MethodKind.Constructor } && PalNamed(symbol.ContainingType, "RegionAttribute")) return "a [Region] class's constructor (R27.16)";
+    // An exception class's, or a [Region] class's, constructor that only stores its parameters and constants in the
+    // object's own fields: pal-csharp models it as the record it builds and never compiles its body. Any other code in
+    // such a class is asked for, and unproved when palcs passes it over.
+    if (symbol is IMethodSymbol { MethodKind: MethodKind.Constructor } ctor && (ExceptionClass(symbol.ContainingType) || PalNamed(symbol.ContainingType, "RegionAttribute"))
+        && ctor.DeclaringSyntaxReferences.All(r => r.GetSyntax() is ConstructorDeclarationSyntax c && OnlyStores(c, compilation.GetSemanticModel(c.SyntaxTree))))
+        return ExceptionClass(symbol.ContainingType) ? "an exception class's constructor that only stores its parameters, in palcs's Exceptions module (R19.1)" : "a [Region] class's constructor that only stores its parameters (R27.16)";
     // A property's or an indexer's contract may sit on the property or on an accessor (R22.13).
     var annotated = Annotated(symbol) || symbol is IMethodSymbol { AssociatedSymbol: { } owner } && Annotated(owner)
         || symbol is IPropertySymbol p && (Annotated(p.GetMethod) || Annotated(p.SetMethod));
     if (annotatedOnly && !annotated) return "unannotated, outside [assembly: TranslateAnnotatedOnly]'s scope (R20.1, R22.3)";
     return null;
 }
-void PrintMember(SyntaxToken token, string name, string role, string? exempt, string kind = "member")
+void PrintMember(SyntaxToken token, string name, string role, string? exempt, string kind = "member", ISymbol? function = null)
 {
     var span = token.GetLocation().GetLineSpan();
-    Console.WriteLine(JsonSerializer.Serialize(new { kind, file = span.Path, line = span.StartLinePosition.Line + 1, character = span.StartLinePosition.Character, name, role, message = exempt }));
+    // The function palcs names for it (Pal.Compiler's Naming.Of, R2.1), so a setter's evidence is told from a getter's by its name.
+    var named = function is null ? null : Pal.Compiler.Frontend.Naming.Of(function);
+    Console.WriteLine(JsonSerializer.Serialize(new { kind, file = span.Path, line = span.StartLinePosition.Line + 1, character = span.StartLinePosition.Character, name, role, message = exempt, function = named }));
 }
 bool HasBody(SyntaxNode? body) => body is not null;
 var given = new HashSet<string>(args.Select(Path.GetFullPath));
@@ -5854,6 +5889,8 @@ foreach (var tree in compilation.SyntaxTrees.Where(t => given.Contains(Path.GetF
             {
                 if (model.GetDeclaredSymbol(property) is not IPropertySymbol symbol) continue;
                 var token = property is PropertyDeclarationSyntax named ? named.Identifier : ((IndexerDeclarationSyntax)property).ThisKeyword;
+                if (property is PropertyDeclarationSyntax { Initializer.Value: var value } && !NoCode(value, model) && InitializerAsked(symbol))
+                    PrintMember(token, symbol.ToDisplayString(), "", "a property initializer that runs code, which the trust account doesn't classify", "unclassified");
                 var arrow = property is PropertyDeclarationSyntax p ? p.ExpressionBody : ((IndexerDeclarationSyntax)property).ExpressionBody;
                 if (arrow is not null)
                 {
@@ -5868,9 +5905,18 @@ foreach (var tree in compilation.SyntaxTrees.Where(t => given.Contains(Path.GetF
                     var role = accessor.Keyword.ValueText;
                     if (role is not ("get" or "set" or "init")) { PrintMember(accessor.Keyword, $"{symbol.ToDisplayString()}.{role}", role, "an accessor the trust account doesn't classify", "unclassified"); continue; }
                     var exempt = Exempt(symbol) ?? (model.GetDeclaredSymbol(accessor) is { } method ? Exempt(method) : null);
-                    PrintMember(token, $"{symbol.ToDisplayString()}.{role}", role == "get" ? "get" : "set", exempt);
+                    PrintMember(token, $"{symbol.ToDisplayString()}.{role}", role == "get" ? "get" : "set", exempt, "member", model.GetDeclaredSymbol(accessor));
                     if (exempt is null) Lambdas(accessor, symbol);
                 }
+                continue;
+            }
+            // A field's or an auto-property's initializer that runs code when the object, or the type, is made; palcs passes
+            // such code over.
+            case VariableDeclaratorSyntax { Initializer.Value: var value, Parent.Parent: FieldDeclarationSyntax } variable when !NoCode(value, model):
+            {
+                var field = model.GetDeclaredSymbol(variable);
+                if (field is null || !InitializerAsked(field)) continue;
+                PrintMember(variable.Identifier, field.ToDisplayString(), "", "a field initializer that runs code, which the trust account doesn't classify", "unclassified");
                 continue;
             }
             // Executable code in a shape the account doesn't classify: never passed over, never exempt.
@@ -6289,18 +6335,11 @@ async function palcsTrust(options) {
         for (const marker of escapes)
             fail(`ESCAPE     generated ${name}:${marker.line}: ${marker.marker}: ${marker.text}  (an assume or admit is never trusted, whatever comment it has: prove it instead)`);
     }
-    // Each function palcs emitted for a member, from a module F* verified cleanly: the member's evidence, at its C# start.
+    // What palcs records of the C# each construct came from, read whole; matched to the members below.
     const ranges = await readFile(join(out, "source_range_info.json"), "utf8").catch(() => undefined);
     if (ranges === undefined)
         lines.push(ledger.incomplete(`PALCS      ${show(out)}/source_range_info.json is missing: palcs's record of the C# each construct came from wasn't kept`));
-    else {
-        for (const construct of ledger.records(readSourceRanges(ranges), "source_range_info.json", lines)) {
-            if (!construct.construct.startsWith("func_") || construct.module !== `Func_${construct.construct.slice(5)}` || !verified.has(construct.module))
-                continue;
-            // A setter's function is named for set_<name>, a getter's for get_<name> or the property's own name (R9.20, R22.13).
-            ledger.evidence("verified", memberKey(key(resolve(root, construct.file)), construct.line, construct.character, /_set_/.test(construct.construct)), construct.module);
-        }
-    }
+    const constructs = ranges === undefined ? [] : ledger.records(readSourceRanges(ranges), "source_range_info.json", lines);
     const sources = new Map();
     for (const path of files) {
         const text = await readFile(path, "utf8").catch(() => undefined);
@@ -6348,7 +6387,18 @@ async function palcsTrust(options) {
             }
         }
     }
-    lines.push(...palcsObligations(ledger, typeof markers === "string" ? undefined : markers.filter(marker => marker.kind === "member" || marker.kind === "unclassified"), files, show, key));
+    const members = typeof markers === "string" ? undefined : markers.filter(marker => marker.kind === "member" || marker.kind === "unclassified");
+    lines.push(...palcsObligations(ledger, members, files, show, key));
+    // Each function palcs emitted for a member, from a module F* verified cleanly: the member's evidence, at its C# start.
+    // A setter's function is the one palcs names for the setter (Naming.Of, R2.1); every other function at a member's
+    // start, a getter's, a method's, a view's variant of it (R32.13), is the member's own.
+    const setters = new Set((members ?? []).filter(member => member.role === "set" && member.function).map(member => `${memberKey(key(member.file), member.line - 1, member.character ?? -1, false)}\0${member.function}`));
+    for (const construct of constructs) {
+        if (!construct.construct.startsWith("func_") || construct.module !== `Func_${construct.construct.slice(5)}` || !verified.has(construct.module))
+            continue;
+        const at = memberKey(key(resolve(root, construct.file)), construct.line, construct.character, false);
+        ledger.evidence("verified", memberKey(key(resolve(root, construct.file)), construct.line, construct.character, setters.has(`${at}\0${construct.construct.slice(5)}`)), construct.module);
+    }
     const ir = await readFile(join(out, palcsIrFile), "utf8").catch(() => undefined);
     if (ir === undefined)
         lines.push(ledger.incomplete(`PALCS      ${show(out)}/${palcsIrFile} is missing: the IR \`palcs --print-ir\` prints, which shows each Pal.InlinePulse, wasn't kept`));
