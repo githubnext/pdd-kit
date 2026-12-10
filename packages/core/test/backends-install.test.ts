@@ -63,6 +63,27 @@ test("a tool that isn't in pdd-kit's tools folder is installed into <tools>/<too
     }
 });
 
+// On Windows each command starts behind Git for Windows' sh, which rewrites an argument that looks like a POSIX path when
+// it starts a program that isn't its own, such as git's sparse pattern /*.
+test("an install's command gets its arguments as written, also on Windows, where it starts behind sh; a script's environment stays as it was", async t => {
+    await online(t);
+    const args = ["/*", "--pattern=/a/b", "-I/usr/include", "!/skip/"];
+    const record = "require('node:fs').writeFileSync('args.json', JSON.stringify(process.argv.slice(1)))";
+    const home = await pinnedToolHome({
+        tool: "widget",
+        version: "1.2.3",
+        installed: async dir => (await readFile(join(dir, "tool"), "utf8").catch(() => "")).trim() === "1.2.3",
+        install: () => [
+            { argv: [process.execPath, "-e", record, ...args] },
+            { argv: ["sh", "-c", 'printf %s "${MSYS2_ARG_CONV_EXCL-none}" > conversion; echo 1.2.3 > tool'] },
+        ],
+        hosts: ["widgets.example.org"],
+        relocatable: true,
+    }, signal());
+    assert.deepEqual(JSON.parse(await readFile(join(home, "args.json"), "utf8")), args);
+    assert.equal(await readFile(join(home, "conversion"), "utf8"), process.env.MSYS2_ARG_CONV_EXCL ?? "none");
+});
+
 test("an install into a tool's folder that was there already leaves it unmarked, and keeps what was in it", async t => {
     const tools = await online(t);
     const dir = join(tools, "widget", "1.2.3");
