@@ -4,8 +4,10 @@ import { test } from "node:test";
 import { checkOutcome, reportedLength, rerunsAlone, stoppedReason, takesNext, workerCount, type Outcome } from "../src/backends/mutate-job-rules.ts";
 
 // The proofs read numbers as integers. mutate hands these rules exit codes, which are whole numbers (Windows ones up to
-// 2^32 - 1), and counts and positions, which are whole numbers below a run's mutants. Each rule is checked here against
-// the inline code it replaced in spec-quality-tools.ts, over every small case and the edges of those numbers.
+// 2^32 - 1); a --jobs of at least 1; counts and positions, which are whole numbers from 0; and an iteration run's first
+// survivor's position, which is Infinity until it has one, when takesNext's `stopping` is false and it reads no stopAt.
+// Each rule is checked here against the inline code it replaced in spec-quality-tools.ts, over every small case and the
+// edges of those numbers, Infinity included.
 
 const outcomes: Outcome[] = ["killed", "survived", "unviable", "timeout", "error"];
 const exits = [0, 1, 2, 124, 125, 126, 127, 128, 137, 143, 255, 256, 3221225477, 2 ** 32 - 1, Number.MAX_SAFE_INTEGER];
@@ -55,6 +57,6 @@ test("stoppedReason names what the old expression named", () => {
     const partial = reported < planned;
     const old = !partial ? undefined : survivors ? "survivor" : budgetOut ? "budget" : "sample";
     const reason = stoppedReason(reported, planned, survivors, budgetOut);
-    assert.equal(reason === "" ? undefined : reason, old);
+    assert.equal(reason === "none" ? undefined : reason, old);
   }
 });

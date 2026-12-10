@@ -26,9 +26,9 @@ method rerunsAlone (workers : Int) (outcome : Outcome) returns (res : Bool)
     return Pure.rerunsAlone workers outcome
 
 method workerCount (jobs : Int) (tried : Int) (reused : Int) returns (res : Int)
-  ensures ensures_1: (res ≥ 1 : Prop)
-  ensures ensures_2: (res = 1 ∨ res ≤ jobs ∧ res ≤ tried - reused : Prop)
-  ensures ensures_3: (res = jobs ∨ res = tried - reused ∨ res = 1 : Prop)
+  ensures ensures_1: (jobs ≥ 1 → jobs ≤ tried - reused → res = jobs : Prop)
+  ensures ensures_2: (tried - reused ≥ 1 → tried - reused < jobs → res = tried - reused : Prop)
+  ensures ensures_3: (jobs < 1 ∨ tried - reused < 1 → res = 1 : Prop)
   do
     return Pure.workerCount jobs tried reused
 
@@ -60,127 +60,9 @@ method reportedLength (outcomes : Array Outcome) (has : Array Bool) (iterating :
     return k
 
 method stoppedReason (reported : Int) (planned : Int) (survivors : Int) (budgetOut : Bool) returns (res : StopReason)
-  ensures ensures_1: (reported ≥ planned → res = StopReason.«» : Prop)
+  ensures ensures_1: (reported ≥ planned → res = StopReason.none : Prop)
   ensures ensures_2: (reported < planned → survivors > 0 → res = StopReason.survivor : Prop)
   ensures ensures_3: (reported < planned → survivors ≤ 0 → budgetOut → res = StopReason.budget : Prop)
   ensures ensures_4: (reported < planned → survivors ≤ 0 → ¬(budgetOut) → res = StopReason.sample : Prop)
   do
     return Pure.stoppedReason reported planned survivors budgetOut
-
-method spotExitZeroSurvives  returns (res : Outcome)
-  ensures ensures_1: (res = Outcome.survived : Prop)
-  do
-    return Pure.spotExitZeroSurvives
-
-method spotExit125Unviable  returns (res : Outcome)
-  ensures ensures_1: (res = Outcome.unviable : Prop)
-  do
-    return Pure.spotExit125Unviable
-
-method spotExitOneKills  returns (res : Outcome)
-  ensures ensures_1: (res = Outcome.killed : Prop)
-  do
-    return Pure.spotExitOneKills
-
-method spotSignalIsError  returns (res : Outcome)
-  ensures ensures_1: (res = Outcome.error : Prop)
-  do
-    return Pure.spotSignalIsError
-
-method spotExit137IsError  returns (res : Outcome)
-  ensures ensures_1: (res = Outcome.error : Prop)
-  do
-    return Pure.spotExit137IsError
-
-method spotTimeoutFirst  returns (res : Outcome)
-  ensures ensures_1: (res = Outcome.timeout : Prop)
-  do
-    return Pure.spotTimeoutFirst
-
-method spotRerunTimeout  returns (res : Bool)
-  ensures ensures_1: (res = true : Prop)
-  do
-    return Pure.spotRerunTimeout
-
-method spotNoRerunWhenAlone  returns (res : Bool)
-  ensures ensures_1: (res = false : Prop)
-  do
-    return Pure.spotNoRerunWhenAlone
-
-method spotNoRerunKilled  returns (res : Bool)
-  ensures ensures_1: (res = false : Prop)
-  do
-    return Pure.spotNoRerunKilled
-
-method spotWorkersLeft  returns (res : Int)
-  ensures ensures_1: (res = 3 : Prop)
-  do
-    return Pure.spotWorkersLeft
-
-method spotWorkersAtLeastOne  returns (res : Int)
-  ensures ensures_1: (res = 1 : Prop)
-  do
-    return Pure.spotWorkersAtLeastOne
-
-method spotWorkersJobs  returns (res : Int)
-  ensures ensures_1: (res = 2 : Prop)
-  do
-    return Pure.spotWorkersJobs
-
-method spotNoTakeAfterCancel  returns (res : Bool)
-  ensures ensures_1: (res = false : Prop)
-  do
-    return Pure.spotNoTakeAfterCancel
-
-method spotNoTakePastSurvivor  returns (res : Bool)
-  ensures ensures_1: (res = false : Prop)
-  do
-    return Pure.spotNoTakePastSurvivor
-
-method spotTakesBeforeSurvivor  returns (res : Bool)
-  ensures ensures_1: (res = true : Prop)
-  do
-    return Pure.spotTakesBeforeSurvivor
-
-method spotNoTakeAfterBudget  returns (res : Bool)
-  ensures ensures_1: (res = false : Prop)
-  do
-    return Pure.spotNoTakeAfterBudget
-
-method spotReportStopsAtGap  returns (res : Int)
-  ensures ensures_1: (res = 1 : Prop)
-  do
-    let _t0 ← reportedLength #[Outcome.killed, Outcome.killed, Outcome.killed] #[true, false, true] false
-    return _t0
-
-method spotReportStopsAfterSurvivor  returns (res : Int)
-  ensures ensures_1: (res = 2 : Prop)
-  do
-    let _t1 ← reportedLength #[Outcome.killed, Outcome.survived, Outcome.killed] #[true, true, true] true
-    return _t1
-
-method spotReportFullRun  returns (res : Int)
-  ensures ensures_1: (res = 3 : Prop)
-  do
-    let _t2 ← reportedLength #[Outcome.killed, Outcome.survived, Outcome.killed] #[true, true, true] false
-    return _t2
-
-method spotStopSurvivor  returns (res : StopReason)
-  ensures ensures_1: (res = StopReason.survivor : Prop)
-  do
-    return Pure.spotStopSurvivor
-
-method spotStopBudget  returns (res : StopReason)
-  ensures ensures_1: (res = StopReason.budget : Prop)
-  do
-    return Pure.spotStopBudget
-
-method spotStopSample  returns (res : StopReason)
-  ensures ensures_1: (res = StopReason.sample : Prop)
-  do
-    return Pure.spotStopSample
-
-method spotNotStopped  returns (res : StopReason)
-  ensures ensures_1: (res = StopReason.«» : Prop)
-  do
-    return Pure.spotNotStopped

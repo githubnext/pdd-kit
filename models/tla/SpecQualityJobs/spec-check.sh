@@ -1,0 +1,57 @@
+#!/bin/sh
+# The SpecQualityJobs spec's check, for spec and model mutation testing and for reviewers. It exits 0 only when all of
+# these hold:
+# - TLC passes every configuration in models/tla/SpecQualityJobs, each with the module of its name, as CI runs them;
+# - with Fixed = FALSE, the run before a worker stopped taking mutants at the caller's cancel and before its last look,
+#   TLC gives a counterexample for StartsOnceWithinLimits, for CancelledRunWritesNoReport and for the SPOT
+#   SpotCancelBetweenChecksFails;
+# - TLC gives a counterexample for every refuted SPOT in SpecQualityJobsSpots.tla, under the constants of the Spots
+#   configuration its second word names (RefutedFull* under SpecQualityJobsSpotsFull.cfg).
+# Needs java on PATH. Runs pdd-kit's own TLC wrapper, which installs the pinned TLA+ tools. At most 8 TLC runs go at
+# once, each with a 2 GB heap and its own Java temporary folder, where TLC unpacks its standard modules.
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/../../.." && pwd)
+work=$(mktemp -d) || exit 1
+trap 'rm -rf "$work"' EXIT
+cp "$here"/*.tla "$here"/*.cfg "$work"/
+run() {
+  expected=$1 cfg=$2 spec=$3 name=$4
+  mkdir -p "$work/tmp-$name"
+  verdict=$(JAVA_TOOL_OPTIONS="-Xmx2g -Djava.io.tmpdir=$work/tmp-$name" node "$root/bin/pdd-kit.mjs" tool tla tlc --config "$cfg" "$work/$spec" -workers 2 2>&1 | head -n 1 | cut -d: -f1)
+  if [ "$verdict" = "$expected" ]; then echo "ok $name: $verdict" > "$work/result-$name"
+  else echo "FAIL $name: expected $expected, got $verdict" > "$work/result-$name"; fi
+}
+running=0
+throttle() {
+  running=$((running + 1))
+  if [ "$running" -ge 8 ]; then wait; running=0; fi
+}
+: > "$work/expected"
+for cfg in "$here"/*.cfg; do
+  base=$(basename "$cfg" .cfg)
+  echo "$base" >> "$work/expected"
+  run PASS "$work/$base.cfg" "$base.tla" "$base" &
+  throttle
+done
+for name in StartsOnceWithinLimits CancelledRunWritesNoReport SpotCancelBetweenChecksFails; do
+  echo "BeforeFix$name" >> "$work/expected"
+  case "$name" in Spot*) from=SpecQualityJobsSpotsFull spec=SpecQualityJobsSpots.tla ;; *) from=MCSpecQualityJobsFull spec=MCSpecQualityJobs.tla ;; esac
+  { sed -n '/^CONSTANTS/,/^SPECIFICATION/p' "$here/$from.cfg" | sed 's/Fixed = TRUE/Fixed = FALSE/'; printf 'PROPERTY %s\nCHECK_DEADLOCK FALSE\n' "$name"; } > "$work/BeforeFix$name.cfg"
+  run COUNTEREXAMPLE "$work/BeforeFix$name.cfg" "$spec" "BeforeFix$name" &
+  throttle
+done
+for name in $(grep -o '^Refuted[A-Za-z]*' "$here/SpecQualityJobsSpots.tla"); do
+  group=$(echo "$name" | sed 's/^Refuted\(Full\|Iterating\|One\).*/\1/')
+  echo "$name" >> "$work/expected"
+  { sed -n '/^CONSTANTS/,/^SPECIFICATION/p' "$here/SpecQualityJobsSpots$group.cfg"; printf 'PROPERTY %s\nCHECK_DEADLOCK FALSE\n' "$name"; } > "$work/$name.cfg"
+  run COUNTEREXAMPLE "$work/$name.cfg" SpecQualityJobsSpots.tla "$name" &
+  throttle
+done
+wait
+status=0
+while read -r name; do
+  if [ -f "$work/result-$name" ]; then cat "$work/result-$name"; else echo "FAIL $name: no result"; fi
+  grep -q '^ok' "$work/result-$name" 2>/dev/null || status=1
+done < "$work/expected"
+exit "$status"

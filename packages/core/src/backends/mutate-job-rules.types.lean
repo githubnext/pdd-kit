@@ -12,7 +12,7 @@ inductive Outcome where
 deriving Repr, Inhabited, DecidableEq
 
 inductive StopReason where
-  | «» : StopReason
+  | none : StopReason
   | survivor : StopReason
   | budget : StopReason
   | sample : StopReason
@@ -54,7 +54,7 @@ def takesNext (position : Int) (tried : Int) (stopping : Bool) (stopAt : Int) (t
 
 def stoppedReason (reported : Int) (planned : Int) (survivors : Int) (budgetOut : Bool) : StopReason :=
   if reported ≥ planned then
-    StopReason.«»
+    StopReason.none
   else
     if survivors > 0 then
       StopReason.survivor
@@ -63,65 +63,5 @@ def stoppedReason (reported : Int) (planned : Int) (survivors : Int) (budgetOut 
         StopReason.budget
       else
         StopReason.sample
-
-def spotExitZeroSurvives  : Outcome :=
-  checkOutcome false false 0
-
-def spotExit125Unviable  : Outcome :=
-  checkOutcome false false 125
-
-def spotExitOneKills  : Outcome :=
-  checkOutcome false false 1
-
-def spotSignalIsError  : Outcome :=
-  checkOutcome false true 0
-
-def spotExit137IsError  : Outcome :=
-  checkOutcome false false 137
-
-def spotTimeoutFirst  : Outcome :=
-  checkOutcome true true 1
-
-def spotRerunTimeout  : Bool :=
-  rerunsAlone 4 Outcome.timeout
-
-def spotNoRerunWhenAlone  : Bool :=
-  rerunsAlone 1 Outcome.timeout
-
-def spotNoRerunKilled  : Bool :=
-  rerunsAlone 4 Outcome.killed
-
-def spotWorkersLeft  : Int :=
-  workerCount 8 5 2
-
-def spotWorkersAtLeastOne  : Int :=
-  workerCount 4 3 3
-
-def spotWorkersJobs  : Int :=
-  workerCount 2 10 0
-
-def spotNoTakeAfterCancel  : Bool :=
-  takesNext 0 5 false 0 false true
-
-def spotNoTakePastSurvivor  : Bool :=
-  takesNext 3 5 true 2 false false
-
-def spotTakesBeforeSurvivor  : Bool :=
-  takesNext 1 5 true 2 false false
-
-def spotNoTakeAfterBudget  : Bool :=
-  takesNext 1 5 false 0 true false
-
-def spotStopSurvivor  : StopReason :=
-  stoppedReason 2 5 1 true
-
-def spotStopBudget  : StopReason :=
-  stoppedReason 2 5 0 true
-
-def spotStopSample  : StopReason :=
-  stoppedReason 2 5 0 false
-
-def spotNotStopped  : StopReason :=
-  stoppedReason 5 5 1 true
 
 end Pure

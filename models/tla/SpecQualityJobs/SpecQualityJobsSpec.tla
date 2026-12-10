@@ -5,13 +5,21 @@
 (* - a tree "works" while its worker refreshes it, writes a mutant in it,  *)
 (*   or runs a check in it (treeWork);                                     *)
 (* - a mutant "starts" when a worker takes it to prepare (wst becomes      *)
-(*   "prep"); a cached one never starts;                                   *)
+(*   "prep"), and its check "starts" when runProcess spawns it (wst        *)
+(*   becomes "running"); a cached mutant never starts;                     *)
+(* - a survivor's stop is "published" once its outcome is in the cache     *)
+(*   (stopAt moves to it);                                                 *)
+(* - the run's "last look" for the caller's cancel comes once its checks   *)
+(*   and alone-reruns have ended, before it writes its report (phase       *)
+(*   "rerun" ends there);                                                  *)
 (* - the run "fails" when its promise rejects (phase "failed"), and        *)
-(*   "reports" when it writes its report (phase "done").                   *)
+(*   "reports" when it writes its report (phase "done");                   *)
+(* - the report is which mutants it lists, in the order tried, with their  *)
+(*   outcomes; the written report then orders them by place in the files.  *)
 (***************************************************************************)
 EXTENDS Naturals, Sequences
 
-CONSTANTS W, N, Cached, CachedOutcome, Iterating, Budgeted
+CONSTANTS W, N, Cached, CachedOutcome, Iterating, Budgeted, Fixed
 
 VARIABLES next, wst, wpos, stop, results, stopAt, timeUp, cancelled, phase, rerunList, rerunI, started, treeWork, report
 
@@ -22,33 +30,45 @@ Positions == 0..(N - 1)
 Settled == {"killed", "survived", "unviable"}
 
 Starts(w) == wst[w] # "prep" /\ wst'[w] = "prep"
+ChecksStart(w) == wst[w] # "running" /\ wst'[w] = "running"
 
-\* A worker refreshes its tree for a mutant only once the check it ran there before has ended, and no worker works in another's tree, so no two checks ever share a tree
+\* A worker refreshes its tree only while no check of its runs there, and the reruns use tree 1 only once every worker has stopped, so no two checks ever share a tree
 TreeFreeBeforeRefresh ==
-    /\ \A w \in Workers : wst[w] \in {"idle", "done"} => ~treeWork[w]
-    /\ phase \in {"rerun", "report", "done"} => \A w \in Workers : wst[w] = "done" /\ ~treeWork[w]
+    /\ [][\A w \in Workers : Starts(w) => ~treeWork[w]]_vars
+    /\ [](phase \in {"rerun", "report", "done"} => \A w \in Workers : wst[w] = "done" /\ ~treeWork[w])
 
-\* Each mutant starts at most once in the parallel run, and none starts past an iteration run's first survivor, after the budget ran out or after the caller cancelled
+\* Each mutant starts at most once in the parallel run, none after a published survivor before it, the budget or a cancel, and no check starts once a signal for it fired
 StartsOnceWithinLimits ==
-    [][\A w \in Workers : Starts(w) => /\ wpos'[w] \notin started
-                                      /\ wpos'[w] < stopAt /\ ~timeUp /\ ~cancelled]_vars
+    [][\A w \in Workers :
+         /\ Starts(w) => (wpos'[w] \notin started /\ wpos'[w] < stopAt /\ ~timeUp /\ ~cancelled)
+         /\ ChecksStart(w) => (~stop[w] /\ ~timeUp /\ ~cancelled)]_vars
+
+\* A survivor's published stop reaches every worker then preparing or checking a later mutant
+SurvivorStopsLaterMutants ==
+    [][stopAt' # stopAt => \A w \in Workers : (wst'[w] \in {"prep", "running"} /\ wpos'[w] > stopAt') => stop'[w]]_vars
 
 \* A recorded outcome changes only when the mutant runs again alone after the parallel run, and only from a timeout or an abnormal end
 OutcomesKeptButUnsettled ==
     [][\A p \in Positions : (results[p] # "none" /\ results'[p] # results[p]) =>
           /\ phase = "rerun" /\ W > 1 /\ results[p] \notin Settled]_vars
 
-\* The report lists the mutants in the order tried, each with its outcome, and in an iteration run none past its first survivor
-ReportIsOrderedPrefix ==
+\* The report lists the mutants in the order tried with their outcomes, from the first, up to the first with none, the last mutant, or an iteration run's first survivor
+ReportListsTheOrderedPrefix ==
     phase = "done" =>
         /\ Len(report) <= N
         /\ \A i \in 1..Len(report) : report[i] # "none" /\ report[i] = results[i - 1]
         /\ Iterating => \A i \in 1..(Len(report) - 1) : report[i] # "survived"
+        /\ \/ Len(report) = N
+           \/ results[Len(report)] = "none"
+           \/ Iterating /\ Len(report) > 0 /\ report[Len(report)] = "survived"
 
-\* A run the caller cancelled before its report never writes one
-CancelledRunWritesNoReport == phase = "failed" => report = <<>>
+\* A run fails only when the caller cancelled it, and then writes no report
+FailsOnlyWhenCancelled == phase = "failed" => cancelled /\ report = <<>>
 
-\* Every run ends, by writing its report or failing, and a failed run leaves no worker working in a tree
+\* A run the caller cancels before its last look fails and writes no report, even when no check was running to reject
+CancelledRunWritesNoReport == [](cancelled /\ phase \in {"parallel", "rerun"} => [](phase # "done"))
+
+\* Every run ends, by writing its report or failing, and a failed one leaves no worker working in a tree
 RunEnds ==
     /\ <>(phase \in {"done", "failed"})
     /\ phase = "failed" ~> \A w \in Workers : wst[w] = "done" /\ ~treeWork[w]

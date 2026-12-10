@@ -950,6 +950,9 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
                     await record(position, result);
                 }
             }
+            // The caller's cancel fails the run whenever it came before this point, even while no check ran to reject it,
+            // so a cancelled run writes no report. A cancel that comes after it leaves the report to be written.
+            signal.throwIfAborted();
         } finally {
             clearTimeout(timer);
         }
@@ -967,7 +970,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         // Partial when a mutant the run chose has no outcome: an iteration run that stopped at a survivor, its --sample or its --budget.
         const partial = reported.length < order.length;
         const reason = stoppedReason(reported.length, order.length, survivors.length, timeUp.signal.aborted);
-        const stopped = reason === "" ? undefined : reason;
+        const stopped = reason === "none" ? undefined : reason;
         const report: MutationReport = {
             schema: mutationReportSchemaId, kind, root, files: relativeFiles.map(path => ({ path, sha256: sha256(texts.get(path)!) })), inputs,
             check, seed, available: all.length, generated: reported.length, killed, timed_out: timedOut.length, unviable: unviable.length,

@@ -1,11 +1,13 @@
 --------------------------- MODULE MCSpecQualityJobs ---------------------------
 EXTENDS SpecQualityJobs
 
-MCCachedOutcome == [p \in Cached |-> "killed"]
+\* The outcomes an iteration run reuses: killed in one configuration, survived in another.
+CachedKilled == [p \in Cached |-> "killed"]
+CachedSurvived == [p \in Cached |-> "survived"]
 
 TypeOK ==
     /\ next \in 0..(N + W + 1)
-    /\ wst \in [Workers -> {"idle", "prep", "running", "done"}]
+    /\ wst \in [Workers -> {"idle", "prep", "running", "keeping", "done"}]
     /\ wpos \in [Workers -> Positions \cup {0}]
     /\ stop \in [Workers -> BOOLEAN]
     /\ results \in [Positions -> Outcomes \cup {None}]
@@ -19,8 +21,10 @@ Intended == INSTANCE SpecQualityJobsSpec
 
 TreeFreeBeforeRefresh == Intended!TreeFreeBeforeRefresh
 StartsOnceWithinLimits == Intended!StartsOnceWithinLimits
+SurvivorStopsLaterMutants == Intended!SurvivorStopsLaterMutants
 OutcomesKeptButUnsettled == Intended!OutcomesKeptButUnsettled
-ReportIsOrderedPrefix == Intended!ReportIsOrderedPrefix
+ReportListsTheOrderedPrefix == Intended!ReportListsTheOrderedPrefix
+FailsOnlyWhenCancelled == Intended!FailsOnlyWhenCancelled
 CancelledRunWritesNoReport == Intended!CancelledRunWritesNoReport
 RunEnds == Intended!RunEnds
 =============================================================================
