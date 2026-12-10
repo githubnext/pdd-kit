@@ -121,7 +121,7 @@ function makeContext(ts, checker, source) {
     return found;
   };
   const spot = /\.test\.[cm]?tsx?$/.test(source.fileName);
-  return { ts, checker, source, typeOf, is, declarationOf, functionOf, outermostFunction, spot, facts: new Map() };
+  return { ts, checker, source, typeOf, only, is, declarationOf, functionOf, outermostFunction, spot, facts: new Map() };
 }
 
 /** Whether `node` sits at the top of the file. */
@@ -743,6 +743,27 @@ const rules = {
     const op = node.operatorToken.kind;
     if (op !== ts.SyntaxKind.AmpersandAmpersandToken && op !== ts.SyntaxKind.BarBarToken) return false;
     return is.boolean(node.left) && is.boolean(node.right) ? { walk: [node.left, node.right] } : "joins values that aren't both booleans: JavaScript's `&&` and `||` give back an operand, not a boolean";
+  },
+  "map-get-default": (node, context) => {
+    const { ts, checker, typeOf, only } = context;
+    if (node.operatorToken.kind !== ts.SyntaxKind.QuestionQuestionToken) return false;
+    // lsc writes `m.get(k) ?? d` as `if m.contains k then m[k]! else d`, which is what Node computes when the Map holds
+    // no undefined or null: a Map whose values are only numbers, only strings or only booleans.
+    const read = unwrap(ts, node.left);
+    const getter = ts.isCallExpression(read) ? read.expression : undefined;
+    if (!getter || !ts.isPropertyAccessExpression(getter) || getter.questionDotToken || getter.name.text !== "get" || read.arguments.length !== 1 || !context.is.named(getter.expression, "Map")) {
+      return "defaults something other than a Map's get with one key: lsc writes `??` only for that";
+    }
+    const map = typeOf(getter.expression);
+    const value = map.objectFlags & ts.ObjectFlags.Reference ? checker.getTypeArguments(map)[1] : undefined;
+    const mask = value && [ts.TypeFlags.NumberLike, ts.TypeFlags.StringLike, ts.TypeFlags.BooleanLike].find(flags => only(value, flags));
+    if (!mask) return "defaults a Map whose values aren't only numbers, only strings or only booleans: a Map that can hold undefined or null gives the default in JavaScript where lsc's Lean gives what it holds";
+    const fallback = unwrap(ts, node.right);
+    const literal = ts.isNumericLiteral(fallback) || ts.isStringLiteral(fallback) || fallback.kind === ts.SyntaxKind.TrueKeyword || fallback.kind === ts.SyntaxKind.FalseKeyword
+      || (ts.isPrefixUnaryExpression(fallback) && fallback.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(unwrap(ts, fallback.operand)));
+    if (!literal && !ts.isIdentifier(fallback)) return "defaults to something other than a literal or a name";
+    if (!only(typeOf(fallback), mask)) return "defaults to a value of another type than the Map's values";
+    return { walk: [node.left, node.right] };
   },
   "unary": (node, context) => {
     const { ts } = context;
