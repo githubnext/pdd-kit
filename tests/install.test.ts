@@ -154,6 +154,10 @@ function world({ gh = true } = {}) {
   }
   fakeCommand(bin, "git", `case "$*" in *"remote get-url origin") echo https://github.com/githubnext/pdd-kit.git ;; esac`);
   fakeCommand(bin, "uname", `case "$1" in -s) echo "\${FAKE_OS:-Linux}" ;; -m) echo "\${FAKE_ARCH:-x86_64}" ;; esac`);
+  // A node that says it runs on another processor, as an ARM64 node in a Rosetta terminal does: the installer picks the
+  // build by it, not by uname -m.
+  const archPreload = join(root, "node-arch.cjs");
+  writeFileSync(archPreload, 'Object.defineProperty(process, "arch", { value: process.env.FAKE_NODE_ARCH });\n');
   // musl's ldd prints its version on stderr and exits 1, as Alpine's does.
   fakeCommand(bin, "ldd", `[ -z "$FAKE_MUSL" ] && echo "ldd (GNU libc) 2.39" || { echo "musl libc (x86_64)" >&2; exit 1; }`);
   const calls = join(root, "calls.log");
@@ -183,6 +187,8 @@ function world({ gh = true } = {}) {
     inOrder: (args: string[] = [], extra: Record<string, string> = {}) =>
       result(spawnSync("bash", ["--norc", "--noprofile", "-c", 'exec 2>&1; exec bash --norc --noprofile -s -- "$@"', "bash", ...args], { cwd: root, env: env(extra), input: readFileSync(installer, "utf8"), encoding: "utf8" })),
     /** install.sh run from the checkout. */
+    /** The environment that makes every node the installer starts say it runs on processor `arch`. */
+    nodeArch: (arch: string) => ({ NODE_OPTIONS: `--require ${JSON.stringify(archPreload)}`, FAKE_NODE_ARCH: arch }),
     run: (args: string[] = [], extra: Record<string, string> = {}) =>
       result(spawnSync("bash", ["--norc", "--noprofile", join(checkout, "scripts", "install.sh"), ...args], { env: env(extra), encoding: "utf8" })),
   };
@@ -420,10 +426,20 @@ test("keeps the installed PDD Kit when the new release's native module doesn't l
   assert.equal(pddKit(w, "--version"), "pdd-kit 0.2.0 --version");
 });
 
+test("picks the build by the processor of the node that runs PDD Kit, not by uname, as in a Rosetta terminal with an ARM64 node", { skip }, () => {
+  const w = world();
+  // uname -m says x86_64, as a terminal that Rosetta runs says on an ARM64 Mac, while node runs on ARM64.
+  const { status, out } = w.pipe([], { FAKE_OS: "Darwin", FAKE_ARCH: "x86_64", ...w.nodeArch("arm64") });
+  assert.equal(status, 1, out);
+  assert.match(out, /Installing PDD Kit v0\.3\.0 \(darwin-arm64\)/);
+  assert.match(out, /Release v0\.3\.0 has no build for this machine \(darwin-arm64\)/);
+  assert.ok(!w.calls().some(call => call.includes("darwin-x64")), w.calls().join("\n"));
+});
+
 test("installs the musl release on Linux with musl, such as Alpine, for its processor", { skip }, () => {
-  for (const [arch, platform] of [["x86_64", "linux-x64-musl"], ["aarch64", "linux-arm64-musl"]] as const) {
+  for (const [arch, platform] of [["x64", "linux-x64-musl"], ["arm64", "linux-arm64-musl"]] as const) {
     const musl = world();
-    const { status, out } = musl.pipe([], { FAKE_MUSL: "1", FAKE_ARCH: arch });
+    const { status, out } = musl.pipe([], { FAKE_MUSL: "1", ...musl.nodeArch(arch) });
     assert.equal(status, 0, out);
     assert.match(out, new RegExp(`Installing PDD Kit v0\\.3\\.0 \\(${platform}\\)`));
     assert.ok(musl.calls().some(call => call.startsWith(`gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-${platform}.tar.gz `)), musl.calls().join("\n"));
@@ -480,10 +496,10 @@ test("stops when githubnext/pdd-kit has no release at all, and when it can't loo
 });
 
 test("refuses a machine no release is built for before it downloads anything, and names the platforms that have one", { skip }, () => {
-  for (const [extra, machine] of [[{ FAKE_ARCH: "riscv64" }, "Linux riscv64"], [{ FAKE_OS: "FreeBSD" }, "FreeBSD x86_64"]] as const) {
+  for (const [os, arch, machine] of [["Linux", "riscv64", "Linux, with a node for riscv64"], ["FreeBSD", "x64", "FreeBSD, with a node for x64"]] as const) {
     for (const args of [[], ["--version", "v0.3.0"]]) {
       const w = world();
-      const { status, out } = w.pipe(args, extra);
+      const { status, out } = w.pipe(args, { FAKE_OS: os, ...w.nodeArch(arch) });
       assert.equal(status, 1, out);
       assert.ok(
         out.includes(`error: No release of PDD Kit is built for this machine (${machine}), so nothing was installed. Releases are built for darwin-x64, darwin-arm64, linux-x64, linux-arm64, linux-x64-musl, linux-arm64-musl, win32-x64 and win32-arm64. To build PDD Kit from source here, see https://github.com/githubnext/pdd-kit/blob/main/CONTRIBUTING.md.`),
@@ -497,7 +513,7 @@ test("refuses a machine no release is built for before it downloads anything, an
 
 test("says a release that has no build for this machine has none, and installs nothing", { skip }, () => {
   const w = world();
-  const { status, out } = w.pipe([], { FAKE_ARCH: "aarch64" });
+  const { status, out } = w.pipe([], w.nodeArch("arm64"));
   assert.equal(status, 1, out);
   assert.match(out, /Release v0\.3\.0 has no build for this machine \(linux-arm64\), so nothing was installed\./);
   assert.ok(!w.calls().some(call => call.includes("-p pdd-kit-0.3.0-linux-arm64.tar.gz")), w.calls().join("\n"));
