@@ -305,6 +305,7 @@ export function innerAttributeLines(lines: string[]): boolean[] {
   while (at < lines.length) {
     //@ invariant movedLinesFrom(lines, at, mode, depth, moved) === movedLinesFrom(lines, 0, 0, 0, [])
     //@ invariant mode === 0 || mode === 1 || mode === 2
+    //@ done_with movedLinesFrom(lines, at, mode, depth, moved) === moved
     //@ decreases lines.length - at
     const line = lines[at]!;
     if (mode === 1) {
@@ -331,7 +332,7 @@ export function innerAttributeLines(lines: string[]): boolean[] {
       depth = bracketDepth(line, 0);
       if (depth > 0) mode = 2;
       at = at + 1;
-    } else at = lines.length;
+    } else break;
   }
   return moved;
 }

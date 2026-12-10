@@ -191,6 +191,7 @@ method innerAttributeLines (lines : Array String) returns (res : Array Bool)
       invariant invariant_1: (Pure.movedLinesFrom lines «at» mode depth moved = Pure.movedLinesFrom lines 0 0 0 #[] : Prop)
       invariant invariant_2: (mode = 0 ∨ mode = 1 ∨ mode = 2 : Prop)
       decreasing lines.size - «at»
+      done_with (Pure.movedLinesFrom lines «at» mode depth moved = moved : Prop)
     do
       let line := lines[«at»]!
       if mode = 1 then
@@ -224,7 +225,7 @@ method innerAttributeLines (lines : Array String) returns (res : Array Bool)
               mode := 2
             «at» := «at» + 1
           else
-            «at» := lines.size
+            break
     return moved
 
 method spotTwoObjects  returns (res : Array String)

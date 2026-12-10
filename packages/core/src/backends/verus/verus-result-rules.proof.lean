@@ -155,15 +155,20 @@ prove_correct movedLinesFrom by
 set_option maxHeartbeats 1000000 in
 prove_correct innerAttributeLines by
   velvet_vcgen [innerAttributeLines] with (expose_names; try finish)
+  case h_done_with =>
+    unfold Pure.movedLinesFrom
+    have hlt : ¬ «at» ≥ lines.size := by omega
+    simp only [hlt, ite_false, if_cond, if_cond_1]
+    simp_all
+  case h_done_with =>
+    unfold Pure.movedLinesFrom
+    simp [show «at» ≥ lines.size by omega]
   all_goals
     rw [← invariant_1]
     conv => rhs; unfold Pure.movedLinesFrom
   all_goals
     try (have hlt : ¬ «at» ≥ lines.size := by omega
          simp only [hlt, ite_false])
-  all_goals
-    try rw [show ∀ (m d : Int) (mv : Array Bool), Pure.movedLinesFrom lines lines.size m d mv = mv from
-      fun m d mv => by unfold Pure.movedLinesFrom; simp]
   all_goals
     simp_all
   all_goals
