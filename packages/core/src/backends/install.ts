@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync } from "node:fs";
 import { access, lstat, mkdir, open as openFile, readFile, rename, rm, rmdir, stat, writeFile, type FileHandle } from "node:fs/promises";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
@@ -448,6 +448,15 @@ type InstallLock = {
 const jobGate = 'IFS= read -r _gate || exit 97; exec "$@"';
 
 /**
+ * The environment `jobGate` runs `argv` with. Git for Windows' sh rewrites an argument that looks like a POSIX path, such
+ * as git's sparse pattern `/*`, when it starts a program that isn't its own: a command that isn't a shell gets every
+ * argument as written, as it did started without sh. A shell's script keeps the conversion its own commands had.
+ */
+function gatedEnv(argv: readonly string[], env: NodeJS.ProcessEnv | undefined): NodeJS.ProcessEnv | undefined {
+  return /^(?:ba|da)?sh(?:\.exe)?$/i.test(basename(argv[0] ?? "")) ? env : { ...env ?? process.env, MSYS2_ARG_CONV_EXCL: "*" };
+}
+
+/**
  * Takes the lock of installing `tool`: an exclusive lock, which the system holds, on the file `<version>.lock` in
  * `recordsFolder`, made when it isn't there and never removed or moved, since another install may be waiting on it.
  * While another install holds it, this one tries it again every lockRetryMs, and returns `"installed"` as soon as
@@ -722,7 +731,7 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
       // Until the wait after it says otherwise, what the command starts may write the folder.
       quiet = false;
       try {
-        result = await runProcess(windows ? [sh!, "-c", jobGate, "sh", ...argv] : argv, { ...options, ...windows ? { gate } : { inherit: [writers] } });
+        result = await runProcess(windows ? [sh!, "-c", jobGate, "sh", ...argv] : argv, { ...options, ...windows ? { gate, env: gatedEnv(argv, options.env) } : { inherit: [writers] } });
       } finally {
         settled = await settle(options.timeoutMs === undefined ? Number.POSITIVE_INFINITY : start + options.timeoutMs, options.signal);
         quiet = settled !== "running";
