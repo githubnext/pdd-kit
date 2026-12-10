@@ -1,4 +1,5 @@
 import «mask-rules.def»
+import Mathlib.Tactic.IntervalCases
 
 set_option velvet.semantics.termination "total"
 
@@ -977,3 +978,432 @@ prove_correct maskSpans by
     have h0 := invariant_4 k hk
     simp only [Int.toNat_of_nonneg h0.1] at h
     exact (h hsl).2
+
+namespace MaskSpansProof
+
+theorem starts_mono {u : Array String} {H HE : Array Int}
+    (h3 : ∀ k < H.size, 0 ≤ H[k]! ∧ H[k]! < HE[k]! ∧ HE[k]! ≤ ↑u.size)
+    (h4 : ∀ k : Nat, k + 1 < H.size → HE[k]! ≤ H[k + 1]!) :
+    ∀ i j : Nat, i < j → j < H.size → H[i]! < H[j]! := by
+  intro i j hij hj
+  induction j with
+  | zero => omega
+  | succ j ih =>
+    have a := (h3 j (by omega)).2.1
+    have b := h4 j hj
+    rcases Nat.lt_or_ge i j with h | h
+    · have := ih h (by omega); omega
+    · obtain rfl : i = j := by omega
+      omega
+
+theorem start_has_opener {u : Array String} {l : String} {H HE S SE : Array Int}
+    (h3 : ∀ k < H.size, 0 ≤ H[k]! ∧ H[k]! < HE[k]! ∧ HE[k]! ≤ ↑u.size)
+    (h6 : ∀ k < H.size, Pure.opensAt u H[k]! l = true ∨ l = "csharp" ∧
+      (∃ j < S.size, S[j]! < H[k]! ∧ SE[j]! = H[k]! + 1 ∧ ¬Pure.specLineAt u S[j]! l = true) ∧
+        (Pure.unitIs u H[k]! "\"" = true ∨ Pure.unitIs u H[k]! "\n" = true))
+    (h14 : ∀ k < S.size, 0 ≤ S[k]! ∧ S[k]! < SE[k]! ∧ SE[k]! ≤ ↑u.size ∧ ∃ j < H.size, H[j]! = S[k]!)
+    (h15 : ∀ k s : Nat, k < S.size → ↑s = S[k]! → Pure.specLineAt u (↑s) l = true ∨
+      l = "csharp" ∧ Pure.unitIs u (↑s) "\"" = true ∧ Pure.specAttributeBefore u s = true)
+    (k : Nat) (hk : k < H.size) : ∃ t : Nat, (t : Int) ≤ H[k]! ∧ Pure.opensAt u (↑t) l = true := by
+  have h0 := (h3 k hk).1
+  rcases h6 k hk with h | ⟨_, ⟨j, hj, h1, _, _⟩, _⟩
+  · exact ⟨H[k]!.toNat, by omega, by rwa [Int.toNat_of_nonneg h0]⟩
+  · have hs0 := (h14 j hj).1
+    refine ⟨S[j]!.toNat, by omega, ?_⟩
+    rw [opensAt_iff]
+    rcases h15 j _ hj (Int.toNat_of_nonneg hs0) with h | ⟨_, h, _⟩
+    · exact Or.inl h
+    · right; right; right; right; simp only [Pure.quoteAt, h, true_or, decide_true]
+
+/-- The first hidden span starts at the first opener. -/
+theorem first_start {u : Array String} {l : String} {H HE S SE : Array Int}
+    (h3 : ∀ k < H.size, 0 ≤ H[k]! ∧ H[k]! < HE[k]! ∧ HE[k]! ≤ ↑u.size)
+    (h4 : ∀ k : Nat, k + 1 < H.size → HE[k]! ≤ H[k + 1]!)
+    (h5 : ∀ p < u.size, (∀ k < H.size, ↑p < H[k]! ∨ HE[k]! ≤ ↑p) → ¬Pure.opensAt u (↑p) l = true)
+    (h6 : ∀ k < H.size, Pure.opensAt u H[k]! l = true ∨ l = "csharp" ∧
+      (∃ j < S.size, S[j]! < H[k]! ∧ SE[j]! = H[k]! + 1 ∧ ¬Pure.specLineAt u S[j]! l = true) ∧
+        (Pure.unitIs u H[k]! "\"" = true ∨ Pure.unitIs u H[k]! "\n" = true))
+    (h14 : ∀ k < S.size, 0 ≤ S[k]! ∧ S[k]! < SE[k]! ∧ SE[k]! ≤ ↑u.size ∧ ∃ j < H.size, H[j]! = S[k]!)
+    (h15 : ∀ k s : Nat, k < S.size → ↑s = S[k]! → Pure.specLineAt u (↑s) l = true ∨
+      l = "csharp" ∧ Pure.unitIs u (↑s) "\"" = true ∧ Pure.specAttributeBefore u s = true)
+    (p : Nat) (hp : p < u.size) (hop : Pure.opensAt u (↑p) l = true)
+    (hnone : ∀ q : Nat, q < p → ¬Pure.opensAt u (↑q) l = true) :
+    0 < H.size ∧ H[0]! = ↑p := by
+  have hcov : ∃ k < H.size, H[k]! ≤ ↑p ∧ (↑p : Int) < HE[k]! := by
+    by_contra hc
+    apply h5 p hp _ hop
+    intro k hk
+    by_cases h : H[k]! ≤ ↑p
+    · right
+      by_contra h'
+      exact hc ⟨k, hk, h, by omega⟩
+    · left; omega
+  obtain ⟨k, hk, hk1, hk2⟩ := hcov
+  have hpos : 0 < H.size := by omega
+  have hge : ∀ i < H.size, (p : Int) ≤ H[i]! := by
+    intro i hi
+    obtain ⟨t, ht1, ht2⟩ := start_has_opener h3 h6 h14 h15 i hi
+    by_contra hlt
+    exact hnone t (by omega) ht2
+  refine ⟨hpos, ?_⟩
+  have h0 := hge 0 hpos
+  rcases Nat.eq_zero_or_pos k with hk0 | hk0
+  · subst hk0; omega
+  · have := starts_mono h3 h4 0 k hk0 hk
+    omega
+
+end MaskSpansProof
+
+namespace MaskSpansProof
+
+theorem incr_mono {S : Array Int} (h : ∀ k : Nat, k + 1 < S.size → S[k]! < S[k + 1]!) :
+    ∀ i j : Nat, i < j → j < S.size → S[i]! < S[j]! := by
+  intro i j hij hj
+  induction j with
+  | zero => omega
+  | succ j ih =>
+    have b := h j hj
+    rcases Nat.lt_or_ge i j with h' | h'
+    · have := ih h' (by omega); omega
+    · obtain rfl : i = j := by omega
+      exact b
+
+end MaskSpansProof
+
+namespace MaskSpansProof
+
+/-- An opener inside the text lies in some hidden span. -/
+theorem cover_of_opener {u : Array String} {l : String} {H HE : Array Int}
+    (h5 : ∀ p < u.size, (∀ k < H.size, ↑p < H[k]! ∨ HE[k]! ≤ ↑p) → ¬Pure.opensAt u (↑p) l = true)
+    (p : Nat) (hp : p < u.size) (hop : Pure.opensAt u (↑p) l = true) :
+    ∃ k < H.size, H[k]! ≤ ↑p ∧ (↑p : Int) < HE[k]! := by
+  by_contra hc
+  apply h5 p hp _ hop
+  intro k hk
+  by_cases h : H[k]! ≤ ↑p
+  · right
+    by_contra h'
+    exact hc ⟨k, hk, h, by omega⟩
+  · left; omega
+
+end MaskSpansProof
+
+set_option linter.unusedSimpArgs false
+
+set_option hygiene false in
+/-- Evaluates the rules on an example's units. -/
+macro "ev" : tactic => `(tactic| simp (config := {decide := true}) [Pure.stopsAt, Pure.backslashesBefore, Pure.blockRule,
+  Pure.specAttributeBefore, Pure.attributeOpenBefore, Pure.attributeNamedBefore, Pure.namedBefore, Pure.bracketBefore])
+
+prove_correct spotLineCommentStopsAtLineEnd by
+  velvet_vcgen [spotLineCommentStopsAtLineEnd] with expose_names
+  obtain ⟨hsz, h0⟩ := first_start ensures_3 ensures_4 ensures_5 ensures_6 ensures_14 ensures_15 1 (by decide) (by decide)
+    (by decide)
+  have hb := ensures_3 0 hsz
+  obtain ⟨he1, he2⟩ := ensures_9 0 1 (a.hiddenEnds[0]!.toNat) hsz h0.symm (Int.toNat_of_nonneg (by omega)) (by decide) (by decide)
+  have key : a.hiddenEnds[0]!.toNat = 4 := by
+    generalize hE : a.hiddenEnds[0]!.toNat = e at he1 he2
+    have hlo : 1 < e := by omega
+    have hhi : e ≤ 6 := by simp at hb; omega
+    interval_cases e
+    all_goals first
+      | rfl
+      | (revert he1; decide)
+      | (have h := he2 4 (by omega) (by omega); revert h; decide)
+  omega
+
+prove_correct spotSpecLineHidesItsMarker by
+  velvet_vcgen [spotSpecLineHidesItsMarker] with expose_names
+  obtain ⟨hsz, h0⟩ := first_start ensures_3 ensures_4 ensures_5 ensures_6 ensures_14 ensures_15 0 (by decide) (by decide)
+    (by decide)
+  have h := ensures_8 0 hsz (by rw [h0]; decide)
+  rw [h, h0]
+  rfl
+
+prove_correct spotSpecLineIsSpecToItsEnd by
+  velvet_vcgen [spotSpecLineIsSpecToItsEnd] with expose_names
+  obtain ⟨hsz, h0⟩ := first_start ensures_3 ensures_4 ensures_5 ensures_6 ensures_14 ensures_15 0 (by decide) (by decide)
+    (by decide)
+  obtain ⟨j, hj, hjv⟩ := ensures_17 0 hsz (by rw [h0]; decide)
+  have hpos : 0 < a.specStarts.size := by omega
+  have hs0 : a.specStarts[0]! = 0 := by
+    have := (ensures_14 0 hpos).1
+    rcases Nat.eq_zero_or_pos j with hj0 | hj0
+    · subst hj0; rw [hjv, h0]; rfl
+    · have := incr_mono ensures_16 0 j hj0 hj
+      rw [hjv, h0] at this
+      omega
+  have hb := ensures_14 0 hpos
+  obtain ⟨he1, he2⟩ := ensures_18 0 0 (a.specEnds[0]!.toNat) hpos (by rw [hs0]; rfl) (Int.toNat_of_nonneg (by omega))
+    (by decide)
+  have key : a.specEnds[0]!.toNat = 4 := by
+    generalize hE : a.specEnds[0]!.toNat = e at he1 he2
+    have hlo : 0 < e := by omega
+    have hhi : e ≤ 6 := by simp at hb; omega
+    interval_cases e
+    all_goals first
+      | rfl
+      | (revert he1; decide)
+      | (have h := he2 4 (by omega) (by omega); revert h; decide)
+  omega
+
+prove_correct spotSingleQuotedStringRunsToItsQuote by
+  velvet_vcgen [spotSingleQuotedStringRunsToItsQuote] with expose_names
+  obtain ⟨hsz, h0⟩ := first_start ensures_3 ensures_4 ensures_5 ensures_6 ensures_14 ensures_15 0 (by decide) (by decide)
+    (by decide)
+  have hb := ensures_3 0 hsz
+  obtain ⟨hq1, hq2⟩ := ensures_13 0 0 (a.hiddenEnds[0]!.toNat) hsz h0.symm (Int.toNat_of_nonneg (by omega))
+    (by decide) (by decide) (by decide) (by decide) (by decide)
+    (fun ⟨⟨j, hj, h1, _⟩, _⟩ => by have := (ensures_14 j hj).1; simp only [nc] at h1; omega) (fun h => absurd h.1 (by decide))
+  have key : a.hiddenEnds[0]!.toNat = 5 := by
+    generalize hE : a.hiddenEnds[0]!.toNat = e at hq1 hq2
+    have hlo : 0 < e := by omega
+    have hhi : e ≤ 6 := by simp at hb; omega
+    interval_cases e
+    all_goals first
+      | rfl
+      | (have h := (hq2 (by decide)).1; omega)
+      | (have h := (hq2 (by decide)).2.1; revert h; ev; done)
+      | (have h := hq1 4 (by omega) (by omega) (by ev); revert h; ev; done)
+  omega
+
+prove_correct spotEscapedQuoteStaysInTheString by
+  velvet_vcgen [spotEscapedQuoteStaysInTheString] with expose_names
+  obtain ⟨hsz, h0⟩ := first_start ensures_3 ensures_4 ensures_5 ensures_6 ensures_14 ensures_15 0 (by decide) (by decide)
+    (by decide)
+  have hb := ensures_3 0 hsz
+  obtain ⟨hq1, hq2⟩ := ensures_13 0 0 (a.hiddenEnds[0]!.toNat) hsz h0.symm (Int.toNat_of_nonneg (by omega))
+    (by decide) (by decide) (by decide) (by decide) (by decide)
+    (fun ⟨⟨j, hj, h1, _⟩, _⟩ => by have := (ensures_14 j hj).1; simp only [nc] at h1; omega) (fun h => absurd h.1 (by decide))
+  have key : a.hiddenEnds[0]!.toNat = 4 := by
+    generalize hE : a.hiddenEnds[0]!.toNat = e at hq1 hq2
+    have hlo : 0 < e := by omega
+    have hhi : e ≤ 5 := by simp at hb; omega
+    interval_cases e
+    all_goals first
+      | rfl
+      | (have h := (hq2 (by decide)).1; omega)
+      | (have h := (hq2 (by decide)).2.1; revert h; ev; done)
+      | (have h := (hq2 (by decide)).2.2
+         simp (config := {decide := true}) [Pure.backslashesBefore] at h; done)
+      | (have h := hq1 3 (by omega) (by omega) (by ev); revert h; ev; done)
+  omega
+
+prove_correct spotBlockCommentClosesAtItsFirstClose by
+  velvet_vcgen [spotBlockCommentClosesAtItsFirstClose] with expose_names
+  obtain ⟨hsz, h0⟩ := first_start ensures_3 ensures_4 ensures_5 ensures_6 ensures_14 ensures_15 0 (by decide) (by decide)
+    (by decide)
+  have hb := ensures_3 0 hsz
+  obtain ⟨hr, _⟩ := ensures_10 0 0 (a.hiddenEnds[0]!.toNat) hsz h0.symm (Int.toNat_of_nonneg (by omega))
+    (by decide) (by decide) (by decide)
+  simp only [nc] at hr
+  rw [Int.toNat_of_nonneg (by omega)] at hr
+  rw [hr]
+  ev
+
+prove_correct spotNestedCommentClosesAtItsMatch by
+  velvet_vcgen [spotNestedCommentClosesAtItsMatch] with expose_names
+  obtain ⟨hsz, h0⟩ := first_start ensures_3 ensures_4 ensures_5 ensures_6 ensures_14 ensures_15 0 (by decide) (by decide)
+    (by decide)
+  have hb := ensures_3 0 hsz
+  obtain ⟨hr, _⟩ := ensures_10 0 0 (a.hiddenEnds[0]!.toNat) hsz h0.symm (Int.toNat_of_nonneg (by omega))
+    (by decide) (by decide) (by decide)
+  simp only [nc] at hr
+  rw [Int.toNat_of_nonneg (by omega)] at hr
+  rw [hr]
+  ev
+
+prove_correct spotTripleQuotedStringClosesAtItsFirstTriple by
+  velvet_vcgen [spotTripleQuotedStringClosesAtItsFirstTriple] with expose_names
+  obtain ⟨hsz, h0⟩ := first_start ensures_3 ensures_4 ensures_5 ensures_6 ensures_14 ensures_15 0 (by decide) (by decide)
+    (by decide)
+  have hb := ensures_3 0 hsz
+  obtain ⟨ht1, ht2, ht3⟩ := ensures_11 0 0 (a.hiddenEnds[0]!.toNat) hsz h0.symm (Int.toNat_of_nonneg (by omega))
+    (by decide) (by decide) (by decide) (by decide)
+  have key : a.hiddenEnds[0]!.toNat = 7 := by
+    generalize hE : a.hiddenEnds[0]!.toNat = e at ht1 ht2 ht3
+    have hhi : e ≤ 11 := by simp at hb; omega
+    interval_cases e
+    all_goals first
+      | rfl
+      | omega
+      | (have h := (ht2 (by decide)).1; omega)
+      | (have h := (ht2 (by decide)).2; revert h; decide)
+      | (have h := ht3 4 (by omega) (by omega); revert h; decide)
+  omega
+
+prove_correct spotOrdinaryCSharpStringIsNoSpec by
+  velvet_vcgen [spotOrdinaryCSharpStringIsNoSpec] with expose_names
+  have key : ∀ s : Nat, s < 3 → ¬(Pure.specLineAt #["\"", "x", "\""] (↑s) "csharp" = true ∨
+      "csharp" = "csharp" ∧ Pure.unitIs #["\"", "x", "\""] (↑s) "\"" = true ∧ Pure.specAttributeBefore #["\"", "x", "\""] s = true) := by
+    intro s hs
+    interval_cases s <;> ev
+  by_contra hne
+  have hpos : 0 < a.specStarts.size := by simp only [nc] at hne; omega
+  have hb := ensures_14 0 hpos
+  have hk := ensures_15 0 (a.specStarts[0]!.toNat) hpos (Int.toNat_of_nonneg hb.1)
+  have hlt : a.specStarts[0]!.toNat < 3 := by simp at hb; omega
+  rcases hk with h | ⟨_, h2⟩
+  · exact key _ hlt (Or.inl h)
+  · exact key _ hlt (Or.inr ⟨rfl, h2⟩)
+
+set_option hygiene false in
+/-- Every spec start of an example is the one at unit 10, the quote of `[Requires(`. -/
+macro "kinds10" n:num : tactic => `(tactic| (
+  intro i hi
+  have hb := ensures_14 i hi
+  have hk := ensures_15 i (a.specStarts[i]!.toNat) hi (Int.toNat_of_nonneg hb.1)
+  have hlt : a.specStarts[i]!.toNat < $n := by simp at hb; omega
+  generalize a.specStarts[i]!.toNat = s at hk hlt ⊢
+  interval_cases s <;> first | rfl | (exfalso; revert hk; ev; done)))
+
+prove_correct spotAttributeStringIsSpec by
+  velvet_vcgen [spotAttributeStringIsSpec] with expose_names
+  have k10 : ∀ i < a.specStarts.size, a.specStarts[i]!.toNat = 10 := by kinds10 15
+  obtain ⟨hsz, h0⟩ := first_start ensures_3 ensures_4 ensures_5 ensures_6 ensures_14 ensures_15 10 (by decide) (by decide)
+    (by decide)
+  have hb0 := ensures_3 0 hsz
+  obtain ⟨_, j, hj, hjv⟩ := ensures_12 0 10 (a.hiddenEnds[0]!.toNat) hsz h0.symm (Int.toNat_of_nonneg (by omega))
+    (by decide) (by decide) (by decide) (by decide) (by decide)
+    (fun ⟨⟨j, hj, h1, _⟩, _⟩ => by
+      have := k10 j hj
+      have := (ensures_14 j hj).1
+      simp only [nc] at h1
+      omega)
+    rfl (by decide) (by ev)
+  have hle : a.specStarts.size ≤ 1 := by
+    by_contra hc
+    have h01 := ensures_16 0 (by omega)
+    simp only [Nat.zero_add] at h01
+    have := k10 0 (by omega)
+    have := k10 1 (by omega)
+    have := (ensures_14 0 (by omega)).1
+    have := (ensures_14 1 (by omega)).1
+    omega
+  have : a.specStarts.size = 1 := by omega
+  rw [this]
+  rfl
+
+prove_correct spotAttributeClosingQuoteHiddenAlone by
+  velvet_vcgen [spotAttributeClosingQuoteHiddenAlone] with expose_names
+  have k10 : ∀ i < a.specStarts.size, a.specStarts[i]!.toNat = 10 := by kinds10 15
+  obtain ⟨hsz, h0⟩ := first_start ensures_3 ensures_4 ensures_5 ensures_6 ensures_14 ensures_15 10 (by decide) (by decide)
+    (by decide)
+  have hb0 := ensures_3 0 hsz
+  obtain ⟨he0, j, hj, hjv⟩ := ensures_12 0 10 (a.hiddenEnds[0]!.toNat) hsz h0.symm (Int.toNat_of_nonneg (by omega))
+    (by decide) (by decide) (by decide) (by decide) (by decide)
+    (fun ⟨⟨j, hj, h1, _⟩, _⟩ => by
+      have := k10 j hj
+      have := (ensures_14 j hj).1
+      simp only [nc] at h1
+      omega)
+    rfl (by decide) (by ev)
+  simp only [nc] at hjv h0
+  have hsb := ensures_14 j hj
+  obtain ⟨hs1, hs2⟩ := ensures_19 j 10 (a.specEnds[j]!.toNat) hj hjv.symm (Int.toNat_of_nonneg (by omega)) (by decide)
+  have hse : a.specEnds[j]!.toNat = 13 := by
+    generalize hE : a.specEnds[j]!.toNat = e at hs1 hs2
+    have hlo : 10 < e := by omega
+    have hhi : e ≤ 15 := by simp at hsb; omega
+    interval_cases e
+    all_goals first
+      | rfl
+      | (have h := (hs2 (by decide)).1; omega)
+      | (have h := (hs2 (by decide)).2.1; revert h; ev; done)
+      | (have h := hs1 12 (by omega) (by omega) (by ev); revert h; ev; done)
+  obtain ⟨k, hk, hk1, hk2⟩ := cover_of_opener ensures_5 12 (by decide) (by decide)
+  try simp only [nc] at hk1 hk2
+  have h1sz : 1 < a.hiddenStarts.size := by
+    by_contra hc
+    have : k = 0 := by omega
+    subst this
+    omega
+  have hge := ensures_4 0 h1sz
+  simp only [Nat.zero_add] at hge
+  have hb1 := ensures_3 1 h1sz
+  have hmono : a.hiddenStarts[1]! ≤ a.hiddenStarts[k]! := by
+    rcases Nat.lt_or_ge 1 k with h | h
+    · exact le_of_lt (starts_mono ensures_3 ensures_4 1 k h hk)
+    · have : k = 1 := by
+        rcases Nat.lt_or_ge k 1 with h' | h'
+        · have : k = 0 := by omega
+          subst this
+          omega
+        · omega
+      subst this
+      exact le_refl _
+  have hH1 : a.hiddenStarts[1]! = 12 := by
+    have h11 : a.hiddenStarts[1]! = 11 ∨ a.hiddenStarts[1]! = 12 := by omega
+    rcases h11 with h | h
+    · exfalso
+      have h6 := ensures_6 1 h1sz
+      rw [h] at h6
+      rcases h6 with h6 | ⟨_, _, hu⟩
+      · revert h6; decide
+      · rcases hu with hu | hu <;> (revert hu; decide)
+    · exact h
+  have hT := ensures_7 1 12 (a.hiddenEnds[1]!.toNat) h1sz (by rw [hH1]; rfl) (Int.toNat_of_nonneg (by omega))
+    ⟨j, hj, by rw [hjv]; decide, by simp only [nc]; omega, by rw [hjv]; decide⟩ (Or.inl (by decide))
+  omega
+
+prove_correct spotOpenAttributeStringHidesItsLineBreak by
+  velvet_vcgen [spotOpenAttributeStringHidesItsLineBreak] with expose_names
+  have k10 : ∀ i < a.specStarts.size, a.specStarts[i]!.toNat = 10 := by kinds10 14
+  obtain ⟨hsz, h0⟩ := first_start ensures_3 ensures_4 ensures_5 ensures_6 ensures_14 ensures_15 10 (by decide) (by decide)
+    (by decide)
+  have hb0 := ensures_3 0 hsz
+  obtain ⟨he0, j, hj, hjv⟩ := ensures_12 0 10 (a.hiddenEnds[0]!.toNat) hsz h0.symm (Int.toNat_of_nonneg (by omega))
+    (by decide) (by decide) (by decide) (by decide) (by decide)
+    (fun ⟨⟨j, hj, h1, _⟩, _⟩ => by
+      have := k10 j hj
+      have := (ensures_14 j hj).1
+      simp only [nc] at h1
+      omega)
+    rfl (by decide) (by ev)
+  simp only [nc] at hjv h0
+  have hsb := ensures_14 j hj
+  obtain ⟨hs1, hs2⟩ := ensures_19 j 10 (a.specEnds[j]!.toNat) hj hjv.symm (Int.toNat_of_nonneg (by omega)) (by decide)
+  have hse : a.specEnds[j]!.toNat = 13 := by
+    generalize hE : a.specEnds[j]!.toNat = e at hs1 hs2
+    have hlo : 10 < e := by omega
+    have hhi : e ≤ 14 := by simp at hsb; omega
+    interval_cases e
+    all_goals first
+      | rfl
+      | (have h := (hs2 (by decide)).1; omega)
+      | (have h := (hs2 (by decide)).2.1; revert h; ev; done)
+      | (have h := hs1 12 (by omega) (by omega) (by ev); revert h; ev; done)
+  obtain ⟨k, hk, hk1, hk2⟩ := ensures_20 j 10 13 hj hjv.symm (by simp only [nc]; omega) (by decide) (by decide)
+  try simp only [nc] at hk1 hk2
+  have h1sz : 1 < a.hiddenStarts.size := by
+    by_contra hc
+    have : k = 0 := by omega
+    subst this
+    omega
+  have hge := ensures_4 0 h1sz
+  simp only [Nat.zero_add] at hge
+  have hb1 := ensures_3 1 h1sz
+  have hmono : a.hiddenStarts[1]! ≤ a.hiddenStarts[k]! := by
+    rcases Nat.lt_or_ge 1 k with h | h
+    · exact le_of_lt (starts_mono ensures_3 ensures_4 1 k h hk)
+    · have : k = 1 := by
+        rcases Nat.lt_or_ge k 1 with h' | h'
+        · have : k = 0 := by omega
+          subst this
+          omega
+        · omega
+      subst this
+      exact le_refl _
+  have hH1 : a.hiddenStarts[1]! = 12 := by
+    have h11 : a.hiddenStarts[1]! = 11 ∨ a.hiddenStarts[1]! = 12 := by omega
+    rcases h11 with h | h
+    · exfalso
+      have h6 := ensures_6 1 h1sz
+      rw [h] at h6
+      rcases h6 with h6 | ⟨_, _, hu⟩
+      · revert h6; decide
+      · rcases hu with hu | hu <;> (revert hu; decide)
+    · exact h
+  have hT := ensures_7 1 12 (a.hiddenEnds[1]!.toNat) h1sz (by rw [hH1]; rfl) (Int.toNat_of_nonneg (by omega))
+    ⟨j, hj, by rw [hjv]; decide, by simp only [nc]; omega, by rw [hjv]; decide⟩ (Or.inr (by decide))
+  omega
