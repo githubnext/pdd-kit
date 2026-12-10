@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
+import "./support/setup.ts";
 import * as leanPins from "../src/backends/lean-kit/pins.ts";
 import * as pulseCToolchain from "../src/backends/pulse-c/toolchain.ts";
 import * as pulseCsharpSetup from "../src/backends/pulse-csharp/setup.ts";
@@ -33,6 +34,16 @@ const allowedHosts = new Set([
 const pinnedByCommit = new Map<string, string>([[verusRelease.verusSource, verusRelease.verusRelease.commit]]);
 
 /**
+ * The sources a tool's exact version selects what is taken from, each with how; only these count as pinned by a
+ * version. Like the unpinned list, it only shrinks: an entry no tool's source names fails the test.
+ */
+const versionSources = new Map<string, string>([
+  ["https://opam.ocaml.org", "opam's package repository: OCaml by its exact version, from the opam-repository commit palcsFStarBuild pins"],
+  ["https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json", ".NET's release index: the SDK and runtime by exact version, their archives by SHA-256"],
+  ["https://github.com/ocaml/opam/releases/tag/2.3.0", "opam's release page for its exact version, whose binaries opamPin pins by SHA-256; never downloaded itself"],
+]);
+
+/**
  * URLs no pin covers yet, each with why. The list only shrinks: a URL that is pinned now, or gone, fails the test until
  * its entry is deleted, and a new unpinned URL fails it until it is pinned.
  */
@@ -57,21 +68,17 @@ const urlsIn = (text: string) => (text.match(/https?:\/\/[^\s"'`)(${}|]+/g) ?? [
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 /** A git repository, which a commit selects a checkout of: a `.git` URL, or a GitHub repository's own page. */
 const gitRepository = (url: string) => url.endsWith(".git") || /^https:\/\/github\.com\/[^/]+\/[^/]+$/.test(url);
-/** A file download, whose bytes only a digest pins: a release asset, or an archive, wheel, script or program. */
-const fileDownload = (url: string) => url.includes("/releases/download/") || /\.(zip|tar\.gz|tgz|tar\.xz|whl|sh|exe|msi|pkg|dmg)$/.test(url);
-
 /**
  * Whether the object `parent` pins the URL it holds at `key`: by the digest of that very file (its `sha256` beside a
  * `url`, or its own entry in `checksums`); by the commit that selects a git repository's checkout (beside it, or as the
- * version of the tool it is the source of); or, for a tool's source that resolves by version and is no file download
- * (a registry, a release index, a release page), by the tool's exact version.
+ * version of the tool it is the source of); or, for a tool's source `resolvers` names, by the tool's exact version.
  */
-function pinnedBy(parent: Record<string, unknown>, key: string, url: string): boolean {
+function pinnedBy(parent: Record<string, unknown>, key: string, url: string, resolvers: ReadonlyMap<string, string>): boolean {
   if (key === "url" && typeof parent.sha256 === "string" && sha256.test(parent.sha256)) return true;
   if (isRecord(parent.checksums) && typeof parent.checksums[key] === "string" && sha256.test(parent.checksums[key])) return true;
   const source = typeof parent.tool === "string" && key === "source";
   if (gitRepository(url) && ((typeof parent.commit === "string" && commit.test(parent.commit)) || (source && typeof parent.version === "string" && commit.test(parent.version)))) return true;
-  return source && toolVersion(parent.version) && !fileDownload(url);
+  return source && resolvers.has(url) && toolVersion(parent.version);
 }
 
 interface Found { where: string; url: string }
@@ -83,9 +90,10 @@ interface Found { where: string; url: string }
  * else, is covered when the tables pin the same URL (pinnedBy), or `byCommit` names it with its commit; this says the
  * tables cover it, not that the command checks the pin.
  */
-function problems(tables: Record<string, Record<string, unknown>>, exceptions: ReadonlyMap<string, string>, byCommit: ReadonlyMap<string, string>): string[] {
+function problems(tables: Record<string, Record<string, unknown>>, exceptions: ReadonlyMap<string, string>, byCommit: ReadonlyMap<string, string>, resolvers: ReadonlyMap<string, string>): string[] {
   const found: string[] = [];
   const pinned = new Set<string>();
+  const resolved = new Set<string>();
   const urls: Found[] = [];
   const walk = (value: unknown, where: string, key: string, parent: Record<string, unknown> | undefined, digest: "sha256" | "sha512" | undefined) => {
     if (typeof value === "string") {
@@ -94,7 +102,8 @@ function problems(tables: Record<string, Record<string, unknown>>, exceptions: R
       if (/^(commit|head|merged)$/.test(key) && !commit.test(value)) found.push(`${where} is no full commit: ${value}`);
       for (const url of urlsIn(value)) {
         urls.push({ where, url });
-        if (parent !== undefined && pinnedBy(parent, key, url)) pinned.add(url);
+        if (parent !== undefined && pinnedBy(parent, key, url, resolvers)) pinned.add(url);
+        if (parent !== undefined && typeof parent.tool === "string" && key === "source" && resolvers.has(url)) resolved.add(url);
       }
       return;
     }
@@ -121,12 +130,13 @@ function problems(tables: Record<string, Record<string, unknown>>, exceptions: R
     else found.push(`${where} names ${url}, which no SHA-256 or commit pins`);
   }
   for (const [url, why] of exceptions) if (!needed.has(url)) found.push(`the unpinned list names ${url} (${why}), which is pinned now or gone: delete its entry`);
+  for (const [url, why] of resolvers) if (!resolved.has(url)) found.push(`the version sources name ${url} (${why}), which no tool's source is: delete its entry`);
   return found;
 }
 
 describe("verus/release.ts, lean-kit/pins.ts, pulse-c/toolchain.ts and pulse-csharp/setup.ts", () => {
   test("pin every URL they name by a digest, a commit that selects it, or a tool's exact version, but the listed unpinned URLs", () => {
-    assert.deepEqual(problems(tables, unpinned, pinnedByCommit), []);
+    assert.deepEqual(problems(tables, unpinned, pinnedByCommit, versionSources), []);
   });
 
   test("a check of them refuses bad digests and commits, version ranges, http, an unknown host, and URLs nothing pins", () => {
@@ -144,16 +154,17 @@ describe("verus/release.ts, lean-kit/pins.ts, pulse-c/toolchain.ts and pulse-csh
         tagged: "https://github.com/a/b/releases/download/0123456789abcdef0123456789abcdef01234567/tagged.zip",
         versioned: { tool: "b", version: "1.2.3", source: "https://github.com/a/b/releases/download/v1.2.3/b.zip" },
         page: { commit: "0123456789abcdef0123456789abcdef01234567", source: "https://github.com/a/b/releases/tag/v1" },
+        query: { tool: "b", version: "1.2.3", source: "https://ftp.gnu.org/gnu/example/archive.tar.gz?download=1" },
+        checkout: { tool: "b", version: "1.2.3", source: "https://github.com/a/b.git" },
+        resolved: { tool: "b", version: "1.2.3", source: "https://opam.ocaml.org" },
       },
     };
-    assert.deepEqual(problems(bad, new Map(), new Map()), [
+    assert.deepEqual(problems(bad, new Map(), new Map(), new Map([["https://opam.ocaml.org", "a registry"], ["https://example.org/index.json", "an index"]])), [
       `bad.ts archive.sha256 is no SHA-256: ${"0".repeat(63)}`,
       "bad.ts range.version is neither a full commit nor an exact version: 1.2.3 - 2.0.0",
       "bad.ts caret.version is neither a full commit nor an exact version: ^1.2.0",
       "bad.ts source.commit is no full commit: 0123456",
       "bad.ts archive.url names https://github.com/a/b/releases/download/v1/b.tar.gz, which no SHA-256 or commit pins",
-      "bad.ts range.source names https://opam.ocaml.org, which no SHA-256 or commit pins",
-      "bad.ts caret.source names https://opam.ocaml.org, which no SHA-256 or commit pins",
       "bad.ts source.url names https://github.com/a/b.git, which no SHA-256 or commit pins",
       "bad.ts plain.url names http://github.com/a/b/c.zip, which isn't https",
       "bad.ts elsewhere.url names https://example.org/c.zip, whose host example.org isn't one pdd-kit downloads pins from",
@@ -162,6 +173,9 @@ describe("verus/release.ts, lean-kit/pins.ts, pulse-c/toolchain.ts and pulse-csh
       "bad.ts tagged names https://github.com/a/b/releases/download/0123456789abcdef0123456789abcdef01234567/tagged.zip, which no SHA-256 or commit pins",
       "bad.ts versioned.source names https://github.com/a/b/releases/download/v1.2.3/b.zip, which no SHA-256 or commit pins",
       "bad.ts page.source names https://github.com/a/b/releases/tag/v1, which no SHA-256 or commit pins",
+      "bad.ts query.source names https://ftp.gnu.org/gnu/example/archive.tar.gz?download=1, which no SHA-256 or commit pins",
+      "bad.ts checkout.source names https://github.com/a/b.git, which no SHA-256 or commit pins",
+      "the version sources name https://example.org/index.json (an index), which no tool's source is: delete its entry",
     ]);
   });
 
@@ -173,8 +187,8 @@ describe("verus/release.ts, lean-kit/pins.ts, pulse-c/toolchain.ts and pulse-csh
         install: { argv: ["sh", "-c", `case "$1" in (https://github.com/a/*|https://dot.net/*) ;; esac; curl -fsSL ${pinnedUrl} -o b.tar.gz; curl -fsSL https://dot.net/v1/x.sh | sh`] },
       },
     };
-    assert.deepEqual(problems(table, new Map([["https://dot.net/v1/x.sh", "a script run as fetched"]]), new Map()), []);
-    assert.deepEqual(problems(table, new Map([["https://dot.net/v1/x.sh", "a script run as fetched"], [pinnedUrl, "once unpinned"]]), new Map()), [
+    assert.deepEqual(problems(table, new Map([["https://dot.net/v1/x.sh", "a script run as fetched"]]), new Map(), new Map()), []);
+    assert.deepEqual(problems(table, new Map([["https://dot.net/v1/x.sh", "a script run as fetched"], [pinnedUrl, "once unpinned"]]), new Map(), new Map()), [
       `the unpinned list names ${pinnedUrl} (once unpinned), which is pinned now or gone: delete its entry`,
     ]);
   });
