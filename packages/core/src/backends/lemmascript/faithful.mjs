@@ -976,7 +976,7 @@ function isIntLeaf(context, node, nat, depth) {
   // a parameter, which lsc's Lean gives its declared type: a local array has no type written on it, so `[1]` is an array
   // of natural numbers there.
   if (ts.isPropertyAccessExpression(node)) return node.name.text !== "length" && !context.is.string(node.expression) && !context.is.array(node.expression) && !natField(context, node) && (fromParameter(context, node.expression) || namedRecord(context, node.expression));
-  if (ts.isElementAccessExpression(node)) return context.is.array(node.expression) && fromParameter(context, node.expression);
+  if (ts.isElementAccessExpression(node)) return context.is.array(node.expression) && fromParameter(context, node.expression) && integerElements(context, node.expression);
   if (ts.isCallExpression(node)) {
     if (ts.isPropertyAccessExpression(node.expression)) return node.expression.name.text === "indexOf";
     const callee = context.declarationOf(node.expression);
@@ -1002,6 +1002,28 @@ function namedRecord(context, node) {
   const type = context.typeOf(node);
   const symbol = type.aliasSymbol ?? type.getSymbol?.() ?? type.symbol;
   return (symbol?.declarations ?? []).some(declaration => ts.isInterfaceDeclaration(declaration) || (ts.isTypeAliasDeclaration(declaration) && ts.isTypeLiteralNode(declaration.type)));
+}
+
+/**
+ * Whether lsc's Lean holds the elements of the array `node` names as integers: the parameter or field it is declares it
+ * `number[]`, `readonly number[]`, `Array<number>` or `ReadonlyArray<number>`, with no `//@ type` line about it. An alias
+ * of number is no integer there: `//@ type nat` above `type Offset = number` makes `Offset[]` lsc's `Array Offset`, an
+ * array of natural numbers.
+ */
+function integerElements(context, node) {
+  const { ts } = context;
+  node = unwrap(ts, node);
+  const symbol = context.checker.getSymbolAtLocation(ts.isPropertyAccessExpression(node) ? node.name : node);
+  const declaration = symbol?.declarations?.length === 1 ? symbol.declarations[0] : undefined;
+  if (!declaration || !(ts.isParameter(declaration) || ts.isPropertySignature(declaration)) || !declaration.type || !ts.isIdentifier(declaration.name)) return false;
+  let type = declaration.type;
+  if (ts.isTypeOperatorNode(type) && type.operator === ts.SyntaxKind.ReadonlyKeyword) type = type.type;
+  const element = ts.isArrayTypeNode(type) ? type.elementType
+    : ts.isTypeReferenceNode(type) && ts.isIdentifier(type.typeName) && ["Array", "ReadonlyArray"].includes(type.typeName.text) && type.typeArguments?.length === 1 ? type.typeArguments[0] : undefined;
+  if (element?.kind !== ts.SyntaxKind.NumberKeyword) return false;
+  const file = declaration.getSourceFile();
+  if (ts.isPropertySignature(declaration)) return !(ts.getTrailingCommentRanges(file.text, declaration.end) ?? []).some(range => /^\/\/@/.test(file.text.slice(range.pos, range.end).trim()));
+  return !annotationLines(ts, declaration.parent, file, "type").some(text => text.split(/\s+/)[0] === declaration.name.text);
 }
 
 /** Whether `node` is a parameter of a function declaration, or a field read from one (`p.items`). */

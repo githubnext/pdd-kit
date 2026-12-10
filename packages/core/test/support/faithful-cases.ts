@@ -134,6 +134,9 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             [lines("//@ type nat", "type Index = number;", "function g(s: string): Index {", "  return s.length;", "}", "export function f(s: string): number {", "  const d = g(s) - 5;", "  return d;", "}"), "arithmetic"],
             [lines("//@ type nat", "type Index = number;", "export function f(start: Index): number {", "  const d = start - 5;", "  return d;", "}"), "arithmetic"],
             [lines("export interface Span {", "  start: number; //@ type nat", "}", "export function f(s: Span): number {", "  const d = s.start - 5;", "  return d;", "}"), "arithmetic"],
+            // An element of an array of a `//@ type nat` alias is a natural number too: Lean's `Array Offset` holds Nats.
+            [lines("//@ type nat", "type Offset = number;", "export function f(xs: Offset[], i: number): number {", "  //@ requires 0 <= i && i < xs.length", "  const d = xs[i]! - 5;", "  return d;", "}"), "arithmetic"],
+            [lines("//@ type nat", "type Offset = number;", "export function f(xs: readonly Offset[]): number {", "  //@ requires xs.length > 0", "  const d = xs[0]! - 5;", "  return d;", "}"), "arithmetic"],
             [lines("export function f(n: number): boolean {", "  //@ type n nat", "  return n - 1 < 0;", "}"), "arithmetic"],
             // A name bound to a length, a literal or a natural number is one in Lean too.
             [lines("export function f(s: string): boolean {", "  const n = s.length;", "  return n - 3 < 0;", "}"), "arithmetic"],
@@ -323,6 +326,10 @@ export const regressionRows: Record<string, Row> = {
     "a natural-number field minus a number": {
         source: lines("export interface Span {", "  start: number; //@ type nat", "}", "export function f(s: Span): number {", "  const d = s.start - 5;", "  return d;", "}"),
         call: ["f", [{ start: 2 }]], atPin: "diverges", refusedBy: "arithmetic",
+    },
+    "an element of an array of a natural-number alias minus a number": {
+        source: lines("//@ type nat", "type Offset = number;", "export function f(xs: Offset[], i: number): number {", "  //@ requires 0 <= i && i < xs.length", "  const d = xs[i]! - 5;", "  return d;", "}"),
+        call: ["f", [[3], 0]], atPin: "diverges", refusedBy: "arithmetic",
     },
     "a let of a natural-number alias given 0 - 1": {
         source: lines("//@ type nat", "type Index = number;", "export function f(x: number): number {", "  let at: Index = 0;", "  at = 0 - 1;", "  return at + x;", "}"),
