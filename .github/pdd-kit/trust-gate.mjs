@@ -19,7 +19,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { access, mkdir, mkdtemp, open, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { access, lstat, mkdir, mkdtemp, open, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, extname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path";
@@ -1114,6 +1114,57 @@ async function pinnedLeanEnvironment(dir, env = process.env) {
 return { elanInstallLines, leanToolchainInstallLines, pinnedLeanLines, pinnedLeanPackageLines, leanOverrides, pinnedLeanChildEnvironment, pinnedLeanInstalled, pinnedLeanEnvironment };
 })();
 
+// readers/lean-commands.ts
+const module_readers_lean_commands = (() => {
+/**
+ * A reader of what the LemmaScript trust account's reading of a Lean file, command by command, prints (`commandsProgram`,
+ * run with `lean --run`): one JSON object a line. The first gives the file's header: the byte after its last token, each
+ * import it read as another module, by its range and that module, and whether it imported one the file doesn't. Each next
+ * line is a command (the commands its `in`s chain, each with its syntax kind and range, and the ranges of its arguments
+ * when the reading gives them), and the last counts the commands. In their place, a line can give the error Lean reported reading the file.
+ * A range is a pair of UTF-8 byte offsets, of a source's first byte and of the byte after it. The reader reads its input
+ * whole: a line that is none of these is returned as unread, on which the caller refuses rather than guess where a command
+ * starts or ends.
+ */
+const isRange = (value) => Array.isArray(value) && value.length === 2 && value.every(Number.isSafeInteger) && 0 <= value[0] && value[0] <= value[1];
+const isRenamed = (value) => typeof value === "object" && value !== null && typeof value.module === "string" && isRange(value.range);
+const isPart = (value) => typeof value === "object" && value !== null && typeof value.kind === "string" && isRange(value.range);
+/** `stdout`, the reading's output, read whole. */
+function readLeanCommands(stdout) {
+    const read = { header: undefined, records: [], count: undefined, error: undefined, unread: [] };
+    for (const line of stdout.split("\n")) {
+        if (line.trim() === "")
+            continue;
+        let value;
+        try {
+            value = JSON.parse(line);
+        }
+        catch {
+            read.unread.push(line);
+            continue;
+        }
+        const entry = (typeof value === "object" && value !== null ? value : {});
+        const keys = Object.keys(entry).sort().join(",");
+        if (keys === "added,header,renamed" && Number.isSafeInteger(entry.header) && entry.header >= 0 && Array.isArray(entry.renamed) && entry.renamed.every(isRenamed) && typeof entry.added === "boolean" && read.header === undefined && !read.records.length) {
+            read.header = { end: entry.header, renamed: entry.renamed, added: entry.added };
+        }
+        else if ((keys === "parts" || keys === "args,parts") && Array.isArray(entry.parts) && entry.parts.length && entry.parts.every(isPart)
+            && (entry.args === undefined || Array.isArray(entry.args) && entry.args.every(arg => arg === null || isRange(arg))) && read.count === undefined) {
+            read.records.push({ parts: entry.parts, ...entry.args === undefined ? {} : { args: entry.args } });
+        }
+        else if (keys === "commands" && Number.isSafeInteger(entry.commands) && read.count === undefined)
+            read.count = entry.commands;
+        else if (keys === "error" && typeof entry.error?.text === "string" && (entry.error.line === undefined || Number.isSafeInteger(entry.error.line))) {
+            read.error ??= { line: entry.error.line, text: entry.error.text };
+        }
+        else
+            read.unread.push(line);
+    }
+    return read;
+}
+return { readLeanCommands };
+})();
+
 // backends/path-program.ts
 const module_backends_path_program = (() => {
 /** PATH's folders as Windows reads them: `;` ends one, except inside double quotes, which are no part of a folder. */
@@ -1283,6 +1334,7 @@ const { nativeAxioms, parseLeanAudit, standardAxioms } = module_backends_lean_ki
 const { legacyRoot } = module_backends_layout;
 const { blockTop, matchTrusted, readSourceText, verdict } = module_backends_trust_kit_sites;
 const { pinnedLeanEnvironment } = module_backends_lean_kit_elan;
+const { readLeanCommands } = module_readers_lean_commands;
 const { childEnv, launchFile, notOnPath } = module_program_launch;
 const { realPathAsStored, shownPath } = module_workflows_lib_repository_paths;
 const { programOnPath } = module_backends_path_program;
@@ -1890,25 +1942,147 @@ function leanMessages(stdout, path) {
     }
     return { messages, elsewhere, malformed };
 }
-/** A `.proof.lean`'s lines, its imports left out, as the lines it declares itself, without its `prove_correct` blocks, and each block's tactic script. */
-function proofParts(lines) {
-    const helpers = [];
+/** The syntax kind the pinned Lean gives Velvet's `prove_correct` command, as the program below prints it. */
+const proveCorrectKind = "commandProve_correct_By_";
+/**
+ * The commands that can scope a `prove_correct` with `in` and that Lean's tactics take as well, as `set_option … in` and
+ * `open … in` a tactic: the check carries them onto each attempt it builds from that proof's script.
+ */
+const carriedKinds = new Set(["Lean.Parser.Command.set_option", "Lean.Parser.Command.open"]);
+/**
+ * The Lean program the check reads a proof file's commands with, as `lake env lean --run <program> <kind> <file> <module>
+ * [<import>=<module>...]`. It imports what the file's header does, each `<import>` as its `<module>`, and `<module>` too
+ * when the header doesn't. It then parses the file one command at a time, as Lean's frontend does: each with the
+ * environment and scope the commands before it left. It elaborates every command but those of syntax kind `<kind>`, so the
+ * commands after one parse with the syntax, notation and `open`s it declares. Its first JSON line gives the byte after
+ * the header's last token (0 when it has none), the range of each import it read as another module, with that module,
+ * and whether it added `<module>`, which it imports after the header's own. Each next line is a command: the commands its `in`s chain (`a in b in c` as `a`, `b` and `c`), each with
+ * its syntax kind and the UTF-8 byte range of its source, and for a command of `<kind>` the ranges of its arguments too.
+ * The last line counts the commands. The first error Lean reports reading the file, or elaborating a command it
+ * elaborates, is printed in their place, with its line, and the program exits 1.
+ */
+const commandsProgram = [
+    "import Lean",
+    "open Lean Elab",
+    "",
+    "/-- `stx`'s source, as the UTF-8 byte offsets of its first token's first byte and of the byte after its last token. -/",
+    "def range (stx : Syntax) : Json :=",
+    "  match stx.getPos?, stx.getTailPos? with",
+    "  | some start, some stop => toJson [start.byteIdx, stop.byteIdx]",
+    "  | _, _ => Json.null",
+    "",
+    "/-- The commands `a in b in c` chains, in order: `a`, `b` and `c`. Any other command alone. -/",
+    "partial def chained (stx : Syntax) : Array Syntax :=",
+    "  if stx.isOfKind ``Parser.Command.in then chained stx[0] ++ chained stx[2] else #[stx]",
+    "",
+    "/-- An error Lean reports, as the line it prints. -/",
+    "def failed (message : Message) : IO Json := do",
+    "  return Json.mkObj [(\"error\", Json.mkObj [(\"line\", toJson message.pos.line), (\"column\", toJson message.pos.column), (\"text\", toJson (← message.data.toString))])]",
+    "",
+    "def main (args : List String) : IO UInt32 := do",
+    "  let proof :: path :: required :: renames := args",
+    "    | IO.eprintln \"usage: lean --run PddKitCommands.lean <the syntax kind of the commands to leave out> <file> <a module it imports> [<module>=<the module to import for it>...]\"; return 2",
+    "  unsafe enableInitializersExecution",
+    "  let input ← IO.FS.readFile path",
+    "  let inputCtx := Parser.mkInputContext input path",
+    "  let (header, start, messages) ← Parser.parseHeader inputCtx",
+    "  let mapping := renames.filterMap fun rename => match rename.splitOn \"=\" with",
+    "    | [source, target] => some (Name.mkSimple source, target)",
+    "    | _ => none",
+    "  let renamed := header.raw[2].getArgs.filterMap fun stx => do",
+    "    let name ← (stx.getArgs.filter (·.isIdent)).back?",
+    "    (mapping.lookup name.getId).map fun target => Json.mkObj [(\"range\", range name), (\"module\", toJson target)]",
+    "  let imports := (headerToImports header).map fun i => { i with module := ((mapping.lookup i.module).map Name.mkSimple).getD i.module }",
+    "  let added := !imports.any (·.module == Name.mkSimple required)",
+    "  let (env, messages) ← processHeaderCore (HeaderSyntax.startPos header) (if added then imports.push { module := Name.mkSimple required } else imports) (HeaderSyntax.isModule header) {} messages inputCtx",
+    "  if let some message := messages.toList.find? (·.severity == .error) then",
+    "    IO.println (← failed message).compress",
+    "    return 1",
+    "  IO.println (Json.mkObj [(\"header\", toJson ((header.raw.getTailPos?.map (·.byteIdx)).getD 0)), (\"renamed\", toJson renamed), (\"added\", toJson added)]).compress",
+    "  let mut state := Command.mkState env {} {}",
+    "  let mut parser := start",
+    "  let mut count := 0",
+    "  repeat",
+    "    let scope := state.scopes.head!",
+    "    let context : Parser.ParserModuleContext := { env := state.env, options := scope.opts, currNamespace := scope.currNamespace, openDecls := scope.openDecls }",
+    "    let (command, next, parsed) := Parser.parseCommand inputCtx context parser {}",
+    "    if let some message := parsed.toList.find? (·.severity == .error) then",
+    "      IO.println (← failed message).compress",
+    "      return 1",
+    "    if Parser.isTerminalCommand command then break",
+    "    let parts := chained command",
+    "    let last := parts.back!",
+    "    let shown := parts.map fun part => Json.mkObj [(\"kind\", toJson part.getKind.toString), (\"range\", range part)]",
+    "    count := count + 1",
+    "    if last.getKind.toString == proof then",
+    "      IO.println (Json.mkObj [(\"parts\", toJson shown), (\"args\", toJson (last.getArgs.map range))]).compress",
+    "    else",
+    "      IO.println (Json.mkObj [(\"parts\", toJson shown)]).compress",
+    "      let context : Command.Context := { fileName := path, fileMap := inputCtx.fileMap, cmdPos := parser.pos, snap? := none, cancelTk? := none }",
+    "      match ← EIO.toIO' (((Command.elabCommandTopLevel command : Command.CommandElabM Unit) context).run state) with",
+    "      | .ok ((), after) =>",
+    "        if let some message := after.messages.reportedPlusUnreported.toList.find? (·.severity == .error) then",
+    "          IO.println (← failed message).compress",
+    "          return 1",
+    "        state := after",
+    "      | .error (error : Exception) =>",
+    "        IO.println (Json.mkObj [(\"error\", Json.mkObj [(\"text\", toJson (← error.toMessageData.toString))])]).compress",
+    "        return 1",
+    "    parser := next",
+    "  IO.println (Json.mkObj [(\"commands\", toJson count)]).compress",
+    "  return 0",
+];
+/**
+ * The test's `.proof.lean`, `text`, as the check reads it, cut where Lean's reading of its commands, `read`, says, with
+ * each import Lean read as another module naming that module, and the import Lean added, `required`, after the header's
+ * own, where Lean imports it (`header`). It keeps the header and every command but the
+ * `prove_correct` blocks, each whole with the commands its `in`s chain, as lines. Each block
+ * gives its name, its tactic script, and the `set_option` and `open` commands that scope it, which an attempt from its
+ * script carries. A block scoped by any other command is a problem, at that command's byte: Lean's tactics have no form
+ * of it, so the attempt can't carry it.
+ */
+function proofParts(text, header, required, read) {
+    const bytes = Buffer.from(text, "utf8");
+    const slice = ([start, stop]) => bytes.subarray(start, stop).toString("utf8");
+    /** The source from `range`, after spaces as wide as what comes before it on its line, so its own lines keep their columns. */
+    const lines = (range) => {
+        const line = range[0] === 0 ? 0 : bytes.lastIndexOf(0x0a, range[0] - 1) + 1;
+        return `${" ".repeat([...slice([line, range[0]])].length)}${slice(range)}`.split("\n");
+    };
+    const kept = [];
     const scripts = [];
-    for (let at = 0; at < lines.length;) {
-        const head = /^prove_correct\s+(\S+)\s+by\b[ \t]*(.*)$/.exec(lines[at]);
-        if (head === null) {
-            helpers.push(lines[at]);
-            at++;
-            continue;
-        }
-        const script = head[2].trim() === "" ? [] : [head[2]];
-        for (at++; at < lines.length && (lines[at].trim() === "" || /^\s/.test(lines[at])); at++)
-            script.push(lines[at]);
-        while (script.length && script.at(-1).trim() === "")
-            script.pop();
-        scripts.push({ name: head[1], script });
+    let from = 0;
+    const edits = [
+        ...header.renamed.map(({ range, module }) => ({ range, text: `«${module}»` })),
+        ...header.added ? [{ range: [header.end, header.end], text: header.end === 0 ? `import «${required}»\n` : `\nimport «${required}»` }] : [],
+    ];
+    for (const { range, text } of edits) {
+        if (range[0] < from || range[1] > bytes.length)
+            return { problem: "Lean's reading of it gives imports that overlap or run past its end", at: range[0] };
+        kept.push(bytes.subarray(from, range[0]), Buffer.from(text, "utf8"));
+        from = range[1];
     }
-    return { helpers, scripts };
+    for (const command of read) {
+        const block = command.parts.at(-1);
+        if (block.kind !== proveCorrectKind)
+            continue;
+        const [start, stop] = [command.parts[0].range[0], block.range[1]];
+        if (start < from || stop > bytes.length)
+            return { problem: "Lean's reading of it gives commands that overlap or run past its end", at: start };
+        const scope = command.parts.slice(0, -1);
+        const other = scope.find(part => !carriedKinds.has(part.kind));
+        if (other !== undefined)
+            return { problem: `\`${shown(slice(other.range))}\` scopes a prove_correct, and an attempt from its script can't carry it, since Lean's tactics have only \`set_option … in\` and \`open … in\`: write it inside the proof, or for the whole file`, at: other.range[0] };
+        const name = command.args?.[1];
+        const script = command.args?.[3];
+        if (!name || !script)
+            return { problem: "Lean's reading of it gives a prove_correct without its name and script", at: start };
+        kept.push(bytes.subarray(from, start));
+        from = stop;
+        scripts.push({ name: slice(name), scope: scope.map(part => lines(part.range)), script: lines(script) });
+    }
+    kept.push(bytes.subarray(from));
+    return { kept: Buffer.concat(kept).toString("utf8").split("\n"), scripts };
 }
 /** `script`'s lines moved so the least indented starts at `column`. */
 function indented(script, column) {
@@ -1924,7 +2098,9 @@ const renamed = (line, from, to) => line.replace(new RegExp(`(?<![\\w.'!?])${esc
  * (`obtain`'s term, a nested `by` with goals left) log an error and go on with a `sorry`, whatever `first` asks. An
  * attempt that runs out of Lean's limits (recursion depth, heartbeats) fails too, as one that can't close its goals
  * does, and each attempt, and the last step, `pdd_kit_reach`, gets the declaration's whole heartbeat budget, so one
- * attempt's work doesn't use up the next one's.
+ * attempt's work doesn't use up the next one's. An attempt's budget is the one its options give: Lean's tactic
+ * `set_option maxHeartbeats … in`, which an attempt carries from the proof it comes from, changes the option and not the
+ * budget, so `pdd_kit_attempt` sets the budget from the option.
  */
 const attemptTactic = [
     "open Lean Elab Tactic in",
@@ -1933,7 +2109,8 @@ const attemptTactic = [
     "  let log ← Core.getMessageLog",
     "  let goals ← getGoals",
     "  Core.setMessageLog {}",
-    "  let ok ← withCurrHeartbeats <| tryCatchRuntimeEx",
+    "  let budget := Core.getMaxHeartbeats (← getOptions)",
+    "  let ok ← withTheReader Core.Context (fun context => { context with maxHeartbeats := budget }) <| withCurrHeartbeats <| tryCatchRuntimeEx",
     "      (do",
     "        Term.withoutErrToSorry <| withoutRecover <| evalTactic t",
     "        let whole ← goals.allM fun goal => do return !(← instantiateMVars (.mvar goal)).hasSorry",
@@ -2012,13 +2189,14 @@ function refuteCopy(source, skips, typescript) {
  * unless `ok`. A scratch copy of the test file, beside it, has every refuted SPOT's `//@ skip` off, and every `//@
  * lean-module` comment too, since lsc names the files it writes after it. lsc generates it, and its types, spec (the test's own
  * `.spec.lean`, importing the copy's modules) and def build one at a time, each seeing only its own imports, as the real
- * ones do. Then one Lean run checks every refuted SPOT: after the test's `.proof.lean` imports and declarations, without
- * its `prove_correct` blocks, each refuted SPOT's `prove_correct` tries the attempts in turn (grind; simp with the
+ * ones do. Lean then reads the test's `.proof.lean` command by command (`commandsProgram`), and one Lean run checks every
+ * refuted SPOT: after the proof file's imports and commands, without its `prove_correct` blocks (each cut whole, with the
+ * commands that scope it with `in`), each refuted SPOT's `prove_correct` tries the attempts in turn (grind; simp with the
  * contracts the scratch types state, and decide; each SPOT's own script, with the SPOT's name changed to the refuted
- * one's), each through `pdd_kit_attempt`, and last runs a bare `velvet_vcgen` and fails with a marker holding a fresh
- * random nonce. A block with no error means Lean proved it: NOT REFUTED. A block whose every error is that marker, at
- * that `fail`, means every attempt failed where the claim was reached: refuted. Anything else, and any failure on the
- * way, is a problem. It removes only the files it made.
+ * one's, under the `set_option` and `open` commands that scope its proof), each through `pdd_kit_attempt`, and last runs
+ * a bare `velvet_vcgen` and fails with a marker holding a fresh random nonce. A block with no error means Lean proved
+ * it: NOT REFUTED. A block whose every error is that marker, at that `fail`, means every attempt failed where the claim
+ * was reached: refuted. Anything else, and any failure on the way, is a problem. It removes only the files it made.
  */
 async function refuteCheck(options) {
     const { file, source, root, pkg, lean, run, env, show } = options;
@@ -2035,7 +2213,7 @@ async function refuteCheck(options) {
     const scratch = join(dir, stem);
     const paths = { ts: `${scratch}.ts`, types: `${scratch}.types.lean`, spec: `${scratch}.spec.lean`, def: `${scratch}.def.lean`, check: `${scratch}.check.lean` };
     const created = [];
-    let folder;
+    const folder = await mkdtemp(join(tmpdir(), "pdd-kit-refute-"));
     const ownModule = new RegExp(`«${escaped(own)}\\.(types|spec|def)»`, "g");
     /** An import line with the test file's own modules named as the scratch copy's. */
     const mapped = (line) => /^import\s/.test(line) ? line.replace(ownModule, `«${stem}.$1»`) : line;
@@ -2064,7 +2242,6 @@ async function refuteCheck(options) {
             return whole(`lsc gen wrote ${foreign.map(show).join(", ")}, not only the scratch copy's own files`);
         if (!existsSync(paths.def))
             return whole(`lsc gen wrote no ${show(paths.def)}`);
-        folder = await mkdtemp(join(tmpdir(), "pdd-kit-refute-"));
         const leanEnv = { ...lean.env, LEAN_PATH: folder };
         for (const part of ["types", "spec", "def"]) {
             const path = paths[part];
@@ -2077,18 +2254,34 @@ async function refuteCheck(options) {
             if (built.code !== 0 || error !== undefined || other !== undefined || read.malformed)
                 return whole(`the scratch copy's ${part} doesn't build: ${error !== undefined ? `line ${error.line}: ${shown(error.text)}` : other !== undefined ? `Lean reports an error in ${shown(other.file)}: ${shown(other.text)}` : `lake lean exited ${built.code ?? "without starting"}: ${tail(built)}`}`);
         }
-        const proof = (await readFile(ownFile("proof"), "utf8").catch(() => "")).replace(/\r\n/g, "\n").split("\n");
-        const imports = proof.filter(line => /^import\s/.test(line)).map(mapped);
-        if (!imports.some(line => line.includes(`«${stem}.def»`)))
-            imports.unshift(`import «${stem}.def»`);
-        const { helpers, scripts } = proofParts(proof.filter(line => !/^import\s/.test(line)));
+        const text = (await readFile(ownFile("proof"), "utf8").catch(() => "")).replace(/\r\n/g, "\n");
+        /** Where the proof file holds the 1-based `line`. */
+        const at = (line) => line === undefined ? show(ownFile("proof")) : `${show(ownFile("proof"))}:${line}`;
+        const program = join(folder, "PddKitCommands.lean");
+        const reading = join(folder, `${stem}.proof.lean`);
+        await writeFile(program, commandsProgram.join("\n"));
+        await writeFile(reading, text);
+        // Lean reads the header's imports of the test's own modules as the scratch copy's, and imports the copy's def when the header doesn't.
+        const imports = ["types", "spec", "def"].map(part => `${own}.${part}=${stem}.${part}`);
+        const commands = await run([lean.lake, "env", lean.lean, "--run", program, proveCorrectKind, reading, `${stem}.def`, ...imports], pkg, { ...leanEnv, LC_ALL: "C" });
+        const commandsRead = readLeanCommands(commands.stdout);
+        if (commandsRead.error !== undefined)
+            return whole(`Lean stops reading ${at(commandsRead.error.line)}: ${shown(commandsRead.error.text)}`);
+        if (commandsRead.unread.length || commandsRead.header === undefined || commandsRead.count !== commandsRead.records.length)
+            return whole(`Lean's reading of ${show(ownFile("proof"))}, command by command, isn't whole: ${commandsRead.unread.length ? `it printed ${shown(commandsRead.unread[0])}` : "it doesn't open with the file's header and close with the count of its commands"}`);
+        if (commands.code !== 0)
+            return whole(`Lean's reading of ${show(ownFile("proof"))}, command by command, exited ${commands.code ?? "without starting"}: ${tail(commands)}`);
+        const parts = proofParts(text, commandsRead.header, `${stem}.def`, commandsRead.records);
+        if ("problem" in parts)
+            return whole(`${at(Buffer.from(text, "utf8").subarray(0, parts.at).toString("utf8").split("\n").length)}: ${parts.problem}`);
+        const { kept, scripts } = parts;
         const types = await readFile(paths.types, "utf8").catch(() => "");
         const axioms = [...new Set([...types.matchAll(/^(?:@\[[^\]\n]*\]\s*)?axiom\s+([^\s({:]+)/gm)].map(match => match[1]))];
         const mirrors = new Set([...types.matchAll(/^def\s+([^\s({:]+)/gm)].map(match => match[1]));
         const nonce = randomBytes(8).toString("hex");
         const marker = `pdd-kit refute ${nonce} unproved`;
-        const check = [...imports, ...helpers, "", ...attemptTactic, ""];
-        /** Each attempt at proving `name`: grind; simp with the contracts the scratch types state; each SPOT's own script, as `name`'s. */
+        const check = [...kept, "", ...attemptTactic, ""];
+        /** Each attempt at proving `name`: grind; simp with the contracts the scratch types state; each SPOT's own script, as `name`'s, under the commands that scope that SPOT's proof. */
         const attemptsAt = (name) => {
             const pure = mirrors.has(name) ? [`Pure.${name}`] : [];
             const lemmas = [...pure, ...axioms];
@@ -2096,25 +2289,29 @@ async function refuteCheck(options) {
             const attempts = [
                 [vcgen, `all_goals (first | grind${pure.length ? ` | (simp only [Pure.${name}] at *; grind)` : ""})`],
                 [vcgen, `all_goals (try simp (config := { decide := true })${lemmas.length ? ` [${lemmas.join(", ")}]` : ""} at *)`, "all_goals (first | grind | decide)"],
-            ];
-            const seen = new Set(attempts.map(attempt => attempt.join("\n")));
-            for (const { name: spot, script } of scripts) {
-                if (!script.length)
+            ].map(script => ({ scope: [], script }));
+            const seen = new Set(attempts.map(attempt => JSON.stringify(attempt)));
+            for (const { name: spot, scope, script } of scripts) {
+                const adapted = { scope: scope.map(command => command.map(line => renamed(line, spot, name))), script: indented(script.map(line => renamed(line, spot, name)), 0) };
+                if (seen.has(JSON.stringify(adapted)))
                     continue;
-                const adapted = indented(script.map(line => renamed(line, spot, name)), 0);
-                if (seen.has(adapted.join("\n")))
-                    continue;
-                seen.add(adapted.join("\n"));
+                seen.add(JSON.stringify(adapted));
                 attempts.push(adapted);
             }
             return attempts;
         };
-        /** One block: `head`, then `first` over the attempts, each through pdd_kit_attempt, and last `reach` failing with the marker. Its lines, and the marker's line and column. */
+        /**
+         * One block: `head`, then `first` over the attempts, each through pdd_kit_attempt under the commands that scope it, as
+         * Lean's tactics `set_option … in` and `open … in`, and last `reach` failing with the marker. Its lines, and the
+         * marker's line and column.
+         */
         const block = (head, attempts, reach) => {
             const start = check.length + 1;
             check.push(head, "  first");
-            for (const attempt of attempts)
-                check.push("    | pdd_kit_attempt (", ...indented(attempt, 8), "      )");
+            for (const { scope, script } of attempts) {
+                const opening = [...scope.flatMap(command => indented(command, 6).map((line, index, all) => index === all.length - 1 ? `${line} in` : line)), "      pdd_kit_attempt ("];
+                check.push(`    | ${opening[0].slice(6)}`, ...opening.slice(1), ...indented(script, 8), "      )");
+            }
             const last = `        first | done | fail ${JSON.stringify(marker)}`;
             check.push("    | pdd_kit_reach (", ...reach.map(line => `        ${line}`), last);
             const at = { start, line: check.length, column: last.indexOf("fail "), end: check.length + 1 };
@@ -2125,9 +2322,9 @@ async function refuteCheck(options) {
         // The control: a SPOT of the test, by the same attempts (its own script among them), or else True. It must prove,
         // and `#print axioms` must then show it proved with no sorry, so the run did reach the attempts and they can succeed
         // there: a quiet run where nothing proves is the environment's, not a refutation.
-        const spot = scripts.find(entry => entry.script.length && !refutes.some(refute => refute.name === entry.name))?.name;
+        const spot = scripts.find(entry => !refutes.some(refute => refute.name === entry.name))?.name;
         const theorem = spot === undefined ? `pddKitControl_${nonce}` : `${spot}.spec`;
-        const control = spot === undefined ? block(`theorem ${theorem} : True := by`, [["trivial"]], []) : block(`prove_correct ${spot} by`, attemptsAt(spot), [`velvet_vcgen [${spot}]`]);
+        const control = spot === undefined ? block(`theorem ${theorem} : True := by`, [{ scope: [], script: ["trivial"] }], []) : block(`prove_correct ${spot} by`, attemptsAt(spot), [`velvet_vcgen [${spot}]`]);
         check.push(`#print axioms ${theorem}`, "");
         const printed = check.length - 1;
         await writeFile(paths.check, check.join("\n"), { flag: "wx" });
@@ -2167,8 +2364,7 @@ async function refuteCheck(options) {
     finally {
         for (const path of created)
             await rm(path, { force: true });
-        if (folder !== undefined)
-            await rm(folder, { recursive: true, force: true });
+        await rm(folder, { recursive: true, force: true });
     }
 }
 return { spawnRun, readExtract, lscTypeScript, importBindings, moduleSpecifiers, lakePackage, lemmascriptTrust, attemptTactic, refuteCopy };
@@ -3076,6 +3272,46 @@ function readDepfile(dependencies, cwd) {
 return { readDepfile };
 })();
 
+// readers/git-list.ts
+const module_readers_git_list = (() => {
+/**
+ * The reader of a NUL-separated listing git prints with `-z` (`git ls-files -z`, `git diff --name-only -z`): each entry
+ * ends with a NUL, so a path is read exactly as git names it, whatever characters it holds. A listing that doesn't end
+ * with a NUL was cut short, and an empty entry is none git prints, so each is unread rather than read as a path or as
+ * nothing. Given the bytes git printed, a listing that isn't UTF-8 is unread too, never read with a name changed.
+ */
+/** The entries of a `-z` listing, in git's order, and each part of it that isn't one. */
+function readNulList(output) {
+    let text;
+    if (typeof output === "string")
+        text = output;
+    else {
+        try {
+            text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(output);
+        }
+        catch {
+            return { records: [], unread: ["the listing isn't UTF-8, so a name in it can't be read as git wrote it"] };
+        }
+    }
+    if (text === "")
+        return { records: [], unread: [] };
+    const parts = text.split("\0");
+    const last = parts.pop();
+    const unread = [];
+    if (last !== "")
+        unread.push(`"${last}" ends the listing without a NUL, so it may be cut short`);
+    const records = [];
+    for (const [at, part] of parts.entries()) {
+        if (part === "")
+            unread.push(`entry ${at + 1} is empty, which git never lists`);
+        else
+            records.push(part);
+    }
+    return { records, unread };
+}
+return { readNulList };
+})();
+
 // readers/nm.ts
 const module_readers_nm = (() => {
 /**
@@ -3494,6 +3730,44 @@ function compiledInput(printed) {
     return { input };
 }
 /**
+ * A Node.js script, which the check writes to a file and runs with node, that prints the compilation database PAL
+ * reads for the absolute file its first argument names, by `databaseLookup`'s own text: nothing when there is none,
+ * else the folder its command runs in, its driver mode (or an empty line), each flag, one a line, and then `--` and
+ * what follows it when the command has one.
+ * It exits 2, saying why, when the database has no single command for the file, can't be read, or has a flag with a
+ * line break, which a line can't hold; and when the reader finds a problem with the command, before any clang runs on
+ * it and any flag of it is printed. Given PAL's absolute input for the file and the clang PAL is built with as its
+ * second and third arguments, it also asks that clang's driver, in the command's folder and mode, which file the
+ * command compiles (`compiledInput`), and exits 2 unless it is PAL's input, spelled as PAL spells it, named by one word.
+ */
+const databaseScript = () => [
+    'const { existsSync, readFileSync } = require("node:fs");',
+    'const { spawnSync } = require("node:child_process");',
+    'const { dirname, join, resolve } = require("node:path");',
+    shellWords.toString(),
+    withoutOutput.toString(),
+    driverMode.toString(),
+    programTarget.toString(),
+    palSpelled.toString(),
+    databaseEntry.toString(),
+    databaseLookup.toString(),
+    compiledInput.toString(),
+    "const found = databaseLookup(process.argv[2]);",
+    'if (typeof found === "string") { console.error(found); process.exit(2); }',
+    // A command the reader can't rebuild as clang reads it stops here, before any clang runs on it or any flag of it is printed.
+    'if (found !== undefined && found.problem !== undefined) { console.error(found.database + "\'s command for " + process.argv[2] + " can\'t be read as PAL reads it: " + found.problem); process.exit(2); }',
+    "const [input, clang] = process.argv.slice(3);",
+    "if (input !== undefined && found !== undefined && found.words !== undefined) {",
+    '  const ran = spawnSync(clang, [...found.mode === undefined ? [] : [found.mode], "-###", "-fsyntax-only", ...found.words], { cwd: found.directory, encoding: "utf8" });',
+    '  const driven = ran.status === 0 ? compiledInput((ran.stdout ?? "") + (ran.stderr ?? "")) : { problem: clang + " -### exits " + (ran.status ?? ran.error) + ": " + ((ran.stderr ?? "").trim().split("\\n").pop() ?? "") };',
+    '  const why = "problem" in driven ? "can\'t be read as the driver of PAL\'s clang reads it (" + driven.problem + "), so which file PAL translates can\'t be told" : palSpelled(driven.input) !== palSpelled(input) ? "compiles " + driven.input + ", and PAL translates none of a file its command names any other way than as the absolute path PAL is given, " + palSpelled(input) + ": write the command with the absolute path of the file, as CMake and Bear do" : undefined;',
+    '  if (why !== undefined) { console.error(found.database + "\'s command for " + input + " " + why); process.exit(2); }',
+    "}",
+    'const lines = found === undefined ? [] : [found.directory, found.mode ?? "", ...found.flags, ...found.after === undefined ? [] : ["--", ...found.after]];',
+    'if (lines.some(line => line.includes("\\n"))) { console.error(found.database + " has a flag with a line break, which a line can\'t hold"); process.exit(2); }',
+    'process.stdout.write(lines.map(line => line + "\\n").join(""));',
+].join("\n");
+/**
  * The file the driver of the clang PAL is built with compiles for a compilation database's command, as PAL's ClangTool
  * runs that driver from the command's folder (cpp/impl.cpp's parse_file at the pinned commit): the one input of its one
  * compiler job, spelled as the command's words name it, read from what `-###` prints (`compiledInput`); or why it can't
@@ -3617,7 +3891,7 @@ async function preprocessProbe(source, command) {
         await rm(dir, { recursive: true, force: true });
     }
 }
-return { palArgvFile, runCommand, readPalCommand, databaseCommand, databaseLookup, driverInput, palPreprocessor, buildCommand, showCommand, errorTail, objectSymbols, preprocessProbe };
+return { palArgvFile, runCommand, readPalCommand, databaseCommand, databaseLookup, databaseScript, driverInput, palPreprocessor, buildCommand, showCommand, errorTail, objectSymbols, preprocessProbe };
 })();
 
 // backends/pulse-c/preprocessed.ts
@@ -4343,6 +4617,7 @@ const { programOnPath } = module_backends_path_program;
 const { escapeReport, readFStarMessages, scanFStarSource, tacticAdmit } = module_backends_fstar_kit_report;
 const { matchTrusted, readSourceText, verdict } = module_backends_trust_kit_sites;
 const { readDepfile } = module_readers_depfile;
+const { readNulList } = module_readers_git_list;
 const { symbolClass } = module_readers_nm;
 const { buildCommand, databaseCommand, driverInput, errorTail, objectSymbols, palArgvFile, palPreprocessor, preprocessProbe, readPalCommand, runCommand, showCommand, } = module_backends_pulse_c_build;
 const { assertExpansion, assertProbeSource, differences, lineDirectives, palAnnotations, preprocessedTokens, shown, topLevelDeclarations, withBuildAssert, withLiteralKeys, withPalAssert, withoutPalAnnotations, } = module_backends_pulse_c_preprocessed;
@@ -4447,25 +4722,77 @@ function standardFix(pal) {
 const located = (tokens, cwd) => tokens.map(token => token.file.startsWith("<") ? token : { ...token, file: resolve(cwd, token.file) });
 /** The `-I` folders PAL had that the build has too: all but the PAL checkout's own `test`, which holds its pal.h. */
 const buildIncludes = (command) => command.options.flatMap((option, index) => option === "-I" && command.options[index + 1] !== join(command.home, "test") ? [command.options[index + 1]] : []);
-/** Every C file the git PATH's absolute folders name tracks in the repository at `root`, else every C file under it outside hidden folders. */
+/**
+ * Every C file the git PATH's absolute folders name tracks in the repository at `root`; when no git repository holds `root`,
+ * every C file under it outside hidden folders and node_modules; or why which C files the repository holds can't be told:
+ * git's listing fails or can't be read, or a folder the walk must read can't be, or holds a name that isn't UTF-8.
+ */
 async function repositoryCFiles(root) {
     const git = programOnPath("git");
-    const listed = git === undefined ? undefined : spawnSync(git, ["ls-files", "-z", "--", "*.c"], { cwd: root, encoding: "utf8" });
-    if (listed?.status === 0)
-        return listed.stdout.split("\0").filter(Boolean).map(file => resolve(root, file));
+    // Read as the bytes git printed, so a name that isn't UTF-8 is refused rather than changed in the decoding.
+    const listed = git === undefined ? undefined : spawnSync(git, ["ls-files", "-z", "--", "*.c"], { cwd: root, env: { ...process.env, LC_ALL: "C" }, maxBuffer: 1 << 28 });
+    if (listed?.status === 0) {
+        const read = readNulList(listed.stdout);
+        return read.unread.length ? `git ls-files -z lists them in a way pdd-kit can't read (${read.unread.slice(0, 3).join("; ")})` : read.records.map(file => resolve(root, file));
+    }
+    // In a repository the walk is no listing: git can track C files in the hidden folders and node_modules it skips.
+    const repository = await gitRepositoryOf(root);
+    if (repository !== undefined) {
+        if (listed === undefined)
+            return `git isn't in the PATH's absolute folders, and ${repository}`;
+        const failed = listed.error ? `can't be run (${listed.error.message})` : listed.signal ? `is stopped by ${listed.signal}` : `exits ${listed.status}`;
+        return `git ls-files -z ${failed} (run it in ${root} to see why)`;
+    }
     const found = [];
+    const unreadable = [];
+    const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
     const walk = async (dir) => {
-        for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
-            if (entry.name.startsWith(".") || entry.name === "node_modules")
+        // Names read as the bytes the folder holds, so one that isn't UTF-8 is refused rather than changed in the decoding.
+        const entries = await readdir(dir, { withFileTypes: true, encoding: "buffer" }).catch((error) => { unreadable.push(`the folder ${dir} can't be read (${error.code ?? error.message})`); return []; });
+        for (const entry of entries) {
+            let name;
+            try {
+                name = utf8.decode(entry.name);
+            }
+            catch {
+                unreadable.push(`the folder ${dir} holds a name that isn't UTF-8`);
+                continue;
+            }
+            if (name.startsWith(".") || name === "node_modules")
                 continue;
             if (entry.isDirectory())
-                await walk(join(dir, entry.name));
-            else if (entry.name.endsWith(".c"))
-                found.push(join(dir, entry.name));
+                await walk(join(dir, name));
+            else if (name.endsWith(".c"))
+                found.push(join(dir, name));
         }
     };
     await walk(root);
-    return found;
+    return unreadable.length ? unreadable.slice(0, 3).join("; ") : found;
+}
+/**
+ * What makes `root` part of a git repository, as git finds one from the folder it runs in: GIT_DIR, or a .git in that folder's
+ * real path or a folder above it; or that whether one does can't be told. None when no folder from the real path up to the
+ * filesystem's root holds a .git. A real path that can't be found, or a .git that can't be looked at, counts as one.
+ */
+async function gitRepositoryOf(root) {
+    if (process.env.GIT_DIR)
+        return `GIT_DIR=${process.env.GIT_DIR} names a git repository`;
+    // git looks up from the folder the system gives it, a path with no links in it: the folders above a link are not its.
+    let real;
+    try {
+        real = realPathAsStored(root);
+    }
+    catch (error) {
+        return `whether a git repository holds ${root} can't be told, since its real path can't be found (${error.code ?? String(error)})`;
+    }
+    for (let dir = real;; dir = dirname(dir)) {
+        const marker = join(dir, ".git");
+        const absent = await lstat(marker).then(() => false, (error) => error.code === "ENOENT" || error.code === "ENOTDIR");
+        if (!absent)
+            return `${marker} makes this a git repository`;
+        if (dirname(dir) === dir)
+            return undefined;
+    }
 }
 /**
  * What PAL read of `file` and what the build compiles of it, from both preprocessors' `-E` output, or why they can't
@@ -4651,6 +4978,8 @@ async function palTrust(options) {
             await rm(dir, { recursive: true, force: true });
         }
     };
+    /** Each file whose database command the gate refused, by why: no compiler runs on it for any later check. */
+    const refused = new Map();
     const symbols = new Map();
     /** The symbols of the object the build compiles of `file`, once each; a file with no build command is one it can't compile. */
     const symbolsOf = (file) => {
@@ -4661,6 +4990,9 @@ async function palTrust(options) {
                 const database = await databases.get(file);
                 if (typeof database === "string")
                     return { reason: database, compiled: false };
+                // A command the gate refused is never run, for this check either: its object may define anything, so it counts as one compiled.
+                if (refused.has(file))
+                    return { reason: refused.get(file), compiled: true };
                 // A command the reading can't rebuild is never run: its object may define anything, so it counts as one compiled.
                 if (database?.problem !== undefined)
                     return { reason: `${database.database}'s command for it can't be read as PAL reads it: ${database.problem}`, compiled: true };
@@ -4828,18 +5160,22 @@ async function palTrust(options) {
             // preprocessors and its object are never asked, and nothing more of the file is read. The file is taken out of the
             // command's other words where one spells it as PAL's input; a word an option takes that spells it too would leave
             // the build's command and PAL's preprocessor without that option's operand.
+            const refuse = (why) => {
+                refused.set(file, why);
+                fail(`PAL        ${show(file)}  ${why}`);
+            };
             if (typeof database === "object" && database.problem !== undefined) {
-                fail(`PAL        ${show(file)}  ${show(database.database)}'s command for it can't be read as PAL reads it: ${database.problem}`);
+                refuse(`${show(database.database)}'s command for it can't be read as PAL reads it: ${database.problem}`);
                 continue;
             }
             if (typeof database === "object" && database.words !== undefined) {
                 const driven = await driverInput(command, database.directory, database.compiler, database.words);
                 if ("problem" in driven) {
-                    fail(`PAL        ${show(file)}  ${show(database.database)}'s command for it can't be read as the driver of PAL's clang reads it (${driven.problem}), so which file PAL translates can't be told`);
+                    refuse(`${show(database.database)}'s command for it can't be read as the driver of PAL's clang reads it (${driven.problem}), so which file PAL translates can't be told`);
                     continue;
                 }
                 if (palSpelling(driven.input) !== input) {
-                    fail(`PAL        ${show(file)}  ${show(database.database)}'s command for it compiles ${driven.input}, and PAL translates none of a file its command names any other way than as the absolute path PAL is given, ${input}: write the command with the file's absolute path, as CMake and Bear do`);
+                    refuse(`${show(database.database)}'s command for it compiles ${driven.input}, and PAL translates none of a file its command names any other way than as the absolute path PAL is given, ${input}: write the command with the file's absolute path, as CMake and Bear do`);
                     continue;
                 }
             }
@@ -4985,7 +5321,8 @@ async function palTrust(options) {
     // definition (nm's T), and no other object of the repository's C defines it. What the object holds is what the link
     // can bind, whatever the C says.
     const checked = new Set();
-    const repository = links.length ? await repositoryCFiles(root) : [];
+    const listing = links.length ? await repositoryCFiles(root) : [];
+    const repository = typeof listing === "string" ? [] : listing;
     const object = (file) => show(file).replace(/\.c$/, ".o");
     const holds = (name, types) => !types.length ? `no symbol ${name}`
         : types.map(type => type === "U" ? `only U ${name}, a call it leaves to another object`
@@ -4996,7 +5333,7 @@ async function palTrust(options) {
             continue;
         checked.add(`${link.name}\0${link.binder}`);
         const definitions = [];
-        const unread = [];
+        const unread = typeof listing === "string" ? [`the repository's C files can't be told, since ${listing}, so whether another of them defines ${link.name} can't be told`] : [];
         let mine = [];
         /** The prefix each object's build puts on a C name: objects whose builds disagree can name one linker symbol with two C names. */
         const prefixes = new Map();
@@ -9167,6 +9504,111 @@ async function buildScriptProblem(path) {
 return { expandedItems, ghostNames, firstPass, withoutGenerics, erasedPass, useTreePaths, expansionDifferences, macroDefinitions, itemHeads, functionCount, placesOf, implsIn, implTraitWritten, implSelfWritten, implTrait, buildScriptProblem };
 })();
 
+// verus-run.ts
+const module_readers_verus_run = (() => {
+/** The records cargo's `--message-format=json` writes that say nothing a refutation reads. */
+const quietReasons = new Set(["compiler-artifact", "build-script-executed", "build-finished"]);
+const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+const isCount = (value) => typeof value === "number" && Number.isInteger(value) && value >= 0;
+const isPlace = (value) => typeof value === "number" && Number.isInteger(value) && value >= 1;
+/** A cargo compiler-message's diagnostic, or undefined when it doesn't hold what one holds. */
+function diagnosticOf(record) {
+    const target = record.target;
+    const message = record.message;
+    if (typeof record.package_id !== "string")
+        return undefined;
+    if (!isObject(target) || typeof target.name !== "string" || !Array.isArray(target.kind) || !target.kind.every(kind => typeof kind === "string"))
+        return undefined;
+    if (!isObject(message) || typeof message.level !== "string" || typeof message.message !== "string" || !Array.isArray(message.spans))
+        return undefined;
+    const spans = [];
+    for (const span of message.spans) {
+        if (!isObject(span) || typeof span.file_name !== "string" || typeof span.is_primary !== "boolean")
+            return undefined;
+        if (!isPlace(span.line_start) || !isPlace(span.column_start) || !isPlace(span.line_end) || !isPlace(span.column_end))
+            return undefined;
+        spans.push({ file: span.file_name, lineStart: span.line_start, columnStart: span.column_start, lineEnd: span.line_end, columnEnd: span.column_end, primary: span.is_primary });
+    }
+    return { packageId: record.package_id, target: { name: target.name, kind: target.kind }, level: message.level, message: message.message, spans };
+}
+/** A Verus `--output-json` document, or undefined when it doesn't hold what one holds. */
+function documentOf(value) {
+    if (!isObject(value) || !isObject(value["func-details"]) || !isObject(value["verification-results"]))
+        return undefined;
+    const results = value["verification-results"];
+    if (!isCount(results.verified) || !isCount(results.errors) || typeof results["encountered-vir-error"] !== "boolean")
+        return undefined;
+    return { functions: Object.keys(value["func-details"]), verified: results.verified, errors: results.errors, virError: results["encountered-vir-error"] };
+}
+/**
+ * The standard output of `cargo verus verify --message-format=json -- --output-json`, read whole. It holds these lines,
+ * as the pinned cargo and Verus write them:
+ * - One JSON line per cargo record (`{"reason": …}`). A `compiler-message` gives a diagnostic with its package, target,
+ *   level and spans. A compiler-artifact, build-script-executed or build-finished record says nothing a refutation reads.
+ * - Verus's JSON document for each crate it was given `--output-json` for, over many lines from a line `{` to a line `}`.
+ * - Verus's plain `verification results:: N verified, M errors` line for a crate it wasn't given that flag for, such as
+ *   vstd, and blank lines.
+ * Every other line, a record of another reason, and a record or document that doesn't hold what it must, is unread,
+ * named in the words the caller prints.
+ */
+function readVerusRun(stdout) {
+    const diagnostics = [];
+    const documents = [];
+    const unread = [];
+    const lines = stdout.split(/\r?\n/);
+    for (let at = 0; at < lines.length; at++) {
+        const line = lines[at];
+        if (!line.trim() || /^verification results:: \d+ verified, \d+ errors?$/.test(line.trim()))
+            continue;
+        if (line === "{") {
+            const end = lines.indexOf("}", at);
+            if (end < 0) {
+                unread.push("a Verus document that never ends");
+                break;
+            }
+            let parsed;
+            try {
+                parsed = JSON.parse(lines.slice(at, end + 1).join("\n"));
+            }
+            catch {
+                parsed = undefined;
+            }
+            const document = documentOf(parsed);
+            if (document === undefined)
+                unread.push(`a Verus document that isn't one, at line ${at + 1}`);
+            else
+                documents.push(document);
+            at = end;
+            continue;
+        }
+        let record;
+        try {
+            record = line.startsWith("{") ? JSON.parse(line) : undefined;
+        }
+        catch {
+            record = undefined;
+        }
+        if (!isObject(record) || typeof record.reason !== "string") {
+            unread.push(`"${line.length > 200 ? `${line.slice(0, 200)}…` : line}"`);
+            continue;
+        }
+        if (quietReasons.has(record.reason))
+            continue;
+        if (record.reason !== "compiler-message") {
+            unread.push(`a cargo record of reason "${record.reason}"`);
+            continue;
+        }
+        const diagnostic = diagnosticOf(record);
+        if (diagnostic === undefined)
+            unread.push(`a compiler-message that isn't one, at line ${at + 1}`);
+        else
+            diagnostics.push(diagnostic);
+    }
+    return { records: { diagnostics, documents }, unread };
+}
+return { readVerusRun };
+})();
+
 // account.ts
 const module_backends_verus_account = (() => {
 const { spawn } = node_child_process;
@@ -9182,6 +9624,7 @@ const { aroundIndex, deriveEntries, derivingExpansion, readHygiene, recordFreeTo
 const { buildScriptProblem, erasedPass, expandedItems, expansionDifferences, firstPass, functionCount, ghostNames, implSelfWritten, implsIn, implTrait, implTraitWritten, itemHeads, macroDefinitions, placesOf, withoutGenerics } = module_backends_verus_expand;
 const { justify, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttributes, readSource, realPathAsStored, resolveFile, traitImpls, unmatchedLinking } = module_backends_verus_justify;
 const { attributes, closingBracket, lineOf, maskRust, wordEndingAt } = module_backends_verus_rusttext;
+const { readVerusRun } = module_readers_verus_run;
 const { compareTrust, describeTrustItems, trustItems, trustMatches } = module_backends_verus_trust;
 const { eachVirForm, fieldsOf, friendlyName, ghostPaths, ghostTraitPaths, isVstdPath, lastRustSegment, parentPath, pathText, printNode, readImplNames, readVirLog, rustName, VirLogError } = module_backends_verus_vir;
 /**
@@ -9221,10 +9664,10 @@ async function cargoMetadata(crate, run, graph) {
     }
     return { metadata: JSON.parse(result.stdout) };
 }
-/** The packages `cargo metadata` lists for the crate at `crate`: its own, or with `graph` every package of its build graph. */
+/** The packages `cargo metadata` lists for the crate at `crate`: its own, or with `graph` every package of its build graph; and its workspace's root, where it says. */
 async function cargoPackages(crate, run, graph) {
     const found = await cargoMetadata(crate, run, graph);
-    return found.error !== undefined ? found : { packages: found.metadata.packages };
+    return found.error !== undefined ? found : { packages: found.metadata.packages, ...found.metadata.workspace_root === undefined ? {} : { workspaceRoot: found.metadata.workspace_root } };
 }
 /** The facts `VirFacts` holds, read from the log of the crate `crate`: trait-impl methods of every mode, spec and proof ones among them. */
 function virFacts(log, crate) {
@@ -10830,16 +11273,260 @@ async function langTraits(run, cwd) {
         })());
     return rustcTraits.get(toolchain);
 }
-/** The names of the refuted proof-oriented tests in `source`: each `pdd_refute = "<name>"` in its code, never in a comment. */
-function refutedTests(source) {
-    const names = [];
-    for (const match of source.code.matchAll(/\bpdd_refute\s*=/g)) {
-        const name = /^\s*"([^"]+)"/.exec(source.text.slice(match.index + match[0].length))?.[1];
-        if (name !== undefined)
-            names.push(name);
+/** The place of offset `at` of `text`. */
+const placeOf = (text, at) => {
+    const lineStart = text.lastIndexOf("\n", at - 1) + 1;
+    return { line: lineOf(text, at), column: Array.from(text.slice(lineStart, at)).length + 1 };
+};
+/** Whether place `a` comes at or before place `b`. */
+const atOrBefore = (a, b) => a.line < b.line || (a.line === b.line && a.column <= b.column);
+/**
+ * The refuted proof-oriented tests in `text`, and each spelling of one the checks don't read. A refuted test is a test
+ * function gated by exactly `#[cfg(pdd_refute = <literal>)]` (or `#[r#cfg(…)]`), one equality and nothing else: a `fn`
+ * whose outer attributes, in any order, are that one and `#[test]` among others. Under `--cfg pdd_refute="<name>"` only
+ * the items so gated change, so a verification error inside one is that test's. Its item runs from its first outer
+ * attribute to its body's closing brace. The literal is read as rustc reads it, with comments allowed between `=` and it:
+ * a plain string gives what is between its quotes, and a raw string (`r"…"`, `r#"…"#`) what is between its delimiters;
+ * anything else (an escape, another kind of literal) is given as written, so refuteNameProblem refuses it. Every other
+ * `pdd_refute = <string>` in the code is a spelling the checks don't read, given back so it is refused rather than left
+ * out: in a cfg predicate of any other shape (`all(…)`, `not(…)`), on an item that isn't a test function, in a
+ * `#[cfg_attr]`, an inner `#![cfg]`, a `cfg!` or another macro. A `pdd_refute` set to anything else (a
+ * `let pdd_refute = …`) is code.
+ */
+function refutedItems(text) {
+    const { code, literals } = maskRust(text);
+    const outer = attributes(code).filter(attribute => !/^#\s*!/.test(code.slice(attribute.start, attribute.end)));
+    /** The outer attributes around `attribute` that stand together before one item, only blanks between them. */
+    const group = (attribute) => {
+        const members = [attribute];
+        for (let at = outer.indexOf(attribute); at > 0 && !code.slice(outer[at - 1].end, outer[at].start).trim(); at--)
+            members.unshift(outer[at - 1]);
+        for (let at = outer.indexOf(attribute); at < outer.length - 1 && !code.slice(outer[at].end, outer[at + 1].start).trim(); at++)
+            members.push(outer[at + 1]);
+        return members;
+    };
+    const items = [];
+    const unsupported = [];
+    const refuse = (at, written, why) => unsupported.push(`line ${lineOf(text, at)}: pdd_refute = ${written} ${why}, where the checks don't read it: write #[cfg(pdd_refute = "<name>")] and #[test] on the refuted test function itself`);
+    for (const match of code.matchAll(/\bpdd_refute\s*=/g)) {
+        const after = match.index + match[0].length;
+        const literal = literals.find(entry => entry.start >= after);
+        const written = literal === undefined || code.slice(after, literal.start).trim() ? undefined : text.slice(literal.start, literal.end);
+        const gate = outer.find(attribute => attribute.start <= match.index && match.index < attribute.end && /^\s*(?:r#)?cfg\s*\(/.test(attribute.inner));
+        if (gate === undefined) {
+            if (written !== undefined && /^[bc]?r?#*"/.test(written))
+                refuse(match.index, written, "outside an outer #[cfg(…)] attribute");
+            continue;
+        }
+        const shown = written ?? text.slice(after, text.indexOf("\n", after) < 0 ? text.length : text.indexOf("\n", after)).trim();
+        // The predicate is this one equality: with the literal blanked, nothing but `cfg(pdd_refute =` and `)`.
+        if (written === undefined || !/^\s*(?:r#)?cfg\s*\(\s*pdd_refute\s*=\s*\)\s*$/.test(gate.inner)) {
+            refuse(match.index, shown, "in a cfg predicate that isn't the single equality");
+            continue;
+        }
+        const members = group(gate);
+        const last = members[members.length - 1];
+        const head = /^\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:const|async|unsafe|extern(?:\s*"[^"]*")?|exec|proof|spec|open|closed|default)\s+)*fn\b/.exec(code.slice(last.end));
+        const open = head === null ? -1 : code.indexOf("{", last.end + head[0].length);
+        if (head === null || open < 0 || !members.some(attribute => /^\s*test\s*$/.test(attribute.inner))) {
+            refuse(match.index, shown, "on an item that isn't a #[test] function");
+            continue;
+        }
+        const raw = /^r(#*)"([^]*)"\1$/.exec(written);
+        const plain = /^"([^"\\]*)"$/.exec(written);
+        // The function's name is a Rust identifier, which may be any Unicode one (`fn vérifier`).
+        const fn = /^\s*(?:r#)?([\p{XID_Start}_]\p{XID_Continue}*)/u.exec(code.slice(last.end + head[0].length))?.[1] ?? "";
+        items.push({ name: raw?.[2] ?? plain?.[1] ?? written, fn, start: placeOf(text, members[0].start), end: placeOf(text, closingBracket(code, open) - 1) });
     }
-    return names;
+    return { items, unsupported };
 }
+/** Whether two Rust identifiers are one, as rustc reads them: in Unicode's NFC form. */
+const sameIdentifier = (a, b) => a.normalize("NFC") === b.normalize("NFC");
+/**
+ * What one run of a refuted test, enabled alone in one test target (`at`), came to. Each outcome is bound to the
+ * package, the target and the test's own item (`items`, from its first attribute to its closing brace):
+ * - Rejected only when all of these hold: the run failed (1 to 125); the Verus document of the target's crate (its
+ *   functions named `<crate>::…`) counts an error and no VIR error; and a diagnostic of that package and cargo target,
+ *   at the error level, has a primary span whose file, from the workspace root, is the item's file, and whose every
+ *   character lies inside the item.
+ * - Verified when the run exits 0, that document counts no error, and the one function the run's VIR log declares inside
+ *   the item, in its file and named as the test's function, is among the document's functions: the contract allows the
+ *   answer the test rules out.
+ * - Absent when the run exits 0 with no error and its VIR log declares no such function: the target doesn't compile the
+ *   test, so its run says nothing of it.
+ * - Interrupted when the run couldn't run (126, 127) or a signal ended it: it judged nothing.
+ * Anything else can't be told to be the test's own outcome: output the runner cut short or that can't be read, no VIR
+ * log to tell which function is the test, two such functions, a VIR error, an error elsewhere.
+ */
+function judgeRefute(run, at, items) {
+    const { read, exitCode } = run;
+    if (exitCode === null || exitCode >= 126)
+        return { verdict: "interrupted", why: exitCode === null ? "the run was stopped by a signal" : `the run exited ${exitCode}, a program that couldn't run` };
+    if (run.truncated)
+        return { verdict: "unattributed", why: "its output was more than the runner keeps, so it can't be read whole" };
+    if (read.unread.length)
+        return { verdict: "unattributed", why: `its output holds ${read.unread.length} record(s) that can't be read, each shown as UNREAD` };
+    const { crate } = at;
+    if (at.shared)
+        return { verdict: "unattributed", why: `the run also builds another target of the package whose crate is ${crate}, and Verus's results name a crate, so this target's can't be told apart` };
+    const documents = read.records.documents.filter(document => document.functions.some(name => name.startsWith(`${crate}::`)));
+    if (documents.length !== 1)
+        return { verdict: "unattributed", why: documents.length ? `Verus wrote ${documents.length} results for ${crate}` : `Verus wrote no results for ${crate}` };
+    const document = documents[0];
+    if (document.virError)
+        return { verdict: "unattributed", why: "Verus stopped at a VIR error" };
+    if (exitCode === 0 && document.errors !== 0)
+        return { verdict: "unattributed", why: `the run exits 0 with ${document.errors} error(s)` };
+    if (exitCode === 0) {
+        if (run.functions === undefined) {
+            return { verdict: "unattributed", why: run.logRefused
+                    ? "the pinned Verus stops with no results when asked for a VIR log of this run (its log can't print some names, such as a non-ASCII identifier), so which of its functions is the test can't be told"
+                    : "Verus wrote no VIR log that can be read, so which of its functions is the test can't be told" };
+        }
+        const declared = run.functions.filter(fn => fn.name.startsWith(`${crate}::`) && items.some(item => sameIdentifier(fn.name.split("::").at(-1), item.fn)
+            && resolve(at.workspace, fn.file) === item.file && atOrBefore(item.start, fn) && atOrBefore(fn, item.end)));
+        if (!declared.length)
+            return { verdict: "absent", why: `Verus's VIR log for ${crate} declares no function of the test, so this target doesn't compile it` };
+        if (declared.length > 1)
+            return { verdict: "unattributed", why: `Verus's VIR log for ${crate} declares ${declared.length} functions of the test's name inside it` };
+        const own = declared[0].name;
+        return document.functions.includes(own) ? { verdict: "verified", why: "Verus verifies it" } : { verdict: "unattributed", why: `Verus's results for ${crate} don't list ${own}` };
+    }
+    if (document.errors === 0)
+        return { verdict: "unattributed", why: `the run exits ${exitCode} with no verification error` };
+    if (at.packageId === undefined)
+        return { verdict: "unattributed", why: "cargo metadata gives the package no id, so its diagnostics can't be told from another package's" };
+    const inside = read.records.diagnostics.some(diagnostic => diagnostic.level === "error" && diagnostic.packageId === at.packageId && diagnostic.target.name === at.target.name && diagnostic.target.kind.join() === at.target.kind.join()
+        && diagnostic.spans.some(span => span.primary && items.some(item => resolve(at.workspace, span.file) === item.file
+            && atOrBefore(item.start, { line: span.lineStart, column: span.columnStart }) && atOrBefore({ line: span.lineEnd, column: span.columnEnd }, item.end))));
+    return inside ? { verdict: "rejected", why: "Verus rejects it, as it must" } : { verdict: "unattributed", why: `${document.errors} verification error(s), none of them inside the refuted test` };
+}
+/**
+ * The test targets of a package whose refuted tests Verus runs, one at a time: its library's and each binary's unit
+ * tests, and each integration test. `shared` is whether the run builds another target of the package whose crate has the
+ * same name: a binary's or an integration test's run also builds the library, and an integration test's builds each
+ * binary, and Verus's results name a crate, never a target, so those of two crates of one name can't be told apart.
+ */
+function refuteTargets(entry) {
+    const isLib = (target) => target.kind.some(kind => kind !== "bin" && builtKinds.includes(kind));
+    const all = entry.targets ?? [];
+    const sharedWith = (target, kinds) => all.some(other => other !== target && kinds(other) && crateNameOf(other.name) === crateNameOf(target.name));
+    return [...all]
+        .sort((a, b) => Number(isLib(b)) - Number(isLib(a)))
+        .flatMap(target => isLib(target) ? [{ target, crate: crateNameOf(target.name), flags: ["--lib", "--profile", "test"], shared: false }]
+        : target.kind.includes("bin") ? [{ target, crate: crateNameOf(target.name), flags: ["--bin", target.name, "--profile", "test"], shared: sharedWith(target, isLib) }]
+            : target.kind.includes("test") ? [{ target, crate: crateNameOf(target.name), flags: ["--test", target.name], shared: sharedWith(target, other => isLib(other) || other.kind.includes("bin")) }] : []);
+}
+/**
+ * The order of what a refuted test's runs came to, best first: a later one is what the test came to over all its runs.
+ * A target that doesn't compile the test says nothing of it, so a test every target leaves out can't be judged.
+ */
+const verdictOrder = ["rejected", "absent", "interrupted", "unattributed", "verified"];
+/**
+ * Each refuted test of `items` enabled alone in each test target of the package `entry` at `crate`, until one target's
+ * run rejects it (judgeRefute): its lines and problems as the account prints them, and what the runs came to over all
+ * the tests: refuted when Verus rejected each; else verified when it verified one in a target that compiles it; else
+ * unattributed when one's failure can't be told to be its own, or no target compiles one; else interrupted. `targetDir`, when given, is where cargo builds, cleaned of the package
+ * before each run; else cargo builds where its environment says.
+ */
+async function refuteRuns(crate, entry, items, run, workspace, targetDir) {
+    const lines = [];
+    const problems = [];
+    let outcome = "rejected";
+    const targets = refuteTargets(entry);
+    for (const name of [...new Set(items.map(item => item.name))].sort()) {
+        const unusable = refuteNameProblem(name);
+        if (unusable !== undefined) {
+            problems.push(unusable);
+            if (verdictOrder.indexOf("unattributed") > verdictOrder.indexOf(outcome))
+                outcome = "unattributed";
+            continue;
+        }
+        // Under --cfg pdd_refute="<name>" every item so gated changes: a name on two tests can't tell whose error it is.
+        const named = items.filter(item => item.name === name);
+        if (named.length > 1) {
+            problems.push(`REFUTE NAME "${name}" names ${named.length} refuted tests (${named.map(item => `${relative(crate, item.file)} line ${item.start.line}`).join(", ")}): give each its own name, so Verus's error can be told to be one test's`);
+            if (verdictOrder.indexOf("unattributed") > verdictOrder.indexOf(outcome))
+                outcome = "unattributed";
+            continue;
+        }
+        const reported = [];
+        /** The runs whose output wasn't read whole (a record that can't be read, or cut short): with one, no outcome of the test's runs is taken as whole. */
+        const partialRuns = [];
+        let found;
+        for (const { target, crate: crateName, flags, shared } of targets) {
+            const dir = targetDir === undefined ? [] : ["--target-dir", targetDir];
+            // In the C locale, as the reader reads what the tools print.
+            const verify = async (verusArgs, functions) => {
+                if (targetDir !== undefined)
+                    await run(["cargo", "clean", "-p", entry.name, ...dir], { cwd: crate });
+                const result = await run(["cargo", "verus", "verify", ...dir, "--fwd-verus-args-to", "roots", "-p", entry.name, ...flags, "--message-format=json", "--", "--cfg", `pdd_refute="${name}"`, "--output-json", ...verusArgs], { cwd: crate, env: { LC_ALL: "C" } });
+                return { read: readVerusRun(result.stdout), truncated: result.stdout_truncated === true, exitCode: result.exit_code, functions: await functions?.() };
+            };
+            /** The run with a VIR log of its own, which tells which function is the test. */
+            const logged = async () => {
+                const logs = await mkdtemp(join(tmpdir(), "pdd-kit-verus-refute-"));
+                try {
+                    return await verify(["--log", "vir", "--log-dir", logs], () => readFile(join(logs, "crate.vir"), "utf8")
+                        .then(text => readVirLog(text).functions.map(fn => ({ name: friendlyName(fn.path), file: fn.span.file, line: fn.span.line, column: fn.span.column ?? 1 })))
+                        .catch(() => undefined));
+                }
+                finally {
+                    await rm(logs, { recursive: true, force: true });
+                }
+            };
+            // Each record a run's output holds that the reader can't read is a line of its own, never dropped or folded, and
+            // so is an output the runner cut short; either way the run wasn't read whole.
+            const unread = (run) => {
+                for (const entry of run.read.unread)
+                    problems.push(`UNREAD     ${flags.join(" ")} run of ${name}: ${entry}`);
+                if (run.truncated)
+                    problems.push(`INCOMPLETE ${flags.join(" ")} run of ${name}: its output was more than the runner keeps, so it wasn't read whole`);
+                if (run.read.unread.length || run.truncated)
+                    partialRuns.push(flags.join(" "));
+            };
+            let ran = await logged();
+            unread(ran);
+            // The pinned Verus's VIR printer stops on a name it can't print (a non-ASCII identifier) before it verifies
+            // anything: the run fails with no log and no verification error counted. It runs once more without the log: its
+            // error spans still tell a rejection, and a clean run is then one no function can be told to be the test of.
+            const counted = ran.read.records.documents.some(document => document.errors > 0 && document.functions.some(fn => fn.startsWith(`${crateName}::`)));
+            if (ran.functions === undefined && !counted && !ran.truncated && ran.exitCode !== null && ran.exitCode > 0 && ran.exitCode < 126) {
+                ran = { ...await verify([]), logRefused: true };
+                unread(ran);
+            }
+            const verdict = judgeRefute(ran, { packageId: entry.id, target, crate: crateName, workspace, shared }, named);
+            if (verdict.verdict === "rejected") {
+                found = "rejected";
+                break;
+            }
+            reported.push(`${flags.join(" ")}: ${verdict.why}`);
+            if (found === undefined || verdictOrder.indexOf(verdict.verdict) > verdictOrder.indexOf(found))
+                found = verdict.verdict;
+        }
+        // A rejection in one target doesn't make up for a run whose output couldn't be read whole: the test isn't refuted,
+        // as its UNREAD and INCOMPLETE lines already fail the account.
+        if (found === "rejected" && partialRuns.length) {
+            problems.push(`NOT REFUTED ${name}: Verus rejects it inside the test, but the output of its ${partialRuns.join(", ")} run couldn't be read whole (an UNREAD or INCOMPLETE line above), so its runs weren't read whole`);
+            found = "unattributed";
+        }
+        else if (found === "rejected")
+            lines.push(`refuted    ${name}  (Verus rejects it, as it must)`);
+        else
+            problems.push(`NOT REFUTED ${name}: with --cfg pdd_refute="${name}" Verus rejects it inside the test in no test target (${reported.join("; ") || "the package has none"}), so the contract allows the answer this test was written to rule out, or its failure can't be told to be the test's`);
+        const came = found === undefined || found === "absent" ? "unattributed" : found;
+        if (verdictOrder.indexOf(came) > verdictOrder.indexOf(outcome))
+            outcome = came;
+    }
+    return { lines, problems, outcome: outcome === "rejected" ? "refuted" : outcome };
+}
+/**
+ * Why Verus can't be run with the refuted test `name` (a `pdd_refute = "<name>"`), or undefined when it can: the name is
+ * a Rust identifier, ASCII letters, digits and _, not starting with a digit, so `--cfg pdd_refute="<name>"` reads it as
+ * written, as one argument or one shell word.
+ */
+const refuteNameProblem = (name) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? undefined
+    : `REFUTE NAME ${JSON.stringify(name)}: a refuted test's name in #[cfg(pdd_refute = "<name>")] must be a Rust identifier (ASCII letters, digits and _, not starting with a digit), so Verus reads --cfg pdd_refute="<name>" as written: rename it`;
 /**
  * Each proof-oriented test of the crate (a `#[test]` the verifier proves, marked `pdd_spot`) verified in every test
  * target the package has (its library's and each binary's unit tests, `--profile test`, and each integration test),
@@ -10849,8 +11536,11 @@ function refutedTests(source) {
  */
 async function proofTests(crate, entry, sources, run, verusVersion, metadata) {
     const packageName = entry.name;
-    const refutes = [...new Set(sources.flatMap(refutedTests))].sort();
-    if (!refutes.length && !sources.some(source => /\bpdd_spot\b/.test(source.text)))
+    const refuted = sources.map(source => ({ source, ...refutedItems(source.text) }));
+    const unsupported = refuted.flatMap(({ source, unsupported: lines }) => lines.map(line => `REFUTE FORM ${source.path} ${line}`));
+    const gated = refuted.flatMap(({ source, items: found }) => found.map(item => ({ ...item, file: source.path })));
+    const refutes = [...new Set(gated.map(item => item.name))].sort();
+    if (!refutes.length && !unsupported.length && !sources.some(source => /\bpdd_spot\b/.test(source.text)))
         return { lines: [], problems: [], items: [], complete: true };
     const isLib = (target) => target.kind.some(kind => kind !== "bin" && builtKinds.includes(kind));
     const testTargets = [...entry.targets ?? []]
@@ -10859,7 +11549,7 @@ async function proofTests(crate, entry, sources, run, verusVersion, metadata) {
         : target.kind.includes("bin") ? [{ name: crateNameOf(target.name), flags: ["--bin", target.name, "--profile", "test"] }]
             : target.kind.includes("test") ? [{ name: crateNameOf(target.name), flags: ["--test", target.name] }] : []);
     const lines = [];
-    const problems = [];
+    const problems = [...unsupported];
     const items = [];
     let complete = true;
     for (const { name, flags } of testTargets) {
@@ -10873,23 +11563,10 @@ async function proofTests(crate, entry, sources, run, verusVersion, metadata) {
         if (account.exit !== 0 || account.errors !== 0)
             problems.push(`SPOTS FAIL ${packageName} ${flags.join(" ")}: with its tests compiled, the crate doesn't verify, so a proof-oriented test's answer doesn't follow from the contracts: ${lastChars(account.output.trim(), 800)}`);
     }
-    for (const name of refutes) {
-        let rejected = false;
-        const reported = [];
-        for (const { flags } of testTargets) {
-            await run(["cargo", "clean", "-p", packageName, "--target-dir", accountTarget(crate, metadata)], { cwd: crate });
-            const result = await run(["cargo", "verus", "verify", "--target-dir", accountTarget(crate, metadata), "--fwd-verus-args-to", "roots", "-p", packageName, ...flags, "--", "--cfg", `pdd_refute="${name}"`], { cwd: crate });
-            const errors = verificationErrors(`${result.stdout}${result.stderr}`);
-            if (errors !== undefined && errors > 0) {
-                rejected = true;
-                break;
-            }
-            reported.push(`${flags.join(" ")}: ${errors === undefined ? `no verification result (exit ${result.exit_code ?? "none"})` : `${errors} error(s)`}`);
-        }
-        if (rejected)
-            lines.push(`refuted    ${name}  (Verus rejects it, as it must)`);
-        else
-            problems.push(`NOT REFUTED ${name}: with --cfg pdd_refute="${name}" Verus rejects it in no test target (${reported.join("; ")}), so the contract allows the answer this test was written to rule out, or the test never reached Verus`);
+    if (gated.length) {
+        const refuted = await refuteRuns(crate, entry, gated, run, metadata.workspace_root ?? crate, accountTarget(crate, metadata));
+        lines.push(...refuted.lines);
+        problems.push(...refuted.problems);
     }
     return { lines, problems, items, complete };
 }
@@ -12142,7 +12819,7 @@ async function checkTrust(args, release) {
     process.stdout.write(`${account.lines.join("\n")}\n`);
     return account.matches ? 0 : 1;
 }
-return { cargoPackages, accountTarget, accountTargetProblem, accountFolders, cutShort, logDrift, specModuleName, specModulePaths, itemMarkPlaces, langTraits, refutedTests, buildEnvironment, verusBundleName, verusPlatforms, verusInstallLines, verusToolsBundle, missingVerus, accountRunner, onPath, buildConfigProblems, configEntries, trustJustified, trustAccount, spawnCommand, verusGateCall, noFiles, filesWithExpect, verusGateOptions, nameVerusZ3, checkTrust };
+return { cargoPackages, accountTarget, accountTargetProblem, accountFolders, cutShort, logDrift, specModuleName, specModulePaths, itemMarkPlaces, langTraits, refutedItems, judgeRefute, refuteTargets, refuteRuns, refuteNameProblem, buildEnvironment, verusBundleName, verusPlatforms, verusInstallLines, verusToolsBundle, missingVerus, accountRunner, onPath, buildConfigProblems, configEntries, trustJustified, trustAccount, spawnCommand, verusGateCall, noFiles, filesWithExpect, verusGateOptions, nameVerusZ3, checkTrust };
 })();
 
 const verusGateModule = module_backends_verus_account;
