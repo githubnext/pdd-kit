@@ -155,7 +155,7 @@ export async function trustGateScript(backends: ReadonlySet<GateBackend>): Promi
   ].join("\n");
   const head = [
     ...[...imports].map(([module, bindings]) => `import { ${[...bindings].sort().join(", ")} } from "${module}";`),
-    ...[...namespaces].sort(([a], [b]) => a.localeCompare(b)).flatMap(([module, names]) => [...names].sort().map(name => `import * as ${name} from "${module}";`)),
+    ...[...namespaces].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).flatMap(([module, names]) => [...names].sort().map(name => `import * as ${name} from "${module}";`)),
   ].join("\n");
   const scopes = [
     ...kit ? [`const kitGate = await (async () => {\n${kit.code}\nreturn trustGateModule;\n})();`] : [],
