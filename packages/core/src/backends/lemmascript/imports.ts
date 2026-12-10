@@ -10,40 +10,16 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { realPathWithin } from "../../leaves-folder.ts";
 import { chooseAlias, compiledSource, fillTarget, isRelativeSpecifier, isTypeScriptPath, staysInRoot } from "./import-rules.ts";
+import { withoutComments, withoutTrailingCommas } from "./jsonc-rules.ts";
 
 const typeScript = [".ts", ".mts", ".cts"];
 
 /** tsconfig.json as it is written, JSON with comments and trailing commas outside its strings, parsed, or nothing when it isn't that. */
 function parseJsonc(text: string): unknown {
-  let plain = "";
-  for (let at = 0; at < text.length; at++) {
-    const char = text[at]!;
-    if (char === "\"") {
-      let end = at + 1;
-      while (end < text.length && text[end] !== "\"") end += text[end] === "\\" ? 2 : 1;
-      plain += text.slice(at, end + 1);
-      at = end;
-    } else if (char === "/" && text[at + 1] === "/") {
-      while (at < text.length && text[at] !== "\n") at++;
-      plain += "\n";
-    } else if (char === "/" && text[at + 1] === "*") {
-      const end = text.indexOf("*/", at + 2);
-      if (end < 0) return undefined;
-      at = end + 1;
-    } else plain += char;
-  }
-  let json = "";
-  for (let at = 0; at < plain.length; at++) {
-    const char = plain[at]!;
-    if (char === "\"") {
-      let end = at + 1;
-      while (end < plain.length && plain[end] !== "\"") end += plain[end] === "\\" ? 2 : 1;
-      json += plain.slice(at, end + 1);
-      at = end;
-    } else if (char !== "," || !/^\s*[}\]]/.test(plain.slice(at + 1))) json += char;
-  }
+  const stripped = withoutComments(text);
+  if (!stripped.ok) return undefined;
   try {
-    return JSON.parse(json);
+    return JSON.parse(withoutTrailingCommas(stripped.text));
   } catch {
     return undefined;
   }
