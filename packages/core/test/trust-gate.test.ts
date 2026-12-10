@@ -526,7 +526,7 @@ test("pulse-c: a database command that spells the file in an option's operand to
   await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "src/a.c", line: 3, end: [3, 70] }]);
   const gate = await palTrust({ runs: [{ files: [source], specs: [], out: join(root, "out") }], root });
   assert.equal(gate.ok, false, gate.text);
-  assert.match(gate.text, /^PAL {8}src\/a\.c {2}compile_commands\.json's command for it can't be read as PAL reads it: its words spell \S*src\/a\.c 2 times/m);
+  assert.match(gate.text, /^PAL {8}src\/a\.c {2}compile_commands\.json's command for it can't be read as PAL reads it: its words spell \S*src[\\/]a\.c 2 times/m);
 });
 
 // clang reads every word after a command's `--` as an input: the gate's own flags go before it, and the file after it.
@@ -617,6 +617,33 @@ test("pulse-c: the preprocessors run the database command the gate checked, neve
   const result = await palTrust({ runs: [{ files: [source], specs: [], out: join(root, "out") }], root });
   assert.ok(result.text.includes("compared   src/a.c"), result.text);
   assert.equal(existsSync(log), false, `the swapped compiler ran: ${result.text}`);
+});
+
+// A command the gate refused for one run is never started for another check: the link check of another file reads every
+// C file's object, and a refused file's object counts as one that may define anything, built by no compiler.
+test("pulse-c: a database command the gate refused is never run, even by the link check of another file", { skip: process.platform === "win32" ? "the stand-in compilers are scripts with a #! line" : hasClang ? false : "no clang on PATH to read a command as its driver does" }, async t => {
+  const root = await project(t, {
+    "src/pal.h": testPalHeader,
+    "src/a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t keep(int32_t x) { return x; }\n",
+    "src/b.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n",
+  });
+  await symlink(join(root, "src"), join(root, "alias"), "dir");
+  const log = join(root, "launched.log");
+  const logging = join(root, "bin", "cc");
+  await mkdir(join(root, "bin"));
+  await writeFile(logging, `#!/bin/sh\necho cc >> '${log}'\nexec cc "$@"\n`, { mode: 0o755 });
+  const [a, b] = [join(root, "src/a.c"), join(root, "src/b.c")];
+  // a.c's command names the file only in an -MT operand; the driver compiles it through a link, so the gate refuses it.
+  await writeFile(join(root, "compile_commands.json"), JSON.stringify([
+    { directory: root, file: "src/a.c", arguments: [logging, "-c", "alias/a.c", "-MT", a] },
+    { directory: root, file: "src/b.c", arguments: [process.env.CC || "cc", "-c", b] },
+  ]));
+  await palOut(root, [], { out: "a-out" });
+  await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "src/b.c", line: 3, end: [3, 70] }], { out: "b-out" });
+  const result = await palTrust({ runs: [{ files: [a], specs: [], out: join(root, "a-out") }, { files: [b], specs: [], out: join(root, "b-out") }], root });
+  assert.match(result.text, /^PAL {8}src\/a\.c {2}compile_commands\.json's command for it compiles alias\/a\.c/m, result.text);
+  assert.match(result.text, /^LINK {7}pay {2}PAL proved its body in src\/b\.c, which the link must bind, but src\/a\.o can't be read/m, result.text);
+  assert.equal(existsSync(log), false, `a refused command ran: ${result.text}`);
 });
 
 // clang takes a driver mode from its program's name as LLVM 20's table has it, a version after the name included: a
@@ -781,6 +808,75 @@ test("pulse-c: another C file the build compiles but whose object's symbols can'
   process.env.NM = nm;
   const result = await palTrust({ runs: [{ files: [join(root, "a.c")], specs: [], out: join(root, "out") }], root });
   assert.match(result.text, /^LINK {7}pay {2}PAL proved its body in a\.c, which the link must bind, but b\.o can't be read \(nm -[Pm] exits 3 .*\), so whether it defines pay can't be told$/m, result.text);
+  assert.equal(result.ok, false);
+});
+
+test("pulse-c: a listing of the repository's C files git prints but pdd-kit can't read refuses the link, rather than guess which files the repository holds", { skip: process.platform === "win32" ? "the stand-in git is a script with a #! line" : false }, async t => {
+  const root = await project(t, { "pal.h": testPalHeader, "a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n" });
+  await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "a.c", line: 3, end: [3, 70] }]);
+  const bin = join(root, "stand-in");
+  await mkdir(bin);
+  // git lists a.c with no NUL after it, as a listing cut short ends.
+  await writeFile(join(bin, "git"), "#!/bin/sh\nprintf 'a.c'\n", { mode: 0o755 });
+  const saved = process.env.PATH;
+  t.after(() => { process.env.PATH = saved; });
+  process.env.PATH = `${bin}${delimiter}${saved ?? ""}`;
+  const result = await palTrust({ runs: [{ files: [join(root, "a.c")], specs: [], out: join(root, "out") }], root });
+  assert.match(result.text, /^LINK {7}pay {2}.*the repository's C files can't be told, since git ls-files -z lists them in a way pdd-kit can't read \("a\.c" ends the listing without a NUL, so it may be cut short\), so whether another of them defines pay can't be told$/m, result.text);
+  assert.equal(result.ok, false);
+});
+
+test("pulse-c: in a git repository whose git ls-files fails, the link is refused rather than told by a walk of the folder", { skip: process.platform === "win32" ? "the stand-in git is a script with a #! line" : false }, async t => {
+  // b.c, which the walk would find, holds no pay: a walk would justify the link, so only the failed listing refuses it.
+  const root = await project(t, { "pal.h": testPalHeader, "a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n", "b.c": "int other(void) { return 1; }\n" });
+  await mkdir(join(root, ".git"));
+  await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "a.c", line: 3, end: [3, 70] }]);
+  const bin = join(root, "stand-in");
+  await mkdir(bin);
+  await writeFile(join(bin, "git"), "#!/bin/sh\necho 'fatal: detected dubious ownership in repository' >&2\nexit 128\n", { mode: 0o755 });
+  const saved = process.env.PATH;
+  t.after(() => { process.env.PATH = saved; });
+  process.env.PATH = `${bin}${delimiter}${saved ?? ""}`;
+  const result = await palTrust({ runs: [{ files: [join(root, "a.c")], specs: [], out: join(root, "out") }], root });
+  assert.match(result.text, /^LINK {7}pay {2}.*the repository's C files can't be told, since git ls-files -z exits 128 \(run it in .+ to see why\), so whether another of them defines pay can't be told$/m, result.text);
+  assert.equal(result.ok, false);
+});
+
+test("pulse-c: outside a git repository, a folder the walk for C files can't read refuses the link", { skip: process.platform === "win32" ? "a folder's mode doesn't stop Windows reading it" : process.getuid?.() === 0 ? "root reads every folder" : false }, async t => {
+  const root = await project(t, { "pal.h": testPalHeader, "a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n", "locked/b.c": "int other(void) { return 1; }\n" });
+  await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "a.c", line: 3, end: [3, 70] }]);
+  await chmod(join(root, "locked"), 0o000);
+  // Opened again before the test's folder is removed, which needs to read it.
+  const result = await palTrust({ runs: [{ files: [join(root, "a.c")], specs: [], out: join(root, "out") }], root }).finally(() => chmod(join(root, "locked"), 0o755));
+  assert.match(result.text, /^LINK {7}pay {2}.*the repository's C files can't be told, since the folder .*locked can't be read \(EACCES\), so whether another of them defines pay can't be told$/m, result.text);
+  assert.equal(result.ok, false);
+});
+
+test("pulse-c: a project folder reached through a link is in the git repository its real path is in, so git ls-files failing there refuses the link", { skip: process.platform === "win32" ? "the stand-in git is a script with a #! line" : false }, async t => {
+  const base = await project(t, { "repo/sub/pal.h": testPalHeader, "repo/sub/a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n", "repo/sub/b.c": "int other(void) { return 1; }\n" });
+  await mkdir(join(base, "repo", ".git"));
+  // The folders above the link hold no .git; git, run in it, looks up from repo/sub and finds repo's.
+  const root = join(base, "link");
+  await symlink(join(base, "repo", "sub"), root);
+  await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "a.c", line: 3, end: [3, 70] }]);
+  const bin = join(base, "stand-in");
+  await mkdir(bin);
+  await writeFile(join(bin, "git"), "#!/bin/sh\nexit 128\n", { mode: 0o755 });
+  const saved = process.env.PATH;
+  t.after(() => { process.env.PATH = saved; });
+  process.env.PATH = `${bin}${delimiter}${saved ?? ""}`;
+  const result = await palTrust({ runs: [{ files: [join(root, "a.c")], specs: [], out: join(root, "out") }], root });
+  assert.match(result.text, /^LINK {7}pay {2}.*the repository's C files can't be told, since git ls-files -z exits 128 \(run it in .+ to see why\), so whether another of them defines pay can't be told$/m, result.text);
+  assert.equal(result.ok, false);
+});
+
+test("pulse-c: outside a git repository, a name the walk for C files finds that isn't UTF-8 refuses the link, rather than be read as another name", { skip: process.platform === "linux" ? false : "only Linux keeps a file name's bytes whatever they are" }, async t => {
+  const root = await project(t, { "pal.h": testPalHeader, "a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n" });
+  await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "a.c", line: 3, end: [3, 70] }]);
+  // The file "\xff.c": a name Linux keeps as its bytes, which UTF-8 can't decode.
+  await writeFile(Buffer.concat([Buffer.from(`${root}/`), Buffer.from([0xff]), Buffer.from(".c")]), "int other(void) { return 1; }\n");
+  const result = await palTrust({ runs: [{ files: [join(root, "a.c")], specs: [], out: join(root, "out") }], root });
+  assert.match(result.text, /^LINK {7}pay {2}.*the repository's C files can't be told, since the folder .+ holds a name that isn't UTF-8, so whether another of them defines pay can't be told$/m, result.text);
   assert.equal(result.ok, false);
 });
 
@@ -1595,6 +1691,19 @@ test("the advice to retire an earlier trust-check.mjs fills in the repository's 
   assert.ok((await say({ "-tool/Cargo.toml": verusCrate })).includes(`${step("./-tool", "./-tool")} and check that it passes;`), "a folder named like an option stays a folder");
   assert.ok((await say({ "backend/Cargo.toml": plainCrate })).includes(`${step("CRATE", "CRATE")} and check that it passes;`), "no Verus crate known");
   assert.ok((await say({ "backend/Cargo.toml": verusCrate }, false)).includes(`${step("CRATE", "CRATE")} and check that it passes;`), "outside a git repository, none is known");
+});
+
+test("the advice to retire an earlier trust-check.mjs keeps CRATE when a crate folder git lists isn't UTF-8, rather than name only the others", { skip: process.platform === "linux" ? false : "only Linux keeps a file name's bytes whatever they are" }, async t => {
+  const verusCrate = "[package]\nname = \"c\"\n\n[package.metadata.verus]\nverify = true\n";
+  const dir = await project(t, { ".github/pdd-kit/trust-check.mjs": retiredCheck(), "core/Cargo.toml": verusCrate });
+  // The folder "c\xff": a name Linux keeps as its bytes, which git lists as they are and UTF-8 can't decode.
+  const odd = Buffer.concat([Buffer.from(`${dir}/`), Buffer.from([0x63, 0xff])]);
+  await mkdir(odd);
+  await writeFile(Buffer.concat([odd, Buffer.from("/Cargo.toml")]), verusCrate);
+  execFileSync("git", ["init", "-q", dir]);
+  execFileSync("git", ["-C", dir, "add", "-A"]);
+  const out = (await writeGate(dir, "verus", "--check")).out;
+  assert.ok(out.includes("change your CI's Verus step from `node .github/pdd-kit/trust-check.mjs --crate CRATE` to `node .github/pdd-kit/trust-gate.mjs verus --crate CRATE` and check that it passes;"), out);
 });
 
 test("a trust-check.mjs pdd-kit didn't write is the project's own: writing the gate leaves it, doesn't name it, and doesn't add Verus for it", async t => {
