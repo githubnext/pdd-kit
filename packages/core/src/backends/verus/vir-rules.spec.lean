@@ -413,4 +413,74 @@ theorem push_lt_size {α : Type} [Inhabited α] (a : Array α) (x : α) (k n : N
 /-- A natural number's integer, as the generated Lean writes it, is its cast, as `omega` reads it. -/
 theorem natCast_int (n : Nat) : (NatCast.natCast n : Int) = (Nat.cast n : Int) := rfl
 
+/-- No hexadecimal digit read is no value. -/
+theorem hexValue_self (raw : String) (f : Nat) : Pure.hexValue raw f f = 0 := by
+  unfold Pure.hexValue; simp
+
+/-- One more digit read: the value so far times 16 and the digit, unless the value has passed U+10FFFF. -/
+theorem hexValue_succ (raw : String) (f t : Nat) (h : f ≤ t) :
+    Pure.hexValue raw f (t + 1) =
+      if Pure.hexValue raw f t > 1114111 then Pure.hexValue raw f t
+      else Pure.hexValue raw f t * 16 + Pure.hexDigit (JSString.slice raw (t : Int) ((t : Int) + 1)) := by
+  conv_lhs => unfold Pure.hexValue
+  simp only [show ¬ t + 1 ≤ f by omega, ite_false, Nat.add_sub_cancel]
+  push_cast
+  simp
+
+/-- A run of hexadecimal digits from the text's end is empty. -/
+theorem hexRunEnd_end (raw : String) : Pure.hexRunEnd raw raw.length = raw.length := by
+  unfold Pure.hexRunEnd; simp
+
+/-- A run of hexadecimal digits ends at a character that isn't one. -/
+theorem hexRunEnd_stop (raw : String) (f : Nat) (h : Pure.hexDigit (JSString.slice raw (f : Int) ((f : Int) + 1)) = 16) :
+    Pure.hexRunEnd raw f = f := by
+  unfold Pure.hexRunEnd; simp [h]
+
+/-- A run of hexadecimal digits goes on past one. -/
+theorem hexRunEnd_step (raw : String) (f : Nat) (hl : f < raw.length)
+    (h : ¬ Pure.hexDigit (JSString.slice raw (f : Int) ((f : Int) + 1)) = 16) :
+    Pure.hexRunEnd raw f = Pure.hexRunEnd raw (f + 1) := by
+  conv_lhs => unfold Pure.hexRunEnd
+  simp [show ¬ f ≥ raw.length by omega, h]
+
+/-- A refused string's reading: not ok, and no pieces. -/
+theorem escapes_refused (e : VirEscapes) (h1 : ¬ e.ok = true) (h2 : e.texts.size = 0) (h3 : e.codes.size = 0) :
+    ({ ok := false, texts := #[], codes := #[] } : VirEscapes) = e := by
+  cases e with
+  | mk ok texts codes =>
+    simp only at h1 h2 h3
+    rw [Array.eq_empty_of_size_eq_zero h2, Array.eq_empty_of_size_eq_zero h3]
+    simp_all
+
+/-- Read to the text's end: what was read is ok, with the text read last as its last piece. -/
+theorem escapesFrom_end (raw : String) (a : Nat) (cur : String) (texts : Array String) (codes : Array Int)
+    (h : a ≥ raw.length) :
+    Pure.escapesFrom raw a cur texts codes = { ok := true, texts := texts.push cur, codes := codes } := by
+  unfold Pure.escapesFrom
+  simp [h]
+
+/-- A character that isn't a backslash is read as itself. -/
+theorem escapesFrom_char (raw : String) (a : Nat) (cur : String) (texts : Array String) (codes : Array Int)
+    (hl : a < raw.length) (hc : ¬ JSString.slice raw (a : Int) ((a : Int) + 1) = "\\") :
+    Pure.escapesFrom raw a cur texts codes =
+      Pure.escapesFrom raw (a + 1) (cur ++ JSString.slice raw (a : Int) ((a : Int) + 1)) texts codes := by
+  conv_lhs => unfold Pure.escapesFrom
+  simp [show ¬ a ≥ raw.length by omega, hc]
+
+/-- A backslash: what escapesFrom reads, by the character after it. -/
+theorem escapesFrom_pair (raw : String) (a : Nat) (cur : String) (texts : Array String) (codes : Array Int)
+    (hl : a < raw.length) (hc : JSString.slice raw (a : Int) ((a : Int) + 1) = "\\") :
+    Pure.escapesFrom raw a cur texts codes =
+      if JSString.slice raw ((a : Int) + 1) ((a : Int) + 2) = "\\" then Pure.escapesFrom raw (a + 2) (cur ++ "\\") texts codes
+      else if JSString.slice raw ((a : Int) + 1) ((a : Int) + 2) = "n" then Pure.escapesFrom raw (a + 2) (cur ++ "\n") texts codes
+      else if JSString.slice raw ((a : Int) + 1) ((a : Int) + 2) = "u" ∧ JSString.slice raw ((a : Int) + 2) ((a : Int) + 3) = "{" then
+        (if Pure.hexRunEnd raw (a + 3) > a + 3 ∧ JSString.slice raw (Pure.hexRunEnd raw (a + 3) : Int) ((Pure.hexRunEnd raw (a + 3) : Int) + 1) = "}" ∧
+            Pure.hexValue raw (a + 3) (Pure.hexRunEnd raw (a + 3)) ≤ 1114111 ∧
+            ¬(55296 ≤ Pure.hexValue raw (a + 3) (Pure.hexRunEnd raw (a + 3)) ∧ Pure.hexValue raw (a + 3) (Pure.hexRunEnd raw (a + 3)) ≤ 57343)
+          then Pure.escapesFrom raw (Pure.hexRunEnd raw (a + 3) + 1) "" (texts.push cur) (codes.push (Pure.hexValue raw (a + 3) (Pure.hexRunEnd raw (a + 3))))
+          else { ok := false, texts := #[], codes := #[] })
+      else { ok := false, texts := #[], codes := #[] } := by
+  conv_lhs => unfold Pure.escapesFrom
+  simp only [show ¬ a ≥ raw.length by omega, hc, ite_false, not_true_eq_false, ne_eq, Array.append_singleton]
+
 end VirRules

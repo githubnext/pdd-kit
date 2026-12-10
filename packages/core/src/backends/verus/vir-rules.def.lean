@@ -123,16 +123,30 @@ method scanVirString (text : String) («open» : Nat) returns (res : VirStringSc
     return { close := «at», closed := «at» < text.length && last = "\"", printable := _branch2 }
 
 method hexDigit (c : String) returns (res : Int)
-  ensures ensures_1: (0 ≤ res : Prop)
-  ensures ensures_2: (res ≤ 16 : Prop)
-  ensures ensures_3: (res < 16 ↔ c.length = 1 ∧ (JSString.indexOf "0123456789abcdef" c ≥ 0 ∨ JSString.indexOf "ABCDEF" c ≥ 0) : Prop)
+  ensures ensures_1: (res = Pure.hexDigit c : Prop)
+  ensures ensures_2: (0 ≤ res : Prop)
+  ensures ensures_3: (res ≤ 16 : Prop)
+  ensures ensures_4: (res < 16 ↔ c.length = 1 ∧ (JSString.indexOf "0123456789abcdef" c ≥ 0 ∨ JSString.indexOf "ABCDEF" c ≥ 0) : Prop)
   do
     return Pure.hexDigit c
+
+method hexRunEnd (raw : String) («from» : Nat) returns (res : Nat)
+  do
+    return Pure.hexRunEnd raw «from»
+
+method hexValue (raw : String) («from» : Nat) («to» : Nat) returns (res : Int)
+  do
+    return Pure.hexValue raw «from» «to»
+
+method escapesFrom (raw : String) («at» : Nat) (current : String) (texts : Array String) (codes : Array Int) returns (res : VirEscapes)
+  do
+    return Pure.escapesFrom raw «at» current texts codes
 
 method readVirEscapes (raw : String) returns (res : VirEscapes)
   ensures ensures_1: (res.ok → (res.texts).size = (res.codes).size + 1 : Prop)
   ensures ensures_2: (res.ok → ∀ k : Nat, k < (res.codes).size → 0 ≤ res.codes[k]! ∧ res.codes[k]! ≤ 1114111 ∧ ¬(55296 ≤ res.codes[k]! ∧ res.codes[k]! ≤ 57343) : Prop)
   ensures ensures_3: (JSString.indexOf raw "\\" < 0 → res.ok ∧ (res.texts).size = 1 ∧ res.texts[0]! = raw ∧ (res.codes).size = 0 : Prop)
+  ensures ensures_4: (res = Pure.escapesFrom raw 0 "" #[] #[] : Prop)
   do
     let mut texts : Array String := #[]
     let mut codes : Array Int := #[]
@@ -144,6 +158,8 @@ method readVirEscapes (raw : String) returns (res : VirEscapes)
       invariant invariant_2: (texts.size = codes.size : Prop)
       invariant invariant_3: (∀ k : Nat, k < codes.size → 0 ≤ codes[k]! ∧ codes[k]! ≤ 1114111 ∧ ¬(55296 ≤ codes[k]! ∧ codes[k]! ≤ 57343) : Prop)
       invariant invariant_4: (JSString.indexOf raw "\\" < 0 → ok ∧ codes.size = 0 ∧ current = JSString.slice raw 0 «at» : Prop)
+      invariant invariant_5: (ok → Pure.escapesFrom raw «at» current texts codes = Pure.escapesFrom raw 0 "" #[] #[] : Prop)
+      invariant invariant_6: (¬(ok) → ¬((Pure.escapesFrom raw 0 "" #[] #[]).ok) ∧ ((Pure.escapesFrom raw 0 "" #[] #[]).texts).size = 0 ∧ ((Pure.escapesFrom raw 0 "" #[] #[]).codes).size = 0 : Prop)
       decreasing raw.length - «at» + (if ok then 1 else 0)
     do
       let c := JSString.slice raw «at» («at» + 1)
@@ -162,24 +178,25 @@ method readVirEscapes (raw : String) returns (res : VirEscapes)
           if next = "u" && JSString.slice raw («at» + 2) («at» + 3) = "{" then
             let mut close : Nat := «at» + 3
             let mut code : Int := 0
-            let mut digits : Int := 0
-            let mut hex : Bool := true
-            while close < raw.length && JSString.slice raw close (close + 1) ≠ "}"
-              invariant invariant_5: («at» + 3 ≤ close : Prop)
-              invariant invariant_6: (close ≤ raw.length : Prop)
-              invariant invariant_7: (0 ≤ code : Prop)
-              invariant invariant_8: (code ≤ 1114112 : Prop)
-              decreasing raw.length - close
+            let mut more : Bool := true
+            while more && close < raw.length
+              invariant invariant_7: («at» + 3 ≤ close : Prop)
+              invariant invariant_8: (close ≤ raw.length : Prop)
+              invariant invariant_9: (0 ≤ code : Prop)
+              invariant invariant_10: (code = Pure.hexValue raw («at» + 3) close : Prop)
+              invariant invariant_11: (more → Pure.hexRunEnd raw («at» + 3) = Pure.hexRunEnd raw close : Prop)
+              invariant invariant_12: (¬(more) → Pure.hexRunEnd raw («at» + 3) = close : Prop)
+              decreasing raw.length - close + (if more then 1 else 0)
             do
               let _t6 ← hexDigit (JSString.slice raw close (close + 1))
               let digit := _t6
               if digit = 16 then
-                hex := false
-              else if code ≤ 1114111 then
-                code := if code * 16 + digit > 1114111 then 1114112 else code * 16 + digit
-              digits := digits + 1
-              close := close + 1
-            if close ≥ raw.length || !(hex) || digits = 0 || code > 1114111 || 55296 ≤ code && code ≤ 57343 then
+                more := false
+              else
+                if code ≤ 1114111 then
+                  code := code * 16 + digit
+                close := close + 1
+            if close = «at» + 3 || JSString.slice raw close (close + 1) ≠ "}" || code > 1114111 || 55296 ≤ code && code ≤ 57343 then
               ok := false
             else
               texts := Array.push texts current
@@ -188,8 +205,10 @@ method readVirEscapes (raw : String) returns (res : VirEscapes)
               «at» := close + 1
           else
             ok := false
+    if !(ok) then
+      return { ok := false, texts := #[], codes := #[] }
     texts := Array.push texts current
-    return { ok := ok, texts := texts, codes := codes }
+    return { ok := true, texts := texts, codes := codes }
 
 method virStep (kind : String) («end» : Nat) (depth : Nat) (problem : String) (bad : Nat) returns (res : VirStep)
   ensures ensures_1: (res.kind = kind : Prop)
@@ -214,6 +233,9 @@ method readToken (text : String) («at» : Nat) (depth : Nat) returns (res : Vir
   ensures ensures_10: (res.problem = "string-char" → JSString.slice text «at» («at» + 1) = "\"" ∧ res.bad = Pure.stringStop text («at» + 1) false ∧ res.bad < text.length ∧ ¬(Pure.isPrintable (JSString.slice text res.bad (res.bad + 1))) : Prop)
   ensures ensures_11: (res.problem = "string-end" → JSString.slice text «at» («at» + 1) = "\"" ∧ Pure.stringStop text («at» + 1) false = text.length : Prop)
   ensures ensures_12: (res.problem = "atom-char" → «at» ≤ res.bad ∧ res.bad < text.length ∧ ¬(Pure.isVirBlank (JSString.slice text «at» («at» + 1))) ∧ JSString.slice text «at» («at» + 1) ≠ "(" ∧ JSString.slice text «at» («at» + 1) ≠ ")" ∧ JSString.slice text «at» («at» + 1) ≠ "\"" ∧ (∀ p : Nat, «at» ≤ p → p < res.bad → ¬(Pure.endsAtom (JSString.slice text p (p + 1))) ∧ ¬(Pure.isControl (JSString.slice text p (p + 1)))) ∧ (res.bad = «at» ∧ Pure.endsAtom (JSString.slice text res.bad (res.bad + 1)) ∨ Pure.isControl (JSString.slice text res.bad (res.bad + 1))) : Prop)
+  ensures ensures_13: (res.problem = "" → res.kind = "blank" → res.«end» = «at» + 1 ∧ res.depth = depth : Prop)
+  ensures ensures_14: (res.problem ≠ "" → res.kind = "" ∧ res.«end» = «at» ∧ res.depth = depth : Prop)
+  ensures ensures_15: (res.problem ≠ "string-char" → res.problem ≠ "atom-char" → res.bad = 0 : Prop)
   do
     let c := JSString.slice text «at» («at» + 1)
     let _t7 ← isVirBlank c
@@ -285,6 +307,8 @@ method readVirForm (text : String) (start : Nat) returns (res : VirFormScan)
   ensures ensures_26: (∀ k : Nat, k < (res.kinds).size → res.kinds[k]! = "str" → JSString.slice text res.starts[k]! (res.starts[k]! + 1) = "\"" ∧ (∀ p : Nat, p = res.starts[k]! + 1 → res.ends[k]! = Pure.stringStop text p false + 1) ∧ res.ends[k]! ≤ text.length ∧ JSString.slice text (res.ends[k]! - 1) res.ends[k]! = "\"" : Prop)
   ensures ensures_27: (∀ k : Nat, k < (res.kinds).size → res.kinds[k]! = "atom" → ∀ p : Nat, res.starts[k]! ≤ p → p < res.ends[k]! → ¬(Pure.endsAtom (JSString.slice text p (p + 1))) ∧ ¬(Pure.isControl (JSString.slice text p (p + 1))) : Prop)
   ensures ensures_28: (∀ k : Nat, k < (res.kinds).size → res.kinds[k]! = "atom" → res.ends[k]! = text.length ∨ Pure.endsAtom (JSString.slice text res.ends[k]! (res.ends[k]! + 1)) : Prop)
+  ensures ensures_29: (res.problem = "" ∨ res.problem = "unclosed" → res.«at» = 0 : Prop)
+  ensures ensures_30: (res.problem ≠ "string-char" → res.problem ≠ "atom-char" → res.bad = 0 : Prop)
   do
     let mut kinds : Array String := #[]
     let mut starts : Array Int := #[]
@@ -326,6 +350,8 @@ method readVirForm (text : String) (start : Nat) returns (res : VirFormScan)
       invariant invariant_27: (problem = "string-end" → «where» < text.length ∧ JSString.slice text «where» («where» + 1) = "\"" ∧ Pure.stringStop text («where» + 1) false = text.length : Prop)
       invariant invariant_28: (problem = "atom-char" → «where» ≤ bad ∧ bad < text.length ∧ ¬(Pure.isVirBlank (JSString.slice text «where» («where» + 1))) ∧ JSString.slice text «where» («where» + 1) ≠ "(" ∧ JSString.slice text «where» («where» + 1) ≠ ")" ∧ JSString.slice text «where» («where» + 1) ≠ "\"" ∧ (∀ p : Nat, «where» ≤ p → p < bad → ¬(Pure.endsAtom (JSString.slice text p (p + 1))) ∧ ¬(Pure.isControl (JSString.slice text p (p + 1)))) ∧ (bad = «where» ∧ Pure.endsAtom (JSString.slice text bad (bad + 1)) ∨ Pure.isControl (JSString.slice text bad (bad + 1))) : Prop)
       invariant invariant_29: (problem ≠ "" → «at» = «where» : Prop)
+      invariant invariant_30: (problem = "" → «where» = 0 : Prop)
+      invariant invariant_31: (problem ≠ "string-char" → problem ≠ "atom-char" → bad = 0 : Prop)
       decreasing text.length - «at» + (if done then 0 else 1)
     do
       let _t21 ← readToken text «at» depth
@@ -414,6 +440,8 @@ method readVirSegment (segment : String) returns (res : VirSegmentRead)
   ensures ensures_11: (Pure.markOf segment = "ctor%" → (res.kind = "unnamed" ↔ JSString.slice segment 5 6 ≠ "0" ∧ Pure.digitRunEnd segment 5 = segment.length) ∧ res.kind ≠ "name" : Prop)
   ensures ensures_12: (Pure.isNumberedMark (Pure.markOf segment) → (res.kind = "unnamed" ↔ segment.length > (Pure.markOf segment).length ∧ Pure.digitRunEnd segment (Pure.markOf segment).length = segment.length) ∧ res.kind ≠ "name" : Prop)
   ensures ensures_13: (res.kind = "unnamed" → (res.foreign ↔ Pure.markOf segment = "foreign_mod%") : Prop)
+  ensures ensures_14: (res.kind ≠ "unnamed" → ¬(res.foreign) : Prop)
+  ensures ensures_15: (res.kind ≠ "name" → ¬(res.type) ∧ res.digits = "" ∧ res.name = segment : Prop)
   do
     let _t24 ← markOf segment
     let mark := _t24
@@ -483,6 +511,7 @@ method readVirPathParts (text : String) returns (res : VirPathParts)
   ensures ensures_4: (res.crate → (res.segments).size > 0 → res.segments = Pure.segmentsFrom (JSString.slice text (JSString.indexOf text "::" + 2) text.length) 0 0 #[] : Prop)
   ensures ensures_5: (res.crate → (res.segments).size = 0 → text = res.krate ++ "::" : Prop)
   ensures ensures_6: (res.crate → (res.segments).size > 0 → text = res.krate ++ "::" ++ Pure.joinSegments res.segments (res.segments).size : Prop)
+  ensures ensures_7: (¬(res.crate) → res.krate = "" ∧ (res.segments).size = 0 : Prop)
   do
     let «at» := JSString.indexOf text "::"
     if «at» ≤ 0 then
@@ -498,83 +527,115 @@ method spotTopAtom  returns (res : VirFormScan)
   ensures ensures_1: (res.problem = "" : Prop)
   ensures ensures_2: (res.next = 1 : Prop)
   ensures ensures_3: ((res.kinds).size = 1 : Prop)
+  ensures ensures_4: (res.«at» = 0 : Prop)
+  ensures ensures_5: (res.bad = 0 : Prop)
   do
     let _t37 ← readVirForm "a" 0
     return _t37
+
+method spotAtomEnd  returns (res : VirStop)
+  ensures ensures_1: (res.«at» = 1 : Prop)
+  do
+    let _t38 ← atomEnd "a b" 0
+    return _t38
 
 method spotOnlyBlanks  returns (res : VirFormScan)
   ensures ensures_1: (res.problem = "" : Prop)
   ensures ensures_2: ((res.kinds).size = 0 : Prop)
   ensures ensures_3: (res.next = 2 : Prop)
   do
-    let _t38 ← readVirForm " \n" 0
-    return _t38
+    let _t39 ← readVirForm " \n" 0
+    return _t39
 
 method spotStrayClose  returns (res : VirFormScan)
   ensures ensures_1: (res.problem = "unbalanced" : Prop)
   ensures ensures_2: (res.«at» = 1 : Prop)
+  ensures ensures_3: (res.bad = 0 : Prop)
   do
-    let _t39 ← readVirForm " )" 0
-    return _t39
+    let _t40 ← readVirForm " )" 0
+    return _t40
 
 method spotStrayCloseProblem  returns (res : String)
   ensures ensures_1: (res = "unbalanced" : Prop)
   do
-    let _t40 ← readVirForm " )" 0
-    let scan := _t40
+    let _t41 ← readVirForm " )" 0
+    let scan := _t41
     return scan.problem
+
+method spotBlankStep  returns (res : VirStep)
+  ensures ensures_1: (res.problem = "" : Prop)
+  ensures ensures_2: (res.kind = "blank" : Prop)
+  ensures ensures_3: (res.«end» = 1 : Prop)
+  ensures ensures_4: (res.depth = 1 : Prop)
+  ensures ensures_5: (res.bad = 0 : Prop)
+  do
+    let _t42 ← readToken " a" 0 1
+    return _t42
+
+method spotStrayCloseStep  returns (res : VirStep)
+  ensures ensures_1: (res.problem = "unbalanced" : Prop)
+  ensures ensures_2: (res.kind = "" : Prop)
+  ensures ensures_3: (res.«end» = 1 : Prop)
+  ensures ensures_4: (res.depth = 0 : Prop)
+  ensures ensures_5: (res.bad = 0 : Prop)
+  do
+    let _t43 ← readToken " )" 1 0
+    return _t43
 
 method spotVerticalTabProblem  returns (res : String)
   ensures ensures_1: (res = "atom-char" : Prop)
   do
-    let _t41 ← readVirForm "" 0
-    let scan := _t41
+    let _t44 ← readVirForm "" 0
+    let scan := _t44
     return scan.problem
 
 method spotUnclosedForm  returns (res : VirFormScan)
   ensures ensures_1: (res.problem = "unclosed" : Prop)
   ensures ensures_2: (res.next = 1 : Prop)
+  ensures ensures_3: (res.«at» = 0 : Prop)
+  ensures ensures_4: (res.bad = 0 : Prop)
   do
-    let _t42 ← readVirForm "(" 0
-    return _t42
+    let _t45 ← readVirForm "(" 0
+    return _t45
 
 method spotUnclosedString  returns (res : VirFormScan)
   ensures ensures_1: (res.problem = "string-end" : Prop)
   ensures ensures_2: (res.«at» = 0 : Prop)
+  ensures ensures_3: (res.bad = 0 : Prop)
   do
-    let _t43 ← readVirForm "\"ab" 0
-    return _t43
+    let _t46 ← readVirForm "\"ab" 0
+    return _t46
 
 method spotRawNewlineInString  returns (res : VirFormScan)
   ensures ensures_1: (res.problem = "string-char" : Prop)
   ensures ensures_2: (res.«at» = 0 : Prop)
   ensures ensures_3: (res.bad = 2 : Prop)
   do
-    let _t44 ← readVirForm "\"a\nb\"" 0
-    return _t44
+    let _t47 ← readVirForm "\"a\nb\"" 0
+    return _t47
 
 method spotVerticalTab  returns (res : VirFormScan)
   ensures ensures_1: (res.problem = "atom-char" : Prop)
   ensures ensures_2: (res.«at» = 0 : Prop)
   ensures ensures_3: (res.bad = 0 : Prop)
   do
-    let _t45 ← readVirForm "" 0
-    return _t45
+    let _t48 ← readVirForm "" 0
+    return _t48
 
 method spotControlInAtom  returns (res : VirFormScan)
   ensures ensures_1: (res.problem = "atom-char" : Prop)
   ensures ensures_2: (res.«at» = 0 : Prop)
   ensures ensures_3: (res.bad = 1 : Prop)
   do
-    let _t46 ← readVirForm "ab" 0
-    return _t46
+    let _t49 ← readVirForm "a b" 0
+    return _t49
 
 method spotEscapedQuote  returns (res : VirStringScan)
-  ensures ensures_1: (res.close = 5 : Prop)
+  ensures ensures_1: (res.close = 6 : Prop)
   ensures ensures_2: (res.closed = true : Prop)
   do
-    let _t47 ← scanVirString "\"a\\\"b\"" 0
-    return _t47
+    let _t50 ← scanVirString "\"a \\\"b\"" 0
+    return _t50
 
 method spotNoBackslash  returns (res : VirEscapes)
   ensures ensures_1: (res.ok = true : Prop)
@@ -582,60 +643,92 @@ method spotNoBackslash  returns (res : VirEscapes)
   ensures ensures_3: (res.texts[0]! = "a b" : Prop)
   ensures ensures_4: ((res.codes).size = 0 : Prop)
   do
-    let _t48 ← readVirEscapes "a b"
-    return _t48
+    let _t51 ← readVirEscapes "a b"
+    return _t51
+
+method spotEscapes  returns (res : VirEscapes)
+  ensures ensures_1: (res.ok = true : Prop)
+  ensures ensures_2: ((res.texts).size = 3 : Prop)
+  ensures ensures_3: (res.texts[0]! = "a\\b\nc" : Prop)
+  ensures ensures_4: (res.texts[1]! = "d" : Prop)
+  ensures ensures_5: (res.texts[2]! = "" : Prop)
+  ensures ensures_6: ((res.codes).size = 2 : Prop)
+  ensures ensures_7: (res.codes[0]! = 74 : Prop)
+  ensures ensures_8: (res.codes[1]! = 128512 : Prop)
+  do
+    let _t52 ← readVirEscapes "a\\\\b\\nc\\u{4A}d\\u{1f600}"
+    return _t52
+
+method spotSurrogateEscape  returns (res : VirEscapes)
+  ensures ensures_1: (res.ok = false : Prop)
+  do
+    let _t53 ← readVirEscapes "\\u{d800}"
+    return _t53
 
 method spotTypeName  returns (res : VirSegmentRead)
   ensures ensures_1: (res.kind = "name" : Prop)
   ensures ensures_2: (res.type = true : Prop)
   ensures ensures_3: (res.digits = "" : Prop)
   ensures ensures_4: (res.name = "io" : Prop)
+  ensures ensures_5: (res.foreign = false : Prop)
   do
-    let _t49 ← readVirSegment "t%io"
-    return _t49
+    let _t54 ← readVirSegment "t%io"
+    return _t54
 
 method spotTypeMarkAlone  returns (res : VirSegmentRead)
   ensures ensures_1: (res.kind = "bad" : Prop)
+  ensures ensures_2: (res.type = false : Prop)
+  ensures ensures_3: (res.digits = "" : Prop)
+  ensures ensures_4: (res.name = "t%" : Prop)
+  ensures ensures_5: (res.foreign = false : Prop)
   do
-    let _t50 ← readVirSegment "t%"
-    return _t50
+    let _t55 ← readVirSegment "t%"
+    return _t55
 
 method spotDisambiguated  returns (res : VirSegmentRead)
   ensures ensures_1: (res.kind = "name" : Prop)
   ensures ensures_2: (res.type = false : Prop)
-  ensures ensures_3: (res.digits = "12" : Prop)
+  ensures ensures_3: (res.digits = "10" : Prop)
   ensures ensures_4: (res.name = "helper" : Prop)
   do
-    let _t51 ← readVirSegment "vdis%12%helper"
-    return _t51
+    let _t56 ← readVirSegment "vdis%10%helper"
+    return _t56
 
 method spotLeadingZero  returns (res : VirSegmentRead)
   ensures ensures_1: (res.kind = "bad" : Prop)
   do
-    let _t52 ← readVirSegment "tdis%01%A"
-    return _t52
+    let _t57 ← readVirSegment "tdis%01%A"
+    return _t57
 
 method spotBareCtor  returns (res : VirSegmentRead)
   ensures ensures_1: (res.kind = "unnamed" : Prop)
   ensures ensures_2: (res.name = "ctor%" : Prop)
   ensures ensures_3: (res.foreign = false : Prop)
   do
-    let _t53 ← readVirSegment "ctor%"
-    return _t53
+    let _t58 ← readVirSegment "ctor%"
+    return _t58
 
 method spotImplWithoutNumber  returns (res : VirSegmentRead)
   ensures ensures_1: (res.kind = "bad" : Prop)
   do
-    let _t54 ← readVirSegment "impl&%"
-    return _t54
+    let _t59 ← readVirSegment "impl&%"
+    return _t59
+
+method spotClosure  returns (res : VirSegmentRead)
+  ensures ensures_1: (res.kind = "unnamed" : Prop)
+  ensures ensures_2: (res.name = "closure%2" : Prop)
+  ensures ensures_3: (res.foreign = false : Prop)
+  do
+    let _t60 ← readVirSegment "closure%2"
+    return _t60
 
 method spotForeignBlock  returns (res : VirSegmentRead)
   ensures ensures_1: (res.kind = "unnamed" : Prop)
   ensures ensures_2: (res.name = "foreign_mod%3" : Prop)
   ensures ensures_3: (res.foreign = true : Prop)
   do
-    let _t55 ← readVirSegment "foreign_mod%3"
-    return _t55
+    let _t61 ← readVirSegment "foreign_mod%3"
+    return _t61
 
 method spotOwnMarkName  returns (res : VirSegmentRead)
   ensures ensures_1: (res.kind = "name" : Prop)
@@ -643,16 +736,16 @@ method spotOwnMarkName  returns (res : VirSegmentRead)
   ensures ensures_3: (res.digits = "" : Prop)
   ensures ensures_4: (res.name = "clone_clause_autoderived%" : Prop)
   do
-    let _t56 ← readVirSegment "clone_clause_autoderived%"
-    return _t56
+    let _t62 ← readVirSegment "clone_clause_autoderived%"
+    return _t62
 
 method spotRootModule  returns (res : VirPathParts)
   ensures ensures_1: (res.crate = true : Prop)
   ensures ensures_2: (res.krate = "increment" : Prop)
   ensures ensures_3: ((res.segments).size = 0 : Prop)
   do
-    let _t57 ← readVirPathParts "increment::"
-    return _t57
+    let _t63 ← readVirPathParts "increment::"
+    return _t63
 
 method spotPathSegments  returns (res : VirPathParts)
   ensures ensures_1: (res.crate = true : Prop)
@@ -661,8 +754,8 @@ method spotPathSegments  returns (res : VirPathParts)
   ensures ensures_4: (res.segments[0]! = "t%io" : Prop)
   ensures ensures_5: (res.segments[1]! = "read_input" : Prop)
   do
-    let _t58 ← readVirPathParts "app::t%io::read_input"
-    return _t58
+    let _t64 ← readVirPathParts "app::t%io::read_input"
+    return _t64
 
 method spotTripleColon  returns (res : VirPathParts)
   ensures ensures_1: (res.crate = true : Prop)
@@ -670,11 +763,13 @@ method spotTripleColon  returns (res : VirPathParts)
   ensures ensures_3: ((res.segments).size = 1 : Prop)
   ensures ensures_4: (res.segments[0]! = ":b" : Prop)
   do
-    let _t59 ← readVirPathParts "a:::b"
-    return _t59
+    let _t65 ← readVirPathParts "a:::b"
+    return _t65
 
 method spotNoCrate  returns (res : VirPathParts)
   ensures ensures_1: (res.crate = false : Prop)
+  ensures ensures_2: (res.krate = "" : Prop)
+  ensures ensures_3: ((res.segments).size = 0 : Prop)
   do
-    let _t60 ← readVirPathParts "::a"
-    return _t60
+    let _t66 ← readVirPathParts "::a"
+    return _t66

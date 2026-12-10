@@ -11,8 +11,7 @@ import { endsAtom, isControl, isVirBlank, readVirForm, stringStop } from "../src
 // positions the rules give count code units in Node and characters in Lean, so they differ once an astral character
 // comes before them. Lean holds astral characters but has no lone surrogate, so the first test runs readVirForm's
 // contract as Node reads it, restated in JavaScript, on texts with astral characters and lone surrogates. The second runs
-// vir.ts's reader against the regular expressions it replaced, which is also what tests the values readVirEscapes
-// gives, which its contract doesn't state.
+// vir.ts's reader against the regular expressions it replaced.
 
 /** A fixed-seed generator, so a failure names an input that comes back on every run. */
 function generator(seed: number) {
@@ -30,7 +29,7 @@ function generator(seed: number) {
 }
 
 const unicode = ["\u{1F600}", "\uD83D", "\uDE00", "\uDE00\uD83D", "é", "\u00a0", "\u2028", "\uFEFF", "\u{10FFFF}"];
-const pieces = ["(", ")", " ", "\n", "\t", "\r", "\"", "\\", "a", "Fun", ":path", "u{22}", "u{d800}", "n", "%", "::", "\u0001", "\u007f", "\u000b", ...unicode];
+const pieces = ["(", ")", " ", "\n", "\t", "\r", "\"", "\\", "a", "Fun", ":path", "u{22}", "u{d800}", "n", "%", "::", "\u0000", "\u0001", "\u007f", "\u000b", ...unicode];
 
 test("readVirForm keeps its contract in Node on astral characters and lone surrogates: balanced forms, whole atoms, strings to their quote", () => {
   const { next, text } = generator(11);

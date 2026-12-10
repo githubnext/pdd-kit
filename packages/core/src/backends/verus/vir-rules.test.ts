@@ -2,10 +2,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  spotAtomEnd,
   spotBareCtor,
+  spotBlankStep,
+  spotClosure,
   spotControlInAtom,
   spotDisambiguated,
   spotEscapedQuote,
+  spotEscapes,
   spotForeignBlock,
   spotImplWithoutNumber,
   spotLeadingZero,
@@ -18,6 +22,8 @@ import {
   spotRootModule,
   spotStrayClose,
   spotStrayCloseProblem,
+  spotStrayCloseStep,
+  spotSurrogateEscape,
   spotTopAtom,
   spotTripleColon,
   spotTypeMarkAlone,
@@ -26,6 +32,7 @@ import {
   spotUnclosedString,
   spotVerticalTab,
   spotVerticalTabProblem,
+  type VirEscapes,
   type VirPathParts,
   type VirSegmentRead,
   type VirStringScan,
@@ -54,6 +61,13 @@ export function refuteEscapedQuoteCloses(): VirStringScan {
   return spotEscapedQuote();
 }
 
+// pdd_refute: surrogate_escape_read
+//@ skip
+//@ ensures \result.ok === true
+export function refuteSurrogateEscapeRead(): VirEscapes {
+  return spotSurrogateEscape();
+}
+
 // pdd_refute: type_name_in_value_namespace
 //@ skip
 //@ ensures \result.type === false
@@ -75,27 +89,33 @@ export function refuteTripleColonCutLate(): VirPathParts {
   return spotTripleColon();
 }
 
-test("spotTopAtom", () => assert.deepEqual([spotTopAtom().problem, spotTopAtom().next, spotTopAtom().kinds], ["", 1, ["atom"]]));
+test("spotTopAtom", () => assert.deepEqual([spotTopAtom().problem, spotTopAtom().next, spotTopAtom().kinds, spotTopAtom().at, spotTopAtom().bad], ["", 1, ["atom"], 0, 0]));
+test("spotAtomEnd", () => assert.equal(spotAtomEnd().at, 1));
 test("spotOnlyBlanks", () => assert.deepEqual([spotOnlyBlanks().problem, spotOnlyBlanks().kinds.length, spotOnlyBlanks().next], ["", 0, 2]));
 test("spotStrayCloseProblem", () => assert.equal(spotStrayCloseProblem(), "unbalanced"));
+test("spotBlankStep", () => assert.deepEqual(spotBlankStep(), { kind: "blank", end: 1, depth: 1, problem: "", bad: 0 }));
+test("spotStrayCloseStep", () => assert.deepEqual(spotStrayCloseStep(), { kind: "", end: 1, depth: 0, problem: "unbalanced", bad: 0 }));
 test("spotVerticalTabProblem", () => assert.equal(spotVerticalTabProblem(), "atom-char"));
-test("spotStrayClose", () => assert.deepEqual([spotStrayClose().problem, spotStrayClose().at], ["unbalanced", 1]));
-test("spotUnclosedForm", () => assert.deepEqual([spotUnclosedForm().problem, spotUnclosedForm().next], ["unclosed", 1]));
-test("spotUnclosedString", () => assert.deepEqual([spotUnclosedString().problem, spotUnclosedString().at], ["string-end", 0]));
+test("spotStrayClose", () => assert.deepEqual([spotStrayClose().problem, spotStrayClose().at, spotStrayClose().bad], ["unbalanced", 1, 0]));
+test("spotUnclosedForm", () => assert.deepEqual([spotUnclosedForm().problem, spotUnclosedForm().next, spotUnclosedForm().at, spotUnclosedForm().bad], ["unclosed", 1, 0, 0]));
+test("spotUnclosedString", () => assert.deepEqual([spotUnclosedString().problem, spotUnclosedString().at, spotUnclosedString().bad], ["string-end", 0, 0]));
 test("spotRawNewlineInString", () => assert.deepEqual([spotRawNewlineInString().problem, spotRawNewlineInString().at, spotRawNewlineInString().bad], ["string-char", 0, 2]));
 test("spotVerticalTab", () => assert.deepEqual([spotVerticalTab().problem, spotVerticalTab().at, spotVerticalTab().bad], ["atom-char", 0, 0]));
 test("spotControlInAtom", () => assert.deepEqual([spotControlInAtom().problem, spotControlInAtom().at, spotControlInAtom().bad], ["atom-char", 0, 1]));
-test("spotEscapedQuote", () => assert.deepEqual([spotEscapedQuote().close, spotEscapedQuote().closed], [5, true]));
+test("spotEscapedQuote", () => assert.deepEqual([spotEscapedQuote().close, spotEscapedQuote().closed], [6, true]));
 test("spotNoBackslash", () => assert.deepEqual(spotNoBackslash(), { ok: true, texts: ["a b"], codes: [] }));
+test("spotEscapes", () => assert.deepEqual(spotEscapes(), { ok: true, texts: ["a\\b\nc", "d", ""], codes: [74, 128512] }));
+test("spotSurrogateEscape", () => assert.equal(spotSurrogateEscape().ok, false));
 test("spotTypeName", () => assert.deepEqual(spotTypeName(), { kind: "name", type: true, digits: "", name: "io", foreign: false }));
-test("spotTypeMarkAlone", () => assert.equal(spotTypeMarkAlone().kind, "bad"));
-test("spotDisambiguated", () => assert.deepEqual(spotDisambiguated(), { kind: "name", type: false, digits: "12", name: "helper", foreign: false }));
+test("spotTypeMarkAlone", () => assert.deepEqual(spotTypeMarkAlone(), { kind: "bad", type: false, digits: "", name: "t%", foreign: false }));
+test("spotDisambiguated", () => assert.deepEqual(spotDisambiguated(), { kind: "name", type: false, digits: "10", name: "helper", foreign: false }));
 test("spotLeadingZero", () => assert.equal(spotLeadingZero().kind, "bad"));
 test("spotBareCtor", () => assert.deepEqual([spotBareCtor().kind, spotBareCtor().name, spotBareCtor().foreign], ["unnamed", "ctor%", false]));
 test("spotImplWithoutNumber", () => assert.equal(spotImplWithoutNumber().kind, "bad"));
+test("spotClosure", () => assert.deepEqual([spotClosure().kind, spotClosure().name, spotClosure().foreign], ["unnamed", "closure%2", false]));
 test("spotForeignBlock", () => assert.deepEqual([spotForeignBlock().kind, spotForeignBlock().name, spotForeignBlock().foreign], ["unnamed", "foreign_mod%3", true]));
 test("spotOwnMarkName", () => assert.deepEqual(spotOwnMarkName(), { kind: "name", type: false, digits: "", name: "clone_clause_autoderived%", foreign: false }));
 test("spotRootModule", () => assert.deepEqual(spotRootModule(), { crate: true, krate: "increment", segments: [] }));
 test("spotPathSegments", () => assert.deepEqual(spotPathSegments(), { crate: true, krate: "app", segments: ["t%io", "read_input"] }));
 test("spotTripleColon", () => assert.deepEqual(spotTripleColon(), { crate: true, krate: "a", segments: [":b"] }));
-test("spotNoCrate", () => assert.equal(spotNoCrate().crate, false));
+test("spotNoCrate", () => assert.deepEqual(spotNoCrate(), { crate: false, krate: "", segments: [] }));

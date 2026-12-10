@@ -119,26 +119,113 @@ prove_correct splitSegments by
   all_goals conv_rhs => unfold Pure.segmentsFrom
   all_goals simp [show ¬ «at» ≥ rest.length by omega, if_cond]
 
+prove_correct hexRunEnd by
+  velvet_vcgen [hexRunEnd] with (expose_names; try finish)
+
+prove_correct hexValue by
+  velvet_vcgen [hexValue] with (expose_names; try finish)
+
+prove_correct escapesFrom by
+  velvet_vcgen [escapesFrom] with (expose_names; try finish)
+
+set_option maxHeartbeats 2000000 in
 prove_correct readVirEscapes by
   velvet_vcgen [readVirEscapes] with (expose_names; try finish)
-  case ensures_3 =>
-    intro hn
-    obtain ⟨h1, h2, h3⟩ := invariant_4 hn
-    have hat : «at» = raw.length := by simp [h1] at h_done_with; omega
-    have ht : texts = #[] := Array.eq_empty_of_size_eq_zero (by omega)
-    subst ht
-    refine ⟨h1, rfl, ?_, h2⟩
-    simp [h3, hat, VirRules.slice_whole]
-  all_goals try (intro hn; exfalso; apply VirRules.no_backslash raw hn «at» <;> simp_all; done)
-  case invariant_4 =>
-    intro _; exact ⟨rfl, rfl, (VirRules.slice_self raw 0).symm⟩
+  all_goals try (intro hn; exfalso; clear invariant_5 invariant_6; apply VirRules.no_backslash raw hn «at» <;> simp_all; done)
   all_goals try (exact VirRules.add_two_le raw "\\" «at» ‹_› (by simp))
   all_goals try (exact VirRules.add_two_le raw "n" «at» ‹_› (by simp))
-  all_goals try (refine VirRules.add_three_le raw "{" «at» ?_ (by decide); simp_all)
+  all_goals try (exact VirRules.add_three_le raw "{" «at» (by clear invariant_5 invariant_6; simp_all) (by decide))
   all_goals try (intro hn
                  obtain ⟨h1, h2, h3⟩ := invariant_4 hn
                  refine ⟨h1, h2, ?_⟩
                  rw [h3]; push_cast; exact VirRules.slice_append_one raw «at»)
+  all_goals try (exact (VirRules.hexValue_self raw _).symm)
+  -- The reading starts with no piece.
+  · intro _; exact ⟨rfl, rfl, (VirRules.slice_self raw 0).symm⟩
+  -- A refused string has no pieces, as escapesFrom says.
+  · obtain ⟨h1, h2, h3⟩ := invariant_6 (by simpa using if_cond)
+    exact VirRules.escapes_refused _ h1 h2 h3
+  -- A string with no backslash reads back as its text.
+  · intro hn
+    obtain ⟨h1, h2, h3⟩ := invariant_4 hn
+    have hat : «at» = raw.length := by simp [h1] at h_done_with; omega
+    have ht : texts = #[] := Array.eq_empty_of_size_eq_zero (by omega)
+    subst ht
+    refine ⟨rfl, rfl, ?_, h2⟩
+    simp [h3, hat, VirRules.slice_whole]
+  -- Read to the end: escapesFrom ends there too.
+  · have hok : ok = true := by simpa using if_cond
+    have hat : «at» ≥ raw.length := by simp [hok] at h_done_with; omega
+    rw [← invariant_5 hok, VirRules.escapesFrom_end raw «at» current texts codes hat]
+  -- A character that isn't a backslash.
+  · intro hok
+    have hl : «at» < raw.length := by simp at h_loop; omega
+    rw [← invariant_5 hok, VirRules.escapesFrom_char raw «at» current texts codes hl if_cond]
+  -- \\ is a backslash.
+  · intro hok
+    have hl : «at» < raw.length := by simp at h_loop; omega
+    rw [← invariant_5 hok, VirRules.escapesFrom_pair raw «at» current texts codes hl (by simpa using if_cond), ite_eq_left_of_eq_true _ _ (eq_true if_cond_1)]
+  -- \n is a newline.
+  · intro hok
+    have hl : «at» < raw.length := by simp at h_loop; omega
+    rw [← invariant_5 hok, VirRules.escapesFrom_pair raw «at» current texts codes hl (by simpa using if_cond), ite_eq_right_of_eq_false _ _ (eq_false if_cond_1), ite_eq_left_of_eq_true _ _ (eq_true if_cond_2)]
+  all_goals try (simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq, not_or, not_and, not_not] at if_cond_4 if_cond_3)
+  -- A \u{…} refused: escapesFrom refuses it too.
+  · intro _
+    have hl0 : ok = true ∧ «at» < raw.length := by simpa using h_loop
+    have hclose : Pure.hexRunEnd raw («at» + 3) = close := by
+      by_cases hm : more = true
+      · rw [invariant_11 hm]
+        have : close = raw.length := by simp [hm] at h_done_with; omega
+        rw [this]; exact VirRules.hexRunEnd_end raw
+      · exact invariant_12 hm
+    have he : Pure.escapesFrom raw «at» current texts codes = { ok := false, texts := #[], codes := #[] } := by
+      rw [VirRules.escapesFrom_pair raw «at» current texts codes hl0.2 (by simpa using if_cond), ite_eq_right_of_eq_false _ _ (eq_false if_cond_1),
+        ite_eq_right_of_eq_false _ _ (eq_false if_cond_2), ite_eq_left_of_eq_true _ _ (eq_true if_cond_3), hclose, ← invariant_10, ite_eq_right_of_eq_false _ _ (eq_false ?_)]
+      rintro ⟨g1, g2, g3, g4⟩
+      rcases if_cond_4 with ((h | h) | h) | h
+      · omega
+      · exact h g2
+      · omega
+      · exact g4 h
+    rw [← invariant_5 hl0.1, he]
+    simp
+  -- A \u{…} read ends at its brace, which lies in the text.
+  · have := VirRules.lt_of_slice_one raw "}" close if_cond_4.1.1.2 (by decide); omega
+  -- A \u{…} read: escapesFrom reads the same code and goes on after its brace.
+  · intro hok
+    have hl0 : «at» < raw.length := by simp at h_loop; omega
+    have hclose : Pure.hexRunEnd raw («at» + 3) = close := by
+      by_cases hm : more = true
+      · rw [invariant_11 hm]
+        have : close = raw.length := by simp [hm] at h_done_with; omega
+        rw [this]; exact VirRules.hexRunEnd_end raw
+      · exact invariant_12 hm
+    have g1 : close > «at» + 3 := by have := if_cond_4.1.1.1; omega
+    have g3 : code ≤ 1114111 := by have := if_cond_4.1.2; omega
+    rw [← invariant_5 hok, VirRules.escapesFrom_pair raw «at» current texts codes hl0 (by simpa using if_cond), ite_eq_right_of_eq_false _ _ (eq_false if_cond_1),
+      ite_eq_right_of_eq_false _ _ (eq_false if_cond_2), ite_eq_left_of_eq_true _ _ (eq_true if_cond_3), hclose, ← invariant_10,
+      ite_eq_left_of_eq_true _ _ (eq_true ⟨g1, if_cond_4.1.1.2, g3, fun h => if_cond_4.2 h.1 h.2⟩)]
+  -- The digits end at a character that isn't one.
+  · intro _
+    have hm : more = true ∧ close < raw.length := by simpa using h_loop_1
+    rw [invariant_11 hm.1, VirRules.hexRunEnd_stop raw close (by rw [← ensures_1]; exact if_cond_4)]
+  -- One more digit read.
+  · rw [VirRules.hexValue_succ raw («at» + 3) close invariant_7, ← invariant_10, ite_eq_right_of_eq_false _ _ (eq_false (by omega)), ensures_1]
+  · intro hm
+    have hl : close < raw.length := by simp at h_loop_1; omega
+    rw [invariant_11 hm, VirRules.hexRunEnd_step raw close hl (by rw [← ensures_1]; exact if_cond_4)]
+  -- A digit read past U+10FFFF leaves the value where it was.
+  · rw [VirRules.hexValue_succ raw («at» + 3) close invariant_7, ← invariant_10, ite_eq_left_of_eq_true _ _ (eq_true (by omega))]
+  · intro hm
+    have hl : close < raw.length := by simp at h_loop_1; omega
+    rw [invariant_11 hm, VirRules.hexRunEnd_step raw close hl (by rw [← ensures_1]; exact if_cond_4)]
+  -- Any other escape: escapesFrom refuses it too.
+  · intro _
+    have hl0 : ok = true ∧ «at» < raw.length := by simpa using h_loop
+    rw [← invariant_5 hl0.1, VirRules.escapesFrom_pair raw «at» current texts codes hl0.2 (by simpa using if_cond), ite_eq_right_of_eq_false _ _ (eq_false if_cond_1),
+      ite_eq_right_of_eq_false _ _ (eq_false if_cond_2), ite_eq_right_of_eq_false _ _ (eq_false (by simpa using if_cond_3))]
+    simp
 
 prove_correct virStep by
   velvet_vcgen [virStep] with (expose_names; try finish)
@@ -188,6 +275,21 @@ prove_correct readVirForm by
   all_goals try assumption
   all_goals try (simp; done)
   all_goals try (intros; omega)
+  -- Where reading stopped with no problem, or with a list open, at and bad name no place and are 0.
+  case ensures_29 =>
+    intro _
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at if_cond
+    exact invariant_30 if_cond.1
+  case ensures_30 =>
+    intro _ _
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at if_cond
+    exact invariant_31 (by rw [if_cond.1]; decide) (by rw [if_cond.1]; decide)
+  case ensures_29 =>
+    rintro (h | h)
+    · exact invariant_30 h
+    · rcases invariant_6 with h' | h' | h' | h' | h' <;> rw [h'] at h <;> simp at h
+  case invariant_30 =>
+    intro h; exact absurd h if_cond
   -- At the loop's end, reading stopped with a list open.
   · exact fun h => (invariant_13 h).2
   · intro _
@@ -568,6 +670,7 @@ prove_correct spotStrayClose by
     interval_cases x
     · exact absurd h2 (by decide)
     · rfl
+  · exact ensures_30 (by rw [hp]; decide) (by rw [hp]; decide)
 
 prove_correct spotOnlyBlanks by
   velvet_vcgen [spotOnlyBlanks]
@@ -735,6 +838,7 @@ prove_correct spotUnclosedString by
       · exact absurd (ensures_18 h).2.1 (by omega)
   · exact hp
   · exact hat0 (by rw [hp]; decide) (by rw [hp]; decide)
+  · exact ensures_30 (by rw [hp]; decide) (by rw [hp]; decide)
 
 prove_correct spotRawNewlineInString by
   velvet_vcgen [spotRawNewlineInString]
@@ -836,14 +940,14 @@ prove_correct spotControlInAtom by
   all_goals try decide
   all_goals
     try simp only [VirRules.natCast_int, Nat.cast_zero] at *
-    have hl : ("a\x01b" : String).length = 3 := by decide
+    have hl : ("a\x00b" : String).length = 3 := by decide
     have hs : a.kinds.size = 0 := by
       rcases Nat.eq_zero_or_pos a.kinds.size with h | h
       · exact h
       · exfalso
         obtain ⟨h0, hb, he⟩ := ensures_8 0 h
         obtain ⟨s, hs0, hsn⟩ := VirRules.token_start a 3 0 h0 hb he (by omega)
-        have hf := VirRules.token_first "a\x01b" a 0 s h hs0 hb ensures_24 ensures_25 ensures_26 ensures_27
+        have hf := VirRules.token_first "a\x00b" a 0 s h hs0 hb ensures_24 ensures_25 ensures_26 ensures_27
         have hbl := ensures_9 h
         rcases Nat.eq_zero_or_pos s with hz | hz
         · subst hz
@@ -956,6 +1060,8 @@ prove_correct spotUnclosedForm by
       · exact h
   · exact hp
   · have := (ensures_18 hp).1; omega
+  · exact ensures_29 (Or.inr hp)
+  · exact ensures_30 (by rw [hp]; decide) (by rw [hp]; decide)
 
 prove_correct spotTopAtom by
   velvet_vcgen [spotTopAtom]
@@ -1020,6 +1126,8 @@ prove_correct spotTopAtom by
   · exact hp
   · have := ensures_13 hp h0; rw [hsz] at this; simp at this; omega
   · exact hsz
+  · exact ensures_29 (Or.inl hp)
+  · exact ensures_30 (by rw [hp]; decide) (by rw [hp]; decide)
 
 prove_correct spotEscapedQuote by
   velvet_vcgen [spotEscapedQuote]
@@ -1028,9 +1136,9 @@ prove_correct spotEscapedQuote by
   · decide
   · decide
   all_goals
-    have hc : Pure.stringStop "\"a\\\"b\"" (0 + 1) false = 5 := by decide +kernel
+    have hc : Pure.stringStop "\"a \\\"b\"" (0 + 1) false = 6 := by decide +kernel
     rw [hc] at ensures_1
-    have h5 : a.close = 5 := by exact_mod_cast ensures_1
+    have h5 : a.close = 6 := by exact_mod_cast ensures_1
   · exact h5
   · exact ensures_2.mpr ⟨by rw [h5]; decide, by rw [h5]; decide⟩
 
@@ -1056,21 +1164,29 @@ prove_correct spotTypeName by
   · exact h2
   · exact h3
   · rw [h4]; decide
+  · simpa using ensures_14 (by rw [h1]; decide)
 
 prove_correct spotTypeMarkAlone by
   velvet_vcgen [spotTypeMarkAlone]
   all_goals expose_names
   all_goals try exact termination_semantics
-  have hm : Pure.markOf "t%" = "t%" := by decide +kernel
-  exact (ensures_8 hm).2 (by decide)
+  all_goals
+    have hm : Pure.markOf "t%" = "t%" := by decide +kernel
+    have hk : a.kind = "bad" := (ensures_8 hm).2 (by decide)
+    obtain ⟨h1, h2, h3⟩ := ensures_15 (by rw [hk]; decide)
+  · exact hk
+  · simpa using h1
+  · exact h2
+  · exact h3
+  · simpa using ensures_14 (by rw [hk]; decide)
 
 prove_correct spotDisambiguated by
   velvet_vcgen [spotDisambiguated]
   all_goals expose_names
   all_goals try exact termination_semantics
   all_goals
-    have hm : Pure.markOf "vdis%12%helper" = "vdis%" := by decide +kernel
-    have hd : Pure.digitRunEnd "vdis%12%helper" 5 = 7 := by decide +kernel
+    have hm : Pure.markOf "vdis%10%helper" = "vdis%" := by decide +kernel
+    have hd : Pure.digitRunEnd "vdis%10%helper" 5 = 7 := by decide +kernel
     have hk : a.kind = "name" := (ensures_9 (Or.inr hm)).1.mpr (by rw [hd]; decide)
     obtain ⟨h1, h2, h3⟩ := ensures_10 (Or.inr hm) hk
     rw [hm] at h1
@@ -1194,7 +1310,104 @@ prove_correct spotNoCrate by
   velvet_vcgen [spotNoCrate]
   all_goals expose_names
   all_goals try exact termination_semantics
-  have hi : JSString.indexOf "::a" "::" = 0 := by decide +kernel
-  cases h : a.crate
+  all_goals
+    have hi : JSString.indexOf "::a" "::" = 0 := by decide +kernel
+    have hc : a.crate = false := by
+      cases h : a.crate
+      · rfl
+      · have := ensures_1.mp h; rw [hi] at this; exact absurd this (by decide)
+  · exact hc
+  · exact (ensures_7 (by simp [hc])).1
+  · exact (ensures_7 (by simp [hc])).2
+
+prove_correct spotAtomEnd by
+  velvet_vcgen [spotAtomEnd]
+  all_goals expose_names
+  all_goals try exact termination_semantics
+  all_goals try decide
+  have hl : ("a b" : String).length = 3 := by decide
+  generalize a.at = x at ensures_1 ensures_2 ensures_3 ensures_4 ⊢
+  have : x ≤ 3 := by omega
+  interval_cases x
+  · rcases ensures_4 with h | h <;> exact absurd h (by decide)
   · rfl
-  · have := ensures_1.mp h; rw [hi] at this; exact absurd this (by decide)
+  · exact absurd (ensures_3 1 (by omega) (by omega)) (by decide)
+  · exact absurd (ensures_3 1 (by omega) (by omega)) (by decide)
+
+prove_correct spotBlankStep by
+  velvet_vcgen [spotBlankStep]
+  all_goals expose_names
+  all_goals try exact termination_semantics
+  all_goals try decide
+  all_goals
+    have hp : a.problem = "" := by
+      rcases ensures_1 with h | h | h | h | h
+      · exact h
+      · exact absurd (ensures_9 h).1 (by decide)
+      · exact absurd (ensures_10 h).1 (by decide)
+      · exact absurd (ensures_11 h).1 (by decide)
+      · exact absurd (ensures_12 h).2.2.1 (by decide)
+    have hk : a.kind = "blank" := by
+      rcases ensures_2 hp with h | h | h | h | h
+      · exact h
+      · exact absurd (ensures_5 hp h).1 (by decide)
+      · exact absurd (ensures_6 hp h).1 (by decide)
+      · have hb := ensures_4 hp (by rw [h]; decide)
+        exact absurd ((ensures_8 hp h).1 0 (by omega) hb.1).1 (by decide)
+      · exact absurd (ensures_7 hp h).1 (by decide)
+    obtain ⟨he, hd⟩ := ensures_13 hp hk
+  · exact hp
+  · exact hk
+  · exact he
+  · exact hd
+  · exact ensures_15 (by rw [hp]; decide) (by rw [hp]; decide)
+
+prove_correct spotStrayCloseStep by
+  velvet_vcgen [spotStrayCloseStep]
+  all_goals expose_names
+  all_goals try exact termination_semantics
+  all_goals try decide
+  all_goals
+    have hp : a.problem = "unbalanced" := by
+      rcases ensures_1 with h | h | h | h | h
+      · rcases ensures_2 h with hk | hk | hk | hk | hk
+        · exact absurd (ensures_3 h hk) (by decide)
+        · exact absurd (ensures_5 h hk).1 (by decide)
+        · exact absurd (ensures_6 h hk).2.2 (by omega)
+        · have hb := ensures_4 h (by rw [hk]; decide)
+          exact absurd ((ensures_8 h hk).1 1 (by omega) hb.1).1 (by decide)
+        · exact absurd (ensures_7 h hk).1 (by decide)
+      · exact h
+      · exact absurd (ensures_10 h).1 (by decide)
+      · exact absurd (ensures_11 h).1 (by decide)
+      · exact absurd (ensures_12 h).2.2.2.2.1 (by decide)
+    obtain ⟨hk, he, hd⟩ := ensures_14 (by rw [hp]; decide)
+  · exact hp
+  · exact hk
+  · exact he
+  · exact hd
+  · exact ensures_15 (by rw [hp]; decide) (by rw [hp]; decide)
+
+prove_correct spotEscapes by
+  velvet_vcgen [spotEscapes]
+  all_goals expose_names
+  all_goals try exact termination_semantics
+  all_goals rw [ensures_4]; decide +kernel
+
+prove_correct spotSurrogateEscape by
+  velvet_vcgen [spotSurrogateEscape]
+  all_goals expose_names
+  all_goals try exact termination_semantics
+  all_goals rw [ensures_4]; decide +kernel
+
+prove_correct spotClosure by
+  velvet_vcgen [spotClosure]
+  all_goals expose_names
+  all_goals try exact termination_semantics
+  all_goals
+    have hm : Pure.markOf "closure%2" = "closure%" := by decide +kernel
+    have hd : Pure.digitRunEnd "closure%2" 8 = 9 := by decide +kernel
+    have hk : a.kind = "unnamed" := (ensures_12 (by rw [hm]; decide)).1.mpr (by rw [hm, show ("closure%" : String).length = 8 by decide, hd]; decide)
+  · exact hk
+  · exact (ensures_5 hk).1
+  · have := (ensures_13 hk); rw [hm] at this; simpa using this
