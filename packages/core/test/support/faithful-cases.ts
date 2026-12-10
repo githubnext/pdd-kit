@@ -351,8 +351,30 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
         admits: [lines("export function f(xs: string[]): boolean {", "  return xs.some(x => x === \"a\");", "}")],
         refuses: [
             [lines("export function f(x: number): number {", "  let n = 1;", "  const g = (y: number): number => y + n;", "  n = 5;", "  return g(x);", "}"), "callback"],
-            [lines("export function f(xs: number[]): number[] {", "  return xs.map(x => x + 1);", "}"), "property"],
+            [lines("export function f(xs: number[]): number {", "  return xs.findIndex(x => x > 1);", "}"), "property"],
         ],
+    },
+    "filter-map": {
+        admits: [
+            lines("function rooted(s: string): boolean {", "  return s.slice(0, 1) === \"/\";", "}", "export function f(xs: string[]): string[] {", "  return xs.filter(rooted);", "}"),
+            lines("export function f(xs: string[]): string {", "  return xs.map(x => (x.indexOf(\";\") >= 0 ? \"\\\"\" + x + \"\\\"\" : x)).join(\";\");", "}"),
+            lines("export function f(xs: number[]): number {", "  return xs.filter(x => x > 0).length;", "}"),
+        ],
+        refuses: [
+            [lines("export function f(xs: number[]): number[] {", "  return xs.map((x, i) => x + i);", "}"), "filter-map"],
+            [lines("export function f(xs: number[]): number[] {", "  return xs.filter(x => {", "    return x > 0;", "  });", "}"), "filter-map"],
+            [lines("function pair(x: number, i: number): number {", "  return x + i;", "}", "export function f(xs: number[]): number[] {", "  return xs.map(pair);", "}"), "filter-map"],
+            [lines("function big(x: number) {", "  return x > 1;", "}", "export function f(xs: number[]): number[] {", "  return xs.filter(big);", "}"), "filter-map"],
+            [lines("export function f(xs: number[], keep: (x: number) => boolean): number[] {", "  return xs.filter(keep);", "}"), "filter-map"],
+        ],
+    },
+    "math-trunc": {
+        admits: [
+            lines("export function f(x: number): number {", "  return Math.trunc(x) + 1;", "}"),
+            lines("export function f(xs: number[], k: number): number {", "  //@ requires 0 <= k && k < xs.length", "  return Math.trunc(xs[k]!);", "}"),
+        ],
+        // A trunc of a division isn't one: the subset has no `/`, and lsc's Lean divides integers rounding otherwise than JavaScript.
+        refuses: [[lines("export function f(x: number): number {", "  return Math.trunc(x / 2);", "}"), "BinaryExpression"]],
     },
 };
 
@@ -721,6 +743,33 @@ export const families: Record<string, Family> = {
             ["popEmpty", []], ["lastAfter", [xs.map((_, k) => k * 3 - i), i]], ["lastAfter", [xs.map((_, k) => k - 2), 0]], ["lastAfter", [xs.map((_, k) => k + i), xs.length + 1]], ["seesaw", [i * 2]],
         ] as Call[]),
     },
+    "maps": {
+        source: lines(
+            "function rooted(s: string): boolean {", "  return s.slice(0, 1) === \"/\";", "}",
+            "export function keepRooted(xs: string[]): string[] {", "  return xs.filter(rooted);", "}",
+            "export function keepShort(xs: string[]): string[] {", "  return xs.filter(x => x.length < 3);", "}",
+            "export function quoted(xs: string[]): string {", "  return xs.map(x => (x.indexOf(\";\") >= 0 ? \"\\\"\" + x + \"\\\"\" : x)).join(\";\");", "}",
+            "export function shifted(xs: number[], d: number): number[] {", "  return xs.map(x => x * 2 - d);", "}",
+            "export function positives(xs: number[]): number {", "  return xs.filter(x => x > 0).length;", "}",
+            "export interface Found { verbatim: boolean; raw: string }",
+            "export function shown(found: Found[]): string[] {", "  return found.map(f => (f.verbatim ? \"@\" : \"\") + f.raw);", "}",
+        ),
+        calls: [[], ["/a"], ["a", "/b", ""], ["abc", "é", "x;y", "/"], ["--", "..", "a;b", "/c;d", "hello world", "a\"b"]].flatMap((xs, i) => [
+            ["keepRooted", [xs]], ["keepShort", [xs]], ["quoted", [xs]], ["shifted", [xs.map(x => x.length - i), i]],
+            ["positives", [xs.map((_, k) => k - i)]], ["shown", [xs.map((x, k) => ({ verbatim: k % 2 === 0, raw: x }))]],
+        ] as Call[]),
+    },
+    "trunc": {
+        source: lines(
+            "export function truncated(x: number): number {", "  return Math.trunc(x) + 1;", "}",
+            "export function difference(x: number, y: number): number {", "  return Math.trunc(x - y) * 2;", "}",
+            "export function sumAt(xs: number[], keys: number[]): number {", "  //@ type k nat", "  let s = 0;", "  let k = 0;", "  while (k < keys.length) {", "    //@ invariant k <= keys.length", "    //@ decreases keys.length - k", "    const at = Math.trunc(keys[k]!);", "    if (at >= 0 && at < xs.length) s = s + xs[at]!;", "    k = k + 1;", "  }", "  return s;", "}",
+        ),
+        // Every result stays within ±(2^53 - 1), and none is -0, which the subset's domain leaves out.
+        calls: [[-7, 3], [0, 0], [12, -40], [4503599627370000, 495], [-4503599627370000, -495], [5, 5], [1, -1]].flatMap(([x, y], i) => [
+            ["truncated", [x!]], ["difference", [x!, y!]], ["sumAt", [[3, -4, 10, 2], [i - 2, 0, 3, i, 7]]],
+        ] as Call[]),
+    },
     "elements": {
         source: lines(
             "export function elementAt(xs: number[], i: number): number {", "  //@ requires 0 <= i && i < xs.length", "  return xs[i]!;", "}",
@@ -782,7 +831,7 @@ export const families: Record<string, Family> = {
 };
 
 /** The families whose programs aren't generated: each source must also carry 20 calls. */
-export const handWritten = ["statements", "loops", "breaks", "functions", "constants", "literal-spellings", "records", "arrays", "elements", "optionals", "collections", "imports", "spots"];
+export const handWritten = ["statements", "loops", "breaks", "functions", "constants", "literal-spellings", "records", "arrays", "maps", "trunc", "elements", "optionals", "collections", "imports", "spots"];
 
 // ── Clauses ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 

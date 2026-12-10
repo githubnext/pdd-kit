@@ -916,7 +916,7 @@ const rules = {
     if (node.questionDotToken) return "reads with `?.`";
     const name = node.name.text;
     const receiver = node.expression;
-    if (ts.isCallExpression(node.parent) && node.parent.expression === node) return methodCall(context, node.parent);
+    if (ts.isCallExpression(node.parent) && node.parent.expression === node) return filterOrMap(context, node.parent) === undefined ? methodCall(context, node.parent) : false;
     if (name === "length") return is.string(receiver) || is.array(receiver) ? { walk: [receiver] } : "reads length of something that isn't a string or an array";
     if (is.string(receiver) || is.array(receiver) || is.number(receiver) || is.boolean(receiver)) return `reads \`${name}\` of a string, array, number or boolean`;
     const symbol = context.checker.getSymbolAtLocation(node.name);
@@ -949,6 +949,8 @@ const rules = {
     if (node.questionDotToken || node.typeArguments) return "calls with `?.` or type arguments";
     if (node.arguments.some(ts.isSpreadElement)) return "spreads arguments";
     const callee = node.expression;
+    // Math.trunc is the math-trunc entry's to admit or refuse.
+    if (mathCall(context, node) === "trunc") return false;
     if (ts.isPropertyAccessExpression(callee)) return { walk: [callee] };
     if (!ts.isIdentifier(callee)) return "calls something other than a named function";
     const declaration = context.declarationOf(callee);
@@ -979,13 +981,65 @@ const rules = {
   "callback": (node, context) => {
     const { ts } = context;
     const call = node.parent;
+    if (ts.isCallExpression(call) && call.arguments[0] === node && filterOrMap(context, call) !== undefined) return false;
     if (!ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression) || !["some", "every"].includes(call.expression.name.text) || !context.is.array(call.expression.expression)) return "is an arrow function other than a callback of an array's some or every";
     if (node.parameters.length !== 1 || !ts.isIdentifier(node.parameters[0].name) || node.parameters[0].initializer || node.parameters[0].dotDotDotToken) return "takes other than one plain parameter";
     if (ts.isBlock(node.body)) return "has a block body";
     if (!context.is.boolean(node.body)) return "doesn't give a boolean";
     return { walk: [node.body] };
   },
+  "filter-map": (node, context) => {
+    const { ts, is } = context;
+    if (ts.isArrowFunction(node)) {
+      const call = node.parent;
+      const method = ts.isCallExpression(call) && call.arguments[0] === node ? filterOrMap(context, call) : undefined;
+      if (method === undefined) return false;
+      if (!onePlainParameter(ts, node)) return "takes other than one plain parameter: JavaScript hands a callback the element, its index and the array, and lsc's Lean the element alone";
+      if (ts.isBlock(node.body)) return "has a block body";
+      if (method === "filter" && !is.boolean(node.body)) return "doesn't give a boolean";
+      return { walk: [node.body] };
+    }
+    const call = node.parent;
+    const method = ts.isCallExpression(call) && call.expression === node ? filterOrMap(context, call) : undefined;
+    if (method === undefined) return false;
+    if (node.questionDotToken || call.arguments.length !== 1) return `calls \`${method}\` other than with one callback`;
+    const callback = unwrap(ts, call.arguments[0]);
+    if (ts.isArrowFunction(callback)) return { walk: [node.expression, callback] };
+    const declaration = ts.isIdentifier(callback) ? context.declarationOf(callback) : undefined;
+    if (!declaration || !ts.isFunctionDeclaration(declaration) || declaration.getSourceFile() !== context.source || !declaration.body) return `passes \`${method}\` something other than an arrow or a function the file declares`;
+    if (!onePlainParameter(ts, declaration)) return `passes \`${method}\` a function that takes other than one plain parameter: JavaScript hands it the element, its index and the array, and lsc's Lean the element alone`;
+    if (method === "filter" && declaration.type?.kind !== ts.SyntaxKind.BooleanKeyword) return "passes `filter` a function that isn't declared to give a boolean";
+    return { walk: [node.expression] };
+  },
+  "math-trunc": (node, context) => {
+    if (mathCall(context, node) !== "trunc") return false;
+    if (node.arguments.length !== 1 || !context.is.number(node.arguments[0])) return "calls `Math.trunc` other than on one number";
+    // The subset's numbers are safe integers and it has no `/`, so the argument is whole, and lsc's Lean writes the call as the argument itself.
+    return { walk: [node.arguments[0]] };
+  },
 };
+
+/** The method, `filter` or `map`, that `call` calls on an array; undefined for any other call. */
+function filterOrMap(context, call) {
+  const { ts, is } = context;
+  const callee = call.expression;
+  if (!ts.isPropertyAccessExpression(callee) || !["filter", "map"].includes(callee.name.text) || !is.array(callee.expression)) return undefined;
+  return callee.name.text;
+}
+
+/** Whether the function `node` takes exactly one parameter, a plain name with no default or rest. */
+const onePlainParameter = (ts, node) => node.parameters.length === 1 && ts.isIdentifier(node.parameters[0].name) && !node.parameters[0].initializer && !node.parameters[0].dotDotDotToken && !node.parameters[0].questionToken;
+
+/** The member of the global Math that the call `node` calls, as `Math.<name>(…)`; undefined for any other call. */
+function mathCall(context, node) {
+  const { ts } = context;
+  if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return undefined;
+  const owner = node.expression.expression;
+  if (!ts.isIdentifier(owner) || owner.text !== "Math") return undefined;
+  const declaration = context.declarationOf(owner);
+  if (declaration !== undefined && declaration.getSourceFile() === context.source) return undefined;
+  return node.expression.name.text;
+}
 
 /** The other operand of the binary expression `node` is in. */
 const otherSide = (ts, node) => {
