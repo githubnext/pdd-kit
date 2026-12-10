@@ -1,21 +1,26 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { dirname, relative, resolve } from "node:path";
+import { isBuiltin } from "node:module";
+import { dirname, join, relative, resolve } from "node:path";
 
 import { lscTypeScript, moduleSpecifiers } from "../../packages/core/src/backends/lemmascript/trust.ts";
 
 /** The repository as the shards read it: its tracked files, by their paths from its top, and each one's text. */
 export type Repository = { files: readonly string[]; read(path: string): string };
 
-/** The tracked files a tracked file's imports, re-exports and loads lead to. */
-export type Targets = (file: string) => string[];
+/**
+ * The tracked files a tracked file's imports, re-exports and loads lead to; with `unresolved`, the modules it names
+ * that lead to no tracked file.
+ */
+export type Targets = ((file: string) => string[]) & { unresolved?: (file: string) => string[] };
 
 type Ts = NonNullable<ReturnType<typeof lscTypeScript>>;
 
 /**
  * Where each tracked file's imports lead, as the trust gate finds them: the pinned lsc's own TypeScript compiler parses
  * every module the file names and resolves it with the nearest tsconfig.json's options and JavaScript allowed, so a
- * `./unit.js` that names `unit.ts` leads there. Only tracked files count, by their paths from the repository's top.
+ * `./unit.js` that names `unit.ts` leads there. A workspace package's name leads to the file its package.json exports
+ * under that subpath, as npm links it. Only tracked files count, by their paths from the repository's top.
  */
 export function gateTargets(ts: Ts, repository: Repository, top: string = process.cwd()): Targets {
   const tracked = new Set(repository.files);
@@ -24,8 +29,21 @@ export function gateTargets(ts: Ts, repository: Repository, top: string = proces
     fileExists: (path: string) => tracked.has(inRepository(path)),
     readFile: (path: string) => (tracked.has(inRepository(path)) ? repository.read(inRepository(path)) : undefined),
   };
+  const packages = repository.files.filter(path => /^(?:packages|apps)\/[^/]+\/package\.json$/.test(path)).flatMap(path => {
+    const manifest = JSON.parse(repository.read(path)) as { name?: string; exports?: unknown; main?: string };
+    return manifest.name ? [{ name: manifest.name, dir: dirname(path), exports: manifest.exports ?? manifest.main ?? "./index.js" }] : [];
+  });
+  const workspaceFile = (specifier: string): string | undefined => {
+    const workspace = packages.find(entry => specifier === entry.name || specifier.startsWith(`${entry.name}/`));
+    if (workspace === undefined) return undefined;
+    const subpath = specifier === workspace.name ? "." : `.${specifier.slice(workspace.name.length)}`;
+    let target: unknown = typeof workspace.exports === "string" ? (subpath === "." ? workspace.exports : undefined) : (workspace.exports as Record<string, unknown> | null)?.[subpath];
+    if (target !== null && typeof target === "object") target = ["node", "import", "default", "types"].map(condition => (target as Record<string, unknown>)[condition]).find(value => typeof value === "string");
+    return typeof target === "string" ? inRepository(join(workspace.dir, target)) : undefined;
+  };
   const options = new Map<string, object>();
-  return file => {
+  const unresolved = new Map<string, string[]>();
+  const targets = (file: string) => {
     const at = resolve(top, file);
     const config = ts.findConfigFile(dirname(at), host.fileExists) ?? "";
     let chosen = options.get(config);
@@ -34,12 +52,18 @@ export function gateTargets(ts: Ts, repository: Repository, top: string = proces
       chosen = { ...read === undefined ? {} : ts.parseJsonConfigFileContent(read, ts.sys, dirname(config)).options, allowJs: true };
       options.set(config, chosen);
     }
-    return moduleSpecifiers(ts, at, repository.read(file))
-      .map(specifier => ts.resolveModuleName(specifier, at, chosen, host).resolvedModule?.resolvedFileName)
-      .filter((found): found is string => found !== undefined)
-      .map(inRepository)
-      .filter(found => tracked.has(found));
+    const found: string[] = [];
+    const missed: string[] = [];
+    for (const specifier of moduleSpecifiers(ts, at, repository.read(file))) {
+      const resolved = ts.resolveModuleName(specifier, at, chosen, host).resolvedModule?.resolvedFileName;
+      const path = resolved === undefined ? workspaceFile(specifier) : inRepository(resolved);
+      if (path !== undefined && tracked.has(path)) found.push(path);
+      else missed.push(specifier);
+    }
+    unresolved.set(file, missed);
+    return found;
   };
+  return Object.assign(targets, { unresolved: (file: string) => { if (!unresolved.has(file)) targets(file); return unresolved.get(file)!; } });
 }
 
 /** Each tracked TypeScript or JavaScript file's import targets. */
@@ -83,9 +107,20 @@ export function runnerParts(groups: readonly (readonly string[])[], total: numbe
 }
 
 /** Each tracked `.def.lean`'s unit: the TypeScript file beside it, or with none, the `.def.lean` itself. */
-function unitOf(tracked: ReadonlySet<string>, file: string): string {
-  const source = `${file.slice(0, -".def.lean".length)}.ts`;
-  return tracked.has(source) ? source : file;
+function unitOf(tracked: ReadonlySet<string>, file: string, modules: ReadonlyMap<string, string> = new Map()): string {
+  const stem = file.slice(0, -".def.lean".length);
+  return tracked.has(`${stem}.ts`) ? `${stem}.ts` : modules.get(stem) ?? file;
+}
+
+/** The TypeScript file that names each generated stem with its `//@ lean-module`, as lsc names the files it writes. */
+function leanModules(repository: Repository): Map<string, string> {
+  const modules = new Map<string, string>();
+  for (const file of repository.files) {
+    if (!/\.[cm]?ts$/.test(file)) continue;
+    const module = /^\s*\/\/@ lean-module ([A-Za-z0-9_.-]+)/m.exec(repository.read(file))?.[1];
+    if (module !== undefined) modules.set(`${file.slice(0, file.lastIndexOf("/") + 1)}${module}`, file);
+  }
+  return modules;
 }
 
 /**
@@ -99,11 +134,13 @@ function unitOf(tracked: ReadonlySet<string>, file: string): string {
 export function runnerUnits(repository: Repository, shard: number, total: number, targets: Targets, changed?: readonly Change[], checkers: readonly string[] = []): { generated: string[]; mine: Set<string>; why: string } {
   const tracked = new Set(repository.files);
   const generated = repository.files.filter(file => file.endsWith(".def.lean"));
-  const units = generated.map(file => unitOf(tracked, file));
+  const modules = leanModules(repository);
+  const units = generated.map(file => unitOf(tracked, file, modules));
   let groups = unitGroups(repository, units, targets);
   let why = "every unit";
   if (changed !== undefined) {
-    const everything = provesEverything(changed) ?? checkerChange(repository, targets, changed, checkers);
+    const orphan = units.find(unit => unit.endsWith(".def.lean"));
+    const everything = provesEverything(changed) ?? checkerChange(repository, targets, changed, checkers) ?? (orphan === undefined ? undefined : `${orphan} names no TypeScript file the change could be read against`);
     if (everything !== undefined) why = `every unit: ${everything}`;
     else {
       const touched = touchedUnits(repository, units, changed.map(change => change.path), targets);
@@ -115,7 +152,7 @@ export function runnerUnits(repository: Repository, shard: number, total: number
     }
   }
   const part = new Set(runnerParts(groups, total)[shard - 1]);
-  return { generated, mine: new Set(generated.filter(file => part.has(unitOf(tracked, file)))), why };
+  return { generated, mine: new Set(generated.filter(file => part.has(unitOf(tracked, file, modules)))), why };
 }
 
 /**
@@ -131,6 +168,17 @@ export function checkerChange(repository: Repository, targets: Targets, changed:
   const read = new Set(checkers);
   const next = [...checkers];
   while (next.length > 0) for (const target of edges.get(next.pop()!) ?? []) if (!read.has(target)) { read.add(target); next.push(target); }
+  // A module a checker's files name that leads to no tracked file is Node's own or a dependency package.json declares,
+  // whose change proves every unit already; anything else, such as a computed path, means what they read can't be told.
+  const declared = new Set(repository.files.filter(path => path.endsWith("package.json")).flatMap(path => {
+    const manifest = JSON.parse(repository.read(path)) as Record<string, Record<string, string> | undefined>;
+    return ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"].flatMap(field => Object.keys(manifest[field] ?? {}));
+  }));
+  const packageOf = (specifier: string) => specifier.split("/").slice(0, specifier.startsWith("@") ? 2 : 1).join("/");
+  for (const file of read) {
+    const unknown = (targets.unresolved?.(file) ?? []).find(specifier => !isBuiltin(specifier) && !declared.has(packageOf(specifier)));
+    if (unknown !== undefined) return `${file}, which ${checkers.join(" and ")} read, names ${unknown}, and where it leads can't be told`;
+  }
   const hit = changed.find(change => read.has(change.path));
   return hit === undefined ? undefined : `${hit.path} is read by ${checkers.join(" and ")}, which the runners run on each unit`;
 }

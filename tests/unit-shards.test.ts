@@ -87,9 +87,16 @@ test("units group by their imports as the trust gate resolves them, with the pin
     "packages/core/src/slug-rules.ts": `export const slug = 1;\n`,
     "packages/core/src/slug-rules.test.ts": `import { slug } from "./slug-rules.ts";\n`,
     "packages/core/src/loose.ts": `import { inside } from "../elsewhere/folder-rules.js";\nexport const loose = inside;\n`,
+    "packages/lib/package.json": JSON.stringify({ name: "@example/lib", exports: { "./shared.ts": "./src/shared.ts" } }),
+    "packages/lib/src/shared.ts": `export const shared = 1;\n`,
+    "packages/core/src/uses-lib.ts": `import { shared } from "@example/lib/shared.ts";\nimport { readFileSync } from "node:fs";\nimport { gone } from "./computed-elsewhere.ts";\nexport const both = [shared, readFileSync, gone];\n`,
   };
   const repository = { files: Object.keys(tree), read: (path: string) => tree[path] ?? "" };
   const units = ["packages/core/src/folder-rules.ts", "packages/core/src/path-rules.ts", "packages/core/src/slug-rules.ts", "packages/core/src/slug-rules.test.ts", "packages/core/src/loose.ts"];
+  const targets = gateTargets(ts!, repository, "/repository");
+  assert.deepEqual(targets("packages/core/src/uses-lib.ts"), ["packages/lib/src/shared.ts"], "a workspace package's name leads to the file its package.json exports");
+  assert.deepEqual(targets.unresolved!("packages/core/src/uses-lib.ts"), ["node:fs", "./computed-elsewhere.ts"], "a module that leads to no tracked file is named");
+
   const groups = unitGroups(repository, units, gateTargets(ts!, repository, "/repository")).map(group => [...group].sort()).sort((left, right) => left[0]!.localeCompare(right[0]!));
   assert.deepEqual(groups, [
     ["packages/core/src/folder-rules.ts", "packages/core/src/path-rules.ts"],
@@ -169,4 +176,34 @@ test("a change to a file a check the runners make of each unit reads, however de
   const proved = (path: string) => Array.from({ length: 5 }, (_, index) => [...runnerUnits(repository, index + 1, 5, relativeTargets(repository), change(path), ["bin/check.mjs"]).mine]).flat().sort();
   assert.deepEqual(proved("packages/core/src/helper.ts"), ["packages/core/src/folder-rules.def.lean", "packages/core/src/name-rules.def.lean"], "every unit");
   assert.deepEqual(proved("README.md"), []);
+});
+
+test("a check whose files name a module that leads to no tracked file, Node's own or a declared dependency aside, proves every unit", () => {
+  const tree: Record<string, string> = {
+    "package.json": JSON.stringify({ dependencies: { "js-yaml": "1.0.0" } }),
+    "bin/check.mjs": "",
+    "packages/core/src/name-rules.ts": "", "packages/core/src/name-rules.def.lean": "",
+  };
+  const repository = { files: Object.keys(tree), read: (path: string) => tree[path] ?? "" };
+  const names = (unresolved: string[]): Targets => Object.assign((_file: string) => [], { unresolved: () => unresolved });
+  const change = [{ path: "README.md", deleted: false }];
+  assert.equal(checkerChange(repository, names(["node:fs", "fs", "js-yaml", "js-yaml/dist/js-yaml.mjs"]), change, ["bin/check.mjs"]), undefined);
+  assert.match(checkerChange(repository, names(["./made-at-run-time.ts"]), change, ["bin/check.mjs"])!, /bin\/check\.mjs, which bin\/check\.mjs read, names \.\/made-at-run-time\.ts, and where it leads can't be told/);
+  assert.match(checkerChange(repository, names(["left-pad"]), change, ["bin/check.mjs"])!, /names left-pad/);
+});
+
+test("a generated file named by a //@ lean-module is its TypeScript file's unit, and one that names no TypeScript file proves every unit on a pull request", () => {
+  const tree: Record<string, string> = {
+    "packages/core/src/clamp.ts": `export const clamp = 1;\n`, "packages/core/src/clamp.def.lean": "",
+    "packages/core/src/clamp.test.ts": `//@ lean-module clampspots\nimport { clamp } from "./clamp.ts";\n`, "packages/core/src/clampspots.def.lean": "",
+    "packages/core/src/name-rules.ts": `export const named = 1;\n`, "packages/core/src/name-rules.def.lean": "",
+  };
+  const repository = { files: Object.keys(tree), read: (path: string) => tree[path] ?? "" };
+  const proved = (files: Record<string, string>, path: string) => {
+    const repository = { files: Object.keys(files), read: (file: string) => files[file] ?? "" };
+    return Array.from({ length: 2 }, (_, index) => [...runnerUnits(repository, index + 1, 2, relativeTargets(repository), [{ path, deleted: false }]).mine]).flat().sort();
+  };
+  assert.deepEqual(proved(tree, "packages/core/src/clamp.test.ts"), ["packages/core/src/clamp.def.lean", "packages/core/src/clampspots.def.lean"], "the test's generated file goes with its source, in clamp's group");
+  assert.deepEqual(proved({ ...tree, "packages/core/src/stray.def.lean": "" }, "packages/core/src/name-rules.ts"), ["packages/core/src/clamp.def.lean", "packages/core/src/clampspots.def.lean", "packages/core/src/name-rules.def.lean", "packages/core/src/stray.def.lean"], "a generated file with no TypeScript file: every unit");
+  assert.deepEqual(Array.from({ length: 2 }, (_, index) => [...runnerUnits(repository, index + 1, 2, relativeTargets(repository)).mine]).flat().sort(), ["packages/core/src/clamp.def.lean", "packages/core/src/clampspots.def.lean", "packages/core/src/name-rules.def.lean"]);
 });
