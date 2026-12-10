@@ -743,7 +743,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             const stop = limit === undefined ? options.signal : options.signal === undefined ? limit : AbortSignal.any([options.signal, limit]);
             let stepped;
             try {
-                stepped = await command.step.run(tree, Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined)), stop ?? new AbortController().signal);
+                stepped = await command.step.run(tree, Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined)), stop ?? new AbortController().signal, options.onLeftRunning);
             } catch (error) {
                 // A caller's abort, whenever it came, cancels the run, as runMutant handles a rejection. A step whose time ran
                 // out rejects with the timeout's own reason, as runProcess rejects with its signal's: the mutant timed out,
@@ -806,8 +806,8 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         if (bin !== undefined) await ownPddKit(bin);
         const within = optionValue(args, "--cwd") ?? ".";
         const started = new Date().toISOString();
-        // A worker whose check left processes running, which may still hold its tree, temporary folder and git folder, goes
-        // on in new ones, never in what they hold.
+        // A worker whose check left processes running, which may still hold or write its tree, temporary folder, git folder
+        // and Cargo build folder, goes on in new ones, never in what they hold.
         const retired = new Map<number, number>();
         const folderOf = (kind: string, worker: number) => join(scratch, `${kind}-${worker}${retired.has(worker) ? `-${retired.get(worker)}` : ""}`);
         const retire = (worker: number) => { retired.set(worker, (retired.get(worker) ?? 0) + 1); };
@@ -821,7 +821,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             const temporary = folderOf("tmp", worker);
             await rm(temporary, { recursive: true, force: true });
             await mkdir(temporary, { recursive: true });
-            const builds = `cargo-${worker}-${sha256(JSON.stringify(command === undefined ? ["given", within, given] : ["own", command.line])).slice(0, 12)}`;
+            const builds = `cargo-${worker}${retired.has(worker) ? `-${retired.get(worker)}` : ""}-${sha256(JSON.stringify(command === undefined ? ["given", within, given] : ["own", command.line])).slice(0, 12)}`;
             return { ...process.env, TMPDIR: temporary, TEMP: temporary, TMP: temporary, CARGO_TARGET_DIR: await keptFolder(join(scratch, builds)), PDD_KIT_MUTANT: mutant };
         };
         // Each distinct check once on the unmutated files, each in a fresh tree as a mutant's is, so none reads what another
@@ -896,8 +896,11 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
                 await mutated.close();
             }
             try {
-                const result = await runCheck(worker, own.get(mutant.file), { timeoutMs: perMutant, signal: AbortSignal.any([signal, stop]), env: await workerEnv(worker, mutant.id, own.get(mutant.file)), onLeftRunning: () => retire(worker) });
-                return { outcome: outcomeOf(result), cached: false };
+                // A check, or its backend's step, that left processes running says nothing of the mutant, as outcomeOf's
+                // left_running does, whatever else it says.
+                let leftRunning = false;
+                const result = await runCheck(worker, own.get(mutant.file), { timeoutMs: perMutant, signal: AbortSignal.any([signal, stop]), env: await workerEnv(worker, mutant.id, own.get(mutant.file)), onLeftRunning: () => { leftRunning = true; retire(worker); } });
+                return { outcome: leftRunning ? "error" : outcomeOf(result), cached: false };
             } catch (error) {
                 if (signal.aborted || !stop.aborted) throw error;
                 return undefined;

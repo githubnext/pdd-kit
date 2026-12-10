@@ -103,7 +103,8 @@ export interface BackendCommands {
  */
 export interface CheckStep {
   describe: string;
-  run(root: string, env: Readonly<Record<string, string>>, signal: AbortSignal): Promise<{ exitCode: number | null; output: string }>;
+  /** `onLeftRunning` is told when an abort couldn't be seen to end what a program the step started started in turn. */
+  run(root: string, env: Readonly<Record<string, string>>, signal: AbortSignal, onLeftRunning?: (why: string) => void): Promise<{ exitCode: number | null; output: string }>;
 }
 
 export interface CiStep { name: string; run: Command; cacheKey?: readonly string[] }
