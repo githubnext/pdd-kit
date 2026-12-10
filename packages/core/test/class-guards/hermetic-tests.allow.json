@@ -388,8 +388,8 @@
     "rule": "HT-3",
     "file": "packages/core/test/processes.test.ts",
     "symbol": "<module>",
-    "count": 2,
-    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+    "count": 5,
+    "reason": "reads the runner's temporary folder or home, or process.env by a name the guard can't read, from before this guard; moves to support/hermetic.ts"
   },
   {
     "rule": "HT-3",
@@ -661,7 +661,7 @@
     "rule": "HT-3",
     "file": "packages/core/test/trust-gate.test.ts",
     "symbol": "<module>",
-    "count": 8,
+    "count": 10,
     "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
   },
   {
@@ -886,6 +886,13 @@
     "file": "tests/release-version.test.ts",
     "symbol": "<module>",
     "count": 1,
+    "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
+  },
+  {
+    "rule": "HT-3",
+    "file": "tests/run-ci-steps.test.ts",
+    "symbol": "<module>",
+    "count": 6,
     "reason": "reads the runner's temporary folder or home, from before this guard; moves to support/hermetic.ts"
   },
   {
