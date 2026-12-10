@@ -77,6 +77,11 @@ lean_lib DriftRules where
   srcDir := "src/backends/lemmascript"
   roots := #[`«drift-rules.types», `«drift-rules.def», `«drift-rules.proof», `«drift-rules.test.def»]
 
+-- src/backends/verus/expand-rules.ts and its tests
+lean_lib ExpandRules where
+  srcDir := "src/backends/verus"
+  roots := #[`«expand-rules.types», `«expand-rules.def», `«expand-rules.spec», `«expand-rules.proof», `«expand-rules.test.types», `«expand-rules.test.def»]
+
 -- src/backends/trust-kit/gate-file-rules.ts and its tests
 lean_lib GateFileRules where
   srcDir := "src/backends/trust-kit"
@@ -121,6 +126,11 @@ lean_lib McpProtocolRules where
 lean_lib MutantRules where
   srcDir := "src/workflows/lib"
   roots := #[`«mutant-rules.types», `«mutant-rules.def», `«mutant-rules.proof», `«mutant-rules.test.types», `«mutant-rules.test.def», `«mutant-rules.test.proof»]
+
+-- src/backends/mutate-job-rules.ts and its tests
+lean_lib MutateJobRules where
+  srcDir := "src/backends"
+  roots := #[`«mutate-job-rules.types», `«mutate-job-rules.def», `«mutate-job-rules.proof», `«mutate-job-rules.test.types», `«mutate-job-rules.test.def», `«mutate-job-rules.test.proof»]
 
 -- src/readers/nm-line.ts and its tests
 lean_lib NmLine where
@@ -261,6 +271,11 @@ lean_lib TlcConfigRules where
 lean_lib ToolMark where
   srcDir := "src/backends"
   roots := #[`«tool-mark.types», `«tool-mark.def», `«tool-mark.spec», `«tool-mark.proof», `«tool-mark.test.types», `«tool-mark.test.def», `«tool-mark.test.proof»]
+
+-- src/backends/lean-kit/toolchain-rules.ts and its tests
+lean_lib ToolchainRules where
+  srcDir := "src/backends/lean-kit"
+  roots := #[`«toolchain-rules.types», `«toolchain-rules.def», `«toolchain-rules.spec», `«toolchain-rules.proof», `«toolchain-rules.test.types», `«toolchain-rules.test.spec», `«toolchain-rules.test.def», `«toolchain-rules.test.proof»]
 
 -- src/tree-digest-rules.ts and its tests
 lean_lib TreeDigestRules where

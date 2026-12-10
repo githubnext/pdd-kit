@@ -219,7 +219,7 @@ function tripleEnd(units: string[], at: Offset): Offset {
   let scan: Offset = at + 3;
   while (scan + 2 < units.length && !(units[scan] === units[at] && units[scan + 1] === units[at] && units[scan + 2] === units[at])) {
     //@ invariant at + 3 <= scan && scan <= units.length
-    //@ invariant forall(p: nat, at + 3 <= p && p < scan ==> !(units[p] === units[at] && units[p + 1] === units[at] && units[p + 2] === units[at]))
+    //@ invariant forall(p: nat, at + 3 <= p && p < scan && p + 2 < units.length ==> !(units[p] === units[at] && units[p + 1] === units[at] && units[p + 2] === units[at]))
     //@ decreases units.length - scan
     scan = scan + 1;
   }
@@ -394,6 +394,7 @@ export function maskSpans(units: string[], language: string): MaskSpans {
     //@ invariant 0 <= specStringEnd && specStringEnd < units.length ==> exists(j: nat, j < specStarts.length && specEnds[j] === specStringEnd + 1)
     //@ invariant forall(k: nat, forall(s: nat, forall(e: nat, k < specStarts.length && s === specStarts[k] && e === specEnds[k] && !specLineAt(units, s, language) && at < e && e < units.length ==> specStringEnd === e - 1)))
     //@ invariant forall(k: nat, forall(s: nat, forall(e: nat, k < specStarts.length && s === specStarts[k] && e === specEnds[k] && !specLineAt(units, s, language) && e < units.length && e <= at ==> exists(j: nat, j < hiddenStarts.length && hiddenStarts[j] <= e - 1 && e - 1 < hiddenEnds[j]))))
+    //@ invariant forall(k: nat, k < hiddenStarts.length ==> hiddenEnds[k] <= at)
     //@ decreases units.length - at
     if (at === specStringEnd) {
       hiddenStarts.push(at);
@@ -406,20 +407,20 @@ export function maskSpans(units: string[], language: string): MaskSpans {
       hiddenEnds.push(at + 3);
       at = at + 3;
     } else if (lineCommentAt(units, at, language)) {
-      const stop = Math.trunc(lineEnd(units, at));
+      const lineStop = Math.trunc(lineEnd(units, at));
       hiddenStarts.push(at);
-      hiddenEnds.push(stop);
-      at = stop;
+      hiddenEnds.push(lineStop);
+      at = lineStop;
     } else if (blockOpenAt(units, at, language)) {
-      const stop = Math.trunc(blockEnd(units, at, language));
+      const blockStop = Math.trunc(blockEnd(units, at, language));
       hiddenStarts.push(at);
-      hiddenEnds.push(stop);
-      at = stop;
+      hiddenEnds.push(blockStop);
+      at = blockStop;
     } else if (tripleAt(units, at, language)) {
-      const stop = Math.trunc(tripleEnd(units, at));
+      const tripleStop = Math.trunc(tripleEnd(units, at));
       hiddenStarts.push(at);
-      hiddenEnds.push(stop);
-      at = stop;
+      hiddenEnds.push(tripleStop);
+      at = tripleStop;
     } else if (quoteAt(units, at, language)) {
       const scan = Math.trunc(quoteEnd(units, at));
       const stop = Math.trunc(scan < units.length ? scan + 1 : units.length);
