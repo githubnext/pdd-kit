@@ -58,6 +58,8 @@ Replace `NAME` with part of a test's name.
 
 The tests use a temporary home folder and temporary agent configuration. They never install into your agents.
 
+`npm test` gives each test file's process a temporary folder of its own, through `packages/core/test/support/hermetic.ts`. `TMPDIR` points to a link to that folder, as on macOS, where `/var` is a link to `/private/var`. The folder is removed when the process exits. To run one file the same way, add `--import ./packages/core/test/support/hermetic.ts` to the `node --test` command. In a test, make a folder with `temporary()`, a `HOME` with `home()`, and a folder for a Unix socket with `shortSocketFolder()`. The hermetic-tests class guard fails a test that reads the runner's temporary folder or home directly.
+
 ## Where things live
 
 The skills are in `apps/skills/core/`, and each agent's integration is in `apps/<agent>/`. The `pdd-kit` command, the proof backends and `ast_grep` are in `packages/core/`, with the native module in `packages/natives/`. Tests are in `tests/` and in each package's `test/` folder.
@@ -116,7 +118,7 @@ gh workflow run mutate.yml --ref BRANCH -f backend=lemmascript \
   -f inputs="packages/core/src/backends/tool-mark.test.ts" -f kinds="spec code"
 ```
 
-The spec and code mutants each run on their own runner. Start one run for each unit you want tested. Each runner installs the backend's pinned tools, runs `pdd-kit tool BACKEND mutate`, and uploads its report as an artifact. To download the spec report for `pdd-kit tool BACKEND spec-quality`, run `gh run download RUN_ID -n mutate-spec`.
+The spec and code mutants each run on their own runner. Start one run for each unit you want tested. Each runner installs the backend's pinned tools, runs `pdd-kit tool BACKEND mutate`, and uploads its report as an artifact. To download the spec report, run `gh run download RUN_ID -n mutate-spec`. Then pass it to `pdd-kit tool BACKEND spec-quality` in a checkout of the same commit. The report counts there when each file it hashed is a regular file inside the project, reached through no link, and unchanged.
 
 ## Debug a failing check
 
@@ -144,11 +146,13 @@ A pull request runs these checks:
 | `build PLATFORM`, `install OS` and the other `release` jobs | The release build, on a pull request that changes release files | See [Test a release without publishing](docs/agent-guides/releasing.md#test-a-release-without-publishing) |
 | `source install (…)` | An install from source with this checkout's installer, on a pull request that changes the installers or the native module | `PDD_KIT_SOURCE_TEST=sh node --test --test-force-exit tests/source-install.test.ts`, with Rust and a C compiler (it takes minutes) |
 
-The install of the newest release downloads the latest published release, and installs it with this checkout's installer. Before PDD Kit's first release, it is skipped, and the job's log says why. If `gh` can't list the releases, it fails.
+The install of the newest release downloads the latest published release, and installs it with this checkout's installer. Before PDD Kit's first release, it is skipped, and the job's log says why. If `gh` cannot list the releases, it fails.
 
-Every night, and when you run the `test` workflow by hand from the **Actions** tab, `test` also runs on `windows-latest`. A pull request doesn't run it there until the suite passes on Windows.
+Every night, and when you run the `test` workflow by hand from the **Actions** tab, `test` also runs on `windows-latest`. A pull request does not run it there until the suite passes on Windows.
 
-The `install matrix` workflow runs every night and when you run it by hand, but not on pull requests. Its jobs are `pdd-kit (PLATFORM)`, which installs the newest release and then installs with no options, each with this checkout's installer, and `BACKEND (PLATFORM)`, which installs the backend's pinned tools with its own install commands and checks that it proves one small unit and refutes another. A job stays red until the gap that it found is fixed, so a pull request that changes `.github/workflows/install-matrix.yml` or `scripts/install-matrix.ts` runs the workflow on its branch, with `gh workflow run install-matrix.yml --ref BRANCH`, and links the run. See [The install matrix](docs/agent-guides/backends.md#the-install-matrix). To run one `BACKEND (PLATFORM)` job on your machine, use a fresh `HOME`, so that the tools install outside your own `~/.pdd-kit`: run `HOME="$(mktemp -d)"`, then `node scripts/install-matrix.ts PHASE BACKEND --project "$HOME/project"` for each `PHASE` in `install`, `prove`, `refute` and `real-tests`. It takes minutes to an hour.
+The `install matrix` workflow runs every night and on manual dispatch, never on pull requests. Its `pdd-kit (PLATFORM)` job installs the newest release, then installs with no options, both with this checkout's installer. Its `BACKEND (PLATFORM)` job installs pinned tools with their own install commands, proves one small unit, and refutes another. A job stays red until a fix closes the gap it found.
+
+Pull requests that change `.github/workflows/install-matrix.yml` or `scripts/install-matrix.ts` run the workflow with `gh workflow run install-matrix.yml --ref BRANCH` and link the run. See [The install matrix](docs/agent-guides/backends.md#the-install-matrix). To run one `BACKEND (PLATFORM)` job locally outside your `~/.pdd-kit`, start with a fresh `HOME`: run `HOME="$(mktemp -d)"`. Then run `node scripts/install-matrix.ts PHASE BACKEND --project "$HOME/project"` for `install`, `prove`, `refute`, and `real-tests` (minutes to an hour).
 
 The install jobs do not build the native module, so they skip the Atomic and Pi tests' `ast_grep` search. To run those tests as CI does, run:
 

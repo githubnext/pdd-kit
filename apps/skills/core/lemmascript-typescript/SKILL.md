@@ -141,7 +141,8 @@ fails unless every function `lsc extract` reads has a theorem `<f>.spec` stating
 Lean's audit of the built modules finds no constant that depends on `sorryAx`, on `native_decide`'s axioms or on any axiom
 but Lean's three and the `<f>_spec` lsc writes for an extern, and none that is `@[extern]` or `@[implemented_by]`; each
 extern `lsc` assumes is an `//@ extern` or an import carrying its own TRUSTED comment, unless it is imported from a file the
-gate also checks, which proves it there, with no TRUSTED comment anywhere else; and no file outside the tests imports a
+gate also checks, which proves it there over the types the importing file's Lean gives it, with no TRUSTED comment anywhere
+else; and no file outside the tests imports a
 test file that holds a refuted SPOT, as TypeScript, the one `lsc` reads with, resolves the imports, re-exports,
 `import()`s and `require`s of every tracked script.
 
@@ -194,7 +195,12 @@ shows the gap:
 - Imports: the backend refuses a helper's contract unless the helper's file is in the unit, which proves it, since the
   `.types.lean` shows an imported function opaque, its `//@` contract an axiom. It refuses a call to a helper from a
   file outside the unit too, since it can't read what the helper changes; add the helper's file to the unit, or give
-  the helper an `//@ extern` contract.
+  the helper an `//@ extern` contract. It refuses a helper with a `//@ type` line on a parameter or its result
+  (`//@ type count nat`), even in the unit: the importing file's `.types.lean` declares the opaque helper over the
+  TypeScript types, so the axiom of its contract holds for values the proof never covered (a negative `count`), and can
+  prove anything. State the bound as a `//@ requires count >= 0` instead, which the axiom keeps as a hypothesis. The
+  trust gate proves an import only when `lsc extract` shows the same Lean types for each argument and the result in
+  both files, so give an imported helper no `//@ type` alias and no destructured parameter: take the object whole.
 - A `//@` line holds its clause and nothing after it; check what the installed `lsc` makes of a trailing `// comment` on
   one before you write it. A file with `//@ verify` verifies only the functions that have it (`lsc extract` lists them).
 
@@ -245,7 +251,7 @@ reports its own `prove_correct`. Fix a failing goal by reading which clause or i
 3. Run the TypeScript in `node` on the inputs the proof treats as impossible or special: an empty array, an index past the end, a negative index, `-7n / 2n`, `2**53`, an astral character, `NaN`. A proof that disagrees with `node` is a mistranslation.
 4. Compare each `//@` clause and SPOT with the plan's accepted commit (`git show <commit>:<the user's file>`), never with the worktree's copy.
 5. Write your own SPOTs, each with the exact answer. Negate the goal, install a violating input as a `requires` and try to prove it: a proof is the counterexample.
-6. Mutation-test the spec: while planning, `pdd-kit tool lemmascript mutate --kind spec` on the function's `//@` clauses in the user's file with the SPOTs, the soundness and completeness checks over the plan's intent examples (T), and your held-out checks as the check and the SPOT files named with `--input`; after the proof, `--kind code` on the implementation with `prove` as the check and the spec and proofs named with `--input`. A mutant that survives is a clause or a behavior nothing pins. While you fix survivors, rerun with `--sample <n>` or `--budget <seconds>`, which stop at the first survivor; `pdd-kit tool lemmascript spec-quality` judges only a full run, so run the full set once, without either, before it.
+6. Mutation-test the spec: while planning, `pdd-kit tool lemmascript mutate --kind spec` on the function's `//@` clauses in the user's file with the SPOTs, the soundness and completeness checks over the plan's intent examples (T), and your held-out checks as the check and the SPOT files named with `--input`; after the proof, `--kind code` on the implementation with `prove` as the check and the spec and proofs named with `--input`. A mutant that survives is a clause or a behavior nothing pins. While you fix survivors, rerun with `--sample <n>` or `--budget <seconds>`, which stop at the first survivor; `pdd-kit tool lemmascript spec-quality` judges only a full run, so run the full set once, without either, before it. Keep your held-out checks in your scratch folder and pass that folder to `spec-quality` with `--scratch`: outside the project, the gate reads only the files there and the plan's own files.
 7. Plant a canary: `//@ ensures false` on a function you can call; `prove_correct` must fail with `finish failed`.
 8. Hunt the cheat catalogue in [attacking.md](references/attacking.md), and attack the running code as its table shows.
 

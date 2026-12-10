@@ -204,13 +204,6 @@
   },
   {
     "rule": "PI-1",
-    "file": "packages/core/src/workflows/lib/spec-quality.ts",
-    "symbol": "stale.real",
-    "count": 1,
-    "reason": "Not yet on the door: move to realPathAsStored or repositoryPath (packages/core/src/workflows/lib/repository-paths.ts)."
-  },
-  {
-    "rule": "PI-1",
     "file": "packages/setup/src/programs.ts",
     "symbol": "realPathAsStored",
     "count": 2,
@@ -232,13 +225,6 @@
   },
   {
     "rule": "PI-2",
-    "file": "packages/core/src/backends/lemmascript/imports.ts",
-    "symbol": "resolveImport",
-    "count": 1,
-    "reason": "Whether an import specifier is relative (`./` or `../`), as TypeScript reads one: not containment, which inside() decides with the folder rule."
-  },
-  {
-    "rule": "PI-2",
     "file": "packages/core/src/backends/lemmascript/mutations.ts",
     "symbol": "lscMorph",
     "count": 1,
@@ -246,7 +232,7 @@
   },
   {
     "rule": "PI-2",
-    "file": "packages/core/src/backends/source.ts",
+    "file": "packages/core/src/backends/source-rules.ts",
     "symbol": "isFolderName",
     "count": 1,
     "reason": "A rule for one folder name under the tools home, which refuses `..` anywhere in it: not containment."
@@ -408,7 +394,7 @@
   {
     "rule": "PI-4",
     "file": "packages/core/src/backends/contained-writes.ts",
-    "symbol": "containedWrites.parts",
+    "symbol": "bound.parts",
     "count": 1,
     "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
   },
@@ -435,17 +421,17 @@
   },
   {
     "rule": "PI-4",
-    "file": "packages/core/src/backends/lemmascript/imports.ts",
-    "symbol": "inside",
+    "file": "packages/core/src/backends/lemmascript/trust.ts",
+    "symbol": "lemmascriptTrust",
     "count": 1,
     "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
   },
   {
     "rule": "PI-4",
-    "file": "packages/core/src/backends/lemmascript/trust.ts",
-    "symbol": "lemmascriptTrust",
+    "file": "packages/core/src/backends/pulse-c/build.ts",
+    "symbol": "palSpelled",
     "count": 1,
-    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
+    "reason": "PAL's own spelling of a file on Windows (src/vfs.rs at the pinned commit), compared with a compilation database's words as PAL compares them: it names no repository path and keys nothing."
   },
   {
     "rule": "PI-4",
