@@ -147,7 +147,7 @@ export function decimalCharacter(digits: string): string {
 
 /** What the reference of length `n` that starts at `at` in `text` stands for. */
 //@ pure
-export function referenceText(text: string, at: number, n: number): string {
+function referenceText(text: string, at: number, n: number): string {
   //@ type at nat
   //@ type n nat
   // Note: a call is the reader itself, which decoding relies on.
