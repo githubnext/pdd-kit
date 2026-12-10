@@ -1092,6 +1092,25 @@ function fromParameter(context, node) {
   return !!declaration && ts.isParameter(declaration) && ts.isFunctionDeclaration(declaration.parent);
 }
 
+/**
+ * Whether `node` reads, anywhere in it, an element of an array whose elements may be undefined or null. lsc writes such
+ * an element as an Option by the array's declared element type, which neither a range check nor `!` changes, though
+ * the element read's own type, as `typeOf` gives it, has undefined taken out.
+ */
+function optionalElement(context, node) {
+  const { ts, checker } = context;
+  const visit = at => {
+    if (ts.isElementAccessExpression(at)) {
+      const array = checker.getTypeAtLocation(at.expression);
+      const element = checker.isArrayType(array) ? checker.getTypeArguments(array)[0] : checker.getTypeAtLocation(at);
+      const members = element && element.flags & ts.TypeFlags.Union ? element.types : [element];
+      if (members.some(member => member && member.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Null))) return true;
+    }
+    return ts.forEachChild(at, visit);
+  };
+  return visit(node) === true;
+}
+
 /** Whether a method call is one the subset admits, by what it is called on. */
 function methodCall(context, call) {
   const { ts, is } = context;
@@ -1116,7 +1135,7 @@ function methodCall(context, call) {
   }
   // A string's slice is JSString.slice, which counts a negative bound back from the end and keeps every bound inside
   // the string, as JavaScript does; an array's is Array.extract, whose bounds are natural numbers.
-  if (name === "slice" && table === stringMethods) for (const bound of call.arguments) if (!is.number(bound)) return `slices a string at \`${bound.getText(context.source)}\`, which isn't a number: JSString.slice takes an integer there, and lsc's Lean for undefined or an optional number doesn't build`;
+  if (name === "slice" && table === stringMethods) for (const bound of call.arguments) if (!is.number(bound) || optionalElement(context, bound)) return `slices a string at \`${bound.getText(context.source)}\`, which isn't a number or reads an element of an array of optional numbers: JSString.slice takes an integer there, and lsc's Lean for undefined, an optional number or such an element doesn't build`;
   if (name === "slice" && table === arrayMethods) for (const bound of call.arguments) if (!inRange(context, bound, undefined)) return `slices an array at \`${bound.getText(context.source)}\`, which nothing shows is at least 0: lsc's Lean counts a negative bound as 0, and JavaScript counts it back from the end. Guard it, or compute a bound that can't be negative`;
   if (name === "includes" || name === "indexOf") for (const argument of call.arguments) if (!is.primitive(argument)) return `looks for \`${argument.getText(context.source)}\`, which isn't a number, string or boolean`;
   // lsc's Lean compares a Map's keys and a Set's elements by value, and JavaScript by reference past the primitives.

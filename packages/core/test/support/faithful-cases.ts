@@ -215,6 +215,9 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             [lines("export function f(s: string): string {", "  return s.slice(undefined, 2) + s.slice(1, undefined);", "}"), "property"],
             [lines("export function f(s: string, a: number | undefined): string {", "  return s.slice(a, 2);", "}"), "property"],
             [lines("export function f(s: string, m: Map<string, number>): string {", "  return s.slice(m.get(\"k\"));", "}"), "property"],
+            // An element of an array of optional numbers, in range or after `!`: lsc writes it as an Option all the same.
+            [lines("export function f(s: string, xs: (number | undefined)[]): string {", "  if (xs.length < 1) return s;", "  return s.slice(xs[0]);", "}"), "property"],
+            [lines("export function f(s: string, xs: (number | undefined)[]): string {", "  if (xs.length < 1) return s;", "  return s.slice(1, xs[0]! + 1);", "}"), "property"],
             [lines("export function f(xs: number[], k: number): number[] {", "  return xs.slice(k);", "}"), "property"],
             [lines("export function f(xs: number[]): number[] {", "  return xs.slice(0, xs.length - 3);", "}"), "property"],
             [lines("export function f(): number {", "  const out: number[] = [];", "  const n = out.push(1);", "  return n;", "}"), "property"],
