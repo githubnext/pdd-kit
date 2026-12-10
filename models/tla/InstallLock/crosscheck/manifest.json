@@ -1,0 +1,9 @@
+{
+  "replay": ["node", "replay.mjs"],
+  "files": [
+    "packages/core/src/backends/install.ts",
+    "models/tla/InstallLock/InstallLock.tla",
+    "models/tla/InstallLock/crosscheck/TraceInstallLock.tla",
+    "models/tla/InstallLock/crosscheck/replay.mjs"
+  ]
+}
