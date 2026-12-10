@@ -188,9 +188,15 @@ method pathsFrom (tree : String) (i : Nat) (prefixes : Array String) (segment : 
   do
     return Pure.pathsFrom tree i prefixes segment
 
+method holdsBraceOrComma (text : String) returns (res : Bool)
+  ensures ensures_1: (res = Pure.holdsBraceOrComma text : Prop)
+  do
+    return Pure.holdsBraceOrComma text
+
 method useTreePaths (tree : String) returns (res : Array String)
   ensures ensures_1: (res.size = Pure.leavesFrom tree 0 0 "" : Prop)
-  ensures ensures_2: (res = Pure.pathsFrom tree 0 #[""] "" : Prop)
+  ensures ensures_2: (∀ p : Nat, p < res.size → ¬(Pure.holdsBraceOrComma res[p]!) : Prop)
+  ensures ensures_3: (res = Pure.pathsFrom tree 0 #[""] "" : Prop)
   do
     let mut paths : Array String := #[]
     let mut prefixes : Array String := #[""]

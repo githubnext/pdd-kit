@@ -45,6 +45,9 @@ prove_correct leavesFrom by
 prove_correct pathsFrom by
   velvet_vcgen [pathsFrom] with (expose_names; try finish)
 
+prove_correct holdsBraceOrComma by
+  velvet_vcgen [holdsBraceOrComma] with (expose_names; try finish)
+
 prove_correct lastNonSpaceBefore by
   velvet_vcgen [lastNonSpaceBefore] with (expose_names; try finish)
 
@@ -234,12 +237,14 @@ prove_correct useTreePaths by
        · first
            | exact invariant_3 hst
            | (rw [← useTree_size]; congr 1; exact invariant_3 hst)
+           | (apply brace_of_eq tree; exact invariant_3 hst)
            | (simp_all; done)
        · have h2 := invariant_2 (by simp [hst])
          have hend : ¬i < tree.length := by intro hlt; simp_all
          first
            | (rw [← h2, pathsFrom_end tree i prefixes segment hend]; simp_all; done)
-           | (rw [← useTree_size, ← h2, pathsFrom_end tree i prefixes segment hend]; simp_all; done))
+           | (rw [← useTree_size, ← h2, pathsFrom_end tree i prefixes segment hend]; simp_all; done)
+           | (apply brace_of_eq tree; rw [← h2, pathsFrom_end tree i prefixes segment hend]; simp_all; done))
     | skip
 
 set_option maxHeartbeats 4000000 in
@@ -320,12 +325,12 @@ prove_correct spotRenamedPathKept by
 set_option maxHeartbeats 4000000 in
 prove_correct spotUseTreePaths by
   velvet_vcgen [spotUseTreePaths] with (expose_names; try finish)
-  all_goals (rw [ensures_2]; simp (config := { decide := true }) [Pure.pathsFrom, Pure.withoutTrailingColons])
+  all_goals (rw [ensures_3]; simp (config := { decide := true }) [Pure.pathsFrom, Pure.withoutTrailingColons])
 
 set_option maxHeartbeats 4000000 in
 prove_correct spotUseTreeEnds by
   velvet_vcgen [spotUseTreeEnds] with (expose_names; try finish)
-  all_goals (rw [ensures_2]; simp (config := { decide := true }) [Pure.pathsFrom, Pure.withoutTrailingColons])
+  all_goals (rw [ensures_3]; simp (config := { decide := true }) [Pure.pathsFrom, Pure.withoutTrailingColons])
 
 set_option maxHeartbeats 40000000 in
 prove_correct spotItemHeads by

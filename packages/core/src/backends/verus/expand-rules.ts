@@ -277,6 +277,14 @@ export function pathsFrom(tree: string, i: number, prefixes: string[], segment: 
   return pathsFrom(tree, i + 1, prefixes, segment + c);
 }
 
+/** Whether `text` holds a brace or a comma, so that it is more than one path. */
+//@ pure
+export function holdsBraceOrComma(text: string): boolean {
+  // Note: a call is the rule itself, which the proofs that call it rely on.
+  //@ ensures \result === holdsBraceOrComma(text)
+  return text.indexOf("{") >= 0 || text.indexOf("}") >= 0 || text.indexOf(",") >= 0;
+}
+
 /**
  * The paths a use tree, its spaces removed, names: `a::{b,c::d}` is `a::b` and `a::c::d`, and `a::{self,b}` is `a` and
  * `a::b`. A `}` with no brace open ends the tree.
@@ -285,6 +293,8 @@ export function useTreePaths(tree: string): string[] {
   //@ type i nat
   // A use tree yields one path for each name it ends at a comma, a closing brace or its end
   //@ ensures \result.length === leavesFrom(tree, 0, 0, "")
+  // Note: each path is one path, never a tree.
+  //@ ensures forall(p: nat, p < \result.length ==> !holdsBraceOrComma(\result[p]))
   // Note: the reading that runs.
   //@ ensures \result === pathsFrom(tree, 0, [""], "")
   const paths: string[] = [];

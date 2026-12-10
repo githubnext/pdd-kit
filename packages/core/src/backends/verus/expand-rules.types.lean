@@ -90,6 +90,9 @@ def pathsFrom (tree : String) (i : Nat) (prefixes : Array String) (segment : Str
         pathsFrom tree (i + 1) prefixes (segment ++ c)
 termination_by tree.length - i
 
+def holdsBraceOrComma (text : String) : Bool :=
+  JSString.indexOf text "{" ≥ 0 ∨ JSString.indexOf text "}" ≥ 0 ∨ JSString.indexOf text "," ≥ 0
+
 def lastNonSpaceBefore (code : String) («at» : Nat) : String :=
   if «at» = 0 then
     ""

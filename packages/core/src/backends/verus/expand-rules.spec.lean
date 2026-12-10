@@ -339,4 +339,177 @@ theorem headsFrom_sorted (code : String) (n : Nat) : ∀ k, code.length - k ≤ 
           exact ih k' (by omega) q (by omega)
     · rw [headsFrom_end code k hlt] at hp; simp at hp
 
+/-! A use tree's paths hold no brace and no comma. -/
+
+/-- `s` holds no `{`, `}` or `,`. -/
+def braceFree (s : String) : Prop := '{' ∉ s.toList ∧ '}' ∉ s.toList ∧ ',' ∉ s.toList
+
+theorem indexOf_go_single (c : Char) : ∀ (chars : List Char) (idx : Nat),
+    (JSString.indexOf.go chars [c] idx ≥ 0 ↔ c ∈ chars) := by
+  intro chars
+  induction chars with
+  | nil => intro idx; simp [JSString.indexOf.go]
+  | cons x xs ih =>
+    intro idx
+    simp only [JSString.indexOf.go]
+    by_cases h : c = x
+    · subst h; simp [List.isPrefixOf]
+    · have hp : ([c] : List Char).isPrefixOf (x :: xs) = false := by simp [List.isPrefixOf, h]
+      simp only [hp, Bool.false_eq_true, ↓reduceIte]
+      rw [ih (idx + 1)]
+      simp [h]
+
+theorem indexOf_single (s : String) (c : Char) : JSString.indexOf s (String.singleton c) ≥ 0 ↔ c ∈ s.toList := by
+  simp only [JSString.indexOf, String.toList_singleton]
+  exact indexOf_go_single c s.toList 0
+
+theorem holdsBraceOrComma_false (s : String) (h : braceFree s) : Pure.holdsBraceOrComma s = false := by
+  rw [Pure.holdsBraceOrComma]
+  have e1 : "{" = String.singleton '{' := by decide
+  have e2 : "}" = String.singleton '}' := by decide
+  have e3 : "," = String.singleton ',' := by decide
+  rw [e1, e2, e3]
+  have i1 := indexOf_single s '{'
+  have i2 := indexOf_single s '}'
+  have i3 := indexOf_single s ','
+  obtain ⟨h1, h2, h3⟩ := h
+  simp only [Bool.or_eq_false_iff, decide_eq_false_iff_not]
+  rintro (hc | hc | hc)
+  · exact h1 (i1.mp hc)
+  · exact h2 (i2.mp hc)
+  · exact h3 (i3.mp hc)
+
+theorem braceFree_append (a b : String) : braceFree (a ++ b) ↔ braceFree a ∧ braceFree b := by
+  simp only [braceFree, String.toList_append, List.mem_append]
+  tauto
+
+theorem braceFree_slice (s : String) (a b : Int) (h : braceFree s) : braceFree (JSString.slice s a b) := by
+  simp only [braceFree, JSString.slice, String.toList_ofList]
+  obtain ⟨h1, h2, h3⟩ := h
+  exact ⟨fun hm => h1 (List.mem_of_mem_drop (List.mem_of_mem_take hm)),
+    fun hm => h2 (List.mem_of_mem_drop (List.mem_of_mem_take hm)),
+    fun hm => h3 (List.mem_of_mem_drop (List.mem_of_mem_take hm))⟩
+
+theorem braceFree_wtc (s : String) (h : braceFree s) : braceFree (Pure.withoutTrailingColons s) := by
+  rw [Pure.withoutTrailingColons]
+  split
+  · exact braceFree_slice _ _ _ h
+  · exact h
+
+theorem braceFree_empty : braceFree "" := by simp [braceFree, String.toList_empty]
+
+theorem braceFree_colons : braceFree "::" := by unfold braceFree; decide
+
+theorem singleton_of_short {l : List Char} {x : Char} (hl : l.length ≤ 1) (hx : x ∈ l) : l = [x] := by
+  match l, hl, hx with
+  | [y], _, hx => simp at hx; rw [hx]
+  | _ :: _ :: _, hl, _ => simp at hl
+
+theorem slice_one_short (s : String) (i : Nat) : (JSString.slice s (↑i) (↑i + 1)).toList.length ≤ 1 := by
+  simp only [JSString.slice, String.toList_ofList, List.length_take]
+  omega
+
+/-- One character of a tree that is no brace and no comma holds none. -/
+theorem braceFree_char (s : String) (i : Nat) (h1 : ¬JSString.slice s (↑i) (↑i + 1) = "{")
+    (h2 : ¬JSString.slice s (↑i) (↑i + 1) = "}") (h3 : ¬JSString.slice s (↑i) (↑i + 1) = ",") :
+    braceFree (JSString.slice s (↑i) (↑i + 1)) := by
+  have hl := slice_one_short s i
+  refine ⟨fun hm => h1 ?_, fun hm => h2 ?_, fun hm => h3 ?_⟩ <;>
+    exact String.toList_injective (by rw [singleton_of_short hl hm]; decide)
+
+/-- Every string of `a` holds no brace and no comma. -/
+def allFree (a : Array String) : Prop := ∀ x ∈ a.toList, braceFree x
+
+theorem top_free (prefixes : Array String) (hp : 1 ≤ prefixes.size) (h : allFree prefixes) :
+    braceFree prefixes[prefixes.size - 1]! := by
+  apply h
+  rw [getElem!_pos prefixes (prefixes.size - 1) (by omega)]
+  simp
+
+theorem mem_extract_mem {a : Array String} {x : String} {k : Nat} (h : x ∈ (a.extract 0 k).toList) : x ∈ a.toList := by
+  rw [Array.toList_extract] at h
+  simp only [List.extract, List.drop_zero, Nat.sub_zero] at h
+  exact List.mem_of_mem_take h
+
+theorem named_free (prefixes : Array String) (segment : String) (ht : braceFree prefixes[prefixes.size - 1]!)
+    (hseg : braceFree segment) :
+    allFree (if segment = "" then #[] else #[if segment = "self" then Pure.withoutTrailingColons prefixes[prefixes.size - 1]!
+      else prefixes[prefixes.size - 1]! ++ segment]) := by
+  split
+  · intro x hx; simp at hx
+  · intro x hx
+    simp only [List.mem_singleton, Array.toList] at hx
+    try simp at hx
+    subst hx
+    split
+    · exact braceFree_wtc _ ht
+    · exact (braceFree_append _ _).mpr ⟨ht, hseg⟩
+
+theorem end_free (tree : String) (i : Nat) (prefixes : Array String) (segment : String) (hi : ¬i < tree.length)
+    (ht : braceFree prefixes[prefixes.size - 1]!) (hseg : braceFree segment) :
+    allFree (Pure.pathsFrom tree i prefixes segment) := by
+  rw [pathsFrom_end tree i prefixes segment hi]
+  split
+  · intro x hx; simp at hx
+  · intro x hx; simp at hx; subst hx; exact (braceFree_append _ _).mpr ⟨ht, hseg⟩
+
+/-- Every path the use tree reading yields holds no brace and no comma, given prefixes and a name that hold none. -/
+theorem pathsFrom_free (tree : String) (n : Nat) : ∀ (i : Nat) (prefixes : Array String) (segment : String),
+    tree.length - i ≤ n → 1 ≤ prefixes.size → allFree prefixes → braceFree segment →
+    allFree (Pure.pathsFrom tree i prefixes segment) := by
+  induction n with
+  | zero =>
+    intro i prefixes segment hn hp hpre hseg
+    exact end_free tree i prefixes segment (by omega) (top_free prefixes hp hpre) hseg
+  | succ n ih =>
+    intro i prefixes segment hn hp hpre hseg
+    have ht := top_free prefixes hp hpre
+    by_cases hi : i < tree.length
+    · have hn' : tree.length - (i + 1) ≤ n := by omega
+      have hnamed := named_free prefixes segment ht hseg
+      by_cases h1 : JSString.slice tree (↑i) (↑i + 1) = "{"
+      · rw [pathsFrom_open tree i prefixes segment hi h1]
+        refine ih _ _ _ hn' (by simp <;> omega) ?_ braceFree_empty
+        intro x hx
+        simp only [Array.toList_push, List.mem_append, List.mem_singleton] at hx
+        rcases hx with hx | hx
+        · exact hpre x hx
+        · subst hx
+          split
+          · exact braceFree_empty
+          · exact (braceFree_append _ _).mpr
+              ⟨braceFree_wtc _ ((braceFree_append _ _).mpr ⟨ht, hseg⟩), braceFree_colons⟩
+      · by_cases h2 : JSString.slice tree (↑i) (↑i + 1) = ","
+        · rw [pathsFrom_comma tree i prefixes segment hi h2]
+          intro x hx
+          simp only [Array.toList_append, List.mem_append] at hx
+          rcases hx with hx | hx
+          · exact hnamed x hx
+          · exact ih _ _ _ hn' hp hpre braceFree_empty x hx
+        · by_cases h3 : JSString.slice tree (↑i) (↑i + 1) = "}"
+          · by_cases hp1 : prefixes.size = 1
+            · rw [pathsFrom_close_root tree i prefixes segment hi h3 hp1]
+              exact hnamed
+            · rw [pathsFrom_close tree i prefixes segment hi h3 hp1]
+              intro x hx
+              simp only [Array.toList_append, List.mem_append] at hx
+              rcases hx with hx | hx
+              · exact hnamed x hx
+              · refine ih _ _ _ hn' (by simp <;> omega) ?_ braceFree_empty x hx
+                intro y hy
+                exact hpre y (mem_extract_mem hy)
+          · rw [pathsFrom_char tree i prefixes segment hi h1 h2 h3]
+            exact ih _ _ _ hn' hp hpre ((braceFree_append _ _).mpr ⟨hseg, braceFree_char tree i h1 h3 h2⟩)
+    · exact end_free tree i prefixes segment hi ht hseg
+
+/-- No path the use tree reading yields from the start holds a brace or a comma. -/
+theorem brace_of_eq (tree : String) (a : Array String) (h : a = Pure.pathsFrom tree 0 #[""] "") :
+    ∀ p < a.size, ¬Pure.holdsBraceOrComma a[p]! = true := by
+  intro p hp
+  have hfree := pathsFrom_free tree tree.length 0 #[""] "" (by omega) (by simp)
+    (by intro x hx; simp at hx; subst hx; exact braceFree_empty) braceFree_empty
+  subst h
+  rw [holdsBraceOrComma_false _ (hfree _ (by rw [getElem!_pos _ p hp]; simp))]
+  simp
+
 end ExpandRules

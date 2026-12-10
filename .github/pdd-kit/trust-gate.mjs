@@ -15873,6 +15873,7 @@ return { readSource, blockTop, itemLine, traitImpls, pastAttributes, buildOnlyAt
 })();
 
 // expand-rules.ts
+const module_backends_verus_expand_rules = (() => {
 /**
  * The rules the Verus trust account compares a crate's two expansions by, and reads masked Rust by: which of the
  * verifier's items the build compiles too, which of the build's items the verifier lacks, which `use` glob-imports or
@@ -16155,6 +16156,13 @@ function pathsFrom(tree, i, prefixes, segment) {
     }
     return pathsFrom(tree, i + 1, prefixes, segment + c);
 }
+/** Whether `text` holds a brace or a comma, so that it is more than one path. */
+//@ pure
+function holdsBraceOrComma(text) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === holdsBraceOrComma(text)
+    return text.indexOf("{") >= 0 || text.indexOf("}") >= 0 || text.indexOf(",") >= 0;
+}
 /**
  * The paths a use tree, its spaces removed, names: `a::{b,c::d}` is `a::b` and `a::c::d`, and `a::{self,b}` is `a` and
  * `a::b`. A `}` with no brace open ends the tree.
@@ -16163,6 +16171,8 @@ function useTreePaths(tree) {
     //@ type i nat
     // A use tree yields one path for each name it ends at a comma, a closing brace or its end
     //@ ensures \result.length === leavesFrom(tree, 0, 0, "")
+    // Note: each path is one path, never a tree.
+    //@ ensures forall(p: nat, p < \result.length ==> !holdsBraceOrComma(\result[p]))
     // Note: the reading that runs.
     //@ ensures \result === pathsFrom(tree, 0, [""], "")
     const paths = [];
@@ -16637,10 +16647,14 @@ function spotConstItem() {
 function spotNotAtPlace() {
     return itemHeads("x fn f");
 }
+return { isNameChar, isNameStart, isSpaceUnit, countIn, matchedInOrder, compiledOutCounts, wordRunEnd, wordRunEndOf, globOrRenameAt, globsOrRenames, withoutTrailingColons, leavesFrom, pathsFrom, holdsBraceOrComma, useTreePaths, lastNonSpaceBefore, itemPlace, itemPlaceOf, isItemKeyword, isItemQualifier, spacesFrom, spacesEnd, closeParenAt, closeParenFrom, qualifiedFrom, qualifiedEnd, headRead, headReadOf, macroPathEnd, macroPathEndOf, headAt, headAtOf, later, headsFrom, itemHeads, spotMatchedInOrder, spotCompiledOutCounts, spotVerifierSurplusZero, spotGlobImported, spotRenamed, spotLongerNameKept, spotRenamedPathKept, spotUseTreePaths, spotUseTreeEnds, spotItemHeads, spotQualifiedMacroHead, spotConstItem, spotNotAtPlace };
+})();
 
 // expand.ts
 const module_backends_verus_expand = (() => {
 const { readFile } = node_fs_promises;
+const { mentions } = module_backends_verus_attribute_rules;
+const { compiledOutCounts, globsOrRenames, itemHeads, matchedInOrder, useTreePaths } = module_backends_verus_expand_rules;
 const { closingBracket } = module_backends_verus_rust_text_rules;
 const { attributes, maskRust, wordEndingAt } = module_backends_verus_rusttext;
 const { rustName } = module_backends_verus_vir;
@@ -17379,7 +17393,7 @@ async function buildScriptProblem(path) {
     const match = lookingForVerus.exec(maskRust(text).code.replace(/\s+/g, " ") + text.replace(/\s+/g, " "));
     return match ? `BUILD SCRIPT ${path} mentions \`${match[0]}\`: a build script that can tell a verifier run from a build can hand the verifier other cfgs or code than what ships` : undefined;
 }
-return { expandedItems, ghostNames, firstPass, withoutGenerics, erasedPass, useTreePaths, expansionDifferences, macroDefinitions, itemHeads, functionCount, placesOf, implsIn, implTraitWritten, implSelfWritten, implTrait, buildScriptProblem };
+return { expandedItems, ghostNames, firstPass, withoutGenerics, erasedPass, expansionDifferences, macroDefinitions, functionCount, placesOf, implsIn, implTraitWritten, implSelfWritten, implTrait, buildScriptProblem };
 })();
 
 // verus-run.ts
@@ -17500,7 +17514,8 @@ const { asciiStandIns, fromStandIns, toStandIns } = module_backends_verus_ascii;
 const { hostPlatform, patternsOf, platformsText, systemLine, systemProgramLine } = module_backends_verus_system;
 const { findUnzipLines, unzipLine } = module_backends_unzip_rules;
 const { aroundIndex, deriveEntries, derivingExpansion, readHygiene, recordFreeTokens, unmarkedOffset } = module_backends_verus_derives;
-const { buildScriptProblem, erasedPass, expandedItems, expansionDifferences, firstPass, functionCount, ghostNames, implSelfWritten, implsIn, implTrait, implTraitWritten, itemHeads, macroDefinitions, placesOf, withoutGenerics } = module_backends_verus_expand;
+const { buildScriptProblem, erasedPass, expandedItems, expansionDifferences, firstPass, functionCount, ghostNames, implSelfWritten, implsIn, implTrait, implTraitWritten, macroDefinitions, placesOf, withoutGenerics } = module_backends_verus_expand;
+const { itemHeads } = module_backends_verus_expand_rules;
 const { justify, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttributes, readSource, realPathAsStored, resolveFile, traitImpls, unmatchedLinking } = module_backends_verus_justify;
 const { closingBracket, lineOf } = module_backends_verus_rust_text_rules;
 const { attributes, maskRust, wordEndingAt } = module_backends_verus_rusttext;
