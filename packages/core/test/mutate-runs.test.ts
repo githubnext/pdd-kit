@@ -173,31 +173,40 @@ test("each mutant may run as long as --timeout gives, however quick the unmutate
 });
 
 // mutate checks the caller's abort before it writes a mutant, whether it is the next mutant or one it runs again alone,
-// so a run cancelled as it refreshes a mutant's tree writes no mutant there. The abort lands as the first mutant's tree
-// is removed to be copied afresh, through the file system's own rm.
-test("a run cancelled as mutate refreshes a mutant's tree writes no mutant there, and ends with the caller's reason", posix, async () => {
-    const { root, scratch } = await project(strongCheck);
-    const controller = new AbortController();
-    const reason = new Error("cancelled as mutate refreshes a mutant's tree");
-    const realRm = files.rm;
-    let refreshed = 0;
-    // The unmutated check's tree is the first refreshed, the first mutant's the second.
-    files.rm = async (path, options) => {
-        if (/tree-\d+$/.test(String(path)) && ++refreshed === 2) controller.abort(reason);
-        return await realRm(path, options);
-    };
-    syncBuiltinESMExports();
-    try {
-        await assert.rejects(
-            mutate.run(["--kind", "code", "--check", `${node} check.mjs`, "--work", join(scratch, "cancelled"), "--out", join(scratch, "cancelled.json"), "--root", root, "--jobs", "1", "inc.js"], controller.signal),
-            (error: unknown) => error === reason,
-        );
-    } finally {
-        files.rm = realRm;
+// so a run cancelled as it turns to a mutant writes no mutant there. The abort lands through the file system's own calls:
+// as the first mutant's tree is removed to be copied afresh, and as mutate reads the mode of the file it is about to
+// mutate, after the tree is fresh, just before it replaces the copy.
+test("a run cancelled as mutate turns to a mutant writes no mutant into its tree, and ends with the caller's reason", posix, async () => {
+    for (const boundary of ["refreshing the tree", "reading the file's mode"] as const) {
+        const { root, scratch } = await project(strongCheck);
+        const controller = new AbortController();
+        const reason = new Error(`cancelled as mutate is ${boundary}`);
+        const real = { rm: files.rm, lstat: files.lstat };
+        let refreshed = 0;
+        // The unmutated check's tree is the first refreshed, the first mutant's the second.
+        files.rm = async (path, options) => {
+            if (/tree-\d+$/.test(String(path)) && ++refreshed === 2 && boundary === "refreshing the tree") controller.abort(reason);
+            return await real.rm(path, options);
+        };
+        files.lstat = (async (path: Parameters<typeof files.lstat>[0], options?: Parameters<typeof files.lstat>[1]) => {
+            const found = await real.lstat(path, options);
+            if (boundary === "reading the file's mode" && refreshed >= 2 && String(path).endsWith(join("snapshot", "inc.js"))) controller.abort(reason);
+            return found;
+        }) as typeof files.lstat;
         syncBuiltinESMExports();
+        try {
+            await assert.rejects(
+                mutate.run(["--kind", "code", "--check", `${node} check.mjs`, "--work", join(scratch, "cancelled"), "--out", join(scratch, "cancelled.json"), "--root", root, "--jobs", "1", "inc.js"], controller.signal),
+                (error: unknown) => error === reason,
+                boundary,
+            );
+        } finally {
+            Object.assign(files, real);
+            syncBuiltinESMExports();
+        }
+        assert.equal(refreshed, 2, `${boundary}: the run stopped at the first mutant's tree`);
+        assert.equal(await readFile(join(scratch, "cancelled", "tree-1", "inc.js"), "utf8"), increment, `${boundary}: the tree holds the file as it is, no mutant`);
     }
-    assert.equal(refreshed, 2, "the run stopped at the tree it was refreshing");
-    assert.equal(await readFile(join(scratch, "cancelled", "tree-1", "inc.js"), "utf8"), increment, "the refreshed tree holds the file as it is, no mutant");
 });
 
 test("the same files and seed give the same mutants in the same order, and a sample is the head of that order", posix, async () => {
