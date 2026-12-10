@@ -10,7 +10,7 @@ import { promisify } from "node:util";
 
 import { bundleEmitted, emittedTrustGateBody } from "../scripts/trust-gate.ts";
 import { lscPackage } from "../src/backends/lemmascript/lsc-package.ts";
-import { lscTypeScript, lemmascriptTrust, refuteCopy, type Run } from "../src/backends/lemmascript/trust.ts";
+import { lscTypeScript, lemmascriptTrust, refuteCopy, refuteSpots, type Run } from "../src/backends/lemmascript/trust.ts";
 import { lscPin } from "../src/backends/lemmascript/lsc.ts";
 import { preprocessedTokens } from "../src/backends/pulse-c/preprocessed.ts";
 import { palTrust } from "../src/backends/pulse-c/trust.ts";
@@ -1461,6 +1461,20 @@ test("LemmaScript: each refuted SPOT is proved with its //@ skip off, in a scrat
   assert.match(check, /^ {4}\| pdd_kit_reach \(\n {8}velvet_vcgen \[refuted\]\n {8}first \| done \| fail "pdd-kit refute [0-9a-f]{16} unproved"\n {6}\)$/m, "the last step reaches the claim and fails with the marker");
   assert.deepEqual(await scratchLeft(), [], "the scratch files are gone");
   assert.equal(await readFile(join(root, "src/clamp.test.ts"), "utf8"), spots, "the test file is untouched");
+
+  // mutate's check step judges the same SPOTs the same way (refuteSpots), from the test file alone: refuted when Lean
+  // proves none, verified when it proves one, unattributed when one can't be checked, and verified outweighs that.
+  const step = (refute: FakeRefute = {}) => refuteSpots({ files: files.map(file => join(root, file)), root, typescript: typescript!, run: fakeRun({ ...answers, refute }) });
+  const stepped = await step();
+  assert.equal(stepped.outcome, "refuted", stepped.lines.join("\n"));
+  assert.equal(stepped.lines.filter(line => line.startsWith("refuted ")).length, 2);
+  const stepProves = await step({ blocks: { refutedToo: "proves" } });
+  assert.equal(stepProves.outcome, "verified");
+  assert.match(stepProves.lines.join("\n"), new RegExp(`^NOT REFUTED ${where("refutedToo", 20)}`, "m"));
+  assert.equal((await step({ blocks: { refuted: "unreached" } })).outcome, "unattributed");
+  assert.equal((await step({ blocks: { refuted: "unreached", refutedToo: "proves" } })).outcome, "verified");
+  assert.equal((await step({ stray: true })).outcome, "unattributed");
+  assert.deepEqual(await scratchLeft(), [], "the step's scratch files are gone too");
 
   const proves = await gate({ blocks: { refutedToo: "proves" } });
   assert.equal(proves.ok, false);
