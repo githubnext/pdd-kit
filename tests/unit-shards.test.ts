@@ -208,6 +208,9 @@ test("a changed TypeScript or JavaScript file that declares globally before or a
     ["export {};\ndeclare global { interface X { a: 1 } }\n", true],
     ["export {};\ndeclare module \"y\" { export const z: 1; }\n", true],
     ["/// <reference types=\"node\" />\nexport {};\n", true],
+    ["/// <reference no-default-lib=\"true\"/>\nexport const x = 1;\n", true],
+    ["/// <amd-dependency path=\"x\" />\nexport const x = 1;\n", true],
+    ["// a comment\nexport const x = 1;\n", false],
     ["export as namespace Lib;\nexport const a = 1;\n", true],
     ["export const = ;\n", true],
   ];

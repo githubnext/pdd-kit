@@ -305,15 +305,17 @@ export function leanHeaderImports(text: string): string[][] | undefined {
 /**
  * Whether a TypeScript or JavaScript file declares what every file of its project sees, as TypeScript, and so lsc,
  * reads it: the file is a script, with no top-level import or export, so all it declares is global; or it holds
- * `declare global`, a `declare module "…"` (an ambient module or an augmentation of one), `export as namespace`, or a
- * `/// <reference …>` directive. True too when the file doesn't parse cleanly, since then what it declares can't be told.
+ * `declare global`, a `declare module "…"` (an ambient module or an augmentation of one), `export as namespace`, or any
+ * `/// <…>` directive, such as a reference or no-default-lib, which change what the whole program loads. True too when
+ * the file doesn't parse cleanly, since then what it declares can't be told.
  */
 export function declaresGlobally(ts: Ts, file: string, text: string): boolean {
   const compiler = ts as Ts & { isExternalModule(file: unknown): boolean; NodeFlags: Record<string, number> };
-  const tree = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true) as unknown as { parseDiagnostics?: readonly unknown[]; referencedFiles: readonly unknown[]; typeReferenceDirectives: readonly unknown[]; libReferenceDirectives: readonly unknown[] };
+  const tree = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true) as unknown as { parseDiagnostics?: readonly unknown[]; hasNoDefaultLib?: boolean };
   const errors = tree.parseDiagnostics;
   if (errors === undefined || errors.length > 0 || !compiler.isExternalModule(tree)) return true;
-  if (tree.referencedFiles.length > 0 || tree.typeReferenceDirectives.length > 0 || tree.libReferenceDirectives.length > 0) return true;
+  // Any triple-slash directive: a reference to a file, a types package or a lib, no-default-lib, or an AMD one.
+  if (tree.hasNoDefaultLib !== false || /^[ \t]*\/\/\/[ \t]*</m.test(text)) return true;
   const kind = ts.SyntaxKind;
   const declares = (node: { kind: number; flags: number; name?: { kind: number } }): boolean =>
     (node.kind === kind.ModuleDeclaration && ((node.flags & compiler.NodeFlags.GlobalAugmentation!) !== 0 || node.name?.kind === kind.StringLiteral)) ||
