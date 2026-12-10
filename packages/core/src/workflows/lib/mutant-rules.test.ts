@@ -85,7 +85,8 @@ test("spotEqualKeysTakeEarlier", () => assert.equal(spotEqualKeysTakeEarlier(), 
 //@ skip
 //@ ensures \result === 1
 export function refuteEqualKeysTakeLater(): number {
-  return operatorFirsts(["a", "a"], [4, 4])[0]!;
+  const firsts = operatorFirsts(["a", "a"], [4, 4]);
+  return firsts.length > 0 ? firsts[0]! : -1;
 }
 
 // pdd_spot: the rest leaves out the first, index 0, and lists index 2's smaller key before index 1's, from the sorted order.
@@ -99,7 +100,8 @@ test("spotRestBySmallerKey", () => assert.equal(spotRestBySmallerKey(), 2));
 //@ skip
 //@ ensures \result === 1
 export function refuteRestInFileOrder(): number {
-  return restByKey([0], [1, 9, 5], [0, 2, 1])[0]!;
+  const rest = restByKey([0], [1, 9, 5], [0, 2, 1]);
+  return rest.length > 0 ? rest[0]! : -1;
 }
 
 // pdd_spot: with equal keys, the rest lists the earlier index first, even when the order it is handed doesn't.
@@ -114,7 +116,8 @@ test("spotRestEqualKeysInFileOrder", () => assert.equal(spotRestEqualKeysInFileO
 //@ skip
 //@ ensures \result === 1
 export function refuteRestEqualKeysReversed(): number {
-  return restByKey([], [4, 4], [1, 0])[0]!;
+  const rest = restByKey([], [4, 4], [1, 0]);
+  return rest.length > 0 ? rest[0]! : -1;
 }
 
 // pdd_spot: of operators x, x and y, the order's first two mutants are one of each.
@@ -154,7 +157,8 @@ test("spotSampleTakesOrderHead", () => assert.equal(spotSampleTakesOrderHead(), 
 //@ skip
 //@ ensures \result === 1
 export function refuteSampleTakesFileHead(): number {
-  return sampledIndices([2, 0, 1], 2)[1]!;
+  const sample = sampledIndices([2, 0, 1], 2);
+  return sample.length > 1 ? sample[1]! : -1;
 }
 
 // pdd_spot: a sample of at most 5 of 2 mutants is both of them.

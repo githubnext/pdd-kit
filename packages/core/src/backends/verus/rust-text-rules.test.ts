@@ -167,7 +167,8 @@ export function refuteHexDigits(): boolean {
 //@ skip
 //@ ensures \result === 4
 export function refuteEscapedLineBreaks(): number {
-  return spotEscapedLineBreaks()[0]!;
+  const breaks = spotEscapedLineBreaks();
+  return breaks.length > 0 ? breaks[0]! : -1;
 }
 
 test("spots", () => {

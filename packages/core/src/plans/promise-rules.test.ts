@@ -15,7 +15,8 @@ export function spotWrappedSentenceFirst(): number {
 //@ ensures \result === 1
 export function refuteWrappedSentenceSplit(): number {
   const start: number[] = [0, -1, -1];
-  return readFrom(readFrom(start, 0, [false, true, true]), 1, [false, false, true])[2]!;
+  const reached = readFrom(readFrom(start, 0, [false, true, true]), 1, [false, false, true]);
+  return reached.length > 2 ? reached[2]! : -1;
 }
 
 // pdd_spot: two stacked sentences are read as two, the second starting at the second line.

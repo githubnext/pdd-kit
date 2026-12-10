@@ -115,7 +115,7 @@ export function refuteAccentedOption(): boolean {
 //@ skip
 //@ ensures \result === true
 export function refuteOptionWords(): boolean {
-  return spotOptionWords()[4]!;
+  return spotOptionWords()[4] === true;
 }
 
 // pdd_refute: no_break_space_missed
@@ -136,7 +136,8 @@ export function refuteAsciiLetters(): boolean {
 //@ skip
 //@ ensures \result === 3
 export function refuteValueStarts(): number {
-  return spotValueStarts()[2]!;
+  const starts = spotValueStarts();
+  return starts.length > 2 ? starts[2]! : -1;
 }
 
 // pdd_refute: digit_missed
@@ -157,7 +158,8 @@ export function refuteNameCharacters(): boolean {
 //@ skip
 //@ ensures \result === "--dry"
 export function refuteNamesWithDigitsAndDashes(): string {
-  return spotNamesWithDigitsAndDashes()[1]!;
+  const names = spotNamesWithDigitsAndDashes();
+  return names.length > 1 ? names[1]! : "";
 }
 
 // pdd_refute: choices_read_as_a_flag
@@ -171,7 +173,8 @@ export function refuteChoicesTakeValue(): boolean {
 //@ skip
 //@ ensures \result === 1
 export function refuteKinds(): number {
-  return spotKinds()[0]!;
+  const kinds = spotKinds();
+  return kinds.length > 0 ? kinds[0]! : -1;
 }
 
 // pdd_refute: choices_term_takes_no_value
