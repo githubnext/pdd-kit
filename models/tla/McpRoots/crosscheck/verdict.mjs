@@ -38,18 +38,38 @@ export function runVerdict({ stdout, stderr, code, signal }) {
   return verdict === "error" ? { verdict, detail: firstLines(stdout) || firstLines(stderr) || "no output" } : { verdict, detail: "" };
 }
 
-/** The harness's exit status: 1 when any trace ended in an error, which the replay couldn't judge, else 0; a disagreement is a result the summary reports. */
-export function exitCodeOf(errors) {
-  return errors > 0 ? 1 : 0;
+/**
+ * A whole-number setting from the environment: `fallback` when it is unset or empty, else its decimal digits read as a
+ * safe integer of at least `least`, and undefined when it is anything else, which the harness refuses before it runs.
+ */
+export function wholeSetting(text, fallback, least) {
+  if (text === undefined || text === "") return fallback;
+  if (!/^[0-9]+$/.test(text)) return undefined;
+  const value = Number(text);
+  return Number.isSafeInteger(value) && value >= least ? value : undefined;
+}
+
+/** The verdicts of a replay of `planned` traces: those given, then an error for each planned trace that gave none, so a trace that never ran is never counted as checked. */
+export function plannedVerdicts(verdicts, planned) {
+  return [...verdicts, ...Array.from({ length: Math.max(0, planned - verdicts.length) }, () => "error")];
 }
 
 /**
- * The harness's last line. A replay prints the summary `pdd-kit tool tla differential` reads, {"cases", "edge_cases",
- * "disagreements", "examples"}, with the disagreements disagreementCount gives. A run that only recorded (for coverage)
- * checked no trace, so it prints {"recording_only", "recorded", "errors"} instead: a line with no cases and no
- * disagreements, which the differential refuses as a replay's summary.
+ * The harness's exit status: 1 when any trace ended in an error, or a replay judged no trace at all, which the replay
+ * can't vouch for; else 0. A disagreement is a result the summary reports, not a failure of the run.
  */
-export function summaryLine({ recordOnly, cases, edgeCases, verdicts, errors, examples }) {
-  if (recordOnly) return JSON.stringify({ recording_only: true, recorded: cases + edgeCases - errors, errors });
+export function exitCodeOf({ recordOnly, verdicts, errors }) {
+  return errors > 0 || (!recordOnly && verdicts.length === 0) ? 1 : 0;
+}
+
+/**
+ * The harness's last line. A replay that judged at least one trace prints the summary `pdd-kit tool tla differential`
+ * reads, {"cases", "edge_cases", "disagreements", "examples"}, with the disagreements disagreementCount gives. A run that
+ * only recorded (for coverage), or a replay that judged no trace, checked nothing, so it prints a line with no cases and
+ * no disagreements, which the differential refuses as a replay's summary.
+ */
+export function summaryLine({ recordOnly, cases, edgeCases, recorded, verdicts, errors, examples }) {
+  if (recordOnly) return JSON.stringify({ recording_only: true, recorded, errors });
+  if (verdicts.length === 0) return JSON.stringify({ replayed: 0, errors });
   return JSON.stringify({ cases, edge_cases: edgeCases, disagreements: disagreementCount(verdicts), examples });
 }

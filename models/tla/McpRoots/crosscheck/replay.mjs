@@ -10,20 +10,29 @@ import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 
 import { disagreementCount, replayPasses } from "../../../../packages/core/src/backends/tla/replay-rules.ts";
-import { exitCodeOf, runVerdict, summaryLine } from "./verdict.mjs";
+import { exitCodeOf, plannedVerdicts, runVerdict, summaryLine, wholeSetting } from "./verdict.mjs";
 
 const here = import.meta.dirname;
 const root = resolve(here, "../../../..");
 const pddKit = join(root, "bin", "pdd-kit.mjs");
 const server = join(root, "packages", "core", "bin", "pdd-kit.mjs");
 const seed = process.env.PDD_SEED ?? "1";
-const cases = Number(process.env.PDD_CASES ?? "100");
-const parallel = Number(process.env.PDD_PARALLEL ?? "6");
-// PDD_RECORDED names a file of logs an earlier run saved with PDD_SAVE, so a model mutant replays the same runs.
-// PDD_RECORD_ONLY records the runs and replays none: coverage.mjs runs it so, with NODE_V8_COVERAGE in its environment.
-const replaying = Boolean(process.env.PDD_RECORDED && existsSync(process.env.PDD_RECORDED));
+const cases = wholeSetting(process.env.PDD_CASES, 100, 0);
+const parallel = wholeSetting(process.env.PDD_PARALLEL, 6, 1);
+if (cases === undefined || parallel === undefined) {
+  console.error(`PDD_CASES must be a whole number from 0 and PDD_PARALLEL one from 1 (they are ${JSON.stringify(process.env.PDD_CASES)} and ${JSON.stringify(process.env.PDD_PARALLEL)}): nothing ran`);
+  process.exit(2);
+}
+// PDD_RECORDED names a file of logs an earlier run saved with PDD_SAVE, so a model mutant replays the same runs; every
+// trace must be in it. PDD_RECORD_ONLY records the runs and replays none: coverage.mjs runs it so, with NODE_V8_COVERAGE.
+const recordedFile = process.env.PDD_RECORDED || undefined;
+if (recordedFile !== undefined && !existsSync(recordedFile)) {
+  console.error(`PDD_RECORDED names ${recordedFile}, which isn't there: nothing ran`);
+  process.exit(2);
+}
+const replaying = recordedFile !== undefined;
 const recordOnly = process.env.PDD_RECORD_ONLY === "1";
-const saved = replaying ? JSON.parse(readFileSync(process.env.PDD_RECORDED, "utf8")) : undefined;
+const saved = replaying ? JSON.parse(readFileSync(recordedFile, "utf8")) : undefined;
 
 function random(text) {
   let state = 2166136261;
@@ -334,10 +343,11 @@ const verdicts = [];
 const examples = [];
 const errors = [];
 try {
-  if (all.some(script => saved?.[script.name] === undefined)) makeFolders();
+  if (!replaying) makeFolders();
   await pool(all, parallel, async script => {
     try {
-      const recorded = saved?.[script.name] ?? await record(script);
+      if (replaying && saved[script.name] === undefined) throw new Error(`${recordedFile} holds no run of this trace`);
+      const recorded = replaying ? saved[script.name] : await record(script);
       logs[script.name] = recorded;
       if (recordOnly) return;
       const verdict = await replay(script.name, recorded);
@@ -362,7 +372,11 @@ try {
   }
   else console.log(`kept ${scratch}`);
 }
+// A planned trace that gave no verdict, or no recording, never counts as checked.
+const missing = all.length - (recordOnly ? Object.keys(logs).length : verdicts.length);
+if (missing > 0) errors.push(`${missing} of ${all.length} planned traces gave ${recordOnly ? "no recording" : "no verdict"}`);
+const judged = recordOnly ? verdicts : plannedVerdicts(verdicts, all.length);
 if (errors.length) console.log(`errors: ${errors.join("; ")}`);
-if (!recordOnly) console.log(`replay: ${replayPasses(verdicts) ? "passes" : "fails"}, ${disagreementCount(verdicts)} of ${verdicts.length} traces not taken`);
-console.log(summaryLine({ recordOnly, cases: generated.length, edgeCases: edges.length, verdicts, errors: errors.length, examples }));
-process.exitCode = exitCodeOf(errors.length);
+if (!recordOnly) console.log(`replay: ${replayPasses(judged) ? "passes" : "fails"}, ${disagreementCount(judged)} of ${judged.length} traces not taken`);
+console.log(summaryLine({ recordOnly, cases: generated.length, edgeCases: edges.length, recorded: Object.keys(logs).length, verdicts: judged, errors: errors.length, examples }));
+process.exitCode = exitCodeOf({ recordOnly, verdicts: judged, errors: errors.length });
