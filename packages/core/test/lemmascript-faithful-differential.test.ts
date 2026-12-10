@@ -168,6 +168,70 @@ export function readRepr(text: string): unknown {
 type Program = { name: string; source: string; files?: Record<string, string>; file?: string; calls: readonly Call[]; leanArgs?: string };
 type Answer = { node: unknown; lean?: unknown; leanError?: string };
 
+/** What Lean prints when it won't run an `#eval` because a definition it uses didn't build. */
+const sorryAbort = "Aborting evaluation since the expression depends on the 'sorry' axiom";
+
+/**
+ * Reads Lean's run of the generated file `text` (at `file`), which printed each call's answer after its
+ * `@@<program>:<call>` marker: each call's answer, or, for a call Lean wouldn't run, its program's build errors, one a
+ * line. Every error must be accounted for, or this throws, as the harness failing:
+ * - an error outside the generated file or outside every program;
+ * - an error at a call's line other than Lean aborting it for a definition that didn't build;
+ * - a call with an answer and an error, or with neither;
+ * - a call aborted in a program with no build error, or a build error in a program whose calls all answered;
+ * - a failed run with no error, or a run that answered no call at all.
+ */
+export function readLean(text: string, output: string, failed: boolean, file: string): Map<string, { printed?: string; leanError?: string }> {
+    const lines = text.split("\n");
+    const ranges = new Map<number, [number, number]>();
+    const callAt = new Map<number, string>();
+    lines.forEach((line, number) => {
+        const open = /^namespace P(\d+)$/.exec(line);
+        const close = /^end P(\d+)$/.exec(line);
+        const call = /^#eval IO\.println \("@@(\d+:\d+) /.exec(line);
+        if (open) ranges.set(Number(open[1]), [number + 1, Infinity]);
+        if (close) ranges.get(Number(close[1]))![1] = number + 1;
+        if (call) callAt.set(number + 1, call[1]!);
+    });
+    const printed = new Map<string, string>();
+    for (const line of output.split("\n")) {
+        const match = /^@@(\d+:\d+) (.*)$/.exec(line);
+        if (match) printed.set(match[1]!, match[2]!);
+    }
+    if (printed.size === 0) throw new Error(`Lean answered no call, so the harness failed:\n${output.slice(-2000)}`);
+    const aborted = new Set<string>();
+    const builds = new Map<number, string[]>();
+    for (const line of output.split("\n").filter(found => /: error\b/.test(found))) {
+        const match = /^(.*):(\d+):\d+: error(?:\([\w.]+\))?:?(.*)$/.exec(line);
+        if (match === null || match[1] !== file) throw new Error(`Lean reported an error outside the generated file, so the harness failed: ${line}`);
+        const [at, message] = [Number(match[2]), match[3]!.trim()];
+        const call = callAt.get(at);
+        if (call !== undefined) {
+            if (!message.startsWith(sorryAbort)) throw new Error(`Lean reported an error at call ${call} other than aborting it for a definition that didn't build, so the harness failed: ${message}`);
+            aborted.add(call);
+            continue;
+        }
+        const program = [...ranges].find(([, [from, to]]) => at >= from && at <= to)?.[0];
+        if (program === undefined) throw new Error(`Lean reported an error outside every program, so the harness failed: line ${at}: ${message}`);
+        builds.set(program, [...builds.get(program) ?? [], message]);
+    }
+    if (failed && aborted.size === 0 && builds.size === 0) throw new Error(`Lean failed with no error in the generated file, so the harness failed:\n${output.slice(-2000)}`);
+    const read = new Map<string, { printed?: string; leanError?: string }>();
+    for (const call of callAt.values()) {
+        const program = Number(call.split(":")[0]);
+        const answer = printed.get(call);
+        if (answer !== undefined && aborted.has(call)) throw new Error(`Lean both answered call ${call} and aborted it, so the harness failed`);
+        if (answer !== undefined) read.set(call, { printed: answer });
+        else if (!aborted.has(call)) throw new Error(`Lean gave call ${call} no answer and no error at its line, so the harness failed`);
+        else if (!builds.get(program)?.length) throw new Error(`Lean aborted call ${call} with no build error in its program, so the harness failed`);
+        else read.set(call, { leanError: [...new Set(builds.get(program))].join("\n") });
+    }
+    for (const program of builds.keys()) {
+        if (![...aborted].some(call => Number(call.split(":")[0]) === program)) throw new Error(`Lean reported build errors in program ${program}, whose calls all answered, so the harness failed: ${builds.get(program)!.join("; ")}`);
+    }
+    return read;
+}
+
 /**
  * Runs `programs` through Node and through the Lean the pinned lsc generates: each in a folder of its own for `lsc gen`,
  * then all of them in one Lean file, each in a namespace of its own, with one `#eval` per call printing its method's
@@ -216,55 +280,17 @@ async function run(programs: readonly Program[]): Promise<{ answers: Map<string,
         const lean = join(root, "Faithful.lean");
         const text = [...imports, "", ...bodies].join("\n");
         await writeFile(lean, text);
-        // Each program's lines in the file, so an error is told to the program it is in.
-        const ranges = new Map<number, [number, number]>();
-        text.split("\n").forEach((line, number) => {
-            const open = /^namespace P(\d+)$/.exec(line);
-            const close = /^end P(\d+)$/.exec(line);
-            if (open) ranges.set(Number(open[1]), [number + 1, Infinity]);
-            if (close) ranges.get(Number(close[1]))![1] = number + 1;
-        });
         const ran = tool("lake", ["env", "lean", lean], { cwd: checkout!, timeout: 1_800_000 });
-        const output = `${ran.stdout}\n${ran.stderr}`;
-        const printed = new Map<string, string>();
-        for (const line of output.split("\n")) {
-            const match = /^@@(\d+:\d+) (.*)$/.exec(line);
-            if (match) printed.set(match[1]!, match[2]!);
-        }
-        // Lean that printed nothing at all didn't run: that is the harness failing, not evidence.
-        if (printed.size === 0) throw new Error(`Lean answered no call, so the harness failed:\n${output.slice(-2000)}`);
-        // Lean's errors, each where it is in the generated file: an error anywhere else, or a failed run with none, is the
-        // harness failing.
-        const errors = output.split("\n").filter(line => /: error\b/.test(line)).map(line => {
-            const match = /^(.*):(\d+):\d+: error:?(.*)$/.exec(line);
-            if (match === null || match[1] !== lean) throw new Error(`Lean reported an error outside the generated file, so the harness failed: ${line}`);
-            return { line: Number(match[2]), text: match[3]!.trim() };
-        });
-        if (ran.status !== 0 && errors.length === 0) throw new Error(`Lean failed with no error in the generated file, so the harness failed:\n${output.slice(-2000)}`);
+        const read = readLean(text, `${ran.stdout}\n${ran.stderr}`, ran.status !== 0, lean);
         for (const [index, program] of programs.entries()) {
             // lsc refused it, so it has no Lean to answer: the caller reads the refusal.
             if (generation.has(program.name)) continue;
-            const list = answers.get(program.name)!;
-            for (const [call, answer] of list.entries()) {
-                const text = printed.get(`${index}:${call}`);
-                const [from, to] = ranges.get(index) ?? [0, 0];
-                if (text === "<none>") answer.leanError = text;
-                else if (text !== undefined) answer.lean = readRepr(text);
-                else {
-                    // A call with no answer is one only an error in its own program explains.
-                    const error = errors.find(found => found.line >= from && found.line <= to);
-                    if (error === undefined) throw new Error(`Lean gave ${program.name}'s call ${call} no answer and its program no error, so the harness failed`);
-                    answer.leanError = error.text;
-                }
-            }
-        }
-        // Every error is a program's that left a call unanswered: one anywhere else, or in a program whose calls all
-        // answered, is the harness or the generated file going wrong, which answered calls never excuse.
-        for (const error of errors) {
-            const index = [...ranges].find(([, [from, to]]) => error.line >= from && error.line <= to)?.[0];
-            const program = index === undefined ? undefined : programs[index];
-            if (program === undefined || !answers.get(program.name)!.some(answer => answer.leanError !== undefined && answer.leanError !== "<none>")) {
-                throw new Error(`Lean reported an error no unanswered call accounts for, so the harness failed: line ${error.line}: ${error.text}`);
+            for (const [call, answer] of answers.get(program.name)!.entries()) {
+                const got = read.get(`${index}:${call}`);
+                if (got === undefined) throw new Error(`Lean said nothing of ${program.name}'s call ${call}, so the harness failed`);
+                if (got.leanError !== undefined) answer.leanError = got.leanError;
+                else if (got.printed === "<none>") answer.leanError = "<none>";
+                else answer.lean = readRepr(got.printed!);
             }
         }
         return { answers, generation };
@@ -310,6 +336,31 @@ function buildLibrary() {
     assert.equal(built.status, 0, `the LemmaScript checkout's library didn't build:\n${`${built.stdout}\n${built.stderr}`.slice(-2000)}`);
 }
 
+test("every Lean error is accounted for by its own place and kind: a build error of a program whose calls Lean aborted, or the abort at each call", () => {
+    const file = "/f/Faithful.lean";
+    const text = [
+        "import LemmaScript", "",
+        "namespace P0", "def g (x : Int) : Int := x", "def h (x : Int) : Int := x",
+        "#eval IO.println (\"@@0:0 \" ++ toString (g 1))", "#eval IO.println (\"@@0:1 \" ++ toString (h 1))", "end P0",
+        "namespace P1", "def k (x : Int) : Int := x", "#eval IO.println (\"@@1:0 \" ++ toString (k 1))", "end P1",
+    ].join("\n");
+    const at = (line: number, message: string) => `${file}:${line}:2: error: ${message}`;
+    const abort = (line: number) => `${file}:${line}:0: error: Aborting evaluation since the expression depends on the 'sorry' axiom, which can lead to runtime instability`;
+    const base = ["@@1:0 1", at(4, "Type mismatch"), abort(6), abort(7)];
+    // Program 0 didn't build, and Lean aborted both its calls; program 1 answered.
+    assert.deepEqual([...readLean(text, base.join("\n"), true, file)], [["0:0", { leanError: "Type mismatch" }], ["0:1", { leanError: "Type mismatch" }], ["1:0", { printed: "1" }]]);
+    // A second error in the same program is its own, never excused by the first: the family's check sees both.
+    assert.deepEqual(readLean(text, [...base, at(5, "Unknown identifier `y`")].join("\n"), true, file).get("0:0"), { leanError: "Type mismatch\nUnknown identifier `y`" });
+    // An error at a call's line that isn't the abort, one outside every program, a program whose calls all answered
+    // with a build error, and an aborted call with no build error in its program each fail as the harness.
+    assert.throws(() => readLean(text, [...base, at(6, "Unknown identifier `g`")].join("\n"), true, file), /other than aborting it/);
+    assert.throws(() => readLean(text, [...base, at(1, "unknown module")].join("\n"), true, file), /outside every program/);
+    assert.throws(() => readLean(text, [...base, at(10, "Type mismatch")].join("\n"), true, file), /whose calls all answered/);
+    assert.throws(() => readLean(text, ["@@1:0 1", abort(6), abort(7)].join("\n"), true, file), /no build error in its program/);
+    assert.throws(() => readLean(text, ["@@1:0 1"].join("\n"), false, file), /no answer and no error/);
+    assert.throws(() => readLean(text, ["@@1:0 1"].join("\n"), true, file), /failed with no error/);
+});
+
 test("Node and the pinned lsc's Lean answer every call of every differential family the same", { skip, timeout: 3_600_000 }, async t => {
     buildLibrary();
     const programs = Object.entries(families).map(([name, family]) => ({ name, ...family }));
@@ -330,9 +381,10 @@ test("Node and the pinned lsc's Lean answer every call of every differential fam
             return error === undefined ? [] : [{ call: callKey(call), error }];
         });
         if (!failed.length) continue;
-        // Each unbuilt call's program fails with the error listed for its family, so a failure of another kind shows.
+        // Each error of an unbuilt call's program is the one listed for its family, so a failure of another kind shows.
         const expected = notBuilt[name]?.error ?? "";
-        unbuilt[name] = { error: failed.every(({ error }) => expected !== "" && error.includes(expected)) ? expected : failed.map(({ error }) => error).join("; "), calls: failed.map(({ call }) => call) };
+        const errors = [...new Set(failed.flatMap(({ error }) => error.split("\n")))];
+        unbuilt[name] = { error: errors.every(error => expected !== "" && error.includes(expected)) ? expected : errors.join("; "), calls: failed.map(({ call }) => call) };
     }
     assert.deepEqual(unbuilt, notBuilt);
     for (const entry of subset.entries) assert.ok(answered(entry.family) >= subset.minimumCases, `${entry.id}'s family ${entry.family} had only ${answered(entry.family)} calls answered by Lean`);
@@ -346,8 +398,11 @@ test("each regression row's mistranslation is what it records at the pinned lsc"
     // A row that fails records the error lsc or Lean reports, so a failure of another kind shows.
     const observed = Object.fromEntries(programs.map(program => {
         const row = regressionRows[program.name]!;
-        const failsWith = (error: string) => row.failsWith !== undefined && error.includes(row.failsWith) ? row.failsWith : error;
-        if (generation.has(program.name)) return [program.name, { atPin: "fails", failsWith: failsWith(generation.get(program.name)!) }];
+        const failsWith = (error: string) => row.failsWith !== undefined && error.split("\n").every(line => line.includes(row.failsWith!)) ? row.failsWith : error;
+        if (generation.has(program.name)) {
+            const said = generation.get(program.name)!;
+            return [program.name, { atPin: "fails", failsWith: row.failsWith !== undefined && said.includes(row.failsWith) ? row.failsWith : said }];
+        }
         const [answer] = answers.get(program.name)!;
         if (answer!.leanError !== undefined && answer!.leanError !== "<none>") return [program.name, { atPin: "fails", failsWith: failsWith(answer!.leanError) }];
         return [program.name, { atPin: differences(program, [answer!]).length ? "diverges" : "agrees" }];
