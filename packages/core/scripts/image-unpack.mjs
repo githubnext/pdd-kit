@@ -9,6 +9,22 @@ import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { crc32, createInflateRaw, createZstdDecompress, inflateRawSync, zstdDecompressSync } from "node:zlib";
 
+const run = process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
+
+// As a script, what it writes is its own: Node's warning that stripping types is experimental isn't for its reader.
+if (run) {
+	const emitWarning = process.emitWarning;
+	process.emitWarning = (warning, ...rest) => {
+		const text = typeof warning === "string" ? warning : warning?.message ?? "";
+		if (text.includes("stripTypeScriptTypes")) return;
+		return emitWarning.call(process, warning, ...rest);
+	};
+}
+
+// The rules are TypeScript, which Node won't load from under node_modules, where pdd-kit's installers run this.
+await import("../register-typescript.mjs");
+const { directoryFits, entryPath, linkFits, readsWhole, zip64Sizes } = await import("../src/unpack-rules.ts");
+
 /**
  * Unpacks toolchain archives with Node alone (tar and gzip, but no zstd and no unzip). Each archive is checked against
  * the SHA-256 pdd-kit pins before it gets here.
@@ -35,11 +51,14 @@ export async function untarZstd(archive, folder, strip = 0) {
 	if (code !== 0) throw new Error(`tar exited with ${code} unpacking ${archive}${feeding ? ` (${feeding.message})` : ""}`);
 }
 
-/** A path inside a zip archive that stays inside the folder it is unpacked into: relative, with no `..` part. */
+/**
+ * The path inside the folder of the zip entry `name`, `/` between its parts, which stays inside the folder: a name that
+ * isn't relative, holds a backslash or has a `..` part is refused (src/unpack-rules.ts decides it).
+ */
 function safeName(name) {
-	const parts = name.split("/");
-	if (name.startsWith("/") || name.includes("\\") || parts.some(part => part === "..")) throw new Error(`the zip entry ${name} would land outside the folder`);
-	return parts.filter(part => part && part !== ".").join("/");
+	const path = entryPath(name);
+	if (!path.ok) throw new Error(`the zip entry ${name} would land outside the folder`);
+	return path.parts.join("/");
 }
 
 /**
@@ -104,26 +123,20 @@ function linkProblem(folder, relative) {
  */
 const noHardLink = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV", "EISDIR"]);
 
-/** The size, in bytes, up to which an entry is read and unpacked whole; a bigger one streams to its file. */
-const wholeEntry = 16 * 1024 * 1024;
-
-/** The most an archive's central directory may take: 64 MiB, far past what a tool set's largest archive needs. */
-const maxDirectory = 64 * 1024 * 1024;
-
-/** The longest a central directory header can be: 46 bytes, then a name, an extra field and a comment of 65,535 each. */
-const maxHeader = 46 + 3 * 0xffff;
-
 /** The size, in bytes, of each read of a big entry as it streams. */
 const streamChunk = 1024 * 1024;
 
-/** The ZIP64 values an entry's central record leaves to its extra field, read from it in the order the format sets. */
-function zip64Values(name, extra, wanted) {
+/**
+ * The values of an entry's ZIP64 field in its extra field, in the order they stand there: up to three of 8 bytes each,
+ * as many as the field's length holds and the extra field has room for. src/unpack-rules.ts decides which is which.
+ */
+function zip64Values(name, extra) {
 	for (let at = 0; at + 4 <= extra.length;) {
 		const id = extra.readUInt16LE(at);
 		const length = extra.readUInt16LE(at + 2);
 		if (id === 1) {
-			if (length < 8 * wanted.length) throw new Error(`the zip entry ${name} has a short ZIP64 field`);
-			return wanted.map((_, index) => Number(extra.readBigUInt64LE(at + 4 + 8 * index)));
+			const room = Math.min(length, extra.length - at - 4);
+			return Array.from({ length: Math.min(3, Math.floor(room / 8)) }, (_, index) => Number(extra.readBigUInt64LE(at + 4 + 8 * index)));
 		}
 		at += 4 + length;
 	}
@@ -208,8 +221,7 @@ export async function unzip(archive, folder) {
 		}
 		// The central directory is read whole, so it is capped before anything is allocated for it: 64 MiB, or what `count`
 		// headers at their longest can take, whichever is smaller.
-		const directoryCap = Math.min(maxDirectory, count * maxHeader);
-		if (!Number.isSafeInteger(directorySize) || directorySize > directoryCap) throw new Error(`the central directory of ${archive} is ${directorySize} bytes, over the ${directoryCap} bytes pdd-kit reads`);
+		if (!Number.isSafeInteger(directorySize) || !directoryFits(directorySize, count)) throw new Error(`the central directory of ${archive} is ${directorySize} bytes, over the ${Math.min(64 * 1024 * 1024, count * (46 + 3 * 0xffff))} bytes pdd-kit reads`);
 		const directory = await read(directoryOffset, directorySize);
 		mkdirSync(folder, { recursive: true });
 		// The folder is the unpacker's own only once its exclusive mkdir has made it: a name already taken is never removed.
@@ -233,13 +245,11 @@ export async function unzip(archive, folder) {
 			const name = directory.toString("utf8", entry + 46, entry + 46 + nameLength);
 			const extra = directory.subarray(entry + 46 + nameLength, entry + 46 + nameLength + extraLength);
 			entry += 46 + nameLength + extraLength + commentLength;
-			// Each value too big for its field is 0xffffffff there, and in the ZIP64 field in this order.
-			const wanted = [fileSize, compressedSize, local].map(value => value === 0xffffffff);
-			if (wanted.some(Boolean)) {
-				const values = zip64Values(name, extra, wanted.filter(Boolean));
-				if (wanted[0]) fileSize = values.shift();
-				if (wanted[1]) compressedSize = values.shift();
-				if (wanted[2]) local = values.shift();
+			// Each value too big for its field is 0xffffffff there, and stands in the ZIP64 field instead.
+			if (fileSize === 0xffffffff || compressedSize === 0xffffffff || local === 0xffffffff) {
+				const sizes = zip64Sizes(fileSize, compressedSize, local, zip64Values(name, extra));
+				if (!sizes.ok) throw new Error(`the zip entry ${name} has a short ZIP64 field`);
+				({ fileSize, compressedSize, offset: local } = sizes);
 			}
 			const relative = safeName(name);
 			if (!relative) continue;
@@ -261,7 +271,7 @@ export async function unzip(archive, folder) {
 			mkdirSync(dirname(path), { recursive: true });
 			const link = (mode & 0o170000) === 0o120000;
 			// A link's target is short: it is always read whole, and checked, never streamed to a file.
-			if (link && (fileSize > 0xffff || compressedSize > wholeEntry)) throw new Error(`the zip entry ${name} is a link to a target longer than any path`);
+			if (link && !linkFits(fileSize, compressedSize)) throw new Error(`the zip entry ${name} is a link to a target longer than any path`);
 			// A file or link is only ever made, never written over: a link of its name, made by an earlier entry, would be followed.
 			const made = error => error?.code === "EEXIST" ? new Error(`the zip entry ${name} would be written over what the archive already unpacked there`) : error;
 			// The file as written under its own name in `staging`, which is then linked into its place and removed.
@@ -276,7 +286,7 @@ export async function unzip(archive, folder) {
 					rmSync(temporary, { force: true });
 				}
 			};
-			if (link || Math.max(fileSize, compressedSize) <= wholeEntry) {
+			if (readsWhole(link, fileSize, compressedSize)) {
 				// Most entries are small: each is read and unpacked whole, which is quicker than a stream of its own. What it
 				// unpacks to is never let past the size its archive records, whatever the compressed bytes say.
 				const stored = await read(start, compressedSize);
@@ -328,7 +338,6 @@ export async function unzip(archive, folder) {
 	}
 }
 
-const run = process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
 const [command, archive, folder, strip] = process.argv.slice(2);
 if (run && command === "untar-zstd" && archive && folder) {
 	await untarZstd(archive, folder, Number(strip ?? 0));
