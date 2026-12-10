@@ -6,6 +6,7 @@ import { after, test } from "node:test";
 import { temporary } from "../packages/core/test/support/hermetic.ts";
 
 const script = join(import.meta.dirname, "..", "scripts", "release-version.mjs");
+const rules = join(import.meta.dirname, "..", "packages", "core", "src", "release-rules.ts");
 const scratch = temporary("pdd-kit-release-version-");
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -19,6 +20,8 @@ function repository(files: Record<string, string>): string {
   }
   mkdirSync(join(root, "scripts"), { recursive: true });
   copyFileSync(script, join(root, "scripts", "release-version.mjs"));
+  mkdirSync(join(root, "packages", "core", "src"), { recursive: true });
+  copyFileSync(rules, join(root, "packages", "core", "src", "release-rules.ts"));
   for (const args of [["init", "--quiet"], ["add", "--all"]]) assert.equal(spawnSync("git", args, { cwd: root }).status, 0);
   return root;
 }
@@ -36,7 +39,7 @@ const loader = (version: string) =>
 
 const release = (version: string, plugin: string, loaderVersion = version) => ({
   "package.json": manifest(version, `\n  "dependencies": { "@githubnext/pdd-kit-core": "${version}" },`),
-  "packages/core/package.json": manifest(version),
+  "packages/core/package.json": manifest(version, `\n  "type": "module",`),
   "apps/claude-code-plugin/.plugin-root/.claude-plugin/plugin.json": manifest(plugin),
   "apps/core-fixture/test/fixtures/package.json": manifest("9.9.9"),
   "packages/natives/Cargo.toml": `[package]\nname = "pdd-kit-natives"\nversion = "${version}"\n`,
