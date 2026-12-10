@@ -335,6 +335,8 @@ test("a unit's keys are read over its own files and those they import: a dynamic
         "the global object handed back by valueOf outside the unit": ["export function evil(): void {", "  const g = globalThis.valueOf();", "  Reflect.set(g, \"Ma\" + \"th\", { floor: () => 999 });", "}"],
         "a getter defined on the global object outside the unit": ["(globalThis as unknown as { __defineGetter__(k: string, f: () => unknown): void }).__defineGetter__(\"Math\", () => ({ floor: () => 999 }));"],
         "this in sloppy-mode code whose only import is a type": ["import type { Box } from \"./box\";", "function grab(this: Box | void) {", "  return this;", "}", "grab();"],
+        "this in sloppy-mode code whose only export is a namespace of types": ["export namespace N { export type X = number; }", "function grab(this: void) {", "  return this;", "}", "grab();"],
+        "this in sloppy-mode code whose only export is an empty namespace": ["export namespace Empty {}", "function grab(this: void) {", "  return this;", "}", "grab();"],
         "this in sloppy-mode code whose only export is a type": ["export type Unused = number;", "function grab(this: void) {", "  return this;", "}", "grab();"],
         "a type parameter constrained to a union with the global object, by a key outside the unit": ["export function set<T extends typeof globalThis | { other: number }>(target: T, key: keyof T): void {", "  (target[key] as any).floor = () => \"constructor\";", "}"],
         "Object.defineProperty on the global object outside the unit": ["Object.defineProperty(globalThis, \"Math\", { value: { floor: () => \"constructor\" } });"],

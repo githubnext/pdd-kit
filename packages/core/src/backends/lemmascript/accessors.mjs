@@ -383,9 +383,9 @@ const runtimeNumbers = (ts, program, unit) => {
   /**
    * Whether `statement` is ES module syntax that survives type stripping, so the file runs as strict-mode code: an
    * `import` or `export … from` or `export { … }` other than a whole `import type` or `export type` (type stripping
-   * keeps the clause, `import {} from "./x"` and `export {}` too), an `export` of a value, or `export default`. An
-   * `import type`, `export type`, an `interface`, a `declare`, and CommonJS's `import x = require(…)` and `export =`
-   * aren't.
+   * keeps the clause, `import {} from "./x"` and `export {}` too), an exported `const`, `let`, `var`, function with a
+   * body or class, or `export default`. An `import type`, `export type`, an exported `interface`, `namespace` or `enum`
+   * (stripped, or not erasable), a `declare`, and CommonJS's `import x = require(…)` and `export =` aren't.
    */
   const esmStatement = statement => {
     if (ts.isImportDeclaration(statement)) return !statement.importClause?.isTypeOnly;
@@ -393,7 +393,7 @@ const runtimeNumbers = (ts, program, unit) => {
     if (ts.isExportAssignment(statement)) return !statement.isExportEquals;
     const modifiers = ts.canHaveModifiers(statement) ? ts.getModifiers(statement) ?? [] : [];
     return modifiers.some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword) && !modifiers.some(modifier => modifier.kind === ts.SyntaxKind.DeclareKeyword)
-      && !ts.isInterfaceDeclaration(statement) && !ts.isTypeAliasDeclaration(statement);
+      && (ts.isVariableStatement(statement) || (ts.isFunctionDeclaration(statement) && statement.body !== undefined) || ts.isClassDeclaration(statement));
   };
   let sloppyFile = false;
   /**
