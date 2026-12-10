@@ -778,6 +778,12 @@ method spotRefusedNotTaken  returns (res : Bool)
     let _t55 ← takenOnTrust "builtin" #["// TRUSTED: path"] #["path"]
     return _t55
 
+method spotSplitNamesNotTaken  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    let _t56 ← takenOnTrust "" #["// TRUSTED: B", "// TRUSTED: C"] #["B", "C"]
+    return _t56
+
 method spotEveryBuiltin  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
@@ -796,5 +802,5 @@ method spotCharacterClasses  returns (res : Bool)
 method spotRawAfterBracket  returns (res : String)
   ensures ensures_1: (res = "x(cfg)" : Prop)
   do
-    let _t56 ← plainAttribute "x(r#cfg)"
-    return _t56
+    let _t57 ← plainAttribute "x(r#cfg)"
+    return _t57

@@ -32,9 +32,10 @@ import {
 
 // The proofs of attribute-rules.ts read strings as Unicode characters, and Node reads them as UTF-16 code units. The
 // rules compare a string only with ASCII text, at ASCII characters, or with JavaScript's whitespace, all of which is one
-// code unit, so the two readings agree on every well-formed string, an astral character included. Lean has no character
-// for a lone surrogate, so texts with one are checked here in Node alone. Each rule is also compared with the regular
-// expressions it replaced, on the same texts, and with the ones before them, whose every detection it keeps.
+// code unit, so on a well-formed string, an astral character included, the two readings give the same booleans,
+// classifications and returned text. An index differs after an astral character, and justify.ts uses none. Lean has
+// no character for a lone surrogate, so texts with one are checked here in Node alone. Each rule is also compared with
+// the regular expressions it replaced, on the same texts, and with the ones before them, whose every detection it keeps.
 
 const pieces = [
   "", " ", "\t", "\n", "\u00a0", "\u2028", "\ufeff", "r#", "r", "#", "cfg_attr", "cfg", "(", ")", ",", "not", "verus_keep_ghost",

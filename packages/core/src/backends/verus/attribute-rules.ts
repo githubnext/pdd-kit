@@ -1,9 +1,12 @@
 /**
  * The rules the Verus trust account reads a Rust attribute by, from its text with comments and literals masked: the
- * attribute rustc reads, whether it links or installs its item by other means than its name, and whether one the build
+ * attribute rustc reads, whether it names one of the six linking attributes or can't be read, and whether one the build
  * alone applies is taken on trust. They are apart from the I/O around them so that they are proved with LemmaScript.
- * The proofs read strings as Unicode characters and Node reads them as UTF-16 code units; they agree on every
- * well-formed string, and the tests check lone surrogates in Node.
+ * The proofs read strings as Unicode characters and Node reads them as UTF-16 code units. On a well-formed string the
+ * two give the same booleans, the same classifications and the same returned text. An index counts characters in the
+ * proofs and code units in Node, so after an astral character it differs: `segmentStart("\u{1F600}::Trait")` is 3 in
+ * Lean and 4 in Node. justify.ts calls no function that takes or returns an index. The tests check lone surrogates in
+ * Node.
  */
 
 /** Whether `c` is an ASCII letter, digit or `_`, a character of an identifier's ASCII spelling. */
@@ -85,8 +88,8 @@ export function wordAt(text: string, i: number, name: string): boolean {
 }
 
 /**
- * The name of the attribute that links or installs its item by other means than its name, `no_mangle`, `export_name`,
- * `link_section`, `global_allocator`, `panic_handler` or `used`, that stands at `i` of `text` as a whole word, or "".
+ * The name of the linking attribute, one of the six the account lists, `no_mangle`, `export_name`, `link_section`,
+ * `global_allocator`, `panic_handler` or `used`, that stands at `i` of `text` as a whole word, or "".
  */
 //@ pure
 export function linkingNameAt(text: string, i: number): string {
@@ -251,7 +254,7 @@ export function isAppliedAttribute(text: string, name: string): boolean {
 }
 
 /**
- * How an attribute links or installs its item: `how` is "applied" when it is a linking attribute itself, which rustc
+ * How an attribute names one of the six linking attributes: `how` is "applied" when it is a linking attribute itself, which rustc
  * applies wherever it stands; "conditional" when a linking attribute's name stands elsewhere in it, as in
  * `cfg_attr(<cfg>, no_mangle)`; "unread" when its path can't be read or it holds a macro's `$`, so it may be any
  * attribute; and "none" otherwise. `name` is the linking attribute's name, or "".
@@ -261,9 +264,9 @@ export interface Linking {
   name: string;
 }
 
-/** How the attribute whose masked text between its brackets is `text` links or installs its item. */
+/** How the attribute whose masked text between its brackets is `text` names one of the six linking attributes, or that it can't be read. */
 export function linkingOf(text: string): Linking {
-  // An attribute that links or installs code by other means than its name is always listed as trust
+  // An attribute that names one of the six linking attributes as a whole word, or can't be read, is never classed as none
   //@ ensures \result.how === "none" ==> plainPrefix(text, text.length).indexOf("$") < 0 && forall(j: nat, j < plainPrefix(text, text.length).length ==> linkingNameAt(plainPrefix(text, text.length), j) === "")
   // Note: what is listed, and why.
   //@ ensures \result.how === "unread" <==> (plainPrefix(text, text.length).indexOf("$") >= 0 || !pathFrom(plainPrefix(text, text.length), 0, 0))
@@ -1001,6 +1004,12 @@ export function spotUnnamedNotTaken(): boolean {
 //@ ensures \result === false
 export function spotRefusedNotTaken(): boolean {
   return takenOnTrust("builtin", ["// TRUSTED: path"], ["path"]);
+}
+
+// pdd_spot: comments that each name some of the attribute's names, none of them all, take nothing on trust.
+//@ ensures \result === false
+export function spotSplitNamesNotTaken(): boolean {
+  return takenOnTrust("", ["// TRUSTED: B", "// TRUSTED: C"], ["B", "C"]);
 }
 
 // pdd_spot: each of rustc's own attributes that can drop an item, give a module another file, or change what it links as is built in.

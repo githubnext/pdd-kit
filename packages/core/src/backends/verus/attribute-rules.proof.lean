@@ -420,6 +420,20 @@ prove_correct spotUnnamedNotTaken by
 prove_correct spotRefusedNotTaken by
   velvet_vcgen [spotRefusedNotTaken] with (expose_names; try finish)
 
+prove_correct spotSplitNamesNotTaken by
+  velvet_vcgen [spotSplitNamesNotTaken] with (expose_names; try finish)
+  cases h : a
+  · rfl
+  · obtain ⟨_, c, hc, hall⟩ := ensures_1.mp h
+    have : c = 0 ∨ c = 1 := by simp at hc; omega
+    rcases this with rfl | rfl
+    · have := hall 1 (by decide)
+      revert this
+      decide
+    · have := hall 0 (by decide)
+      revert this
+      decide
+
 prove_correct spotEveryBuiltin by
   velvet_vcgen [spotEveryBuiltin] with (expose_names; try finish)
   simp (config := { decide := true }) [Pure.spotEveryBuiltin, Pure.isBuiltinAttribute]

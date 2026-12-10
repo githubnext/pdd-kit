@@ -18,6 +18,7 @@ import {
   spotRawIdentifierPlain,
   spotRawUsedApplied,
   spotRefusedNotTaken,
+  spotSplitNamesNotTaken,
   spotTwoAttributesRefused,
   spotUnnamedNotTaken,
   spotUnsafeUsedApplied,
@@ -133,6 +134,13 @@ export function refuteRefusedNotTaken(): boolean {
   return spotRefusedNotTaken();
 }
 
+// pdd_refute: split_names_taken
+//@ skip
+//@ ensures \result === true
+export function refuteSplitNamesNotTaken(): boolean {
+  return spotSplitNamesNotTaken();
+}
+
 // pdd_refute: derive_names_whole_paths
 //@ skip
 //@ ensures \result.length === 2 && \result[0] === "a::B" && \result[1] === "C"
@@ -184,6 +192,7 @@ test("each spot gives the answer its contract states", () => {
   assert.equal(spotNamedTaken(), true);
   assert.equal(spotUnnamedNotTaken(), false);
   assert.equal(spotRefusedNotTaken(), false);
+  assert.equal(spotSplitNamesNotTaken(), false);
   assert.deepEqual(spotDeriveNames(), ["B", "C"]);
   assert.equal(spotEveryBuiltin(), true);
   assert.equal(spotEveryLinkingName(), true);

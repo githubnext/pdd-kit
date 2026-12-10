@@ -7717,10 +7717,13 @@ function compareTrust(items, expected, file) {
 // attribute-rules.ts
 /**
  * The rules the Verus trust account reads a Rust attribute by, from its text with comments and literals masked: the
- * attribute rustc reads, whether it links or installs its item by other means than its name, and whether one the build
+ * attribute rustc reads, whether it names one of the six linking attributes or can't be read, and whether one the build
  * alone applies is taken on trust. They are apart from the I/O around them so that they are proved with LemmaScript.
- * The proofs read strings as Unicode characters and Node reads them as UTF-16 code units; they agree on every
- * well-formed string, and the tests check lone surrogates in Node.
+ * The proofs read strings as Unicode characters and Node reads them as UTF-16 code units. On a well-formed string the
+ * two give the same booleans, the same classifications and the same returned text. An index counts characters in the
+ * proofs and code units in Node, so after an astral character it differs: `segmentStart("\u{1F600}::Trait")` is 3 in
+ * Lean and 4 in Node. justify.ts calls no function that takes or returns an index. The tests check lone surrogates in
+ * Node.
  */
 /** Whether `c` is an ASCII letter, digit or `_`, a character of an identifier's ASCII spelling. */
 //@ pure
@@ -7795,8 +7798,8 @@ function wordAt(text, i, name) {
     return text.slice(i, i + name.length) === name && (i === 0 || !isWordChar(text.slice(i - 1, i))) && !isWordChar(text.slice(i + name.length, i + name.length + 1));
 }
 /**
- * The name of the attribute that links or installs its item by other means than its name, `no_mangle`, `export_name`,
- * `link_section`, `global_allocator`, `panic_handler` or `used`, that stands at `i` of `text` as a whole word, or "".
+ * The name of the linking attribute, one of the six the account lists, `no_mangle`, `export_name`, `link_section`,
+ * `global_allocator`, `panic_handler` or `used`, that stands at `i` of `text` as a whole word, or "".
  */
 //@ pure
 function linkingNameAt(text, i) {
@@ -7985,9 +7988,9 @@ function isAppliedAttribute(text, name) {
         answer = false;
     return answer;
 }
-/** How the attribute whose masked text between its brackets is `text` links or installs its item. */
+/** How the attribute whose masked text between its brackets is `text` names one of the six linking attributes, or that it can't be read. */
 function linkingOf(text) {
-    // An attribute that links or installs code by other means than its name is always listed as trust
+    // An attribute that names one of the six linking attributes as a whole word, or can't be read, is never classed as none
     //@ ensures \result.how === "none" ==> plainPrefix(text, text.length).indexOf("$") < 0 && forall(j: nat, j < plainPrefix(text, text.length).length ==> linkingNameAt(plainPrefix(text, text.length), j) === "")
     // Note: what is listed, and why.
     //@ ensures \result.how === "unread" <==> (plainPrefix(text, text.length).indexOf("$") >= 0 || !pathFrom(plainPrefix(text, text.length), 0, 0))
@@ -8751,6 +8754,11 @@ function spotUnnamedNotTaken() {
 //@ ensures \result === false
 function spotRefusedNotTaken() {
     return takenOnTrust("builtin", ["// TRUSTED: path"], ["path"]);
+}
+// pdd_spot: comments that each name some of the attribute's names, none of them all, take nothing on trust.
+//@ ensures \result === false
+function spotSplitNamesNotTaken() {
+    return takenOnTrust("", ["// TRUSTED: B", "// TRUSTED: C"], ["B", "C"]);
 }
 // pdd_spot: each of rustc's own attributes that can drop an item, give a module another file, or change what it links as is built in.
 //@ ensures \result === true
