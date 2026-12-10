@@ -99,6 +99,18 @@ mod job {
         if job.is_null() {
             return Err(Error::from_reason(format!("can't open the job object {name}: {}", std::io::Error::last_os_error())));
         }
+        // A job another process made keeps its limits as they are: this one only reports that it was there.
+        if !existed {
+            set_limits(job)?;
+        }
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        JOBS.lock().unwrap_or_else(PoisonError::into_inner).get_or_insert_with(HashMap::new).insert(id, job as usize);
+        Ok((id, existed))
+    }
+
+    /// Sets the limits of `job`, one this install made: KILL_ON_JOB_CLOSE alone, so no process breaks away. Closes
+    /// `job` when it can't.
+    fn set_limits(job: HANDLE) -> Result<()> {
         // SAFETY: a zeroed limit structure is a valid one; only KILL_ON_JOB_CLOSE is set, so no process breaks away.
         let set = unsafe {
             let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
@@ -107,13 +119,11 @@ mod job {
         };
         if set == 0 {
             let error = std::io::Error::last_os_error();
-            // SAFETY: the handle made above.
+            // SAFETY: `job`, open, which no one else closes.
             unsafe { CloseHandle(job) };
             return Err(Error::from_reason(format!("can't set the job object's limits: {error}")));
         }
-        let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        JOBS.lock().unwrap_or_else(PoisonError::into_inner).get_or_insert_with(HashMap::new).insert(id, job as usize);
-        Ok((id, existed))
+        Ok(())
     }
 
     /// The right to read a job's processes (winnt.h's JOB_OBJECT_QUERY): all a found job is used for.
@@ -297,8 +307,9 @@ pub struct InstallJob {
     pub existed: bool,
 }
 
-/// Opens the job object named `name`, on Windows, making it when no process holds it: it lets no process break away,
-/// and kills every process in it once no process holds it. Elsewhere, where none is needed, id 0.
+/// Opens the job object named `name`, on Windows, making it when no process holds it. One it makes lets no process
+/// break away, and kills every process in it once no process holds it; one that was there keeps its limits as they
+/// are, and `existed` says so. Elsewhere, where none is needed, id 0.
 #[napi]
 pub fn install_job_open(name: String) -> Result<InstallJob> {
     #[cfg(windows)]

@@ -151,8 +151,9 @@ export declare function installJobClose(id: number): void
 export declare function installJobFind(name: string): number | null
 
 /**
- * Opens the job object named `name`, on Windows, making it when no process holds it: it lets no process break away,
- * and kills every process in it once no process holds it. Elsewhere, where none is needed, id 0.
+ * Opens the job object named `name`, on Windows, making it when no process holds it. One it makes lets no process
+ * break away, and kills every process in it once no process holds it; one that was there keeps its limits as they
+ * are, and `existed` says so. Elsewhere, where none is needed, id 0.
  */
 export declare function installJobOpen(name: string): InstallJob
 
