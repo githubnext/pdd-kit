@@ -1497,7 +1497,7 @@ test("LemmaScript: the gate refuses an --audit that isn't the audit program it c
   // The form some runs used: the unit's files after --audit, which takes the first as the audit program.
   const wrong = await trustGate(["lemmascript", "--root", root, "--audit", join(root, "src/a.ts"), join(root, "src/a.test.ts")], program);
   assert.equal(wrong.exitCode, 2, wrong.text);
-  assert.match(wrong.text, /^--audit .*src\/a\.ts isn't the audit program this gate carries, PddKitAudit\.lean, so Lean's audit would run something else: give \.github\/pdd-kit\/PddKitAudit\.lean there, or leave --audit out\.\n/, wrong.text);
+  assert.match(wrong.text, /^--audit .*src[\\/]a\.ts isn't the audit program this gate carries, PddKitAudit\.lean, so Lean's audit would run something else: give \.github\/pdd-kit\/PddKitAudit\.lean there, or leave --audit out\.\n/, wrong.text);
   const missing = await trustGate(["lemmascript", "--root", root, "--audit", join(root, "nowhere.lean"), join(root, "src/a.ts")], program);
   assert.equal(missing.exitCode, 2, missing.text);
   // A copy of the program, byte for byte, is the program: the gate goes on to check the files.
@@ -1506,6 +1506,16 @@ test("LemmaScript: the gate refuses an --audit that isn't the audit program it c
   // So is one a checkout on Windows wrote with \r\n line ends, as trust-gate --check reads it.
   const crlf = await trustGate(["lemmascript", "--root", root, "--audit", join(root, "crlf/PddKitAudit.lean"), join(root, "src/a.ts")], program);
   assert.notEqual(crlf.exitCode, 2, crlf.text);
+  // A pipe named there is refused without a read, which would wait for a writer: the gate runs in a process of its own
+  // here, so a read that blocks fails the test at its timeout instead of stopping the test file.
+  if (process.platform !== "win32") {
+    const fifo = join(root, "fifo.lean");
+    execFileSync("mkfifo", [fifo]);
+    const main = new URL("../src/backends/trust-kit/main.ts", import.meta.url).href;
+    const args = ["lemmascript", "--root", root, "--audit", fifo, join(root, "src/a.ts")];
+    const piped = spawnSync(process.execPath, ["--input-type=module", "-e", `const { trustGate } = await import(${JSON.stringify(main)}); console.log((await trustGate(${JSON.stringify(args)}, ${JSON.stringify(program)})).exitCode);`], { encoding: "utf8", timeout: 60_000 });
+    assert.equal(piped.stdout.trim(), "2", `${piped.error ?? ""}${piped.stderr}`);
+  }
 });
 
 test("LemmaScript: Lean's audit doesn't run in a Lake package whose lean-toolchain names another toolchain, or without the pinned one installed, so elan downloads nothing", async t => {

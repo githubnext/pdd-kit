@@ -18,7 +18,7 @@
 // pdd-kit trust gate for: lemmascript, verus
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { accessSync, closeSync, constants, existsSync, fstatSync, openSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { access, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
@@ -9077,13 +9077,24 @@ function repositoryRoot() {
     return top?.status === 0 && top.stdout.trim() ? top.stdout.trim() : process.cwd();
 }
 /**
- * Whether the files at `a` and `b` both read, with the same bytes once each `\r\n` is read as `\n`, as trust-gate
- * --check reads the files it wrote: a checkout on Windows can write either line end.
+ * Whether the file at `a` holds the program at `b`, the same bytes once each `\r\n` is read as `\n`, as trust-gate
+ * --check reads the files it wrote: a checkout on Windows can write either line end. `a` is read only when it is a
+ * regular file no longer than the program with every line end doubled, opened so that a pipe can't block the read.
  */
 function sameText(a, b) {
+    const text = (path, limit) => {
+        const fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+        try {
+            const stat = fstatSync(fd);
+            return stat.isFile() && stat.size <= limit ? readFileSync(fd, "latin1").replaceAll("\r\n", "\n") : undefined;
+        }
+        finally {
+            closeSync(fd);
+        }
+    };
     try {
-        const text = (path) => readFileSync(path, "latin1").replaceAll("\r\n", "\n");
-        return text(a) === text(b);
+        const program = text(b, Number.MAX_SAFE_INTEGER);
+        return program !== undefined && text(a, 2 * program.length) === program;
     }
     catch {
         return false;
@@ -17454,7 +17465,7 @@ else if (backend === "--help" || backend === "-h") {
 }
 else if (backend === "verus") process.exitCode = await verusGate.checkTrust(rest, {"version":"0.2026.11.29.f823b28","sha256":{"linux-x64":"1cb9ec46bb68674a46697f1abb50b2471eda7bd91604cc5fca616821678acb16","linux-arm64":"04d4734090552428266cf1b15435f0b604603c4b9ec02dbb1dd1120e62bc3e09","darwin-arm64":"ba1f2414ad310b244e5ce69d92346cce69f63d03a3ebb74e452f5e064335e45d","darwin-x64":"41e7fc6f9b479404c2b62eaaa3ba3ea818e0b5aa7841afb51cafc5419f2d989c","win32-x64":"40e564b0cb5d2407185a1f0a8c5598734ca2c13878284b53b055fe9cc13002e4","win32-arm64":"8d693ef5bcbd53623bf91251f98807dd63fa3f30a5b9e6555f43ddf71877e34e"}});
 else if (served.includes(backend) || (backend === "pulse-csharp-files" && served.includes("pulse-csharp"))) {
-  const gateResult = await kitGate.trustGate(process.argv.slice(2), decodeURIComponent(new URL("./PddKitAudit.lean", import.meta.url).pathname).replace(/^\/(?=[A-Za-z]:)/, ""));
+  const gateResult = await kitGate.trustGate(process.argv.slice(2), fileURLToPath(new URL("./PddKitAudit.lean", import.meta.url)));
   if (gateResult.exitCode === 2) console.error(gateResult.text);
   else console.log(gateResult.text);
   process.exitCode = gateResult.exitCode;

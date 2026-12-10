@@ -14,7 +14,7 @@
  * justified`, 1 when it doesn't, and 2 on a mistake in its arguments. `--help` or `-h`, alone or right after the
  * backend, prints how to call it, for that backend or for every one, and returns 0; anywhere else it is a mistake.
  */
-import { readFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
 import { isAbsolute, resolve, sep } from "node:path";
 
 import { lemmascriptTrust } from "../lemmascript/trust.ts";
@@ -47,13 +47,23 @@ function repositoryRoot(): string {
 }
 
 /**
- * Whether the files at `a` and `b` both read, with the same bytes once each `\r\n` is read as `\n`, as trust-gate
- * --check reads the files it wrote: a checkout on Windows can write either line end.
+ * Whether the file at `a` holds the program at `b`, the same bytes once each `\r\n` is read as `\n`, as trust-gate
+ * --check reads the files it wrote: a checkout on Windows can write either line end. `a` is read only when it is a
+ * regular file no longer than the program with every line end doubled, opened so that a pipe can't block the read.
  */
 function sameText(a: string, b: string): boolean {
+  const text = (path: string, limit: number): string | undefined => {
+    const fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    try {
+      const stat = fstatSync(fd);
+      return stat.isFile() && stat.size <= limit ? readFileSync(fd, "latin1").replaceAll("\r\n", "\n") : undefined;
+    } finally {
+      closeSync(fd);
+    }
+  };
   try {
-    const text = (path: string) => readFileSync(path, "latin1").replaceAll("\r\n", "\n");
-    return text(a) === text(b);
+    const program = text(b, Number.MAX_SAFE_INTEGER);
+    return program !== undefined && text(a, 2 * program.length) === program;
   } catch {
     return false;
   }
