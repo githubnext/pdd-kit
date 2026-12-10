@@ -1800,7 +1800,8 @@ const comparisonOps = new Set(["<", "<=", ">", ">=", "===", "!=="]);
  * `fn`'s parameters typed int, `\result` typed int, a quantifier's name bound as an int, a `let mut` typed int (lsc writes
  * its type), a field of int type, an element of an int parameter array, a call that gives an int, or a `const` whose value
  * has such a leaf. A `const` lsc writes with no type, as `let n := s.length`, takes its value's: a natural number from a
- * length or a literal, whatever lsc's IR types it as.
+ * length or a literal, whatever lsc's IR types it as. A bound of a string's slice is computed on integers whatever its
+ * leaves are: lsc's JSString.slice takes Int bounds, so Lean casts each leaf to Int, as it does in code.
  */
 function integerTrees(fn) {
   const lets = new Map();
@@ -1829,9 +1830,9 @@ function integerTrees(fn) {
     }
   };
   const trees = new WeakMap();
-  /** Marks each subtraction of the arithmetic tree rooted at `root` with whether the tree has an integer leaf. */
-  const mark = (root, bound) => {
-    const isInt = intLeaf(root, bound, 0);
+  /** Marks each subtraction of the arithmetic tree rooted at `root` with whether Lean computes it on integers. */
+  const mark = (root, bound, sliceBound) => {
+    const isInt = sliceBound || intLeaf(root, bound, 0);
     const down = e => {
       if (e?.kind === "binop" && (arithmeticOps.has(e.op) || comparisonOps.has(e.op))) {
         if (e.op === "-") trees.set(e, isInt);
@@ -1843,15 +1844,15 @@ function integerTrees(fn) {
     down(root);
   };
   /** Finds each arithmetic tree's root in a clause, with the quantifier names bound around it. */
-  const visit = (e, bound, inTree) => {
+  const visit = (e, bound, inTree, parent) => {
     if (!e || typeof e !== "object") return;
     const arithmetic = e.kind === "binop" && (arithmeticOps.has(e.op) || comparisonOps.has(e.op));
-    if (arithmetic && !inTree) mark(e, bound);
+    if (arithmetic && !inTree) mark(e, bound, parent?.kind === "call" && parent.builtinId === "string.slice" && parent.args?.includes(e));
     if (e.kind === "forall" || e.kind === "exists") { visit(e.body, new Map([...bound, [e.var, e.varTy?.kind]]), false); return; }
     for (const [key, value] of Object.entries(e)) {
       if (key === "ty" || key === "varTy") continue;
       const children = Array.isArray(value) ? value : [value];
-      for (const child of children) if (child && typeof child === "object" && typeof child.kind === "string") visit(child, bound, arithmetic || (inTree && (child.kind === "unop" || child.kind === "conditional")));
+      for (const child of children) if (child && typeof child === "object" && typeof child.kind === "string") visit(child, bound, arithmetic || (inTree && (child.kind === "unop" || child.kind === "conditional")), e);
     }
   };
   const clauses = [...fn.requires ?? [], ...fn.ensures ?? []];

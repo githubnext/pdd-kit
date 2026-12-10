@@ -824,17 +824,20 @@ export const clauseCases: Record<string, { admits: string[]; refuses: string[] }
     },
     "clause-subtraction": {
         admits: [
-            lines("export function f(s: string): boolean {", "  //@ ensures s !== \"\" ==> \\result === (s.slice(s.length - 1, s.length) === \".\")", "  return s.length > 0 && s.slice(s.length - 1, s.length) === \".\";", "}"),
+            lines("export function f(s: string): boolean {", "  //@ ensures s !== \"\" ==> \\result === (s.length - 1 < 3)", "  return s.length > 0 && s.length < 4;", "}"),
             lines("export function f(s: string): boolean {", "  //@ ensures \\result <==> s.length < 3", "  return s.length < 3;", "}"),
+            // A bound of a string's slice is an integer in lsc's Lean, as in JavaScript, which counts one below 0 from the end.
+            lines("export function f(s: string, w: number): boolean {", "  //@ type w nat", "  //@ ensures \\result <==> s.slice(w - 3, w) === \"});\"", "  return s.slice(w - 3, w) === \"});\";", "}"),
+            lines("export function f(s: string): string {", "  //@ ensures \\result === s.slice(0, s.length - 4) + \".cfg\"", "  return s.slice(0, s.length - 4) + \".cfg\";", "}"),
             lines("export function f(x: number): boolean {", "  //@ ensures \\result === (x - 3 < 0)", "  return x - 3 < 0;", "}"),
             // A parameter of a type that names a natural number (`abbrev Index := Nat` in lsc's Lean) is one.
-            lines("//@ type nat", "type Index = number;", "export function f(s: string, start: Index): Index {", "  //@ ensures \\result === s.length || (start + 2 <= \\result && s.slice(\\result - 2, \\result) === \"*)\")", "  return s.length;", "}"),
+            lines("//@ type nat", "type Index = number;", "export function f(s: string, start: Index): Index {", "  //@ ensures \\result === s.length || (start + 2 <= \\result && \\result - 2 < s.length)", "  return s.length;", "}"),
             // A sum at most a length is each summand when the other is a length, which is never negative.
-            lines("export function f(s: string, head: string, tail: string): boolean {", "  //@ ensures \\result <==> (s.length >= head.length + tail.length && s.slice(s.length - tail.length, s.length) === tail)", "  return true;", "}"),
+            lines("export function f(s: string, head: string, tail: string): boolean {", "  //@ ensures \\result <==> (s.length >= head.length + tail.length && s.length - tail.length >= head.length)", "  return true;", "}"),
             // A name lsc types as a natural number is never negative: `stop !== 0` and `stop === i` make i at least 1.
-            lines("export function f(s: string, e: number): number {", "  //@ type e nat", "  //@ type i nat", "  //@ type stop nat", "  let i = e;", "  let stop = 0;", "  while (i > stop) {", "    //@ invariant stop === 0 || (stop === i && s.slice(i - 1, i) !== \" \")", "    //@ decreases i - stop", "    if (s.slice(i - 1, i) === \" \") i = i - 1;", "    else stop = i;", "  }", "  return i;", "}"),
+            lines("export function f(s: string, e: number): number {", "  //@ type e nat", "  //@ type i nat", "  //@ type stop nat", "  let i = e;", "  let stop = 0;", "  while (i > stop) {", "    //@ invariant stop === 0 || (stop === i && i - 1 < s.length)", "    //@ decreases i - stop", "    if (s.slice(i - 1, i) === \" \") i = i - 1;", "    else stop = i;", "  }", "  return i;", "}"),
             // A field lsc types as a natural number is never negative.
-            lines("export interface Span {", "  lo: number; //@ type nat", "  hi: number; //@ type nat", "}", "export function f(s: string, sp: Span): boolean {", "  //@ ensures \\result <==> (sp.hi === sp.lo + 1 && s.slice(sp.hi - 1, sp.hi) === \"x\")", "  return true;", "}"),
+            lines("export interface Span {", "  lo: number; //@ type nat", "  hi: number; //@ type nat", "}", "export function f(s: string, sp: Span): boolean {", "  //@ ensures \\result <==> (sp.hi === sp.lo + 1 && sp.hi - 1 < s.length)", "  return true;", "}"),
         ],
         refuses: [
             lines("export function f(s: string): boolean {", "  //@ ensures \\result <==> s.length - 3 < 0", "  return s.length < 3;", "}"),
@@ -844,12 +847,12 @@ export const clauseCases: Record<string, { admits: string[]; refuses: string[] }
             // Two copies of one unfaithful clause can't vouch for each other: each is refused.
             lines("export function f(s: string): boolean {", "  //@ ensures s.length - 1 >= 0", "  //@ ensures s.length - 1 >= 0", "  return true;", "}"),
             lines("export function f(s: string): boolean {", "  //@ requires s.length - 1 >= 0", "  //@ requires s.length - 1 >= 0", "  return true;", "}"),
-            lines("//@ type nat", "type Index = number;", "export function f(s: string, start: number): Index {", "  //@ ensures \\result === s.length || (start + 2 <= \\result && s.slice(\\result - 2, \\result) === \"*)\")", "  return s.length;", "}"),
+            lines("//@ type nat", "type Index = number;", "export function f(s: string, start: number): Index {", "  //@ ensures \\result === s.length || (start + 2 <= \\result && \\result - 2 < s.length)", "  return s.length;", "}"),
             // Only a length is dropped from a sum, and a sum on the larger side bounds neither summand.
-            lines("export function f(s: string, n: number, tail: string): boolean {", "  //@ ensures \\result <==> (s.length >= n + tail.length && s.slice(s.length - tail.length, s.length) === tail)", "  return true;", "}"),
-            lines("export function f(s: string, head: string, tail: string): boolean {", "  //@ ensures \\result <==> (s.length + head.length >= tail.length && s.slice(s.length - tail.length, s.length) === tail)", "  return true;", "}"),
-            lines("export function f(s: string, e: number): number {", "  //@ type e nat", "  //@ type i nat", "  let i = e;", "  let stop = 0;", "  while (i > stop) {", "    //@ invariant stop === 5 || (stop === i && s.slice(i - 1, i) !== \" \")", "    //@ decreases i - stop", "    if (s.slice(i - 1, i) === \" \") i = i - 1;", "    else stop = i;", "  }", "  return i;", "}"),
-            lines("export interface Span {", "  lo: number;", "  hi: number; //@ type nat", "}", "export function f(s: string, sp: Span): boolean {", "  //@ ensures \\result <==> (sp.hi === sp.lo + 1 && s.slice(sp.hi - 1, sp.hi) === \"x\")", "  return true;", "}"),
+            lines("export function f(s: string, n: number, tail: string): boolean {", "  //@ ensures \\result <==> (s.length >= n + tail.length && s.length - tail.length > 0)", "  return true;", "}"),
+            lines("export function f(s: string, head: string, tail: string): boolean {", "  //@ ensures \\result <==> (s.length + head.length >= tail.length && s.length - tail.length > 0)", "  return true;", "}"),
+            lines("export function f(s: string, e: number): number {", "  //@ type e nat", "  //@ type i nat", "  let i = e;", "  let stop = 0;", "  while (i > stop) {", "    //@ invariant stop === 5 || (stop === i && i - 1 < s.length)", "    //@ decreases i - stop", "    if (s.slice(i - 1, i) === \" \") i = i - 1;", "    else stop = i;", "  }", "  return i;", "}"),
+            lines("export interface Span {", "  lo: number;", "  hi: number; //@ type nat", "}", "export function f(s: string, sp: Span): boolean {", "  //@ ensures \\result <==> (sp.hi === sp.lo + 1 && sp.hi - 1 < s.length)", "  return true;", "}"),
         ],
     },
 };
@@ -930,7 +933,7 @@ export const clauseFamily = {
         "//@ type nat",
         "type Index = number;",
         "export function closeAt(s: string, start: Index): Index {",
-        "  //@ ensures \\result === s.length || (start + 2 <= \\result && s.slice(\\result - 2, \\result) === \"*)\")",
+        "  //@ ensures \\result === s.length || (start + 2 <= \\result && \\result - 2 >= start && s.slice(\\result - 2, \\result) === \"*)\")",
         "  if (start + 2 <= s.length && s.slice(start, start + 2) === \"*)\") return start + 2;",
         "  return s.length;",
         "}",
@@ -948,7 +951,7 @@ export const clauseFamily = {
         "  return parts.length > dashAt(parts, 0) + 1 && parts[dashAt(parts, 0) + 1] === \"\";",
         "}",
         "export function endsWithTail(s: string, head: string, tail: string): boolean {",
-        "  //@ ensures \\result <==> (s.length >= head.length + tail.length && s.slice(s.length - tail.length, s.length) === tail)",
+        "  //@ ensures \\result <==> (s.length >= head.length + tail.length && s.length - tail.length >= head.length && s.slice(s.length - tail.length, s.length) === tail)",
         "  return s.length >= head.length + tail.length && s.slice(s.length - tail.length, s.length) === tail;",
         "}",
         "export interface Span {",
@@ -956,8 +959,17 @@ export const clauseFamily = {
         "  hi: number; //@ type nat",
         "}",
         "export function markAt(s: string, sp: Span): boolean {",
-        "  //@ ensures \\result <==> (sp.hi === sp.lo + 1 && s.slice(sp.hi - 1, sp.hi) === \"x\")",
+        "  //@ ensures \\result <==> (sp.hi === sp.lo + 1 && sp.hi - 1 === sp.lo && s.slice(sp.hi - 1, sp.hi) === \"x\")",
         "  return sp.hi === sp.lo + 1 && s.slice(sp.hi - 1, sp.hi) === \"x\";",
+        "}",
+        // A bound of a string's slice below 0 counts from the end in both, where a natural number's subtraction would stop
+        // at 0; the code reaches each slice from a bound at least 0, so only the clause slices at w - 3.
+        "export function sliceBack(s: string, w: number): string {",
+        "  //@ type w nat",
+        "  //@ ensures \\result === s.slice(w - 3, w)",
+        "  if (w >= 3) return s.slice(w - 3, w);",
+        "  if (s.length + w >= 3) return s.slice(s.length + w - 3, w);",
+        "  return s.slice(0, w);",
         "}",
         "export function head(xs: number[]): number {",
         "  //@ ensures \\result === xs[0]",
@@ -990,9 +1002,10 @@ export const clauseFamily = {
             { fn: "firstA", ensures: 2, args: [xs], node: (r: unknown) => (r as { ok: boolean }).ok || (r as { at: number }).at === 0 - 1 },
         ]),
         ...[[], ["-"], ["a", "-", ""], ["a", "-", "b"], ["-", "", "x"], ["a", "b"]].map(parts => ({ fn: "emptyAfterDash", ensures: 1, args: [parts], node: (r: unknown) => { const d = parts.indexOf("-") < 0 ? parts.length : parts.indexOf("-"); return r === (parts.length > d + 1 && parts[d + 1] === ""); } })),
-        ...([["abc", "a", "c"], ["ab", "ab", "b"], ["", "", ""], ["xyz", "", "yz"], ["x", "x", "y"]] as [string, string, string][]).map(([text, head, tail]) => ({ fn: "endsWithTail", ensures: 1, args: [text, head, tail], node: (r: unknown) => r === (text.length >= head.length + tail.length && text.slice(text.length - tail.length, text.length) === tail) })),
-        ...([["x", 0, 1], ["ax", 1, 2], ["ab", 1, 2], ["x", 0, 0], ["", 0, 1]] as [string, number, number][]).map(([text, lo, hi]) => ({ fn: "markAt", ensures: 1, args: [text, { lo, hi }], node: (r: unknown) => r === (hi === lo + 1 && text.slice(hi - 1, hi) === "x") })),
-        ...([["*)", 0], ["a*)", 1], ["ab", 0], ["(* x *)", 5], ["", 0], ["*)", 1]] as [string, number][]).map(([text, start]) => ({ fn: "closeAt", ensures: 1, args: [text, start], node: (r: unknown) => r === text.length || (start + 2 <= (r as number) && text.slice((r as number) - 2, r as number) === "*)") })),
+        ...([["abc", "a", "c"], ["ab", "ab", "b"], ["", "", ""], ["xyz", "", "yz"], ["x", "x", "y"]] as [string, string, string][]).map(([text, head, tail]) => ({ fn: "endsWithTail", ensures: 1, args: [text, head, tail], node: (r: unknown) => r === (text.length >= head.length + tail.length && text.length - tail.length >= head.length && text.slice(text.length - tail.length, text.length) === tail) })),
+        ...([["x", 0, 1], ["ax", 1, 2], ["ab", 1, 2], ["x", 0, 0], ["", 0, 1]] as [string, number, number][]).map(([text, lo, hi]) => ({ fn: "markAt", ensures: 1, args: [text, { lo, hi }], node: (r: unknown) => r === (hi === lo + 1 && hi - 1 === lo && text.slice(hi - 1, hi) === "x") })),
+        ...([["*)", 0], ["a*)", 1], ["ab", 0], ["(* x *)", 5], ["", 0], ["*)", 1]] as [string, number][]).map(([text, start]) => ({ fn: "closeAt", ensures: 1, args: [text, start], node: (r: unknown) => r === text.length || (start + 2 <= (r as number) && (r as number) - 2 >= start && text.slice((r as number) - 2, r as number) === "*)") })),
+        ...["", "a", "ab", "});", "abcdef"].flatMap(text => [0, 1, 2, 3, 4, 5, 6].map(w => ({ fn: "sliceBack", ensures: 1, args: [text, w], node: (r: unknown) => r === text.slice(w - 3, w) }))),
     ] as { fn: string; ensures: number; args: Value[]; node: (result: unknown) => boolean }[],
     /** The clause outside the subset, on an input where Lean's reading and Node's differ. */
     divergent: { fn: "head", ensures: 1, args: [[]] as Value[], node: (r: unknown) => r === ([] as number[])[0] },
