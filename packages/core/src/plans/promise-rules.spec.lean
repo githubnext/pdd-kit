@@ -48,7 +48,7 @@ theorem isWordChar_iff (c : String) :
 theorem slice_toList (s : String) (a b : Int) (ha : 0 ≤ a) (hb : 0 ≤ b) :
     (JSString.slice s a b).toList = (s.toList.drop a.toNat).take (b.toNat - a.toNat) := by
   unfold JSString.slice
-  simp only [show ¬ a < 0 by omega, show ¬ b < 0 by omega, if_false, String.toList_ofList, ← String.length_toList]
+  simp only [show ¬ a < 0 by omega, show ¬ b < 0 by omega, ite_false, String.toList_ofList, ← String.length_toList]
   generalize s.toList = l
   by_cases hal : a ≤ l.length
   · rw [min_eq_right hal]

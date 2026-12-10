@@ -24,13 +24,12 @@ prove_correct spotWrappedSentenceFirst by
   dsimp only
   obtain ⟨hs1, h1⟩ := readFrom_spec #[0, -1, -1] 0 #[false, true, true] (by decide)
   generalize readFrom #[0, -1, -1] 0 #[false, true, true] = r1 at *
-  have a0 := h1 0 (by decide)
   have a1 := h1 1 (by decide)
   have a2 := h1 2 (by decide)
-  simp (config := { decide := true }) at a0 a1 a2
+  simp (config := { decide := true }) at a1 a2
   obtain ⟨_, h2⟩ := readFrom_spec r1 1 #[false, false, true] (by simp [hs1])
   rw [h2 2 (by simp [hs1])]
-  simp [a0, a1, a2]
+  simp [a1, a2]
 
 prove_correct spotStackedSentences by
   velvet_vcgen [spotStackedSentences]
@@ -38,13 +37,12 @@ prove_correct spotStackedSentences by
   dsimp only
   obtain ⟨hs1, h1⟩ := readFrom_spec #[0, -1, -1] 0 #[false, true, false] (by decide)
   generalize readFrom #[0, -1, -1] 0 #[false, true, false] = r1 at *
-  have a0 := h1 0 (by decide)
   have a1 := h1 1 (by decide)
   have a2 := h1 2 (by decide)
-  simp (config := { decide := true }) at a0 a1 a2
+  simp (config := { decide := true }) at a1 a2
   obtain ⟨_, h2⟩ := readFrom_spec r1 1 #[false, false, true] (by simp [hs1])
   rw [h2 2 (by simp [hs1])]
-  simp [a0, a1, a2]
+  simp [a1, a2]
 
 prove_correct spotWrappedFirstLineAlone by
   velvet_vcgen [spotWrappedFirstLineAlone]
@@ -68,13 +66,12 @@ prove_correct spotUnreadLine by
   dsimp only
   obtain ⟨hs1, h1⟩ := readFrom_spec #[0, -1, -1] 0 #[false, true, false] (by decide)
   generalize readFrom #[0, -1, -1] 0 #[false, true, false] = r1 at *
-  have a0 := h1 0 (by decide)
   have a1 := h1 1 (by decide)
   have a2 := h1 2 (by decide)
-  simp (config := { decide := true }) at a0 a1 a2
+  simp (config := { decide := true }) at a1 a2
   obtain ⟨_, h2⟩ := readFrom_spec r1 1 #[false, false, false] (by simp [hs1])
   rw [h2 2 (by simp [hs1])]
-  simp [a0, a1, a2]
+  simp [a1, a2]
 
 prove_correct spotUnreachedStart by
   velvet_vcgen [spotUnreachedStart]
@@ -82,13 +79,12 @@ prove_correct spotUnreachedStart by
   dsimp only
   obtain ⟨hs1, h1⟩ := readFrom_spec #[0, -1, -1] 0 #[false, false, false] (by decide)
   generalize readFrom #[0, -1, -1] 0 #[false, false, false] = r1 at *
-  have a0 := h1 0 (by decide)
   have a1 := h1 1 (by decide)
   have a2 := h1 2 (by decide)
-  simp (config := { decide := true }) at a0 a1 a2
+  simp (config := { decide := true }) at a1 a2
   obtain ⟨_, h2⟩ := readFrom_spec r1 1 #[false, false, true] (by simp [hs1])
   rw [h2 2 (by simp [hs1])]
-  simp [a0, a1, a2]
+  simp [a1, a2]
 
 prove_correct spotStackedCuts by
   velvet_vcgen [spotStackedCuts]
@@ -164,10 +160,10 @@ prove_correct spotOpenBlockCloses by
     obtain ⟨hcomm, he, hs, hcl⟩ := e1 (by decide)
     have hi : JSString.indexOf "* the loan is due */" "*/" = 18 := by decide
     rw [hi] at he hcl
-    simp only [show (0 : Int) ≤ 18 by decide, if_true] at he hcl
+    simp only [show (0 : Int) ≤ 18 by decide, ite_true] at he hcl
     rw [he] at hs
     simp only [show JSString.slice "* the loan is due */" 0 1 = "*" by decide, show (0 : Int) < 18 by decide, and_self,
-      if_true] at hs
+      ite_true] at hs
   all_goals first | exact hcomm | exact hs | exact he | exact hcl
 
 prove_correct spotOpenBlockRunsOn by
@@ -179,10 +175,10 @@ prove_correct spotOpenBlockRunsOn by
     obtain ⟨hcomm, he, hs, hcl⟩ := e1 (by decide)
     have hi : JSString.indexOf "the loan is due" "*/" = -1 := by decide
     rw [hi] at he hcl
-    simp only [show ¬ (0 : Int) ≤ -1 by decide, if_false] at he hcl
+    simp only [show ¬ (0 : Int) ≤ -1 by decide, ite_false] at he hcl
     rw [he] at hs
     simp only [show JSString.slice "the loan is due" 0 1 = "t" by decide, show ("t" : String) ≠ "*" by decide,
-      and_false, if_false] at hs
+      and_false, ite_false] at hs
     have hl : (("the loan is due".length : Nat) : Int) = 15 := by decide
     rw [hl] at he
   all_goals first | exact hcomm | exact hs | exact he | exact hcl
@@ -261,7 +257,7 @@ prove_correct spotLineComment by
       by_contra hne
       exact absurd (hslash 2 (by omega)) (by decide)
     subst hs
-    rw [if_pos (by decide)] at hst
+    simp (config := { decide := true }) only [ite_true] at hst
     have hl : (("//! the loan".length : Nat) : Int) = 12 := by decide
     rw [hl] at hen
   all_goals first | exact hcomm | exact hst | exact hen | exact hcl

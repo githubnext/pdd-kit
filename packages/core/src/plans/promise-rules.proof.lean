@@ -149,24 +149,30 @@ prove_correct spaceEnd by
   velvet_vcgen [spaceEnd] with (expose_names)
   all_goals (try simp only [natCast_eq_cast] at *)
   all_goals (try first | assumption | omega | (simp; done))
-  all_goals first
-    | (intro k hk hki; exact invariant_3 k hk (by omega))
-    | (rcases invariant_5 h_done_with with h | h
-       · left; omega
-       · right; exact h)
-    | (have := invariant_4 h_loop; rw [h_loop]; split <;> simp <;> omega)
-    | (have := invariant_4 h_loop; omega)
-    | (intro k hk hki
-       by_cases hlt : k < i
-       · exact invariant_3 k hk hlt
-       · have hki' : k = i := by omega
-         subst hki'
-         exact (isSpaceIn_iff _ _).mpr (ensures_1.mp if_cond))
-    | (intro h; left; have := invariant_4 h_loop; simp at h; omega)
-    | (intro h; left; simp at h; omega)
-    | (simp [h_loop]; done)
-    | (intro _; right; intro h; exact if_cond (ensures_1.mpr ((isSpaceIn_iff _ _).mp h)))
-    | (have := invariant_4 h_loop; split <;> omega)
+  case invariant_5 => intro h; left; simp at h; omega
+  case ensures_3 => intro k hk hki; exact invariant_3 k hk (by omega)
+  case ensures_4 =>
+    rcases invariant_5 h_done_with with h | h
+    · left; omega
+    · right; exact h
+  case termination =>
+    have := invariant_4 h_loop
+    by_cases hc : i + 1 < text.length
+    · simp only [hc, h_loop, decide_true, ite_true]
+      omega
+    · simp only [hc, h_loop, decide_false, Bool.false_eq_true, ite_false, ite_true]
+      omega
+  case invariant_2 => have := invariant_4 h_loop; omega
+  case invariant_3 =>
+    intro k hk hki
+    by_cases hlt : k < i
+    · exact invariant_3 k hk hlt
+    · have hki' : k = i := by omega
+      subst hki'
+      exact (isSpaceIn_iff _ _).mpr (ensures_1.mp if_cond)
+  case invariant_5 => intro h; left; have := invariant_4 h_loop; simp at h; omega
+  case termination => simp [h_loop]
+  case invariant_5 => intro _; right; intro h; exact if_cond (ensures_1.mpr ((isSpaceIn_iff _ _).mp h))
 
 prove_correct blockCut by
   velvet_vcgen [blockCut] with (expose_names)
@@ -230,9 +236,7 @@ prove_correct commentCut by
     | (intro _ hs; have := if_cond_5.1; omega)
     | (intro _ _ h; have h2 := (prefix3 _ if_cond_1.2).2; rw [h2] at h; exact absurd h (by decide))
     | (intro _ _ h; rw [if_cond_2.2] at h; exact absurd h (by decide))
-    | (intro _ _ h; rw [if_cond_3.2] at h; exact absurd h (by decide))
     | (intro _ _ h; rw [if_cond_4.2] at h; exact absurd h (by decide))
-    | (intro _ _ h; rw [if_cond_5.2] at h; exact absurd h (by decide))
     | (intro _ h; exact absurd (Or.inl (prefix3 _ if_cond_1.2).2) (h if_cond_1.1))
     | (intro _ h; exact absurd (Or.inl if_cond_2.2) (h if_cond_2.1))
     | (intro _ h; exact absurd (Or.inr if_cond_3.2) (h if_cond_3.1))
