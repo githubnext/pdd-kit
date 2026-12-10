@@ -1,3 +1,4 @@
+import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
@@ -10,6 +11,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
 import { emittedVerusGateBody, joinEmitted } from "../scripts/verus-trust-gate.ts";
+import { verusLog, verusRunOutput } from "./support/verus-run.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import { verusProve } from "../src/backends/verus/index.ts";
 import { verusRelease } from "../src/backends/verus/release.ts";
@@ -41,17 +43,78 @@ test("trust-gate-body.mjs is what TypeScript's compiler emits from the code `pdd
     assert.equal(await readFile(verusGateBody, "utf8"), await emittedVerusGateBody());
 });
 
-test("the generator joins the compiled modules in import order with one import per Node module, reads \\r\\n as a Windows compiler writes it, and stops on a module it wasn't told of, one that's missing, or any other import", () => {
+test("the generator keeps each compiled module in a scope of its own, imports each Node module once as a namespace, and ends with the last module's result as verusGateModule", async () => {
     const emitted = (newline: string) => new Map([
         ["a.js", ["import { join } from \"node:path\";", "/** A. */", "export const a = join(\"x\");", ""].join(newline)],
-        ["b.js", ["import { a } from \"./a.js\";", "import { dirname, join } from \"node:path\";", "import { readFile } from \"node:fs/promises\";", "export function b() { return readFile(dirname(join(a))); }", ""].join(newline)],
+        ["b.js", ["import { a } from \"./a.js\";", "import { dirname, join as joined } from \"node:path\";", "export function b() { return dirname(joined(a, \"y\")); }", ""].join(newline)],
     ]);
-    const joined = 'import { dirname, join } from "node:path";\nimport { readFile } from "node:fs/promises";\n\n// a.ts\n/** A. */\nconst a = join("x");\n\n// b.ts\nfunction b() { return readFile(dirname(join(a))); }\n';
+    const joined = [
+        'import * as node_path from "node:path";', "",
+        "// a.ts", "const module_backends_verus_a = (() => {", "const { join } = node_path;", "/** A. */", 'const a = join("x");', "return { a };", "})();", "",
+        "// b.ts", "const module_backends_verus_b = (() => {", "const { a } = module_backends_verus_a;", "const { dirname, join: joined } = node_path;", 'function b() { return dirname(joined(a, "y")); }', "return { b };", "})();", "",
+        "const verusGateModule = module_backends_verus_b;", "",
+    ].join("\n");
     assert.equal(joinEmitted(emitted("\n"), ["a", "b"]), joined);
     assert.equal(joinEmitted(emitted("\r\n"), ["a", "b"]), joined, "the same from CRLF");
+    assert.equal(await run(`${joined}\nexport const result = verusGateModule.b();`), "x", "the joined module runs");
     assert.throws(() => joinEmitted(new Map([...emitted("\n"), ["c.js", "export const c = 1;\n"]]), ["a", "b"]), /emitted a\.js, b\.js, c\.js.*add c\.js to verusGateModules/);
     assert.throws(() => joinEmitted(new Map([...emitted("\n")].slice(0, 1)), ["a", "b"]), /b\.js wasn't emitted/);
-    assert.throws(() => joinEmitted(new Map([["a.js", "import ts from \"typescript\";\n"], ["b.js", ""]]), ["a", "b"]), /a\.js imports something trust-gate\.mjs can't carry: import ts from "typescript";/);
+});
+
+/** The `result` export of the ES module `code`, run in this Node. */
+async function run(code: string): Promise<unknown> {
+    return (await import(`data:text/javascript,${encodeURIComponent(code)}`) as { result: unknown }).result;
+}
+
+test("the generator carries a module from outside the Verus folder, named by its path from that folder, as one of the gate's own", () => {
+    const emitted = new Map([
+        ["../../words.js", "export const quote = (text) => `'${text}'`;\n"],
+        ["account.js", "import { quote } from \"../../words.js\";\nexport const line = quote(\"x\");\n"],
+    ]);
+    assert.match(joinEmitted(emitted, ["../../words", "account"]), /const module_words = \(\(\) => \{\nconst quote = \(text\) => `'\$\{text\}'`;\nreturn \{ quote \};[\s\S]*const \{ quote \} = module_words;/);
+    assert.throws(() => joinEmitted(emitted, ["account"]), /add \.\.\/\.\.\/words\.js to verusGateModules/);
+});
+
+test("each module keeps its own names in the joined gate: a global another module shadows, a Node import renamed to a global's name and a name two modules declare change nothing elsewhere", async () => {
+    const join = (words: string, account: string) => joinEmitted(new Map([["../../words.js", words], ["account.js", account]]), ["../../words", "account"]);
+    assert.equal(await run(`${join("export const process = { env: { HOME: \"shadowed\" } };\nexport const own = process.env.HOME;\n", "export const result = process.env.HOME === undefined || process.env.HOME !== \"shadowed\";\n")}\nexport const result = verusGateModule.result;`), true, "a shadowed global");
+    assert.deepEqual(await run(`${join("import { join as Array } from \"node:path\";\nexport const joined = Array(\"a\", \"b\");\n", "export const result = Array.of(7);\n")}\nexport const result = verusGateModule.result;`), [7], "a renamed Node import");
+    assert.equal(await run(`${join("const label = \"words\";\nexport const first = label;\n", "import { first } from \"../../words.js\";\nconst label = \"account\";\nexport const result = `${first}/${label}`;\n")}\nexport const result = verusGateModule.result;`), "words/account", "a name two modules declare");
+});
+
+test("the generator refuses what it can't carry exactly: an import other than by name, a module listed after its importer, a name it doesn't export, a re-export, an export list, a default and a name of the gate's own", () => {
+    const words = ["../../words.js", "export const quote = (text) => text;\n"] as const;
+    const account = (text: string, modules = ["../../words", "account"]) => joinEmitted(new Map([words, ["account.js", text]]), modules);
+    for (const line of ['import q from "../../words.js";', 'import * as q from "../../words.js";', 'import ts from "typescript";']) {
+        assert.throws(() => account(`${line}\n`), /account\.js imports something trust-gate\.mjs can't carry/, line);
+    }
+    assert.throws(() => account('import { quote } from "../../words.js";\n', ["account", "../../words"]), /comes after it in verusGateModules/);
+    assert.throws(() => account('import { other } from "../../words.js";\n'), /exports no other/);
+    for (const [text, why] of [
+        ['export { quote } from "../../words.js";\n', /exports by a list, a default or a re-export/],
+        ["const a = 1;\nexport { a };\n", /exports by a list, a default or a re-export/],
+        ["export default function f() {}\n", /exports a default/],
+        ["const module_backends_verus_words = 1;\n", /names module_backends_verus_words, which is one of the gate's own names/],
+    ] as const) assert.throws(() => account(text), why, text);
+});
+
+test("the generator binds a module's imports before its code, as an ES module does, and refuses what a function scope can't carry: an export that can change, a top-level await and two modules that would share a name", async () => {
+    const words = ["../../words.js", "export const three = 3;\n"] as const;
+    const join = (account: string, modules = ["../../words", "account"]) => joinEmitted(new Map([words, ["account.js", account]]), modules);
+    assert.equal(await run(`${join('export const result = three;\nimport { three } from "../../words.js";\n')}\nexport const result = verusGateModule.result;`), 3, "a read before a later import");
+    assert.throws(() => join("export let count = 0;\n"), /exports a binding it can change/);
+    assert.throws(() => join("export function count() {}\nexport function bump() { count = 1; }\n"), /assigns count again/);
+    assert.throws(() => join("export const ready = await Promise.resolve(1);\n"), /awaits at its top level/);
+    assert.throws(() => joinEmitted(new Map([["a_b.js", "export const x = 1;\n"], ["a/b.js", "export const y = 2;\n"]]), ["a_b", "a/b"]), /would share the name module_backends_verus_a_b/);
+});
+
+test("the gate reads the last module's exports from its result, so no export of it hides a global from an earlier module, and every write to an export is refused, destructuring and loop targets included", async () => {
+    const joined = joinEmitted(new Map([["../../words.js", "export const arch = process.arch;\n"], ["account.js", "export const process = 1;\nexport const result = process;\n"]]), ["../../words", "account"]);
+    assert.equal(await run(`${joined}\nexport const result = [verusGateModule.result, module_words.arch === globalThis.process.arch];`).then(JSON.stringify), "[1,true]");
+    const write = (text: string) => joinEmitted(new Map([["account.js", `export function count() {}\n${text}\n`]]), ["account"]);
+    for (const text of ["[count] = [() => 1];", "({ count } = { count: () => 1 });", "({ a: count } = { a: () => 1 });", "[...count] = [];", "for (count of [() => 1]);", "for (count in { a: 1 });"]) {
+        assert.throws(() => write(text), /assigns count again/, text);
+    }
 });
 
 test("the trust gate a Verus-only project commits imports only Node's own modules, parses, carries only Verus's code, and names the Verus release it was written for", async t => {
@@ -64,7 +127,7 @@ test("the trust gate a Verus-only project commits imports only Node's own module
     assert.doesNotMatch(script, /verusRustPin|rustupPin|verusSource/, "and carries no pin but the Verus release's");
     assert.match(script, /^\/\/ pdd-kit trust gate for: verus$/m);
     assert.doesNotMatch(script, /trustGateModule|kitGate/, "no LemmaScript, pulse-c or pulse-csharp code");
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-verus-gate-"));
+    const dir = temporary("pdd-kit-verus-gate-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     await writeFile(join(dir, trustGateFile), script);
     await execFileAsync(process.execPath, ["--check", join(dir, trustGateFile)]);
@@ -106,13 +169,22 @@ async function fakeProject(t: TestContext, packages: readonly FakePackage[], ver
         "const args = process.argv.slice(2);",
         `appendFileSync(${JSON.stringify(calls)}, \`cargo \${args.join(' ')}\\n\${process.env.PDD_KIT_CALLER_ONLY ? 'leak cargo\\n' : ''}\`);`,
         `const packages = JSON.parse(readFileSync(${JSON.stringify(join(root, "packages.json"))}, 'utf8'));`,
-        "if (args[0] === 'metadata') console.log(JSON.stringify({ packages: packages.map(p => ({ name: p.name, ...'metadata' in p ? { metadata: p.metadata } : {}, targets: p.targets.map(t => ({ kind: [t.kind], name: t.name, ...t.src ? { src_path: require('node:path').join(process.cwd(), t.src) } : {} })) })) }));",
+        "if (args[0] === 'metadata') console.log(JSON.stringify({ packages: packages.map(p => ({ id: 'path+file:///x#' + p.name + '@0.1.0', name: p.name, ...'metadata' in p ? { metadata: p.metadata } : {}, targets: p.targets.map(t => ({ kind: [t.kind], name: t.name, ...t.src ? { src_path: require('node:path').join(process.cwd(), t.src) } : {} })) })) }));",
         "else if (args[0] === 'clean') {}",
         "else if (args[0] === 'config') console.log(args.includes('json') ? '{}' : '');",
         "else if (args.includes('-Zunpretty=expanded')) {",
         "  const extra = require('node:path').join(process.cwd(), 'verifier-extra.rs');",
         "  const pass = '#![feature(prelude_import)]\\n' + readFileSync(require('node:path').join(process.cwd(), 'src', 'lib.rs'), 'utf8') + (args[0] === 'verus' && args.includes('--bin') && require('node:fs').existsSync(extra) ? readFileSync(extra, 'utf8') : '');",
         "  console.log(pass.repeat(args[0] === 'verus' ? 2 : 1));",
+        "}",
+        // A refuted test's run answers as refutes.json beside the crate says for its name, when it says: what it prints, the
+        // VIR log it writes, and its exit status, or a signal.
+        "else if (args[0] === 'verus' && args.includes('--cfg') && require('node:fs').existsSync(require('node:path').join(process.cwd(), 'refutes.json'))) {",
+        "  const answer = JSON.parse(readFileSync(require('node:path').join(process.cwd(), 'refutes.json'), 'utf8'))[/pdd_refute=\"(.*)\"/.exec(args[args.indexOf('--cfg') + 1])[1]];",
+        "  if (answer.vir !== undefined && args.includes('--log-dir')) require('node:fs').writeFileSync(require('node:path').join(args[args.indexOf('--log-dir') + 1], 'crate.vir'), answer.vir);",
+        "  process.stdout.write(answer.out);",
+        "  if (answer.signal) process.kill(process.pid, 'SIGKILL');",
+        "  process.exit(answer.exit);",
         "}",
         "else if (args[0] === 'verus' && args.includes('--log-dir')) {",
         "  const name = args[args.indexOf('-p') + 1];",
@@ -193,7 +265,7 @@ const verdict = (text: string) => text.trimEnd().split("\n").at(-1);
 test("differential, on logs Verus wrote: the committed gate prints exactly what `pdd-kit tool verus trust --expect` prints, and exits 0 only when the tool's last line says the account matches", async t => {
     const lemmas = "external_body increment::io::lemmas::read_input\nexternal_body increment::io::read_input\n";
     const items = ["assume_specification core::time::impl&%0::as_secs", "external increment::ExtStruct", "external increment::OutsideStruct", "external increment::ext_inside", "external increment::impl&%1::m", "external increment::outside_plain", "external_body increment::Hidden", "external_body increment::impl&%0::trusted"].join("\n");
-    const partial = join(await mkdtemp(join(tmpdir(), "pdd-kit-partial-")), "partial.vir");
+    const partial = join(temporary("pdd-kit-partial-"), "partial.vir");
     t.after(() => rm(dirname(partial), { recursive: true, force: true }));
     await writeFile(partial, (await readFile(vir("lemmas-and-io.vir"), "utf8")).replace(/\(arch_word_bits[^\n]*\n?$/, ""));
     // The second crate of a workspace: the items log, as the crate `items` it is audited as would have it.
@@ -241,7 +313,7 @@ test("every command the account runs, from the tool and from the committed scrip
     assert.deepEqual(seen.filter(line => line.startsWith("leak")), [], seen.join("\n"));
     // The only process the account's modules start is spawnCommand's, and nothing calls spawnCommand but through
     // accountRunner, which trustAccount and checkTrust hand it to.
-    const sources = await Promise.all(["ascii", "vir", "trust", "rusttext", "derives", "justify", "expand", "account"].map(name => readFile(join(import.meta.dirname, "..", "src", "backends", "verus", `${name}.ts`), "utf8")));
+    const sources = await Promise.all(["ascii", "vir-rules", "vir", "trust", "rusttext", "derives", "justify", "expand", "account"].map(name => readFile(join(import.meta.dirname, "..", "src", "backends", "verus", `${name}.ts`), "utf8")));
     const code = sources.join("\n");
     assert.deepEqual(code.match(/(?<![.\w])(?:spawn|spawnSync|exec|execSync|execFile|execFileSync|fork|runProcess)\(/g), ["spawn("]);
     const runner = /^export const spawnCommand: RunCommand = \(argv, options\) => new Promise\(done => \{\n[\s\S]*?\n\}\);$/m.exec(code)?.[0] ?? "";
@@ -430,7 +502,7 @@ test("with no Verus pdd-kit trusts, pdd-kit tool verus trust installs the pinned
 });
 
 test("pdd-kit tool verus trust-gate writes the gate into the project's .github/pdd-kit/, says when it is already current, rewrites a stale one; --check compares without writing and exits 1 unless it is current and serves Verus", async t => {
-    const root = await mkdtemp(join(tmpdir(), "pdd-kit-trust-gate-write-"));
+    const root = temporary("pdd-kit-trust-gate-write-");
     t.after(() => rm(root, { recursive: true, force: true }));
     const folder = join(root, ".github", "pdd-kit");
     const written = join(folder, trustGateFile);
@@ -668,7 +740,7 @@ const realVerus = process.env.PDD_VERUS_BIN === undefined ? "set PDD_VERUS_BIN t
 test("real Verus, differential: on the fixture crate unchanged, with an injected external_body, assume, admit or assume_specification, with a trusted.txt line extra or missing, and with a non-ASCII name Verus's logger can't take, the committed gate and `pdd-kit tool verus trust --expect` print the same account and reach the same verdict", { skip: realVerus, timeout: 3_600_000 }, async t => {
     await ownTargetDir(t, "verus-differential");
     const commit = (JSON.parse(await readFile(join(dirname(process.env.PDD_VERUS_BIN!), "version.json"), "utf8")) as { verus: { commit: string } }).verus.commit;
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-verus-gate-real-"));
+    const dir = temporary("pdd-kit-verus-gate-real-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     await cp(join(fixtures, "project"), dir, { recursive: true });
     const crate = join(dir, "verified", "verus");
@@ -744,7 +816,7 @@ test("a binary whose own crate Verus's log shows nothing of is unverified glue, 
     assert.match(rootless, /^UNREAD increment --bin tool: cargo metadata names no root file for the binary/m, "with no root file, no TRUSTED attribute can be told to stand for a linking attribute it builds");
     assert.equal(verdict(rootless), "trust account: NOT JUSTIFIED");
 
-    const toolCrate = join(await mkdtemp(join(tmpdir(), "pdd-kit-glue-")), "tool-crate.vir");
+    const toolCrate = join(temporary("pdd-kit-glue-"), "tool-crate.vir");
     t.after(() => rm(dirname(toolCrate), { recursive: true, force: true }));
     await writeFile(toolCrate, (await readFile(vir("lemmas-and-io.vir"), "utf8")).replaceAll("increment::", "tool::"));
     const verified = await glueOutput(toolCrate, plain);
@@ -763,8 +835,8 @@ test("pdd-kit tool verus trust with no cargo says cargo couldn't start, why, and
     const bin = env.PATH!.split(delimiter)[0]!;
     for (const program of new Set(["cargo", programFile("cargo")])) await rm(join(bin, program));
     const run = await tool({ ...env, PATH: [bin, dirname(process.execPath)].join(delimiter) }, "trust", ["--crate", crate]);
-    // On Windows a launch looks a bare name up on PATH itself, and says it found none; elsewhere the system's search says ENOENT.
-    const why = process.platform === "win32" ? "cargo isn't in any folder PATH names by its drive or share, so it wasn't started" : ".*ENOENT.*";
+    // A launch looks a bare name up in PATH's absolute folders itself, and says it found none.
+    const why = "cargo isn't in any absolute folder of PATH, so it wasn't started";
     assert.match(run.out, new RegExp(`cargo couldn't start in \\S+ \\(${why}\\): install Rust with rustup \\(the pdd-setup skill installs the toolchain Verus pins\\), then run this again`), run.out);
     assert.doesNotMatch(run.out, /cargo metadata failed in \S+: $/m, "never an empty reason");
 });
@@ -776,6 +848,59 @@ test("pdd-kit tool verus trust with a cargo a signal stops says it was stopped, 
     const run = await tool(env, "trust", ["--crate", crate]);
     assert.match(run.out, /cargo metadata failed in \S+, stopped by a signal: no exit code, with nothing on stderr/, run.out);
     assert.doesNotMatch(run.out, /couldn't start|install Rust/, "cargo started");
+});
+
+// The account runs Verus with --cfg pdd_refute="<name>"; a name that isn't a Rust identifier wouldn't read as written.
+test("a refuted test whose name isn't a Rust identifier fails the account, and Verus never runs with it", async t => {
+    const { crate, env, calls } = await fakeProject(t, [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }] }]);
+    // An empty name too, which rustc accepts; a raw string's name is read as rustc reads it, and run.
+    await writeFile(join(crate, "src", "lib.rs"), "#[cfg(pdd_refute = \"two words\")]\n#[test]\nfn odd() {}\n#[cfg(pdd_refute = \"\")]\n#[test]\nfn empty() {}\n#[cfg(pdd_refute = r#\"raw_name\"#)]\n#[test]\nfn raw() {}\n");
+    const run = await tool(env, "trust", ["--crate", crate]);
+    assert.equal(run.code, 1, run.out);
+    assert.match(run.out, /REFUTE NAME "two words": a refuted test's name in #\[cfg\(pdd_refute = "<name>"\)\] must be a Rust identifier/);
+    assert.match(run.out, /REFUTE NAME "": /);
+    assert.deepEqual((await calls()).filter(line => line.includes("pdd_refute")).map(line => line.replace(/^.* -- /, "").replace(/ --log-dir \S+$/, "")), ["--cfg pdd_refute=\"raw_name\" --output-json --log vir"], "only the identifier is enabled");
+});
+
+// Verus rejects a refuted test only by failing with an error, in its own target's results, that points inside the test:
+// an error count beside a success, a run a signal ended, an error elsewhere or in another file, rejects nothing. A
+// `let pdd_refute` is a variable, never a refuted test.
+test("a refuted test is refuted only by a failing run whose own target's error points inside it, and only its own #[cfg] on a #[test] names one", async t => {
+    const { crate, env } = await fakeProject(t, [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }] }]);
+    await writeFile(join(crate, "src", "lib.rs"), [
+        "#[cfg(pdd_refute = \"rejected\")]", "#[test]", "fn a() { assert(false); }",
+        "#[cfg(pdd_refute = \"passes_with_errors\")]", "#[test]", "fn c() { assert(false); }",
+        "#[cfg(pdd_refute = \"interrupted\")]", "#[test]", "fn d() { assert(false); }",
+        "#[cfg(pdd_refute = \"elsewhere\")]", "#[test]", "fn f() { assert(false); }",
+        "#[cfg(pdd_refute = \"other_file\")]", "#[test]", "fn g() { assert(false); }",
+        "fn e() { let pdd_refute = true; let _ = pdd_refute; }",
+        "#[cfg(pdd_refute = \"verified\")]", "#[test]", "fn h() { assert(false); }",
+        "#[cfg(pdd_refute = \"named_elsewhere\")]", "#[test]", "fn k() { assert(false); }", "",
+    ].join("\n"));
+    // Verus's error, at a line of a file, the span the assertion's, as the pinned Verus prints it with --output-json.
+    const errorAt = (line: number, file = "src/lib.rs") => verusRunOutput({ crate: "increment", errors: [{ file, line, column: 10, endColumn: 23 }] });
+    await writeFile(join(crate, "refutes.json"), JSON.stringify({
+        rejected: { out: errorAt(3), exit: 1 }, passes_with_errors: { out: errorAt(6), exit: 0 }, interrupted: { out: errorAt(9), exit: 0, signal: true },
+        elsewhere: { out: errorAt(16), exit: 1 }, other_file: { out: errorAt(15, "other/src/lib.rs"), exit: 1 },
+        // A clean run whose VIR log declares the test's function verifies it; one that declares only a function of its
+        // name elsewhere says nothing of it.
+        verified: { out: verusRunOutput({ crate: "increment", functions: ["increment::h"] }), exit: 0, vir: verusLog([{ path: "increment::h", file: "src/lib.rs", line: 19 }]) },
+        named_elsewhere: { out: verusRunOutput({ crate: "increment", functions: ["increment::m::k"] }), exit: 0, vir: verusLog([{ path: "increment::t%m::k", file: "src/lib.rs", line: 16 }]) },
+    }));
+    const run = await tool(env, "trust", ["--crate", crate]);
+    assert.equal(run.code, 1, run.out);
+    assert.match(run.out, /^refuted {4}rejected {2}/m);
+    assert.match(run.out, /^NOT REFUTED passes_with_errors: [^\n]*the run exits 0 with 1 error/m);
+    assert.match(run.out, /^NOT REFUTED interrupted: [^\n]*the run was stopped by a signal/m);
+    assert.match(run.out, /^NOT REFUTED elsewhere: [^\n]*none of them inside the refuted test/m);
+    assert.match(run.out, /^NOT REFUTED other_file: [^\n]*none of them inside the refuted test/m);
+    assert.match(run.out, /^NOT REFUTED verified: [^\n]*\(--lib --profile test: Verus verifies it\)/m);
+    assert.match(run.out, /^NOT REFUTED named_elsewhere: [^\n]*Verus's VIR log for increment declares no function of the test/m);
+    assert.doesNotMatch(run.out, /REFUTE NAME|REFUTE FORM/, "the variable names no refuted test");
+    // A spelling the account doesn't read, here a cfg_attr, is refused rather than left out.
+    await writeFile(join(crate, "src", "forms.rs"), "#[cfg_attr(pdd_refute = \"attributed\", allow(dead_code))]\nfn b() {}\n");
+    const forms = await tool(env, "trust", ["--crate", crate]);
+    assert.match(forms.out, /^REFUTE FORM \S+forms\.rs line 1: pdd_refute = "attributed" outside an outer #\[cfg\(…\)\] attribute/m);
 });
 
 test("with no VIR log read, a TRUSTED comment can't be judged: it is UNJUDGED, never STRAY, and the account fails for the missing log", async t => {

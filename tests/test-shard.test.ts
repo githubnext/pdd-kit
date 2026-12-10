@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { byName, part, topLevelNames } from "../.github/scripts/test-shard.ts";
+import { temporary } from "../packages/core/test/support/hermetic.ts";
 
 const script = join(import.meta.dirname, "..", ".github", "scripts", "test-shard.ts");
 
@@ -44,7 +44,7 @@ test("each file runs on its own, its names spread over the runners, and the last
 });
 
 test("run by name over three runners, every test of two files runs exactly once, also one named like another file's test or like a top-level test given to another runner", () => {
-  const dir = mkdtempSync(join(tmpdir(), "test-shard-"));
+  const dir = temporary("test-shard-");
   try {
     const marks = join(dir, "marks");
     const first = join(dir, "first.test.mjs");
@@ -80,6 +80,23 @@ test("run by name over three runners, every test of two files runs exactly once,
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("run by file, the files TESTED_ELSEWHERE names run on no runner, and the rest still run once over the runners", () => {
+  const dir = temporary("test-shard-");
+  const marks = join(dir, "marks");
+  writeFileSync(marks, "");
+  const files = ["a", "b", "c", "d", "e"].map(name => {
+    const file = join(dir, `${name}.test.mjs`);
+    writeFileSync(file, `import { appendFileSync } from "node:fs";\nimport { test } from "node:test";\ntest("${name}", () => appendFileSync(process.env.MARKS, "${name}\\n"));\n`);
+    return file;
+  });
+  const elsewhere = [files[1], files[3]].join(" ");
+  for (const shard of [1, 2]) {
+    const run = spawnSync(process.execPath, [script, "--by-file", `${shard}/2`], { encoding: "utf8", env: { ...outside, MARKS: marks, TESTS: JSON.stringify(files), TESTED_ELSEWHERE: elsewhere } });
+    assert.equal(run.status, 0, run.stdout + run.stderr);
+  }
+  assert.deepEqual(readFileSync(marks, "utf8").split("\n").filter(Boolean).sort(), ["a", "c", "e"]);
 });
 
 test("run by file, a runner whose part is empty passes without running anything", () => {

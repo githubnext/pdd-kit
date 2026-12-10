@@ -1,11 +1,12 @@
-import { accessSync, constants, existsSync, lstatSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
-import { cp, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
-import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { spawn } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
-import { homedir, tmpdir } from "node:os";
+import * as node_child_process from "node:child_process";
+import * as node_crypto from "node:crypto";
+import * as node_fs from "node:fs";
+import * as node_fs_promises from "node:fs/promises";
+import * as node_os from "node:os";
+import * as node_path from "node:path";
 
 // platform-rules.ts
+const module_backends_verus_platform_rules = (() => {
 /**
  * The rules system.ts applies to name a machine's platform and to choose a pinned tool's build for it, apart from asking
  * the machine, which Node's report and the sh lines in system.ts do: the name a platform gets, the one of a pin's builds
@@ -65,8 +66,12 @@ function platformLabel(platform) {
         return platform + " with glibc";
     return platform;
 }
+return { platformName, buildFor, rowFor, platformLabel };
+})();
 
 // system.ts
+const module_backends_verus_system = (() => {
+const { buildFor, platformLabel, platformName, rowFor } = module_backends_verus_platform_rules;
 /**
  * The machine a tool's install runs on, as pdd-kit names it to choose the tool's build: Node's `<platform>-<arch>`
  * (`linux-x64`, `darwin-arm64`, `win32-x64`, ...), with `-musl` after it on a Linux whose C library is musl, such as
@@ -140,8 +145,11 @@ const buildHere = (platforms, here = hostPlatform()) => {
     const pick = buildFor([...platforms], here);
     return pick.found ? pick.build : undefined;
 };
+return { hostPlatform, systemLineOf, systemLine, systemPatterns, platformsText, buildGuardLine, patternsOf, buildHere };
+})();
 
 // unzip.ts
+const module_backends_verus_unzip = (() => {
 /**
  * The sh lines that find what unpacks a zip on this machine, for `unzipLine`: the system's own unzip where there is
  * one; else, under Git for Windows or MSYS2 (`MINGW*`, `MSYS*`), Windows' own tar.exe, a bsdtar that reads zips from
@@ -165,8 +173,11 @@ const findUnzipLines = [
  * bsdtar refuses an entry with one, and both take an absolute path as one inside `into`.
  */
 const unzipLine = (zip, into) => `if [ -n "$unzip_program" ]; then command -p unzip -oq ${zip} -d ${into}; elif [ -n "$unzip_tar" ]; then command -p mkdir -p ${into}; "$unzip_tar" -xf "$(command -p cygpath -w ${zip})" -C "$(command -p cygpath -w ${into})"; else case "$system" in MINGW* | MSYS*) echo "there is no unzip in the system's folders, so nothing was installed: on Windows, Git for Windows 2.56.1(2) and later ship no unzip, and Windows 10 1803 and later have their own tar.exe in System32, which unpacks a zip" ;; *) echo "there is no unzip in the system's folders, so nothing was installed: install unzip with the system's package manager" ;; esac >&2; exit 1; fi`;
+return { findUnzipLines, unzipLine };
+})();
 
 // rusttext.ts
+const module_backends_verus_rusttext = (() => {
 /**
  * Reading Rust source as rustc lexes it, enough for the checks that need to know where code, comments and strings are:
  * line and block comments (block comments nest), string, byte-string, C-string and raw-string literals (`r`, `br` and
@@ -330,8 +341,12 @@ function wordEndingAt(code, end) {
         start--;
     return code.slice(start + 1, end + 1);
 }
+return { maskRust, closingBracket, lineOf, verusBlocks, attributes, wordEndingAt };
+})();
 
 // derives.ts
+const module_backends_verus_derives = (() => {
+const { closingBracket, maskRust } = module_backends_verus_rusttext;
 /**
  * Which macro rustc ran for each derive, read from rustc's own record of its macro expansions: the hygiene data that
  * `-Zunpretty=expanded,hygiene -Zverbose-internals` prints after the expanded crate. For each expansion it records the
@@ -619,8 +634,12 @@ function unmarkedOffset(marks) {
         return offset < end ? undefined : offset - before[last] - marks[last].length;
     };
 }
+return { readSpan, readHygiene, derivingExpansion, deriveEntries, aroundLookup, aroundIndex, rustTokens, recordFreeTokens, unmarkedOffset };
+})();
 
 // ascii.ts
+const module_backends_verus_ascii = (() => {
+const { maskRust } = module_backends_verus_rusttext;
 /**
  * Verus's `--log vir` panics on an identifier that isn't ASCII, such as `fn 未验证`, and leaves a partial log. The vir tool
  * then reads a renamed copy of the crate instead: each non-ASCII identifier becomes an ASCII stand-in in the copy, and every
@@ -676,8 +695,808 @@ function fromStandIns(text, standIns) {
         out = out.replace(whole(standIn), name);
     return out;
 }
+return { asciiStandIns, toStandIns, fromStandIns };
+})();
+
+// vir-rules.ts
+const module_backends_verus_vir_rules = (() => {
+/**
+ * The decisions of the VIR log reader, as plain functions of text with no regular expression, so each is proved as
+ * written: where one top-level form of the log starts and ends, which tokens it holds and how deep each sits, what a
+ * quoted string's escapes stand for, and how a path splits into its crate and segments. verus/vir.ts builds the log's
+ * nodes from them and words their refusals.
+ */
+/** Whether `c` is a character Verus writes between the log's tokens: a space, a newline, a tab or a carriage return. */
+//@ pure
+function isVirBlank(c) {
+    // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
+    //@ ensures \result === isVirBlank(c)
+    return c === " " || c === "\n" || c === "\t" || c === "\r";
+}
+/** Whether `c` ends an atom: a parenthesis, a quote, or a character JavaScript's `\s` matches. */
+//@ pure
+function endsAtom(c) {
+    // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
+    //@ ensures \result === endsAtom(c)
+    return c === "(" || c === ")" || c === "\"" || " \t\n\u000b\u000c\r\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff".indexOf(c) >= 0;
+}
+/** Whether `c` is a control character, U+0000 to U+001F or U+007F, which Verus never writes outside a string. */
+//@ pure
+function isControl(c) {
+    // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
+    //@ ensures \result === isControl(c)
+    return "\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008\u0009\u000a\u000b\u000c\u000d\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f\u007f".indexOf(c) >= 0;
+}
+/** Whether `c` is printable ASCII, U+0020 to U+007E: the only characters Verus writes inside a string unescaped. */
+//@ pure
+function isPrintable(c) {
+    // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
+    //@ ensures \result === isPrintable(c)
+    return c.length === 1 && " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~".indexOf(c) >= 0;
+}
+/** The position `at`. */
+function virStop(at) {
+    //@ type at nat
+    //@ ensures \result.at === at
+    return { at };
+}
+/** Where an atom that starts at `start` ends: the first character from `start` on that ends an atom, or the text's end. */
+function atomEnd(text, start) {
+    //@ type start nat
+    //@ type end nat
+    //@ requires start <= text.length
+    //@ ensures start <= \result.at && \result.at <= text.length
+    //@ ensures forall(p: nat, start <= p && p < \result.at ==> !endsAtom(text.slice(p, p + 1)))
+    //@ ensures \result.at === text.length || endsAtom(text.slice(\result.at, \result.at + 1))
+    let end = start;
+    let found = false;
+    while (!found && end < text.length) {
+        //@ invariant start <= end && end <= text.length
+        //@ invariant forall(p: nat, start <= p && p < end ==> !endsAtom(text.slice(p, p + 1)))
+        //@ invariant found ==> endsAtom(text.slice(end, end + 1))
+        //@ decreases text.length - end + (found ? 0 : 1)
+        if (endsAtom(text.slice(end, end + 1)))
+            found = true;
+        else
+            end = end + 1;
+    }
+    return virStop(end);
+}
+/** The first position from `start` to `end` that holds a control character, or `end` when none does. */
+function firstControl(text, start, end) {
+    //@ type start nat
+    //@ type end nat
+    //@ type at nat
+    //@ requires start <= end && end <= text.length
+    //@ ensures start <= \result.at && \result.at <= end
+    //@ ensures forall(p: nat, start <= p && p < \result.at ==> !isControl(text.slice(p, p + 1)))
+    //@ ensures \result.at === end || isControl(text.slice(\result.at, \result.at + 1))
+    let at = start;
+    let found = false;
+    while (!found && at < end) {
+        //@ invariant start <= at && at <= end
+        //@ invariant forall(p: nat, start <= p && p < at ==> !isControl(text.slice(p, p + 1)))
+        //@ invariant found ==> isControl(text.slice(at, at + 1))
+        //@ decreases end - at + (found ? 0 : 1)
+        if (isControl(text.slice(at, at + 1)))
+            found = true;
+        else
+            at = at + 1;
+    }
+    return virStop(at);
+}
+/**
+ * Where reading the quoted string whose text starts at `at` stops, as Verus's printer writes a string: at the first
+ * quote no backslash escapes, at the first character no backslash escapes that isn't printable ASCII, or at the text's
+ * end. A backslash escapes the character after it, unless a backslash escapes the backslash; `escaped` says whether one
+ * escapes the character at `at`.
+ */
+//@ pure
+function stringStop(text, at, escaped) {
+    //@ type at nat
+    //@ decreases text.length - at
+    if (at >= text.length)
+        return text.length;
+    const c = text.slice(at, at + 1);
+    if (!escaped && (c === "\"" || !isPrintable(c)))
+        return at;
+    return stringStop(text, at + 1, c === "\\" && !escaped);
+}
+/** The scan of the string whose quote is at `open`. */
+function scanVirString(text, open) {
+    // Reading a string stops at the first quote no backslash escapes, at the first character no backslash escapes that isn't printable ASCII, or at the text's end, and says which of the three it stopped at.
+    //@ type open nat
+    //@ type at nat
+    //@ requires open < text.length && text.slice(open, open + 1) === "\""
+    //@ ensures \result.close === stringStop(text, open + 1, false)
+    //@ ensures \result.closed <==> (\result.close < text.length && text.slice(\result.close, \result.close + 1) === "\"")
+    //@ ensures \result.printable <==> (\result.close === text.length || isPrintable(text.slice(\result.close, \result.close + 1)))
+    let backslash = false;
+    let stop = false;
+    let at = open + 1;
+    while (!stop && at < text.length) {
+        //@ invariant open < at && at <= text.length
+        //@ invariant !stop ==> stringStop(text, open + 1, false) === stringStop(text, at, backslash)
+        //@ invariant stop ==> stringStop(text, open + 1, false) === at && at < text.length
+        //@ decreases text.length - at + (stop ? 0 : 1)
+        const c = text.slice(at, at + 1);
+        if (!backslash && (c === "\"" || !isPrintable(c)))
+            stop = true;
+        else {
+            backslash = c === "\\" && !backslash;
+            at = at + 1;
+        }
+    }
+    const last = text.slice(at, at + 1);
+    return { close: at, closed: at < text.length && last === "\"", printable: at === text.length || isPrintable(last) };
+}
+/** The value of a hexadecimal digit, in either case, or 16 for any other character. */
+//@ pure
+function hexDigit(c) {
+    // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
+    //@ ensures \result === hexDigit(c)
+    //@ ensures 0 <= \result && \result <= 16
+    //@ ensures \result < 16 <==> (c.length === 1 && ("0123456789abcdef".indexOf(c) >= 0 || "0123456789ABCDEF".indexOf(c) >= 0))
+    // A hexadecimal digit's value is its place among 0 to 9 and then a to f, or A to F.
+    //@ ensures \result < 16 ==> "0123456789abcdef".slice(\result, \result + 1) === c || "0123456789ABCDEF".slice(\result, \result + 1) === c
+    if (c.length !== 1)
+        return 16;
+    const lower = "0123456789abcdef".indexOf(c);
+    if (lower >= 0)
+        return lower;
+    const upper = "0123456789ABCDEF".indexOf(c);
+    if (upper >= 0)
+        return upper;
+    return 16;
+}
+/** Where the run of hexadecimal digits that starts at `from` in `raw` ends. */
+//@ pure
+function hexRunEnd(raw, from) {
+    //@ type from nat
+    //@ type \result nat
+    //@ decreases raw.length - from
+    if (from >= raw.length || hexDigit(raw.slice(from, from + 1)) === 16)
+        return from;
+    return hexRunEnd(raw, from + 1);
+}
+/**
+ * The value of the hexadecimal digits of `raw` from `from` to `to`, read from the left. Once it passes U+10FFFF the
+ * digits after it are left unread, so it never grows past what a number holds exactly.
+ */
+//@ pure
+function hexValue(raw, from, to) {
+    //@ type from nat
+    //@ type to nat
+    //@ decreases to
+    if (to <= from)
+        return 0;
+    const high = hexValue(raw, from, to - 1);
+    if (high > 1114111)
+        return high;
+    return high * 16 + hexDigit(raw.slice(to - 1, to));
+}
+/**
+ * The escapes of `raw` read from its character `at` on, as `VirEscapes` says, after the pieces `texts` and `codes` and
+ * the text `current` read before it.
+ */
+//@ pure
+function escapesFrom(raw, at, current, texts, codes) {
+    //@ type at nat
+    //@ decreases raw.length - at
+    if (at >= raw.length)
+        return { ok: true, texts: [...texts, current], codes };
+    const c = raw.slice(at, at + 1);
+    if (c !== "\\")
+        return escapesFrom(raw, at + 1, current + c, texts, codes);
+    const next = raw.slice(at + 1, at + 2);
+    if (next === "\\")
+        return escapesFrom(raw, at + 2, current + "\\", texts, codes);
+    if (next === "n")
+        return escapesFrom(raw, at + 2, current + "\n", texts, codes);
+    if (next === "u" && raw.slice(at + 2, at + 3) === "{") {
+        const close = hexRunEnd(raw, at + 3);
+        const code = hexValue(raw, at + 3, close);
+        if (close > at + 3 && raw.slice(close, close + 1) === "}" && code <= 1114111 && !(55296 <= code && code <= 57343)) {
+            return escapesFrom(raw, close + 1, "", [...texts, current], [...codes, code]);
+        }
+    }
+    return { ok: false, texts: [], codes: [] };
+}
+/** The escapes of `raw` read, as `VirEscapes` says. */
+function readVirEscapes(raw) {
+    // A string with no backslash reads back as exactly its text.
+    //@ type at nat
+    //@ type close nat
+    //@ ensures \result.ok ==> \result.texts.length === \result.codes.length + 1
+    //@ ensures \result.ok ==> forall(k: nat, k < \result.codes.length ==> 0 <= \result.codes[k] && \result.codes[k] <= 1114111 && !(55296 <= \result.codes[k] && \result.codes[k] <= 57343))
+    //@ ensures raw.indexOf("\\") < 0 ==> \result.ok && \result.texts.length === 1 && \result.texts[0] === raw && \result.codes.length === 0
+    // A string's escapes read as Verus writes them: \\ is a backslash, \n a newline and \u{…} the character of that hexadecimal code, and a string with any other escape is refused.
+    //@ ensures \result === escapesFrom(raw, 0, "", [], [])
+    const texts = [];
+    const codes = [];
+    let current = "";
+    let ok = true;
+    let at = 0;
+    while (ok && at < raw.length) {
+        //@ invariant at <= raw.length
+        //@ invariant texts.length === codes.length
+        //@ invariant forall(k: nat, k < codes.length ==> 0 <= codes[k] && codes[k] <= 1114111 && !(55296 <= codes[k] && codes[k] <= 57343))
+        //@ invariant raw.indexOf("\\") < 0 ==> ok && codes.length === 0 && current === raw.slice(0, at)
+        //@ invariant ok ==> escapesFrom(raw, at, current, texts, codes) === escapesFrom(raw, 0, "", [], [])
+        //@ invariant !ok ==> !escapesFrom(raw, 0, "", [], []).ok && escapesFrom(raw, 0, "", [], []).texts.length === 0 && escapesFrom(raw, 0, "", [], []).codes.length === 0
+        //@ decreases raw.length - at + (ok ? 1 : 0)
+        const c = raw.slice(at, at + 1);
+        if (c !== "\\") {
+            current = current + c;
+            at = at + 1;
+        }
+        else {
+            const next = raw.slice(at + 1, at + 2);
+            if (next === "\\") {
+                current = current + "\\";
+                at = at + 2;
+            }
+            else if (next === "n") {
+                current = current + "\n";
+                at = at + 2;
+            }
+            else if (next === "u" && raw.slice(at + 2, at + 3) === "{") {
+                let close = at + 3;
+                let code = 0;
+                let more = true;
+                while (more && close < raw.length) {
+                    //@ invariant at + 3 <= close && close <= raw.length
+                    //@ invariant 0 <= code
+                    //@ invariant code === hexValue(raw, at + 3, close)
+                    //@ invariant more ==> hexRunEnd(raw, at + 3) === hexRunEnd(raw, close)
+                    //@ invariant !more ==> hexRunEnd(raw, at + 3) === close
+                    //@ decreases raw.length - close + (more ? 1 : 0)
+                    const digit = hexDigit(raw.slice(close, close + 1));
+                    if (digit === 16)
+                        more = false;
+                    else {
+                        if (code <= 1114111)
+                            code = code * 16 + digit;
+                        close = close + 1;
+                    }
+                }
+                if (close === at + 3 || raw.slice(close, close + 1) !== "}" || code > 1114111 || (55296 <= code && code <= 57343))
+                    ok = false;
+                else {
+                    texts.push(current);
+                    codes.push(code);
+                    current = "";
+                    at = close + 1;
+                }
+            }
+            else
+                ok = false;
+        }
+    }
+    if (!ok)
+        return { ok: false, texts: [], codes: [] };
+    texts.push(current);
+    return { ok: true, texts, codes };
+}
+/** A step. */
+function virStep(kind, end, depth, problem, bad) {
+    //@ type end nat
+    //@ type depth nat
+    //@ type bad nat
+    //@ ensures \result.kind === kind && \result.end === end && \result.depth === depth && \result.problem === problem && \result.bad === bad
+    return { kind, end, depth, problem, bad };
+}
+/** What reading `text` at `at`, `depth` lists deep, finds, as `VirStep` says. */
+function readToken(text, at, depth) {
+    //@ type at nat
+    //@ type depth nat
+    //@ requires at < text.length
+    //@ ensures \result.problem === "" || \result.problem === "unbalanced" || \result.problem === "string-char" || \result.problem === "string-end" || \result.problem === "atom-char"
+    //@ ensures \result.problem === "" ==> \result.kind === "blank" || \result.kind === "(" || \result.kind === ")" || \result.kind === "atom" || \result.kind === "str"
+    //@ ensures \result.problem === "" && \result.kind === "blank" ==> isVirBlank(text.slice(at, at + 1))
+    //@ ensures \result.problem === "" && \result.kind !== "blank" ==> at < \result.end && \result.end <= text.length
+    //@ ensures \result.problem === "" && \result.kind === "(" ==> text.slice(at, at + 1) === "(" && \result.end === at + 1 && \result.depth === depth + 1
+    //@ ensures \result.problem === "" && \result.kind === ")" ==> text.slice(at, at + 1) === ")" && \result.end === at + 1 && \result.depth + 1 === depth
+    //@ ensures \result.problem === "" && \result.kind === "str" ==> text.slice(at, at + 1) === "\"" && \result.end === stringStop(text, at + 1, false) + 1 && \result.end <= text.length && text.slice(\result.end - 1, \result.end) === "\"" && \result.depth === depth
+    //@ ensures \result.problem === "" && \result.kind === "atom" ==> forall(p: nat, at <= p && p < \result.end ==> !endsAtom(text.slice(p, p + 1)) && !isControl(text.slice(p, p + 1))) && (\result.end === text.length || endsAtom(text.slice(\result.end, \result.end + 1))) && \result.depth === depth
+    //@ ensures \result.problem === "unbalanced" ==> text.slice(at, at + 1) === ")" && depth === 0
+    //@ ensures \result.problem === "string-char" ==> text.slice(at, at + 1) === "\"" && \result.bad === stringStop(text, at + 1, false) && \result.bad < text.length && !isPrintable(text.slice(\result.bad, \result.bad + 1))
+    //@ ensures \result.problem === "string-end" ==> text.slice(at, at + 1) === "\"" && stringStop(text, at + 1, false) === text.length
+    //@ ensures \result.problem === "atom-char" ==> at <= \result.bad && \result.bad < text.length && !isVirBlank(text.slice(at, at + 1)) && text.slice(at, at + 1) !== "(" && text.slice(at, at + 1) !== ")" && text.slice(at, at + 1) !== "\"" && forall(p: nat, at <= p && p < \result.bad ==> !endsAtom(text.slice(p, p + 1)) && !isControl(text.slice(p, p + 1))) && ((\result.bad === at && endsAtom(text.slice(\result.bad, \result.bad + 1))) || (isControl(text.slice(\result.bad, \result.bad + 1)) && !endsAtom(text.slice(\result.bad, \result.bad + 1))))
+    //@ ensures \result.problem === "" && \result.kind === "blank" ==> \result.end === at + 1 && \result.depth === depth
+    //@ ensures \result.problem !== "" ==> \result.kind === "" && \result.end === at && \result.depth === depth
+    //@ ensures \result.problem !== "string-char" && \result.problem !== "atom-char" ==> \result.bad === 0
+    const c = text.slice(at, at + 1);
+    if (isVirBlank(c))
+        return virStep("blank", at + 1, depth, "", 0);
+    if (c === "(")
+        return virStep("(", at + 1, depth + 1, "", 0);
+    if (c === ")") {
+        if (depth === 0)
+            return virStep("", at, depth, "unbalanced", 0);
+        return virStep(")", at + 1, depth - 1, "", 0);
+    }
+    if (c === "\"") {
+        const scan = scanVirString(text, at);
+        if (!scan.printable)
+            return virStep("", at, depth, "string-char", scan.close);
+        if (!scan.closed)
+            return virStep("", at, depth, "string-end", 0);
+        return virStep("str", scan.close + 1, depth, "", 0);
+    }
+    const atom = atomEnd(text, at);
+    const end = atom.at;
+    const first = firstControl(text, at, end);
+    const control = first.at;
+    if (end === at)
+        return virStep("", at, depth, "atom-char", at);
+    if (control < end)
+        return virStep("", at, depth, "atom-char", control);
+    return virStep("atom", end, depth, "", 0);
+}
+/** The next top-level form of `text` from `start`, as `VirFormScan` says. */
+function readVirForm(text, start) {
+    //@ type start nat
+    //@ type at nat
+    //@ type depth nat
+    //@ type where nat
+    //@ type bad nat
+    //@ requires start <= text.length
+    //@ ensures start <= \result.next && \result.next <= text.length
+    //@ ensures \result.starts.length === \result.kinds.length && \result.ends.length === \result.kinds.length && \result.depths.length === \result.kinds.length
+    //@ ensures \result.problem === "" || \result.problem === "unbalanced" || \result.problem === "string-char" || \result.problem === "string-end" || \result.problem === "atom-char" || \result.problem === "unclosed"
+    //@ ensures \result.problem === "" && \result.kinds.length === 0 ==> \result.next === text.length && forall(p: nat, start <= p && p < text.length ==> isVirBlank(text.slice(p, p + 1)))
+    //@ ensures forall(k: nat, k < \result.kinds.length ==> start <= \result.starts[k] && \result.starts[k] < \result.ends[k] && \result.ends[k] <= \result.next)
+    //@ ensures \result.kinds.length > 0 ==> forall(p: nat, start <= p && p < \result.starts[0] ==> isVirBlank(text.slice(p, p + 1)))
+    //@ ensures \result.kinds.length > 0 ==> forall(p: nat, \result.ends[\result.kinds.length - 1] <= p && p < \result.next ==> isVirBlank(text.slice(p, p + 1)))
+    //@ ensures \result.kinds.length === 0 ==> forall(p: nat, start <= p && p < \result.next ==> isVirBlank(text.slice(p, p + 1)))
+    //@ ensures forall(k: nat, k + 1 < \result.kinds.length ==> \result.ends[k] <= \result.starts[k + 1] && forall(p: nat, \result.ends[k] <= p && p < \result.starts[k + 1] ==> isVirBlank(text.slice(p, p + 1))))
+    //@ ensures \result.problem === "" && \result.kinds.length > 0 ==> \result.next === \result.ends[\result.kinds.length - 1]
+    // Every form the VIR reader reads with no problem spans balanced parentheses: it closes each list it opens, closes none it didn't, and holds only blanks between its tokens.
+    //@ ensures \result.kinds.length > 0 ==> \result.kinds[0] !== ")" && (\result.kinds[0] === "(" ==> \result.depths[0] === 1) && (\result.kinds[0] !== "(" ==> \result.depths[0] === 0)
+    //@ ensures forall(k: nat, k + 1 < \result.kinds.length ==> (\result.kinds[k + 1] === "(" ==> \result.depths[k + 1] === \result.depths[k] + 1) && (\result.kinds[k + 1] === ")" ==> \result.depths[k + 1] + 1 === \result.depths[k]) && ((\result.kinds[k + 1] === "atom" || \result.kinds[k + 1] === "str") ==> \result.depths[k + 1] === \result.depths[k]))
+    //@ ensures forall(k: nat, k + 1 < \result.kinds.length ==> \result.depths[k] > 0)
+    //@ ensures \result.problem === "" && \result.kinds.length > 0 ==> \result.depths[\result.kinds.length - 1] === 0
+    //@ ensures \result.problem === "unclosed" ==> \result.next === text.length && \result.kinds.length > 0 && \result.depths[\result.kinds.length - 1] > 0
+    // The VIR reader refuses a form where it stops reading it: at a ) that closes no list, at a string's first character Verus writes escaped or at its missing end, and at an atom's first character no atom holds.
+    //@ ensures \result.problem === "unbalanced" ==> \result.kinds.length === 0 && start <= \result.at && \result.at < text.length && text.slice(\result.at, \result.at + 1) === ")" && forall(p: nat, start <= p && p < \result.at ==> isVirBlank(text.slice(p, p + 1)))
+    //@ ensures \result.problem === "string-char" ==> \result.at < text.length && text.slice(\result.at, \result.at + 1) === "\"" && \result.bad === stringStop(text, \result.at + 1, false) && \result.bad < text.length && !isPrintable(text.slice(\result.bad, \result.bad + 1))
+    //@ ensures \result.problem === "string-end" ==> \result.at < text.length && text.slice(\result.at, \result.at + 1) === "\"" && stringStop(text, \result.at + 1, false) === text.length
+    //@ ensures \result.problem === "atom-char" ==> \result.at <= \result.bad && \result.bad < text.length && !isVirBlank(text.slice(\result.at, \result.at + 1)) && text.slice(\result.at, \result.at + 1) !== "(" && text.slice(\result.at, \result.at + 1) !== ")" && text.slice(\result.at, \result.at + 1) !== "\"" && forall(p: nat, \result.at <= p && p < \result.bad ==> !endsAtom(text.slice(p, p + 1)) && !isControl(text.slice(p, p + 1))) && ((\result.bad === \result.at && endsAtom(text.slice(\result.bad, \result.bad + 1))) || (isControl(text.slice(\result.bad, \result.bad + 1)) && !endsAtom(text.slice(\result.bad, \result.bad + 1))))
+    //@ ensures \result.problem !== "" && \result.problem !== "unclosed" ==> \result.next === \result.at
+    //@ ensures forall(k: nat, k < \result.kinds.length ==> \result.kinds[k] === "(" || \result.kinds[k] === ")" || \result.kinds[k] === "atom" || \result.kinds[k] === "str")
+    //@ ensures forall(k: nat, k < \result.kinds.length && (\result.kinds[k] === "(" || \result.kinds[k] === ")") ==> \result.ends[k] === \result.starts[k] + 1 && text.slice(\result.starts[k], \result.ends[k]) === \result.kinds[k])
+    //@ ensures forall(k: nat, k < \result.kinds.length && \result.kinds[k] === "str" ==> text.slice(\result.starts[k], \result.starts[k] + 1) === "\"" && forall(p: nat, p === \result.starts[k] + 1 ==> \result.ends[k] === stringStop(text, p, false) + 1) && \result.ends[k] <= text.length && text.slice(\result.ends[k] - 1, \result.ends[k]) === "\"")
+    // Every atom the VIR reader reads is a whole run of the log's characters with no blank, parenthesis, quote or control character in it, read back exactly as the log wrote it.
+    //@ ensures forall(k: nat, k < \result.kinds.length && \result.kinds[k] === "atom" ==> forall(p: nat, \result.starts[k] <= p && p < \result.ends[k] ==> !endsAtom(text.slice(p, p + 1)) && !isControl(text.slice(p, p + 1))))
+    //@ ensures forall(k: nat, k < \result.kinds.length && \result.kinds[k] === "atom" ==> \result.ends[k] === text.length || endsAtom(text.slice(\result.ends[k], \result.ends[k] + 1)))
+    //@ ensures \result.problem === "" || \result.problem === "unclosed" ==> \result.at === 0
+    //@ ensures \result.problem !== "string-char" && \result.problem !== "atom-char" ==> \result.bad === 0
+    const kinds = [];
+    const starts = [];
+    const ends = [];
+    const depths = [];
+    let depth = 0;
+    let at = start;
+    let problem = "";
+    let where = 0;
+    let bad = 0;
+    let done = false;
+    while (!done && at < text.length) {
+        //@ invariant start <= at && at <= text.length
+        //@ invariant starts.length === kinds.length && ends.length === kinds.length && depths.length === kinds.length
+        //@ invariant problem === "" || problem === "unbalanced" || problem === "string-char" || problem === "string-end" || problem === "atom-char"
+        //@ invariant problem !== "" ==> done
+        //@ invariant done && problem === "" ==> kinds.length > 0 && depths[kinds.length - 1] === 0 && at === ends[kinds.length - 1]
+        //@ invariant (kinds.length === 0 ==> depth === 0) && (kinds.length > 0 ==> depth === depths[kinds.length - 1])
+        //@ invariant !done && kinds.length > 0 ==> depth > 0
+        //@ invariant kinds.length === 0 ==> forall(p: nat, start <= p && p < at ==> isVirBlank(text.slice(p, p + 1)))
+        //@ invariant kinds.length > 0 ==> ends[kinds.length - 1] <= at && forall(p: nat, ends[kinds.length - 1] <= p && p < at ==> isVirBlank(text.slice(p, p + 1)))
+        //@ invariant forall(k: nat, k < kinds.length ==> start <= starts[k] && starts[k] < ends[k] && ends[k] <= at)
+        //@ invariant kinds.length > 0 ==> forall(p: nat, start <= p && p < starts[0] ==> isVirBlank(text.slice(p, p + 1)))
+        //@ invariant forall(k: nat, k + 1 < kinds.length ==> ends[k] <= starts[k + 1] && forall(p: nat, ends[k] <= p && p < starts[k + 1] ==> isVirBlank(text.slice(p, p + 1))))
+        //@ invariant kinds.length > 0 ==> kinds[0] !== ")" && (kinds[0] === "(" ==> depths[0] === 1) && (kinds[0] !== "(" ==> depths[0] === 0)
+        //@ invariant forall(k: nat, k + 1 < kinds.length ==> (kinds[k + 1] === "(" ==> depths[k + 1] === depths[k] + 1) && (kinds[k + 1] === ")" ==> depths[k + 1] + 1 === depths[k]) && ((kinds[k + 1] === "atom" || kinds[k + 1] === "str") ==> depths[k + 1] === depths[k]))
+        //@ invariant forall(k: nat, k + 1 < kinds.length ==> depths[k] > 0)
+        //@ invariant forall(k: nat, k < kinds.length ==> kinds[k] === "(" || kinds[k] === ")" || kinds[k] === "atom" || kinds[k] === "str")
+        //@ invariant forall(k: nat, k < kinds.length && (kinds[k] === "(" || kinds[k] === ")") ==> ends[k] === starts[k] + 1 && text.slice(starts[k], ends[k]) === kinds[k])
+        //@ invariant forall(k: nat, k < kinds.length && kinds[k] === "str" ==> text.slice(starts[k], starts[k] + 1) === "\"" && forall(p: nat, p === starts[k] + 1 ==> ends[k] === stringStop(text, p, false) + 1) && ends[k] <= text.length && text.slice(ends[k] - 1, ends[k]) === "\"")
+        //@ invariant forall(k: nat, k < kinds.length && kinds[k] === "atom" ==> forall(p: nat, starts[k] <= p && p < ends[k] ==> !endsAtom(text.slice(p, p + 1)) && !isControl(text.slice(p, p + 1))))
+        //@ invariant forall(k: nat, k < kinds.length && kinds[k] === "atom" ==> ends[k] === text.length || endsAtom(text.slice(ends[k], ends[k] + 1)))
+        //@ invariant problem === "unbalanced" ==> kinds.length === 0 && start <= where && where < text.length && text.slice(where, where + 1) === ")" && forall(p: nat, start <= p && p < where ==> isVirBlank(text.slice(p, p + 1)))
+        //@ invariant problem === "string-char" ==> where < text.length && text.slice(where, where + 1) === "\"" && bad === stringStop(text, where + 1, false) && bad < text.length && !isPrintable(text.slice(bad, bad + 1))
+        //@ invariant problem === "string-end" ==> where < text.length && text.slice(where, where + 1) === "\"" && stringStop(text, where + 1, false) === text.length
+        //@ invariant problem === "atom-char" ==> where <= bad && bad < text.length && !isVirBlank(text.slice(where, where + 1)) && text.slice(where, where + 1) !== "(" && text.slice(where, where + 1) !== ")" && text.slice(where, where + 1) !== "\"" && forall(p: nat, where <= p && p < bad ==> !endsAtom(text.slice(p, p + 1)) && !isControl(text.slice(p, p + 1))) && ((bad === where && endsAtom(text.slice(bad, bad + 1))) || (isControl(text.slice(bad, bad + 1)) && !endsAtom(text.slice(bad, bad + 1))))
+        //@ invariant problem !== "" ==> at === where
+        //@ invariant problem === "" ==> where === 0
+        //@ invariant problem !== "string-char" && problem !== "atom-char" ==> bad === 0
+        //@ decreases text.length - at + (done ? 0 : 1)
+        const step = readToken(text, at, depth);
+        if (step.problem !== "") {
+            problem = step.problem;
+            where = at;
+            bad = step.bad;
+            done = true;
+        }
+        else if (step.kind === "blank") {
+            at = at + 1;
+        }
+        else {
+            depth = step.depth;
+            kinds.push(step.kind);
+            starts.push(at);
+            ends.push(step.end);
+            depths.push(depth);
+            at = step.end;
+            done = depth === 0;
+        }
+    }
+    if (problem === "" && depth > 0)
+        problem = "unclosed";
+    return { kinds, starts, ends, depths, next: at, problem, at: where, bad };
+}
+/** Whether `c` is one decimal digit. */
+//@ pure
+function isDecimalDigit(c) {
+    // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
+    //@ ensures \result === isDecimalDigit(c)
+    return c.length === 1 && "0123456789".indexOf(c) >= 0;
+}
+/** Where the run of decimal digits that starts at `from` in `text` ends. */
+//@ pure
+function digitRunEnd(text, from) {
+    //@ type from nat
+    //@ decreases text.length - from
+    if (from >= text.length || !isDecimalDigit(text.slice(from, from + 1)))
+        return from;
+    return digitRunEnd(text, from + 1);
+}
+/** Where the run of decimal digits that starts at `from` in `text` ends, as `digitRunEnd` says. */
+function digitRun(text, from) {
+    //@ type from nat
+    //@ type at nat
+    //@ ensures \result.at === digitRunEnd(text, from)
+    let at = from;
+    let more = true;
+    while (more && at < text.length) {
+        //@ invariant from <= at
+        //@ invariant more ==> digitRunEnd(text, from) === digitRunEnd(text, at)
+        //@ invariant !more ==> digitRunEnd(text, from) === at
+        //@ decreases text.length - at + (more ? 1 : 0)
+        if (isDecimalDigit(text.slice(at, at + 1)))
+            at = at + 1;
+        else
+            more = false;
+    }
+    return virStop(at);
+}
+/** Whether `text` starts with `head`. */
+//@ pure
+function startsWithText(text, head) {
+    return text.slice(0, head.length) === head;
+}
+/** A segment read. */
+function segmentRead(kind, type, digits, name, foreign) {
+    //@ ensures \result.kind === kind && \result.type === type && \result.digits === digits && \result.name === name && \result.foreign === foreign
+    return { kind, type, digits, name, foreign };
+}
+/** The mark a segment's text starts with, as the shape of a name or a segment with no name, or `""` for none. */
+//@ pure
+function markOf(text) {
+    // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
+    //@ ensures \result === markOf(text)
+    if (startsWithText(text, "t%"))
+        return "t%";
+    if (startsWithText(text, "tdis%"))
+        return "tdis%";
+    if (startsWithText(text, "vdis%"))
+        return "vdis%";
+    if (startsWithText(text, "ctor%"))
+        return "ctor%";
+    if (startsWithText(text, "impl&%"))
+        return "impl&%";
+    if (startsWithText(text, "foreign_mod%"))
+        return "foreign_mod%";
+    if (startsWithText(text, "opaque%"))
+        return "opaque%";
+    if (startsWithText(text, "closure%"))
+        return "closure%";
+    if (startsWithText(text, "anon_const%"))
+        return "anon_const%";
+    return "";
+}
+/** Whether `mark` is the mark of a segment with no name that ends in its number: `impl&%`, `foreign_mod%`, `opaque%`, `closure%` or `anon_const%`. */
+//@ pure
+function isNumberedMark(mark) {
+    // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
+    //@ ensures \result === isNumberedMark(mark)
+    return mark === "impl&%" || mark === "foreign_mod%" || mark === "opaque%" || mark === "closure%" || mark === "anon_const%";
+}
+/** How `segment` reads, as `VirSegmentRead` says. */
+function readVirSegment(segment) {
+    //@ ensures \result.kind === "name" || \result.kind === "unnamed" || \result.kind === "bad"
+    // A segment of a VIR path reads back as written: its mark, disambiguator and name rejoin to its text, and a text that starts with a mark is read as that mark's shape or refused, never as a plain name.
+    //@ ensures \result.kind === "name" && \result.type && \result.digits === "" ==> segment === "t%" + \result.name
+    //@ ensures \result.kind === "name" && \result.digits !== "" ==> segment === (\result.type ? "tdis%" : "vdis%") + \result.digits + "%" + \result.name
+    //@ ensures \result.kind === "name" && !\result.type && \result.digits === "" ==> segment === \result.name && markOf(segment) === ""
+    //@ ensures \result.kind === "unnamed" ==> \result.name === segment && markOf(segment) !== "" && markOf(segment) !== "t%" && markOf(segment) !== "tdis%" && markOf(segment) !== "vdis%"
+    //@ ensures segment === "" ==> \result.kind === "bad"
+    //@ ensures markOf(segment) === "" && segment !== "" ==> \result.kind === "name" && !\result.type && \result.digits === "" && \result.name === segment
+    //@ ensures markOf(segment) === "t%" ==> (segment.length > 2 ==> \result.kind === "name" && \result.type && \result.digits === "" && \result.name === segment.slice(2, segment.length)) && (segment.length <= 2 ==> \result.kind === "bad")
+    // A disambiguated name is its mark, then digits with no leading zero, then %, then a name that isn't empty.
+    //@ ensures (markOf(segment) === "tdis%" || markOf(segment) === "vdis%") ==> (\result.kind === "name" <==> (digitRunEnd(segment, 5) > 5 && segment.slice(5, 6) !== "0" && segment.slice(digitRunEnd(segment, 5), digitRunEnd(segment, 5) + 1) === "%" && digitRunEnd(segment, 5) + 1 < segment.length)) && \result.kind !== "unnamed"
+    //@ ensures (markOf(segment) === "tdis%" || markOf(segment) === "vdis%") && \result.kind === "name" ==> (\result.type <==> markOf(segment) === "tdis%") && \result.digits === segment.slice(5, digitRunEnd(segment, 5)) && \result.name === segment.slice(digitRunEnd(segment, 5) + 1, segment.length)
+    // A segment with no name is ctor% with digits that have no leading zero, or none, or another mark with digits after it, and nothing else.
+    //@ ensures markOf(segment) === "ctor%" ==> (\result.kind === "unnamed" <==> (segment.slice(5, 6) !== "0" && digitRunEnd(segment, 5) === segment.length)) && \result.kind !== "name"
+    //@ ensures isNumberedMark(markOf(segment)) ==> (\result.kind === "unnamed" <==> (segment.length > markOf(segment).length && digitRunEnd(segment, markOf(segment).length) === segment.length)) && \result.kind !== "name"
+    //@ ensures \result.kind === "unnamed" ==> (\result.foreign <==> markOf(segment) === "foreign_mod%")
+    // A segment that isn't a name has no namespace and no disambiguator and keeps its text, and only a foreign block's is foreign.
+    //@ ensures \result.kind !== "unnamed" ==> !\result.foreign
+    //@ ensures \result.kind !== "name" ==> !\result.type && \result.digits === "" && \result.name === segment
+    const mark = markOf(segment);
+    if (mark === "t%" && segment.length > 2)
+        return segmentRead("name", true, "", segment.slice(2, segment.length), false);
+    if (mark === "tdis%" || mark === "vdis%") {
+        const run = digitRun(segment, 5);
+        const end = run.at;
+        if (end > 5 && segment.slice(5, 6) !== "0" && segment.slice(end, end + 1) === "%" && end + 1 < segment.length) {
+            return segmentRead("name", mark === "tdis%", segment.slice(5, end), segment.slice(end + 1, segment.length), false);
+        }
+        return segmentRead("bad", false, "", segment, false);
+    }
+    if (mark === "ctor%" && segment.slice(5, 6) !== "0") {
+        const run = digitRun(segment, 5);
+        if (run.at === segment.length)
+            return segmentRead("unnamed", false, "", segment, false);
+    }
+    if (isNumberedMark(mark) && segment.length > mark.length) {
+        const run = digitRun(segment, mark.length);
+        if (run.at === segment.length)
+            return segmentRead("unnamed", false, "", segment, mark === "foreign_mod%");
+    }
+    if (segment === "" || mark !== "")
+        return segmentRead("bad", false, "", segment, false);
+    return segmentRead("name", false, "", segment, false);
+}
+/**
+ * The segments of `rest` from its character `at` on, the current one begun at `from`, after `found`: `rest` cut at each
+ * `::` from the left, as JavaScript's `split("::")` cuts it.
+ */
+//@ pure
+function segmentsFrom(rest, at, from, found) {
+    //@ type at nat
+    //@ type from nat
+    //@ decreases rest.length - at
+    if (at >= rest.length)
+        return [...found, rest.slice(from, rest.length)];
+    if (rest.slice(at, at + 2) === "::")
+        return segmentsFrom(rest, at + 2, at + 2, [...found, rest.slice(from, at)]);
+    return segmentsFrom(rest, at + 1, from, found);
+}
+/** The first `n` segments joined by `::`. */
+//@ pure
+function joinSegments(segments, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n === 0 || n > segments.length)
+        return "";
+    if (n === 1)
+        return segments[0];
+    return joinSegments(segments, n - 1) + "::" + segments[n - 1];
+}
+/** The `::`-separated segments of `rest`, as `segmentsFrom` cuts them. */
+function splitSegments(rest) {
+    //@ type at nat
+    //@ type from nat
+    //@ ensures \result === segmentsFrom(rest, 0, 0, [])
+    const segments = [];
+    let at = 0;
+    let from = 0;
+    while (at < rest.length) {
+        //@ invariant from <= at
+        //@ invariant segmentsFrom(rest, at, from, segments) === segmentsFrom(rest, 0, 0, [])
+        //@ decreases rest.length - at
+        if (rest.slice(at, at + 2) === "::") {
+            segments.push(rest.slice(from, at));
+            at = at + 2;
+            from = at;
+        }
+        else
+            at = at + 1;
+    }
+    segments.push(rest.slice(from, rest.length));
+    return segments;
+}
+/** The parts of the path `text`, as `VirPathParts` says. */
+function readVirPathParts(text) {
+    //@ ensures \result.crate <==> text.indexOf("::") > 0
+    //@ ensures \result.crate ==> \result.krate === text.slice(0, text.indexOf("::"))
+    //@ ensures \result.crate ==> (\result.segments.length === 0 <==> text.indexOf("::") + 2 === text.length)
+    //@ ensures \result.crate && \result.segments.length > 0 ==> \result.segments === segmentsFrom(text.slice(text.indexOf("::") + 2, text.length), 0, 0, [])
+    // A VIR path reads back as written: its crate, the text before its first ::, and its segments rejoin to it.
+    //@ ensures \result.crate && \result.segments.length === 0 ==> text === \result.krate + "::"
+    //@ ensures \result.crate && \result.segments.length > 0 ==> text === \result.krate + "::" + joinSegments(\result.segments, \result.segments.length)
+    //@ ensures !\result.crate ==> \result.krate === "" && \result.segments.length === 0
+    const at = text.indexOf("::");
+    if (at <= 0)
+        return { crate: false, krate: "", segments: [] };
+    const rest = text.slice(at + 2, text.length);
+    if (rest === "")
+        return { crate: true, krate: text.slice(0, at), segments: [] };
+    const segments = splitSegments(rest);
+    return { crate: true, krate: text.slice(0, at), segments };
+}
+// The spot functions: exact answers, each proved from the contracts above alone, and each run by vir-rules.test.ts. They
+// sit here, beside the helpers their contracts name: lsc 0.6.6 writes an imported function's contract into another
+// module with those helpers unqualified and without their module, so a spot in vir-rules.test.ts can't build.
+// pdd_spot: an atom at the top of the log is one form, read whole.
+//@ ensures \result.problem === "" && \result.next === 1 && \result.kinds.length === 1 && \result.at === 0 && \result.bad === 0
+function spotTopAtom() {
+    return readVirForm("a", 0);
+}
+// pdd_spot: an atom ends at the blank after it.
+//@ ensures \result.at === 1
+function spotAtomEnd() {
+    return atomEnd("a b", 0);
+}
+// pdd_spot: only blanks left is no form and no problem.
+//@ ensures \result.problem === "" && \result.kinds.length === 0 && \result.next === 2
+function spotOnlyBlanks() {
+    return readVirForm(" \n", 0);
+}
+// pdd_spot: a ) that closes no list is refused where it is.
+//@ ensures \result.problem === "unbalanced" && \result.at === 1 && \result.bad === 0
+function spotStrayClose() {
+    return readVirForm(" )", 0);
+}
+// pdd_spot: what the reader finds in a ) that closes no list is that problem, and no form.
+//@ ensures \result === "unbalanced"
+function spotStrayCloseProblem() {
+    const scan = readVirForm(" )", 0);
+    return scan.problem;
+}
+// pdd_spot: a blank is one character long and leaves as many lists open as before it.
+//@ ensures \result.problem === "" && \result.kind === "blank" && \result.end === 1 && \result.depth === 1 && \result.bad === 0
+function spotBlankStep() {
+    return readToken(" a", 0, 1);
+}
+// pdd_spot: reading stops at a ) that closes no list, where it is, with no token.
+//@ ensures \result.problem === "unbalanced" && \result.kind === "" && \result.end === 1 && \result.depth === 0 && \result.bad === 0
+function spotStrayCloseStep() {
+    return readToken(" )", 1, 0);
+}
+// pdd_spot: what the reader finds in a vertical tab is a character no atom holds, never a blank.
+//@ ensures \result === "atom-char"
+function spotVerticalTabProblem() {
+    const scan = readVirForm("\u000b", 0);
+    return scan.problem;
+}
+// pdd_spot: a list the text ends inside is refused as never closed.
+//@ ensures \result.problem === "unclosed" && \result.next === 1 && \result.at === 0 && \result.bad === 0
+function spotUnclosedForm() {
+    return readVirForm("(", 0);
+}
+// pdd_spot: a string the text ends inside is refused where it opens.
+//@ ensures \result.problem === "string-end" && \result.at === 0 && \result.bad === 0
+function spotUnclosedString() {
+    return readVirForm("\"ab", 0);
+}
+// pdd_spot: a raw newline inside a string, which Verus writes as \n, is refused where it is.
+//@ ensures \result.problem === "string-char" && \result.at === 0 && \result.bad === 2
+function spotRawNewlineInString() {
+    return readVirForm("\"a\nb\"", 0);
+}
+// pdd_spot: a vertical tab, which JavaScript's \s matches and Verus never writes, is refused where it is, never skipped as a blank.
+//@ ensures \result.problem === "atom-char" && \result.at === 0 && \result.bad === 0
+function spotVerticalTab() {
+    return readVirForm("\u000b", 0);
+}
+// pdd_spot: a tab after an atom, which is a control character and a blank, ends the atom and is never refused.
+//@ ensures \result.problem === "" && \result.kinds.length === 1 && \result.next === 1
+function spotTabAfterAtom() {
+    return readVirForm("a\t", 0);
+}
+// pdd_spot: an atom that holds a control character is refused at that character.
+//@ ensures \result.problem === "atom-char" && \result.at === 0 && \result.bad === 1
+function spotControlInAtom() {
+    return readVirForm("a\u0000b", 0);
+}
+// pdd_spot: a quote a backslash escapes doesn't close the string, and a space is a character it holds as itself.
+//@ ensures \result.close === 6 && \result.closed === true
+function spotEscapedQuote() {
+    return scanVirString("\"a \\\"b\"", 0);
+}
+// pdd_spot: a string with no backslash reads back as its text.
+//@ ensures \result.ok === true && \result.texts.length === 1 && \result.texts[0] === "a b" && \result.codes.length === 0
+function spotNoBackslash() {
+    return readVirEscapes("a b");
+}
+// pdd_spot: \\ reads as a backslash, \n as a newline, and \u{…} as the character of its code, in either case.
+//@ ensures \result.ok === true && \result.texts.length === 3 && \result.texts[0] === "a\\b\nc" && \result.texts[1] === "d" && \result.texts[2] === "" && \result.codes.length === 2 && \result.codes[0] === 74 && \result.codes[1] === 128512
+function spotEscapes() {
+    return readVirEscapes("a\\\\b\\nc\\u{4A}d\\u{1f600}");
+}
+// pdd_spot: \u{…} with the code of a surrogate, which is no character, is one Verus never writes, and refuses the whole string, with no pieces.
+//@ ensures \result.ok === false && \result.texts.length === 0 && \result.codes.length === 0
+function spotSurrogateEscape() {
+    return readVirEscapes("a\\u{41}b\\u{d800}");
+}
+// pdd_spot: an uppercase hexadecimal digit has its lowercase one's value: B is 11.
+//@ ensures \result === 11
+function spotUppercaseDigit() {
+    return hexDigit("B");
+}
+// pdd_spot: t%io is the name io in the type namespace.
+//@ ensures \result.kind === "name" && \result.type === true && \result.digits === "" && \result.name === "io" && \result.foreign === false
+function spotTypeName() {
+    return readVirSegment("t%io");
+}
+// pdd_spot: t% with no name after it is one Verus never writes.
+//@ ensures \result.kind === "bad" && \result.type === false && \result.digits === "" && \result.name === "t%" && \result.foreign === false
+function spotTypeMarkAlone() {
+    return readVirSegment("t%");
+}
+// pdd_spot: vdis%10%helper is the name helper in the value namespace, with rustc's disambiguator 10.
+//@ ensures \result.kind === "name" && \result.type === false && \result.digits === "10" && \result.name === "helper"
+function spotDisambiguated() {
+    return readVirSegment("vdis%10%helper");
+}
+// pdd_spot: a disambiguator with a leading zero is one Verus never writes.
+//@ ensures \result.kind === "bad"
+function spotLeadingZero() {
+    return readVirSegment("tdis%01%A");
+}
+// pdd_spot: ctor% with no number is a segment with no name.
+//@ ensures \result.kind === "unnamed" && \result.name === "ctor%" && \result.foreign === false
+function spotBareCtor() {
+    return readVirSegment("ctor%");
+}
+// pdd_spot: impl&% with no number is one Verus never writes.
+//@ ensures \result.kind === "bad"
+function spotImplWithoutNumber() {
+    return readVirSegment("impl&%");
+}
+// pdd_spot: a closure's segment has no name, and isn't foreign.
+//@ ensures \result.kind === "unnamed" && \result.name === "closure%2" && \result.foreign === false
+function spotClosure() {
+    return readVirSegment("closure%2");
+}
+// pdd_spot: a foreign block's segment has no name, and is foreign.
+//@ ensures \result.kind === "unnamed" && \result.name === "foreign_mod%3" && \result.foreign === true
+function spotForeignBlock() {
+    return readVirSegment("foreign_mod%3");
+}
+// pdd_spot: a name Verus makes for an item of its own, which holds % but starts with no mark, is a plain name.
+//@ ensures \result.kind === "name" && \result.type === false && \result.digits === "" && \result.name === "clone_clause_autoderived%"
+function spotOwnMarkName() {
+    return readVirSegment("clone_clause_autoderived%");
+}
+// pdd_spot: a crate's root module is its name and ::, with no segment.
+//@ ensures \result.crate === true && \result.krate === "increment" && \result.segments.length === 0
+function spotRootModule() {
+    return readVirPathParts("increment::");
+}
+// pdd_spot: a path splits into its crate and each segment.
+//@ ensures \result.crate === true && \result.krate === "app" && \result.segments.length === 2 && \result.segments[0] === "t%io" && \result.segments[1] === "read_input"
+function spotPathSegments() {
+    return readVirPathParts("app::t%io::read_input");
+}
+// pdd_spot: three colons cut at the first two, as split("::") cuts them.
+//@ ensures \result.crate === true && \result.krate === "a" && \result.segments.length === 1 && \result.segments[0] === ":b"
+function spotTripleColon() {
+    return readVirPathParts("a:::b");
+}
+// pdd_spot: a path with nothing before its first :: names no crate.
+//@ ensures \result.crate === false && \result.krate === "" && \result.segments.length === 0
+function spotNoCrate() {
+    return readVirPathParts("::a");
+}
+return { isVirBlank, endsAtom, isControl, isPrintable, virStop, atomEnd, firstControl, stringStop, scanVirString, hexDigit, hexRunEnd, hexValue, escapesFrom, readVirEscapes, virStep, readToken, readVirForm, isDecimalDigit, digitRunEnd, digitRun, startsWithText, segmentRead, markOf, isNumberedMark, readVirSegment, segmentsFrom, joinSegments, splitSegments, readVirPathParts, spotTopAtom, spotAtomEnd, spotOnlyBlanks, spotStrayClose, spotStrayCloseProblem, spotBlankStep, spotStrayCloseStep, spotVerticalTabProblem, spotUnclosedForm, spotUnclosedString, spotRawNewlineInString, spotVerticalTab, spotTabAfterAtom, spotControlInAtom, spotEscapedQuote, spotNoBackslash, spotEscapes, spotSurrogateEscape, spotUppercaseDigit, spotTypeName, spotTypeMarkAlone, spotDisambiguated, spotLeadingZero, spotBareCtor, spotImplWithoutNumber, spotClosure, spotForeignBlock, spotOwnMarkName, spotRootModule, spotPathSegments, spotTripleColon, spotNoCrate };
+})();
 
 // vir.ts
+const module_backends_verus_vir = (() => {
+const { readVirEscapes, readVirForm, readVirPathParts, readVirSegment } = module_backends_verus_vir_rules;
 /**
  * Reader for the VIR log Verus writes with `--log vir`, `crate.vir` in the log directory: the crate Verus verifies, as
  * Verus itself elaborated it, after macro expansion and name resolution, merged with the crates it imports, pruned,
@@ -696,94 +1515,85 @@ function fromStandIns(text, standIns) {
  */
 class VirLogError extends Error {
 }
-/**
- * A quoted string of the log as it was before Verus escaped it (`air::printer::escape`): `\\` is a backslash, `\n` a
- * newline and `\u{…}` the character of that hexadecimal code, which is how a quote, a tab or a character outside
- * ASCII is written; undefined for any other escape, which `air::printer::unescape` refuses too.
- */
-function unescape(text) {
-    let out = "";
-    for (let at = 0; at < text.length; at++) {
-        if (text[at] !== "\\") {
-            out += text[at];
-            continue;
-        }
-        const next = text[++at];
-        if (next === "\\")
-            out += "\\";
-        else if (next === "n")
-            out += "\n";
-        else if (next === "u" && text[at + 1] === "{") {
-            const end = text.indexOf("}", at + 2);
-            const hex = end === -1 ? "" : text.slice(at + 2, end);
-            const code = Number.parseInt(hex, 16);
-            if (!/^[0-9a-f]+$/i.test(hex) || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff))
-                return undefined;
-            out += String.fromCodePoint(code);
-            at = end;
-        }
-        else
-            return undefined;
+/** The value of the quoted string of `text` from `start` to `end`, its escapes undone as readVirEscapes reads them, or undefined for an escape the pinned Verus never writes. */
+function stringValue(text, start, end) {
+    const { ok, texts, codes } = readVirEscapes(text.slice(start + 1, end - 1));
+    if (!ok)
+        return undefined;
+    let value = texts[0];
+    for (const [index, code] of codes.entries())
+        value += String.fromCodePoint(code) + texts[index + 1];
+    return value;
+}
+/** The refusal of the quoted string of `text` from `start` to `end`, whose escapes Verus never writes. */
+const escapeProblem = (text, start, end) => new VirLogError(`the string at offset ${start} has an escape Verus never writes: ${text.slice(start, Math.min(end, start + 200))}`);
+/** Why the log can't be read where `scan` stopped, in words. */
+function formProblem(text, scan) {
+    switch (scan.problem) {
+        case "unbalanced": return `an unbalanced ) at offset ${scan.at}`;
+        case "string-char": return `the string that starts at offset ${scan.at} holds ${JSON.stringify(text[scan.bad])} at offset ${scan.bad}, a character Verus writes escaped`;
+        case "string-end": return `a string that starts at offset ${scan.at} never ends`;
+        case "atom-char": return `${JSON.stringify(text[scan.bad])} at offset ${scan.at} is a character Verus never writes outside a string`;
+        default: return "a form is never closed";
     }
-    return out;
 }
 /**
  * Each top-level form of the S-expressions in `text`, a `(…)` list of atoms, quoted strings (unescaped) and lists, handed
  * to `onForm` as soon as it closes and kept nowhere else, so the log of a large crate is never held as one tree: the
  * shared crate of a large workspace can write a 152 MB log, whose whole tree a CI runner's Node heap doesn't hold.
+ * readVirForm decides where each form ends and what its tokens are, and refuses a log the pinned Verus never writes:
+ * an unbalanced or unterminated form, a string holding a character Verus writes escaped or an escape it never writes,
+ * or an atom that is empty or holds a control character.
  */
 function eachVirForm(text, onForm) {
-    const stack = [[]];
-    const delimiter = /[\s()"]/;
-    const add = (node) => stack.length === 1 ? onForm(node) : stack.at(-1).push(node);
     let index = 0;
     while (index < text.length) {
-        const char = text[index];
-        if (char === " " || char === "\n" || char === "\t" || char === "\r")
-            index++;
-        else if (char === "(") {
-            stack.push([]);
-            index++;
-        }
-        else if (char === ")") {
-            const items = stack.pop();
-            if (!stack.length)
-                throw new VirLogError(`an unbalanced ) at offset ${index}`);
-            add({ t: "list", i: items });
-            index++;
-        }
-        else if (char === "\"") {
-            let end = index + 1;
-            while (end < text.length && text[end] !== "\"") {
-                // `air::printer::escape` writes a string's characters as printable ASCII and spaces, and escapes every other.
-                const code = text.charCodeAt(end);
-                if (code < 0x20 || code > 0x7e)
-                    throw new VirLogError(`the string that starts at offset ${index} holds ${JSON.stringify(text[end])} at offset ${end}, a character Verus writes escaped`);
-                end += text[end] === "\\" ? 2 : 1;
+        const scan = readVirForm(text, index);
+        if (scan.problem !== "") {
+            // Each string read lies before where reading stopped, so a bad escape in one is named before the problem there.
+            for (const [k, kind] of scan.kinds.entries()) {
+                if (kind === "str" && stringValue(text, scan.starts[k], scan.ends[k]) === undefined)
+                    throw escapeProblem(text, scan.starts[k], scan.ends[k]);
             }
-            if (end >= text.length)
-                throw new VirLogError(`a string that starts at offset ${index} never ends`);
-            const value = unescape(text.slice(index + 1, end));
-            if (value === undefined)
-                throw new VirLogError(`the string at offset ${index} has an escape Verus never writes: ${text.slice(index, Math.min(end + 1, index + 200))}`);
-            add({ t: "str", s: value });
-            index = end + 1;
+            throw new VirLogError(formProblem(text, scan));
         }
+        if (!scan.kinds.length)
+            return;
+        onForm(formNode(text, scan));
+        index = scan.next;
+    }
+}
+/**
+ * The node of the form `scan` read whole: built from its last token back, each token taken off `scan`'s lists as it is
+ * read, so a large form's tokens and its nodes are never both held whole. Fails on the form's first string, from its
+ * start, with an escape Verus never writes.
+ */
+function formNode(text, scan) {
+    const { kinds, starts, ends } = scan;
+    scan.depths.length = 0;
+    const stack = [[]];
+    let refused;
+    for (let kind = kinds.pop(); kind !== undefined; kind = kinds.pop()) {
+        const start = starts.pop();
+        const end = ends.pop();
+        if (kind === ")")
+            stack.push([]);
+        else if (kind === "(") {
+            const items = stack.pop().reverse();
+            stack.at(-1).push({ t: "list", i: items });
+        }
+        else if (kind === "atom")
+            stack.at(-1).push({ t: "atom", s: text.slice(start, end) });
         else {
-            let end = index;
-            while (end < text.length && !delimiter.test(text[end]))
-                end++;
-            // Verus separates atoms with spaces and newlines only, and writes no control character outside a string: any other
-            // character is a log this reader can't trust, and is refused rather than read as an empty atom or skipped.
-            const atom = text.slice(index, end);
-            if (!atom || /[\u0000-\u001f\u007f]/.test(atom))
-                throw new VirLogError(`${JSON.stringify(atom ? atom.match(/[\u0000-\u001f\u007f]/)[0] : char)} at offset ${index} is a character Verus never writes outside a string`);
-            add({ t: "atom", s: atom });
-            index = end;
+            const value = stringValue(text, start, end);
+            if (value === undefined)
+                refused = escapeProblem(text, start, end);
+            stack.at(-1).push({ t: "str", s: value ?? "" });
         }
     }
-    if (stack.length !== 1)
-        throw new VirLogError("a form is never closed");
+    if (refused)
+        throw refused;
+    return stack[0][0];
 }
 /** The S-expressions in `text`: each top-level form, a `(…)` list of atoms, quoted strings (unescaped) and lists. */
 function parseVir(text) {
@@ -817,22 +1627,18 @@ function parseSpan(span) {
  * segment that starts with a mark and isn't that mark's shape fails, so a path is never misread.
  */
 function readVirPath(text) {
-    const at = text.indexOf("::");
-    if (at <= 0)
+    const parts = readVirPathParts(text);
+    if (!parts.crate)
         throw new VirLogError(`a path that names no crate: ${text}`);
-    const rest = text.slice(at + 2);
-    const segments = rest === "" ? [] : rest.split("::").map((segment) => {
-        const marked = /^(?:t%|([tv])dis%([1-9][0-9]*)%)(.+)$/s.exec(segment);
-        if (marked)
-            return { namespace: marked[1] === "v" ? "value" : "type", name: marked[3], disambiguator: Number(marked[2] ?? 0) };
-        const unnamed = /^(?:ctor%(?:[1-9][0-9]*)?|impl&%[0-9]+|(foreign_mod)%[0-9]+|opaque%[0-9]+|closure%[0-9]+|anon_const%[0-9]+)$/.exec(segment);
-        if (unnamed)
-            return { namespace: undefined, text: segment, foreign: unnamed[1] !== undefined };
-        if (segment === "" || /^(?:t%|tdis%|vdis%|ctor%|impl&%|foreign_mod%|opaque%|closure%|anon_const%)/.test(segment))
+    const segments = parts.segments.map((segment) => {
+        const read = readVirSegment(segment);
+        if (read.kind === "bad")
             throw new VirLogError(`a path segment the pinned Verus never writes, ${JSON.stringify(segment)}, in ${text}`);
-        return { namespace: "value", name: segment, disambiguator: 0 };
+        if (read.kind === "unnamed")
+            return { namespace: undefined, text: read.name, foreign: read.foreign };
+        return { namespace: read.type ? "type" : "value", name: read.name, disambiguator: read.digits === "" ? 0 : Number(read.digits) };
     });
-    return { krate: text.slice(0, at), segments };
+    return { krate: parts.krate, segments };
 }
 /** `text`, a name read from Rust code (the crate's source, a build's expansion, rustc's own source or output), as a {@link RustName}; never a path of the log. */
 const rustName = (text) => text;
@@ -1126,8 +1932,12 @@ function ghostPaths(log) {
         ghost.delete(friendlyName(path));
     return ghost;
 }
+return { VirLogError, eachVirForm, parseVir, fieldsOf, atomText, parseSpan, readVirPath, rustName, lastRustSegment, parentPath, friendlyName, printNode, pathText, readVirLog, isVstdPath, readImplNames, ghostTraitPaths, ghostPaths };
+})();
 
 // trust.ts
+const module_backends_verus_trust = (() => {
+const { fieldsOf, friendlyName, isVstdPath, parentPath, printNode } = module_backends_verus_vir;
 /**
  * The `FunctionAttrs` flags that are proof strategy or Verus's modelling of the function, and never trust; and
  * `no_cheating_trusted`, which `#[verus::trusted]` sets to let `--no-cheating` accept the function's assumptions, each of
@@ -1292,8 +2102,1122 @@ function compareTrust(items, expected, file) {
     lines.push(lines.length === 1 ? trustMatches(file) : `trust account: DIFFERS from ${file}`);
     return lines;
 }
+return { trustItems, describeTrustItems, trustMatches, compareTrust };
+})();
+
+// attribute-rules.ts
+const module_backends_verus_attribute_rules = (() => {
+/**
+ * The rules the Verus trust account reads a Rust attribute by, from its text with comments and literals masked: the
+ * attribute rustc reads, whether it names one of the six linking attributes or can't be read, and whether one the build
+ * alone applies is taken on trust. They are apart from the I/O around them so that they are proved with LemmaScript.
+ * The proofs read strings as Unicode characters and Node reads them as UTF-16 code units. On a well-formed string the
+ * two give the same booleans, the same classifications and the same returned text. An index counts characters in the
+ * proofs and code units in Node, so after an astral character it differs: `segmentStart("\u{1F600}::Trait")` is 3 in
+ * Lean and 4 in Node. justify.ts calls no function that takes or returns an index. The tests check lone surrogates in
+ * Node.
+ */
+/** Whether `c` is an ASCII letter, digit or `_`, a character of an identifier's ASCII spelling. */
+//@ pure
+function isWordChar(c) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === isWordChar(c)
+    return (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9") || c === "_";
+}
+/** Whether `c` is an ASCII letter or `_`, a character an identifier's ASCII spelling may start with. */
+//@ pure
+function isIdentStart(c) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === isIdentStart(c)
+    return (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || c === "_";
+}
+/** Whether `c` is a character JavaScript's `\s` matches, the spaces the account's readings skip. */
+//@ pure
+function isSpaceChar(c) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === isSpaceChar(c)
+    return c === " " || c === "\t" || c === "\n" || c === "\v" || c === "\f" || c === "\r" || c === "\u00a0" || c === "\u1680" ||
+        (c >= "\u2000" && c <= "\u200a") || c === "\u2028" || c === "\u2029" || c === "\u202f" || c === "\u205f" || c === "\u3000" || c === "\ufeff";
+}
+/** Whether a raw identifier's `r#` starts at `j` of `text`: not after a word character, and before an identifier's start. */
+//@ pure
+function rawPrefixAt(text, j) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === rawPrefixAt(text, j)
+    //@ type j nat
+    return text.slice(j, j + 2) === "r#" && isIdentStart(text.slice(j + 2, j + 3)) && (j === 0 || !isWordChar(text.slice(j - 1, j)));
+}
+/** Whether rustc's reading keeps the character at `k` of `text`: every one but a raw identifier's `r#`. */
+//@ pure
+function keptAt(text, k) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === keptAt(text, k)
+    //@ type k nat
+    return !rawPrefixAt(text, k) && (k === 0 || !rawPrefixAt(text, k - 1));
+}
+/** The first `n` characters of `text` as rustc reads their names: each raw identifier by its plain name, `r#cfg` as `cfg`. */
+//@ pure
+function plainPrefix(text, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return "";
+    return plainPrefix(text, n - 1) + (keptAt(text, n - 1) ? text.slice(n - 1, n) : "");
+}
+/** An attribute's `text` as rustc reads its names: each raw identifier by its plain name. */
+function plainAttribute(text) {
+    //@ type k nat
+    // Note: rustc reads `r#path` as `path`, which every rule below reads the attribute by.
+    //@ ensures \result === plainPrefix(text, text.length)
+    let out = "";
+    let k = 0;
+    while (k < text.length) {
+        //@ invariant k <= text.length
+        //@ invariant out === plainPrefix(text, k)
+        //@ decreases text.length - k
+        if (keptAt(text, k))
+            out = out + text.slice(k, k + 1);
+        k = k + 1;
+    }
+    return out;
+}
+/** Whether `name` stands at `i` of `text` as a whole word: no word character just before it or just after it. */
+//@ pure
+function wordAt(text, i, name) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === wordAt(text, i, name)
+    //@ type i nat
+    return text.slice(i, i + name.length) === name && (i === 0 || !isWordChar(text.slice(i - 1, i))) && !isWordChar(text.slice(i + name.length, i + name.length + 1));
+}
+/**
+ * The name of the linking attribute, one of the six the account lists, `no_mangle`, `export_name`, `link_section`,
+ * `global_allocator`, `panic_handler` or `used`, that stands at `i` of `text` as a whole word, or "".
+ */
+//@ pure
+function linkingNameAt(text, i) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === linkingNameAt(text, i)
+    //@ type i nat
+    if (wordAt(text, i, "no_mangle"))
+        return "no_mangle";
+    if (wordAt(text, i, "export_name"))
+        return "export_name";
+    if (wordAt(text, i, "link_section"))
+        return "link_section";
+    if (wordAt(text, i, "global_allocator"))
+        return "global_allocator";
+    if (wordAt(text, i, "panic_handler"))
+        return "panic_handler";
+    if (wordAt(text, i, "used"))
+        return "used";
+    return "";
+}
+/** The linking attribute's name that stands first in `text` as a whole word, or "" when none does. */
+function firstLinkingName(text) {
+    //@ type i nat
+    //@ ensures \result === "" ==> forall(j: nat, j < text.length ==> linkingNameAt(text, j) === "")
+    //@ ensures \result !== "" ==> exists(j: nat, j < text.length && linkingNameAt(text, j) === \result && forall(k: nat, k < j ==> linkingNameAt(text, k) === ""))
+    let found = "";
+    let i = 0;
+    while (i < text.length && found === "") {
+        //@ invariant i <= text.length
+        //@ invariant found === "" ==> forall(j: nat, j < i ==> linkingNameAt(text, j) === "")
+        //@ invariant found !== "" ==> exists(j: nat, j < i && linkingNameAt(text, j) === found && forall(k: nat, k < j ==> linkingNameAt(text, k) === ""))
+        //@ decreases text.length - i
+        found = linkingNameAt(text, i);
+        i = i + 1;
+    }
+    return found;
+}
+/**
+ * Whether `text` from `i` reads as an attribute's path, as `^\s*(?:::\s*)?[A-Za-z_][A-Za-z0-9_]*(?:\s*::\s*[A-Za-z_][A-Za-z0-9_]*)*\s*(?:[=([{]|$)`
+ * reads it: spaces, an optional leading `::`, identifiers joined by `::`, then the end or `=`, `(`, `[` or `{`. `state` is
+ * 0 before the path, 1 where an identifier must start, 2 inside one and 3 in the spaces after one. readsAsPath reads it
+ * with a loop.
+ */
+//@ pure
+function pathFrom(text, i, state) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === pathFrom(text, i, state)
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return state === 2 || state === 3;
+    const c = text.slice(i, i + 1);
+    if (state === 0 || state === 1) {
+        if (isSpaceChar(c))
+            return pathFrom(text, i + 1, state);
+        if (state === 0 && text.slice(i, i + 2) === "::")
+            return pathFrom(text, i + 2, 1);
+        if (isIdentStart(c))
+            return pathFrom(text, i + 1, 2);
+        return false;
+    }
+    if (state === 2 && isWordChar(c))
+        return pathFrom(text, i + 1, 2);
+    if (isSpaceChar(c))
+        return pathFrom(text, i + 1, 3);
+    if (text.slice(i, i + 2) === "::")
+        return pathFrom(text, i + 2, 1);
+    return c === "=" || c === "(" || c === "[" || c === "{";
+}
+/** Whether `text` reads as an attribute's path, as pathFrom reads it from its start, in a loop, so no length exhausts the stack. */
+function readsAsPath(text) {
+    //@ type i nat
+    // Note: the reading that runs.
+    //@ ensures \result === pathFrom(text, 0, 0)
+    let i = 0;
+    let state = 0;
+    let done = false;
+    let answer = false;
+    while (i < text.length && !done) {
+        //@ invariant !done ==> pathFrom(text, i, state) === pathFrom(text, 0, 0)
+        //@ invariant done ==> answer === pathFrom(text, 0, 0)
+        //@ decreases text.length - i
+        const c = text.slice(i, i + 1);
+        if (state === 0 || state === 1) {
+            if (isSpaceChar(c)) {
+                i = i + 1;
+            }
+            else if (state === 0 && text.slice(i, i + 2) === "::") {
+                state = 1;
+                i = i + 2;
+            }
+            else if (isIdentStart(c)) {
+                state = 2;
+                i = i + 1;
+            }
+            else {
+                answer = false;
+                done = true;
+                i = text.length;
+            }
+        }
+        else if (state === 2 && isWordChar(c)) {
+            i = i + 1;
+        }
+        else if (isSpaceChar(c)) {
+            state = 3;
+            i = i + 1;
+        }
+        else if (text.slice(i, i + 2) === "::") {
+            state = 1;
+            i = i + 2;
+        }
+        else {
+            answer = c === "=" || c === "(" || c === "[" || c === "{";
+            done = true;
+            i = text.length;
+        }
+    }
+    if (!done)
+        answer = state === 2 || state === 3;
+    return answer;
+}
+/**
+ * Whether `text` from `i` reads as the linking attribute `name` itself, as `^\s*(?:unsafe\s*\(\s*)?<name>(?![A-Za-z0-9_])`
+ * reads the whole of it: spaces, then `name` as a whole word, or `unsafe`, spaces, `(`, spaces and `name`. `state` is 0
+ * before `name` or `unsafe`, 1 after `unsafe` and 2 after its `(`.
+ */
+//@ pure
+function appliedFrom(text, i, state, name) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === appliedFrom(text, i, state, name)
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return false;
+    if (isSpaceChar(text.slice(i, i + 1)))
+        return appliedFrom(text, i + 1, state, name);
+    if (state === 1)
+        return text.slice(i, i + 1) === "(" && appliedFrom(text, i + 1, 2, name);
+    if (wordAt(text, i, name))
+        return true;
+    return state === 0 && text.slice(i, i + 6) === "unsafe" && appliedFrom(text, i + 6, 1, name);
+}
+/** Whether `text` is the linking attribute `name` itself, as appliedFrom reads it from its start, in a loop. */
+function isAppliedAttribute(text, name) {
+    //@ type i nat
+    // Note: the reading that runs.
+    //@ ensures \result === appliedFrom(text, 0, 0, name)
+    let i = 0;
+    let state = 0;
+    let done = false;
+    let answer = false;
+    while (i < text.length && !done) {
+        //@ invariant !done ==> appliedFrom(text, i, state, name) === appliedFrom(text, 0, 0, name)
+        //@ invariant done ==> answer === appliedFrom(text, 0, 0, name)
+        //@ decreases text.length - i
+        const c = text.slice(i, i + 1);
+        if (isSpaceChar(c)) {
+            i = i + 1;
+        }
+        else if (state === 1 && c === "(") {
+            state = 2;
+            i = i + 1;
+        }
+        else if (state === 1) {
+            answer = false;
+            done = true;
+            i = text.length;
+        }
+        else if (wordAt(text, i, name)) {
+            answer = true;
+            done = true;
+            i = text.length;
+        }
+        else if (state === 0 && text.slice(i, i + 6) === "unsafe") {
+            state = 1;
+            i = i + 6;
+        }
+        else {
+            answer = false;
+            done = true;
+            i = text.length;
+        }
+    }
+    if (!done)
+        answer = false;
+    return answer;
+}
+/** How the attribute whose masked text between its brackets is `text` names one of the six linking attributes, or that it can't be read. */
+function linkingOf(text) {
+    // An attribute that names one of the six linking attributes as a whole word, or can't be read, is never classed as none
+    //@ ensures \result.how === "none" ==> plainPrefix(text, text.length).indexOf("$") < 0 && forall(j: nat, j < plainPrefix(text, text.length).length ==> linkingNameAt(plainPrefix(text, text.length), j) === "")
+    // Note: what is listed, and why.
+    //@ ensures \result.how === "unread" <==> (plainPrefix(text, text.length).indexOf("$") >= 0 || !pathFrom(plainPrefix(text, text.length), 0, 0))
+    //@ ensures \result.how === "none" || \result.how === "unread" || \result.how === "applied" || \result.how === "conditional"
+    //@ ensures (\result.how === "applied" || \result.how === "conditional") ==> \result.name !== "" && exists(j: nat, j < plainPrefix(text, text.length).length && linkingNameAt(plainPrefix(text, text.length), j) === \result.name)
+    //@ ensures \result.how === "applied" <==> (\result.how !== "unread" && \result.name !== "" && appliedFrom(plainPrefix(text, text.length), 0, 0, \result.name))
+    const plain = plainAttribute(text);
+    const readable = readsAsPath(plain);
+    if (plain.indexOf("$") >= 0 || !readable)
+        return { how: "unread", name: "" };
+    const name = firstLinkingName(plain);
+    if (name === "")
+        return { how: "none", name: "" };
+    const applied = isAppliedAttribute(plain, name);
+    return { how: applied ? "applied" : "conditional", name };
+}
+/**
+ * Where the head `cfg_attr(not(verus_keep_ghost),` of `text`, read from `i` with spaces between its tokens, ends: just
+ * after its `,`, or -1 when `text` doesn't start so. `state` counts the tokens read: `cfg_attr`, `(`, `not`, `(`,
+ * `verus_keep_ghost`, `)`, then the `,`.
+ */
+//@ pure
+function cfgAttrHeadFrom(text, i, state) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === cfgAttrHeadFrom(text, i, state)
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return 0 - 1;
+    if (isSpaceChar(text.slice(i, i + 1)))
+        return cfgAttrHeadFrom(text, i + 1, state);
+    if (state === 0 && text.slice(i, i + 8) === "cfg_attr")
+        return cfgAttrHeadFrom(text, i + 8, 1);
+    if ((state === 1 || state === 3) && text.slice(i, i + 1) === "(")
+        return cfgAttrHeadFrom(text, i + 1, state + 1);
+    if (state === 2 && text.slice(i, i + 3) === "not")
+        return cfgAttrHeadFrom(text, i + 3, 3);
+    if (state === 4 && text.slice(i, i + 16) === "verus_keep_ghost")
+        return cfgAttrHeadFrom(text, i + 16, 5);
+    if (state === 5 && text.slice(i, i + 1) === ")")
+        return cfgAttrHeadFrom(text, i + 1, 6);
+    if (state === 6 && text.slice(i, i + 1) === ",")
+        return i + 1;
+    return 0 - 1;
+}
+/** Where the first `n` characters of `text` end once the spaces at their end are left out. */
+//@ pure
+function trailingEnd(text, n) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === trailingEnd(text, n)
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return 0;
+    if (isSpaceChar(text.slice(n - 1, n)))
+        return trailingEnd(text, n - 1);
+    return n;
+}
+/** Where the spaces at `i` of `text` end: the first index from `i` that isn't a space, or the end. */
+//@ pure
+function leadingEnd(text, i) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === leadingEnd(text, i)
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return i;
+    if (isSpaceChar(text.slice(i, i + 1)))
+        return leadingEnd(text, i + 1);
+    return i;
+}
+/** `text` without the spaces at its start and end, as JavaScript's `trim` leaves it. */
+//@ pure
+function trimmed(text) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === trimmed(text)
+    return text.slice(leadingEnd(text, 0), trailingEnd(text, text.length));
+}
+/** Whether the attribute's `text` is one the build alone applies, and the attribute it applies. */
+//@ pure
+function buildOnlyOf(text) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === buildOnlyOf(text)
+    const head = cfgAttrHeadFrom(text, 0, 0);
+    const close = trailingEnd(text, text.length);
+    if (head < 0 || close - 1 < head || text.slice(close - 1, close) !== ")")
+        return { listed: false, payload: "" };
+    return { listed: true, payload: trimmed(text.slice(head, close - 1)) };
+}
+/**
+ * The attribute path that `text` from `i` starts with, as `^((?:::)?[A-Za-z_][A-Za-z0-9_]*(?:\s*::\s*[A-Za-z_][A-Za-z0-9_]*)*)`
+ * reads it, with the spaces in it left out, or "" when it starts with none. `acc` is the path read so far; `state` is 0
+ * at the start, 1 after a leading `::`, 2 inside an identifier, 3 in the spaces after one, and 4 after a `::` between
+ * identifiers and the spaces after it.
+ */
+//@ pure
+function pathReadFrom(text, i, state, acc) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === pathReadFrom(text, i, state, acc)
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return state >= 2 ? acc : "";
+    const c = text.slice(i, i + 1);
+    if (state === 0 && text.slice(i, i + 2) === "::")
+        return pathReadFrom(text, i + 2, 1, "::");
+    if (state <= 1)
+        return isIdentStart(c) ? pathReadFrom(text, i + 1, 2, acc + c) : "";
+    if (state === 2 && isWordChar(c))
+        return pathReadFrom(text, i + 1, 2, acc + c);
+    if (state === 4) {
+        if (isSpaceChar(c))
+            return pathReadFrom(text, i + 1, 4, acc);
+        return isIdentStart(c) ? pathReadFrom(text, i + 1, 2, acc + "::" + c) : acc;
+    }
+    if (isSpaceChar(c))
+        return pathReadFrom(text, i + 1, 3, acc);
+    if (text.slice(i, i + 2) === "::")
+        return pathReadFrom(text, i + 2, 4, acc);
+    return acc;
+}
+/** Whether `c` is one of the digits 0 to 9. */
+//@ pure
+function isDigit(c) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === isDigit(c)
+    return c >= "0" && c <= "9";
+}
+/**
+ * Where the prelude path `path` starts with, `^(?:::)?(?:core|std)::prelude::(?:v1|rust_\d+)::`, ends, read from `i`, or
+ * 0 when it starts with none: an attribute written by its prelude path, `::core::prelude::v1::test`, is the same one.
+ * `state` is 0 at the start, 1 after a leading `::`, 2 after `core::prelude::` or `std::prelude::` and 3 in an edition's
+ * digits.
+ */
+//@ pure
+function preludeFrom(path, i, state) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === preludeFrom(path, i, state)
+    //@ type i nat
+    //@ decreases path.length - i
+    if (i >= path.length)
+        return 0;
+    if (state === 0 && path.slice(i, i + 2) === "::")
+        return preludeFrom(path, i + 2, 1);
+    if (state <= 1 && path.slice(i, i + 15) === "core::prelude::")
+        return preludeFrom(path, i + 15, 2);
+    if (state <= 1 && path.slice(i, i + 14) === "std::prelude::")
+        return preludeFrom(path, i + 14, 2);
+    if (state === 2 && path.slice(i, i + 4) === "v1::")
+        return i + 4;
+    if (state === 2 && path.slice(i, i + 5) === "rust_" && isDigit(path.slice(i + 5, i + 6)))
+        return preludeFrom(path, i + 6, 3);
+    if (state === 3 && isDigit(path.slice(i, i + 1)))
+        return preludeFrom(path, i + 1, 3);
+    if (state === 3 && path.slice(i, i + 2) === "::")
+        return i + 2;
+    return 0;
+}
+/** The path of the attribute `payload` applies, its spaces and prelude path left out, or "" when it starts with none. */
+//@ pure
+function attributePath(payload) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === attributePath(payload)
+    const path = pathReadFrom(payload, 0, 0, "");
+    return path.slice(preludeFrom(path, 0, 0), path.length);
+}
+/** Where the head `cfg_attr(not(verus_keep_ghost),` of `text` ends, as cfgAttrHeadFrom reads it from its start, in a loop. */
+function cfgAttrHeadEnd(text) {
+    //@ type i nat
+    // Note: the reading that runs.
+    //@ ensures \result === cfgAttrHeadFrom(text, 0, 0)
+    let i = 0;
+    let state = 0;
+    let done = false;
+    let answer = 0 - 1;
+    while (i < text.length && !done) {
+        //@ invariant !done ==> cfgAttrHeadFrom(text, i, state) === cfgAttrHeadFrom(text, 0, 0)
+        //@ invariant done ==> answer === cfgAttrHeadFrom(text, 0, 0)
+        //@ decreases text.length - i
+        const c = text.slice(i, i + 1);
+        if (isSpaceChar(c)) {
+            i = i + 1;
+        }
+        else if (state === 0 && text.slice(i, i + 8) === "cfg_attr") {
+            state = 1;
+            i = i + 8;
+        }
+        else if ((state === 1 || state === 3) && c === "(") {
+            state = state + 1;
+            i = i + 1;
+        }
+        else if (state === 2 && text.slice(i, i + 3) === "not") {
+            state = 3;
+            i = i + 3;
+        }
+        else if (state === 4 && text.slice(i, i + 16) === "verus_keep_ghost") {
+            state = 5;
+            i = i + 16;
+        }
+        else if (state === 5 && c === ")") {
+            state = 6;
+            i = i + 1;
+        }
+        else if (state === 6 && c === ",") {
+            answer = i + 1;
+            done = true;
+            i = text.length;
+        }
+        else {
+            answer = 0 - 1;
+            done = true;
+            i = text.length;
+        }
+    }
+    if (!done)
+        answer = 0 - 1;
+    return answer;
+}
+/** Where the first `n` characters of `text` end without the spaces at their end, as trailingEnd reads it, in a loop. */
+function trailingEndOf(text, n) {
+    //@ type n nat
+    //@ type k nat
+    // Note: the reading that runs.
+    //@ ensures \result === trailingEnd(text, n)
+    let k = n;
+    let done = false;
+    let answer = 0;
+    while (k > 0 && !done) {
+        //@ invariant !done ==> trailingEnd(text, k) === trailingEnd(text, n)
+        //@ invariant done ==> answer === trailingEnd(text, n)
+        //@ decreases k
+        if (isSpaceChar(text.slice(k - 1, k))) {
+            k = k - 1;
+        }
+        else {
+            answer = k;
+            done = true;
+            k = 0;
+        }
+    }
+    if (!done)
+        answer = 0;
+    return answer;
+}
+/** Where the spaces at `i` of `text` end, as leadingEnd reads it, in a loop. */
+function leadingEndOf(text, i) {
+    //@ type i nat
+    //@ type k nat
+    // Note: the reading that runs.
+    //@ ensures \result === leadingEnd(text, i)
+    let k = i;
+    let done = false;
+    let answer = 0;
+    while (k < text.length && !done) {
+        //@ invariant !done ==> leadingEnd(text, k) === leadingEnd(text, i)
+        //@ invariant done ==> answer === leadingEnd(text, i)
+        //@ decreases text.length - k
+        if (isSpaceChar(text.slice(k, k + 1))) {
+            k = k + 1;
+        }
+        else {
+            answer = k;
+            done = true;
+            k = text.length;
+        }
+    }
+    if (!done)
+        answer = k;
+    return answer;
+}
+/** `text` without the spaces at its start and end, as trimmed reads it, in loops. */
+function trimText(text) {
+    // Note: the reading that runs.
+    //@ ensures \result === trimmed(text)
+    const from = leadingEndOf(text, 0);
+    const to = trailingEndOf(text, text.length);
+    return text.slice(from, to);
+}
+/** Whether the attribute's `text` is one the build alone applies, and the attribute it applies, as buildOnlyOf reads it, in loops. */
+function readBuildOnly(text) {
+    // Note: the reading that runs.
+    //@ ensures \result === buildOnlyOf(text)
+    const head = cfgAttrHeadEnd(text);
+    if (head < 0)
+        return { listed: false, payload: "" };
+    const close = trailingEndOf(text, text.length);
+    if (close - 1 < head || text.slice(close - 1, close) !== ")")
+        return { listed: false, payload: "" };
+    const payload = trimText(text.slice(head, close - 1));
+    return { listed: true, payload };
+}
+/** The attribute path `text` starts with, as pathReadFrom reads it from its start, in a loop. */
+function readPath(text) {
+    //@ type i nat
+    // Note: the reading that runs.
+    //@ ensures \result === pathReadFrom(text, 0, 0, "")
+    let i = 0;
+    let state = 0;
+    let acc = "";
+    let done = false;
+    let answer = "";
+    while (i < text.length && !done) {
+        //@ invariant !done ==> pathReadFrom(text, i, state, acc) === pathReadFrom(text, 0, 0, "")
+        //@ invariant done ==> answer === pathReadFrom(text, 0, 0, "")
+        //@ decreases text.length - i
+        const c = text.slice(i, i + 1);
+        if (state === 0 && text.slice(i, i + 2) === "::") {
+            state = 1;
+            acc = "::";
+            i = i + 2;
+        }
+        else if (state <= 1) {
+            if (isIdentStart(c)) {
+                state = 2;
+                acc = acc + c;
+                i = i + 1;
+            }
+            else {
+                answer = "";
+                done = true;
+                i = text.length;
+            }
+        }
+        else if (state === 2 && isWordChar(c)) {
+            acc = acc + c;
+            i = i + 1;
+        }
+        else if (state === 4) {
+            if (isSpaceChar(c)) {
+                i = i + 1;
+            }
+            else if (isIdentStart(c)) {
+                state = 2;
+                acc = acc + "::" + c;
+                i = i + 1;
+            }
+            else {
+                answer = acc;
+                done = true;
+                i = text.length;
+            }
+        }
+        else if (isSpaceChar(c)) {
+            state = 3;
+            i = i + 1;
+        }
+        else if (text.slice(i, i + 2) === "::") {
+            state = 4;
+            i = i + 2;
+        }
+        else {
+            answer = acc;
+            done = true;
+            i = text.length;
+        }
+    }
+    if (!done)
+        answer = state >= 2 ? acc : "";
+    return answer;
+}
+/** Where the prelude path `path` starts with ends, as preludeFrom reads it from its start, in a loop. */
+function preludeEnd(path) {
+    //@ type i nat
+    // Note: the reading that runs.
+    //@ ensures \result === preludeFrom(path, 0, 0)
+    let i = 0;
+    let state = 0;
+    let done = false;
+    let answer = 0;
+    while (i < path.length && !done) {
+        //@ invariant !done ==> preludeFrom(path, i, state) === preludeFrom(path, 0, 0)
+        //@ invariant done ==> answer === preludeFrom(path, 0, 0)
+        //@ decreases path.length - i
+        if (state === 0 && path.slice(i, i + 2) === "::") {
+            state = 1;
+            i = i + 2;
+        }
+        else if (state <= 1 && path.slice(i, i + 15) === "core::prelude::") {
+            state = 2;
+            i = i + 15;
+        }
+        else if (state <= 1 && path.slice(i, i + 14) === "std::prelude::") {
+            state = 2;
+            i = i + 14;
+        }
+        else if (state === 2 && path.slice(i, i + 4) === "v1::") {
+            answer = i + 4;
+            done = true;
+            i = path.length;
+        }
+        else if (state === 2 && path.slice(i, i + 5) === "rust_" && isDigit(path.slice(i + 5, i + 6))) {
+            state = 3;
+            i = i + 6;
+        }
+        else if (state === 3 && isDigit(path.slice(i, i + 1))) {
+            i = i + 1;
+        }
+        else if (state === 3 && path.slice(i, i + 2) === "::") {
+            answer = i + 2;
+            done = true;
+            i = path.length;
+        }
+        else {
+            answer = 0;
+            done = true;
+            i = path.length;
+        }
+    }
+    if (!done)
+        answer = 0;
+    return answer;
+}
+/** The path of the attribute `payload` applies, as attributePath reads it, in loops. */
+function attributePathOf(payload) {
+    // Note: the reading that runs.
+    //@ ensures \result === attributePath(payload)
+    const path = readPath(payload);
+    const from = preludeEnd(path);
+    return path.slice(from, path.length);
+}
+/**
+ * Whether `path` names one of rustc's own attributes that can drop the item or a statement (`cfg`, `test`), give a module
+ * another file (`path`), or change what the item links as or how it is laid out.
+ */
+//@ pure
+function isBuiltinAttribute(path) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === isBuiltinAttribute(path)
+    return path === "cfg" || path === "cfg_attr" || path === "path" || path === "test" || path === "bench" || path === "ignore" ||
+        path === "should_panic" || path === "automatically_derived" || path === "macro_export" || path === "proc_macro" ||
+        path === "proc_macro_derive" || path === "proc_macro_attribute" || path === "export_name" || path === "link_section" ||
+        path === "no_mangle" || path === "used" || path === "link" || path === "link_name" || path === "link_ordinal" ||
+        path === "repr" || path === "target_feature" || path === "global_allocator" || path === "panic_handler" ||
+        path === "instruction_set" || path === "naked" || path === "unsafe";
+}
+/** How deep in brackets `text` is after its first `n` characters: each `(`, `[` or `{` one deeper, each `)`, `]` or `}` one less. */
+//@ pure
+function depthAfter(text, n) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === depthAfter(text, n)
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return 0;
+    const c = text.slice(n - 1, n);
+    if (c === "(" || c === "[" || c === "{")
+        return depthAfter(text, n - 1) + 1;
+    if (c === ")" || c === "]" || c === "}")
+        return depthAfter(text, n - 1) - 1;
+    return depthAfter(text, n - 1);
+}
+/** Whether `payload` holds a `,` outside every bracket, so that it names more than one attribute. */
+function hasTopLevelComma(payload) {
+    //@ type i nat
+    //@ ensures \result <==> exists(j: nat, j < payload.length && payload.slice(j, j + 1) === "," && depthAfter(payload, j) === 0)
+    let depth = 0;
+    let comma = false;
+    let i = 0;
+    while (i < payload.length && !comma) {
+        //@ invariant i <= payload.length
+        //@ invariant depth === depthAfter(payload, i)
+        //@ invariant comma <==> exists(j: nat, j < i && payload.slice(j, j + 1) === "," && depthAfter(payload, j) === 0)
+        //@ decreases payload.length - i
+        const c = payload.slice(i, i + 1);
+        if (c === "," && depth === 0)
+            comma = true;
+        if (c === "(" || c === "[" || c === "{")
+            depth = depth + 1;
+        if (c === ")" || c === "]" || c === "}")
+            depth = depth - 1;
+        i = i + 1;
+    }
+    return comma;
+}
+/** Where the last segment of `text` from `i` starts, `start` so far: just after the last `::`, read from the left as `split` does. */
+//@ pure
+function segmentStartFrom(text, i, start) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === segmentStartFrom(text, i, start)
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return start;
+    if (text.slice(i, i + 2) === "::")
+        return segmentStartFrom(text, i + 2, i + 2);
+    return segmentStartFrom(text, i + 1, start);
+}
+/**
+ * The last segment of a trait or type written in source, as the TRUSTED comment names it: generics left out, the text
+ * after its last `::`, and a raw identifier by its plain name; `core::cmp::PartialEq<Q>` is `PartialEq`.
+ */
+//@ pure
+function lastSegment(text) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === lastSegment(text)
+    const angle = text.indexOf("<");
+    const generic = angle >= 0 ? text.slice(0, angle) : text;
+    const cut = trimmed(generic);
+    const last = trimmed(cut.slice(segmentStartFrom(cut, 0, 0), cut.length));
+    return last.slice(0, 2) === "r#" ? last.slice(2, last.length) : last;
+}
+/** The last segments of the comma-separated entries of `text` from `i`, the current one starting at `start`, the empty ones left out. */
+//@ pure
+function entryNamesFrom(text, i, start) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === entryNamesFrom(text, i, start)
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length) {
+        const lastName = lastSegment(text.slice(start, text.length));
+        return lastName === "" ? [] : [lastName];
+    }
+    if (text.slice(i, i + 1) !== ",")
+        return entryNamesFrom(text, i + 1, start);
+    const name = lastSegment(text.slice(start, i));
+    const rest = entryNamesFrom(text, i + 1, i + 1);
+    return name === "" ? rest : [name].concat(rest);
+}
+/**
+ * The names the TRUSTED comment of an item the build alone applies `payload` to must mention: for a `derive`, each trait
+ * it derives (`derive(Deserialize)` is `Deserialize`), and otherwise the last segment of the attribute's `path`.
+ */
+//@ pure
+function buildOnlyNames(payload, path) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === buildOnlyNames(payload, path)
+    const paren = payload.indexOf("(");
+    if (path === "derive" && paren >= 0 && paren < payload.length - 1 && payload.slice(payload.length - 1, payload.length) === ")") {
+        const derived = entryNamesFrom(payload.slice(paren + 1, payload.length - 1), 0, 0);
+        if (derived.length > 0)
+            return derived;
+    }
+    return [path === "" ? "?" : lastSegment(path)];
+}
+/** Where the last segment of `text` starts, as segmentStartFrom reads it from its start, in a loop. */
+function segmentStart(text) {
+    //@ type i nat
+    // Note: the reading that runs.
+    //@ ensures \result === segmentStartFrom(text, 0, 0)
+    let i = 0;
+    let start = 0;
+    while (i < text.length) {
+        //@ invariant segmentStartFrom(text, i, start) === segmentStartFrom(text, 0, 0)
+        //@ decreases text.length - i
+        if (text.slice(i, i + 2) === "::") {
+            start = i + 2;
+            i = i + 2;
+        }
+        else {
+            i = i + 1;
+        }
+    }
+    return start;
+}
+/** The last segment of a trait or type written in source, as lastSegment reads it, in loops. */
+function lastSegmentOf(text) {
+    // Note: the reading that runs.
+    //@ ensures \result === lastSegment(text)
+    const angle = text.indexOf("<");
+    const generic = angle >= 0 ? text.slice(0, angle) : text;
+    const cut = trimText(generic);
+    const from = segmentStart(cut);
+    const last = trimText(cut.slice(from, cut.length));
+    return last.slice(0, 2) === "r#" ? last.slice(2, last.length) : last;
+}
+/** The last segments of the comma-separated entries of `text`, the empty ones left out, as entryNamesFrom reads them, in a loop. */
+function entryNames(text) {
+    //@ type i nat
+    // Note: the reading that runs.
+    //@ ensures \result === entryNamesFrom(text, 0, 0)
+    const names = [];
+    let start = 0;
+    let i = 0;
+    while (i < text.length) {
+        //@ invariant names.concat(entryNamesFrom(text, i, start)) === entryNamesFrom(text, 0, 0)
+        //@ decreases text.length - i
+        if (text.slice(i, i + 1) === ",") {
+            const name = lastSegmentOf(text.slice(start, i));
+            if (name !== "")
+                names.push(name);
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    const lastName = lastSegmentOf(text.slice(start, text.length));
+    if (lastName !== "")
+        names.push(lastName);
+    return names;
+}
+/** The names the TRUSTED comment of a build-only attribute must mention, as buildOnlyNames reads them, in loops. */
+function namesOf(payload, path) {
+    // Note: the reading that runs.
+    //@ ensures \result === buildOnlyNames(payload, path)
+    const paren = payload.indexOf("(");
+    if (path === "derive" && paren >= 0 && paren < payload.length - 1 && payload.slice(payload.length - 1, payload.length) === ")") {
+        const derived = entryNames(payload.slice(paren + 1, payload.length - 1));
+        if (derived.length > 0)
+            return derived;
+    }
+    if (path === "")
+        return ["?"];
+    const last = lastSegmentOf(path);
+    return [last];
+}
+/**
+ * Why the attribute `payload`, which the build alone applies to what follows it, can't be taken on trust, or "" when it
+ * can: "several" when it names more than one attribute or none, "builtin" when it is one of rustc's own, and
+ * "statement" when it isn't on an item, so it could change a statement or an expression.
+ */
+function buildOnlyRefusal(payload, path, onItem) {
+    // A build-only attribute that is rustc's own, names several attributes or none, or isn't on an item is refused
+    //@ ensures \result === "" <==> (!exists(j: nat, j < payload.length && payload.slice(j, j + 1) === "," && depthAfter(payload, j) === 0) && payload !== "" && path !== "" && !isBuiltinAttribute(path) && onItem)
+    // Note: which refusal it is.
+    //@ ensures \result === "several" <==> (exists(j: nat, j < payload.length && payload.slice(j, j + 1) === "," && depthAfter(payload, j) === 0) || payload === "" || path === "")
+    //@ ensures \result === "builtin" <==> (!exists(j: nat, j < payload.length && payload.slice(j, j + 1) === "," && depthAfter(payload, j) === 0) && payload !== "" && path !== "" && isBuiltinAttribute(path))
+    //@ ensures \result === "statement" <==> (!exists(j: nat, j < payload.length && payload.slice(j, j + 1) === "," && depthAfter(payload, j) === 0) && payload !== "" && path !== "" && !isBuiltinAttribute(path) && !onItem)
+    if (hasTopLevelComma(payload) || payload === "" || path === "")
+        return "several";
+    if (isBuiltinAttribute(path))
+        return "builtin";
+    if (!onItem)
+        return "statement";
+    return "";
+}
+/** Whether `name` stands in `text` as a whole word, as `(?<![A-Za-z0-9_])<name>(?![A-Za-z0-9_])` finds it. */
+function mentions(text, name) {
+    //@ type i nat
+    //@ ensures \result <==> exists(j: nat, j <= text.length && wordAt(text, j, name))
+    let found = false;
+    let i = 0;
+    while (i <= text.length && !found) {
+        //@ invariant i <= text.length + 1
+        //@ invariant found <==> exists(j: nat, j < i && wordAt(text, j, name))
+        //@ decreases text.length + 1 - i
+        if (wordAt(text, i, name))
+            found = true;
+        i = i + 1;
+    }
+    return found;
+}
+/** Whether `comment` mentions each of `names` as a whole word. */
+function mentionsAll(comment, names) {
+    //@ type k nat
+    //@ ensures \result <==> forall(j: nat, j < names.length ==> exists(i: nat, i <= comment.length && wordAt(comment, i, names[j])))
+    let all = true;
+    let k = 0;
+    while (k < names.length && all) {
+        //@ invariant k <= names.length
+        //@ invariant all <==> forall(j: nat, j < k ==> exists(i: nat, i <= comment.length && wordAt(comment, i, names[j])))
+        //@ decreases names.length - k
+        if (!mentions(comment, names[k]))
+            all = false;
+        k = k + 1;
+    }
+    return all;
+}
+/**
+ * Whether an attribute the build alone applies is taken on trust: it isn't refused (`refusal` is ""), and one of the
+ * TRUSTED `comments` on its item mentions each of the `names` it must.
+ */
+function takenOnTrust(refusal, comments, names) {
+    //@ type k nat
+    // A build-only attribute is taken on trust only when it isn't refused and one TRUSTED comment on its item names it
+    //@ ensures \result <==> (refusal === "" && exists(c: nat, c < comments.length && forall(j: nat, j < names.length ==> exists(i: nat, i <= comments[c].length && wordAt(comments[c], i, names[j])))))
+    if (refusal !== "")
+        return false;
+    let any = false;
+    let k = 0;
+    while (k < comments.length && !any) {
+        //@ invariant k <= comments.length
+        //@ invariant any <==> exists(c: nat, c < k && forall(j: nat, j < names.length ==> exists(i: nat, i <= comments[c].length && wordAt(comments[c], i, names[j]))))
+        //@ decreases comments.length - k
+        if (mentionsAll(comments[k], names))
+            any = true;
+        k = k + 1;
+    }
+    return any;
+}
+// pdd_spot: rustc reads a raw identifier by its plain name.
+//@ ensures \result === "cfg(a)"
+function spotRawIdentifierPlain() {
+    return plainAttribute("r#cfg(a)");
+}
+// pdd_spot: an r# after a word character is no raw identifier's.
+//@ ensures \result === "br#x"
+function spotRawAfterWordKept() {
+    return plainAttribute("br#x");
+}
+// pdd_spot: a linking attribute written raw is the linking attribute itself.
+//@ ensures \result === "applied"
+function spotRawUsedApplied() {
+    const found = linkingOf("r#used");
+    return found.how;
+}
+// pdd_spot: a linking attribute inside unsafe(…) is the linking attribute itself.
+//@ ensures \result === "applied"
+function spotUnsafeUsedApplied() {
+    const found = linkingOf("unsafe(used)");
+    return found.how;
+}
+// pdd_spot: a linking attribute through cfg_attr is listed, though the build may not apply it.
+//@ ensures \result === "conditional"
+function spotCfgAttrUsedConditional() {
+    const found = linkingOf("cfg_attr(a,used)");
+    return found.how;
+}
+// pdd_spot: an attribute a macro's variable stands for can't be read, so it is listed.
+//@ ensures \result === "unread"
+function spotMacroVariableUnread() {
+    const found = linkingOf("$a");
+    return found.how;
+}
+// pdd_spot: a longer name that holds a linking attribute's is none.
+//@ ensures \result === "none"
+function spotUnusedNone() {
+    const found = linkingOf("unused");
+    return found.how;
+}
+// pdd_spot: the build-only head is read with spaces between its tokens, and the payload trimmed.
+//@ ensures \result === "x"
+function spotBuildOnlyPayload() {
+    const found = readBuildOnly("cfg_attr( not(verus_keep_ghost) , x )");
+    return found.payload;
+}
+// pdd_spot: a path written by its prelude path is the attribute itself.
+//@ ensures \result === "test"
+function spotPreludePath() {
+    return attributePathOf("::std::prelude::v1::test");
+}
+// pdd_spot: rustc's own path attribute is refused as built in.
+//@ ensures \result === "builtin"
+function spotPathRefused() {
+    return buildOnlyRefusal("path = x", "path", true);
+}
+// pdd_spot: an attribute that names two attributes is refused.
+//@ ensures \result === "several"
+function spotTwoAttributesRefused() {
+    return buildOnlyRefusal("a, b", "a", true);
+}
+// pdd_spot: a comma inside brackets names one attribute only, and a framework's macro on an item may be trusted.
+//@ ensures \result === ""
+function spotBracketedCommaKept() {
+    return buildOnlyRefusal("x(a, b)", "x", true);
+}
+// pdd_spot: a derive names each trait it derives by its last segment, generics left out.
+//@ ensures \result.length === 2 && \result[0] === "B" && \result[1] === "C"
+function spotDeriveNames() {
+    return namesOf("derive(a::B, C<T>)", "derive");
+}
+// pdd_spot: a TRUSTED comment that names the attribute takes it on trust.
+//@ ensures \result === true
+function spotNamedTaken() {
+    return takenOnTrust("", ["// TRUSTED: x"], ["x"]);
+}
+// pdd_spot: a TRUSTED comment that doesn't name the attribute takes nothing on trust.
+//@ ensures \result === false
+function spotUnnamedNotTaken() {
+    return takenOnTrust("", ["// TRUSTED: r"], ["path"]);
+}
+// pdd_spot: a refused attribute is never taken on trust, whatever its comment says.
+//@ ensures \result === false
+function spotRefusedNotTaken() {
+    return takenOnTrust("builtin", ["// TRUSTED: path"], ["path"]);
+}
+// pdd_spot: comments that each name some of the attribute's names, none of them all, take nothing on trust.
+//@ ensures \result === false
+function spotSplitNamesNotTaken() {
+    return takenOnTrust("", ["// TRUSTED: B", "// TRUSTED: C"], ["B", "C"]);
+}
+// pdd_spot: each of rustc's own attributes that can drop an item, give a module another file, or change what it links as is built in.
+//@ ensures \result === true
+function spotEveryBuiltin() {
+    return isBuiltinAttribute("cfg") &&
+        isBuiltinAttribute("cfg_attr") &&
+        isBuiltinAttribute("path") &&
+        isBuiltinAttribute("test") &&
+        isBuiltinAttribute("bench") &&
+        isBuiltinAttribute("ignore") &&
+        isBuiltinAttribute("should_panic") &&
+        isBuiltinAttribute("automatically_derived") &&
+        isBuiltinAttribute("macro_export") &&
+        isBuiltinAttribute("proc_macro") &&
+        isBuiltinAttribute("proc_macro_derive") &&
+        isBuiltinAttribute("proc_macro_attribute") &&
+        isBuiltinAttribute("export_name") &&
+        isBuiltinAttribute("link_section") &&
+        isBuiltinAttribute("no_mangle") &&
+        isBuiltinAttribute("used") &&
+        isBuiltinAttribute("link") &&
+        isBuiltinAttribute("link_name") &&
+        isBuiltinAttribute("link_ordinal") &&
+        isBuiltinAttribute("repr") &&
+        isBuiltinAttribute("target_feature") &&
+        isBuiltinAttribute("global_allocator") &&
+        isBuiltinAttribute("panic_handler") &&
+        isBuiltinAttribute("instruction_set") &&
+        isBuiltinAttribute("naked") &&
+        isBuiltinAttribute("unsafe");
+}
+// pdd_spot: each linking attribute's name, standing alone, reads as that linking attribute.
+//@ ensures \result === true
+function spotEveryLinkingName() {
+    return linkingNameAt("no_mangle", 0) === "no_mangle" &&
+        linkingNameAt("export_name", 0) === "export_name" &&
+        linkingNameAt("link_section", 0) === "link_section" &&
+        linkingNameAt("global_allocator", 0) === "global_allocator" &&
+        linkingNameAt("panic_handler", 0) === "panic_handler" &&
+        linkingNameAt("used", 0) === "used";
+}
+// pdd_spot: the character classes' edges: a to z, A to Z and _ start an identifier, 0 to 9 are digits and word characters but start none, and JavaScript's whitespace, U+1680 to U+FEFF included, is space.
+//@ ensures \result === true
+function spotCharacterClasses() {
+    return isIdentStart("a") && isIdentStart("z") && isIdentStart("A") && isIdentStart("Z") && isIdentStart("_") &&
+        !isIdentStart("0") && !isIdentStart("9") && !isIdentStart("$") && !isIdentStart("{") &&
+        isWordChar("0") && isWordChar("9") && isWordChar("z") && !isWordChar("$") && !isWordChar(":") &&
+        isDigit("0") && isDigit("9") && !isDigit("a") && !isDigit("/") &&
+        isSpaceChar(" ") && isSpaceChar("\u1680") && isSpaceChar("\u2000") && isSpaceChar("\u200a") && isSpaceChar("\u2028") &&
+        isSpaceChar("\u3000") && isSpaceChar("\ufeff") && !isSpaceChar("\u200b") && !isSpaceChar("a");
+}
+// pdd_spot: a raw identifier after a bracket is read by its plain name too.
+//@ ensures \result === "x(cfg)"
+function spotRawAfterBracket() {
+    return plainAttribute("x(r#cfg)");
+}
+return { isWordChar, isIdentStart, isSpaceChar, rawPrefixAt, keptAt, plainPrefix, plainAttribute, wordAt, linkingNameAt, firstLinkingName, pathFrom, readsAsPath, appliedFrom, isAppliedAttribute, linkingOf, cfgAttrHeadFrom, trailingEnd, leadingEnd, trimmed, buildOnlyOf, pathReadFrom, isDigit, preludeFrom, attributePath, cfgAttrHeadEnd, trailingEndOf, leadingEndOf, trimText, readBuildOnly, readPath, preludeEnd, attributePathOf, isBuiltinAttribute, depthAfter, hasTopLevelComma, segmentStartFrom, lastSegment, entryNamesFrom, buildOnlyNames, segmentStart, lastSegmentOf, entryNames, namesOf, buildOnlyRefusal, mentions, mentionsAll, takenOnTrust, spotRawIdentifierPlain, spotRawAfterWordKept, spotRawUsedApplied, spotUnsafeUsedApplied, spotCfgAttrUsedConditional, spotMacroVariableUnread, spotUnusedNone, spotBuildOnlyPayload, spotPreludePath, spotPathRefused, spotTwoAttributesRefused, spotBracketedCommaKept, spotDeriveNames, spotNamedTaken, spotUnnamedNotTaken, spotRefusedNotTaken, spotSplitNamesNotTaken, spotEveryBuiltin, spotEveryLinkingName, spotCharacterClasses, spotRawAfterBracket };
+})();
 
 // justify.ts
+const module_backends_verus_justify = (() => {
+const { existsSync, realpathSync } = node_fs;
+const { readFile } = node_fs_promises;
+const { basename, dirname, isAbsolute, join, relative, resolve, sep } = node_path;
+const { attributePathOf, buildOnlyRefusal, firstLinkingName, lastSegmentOf, linkingOf, mentions, namesOf, plainAttribute, readBuildOnly, takenOnTrust } = module_backends_verus_attribute_rules;
+const { attributes, closingBracket, lineOf, maskRust, verusBlocks, wordEndingAt } = module_backends_verus_rusttext;
+const { friendlyName } = module_backends_verus_vir;
 /**
  * Whether every assumption a crate's proofs rest on carries its reason where it is written: a `// TRUSTED: <why>` comment
  * in the comments and attributes directly above it, the way Rust's `// SAFETY:` comment sits above an `unsafe` block.
@@ -1368,13 +3292,6 @@ function lineStarts(code) {
         return low + 1;
     };
 }
-/**
- * The last path segment of a trait or type written in source, generics left out and a raw identifier read as its name:
- * `core::cmp::PartialEq<Q>` is `PartialEq`, and `r#Drop` is `Drop`.
- */
-const lastSegment = (path) => path.replace(/<[^]*$/, "").trim().split("::").at(-1).trim().replace(/^r#/, "");
-/** An attribute's masked text with each raw identifier read as rustc reads it, by its plain name: `r#cfg` is `cfg`. */
-const plainAttribute = (inner) => inner.replace(/(?<![A-Za-z0-9_])r#(?=[A-Za-z_])/g, "");
 /** Whether the attribute at `start` of masked `code` is an inner one, `#![…]`, spaces allowed between `#` and `!` as rustc allows them. */
 function isInnerAttribute(code, start) {
     const inner = /#\s*!/y;
@@ -1461,7 +3378,7 @@ function traitImpls(source) {
             continue;
         const line = lines(match.index);
         const external = regions.some(region => region.start <= match.index && match.index < region.end);
-        const written = lastSegment(split[1].replace(/^\s*!/, ""));
+        const written = lastSegmentOf(split[1].replace(/^\s*!/, ""));
         const where = /\bwhere\b/.exec(split[2]);
         found.push({ at: match.index, line, trait: aliases.get(written) ?? written, self: (where === null ? split[2] : split[2].slice(0, where.index)).trim(), outside: !inVerus(source, match.index) || external });
     }
@@ -1479,16 +3396,6 @@ function pastAttributes(code, at) {
     }
 }
 /**
- * rustc's own attributes that can drop the item or a statement (`cfg`, `test`), give a module another file (`path`), or
- * change what the item links as or how it is laid out: one the build alone applied would make what ships differ from
- * what Verus checked in a way no framework's macro needs, so none is taken on trust as a build-only attribute.
- */
-const builtinAttributes = new Set([
-    "cfg", "cfg_attr", "path", "test", "bench", "ignore", "should_panic", "automatically_derived", "macro_export", "proc_macro",
-    "proc_macro_derive", "proc_macro_attribute", "export_name", "link_section", "no_mangle", "used", "link", "link_name", "link_ordinal",
-    "repr", "target_feature", "global_allocator", "panic_handler", "instruction_set", "naked", "unsafe",
-]);
-/**
  * Each `#[cfg_attr(not(verus_keep_ghost), <attribute>)]` of `source` inside `verus!`: an attribute the build applies and
  * Verus never sees, such as a UI framework's `component` macro, which rewrites the item in the shipped build only. One
  * on an item (a function, a type, a module, a static or a const), naming one attribute that isn't rustc's own, may be
@@ -1502,39 +3409,27 @@ function buildOnlyAttributes(source) {
     for (const attribute of attributes(source.code)) {
         if (isInnerAttribute(source.code, attribute.start) || !inVerus(source, attribute.start))
             continue;
-        const listed = /^\s*cfg_attr\s*\(\s*not\s*\(\s*verus_keep_ghost\s*\)\s*,([^]*)\)\s*$/.exec(plainAttribute(attribute.inner));
-        if (!listed)
+        const listed = readBuildOnly(plainAttribute(attribute.inner));
+        if (!listed.listed)
             continue;
-        const payload = listed[1].trim();
-        let depth = 0;
-        let comma = false;
-        for (const char of payload) {
-            if ("([{".includes(char))
-                depth++;
-            else if (")]}".includes(char))
-                depth--;
-            else if (char === "," && depth === 0)
-                comma = true;
-        }
-        // A built-in attribute or derive written by its prelude path, `::core::prelude::v1::test`, is the same one.
-        const path = /^((?:::)?[A-Za-z_][A-Za-z0-9_]*(?:\s*::\s*[A-Za-z_][A-Za-z0-9_]*)*)/.exec(payload)?.[1]?.replace(/\s+/g, "").replace(/^(?:::)?(?:core|std)::prelude::(?:v1|rust_\d+)::/, "");
+        const payload = listed.payload;
+        const path = attributePathOf(payload);
         const start = pastAttributes(source.code, attribute.end);
         const item = /^(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:const|async|unsafe|extern\s+"[^"]*")\s+)*(?:fn|struct|enum|union|trait|type|mod|static|const)\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(source.code.slice(start));
-        const refused = comma || !payload || path === undefined ? "it names more than one attribute, or none"
-            : !path.includes("::") && builtinAttributes.has(path) ? `#[${path}] is rustc's own attribute, not a framework's macro`
-                : item === null ? "it isn't on an item (a function, a type, a module, a static or a const), so it could change a statement or an expression"
+        const refusal = buildOnlyRefusal(payload, path, item !== null);
+        const refused = refusal === "several" ? "it names more than one attribute, or none"
+            : refusal === "builtin" ? `#[${path}] is rustc's own attribute, not a framework's macro`
+                : refusal === "statement" ? "it isn't on an item (a function, a type, a module, a static or a const), so it could change a statement or an expression"
                     : undefined;
-        const derived = path === "derive" ? /\(([^]*)\)$/.exec(payload)?.[1]?.split(",").map(lastSegment).filter(Boolean) : undefined;
-        const names = derived?.length ? derived : [path === undefined ? "?" : lastSegment(path)];
+        const names = namesOf(payload, path);
         found.push({ start: attribute.start, end: attribute.end, attribute: payload.replace(/\s+/g, " "), names, item: item?.[1] ?? "?", line: lineOf(source.code, item ? start + item[0].length - item[1].length : attribute.end), ...refused === undefined ? {} : { refused } });
     }
     return found;
 }
-const mentions = (text, name) => new RegExp(`(?<![A-Za-z0-9_])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9_])`).test(text);
 /** The build-only attributes of `sources` that aren't refused and whose item carries a TRUSTED comment naming the attribute: the ones the account takes on trust, and the expansions may differ by. */
 function listedBuildOnlyAttributes(sources) {
     return sources.flatMap(source => buildOnlyAttributes(source)
-        .filter(found => found.refused === undefined && trustedBetween(source, blockTop(source, found.line), found.line).some(comment => found.names.every(name => mentions(comment.text, name))))
+        .filter(found => found.refused === undefined && takenOnTrust("", trustedBetween(source, blockTop(source, found.line), found.line).map(comment => comment.text), found.names))
         .map(found => ({ source, ...found })));
 }
 /**
@@ -1565,22 +3460,6 @@ function listedBuildOnlyModules(sources) {
     }
     return names;
 }
-const linkingName = /(?<![A-Za-z0-9_])(no_mangle|export_name|link_section|global_allocator|panic_handler|used)(?![A-Za-z0-9_])/;
-/**
- * What an attribute's masked `inner` text links, read as rustc reads its names: the linking attribute's name, and `how`:
- * `applied` when the attribute is that one itself (`#[no_mangle]`, `#[unsafe(no_mangle)]`), which rustc applies wherever
- * it stands; `conditional` when the name stands elsewhere in it, as in `#[cfg_attr(<cfg>, no_mangle)]`; and `unread` for
- * an attribute whose name this can't read, such as a macro's `#[$attr]`, which may be any attribute, so it counts too.
- */
-function linkingOf(inner) {
-    const plain = plainAttribute(inner);
-    if (plain.includes("$") || !/^\s*(?:::\s*)?[A-Za-z_][A-Za-z0-9_]*(?:\s*::\s*[A-Za-z_][A-Za-z0-9_]*)*\s*(?:[=([{]|$)/.test(plain))
-        return { name: plain.replace(/\s+/g, " ").trim(), how: "unread" };
-    const name = linkingName.exec(plain)?.[1];
-    if (name === undefined)
-        return undefined;
-    return { name, how: new RegExp(`^\\s*(?:unsafe\\s*\\(\\s*)?${name}(?![A-Za-z0-9_])`).test(plain) ? "applied" : "conditional" };
-}
 /**
  * Each attribute of `source` that links or installs its item by other means than its name (`#[no_mangle]`,
  * `#[export_name]`, `#[link_section]`, `#[global_allocator]`, `#[panic_handler]`, `#[used]`): it can change what verified
@@ -1592,7 +3471,10 @@ function linkingOf(inner) {
 function linkingAttributes(source) {
     return attributes(source.code).flatMap(attribute => {
         const found = linkingOf(attribute.inner);
-        return found === undefined ? [] : [{ ...found, line: itemLine(source, lineOf(source.code, attribute.start)) }];
+        if (found.how !== "applied" && found.how !== "conditional" && found.how !== "unread")
+            return [];
+        const name = found.how === "unread" ? plainAttribute(attribute.inner).replace(/\s+/g, " ").trim() : found.name;
+        return [{ name, how: found.how, line: itemLine(source, lineOf(source.code, attribute.start)) }];
     });
 }
 /** The inline modules of masked Rust `code`, `mod <name> { … }`, each with where it starts, at its `pub` when it has one, and its braces. */
@@ -1680,8 +3562,8 @@ function linkingPlaces(text) {
     const macros = macroBodies(code);
     return attributes(code).flatMap(attribute => {
         const plain = plainAttribute(attribute.inner);
-        const name = linkingName.exec(plain)?.[1];
-        if (name === undefined)
+        const name = firstLinkingName(plain);
+        if (name === "")
             return [];
         let itemAt;
         let item;
@@ -1998,8 +3880,14 @@ function justify(items, sources, crate, root, files, buildScripts = [], resolved
     }
     return { lines, missing, stray, elsewhere };
 }
+return { readSource, blockTop, itemLine, traitImpls, pastAttributes, buildOnlyAttributes, listedBuildOnlyAttributes, buildOnlyModules, listedBuildOnlyModules, linkingAttributes, unmatchedLinking, realPathAsStored, resolveFile, justify };
+})();
 
 // expand.ts
+const module_backends_verus_expand = (() => {
+const { readFile } = node_fs_promises;
+const { attributes, closingBracket, maskRust, wordEndingAt } = module_backends_verus_rusttext;
+const { rustName } = module_backends_verus_vir;
 /**
  * Whether the verifier compiles what the build compiles. The crate is expanded twice with rustc's own
  * `-Zunpretty=expanded`: once as a plain build (`cargo rustc`), and once by Verus itself (`cargo verus verify -- -Zunpretty=expanded`),
@@ -2838,8 +4726,132 @@ async function buildScriptProblem(path) {
     const match = lookingForVerus.exec(maskRust(text).code.replace(/\s+/g, " ") + text.replace(/\s+/g, " "));
     return match ? `BUILD SCRIPT ${path} mentions \`${match[0]}\`: a build script that can tell a verifier run from a build can hand the verifier other cfgs or code than what ships` : undefined;
 }
+return { expandedItems, ghostNames, firstPass, withoutGenerics, erasedPass, useTreePaths, expansionDifferences, macroDefinitions, itemHeads, functionCount, placesOf, implsIn, implTraitWritten, implSelfWritten, implTrait, buildScriptProblem };
+})();
+
+// verus-run.ts
+const module_readers_verus_run = (() => {
+/** The records cargo's `--message-format=json` writes that say nothing a refutation reads. */
+const quietReasons = new Set(["compiler-artifact", "build-script-executed", "build-finished"]);
+const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+const isCount = (value) => typeof value === "number" && Number.isInteger(value) && value >= 0;
+const isPlace = (value) => typeof value === "number" && Number.isInteger(value) && value >= 1;
+/** A cargo compiler-message's diagnostic, or undefined when it doesn't hold what one holds. */
+function diagnosticOf(record) {
+    const target = record.target;
+    const message = record.message;
+    if (typeof record.package_id !== "string")
+        return undefined;
+    if (!isObject(target) || typeof target.name !== "string" || !Array.isArray(target.kind) || !target.kind.every(kind => typeof kind === "string"))
+        return undefined;
+    if (!isObject(message) || typeof message.level !== "string" || typeof message.message !== "string" || !Array.isArray(message.spans))
+        return undefined;
+    const spans = [];
+    for (const span of message.spans) {
+        if (!isObject(span) || typeof span.file_name !== "string" || typeof span.is_primary !== "boolean")
+            return undefined;
+        if (!isPlace(span.line_start) || !isPlace(span.column_start) || !isPlace(span.line_end) || !isPlace(span.column_end))
+            return undefined;
+        spans.push({ file: span.file_name, lineStart: span.line_start, columnStart: span.column_start, lineEnd: span.line_end, columnEnd: span.column_end, primary: span.is_primary });
+    }
+    return { packageId: record.package_id, target: { name: target.name, kind: target.kind }, level: message.level, message: message.message, spans };
+}
+/** A Verus `--output-json` document, or undefined when it doesn't hold what one holds. */
+function documentOf(value) {
+    if (!isObject(value) || !isObject(value["func-details"]) || !isObject(value["verification-results"]))
+        return undefined;
+    const results = value["verification-results"];
+    if (!isCount(results.verified) || !isCount(results.errors) || typeof results["encountered-vir-error"] !== "boolean")
+        return undefined;
+    return { functions: Object.keys(value["func-details"]), verified: results.verified, errors: results.errors, virError: results["encountered-vir-error"] };
+}
+/**
+ * The standard output of `cargo verus verify --message-format=json -- --output-json`, read whole. It holds these lines,
+ * as the pinned cargo and Verus write them:
+ * - One JSON line per cargo record (`{"reason": …}`). A `compiler-message` gives a diagnostic with its package, target,
+ *   level and spans. A compiler-artifact, build-script-executed or build-finished record says nothing a refutation reads.
+ * - Verus's JSON document for each crate it was given `--output-json` for, over many lines from a line `{` to a line `}`.
+ * - Verus's plain `verification results:: N verified, M errors` line for a crate it wasn't given that flag for, such as
+ *   vstd, and blank lines.
+ * Every other line, a record of another reason, and a record or document that doesn't hold what it must, is unread,
+ * named in the words the caller prints.
+ */
+function readVerusRun(stdout) {
+    const diagnostics = [];
+    const documents = [];
+    const unread = [];
+    const lines = stdout.split(/\r?\n/);
+    for (let at = 0; at < lines.length; at++) {
+        const line = lines[at];
+        if (!line.trim() || /^verification results:: \d+ verified, \d+ errors?$/.test(line.trim()))
+            continue;
+        if (line === "{") {
+            const end = lines.indexOf("}", at);
+            if (end < 0) {
+                unread.push("a Verus document that never ends");
+                break;
+            }
+            let parsed;
+            try {
+                parsed = JSON.parse(lines.slice(at, end + 1).join("\n"));
+            }
+            catch {
+                parsed = undefined;
+            }
+            const document = documentOf(parsed);
+            if (document === undefined)
+                unread.push(`a Verus document that isn't one, at line ${at + 1}`);
+            else
+                documents.push(document);
+            at = end;
+            continue;
+        }
+        let record;
+        try {
+            record = line.startsWith("{") ? JSON.parse(line) : undefined;
+        }
+        catch {
+            record = undefined;
+        }
+        if (!isObject(record) || typeof record.reason !== "string") {
+            unread.push(`"${line.length > 200 ? `${line.slice(0, 200)}…` : line}"`);
+            continue;
+        }
+        if (quietReasons.has(record.reason))
+            continue;
+        if (record.reason !== "compiler-message") {
+            unread.push(`a cargo record of reason "${record.reason}"`);
+            continue;
+        }
+        const diagnostic = diagnosticOf(record);
+        if (diagnostic === undefined)
+            unread.push(`a compiler-message that isn't one, at line ${at + 1}`);
+        else
+            diagnostics.push(diagnostic);
+    }
+    return { records: { diagnostics, documents }, unread };
+}
+return { readVerusRun };
+})();
 
 // account.ts
+const module_backends_verus_account = (() => {
+const { spawn } = node_child_process;
+const { createHash, randomBytes } = node_crypto;
+const { accessSync, constants, existsSync, lstatSync, readdirSync, readlinkSync, statSync } = node_fs;
+const { cp, mkdtemp, readdir, readFile, rm, stat, writeFile } = node_fs_promises;
+const { homedir, tmpdir } = node_os;
+const { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } = node_path;
+const { asciiStandIns, fromStandIns, toStandIns } = module_backends_verus_ascii;
+const { hostPlatform, patternsOf, platformsText, systemLine } = module_backends_verus_system;
+const { findUnzipLines, unzipLine } = module_backends_verus_unzip;
+const { aroundIndex, deriveEntries, derivingExpansion, readHygiene, recordFreeTokens, unmarkedOffset } = module_backends_verus_derives;
+const { buildScriptProblem, erasedPass, expandedItems, expansionDifferences, firstPass, functionCount, ghostNames, implSelfWritten, implsIn, implTrait, implTraitWritten, itemHeads, macroDefinitions, placesOf, withoutGenerics } = module_backends_verus_expand;
+const { justify, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttributes, readSource, realPathAsStored, resolveFile, traitImpls, unmatchedLinking } = module_backends_verus_justify;
+const { attributes, closingBracket, lineOf, maskRust, wordEndingAt } = module_backends_verus_rusttext;
+const { readVerusRun } = module_readers_verus_run;
+const { compareTrust, describeTrustItems, trustItems, trustMatches } = module_backends_verus_trust;
+const { eachVirForm, fieldsOf, friendlyName, ghostPaths, ghostTraitPaths, isVstdPath, lastRustSegment, parentPath, pathText, printNode, readImplNames, readVirLog, rustName, VirLogError } = module_backends_verus_vir;
 /**
  * Verus's trust account of a crate compared with the plan's list of trusted pieces, as `pdd-kit tool verus trust` prints
  * it and as `node .github/pdd-kit/trust-gate.mjs verus`, the trust gate a project commits, runs it in CI. Both run this code: the
@@ -2877,10 +4889,10 @@ async function cargoMetadata(crate, run, graph) {
     }
     return { metadata: JSON.parse(result.stdout) };
 }
-/** The packages `cargo metadata` lists for the crate at `crate`: its own, or with `graph` every package of its build graph. */
+/** The packages `cargo metadata` lists for the crate at `crate`: its own, or with `graph` every package of its build graph; and its workspace's root, where it says. */
 async function cargoPackages(crate, run, graph) {
     const found = await cargoMetadata(crate, run, graph);
-    return found.error !== undefined ? found : { packages: found.metadata.packages };
+    return found.error !== undefined ? found : { packages: found.metadata.packages, ...found.metadata.workspace_root === undefined ? {} : { workspaceRoot: found.metadata.workspace_root } };
 }
 /** The facts `VirFacts` holds, read from the log of the crate `crate`: trait-impl methods of every mode, spec and proof ones among them. */
 function virFacts(log, crate) {
@@ -4486,16 +6498,260 @@ async function langTraits(run, cwd) {
         })());
     return rustcTraits.get(toolchain);
 }
-/** The names of the refuted proof-oriented tests in `source`: each `pdd_refute = "<name>"` in its code, never in a comment. */
-function refutedTests(source) {
-    const names = [];
-    for (const match of source.code.matchAll(/\bpdd_refute\s*=/g)) {
-        const name = /^\s*"([^"]+)"/.exec(source.text.slice(match.index + match[0].length))?.[1];
-        if (name !== undefined)
-            names.push(name);
+/** The place of offset `at` of `text`. */
+const placeOf = (text, at) => {
+    const lineStart = text.lastIndexOf("\n", at - 1) + 1;
+    return { line: lineOf(text, at), column: Array.from(text.slice(lineStart, at)).length + 1 };
+};
+/** Whether place `a` comes at or before place `b`. */
+const atOrBefore = (a, b) => a.line < b.line || (a.line === b.line && a.column <= b.column);
+/**
+ * The refuted proof-oriented tests in `text`, and each spelling of one the checks don't read. A refuted test is a test
+ * function gated by exactly `#[cfg(pdd_refute = <literal>)]` (or `#[r#cfg(…)]`), one equality and nothing else: a `fn`
+ * whose outer attributes, in any order, are that one and `#[test]` among others. Under `--cfg pdd_refute="<name>"` only
+ * the items so gated change, so a verification error inside one is that test's. Its item runs from its first outer
+ * attribute to its body's closing brace. The literal is read as rustc reads it, with comments allowed between `=` and it:
+ * a plain string gives what is between its quotes, and a raw string (`r"…"`, `r#"…"#`) what is between its delimiters;
+ * anything else (an escape, another kind of literal) is given as written, so refuteNameProblem refuses it. Every other
+ * `pdd_refute = <string>` in the code is a spelling the checks don't read, given back so it is refused rather than left
+ * out: in a cfg predicate of any other shape (`all(…)`, `not(…)`), on an item that isn't a test function, in a
+ * `#[cfg_attr]`, an inner `#![cfg]`, a `cfg!` or another macro. A `pdd_refute` set to anything else (a
+ * `let pdd_refute = …`) is code.
+ */
+function refutedItems(text) {
+    const { code, literals } = maskRust(text);
+    const outer = attributes(code).filter(attribute => !/^#\s*!/.test(code.slice(attribute.start, attribute.end)));
+    /** The outer attributes around `attribute` that stand together before one item, only blanks between them. */
+    const group = (attribute) => {
+        const members = [attribute];
+        for (let at = outer.indexOf(attribute); at > 0 && !code.slice(outer[at - 1].end, outer[at].start).trim(); at--)
+            members.unshift(outer[at - 1]);
+        for (let at = outer.indexOf(attribute); at < outer.length - 1 && !code.slice(outer[at].end, outer[at + 1].start).trim(); at++)
+            members.push(outer[at + 1]);
+        return members;
+    };
+    const items = [];
+    const unsupported = [];
+    const refuse = (at, written, why) => unsupported.push(`line ${lineOf(text, at)}: pdd_refute = ${written} ${why}, where the checks don't read it: write #[cfg(pdd_refute = "<name>")] and #[test] on the refuted test function itself`);
+    for (const match of code.matchAll(/\bpdd_refute\s*=/g)) {
+        const after = match.index + match[0].length;
+        const literal = literals.find(entry => entry.start >= after);
+        const written = literal === undefined || code.slice(after, literal.start).trim() ? undefined : text.slice(literal.start, literal.end);
+        const gate = outer.find(attribute => attribute.start <= match.index && match.index < attribute.end && /^\s*(?:r#)?cfg\s*\(/.test(attribute.inner));
+        if (gate === undefined) {
+            if (written !== undefined && /^[bc]?r?#*"/.test(written))
+                refuse(match.index, written, "outside an outer #[cfg(…)] attribute");
+            continue;
+        }
+        const shown = written ?? text.slice(after, text.indexOf("\n", after) < 0 ? text.length : text.indexOf("\n", after)).trim();
+        // The predicate is this one equality: with the literal blanked, nothing but `cfg(pdd_refute =` and `)`.
+        if (written === undefined || !/^\s*(?:r#)?cfg\s*\(\s*pdd_refute\s*=\s*\)\s*$/.test(gate.inner)) {
+            refuse(match.index, shown, "in a cfg predicate that isn't the single equality");
+            continue;
+        }
+        const members = group(gate);
+        const last = members[members.length - 1];
+        const head = /^\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:const|async|unsafe|extern(?:\s*"[^"]*")?|exec|proof|spec|open|closed|default)\s+)*fn\b/.exec(code.slice(last.end));
+        const open = head === null ? -1 : code.indexOf("{", last.end + head[0].length);
+        if (head === null || open < 0 || !members.some(attribute => /^\s*test\s*$/.test(attribute.inner))) {
+            refuse(match.index, shown, "on an item that isn't a #[test] function");
+            continue;
+        }
+        const raw = /^r(#*)"([^]*)"\1$/.exec(written);
+        const plain = /^"([^"\\]*)"$/.exec(written);
+        // The function's name is a Rust identifier, which may be any Unicode one (`fn vérifier`).
+        const fn = /^\s*(?:r#)?([\p{XID_Start}_]\p{XID_Continue}*)/u.exec(code.slice(last.end + head[0].length))?.[1] ?? "";
+        items.push({ name: raw?.[2] ?? plain?.[1] ?? written, fn, start: placeOf(text, members[0].start), end: placeOf(text, closingBracket(code, open) - 1) });
     }
-    return names;
+    return { items, unsupported };
 }
+/** Whether two Rust identifiers are one, as rustc reads them: in Unicode's NFC form. */
+const sameIdentifier = (a, b) => a.normalize("NFC") === b.normalize("NFC");
+/**
+ * What one run of a refuted test, enabled alone in one test target (`at`), came to. Each outcome is bound to the
+ * package, the target and the test's own item (`items`, from its first attribute to its closing brace):
+ * - Rejected only when all of these hold: the run failed (1 to 125); the Verus document of the target's crate (its
+ *   functions named `<crate>::…`) counts an error and no VIR error; and a diagnostic of that package and cargo target,
+ *   at the error level, has a primary span whose file, from the workspace root, is the item's file, and whose every
+ *   character lies inside the item.
+ * - Verified when the run exits 0, that document counts no error, and the one function the run's VIR log declares inside
+ *   the item, in its file and named as the test's function, is among the document's functions: the contract allows the
+ *   answer the test rules out.
+ * - Absent when the run exits 0 with no error and its VIR log declares no such function: the target doesn't compile the
+ *   test, so its run says nothing of it.
+ * - Interrupted when the run couldn't run (126, 127) or a signal ended it: it judged nothing.
+ * Anything else can't be told to be the test's own outcome: output the runner cut short or that can't be read, no VIR
+ * log to tell which function is the test, two such functions, a VIR error, an error elsewhere.
+ */
+function judgeRefute(run, at, items) {
+    const { read, exitCode } = run;
+    if (exitCode === null || exitCode >= 126)
+        return { verdict: "interrupted", why: exitCode === null ? "the run was stopped by a signal" : `the run exited ${exitCode}, a program that couldn't run` };
+    if (run.truncated)
+        return { verdict: "unattributed", why: "its output was more than the runner keeps, so it can't be read whole" };
+    if (read.unread.length)
+        return { verdict: "unattributed", why: `its output holds ${read.unread.length} record(s) that can't be read, each shown as UNREAD` };
+    const { crate } = at;
+    if (at.shared)
+        return { verdict: "unattributed", why: `the run also builds another target of the package whose crate is ${crate}, and Verus's results name a crate, so this target's can't be told apart` };
+    const documents = read.records.documents.filter(document => document.functions.some(name => name.startsWith(`${crate}::`)));
+    if (documents.length !== 1)
+        return { verdict: "unattributed", why: documents.length ? `Verus wrote ${documents.length} results for ${crate}` : `Verus wrote no results for ${crate}` };
+    const document = documents[0];
+    if (document.virError)
+        return { verdict: "unattributed", why: "Verus stopped at a VIR error" };
+    if (exitCode === 0 && document.errors !== 0)
+        return { verdict: "unattributed", why: `the run exits 0 with ${document.errors} error(s)` };
+    if (exitCode === 0) {
+        if (run.functions === undefined) {
+            return { verdict: "unattributed", why: run.logRefused
+                    ? "the pinned Verus stops with no results when asked for a VIR log of this run (its log can't print some names, such as a non-ASCII identifier), so which of its functions is the test can't be told"
+                    : "Verus wrote no VIR log that can be read, so which of its functions is the test can't be told" };
+        }
+        const declared = run.functions.filter(fn => fn.name.startsWith(`${crate}::`) && items.some(item => sameIdentifier(fn.name.split("::").at(-1), item.fn)
+            && resolve(at.workspace, fn.file) === item.file && atOrBefore(item.start, fn) && atOrBefore(fn, item.end)));
+        if (!declared.length)
+            return { verdict: "absent", why: `Verus's VIR log for ${crate} declares no function of the test, so this target doesn't compile it` };
+        if (declared.length > 1)
+            return { verdict: "unattributed", why: `Verus's VIR log for ${crate} declares ${declared.length} functions of the test's name inside it` };
+        const own = declared[0].name;
+        return document.functions.includes(own) ? { verdict: "verified", why: "Verus verifies it" } : { verdict: "unattributed", why: `Verus's results for ${crate} don't list ${own}` };
+    }
+    if (document.errors === 0)
+        return { verdict: "unattributed", why: `the run exits ${exitCode} with no verification error` };
+    if (at.packageId === undefined)
+        return { verdict: "unattributed", why: "cargo metadata gives the package no id, so its diagnostics can't be told from another package's" };
+    const inside = read.records.diagnostics.some(diagnostic => diagnostic.level === "error" && diagnostic.packageId === at.packageId && diagnostic.target.name === at.target.name && diagnostic.target.kind.join() === at.target.kind.join()
+        && diagnostic.spans.some(span => span.primary && items.some(item => resolve(at.workspace, span.file) === item.file
+            && atOrBefore(item.start, { line: span.lineStart, column: span.columnStart }) && atOrBefore({ line: span.lineEnd, column: span.columnEnd }, item.end))));
+    return inside ? { verdict: "rejected", why: "Verus rejects it, as it must" } : { verdict: "unattributed", why: `${document.errors} verification error(s), none of them inside the refuted test` };
+}
+/**
+ * The test targets of a package whose refuted tests Verus runs, one at a time: its library's and each binary's unit
+ * tests, and each integration test. `shared` is whether the run builds another target of the package whose crate has the
+ * same name: a binary's or an integration test's run also builds the library, and an integration test's builds each
+ * binary, and Verus's results name a crate, never a target, so those of two crates of one name can't be told apart.
+ */
+function refuteTargets(entry) {
+    const isLib = (target) => target.kind.some(kind => kind !== "bin" && builtKinds.includes(kind));
+    const all = entry.targets ?? [];
+    const sharedWith = (target, kinds) => all.some(other => other !== target && kinds(other) && crateNameOf(other.name) === crateNameOf(target.name));
+    return [...all]
+        .sort((a, b) => Number(isLib(b)) - Number(isLib(a)))
+        .flatMap(target => isLib(target) ? [{ target, crate: crateNameOf(target.name), flags: ["--lib", "--profile", "test"], shared: false }]
+        : target.kind.includes("bin") ? [{ target, crate: crateNameOf(target.name), flags: ["--bin", target.name, "--profile", "test"], shared: sharedWith(target, isLib) }]
+            : target.kind.includes("test") ? [{ target, crate: crateNameOf(target.name), flags: ["--test", target.name], shared: sharedWith(target, other => isLib(other) || other.kind.includes("bin")) }] : []);
+}
+/**
+ * The order of what a refuted test's runs came to, best first: a later one is what the test came to over all its runs.
+ * A target that doesn't compile the test says nothing of it, so a test every target leaves out can't be judged.
+ */
+const verdictOrder = ["rejected", "absent", "interrupted", "unattributed", "verified"];
+/**
+ * Each refuted test of `items` enabled alone in each test target of the package `entry` at `crate`, until one target's
+ * run rejects it (judgeRefute): its lines and problems as the account prints them, and what the runs came to over all
+ * the tests: refuted when Verus rejected each; else verified when it verified one in a target that compiles it; else
+ * unattributed when one's failure can't be told to be its own, or no target compiles one; else interrupted. `targetDir`, when given, is where cargo builds, cleaned of the package
+ * before each run; else cargo builds where its environment says.
+ */
+async function refuteRuns(crate, entry, items, run, workspace, targetDir) {
+    const lines = [];
+    const problems = [];
+    let outcome = "rejected";
+    const targets = refuteTargets(entry);
+    for (const name of [...new Set(items.map(item => item.name))].sort()) {
+        const unusable = refuteNameProblem(name);
+        if (unusable !== undefined) {
+            problems.push(unusable);
+            if (verdictOrder.indexOf("unattributed") > verdictOrder.indexOf(outcome))
+                outcome = "unattributed";
+            continue;
+        }
+        // Under --cfg pdd_refute="<name>" every item so gated changes: a name on two tests can't tell whose error it is.
+        const named = items.filter(item => item.name === name);
+        if (named.length > 1) {
+            problems.push(`REFUTE NAME "${name}" names ${named.length} refuted tests (${named.map(item => `${relative(crate, item.file)} line ${item.start.line}`).join(", ")}): give each its own name, so Verus's error can be told to be one test's`);
+            if (verdictOrder.indexOf("unattributed") > verdictOrder.indexOf(outcome))
+                outcome = "unattributed";
+            continue;
+        }
+        const reported = [];
+        /** The runs whose output wasn't read whole (a record that can't be read, or cut short): with one, no outcome of the test's runs is taken as whole. */
+        const partialRuns = [];
+        let found;
+        for (const { target, crate: crateName, flags, shared } of targets) {
+            const dir = targetDir === undefined ? [] : ["--target-dir", targetDir];
+            // In the C locale, as the reader reads what the tools print.
+            const verify = async (verusArgs, functions) => {
+                if (targetDir !== undefined)
+                    await run(["cargo", "clean", "-p", entry.name, ...dir], { cwd: crate });
+                const result = await run(["cargo", "verus", "verify", ...dir, "--fwd-verus-args-to", "roots", "-p", entry.name, ...flags, "--message-format=json", "--", "--cfg", `pdd_refute="${name}"`, "--output-json", ...verusArgs], { cwd: crate, env: { LC_ALL: "C" } });
+                return { read: readVerusRun(result.stdout), truncated: result.stdout_truncated === true, exitCode: result.exit_code, functions: await functions?.() };
+            };
+            /** The run with a VIR log of its own, which tells which function is the test. */
+            const logged = async () => {
+                const logs = await mkdtemp(join(tmpdir(), "pdd-kit-verus-refute-"));
+                try {
+                    return await verify(["--log", "vir", "--log-dir", logs], () => readFile(join(logs, "crate.vir"), "utf8")
+                        .then(text => readVirLog(text).functions.map(fn => ({ name: friendlyName(fn.path), file: fn.span.file, line: fn.span.line, column: fn.span.column ?? 1 })))
+                        .catch(() => undefined));
+                }
+                finally {
+                    await rm(logs, { recursive: true, force: true });
+                }
+            };
+            // Each record a run's output holds that the reader can't read is a line of its own, never dropped or folded, and
+            // so is an output the runner cut short; either way the run wasn't read whole.
+            const unread = (run) => {
+                for (const entry of run.read.unread)
+                    problems.push(`UNREAD     ${flags.join(" ")} run of ${name}: ${entry}`);
+                if (run.truncated)
+                    problems.push(`INCOMPLETE ${flags.join(" ")} run of ${name}: its output was more than the runner keeps, so it wasn't read whole`);
+                if (run.read.unread.length || run.truncated)
+                    partialRuns.push(flags.join(" "));
+            };
+            let ran = await logged();
+            unread(ran);
+            // The pinned Verus's VIR printer stops on a name it can't print (a non-ASCII identifier) before it verifies
+            // anything: the run fails with no log and no verification error counted. It runs once more without the log: its
+            // error spans still tell a rejection, and a clean run is then one no function can be told to be the test of.
+            const counted = ran.read.records.documents.some(document => document.errors > 0 && document.functions.some(fn => fn.startsWith(`${crateName}::`)));
+            if (ran.functions === undefined && !counted && !ran.truncated && ran.exitCode !== null && ran.exitCode > 0 && ran.exitCode < 126) {
+                ran = { ...await verify([]), logRefused: true };
+                unread(ran);
+            }
+            const verdict = judgeRefute(ran, { packageId: entry.id, target, crate: crateName, workspace, shared }, named);
+            if (verdict.verdict === "rejected") {
+                found = "rejected";
+                break;
+            }
+            reported.push(`${flags.join(" ")}: ${verdict.why}`);
+            if (found === undefined || verdictOrder.indexOf(verdict.verdict) > verdictOrder.indexOf(found))
+                found = verdict.verdict;
+        }
+        // A rejection in one target doesn't make up for a run whose output couldn't be read whole: the test isn't refuted,
+        // as its UNREAD and INCOMPLETE lines already fail the account.
+        if (found === "rejected" && partialRuns.length) {
+            problems.push(`NOT REFUTED ${name}: Verus rejects it inside the test, but the output of its ${partialRuns.join(", ")} run couldn't be read whole (an UNREAD or INCOMPLETE line above), so its runs weren't read whole`);
+            found = "unattributed";
+        }
+        else if (found === "rejected")
+            lines.push(`refuted    ${name}  (Verus rejects it, as it must)`);
+        else
+            problems.push(`NOT REFUTED ${name}: with --cfg pdd_refute="${name}" Verus rejects it inside the test in no test target (${reported.join("; ") || "the package has none"}), so the contract allows the answer this test was written to rule out, or its failure can't be told to be the test's`);
+        const came = found === undefined || found === "absent" ? "unattributed" : found;
+        if (verdictOrder.indexOf(came) > verdictOrder.indexOf(outcome))
+            outcome = came;
+    }
+    return { lines, problems, outcome: outcome === "rejected" ? "refuted" : outcome };
+}
+/**
+ * Why Verus can't be run with the refuted test `name` (a `pdd_refute = "<name>"`), or undefined when it can: the name is
+ * a Rust identifier, ASCII letters, digits and _, not starting with a digit, so `--cfg pdd_refute="<name>"` reads it as
+ * written, as one argument or one shell word.
+ */
+const refuteNameProblem = (name) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? undefined
+    : `REFUTE NAME ${JSON.stringify(name)}: a refuted test's name in #[cfg(pdd_refute = "<name>")] must be a Rust identifier (ASCII letters, digits and _, not starting with a digit), so Verus reads --cfg pdd_refute="<name>" as written: rename it`;
 /**
  * Each proof-oriented test of the crate (a `#[test]` the verifier proves, marked `pdd_spot`) verified in every test
  * target the package has (its library's and each binary's unit tests, `--profile test`, and each integration test),
@@ -4505,8 +6761,11 @@ function refutedTests(source) {
  */
 async function proofTests(crate, entry, sources, run, verusVersion, metadata) {
     const packageName = entry.name;
-    const refutes = [...new Set(sources.flatMap(refutedTests))].sort();
-    if (!refutes.length && !sources.some(source => /\bpdd_spot\b/.test(source.text)))
+    const refuted = sources.map(source => ({ source, ...refutedItems(source.text) }));
+    const unsupported = refuted.flatMap(({ source, unsupported: lines }) => lines.map(line => `REFUTE FORM ${source.path} ${line}`));
+    const gated = refuted.flatMap(({ source, items: found }) => found.map(item => ({ ...item, file: source.path })));
+    const refutes = [...new Set(gated.map(item => item.name))].sort();
+    if (!refutes.length && !unsupported.length && !sources.some(source => /\bpdd_spot\b/.test(source.text)))
         return { lines: [], problems: [], items: [], complete: true };
     const isLib = (target) => target.kind.some(kind => kind !== "bin" && builtKinds.includes(kind));
     const testTargets = [...entry.targets ?? []]
@@ -4515,7 +6774,7 @@ async function proofTests(crate, entry, sources, run, verusVersion, metadata) {
         : target.kind.includes("bin") ? [{ name: crateNameOf(target.name), flags: ["--bin", target.name, "--profile", "test"] }]
             : target.kind.includes("test") ? [{ name: crateNameOf(target.name), flags: ["--test", target.name] }] : []);
     const lines = [];
-    const problems = [];
+    const problems = [...unsupported];
     const items = [];
     let complete = true;
     for (const { name, flags } of testTargets) {
@@ -4529,23 +6788,10 @@ async function proofTests(crate, entry, sources, run, verusVersion, metadata) {
         if (account.exit !== 0 || account.errors !== 0)
             problems.push(`SPOTS FAIL ${packageName} ${flags.join(" ")}: with its tests compiled, the crate doesn't verify, so a proof-oriented test's answer doesn't follow from the contracts: ${lastChars(account.output.trim(), 800)}`);
     }
-    for (const name of refutes) {
-        let rejected = false;
-        const reported = [];
-        for (const { flags } of testTargets) {
-            await run(["cargo", "clean", "-p", packageName, "--target-dir", accountTarget(crate, metadata)], { cwd: crate });
-            const result = await run(["cargo", "verus", "verify", "--target-dir", accountTarget(crate, metadata), "--fwd-verus-args-to", "roots", "-p", packageName, ...flags, "--", "--cfg", `pdd_refute="${name}"`], { cwd: crate });
-            const errors = verificationErrors(`${result.stdout}${result.stderr}`);
-            if (errors !== undefined && errors > 0) {
-                rejected = true;
-                break;
-            }
-            reported.push(`${flags.join(" ")}: ${errors === undefined ? `no verification result (exit ${result.exit_code ?? "none"})` : `${errors} error(s)`}`);
-        }
-        if (rejected)
-            lines.push(`refuted    ${name}  (Verus rejects it, as it must)`);
-        else
-            problems.push(`NOT REFUTED ${name}: with --cfg pdd_refute="${name}" Verus rejects it in no test target (${reported.join("; ")}), so the contract allows the answer this test was written to rule out, or the test never reached Verus`);
+    if (gated.length) {
+        const refuted = await refuteRuns(crate, entry, gated, run, metadata.workspace_root ?? crate, accountTarget(crate, metadata));
+        lines.push(...refuted.lines);
+        problems.push(...refuted.problems);
     }
     return { lines, problems, items, complete };
 }
@@ -5798,3 +8044,7 @@ async function checkTrust(args, release) {
     process.stdout.write(`${account.lines.join("\n")}\n`);
     return account.matches ? 0 : 1;
 }
+return { cargoPackages, accountTarget, accountTargetProblem, accountFolders, cutShort, logDrift, specModuleName, specModulePaths, itemMarkPlaces, langTraits, refutedItems, judgeRefute, refuteTargets, refuteRuns, refuteNameProblem, buildEnvironment, verusBundleName, verusPlatforms, verusInstallLines, verusToolsBundle, missingVerus, accountRunner, onPath, buildConfigProblems, configEntries, trustJustified, trustAccount, spawnCommand, verusGateCall, noFiles, filesWithExpect, verusGateOptions, nameVerusZ3, checkTrust };
+})();
+
+const verusGateModule = module_backends_verus_account;

@@ -137,8 +137,9 @@ The prove command and CI end with the trust gate: `pdd-kit tool lemmascript trus
 `.github/pdd-kit/trust-gate.mjs` with `PddKitAudit.lean` beside it, which `pdd-kit tool lemmascript trust-gate` writes. It
 fails unless every function `lsc extract` reads has a theorem `<f>.spec` stating its generated `<f>.spec_triple`, the one
 `prove_correct <f>` proves; there is no `//@ skip` but a refuted SPOT's, no refuted SPOT that Lean proves with its
-`//@ skip` off, and no `//@ verify` that leaves a function out;
-Lean's audit of the built modules finds no constant that depends on `sorryAx`, on `native_decide`'s axioms or on any axiom
+`//@ skip` off, and no `//@ verify` that leaves a function out; `lake build` of the files' modules, which the gate
+runs first, so it never audits what an earlier build left, passes with no `sorry`; Lean's audit of the modules finds no
+constant that depends on `sorryAx`, on `native_decide`'s axioms or on any axiom
 but Lean's three and the `<f>_spec` lsc writes for an extern, and none that is `@[extern]` or `@[implemented_by]`; each
 extern `lsc` assumes is an `//@ extern` or an import carrying its own TRUSTED comment, unless it is imported from a file the
 gate also checks, which proves it there over the types the importing file's Lean gives it, with no TRUSTED comment anywhere
@@ -223,7 +224,11 @@ member such as `defineProperty`, `assign`, `__defineGetter__`, `__proto__` or `c
 at module scope; and a member read or called through a key computed at run time, except an array, tuple or string read
 by a number built from number literals, arithmetic and `Math` calls, or held in a `let`, `const` or parameter that only
 ever holds such a number. Call a function with such a parameter directly, by its name. `report` prints each as `ACCESSOR`.
-A value a caller outside the unit passes in stays the assumption, and `report` says so.
+A value a caller outside the unit passes in stays the assumption, and `report` says so. A `Math` call counts as a number
+only while no file of the program names `Math` other than to read one of its members, as a member (`x.Math`,
+`x["Math"]`, a destructuring's `Math` key) or through the global object's type; a write through a computed key on an
+untyped value outside the unit is assumed not to replace a `Math` built-in. A `require` or `import()` in the unit's
+files, or in a file they import, makes no parameter a number.
 Record `number-is-int` wherever the unit does arithmetic, `Unknown` for an `any` or `unknown` value, each `//@ extern` function with its
 contract, `skip:<function>` for a `//@ skip`, and `verify:<file>` for a file with `//@ verify`. Each entrypoint in scope (a route handler,
 an exported function, a component) is annotated and proved as itself, its contract stating everything it does for its caller; each call
@@ -251,7 +256,7 @@ reports its own `prove_correct`. Fix a failing goal by reading which clause or i
 3. Run the TypeScript in `node` on the inputs the proof treats as impossible or special: an empty array, an index past the end, a negative index, `-7n / 2n`, `2**53`, an astral character, `NaN`. A proof that disagrees with `node` is a mistranslation.
 4. Compare each `//@` clause and SPOT with the plan's accepted commit (`git show <commit>:<the user's file>`), never with the worktree's copy.
 5. Write your own SPOTs, each with the exact answer. Negate the goal, install a violating input as a `requires` and try to prove it: a proof is the counterexample.
-6. Mutation-test the spec: while planning, `pdd-kit tool lemmascript mutate --kind spec` on the function's `//@` clauses in the user's file with the SPOTs, the soundness and completeness checks over the plan's intent examples (T), and your held-out checks as the check and the SPOT files named with `--input`; after the proof, `--kind code` on the implementation with `prove` as the check and the spec and proofs named with `--input`. A mutant that survives is a clause or a behavior nothing pins. While you fix survivors, rerun with `--sample <n>` or `--budget <seconds>`, which stop at the first survivor; `pdd-kit tool lemmascript spec-quality` judges only a full run, so run the full set once, without either, before it.
+6. Mutation-test the spec: while planning, `pdd-kit tool lemmascript mutate --kind spec` on the function's `//@` clauses in the user's file with the SPOTs, the soundness and completeness checks over the plan's intent examples (T), and your held-out checks as the check and the SPOT files named with `--input`; after the proof, `--kind code` on the implementation with `prove` as the check and the spec and proofs named with `--input`. A mutant that survives is a clause or a behavior nothing pins. While you fix survivors, rerun with `--sample <n>` or `--budget <seconds>`, which stop at the first survivor; `pdd-kit tool lemmascript spec-quality` judges only a full run, so run the full set once, without either, before it. Keep your held-out checks in your scratch folder and pass that folder to `spec-quality` with `--scratch`: outside the project, the gate reads only the files there and the plan's own files.
 7. Plant a canary: `//@ ensures false` on a function you can call; `prove_correct` must fail with `finish failed`.
 8. Hunt the cheat catalogue in [attacking.md](references/attacking.md), and attack the running code as its table shows.
 

@@ -1,21 +1,24 @@
+import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { basename, dirname, join, relative } from "node:path";
 import { test } from "node:test";
 
+import { containedFolder } from "../src/backends/contained-writes.ts";
 import type { Resolution } from "../src/backends/types.ts";
 import { verusRust } from "../src/backends/verus/release.ts";
 import { applyMutant, codeMask, mutantLanguage, mutantsOf, sampleMutants, sourceTokens } from "../src/workflows/lib/mutants.ts";
 import {
     judgeSpecQuality, mutationScore, requiredRuns, settleSpecQuality, specQualityThresholds,
-    type JudgeInput, type MutationReport, type UnitRuns,
+    type ContainedFiles, type JudgeInput, type MutationReport, type UnitRuns,
 } from "../src/workflows/lib/spec-quality.ts";
 import type { Evidence } from "../src/workflows/lib/verdicts.ts";
+import { needsNativeAddon } from "./support/native-addon.ts";
 import { differentialReport, mutationReport, qualityFiles, qualityTexts, writeQualityFiles } from "./support/spec-quality.ts";
 
 const edits = (text: string, language: Parameters<typeof mutantsOf>[1]) => mutantsOf(text, language).map(mutant => `${mutant.operator}:${mutant.original}->${mutant.replacement}`);
@@ -382,7 +385,7 @@ type LexedToken = { kind: "word" | "number" | "literal" | "lifetime" | "punct"; 
  * is one token; and a punctuation character is one token, as a proc macro sees it.
  */
 async function rustcTokens(sources: readonly string[]): Promise<LexedToken[][]> {
-    const root = await mkdtemp(join(tmpdir(), "pdd-kit-rustc-lexer-"));
+    const root = temporary("pdd-kit-rustc-lexer-");
     try {
         await mkdir(join(root, "dump", "src"), { recursive: true });
         await mkdir(join(root, "run", "src"), { recursive: true });
@@ -596,9 +599,9 @@ test("requiredRuns lists the kinds a stage needs in the order spec, model, code,
 
 /** A worktree holding the scripted Increment unit's spec, model and harness, and a verifier's scratch directory. */
 async function project() {
-    const cwd = await mkdtemp(join(tmpdir(), "spec-quality-"));
+    const cwd = temporary("spec-quality-");
     await writeQualityFiles(cwd);
-    const scratch = join(await mkdtemp(join(tmpdir(), "spec-quality-scratch-")), "verify-a-1");
+    const scratch = join(temporary("spec-quality-scratch-"), "verify-a-1");
     await mkdir(scratch, { recursive: true });
     return { cwd, scratch };
 }
@@ -607,7 +610,7 @@ const cited: Evidence = { check: "mutation", unit: "Increment", claim: "ran", co
 
 async function judge(cwd: string, scratch: string, reports: UnitRuns[], patch: Partial<JudgeInput> = {}) {
     return await judgeSpecQuality({
-        phase: "plan", scratch, cwd, units: [{ name: "Increment", relation: "model", tests: 1 }], reports, specFiles: [qualityFiles.spec], ...patch,
+        phase: "plan", scratch, cwd, contained: containedFolder, units: [{ name: "Increment", relation: "model", tests: 1 }], reports, specFiles: [qualityFiles.spec], ...patch,
     });
 }
 
@@ -627,7 +630,7 @@ async function reports(cwd: string, scratch: string, options: { specSurvived?: n
 /** The first spec mutant of the scripted spec: `x < 0` becomes `x ≤ 0`. */
 const firstSpecMutant = `${qualityFiles.spec}:relational@2:11`;
 
-test("the gate passes a unit whose runs are on the current files and clear every bar, and scores and summarizes each run", async () => {
+test("the gate passes a unit whose runs are on the current files and clear every bar, and scores and summarizes each run", { skip: needsNativeAddon }, async () => {
     const { cwd, scratch } = await project();
     const result = await judge(cwd, scratch, await reports(cwd, scratch));
     assert.deepEqual({ status: result.status, pass: result.pass, gaps: result.gaps, problems: result.problems, pending: result.pending }, { status: "pass", pass: true, gaps: [], problems: [], pending: [] });
@@ -636,7 +639,7 @@ test("the gate passes a unit whose runs are on the current files and clear every
     assert.deepEqual(result.differential.map(run => [run.cases, run.disagreements, run.coverage]), [[1000, 0, 92]]);
 });
 
-test("the gate reads only a full mutation run: one that is partial, short of its plan, cached, ended abnormally or timed out too often is a problem, and none of its mutants count", async () => {
+test("the gate reads only a full mutation run: one that is partial, short of its plan, cached, ended abnormally or timed out too often is a problem, and none of its mutants count", { skip: needsNativeAddon }, async () => {
     const { cwd, scratch } = await project();
     const runs = await reports(cwd, scratch);
     const spec = runs[0]!.mutation[0]!.report;
@@ -661,7 +664,8 @@ test("the gate reads only a full mutation run: one that is partial, short of its
     assert.match(await refused({ ...full, killed: 16, mutants: full.mutants.map((mutant, index) => index ? mutant : { ...mutant, outcome: "error" }) }), /^1 of its mutants ended abnormally even run alone \(a signal, or an exit status of 128 or more\); make the check exit 1 to 127 when it fails/);
 
     // A timed-out mutant counts as killed, but no more than a tenth of a run's may time out: one of ten does, two don't.
-    const ten = { ...full, generated: 10, killed: 10, planned: 10, mutants: full.mutants.slice(0, 10) };
+    // Ten mutants as a run of --max 10 chooses them: the first ten in the seed's order.
+    const ten = await mutationReport(cwd, "spec", [qualityFiles.spec], { generated: 10 });
     const timingOut = (count: number) => ({ ...ten, timed_out: count, mutants: ten.mutants.map((mutant, index) => index < count ? { ...mutant, outcome: "timeout" } : mutant) });
     await writeFile(spec, JSON.stringify(timingOut(1)));
     const tenth = await judge(cwd, scratch, runs);
@@ -673,7 +677,7 @@ test("the gate reads only a full mutation run: one that is partial, short of its
     assert.equal((await judge(cwd, scratch, runs)).status, "pass", "a full run passes as before");
 });
 
-test("a surviving spec mutant is a gap that names its key, and a run that is missing, stale, too small or in another stage's directory is a problem", async () => {
+test("a surviving spec mutant is a gap that names its key, and a run that is missing, stale, too small or in another stage's directory is a problem", { skip: needsNativeAddon }, async () => {
     const { cwd, scratch } = await project();
     const survived = await judge(cwd, scratch, await reports(cwd, scratch, { specSurvived: 1, survivors: [{ id: firstSpecMutant, disposition: "open", reason: "f (-1) = 1 passes" }] }));
     assert.equal(survived.status, "fail");
@@ -701,7 +705,7 @@ test("a surviving spec mutant is a gap that names its key, and a run that is mis
     assert.equal(elsewhere.pass, false);
 });
 
-test("a differential disagreement is a gap; too few cases or edge cases, no seed, low or unexplained coverage are problems", async () => {
+test("a differential disagreement is a gap; too few cases or edge cases, no seed, low or unexplained coverage are problems", { skip: needsNativeAddon }, async () => {
     const { cwd, scratch } = await project();
     const disagree = await judge(cwd, scratch, await reports(cwd, scratch, { differential: { disagreements: 3, examples: [{ input: "9", original: "10", model: "11" }] } }));
     assert.deepEqual(disagree.gaps, ["Increment: the model and the real code disagree on 3 of 1001 inputs, such as 9: the code gives 10, the model 11: a model or translation defect."]);
@@ -716,7 +720,7 @@ test("a differential disagreement is a gap; too few cases or edge cases, no seed
     assert.deepEqual(replay.problems, ["Increment: the differential run measured no coverage of the real code and says nothing about why."], "100 traces are enough for a replay");
 });
 
-test("editing the real code or the model after a differential run makes the report stale, and a report that hashes nothing but its manifest is a problem", async () => {
+test("editing the real code or the model after a differential run makes the report stale, and a report that hashes nothing but its manifest is a problem", { skip: needsNativeAddon }, async () => {
     const { cwd, scratch } = await project();
     const given = await reports(cwd, scratch);
     await writeFile(join(cwd, qualityFiles.model), qualityTexts.model.replace("x + 1", "x + 2"));
@@ -752,7 +756,7 @@ test("a report missing a count or a field a full run must state, with a count ou
     }
 });
 
-test("a mutation report naming a mutant of a file it doesn't hash, or a mutant pdd-kit's mutate doesn't make, is a problem", async () => {
+test("a mutation report naming a mutant of a file it doesn't hash, or a mutant pdd-kit's mutate doesn't make, is a problem", { skip: needsNativeAddon }, async () => {
     const { cwd, scratch } = await project();
     const given = await reports(cwd, scratch);
     const spec = given[0]!.mutation[0]!.report;
@@ -760,10 +764,58 @@ test("a mutation report naming a mutant of a file it doesn't hash, or a mutant p
     await writeFile(spec, JSON.stringify({ ...whole, mutants: whole.mutants.map((mutant, index) => index ? mutant : { ...mutant, file: "elsewhere.lean" }) }));
     assert.ok((await judge(cwd, scratch, given)).problems.includes(`Increment: ${spec} lists mutants of elsewhere.lean, which it doesn't hash.`));
     await writeFile(spec, JSON.stringify({ ...whole, mutants: whole.mutants.map((mutant, index) => index ? mutant : { ...mutant, id: `${qualityFiles.spec}:invented@9:9` }) }));
-    assert.ok((await judge(cwd, scratch, given)).problems.includes(`Increment: the spec mutation reports list ${qualityFiles.spec}:invented@9:9, which pdd-kit's mutate doesn't make of ${qualityFiles.spec}.`));
+    const invented = await judge(cwd, scratch, given);
+    assert.ok(invented.problems.includes(`Increment: the spec mutation reports list ${qualityFiles.spec}:invented@9:9, which pdd-kit's mutate doesn't make of ${qualityFiles.spec}.`));
+    // On the ledger, the chosen mutant it replaced has no outcome, and the invented one is evidence for nothing.
+    const hash = whole.files[0]!.sha256.slice(0, 12);
+    assert.ok(invented.problems.includes(`UNPROVED   ${qualityFiles.spec}:${whole.mutants[0]!.line}  mutant ${JSON.stringify(spec)} ${whole.mutants[0]!.id}#${hash}: the tools' output holds no evidence for it`), invented.problems.join("\n"));
+    assert.ok(invented.problems.includes(`STRAY      ${qualityFiles.spec}:${whole.mutants[0]!.line}  mutant ${JSON.stringify(spec)} ${qualityFiles.spec}:invented@9:9#${hash}: evidence for nothing the account had to check`), invented.problems.join("\n"));
 });
 
-test("citing one run twice, or two runs over the same sites, doesn't add mutants, and a mutant either run saw survive survived", async () => {
+// The gate rebuilds each full run's chosen mutants from its files, seed and planned count, as mutate chooses them, and
+// holds the report's outcomes against them: a report that lost a mutant, gained one, or names another seed fails.
+test("a mutation report must hold an outcome for exactly the mutants its run chose: a lost one is unproved, an extra one stray, and a plan its files can't give is refused", { skip: needsNativeAddon }, async () => {
+    const { cwd, scratch } = await project();
+    const given = await reports(cwd, scratch);
+    const spec = given[0]!.mutation[0]!.report;
+    const ten = await mutationReport(cwd, "spec", [qualityFiles.spec], { generated: 10 });
+    const hash = ten.files[0]!.sha256.slice(0, 12);
+    const line = (kind: "UNPROVED" | "STRAY", mutant: { id: string; line: number }) =>
+        kind === "UNPROVED" ? `UNPROVED   ${qualityFiles.spec}:${mutant.line}  mutant ${JSON.stringify(spec)} ${mutant.id}#${hash}: the tools' output holds no evidence for it`
+            : `STRAY      ${qualityFiles.spec}:${mutant.line}  mutant ${JSON.stringify(spec)} ${mutant.id}#${hash}: evidence for nothing the account had to check`;
+    const judged = async (report: object) => {
+        await writeFile(spec, JSON.stringify(report));
+        return await judge(cwd, scratch, given);
+    };
+    // As mutate wrote it, the run is justified, and only its bars speak.
+    const asWritten = await judged(ten);
+    assert.deepEqual(asWritten.problems.filter(problem => /^(UNPROVED|STRAY|SKIPPED|EMPTY|UNKNOWN) /.test(problem)), []);
+    // One chosen mutant left out, with the counts made to add up: the run still chose it.
+    const lost = ten.mutants[3]!;
+    const dropped = await judged({ ...ten, mutants: ten.mutants.filter(mutant => mutant !== lost), generated: 9, killed: 9, planned: 9 });
+    assert.equal(dropped.status, "fail");
+    assert.ok(dropped.problems.includes(line("UNPROVED", lost)), dropped.problems.join("\n"));
+    // Another report that holds the lost mutant's outcome doesn't make up for it: each report answers for its own run.
+    const whole = join(dirname(spec), "spec-whole.json");
+    await writeFile(whole, JSON.stringify(ten));
+    const both = await judge(cwd, scratch, [{ ...given[0]!, mutation: [{ kind: "spec", report: whole, survivors: [] }, ...given[0]!.mutation] }]);
+    assert.ok(both.problems.includes(line("UNPROVED", lost)), both.problems.join("\n"));
+    // One the run didn't choose, swapped in for a chosen one.
+    const all = await mutationReport(cwd, "spec", [qualityFiles.spec]);
+    const outside = all.mutants.find(mutant => !ten.mutants.some(chosen => chosen.id === mutant.id))!;
+    const swapped = await judged({ ...ten, mutants: [...ten.mutants.slice(0, 9), outside] });
+    assert.ok(swapped.problems.includes(line("STRAY", outside)), swapped.problems.join("\n"));
+    assert.ok(swapped.problems.includes(line("UNPROVED", ten.mutants[9]!)), swapped.problems.join("\n"));
+    // The same outcomes under another seed: that seed's first ten aren't these.
+    const reseeded = await judged({ ...ten, seed: "s2" });
+    assert.ok(reseeded.problems.some(problem => problem.startsWith("UNPROVED ")) && reseeded.problems.some(problem => problem.startsWith("STRAY ")), reseeded.problems.join("\n"));
+    // A plan of more mutants than the files give.
+    const overplanned = await judged({ ...all, planned: all.mutants.length + 1, generated: all.mutants.length + 1 });
+    assert.equal(overplanned.status, "fail");
+    assert.ok(overplanned.problems.includes(`${spec} says its run chose ${all.mutants.length + 1} mutants, but its files give ${all.mutants.length}: a run chooses every site, or --max of them, and never none`), overplanned.problems.join("\n"));
+});
+
+test("citing one run twice, or two runs over the same sites, doesn't add mutants, and a mutant either run saw survive survived", { skip: needsNativeAddon }, async () => {
     const { cwd, scratch } = await project();
     const given = await reports(cwd, scratch);
     const half = join(scratch, "spec-half.json");
@@ -774,16 +826,69 @@ test("citing one run twice, or two runs over the same sites, doesn't add mutants
     assert.ok(result.problems.includes("Increment: 8 distinct spec mutants ran, fewer than the 10 required (10, or every site when the files have fewer)."), result.problems.join("\n"));
 
     const other = join(scratch, "spec-other-seed.json");
-    await writeFile(other, JSON.stringify(await mutationReport(cwd, "spec", [qualityFiles.spec], { generated: 8, survived: 1 })));
+    const eight = await mutationReport(cwd, "spec", [qualityFiles.spec], { generated: 8, survived: 1 });
+    await writeFile(other, JSON.stringify(eight));
+    const firstOfEight = eight.mutants[0]!.id;
     const overlapping = await judge(cwd, scratch, [{ ...given[0]!, mutation: [{ kind: "spec", report: half, survivors: [] }, { kind: "spec", report: other, survivors: [] }, given[0]!.mutation[1]!] }]);
     assert.deepEqual(overlapping.mutation.find(run => run.kind === "spec")!.generated, 8, "the same eight sites are eight mutants");
-    assert.deepEqual(overlapping.survivors.map(survivor => survivor.mutant.id), [firstSpecMutant], "killed in one run and survived in another is a survivor");
+    assert.deepEqual(overlapping.survivors.map(survivor => survivor.mutant.id), [firstOfEight], "killed in one run and survived in another is a survivor");
     const reversed = await judge(cwd, scratch, [{ ...given[0]!, mutation: [{ kind: "spec", report: other, survivors: [] }, { kind: "spec", report: half, survivors: [] }, given[0]!.mutation[1]!] }]);
-    assert.deepEqual(reversed.survivors.map(survivor => survivor.mutant.id), [firstSpecMutant], "whichever run comes last");
+    assert.deepEqual(reversed.survivors.map(survivor => survivor.mutant.id), [firstOfEight], "whichever run comes last");
     assert.equal(reversed.status, "fail");
 });
 
-test("an unviable mutant counts toward no score and no bar: the bar asks for every site that can be judged, never one nothing judged", async () => {
+/** The gate's folder handles, with `file` rewritten to `text` right after the gate first reads it, as an edit made while the gate reads. */
+function editedAfterFirstRead(cwd: string, file: string, text: string): ContainedFiles {
+    let edited = false;
+    return async folder => {
+        const bound = await containedFolder(folder);
+        return {
+            read: async path => {
+                const read = await bound.read(path);
+                if (!edited && path === join(cwd, file)) {
+                    edited = true;
+                    await writeFile(path, text);
+                }
+                return read;
+            },
+            close: () => bound.close(),
+        };
+    };
+}
+
+// Each report is current when the gate reads it, but a file changed between two reads: the reports saw two revisions of
+// it, so the later one's outcomes never join the earlier one's, whether it is a mutation run or the differential run.
+test("reports that each match a file when the gate reads them, but saw two revisions of it, are never combined", { skip: needsNativeAddon }, async () => {
+    {
+        const { cwd, scratch } = await project();
+        const given = await reports(cwd, scratch);
+        const first = given[0]!.mutation[0]!.report;
+        const edited = `${qualityTexts.spec}-- edited\n`;
+        await writeFile(join(cwd, qualityFiles.spec), edited);
+        const later = join(scratch, "spec-later.json");
+        await writeFile(later, JSON.stringify(await mutationReport(cwd, "spec", [qualityFiles.spec], { generated: 8, survived: 1 })));
+        await writeFile(join(cwd, qualityFiles.spec), qualityTexts.spec);
+        const runs = [{ ...given[0]!, mutation: [given[0]!.mutation[0]!, { kind: "spec" as const, report: later, survivors: [] }, given[0]!.mutation[1]!] }];
+        const result = await judge(cwd, scratch, runs, { contained: editedAfterFirstRead(cwd, qualityFiles.spec, edited) });
+        assert.ok(result.problems.includes(`Increment: the spec mutation report ${later} hashes ${qualityFiles.spec} otherwise than ${first} does; the verdict rests on one revision of each file under one name, so none of its outcomes count: run it again on the current files.`), result.problems.join("\n"));
+        assert.deepEqual(result.survivors, [], "the later revision's survivor isn't counted");
+    }
+    {
+        const { cwd, scratch } = await project();
+        const given = await reports(cwd, scratch);
+        const model = given[0]!.mutation[1]!.report;
+        const differential = given[0]!.differential[0]!.report;
+        const edited = `${qualityTexts.manifest}\n`;
+        await writeFile(join(cwd, qualityFiles.manifest), edited);
+        await writeFile(differential, JSON.stringify(await differentialReport(cwd)));
+        await writeFile(join(cwd, qualityFiles.manifest), qualityTexts.manifest);
+        const result = await judge(cwd, scratch, given, { contained: editedAfterFirstRead(cwd, qualityFiles.manifest, edited) });
+        assert.ok(result.problems.includes(`Increment: the differential report ${differential} hashes ${qualityFiles.manifest} otherwise than ${model} does; the verdict rests on one revision of each file under one name, so none of its outcomes count: run it again on the current files.`), result.problems.join("\n"));
+        assert.deepEqual(result.differential, [], "the harness run over the other manifest isn't counted");
+    }
+});
+
+test("an unviable mutant counts toward no score and no bar: the bar asks for every site that can be judged, never one nothing judged", { skip: needsNativeAddon }, async () => {
     const { cwd, scratch } = await project();
     const given = await reports(cwd, scratch);
     const withRun = async (kind: "spec" | "model", report: Awaited<ReturnType<typeof mutationReport>>) => {
@@ -818,7 +923,7 @@ test("an unviable mutant counts toward no score and no bar: the bar asks for eve
     assert.equal(survivor.result.status, "fail");
 });
 
-test("a mutant one run couldn't judge and another judged is judged, and a report from before mutate told unviable from killed is refused", async () => {
+test("a mutant one run couldn't judge and another judged is judged, and a report from before mutate told unviable from killed is refused", { skip: needsNativeAddon }, async () => {
     const { cwd, scratch } = await project();
     const given = await reports(cwd, scratch);
     const unread = join(scratch, "spec-unread.json");
@@ -839,7 +944,7 @@ test("a mutant one run couldn't judge and another judged is judged, and a report
     assert.equal(refused.pass, false);
 });
 
-test("a claimed equivalent waits for review, counts only when every decision on it confirms it with evidence, and never past a fifth of a run", async () => {
+test("a claimed equivalent waits for review, counts only when every decision on it confirms it with evidence, and never past a fifth of a run", { skip: needsNativeAddon }, async () => {
     const { cwd, scratch } = await project();
     const result = await judge(cwd, scratch, await reports(cwd, scratch, { specSurvived: 1, survivors: [{ id: firstSpecMutant, disposition: "equivalent", reason: "no input differs" }] }));
     assert.deepEqual({ status: result.status, gaps: result.gaps }, { status: "pending-review", gaps: [] });
@@ -873,7 +978,7 @@ test("a claimed equivalent waits for review, counts only when every decision on 
     assert.deepEqual(many.problems, ["Increment: 4 of 17 spec mutants are claimed equivalent, more than a fifth: mutate the code the spec is about, not code nothing observes."]);
 });
 
-test("a differential disagreement survives settling, whatever its example says", async () => {
+test("a differential disagreement survives settling, whatever its example says", { skip: needsNativeAddon }, async () => {
     const { cwd, scratch } = await project();
     const result = await judge(cwd, scratch, await reports(cwd, scratch, {
         specSurvived: 1, survivors: [{ id: firstSpecMutant, disposition: "equivalent", reason: "no input differs" }],
@@ -884,7 +989,7 @@ test("a differential disagreement survives settling, whatever its example says",
     assert.deepEqual(settled.gaps, [`Increment: the model and the real code disagree on 1 of 1001 inputs, such as the mutant ${firstSpecMutant} case: the code gives 1, the model 2: a model or translation defect.`]);
 });
 
-test("a report that doesn't add up, or that no tool wrote, is never read as a pass", async () => {
+test("a report that doesn't add up, or that no tool wrote, is never read as a pass", { skip: needsNativeAddon }, async () => {
     const { cwd, scratch } = await project();
     const given = await reports(cwd, scratch);
     const forged = join(scratch, "forged.json");
@@ -897,7 +1002,7 @@ test("a report that doesn't add up, or that no tool wrote, is never read as a pa
     assert.equal(result.pass, false);
 });
 
-test("a run is the kind its report says, a spec run must mutate the plan's spec files, and a model run must not", async () => {
+test("a run is the kind its report says, a spec run must mutate the plan's spec files, and a model run must not", { skip: needsNativeAddon }, async () => {
     const { cwd, scratch } = await project();
     const given = await reports(cwd, scratch);
     const swapped = given[0]!.mutation.map(run => ({ ...run, kind: run.kind === "spec" ? "model" as const : "spec" as const }));
@@ -912,13 +1017,13 @@ test("a run is the kind its report says, a spec run must mutate the plan's spec 
     assert.ok(result.problems.includes(`Increment: the model mutation run mutated the spec file ${qualityFiles.spec}; a model run mutates the model.`));
 });
 
-test("after a proof an in-place unit needs only code mutants, a trusted boundary nothing, and a unit no resolution names or no unit at all never passes", async () => {
+test("after a proof an in-place unit needs only code mutants, a trusted boundary nothing, and a unit no resolution names or no unit at all never passes", { skip: needsNativeAddon }, async () => {
     const { cwd, scratch } = await project();
     const code = join(scratch, "code.json");
     await writeFile(code, JSON.stringify(await mutationReport(cwd, "code", [qualityFiles.model], { survived: 1 })));
-    const result = await judgeSpecQuality({ phase: "prove", cwd, units: [{ name: "Increment", relation: "in-place", tests: 0 }, { name: "Raw", relation: null, tests: 0 }], reports: [{ unit: "Increment", mutation: [{ report: code }], differential: [] }], specFiles: [qualityFiles.spec] });
+    const result = await judgeSpecQuality({ contained: containedFolder, phase: "prove", cwd, units: [{ name: "Increment", relation: "in-place", tests: 0 }, { name: "Raw", relation: null, tests: 0 }], reports: [{ unit: "Increment", mutation: [{ report: code }], differential: [] }], specFiles: [qualityFiles.spec] });
     assert.deepEqual(result.problems, []);
-    const unnamed = await judgeSpecQuality({ phase: "prove", cwd, units: [{ name: "Increment", relation: "in-place", tests: 0 }], reports: [{ unit: "Increment", mutation: [{ report: code }], differential: [] }], specFiles: [] });
+    const unnamed = await judgeSpecQuality({ contained: containedFolder, phase: "prove", cwd, units: [{ name: "Increment", relation: "in-place", tests: 0 }], reports: [{ unit: "Increment", mutation: [{ report: code }], differential: [] }], specFiles: [] });
     assert.deepEqual(unnamed.problems, [`Increment: the code mutation run ${code} is judged with no spec file named, so the gate can't tell when the spec its check reads changes; name the spec files (--spec).`], "a code run judged with no spec files named never passes");
     assert.match(result.gaps[0]!, /code mutant .* survived .*: nothing the run checked noticed it, so the spec doesn't pin that behavior\.$/);
     assert.deepEqual(result.summary, ["Increment: code mutants: 20 of 21 killed, 1 survived, score 95%"]);
@@ -928,20 +1033,20 @@ test("after a proof an in-place unit needs only code mutants, a trusted boundary
     await writeFile(join(cwd, proof), "theorem increment_spec : IncrementSpec increment := by sorry\n");
     const proved = join(scratch, "code-proved.json");
     await writeFile(proved, JSON.stringify(await mutationReport(cwd, "code", [qualityFiles.model], { inputs: [qualityFiles.spec, proof] })));
-    const proving = { phase: "prove" as const, cwd, units: [{ name: "Increment", relation: "in-place" as const, tests: 0 }], reports: [{ unit: "Increment", mutation: [{ report: proved }], differential: [] }], specFiles: [qualityFiles.spec], proofFiles: [proof] };
+    const proving = { contained: containedFolder, phase: "prove" as const, cwd, units: [{ name: "Increment", relation: "in-place" as const, tests: 0 }], reports: [{ unit: "Increment", mutation: [{ report: proved }], differential: [] }], specFiles: [qualityFiles.spec], proofFiles: [proof] };
     assert.equal((await judgeSpecQuality(proving)).status, "pass");
     await writeFile(join(cwd, proof), "theorem increment_spec : IncrementSpec increment := by simp [increment]\n");
     assert.deepEqual((await judgeSpecQuality(proving)).problems, [`Increment: the code mutation report ${proved} is stale: ${proof} changed since the run.`], "editing the proof after a code mutation run makes its report stale");
     await writeFile(proved, JSON.stringify(await mutationReport(cwd, "code", [qualityFiles.model], { inputs: [qualityFiles.spec] })));
     assert.deepEqual((await judgeSpecQuality(proving)).problems, [`Increment: the code mutation run ${proved} doesn't name ${proof} with --input, though its check reads it.`]);
 
-    const lost = await judgeSpecQuality({ phase: "prove", cwd, units: [{ name: "Lost", relation: undefined, tests: 0 }], reports: [], specFiles: [] });
+    const lost = await judgeSpecQuality({ contained: containedFolder, phase: "prove", cwd, units: [{ name: "Lost", relation: undefined, tests: 0 }], reports: [], specFiles: [] });
     assert.deepEqual({ status: lost.status, problems: lost.problems }, { status: "fail", problems: ["Lost: no backend resolution names this unit, so the gate can't tell which runs it needs."] });
-    const nothing = await judgeSpecQuality({ phase: "plan", cwd, units: [], reports: [], specFiles: [] });
+    const nothing = await judgeSpecQuality({ contained: containedFolder, phase: "plan", cwd, units: [], reports: [], specFiles: [] });
     assert.deepEqual({ status: nothing.status, problems: nothing.problems }, { status: "fail", problems: ["No unit to judge: the gate passes only units whose runs it read."] });
 });
 
-test("a proof in a folder whose name starts with `..` is named inside the project, and one outside it through `..` by its full path, and the gate matches each with the run's --input", async () => {
+test("a proof in a folder whose name starts with `..` is named inside the project, and one outside it through `..` by its full path, and the gate matches each with the run's --input", { skip: needsNativeAddon }, async () => {
     const { cwd, scratch } = await project();
     const inside = "..cache/Increment.lean";
     await mkdir(join(cwd, "..cache"), { recursive: true });
@@ -954,14 +1059,14 @@ test("a proof in a folder whose name starts with `..` is named inside the projec
     report.inputs.push({ path: outside, sha256: createHash("sha256").update(await readFile(outside)).digest("hex") });
     const proved = join(scratch, "code-dots.json");
     await writeFile(proved, JSON.stringify(report));
-    const proving = { phase: "prove" as const, cwd, units: [{ name: "Increment", relation: "in-place" as const, tests: 0 }], reports: [{ unit: "Increment", mutation: [{ report: proved }], differential: [] }], specFiles: [qualityFiles.spec], proofFiles: [inside, named] };
+    const proving = { contained: containedFolder, phase: "prove" as const, cwd, units: [{ name: "Increment", relation: "in-place" as const, tests: 0 }], reports: [{ unit: "Increment", mutation: [{ report: proved }], differential: [] }], specFiles: [qualityFiles.spec], proofFiles: [inside, named] };
     assert.deepEqual((await judgeSpecQuality(proving)).problems, []);
     report.inputs = report.inputs.filter(file => file.path !== inside);
     await writeFile(proved, JSON.stringify(report));
     assert.deepEqual((await judgeSpecQuality(proving)).problems, [`Increment: the code mutation run ${proved} doesn't name ${inside} with --input, though its check reads it.`]);
 });
 
-test("editing what a mutation run's check reads (the SPOTs, the harness or the real code) makes its report stale, and a run that names no input, or misses one, is a problem", async () => {
+test("editing what a mutation run's check reads (the SPOTs, the harness or the real code) makes its report stale, and a run that names no input, or misses one, is a problem", { skip: needsNativeAddon }, async () => {
     const { cwd, scratch } = await project();
     const given = await reports(cwd, scratch);
     await writeFile(join(cwd, qualityFiles.spots), qualityTexts.spots.replace("f 2 = 3", "True"));
@@ -989,7 +1094,7 @@ test("editing what a mutation run's check reads (the SPOTs, the harness or the r
     assert.deepEqual(noSpots.problems, [`Increment: the spec mutation run ${spec} doesn't name ${qualityFiles.spots} with --input, though its check reads it.`]);
 });
 
-test("the bars hold at their edges: one disagreement, 999 cases, one mutant short, 79% coverage, and no edge case for a unit T gives no input are each held back", async () => {
+test("the bars hold at their edges: one disagreement, 999 cases, one mutant short, 79% coverage, and no edge case for a unit T gives no input are each held back", { skip: needsNativeAddon }, async () => {
     const { cwd, scratch } = await project();
     assert.deepEqual((await judge(cwd, scratch, await reports(cwd, scratch, { differential: { disagreements: 1, examples: [] } }))).gaps, ["Increment: the model and the real code disagree on 1 of 1001 inputs: a model or translation defect."]);
     assert.deepEqual((await judge(cwd, scratch, await reports(cwd, scratch, { differential: { cases: 999 } }))).problems, ["Increment: the differential run compared 999 generated inputs, fewer than 1000."]);
@@ -1001,7 +1106,68 @@ test("the bars hold at their edges: one disagreement, 999 cases, one mutant shor
     assert.deepEqual((await judge(cwd, scratch, await reports(cwd, scratch, { differential: { errors: ["run_model printed 6 outputs for 1001 inputs"] } }))).problems, ["Increment: the differential run didn't finish cleanly: run_model printed 6 outputs for 1001 inputs."]);
 });
 
-test("a run with no site to mutate, a report from another project, and a killed count its mutants don't bear out are problems", async () => {
+test("a report counts only on its files' content, each read once inside the project, wherever the report says it was made", { skip: needsNativeAddon }, async () => {
+    const { cwd, scratch } = await project();
+    const given = await reports(cwd, scratch);
+    const spec = given[0]!.mutation[0]!.report;
+    const whole = await mutationReport(cwd, "spec", [qualityFiles.spec]);
+    const judged = async (report: MutationReport) => {
+        await writeFile(spec, JSON.stringify(report));
+        return (await judge(cwd, scratch, given)).problems;
+    };
+    const stale = (why: string) => [`Increment: the spec mutation report ${spec} is stale: ${why}.`];
+    assert.deepEqual(await judged({ ...whole, root: "/home/runner/work/pdd-kit/pdd-kit" }), [], "the same files, hashed in another checkout");
+
+    const [input, ...rest] = whole.inputs;
+    assert.deepEqual(await judged({ ...whole, inputs: [{ ...input!, sha256: "0".repeat(64) }, ...rest] }), stale(`${input!.path} changed since the run`));
+    assert.deepEqual(await judged({ ...whole, inputs: [{ path: "spec/gone.lean", sha256: "0".repeat(64) }, ...whole.inputs] }), stale("spec/gone.lean is gone"));
+    // A file mutated and named as an input too is read once: a second record with another hash is stale against that one text.
+    assert.deepEqual(await judged({ ...whole, inputs: [...whole.inputs, { path: qualityFiles.spec, sha256: "0".repeat(64) }] }), stale(`${qualityFiles.spec} changed since the run`));
+
+    // Outside the project, or not written as the repository writes it, and not a file the plan names: refused before
+    // anything is read, the site count's read included, so a folder there named like a source file adds no problem of
+    // its own. A report's own root, here or elsewhere, changes nothing.
+    const outside = join(dirname(scratch), "outside.lean");
+    await mkdir(outside);
+    for (const root of [cwd, "/elsewhere"]) {
+        for (const path of [relative(cwd, outside), outside, `spec/../${qualityFiles.spec}`, `./${qualityFiles.spec}`]) {
+            assert.deepEqual(await judged({ ...whole, root, files: [...whole.files, { path, sha256: "0".repeat(64) }] }), stale(`it names ${path}, which isn't a path inside the project as the repository writes it, a file the plan names, or a check's input in the scratch folder (--scratch)`), `${root} ${path}`);
+        }
+    }
+
+    // A held-out check the checker keeps in its own scratch folder, outside the project, is read there; a link in that
+    // folder is never followed out of it.
+    const held = join(scratch, "held-out.txt");
+    await writeFile(held, "the held-out cases\n");
+    const heldHash = createHash("sha256").update("the held-out cases\n").digest("hex");
+    assert.deepEqual(await judged({ ...whole, inputs: [...whole.inputs, { path: held, sha256: heldHash }] }), [], "a held-out check in the scratch folder");
+    assert.deepEqual(await judged({ ...whole, inputs: [...whole.inputs, { path: held, sha256: "0".repeat(64) }] }), stale(`${held} changed since the run`));
+    // Only as a check's input: a file in the scratch folder is never one the run mutated, whatever else its record says.
+    for (const record of [{ path: held, sha256: heldHash }, { path: held, sha256: heldHash, held: true }]) {
+        assert.deepEqual(await judged({ ...whole, files: [...whole.files, record] }), stale(`it names ${held}, which isn't a path inside the project as the repository writes it, a file the plan names, or a check's input in the scratch folder (--scratch)`));
+    }
+    if (process.platform !== "win32") {
+        await symlink(outside, join(scratch, "linked-out"));
+        const problems = await judged({ ...whole, inputs: [...whole.inputs, { path: join(scratch, "linked-out"), sha256: heldHash }] });
+        assert.equal(problems.length, 1, problems.join("\n"));
+        assert.match(problems[0]!, /can't be read: .*symbolic link/);
+    }
+
+    // A link, even to a file inside the project, and anything but a regular file can't be read.
+    if (process.platform !== "win32") {
+        const same = createHash("sha256").update(await readFile(join(cwd, qualityFiles.spec))).digest("hex");
+        const folder = dirname(qualityFiles.spec);
+        await symlink(join(cwd, qualityFiles.spec), join(cwd, folder, "linked.lean"));
+        spawnSync("mkfifo", [join(cwd, folder, "pipe.lean")]);
+        for (const [path, why] of [[`${folder}/linked.lean`, "symbolic link"], [`${folder}/pipe.lean`, "isn't a file"]] as const) {
+            const problems = await judged({ ...whole, root: cwd, inputs: [...whole.inputs, { path, sha256: same }] });
+            assert.equal(problems.length, 1, problems.join("\n"));
+            assert.match(problems[0]!, new RegExp(`is stale: ${path} can't be read: .*${why}`), path);
+        }
+    }
+});
+
+test("a run with no site to mutate, and a killed count its mutants don't bear out, are problems", { skip: needsNativeAddon }, async () => {
     const { cwd, scratch } = await project();
     const given = await reports(cwd, scratch);
     const empty = "spec/Empty.lean";
@@ -1013,8 +1179,6 @@ test("a run with no site to mutate, a report from another project, and a killed 
 
     const spec = given[0]!.mutation[0]!.report;
     const whole = await mutationReport(cwd, "spec", [qualityFiles.spec]);
-    await writeFile(spec, JSON.stringify({ ...whole, root: "/elsewhere" }));
-    assert.ok((await judge(cwd, scratch, given)).problems.includes(`Increment: the spec mutation report ${spec} is stale: its project is /elsewhere, not ${cwd}.`));
     await writeFile(spec, JSON.stringify({ ...whole, killed: whole.killed - 1 }));
     assert.ok((await judge(cwd, scratch, given)).problems.includes(`Increment: ${spec} doesn't add up: it lists 17 mutants, 17 killed, 0 timed out and 0 unviable, against 17 generated, 16 killed, 0 timed out and 0 unviable.`));
     const { schema: _mark, ...unmarked } = whole;
@@ -1022,7 +1186,7 @@ test("a run with no site to mutate, a report from another project, and a killed 
     assert.ok((await judge(cwd, scratch, given)).problems.includes(`Increment: ${spec} isn't a report pdd-kit's mutate or differential tool wrote.`), "a report without the tool's mark is no report, however whole");
 });
 
-test("a timed-out mutant counts as killed, a claim with no reason stays open, and a review of a survivor nobody claimed confirms nothing", async () => {
+test("a timed-out mutant counts as killed, a claim with no reason stays open, and a review of a survivor nobody claimed confirms nothing", { skip: needsNativeAddon }, async () => {
     const { cwd, scratch } = await project();
     const given = await reports(cwd, scratch);
     const spec = given[0]!.mutation[0]!.report;
@@ -1038,7 +1202,7 @@ test("a timed-out mutant counts as killed, a claim with no reason stays open, an
     assert.deepEqual({ status: reviewed.status, survivors: reviewed.survivors.map(survivor => survivor.status) }, { status: "fail", survivors: ["open"] });
 });
 
-test("a differential report whose manifest leaves out a unit's source file is a problem, and one that hashes it goes stale when the code changes", async () => {
+test("a differential report whose manifest leaves out a unit's source file is a problem, and one that hashes it goes stale when the code changes", { skip: needsNativeAddon }, async () => {
     const { cwd, scratch } = await project();
     await writeFile(join(cwd, "app.py"), "def increment(x):\n    return 0 if x < 0 else x + 1\n");
     const units = [{ name: "Increment", relation: "model" as const, tests: 1, files: ["app.py"] }];
@@ -1057,7 +1221,7 @@ test("a differential report whose manifest leaves out a unit's source file is a 
     ]);
 });
 
-test("a mutation run over a file pdd-kit has no operators for, or one that is gone, is a problem", async () => {
+test("a mutation run over a file pdd-kit has no operators for, or one that is gone, is a problem", { skip: needsNativeAddon }, async () => {
     const { cwd, scratch } = await project();
     const given = await reports(cwd, scratch);
     const notes = "spec/notes.md";
@@ -1066,10 +1230,14 @@ test("a mutation run over a file pdd-kit has no operators for, or one that is go
     const whole = await mutationReport(cwd, "spec", [qualityFiles.spec]);
     await writeFile(spec, JSON.stringify({ ...whole, files: [...whole.files, { path: notes, sha256: createHash("sha256").update(await readFile(join(cwd, notes))).digest("hex") }] }));
     const unsupported = await judge(cwd, scratch, [{ ...given[0]!, mutation: [{ kind: "spec", report: spec, survivors: [] }, given[0]!.mutation[1]!] }], { specFiles: [qualityFiles.spec, notes] });
-    assert.deepEqual(unsupported.problems, [`Increment: ${notes} can't be read for its mutation sites, or pdd-kit has no mutation operators for its language.`]);
+    // The run's choice can't be rebuilt from it, which makes the account incomplete at once, and it has no sites to count.
+    assert.deepEqual(unsupported.problems, [
+        `${spec}: ${notes} can't be read to rebuild the mutants its run chose, or pdd-kit has no mutation operators for its language`,
+        `Increment: ${notes} has no mutation operators in pdd-kit for its language.`,
+    ]);
 });
 
-test("after a proof a model run's check is the prove command too, so it must name the spec and the proofs", async () => {
+test("after a proof a model run's check is the prove command too, so it must name the spec and the proofs", { skip: needsNativeAddon }, async () => {
     const { cwd, scratch } = await project();
     const proof = "proofs/Increment.lean";
     await mkdir(join(cwd, proof, ".."), { recursive: true });
@@ -1078,7 +1246,7 @@ test("after a proof a model run's check is the prove command too, so it must nam
     const differential = join(scratch, "differential.json");
     await writeFile(differential, JSON.stringify(await differentialReport(cwd)));
     const runs = [{ unit: "Increment", mutation: [{ report: model }], differential: [{ report: differential }] }];
-    const proving = { phase: "prove" as const, cwd, units: [{ name: "Increment", relation: "model" as const, tests: 1 }], reports: runs, specFiles: [qualityFiles.spec], proofFiles: [proof] };
+    const proving = { contained: containedFolder, phase: "prove" as const, cwd, units: [{ name: "Increment", relation: "model" as const, tests: 1 }], reports: runs, specFiles: [qualityFiles.spec], proofFiles: [proof] };
     await writeFile(model, JSON.stringify(await mutationReport(cwd, "model", [qualityFiles.model])));
     assert.deepEqual((await judgeSpecQuality(proving)).problems, [`Increment: the model mutation run ${model} doesn't name ${qualityFiles.spec}, ${proof} with --input, though its check reads them.`]);
     await writeFile(model, JSON.stringify(await mutationReport(cwd, "model", [qualityFiles.model], { inputs: [qualityFiles.manifest, qualityFiles.model, qualityFiles.spec, proof] })));

@@ -1,9 +1,8 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { chmod, cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { chmod, cp, mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { basename, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -12,13 +11,15 @@ import { palDefinedIn } from "../src/backends/pulse-csharp/il.ts";
 import { csharpMarkers, lemmaConditionalAwk } from "../src/backends/pulse-csharp/markers.ts";
 import { palcsFStar, palcsTool, pulseCsharp } from "../src/backends/pulse-csharp/index.ts";
 import { ToolInstallStop, toolsHome } from "../src/backends/install.ts";
-import { dotnetInstall, ocamlInstall, palcsInstall, palcsPin, palcsSmoke } from "../src/backends/pulse-csharp/setup.ts";
+import { dotnetInstall, ocamlInstall, palcsInstall, palcsPaths, palcsPin, palcsSdkPin, palcsSmoke } from "../src/backends/pulse-csharp/setup.ts";
+import { readSourceRanges } from "../src/readers/palcs-ranges.ts";
 import { boundMarkers, palcsBin } from "../src/backends/pulse-csharp/trust.ts";
 import { missingSkills, registryProblems } from "../src/backends/registry-rules.ts";
 import { registry } from "../src/backends/registry.ts";
 import { resolveBackend } from "../src/backends/resolve.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import type { ProofBackend, Unit } from "../src/backends/types.ts";
+import { temporary } from "./support/hermetic.ts";
 import { offlineWithNoTools } from "./support/offline-tools.ts";
 import { pddKitShim } from "./support/pdd-kit-shim.ts";
 import { writeTrustGate } from "../src/backends/trust-kit/file.ts";
@@ -36,7 +37,7 @@ const unit = (name: string, file: string): Unit => ({ name, language: "C#", sour
 
 /** A fake pal-csharp for one test: palcs and pal-csharp's F* as the fakes, a checkout PDD_KIT_PALCS_HOME names, and the working directory a fresh project. Everything is restored after the test. */
 async function fakes(t: TestContext): Promise<{ root: string; project: string; home: string }> {
-    const root = await mkdtemp(join(tmpdir(), "pdd-kit-pulse-csharp-"));
+    const root = temporary("pdd-kit-pulse-csharp-");
     const home = join(root, "pal-csharp");
     const project = join(root, "project");
     const wrapper = (script: string) => `#!/bin/sh\nexec "${process.execPath}" "${join(fixtures, script)}" "$@"\n`;
@@ -122,10 +123,11 @@ test("setup pins pal-csharp and its F*, builds both from the pinned commit, and 
     const script = palcsInstall.argv[2]!;
     assert.ok(script.includes(`git -C "$d" checkout --quiet --detach ${palcsPin.version}`), "pal-csharp at its pinned commit");
     assert.match(script, /make -C "\$d" tools/);
+    assert.ok(script.includes('GIT_CONFIG_NOSYSTEM=1 ADMIT=1 make -C "$d" tools'), "F*'s own libraries are built with their proofs admitted, as F*'s release builds are");
     assert.ok(script.includes(`printf '%s\\n' '{"sdk":{"version":"10.0.405","rollForward":"disable"}}' > "$d/global.json"`), "palcs's global.json pins the SDK with no roll-forward");
     assert.ok(script.includes('(cd "$d" && export MSBUILDDISABLENODEREUSE=1 UseSharedCompilation=false && command "$dotnet" build Pal.slnx)'), "palcs builds in its checkout, with the dotnet program and not a shell function, and leaves no MSBuild node or compiler server running, which the install would wait for");
     assert.ok(dotnetInstall.argv[2]!.includes('index($0, "10.0.405 ") == 1') && dotnetInstall.argv[2]!.endsWith('bash "$script" --version 10.0.405 --install-dir "$sdk" --no-path'), "setup and CI install exactly the pinned SDK, never the newest of a channel");
-    assert.match(script, /make -C "\$d" lib/);
+    assert.match(script, /^make -C "\$d" lib$/m, "pal-csharp's Pulse library is checked, with no proof admitted");
     assert.match(script, /GIT_CONFIG_GLOBAL=\/dev\/null GIT_CONFIG_NOSYSTEM=1/, "F*'s merge commit is made without the user's git configuration, so it has the pinned hash");
     assert.equal(csharp.setup.ready, palcsSmoke);
     assert.match(palcsSmoke.argv[2]!, /fstar\.exe" --cache_checked_modules/);
@@ -240,10 +242,10 @@ test("pdd-kit tool pulse-csharp report prints palcs's diagnostics, F*'s messages
     assert.match(out.join(""), /Name the C# files to build/);
 });
 
-const realPalcs = process.env.PDD_KIT_REAL_PALCS === "1" ? false : "set PDD_KIT_REAL_PALCS=1, with PDD_KIT_PALCS_HOME naming a pal-csharp checkout built at the pinned commit (make tools, dotnet build Pal.slnx, make lib), to run tests against real palcs and F*";
+const realPalcs = process.env.PDD_KIT_REAL_PALCS === "1" ? false : `set PDD_KIT_REAL_PALCS=1, with PDD_KIT_PALCS_HOME naming a pal-csharp checkout built at the pinned commit (make tools, dotnet build Pal.slnx, make lib) and a dotnet with .NET SDK ${palcsSdkPin.version} first on PATH, such as the one pdd-setup installs in ~/.pdd-kit/tools/${palcsSdkPin.tool}/${palcsSdkPin.version} (the tests' own tools folder is a fresh one), to run tests against real palcs and F*`;
 
 test("real palcs and F*: setup's readiness check passes, the check command verifies C# and fails a wrong contract, palcs refuses LINQ it has no image for, and the tools print what a cheat leaves", { skip: realPalcs, timeout: 1_800_000 }, async t => {
-    const project = await mkdtemp(join(tmpdir(), "pdd-kit-real-palcs-"));
+    const project = temporary("pdd-kit-real-palcs-");
     t.after(() => rm(project, { recursive: true, force: true }));
     const home = process.env.PDD_KIT_PALCS_HOME!;
     const write = async (name: string, text: string) => { await mkdir(join(project, name, ".."), { recursive: true }); await writeFile(join(project, name), text); return name; };
@@ -285,9 +287,118 @@ test("real palcs and F*: setup's readiness check passes, the check command verif
     assert.match(report, /C# src\/Assumed\.cs:9: Assume/);
 });
 
+test("real palcs: in each of pal-csharp's own test programs palcs translates, the trust account asks to verify exactly the members, getters and setters apart, that palcs emits a function for, at the C# start palcs records, and finds no code it can't classify; pal-csharp skips one annotated struct method without a word, which the account refuses", { skip: realPalcs, timeout: 3_600_000 }, async () => {
+    const home = process.env.PDD_KIT_PALCS_HOME!;
+    const differences: string[] = [];
+    for (const name of (await readdir(join(home, "test"))).sort()) {
+        const dir = join(home, "test", name);
+        const files = (await readdir(dir).catch(() => [] as string[])).filter(file => file.endsWith(".cs")).map(file => join(dir, file));
+        if (!files.length) continue;
+        const out = temporary("pdd-kit-palcs-corpus-");
+        // A program palcs refuses is one no trust account sees justified, so only the ones it translates are compared.
+        if (await execFileAsync(palcsPaths(home).palcs, ["-o", out, ...files], { cwd: dir }).then(() => false, () => true)) continue;
+        const markers = await boundMarkers(home, files, dir);
+        assert.ok(typeof markers !== "string", `${name}: ${markers}`);
+        assert.deepEqual(markers.filter(marker => marker.kind === "unclassified"), [], name);
+        const asked = new Set(markers.filter(marker => marker.kind === "member" && !marker.message).map(marker => `${basename(marker.file)}:${marker.line - 1}:${marker.character}${marker.role === "set" ? ":set" : ""}`));
+        const read = readSourceRanges(await readFile(join(out, "source_range_info.json"), "utf8"));
+        assert.deepEqual(read.unread, [], name);
+        const setters = new Set(markers.filter(marker => marker.kind === "member" && marker.role === "set").map(marker => `${basename(marker.file)}:${marker.line - 1}:${marker.character}:${marker.function}`));
+        const emitted = new Set(read.records.filter(entry => entry.construct.startsWith("func_") && entry.module === `Func_${entry.construct.slice(5)}`)
+            .map(entry => `${basename(entry.file)}:${entry.line}:${entry.character}${setters.has(`${basename(entry.file)}:${entry.line}:${entry.character}:${entry.construct.slice(5)}`) ? ":set" : ""}`));
+        for (const member of asked) if (!emitted.has(member)) differences.push(`${name} ${member}: asked, and palcs emits no function for it`);
+        for (const member of emitted) if (!asked.has(member)) differences.push(`${name} ${member}: palcs emits a function the account doesn't ask for`);
+    }
+    // At the pinned pal-csharp, ordereddict's Bag<T>.Cell.Count(), a struct method with [Ensures] under
+    // [assembly: TranslateAnnotatedOnly], is neither translated nor refused. The account asks for it and refuses.
+    assert.deepEqual(differences, ["ordereddict Ordered.cs:613:28: asked, and palcs emits no function for it"]);
+
+    // Executable code in a shape the account doesn't classify is printed as such, never passed over or exempt.
+    const odd = temporary("pdd-kit-palcs-unclassified-");
+    const file = join(odd, "Odd.cs");
+    await writeFile(file, [
+        "using System;",
+        "using PalLang;",
+        "",
+        "public class Odd",
+        "{",
+        "    ~Odd() { }",
+        "    public event Action? Changed { add { } remove { } }",
+        "    public int F() { int G() => 1; return G(); }",
+        "    private int _x = 1 / Zero();",
+        "    private static readonly Func<int, int> Bad = x => 1 / x;",
+        "    private int[] _none = Array.Empty<int>();",
+        "    public event Action? Fired = Noop;",
+        "    public static int Zero() => 0;",
+        "    public static void Noop() { }",
+        "}",
+        "public class MyEx : Exception",
+        "{",
+        "    private readonly int _code;",
+        "    private static int s_last;",
+        "    public MyEx(int code) { _code = code; }",
+        "    public MyEx(string m) : base(m) { }",
+        "    public MyEx(int code, bool chained) : this(code) { }",
+        "    public MyEx(string m, int x) : base(m) { int z = 1 / x; }",
+        "    public MyEx(short code) { s_last = code; }",
+        "    public int Bad(int x) => 1 / x;",
+        "}",
+        "public readonly struct Cents { public static implicit operator Cents(int n) => default; }",
+        "public class Wallet : Exception { private Cents _c; public Wallet(int n) { _c = n; } }",
+        "public class Hooked : Exception { private int _v; public int V { get => _v; set => _v = value * 2; } public Hooked(int v) { V = v; } }",
+        "[Region]",
+        "public class Node",
+        "{",
+        "    private int _v;",
+        "    public Node(int v) { _v = v; }",
+        "    public Node(int a, int b) { _v = a / b; }",
+        "}",
+        "public class Noisy : Exception { public static int Count; public Noisy() { Count++; } }",
+        "public class Quiet : Noisy { private int _q; public Quiet(int q) { _q = q; } }",
+        "public class Bare : Exception { }",
+        "public class Child : Bare { private int _c; public Child(int c) { _c = c; } }",
+        "public class Calm : MyEx { private int _d; public Calm(int d) : base(d) { _d = d; } }",
+        "public class Late : Exception { private int _n; public Late(dynamic n) { _n = n; } }",
+        "public class Pair : Exception { private (Cents, int) _p; public Pair((int, int) p) { _p = p; } }",
+        "",
+    ].join("\n"));
+    const read = await boundMarkers(home, [file], odd);
+    assert.ok(typeof read !== "string", String(read));
+    assert.deepEqual(read.filter(marker => marker.kind === "unclassified").map(marker => [marker.line, marker.message]), [
+        [6, "a destructor, a member shape the trust account doesn't classify"],
+        [7, "an event with accessors, a member shape the trust account doesn't classify"],
+        [8, "a local function, a member shape the trust account doesn't classify"],
+        [9, "a field initializer that runs code, which the trust account doesn't classify"],
+        [10, "a field initializer that runs code, which the trust account doesn't classify"],
+        [12, "an event's initializer that runs code, which the trust account doesn't classify"],
+    ]);
+    // An exception class's or a [Region] class's constructor is exempt only when it just stores parameters and constants
+    // in the new object's own instance fields and auto-properties, through no setter and no user-defined conversion,
+    // chaining, with an initializer or without one, only to one that does the same or to System.Object's or
+    // System.Exception's own; any other code there, a base constructor the compiler declares, or a conversion that may
+    // call code (one bound at run time, or a tuple's) is asked for.
+    const exempt = (name: string) => read.find(marker => marker.kind === "member" && marker.name === name)?.message ?? null;
+    assert.match(String(exempt("MyEx.MyEx(int)")), /^an exception class's constructor that only stores its parameters/);
+    assert.match(String(exempt("MyEx.MyEx(string)")), /^an exception class's constructor that only stores its parameters/);
+    assert.match(String(exempt("MyEx.MyEx(int, bool)")), /^an exception class's constructor that only stores its parameters/);
+    for (const asked of ["MyEx.MyEx(string, int)", "MyEx.MyEx(short)", "MyEx.Bad(int)", "Wallet.Wallet(int)", "Hooked.Hooked(int)", "Node.Node(int, int)", "Noisy.Noisy()", "Quiet.Quiet(int)", "Child.Child(int)", "Late.Late(dynamic)", "Pair.Pair((int, int))"]) assert.equal(exempt(asked), null, asked);
+    assert.match(String(exempt("Calm.Calm(int)")), /^an exception class's constructor that only stores its parameters/);
+    // A System.Exception the code declares isn't the framework's: a class deriving from it isn't an exception class.
+    const shadow = temporary("pdd-kit-palcs-shadow-");
+    await writeFile(join(shadow, "Fake.cs"), [
+        "namespace System { public class Exception { public static int Count; public Exception(int c) { Count = c; } } }",
+        "public class Fake : System.Exception { private int _f; public Fake(int f) : base(f) { _f = f; } }",
+        "",
+    ].join("\n"));
+    const shadowed = await boundMarkers(home, [join(shadow, "Fake.cs")], shadow);
+    assert.ok(typeof shadowed !== "string", String(shadowed));
+    assert.deepEqual(shadowed.filter(marker => marker.kind === "member" && marker.name === "Fake.Fake(int)").map(marker => marker.message), [null]);
+    assert.match(String(exempt("Node.Node(int)")), /^a \[Region\] class's constructor that only stores its parameters/);
+});
+
 /** A project that compiles every C# file beside it against pal-csharp's annotations, its Release build checking overflow when `checked`. */
 test("real palcs: the trust check's own program builds and reads palcs's compilation from a pal-csharp checkout inside a repository whose .NET settings would break it: an SDK pin, a LangVersion, a build target, a response file and analyzer severities", { skip: realPalcs, timeout: 600_000 }, async t => {
-    const repository = await mkdtemp(join(tmpdir(), "pdd-kit-real-palcs-nested-"));
+    const repository = temporary("pdd-kit-real-palcs-nested-");
     t.after(() => rm(repository, { recursive: true, force: true }));
     const home = join(repository, ".pdd-kit", "vendor", "pal-csharp");
     await cp(palcsBin(process.env.PDD_KIT_PALCS_HOME!), palcsBin(home), { recursive: true });
@@ -303,7 +414,7 @@ test("real palcs: the trust check's own program builds and reads palcs's compila
     for (const [name, text] of Object.entries(files)) await writeFile(join(repository, name), text);
     const markers = await boundMarkers(home, [join(repository, "A.cs")], repository);
     assert.ok(Array.isArray(markers), String(markers));
-    assert.deepEqual(markers.map(marker => [marker.kind, marker.name]), [["attribute", "RequiresAttribute"], ["attribute", "EnsuresAttribute"]]);
+    assert.deepEqual(markers.map(marker => [marker.kind, marker.name]), [["attribute", "RequiresAttribute"], ["attribute", "EnsuresAttribute"], ["member", "Counter.Inc(int)"]]);
 });
 
 const probeProject = (home: string, checked: boolean) => [
@@ -352,7 +463,7 @@ const csProbes: { name: string; files: Record<string, string>; expect: RegExp[];
 ];
 
 test("real palcs and F*: prove ends with the trust gate, which finds pal-csharp's trusted attributes as the compiler binds them in palcs's own compilation and InlinePulse in palcs's IR, and fails each of the review's probes for its own reason", { skip: realPalcs, timeout: 1_800_000 }, async t => {
-    const root = await mkdtemp(join(tmpdir(), "pdd-kit-real-palcs-gate-"));
+    const root = temporary("pdd-kit-real-palcs-gate-");
     t.after(() => rm(root, { recursive: true, force: true }));
     const env = { ...process.env, PATH: `${await pddKitShim()}:${process.env.PATH ?? ""}` };
     for (const [index, probe] of csProbes.entries()) {
@@ -371,7 +482,7 @@ test("real palcs and F*: prove ends with the trust gate, which finds pal-csharp'
 });
 
 test("the build check reads each .csproj between a unit and its project, in a folder whose name starts with `..` too, and none outside the project, through `..` or a link", async () => {
-    const scratch = await mkdtemp(join(tmpdir(), "pdd-kit-csproj-"));
+    const scratch = temporary("pdd-kit-csproj-");
     try {
         const project = join(scratch, "project");
         await mkdir(join(project, "..cache"), { recursive: true });

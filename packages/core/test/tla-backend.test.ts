@@ -1,8 +1,8 @@
+import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -13,7 +13,8 @@ import { registry } from "../src/backends/registry.ts";
 import { readTlcConfig, tlcConfig, tlcConfigGaps, tlcConfigGapsAwk, tlcModelProblems, type TlcModel } from "../src/backends/tla/config.ts";
 import { tla, tlaLayout } from "../src/backends/tla/index.ts";
 import { describeTlcOutcome, parseTlcOutput, type TlcOutcome } from "../src/backends/tla/output.ts";
-import { apalacheBinary, apalacheCommand, apalachePin, apalacheTool, javaRelease, tlaJar, tlaToolsPin, tlaToolsTool } from "../src/backends/tla/pins.ts";
+import { apalacheBinary, apalachePin, apalacheTool, javaRelease, tlaJar, tlaToolsPin, tlaToolsTool } from "../src/backends/tla/pins.ts";
+import { invocation, programAt } from "../src/program-launch.ts";
 import { runTlc } from "../src/backends/tla/tlc.ts";
 import { tlaTools } from "../src/backends/tla/tools.ts";
 import type { ProofBackend, Unit } from "../src/backends/types.ts";
@@ -197,7 +198,7 @@ test("a configuration reads as TLC reads it, token by token: comments hide what 
 });
 
 test("the prove command's awk reads every configuration the way readTlcConfig does", { skip: process.platform === "win32" ? "the prove command is a POSIX shell script" : false }, async t => {
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-tla-awk-"));
+    const dir = temporary("pdd-kit-tla-awk-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     for (const [name, text] of configReadings) {
         const file = join(dir, "config.cfg");
@@ -241,7 +242,7 @@ test("the jar and Apalache are pinned to released versions with their SHA-256, a
 
 /** An online session with a fresh tools folder, both restored after the test. */
 async function online(t: TestContext): Promise<string> {
-    const tools = await mkdtemp(join(tmpdir(), "pdd-kit-tla-install-"));
+    const tools = temporary("pdd-kit-tla-install-");
     const saved = { PDD_KIT_TOOLS_HOME: process.env.PDD_KIT_TOOLS_HOME, ATOMIC_OFFLINE: process.env.ATOMIC_OFFLINE };
     process.env.PDD_KIT_TOOLS_HOME = tools;
     delete process.env.ATOMIC_OFFLINE;
@@ -280,7 +281,7 @@ const counter = "---- MODULE Counter ----\nEXTENDS Naturals, TLC\nCONSTANT Max\n
 test("real TLC: a tiny spec passes, a violated invariant gives its trace, and a simulation or a depth bound is unchecked", { timeout: 900_000 }, async t => {
     const tools = await realTlaTools(t);
     if (tools === undefined) return;
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-tlc-"));
+    const dir = temporary("pdd-kit-tlc-");
     t.after(() => rm(dir, { recursive: true, force: true }));
     await writeFile(join(dir, "Counter.tla"), counter);
     const configs = {
@@ -308,7 +309,7 @@ test("real TLC: a tiny spec passes, a violated invariant gives its trace, and a 
 test("real TLC: the prove command fails on a run that stopped with states left on its queue, which check and TLC's exit code both pass", { timeout: 900_000 }, async t => {
     const tools = await realTlaTools(t);
     if (tools === undefined) return;
-    const project = await mkdtemp(join(tmpdir(), "pdd-kit-tla-project-"));
+    const project = temporary("pdd-kit-tla-project-");
     t.after(() => rm(project, { recursive: true, force: true }));
     const folder = join(project, "models", "tla", "CredentialHandshake");
     await mkdir(folder, { recursive: true });
@@ -340,7 +341,7 @@ const prove = (project: string, tools: string, name: string) => {
 test("real TLC: the prove command reads the configuration as TLC does, so a commented-out invariant or a CHECK_DEADLOCK FALSE over two lines still checks nothing, and a symmetry it names passes", { timeout: 900_000 }, async t => {
     const tools = await realTlaTools(t);
     if (tools === undefined) return;
-    const project = await mkdtemp(join(tmpdir(), "pdd-kit-tla-project-"));
+    const project = temporary("pdd-kit-tla-project-");
     t.after(() => rm(project, { recursive: true, force: true }));
     const empty = join(project, "verified", "tla", "TokenRing");
     const named = join(project, "verified", "tla", "TokenSymmetry");
@@ -369,7 +370,7 @@ test("real TLC: the prove command reads the configuration as TLC does, so a comm
 test("real TLC: the tlc tool reads liveness under symmetry and a check of nothing from the configuration and TLC's options, not from TLC's warnings", { timeout: 900_000 }, async t => {
     const tools = await realTlaTools(t);
     if (tools === undefined) return;
-    const dir = await mkdtemp(join(tmpdir(), "pdd-kit-tlc-"));
+    const dir = temporary("pdd-kit-tlc-");
     const saved = process.env.PDD_KIT_TOOLS_HOME;
     process.env.PDD_KIT_TOOLS_HOME = tools;
     t.after(async () => {
@@ -396,17 +397,11 @@ test("real TLC: the tlc tool reads liveness under symmetry and a check of nothin
     assert.match(await tlc("named.cfg"), /^PASS: TLC explored all \d+ distinct reachable states/, "SYMMETRY naming an operator of the module is a configuration TLC runs");
 });
 
-test("on Windows the pinned Apalache is the release's apalache-mc.bat, run through cmd.exe with a command line it reads as given, each word quoted, so spaces and cmd's operators stay in their word", () => {
+test("on Windows the pinned Apalache is the release's apalache-mc.bat, which starts through cmd.exe, and a word cmd could read as more than one is refused before it runs", () => {
   assert.equal(apalacheBinary("/tools/apalache/0.63.0", "linux"), join("/tools/apalache/0.63.0", "apalache-0.63.0", "bin", "apalache-mc"));
-  assert.match(apalacheBinary("C:/tools/apalache/0.63.0", "win32"), /apalache-0\.63\.0[\\/]bin[\\/]apalache-mc\.bat$/);
-  assert.deepEqual(apalacheCommand("/a/apalache-mc", ["check", "Spec.tla"], "linux"), { argv: ["/a/apalache-mc", "check", "Spec.tla"], verbatim: false });
-  assert.deepEqual(apalacheCommand("C:\\Users\\Ada Lovelace\\apalache-mc.bat", ["check", "--inv=Safe", "C:\\my specs\\A&B.tla"], "win32", { ComSpec: "C:\\Windows\\system32\\cmd.exe" }), {
-    argv: ["C:\\Windows\\system32\\cmd.exe", "/d", "/s", "/c", '""C:\\Users\\Ada Lovelace\\apalache-mc.bat" "check" "--inv=Safe" "C:\\my specs\\A&B.tla""'],
-    verbatim: true,
-  });
-  assert.equal(apalacheCommand("x.bat", [], "win32", {}).argv[0], "C:\\Windows\\System32\\cmd.exe", "without ComSpec, Windows' own cmd.exe by its path, never a cmd.exe the folder holds");
-  assert.equal(apalacheCommand("x.bat", [], "win32", { SystemRoot: "D:\\Win" }).argv[0], "D:\\Win\\System32\\cmd.exe");
-  for (const word of ['say "hi"', "%PATH%.tla", "a\r\nb", "--out-dir=C:\\tmp\\"]) {
-    assert.throws(() => apalacheCommand("x.bat", [word], "win32", {}), /it has a quote, a %, a line break or a trailing backslash in it/, JSON.stringify(word));
-  }
+  const bat = apalacheBinary("C:/tools/apalache/0.63.0", "win32");
+  assert.match(bat, /apalache-0\.63\.0[\\/]bin[\\/]apalache-mc\.bat$/);
+  const started = invocation(programAt("C:\\tools\\apalache\\apalache-mc.bat", "win32"), ["check", "--inv=Safe", "C:\\my specs\\Spec.tla"], { ComSpec: "C:\\Windows\\system32\\cmd.exe" }, "win32");
+  assert.deepEqual([started.file, started.args.slice(0, 4), started.verbatim], ["C:\\Windows\\system32\\cmd.exe", ["/d", "/v:off", "/s", "/c"], true]);
+  assert.throws(() => invocation(programAt("C:\\tools\\apalache\\apalache-mc.bat", "win32"), ["check", "C:\\my specs\\A&B.tla"], {}, "win32"), /could read "C:\\\\my specs\\\\A&B.tla" as more than one word/);
 });

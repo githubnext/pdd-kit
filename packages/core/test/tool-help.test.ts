@@ -1,9 +1,9 @@
+import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -12,7 +12,6 @@ import { registry } from "../src/backends/registry.ts";
 import { usage } from "../src/cli.ts";
 import { describeTlcOutcome } from "../src/backends/tla/output.ts";
 import { runTool, toolUsage } from "../src/backends/tool-cli.ts";
-import { readOptions } from "../src/backends/tool-help.ts";
 import { differentialReport, mutationReport, qualityFiles, writeQualityFiles } from "./support/spec-quality.ts";
 
 const signal = () => new AbortController().signal;
@@ -188,7 +187,7 @@ test("CLI boundary: --help takes precedence over flag values and unknown flags o
 });
 
 test("spec-quality --help example shapes actually PASS for both in-place and model relations", async t => {
-  const dir = await mkdtemp(join(tmpdir(), "pdd-kit-tool-help-gate-"));
+  const dir = temporary("pdd-kit-tool-help-gate-");
   t.after(() => rm(dir, { recursive: true, force: true }));
   await writeQualityFiles(dir);
 
@@ -299,12 +298,6 @@ test("every backend tool's --help lists exit codes 0, 1 and 2, each once with wh
       assert.equal(new Set(terms).size, terms.length, `${backend.id} ${name}: each code once`);
     }
   }
-});
-
-test("a tool that forwards the options it doesn't list keeps them, in place and as written, and still reads its own", () => {
-  const help = { summary: "s", usage: "u", details: [], options: [{ term: "--config <file>", description: "d" }], exitCodes: [], example: "e", expectedOutput: "o" };
-  assert.deepEqual(readOptions("x", ["--workers", "4", "--config=a.cfg", "-deadlock", "spec.tla"], help, true), { args: ["--workers", "4", "--config", "a.cfg", "-deadlock", "spec.tla"] });
-  assert.deepEqual(readOptions("x", ["--workers", "4"], help), { problem: "x has no option --workers. Its options are --config <file>. Run x --help for what each does." });
 });
 
 test("a help text that points to a page names it as pdd-kit's, since the reader's own project has no such file, and the page is in the core package, which installs it", async () => {

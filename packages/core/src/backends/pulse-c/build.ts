@@ -8,15 +8,15 @@
  * modules, the nm reader and program-launch.ts (whose own import is path-program.ts), since the committed trust gate
  * carries it.
  */
-import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-import { childEnv, launchFile, notOnPath } from "../../program-launch.ts";
+import { commandProgram, notOnPath, spawnProgram } from "../../program-launch.ts";
 import { coffSymbols, machOSymbols, objectFormat, posixSymbols, probePrefix, type ObjectSymbol } from "../../readers/nm.ts";
+import { palLlvmLinks, palLlvmMajor } from "./llvm.ts";
 
 /** The file PAL's command line is kept in, beside the modules PAL wrote: one argument a line, PAL's own path first, then every argument before `--outdir`. */
 export const palArgvFile = "pal.argv";
@@ -26,10 +26,9 @@ export type Ran = { code: number | null; stdout: string; stderr: string };
 /** Runs `argv` in `cwd` with `env`, giving back its exit code and output. */
 export function runCommand(argv: readonly string[], cwd: string, env: NodeJS.ProcessEnv = process.env): Promise<Ran> {
   return new Promise(done => {
-    const childEnvironment = childEnv(env);
-    const file = launchFile(argv[0]!, childEnvironment);
+    const file = commandProgram(argv[0]!, cwd, env);
     if (file === undefined) return done({ code: null, stdout: "", stderr: notOnPath(argv[0]!) });
-    const child = spawn(file, argv.slice(1), { cwd, env: childEnvironment, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawnProgram(file, argv.slice(1), { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
     child.stdout.on("data", chunk => stdout.push(chunk));
@@ -65,10 +64,10 @@ export function readPalCommand(text: string, cwd: string): PalCommand | string {
   return { pal: absolute, home: dirname(dirname(dirname(absolute))), options, includes };
 }
 
-/** The clang PAL was built with: the link PAL's build makes beside it, else `clang-20`. */
+/** The clang PAL was built with: the link PAL's build makes beside it, else `clang-23`. */
 function palClang(command: PalCommand): string {
-  const linked = join(dirname(dirname(command.pal)), "llvm-20-bin", "clang");
-  return existsSync(linked) ? linked : "clang-20";
+  const linked = join(dirname(dirname(command.pal)), palLlvmLinks, "clang");
+  return existsSync(linked) ? linked : `clang-${palLlvmMajor}`;
 }
 
 /** Splits a compile command the way a POSIX shell splits words, quotes and backslashes read. */

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { link, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
 
 import { mutantJobs, specQualityTools } from "../src/backends/spec-quality-tools.ts";
@@ -52,7 +52,7 @@ async function run(root: string, scratch: string, name: string, extra: readonly 
 /** Runs `pdd-kit tool verus spec-quality` after the proof on inc.js: its exit code and what it printed. */
 async function gate(root: string, report: string) {
     let printed = "";
-    const code = await runTool("verus", "spec-quality", ["--phase", "prove", "--unit", "Increment", "--spec", "inc.js", "--report", report, "--root", root], { out: text => { printed += text; }, err: text => { printed += text; } }, signal);
+    const code = await runTool("verus", "spec-quality", ["--phase", "prove", "--unit", "Increment", "--spec", "inc.js", "--report", report, "--scratch", dirname(report), "--root", root], { out: text => { printed += text; }, err: text => { printed += text; } }, signal);
     return { code, printed };
 }
 
@@ -425,6 +425,16 @@ const alive = (pid: number) => {
     }
 };
 
+/** Kills process `pid` if it still runs. One that ends between that look and the kill (ESRCH) is stopped already. */
+const stopIfRunning = (pid: number) => {
+    if (!alive(pid)) return;
+    try {
+        process.kill(pid, "SIGKILL");
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+    }
+};
+
 test("killed outright mid-mutant, mutate leaves the project byte-identical, its symbolic and hard links too", posix, async () => {
     const { root, scratch } = await project(strongCheck);
     await slowCheck(root, scratch);
@@ -437,7 +447,7 @@ test("killed outright mid-mutant, mutate leaves the project byte-identical, its 
     const { child, exited, started } = await mutateProcess(root, scratch, "2", 2);
     child.kill("SIGKILL");
     await exited;
-    for (const pid of started) if (isSafeProcessGroupId(pid) && alive(pid)) process.kill(pid, "SIGKILL");
+    for (const pid of started) stopIfRunning(pid);
     assert.deepEqual({ ...await contents(root), [outside]: await readFile(outside, "utf8") }, before);
 });
 
@@ -449,7 +459,7 @@ test("stopped by SIGTERM, mutate stops every check it started and exits as the s
     assert.equal(await exited, 143);
     await new Promise(done => setTimeout(done, 200));
     const left = started.filter(alive);
-    for (const pid of left) if (isSafeProcessGroupId(pid)) process.kill(pid, "SIGKILL");
+    for (const pid of left) stopIfRunning(pid);
     assert.deepEqual(left, [], "no check outlives mutate");
     assert.equal(await readFile(join(root, "inc.js"), "utf8"), increment);
 });

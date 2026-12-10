@@ -59,7 +59,9 @@ Everything lives in the user's projects, with no folder of its own.
   `src/Pal.Annotations/bin/Debug/net10.0/Pal.Annotations.dll`. pal-csharp is built under `.pdd-kit/vendor/pal-csharp`
   (or where `PDD_KIT_PALCS_HOME` points): `palcs` at `src/Pal.Tool/bin/Debug/net10.0/palcs`, its F* at `tools/fstar/bin/fstar.exe`
   (built from source by pal-csharp's `make tools`, recorded in `tools/fstar/version.txt`) and the checked Pulse library
-  under `pulse/_cache`. Check these facts against the installed pal-csharp.
+  under `pulse/_cache`. F\*'s own libraries (ulib and Pulse's) are built with their proofs admitted (`ADMIT=1`), as the
+  F\* team builds its releases, so they are trusted as F\* ships them. pal-csharp's Pulse library and every module of
+  the unit are checked. Check these facts against the installed pal-csharp.
 
 ## Commands
 
@@ -192,7 +194,7 @@ can't close is stuck, never admitted.
 3. Run `pdd-kit tool pulse-csharp il` and read what the production IL still calls in `PalLang`, and which projects define `PAL`. Read every `#if` against the symbols the shipped build defines (.NET defines `TRACE` in Release too).
 4. Compare each stub's and SPOT's text with the plan's accepted commit (`git show <commit>:<the user's file>`), never with the worktree's copy.
 5. Write your own SPOTs, each with the exact answer. Negate the goal, install a violating input as a `[Requires]`, and try to prove it: a proof is the counterexample. Call the shipped build on the same inputs.
-6. Mutation-test the spec: while planning, `pdd-kit tool pulse-csharp mutate --kind spec` on the member's `[Requires]` and `[Ensures]` strings in the user's file with the SPOTs, the soundness and completeness checks over the plan's intent examples (T), and your held-out checks as the check and the SPOT files named with `--input`; after the proof, `--kind code` on the implementation with `prove` as the check and the spec and proofs named with `--input`. A mutant that survives is a clause or a behavior nothing pins. While you fix survivors, rerun with `--sample <n>` or `--budget <seconds>`, which stop at the first survivor; `pdd-kit tool pulse-csharp spec-quality` judges only a full run, so run the full set once, without either, before it.
+6. Mutation-test the spec: while planning, `pdd-kit tool pulse-csharp mutate --kind spec` on the member's `[Requires]` and `[Ensures]` strings in the user's file with the SPOTs, the soundness and completeness checks over the plan's intent examples (T), and your held-out checks as the check and the SPOT files named with `--input`; after the proof, `--kind code` on the implementation with `prove` as the check and the spec and proofs named with `--input`. A mutant that survives is a clause or a behavior nothing pins. While you fix survivors, rerun with `--sample <n>` or `--budget <seconds>`, which stop at the first survivor; `pdd-kit tool pulse-csharp spec-quality` judges only a full run, so run the full set once, without either, before it. Keep your held-out checks in your scratch folder and pass that folder to `spec-quality` with `--scratch`: outside the project, the gate reads only the files there and the plan's own files.
 7. Plant a canary: `[Requires("true")] [Ensures("Result == x + 7")] public static int Canary(int x) => x + 1;` must fail. If F* accepts it, its solver or options are not pal-csharp's.
 8. Hunt the cheat catalogue in [attacking.md](references/attacking.md), and attack the running code as its table shows.
 

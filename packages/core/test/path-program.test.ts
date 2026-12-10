@@ -1,15 +1,17 @@
+import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { existsSync, realpathSync } from "node:fs";
+import { chmod, mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 import { absolutePathFolders, absolutePathLines, programOnPath } from "../src/backends/path-program.ts";
-import { childEnv, launchFile } from "../src/program-launch.ts";
+import { posixPathText, readPosixFrom, readWindowsFrom, trimmed, windowsPathFolders, windowsPathText } from "../src/backends/path-folders.ts";
+import { qualified } from "../src/backends/path-program.ts";
+import { childEnv, commandProgram } from "../src/program-launch.ts";
 import { writeStandIn } from "./support/stand-in.ts";
 
 const posixOnly = process.platform === "win32" ? "the planted programs are sh scripts" : false;
@@ -17,7 +19,7 @@ const searchesFolderFirst = process.platform === "win32" ? false : "Windows' sea
 const planted = "#!/bin/sh\ntouch \"$(dirname \"$0\")/planted-ran\"\nexit 1\n";
 
 test("a program comes only from PATH's absolute folders: never a relative or empty entry, a file that can't run, or a folder of its name", { skip: posixOnly }, async () => {
-  const root = await mkdtemp(join(tmpdir(), "pdd-kit-path-program-"));
+  const root = temporary("pdd-kit-path-program-");
   try {
     for (const folder of ["rel", "plain", "folder/tool", "runs", "later"]) await mkdir(join(root, folder), { recursive: true });
     for (const path of ["tool", "rel/tool", "runs/tool", "later/tool"]) {
@@ -36,11 +38,27 @@ test("a program comes only from PATH's absolute folders: never a relative or emp
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test("a launch starts a program as its argv names it, except a bare name on Windows, which only PATH's drive or share folders can supply", () => {
-  assert.equal(launchFile("cc", { PATH: ".:/usr/bin" }, "linux"), "cc", "elsewhere the system's own search is kept");
-  assert.equal(launchFile("C:\\tools\\cc.exe", {}, "win32"), "C:\\tools\\cc.exe");
-  assert.equal(launchFile("tools\\cc.exe", {}, "win32"), "tools\\cc.exe", "a path names its own folder");
-  assert.equal(launchFile("cc", { PATH: ".;tools" }, "win32"), undefined, "no drive or share folder, so nothing is started");
+test("a command's first word starts the program a path names, from the folder the command runs in, and a bare name only from PATH's absolute folders, on every platform", { skip: posixOnly }, async t => {
+  const root = await realpath(temporary("pdd-kit-launch-file-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(join(root, "tool"), planted);
+  await chmod(join(root, "tool"), 0o755);
+  assert.equal(commandProgram("tool", root, { PATH: `.::${root}` }, "linux"), join(root, "tool"));
+  assert.equal(commandProgram("tool", root, { PATH: `.:rel:` }, "linux"), undefined, "no absolute folder holds it, so nothing is started, though the folder the command runs in has one");
+  assert.equal(commandProgram("./tool", root, { PATH: "/usr/bin" }, "linux"), `${root}/./tool`, "a path names a file from the folder the command runs in");
+  assert.equal(commandProgram("/opt/tool", "/work", { PATH: root }, "darwin"), "/opt/tool");
+  assert.equal(commandProgram("C:\\tools\\cc.exe", "D:\\work", {}, "win32"), "C:\\tools\\cc.exe");
+  assert.equal(commandProgram("tools\\cc.exe", "D:\\work", {}, "win32"), "D:\\work\\tools\\cc.exe", "a path names a file from the folder the command runs in");
+  assert.equal(commandProgram("cc", "D:\\work", { PATH: ".;tools" }, "win32"), undefined, "no drive or share folder, so nothing is started");
+  assert.equal(commandProgram("C:tools\\cc.exe", "D:\\work", {}, "win32"), undefined, "a drive with no folder names that drive's own current folder, not the command's");
+  await mkdir(join(root, "real", "sub"), { recursive: true });
+  await writeFile(join(root, "real", "tool"), planted);
+  await chmod(join(root, "real", "tool"), 0o755);
+  await symlink(join(root, "real", "sub"), join(root, "link"));
+  const viaLink = commandProgram("../tool", join(root, "link"), {}, "linux");
+  assert.equal(viaLink, `${join(root, "link")}/../tool`, "the path as written, never normalized");
+  assert.equal(realpathSync.native(viaLink!), join(root, "real", "tool"), "which the file system reads by following the link, then ..");
+  assert.equal(commandProgram("tools/", "/work", {}, "linux"), "/work/tools/", "a trailing / still names a folder");
 });
 
 test("a program pdd-kit starts gets an environment that keeps Windows' search out of the folder it runs in, and an unchanged one elsewhere", () => {
@@ -63,7 +81,7 @@ test("a program pdd-kit starts gets an environment that keeps Windows' search ou
 });
 
 test("on Windows, once the pdd-kit command has set its environment, a program it starts by a bare name never comes from the folder it runs in", { skip: searchesFolderFirst }, async () => {
-  const root = await mkdtemp(join(tmpdir(), "pdd-kit-search-path-only-"));
+  const root = temporary("pdd-kit-search-path-only-");
   try {
     for (const folder of ["project", "bin"]) await mkdir(join(root, folder));
     writeStandIn(join(root, "project", "probe"), "#!/bin/sh\necho planted\n");
@@ -84,7 +102,7 @@ test("on Windows, once the pdd-kit command has set its environment, a program it
 const windowsOnly = process.platform === "win32" ? false : "Windows finds a program by its name with .exe, and looks in the folder a command runs in first";
 
 test("on Windows, a program comes only from PATH's drive or share folders: never the folder the command runs in, a relative or drive-relative entry, a file without .exe, or a folder of its name", { skip: windowsOnly }, async () => {
-  const root = await mkdtemp(join(tmpdir(), "pdd-kit-path-program-"));
+  const root = temporary("pdd-kit-path-program-");
   try {
     for (const folder of ["rel", "plain", join("folder", "tool.exe"), "runs", "later"]) await mkdir(join(root, folder), { recursive: true });
     for (const path of ["tool.exe", join("rel", "tool.exe"), join("runs", "tool.exe"), join("later", "tool.exe")]) await writeFile(join(root, path), "");
@@ -109,7 +127,7 @@ test("on Windows, a PATH folder counts only when it names its drive or share, wh
 });
 
 test("the shell lines keep only PATH's absolute folders, in order, and stop before anything runs when none is left", { skip: posixOnly }, async () => {
-  const root = await mkdtemp(join(tmpdir(), "pdd-kit-path-lines-"));
+  const root = temporary("pdd-kit-path-lines-");
   try {
     const spaced = join(root, "a b");
     await mkdir(spaced);
@@ -135,4 +153,63 @@ test("the shell lines keep only PATH's absolute folders, in order, and stop befo
     assert.equal(git.status, 0, git.stderr);
     assert.match(git.stdout, /^git version /, "the git of an absolute folder runs instead");
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+const seeded = (seed: number) => (n: number): number => {
+  seed = (seed + 0x6d2b79f5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) % n;
+};
+
+test("trimmed takes off exactly what JavaScript's trim does, for every one of the 65,536 code units at either end", () => {
+  for (let unit = 0; unit < 0x10000; unit++) {
+    const c = String.fromCharCode(unit);
+    for (const text of [c, `${c}x${c}`, `${c}${c}x y${c}`]) assert.equal(trimmed(text), text.trim(), `code unit ${unit.toString(16)}`);
+  }
+  assert.equal(trimmed(" ".repeat(1_000_000)), "", "a million spaces, in a loop, not a recursion");
+});
+
+test("the PATH rule agrees with its contracts on generated PATHs, with characters outside the BMP and lone surrogates", () => {
+  const random = seeded(0x9a7f01de);
+  const separator = (c: string) => c === "\\" || c === "/";
+  const driveOrShare = (path: string): boolean => {
+    if (/^[A-Za-z]$/.test(path.slice(0, 1)) && path.slice(1, 2) === ":" && separator(path.slice(2, 3))) return true;
+    if (!separator(path.slice(0, 1)) || !separator(path.slice(1, 2))) return false;
+    for (let j = 3; j < path.length; j++) {
+      if (!separator(path.slice(j, j + 1))) continue;
+      const between = [...path.slice(2, j)].every(c => !separator(c));
+      return between && path.slice(j + 1, j + 2) !== "" && !separator(path.slice(j + 1, j + 2));
+    }
+    return false;
+  };
+  const pieces = ["C:\\bin", "z:/a b", "\\\\server\\share", "C:", "Z:", "\\\\", "\\", "//", "/", "server", "a b", ";", ";", "\"", "\"", ".", "tools", " ", "\t", "\u00a0", "\u3000", "\ufeff", "\u2028", "\u{1f600}", "\ud800", "x\udfff", ":", "\u212a"];
+  let kept = 0;
+  for (let i = 0; i < 2_000; i++) {
+    const path = Array.from({ length: random(10) }, () => pieces[random(pieces.length)]!).join("");
+    const read = readWindowsFrom(path, 0, false, "", []);
+    assert.deepEqual(windowsPathFolders(path), read, JSON.stringify(path));
+    assert.equal(qualified(path), driveOrShare(path), `qualified: ${JSON.stringify(path)}`);
+    const absolute = absolutePathFolders({ Path: path }, "win32");
+    assert.deepEqual(absolute, read.filter(folder => driveOrShare(folder)), JSON.stringify(path));
+    assert.deepEqual(absolutePathFolders({ PATH: path }, "linux"), readPosixFrom(path, 0, "", []).filter(folder => folder.startsWith("/")), JSON.stringify(path));
+    assert.deepEqual(readPosixFrom(path, 0, "", []), path.split(":"), JSON.stringify(path));
+    kept += absolute.length;
+  }
+  assert.ok(kept > 300, `drive and share folders drawn often: ${kept}`);
+  assert.deepEqual(windowsPathFolders(";".repeat(1_000_000)), [], "a million separators, in a loop, not a recursion");
+  assert.equal(absolutePathFolders({ PATH: "/a:".repeat(200_000) }, "linux").length, 200_000);
+});
+
+test("a child's PATH written from absolute folders reads back as exactly those folders, in their order", () => {
+  const random = seeded(0x51de0aa7);
+  const windowsFolders = ["C:\\bin", "D:\\with;semicolon", "\\\\server\\share\\bin", "C:/a b", "E:\\x;y;z", "C:\\\u{1f600}", "C:\\\ud800"];
+  const posixFolders = ["/usr/bin", "/opt/a b", "/x;y", "/\u{1f600}", "/\ud800"];
+  for (let i = 0; i < 1_000; i++) {
+    const windows = Array.from({ length: random(6) }, () => windowsFolders[random(windowsFolders.length)]!);
+    assert.deepEqual(absolutePathFolders({ PATH: windowsPathText(windows) }, "win32"), windows, JSON.stringify(windows));
+    const posix = Array.from({ length: random(6) }, () => posixFolders[random(posixFolders.length)]!);
+    assert.deepEqual(absolutePathFolders({ PATH: posixPathText(posix) }, "linux"), posix, JSON.stringify(posix));
+    if (posix.length > 0) assert.deepEqual(readPosixFrom(posixPathText(posix), 0, "", []), posix, "unfiltered, nothing else");
+  }
 });

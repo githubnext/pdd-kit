@@ -6,7 +6,7 @@ import { runProcess, shellQuote, tail } from "../../workflows/lib/processes.ts";
 import { describeFStarOutput, fstarEnvironmentNotes, pulseLibraries, scanFStarSource } from "../fstar-kit/index.ts";
 import { UsageError, type ToolHelp } from "../tool-help.ts";
 import type { BackendGate, BackendTool } from "../types.ts";
-import { justifiedLine } from "../trust-kit/ledger.ts";
+import { justifiedLine } from "../../trust/ledger.ts";
 import { trustGateTool, trustTool } from "../trust-kit/tools.ts";
 import { dotnetSdk } from "./dotnet.ts";
 import { ilCallees, palDefinedIn } from "./il.ts";
@@ -114,7 +114,7 @@ const trustHelp: ToolHelp = {
   summary: "Runs the pulse-csharp trust gate over palcs outputs, F* messages, and Release MSBuild.",
   usage: "pdd-kit tool pulse-csharp trust --out <dir> --palcs <dir> [options] <file.cs>…",
   details: [
-    "Checks that palcs reported no errors, [Admit] (PALCS0900), or Pal.Assume (PALCS0902), F* verified every module without unauthorized escapes, every trusted attribute and Pal.InlinePulse carries `// TRUSTED: <why>` (with no stray TRUSTED comments), and every non-ghost member matches the project's Release build while ghost members are erased. Prints `trust account: justified` only when every check passes.",
+    "Checks that palcs reported no errors, [Admit] (PALCS0900), or Pal.Assume (PALCS0902), F* verified every module without unauthorized escapes, every trusted attribute and Pal.InlinePulse carries `// TRUSTED: <why>` (with no stray TRUSTED comments), and every non-ghost member matches the project's Release build while ghost members are erased. Each member pal-csharp must verify (a method, constructor, operator, property or indexer with a body, or a lambda palcs lifts) needs a function in a module F* verified with no error or escape, at the C# start palcs records for it; a member pal-csharp's rules exempt is printed as EXEMPT. Prints `trust account: justified` only when every check passes.",
   ],
   arguments: [
     { term: "<file.cs>…", description: "One or more verified C# source files to audit." },

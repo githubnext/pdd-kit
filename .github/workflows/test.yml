@@ -7,8 +7,7 @@ on:
   merge_group:
   push:
     branches: [main]
-  # A pull request runs the suite on Linux and macOS; every night, and when run by hand, it runs on Windows too, which a
-  # pull request doesn't until the suite passes there.
+  # Every night, and when run by hand, the suite runs on every file.
   schedule:
     - cron: "17 3 * * *"
   workflow_dispatch:
@@ -23,6 +22,11 @@ permissions:
   contents: read
   # gh checks the build provenance of the release archives the installers download.
   attestations: read
+
+env:
+  # The Windows tests of the installers, pdd-kit setup and the plugins' start scripts: the install job's six Windows
+  # runners share them by test, so the test job's Windows runners leave them out.
+  WINDOWS_INSTALL_TESTS: &windows-tests tests/install-windows.test.ts packages/setup/test/setup-windows.test.ts tests/plugins.test.ts
 
 jobs:
   # The test files this run tests, and the runners that share them. A pull request tests the files that import a file
@@ -132,10 +136,12 @@ jobs:
           scripts=(scripts/*.sh)
           if [ ${#scripts[@]} -gt 0 ]; then shellcheck "${scripts[@]}"; fi
 
-      # This runner's part of the test files the plan chose, by position in the list.
+      # This runner's part of the test files the plan chose, by position in the list. On Windows, the install job runs
+      # the Windows installer tests, so they're left out here.
       - name: Test
         env:
           TESTS: ${{ needs.plan.outputs.tests }}
+          TESTED_ELSEWHERE: ${{ runner.os == 'Windows' && env.WINDOWS_INSTALL_TESTS || '' }}
         run: node .github/scripts/test-shard.ts --by-file ${{ matrix.shard }}/${{ matrix.shards }}
 
       # The proof jobs below run this repository's own copy of the trust gate in .github/pdd-kit, which must be the one
@@ -155,8 +161,8 @@ jobs:
         run: node --test --test-force-exit tests/release-install.test.ts
 
 
-  # The suite with the newest Node and on macOS, and on Windows every night and when run by hand, which a pull request
-  # doesn't until the suite passes there. Each runs the test job's steps.
+  # The suite with the newest Node, on macOS and on Windows. Each runs the test job's steps. None of them is a required
+  # check yet.
   test-more:
     name: test (${{ matrix.os }}${{ matrix.node != '24' && ', newest Node' || '' }}, ${{ matrix.shard }}/${{ matrix.shards }})
     needs: plan
@@ -257,7 +263,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-latest, part: 1/6, tests: &windows-tests tests/install-windows.test.ts packages/setup/test/setup-windows.test.ts tests/plugins.test.ts }
+          - { os: windows-latest, part: 1/6, tests: *windows-tests }
           - { os: windows-latest, part: 2/6, tests: *windows-tests }
           - { os: windows-latest, part: 3/6, tests: *windows-tests }
           - { os: windows-latest, part: 4/6, tests: *windows-tests }
@@ -494,9 +500,11 @@ jobs:
       run:
         shell: bash
     steps:
+      # Two commits deep, so a pull request's unit-shards step can read what it changed from its base.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
 
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -518,9 +526,25 @@ jobs:
             if (order < 0) { console.error(`Node.js ${process.versions.node} is below engines.node ${floor}`); process.exit(1); }
             console.log(`Node.js ${process.versions.node} meets engines.node ${floor}`);'
 
-      - name: 'Install the pinned lemmascript npm package'
+      - name: 'Install the pinned lemmascript npm package into pdd-kit''s tools folder'
         run: |
-          npm install --global lemmascript@0.6.19
+          /bin/sh -c 'set -eu
+          path_left="${PATH:-}:"
+          path_kept=
+          while [ -n "$path_left" ]; do
+            path_folder="${path_left%%:*}"
+            path_left="${path_left#*:}"
+            case "$path_folder" in /*) path_kept="${path_kept:+$path_kept:}$path_folder" ;; esac
+          done
+          [ -n "$path_kept" ] || { printf '\''%s\n'\'' "PATH names no absolute folder, so no program can be found outside the folder this runs in: nothing ran" >&2; exit 1; }
+          PATH="$path_kept"
+          export PATH
+          unset path_left path_kept path_folder
+          lsc_home="$(node -e '\''process.stdout.write(require("node:path").resolve((process.env.PDD_KIT_TOOLS_HOME ?? "").trim() || require("node:path").join(require("node:os").homedir(), ".pdd-kit", "tools"), "lemmascript", "0.6.19"))'\'')"
+          case "$(command -p uname -s)" in MINGW* | MSYS* | CYGWIN*) lsc_home="$(command -p cygpath -u -- "$lsc_home")" ;; esac
+          mkdir -p -- "$lsc_home"
+          cd -- "$lsc_home"
+          npm install --prefix . --no-save --no-audit --no-fund lemmascript@0.6.19'
 
       - name: 'Install the pinned elan'
         run: |
@@ -677,12 +701,6 @@ jobs:
           unset GIT_CONFIG_NOSYSTEM GIT_CONFIG_GLOBAL
           trap - EXIT'
 
-      # A speed-up, not a check: Mathlib's own prebuilt files for the pinned commit, so the build below compiles only
-      # LemmaScript, Velvet and PDD Kit's proofs.
-      - name: Fetch Mathlib's prebuilt files
-        working-directory: .pdd-kit/vendor/LemmaScript
-        run: lake exe cache get
-
       # A speed-up, not a check: the steps below find the units by `git ls-files '*.def.lean'`, so this runner's part
       # stays in git's index and the others' generated files leave it, in this checkout only.
       - name: Keep this runner's part of the units
@@ -692,6 +710,23 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           node .github/scripts/unit-backends.ts
+
+      # A speed-up, not a check: the Lean steps below prove this runner's part of the units a pull request's change
+      # touches, each with every unit in its group; a push, a merge group, or a change to CI, the trust gate, the proof
+      # backends, a Lake package, the dependencies or tsconfig, proves them all. The check above takes every unit.
+      - name: Keep this runner's part of the units the change touches
+        id: touched
+        run: |
+          git reset -q
+          node .github/scripts/unit-shards.ts ${{ matrix.shard }}/5 --touched
+          echo "units=$(git ls-files '*.def.lean' | wc -l)" >> "$GITHUB_OUTPUT"
+
+      # A speed-up, not a check: Mathlib's own prebuilt files for the pinned commit, so the build below compiles only
+      # LemmaScript, Velvet and PDD Kit's proofs. A runner with no unit to prove builds nothing.
+      - name: Fetch Mathlib's prebuilt files
+        if: steps.touched.outputs.units != '0'
+        working-directory: .pdd-kit/vendor/LemmaScript
+        run: lake exe cache get
 
       - name: 'Regenerate each committed .def.lean and fail on any difference from the committed generated files'
         run: |
@@ -707,6 +742,30 @@ jobs:
           PATH="$path_kept"
           export PATH
           unset path_left path_kept path_folder
+          lsc_entry="$(node -e '\''const { readFileSync, realpathSync, statSync } = require("node:fs");
+          const { createRequire } = require("node:module");
+          const { isAbsolute, join, relative, resolve } = require("node:path");
+          const version = "0.6.19";
+          const folder = require("node:path").resolve((process.env.PDD_KIT_TOOLS_HOME ?? "").trim() || require("node:path").join(require("node:os").homedir(), ".pdd-kit", "tools"), "lemmascript", "0.6.19");
+          const stop = why => { process.stderr.write("lemmascript " + version + " isn'\''\'\'''\''t installed as PDD Kit installs it in " + folder + ": " + why + ". Install it there with the command PDD Kit'\''\'\'''\''s LemmaScript knowledge prints\n"); process.exit(1); };
+          const inside = (outer, path) => { const rel = relative(outer, path); const start = rel.slice(0, 3); return rel !== "" && !isAbsolute(rel) && rel !== ".." && start !== "../" && start !== "..\\"; };
+          const stored = path => { try { return realpathSync.native(path); } catch { return realpathSync(path); } };
+          const real = (path, what) => { try { return stored(path); } catch { return stop(what + " isn'\''\'\'''\''t there"); } };
+          const home = real(folder, "the folder");
+          const pkg = real(join(home, "node_modules", "lemmascript"), "node_modules/lemmascript");
+          if (!inside(home, pkg)) stop("node_modules/lemmascript leads to " + pkg + ", outside the folder");
+          let manifest; try { manifest = JSON.parse(readFileSync(join(pkg, "package.json"), "utf8")); } catch { stop("node_modules/lemmascript has no package.json it can read"); }
+          if (manifest?.name !== "lemmascript") stop("node_modules/lemmascript'\''\'\'''\''s package.json names " + JSON.stringify(manifest?.name) + ", not lemmascript");
+          if (manifest?.version !== version) stop("node_modules/lemmascript is version " + String(manifest?.version));
+          const bins = manifest?.bin;
+          const bin = typeof bins === "string" ? bins : typeof bins === "object" && bins !== null ? bins.lsc : undefined;
+          if (typeof bin !== "string") stop("its package.json names no lsc command");
+          const entry = real(resolve(pkg, bin), "its lsc command, " + bin + ",");
+          if (!inside(pkg, entry) || !statSync(entry).isFile()) stop("its lsc command, " + bin + ", isn'\''\'\'''\''t a file inside the package");
+          let morph = ""; try { morph = stored(createRequire(entry).resolve("ts-morph")); } catch { stop("lsc'\''\'\'''\''s ts-morph can'\''\'\'''\''t be found from it"); }
+          if (!inside(home, morph)) stop("lsc would load ts-morph from " + morph + ", outside the folder");
+          process.stdout.write(entry);'\'')" || exit 1
+          lsc() { node "$lsc_entry" "$@"; }
           git ls-files '\''*.def.lean'\'' | while read -r generated; do source="${generated%.def.lean}.ts"; [ ! -f "$source" ] || lsc gen --backend=lean "$source"; done
           git diff --exit-code -- '\''*.types.lean'\'' '\''*.def.lean'\'''
 
