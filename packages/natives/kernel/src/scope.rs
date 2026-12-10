@@ -1,6 +1,8 @@
-//! Which files a native ast_grep search reads for each target it is given: the files under a glob's base that the glob
-//! matches, or the file or folder a target names, and inside a `node_modules` folder only when the target names one.
-//! Verus proves these functions. They decide by the target's bytes alone; walking the folders stays outside them.
+//! The decisions a native ast_grep search makes about the text of one target, once `str::trim` has taken the white space
+//! off its ends: whether to skip it, read it as a glob or read it as the file or folder it names; how many of a glob's
+//! path components make its base; and whether the walk keeps its filter for `node_modules` folders. Verus proves these
+//! functions. They decide nothing about the files: resolving the path, whether a glob is valid, what it matches and
+//! the walk itself stay in the caller.
 
 use vstd::prelude::*;
 #[cfg(verus_only)]
@@ -10,8 +12,8 @@ use vstd::utf8::encode_utf8;
 
 verus! {
 
-/// How a search reads one target: not at all, under a glob's base, or as the file or folder it names; and whether it
-/// goes inside `node_modules` folders.
+/// What a search does with one target's text: skip it, read it as a glob, or read it as the path of a file or folder;
+/// and whether the walk goes inside `node_modules` folders, that is, drops its filter for them.
 pub enum Scope {
     Skip,
     Glob { node_modules: bool },
@@ -81,12 +83,13 @@ fn node_modules_from(a: &[u8], from: usize) -> (r: bool)
         r == (a@.subrange(from as int, from + 12) == b"node_modules"@),
 {
     let p: &[u8] = b"node_modules";
-    let len = a.len();
+    // The slice's length as a usize, which bounds the indexes below.
+    let _len = a.len();
     let mut i = 0;
     while i < 12
         invariant
             from + 12 <= a@.len(),
-            len == a@.len(),
+            _len == a@.len(),
             p@ == b"node_modules"@,
             p@.len() == 12,
             i <= 12,
@@ -161,13 +164,12 @@ pub fn glob_free_prefix(parts: &[String]) -> (r: usize)
     at
 }
 
-/// How a search reads the target `trimmed`, once `str::trim` has taken the white space off both its ends: not at all
-/// when it is empty, under its glob's base when it holds a glob byte, and else as the file or folder it names. It goes
-/// inside `node_modules` folders exactly when a part of the target is `node_modules`. `trimmed` is read as its UTF-8
-/// bytes.
+/// What a search does with the target text `trimmed`, which the caller trimmed with `str::trim`: skip it when it is
+/// empty, read it as a glob when it holds a glob byte, and else read it as the path of a file or folder. The walk goes
+/// inside `node_modules` folders exactly when a part of the text is `node_modules`. `trimmed` is read as its UTF-8 bytes.
 pub fn scope_of(trimmed: &str) -> (r: Scope)
     ensures
-        // An empty target is skipped, a glob is searched under its base, and any other target as the file or folder it names
+        // An empty target is skipped, a target with a glob byte is read as a glob, and any other as a file or folder's path
         trimmed.spec_bytes().len() == 0 ==> r is Skip,
         trimmed.spec_bytes().len() > 0 && holds_glob(trimmed.spec_bytes()) ==> r == (Scope::Glob {
             node_modules: names_node_modules(trimmed.spec_bytes()),

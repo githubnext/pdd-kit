@@ -240,8 +240,10 @@ pub fn special_name(name: &str) -> (r: Option<Special>)
     None
 }
 
-/// The byte of `name` where its extension starts, as Rust's `Path::extension` reads a file's name, or none.
-/// `name` is read as its UTF-8 bytes; a `.` is one byte, so the extension starts at a character's first byte.
+/// The byte of `name` where its extension starts, or none. `name` is one file's name, a path's last component as UTF-8
+/// text, not a path; its extension is what Rust's `Path::extension` gives for a path that ends with that name. `name` is
+/// read as its UTF-8 bytes; a `.` is one byte, so the extension starts at a character's first byte, or at the end of
+/// `name` when it ends with its last `.`.
 pub fn extension_start(name: &str) -> (r: Option<usize>)
     ensures
         // A file's extension is what follows its last dot, unless that dot starts the name or the name is ..
@@ -379,7 +381,6 @@ fn white_space_at(s: &[u8], at: usize, end: usize) -> (r: usize)
     ensures
         r as int == white_space_len(s@.subrange(at as int, end as int)),
 {
-    let w = Ghost(s@.subrange(at as int, end as int));
     let left = end - at;
     let b0 = s[at];
     if (0x09 <= b0 && b0 <= 0x0d) || b0 == 0x20 {
@@ -400,25 +401,46 @@ fn white_space_at(s: &[u8], at: usize, end: usize) -> (r: usize)
     0
 }
 
-/// Whether the bytes of `s` from `from` to `end` are white space alone.
+/// `all_white` reads `w` one white space code point at a time: `w` is white space alone exactly when what follows its
+/// first code point is.
+proof fn lemma_all_white_step(s: Seq<u8>, at: int, end: int, w: int)
+    requires
+        0 <= at < end <= s.len(),
+        w == white_space_len(s.subrange(at, end)),
+        w > 0,
+    ensures
+        all_white(s.subrange(at, end)) == all_white(s.subrange(at + w, end)),
+{
+    let seg = s.subrange(at, end);
+    assert(seg.subrange(w, seg.len() as int) =~= s.subrange(at + w, end));
+}
+
+/// Whether the bytes of `s` from `from` to `end` are white space alone. It reads them one code point at a time, in a
+/// loop, so its stack stays the same however long the white space is.
 fn white_from(s: &[u8], from: usize, end: usize) -> (r: bool)
     requires
         from <= end <= s@.len(),
     ensures
         r == all_white(s@.subrange(from as int, end as int)),
-    decreases end - from,
 {
-    if from == end {
-        assert(s@.subrange(from as int, end as int).len() == 0);
-        return true;
+    let mut at = from;
+    while at < end
+        invariant
+            from <= at <= end <= s@.len(),
+            all_white(s@.subrange(from as int, end as int)) == all_white(s@.subrange(at as int, end as int)),
+        decreases end - at,
+    {
+        let w = white_space_at(s, at, end);
+        if w == 0 {
+            return false;
+        }
+        proof {
+            lemma_all_white_step(s@, at as int, end as int, w as int);
+        }
+        at += w;
     }
-    let w = white_space_at(s, from, end);
-    if w == 0 {
-        return false;
-    }
-    let ghost seg = s@.subrange(from as int, end as int);
-    assert(seg.subrange(w as int, seg.len() as int) =~= s@.subrange(from + w, end as int));
-    white_from(s, from + w, end)
+    assert(s@.subrange(at as int, end as int).len() == 0);
+    true
 }
 
 /// The byte where each line of `source` that is the Pulse pragma starts, in order: each line as `split_inclusive('\n')`
