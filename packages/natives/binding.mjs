@@ -164,6 +164,9 @@ export function missingModuleMessage({ platform = platformName(), directory = na
 /** The most characters of the load errors a message shows. */
 const LOAD_ERRORS_LIMIT = 500;
 
+/** The most characters of the loader's text read for them: far more than a message shows, whatever shortening takes out. */
+const LOAD_ERRORS_READ = 8192;
+
 /** A root, a drive or ~ that starts an absolute path, at the start of a word or after punctuation. */
 const ABSOLUTE = /(^|[^\w.~@-])((?:[A-Za-z]:)?[\\/]|~[\\/])/;
 
@@ -182,10 +185,12 @@ const SHORTENED = "\uE000";
  * on with the path. It shows at most LOAD_ERRORS_LIMIT characters, cut between two characters.
  */
 function shownLoadErrors(text) {
-	const words = withoutHome(text.replace(/\p{Co}/gu, " "))
+	// Only the start of what the loader wrote can show, so only that much is read, which keeps each pattern below quick.
+	const words = withoutHome(text.slice(0, LOAD_ERRORS_READ).replace(/\p{Co}/gu, " "))
 		// A web address runs to the next space, tab, quote or bracket: whatever else follows it in the loader's text, a line
-		// break or a control character among them, may be its query or fragment.
-		.replace(/([a-z][a-z0-9+.-]*):\/\/(?:[^@/?#\s]*@)?([^/?#@\s'"`<>()]*)[^ \t'"`<>()]*/gi, `$1://$2/${SHORTENED}`)
+		// break or a control character among them, may be its query or fragment. Its scheme and user are bounded, so a run
+		// of letters that is no address is passed over quickly.
+		.replace(/\b([a-z][a-z0-9+.-]{0,31}):\/\/(?:[^@/?#\s]{0,256}@)?([^/?#@\s'"`<>()]*)[^ \t'"`<>()]*/gi, `$1://$2/${SHORTENED}`)
 		.replace(/(['"`])([^'"`]*)\1/g, (_, quote, inside) => `${quote}${shownPath(inside)}${quote}`)
 		.replace(/(?:\u001b\[|\u009b)[0-9;?]*[ -\/]*[@-~]/g, " ")
 		.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ")
