@@ -800,8 +800,14 @@ mod staged {
         if status != 0 {
             return Err(io::Error::from_raw_os_error(status as i32));
         }
-        // SAFETY: `owner` points into the replaced file's descriptor and `mine` into this one, both freed only afterwards.
-        let alike = unsafe { EqualSid(owner, mine) } != 0;
+        // A volume that keeps no owners, such as FAT, gives none for either file, and EqualSid reads both, so it's asked only
+        // when both have one.
+        let alike = if owner.is_null() || mine.is_null() {
+            owner.is_null() && mine.is_null()
+        } else {
+            // SAFETY: `owner` points into the replaced file's descriptor and `mine` into this one, both freed only afterwards.
+            unsafe { EqualSid(owner, mine) != 0 }
+        };
         // SAFETY: `descriptor` was allocated by GetSecurityInfo with LocalAlloc.
         unsafe { LocalFree(descriptor as _) };
         if alike { Ok(()) } else { Err(io::Error::other(format!("another user owns it, and a replace can't keep that, so {NOT_WRITTEN}"))) }
