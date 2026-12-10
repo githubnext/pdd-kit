@@ -5,58 +5,67 @@ import { bestIndex, commentCut, cutsOf, isSpaceIn, isWordChar, readFrom, type Cu
 // pdd_spot: two lines that read as one sentence together are read as that one sentence, though each reads as a sentence on its own.
 //@ ensures \result === 0
 export function spotWrappedSentenceFirst(): number {
-  return readFrom(readFrom([0, -1, -1], 0, [false, true, true]), 1, [false, false, true])[2]!;
+  const start: number[] = [0, -1, -1];
+  return readFrom(readFrom(start, 0, [false, true, true]), 1, [false, false, true])[2]!;
 }
 
 // pdd_refute: wrapped_sentence_split
 //@ skip
 //@ ensures \result === 1
 export function refuteWrappedSentenceSplit(): number {
-  return readFrom(readFrom([0, -1, -1], 0, [false, true, true]), 1, [false, false, true])[2]!;
+  const start: number[] = [0, -1, -1];
+  return readFrom(readFrom(start, 0, [false, true, true]), 1, [false, false, true])[2]!;
 }
 
 // pdd_spot: two stacked sentences are read as two, the second starting at the second line.
 //@ ensures \result === 1
 export function spotStackedSentences(): number {
-  return readFrom(readFrom([0, -1, -1], 0, [false, true, false]), 1, [false, false, true])[2]!;
+  const start: number[] = [0, -1, -1];
+  return readFrom(readFrom(start, 0, [false, true, false]), 1, [false, false, true])[2]!;
 }
 
 // pdd_spot: a sentence wrapped over two lines reads only as a whole: its first line alone reaches nothing.
 //@ ensures \result === -1
 export function spotWrappedFirstLineAlone(): number {
-  return readFrom([0, -1, -1], 0, [false, false, true])[1]!;
+  const start: number[] = [0, -1, -1];
+  return readFrom(start, 0, [false, false, true])[1]!;
 }
 
 // pdd_spot: and the two lines together reach the end.
 //@ ensures \result === 0
 export function spotWrappedWhole(): number {
-  return readFrom([0, -1, -1], 0, [false, false, true])[2]!;
+  const start: number[] = [0, -1, -1];
+  return readFrom(start, 0, [false, false, true])[2]!;
 }
 
 // pdd_spot: a line no sentence covers leaves the end unreached.
 //@ ensures \result === -1
 export function spotUnreadLine(): number {
-  return readFrom(readFrom([0, -1, -1], 0, [false, true, false]), 1, [false, false, false])[2]!;
+  const start: number[] = [0, -1, -1];
+  return readFrom(readFrom(start, 0, [false, true, false]), 1, [false, false, false])[2]!;
 }
 
 // pdd_refute: unread_line_reached
 //@ skip
 //@ ensures \result !== -1
 export function refuteUnreadLineReached(): number {
-  return readFrom(readFrom([0, -1, -1], 0, [false, true, false]), 1, [false, false, false])[2]!;
+  const start: number[] = [0, -1, -1];
+  return readFrom(readFrom(start, 0, [false, true, false]), 1, [false, false, false])[2]!;
 }
 
 // pdd_spot: an allowed run from a line no reading reaches leaves its end unreached.
 //@ ensures \result === -1
 export function spotUnreachedStart(): number {
-  return readFrom(readFrom([0, -1, -1], 0, [false, false, false]), 1, [false, false, true])[2]!;
+  const start: number[] = [0, -1, -1];
+  return readFrom(readFrom(start, 0, [false, false, false]), 1, [false, false, true])[2]!;
 }
 
 // pdd_refute: unreached_start_read
 //@ skip
 //@ ensures \result !== -1
 export function refuteUnreachedStartRead(): number {
-  return readFrom(readFrom([0, -1, -1], 0, [false, false, false]), 1, [false, false, true])[2]!;
+  const start: number[] = [0, -1, -1];
+  return readFrom(readFrom(start, 0, [false, false, false]), 1, [false, false, true])[2]!;
 }
 
 // pdd_spot: two stacked sentences are cut at the end, at the second line and at the start.

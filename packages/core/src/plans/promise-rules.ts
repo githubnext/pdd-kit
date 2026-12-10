@@ -18,11 +18,14 @@ export function readFrom(from: number[], s: number, row: boolean[]): number[] {
   // A reading goes on from a line only once it reaches that line, and reaches each boundary it hasn't yet through the line's allowed runs
   //@ ensures \result.length === from.length && forall(k: nat, k < from.length ==> \result[k] === (from[k] === -1 && from[s] !== -1 && s < k && row[k] ? s : from[k]))
   const next: number[] = [];
+  let at = -1;
   let e = 0;
   while (e < from.length) {
     //@ invariant e <= from.length && next.length === e && forall(k: nat, k < e ==> next[k] === (from[k] === -1 && from[s] !== -1 && s < k && row[k] ? s : from[k]))
+    //@ invariant s < e ==> at === from[s]
     //@ decreases from.length - e
-    const start = from[e]! === -1 && from[s]! !== -1 && s < e && row[e]! ? s : from[e]!;
+    if (e === s) at = from[e]!;
+    const start = from[e]! === -1 && at !== -1 && s < e && row[e]! ? s : from[e]!;
     next.push(start);
     e = e + 1;
   }
@@ -38,15 +41,20 @@ export function cutsOf(from: number[], n: number): number[] {
   //@ requires forall(k: nat, 0 < k && k <= n && from[k] !== -1 ==> 0 <= from[k] && from[k] < k && from[from[k]] !== -1)
   // The reading rule's runs end at the last line, start at the first, and each starts where its reading reached the boundary it ends at
   //@ ensures \result.length >= 1 && \result[0] === n && \result[\result.length - 1] === 0 && forall(i: nat, i + 1 < \result.length ==> \result[i + 1] === from[\result[i]] && \result[i + 1] < \result[i])
+  //@ type j nat
   const cuts: number[] = [n];
   let k = n;
-  while (k > 0) {
-    //@ invariant 0 <= k && k <= n && from[k] !== -1
-    //@ invariant cuts.length >= 1 && cuts.length + k <= n + 1 && cuts[0] === n && cuts[cuts.length - 1] === k
+  let j = from.length - 1;
+  while (j > 0) {
+    //@ invariant 0 <= j && j <= n && 0 <= k && k <= j && from[k] !== -1
+    //@ invariant cuts.length >= 1 && cuts[0] === n && cuts[cuts.length - 1] === k
     //@ invariant forall(i: nat, i + 1 < cuts.length ==> cuts[i + 1] === from[cuts[i]] && cuts[i + 1] < cuts[i])
-    //@ decreases from.length - cuts.length
-    k = from[k]!;
-    cuts.push(k);
+    //@ decreases j
+    if (j === k) {
+      k = from[j]!;
+      cuts.push(k);
+    }
+    j = j - 1;
   }
   return cuts;
 }

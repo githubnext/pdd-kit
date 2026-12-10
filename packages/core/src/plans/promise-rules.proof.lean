@@ -8,6 +8,7 @@ set_option maxHeartbeats 1000000
 
 prove_correct readFrom by
   velvet_vcgen [readFrom] with (expose_names)
+  all_goals (try simp only [natCast_eq_cast] at *)
   all_goals (try first | assumption | omega | (simp; done))
   case ensures_2 => intro k hk; exact invariant_3 k (by omega)
   case invariant_2 => simp [invariant_2]
@@ -19,52 +20,60 @@ prove_correct readFrom by
     · have hke : k = e := by omega
       subst hke
       rw [push_get_eq _ _ k (by omega)]
-      simp only [Bool.and_eq_true, decide_eq_true_eq, and_assoc]
+      have hs : ¬ s < ↑k := by omega
+      simp [hs]
+  case invariant_4 =>
+    intro _
+    have hs : s.toNat = e := by omega
+    rw [hs]
+  case invariant_2 => simp [invariant_2]
+  case invariant_3 =>
+    intro k hk
+    by_cases hlt : k < e
+    · rw [push_get_lt _ _ k (by omega)]
+      exact invariant_3 k hlt
+    · have hke : k = e := by omega
+      subst hke
+      rw [push_get_eq _ _ k (by omega)]
+      by_cases hs : s < ↑k
+      · rw [invariant_4 hs]
+        simp [and_assoc]
+      · simp [hs]
 
 prove_correct cutsOf by
   velvet_vcgen [cutsOf] with (expose_names)
   all_goals (try simp only [natCast_eq_cast] at *)
   all_goals (try first | assumption | omega | (simp; done))
-  case invariant_5 => simp; omega
-  case termination =>
-    have h1 : ((cuts.size : ℕ) : ℤ) + k ≤ n + 1 := invariant_5
-    have h2 : ((«from».size : ℕ) : ℤ) = n + 1 := require_2
-    have h3 : cuts.size < «from».size := by omega
-    simp only [Array.size_push]
+  all_goals
+    have hj : «from»[j]! ≠ -1 := by
+      have h := invariant_5
+      rw [← if_cond] at h
+      simpa using h
+    have hr := require_5 j (by omega) (by omega) hj
+  case invariant_3 => exact hr.1
+  case invariant_4 =>
+    have h2 := hr.2.1
+    have hc : ((j - 1 : ℕ) : ℤ) = (j : ℤ) - 1 := by omega
+    rw [hc]
     omega
-  case invariant_1 =>
-    have hr := require_5 k.toNat (by omega) (by omega) invariant_3
-    exact hr.1
-  case invariant_2 =>
-    have hr := require_5 k.toNat (by omega) (by omega) invariant_3
-    have := hr.2.1
-    omega
-  case invariant_3 =>
-    have hr := require_5 k.toNat (by omega) (by omega) invariant_3
-    exact hr.2.2
-  case invariant_5 =>
-    have hr := require_5 k.toNat (by omega) (by omega) invariant_3
-    have := hr.2.1
-    have h1 : ((cuts.size : ℕ) : ℤ) + k ≤ n + 1 := invariant_5
-    simp only [Array.size_push]
-    push_cast
-    omega
-  case invariant_6 => rw [push_get_lt _ _ 0 (by omega)]; exact invariant_6
-  case invariant_8 =>
-    have hr := require_5 k.toNat (by omega) (by omega) invariant_3
+  case invariant_5 => exact hr.2.2
+  case invariant_7 =>
+    rw [push_get_lt _ _ 0 (by omega)]
+    exact invariant_7
+  case invariant_9 =>
     intro i hi
     simp only [Array.size_push] at hi
     by_cases hic : i + 1 < cuts.size
     · rw [push_get_lt _ _ (i + 1) hic, push_get_lt _ _ i (by omega)]
-      exact invariant_8 i hic
+      exact invariant_9 i hic
     · have hi' : i + 1 = cuts.size := by omega
       rw [push_get_eq _ _ (i + 1) hi', push_get_lt _ _ i (by omega)]
       have hlast : cuts[i]! = k := by
         have hi2 : i = cuts.size - 1 := by omega
-        rw [hi2]; exact invariant_7
-      rw [hlast]
-      have := hr.2.1
-      exact ⟨rfl, by omega⟩
+        rw [hi2]
+        exact invariant_8
+      rw [hlast, ← if_cond]
+      exact ⟨by simp, hr.2.1⟩
 
 prove_correct bestIndex by
   velvet_vcgen [bestIndex] with (expose_names)
@@ -176,33 +185,25 @@ prove_correct contractEnd by
   all_goals (try simp only [natCast_eq_cast] at *)
   all_goals (try first | assumption | omega | (simp; done))
   all_goals
-    have hw : a_1 = Pure.isWordChar (JSString.slice trimmed (a + 8) (a + 9)) := by
-      rw [Bool.eq_iff_iff, ensures_1_1, isWordChar_iff]
     have ha : ((a.toNat : Nat) : Int) = a := by omega
-    simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at if_cond
-    refine ⟨a.toNat, by omega, by omega, ?_, ?_, ?_, ?_⟩
-    · intro k hk hks; exact ensures_3 k hk (by omega)
+    refine ⟨a.toNat, by omega, by omega, fun k hk hks => ensures_3 k hk (by omega), ?_, ?_, ?_⟩
     · rcases ensures_4 with h | h
       · left; omega
       · right; rw [ha]; exact h
-  · intro _ _; rw [ha]
-  · intro hn
-    exfalso
-    apply hn
-    rw [ha]
-    refine ⟨if_cond.1, ?_⟩
-    rcases if_cond.2 with h | h
-    · left; omega
-    · right; rw [← hw, h]; simp
-  · intro h1 h2
-    exfalso
-    apply if_cond
-    rw [ha] at h1 h2
-    refine ⟨h1, ?_⟩
-    rcases h2 with h | h
-    · left; omega
-    · right; rw [hw]; simpa using h
-  · intro _; trivial
+    all_goals simp only [ha]
+  all_goals (try (have hw := isWordChar_iff (JSString.slice trimmed (a + 8) (a + 9)); simp_all; done))
+  all_goals first
+    | (intro _ h
+       have hw : a_1 = true := by simpa using if_cond_2
+       have hl : a + 8 ≠ ↑trimmed.length := by simpa using if_cond_1
+       rcases h with h | h
+       · omega
+       · exact absurd ((isWordChar_iff _).mpr (ensures_1_1.mp hw)) h)
+    | (intro h
+       exfalso
+       apply h
+       have hl : a + 8 = ↑trimmed.length := by simpa using if_cond_2
+       exact ⟨by simpa using if_cond, Or.inl (by omega)⟩)
 
 prove_correct commentCut by
   velvet_vcgen [commentCut] with (expose_names)

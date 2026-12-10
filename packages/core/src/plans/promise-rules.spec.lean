@@ -44,9 +44,24 @@ theorem isWordChar_iff (c : String) :
     Pure.isWordChar c = true ↔ c.length = 1 ∧ ("A" ≤ c ∧ c ≤ "Z" ∨ "a" ≤ c ∧ c ≤ "z" ∨ "0" ≤ c ∧ c ≤ "9" ∨ c = "_") := by
   unfold Pure.isWordChar; simp
 
-theorem slice_toList (s : String) (a b : Int) :
+/-- A slice from a start and an end that aren't negative takes the characters between them. -/
+theorem slice_toList (s : String) (a b : Int) (ha : 0 ≤ a) (hb : 0 ≤ b) :
     (JSString.slice s a b).toList = (s.toList.drop a.toNat).take (b.toNat - a.toNat) := by
-  unfold JSString.slice; simp
+  unfold JSString.slice
+  simp only [show ¬ a < 0 by omega, show ¬ b < 0 by omega, if_false, String.toList_ofList, ← String.length_toList]
+  generalize s.toList = l
+  by_cases hal : a ≤ l.length
+  · rw [min_eq_right hal]
+    by_cases hbl : b ≤ l.length
+    · rw [min_eq_right hbl]
+    · rw [min_eq_left (by omega)]
+      have h1 : (List.drop a.toNat l).length ≤ (l.length : Int).toNat - a.toNat := by simp
+      have h2 : (List.drop a.toNat l).length ≤ b.toNat - a.toNat := by simp; omega
+      rw [List.take_of_length_le h1, List.take_of_length_le h2]
+  · rw [min_eq_left (by omega : (l.length : Int) ≤ a)]
+    have h1 : l.length ≤ a.toNat := by omega
+    rw [List.drop_eq_nil_of_le (by simp), List.drop_eq_nil_of_le h1]
+    simp
 
 theorem eq_iff_toList (x y : String) : x = y ↔ x.toList = y.toList := by
   constructor
@@ -56,17 +71,17 @@ theorem eq_iff_toList (x y : String) : x = y ↔ x.toList = y.toList := by
 /-- A line that opens with two given characters holds them as its first and second. -/
 theorem prefix2 (s : String) (a b : Char) (h : JSString.slice s 0 2 = String.ofList [a, b]) :
     2 ≤ s.length ∧ JSString.slice s 0 1 = String.ofList [a] ∧ JSString.slice s 1 2 = String.ofList [b] := by
-  rw [eq_iff_toList, slice_toList] at h
+  rw [eq_iff_toList, slice_toList s 0 2 (by omega) (by omega)] at h
   simp at h
-  rw [eq_iff_toList, slice_toList, eq_iff_toList, slice_toList]
+  rw [eq_iff_toList, slice_toList s 0 1 (by omega) (by omega), eq_iff_toList, slice_toList s 1 2 (by omega) (by omega)]
   rw [← String.length_toList]
   rcases hs : s.toList with _ | ⟨c0, _ | ⟨c1, rest⟩⟩ <;> rw [hs] at h <;> simp_all
 
 /-- A line that opens with `//@` opens with `//`. -/
 theorem prefix3 (s : String) (h : JSString.slice s 0 3 = "//@") : 3 ≤ s.length ∧ JSString.slice s 0 2 = "//" := by
-  rw [eq_iff_toList, slice_toList] at h
+  rw [eq_iff_toList, slice_toList s 0 3 (by omega) (by omega)] at h
   simp at h
-  rw [eq_iff_toList, slice_toList, ← String.length_toList]
+  rw [eq_iff_toList, slice_toList s 0 2 (by omega) (by omega), ← String.length_toList]
   rcases hs : s.toList with _ | ⟨c0, _ | ⟨c1, _ | ⟨c2, rest⟩⟩⟩ <;> rw [hs] at h <;> simp_all
 
 end PromiseRules

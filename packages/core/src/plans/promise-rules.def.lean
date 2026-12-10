@@ -15,14 +15,18 @@ method readFrom («from» : Array Int) (s : Int) (row : Array Bool) returns (res
   ensures ensures_2: (∀ k : Nat, k < «from».size → res[k]! = (if «from»[k]! = -1 ∧ «from»[s.toNat]! ≠ -1 ∧ s < k ∧ row[k]! then s else «from»[k]!) : Prop)
   do
     let mut next : Array Int := #[]
+    let mut «at» : Int := -1
     let mut e : Nat := 0
     while e < «from».size
       invariant invariant_1: (e ≤ «from».size : Prop)
       invariant invariant_2: (next.size = e : Prop)
       invariant invariant_3: (∀ k : Nat, k < e → next[k]! = (if «from»[k]! = -1 ∧ «from»[s.toNat]! ≠ -1 ∧ s < k ∧ row[k]! then s else «from»[k]!) : Prop)
+      invariant invariant_4: (s < e → «at» = «from»[s.toNat]! : Prop)
       decreasing «from».size - e
     do
-      let start := if «from»[e]! = -1 && «from»[s.toNat]! ≠ -1 && s < e && row[e]! then s else «from»[e]!
+      if e = s then
+        «at» := «from»[e]!
+      let start := if «from»[e]! = -1 && «at» ≠ -1 && s < e && row[e]! then s else «from»[e]!
       next := Array.push next start
       e := e + 1
     return next
@@ -40,19 +44,23 @@ method cutsOf («from» : Array Int) (n : Int) returns (res : Array Int)
   do
     let mut cuts : Array Int := #[n]
     let mut k : Int := n
-    while k > 0
-      invariant invariant_1: (0 ≤ k : Prop)
-      invariant invariant_2: (k ≤ n : Prop)
-      invariant invariant_3: («from»[k.toNat]! ≠ -1 : Prop)
-      invariant invariant_4: (cuts.size ≥ 1 : Prop)
-      invariant invariant_5: (cuts.size + k ≤ n + 1 : Prop)
-      invariant invariant_6: (cuts[0]! = n : Prop)
-      invariant invariant_7: (cuts[cuts.size - 1]! = k : Prop)
-      invariant invariant_8: (∀ i : Nat, i + 1 < cuts.size → cuts[i + 1]! = «from»[(cuts[i]!).toNat]! ∧ cuts[i + 1]! < cuts[i]! : Prop)
-      decreasing «from».size - cuts.size
+    let mut j : Nat := «from».size - 1
+    while j > 0
+      invariant invariant_1: (0 ≤ j : Prop)
+      invariant invariant_2: (j ≤ n : Prop)
+      invariant invariant_3: (0 ≤ k : Prop)
+      invariant invariant_4: (k ≤ j : Prop)
+      invariant invariant_5: («from»[k.toNat]! ≠ -1 : Prop)
+      invariant invariant_6: (cuts.size ≥ 1 : Prop)
+      invariant invariant_7: (cuts[0]! = n : Prop)
+      invariant invariant_8: (cuts[cuts.size - 1]! = k : Prop)
+      invariant invariant_9: (∀ i : Nat, i + 1 < cuts.size → cuts[i + 1]! = «from»[(cuts[i]!).toNat]! ∧ cuts[i + 1]! < cuts[i]! : Prop)
+      decreasing j
     do
-      k := «from»[k.toNat]!
-      cuts := Array.push cuts k
+      if j = k then
+        k := «from»[j]!
+        cuts := Array.push cuts k
+      j := j - 1
     return cuts
 
 method bestIndex (shared : Array Int) (pool : Array Int) returns (res : Int)
@@ -156,8 +164,14 @@ method contractEnd (trimmed : String) (spaces : String) returns (res : Int)
   do
     let _t2 ← spaceEnd trimmed 3 spaces
     let s := _t2
-    let _t3 ← isWordChar (JSString.slice trimmed (s + 8) (s + 9))
-    if JSString.slice trimmed s (s + 8) = "contract" && (s + 8 = trimmed.length || !(_t3)) then
+    let mut _branch1 : Bool := JSString.slice trimmed s (s + 8) = "contract"
+    if _branch1 then
+      let mut _branch0 : Bool := s + 8 = trimmed.length
+      if !(_branch0) then
+        let _t3 ← isWordChar (JSString.slice trimmed (s + 8) (s + 9))
+        _branch0 := !(_t3)
+      _branch1 := _branch0
+    if _branch1 then
       return s + 8
     return -1
 

@@ -32,22 +32,28 @@ opaque commentCut (trimmed : String) (style : Int) (closer : String) (spaces : S
 namespace Pure
 
 def spotWrappedSentenceFirst  : Int :=
-  (readFrom (readFrom #[0, -1, -1] 0 #[false, true, true]) 1 #[false, false, true])[2]!
+  let start := #[0, -1, -1]
+  (readFrom (readFrom start 0 #[false, true, true]) 1 #[false, false, true])[2]!
 
 def spotStackedSentences  : Int :=
-  (readFrom (readFrom #[0, -1, -1] 0 #[false, true, false]) 1 #[false, false, true])[2]!
+  let start := #[0, -1, -1]
+  (readFrom (readFrom start 0 #[false, true, false]) 1 #[false, false, true])[2]!
 
 def spotWrappedFirstLineAlone  : Int :=
-  (readFrom #[0, -1, -1] 0 #[false, false, true])[1]!
+  let start := #[0, -1, -1]
+  (readFrom start 0 #[false, false, true])[1]!
 
 def spotWrappedWhole  : Int :=
-  (readFrom #[0, -1, -1] 0 #[false, false, true])[2]!
+  let start := #[0, -1, -1]
+  (readFrom start 0 #[false, false, true])[2]!
 
 def spotUnreadLine  : Int :=
-  (readFrom (readFrom #[0, -1, -1] 0 #[false, true, false]) 1 #[false, false, false])[2]!
+  let start := #[0, -1, -1]
+  (readFrom (readFrom start 0 #[false, true, false]) 1 #[false, false, false])[2]!
 
 def spotUnreachedStart  : Int :=
-  (readFrom (readFrom #[0, -1, -1] 0 #[false, false, false]) 1 #[false, false, true])[2]!
+  let start := #[0, -1, -1]
+  (readFrom (readFrom start 0 #[false, false, false]) 1 #[false, false, true])[2]!
 
 def spotStackedCuts  : Array Int :=
   cutsOf #[0, 0, 1] 2

@@ -9,32 +9,32 @@ set_option velvet.semantics.termination "total"
 method spotWrappedSentenceFirst  returns (res : Int)
   ensures ensures_1: (res = 0 : Prop)
   do
-    return Pure.spotWrappedSentenceFirst 
+    return Pure.spotWrappedSentenceFirst
 
 method spotStackedSentences  returns (res : Int)
   ensures ensures_1: (res = 1 : Prop)
   do
-    return Pure.spotStackedSentences 
+    return Pure.spotStackedSentences
 
 method spotWrappedFirstLineAlone  returns (res : Int)
   ensures ensures_1: (res = -1 : Prop)
   do
-    return Pure.spotWrappedFirstLineAlone 
+    return Pure.spotWrappedFirstLineAlone
 
 method spotWrappedWhole  returns (res : Int)
   ensures ensures_1: (res = 0 : Prop)
   do
-    return Pure.spotWrappedWhole 
+    return Pure.spotWrappedWhole
 
 method spotUnreadLine  returns (res : Int)
   ensures ensures_1: (res = -1 : Prop)
   do
-    return Pure.spotUnreadLine 
+    return Pure.spotUnreadLine
 
 method spotUnreachedStart  returns (res : Int)
   ensures ensures_1: (res = -1 : Prop)
   do
-    return Pure.spotUnreachedStart 
+    return Pure.spotUnreachedStart
 
 method spotStackedCuts  returns (res : Array Int)
   ensures ensures_1: (res.size = 3 : Prop)
@@ -42,43 +42,43 @@ method spotStackedCuts  returns (res : Array Int)
   ensures ensures_3: (res[1]! = 1 : Prop)
   ensures ensures_4: (res[2]! = 0 : Prop)
   do
-    return Pure.spotStackedCuts 
+    return Pure.spotStackedCuts
 
 method spotNoLinesCuts  returns (res : Array Int)
   ensures ensures_1: (res.size = 1 : Prop)
   ensures ensures_2: (res[0]! = 0 : Prop)
   do
-    return Pure.spotNoLinesCuts 
+    return Pure.spotNoLinesCuts
 
 method spotTiedShareFirst  returns (res : Int)
   ensures ensures_1: (res = 0 : Prop)
   do
-    return Pure.spotTiedShareFirst 
+    return Pure.spotTiedShareFirst
 
 method spotLargerShare  returns (res : Int)
   ensures ensures_1: (res = 1 : Prop)
   do
-    return Pure.spotLargerShare 
+    return Pure.spotLargerShare
 
 method spotNearBoundShare  returns (res : Int)
   ensures ensures_1: (res = 1 : Prop)
   do
-    return Pure.spotNearBoundShare 
+    return Pure.spotNearBoundShare
 
 method spotNoCandidates  returns (res : Int)
   ensures ensures_1: (res = -1 : Prop)
   do
-    return Pure.spotNoCandidates 
+    return Pure.spotNoCandidates
 
 method spotTabIsSpace  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotTabIsSpace 
+    return Pure.spotTabIsSpace
 
 method spotUnderscoreInWord  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotUnderscoreInWord 
+    return Pure.spotUnderscoreInWord
 
 method spotOpenBlockCloses  returns (res : Cut)
   ensures ensures_1: (res.comment : Prop)
@@ -86,7 +86,7 @@ method spotOpenBlockCloses  returns (res : Cut)
   ensures ensures_3: (res.«end» = 18 : Prop)
   ensures ensures_4: (res.closer = "" : Prop)
   do
-    return Pure.spotOpenBlockCloses 
+    return Pure.spotOpenBlockCloses
 
 method spotOpenBlockRunsOn  returns (res : Cut)
   ensures ensures_1: (res.comment : Prop)
@@ -94,7 +94,7 @@ method spotOpenBlockRunsOn  returns (res : Cut)
   ensures ensures_3: (res.«end» = 15 : Prop)
   ensures ensures_4: (res.closer = "*/" : Prop)
   do
-    return Pure.spotOpenBlockRunsOn 
+    return Pure.spotOpenBlockRunsOn
 
 method spotContractLine  returns (res : Cut)
   ensures ensures_1: (res.comment : Prop)
@@ -102,18 +102,18 @@ method spotContractLine  returns (res : Cut)
   ensures ensures_3: (res.«end» = 28 : Prop)
   ensures ensures_4: (res.closer = "" : Prop)
   do
-    return Pure.spotContractLine 
+    return Pure.spotContractLine
 
 method spotEnsuresLine  returns (res : Cut)
   ensures ensures_1: (¬(res.comment) : Prop)
   ensures ensures_2: (res.closer = "" : Prop)
   do
-    return Pure.spotEnsuresLine 
+    return Pure.spotEnsuresLine
 
 method spotContractedLine  returns (res : Cut)
   ensures ensures_1: (¬(res.comment) : Prop)
   do
-    return Pure.spotContractedLine 
+    return Pure.spotContractedLine
 
 method spotLineComment  returns (res : Cut)
   ensures ensures_1: (res.comment : Prop)
@@ -121,7 +121,7 @@ method spotLineComment  returns (res : Cut)
   ensures ensures_3: (res.«end» = 12 : Prop)
   ensures ensures_4: (res.closer = "" : Prop)
   do
-    return Pure.spotLineComment 
+    return Pure.spotLineComment
 
 method spotBlockOneLine  returns (res : Cut)
   ensures ensures_1: (res.comment : Prop)
@@ -129,7 +129,7 @@ method spotBlockOneLine  returns (res : Cut)
   ensures ensures_3: (res.«end» = 8 : Prop)
   ensures ensures_4: (res.closer = "" : Prop)
   do
-    return Pure.spotBlockOneLine 
+    return Pure.spotBlockOneLine
 
 method spotBlockOpens  returns (res : Cut)
   ensures ensures_1: (res.comment : Prop)
@@ -137,7 +137,7 @@ method spotBlockOpens  returns (res : Cut)
   ensures ensures_3: (res.«end» = 6 : Prop)
   ensures ensures_4: (res.closer = "*/" : Prop)
   do
-    return Pure.spotBlockOpens 
+    return Pure.spotBlockOpens
 
 method spotTlaLineComment  returns (res : Cut)
   ensures ensures_1: (res.comment : Prop)
@@ -145,7 +145,7 @@ method spotTlaLineComment  returns (res : Cut)
   ensures ensures_3: (res.«end» = 11 : Prop)
   ensures ensures_4: (res.closer = "" : Prop)
   do
-    return Pure.spotTlaLineComment 
+    return Pure.spotTlaLineComment
 
 method spotTlaBlockOneLine  returns (res : Cut)
   ensures ensures_1: (res.comment : Prop)
@@ -153,15 +153,15 @@ method spotTlaBlockOneLine  returns (res : Cut)
   ensures ensures_3: (res.«end» = 7 : Prop)
   ensures ensures_4: (res.closer = "" : Prop)
   do
-    return Pure.spotTlaBlockOneLine 
+    return Pure.spotTlaBlockOneLine
 
 method spotCodeLine  returns (res : Cut)
   ensures ensures_1: (¬(res.comment) : Prop)
   ensures ensures_2: (res.closer = "" : Prop)
   do
-    return Pure.spotCodeLine 
+    return Pure.spotCodeLine
 
 method spotTlaMarkInRust  returns (res : Cut)
   ensures ensures_1: (¬(res.comment) : Prop)
   do
-    return Pure.spotTlaMarkInRust 
+    return Pure.spotTlaMarkInRust

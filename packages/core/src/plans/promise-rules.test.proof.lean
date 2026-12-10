@@ -21,6 +21,7 @@ prove_correct spotNearBoundShare by
 prove_correct spotWrappedSentenceFirst by
   velvet_vcgen [spotWrappedSentenceFirst]
   unfold Pure.spotWrappedSentenceFirst
+  dsimp only
   obtain ⟨hs1, h1⟩ := readFrom_spec #[0, -1, -1] 0 #[false, true, true] (by decide)
   generalize readFrom #[0, -1, -1] 0 #[false, true, true] = r1 at *
   have a0 := h1 0 (by decide)
@@ -34,6 +35,7 @@ prove_correct spotWrappedSentenceFirst by
 prove_correct spotStackedSentences by
   velvet_vcgen [spotStackedSentences]
   unfold Pure.spotStackedSentences
+  dsimp only
   obtain ⟨hs1, h1⟩ := readFrom_spec #[0, -1, -1] 0 #[false, true, false] (by decide)
   generalize readFrom #[0, -1, -1] 0 #[false, true, false] = r1 at *
   have a0 := h1 0 (by decide)
@@ -47,6 +49,7 @@ prove_correct spotStackedSentences by
 prove_correct spotWrappedFirstLineAlone by
   velvet_vcgen [spotWrappedFirstLineAlone]
   unfold Pure.spotWrappedFirstLineAlone
+  dsimp only
   obtain ⟨_, h1⟩ := readFrom_spec #[0, -1, -1] 0 #[false, false, true] (by decide)
   rw [h1 1 (by decide)]
   decide
@@ -54,6 +57,7 @@ prove_correct spotWrappedFirstLineAlone by
 prove_correct spotWrappedWhole by
   velvet_vcgen [spotWrappedWhole]
   unfold Pure.spotWrappedWhole
+  dsimp only
   obtain ⟨_, h1⟩ := readFrom_spec #[0, -1, -1] 0 #[false, false, true] (by decide)
   rw [h1 2 (by decide)]
   decide
@@ -61,6 +65,7 @@ prove_correct spotWrappedWhole by
 prove_correct spotUnreadLine by
   velvet_vcgen [spotUnreadLine]
   unfold Pure.spotUnreadLine
+  dsimp only
   obtain ⟨hs1, h1⟩ := readFrom_spec #[0, -1, -1] 0 #[false, true, false] (by decide)
   generalize readFrom #[0, -1, -1] 0 #[false, true, false] = r1 at *
   have a0 := h1 0 (by decide)
@@ -74,6 +79,7 @@ prove_correct spotUnreadLine by
 prove_correct spotUnreachedStart by
   velvet_vcgen [spotUnreachedStart]
   unfold Pure.spotUnreachedStart
+  dsimp only
   obtain ⟨hs1, h1⟩ := readFrom_spec #[0, -1, -1] 0 #[false, false, false] (by decide)
   generalize readFrom #[0, -1, -1] 0 #[false, false, false] = r1 at *
   have a0 := h1 0 (by decide)
