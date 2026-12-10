@@ -346,6 +346,17 @@ test("a gh that holds a sign-in gh auth status can't confirm still checks build 
   assert.ok(!existsSync(refused.app));
 });
 
+test("a gh that holds a sign-in gh auth status can't confirm looks up and downloads the release with it", { skip }, () => {
+  // Without the sign-in, a private repository's releases answer 404.
+  const w = world();
+  const { status, out } = w.pipe(["--minimal"], { GH_STATUS_FAILS: "1" });
+  assert.equal(status, 0, out);
+  assert.ok(w.calls().some(call => call.startsWith("gh api --include repos/githubnext/pdd-kit/releases/latest ")), w.calls().join("\n"));
+  assert.ok(w.calls().some(call => call.startsWith("gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-linux-x64.tar.gz ")), w.calls().join("\n"));
+  assert.ok(!w.calls().some(call => call.startsWith("curl ")), w.calls().join("\n"));
+  assert.equal(pddKit(w, "--version"), "pdd-kit 0.3.0 --version");
+});
+
 test("a gh that isn't signed in checks build provenance with the release's attestation bundle, and refuses a bundle that doesn't verify or match SHA256SUMS", { skip }, () => {
   const w = world();
   const { status, out } = w.inOrder([], { GH_SIGNED_OUT: "1" });
