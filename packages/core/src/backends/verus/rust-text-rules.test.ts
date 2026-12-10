@@ -153,14 +153,14 @@ export function refuteTwoAttributes(): number {
 //@ skip
 //@ ensures \result === false
 export function refuteAsciiWordChars(): boolean {
-  return spotAsciiWordChars()[3]!;
+  return spotAsciiWordChars()[3] === true;
 }
 
 // pdd_refute: first_uppercase_hex_digit_missed
 //@ skip
 //@ ensures \result === false
 export function refuteHexDigits(): boolean {
-  return spotHexDigits()[4]!;
+  return spotHexDigits()[4] === true;
 }
 
 // pdd_refute: escaped_line_separator_is_a_char

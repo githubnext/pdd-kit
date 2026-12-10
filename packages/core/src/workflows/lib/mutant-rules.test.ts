@@ -69,13 +69,15 @@ test("spotFirstHasSmallestKey", () => assert.equal(spotFirstHasSmallestKey(), 2)
 //@ skip
 //@ ensures \result === 0
 export function refuteFirstIsEarliestInFile(): number {
-  return operatorFirsts(["a", "b", "a"], [5, 7, 3])[0]!;
+  const firsts = operatorFirsts(["a", "b", "a"], [5, 7, 3]);
+  return firsts.length > 0 ? firsts[0]! : -1;
 }
 
 // pdd_spot: with equal keys, the earlier mutant of operator a comes first.
 //@ ensures \result === 0
 export function spotEqualKeysTakeEarlier(): number {
-  return operatorFirsts(["a", "a"], [4, 4])[0]!;
+  const firsts = operatorFirsts(["a", "a"], [4, 4]);
+  return firsts.length > 0 ? firsts[0]! : -1;
 }
 test("spotEqualKeysTakeEarlier", () => assert.equal(spotEqualKeysTakeEarlier(), 0));
 
@@ -103,7 +105,8 @@ export function refuteRestInFileOrder(): number {
 // pdd_spot: with equal keys, the rest lists the earlier index first, even when the order it is handed doesn't.
 //@ ensures \result === 0
 export function spotRestEqualKeysInFileOrder(): number {
-  return restByKey([], [4, 4], [1, 0])[0]!;
+  const rest = restByKey([], [4, 4], [1, 0]);
+  return rest.length > 0 ? rest[0]! : -1;
 }
 test("spotRestEqualKeysInFileOrder", () => assert.equal(spotRestEqualKeysInFileOrder(), 0));
 
@@ -119,8 +122,11 @@ export function refuteRestEqualKeysReversed(): number {
 export function spotFirstTwoDiffer(): boolean {
   const operators = ["x", "x", "y"];
   const order = keyOrder(operators, [1, 2, 3], [0, 1, 2]);
+  if (order.length < 2) return false;
   // The keys are built with -, so they are numbers by how they are built, as the backend's check of element reads asks.
-  return operators[order[0]! - 0] !== operators[order[1]! - 0];
+  const p = order[0]! - 0;
+  const q = order[1]! - 0;
+  return p >= 0 && p < operators.length && q >= 0 && q < operators.length && operators[p] !== operators[q];
 }
 test("spotFirstTwoDiffer", () => assert.equal(spotFirstTwoDiffer(), true));
 
@@ -130,8 +136,11 @@ test("spotFirstTwoDiffer", () => assert.equal(spotFirstTwoDiffer(), true));
 export function refuteFirstTwoShareOperator(): boolean {
   const operators = ["x", "x", "y"];
   const order = keyOrder(operators, [1, 2, 3], [0, 1, 2]);
+  if (order.length < 2) return false;
   // The keys are built with -, so they are numbers by how they are built, as the backend's check of element reads asks.
-  return operators[order[0]! - 0] !== operators[order[1]! - 0];
+  const p = order[0]! - 0;
+  const q = order[1]! - 0;
+  return p >= 0 && p < operators.length && q >= 0 && q < operators.length && operators[p] !== operators[q];
 }
 
 // pdd_spot: a sample of at most 2 of 3 mutants whose order is 2, 0, 1 is 0 and 2, in file order.

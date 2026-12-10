@@ -122,14 +122,14 @@ export function refuteOptionWords(): boolean {
 //@ skip
 //@ ensures \result === false
 export function refuteSpaceCharacters(): boolean {
-  return spotSpaceCharacters()[6]!;
+  return spotSpaceCharacters()[6] === true;
 }
 
 // pdd_refute: letter_range_bound_excluded
 //@ skip
 //@ ensures \result === false
 export function refuteAsciiLetters(): boolean {
-  return spotAsciiLetters()[0]!;
+  return spotAsciiLetters()[0] === true;
 }
 
 // pdd_refute: later_angle_wins_over_first_brace
@@ -143,14 +143,14 @@ export function refuteValueStarts(): number {
 //@ skip
 //@ ensures \result === false
 export function refuteDigitCharacters(): boolean {
-  return spotDigitCharacters()[2]!;
+  return spotDigitCharacters()[2] === true;
 }
 
 // pdd_refute: dash_ends_a_name
 //@ skip
 //@ ensures \result === false
 export function refuteNameCharacters(): boolean {
-  return spotNameCharacters()[5]!;
+  return spotNameCharacters()[5] === true;
 }
 
 // pdd_refute: name_cut_at_inner_dash
@@ -178,7 +178,7 @@ export function refuteKinds(): number {
 //@ skip
 //@ ensures \result === false
 export function refuteTermsTakeValue(): boolean {
-  return spotTermsTakeValue()[0]!;
+  return spotTermsTakeValue()[0] === true;
 }
 
 test("spotPlainWordsPass", () => assert.deepEqual(spotPlainWordsPass(), { ok: true, words: ["spec.tla", "-", "-1", "--"], problem: "", name: "" }));
