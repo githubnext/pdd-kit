@@ -312,7 +312,7 @@ test("the [Lemma] check refuses a using alias of a Lemma attribute, which it doe
     const unread = "a using alias with a character outside ASCII, a form feed, a vertical tab or a Unicode escape, which this check does not read; write it plainly";
     const cases: [string, number, string][] = [
         ["bad_alias_type.cs", 1, alias], ["bad_alias_global.cs", 1, alias],
-        ["bad_alias_split.cs", 1, alias], ["bad_alias_escape.cs", 1, unread], ["bad_alias_no_break_space.cs", 1, unread],
+        ["bad_alias_split.cs", 1, alias], ["bad_alias_escape.cs", 1, unread], ["bad_alias_no_break_space.cs", 1, unread], ["bad_alias_hidden_space.cs", 1, unread],
         ["bad_alias_after_using.cs", 1, alias], ["bad_alias_after_using_static.cs", 1, alias], ["bad_alias_after_alias.cs", 1, alias],
         ["bad_alias_after_using_statement_split.cs", 13, alias],
         ["bad_alias_named_var.cs", 1, alias], ["bad_alias_named_var_split.cs", 1, alias],
