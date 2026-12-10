@@ -61,14 +61,15 @@ export function gateTargets(ts: Ts, repository: Repository, top: string = proces
 }
 
 /**
- * The modules a file names in import types, `import("…").T` and `typeof import("…")`, in its code and its JSDoc:
- * TypeScript, and so lsc, reads them as it reads an import, but they are types, not import declarations or calls.
+ * The modules a file names in import types, `import("…").T` and `typeof import("…")`, in its code and its JSDoc, and in
+ * JSDoc `@import` tags: TypeScript, and so lsc, reads them as it reads an import, but they are types and comments, not
+ * import declarations or calls.
  */
 function typeImportSpecifiers(ts: Ts, file: string, text: string): string[] {
   const kind = ts.SyntaxKind;
   const found: string[] = [];
-  const visit = (node: { kind: number; argument?: { literal?: { kind: number; text: string } }; jsDoc?: unknown[] }) => {
-    const literal = node.kind === kind.ImportType ? node.argument?.literal : undefined;
+  const visit = (node: { kind: number; argument?: { literal?: { kind: number; text: string } }; moduleSpecifier?: { kind: number; text: string }; jsDoc?: unknown[] }) => {
+    const literal = node.kind === kind.ImportType ? node.argument?.literal : node.kind === kind.JSDocImportTag ? node.moduleSpecifier : undefined;
     if (literal !== undefined && (literal.kind === kind.StringLiteral || literal.kind === kind.NoSubstitutionTemplateLiteral)) found.push(literal.text);
     for (const doc of node.jsDoc ?? []) visit(doc as never);
     ts.forEachChild(node as never, visit as never);
