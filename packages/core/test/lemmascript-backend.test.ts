@@ -30,7 +30,7 @@ import { tsMarkers } from "../src/backends/lemmascript/markers.ts";
 import { attemptTactic, lakePackage, lemmascriptTrust } from "../src/backends/lemmascript/trust.ts";
 import { leanAuditProgram } from "../src/backends/lean-kit/audit.ts";
 import { repositoryRoot } from "../src/plans/plan-tests.ts";
-import { lscPackage } from "../src/backends/lemmascript/lsc-package.ts";
+import { lscLockLimit, lscPackage } from "../src/backends/lemmascript/lsc-package.ts";
 import { clauseProblems, codeProblems, leanProblems, pureBuiltins, type AllowedRead } from "../src/backends/lemmascript/union-fields.mjs";
 import { unionFieldProblems } from "../src/backends/lemmascript/union-fields.ts";
 import { changeProblems } from "../src/backends/lemmascript/mutations.ts";
@@ -2183,6 +2183,17 @@ test("lsc installs from the pinned lockfile: lemmascript at the pin and every pa
         const missing = write(join(root, "nothing.json"), join(root, "missing"));
         assert.equal(missing.status, 1);
         assert.match(missing.stderr, /nothing\.json can't be read, so lemmascript 0\.6\.19 wasn't installed/);
+        // A folder, a file larger than any copy of the pinned lockfile, or a pipe no one writes, is refused unread.
+        await mkdir(join(root, "folder.json"));
+        await writeFile(join(root, "large.json"), Buffer.alloc(lscLockLimit + 1, 0x20));
+        const unread = [join(root, "folder.json"), join(root, "large.json")];
+        if (process.platform !== "win32" && spawnSync("mkfifo", [join(root, "pipe.json")]).status === 0) unread.push(join(root, "pipe.json"));
+        for (const path of unread) {
+            const refused = spawnSync(process.execPath, ["-e", lscLockScript, "--", path, join(root, "unread")], { encoding: "utf8", timeout: 30_000 });
+            assert.equal(refused.status, 1, `${path}: ${refused.stderr}`);
+            assert.match(refused.stderr, new RegExp(`isn't a file of at most ${lscLockLimit} bytes it can read, so lemmascript 0\\.6\\.19 wasn't installed`), path);
+        }
+        assert.equal(existsSync(join(root, "unread")), false);
         // pdd-kit's own install writes the lockfile first, then runs npm ci; a folder npm installed without it is installed again.
         assert.deepEqual(lscTool.install(root)[0]!.argv, [process.execPath, "-e", lscLockScript, "--", lscLockFile, "."]);
         assert.deepEqual(lscTool.install(root)[1]!.argv.slice(-3), ["ci", "--no-audit", "--no-fund"]);
@@ -2281,7 +2292,19 @@ test("the install lines put the new install in place only once npm ci succeeds, 
         await writeFile(join(root, ".github", "pdd-kit", "lemmascript-lock.json"), await readFile(lscLockFile));
         const bin = join(root, "bin");
         await mkdir(bin);
-        await writeFile(join(bin, "npm"), '#!/bin/sh\n[ -z "${NPM_FAILS:-}" ] || exit 1\nmkdir -p node_modules && echo new > node_modules/marker\n', { mode: 0o755 });
+        // A package the runner's check takes: lemmascript at the pin with its lsc command, and ts-morph beside it. With
+        // NPM_EMPTY it exits 0 and installs nothing, as npm's dry run does.
+        await writeFile(join(bin, "npm"), [
+            "#!/bin/sh",
+            '[ -z "${NPM_FAILS:-}" ] || exit 1',
+            '[ -z "${NPM_EMPTY:-}" ] || exit 0',
+            "mkdir -p node_modules/lemmascript node_modules/ts-morph && echo new > node_modules/marker",
+            `printf '%s' '${JSON.stringify({ name: "lemmascript", version: lscPin.version, bin: { lsc: "lsc.js" } })}' > node_modules/lemmascript/package.json`,
+            ": > node_modules/lemmascript/lsc.js",
+            `printf '%s' '${JSON.stringify({ name: "ts-morph", main: "index.js" })}' > node_modules/ts-morph/package.json`,
+            ": > node_modules/ts-morph/index.js",
+            "",
+        ].join("\n"), { mode: 0o755 });
         const home = join(root, "tools", "lemmascript", "0.6.19");
         // An install an earlier pdd-kit left, without the pinned lockfile.
         await mkdir(join(home, "node_modules"), { recursive: true });
@@ -2294,6 +2317,12 @@ test("the install lines put the new install in place only once npm ci succeeds, 
         assert.equal(failed.status, 1, failed.stderr);
         assert.equal(await readFile(join(home, "node_modules", "marker"), "utf8"), "old\n", "the old install is as it was");
         assert.equal(existsSync(join(home, "package-lock.json")), false, "and has no lockfile a reader would take");
+        assert.deepEqual((await readdir(join(root, "tools", "lemmascript"))).sort(), ["0.6.19", "0.6.6.new-1"], "and the new folder is gone");
+        // npm ci that exits 0 and installs nothing leaves the old install as it is.
+        const nothing = spawnSync("/bin/sh", ["-c", ["set -eu", ...lscInstallLines].join("\n")], { cwd: root, encoding: "utf8", env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}`, PDD_KIT_TOOLS_HOME: join(root, "tools"), NPM_EMPTY: "1" } });
+        assert.equal(nothing.status, 1, nothing.stderr);
+        assert.match(nothing.stderr, /npm ci finished, but .* isn't an install of lemmascript 0\.6\.19 the runner takes, so the old install is left as it is\./);
+        assert.equal(await readFile(join(home, "node_modules", "marker"), "utf8"), "old\n", "the old install is as it was");
         assert.deepEqual((await readdir(join(root, "tools", "lemmascript"))).sort(), ["0.6.19", "0.6.6.new-1"], "and the new folder is gone");
         const done = run(false);
         assert.equal(done.status, 0, done.stderr);
@@ -2427,6 +2456,12 @@ test("the shell lines before a command's first lsc run the pinned package in pdd
             // An install npm made without the pinned lockfile, or from another one, as an earlier pdd-kit's left it.
             await install("unlocked", {}, true, ""),
             await install("other-lock", {}, true, "{}\n"),
+            // A package-lock.json that isn't a file is never read.
+            await (async () => {
+                const tools = await install("folder-lock", {}, true, "");
+                await mkdir(join(tools, "lemmascript", lscPin.version, "package-lock.json"));
+                return tools;
+            })(),
             join(root, "none"),
         ];
         for (const tools of refused) {
@@ -2449,6 +2484,7 @@ test("the shell lines before a command's first lsc run the pinned package in pdd
         };
         assert.match(reason(join(root, "unlocked")), /: its package-lock\.json isn't there, so what it pulls in wasn't installed from the lockfile PDD Kit pins\. /);
         assert.match(reason(join(root, "other-lock")), /: its package-lock\.json has SHA-256 [0-9a-f]{64}, not [0-9a-f]{64}, the lockfile PDD Kit pins, so what it pulls in may be other packages\. /);
+        assert.match(reason(join(root, "folder-lock")), new RegExp(`: its package-lock\\.json isn't a file of at most ${lscLockLimit} bytes it can read, so what it pulls in wasn't installed from the lockfile PDD Kit pins\\. `));
         // What runs lsc reads the folder the same way: it doesn't start lsc from a folder npm installed without the pinned lockfile.
         const saved = process.env.PDD_KIT_TOOLS_HOME;
         process.env.PDD_KIT_TOOLS_HOME = join(root, "unlocked");

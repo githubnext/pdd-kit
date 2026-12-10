@@ -16,7 +16,7 @@ import { installRemedy, pinnedToolHome, ToolInstallStop, type PinnedTool } from 
 import { absolutePathFolders } from "../path-program.ts";
 import { systemProgramLine } from "../system.ts";
 import { trustGateFolder } from "../trust-kit/file.ts";
-import { lscHome, lscHomeSource, lscPackage, lscPackageScript } from "./lsc-package.ts";
+import { lscHome, lscHomeSource, lscPackage, lscPackageCheck, lscPackageScript } from "./lsc-package.ts";
 import { lscLockFile, lscLockName, lscLockScript } from "./lsc-lock.ts";
 import { lscPin, lscTsMorph } from "./pins.ts";
 
@@ -158,17 +158,19 @@ const lscStageScript = [
  * anything (an empty one it replaces, as a rename does), so when another install puts its folder at `folder` meanwhile,
  * the rename fails and leaves that one alone. When the new folder can't be put in place, the old one is renamed back, so
  * the old install stays. When something else is there by then, the old one is removed only if every reader takes that
- * one, as the runner's own check (`lscPackageScript`) says; otherwise it is kept, and said. Once the new folder is in place the install has succeeded: an old folder that
+ * one, as the runner's own check (`lscPackageCheck`) says; otherwise it is kept, and said. Nothing is moved unless that
+ * check takes the new folder first: `npm ci` can exit 0 and install nothing, as a dry run does. Once the new folder is in place the install has succeeded: an old folder that
  * can't be removed is said, and left.
  */
 const lscPublishScript = [
   'const { spawnSync } = require("node:child_process");',
   'const { randomBytes } = require("node:crypto");',
   'const { renameSync, rmSync } = require("node:fs");',
-  'const { dirname } = require("node:path");',
   "const [stage, home] = process.argv.slice(1);",
-  // The runner's own check of the package in the tools folder that holds `folder` (<tools>/lemmascript/<version>).
-  `const pinned = folder => spawnSync(process.execPath, ["-e", ${JSON.stringify(lscPackageScript)}], { env: { ...process.env, PDD_KIT_TOOLS_HOME: dirname(dirname(folder)) }, stdio: "ignore" }).status === 0;`,
+  // The runner's own check (`lscPackageCheck`) of the package in `folder`.
+  `const pinned = folder => spawnSync(process.execPath, ["-e", ${JSON.stringify(lscPackageCheck('require("node:path").resolve(process.argv[1])'))}, "--", folder], { stdio: "ignore" }).status === 0;`,
+  // npm ci exiting 0 isn't enough (a dry run does): the new folder must be an install the runner takes.
+  'if (!pinned(stage)) { process.stderr.write("npm ci finished, but " + stage + " isn\'t an install of lemmascript ' + lscPin.version + ' the runner takes, so the old install is left as it is.\\n"); process.exit(1); }',
   "try { renameSync(stage, home); } catch {",
   '  const stale = home + ".stale-" + randomBytes(6).toString("hex");',
   "  let aside = false;",

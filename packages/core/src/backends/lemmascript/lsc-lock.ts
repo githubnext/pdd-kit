@@ -1,6 +1,7 @@
 // Where pdd-kit keeps the lockfile it installs the pinned lsc from (pins.ts holds its SHA-256), and what it writes it as.
 import { fileURLToPath } from "node:url";
 
+import { lscLockLimit, lscLockReader } from "./lsc-package.ts";
 import { lscLock, lscPin } from "./pins.ts";
 
 /** npm's lockfile for the pinned lemmascript package and every package it pulls in, as pdd-kit ships it. */
@@ -21,12 +22,15 @@ export const lscRootPackage = `${JSON.stringify({ name: "pdd-kit-lsc", private: 
  */
 export const lscLockScript = [
   'const { createHash } = require("node:crypto");',
-  'const { mkdirSync, readFileSync, writeFileSync } = require("node:fs");',
+  'const { mkdirSync, writeFileSync } = require("node:fs");',
   'const { join } = require("node:path");',
   "const [lock, folder] = process.argv.slice(1);",
   'const again = "; writing the trust gate again with PDD Kit writes the copy beside it again";',
   "let text;",
-  `try { text = readFileSync(lock, "utf8").replace(/\\r\\n/g, "\\n"); } catch { process.stderr.write(lock + " can't be read, so lemmascript ${lscPin.version} wasn't installed" + again + "\\n"); process.exit(1); }`,
+  lscLockReader,
+  "const bytes = readLock(lock);",
+  `if (typeof bytes === "string") { process.stderr.write(lock + (bytes === "missing" ? " can't be read" : " isn't a file of at most ${lscLockLimit} bytes it can read") + ", so lemmascript ${lscPin.version} wasn't installed" + again + "\\n"); process.exit(1); }`,
+  'text = bytes.toString("utf8").replace(/\\r\\n/g, "\\n");',
   'const sha = createHash("sha256").update(text).digest("hex");',
   `if (sha !== ${JSON.stringify(lscLock.sha256)}) { process.stderr.write(lock + " has SHA-256 " + sha + ", not ${lscLock.sha256}, the lockfile pdd-kit pins for lemmascript ${lscPin.version}, so nothing was installed" + again + "\\n"); process.exit(1); }`,
   "mkdirSync(folder, { recursive: true });",
