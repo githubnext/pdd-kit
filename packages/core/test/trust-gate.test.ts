@@ -23,7 +23,7 @@ import { trustGate } from "../src/backends/trust-kit/main.ts";
 import { matchTrusted, readSourceText } from "../src/backends/trust-kit/sites.ts";
 import { temporary } from "./support/hermetic.ts";
 import { fakeElanHome } from "./support/lemmascript-project.ts";
-import { extern, fakeRead, fakeRun, fn, provedAudit, record, states, type FakeRefute } from "./support/lemmascript-gate.ts";
+import { extern, fakeRead, fakeRun, fn, pinnedLake, provedAudit, record, states, type FakeRefute } from "./support/lemmascript-gate.ts";
 import { needsLinks } from "./support/links.ts";
 import { external, iface, message, palcsOut, palHeader, palOut, proved, targetFacts, targetMessages, testPalHeader } from "./support/pal-output.ts";
 import { writeStandIn } from "./support/stand-in.ts";
@@ -1005,6 +1005,95 @@ test("pulse-csharp: what palcs proved is what the Release build compiles: each d
   assert.equal(unknown.ok, false);
 });
 
+test("pulse-csharp: the account is justified only when every member palcs must verify has a function in a module F* verified cleanly, at its C# start; one silently dropped or one with an escape is unproved", async t => {
+  const text = [
+    "using PalLang;",
+    "",
+    "public static class Inc",
+    "{",
+    "    [Ensures(\"Result == x + 1\")]",
+    "    public static int Up(int x) => x + 1;",
+    "    public static int Down(int x) => x - 1;",
+    "    [Spec]",
+    "    public static int Twice(int x) => 2 * x;",
+    "}",
+  ].join("\n");
+  const root = await project(t, { "Inc.cs": text, "Spec.cs": "using PalLang;\n\npublic static class Specs\n{\n    [Spec]\n    public static int One() => 1;\n}\n" });
+  const file = join(root, "Inc.cs");
+  const specs = join(root, "Spec.cs");
+  const verifiedModule = (name: string) => `Verified module: ${name}\nAll verification conditions discharged successfully\n`;
+  const construct = (name: string, line: number) => ({ module: `Func_Inc_${name}`, file: `Func_Inc_${name}.fst`, construct: `func_Inc_${name}`, source: { file, range: { start: { line, character: 22 }, end: { line, character: 22 + name.length } } } });
+  const markers = [
+    { kind: "member" as const, file, line: 6, character: 22, name: "Inc.Up(int)", message: null },
+    { kind: "member" as const, file, line: 7, character: 22, name: "Inc.Down(int)", message: null },
+    { kind: "member" as const, file, line: 9, character: 22, name: "Inc.Twice(int)", message: "ghost: a [Spec], [Lemma] or [Model]" },
+    { kind: "member" as const, file: specs, line: 6, character: 22, name: "Specs.One()", message: "ghost: a [Spec], [Lemma] or [Model]" },
+  ];
+  const build = { project: join(root, "Unit.csproj"), name: "the Release build of Unit.csproj", defines: "TRACE;RELEASE", langVersion: "14.0", checksOverflow: false, files: [file, specs], usings: "", sdk: "10.0.405" };
+  const account = async (modules: Record<string, string>, constructs: object[]) => {
+    await rm(join(root, "out"), { recursive: true, force: true });
+    await palcsOut(root, [], Object.fromEntries(Object.keys(modules).map(name => [name, `module ${name.replace(/\.fst$/, "")}\n`])));
+    for (const [name, messages] of Object.entries(modules)) await writeFile(join(root, "out", `${name}.messages`), messages);
+    await writeFile(join(root, "out", "source_range_info.json"), JSON.stringify(constructs));
+    return palcsTrust({ files: [file, specs], out: join(root, "out"), root, palcs: "unused", markers, build });
+  };
+
+  // palcs emitted nothing for Down, and said nothing: the account can't be justified on Up alone.
+  const dropped = await account({ "Func_Inc_Up.fst": verifiedModule("Func_Inc_Up") }, [construct("Up", 5)]);
+  assert.match(dropped.text, /^UNPROVED {3}Inc\.cs:7 Inc\.Down\(int\) {2}verified Inc\.cs:6:22: the tools' output holds no evidence for it$/m, dropped.text);
+  assert.match(dropped.text, /^EXEMPT {5}Inc\.cs:9 {2}Inc\.Twice\(int\): ghost: a \[Spec\], \[Lemma\] or \[Model\]$/m);
+  assert.match(dropped.text, /^trust account: 1 problem\(s\): read the lines above$/m);
+  assert.equal(dropped.ok, false);
+
+  // Both verified, at their C# starts: justified, Spec.cs holding nothing to check.
+  const both = await account({ "Func_Inc_Up.fst": verifiedModule("Func_Inc_Up"), "Func_Inc_Down.fst": verifiedModule("Func_Inc_Down") }, [construct("Up", 5), construct("Down", 6)]);
+  assert.equal(both.text.split("\n").at(-1), "trust account: justified", both.text);
+  assert.equal(both.ok, true);
+
+  // F* verified Down's module but reported an escape in it: no evidence for Down, and the escape refused.
+  const escape = JSON.stringify({ msg: ["Assumed: x"], level: "Warning", range: null, number: 335, ctx: [] });
+  const escaped = await account({ "Func_Inc_Up.fst": verifiedModule("Func_Inc_Up"), "Func_Inc_Down.fst": `${escape}\n${verifiedModule("Func_Inc_Down")}` }, [construct("Up", 5), construct("Down", 6)]);
+  assert.match(escaped.text, /^ESCAPE {5}F\* reports 335/m);
+  assert.match(escaped.text, /^UNPROVED {3}Inc\.cs:7 Inc\.Down\(int\) /m);
+  assert.equal(escaped.ok, false);
+});
+
+test("pulse-csharp: a property's getter and setter are each a member to verify, so a verified getter never covers a setter palcs dropped; executable code the account can't classify is unread", async t => {
+  const root = await project(t, { "Box.cs": "using PalLang;\n\npublic sealed class Box\n{\n    private int n;\n    public int N { get => n; set => n = value; }\n    ~Box() { }\n}\n" });
+  const file = join(root, "Box.cs");
+  await palcsOut(root, [], { "Func_Box_N.fst": "module Func_Box_N\n" });
+  await writeFile(join(root, "out", "Func_Box_N.fst.messages"), "Verified module: Func_Box_N\nAll verification conditions discharged successfully\n");
+  await writeFile(join(root, "out", "source_range_info.json"), JSON.stringify([{ module: "Func_Box_N", file: "Func_Box_N.fst", construct: "func_Box_N", source: { file, range: { start: { line: 5, character: 15 }, end: { line: 5, character: 16 } } } }]));
+  const build = { project: join(root, "Unit.csproj"), name: "the Release build of Unit.csproj", defines: "TRACE;RELEASE", langVersion: "14.0", checksOverflow: false, files: [file], usings: "", sdk: "10.0.405" };
+  const markers = [
+    { kind: "member" as const, file, line: 6, character: 15, name: "Box.N.get", role: "get", message: null },
+    { kind: "member" as const, file, line: 6, character: 15, name: "Box.N.set", role: "set", message: null, function: "Box_set_N" },
+  ];
+  const setterDropped = await palcsTrust({ files: [file], out: join(root, "out"), root, palcs: "unused", markers, build });
+  assert.match(setterDropped.text, /^UNPROVED {3}Box\.cs:6 Box\.N\.set {2}verified Box\.cs:5:15:set: the tools' output holds no evidence for it$/m, setterDropped.text);
+  assert.doesNotMatch(setterDropped.text, /UNPROVED {3}Box\.cs:6 Box\.N\.get/);
+  assert.equal(setterDropped.ok, false);
+
+  // A getter whose function's name only looks like a setter's (A_set_B.my_set_x) is the getter's evidence: a setter's
+  // function is the one palcs names for that setter.
+  await writeFile(join(root, "out", "source_range_info.json"), JSON.stringify([{ module: "Func_A_set_B_my_set_x", file: "Func_A_set_B_my_set_x.fst", construct: "func_A_set_B_my_set_x", source: { file, range: { start: { line: 5, character: 15 }, end: { line: 5, character: 16 } } } }]));
+  await writeFile(join(root, "out", "Func_A_set_B_my_set_x.fst"), "module Func_A_set_B_my_set_x\n");
+  await writeFile(join(root, "out", "Func_A_set_B_my_set_x.fst.messages"), "Verified module: Func_A_set_B_my_set_x\nAll verification conditions discharged successfully\n");
+  const lookalike = await palcsTrust({ files: [file], out: join(root, "out"), root, palcs: "unused", build, markers: [{ kind: "member" as const, file, line: 6, character: 15, name: "A_set_B.my_set_x.get", role: "get", message: null }] });
+  assert.equal(lookalike.ok, true, lookalike.text);
+  await rm(join(root, "out", "Func_A_set_B_my_set_x.fst"));
+  await rm(join(root, "out", "Func_A_set_B_my_set_x.fst.messages"));
+  await writeFile(join(root, "out", "source_range_info.json"), JSON.stringify([{ module: "Func_Box_N", file: "Func_Box_N.fst", construct: "func_Box_N", source: { file, range: { start: { line: 5, character: 15 }, end: { line: 5, character: 16 } } } }, { module: "Func_Box_set_N", file: "Func_Box_set_N.fst", construct: "func_Box_set_N", source: { file, range: { start: { line: 5, character: 15 }, end: { line: 5, character: 16 } } } }]));
+  await writeFile(join(root, "out", "Func_Box_set_N.fst"), "module Func_Box_set_N\n");
+  await writeFile(join(root, "out", "Func_Box_set_N.fst.messages"), "Verified module: Func_Box_set_N\nAll verification conditions discharged successfully\n");
+  const both = await palcsTrust({ files: [file], out: join(root, "out"), root, palcs: "unused", markers, build });
+  assert.equal(both.ok, true, both.text);
+
+  const destructor = await palcsTrust({ files: [file], out: join(root, "out"), root, palcs: "unused", build, markers: [markers[0]!, { kind: "unclassified" as const, file, line: 7, character: 4, name: "Box.~Box()", role: "", message: "a destructor, a member shape the trust account doesn't classify" }] });
+  assert.match(destructor.text, /^UNREAD {5}Box\.cs:7 {2}Box\.~Box\(\): a destructor, a member shape the trust account doesn't classify$/m, destructor.text);
+  assert.equal(destructor.ok, false);
+});
+
 test("pulse-csharp: a file the Release build compiles through a link to one palcs read is refused, since the compiler helper matches the build's files to palcs's as written", async t => {
   const root = await project(t, { "Inc.cs": "using PalLang;\n\npublic static class Inc\n{\n    public static int Same(int a) => a;\n}\n" });
   await palcsOut(root, [], { "Func_Inc_Same.fst": "module Func_Inc_Same\n" });
@@ -1436,6 +1525,81 @@ test("LemmaScript: each refuted SPOT is proved with its //@ skip off, in a scrat
   await writeFile(proofFile, "import «clampspots.def»\n\nset_option velvet.semantics.termination \"total\"\n\ntheorem helper : True := trivial\n\nprove_correct inside by\n  velvet_vcgen [inside]\n  simp only [Pure.inside]\n  exact clamp_spec 5 0 10\n");
   assert.equal(await readFile(join(root, "src/clamp.def.lean"), "utf8"), "", "a file lsc says it wrote that isn't the scratch copy's stays");
   assert.deepEqual(await scratchLeft(), [], "whatever went wrong, the scratch files are gone");
+});
+
+test("LemmaScript: files' Lean runs go side by side, but one lsc gen at a time, with only its own scratch copy there; every file reports and the lines keep the files' order, whatever jobs says; a run that throws stops the rest only after the runs started end", { skip: needsTypeScript }, async t => {
+  const spots = (module: string) => [
+    "import { clamp } from \"./clamp\";", `//@ lean-module ${module}`, "",
+    "// pdd_spot: inside", "//@ ensures \\result === 5", "export function inside(): number {", "  return clamp(5, 0, 10);", "}", "",
+    "// pdd_refute: inside", "//@ skip", "//@ ensures \\result === 6", "export function refuted(): number {", "  return clamp(5, 0, 10);", "}", "",
+  ].join("\n");
+  const proof = (module: string) => `import «${module}.def»\n\nprove_correct inside by\n  velvet_vcgen [inside]\n  simp only [Pure.inside]\n  exact clamp_spec 5 0 10\n`;
+  const root = await project(t, {
+    "package.json": "{}\n", "lakefile.lean": "",
+    "src/clamp.ts": "export function clamp(x: number, lo: number, hi: number): number { return x; }\n",
+    "src/clamp.def.lean": "", "src/clamp.proof.lean": "",
+    "src/first.test.ts": spots("firstspots"), "src/first.test.def.lean": "", "src/firstspots.proof.lean": proof("firstspots"),
+    "src/second.test.ts": spots("secondspots"), "src/second.test.def.lean": "", "src/secondspots.proof.lean": proof("secondspots"),
+  });
+  const files = ["src/clamp.ts", "src/first.test.ts", "src/second.test.ts"];
+  const answers = {
+    extract: { "clamp.ts": { functions: [fn("clamp")], externs: [] }, "first.test.ts": { functions: [fn("inside")], externs: [extern("clamp", [])] }, "second.test.ts": { functions: [fn("inside")], externs: [extern("clamp", [])] } },
+    audit: { clamp: provedAudit("clamp", "clamp"), "first.test": provedAudit("first.test", "inside"), "second.test": provedAudit("second.test", "inside") },
+    files,
+  };
+  const fake = fakeRun(answers);
+  const gate = async (jobs: number) => {
+    let running = 0;
+    let most = 0;
+    const scratch: string[][] = [];
+    const run: Run = async (argv, cwd, env) => {
+      if (argv[0] !== "lsc" || argv[1] !== "gen") return await fake(argv, cwd, env);
+      running++;
+      most = Math.max(most, running);
+      // lsc reads every TypeScript file of the project: no other refute check's scratch copy may be there while it does.
+      scratch.push((await readdir(join(root, "src"))).filter(name => name.includes("pdd-kit-refute") && name.endsWith(".ts")));
+      // Give the other files' runs every turn they need to reach their own lsc gen, if nothing stops them.
+      for (let turn = 0; turn < 200 && running === 1; turn++) await new Promise(done => setImmediate(done));
+      try {
+        return await fake(argv, cwd, env);
+      } finally {
+        running--;
+      }
+    };
+    const result = await lemmascriptTrust({ files: files.map(file => join(root, file)), root, auditProgram: "PddKitAudit.lean", typescript: typescript!, run, jobs });
+    return { ...result, most, scratch };
+  };
+  const one = await gate(1);
+  assert.equal(one.ok, true, one.text);
+  assert.equal(one.text.match(/^refuted {4}refuted {2}src\/(?:first|second)\.test\.ts:13 /gm)?.length, 2, one.text);
+  for (const jobs of [4, 2, 0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    const side = await gate(jobs);
+    assert.equal(side.text, one.text, `jobs ${jobs}: every file reports, in the files' order`);
+    assert.equal(side.most, 1, `jobs ${jobs}: one lsc gen at a time`);
+    assert.deepEqual(side.scratch.map(names => names.length), [1, 1], `jobs ${jobs}: each lsc gen sees only its own scratch copy`);
+  }
+  assert.deepEqual((await readdir(join(root, "src"))).filter(name => name.includes("pdd-kit-refute")), [], "the scratch files are gone");
+
+  // When one file's run throws, no file's run starts after it, and the gate throws only once the runs already started
+  // have ended.
+  let active = 0;
+  const audited: string[] = [];
+  const crashing: Run = async (argv, cwd, env) => {
+    active++;
+    try {
+      const audit = argv[0] === pinnedLake() && argv[1] === "env";
+      if (audit) audited.push(argv.at(-1)!);
+      if (audit && argv.some(arg => arg.includes("first.test"))) throw new Error("the audit crashed");
+      // The other file's audit takes its time, so the crash comes while it runs.
+      if (audit) for (let turn = 0; turn < 50; turn++) await new Promise(done => setImmediate(done));
+      return await fake(argv, cwd, env);
+    } finally {
+      active--;
+    }
+  };
+  await assert.rejects(lemmascriptTrust({ files: files.map(file => join(root, file)), root, auditProgram: "PddKitAudit.lean", typescript: typescript!, run: crashing, jobs: 2 }), /the audit crashed/);
+  assert.equal(active, 0, "every run already started has ended");
+  assert.ok(!audited.some(module => module.includes("second.test")), `no file's run starts after the crash: ${audited.join(", ")}`);
 });
 
 test("LemmaScript: the refuted-SPOT check's copy changes only its //@ skip and //@ lean-module directive lines, so the pinned lsc extracts every clause byte for byte as the test file states it, a string holding the directive's text included; a //@ lean-module <name> anywhere else stops it", { skip: needsTypeScript }, async t => {
