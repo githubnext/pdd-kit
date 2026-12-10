@@ -3469,6 +3469,44 @@ function compiledInput(printed) {
     return { input };
 }
 /**
+ * A Node.js script, which the check writes to a file and runs with node, that prints the compilation database PAL
+ * reads for the absolute file its first argument names, by `databaseLookup`'s own text: nothing when there is none,
+ * else the folder its command runs in, its driver mode (or an empty line), each flag, one a line, and then `--` and
+ * what follows it when the command has one.
+ * It exits 2, saying why, when the database has no single command for the file, can't be read, or has a flag with a
+ * line break, which a line can't hold; and when the reader finds a problem with the command, before any clang runs on
+ * it and any flag of it is printed. Given PAL's absolute input for the file and the clang PAL is built with as its
+ * second and third arguments, it also asks that clang's driver, in the command's folder and mode, which file the
+ * command compiles (`compiledInput`), and exits 2 unless it is PAL's input, spelled as PAL spells it, named by one word.
+ */
+const databaseScript = () => [
+    'const { existsSync, readFileSync } = require("node:fs");',
+    'const { spawnSync } = require("node:child_process");',
+    'const { dirname, join, resolve } = require("node:path");',
+    shellWords.toString(),
+    withoutOutput.toString(),
+    driverMode.toString(),
+    programTarget.toString(),
+    palSpelled.toString(),
+    databaseEntry.toString(),
+    databaseLookup.toString(),
+    compiledInput.toString(),
+    "const found = databaseLookup(process.argv[2]);",
+    'if (typeof found === "string") { console.error(found); process.exit(2); }',
+    // A command the reader can't rebuild as clang reads it stops here, before any clang runs on it or any flag of it is printed.
+    'if (found !== undefined && found.problem !== undefined) { console.error(found.database + "\'s command for " + process.argv[2] + " can\'t be read as PAL reads it: " + found.problem); process.exit(2); }',
+    "const [input, clang] = process.argv.slice(3);",
+    "if (input !== undefined && found !== undefined && found.words !== undefined) {",
+    '  const ran = spawnSync(clang, [...found.mode === undefined ? [] : [found.mode], "-###", "-fsyntax-only", ...found.words], { cwd: found.directory, encoding: "utf8" });',
+    '  const driven = ran.status === 0 ? compiledInput((ran.stdout ?? "") + (ran.stderr ?? "")) : { problem: clang + " -### exits " + (ran.status ?? ran.error) + ": " + ((ran.stderr ?? "").trim().split("\\n").pop() ?? "") };',
+    '  const why = "problem" in driven ? "can\'t be read as the driver of PAL\'s clang reads it (" + driven.problem + "), so which file PAL translates can\'t be told" : palSpelled(driven.input) !== palSpelled(input) ? "compiles " + driven.input + ", and PAL translates none of a file its command names any other way than as the absolute path PAL is given, " + palSpelled(input) + ": write the command with the absolute path of the file, as CMake and Bear do" : undefined;',
+    '  if (why !== undefined) { console.error(found.database + "\'s command for " + input + " " + why); process.exit(2); }',
+    "}",
+    'const lines = found === undefined ? [] : [found.directory, found.mode ?? "", ...found.flags, ...found.after === undefined ? [] : ["--", ...found.after]];',
+    'if (lines.some(line => line.includes("\\n"))) { console.error(found.database + " has a flag with a line break, which a line can\'t hold"); process.exit(2); }',
+    'process.stdout.write(lines.map(line => line + "\\n").join(""));',
+].join("\n");
+/**
  * The file the driver of the clang PAL is built with compiles for a compilation database's command, as PAL's ClangTool
  * runs that driver from the command's folder (cpp/impl.cpp's parse_file at the pinned commit): the one input of its one
  * compiler job, spelled as the command's words name it, read from what `-###` prints (`compiledInput`); or why it can't
@@ -3592,7 +3630,7 @@ async function preprocessProbe(source, command) {
         await rm(dir, { recursive: true, force: true });
     }
 }
-return { palArgvFile, runCommand, readPalCommand, databaseCommand, databaseLookup, driverInput, palPreprocessor, buildCommand, showCommand, errorTail, objectSymbols, preprocessProbe };
+return { palArgvFile, runCommand, readPalCommand, databaseCommand, databaseLookup, databaseScript, driverInput, palPreprocessor, buildCommand, showCommand, errorTail, objectSymbols, preprocessProbe };
 })();
 
 // backends/pulse-c/preprocessed.ts
@@ -4626,6 +4664,8 @@ async function palTrust(options) {
             await rm(dir, { recursive: true, force: true });
         }
     };
+    /** Each file whose database command the gate refused, by why: no compiler runs on it for any later check. */
+    const refused = new Map();
     const symbols = new Map();
     /** The symbols of the object the build compiles of `file`, once each; a file with no build command is one it can't compile. */
     const symbolsOf = (file) => {
@@ -4636,6 +4676,9 @@ async function palTrust(options) {
                 const database = await databases.get(file);
                 if (typeof database === "string")
                     return { reason: database, compiled: false };
+                // A command the gate refused is never run, for this check either: its object may define anything, so it counts as one compiled.
+                if (refused.has(file))
+                    return { reason: refused.get(file), compiled: true };
                 // A command the reading can't rebuild is never run: its object may define anything, so it counts as one compiled.
                 if (database?.problem !== undefined)
                     return { reason: `${database.database}'s command for it can't be read as PAL reads it: ${database.problem}`, compiled: true };
@@ -4803,18 +4846,22 @@ async function palTrust(options) {
             // preprocessors and its object are never asked, and nothing more of the file is read. The file is taken out of the
             // command's other words where one spells it as PAL's input; a word an option takes that spells it too would leave
             // the build's command and PAL's preprocessor without that option's operand.
+            const refuse = (why) => {
+                refused.set(file, why);
+                fail(`PAL        ${show(file)}  ${why}`);
+            };
             if (typeof database === "object" && database.problem !== undefined) {
-                fail(`PAL        ${show(file)}  ${show(database.database)}'s command for it can't be read as PAL reads it: ${database.problem}`);
+                refuse(`${show(database.database)}'s command for it can't be read as PAL reads it: ${database.problem}`);
                 continue;
             }
             if (typeof database === "object" && database.words !== undefined) {
                 const driven = await driverInput(command, database.directory, database.compiler, database.words);
                 if ("problem" in driven) {
-                    fail(`PAL        ${show(file)}  ${show(database.database)}'s command for it can't be read as the driver of PAL's clang reads it (${driven.problem}), so which file PAL translates can't be told`);
+                    refuse(`${show(database.database)}'s command for it can't be read as the driver of PAL's clang reads it (${driven.problem}), so which file PAL translates can't be told`);
                     continue;
                 }
                 if (palSpelling(driven.input) !== input) {
-                    fail(`PAL        ${show(file)}  ${show(database.database)}'s command for it compiles ${driven.input}, and PAL translates none of a file its command names any other way than as the absolute path PAL is given, ${input}: write the command with the file's absolute path, as CMake and Bear do`);
+                    refuse(`${show(database.database)}'s command for it compiles ${driven.input}, and PAL translates none of a file its command names any other way than as the absolute path PAL is given, ${input}: write the command with the file's absolute path, as CMake and Bear do`);
                     continue;
                 }
             }

@@ -42,6 +42,11 @@ lean_lib ToolMark where
   srcDir := "src/backends"
   roots := #[`«tool-mark.types», `«tool-mark.def», `«tool-mark.spec», `«tool-mark.proof», `«tool-mark.test.types», `«tool-mark.test.def», `«tool-mark.test.proof»]
 
+-- src/backends/lean-kit/marker-rules.ts and its tests
+lean_lib LeanMarkerRules where
+  srcDir := "src/backends/lean-kit"
+  roots := #[`«marker-rules.types», `«marker-rules.def», `«marker-rules.spec», `«marker-rules.proof», `«marker-rules.test.def»]
+
 -- src/backends/route-rules.ts and its tests
 lean_lib RouteRules where
   srcDir := "src/backends"
@@ -61,6 +66,11 @@ lean_lib McpProtocolRules where
 lean_lib NullFile where
   srcDir := "src"
   roots := #[`«null-file.types», `«null-file.def», `«null-file.proof», `«null-file.test.types», `«null-file.test.def», `«null-file.test.proof»]
+
+-- src/plans/outline-rules.ts and its tests
+lean_lib OutlineRules where
+  srcDir := "src/plans"
+  roots := #[`«outline-rules.types», `«outline-rules.def», `«outline-rules.spec», `«outline-rules.proof», `«outline-rules.test.def»]
 
 -- src/backends/verus/platform-rules.ts and its tests
 lean_lib PlatformRules where
@@ -86,6 +96,11 @@ lean_lib ProcessStatRules where
 lean_lib ScoreRules where
   srcDir := "src/workflows/lib"
   roots := #[`«score-rules.types», `«score-rules.def», `«score-rules.proof», `«score-rules.test.types», `«score-rules.test.def», `«score-rules.test.proof»]
+
+-- src/workflows/lib/mutant-rules.ts and its tests
+lean_lib MutantRules where
+  srcDir := "src/workflows/lib"
+  roots := #[`«mutant-rules.types», `«mutant-rules.def», `«mutant-rules.proof», `«mutant-rules.test.types», `«mutant-rules.test.def», `«mutant-rules.test.proof»]
 
 -- src/plans/plan-verdict-rules.ts and its tests
 lean_lib PlanVerdictRules where
