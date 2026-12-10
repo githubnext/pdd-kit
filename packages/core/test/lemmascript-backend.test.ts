@@ -1560,6 +1560,13 @@ test("a unit's Lean files are named as lsc names them, after the first //@ lean-
         assert.equal(shell("lean_unit src/named.def.lean"), "", "no file is named named, though named.ts has that stem: its //@ lean-module names it renamed");
         fails("lean_unit src/dup.def.lean", /^src\/dup\.def\.lean is named for both src\/dupa\.ts and src\/dupb\.ts: give one of them a \/\/@ lean-module of its own$/m, "two files named for one .def.lean stop the step");
         fails("lean_unit src/nl/a.def.lean", /a path git tracks has a line break in it, which the step cannot keep whole/, "a tracked source the step can't keep whole stops it");
+        // A source grep can't read may hold a directive: a failure, never read as a file with none. (Root reads it anyway.)
+        if (process.getuid?.() !== 0) {
+            await chmod(join(dir, "src", "named.ts"), 0o000);
+            fails("lean_base src/named.ts", /^src\/named\.ts can't be read, so the name lsc gives its Lean files is unknown$/m, "a source that can't be read isn't one with no //@ lean-module");
+            fails("lean_unit src/renamed.def.lean", /^src\/named\.ts can't be read/m, "nor is a .def.lean's source then not found");
+            await chmod(join(dir, "src", "named.ts"), 0o644);
+        }
     } finally {
         await rm(dir, { recursive: true, force: true });
     }

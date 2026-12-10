@@ -206,7 +206,8 @@ const listTracked = String.raw`const cp = require("node:child_process"); const m
 /**
  * Shell functions that name a unit's Lean files as lsc does, the twin of `leanBase` (lean-modules.ts):
  * `lean_base <file>` prints `<folder>/<name>`, where name is the first `//@ lean-module <name>` anywhere in the file's
- * text, or else the file's name without a final `.ts` (so `x.mts` keeps its extension, as lsc names it);
+ * text, or else the file's name without a final `.ts` (so `x.mts` keeps its extension, as lsc names it), and fails
+ * when it can't read the file, which may hold a directive;
  * `lean_unit <x.def.lean>` prints the one `.ts`, `.mts` or `.cts` file git tracks in its folder (a dot-prefixed one
  * included) whose `lean_base` is `x`, nothing when none is, and fails, naming both, when two are. Each reads a path
  * that starts with `-` as `./<path>`, so no command takes it for an option. It lists them with
@@ -216,8 +217,10 @@ const listTracked = String.raw`const cp = require("node:child_process"); const m
 export const leanBaseFunctions = [
   "lean_base() {",
   `  case "$1" in -*) set -- "./$1" ;; esac`,
-  // -a: a file grep would call binary (a NUL, a byte the locale can't read) is still read as text, as lsc reads it.
-  `  lean_name="$(grep -a -o -e '//@ lean-module [A-Za-z0-9_.-][A-Za-z0-9_.-]*' -- "$1" 2>/dev/null | head -n 1)"`,
+  // -a: a file grep would call binary (a NUL, a byte the locale can't read) is still read as text, as lsc reads it. A
+  // file grep can't read (its status 2) may hold a directive, so it fails, never read as one with none (status 1).
+  `  lean_name="$(grep -a -o -e '//@ lean-module [A-Za-z0-9_.-][A-Za-z0-9_.-]*' -- "$1" 2>/dev/null)" || [ "$?" -eq 1 ] || { printf '%s\\n' "$1 can't be read, so the name lsc gives its Lean files is unknown" >&2; return 1; }`,
+  `  lean_name="$(printf '%s\\n' "$lean_name" | head -n 1)"`,
   `  if [ -n "$lean_name" ]; then printf '%s/%s\\n' "$(dirname "$1")" "\${lean_name#//@ lean-module }"; else printf '%s\\n' "\${1%.ts}"; fi`,
   "}",
   "lean_unit() {",
@@ -228,7 +231,7 @@ export const leanBaseFunctions = [
   "    lean_found=",
   "    while IFS= read -r lean_ts; do",
   '      [ -n "$lean_ts" ] && [ -f "$lean_ts" ] || continue',
-  '      lean_b="$(lean_base "$lean_ts")"',
+  '      lean_b="$(lean_base "$lean_ts")" || exit 1',
   `      [ "\${lean_b##*/}" = "$lean_want" ] || continue`,
   `      [ -z "$lean_found" ] || { printf '%s\\n' "$1 is named for both $lean_found and $lean_ts: give one of them a //@ lean-module of its own" >&2; exit 1; }`,
   '      lean_found="$lean_ts"',
