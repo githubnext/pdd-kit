@@ -44,7 +44,7 @@ lean_lib ImportRules where
 -- src/backends/install-lock-rules.ts and its tests
 lean_lib InstallLockRules where
   srcDir := "src/backends"
-  roots := #[`«install-lock-rules.types», `«install-lock-rules.def», `«install-lock-rules.test.def»]
+  roots := #[`«install-lock-rules.types», `«install-lock-rules.def», `«install-lock-rules.spec», `«install-lock-rules.proof», `«install-lock-rules.test.def»]
 
 -- src/backends/lean-kit/marker-rules.ts and its tests
 lean_lib LeanMarkerRules where

@@ -534,8 +534,8 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
    */
   const recordedJob = async (): Promise<JobRecord> => {
     const read = await readRecord(jobRecord);
-    // Only what an install writes, byte for byte: a session number Windows can have, a job name of the form this
-    // install makes, and a newline.
+    // Only the form an install writes, byte for byte: a session number Windows can have, a job name of the form an
+    // install makes, and a newline. Whose job it is, the prefix of its name says, which takeover compares.
     return read.kind === "text" ? jobRecordOf(read.text) : { kind: read.kind === "none" ? 0 : 1, session: 0, name: "" };
   };
   // Windows: the recorded job, which an install holds open while it waits, so that it isn't ended if its install is
@@ -663,8 +663,9 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
       // or `signal` stops the wait.
       quiet = await settle(Number.POSITIVE_INFINITY, signal, 0) !== "running";
     } else {
-      // The job an install that held the lock recorded, with what its commands started that may still run.
-      // A record names a job of this lock file, or it is one no install of it wrote.
+      // The job an install that held the lock recorded, with what its commands started that may still run. A record
+      // that names no job of this lock file is one no install of it wrote. takeover decides; ending a same-session
+      // job's processes and waiting for them is done here.
       const recorded = await recordedJob();
       const prefix = jobPrefix(fd);
       // Windows is asked whether the session of a job of this lock file's is live only when it is another session.

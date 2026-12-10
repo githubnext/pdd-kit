@@ -98,13 +98,15 @@ function jobNameValid(name: string): boolean {
 /** The decimal digits JavaScript writes for the whole number `n`. */
 //@ pure
 export function decimal(n: number): string {
+  // Note: the call is the function itself, which the proofs of the functions that call it rely on.
+  //@ ensures \result === decimal(n)
   return `${n}`;
 }
 
 /** The end of the run of decimal digits that starts at the start of `text`. */
 function digitsEnd(text: string): number {
   //@ type end nat
-  //@ ensures \result <= text.length
+  //@ ensures \result >= 0 && \result <= text.length
   //@ ensures forall(k: nat, k < \result ==> isDigit(text.slice(k, k + 1)))
   //@ ensures \result === text.length || !isDigit(text.slice(\result, \result + 1))
   let end = 0;
@@ -125,16 +127,19 @@ function digitsEnd(text: string): number {
 export function digitsValueFrom(digits: string, i: number, acc: number): number {
   //@ type i nat
   //@ decreases digits.length - i
+  // Note: the call is the function itself, which the proofs of the functions that call it rely on.
+  //@ ensures \result === digitsValueFrom(digits, i, acc)
   if (i >= digits.length) return acc;
   return digitsValueFrom(digits, i + 1, acc * 10 + "0123456789".indexOf(digits.slice(i, i + 1)));
 }
 
 /**
- * What `<version>.job` holding `text` says: no job for an empty file; a job when it holds what an install writes, a
- * session Windows can have in decimal, a space, a job name and a newline; and unknown for anything else.
+ * What `<version>.job` holding `text` says: no job for an empty file; a job when it has the form an install writes, a
+ * session Windows can have in decimal, a space, a job name and a newline; and unknown for anything else. The form says
+ * nothing of who wrote it: `takeover`'s caller compares the name with its own lock file's.
  */
 export function jobRecordOf(text: string): JobRecord {
-  // The install lock reads a job record as a job only when it is exactly what an install writes, and anything else but an empty file as unknown
+  // The install lock reads a job record as a job only when it has the form an install writes, and anything else but an empty file as unknown
   //@ ensures (\result.kind === 0 <==> text === "") && (\result.kind === 0 || \result.kind === 1 || \result.kind === 2)
   //@ ensures \result.kind === 2 ==> \result.session >= 0 && \result.session <= maxSession() && isJobName(\result.name) && text === decimal(\result.session) + " " + \result.name + "\n"
   //@ ensures forall(s: nat, forall(n: string, s <= maxSession() && isJobName(n) && text === decimal(s) + " " + n + "\n" ==> \result.kind === 2))
@@ -151,14 +156,16 @@ export function jobRecordOf(text: string): JobRecord {
 }
 
 /**
- * What the install that just took the lock does about the job `record` names: 0, go on; 1, end the processes still in
- * that job, which an earlier install in this same `session` made, and go on once none is left; 2, stop, since the
- * record can't be read as a job of this lock file, whose job names begin with `lockPrefix`; 3, stop, since the job's
- * install was in another session, which `live` says is still there, and this one can't see its processes.
+ * What the install that just took the lock does about the job `record` names, given the prefix of its own lock file's
+ * job names (`lockPrefix`), its `session`, and whether Windows reports the job's session `live`: 0, go on; 1, end the
+ * processes still in that job, an earlier install's in this same session, and wait until none is left before going on;
+ * 2, stop, since the record is unknown or names another lock file's job; 3, stop, since the job's session is another
+ * one, still live, whose processes this install can't see. Taking the lock, asking about the session, and ending and
+ * waiting for the job's processes are the caller's.
  */
 export function takeover(record: JobRecord, lockPrefix: string, session: number, live: boolean): number {
   //@ requires record.kind === 0 || record.kind === 1 || record.kind === 2
-  // The install lock is taken past an earlier install's job only when it names none, or the job is this lock file's and its install's session is this one or is gone
+  // The takeover decision goes on only when no job is recorded or its session is reported gone, asks to end and wait for a same-session job of this lock file, and stops on any other record
   //@ ensures \result === 2 <==> record.kind === 1 || record.kind === 2 && record.name.slice(0, lockPrefix.length) !== lockPrefix
   //@ ensures \result === 3 <==> record.kind === 2 && record.name.slice(0, lockPrefix.length) === lockPrefix && record.session !== session && live
   //@ ensures \result === 1 <==> record.kind === 2 && record.name.slice(0, lockPrefix.length) === lockPrefix && record.session === session
