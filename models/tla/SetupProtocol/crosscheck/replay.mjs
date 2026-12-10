@@ -13,10 +13,11 @@ const root = resolve(here, "../../../..");
 const pddKit = join(root, "bin", "pdd-kit.mjs");
 const driver = join(root, "packages", "setup", "test", "run-in-child.ts");
 const seed = process.env.PDD_SEED ?? "1";
-/** An environment variable that must be a whole number of at least `least`; anything else ends the replay at once. */
+/** An environment variable that must be a safe whole number of at least `least`; anything else ends the replay at once. */
 function wholeNumber(name, fallback, least) {
   const text = process.env[name] ?? fallback;
-  if (/^\d+$/.test(text) && Number(text) >= least) return Number(text);
+  const value = Number(text);
+  if (/^\d+$/.test(text) && Number.isSafeInteger(value) && value >= least) return value;
   console.error(`${name} must be a whole number of at least ${least}, not ${JSON.stringify(text)}; nothing was replayed`);
   process.exit(2);
 }
@@ -32,6 +33,10 @@ if (process.env.PDD_RECORDED !== undefined) {
     saved = JSON.parse(readFileSync(process.env.PDD_RECORDED, "utf8"));
   } catch (error) {
     console.error(`PDD_RECORDED names ${process.env.PDD_RECORDED}, which holds no saved runs (${error.message}); nothing was replayed`);
+    process.exit(2);
+  }
+  if (saved === null || typeof saved !== "object" || Array.isArray(saved)) {
+    console.error(`PDD_RECORDED names ${process.env.PDD_RECORDED}, which holds no saved runs (its JSON isn't an object of traces); nothing was replayed`);
     process.exit(2);
   }
 }
@@ -204,10 +209,38 @@ const kills = { setup: ["before-powers-install", "powers-install", "before-mcp-a
 const fails = ["powers-install", "mcp-add"];
 
 /**
- * Runs one script, step by step, and returns its log. A generated script drops each step of the person's the model
- * doesn't let the person take at that point, which depends on what the runs did: a power or a pldb server added where
- * one is, or a removal of an item the run just before didn't name. An edge script keeps every step.
+ * Whether `script` takes `step` now, given the disk the last entry saw and what the run just before named. A generated
+ * script drops each step of the person's the model doesn't let the person take at that point: a power or a pldb server
+ * added where one is, or a removal of an item the run just before didn't name. An edge script takes every step.
  */
+function takes(script, step, now, lastNamed) {
+  if (script.edge) return true;
+  if (step.k === "powerByHand") return now.power === "none";
+  if (step.k === "pldbByHand") return now.pldb === "none";
+  if (step.k === "removedByHand") return lastNamed.includes(step.item) && (step.item === "kiro" ? now.power : now.pldb) !== "none";
+  return true;
+}
+
+/**
+ * Whether a saved log is the whole of `script`'s run: a start, then one entry for each step the script takes, in order
+ * and of its kind, a run's with its own --purge and killed at its own step or not at all.
+ */
+function whole(script, log) {
+  if (!Array.isArray(log) || log.length === 0 || log[0] === null || typeof log[0] !== "object" || log[0].k !== "start") return false;
+  let at = 1;
+  let lastNamed = [];
+  for (const step of script.steps) {
+    if (!takes(script, step, log[at - 1], lastNamed)) continue;
+    const entry = log[at];
+    if (entry === null || typeof entry !== "object" || entry.k !== step.k || !Array.isArray(entry.named)) return false;
+    if ((step.k === "setup" || step.k === "uninstall") && (entry.purge !== (step.purge === true) || (entry.killed !== "none" && entry.killed !== step.kill))) return false;
+    lastNamed = entry.named;
+    at++;
+  }
+  return at === log.length;
+}
+
+/** Runs one script, step by step, and returns its log. */
 function record(script) {
   const w = world(script.name);
   const { start } = script;
@@ -217,12 +250,7 @@ function record(script) {
   const log = [{ k: "start", ...observe(w), killed: "none", status: "none", purge: false, named: [] }];
   let lastNamed = [];
   for (const step of script.steps) {
-    const now = log[log.length - 1];
-    if (!script.edge) {
-      if (step.k === "powerByHand" && now.power !== "none") continue;
-      if (step.k === "pldbByHand" && now.pldb !== "none") continue;
-      if (step.k === "removedByHand" && (!lastNamed.includes(step.item) || (step.item === "kiro" ? now.power : now.pldb) === "none")) continue;
-    }
+    if (!takes(script, step, log[log.length - 1], lastNamed)) continue;
     if (step.k === "setup" || step.k === "uninstall") {
       if (step.kill) writeFileSync(join(w.state, `kill-${step.kill}`), "");
       if (step.fail) writeFileSync(join(w.state, `fail-${step.fail}`), "");
@@ -338,15 +366,17 @@ async function pool(items, limit, work) {
 const next = random(seed);
 const generated = Array.from({ length: cases }, (_, n) => generate(next, `generated-${n + 1}`));
 const all = [...edges.map(edge => ({ ...edge, edge: true })), ...generated];
-const unsaved = saved === undefined ? [] : all.filter(script => !Array.isArray(saved[script.name])).map(script => script.name);
+const unsaved = saved === undefined ? [] : all.filter(script => !whole(script, saved[script.name])).map(script => script.name);
 const logs = {};
+/** The traces TLC gave a verdict on, and in record-only mode how many runs were recorded. */
 const finished = new Set();
+let recorded = 0;
 let disagreements = 0;
 const examples = [];
 const errors = [];
 try {
   if (unsaved.length) {
-    console.error(`PDD_RECORDED holds no run for ${unsaved.join(", ")}; nothing was replayed. Unset it to record new runs.`);
+    console.error(`PDD_RECORDED holds no whole run for ${unsaved.join(", ")}; nothing was replayed. Unset it to record new runs.`);
     process.exitCode = 2;
   } else {
     if (saved === undefined) calibrate();
@@ -354,10 +384,13 @@ try {
       try {
         const log = saved === undefined ? record(script) : saved[script.name];
         logs[script.name] = log;
-        finished.add(script.name);
-        if (recordOnly) return;
+        if (recordOnly) {
+          recorded++;
+          return;
+        }
         const verdict = await replay(script.name, log);
         console.log(`${script.name}: ${verdict} (${log.length - 1} steps, ${log.filter(entry => entry.killed !== "none").length} killed)`);
+        if (verdict === "agrees" || verdict === "disagrees") finished.add(script.name);
         if (verdict !== "agrees") {
           if (verdict === "disagrees") disagreements++;
           else errors.push(`${script.name}: ${verdict}`);
@@ -377,9 +410,13 @@ try {
     rmSync(scratch, { recursive: true });
   } else console.log(`kept ${scratch}`);
 }
-if (!unsaved.length) {
-  // The summary counts only the traces that ran; one that never did is an error.
-  const notRun = all.filter(script => !finished.has(script.name)).map(script => script.name);
+if (!unsaved.length && recordOnly) {
+  // Recording replays nothing, so it prints no summary of checked traces: only what it recorded, and its exit status.
+  console.log(`recorded ${recorded} of ${all.length} runs${errors.length ? `; errors: ${errors.join("; ")}` : ""}`);
+  if (errors.length || recorded !== all.length) process.exitCode = 1;
+} else if (!unsaved.length) {
+  // The summary counts only the traces TLC gave a verdict on; one it didn't is an error.
+  const notRun = all.filter(script => !finished.has(script.name) && !errors.some(error => error.startsWith(`${script.name}: `))).map(script => script.name);
   if (notRun.length) errors.push(`${notRun.length} traces never ran: ${notRun.join(", ")}`);
   if (errors.length) console.log(`errors: ${errors.join("; ")}`);
   const ran = (scripts) => scripts.filter(script => finished.has(script.name)).length;
