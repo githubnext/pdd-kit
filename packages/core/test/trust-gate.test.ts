@@ -1280,6 +1280,20 @@ test("LemmaScript: each refuted SPOT is proved with its //@ skip off, in a scrat
   assert.equal((await gate()).ok, true);
   assert.match(fakeRead.get([...fakeRead.keys()].filter(path => path.endsWith(".check.lean")).at(-1)!)!, /^theorem dots : True := trivial$/m, "a module named .. is lsc's ...proof.lean in the test's folder, never a file above it");
   await writeFile(join(root, "src/clamp.test.ts"), spots);
+  // Lean reads the proof file command by command. A prove_correct goes whole, with the commands its `in`s chain, and an
+  // attempt from its script carries the set_option and open commands among them; every other command stays whole.
+  const proofFile = join(root, "src/clampspots.proof.lean");
+  const scopedProof = (scope: string) => writeFile(proofFile, `import «clampspots.def»\n\nset_option velvet.semantics.termination "total"\n\nset_option maxRecDepth 2000 in\ntheorem helper : True := trivial\n\n${scope}prove_correct inside by\n  velvet_vcgen [inside]\n  simp only [Pure.inside]\n  exact clamp_spec 5 0 10\n`);
+  await scopedProof("set_option synthInstance.maxSize 4096 in\nopen Nat in\nset_option linter.unusedTactic false in\n");
+  assert.equal((await gate()).ok, true);
+  const scoped = fakeRead.get([...fakeRead.keys()].filter(path => path.endsWith(".check.lean")).at(-1)!)!;
+  assert.match(scoped, /^set_option maxRecDepth 2000 in\ntheorem helper : True := trivial$/m, "a command another one scopes stays whole, with its scope");
+  assert.doesNotMatch(scoped, /^(set_option synthInstance|open Nat|set_option linter)/m, "nothing that scoped a prove_correct is left to scope another command");
+  assert.match(scoped, /^ {4}\| set_option synthInstance\.maxSize 4096 in\n {6}open Nat in\n {6}set_option linter\.unusedTactic false in\n {6}pdd_kit_attempt \(\n {8}velvet_vcgen \[refuted\]\n {8}simp only \[Pure\.refuted\]\n {8}exact clamp_spec 5 0 10\n {6}\)$/m, "an attempt from that proof's script carries the commands that scope it, as Lean's tactics");
+  await scopedProof("attribute [local simp] Nat.add_comm in\n");
+  await whole({}, /src\/clampspots\.proof\.lean:8: `attribute \[local simp\] Nat\.add_comm` scopes a prove_correct, and an attempt from its script can't carry it, since Lean's tactics have only `set_option … in` and `open … in`: write it inside the proof, or for the whole file$/);
+  await whole({ unreadable: true }, /Lean can't read src\/clampspots\.proof\.lean:3: unexpected token 'in'; expected command$/);
+  await writeFile(proofFile, "import «clampspots.def»\n\nset_option velvet.semantics.termination \"total\"\n\ntheorem helper : True := trivial\n\nprove_correct inside by\n  velvet_vcgen [inside]\n  simp only [Pure.inside]\n  exact clamp_spec 5 0 10\n");
   assert.equal(await readFile(join(root, "src/clamp.def.lean"), "utf8"), "", "a file lsc says it wrote that isn't the scratch copy's stays");
   assert.deepEqual(await scratchLeft(), [], "whatever went wrong, the scratch files are gone");
 });
