@@ -773,6 +773,15 @@ export const clauseCases: Record<string, { admits: string[]; refuses: string[] }
             lines("export function f(xs: number[]): boolean {", "  //@ ensures \\result <==> forall(k: nat, k < xs.length ==> xs[k] !== 3)", "  return !xs.includes(3);", "}"),
             lines("export function f(xs: string[]): boolean {", "  //@ requires xs.length >= 2", "  //@ ensures \\result <==> xs[1] === \"b\"", "  return xs[1] === \"b\";", "}"),
             lines("export function f(ok: boolean[]): boolean {", "  //@ ensures \\result <==> !ok[0]", "  return !ok[0];", "}"),
+            // An element or a field read through a path of elements at linear indices is a term: a bound on it holds of it.
+            lines("export interface Backend { claims: string[] }", "export function f(backends: Backend[]): boolean {", "  //@ ensures \\result <==> forall(j: nat, j < backends.length ==> forall(d: nat, d < backends[j].claims.length ==> backends[j].claims[d] !== \"\"))", "  return backends.every(b => b.claims.every(c => c !== \"\"));", "}"),
+            lines("export function f(rows: number[][]): boolean {", "  //@ ensures \\result <==> forall(j: nat, j < rows.length ==> forall(d: nat, d < rows[j].length ==> rows[j][d] > 0))", "  return rows.every(row => row.every(x => x > 0));", "}"),
+            lines("export interface Spot { at: number; ok: boolean }", "export function f(xs: string[]): Spot {", "  //@ ensures \\result.ok ==> 0 <= \\result.at && \\result.at < xs.length && xs[\\result.at] === \"a\"", "  return { at: 0, ok: xs.length > 0 && xs[0] === \"a\" };", "}"),
+            // A clause of the group, or a requires, `forall(k, guard ==> body)` gives its body at a name a read's index
+            // reads, where the guard holds of that name; under `outer ==>`, where the outer guard holds too.
+            lines("export function f(xs: number[], idx: number[]): boolean {", "  //@ requires forall(k: nat, k < idx.length ==> 0 <= idx[k] && idx[k] < xs.length)", "  //@ ensures \\result <==> forall(k: nat, k < idx.length ==> xs[idx[k]] !== 3)", "  return idx.every(i => xs[i] !== 3);", "}"),
+            lines("export function f(xs: number[]): number[] {", "  //@ ensures forall(k: nat, k < \\result.length ==> 0 <= \\result[k] && \\result[k] < xs.length)", "  //@ ensures forall(m: nat, m < \\result.length ==> xs[\\result[m]] === 3)", "  return xs.length > 0 && xs[0] === 3 ? [0] : [];", "}"),
+            lines("export function f(xs: number[], idx: number[]): boolean {", "  //@ ensures \\result ==> forall(k: nat, k < idx.length ==> 0 <= idx[k] && idx[k] < xs.length)", "  //@ ensures \\result ==> forall(k: nat, k < idx.length ==> xs[idx[k]] > 0)", "  return idx.length === 0;", "}"),
         ],
         refuses: [
             // A record's field named length is a number like any other: it bounds no index, and may be negative.
@@ -789,6 +798,22 @@ export const clauseCases: Record<string, { admits: string[]; refuses: string[] }
             // A loop in an arm of a match lsc makes is checked too: here the rest of the body, after an early return on
             // an optional, which lsc reads as the someBody of a someMatch.
             lines("export function f(x: number | undefined, xs: number[]): number {", "  if (x === undefined) return 0;", "  let i = 0;", "  while (i < xs.length) {", "    //@ invariant xs[0] === 0 || i <= xs.length", "    //@ decreases xs.length - i", "    i = i + 1;", "  }", "  return i + x;", "}"),
+            // A bound on one path says nothing of another, and a quantifier that binds an index's name again hides it. (A
+            // comparison with a literal that isn't the default, as `!== 3`, reads the same out of range in both.)
+            lines("export function f(rows: number[][]): boolean {", "  //@ ensures \\result <==> forall(j: nat, j < rows.length ==> forall(d: nat, d < rows[0].length ==> rows[j][d] > 0))", "  return true;", "}"),
+            lines("export function f(rows: number[][]): boolean {", "  //@ ensures \\result <==> forall(j: nat, j < rows.length ==> forall(d: nat, d < rows[j].length ==> forall(j: nat, j < rows.length ==> rows[j][d] > 0)))", "  return true;", "}"),
+            // A schema gives only what it states: no lower bound, a guard the read's name isn't shown to meet, an outer
+            // guard that doesn't hold at the read, or a bound by a name nothing ties to the array read.
+            lines("export function f(xs: number[], idx: number[]): boolean {", "  //@ requires forall(k: nat, k < idx.length ==> idx[k] < xs.length)", "  //@ ensures \\result <==> forall(k: nat, k < idx.length ==> xs[idx[k]] !== 3)", "  return true;", "}"),
+            lines("export function f(xs: number[], idx: number[]): boolean {", "  //@ requires forall(k: nat, k < idx.length ==> 0 <= idx[k] && idx[k] < xs.length)", "  //@ ensures \\result <==> forall(k: nat, k <= idx.length ==> xs[idx[k]] !== 3)", "  return true;", "}"),
+            lines("export function f(xs: number[], idx: number[]): boolean {", "  //@ ensures \\result ==> forall(k: nat, k < idx.length ==> 0 <= idx[k] && idx[k] < xs.length)", "  //@ ensures forall(k: nat, k < idx.length ==> xs[idx[k]] > 0)", "  return idx.length === 0;", "}"),
+            lines("export function f(xs: number[], idx: number[], n: number): boolean {", "  //@ requires forall(k: nat, k < idx.length ==> 0 <= idx[k] && idx[k] < n)", "  //@ ensures \\result <==> forall(k: nat, k < idx.length ==> xs[idx[k]] !== n)", "  return true;", "}"),
+            // A schema comes only from a clause admitted in an earlier round: two that each need the other's are refused.
+            lines("export function f(xs: number[], ys: number[], idx: number[]): boolean {", "  //@ requires forall(k: nat, k < idx.length ==> 0 <= ys[idx[k]] && ys[idx[k]] < xs.length)", "  //@ requires forall(k: nat, k < idx.length ==> 0 <= idx[k] && idx[k] < ys.length && xs[ys[idx[k]]] > 0)", "  return true;", "}"),
+            // A requires the subset refuses gives no schema, so it can't vouch for an ensures.
+            lines("export function f(xs: number[], ys: number[], idx: number[]): boolean {", "  //@ requires forall(k: nat, k < idx.length ==> 0 <= idx[k] && idx[k] < xs.length && ys[k] > 0)", "  //@ ensures \\result <==> forall(k: nat, k < idx.length ==> xs[idx[k]] !== 3)", "  return true;", "}"),
+            // A schema over natural numbers is read only at a name shown not to be negative: Lean reads idx[-1] as idx[0].
+            lines("export function f(xs: number[], idx: number[]): boolean {", "  //@ requires forall(k: nat, k < idx.length ==> 0 <= idx[k] && idx[k] < xs.length)", "  //@ ensures \\result <==> forall(i: int, i < idx.length ==> xs[idx[i]] !== 3)", "  return true;", "}"),
         ],
     },
     "clause-subtraction": {
@@ -796,6 +821,8 @@ export const clauseCases: Record<string, { admits: string[]; refuses: string[] }
             lines("export function f(s: string): boolean {", "  //@ ensures s !== \"\" ==> \\result === (s.slice(s.length - 1, s.length) === \".\")", "  return s.length > 0 && s.slice(s.length - 1, s.length) === \".\";", "}"),
             lines("export function f(s: string): boolean {", "  //@ ensures \\result <==> s.length < 3", "  return s.length < 3;", "}"),
             lines("export function f(x: number): boolean {", "  //@ ensures \\result === (x - 3 < 0)", "  return x - 3 < 0;", "}"),
+            // A parameter of a type that names a natural number (`abbrev Index := Nat` in lsc's Lean) is one.
+            lines("//@ type nat", "type Index = number;", "export function f(s: string, start: Index): Index {", "  //@ ensures \\result === s.length || (start + 2 <= \\result && s.slice(\\result - 2, \\result) === \"*)\")", "  return s.length;", "}"),
         ],
         refuses: [
             lines("export function f(s: string): boolean {", "  //@ ensures \\result <==> s.length - 3 < 0", "  return s.length < 3;", "}"),
@@ -805,6 +832,7 @@ export const clauseCases: Record<string, { admits: string[]; refuses: string[] }
             // Two copies of one unfaithful clause can't vouch for each other: each is refused.
             lines("export function f(s: string): boolean {", "  //@ ensures s.length - 1 >= 0", "  //@ ensures s.length - 1 >= 0", "  return true;", "}"),
             lines("export function f(s: string): boolean {", "  //@ requires s.length - 1 >= 0", "  //@ requires s.length - 1 >= 0", "  return true;", "}"),
+            lines("//@ type nat", "type Index = number;", "export function f(s: string, start: number): Index {", "  //@ ensures \\result === s.length || (start + 2 <= \\result && s.slice(\\result - 2, \\result) === \"*)\")", "  return s.length;", "}"),
         ],
     },
 };
@@ -839,6 +867,55 @@ export const clauseFamily = {
         "  //@ ensures \\result === 0 - 1 || \\result === 1",
         "  return b ? 1 : 0 - 1;",
         "}",
+        // Reads through a path of elements and fields, bounded by the clause, by a schema of the group or under an outer
+        // guard, and a subtraction of a parameter whose type names a natural number.
+        "export interface Claimant { claims: string[] }",
+        "export function claimsFilled(backends: Claimant[]): boolean {",
+        "  //@ ensures \\result <==> forall(j: nat, j < backends.length ==> forall(d: nat, d < backends[j].claims.length ==> backends[j].claims[d] !== \"\"))",
+        "  return backends.every(b => b.claims.every(c => c !== \"\"));",
+        "}",
+        "export function rowsPositive(rows: number[][]): boolean {",
+        "  //@ ensures \\result <==> forall(j: nat, j < rows.length ==> forall(d: nat, d < rows[j].length ==> rows[j][d] > 0))",
+        "  return rows.every(row => row.every(x => x > 0));",
+        "}",
+        "export function hitsOf(xs: number[], v: number): number[] {",
+        "  //@ ensures forall(k: nat, k < \\result.length ==> 0 <= \\result[k] && \\result[k] < xs.length)",
+        "  //@ ensures forall(k: nat, k < \\result.length ==> xs[\\result[k]] === v)",
+        "  //@ type i nat",
+        "  const out: number[] = [];",
+        "  for (let i = 0; i < xs.length; i++) {",
+        "    //@ decreases xs.length - i",
+        "    if (xs[i]! === v) out.push(i);",
+        "  }",
+        "  return out;",
+        "}",
+        "export function allPicked(xs: number[], idx: number[]): boolean {",
+        "  //@ ensures \\result ==> forall(k: nat, k < idx.length ==> 0 <= idx[k] && idx[k] < xs.length)",
+        "  //@ ensures \\result ==> forall(k: nat, k < idx.length ==> xs[idx[k]] > 0)",
+        "  //@ type k nat",
+        "  let ok = true;",
+        "  for (let k = 0; k < idx.length; k++) {",
+        "    //@ decreases idx.length - k",
+        "    const i = idx[k]!;",
+        "    if (!(i >= 0 && i < xs.length && xs[i]! > 0)) ok = false;",
+        "  }",
+        "  return ok;",
+        "}",
+        "export interface Spot { at: number; ok: boolean }",
+        "export function firstA(xs: string[]): Spot {",
+        "  //@ ensures \\result.ok ==> 0 <= \\result.at && \\result.at < xs.length && xs[\\result.at] === \"a\"",
+        "  //@ ensures !\\result.ok ==> \\result.at === 0 - 1",
+        "  if (xs.length > 0 && xs[0]! === \"a\") return { at: 0, ok: true };",
+        "  if (xs.length > 1 && xs[1]! === \"a\") return { at: 1, ok: true };",
+        "  return { at: 0 - 1, ok: false };",
+        "}",
+        "//@ type nat",
+        "type Index = number;",
+        "export function closeAt(s: string, start: Index): Index {",
+        "  //@ ensures \\result === s.length || (start + 2 <= \\result && s.slice(\\result - 2, \\result) === \"*)\")",
+        "  if (start + 2 <= s.length && s.slice(start, start + 2) === \"*)\") return start + 2;",
+        "  return s.length;",
+        "}",
         "export function head(xs: number[]): number {",
         "  //@ ensures \\result === xs[0]",
         "  if (xs.length > 0) return xs[0]!;",
@@ -854,6 +931,21 @@ export const clauseFamily = {
         ...[[], [3], [1, 2], [1, 3, 5], [0]].map(xs => ({ fn: "noThree", ensures: 1, args: [xs], node: (r: unknown) => r === xs.every(x => x !== 3) })),
         ...[[], [true], [true, true], [true, false], [false, true, true]].map(ok => ({ fn: "bothSet", ensures: 1, args: [ok], node: (r: unknown) => r === (ok.length >= 2 && ok[0]! && ok[1]!) })),
         ...[true, false].map(b => ({ fn: "signOf", ensures: 1, args: [b], node: (r: unknown) => r === 0 - 1 || r === 1 })),
+        ...[[], [{ claims: [] }], [{ claims: ["a"] }, { claims: ["b", ""] }], [{ claims: ["x", "y"] }, { claims: [] }], [{ claims: [""] }]].map(backends => ({ fn: "claimsFilled", ensures: 1, args: [backends], node: (r: unknown) => r === backends.every(b => b.claims.every(c => c !== "")) })),
+        ...[[], [[]], [[1, 2], [0]], [[4], [5, 6]], [[1], [], [2, 0 - 3]]].map(rows => ({ fn: "rowsPositive", ensures: 1, args: [rows], node: (r: unknown) => r === rows.every(row => row.every(x => x > 0)) })),
+        ...([[[], 1], [[1], 1], [[1, 2, 1], 1], [[3, 4], 5], [[0, 0, 7], 0]] as [number[], number][]).flatMap(([xs, v]) => [
+            { fn: "hitsOf", ensures: 1, args: [xs, v], node: (r: unknown) => (r as number[]).every(k => 0 <= k && k < xs.length) },
+            { fn: "hitsOf", ensures: 2, args: [xs, v], node: (r: unknown) => (r as number[]).every(k => xs[k] === v) },
+        ]),
+        ...([[[1, 2], [0, 1]], [[1, 0], [1]], [[5], [0 - 1]], [[5], [3]], [[], []]] as [number[], number[]][]).flatMap(([xs, idx]) => [
+            { fn: "allPicked", ensures: 1, args: [xs, idx], node: (r: unknown) => !r || idx.every(k => 0 <= k && k < xs.length) },
+            { fn: "allPicked", ensures: 2, args: [xs, idx], node: (r: unknown) => !r || idx.every(k => xs[k]! > 0) },
+        ]),
+        ...[[], ["a"], ["b", "a"], ["b", "c"], ["c", "b", "a"]].flatMap(xs => [
+            { fn: "firstA", ensures: 1, args: [xs], node: (r: unknown) => { const spot = r as { at: number; ok: boolean }; return !spot.ok || (0 <= spot.at && spot.at < xs.length && xs[spot.at] === "a"); } },
+            { fn: "firstA", ensures: 2, args: [xs], node: (r: unknown) => (r as { ok: boolean }).ok || (r as { at: number }).at === 0 - 1 },
+        ]),
+        ...([["*)", 0], ["a*)", 1], ["ab", 0], ["(* x *)", 5], ["", 0], ["*)", 1]] as [string, number][]).map(([text, start]) => ({ fn: "closeAt", ensures: 1, args: [text, start], node: (r: unknown) => r === text.length || (start + 2 <= (r as number) && text.slice((r as number) - 2, r as number) === "*)") })),
     ] as { fn: string; ensures: number; args: Value[]; node: (result: unknown) => boolean }[],
     /** The clause outside the subset, on an input where Lean's reading and Node's differ. */
     divergent: { fn: "head", ensures: 1, args: [[]] as Value[], node: (r: unknown) => r === ([] as number[])[0] },
