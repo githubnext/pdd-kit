@@ -669,8 +669,12 @@ const rules = {
     if (!node.name) return "has no name";
     if (!node.body) {
       if (!hasModifier(ts, node, ts.SyntaxKind.DeclareKeyword)) return "has no body";
-      const named = new RegExp(`^\\s*//@\\s*extern\\s+${node.name.text}\\b`, "m");
-      return named.test(node.getFullText(source)) ? { walk: [] } : "is a declare function with no //@ extern contract";
+      // lsc writes a declare function as an opaque with its contract when a line of its text is an `//@ extern` directive in
+      // lsc's own grammar and no `//@ skip` leads it. Only a comment leading it counts here, and every name its lines give
+      // is the function's own.
+      const comments = (ts.getLeadingCommentRanges(source.text, node.pos) ?? []).map(range => source.text.slice(range.pos, range.end));
+      const named = comments.flatMap(comment => [...comment.matchAll(/^[ \t]*\/\/@ extern[ \t]+(\S+)/gm)].map(match => match[1]));
+      return named.length && named.every(name => name === node.name.text) && !leadingDirective(ts, source, node, "skip") ? { walk: [] } : "is a declare function with no //@ extern contract";
     }
     // lsc writes a function as an opaque, translating none of its body, when a line of its own text, above it or in its
     // body, is an `//@ extern` directive in lsc's own grammar and no `//@ skip` leads it; the opaque takes the name the

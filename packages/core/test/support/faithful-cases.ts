@@ -40,12 +40,18 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             lines("function g(x: number): number {", "  return x + 1;", "}", "export function f(x: number): number {", "  return g(x);", "}"),
             // lsc writes a function with an //@ extern line of its own name as an opaque, translating none of its body.
             lines("// TRUSTED: JavaScript's own parseInt and String.fromCodePoint read the digits as a character.", "//@ extern hexCharacter", "export function hexCharacter(digits: string): string {", "  return String.fromCodePoint(parseInt(digits, 16));", "}"),
+            // A declare function with an //@ extern line of its own name is the contract of an opaque of that name.
+            lines("// TRUSTED: the digits as a character.", "//@ extern hexCharacter", "declare function hexCharacter(digits: string): string;", "export function f(digits: string): string {", "  return hexCharacter(digits);", "}"),
         ],
         refuses: [
             [lines("// TRUSTED: the digits as a character.", "//@ extern other", "export function hexCharacter(digits: string): string {", "  return String.fromCodePoint(parseInt(digits, 16));", "}"), "function-declaration"],
             [lines("export function hexCharacter(digits: string): string {", "  return digits;", "}", "export function f(digits: string): string {", "  //@ extern hexCharacter", "  return hexCharacter(digits);", "}"), "function-declaration"],
             // lsc's grammar has one space between //@ and extern: it doesn't read this line, so it translates the body.
             [lines("// TRUSTED: the digits as a character.", "//@  extern hexCharacter", "export function hexCharacter(digits: string): string {", "  return String.fromCodePoint(parseInt(digits, 16));", "}"), "property"],
+            // The same grammar for a declare function: lsc reads no extern in a line with two spaces, and one naming
+            // hexCharacter.of is an opaque of that other name, so neither is a contract of hexCharacter.
+            [lines("// TRUSTED: the digits as a character.", "//@  extern hexCharacter", "declare function hexCharacter(digits: string): string;", "export function f(digits: string): string {", "  return hexCharacter(digits);", "}"), "function-declaration"],
+            [lines("// TRUSTED: the digits as a character.", "//@ extern hexCharacter.of", "declare function hexCharacter(digits: string): string;", "export function f(digits: string): string {", "  return hexCharacter(digits);", "}"), "function-declaration"],
             [lines("export function f(x: number, n = x + 1): number {", "  return n;", "}"), "function-declaration"],
             [lines("export async function f(x: number): Promise<number> {", "  return x;", "}"), "function-declaration"],
             [lines("export function* f(x: number): Generator<number> {", "  yield x;", "}"), "function-declaration"],
