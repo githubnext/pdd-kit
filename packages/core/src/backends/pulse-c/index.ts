@@ -361,7 +361,9 @@ function palAndFStar(unit: Pick<Unit, "files" | "spots">, strict: boolean): Comm
 
 /**
  * The script that copies a compilation database, `$1`, into the check's own file `$2`, read once through one open file,
- * with its identity in `$2.id`: its device, inode, size and modification time, as that open file has them.
+ * with its identity in `$2.id`: its device, inode, size and modification time, as that open file has them; and in
+ * `$2.path` the path as Node.js was given it, which on Windows is the native one the shell translated, so the database
+ * is opened by the same path each time.
  */
 const databaseCopyScript = [
     'const { closeSync, fstatSync, openSync, readFileSync, writeFileSync } = require("node:fs");',
@@ -374,26 +376,32 @@ const databaseCopyScript = [
     'if (before.size !== after.size || before.mtimeNs !== after.mtimeNs || BigInt(bytes.length) !== after.size) { console.error(path + " changed while pulse-c\'s check read it"); process.exit(2); }',
     'writeFileSync(copy, bytes, { flag: "wx", mode: 0o600 });',
     'writeFileSync(copy + ".id", [after.dev, after.ino, after.size, after.mtimeNs].join(" ") + "\\n", { flag: "wx", mode: 0o600 });',
+    'writeFileSync(copy + ".path", path, { flag: "wx", mode: 0o600 });',
 ];
 
 /**
- * The script that says whether each compilation database the check read, the lines of `$1`, the k-th copied to `$2/k`,
- * is still the very file the check read: the same bytes, and the same device, inode, size and modification time. Each
- * that isn't prints why.
+ * The script that says whether each compilation database the check read, one a line of `$1`, the k-th copied to `$2/k`,
+ * is still the very file the check read: the same bytes, and the same device, inode, size and modification time, through
+ * one open file that nothing writes while it is read. It opens each by the path its copy was taken from (`$2/k.path`).
+ * Each that isn't prints why.
  */
 const databaseSameScript = [
     'const { closeSync, fstatSync, openSync, readFileSync } = require("node:fs");',
     "const [list, folder] = process.argv.slice(2);",
     "let changed = false;",
-    'readFileSync(list, "utf8").split("\\n").filter(Boolean).forEach((path, index) => {',
+    'readFileSync(list, "utf8").split("\\n").filter(Boolean).forEach((_, index) => {',
     '  const copy = folder + "/" + (index + 1);',
+    '  const path = readFileSync(copy + ".path", "utf8");',
     "  let why;",
     "  try {",
     '    const fd = openSync(path, "r");',
     "    try {",
-    "      const stat = fstatSync(fd, { bigint: true });",
-    '      if (!readFileSync(fd).equals(readFileSync(copy))) why = "its bytes differ from the ones the check read";',
-    '      else if ([stat.dev, stat.ino, stat.size, stat.mtimeNs].join(" ") !== readFileSync(copy + ".id", "utf8").trim()) why = "it is another file, or the same one written again (its device, inode, size or modification time differ)";',
+    "      const before = fstatSync(fd, { bigint: true });",
+    "      const bytes = readFileSync(fd);",
+    "      const after = fstatSync(fd, { bigint: true });",
+    '      if (before.size !== after.size || before.mtimeNs !== after.mtimeNs) why = "it was written while the check compared it";',
+    '      else if (!bytes.equals(readFileSync(copy))) why = "its bytes differ from the ones the check read";',
+    '      else if ([after.dev, after.ino, after.size, after.mtimeNs].join(" ") !== readFileSync(copy + ".id", "utf8").trim()) why = "it is another file, or the same one written again (its device, inode, size or modification time differ)";',
     "    } finally {",
     "      closeSync(fd);",
     "    }",
