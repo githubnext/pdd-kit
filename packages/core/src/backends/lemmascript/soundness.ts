@@ -32,9 +32,12 @@ export type SoundnessLsc = {
  * - lsc's extract failing, or a default that isn't a literal (defaults.ts), file by file;
  * - `lsc gen --backend=lean` refusing a file or warning about it, then a change to an array or object lsc's Lean
  *   doesn't follow (mutations.ts) and a union read outside the allowlist (union-fields.ts), file by file.
- * `gen` writes beside each file and puts the tree back as it found it (lsc-gen.ts).
+ * `gen` writes beside each file and puts the tree back as it found it (lsc-gen.ts). With `importsAccounted`, the caller
+ * (the trust gate) carries an imported function's unproved `//@` contract itself, proved by a file it checks or by a
+ * TRUSTED comment at the import, so a finding about an import only for that contract is left to it
+ * (`ClosureProblem.contract`); a finding about an impure import stays, whatever comment the import has.
  */
-export async function soundnessProblems(files: readonly string[], root: string, lsc: SoundnessLsc, signal: AbortSignal): Promise<SoundnessProblem[]> {
+export async function soundnessProblems(files: readonly string[], root: string, lsc: SoundnessLsc, signal: AbortSignal, options: { importsAccounted?: boolean } = {}): Promise<SoundnessProblem[]> {
   const unit = files.map(file => relative(root, resolve(root, file)));
   const problems: SoundnessProblem[] = [];
   const at = (file: string, line: number | undefined) => `${file}${line === undefined ? "" : ` line ${line}`}`;
@@ -44,6 +47,7 @@ export async function soundnessProblems(files: readonly string[], root: string, 
       problems.push({ file, ...problem.line === undefined ? {} : { line: problem.line }, check: "accessor", detail: problem.detail, reason: `${at(file, problem.line)}: ${problem.detail}` });
     }
     for (const problem of await closureProblems(path, signal, { root, unit })) {
+      if (problem.contract && options.importsAccounted) continue;
       if (problem.kind === "unreadable") problems.push({ file, check: "closure", detail: problem.detail, reason: `${file} ${problem.detail}` });
       else problems.push({ file, line: problem.line, check: problem.kind === "closure" ? "closure" : problem.kind === "scope" ? "scope" : "module state", detail: problem.detail, reason: `${at(file, problem.line)}: ${problem.detail}` });
     }
@@ -63,7 +67,7 @@ export async function soundnessProblems(files: readonly string[], root: string, 
     if (generated.refused !== undefined) return [{ file, check: "lsc gen", detail: `lsc gen --backend=lean refuses it: ${generated.refused}`, reason: `lsc gen --backend=lean refuses ${file}: ${generated.refused}` }];
     if (generated.warnings.length) return [...new Set(generated.warnings)].map(warning => ({ file, check: "lsc gen", detail: `lsc gen --backend=lean warns: ${warning}`, reason: `lsc gen --backend=lean warns about ${file}: ${warning}` }));
     // A change lsc's Lean doesn't follow and a union read outside the allowlist are refused together, each with its line.
-    const found = changeProblems(path, new Map(files.map(other => [resolve(root, other), reports.get(other)!.functions])), new Set(reports.get(file)!.externs.map(entry => entry.qualified)))
+    const found = changeProblems(path, new Map(files.map(other => [resolve(root, other), reports.get(other)!.functions])), new Set(reports.get(file)!.externs.map(entry => entry.qualified)), undefined, root)
       .map(problem => ({ file, ...problem.line === undefined ? {} : { line: problem.line }, check: "change", detail: problem.detail, reason: `${at(file, problem.line)}: ${problem.detail}` }));
     if (await declaresUnion(lsc.run, file)) {
       for (const problem of await unionFieldProblems(file, root, reports.get(file)!, generated.files)) found.push({ file, ...problem.line === undefined ? {} : { line: problem.line }, check: "union", detail: problem.detail, reason: `${at(file, problem.line)}: ${problem.detail}` });

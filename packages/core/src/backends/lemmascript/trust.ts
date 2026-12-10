@@ -80,6 +80,12 @@ type Extern = { qualified: string; flat: string; requires: string[]; ensures: st
  */
 type Extracted = { functions: string[]; signatures: Map<string, Signature>; typed: Map<string, { name: string; type: string }[]>; contracts: Map<string, { requires: string[]; ensures: string[] }>; externs: Extern[]; types: Map<string, unknown> };
 
+/**
+ * What lsc assumes of every extern beside its contract: it writes the extern as an opaque Lean function of its
+ * arguments, which gives the same result for the same arguments and leaves them, and any other state, as they were.
+ */
+const assumesPure = "lsc assumes pure: same arguments, same result, changes neither its arguments nor any other state";
+
 /** The signature of a function or an extern in lsc's report. */
 function signatureOf(entry: { params?: unknown; tsParams?: unknown; returnTy?: unknown }): Signature {
   const params = Array.isArray(entry.params) ? (entry.params as { name?: unknown; type?: unknown }[]).map((param, index) => ({ name: typeof param?.name === "string" ? param.name : `#${index + 1}`, ...param?.type === undefined ? {} : { type: param.type } })) : undefined;
@@ -983,7 +989,7 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
     for (const unit of ts === undefined ? [] : units) {
       let found: SoundnessProblem[];
       try {
-        found = await (options.soundness ?? ((checked, at, how) => soundnessProblems(checked, at, how, new AbortController().signal)))(unit, root, asked);
+        found = await (options.soundness ?? ((checked, at, how) => soundnessProblems(checked, at, how, new AbortController().signal, { importsAccounted: true })))(unit, root, asked);
       } catch (error) {
         found = [{ file: unit[0]!, check: "soundness", detail: `the checks couldn't run: ${error instanceof Error ? error.message : String(error)}`, reason: "" }];
       }
@@ -1022,12 +1028,13 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
         await rm(copy, { force: true });
       }
     }
-    // Each extern lsc assumes: an //@ extern site with its TRUSTED comment, or a function a checked file proves.
+    // Each extern lsc assumes: an //@ extern site with its TRUSTED comment, or a function a checked file proves. lsc's
+    // opaque for it is a Lean function of its arguments, so the account says what that assumes beside the contract.
     const placed = externSites(source);
     for (const extern of report.externs) {
       const at = placed.filter(site => site.name === extern.qualified).map(site => site.line);
       const contract = extern.requires.length || extern.ensures.length ? `whose contract is the axiom ${extern.flat}_spec` : "with no contract";
-      if (at.length) { sites.push({ label: `//@ extern ${extern.qualified} (lsc's opaque ${extern.flat}, ${contract})`, source, anchors: at }); continue; }
+      if (at.length) { sites.push({ label: `//@ extern ${extern.qualified} (lsc's opaque ${extern.flat}, ${contract}; ${assumesPure})`, source, anchors: at }); continue; }
       // Not an //@ extern: a function imported from another file, which the code calls. It is proved only when the file
       // it comes from is one this gate checks and lsc reads the function there; otherwise lsc assumes it, an opaque
       // function (deterministic and pure) and any contract an axiom, and the import carries its TRUSTED comment.
@@ -1113,7 +1120,7 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
         const carriedAt = bound?.anchor === undefined ? undefined : JSON.stringify([bound.via, bound.anchor.line, extern.qualified, bound.from, bound.at, extern.requires, extern.ensures]);
         if (carriedAt !== undefined && carried.has(carriedAt)) continue;
         if (carriedAt !== undefined) carried.add(carriedAt);
-        sites.push({ label: `imported ${extern.qualified}${through}, ${which} (lsc's opaque ${extern.flat}, assumed deterministic and pure, ${contract})`, ...bound?.anchor === undefined ? {} : { source: bound.anchor.source }, anchors: binding === undefined ? [] : [binding.line] });
+        sites.push({ label: `imported ${extern.qualified}${through}, ${which} (lsc's opaque ${extern.flat}, ${contract}; ${assumesPure})`, ...bound?.anchor === undefined ? {} : { source: bound.anchor.source }, anchors: binding === undefined ? [] : [binding.line] });
       }
     }
   }

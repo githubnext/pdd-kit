@@ -143,7 +143,7 @@ async function reportFile(file: string, shown: string, unit: readonly string[], 
   for (const problem of faithfulProblemsIn(file)) lines.push(`UNFAITHFUL ${shown}${problem.line === undefined ? "" : `:${problem.line}`}: ${problem.detail}`);
   for (const problem of await faithfulClauseProblemsIn(file, cwd, extracted, signal)) lines.push(`UNFAITHFUL ${shown}${problem.line === undefined ? "" : `:${problem.line}`}: ${problem.detail}`);
   // A call to a function lsc leaves out of a file of the unit is refused.
-  for (const problem of changeProblems(file, translated, new Set("problem" in extracted ? [] : extracted.report.externs.map(entry => entry.qualified)))) lines.push(`MUTATION ${shown}${problem.line === undefined ? "" : `:${problem.line}`}: ${problem.detail}`);
+  for (const problem of changeProblems(file, translated, new Set("problem" in extracted ? [] : extracted.report.externs.map(entry => entry.qualified)), undefined, cwd)) lines.push(`MUTATION ${shown}${problem.line === undefined ? "" : `:${problem.line}`}: ${problem.detail}`);
 
   const base = join(dirname(file), basename(file, extname(file)));
   const proof = await read(`${base}.proof.lean`);
