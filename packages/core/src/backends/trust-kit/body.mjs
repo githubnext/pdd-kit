@@ -3087,10 +3087,12 @@ function readExtract(stdout) {
     const functions = [];
     const signatures = new Map();
     const typed = new Map();
+    const contracts = new Map();
     for (const entry of report.functions) {
         if (typeof entry?.name !== "string")
             return "a function in its report has no name";
         functions.push(entry.name);
+        contracts.set(entry.name, { requires: strings(entry.requires) ? entry.requires : [], ensures: strings(entry.ensures) ? entry.ensures : [] });
         const own = signatureOf(entry);
         signatures.set(entry.name, own);
         const annotations = Array.isArray(entry.typeAnnotations) ? entry.typeAnnotations : [];
@@ -3108,7 +3110,7 @@ function readExtract(stdout) {
             return "an extern in its report has no name or contract";
         externs.push({ qualified: entry.qualified, flat: typeof entry.flat === "string" ? entry.flat : entry.qualified.replace(/\./g, "_"), requires: entry.requires, ensures: entry.ensures, signature: signatureOf(entry) });
     }
-    return { functions, signatures, typed, externs, types };
+    return { functions, signatures, typed, contracts, externs, types };
 }
 /** The declarations compared for each exporter and importer, by name: what `typeDifference` found, kept as long as the reports are. */
 const comparedDeclarations = new WeakMap();
@@ -3506,43 +3508,57 @@ async function lemmascriptTrust(options) {
         }
         return typescript;
     };
-    /**
-     * The import that binds `head`, the first name of an extern in `file`'s Lean, with the file it is in and that file's
-     * text: `file`'s own, or else the nearest file `file` imports, however deep, that binds it. lsc's Lean for `file`
-     * declares the externs of the files it imports too (a test that imports a core gets the core's imported functions),
-     * though `file` has no import of its own for them. Undefined when no file binds it, or when the nearest files that do
-     * import it from different places or under different names.
-     */
-    const bindingOf = async (ts, file, head) => {
-        const seen = new Set([file]);
-        for (let level = [file]; level.length;) {
-            const found = [];
-            const next = [];
-            for (const at of level) {
-                const source = sources.get(at) ?? await readFile(at, "utf8").then(text => readSourceText(at, text, "typescript"), () => undefined);
-                if (source === undefined)
-                    continue;
-                const bindings = importBindings(ts, at, source.lines.join("\n"));
-                const binding = bindings.find(entry => entry.local === head);
-                if (binding !== undefined) {
-                    found.push({ file: at, binding, source });
-                    continue;
-                }
-                for (const entry of bindings) {
-                    const target = resolveWith(ts, resolutions, entry.specifier, at);
-                    if (target !== undefined && !target.split(sep).includes("node_modules") && !seen.has(target)) {
-                        seen.add(target);
-                        next.push(target);
+    /** Each value import of every file `file` imports, however deep, as TypeScript resolves them (`node_modules` left out), with the file it is in; `file`'s own first. */
+    const reachable = new Map();
+    const reachableBindings = (ts, file) => {
+        let found = reachable.get(file);
+        if (found === undefined) {
+            found = (async () => {
+                const all = [];
+                const seen = new Set([file]);
+                for (const queue = [file]; queue.length;) {
+                    const at = queue.shift();
+                    const text = sources.get(at)?.lines.join("\n") ?? await readFile(at, "utf8").catch(() => undefined);
+                    if (text === undefined)
+                        continue;
+                    for (const binding of importBindings(ts, at, text)) {
+                        all.push({ file: at, binding });
+                        const target = resolveWith(ts, resolutions, binding.specifier, at);
+                        if (target !== undefined && !target.split(sep).includes("node_modules") && !seen.has(target)) {
+                            seen.add(target);
+                            queue.push(target);
+                        }
                     }
                 }
-            }
-            if (found.length) {
-                const where = (entry) => `${resolveWith(ts, resolutions, entry.binding.specifier, entry.file) ?? entry.binding.specifier}\u0000${entry.binding.imported}`;
-                return found.every(entry => where(entry) === where(found[0])) ? found[0] : undefined;
-            }
-            level = next;
+                return all;
+            })();
+            reachable.set(file, found);
         }
-        return undefined;
+        return found;
+    };
+    /**
+     * Where `head`, the first name of an extern in `file`'s Lean, comes from: lsc's Lean for `file` declares the externs of
+     * every file it imports, however deep (a test that imports a core gets the core's imported functions), though `file`
+     * may have no import of its own for them. Every import of that name in `file` and the files it reaches must name the
+     * same module and export, or none is taken: lsc may write the extern's contract from any of them. Its anchor, where a
+     * TRUSTED comment may carry the assumption, is such an import in `file` or in another file this gate checks, never in
+     * a file it doesn't, whose comments it doesn't read.
+     */
+    const bindingOf = async (ts, file, head) => {
+        const named = (await reachableBindings(ts, file)).filter(entry => entry.binding.local === head);
+        if (named.length === 0)
+            return undefined;
+        const where = (entry) => `${resolveWith(ts, resolutions, entry.binding.specifier, entry.file) ?? `?${entry.file}\u0000${entry.binding.specifier}`}\u0000${entry.binding.imported}`;
+        if (!named.every(entry => where(entry) === where(named[0])))
+            return undefined;
+        const anchored = named.find(entry => entry.file === file) ?? named.find(entry => checked(entry.file) === entry.file);
+        const source = anchored === undefined ? undefined : sources.get(anchored.file);
+        return {
+            from: resolveWith(ts, resolutions, named[0].binding.specifier, named[0].file),
+            imported: named[0].binding.imported,
+            via: (anchored ?? named[0]).file,
+            ...anchored === undefined || source === undefined ? {} : { anchor: { binding: anchored.binding, source } },
+        };
     };
     for (const file of files) {
         const text = await readFile(file, "utf8").catch(() => undefined);
@@ -3618,10 +3634,10 @@ async function lemmascriptTrust(options) {
                 continue;
             const head = extern.qualified.split(".")[0];
             const bound = await bindingOf(ts, file, head);
-            const binding = bound?.binding;
-            const from = bound === undefined ? undefined : resolveWith(ts, resolutions, bound.binding.specifier, bound.file);
-            const through = bound === undefined || bound.file === file ? "" : ` through ${show(bound.file)}`;
-            const name = binding?.imported === "*" ? extern.qualified.split(".").slice(1).join(".") : binding?.imported;
+            const binding = bound?.anchor?.binding;
+            const from = bound?.from;
+            const through = bound === undefined || bound.via === file ? "" : ` through ${show(bound.via)}`;
+            const name = bound?.imported === "*" ? extern.qualified.split(".").slice(1).join(".") : bound?.imported;
             const checkedAs = from === undefined ? undefined : checked(from);
             // The import is proved by the file this gate checked only under the very name it imports: each name of one source
             // reads its own imports from where that name puts it, so another name of it is another module of that source.
@@ -3634,12 +3650,19 @@ async function lemmascriptTrust(options) {
             // over every value of them: a binder the definition gives another type, as a //@ type line does (nat for a
             // number), makes that axiom say what the proof never covered, which can prove anything (upstream LemmaScript#469).
             const mismatch = proved ? typedImport(extern, extracted.get(input), report, name) : { typed: false, differs: [] };
-            if (mismatch.differs.length)
-                fail(`IMPORT     ${show(bound?.file ?? file)}${binding === undefined ? "" : `:${binding.line}`}  imports ${extern.qualified} from ${show(input)}${through}, ${mismatch.differs.join(", ")}: lsc's opaque ${extern.flat} here takes the types the call declares, and its axiom ${extern.flat}_spec holds for every value of them, so unless lsc shows they are the definition's, it can prove what the proof there never covered. ${mismatch.typed ? "Drop the //@ type line and state the bound as a //@ requires, or don't import the function" : "Declare the function's parameters and result alike in both files, with no destructured parameter and no alias lsc types otherwise, or don't import the function"}`);
+            // The axiom is the contract lsc writes here, which must be the one the checked file proves: an import lsc reads
+            // elsewhere than the gate does gives another.
+            const own = proved ? extracted.get(input).contracts.get(name) : undefined;
+            const sameContract = own === undefined || (JSON.stringify(own.requires) === JSON.stringify(extern.requires) && JSON.stringify(own.ensures) === JSON.stringify(extern.ensures));
+            const clauses = (contract) => [...contract.requires.map(clause => `requires ${clause}`), ...contract.ensures.map(clause => `ensures ${clause}`)].join("; ") || "no contract";
+            if (!sameContract)
+                fail(`IMPORT     ${show(bound?.via ?? file)}${binding === undefined ? "" : `:${binding.line}`}  imports ${extern.qualified} from ${show(input)}${through}, but lsc's axiom ${extern.flat}_spec here states ${clauses(extern)}, and ${show(input)} proves ${clauses(own)}: lsc read the function from another import than the gate did, so the proof there doesn't cover the axiom here. Import the function under one name from one module everywhere the file reaches`);
+            else if (mismatch.differs.length)
+                fail(`IMPORT     ${show(bound?.via ?? file)}${binding === undefined ? "" : `:${binding.line}`}  imports ${extern.qualified} from ${show(input)}${through}, ${mismatch.differs.join(", ")}: lsc's opaque ${extern.flat} here takes the types the call declares, and its axiom ${extern.flat}_spec holds for every value of them, so unless lsc shows they are the definition's, it can prove what the proof there never covered. ${mismatch.typed ? "Drop the //@ type line and state the bound as a //@ requires, or don't import the function" : "Declare the function's parameters and result alike in both files, with no destructured parameter and no alias lsc types otherwise, or don't import the function"}`);
             else if (proved)
                 lines.push(`proved     ${extern.qualified}  imported from ${show(input)}${through}, which this gate checks too`);
             else
-                sites.push({ label: `imported ${extern.qualified}${through}, ${which} (lsc's opaque ${extern.flat}, assumed deterministic and pure, ${contract})`, ...bound === undefined ? {} : { source: bound.source }, anchors: binding === undefined ? [] : [binding.line] });
+                sites.push({ label: `imported ${extern.qualified}${through}, ${which} (lsc's opaque ${extern.flat}, assumed deterministic and pure, ${contract})`, ...bound?.anchor === undefined ? {} : { source: bound.anchor.source }, anchors: binding === undefined ? [] : [binding.line] });
         }
     }
     // A refuted SPOT is never code anything outside the tests uses: no other file may import its test file at all, as
