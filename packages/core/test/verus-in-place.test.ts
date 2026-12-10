@@ -1728,6 +1728,17 @@ test("real Verus: a crate with a non-ASCII function name and a non-ASCII char li
     assert.equal(account.lines.at(-1), justifiedLine, text);
 });
 
+test("real Verus: a crate whose function name is spelled decomposed, as rustc's NFC spelling of it isn't, passes the account from the copy with an ASCII stand-in", { skip: realVerus, timeout: 1_800_000 }, async t => {
+    await ownTargetDir(t, "verus-non-ascii-decomposed");
+    const saved = process.env.PATH;
+    process.env.PATH = `${join(process.env.PDD_VERUS_BIN!, "..")}${delimiter}${saved}`;
+    t.after(() => { process.env.PATH = saved; });
+    const account = await trustAccount(await realProbe(t, "non_ascii_decomposed"), undefined, spawnCommand, verusRelease);
+    const text = account.lines.join("\n");
+    assert.match(text, /its sources have 1 non-ASCII identifier\(s\) \(nai\u0308ve\)/, text);
+    assert.equal(account.lines.at(-1), justifiedLine, text);
+});
+
 test("real Verus: a crate whose own build uses another Rust than Verus's gets a note naming both and pinning Verus's, and its expansions are compared with Verus's own Rust, so another compiler's derives are no difference", { skip: realVerus, timeout: 1_800_000 }, async t => {
     await ownTargetDir(t, "verus-other-rust");
     const saved = process.env.PATH;

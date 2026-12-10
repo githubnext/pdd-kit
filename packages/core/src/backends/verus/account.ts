@@ -681,8 +681,9 @@ async function renamedAccount(crate: string, packageName: string, crateName: str
   const sources = (await Promise.all(build.folders.map(rustSources))).flat();
   const texts = await Promise.all(sources.map(path => readFile(path, "utf8")));
   const standIns = asciiStandIns(texts);
-  // The identifier the printer stopped on, whole: never one that is only part of a longer name in the atom.
-  const names = (atom: string, name: string) => new RegExp(`(?<![\\p{L}\\p{N}_])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_])`, "u").test(atom);
+  // The identifier the printer stopped on, whole, compared as rustc spells it, in NFC, whatever spelling the source uses
+  // (the copy renames the source's own): never one that is only part of a longer name in the atom.
+  const names = (atom: string, name: string) => new RegExp(`(?<!\\p{ID_Continue})${name.normalize("NFC").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\p{ID_Continue})`, "u").test(atom.normalize("NFC"));
   if (!printerStops.some(atom => [...standIns.keys()].some(name => names(atom, name)))) return undefined;
   const copy = await copyBuild(build);
   try {

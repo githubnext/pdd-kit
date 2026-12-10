@@ -688,6 +688,12 @@ test("in place: a run the account sets aside for a renamed copy's, as Verus's VI
     assert.match(run.out, /its sources have 1 non-ASCII identifier\(s\) \(caf\u00e9\)/, run.out);
     assert.doesNotMatch(run.out, /^UNREAD/m, run.out);
     assert.equal(verdict(run.out), "trust account: justified", run.out);
+    // The source may spell the identifier decomposed, where rustc's panic spells it in NFC: it is still that identifier.
+    await writeFile(join(crate, "src", "named.rs"), "pub fn cafe\u0301() -> u64 { 0 }\n");
+    const decomposed = await tool(env, "trust", ["--crate", crate]);
+    assert.match(decomposed.out, /its sources have 1 non-ASCII identifier\(s\) \(cafe\u0301\)/, decomposed.out);
+    assert.equal(verdict(decomposed.out), "trust account: justified", decomposed.out);
+    await writeFile(join(crate, "src", "named.rs"), "pub fn caf\u00e9() -> u64 { 0 }\n");
     // With no printer stop on that identifier, the first run is the account's: its line that can't be read, and its
     // failure, though a diagnostic quotes the panic's words.
     for (const discarded of ["other", "quoted"] as const) {
