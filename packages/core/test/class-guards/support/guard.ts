@@ -165,6 +165,14 @@ function baseCommit(): string | undefined {
 /** Files whose change can change any file's types: TypeScript's settings, the package manifests and lockfile, declarations. */
 const typeInput = (path: string) => /(^|\/)(tsconfig[^/]*\.json|package\.json|package-lock\.json)$/.test(path) || /\.d\.[cm]?ts$/.test(path);
 
+/** The first of `paths` git can't show as it stood at `base`, as in a clone missing objects, or undefined when it can show them all. */
+function unshowable(base: string, paths: readonly string[]): string | undefined {
+  if (paths.length === 0) return undefined;
+  const check = spawnSync("git", ["cat-file", "--batch-check"], { cwd: repositoryRoot, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, input: paths.map(path => `${base}:${path}\n`).join("") });
+  const lines = check.status === 0 ? check.stdout.split("\n") : [];
+  return paths.find((_, at) => !/^[0-9a-f]+ /.test(lines[at] ?? "") || (lines[at] ?? "").endsWith(" missing"));
+}
+
 /** Each file the working tree changed since `base`, with git's letter for how (A, M, D, T), or why the base can't be read. */
 type Changes = { status: Map<string, string> } | { refusal: string };
 
@@ -191,7 +199,10 @@ function changes(base: string): Changes {
     }
     for (const added of untracked.split("\0")) if (added) status.set(added, "A");
     const typing = [...status.keys()].find(typeInput);
-    found = typing ? { refusal: `${typing} changed since ${base.slice(0, 12)}, so the code there can't be read with its own types` } : { status };
+    const unshown = typing ? undefined : unshowable(base, [...status].filter(([, change]) => change !== "A").map(([path]) => path));
+    found = typing ? { refusal: `${typing} changed since ${base.slice(0, 12)}, so the code there can't be read with its own types` }
+      : unshown ? { refusal: `git can't show ${unshown} as it stood at ${base.slice(0, 12)}` }
+      : { status };
   }
   changesSince.set(base, found);
   return found;
@@ -240,7 +251,7 @@ function baseFileSystem(base: string, status: Map<string, string>): FileSystemHo
   });
 }
 
-const asOfBase = new Map<string, Project>();
+const asOfBase = new Map<() => Project, Map<string, Project>>();
 
 /**
  * `read`'s project as it stood at `base`, given the files `status` says changed since: each changed file holds its text
@@ -249,8 +260,9 @@ const asOfBase = new Map<string, Project>();
  * git can't show is left out, so its hits count as new.
  */
 function asOf(read: () => Project, base: string, status: Map<string, string>): Project {
-  const kind = read === testProject ? "tests" : "shipped";
-  const cached = asOfBase.get(`${base} ${kind}`);
+  const projects = asOfBase.get(read) ?? new Map<string, Project>();
+  asOfBase.set(read, projects);
+  const cached = projects.get(base);
   if (cached) return cached;
   const current = read();
   const project = new Project({ tsConfigFilePath: join(repositoryRoot, "tsconfig.json"), skipAddingFilesFromTsConfig: true, compilerOptions, fileSystem: baseFileSystem(base, status) });
@@ -267,7 +279,7 @@ function asOf(read: () => Project, base: string, status: Map<string, string>): P
     const text = textAt(base, path);
     if (text !== undefined) project.createSourceFile(join(repositoryRoot, path), text, { overwrite: true });
   }
-  asOfBase.set(`${base} ${kind}`, project);
+  projects.set(base, project);
   return project;
 }
 
@@ -400,15 +412,18 @@ export function readAllowlist(rule: string, allowlist: URL): AllowEntry[] {
 }
 
 /**
- * Compares a rule's hits with its allowlist entries and, if given, the hits its base commit had. It reports each hit in a
- * file and symbol beyond what its entry allows or the base had there, whichever is more (NEW), and each entry that allows
- * more hits than remain (STALE), so the list only shrinks. `fromBase` counts the hits only the base allowed.
+ * Compares a rule's hits with its allowlist entries and, if given, the hits its base commit had. A base hit carries over
+ * to one hit with the same code and detail in the same file and declaration, wherever its line moved, and to no other.
+ * An entry allows the hits the base didn't already have, up to its count less the base's hits there. It reports each
+ * hit beyond those (NEW), and each entry that allows more hits than remain (STALE), so the list only shrinks.
+ * `fromBase` counts the hits the base carried that the list alone wouldn't have allowed.
  */
 export function checkAllowlist(rule: string, hits: readonly Hit[], allowlist: URL, base: readonly Hit[] = []): { problems: string[]; allowed: number; fromBase: number } {
   const entries = readAllowlist(rule, allowlist);
   const key = (file: string, symbol: string) => `${file}\u0000${symbol}`;
-  const before = new Map<string, number>();
-  for (const found of base) before.set(key(found.file, found.symbol), (before.get(key(found.file, found.symbol)) ?? 0) + 1);
+  const same = (found: Hit) => `${found.text}\u0000${found.detail ?? ""}`;
+  const before = new Map<string, string[]>();
+  for (const found of base) before.set(key(found.file, found.symbol), [...before.get(key(found.file, found.symbol)) ?? [], same(found)]);
   const allowed = new Map<string, AllowEntry>();
   for (const entry of entries) {
     assert.ok(!allowed.has(key(entry.file, entry.symbol)), `${fileURLToPath(allowlist)} has two entries for ${rule} in ${entry.file} ${entry.symbol}`);
@@ -420,12 +435,18 @@ export function checkAllowlist(rule: string, hits: readonly Hit[], allowlist: UR
   let fromBase = 0;
   for (const [at, found] of [...grouped].sort(([a], [b]) => a.localeCompare(b))) {
     const listed = allowed.get(at)?.count ?? 0;
-    const count = Math.max(listed, before.get(at) ?? 0);
-    fromBase += Math.max(0, Math.min(found.length, count) - listed);
-    if (found.length > count) {
-      for (const one of found.sort((a, b) => a.line - b.line).slice(count)) {
-        problems.push(`NEW    ${rule}  ${one.file}:${one.line} in ${one.symbol}: ${one.text}${one.detail ? ` (${one.detail})` : ""}`);
-      }
+    const earlier = before.get(at) ?? [];
+    const unclaimed = [...earlier];
+    const fresh: Hit[] = [];
+    for (const one of [...found].sort((a, b) => a.line - b.line)) {
+      const match = unclaimed.indexOf(same(one));
+      if (match >= 0) unclaimed.splice(match, 1);
+      else fresh.push(one);
+    }
+    const spare = Math.max(0, listed - earlier.length);
+    fromBase += Math.max(0, found.length - fresh.length + Math.min(fresh.length, spare) - listed);
+    for (const one of fresh.slice(spare)) {
+      problems.push(`NEW    ${rule}  ${one.file}:${one.line} in ${one.symbol}: ${one.text}${one.detail ? ` (${one.detail})` : ""}`);
     }
   }
   for (const entry of entries) {

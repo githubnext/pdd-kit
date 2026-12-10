@@ -51,11 +51,21 @@ test("hits the base commit already had are allowed too, up to its count in each 
   assert.deepEqual(checkAllowlist("R-1", [], list, base).problems, ["STALE  R-1  src/a.ts in runGit: no hit remains, so remove its entry"]);
 });
 
+test("a base hit allows only the same hit: the same code in the same declaration, wherever its line moved, and not a different one in its place", async t => {
+  const empty = await allowlist(t, []);
+  const list = await allowlist(t, [{ rule: "R-1", file: "src/a.ts", symbol: "run", count: 1, reason: "moves to the door" }]);
+  const code = (text: string, line: number, symbol = "fn"): Hit => ({ file: "src/a.ts", symbol, line, text });
+  assert.deepEqual(checkAllowlist("R-1", [code("eval('new')", 3)], empty, [code("eval('old')", 3)]).problems, ["NEW    R-1  src/a.ts:3 in fn: eval('new')"]);
+  assert.deepEqual(checkAllowlist("R-1", [code("eval('old')", 9)], empty, [code("eval('old')", 3)]), { problems: [], allowed: 0, fromBase: 1 });
+  assert.deepEqual(checkAllowlist("R-1", [code("eval('old')", 3, "run"), code("eval('new')", 4, "run")], list, [code("eval('old')", 3, "run")]).problems, ["NEW    R-1  src/a.ts:4 in run: eval('new')"]);
+  assert.deepEqual(checkAllowlist("R-1", [code("eval('new')", 4, "run")], list, []), { problems: [], allowed: 1, fromBase: 0 });
+});
+
 /**
  * A repository holding a copy of the helper, one rule (no eval in src/) with no allowlist, and src/a.ts with one eval on
  * main, which origin/main also names. Branch work adds a second eval.
  */
-function scratchRepository(): { root: string; git: (...args: string[]) => string; guard: (environment: Record<string, string>) => { status: number | null; output: string } } {
+function scratchRepository(): { root: string; git: (...args: string[]) => string; guard: (environment: Record<string, string>, file?: string) => { status: number | null; output: string } } {
   const root = temporary("pdd-kit-class-guard-base-");
   const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=pdd-kit tests", "-c", "user.email=tests@example.com", "-c", "init.defaultBranch=main", "-c", "commit.gpgsign=false", ...args], { cwd: root, encoding: "utf8" });
   const guards = join(root, "tests", "class-guards");
@@ -86,10 +96,10 @@ function scratchRepository(): { root: string; git: (...args: string[]) => string
   git("checkout", "-q", "-b", "work");
   writeFileSync(join(root, "src", "a.ts"), 'export const one = () => eval("1");\nexport const two = () => eval("2");\n');
   git("commit", "-q", "-am", "work");
-  const guard = (environment: Record<string, string>) => {
+  const guard = (environment: Record<string, string>, file = "tests/class-guards/evals.test.ts") => {
     // The run is a test run of its own, not one nested in this file's, and it isn't on GitHub Actions unless `environment` says so.
     const cleared = { GITHUB_ACTIONS: undefined, GITHUB_EVENT_NAME: undefined, NODE_TEST_CONTEXT: undefined };
-    const run = spawnSync(process.execPath, ["--test", "tests/class-guards/evals.test.ts"], { cwd: root, encoding: "utf8", env: { ...process.env, ...cleared, ...environment } });
+    const run = spawnSync(process.execPath, ["--test", file], { cwd: root, encoding: "utf8", env: { ...process.env, ...cleared, ...environment } });
     return { status: run.status, output: `${run.stdout}${run.stderr}` };
   };
   return { root, git, guard };
@@ -136,6 +146,48 @@ test("the base reads each file it imports as it stood there, even one outside th
   const run = guard({});
   assert.equal(run.status, 1, run.output);
   assert.match(run.output, /NEW {4}AK-1 {2}src\/b\.ts:2 in set: value\[key\] = 1/);
+});
+
+test("each project a rule reads is compared with that project at the base, however many projects the rules read", t => {
+  const { root, git, guard } = scratchRepository();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  git("checkout", "-q", "main");
+  for (const folder of ["pkgA", "pkgB"]) mkdirSync(join(root, folder));
+  writeFileSync(join(root, "pkgA", "a.ts"), "export const a = () => 1;\n");
+  writeFileSync(join(root, "pkgB", "b.ts"), 'export const b = () => eval("pre");\n');
+  writeFileSync(join(root, "tests", "class-guards", "readers.test.ts"), [
+    'import { Node, Project } from "ts-morph";',
+    'import { guardRule, hit } from "./support/guard.ts";',
+    "const reader = (glob: string) => { let project: Project | undefined; return () => project ??= (() => { const made = new Project({ skipAddingFilesFromTsConfig: true }); made.addSourceFilesAtPaths(glob); return made; })(); };",
+    'const evals = (id: string) => ({ id, why: "no eval", fix: "parse it", find: (project: Project) => project.getSourceFiles().flatMap(file => file.getDescendants()',
+    '  .filter(node => Node.isCallExpression(node) && node.getExpression().getText() === "eval").map(node => hit(node))) });',
+    'guardRule(evals("EV-A"), new URL("./a.allow.json", import.meta.url), reader("pkgA/*.ts"));',
+    'guardRule(evals("EV-B"), new URL("./b.allow.json", import.meta.url), reader("pkgB/*.ts"));',
+    "",
+  ].join("\n"));
+  git("add", "-A");
+  git("commit", "-q", "-m", "packages");
+  git("fetch", "-q", "origin");
+  git("checkout", "-q", "work");
+  git("merge", "-q", "--no-edit", "main");
+  writeFileSync(join(root, "pkgA", "a.ts"), 'export const a = () => eval("new");\n');
+  git("commit", "-q", "-am", "a new eval");
+  const run = guard({}, "tests/class-guards/readers.test.ts");
+  assert.equal(run.status, 1, run.output);
+  assert.match(run.output, /NEW {4}EV-A {2}pkgA\/a\.ts:1 in a: eval\("new"\)/);
+  assert.doesNotMatch(run.output, /NEW {4}EV-B/);
+});
+
+test("when git can't show a changed file as it stood at the base, the allowlist alone decides", t => {
+  const { root, git, guard } = scratchRepository();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  // git diff reads only the trees, so it still lists src/a.ts as changed; its blob at main is gone, as in a partial clone.
+  const blob = git("rev-parse", "main:src/a.ts").trim();
+  rmSync(join(root, ".git", "objects", blob.slice(0, 2), blob.slice(2)));
+  const run = guard({});
+  assert.equal(run.status, 1, run.output);
+  assert.match(run.output, /NEW {4}EV-1 {2}src\/a\.ts:1 in one: eval\("1"\)/);
+  assert.match(run.output, /git can't show src\/a\.ts as it stood at/);
 });
 
 test("when git can't read the base commit's files, the allowlist alone decides, so no hit passes as the base's", t => {
