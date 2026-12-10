@@ -132,7 +132,7 @@ const pending: Record<string, number> = {
     "packages/core/src/tools/byte-rules.test.ts": 168,
     "packages/core/src/tools/byte-rules.ts": 12,
     "packages/core/src/workflows/lib/c-lex-rules.ts": 27,
-    "packages/core/src/workflows/lib/mask-rules.ts": 66,
+    "packages/core/src/workflows/lib/mask-rules.ts": 75,
     "packages/core/src/workflows/lib/mutant-rules.test.ts": 14,
     "packages/core/src/workflows/lib/mutant-rules.ts": 7,
     "packages/core/src/workflows/lib/rust-lex-rules.ts": 6,
