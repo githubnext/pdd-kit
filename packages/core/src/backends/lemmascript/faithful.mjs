@@ -1027,6 +1027,7 @@ const rules = {
   "math-trunc": (node, context) => {
     if (mathCall(context, node) !== "trunc") return false;
     if (node.arguments.length !== 1 || !context.is.number(node.arguments[0])) return "calls `Math.trunc` other than on one number";
+    if (!context.is.number(node)) return "calls `Math.trunc` where a declaration types its result as other than a number";
     // The subset's numbers are safe integers and it has no `/`, so the argument is whole, and lsc's Lean writes the call as the argument itself.
     return { walk: [node.arguments[0]] };
   },
@@ -1049,12 +1050,19 @@ function mathCall(context, node) {
   if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return undefined;
   const owner = node.expression.expression;
   if (!ts.isIdentifier(owner) || owner.text !== "Math") return undefined;
-  // Only the standard library's own Math: every declaration of the name is in a file the compiler loaded as one of its
-  // default library files, which a directive in a source file can't make it.
+  // Only the global object's own Math: every declaration of the name is ambient, at the top of a declaration file that is
+  // no module, so no import, parameter or local is it. Its value at run time is then the engine's own unless code
+  // replaces it, which the backend's accessor check refuses anywhere in the program; the math-trunc rule checks the types.
   const declarations = context.checker.getSymbolAtLocation(owner)?.declarations ?? [];
-  if (!declarations.length || !declarations.every(declaration => context.program.isSourceFileDefaultLibrary(declaration.getSourceFile()))) return undefined;
+  if (!declarations.length || !declarations.every(declaration => globalAmbient(ts, declaration))) return undefined;
   return node.expression.name.text;
 }
+
+/** Whether `declaration` is ambient at the top of a declaration file that is no module: a declaration of the global scope. */
+const globalAmbient = (ts, declaration) => {
+  const file = declaration.getSourceFile();
+  return file.isDeclarationFile && !ts.isExternalModule(file) && ts.findAncestor(declaration.parent, ts.isModuleDeclaration) === undefined;
+};
 
 /** Whether a comment leading `node` is the directive `//@ <keyword>`, as lsc reads a declaration's leading directives. */
 const leadingDirective = (ts, source, node, keyword) => (ts.getLeadingCommentRanges(source.text, node.pos) ?? [])

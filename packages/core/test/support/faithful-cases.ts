@@ -386,10 +386,12 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
         // A trunc of a division isn't one: the subset has no `/`, and lsc's Lean divides integers rounding otherwise than JavaScript.
         refuses: [
             [lines("export function f(x: number): number {", "  return Math.trunc(x / 2);", "}"), "BinaryExpression"],
-            // Only the standard library's Math: a parameter of that name is some other object, and so is one a file declares
-            // even where a directive says it holds no default library.
+            // Only the global object's Math: a parameter of that name is some other object, and so is one a module declares,
+            // whatever a directive says of the file.
             [lines("export function f(Math: { trunc(x: number): number }, x: number): number {", "  return Math.trunc(x);", "}"), "property"],
             [lines("/// <reference no-default-lib=\"true\"/>", "declare const Math: { trunc(x: number): number };", "export function f(x: number): number {", "  return Math.trunc(x);", "}"), "property"],
+            // A module's own augmentation of the global Math is no declaration of the global scope's, so Math is no longer only that.
+            [lines("declare global {", "  interface Math {", "    trunc(x: number): string;", "  }", "}", "export function f(x: number): string {", "  return Math.trunc(x);", "}"), "property"],
         ],
     },
 };
