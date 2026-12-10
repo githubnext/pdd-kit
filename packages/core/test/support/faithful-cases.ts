@@ -44,6 +44,8 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
         refuses: [
             [lines("// TRUSTED: the digits as a character.", "//@ extern other", "export function hexCharacter(digits: string): string {", "  return String.fromCodePoint(parseInt(digits, 16));", "}"), "function-declaration"],
             [lines("export function hexCharacter(digits: string): string {", "  return digits;", "}", "export function f(digits: string): string {", "  //@ extern hexCharacter", "  return hexCharacter(digits);", "}"), "function-declaration"],
+            // lsc's grammar has one space between //@ and extern: it doesn't read this line, so it translates the body.
+            [lines("// TRUSTED: the digits as a character.", "//@  extern hexCharacter", "export function hexCharacter(digits: string): string {", "  return String.fromCodePoint(parseInt(digits, 16));", "}"), "property"],
             [lines("export function f(x: number, n = x + 1): number {", "  return n;", "}"), "function-declaration"],
             [lines("export async function f(x: number): Promise<number> {", "  return x;", "}"), "function-declaration"],
             [lines("export function* f(x: number): Generator<number> {", "  yield x;", "}"), "function-declaration"],
@@ -384,8 +386,10 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
         // A trunc of a division isn't one: the subset has no `/`, and lsc's Lean divides integers rounding otherwise than JavaScript.
         refuses: [
             [lines("export function f(x: number): number {", "  return Math.trunc(x / 2);", "}"), "BinaryExpression"],
-            // Only the standard library's Math: a parameter of that name is some other object.
+            // Only the standard library's Math: a parameter of that name is some other object, and so is one a file declares
+            // even where a directive says it holds no default library.
             [lines("export function f(Math: { trunc(x: number): number }, x: number): number {", "  return Math.trunc(x);", "}"), "property"],
+            [lines("/// <reference no-default-lib=\"true\"/>", "declare const Math: { trunc(x: number): number };", "export function f(x: number): number {", "  return Math.trunc(x);", "}"), "property"],
         ],
     },
 };

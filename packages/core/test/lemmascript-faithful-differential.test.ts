@@ -532,6 +532,10 @@ test("the pinned lsc writes a function with an //@ extern line of its own name a
             assert.match(lean, /^opaque hexCharacter \(digits : String\) : String$/m, `${name}:\n${lean}`);
             assert.doesNotMatch(lean, /^def hexCharacter\b/m, `${name}:\n${lean}`);
         }
+        // A line lsc's grammar doesn't read, with two spaces before extern: the body is translated, a def and no opaque.
+        const spaced = await generate("spaced", `${["// TRUSTED: the digits as a character.", "//@  extern hexCharacter", "export function hexCharacter(digits: string): string {", "  return digits + \"!\";", "}", ...body.slice(3)].join("\n")}\n`);
+        assert.match(spaced, /^def hexCharacter\b/m, spaced);
+        assert.doesNotMatch(spaced, /^opaque hexCharacter\b/m, spaced);
         // Another function's name: an opaque of that name, and nothing at all of this one, which the subset refuses.
         const other = await generate("other", `${["// TRUSTED: the digits as a character.", "//@ extern other", ...body].join("\n")}\n`);
         assert.match(other, /^opaque other \(digits : String\) : String$/m, other);

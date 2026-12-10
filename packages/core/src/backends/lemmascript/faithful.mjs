@@ -672,12 +672,16 @@ const rules = {
       const named = new RegExp(`^\\s*//@\\s*extern\\s+${node.name.text}\\b`, "m");
       return named.test(node.getFullText(source)) ? { walk: [] } : "is a declare function with no //@ extern contract";
     }
-    // lsc reads an `//@ extern` line anywhere in a function's own text, above it or in its body, and writes the function
-    // as an opaque of the name the line gives, translating none of its body; the trust gate asks a TRUSTED comment of it.
-    const externs = [...node.getFullText(source).matchAll(/^\s*\/\/@\s*extern\s+([\w$.]+)/gm)].map(match => match[1]);
-    const other = externs.find(name => name !== node.name.text);
-    if (other !== undefined) return `has an \`//@ extern ${other}\` line, which names another function: lsc writes an opaque \`${other}\` of this function's signature and leaves \`${node.name.text}\` undefined`;
-    if (externs.length) return { walk: [] };
+    // lsc writes a function as an opaque, translating none of its body, when a line of its own text, above it or in its
+    // body, is an `//@ extern` directive in lsc's own grammar and no `//@ skip` leads it; the opaque takes the name the
+    // first such line gives, or the function's own. The trust gate asks a TRUSTED comment of it.
+    const text = node.getFullText(source);
+    if (/^[ \t]*\/\/@ extern\b/m.test(text) && !leadingDirective(ts, source, node, "skip")) {
+      const named = [...text.matchAll(/^[ \t]*\/\/@ extern[ \t]+(\S+)/gm)].map(match => match[1]);
+      const other = named.find(name => name !== node.name.text);
+      if (other !== undefined) return `has an \`//@ extern ${other}\` line, which names another function: lsc writes an opaque \`${other}\` of this function's signature and leaves \`${node.name.text}\` undefined`;
+      return { walk: [] };
+    }
     for (const parameter of node.parameters) {
       if (!ts.isIdentifier(parameter.name)) return `destructures parameter \`${parameter.name.getText(source)}\``;
       if (parameter.questionToken || parameter.dotDotDotToken || parameter.initializer) return `has an optional, rest or default parameter, \`${parameter.getText(source)}\``;
@@ -1045,11 +1049,16 @@ function mathCall(context, node) {
   if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return undefined;
   const owner = node.expression.expression;
   if (!ts.isIdentifier(owner) || owner.text !== "Math") return undefined;
-  // Only the standard library's own Math: every declaration of the name is in a default library file.
+  // Only the standard library's own Math: every declaration of the name is in a file the compiler loaded as one of its
+  // default library files, which a directive in a source file can't make it.
   const declarations = context.checker.getSymbolAtLocation(owner)?.declarations ?? [];
-  if (!declarations.length || !declarations.every(declaration => declaration.getSourceFile().hasNoDefaultLib)) return undefined;
+  if (!declarations.length || !declarations.every(declaration => context.program.isSourceFileDefaultLibrary(declaration.getSourceFile()))) return undefined;
   return node.expression.name.text;
 }
+
+/** Whether a comment leading `node` is the directive `//@ <keyword>`, as lsc reads a declaration's leading directives. */
+const leadingDirective = (ts, source, node, keyword) => (ts.getLeadingCommentRanges(source.text, node.pos) ?? [])
+  .some(range => new RegExp(`^[ \\t]*//@ ${keyword}\\b`, "m").test(source.text.slice(range.pos, range.end)));
 
 /** Whether the function `node` is declared async. */
 const isAsync = (ts, node) => (node.modifiers ?? []).some(modifier => modifier.kind === ts.SyntaxKind.AsyncKeyword);
