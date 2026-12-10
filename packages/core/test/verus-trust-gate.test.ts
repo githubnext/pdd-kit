@@ -16,7 +16,7 @@ import { runTool } from "../src/backends/tool-cli.ts";
 import { verusProve } from "../src/backends/verus/index.ts";
 import { verusRelease } from "../src/backends/verus/release.ts";
 import { trustGateFile, trustGateScript, verusGateBody } from "../src/backends/trust-kit/file.ts";
-import { verusBundleName, verusInstallLines } from "../src/backends/verus/account.ts";
+import { spawnCommand, trustAccount, verusBundleName, verusInstallLines } from "../src/backends/verus/account.ts";
 import { platformOf } from "../src/backends/install.ts";
 import { programFile, systemFolders, writeStandIn } from "./support/stand-in.ts";
 import { zip } from "./support/zip.ts";
@@ -229,20 +229,27 @@ async function fakeProject(t: TestContext, packages: readonly FakePackage[], ver
     return { crate, env, calls: async () => (await readFile(calls, "utf8").catch(() => "")).split("\n").filter(Boolean) };
 }
 
-/** What `pdd-kit tool <backend> <tool> …` prints and the code it exits with, with the variables in `env` set while it runs. */
-async function tool(env: Record<string, string>, name: string, args: string[], timeoutMs = 120_000): Promise<{ code: number; out: string }> {
+/** What `work` gives back, with the variables in `env` set while it runs, and put back after. */
+async function inEnvironment<T>(env: Record<string, string>, work: () => Promise<T>): Promise<T> {
     const saved = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
     Object.assign(process.env, env);
     try {
-        const out: string[] = [];
-        const code = await runTool("verus", name, args, { out: text => out.push(text), err: text => out.push(text) }, AbortSignal.timeout(timeoutMs));
-        return { code, out: out.join("") };
+        return await work();
     } finally {
         for (const [key, value] of Object.entries(saved)) {
             if (value === undefined) delete process.env[key];
             else process.env[key] = value;
         }
     }
+}
+
+/** What `pdd-kit tool <backend> <tool> …` prints and the code it exits with, with the variables in `env` set while it runs. */
+async function tool(env: Record<string, string>, name: string, args: string[], timeoutMs = 120_000): Promise<{ code: number; out: string }> {
+    return await inEnvironment(env, async () => {
+        const out: string[] = [];
+        const code = await runTool("verus", name, args, { out: text => out.push(text), err: text => out.push(text) }, AbortSignal.timeout(timeoutMs));
+        return { code, out: out.join("") };
+    });
 }
 
 /**
@@ -627,6 +634,14 @@ test("in place: Verus's own results of the target's crate, of the entire crate, 
     await writeFile(join(crate, "..", "..", "packages.json"), JSON.stringify([{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }] }]));
     const whole = await tool(env, "trust", ["--crate", crate]);
     assert.equal(verdict(whole.out), "trust account: justified", whole.out);
+    // Output the runner cut short is never read as the target's whole results.
+    const cut = await inEnvironment(env, () => trustAccount(crate, undefined, async (argv, options) => {
+        const result = await spawnCommand(argv, options);
+        return argv.includes("--output-json") ? { ...result, stdout_truncated: true as const } : result;
+    }, verusRelease));
+    assert.match(cut.lines.join("\n"), /^INCOMPLETE increment --lib: its standard output was more than the runner keeps/m, cut.lines.join("\n"));
+    assert.match(cut.lines.join("\n"), /^UNPROVED {3}increment --lib {2}verified increment --lib: /m, cut.lines.join("\n"));
+    assert.equal(cut.matches, false);
 });
 
 // The tool exits 125 where the gate exits 1 when cargo refused the crate before Verus verified anything: mutate counts

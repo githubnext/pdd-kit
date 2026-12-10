@@ -6733,6 +6733,11 @@ async function targetAccount(ledger, crate, packageName, crateName, flags, run, 
         const lines = [`$ ${command.join(" ")}   (in ${crate})`, `exit ${result.exit_code ?? "none"}${result.timed_out ? ", timed out" : ""}`];
         // Verus's JSON document of the target's crate, read whole from standard output: a line it can't read is unread.
         const documents = ledger.records(readVerusDocuments(result.stdout), `${packageName} ${flags.join(" ")}'s output`, lines);
+        // Output the runner cut short can't show Verus's whole results for the target: none of it is read as a document.
+        if (result.stdout_truncated === true) {
+            lines.push(ledger.incomplete(`INCOMPLETE ${packageName} ${flags.join(" ")}: its standard output was more than the runner keeps, so Verus's results for it can't be read whole`));
+            documents.length = 0;
+        }
         // The errors Verus counted: in the plain lines of the crates it depends on, and in the target's own document.
         const counted = [verificationErrors(output), ...documents.map(document => document.errors)].filter((count) => count !== undefined);
         const outcome = { exit: result.exit_code, output, documents, ...counted.length ? { errors: counted.reduce((sum, count) => sum + count, 0) } : {} };
