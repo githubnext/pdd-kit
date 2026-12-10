@@ -77,18 +77,18 @@ function fetchStep(printed: string | undefined, failures: number): { runs: strin
   return { runs, status: ran.status };
 }
 
-const posix = process.platform === "win32" ? "the fetch step runs in bash on Linux runners" : false;
+const linux = process.platform === "linux" ? false : "the fetch steps run in Linux runners' Bash, whose mapfile macOS's Bash 3.2 lacks";
 
-test("the fetch step hands the cache CLI each printed module name as one argument, never split or globbed", { skip: posix }, () => {
+test("the fetch step hands the cache CLI each printed module name as one argument, never split or globbed", { skip: linux }, () => {
   assert.deepEqual(fetchStep("Mathlib.Tactic.NormNum\nMathlib.Data with space *\n", 0), { runs: [["exe", "cache", "get", "Mathlib.Tactic.NormNum", "Mathlib.Data with space *"]], status: 0 });
 });
 
-test("the fetch step takes every file when mathlib-modules.ts prints nothing or fails, whatever it printed first", { skip: posix }, () => {
+test("the fetch step takes every file when mathlib-modules.ts prints nothing or fails, whatever it printed first", { skip: linux }, () => {
   assert.deepEqual(fetchStep("", 0), { runs: [["exe", "cache", "get"]], status: 0 });
   assert.deepEqual(fetchStep(undefined, 0), { runs: [["exe", "cache", "get"]], status: 0 });
 });
 
-test("a failed fetch goes again with get!, then once more for every file, and the step fails after the third", { skip: posix }, () => {
+test("a failed fetch goes again with get!, then once more for every file, and the step fails after the third", { skip: linux }, () => {
   assert.deepEqual(fetchStep("Mathlib.Tactic.NormNum\n", 2), { runs: [["exe", "cache", "get", "Mathlib.Tactic.NormNum"], ["exe", "cache", "get!", "Mathlib.Tactic.NormNum"], ["exe", "cache", "get!"]], status: 0 });
   assert.equal(fetchStep("Mathlib.Tactic.NormNum\n", 3).status, 1);
 });
