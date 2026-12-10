@@ -372,18 +372,36 @@ function defaultJobs(): number {
   return Math.max(1, Math.min(availableParallelism(), Math.floor(totalmem() / 2 ** 32)));
 }
 
-/** `work` on each of `items`, at most `jobs` at once, with its results in the items' order. */
+/**
+ * `work` on each of `items`, at most `jobs` at once (a whole number from 1; anything else is 1), with its results in the
+ * items' order. It throws unless every item's work finished, so no item is ever left out.
+ */
 async function eachAtMost<T, R>(items: readonly T[], jobs: number, work: (item: T) => Promise<R>): Promise<R[]> {
+  const limit = Number.isFinite(jobs) && jobs >= 1 ? Math.floor(jobs) : 1;
   const results: R[] = [];
   let next = 0;
+  let finished = 0;
   const worker = async () => {
     while (next < items.length) {
       const index = next++;
       results[index] = await work(items[index]!);
+      finished++;
     }
   };
-  await Promise.all(Array.from({ length: Math.max(1, Math.min(jobs, items.length)) }, worker));
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  if (finished !== items.length) throw new Error(`${finished} of ${items.length} files' accounts finished`);
   return results;
+}
+
+/**
+ * lsc reads every TypeScript file of the project, so while one refute check's lsc gen runs, no other scratch copy may
+ * be there to read or vanish: the copies' lsc gen runs take turns, and each copy is there only for its own.
+ */
+let lscGenTurn: Promise<unknown> = Promise.resolve();
+function inTurn<T>(work: () => Promise<T>): Promise<T> {
+  const turn = lscGenTurn.then(work, work);
+  lscGenTurn = turn.catch(() => undefined);
+  return turn;
 }
 
 /** The trust account of `files`, as lines ending with the verdict, and whether it holds. */
@@ -807,14 +825,20 @@ async function refuteCheck(options: RefuteCheckOptions): Promise<{ ok: boolean; 
     if (Object.values(paths).some(path => existsSync(path))) return whole(`${show(paths.ts)} or a file named after it is already there`);
     const copy = refuteCopy(source, new Set(options.refutes.map(refute => refute.skip)), options.typescript);
     if ("problem" in copy) return whole(copy.problem);
-    await writeFile(paths.ts, copy.text, { flag: "wx" });
-    created.push(paths.ts);
     const spec = await readFile(ownFile("spec"), "utf8").catch(() => undefined);
     if (spec !== undefined) {
       await writeFile(paths.spec, spec.split("\n").map(mapped).join("\n"), { flag: "wx" });
       created.push(paths.spec);
     }
-    const gen = await run(["lsc", "gen", "--backend=lean", paths.ts], root, env);
+    // The copy is there only while its own lsc gen runs, alone; lake builds what lsc wrote, never the copy.
+    const gen = await inTurn(async () => {
+      await writeFile(paths.ts, copy.text, { flag: "wx" });
+      try {
+        return await run(["lsc", "gen", "--backend=lean", paths.ts], root, env);
+      } finally {
+        await rm(paths.ts, { force: true });
+      }
+    });
     for (const path of [paths.types, paths.def]) if (existsSync(path)) created.push(path);
     if (gen.code !== 0) return whole(`lsc gen exited ${gen.code ?? "without starting"}: ${tail(gen)}`);
     const wrote = gen.stdout.split("\n").map(line => /^Generated: (.+)$/.exec(line.trim())?.[1]).filter(path => path !== undefined).map(path => resolve(root, path));
