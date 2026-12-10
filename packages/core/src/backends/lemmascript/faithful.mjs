@@ -323,13 +323,14 @@ function conditionFacts(ts, condition, truth) {
  */
 function annotationLines(ts, fn, source, keyword) {
   const found = [];
-  const pattern = new RegExp(`^\\/\\/@\\s*${keyword}\\s+(.*?)\\s*$`);
+  // As extract.ts's parseAnnotation reads one: `//@ `, then the keyword up to the first space, then the rest, trimmed.
+  const pattern = new RegExp(`^\\/\\/@ ${keyword} (.*)$`);
   const first = fn.body && ts.isBlock(fn.body) ? fn.body.statements[0] : undefined;
   for (const node of first ? [fn, first] : [fn]) {
     for (const range of ts.getLeadingCommentRanges(source.text, node.getFullStart()) ?? []) {
       if (range.kind !== ts.SyntaxKind.SingleLineCommentTrivia) continue;
       const match = pattern.exec(source.text.slice(range.pos, range.end).trim());
-      if (match) found.push(match[1]);
+      if (match) found.push(match[1].trim());
     }
   }
   return found;
@@ -442,7 +443,7 @@ function factsAt(context, fn, node, query) {
   };
   // What the function's contract and types say: its parameters never change (the assignment rule), so these hold everywhere.
   for (const text of annotationLines(ts, fn, source, "requires")) facts.push(...requiresFacts(ts, text).filter(fact => ![...termsOf(fact)].flatMap(partsOf).some(term => all.some(change => change.name === rootOf(term) || change.name === term))));
-  for (const name of typedNat(ts, fn)) facts.push({ a: "0", b: `v:${name}`, c: 0 });
+  for (const name of typedNat(context, fn)) facts.push({ a: "0", b: `v:${name}`, c: 0 });
   // A name a `//@ type nat` alias types is a Lean Nat too: a parameter of the function as callers give it, and a
   // binding whose every value the natural-number checks show is at least 0. A callback's parameter takes whatever
   // elements it is handed, whatever its annotation says, so it is none of these.
@@ -450,7 +451,7 @@ function factsAt(context, fn, node, query) {
   const walkOwn = at => {
     // A type's parameter names (`(input: Index) => number`) bind nothing at run time, as declaredNames reads them.
     if (ts.isTypeNode(at) || (at !== fn && (ts.isArrowFunction(at) || ts.isFunctionExpression(at) || ts.isFunctionDeclaration(at)))) return;
-    if ((ts.isParameter(at) || ts.isVariableDeclaration(at)) && ts.isIdentifier(at.name) && natTyped(context, fn, at.name.text, at.type)) ownAliases.push(at.name.text);
+    if ((ts.isParameter(at) || ts.isVariableDeclaration(at)) && ts.isIdentifier(at.name) && leanType(context, fn, at.name.text, at.type) === "nat") ownAliases.push(at.name.text);
     ts.forEachChild(at, walkOwn);
   };
   walkOwn(fn);
@@ -1226,7 +1227,7 @@ function localLet(context, target) {
 function natNames(context, node) {
   const { ts, source } = context;
   const fn = context.outermostFunction(node);
-  return new Set(fn ? [...typedNat(ts, fn), ...aliasNames(context, fn)] : []);
+  return new Set(fn ? [...typedNat(context, fn), ...aliasNames(context, fn)] : []);
 }
 
 /**
@@ -1243,23 +1244,27 @@ function typeLineOf(ts, fn, name) {
   return found;
 }
 
-/** The names whose last `//@ type` line in `fn` types them `nat`. */
-function typedNat(ts, fn) {
-  const names = new Set(annotationLines(ts, fn, fn.getSourceFile(), "type").map(text => text.split(/\s+/)[0]));
-  return [...names].filter(name => typeLineOf(ts, fn, name) === "nat");
+/**
+ * How lsc's Lean types `name` of `fn` (a parameter, a binding, or `\\result`), whose TypeScript type is `type`:
+ * `"nat"` or `"int"` when that is known, by its last `//@ type` line (`nat`, the name of a `//@ type nat` alias, or `int`)
+ * or, with no such line, by whether `type` is a `//@ type nat` alias; `"other"` for any other line, which proves neither.
+ */
+function leanType(context, fn, name, type) {
+  const line = typeLineOf(context.ts, fn, name);
+  if (line === undefined) return natAliasOf(context, type) !== undefined ? "nat" : "int";
+  if (line === "nat" || natAliasNamed(context, fn, line)) return "nat";
+  return line === "int" ? "int" : "other";
 }
 
-/**
- * Whether lsc's Lean gives `name` of `fn` (a parameter, a binding, or `\\result`) a natural-number type: its `//@ type`
- * line when `fn` has one for it (the last, as typeLineOf reads it), which lsc reads first, and otherwise `type`, a `//@
- * type nat` alias (or not).
- */
-function natTyped(context, fn, name, type) {
-  const { ts } = context;
-  const line = typeLineOf(ts, fn, name);
-  if (line !== undefined) return line === "nat";
-  return natAliasOf(context, type) !== undefined;
+/** The names a `//@ type` line of `fn` types as a natural number, `nat` or a `//@ type nat` alias, by its last line. */
+function typedNat(context, fn) {
+  const names = new Set(annotationLines(context.ts, fn, fn.getSourceFile(), "type").map(text => text.split(/\s+/)[0]));
+  return [...names].filter(name => {
+    const line = typeLineOf(context.ts, fn, name);
+    return line !== undefined && (line === "nat" || natAliasNamed(context, fn, line));
+  });
 }
+
 
 /**
  * The parameters and bindings of `fn`, its own and its inner functions', that a `//@ type nat` alias types, the file's or
@@ -1270,7 +1275,9 @@ function aliasNames(context, fn) {
   const found = [];
   const walk = at => {
     if (ts.isTypeNode(at)) return;
-    if ((ts.isParameter(at) || ts.isVariableDeclaration(at)) && ts.isIdentifier(at.name) && natTyped(context, fn, at.name.text, at.type)) found.push(at.name.text);
+    // A name whose line proves neither stays a natural number where its alias says so, for the checks that refuse.
+    const lean = (ts.isParameter(at) || ts.isVariableDeclaration(at)) && ts.isIdentifier(at.name) ? leanType(context, fn, at.name.text, at.type) : "int";
+    if (lean === "nat" || (lean === "other" && natAliasOf(context, at.type))) found.push(at.name.text);
     ts.forEachChild(at, walk);
   };
   walk(fn);
@@ -1289,11 +1296,36 @@ function natAliasOf(context, type) {
   const declaration = symbol?.declarations?.length === 1 ? symbol.declarations[0] : undefined;
   if (!declaration || !ts.isTypeAliasDeclaration(declaration) || declaration.type.kind !== ts.SyntaxKind.NumberKeyword) return undefined;
   const text = declaration.getSourceFile().text;
-  return (ts.getLeadingCommentRanges(text, declaration.getFullStart()) ?? []).some(range => natLine(text.slice(range.pos, range.end))) ? declaration : undefined;
+  return natAliasDeclaration(ts, declaration) ? declaration : undefined;
 }
 
+/**
+ * Whether lsc's Lean declares the alias `declaration` a Nat: the first `//@ type` annotation leading it, read as
+ * extract.ts's parseAnnotation and firstAnnotExpr read it, is `nat`.
+ */
+function natAliasDeclaration(ts, declaration) {
+  if (!ts.isTypeAliasDeclaration(declaration) || declaration.type.kind !== ts.SyntaxKind.NumberKeyword) return false;
+  const text = declaration.getSourceFile().text;
+  const first = (ts.getLeadingCommentRanges(text, declaration.getFullStart()) ?? []).map(range => /^\/\/@ type (.*)$/.exec(text.slice(range.pos, range.end).trim())).find(match => match);
+  return !!first && first[1].trim() === "nat";
+}
 
-const natLine = comment => /^\/\/@\s*type\s+nat\s*$/.test(comment.trim());
+/** Whether `name` names, where `fn` is, a `//@ type nat` alias: the file's own, or one it imports. */
+function natAliasNamed(context, fn, name) {
+  const { ts } = context;
+  for (const statement of fn.getSourceFile().statements) {
+    if (ts.isTypeAliasDeclaration(statement) && statement.name.text === name) return natAliasDeclaration(ts, statement);
+    const bindings = ts.isImportDeclaration(statement) ? statement.importClause?.namedBindings : undefined;
+    const specifier = bindings && ts.isNamedImports(bindings) ? bindings.elements.find(element => element.name.text === name) : undefined;
+    if (specifier) {
+      let symbol = context.checker.getSymbolAtLocation(specifier.name);
+      if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = context.checker.getAliasedSymbol(symbol);
+      const declaration = symbol?.declarations?.length === 1 ? symbol.declarations[0] : undefined;
+      return !!declaration && natAliasDeclaration(ts, declaration);
+    }
+  }
+  return false;
+}
 
 /**
  * Whether the field `read` reads is one its record types `//@ type nat`, as lsc reads a field's type: the comment after
@@ -1305,7 +1337,9 @@ function natField(context, read) {
   const declarations = symbol?.declarations ?? [];
   if (declarations.length !== 1 || !ts.isPropertySignature(declarations[0])) return false;
   const text = declarations[0].getSourceFile().text;
-  return (ts.getTrailingCommentRanges(text, declarations[0].end) ?? []).some(range => natLine(text.slice(range.pos, range.end)));
+  // As extract.ts's fieldTypeOverride reads it: the first `//@ type <word>` in the trailing comments, joined.
+  const trailing = (ts.getTrailingCommentRanges(text, declarations[0].end) ?? []).map(range => text.slice(range.pos, range.end)).join(" ");
+  return /\/\/@ type (\w+)/.exec(trailing)?.[1] === "nat";
 }
 
 const arithmetic = ts => new Set([ts.SyntaxKind.PlusToken, ts.SyntaxKind.MinusToken, ts.SyntaxKind.AsteriskToken, ts.SyntaxKind.SlashToken, ts.SyntaxKind.PercentToken]);
@@ -1333,7 +1367,7 @@ function computedAsInt(context, node) {
   const parent = root.parent;
   if (ts.isReturnStatement(parent)) {
     const fn = context.functionOf(parent);
-    return !!fn && ts.isFunctionDeclaration(fn) && context.is.integer(parent.expression) && !natTyped(context, fn, "\\result", fn.type);
+    return !!fn && ts.isFunctionDeclaration(fn) && context.is.integer(parent.expression) && leanType(context, fn, "\\result", fn.type) === "int";
   }
   if (ts.isCallExpression(parent) && parent.arguments.includes(root) && ts.isIdentifier(parent.expression)) {
     // The function called, through an import of it when it is one.
@@ -1341,7 +1375,7 @@ function computedAsInt(context, node) {
     if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = context.checker.getAliasedSymbol(symbol);
     const callee = symbol?.declarations?.length === 1 ? symbol.declarations[0] : undefined;
     const parameter = callee && ts.isFunctionDeclaration(callee) ? callee.parameters[parent.arguments.indexOf(root)] : undefined;
-    return !!parameter && ts.isIdentifier(parameter.name) && context.is.integer(parameter.name) && !natTyped(context, callee, parameter.name.text, parameter.type);
+    return !!parameter && ts.isIdentifier(parameter.name) && context.is.integer(parameter.name) && leanType(context, callee, parameter.name.text, parameter.type) === "int";
   }
   return false;
 }
@@ -1372,7 +1406,7 @@ function isIntLeaf(context, node, nat, depth) {
   if (ts.isCallExpression(node)) {
     if (ts.isPropertyAccessExpression(node.expression)) return node.expression.name.text === "indexOf";
     const callee = context.declarationOf(node.expression);
-    return !!callee && ts.isFunctionDeclaration(callee) && callee.getSourceFile() === context.source && !natTyped(context, callee, "\\result", callee.type);
+    return !!callee && ts.isFunctionDeclaration(callee) && callee.getSourceFile() === context.source && leanType(context, callee, "\\result", callee.type) === "int";
   }
   if (!ts.isIdentifier(node) || nat.has(node.text)) return false;
   const declaration = context.declarationOf(node);

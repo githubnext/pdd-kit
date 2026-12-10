@@ -118,6 +118,7 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
     "assignment": {
         admits: [lines("export function f(x: number): number {", "  let a = x;", "  a = a + 1;", "  a++;", "  return a;", "}")],
         refuses: [
+            [lines("//@ type nat", "type Index = number;", "export function f(x: number): number {", "  //@ type at Index", "  let at: Index = 0;", "  at = x;", "  return at;", "}"), "assignment"],
             [lines("export function f(x: number): number {", "  x = x + 1;", "  return x;", "}"), "assignment"],
             // A let of a `//@ type nat` alias is a natural number in lsc's Lean.
             [lines("//@ type nat", "type Index = number;", "export function f(x: number): number {", "  let at: Index = 0;", "  at = 0 - 1;", "  return at + x;", "}"), "assignment"],
@@ -164,6 +165,12 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
     "arithmetic": {
         admits: [lines("export function f(x: number, y: number, s: string): string {", "  return s + (x * y - 3) + (x % 4);", "}")],
         refuses: [
+            // A //@ type line naming a //@ type nat alias makes the name a natural number, as the alias does.
+            [lines("//@ type nat", "type Index = number;", "export function g(s: string): Index {", "  //@ type \\result Index", "  return s.length;", "}", "export function f(s: string): number {", "  const d = g(s) - 5;", "  return d;", "}"), "arithmetic"],
+            [lines("//@ type nat", "type Index = number;", "export function f(): Index {", "  //@ type \\result Index", "  return 0 - 1;", "}"), "arithmetic"],
+            [lines("//@ type nat", "type Index = number;", "function g(x: Index): number {", "  //@ type x Index", "  return x;", "}", "export function f(): number {", "  return g(0 - 1);", "}"), "arithmetic"],
+            // lsc reads `//@ type` only after exactly one space: `//@  type \result int` overrides nothing.
+            [lines("//@ type nat", "type Index = number;", "export function g(s: string): Index {", "  //@  type \\result int", "  return s.length;", "}", "export function f(s: string): number {", "  const d = g(s) - 5;", "  return d;", "}"), "arithmetic"],
             [lines("export function f(x: number, y: number): number {", "  return x / y;", "}"), "BinaryExpression"],
             [lines("export function f(x: number, y: number): number {", "  return x % y;", "}"), "arithmetic"],
             [lines("export function f(s: string): boolean {", "  return s.length - 3 < 0;", "}"), "arithmetic"],
@@ -307,6 +314,8 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             // Of two //@ type lines for a name, the last is the one lsc reads, as extract.ts's typeOverrideMap keeps it.
             [lines("//@ type start nat", "export function f(start: number, xs: number[]): number {", "  //@ type start int", "  if (start < xs.length) return xs[start]!;", "  return 0;", "}"), "element-read"],
             [lines("export function f(start: number, xs: number[]): number {", "  //@ type start nat", "  //@ type start int", "  if (start < xs.length) return xs[start]!;", "  return 0;", "}"), "element-read"],
+            // lsc reads `//@ type` only after exactly one space: `//@  type start nat` overrides nothing.
+            [lines("export function f(start: number, xs: number[]): number {", "  //@ type start int", "  //@  type start nat", "  if (start < xs.length) return xs[start]!;", "  return 0;", "}"), "element-read"],
             // A function type's parameter names bind nothing at run time: an alias there bounds no value of that name.
             [lines("//@ type nat", "type Index = number;", "export function f(cb: (i: Index) => number, xs: number[], i: number): number {", "  if (i < xs.length) return xs[i]!;", "  return 0;", "}"), "element-read"],
             // The other way round: a function type's parameter of an array type doesn't make a record's length a length.
@@ -529,6 +538,10 @@ export const regressionRows: Record<string, Row> = {
     },
     "a name whose last //@ type line makes it an integer, read as an index": {
         source: lines("export function f(start: number, xs: number[]): number {", "  //@ type start nat", "  //@ type start int", "  if (start < xs.length) return xs[start]!;", "  return 0;", "}"),
+        call: ["f", [-1, [7]]], atPin: "diverges", refusedBy: "element-read",
+    },
+    "a //@ type line with two spaces after //@, which lsc doesn't read, over an int name read as an index": {
+        source: lines("export function f(start: number, xs: number[]): number {", "  //@ type start int", "  //@  type start nat", "  if (start < xs.length) return xs[start]!;", "  return 0;", "}"),
         call: ["f", [-1, [7]]], atPin: "diverges", refusedBy: "element-read",
     },
     "an element read out of range": {
