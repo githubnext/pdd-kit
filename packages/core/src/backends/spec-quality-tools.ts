@@ -874,9 +874,13 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
          * when `stop` ended it: a mutant after an iteration run's first survivor, or one running when its budget ran out.
          */
         const runMutant = async (worker: number, position: number, stop: AbortSignal): Promise<Result | undefined> => {
+            // A caller's abort stops a mutant before mutate touches its tree, and again before it writes the mutant, so a
+            // run cancelled as it turns to the next mutant, or to one it runs again alone, writes no mutant.
+            signal.throwIfAborted();
             const mutant = all[tried[position]!]!;
             const tree = treeOf(worker);
             await freshTree(snapshot, tree);
+            signal.throwIfAborted();
             const path = join(tree, mutant.file);
             // The snapshot's mode, which the tree's copy has, so a mutated script stays as executable as the file it mutates.
             const { mode } = await lstat(join(snapshot, mutant.file));

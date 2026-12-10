@@ -1,8 +1,10 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import files from "node:fs/promises";
 import { link, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { syncBuiltinESMExports } from "node:module";
 import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
 
@@ -168,6 +170,34 @@ test("each mutant may run as long as --timeout gives, however quick the unmutate
     assert.deepEqual(given.outcomes.filter(outcome => !outcome.endsWith(" killed")), [], "a quick check under a long limit kills every mutant");
     const defaulted = await run(root, scratch, "defaulted");
     assert.match(defaulted.printed, /^Time limit: 60 s per mutant, ten times the unmutated check's \d+\.\d s and at least 60 s; /m, defaulted.printed);
+});
+
+// mutate checks the caller's abort before it writes a mutant, whether it is the next mutant or one it runs again alone,
+// so a run cancelled as it refreshes a mutant's tree writes no mutant there. The abort lands as the first mutant's tree
+// is removed to be copied afresh, through the file system's own rm.
+test("a run cancelled as mutate refreshes a mutant's tree writes no mutant there, and ends with the caller's reason", posix, async () => {
+    const { root, scratch } = await project(strongCheck);
+    const controller = new AbortController();
+    const reason = new Error("cancelled as mutate refreshes a mutant's tree");
+    const realRm = files.rm;
+    let refreshed = 0;
+    // The unmutated check's tree is the first refreshed, the first mutant's the second.
+    files.rm = async (path, options) => {
+        if (/tree-\d+$/.test(String(path)) && ++refreshed === 2) controller.abort(reason);
+        return await realRm(path, options);
+    };
+    syncBuiltinESMExports();
+    try {
+        await assert.rejects(
+            mutate.run(["--kind", "code", "--check", `${node} check.mjs`, "--work", join(scratch, "cancelled"), "--out", join(scratch, "cancelled.json"), "--root", root, "--jobs", "1", "inc.js"], controller.signal),
+            (error: unknown) => error === reason,
+        );
+    } finally {
+        files.rm = realRm;
+        syncBuiltinESMExports();
+    }
+    assert.equal(refreshed, 2, "the run stopped at the tree it was refreshing");
+    assert.equal(await readFile(join(scratch, "cancelled", "tree-1", "inc.js"), "utf8"), increment, "the refreshed tree holds the file as it is, no mutant");
 });
 
 test("the same files and seed give the same mutants in the same order, and a sample is the head of that order", posix, async () => {
