@@ -35,8 +35,8 @@ const nodeVariable = (module: string) => `node_${module.slice("node:".length).re
  *
  * Each module keeps a scope of its own, as it was compiled: its code runs in a function whose result holds its exports,
  * a Node module it imports is imported once as a namespace and read from there, and an import of another module reads
- * that module's result, which must come first. So no module's name can reach another's, and the last module's exports
- * are what the gate calls. Each module is read with TypeScript's parser; an import or export the join can't carry
+ * that module's result, which must come first. So no module's name can reach another's, and the last module's result,
+ * `verusGateModule`, is what the gate calls. Each module is read with TypeScript's parser; an import or export the join can't carry
  * exactly, or a name of the gate's own (`module_…`, `node_…`), stops it.
  */
 export function joinEmitted(emitted: ReadonlyMap<string, string>, modules: readonly string[] = verusGateModules): string {
@@ -61,7 +61,7 @@ export function joinEmitted(emitted: ReadonlyMap<string, string>, modules: reado
       throw new Error(`${file} ${why}, which trust-gate.mjs can't carry: ${node.getText().split("\n")[0]}`);
     };
     const own = (node: ts.Node): void => {
-      if (ts.isIdentifier(node) && /^(module|node)_/.test(node.text)) refuse(node, `names ${node.text}, which is one of the gate's own names`);
+      if (ts.isIdentifier(node) && /^(module|node)_|^verusGateModule$/.test(node.text)) refuse(node, `names ${node.text}, which is one of the gate's own names`);
       ts.forEachChild(node, own);
     };
     own(source);
@@ -119,11 +119,24 @@ export function joinEmitted(emitted: ReadonlyMap<string, string>, modules: reado
         edits.push([exportKeyword.getStart(), exportKeyword.getEnd() + /^ */.exec(source.text.slice(exportKeyword.getEnd()))![0].length, ""]);
       }
     }
+    /** The names a write sets: the target of an assignment, ++ or --, or a for-of or for-in, destructuring included. */
+    const written = (target: ts.Node): ts.Identifier[] => {
+      if (ts.isIdentifier(target)) return [target];
+      if (ts.isParenthesizedExpression(target) || ts.isSpreadElement(target) || ts.isSpreadAssignment(target)) return written(target.expression);
+      if (ts.isBinaryExpression(target) && target.operatorToken.kind === ts.SyntaxKind.EqualsToken) return written(target.left);
+      if (ts.isArrayLiteralExpression(target)) return target.elements.flatMap(written);
+      if (ts.isObjectLiteralExpression(target)) {
+        return target.properties.flatMap(property => ts.isShorthandPropertyAssignment(property) ? [property.name]
+          : ts.isPropertyAssignment(property) || ts.isSpreadAssignment(property) ? written(ts.isPropertyAssignment(property) ? property.initializer : property) : []);
+      }
+      return [];
+    };
     const assigned = (node: ts.Node): void => {
-      const target = ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment ? node.left
-        : (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) && (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken) ? node.operand
-          : undefined;
-      if (target && ts.isIdentifier(target) && exported.includes(target.text)) refuse(node, `assigns ${target.text} again, an export the gate hands over once`);
+      const targets = ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment ? written(node.left)
+        : (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) && (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken) ? written(node.operand)
+          : (ts.isForOfStatement(node) || ts.isForInStatement(node)) && !ts.isVariableDeclarationList(node.initializer) ? written(node.initializer)
+            : [];
+      for (const target of targets) if (exported.includes(target.text)) refuse(node, `assigns ${target.text} again, an export the gate hands over once`);
       ts.forEachChild(node, assigned);
     };
     assigned(source);
@@ -135,7 +148,7 @@ export function joinEmitted(emitted: ReadonlyMap<string, string>, modules: reado
   }
   const last = modules[modules.length - 1]!;
   const head = [...nodeModules].sort().map(module => `import * as ${nodeVariable(module)} from "${module}";`).join("\n");
-  return `${head}\n\n${bodies.join("\n")}\nconst { ${exportsOf.get(`${last}.js`)!.join(", ")} } = ${moduleVariable(last)};\n`;
+  return `${head}\n\n${bodies.join("\n")}\nconst verusGateModule = ${moduleVariable(last)};\n`;
 }
 
 /** The Verus body of trust-gate.mjs, as the compiler emits it from the sources today. */

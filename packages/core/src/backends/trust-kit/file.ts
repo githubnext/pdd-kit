@@ -159,7 +159,7 @@ export async function trustGateScript(backends: ReadonlySet<GateBackend>): Promi
   ].join("\n");
   const scopes = [
     ...kit ? [`const kitGate = await (async () => {\n${kit.code}\nreturn trustGateModule;\n})();`] : [],
-    ...verus ? [`const verusGate = await (async () => {\n${verus.code}\nreturn { checkTrust };\n})();`] : [],
+    ...verus ? [`const verusGate = await (async () => {\n${verus.code}\nreturn verusGateModule;\n})();`] : [],
   ];
   const run = [
     `const served = ${JSON.stringify(served)};`,
