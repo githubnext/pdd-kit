@@ -1918,7 +1918,8 @@ test("LemmaScript: files' Lean runs go side by side, but one lsc gen at a time, 
     let most = 0;
     const scratch: string[][] = [];
     const run: Run = async (argv, cwd, env) => {
-      if (argv[0] !== "lsc" || argv[1] !== "gen") return await fake(argv, cwd, env);
+      const [program, command] = asLsc(argv);
+      if (program !== "lsc" || command !== "gen") return await fake(argv, cwd, env);
       running++;
       most = Math.max(most, running);
       // lsc reads every TypeScript file of the project: no other refute check's scratch copy may be there while it does.
