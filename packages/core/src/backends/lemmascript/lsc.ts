@@ -18,7 +18,7 @@ import { systemProgramLine } from "../system.ts";
 import { trustGateFolder } from "../trust-kit/file.ts";
 import { lscHome, lscHomeSource, lscPackage, lscPackageScript } from "./lsc-package.ts";
 import { lscLockFile, lscLockName, lscLockScript } from "./lsc-lock.ts";
-import { lscPin, lscTsMorph } from "./pins.ts";
+import { lscLock, lscPin, lscTsMorph } from "./pins.ts";
 
 export { lscPin, lscTsMorph };
 
@@ -154,21 +154,34 @@ const lscStageScript = [
 
 /**
  * A script for `node -e <script> -- <new> <folder>` that renames the folder `new` to exactly `folder`, as install.ts's
- * moveInto does: when a folder is there, it is renamed aside first. A rename never moves a folder into another one, so
- * when another install puts a folder at `folder` meanwhile, the rename fails and leaves that one alone. When the new
- * folder can't be put in place, the old one is renamed back, so the old install stays; it is removed only when another
- * install's folder is there instead. Once the new folder is in place the install has succeeded: an old folder that can't
- * be removed is said, and left.
+ * moveInto does: when a folder is there, it is renamed aside first. A rename never moves a folder into one that holds
+ * anything (an empty one it replaces, as a rename does), so when another install puts its folder at `folder` meanwhile,
+ * the rename fails and leaves that one alone. When the new folder can't be put in place, the old one is renamed back, so
+ * the old install stays. When something else is there by then, the old one is removed only if that is an install of the
+ * pin, which every reader takes (its package-lock.json hashes to the pinned lockfile's SHA-256, and its lemmascript is at
+ * the pin); otherwise it is kept, and said. Once the new folder is in place the install has succeeded: an old folder that
+ * can't be removed is said, and left.
  */
 const lscPublishScript = [
-  'const { randomBytes } = require("node:crypto");',
-  'const { existsSync, renameSync, rmSync } = require("node:fs");',
+  'const { createHash, randomBytes } = require("node:crypto");',
+  'const { readFileSync, renameSync, rmSync } = require("node:fs");',
+  'const { join } = require("node:path");',
   "const [stage, home] = process.argv.slice(1);",
+  "const pinned = folder => {",
+  '  try { return createHash("sha256").update(readFileSync(join(folder, "package-lock.json"), "utf8").replace(/\\r\\n/g, "\\n")).digest("hex") === ' + JSON.stringify(lscLock.sha256)
+    + ' && JSON.parse(readFileSync(join(folder, "node_modules", "lemmascript", "package.json"), "utf8")).version === ' + JSON.stringify(lscPin.version) + "; } catch { return false; }",
+  "};",
   "try { renameSync(stage, home); } catch {",
   '  const stale = home + ".stale-" + randomBytes(6).toString("hex");',
-  "  try { renameSync(home, stale); } catch {}",
+  "  let aside = false;",
+  "  try { renameSync(home, stale); aside = true; } catch {}",
   "  try { renameSync(stage, home); } catch (error) {",
-  "    try { renameSync(stale, home); } catch { if (existsSync(home)) rmSync(stale, { recursive: true, force: true }); }",
+  "    if (aside) {",
+  "      try { renameSync(stale, home); } catch {",
+  "        if (pinned(home)) rmSync(stale, { recursive: true, force: true });",
+  '        else process.stderr.write("Another folder is at " + home + " now, and isn\'t an install of the pin, so the old install is kept, renamed to " + stale + ".\\n");',
+  "      }",
+  "    }",
   "    throw error;",
   "  }",
   "  try { rmSync(stale, { recursive: true, force: true }); } catch (error) {",

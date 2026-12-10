@@ -2302,16 +2302,45 @@ test("the install lines put the new install in place only once npm ci succeeds, 
         assert.deepEqual((await readdir(join(root, "tools", "lemmascript"))).sort(), ["0.6.19", "0.6.6.new-1"]);
         assert.deepEqual(await readdir(join(root, "tools", "lemmascript", "0.6.6.new-1")), ["keep"]);
         // Another install that puts its folder in place right after this one moves the old folder aside: Node.js renames
-        // the old one, then makes the other's, as that install would. The new folder never goes into the other's.
+        // the old one, then makes the other's as `RACE` says, as that install would: a whole install of the pin, a folder
+        // with only part of one, or an empty folder. The new folder never goes into one that holds anything.
         await writeFile(join(root, "race.cjs"), [
             'const fs = require("node:fs");',
             "const rename = fs.renameSync;",
-            'fs.renameSync = (from, to) => { rename(from, to); if (/\\.stale-[0-9a-f]{12}$/.test(String(to))) { fs.mkdirSync(from); fs.writeFileSync(from + "/other", ""); } };',
+            "fs.renameSync = (from, to) => {",
+            "  rename(from, to);",
+            '  if (!/\\.stale-[0-9a-f]{12}$/.test(String(to))) return;',
+            "  fs.mkdirSync(from);",
+            '  if (process.env.RACE === "empty") return;',
+            '  fs.writeFileSync(from + "/package-lock.json", fs.readFileSync(process.env.LOCK));',
+            '  if (process.env.RACE === "part") return;',
+            '  fs.mkdirSync(from + "/node_modules/lemmascript", { recursive: true });',
+            '  fs.writeFileSync(from + "/node_modules/lemmascript/package.json", JSON.stringify({ name: "lemmascript", version: process.env.VERSION }));',
+            "};",
         ].join("\n"));
-        const raced = spawnSync("/bin/sh", ["-c", ["set -eu", ...lscInstallLines].join("\n")], { cwd: root, encoding: "utf8", env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}`, PDD_KIT_TOOLS_HOME: join(root, "tools"), NODE_OPTIONS: `--require=${join(root, "race.cjs")}` } });
+        const race = async (other: string) => {
+            await rm(home, { recursive: true, force: true });
+            await mkdir(join(home, "node_modules"), { recursive: true });
+            await writeFile(join(home, "node_modules", "marker"), "old\n");
+            return spawnSync("/bin/sh", ["-c", ["set -eu", ...lscInstallLines].join("\n")], { cwd: root, encoding: "utf8", env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}`, PDD_KIT_TOOLS_HOME: join(root, "tools"), NODE_OPTIONS: `--require=${join(root, "race.cjs")}`, RACE: other, LOCK: lscLockFile, VERSION: lscPin.version } });
+        };
+        const olds = async () => (await readdir(join(root, "tools", "lemmascript"))).filter(name => /^0\.6\.19\.stale-[0-9a-f]{12}$/.test(name));
+        const raced = await race("whole");
         assert.notEqual(raced.status, 0, raced.stderr);
-        assert.deepEqual(await readdir(home), ["other"], "the other install's folder is as it put it");
-        assert.deepEqual((await readdir(join(root, "tools", "lemmascript"))).sort(), ["0.6.19", "0.6.6.new-1"], "and this run's folders are gone");
+        assert.deepEqual((await readdir(home)).sort(), ["node_modules", "package-lock.json"], "the other install's folder is as it put it");
+        assert.deepEqual((await readdir(join(root, "tools", "lemmascript"))).sort(), ["0.6.19", "0.6.6.new-1"], "and this run's folders are gone, the old install with them, since the other is one of the pin");
+        const partial = await race("part");
+        assert.notEqual(partial.status, 0, partial.stderr);
+        assert.deepEqual(await readdir(home), ["package-lock.json"], "the other folder is as it put it");
+        assert.match(partial.stderr, /Another folder is at .*0\.6\.19 now, and isn't an install of the pin, so the old install is kept, renamed to .*0\.6\.19\.stale-[0-9a-f]{12}\./);
+        const [kept] = await olds();
+        assert.equal(await readFile(join(root, "tools", "lemmascript", kept!, "node_modules", "marker"), "utf8"), "old\n", "the old install is kept, since the other folder isn't one of the pin");
+        await rm(join(root, "tools", "lemmascript", kept!), { recursive: true });
+        // An empty folder is replaced, as a rename replaces one: the new install is in place.
+        const empty = await race("empty");
+        assert.equal(empty.status, 0, empty.stderr);
+        assert.equal(await readFile(join(home, "node_modules", "marker"), "utf8"), "new\n");
+        assert.deepEqual(await olds(), []);
         // Node.js failing where the lines touch the folders, as a disk can: `fails` gives the error, `when` the call it fails.
         await writeFile(join(root, "fail.cjs"), [
             'const fs = require("node:fs");',

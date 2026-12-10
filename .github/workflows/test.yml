@@ -565,14 +565,24 @@ jobs:
           writeFileSync(join(folder, "package.json"), "{\"name\":\"pdd-kit-lsc\",\"private\":true,\"dependencies\":{\"lemmascript\":\"0.6.19\"}}\n");'\'' -- "$lsc_lock" .
           npm ci --no-audit --no-fund
           cd -- "$lsc_stage/.."
-          node -e '\''const { randomBytes } = require("node:crypto");
-          const { existsSync, renameSync, rmSync } = require("node:fs");
+          node -e '\''const { createHash, randomBytes } = require("node:crypto");
+          const { readFileSync, renameSync, rmSync } = require("node:fs");
+          const { join } = require("node:path");
           const [stage, home] = process.argv.slice(1);
+          const pinned = folder => {
+            try { return createHash("sha256").update(readFileSync(join(folder, "package-lock.json"), "utf8").replace(/\r\n/g, "\n")).digest("hex") === "433bb60d0d3aa58e1fef08fc820f450a535f4c3d518973a58a7165668aaa4ce1" && JSON.parse(readFileSync(join(folder, "node_modules", "lemmascript", "package.json"), "utf8")).version === "0.6.19"; } catch { return false; }
+          };
           try { renameSync(stage, home); } catch {
             const stale = home + ".stale-" + randomBytes(6).toString("hex");
-            try { renameSync(home, stale); } catch {}
+            let aside = false;
+            try { renameSync(home, stale); aside = true; } catch {}
             try { renameSync(stage, home); } catch (error) {
-              try { renameSync(stale, home); } catch { if (existsSync(home)) rmSync(stale, { recursive: true, force: true }); }
+              if (aside) {
+                try { renameSync(stale, home); } catch {
+                  if (pinned(home)) rmSync(stale, { recursive: true, force: true });
+                  else process.stderr.write("Another folder is at " + home + " now, and isn'\''\'\'''\''t an install of the pin, so the old install is kept, renamed to " + stale + ".\n");
+                }
+              }
               throw error;
             }
             try { rmSync(stale, { recursive: true, force: true }); } catch (error) {
