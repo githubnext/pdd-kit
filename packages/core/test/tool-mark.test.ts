@@ -4,8 +4,9 @@ import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { pinnedToolHome, ToolInstallStop, type PinnedTool } from "../src/backends/install.ts";
 
@@ -20,6 +21,7 @@ import { apalacheTool, tlaToolsTool } from "../src/backends/tla/pins.ts";
 import { tlaSources } from "../src/backends/tla/sources.ts";
 import { isIdChar, isMarkFor, isMarkId, isNameChar, isPlainName, markLine } from "../src/backends/tool-mark.ts";
 import { verusTool } from "../src/backends/verus/bundle.ts";
+import { isOneFolder, isPortableName } from "../src/backends/install-rules.ts";
 import { verusToolSource } from "../src/backends/verus/sources.ts";
 
 /** Every tool pdd-kit installs and marks: the pinned tools and the source checkouts of each backend's sources. */
@@ -40,6 +42,26 @@ test("every tool pdd-kit marks has a name and version of printable ASCII without
   for (const { tool, version } of tools) {
     assert.equal(isPlainName(tool), true, tool);
     assert.equal(isPlainName(version), true, `${tool} ${version}`);
+  }
+});
+
+test("every tool pdd-kit installs has a name and version the install's folder and portable-name rules take, so no pin's install stops on its own name", async () => {
+  const tools = await markedTools();
+  for (const { tool, version } of tools) {
+    for (const name of [tool, version]) {
+      assert.equal(isOneFolder(name), true, `${tool} ${version}: ${JSON.stringify(name)} is one path component`);
+      assert.equal(isPortableName(name), true, `${tool} ${version}: ${JSON.stringify(name)} is of the portable-name syntax`);
+    }
+  }
+  // markedTools lists every tool an install takes: each pinnedToolHome or pinnedCheckout call in the shipped sources
+  // passes one of these, so a new caller fails here until its tool is listed above.
+  const listed = new Set(["lscTool", "palTool", "palcsTool", "sourceCheckout(source)", "tlaToolsTool()", "apalacheTool()", "verusTool"]);
+  const sourceRoot = fileURLToPath(new URL("../src", import.meta.url));
+  const callers = (await readdir(sourceRoot, { recursive: true })).filter(file => file.endsWith(".ts") && !file.endsWith(".test.ts") && file !== join("backends", "install.ts"));
+  for (const file of callers) {
+    const text = await readFile(join(sourceRoot, file), "utf8");
+    for (const call of text.matchAll(/\bpinnedToolHome\(([^,]+),/g)) assert.ok(listed.has(call[1]!.trim()), `${file}: pinnedToolHome(${call[1]})`);
+    for (const call of text.matchAll(/\bpinnedCheckout\([^,]+,\s*"[A-Z_]+",\s*([^,]+),/g)) assert.ok(listed.has(call[1]!.trim()), `${file}: pinnedCheckout(…, ${call[1]})`);
   }
 });
 
