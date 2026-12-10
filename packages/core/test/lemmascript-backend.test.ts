@@ -1445,14 +1445,16 @@ test("LemmaScript's check step checks the refuted SPOTs of the unit's files and 
 });
 
 const checkout = process.env.PDD_KIT_LEMMASCRIPT_CHECKOUT;
+/** The pinned lsc the trust gate runs, where the person's tools folder holds it. */
+const pinnedLscFolder = join(personalHomes.tools, "lemmascript", lscPin.version);
 const real = (() => {
     if (process.env.PDD_KIT_REAL_LEMMASCRIPT !== "1") return "set PDD_KIT_REAL_LEMMASCRIPT=1 to run tests against real LemmaScript";
     if (!checkout) return "set PDD_KIT_LEMMASCRIPT_CHECKOUT to a built LemmaScript v0.6.19 checkout, with lsc 0.6.19 and lake for Lean 4.34 on PATH";
     try {
         const version = execFileSync("lsc", ["version"], { encoding: "utf8", timeout: 60_000 }).trim();
-        execFileSync("lake", ["--version"], { stdio: "ignore", timeout: 60_000 });
+        execFileSync("lake", ["--version"], { stdio: "ignore", timeout: 60_000, env: { ...process.env, ELAN_HOME: personalHomes.elan } });
         if (version !== lscPin.version) return `lsc ${version} is on PATH, not ${lscPin.version}`;
-        return existsSync(join(personalHomes.tools, "lemmascript", lscPin.version)) ? false : `the pinned lsc ${lscPin.version} isn't installed in ${join(personalHomes.tools, "lemmascript", lscPin.version)}, where the trust gate runs it from`;
+        return existsSync(pinnedLscFolder) ? false : `the pinned lsc ${lscPin.version} isn't installed in ${pinnedLscFolder}, where the trust gate runs it from`;
     } catch {
         return "lsc and lake aren't both on PATH";
     }
@@ -1466,7 +1468,7 @@ if (real === false) process.env.PATH = `${await pddKitShim()}${delimiter}${proce
 if (real === false) {
     process.env.ELAN_HOME = personalHomes.elan;
     await mkdir(join(process.env.PDD_KIT_TOOLS_HOME!, "lemmascript"), { recursive: true });
-    await symlink(join(personalHomes.tools, "lemmascript", lscPin.version), join(process.env.PDD_KIT_TOOLS_HOME!, "lemmascript", lscPin.version));
+    await symlink(pinnedLscFolder, join(process.env.PDD_KIT_TOOLS_HOME!, "lemmascript", lscPin.version));
 }
 
 /** A TypeScript package with its Lake package at its root, for the files under `src/`, verified in place, building `modules`, that requires the LemmaScript checkout by path and shares its built packages, so only the fixture's own modules are built. */

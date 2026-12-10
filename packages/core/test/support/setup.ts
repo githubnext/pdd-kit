@@ -8,18 +8,19 @@
  */
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { temporary } from "./hermetic.ts";
 
 const personal = homedir();
 process.env.RUSTUP_HOME ||= join(personal, ".rustup");
 /**
  * The Elan home and pdd-kit tools folder of the person running the tests, as they were before this setup replaced HOME
- * and the tools folder: a real-tool test, which a PDD_KIT_REAL_* variable opts into, hands them to the tools it runs.
+ * and the tools folder, absolute (a relative one from the folder the tests run in, as pdd-kit reads it): a real-tool
+ * test, which a PDD_KIT_REAL_* variable opts into, hands them to the tools it runs.
  */
 export const personalHomes = {
-  elan: process.env.ELAN_HOME?.trim() || join(personal, ".elan"),
-  tools: process.env.PDD_KIT_TOOLS_HOME?.trim() || join(personal, ".pdd-kit", "tools"),
+  elan: resolve(process.env.ELAN_HOME?.trim() || join(personal, ".elan")),
+  tools: resolve(process.env.PDD_KIT_TOOLS_HOME?.trim() || join(personal, ".pdd-kit", "tools")),
 };
 const home = temporary("pdd-kit-test-home-");
 const folders = {
