@@ -113,10 +113,11 @@ function writerTaken(node: Node): boolean {
 }
 
 /**
- * Text that, run as code, hands back the global object from a sloppy-mode function: `return` and `this`, with spaces,
- * comments or `(` between them, and `this` not followed on its line by a name (which reads as prose: "return this value").
+ * Whether `text`, run as code, hands back the global object from a sloppy-mode function: `return` and `this`, with
+ * spaces or `(` between them once comments are blanked, and `this` not followed on its line by a name (which reads as
+ * prose: "return this value"). Blanking comments first keeps the pattern free of nested repetition.
  */
-const returnsThis = /\breturn\b(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n|\()*this\b(?![ \t]*[A-Za-z0-9_$])/;
+const returnsThis = (text: string) => /\breturn\b[\s(]*this\b(?![ \t]*[A-Za-z0-9_$])/.test(text.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/\/\/[^\n]*/g, " "));
 
 /**
  * The text string expression `node` builds from its literal parts: a string or template literal, a template with its
@@ -164,7 +165,7 @@ const builtinsUnchanged: GuardRule = {
     }
     if (writerTaken(node)) found.push(hit(node, "takes a reflective writer without calling it, so its target can't be read"));
     const text = builtText(node);
-    if (text !== undefined && returnsThis.test(text)) found.push(hit(node, "code text that returns the global object"));
+    if (text !== undefined && returnsThis(text)) found.push(hit(node, "code text that returns the global object"));
     return found;
   })),
 };
