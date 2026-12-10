@@ -167,7 +167,7 @@ lean_lib RegistryCheckRules where
 -- src/backends/tla/replay-rules.ts and its tests
 lean_lib ReplayRules where
   srcDir := "src/backends/tla"
-  roots := #[`«replay-rules.types», `«replay-rules.def», `«replay-rules.test.def»]
+  roots := #[`«replay-rules.types», `«replay-rules.def», `«replay-rules.proof», `«replay-rules.test.def»]
 
 -- src/backends/route-rules.ts and its tests
 lean_lib RouteRules where
