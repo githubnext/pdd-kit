@@ -15,6 +15,11 @@ lean_lib AstGrepPaging where
   srcDir := "src/tools"
   roots := #[`«ast-grep-paging.types», `«ast-grep-paging.def», `«ast-grep-paging.proof», `«ast-grep-paging.test.types», `«ast-grep-paging.test.def», `«ast-grep-paging.test.proof»]
 
+-- src/backends/verus/attribute-rules.ts and its tests
+lean_lib AttributeRules where
+  srcDir := "src/backends/verus"
+  roots := #[`«attribute-rules.types», `«attribute-rules.def», `«attribute-rules.spec», `«attribute-rules.proof», `«attribute-rules.test.def»]
+
 -- src/backends/lean-kit/audit-rules.ts and its tests
 lean_lib AuditRules where
   srcDir := "src/backends/lean-kit"
@@ -24,6 +29,11 @@ lean_lib AuditRules where
 lean_lib CliRoute where
   srcDir := "src"
   roots := #[`«cli-route.types», `«cli-route.def», `«cli-route.spec», `«cli-route.proof», `«cli-route.test.types», `«cli-route.test.def», `«cli-route.test.proof»]
+
+-- src/backends/lemmascript/import-rules.ts and its tests
+lean_lib ImportRules where
+  srcDir := "src/backends/lemmascript"
+  roots := #[`«import-rules.types», `«import-rules.def», `«import-rules.spec», `«import-rules.proof», `«import-rules.test.types», `«import-rules.test.spec», `«import-rules.test.def», `«import-rules.test.proof»]
 
 -- src/backends/lean-kit/marker-rules.ts and its tests
 lean_lib LeanMarkerRules where
@@ -49,6 +59,11 @@ lean_lib MutantRules where
 lean_lib NullFile where
   srcDir := "src"
   roots := #[`«null-file.types», `«null-file.def», `«null-file.proof», `«null-file.test.types», `«null-file.test.def», `«null-file.test.proof»]
+
+-- src/backends/option-rules.ts and its tests
+lean_lib OptionRules where
+  srcDir := "src/backends"
+  roots := #[`«option-rules.types», `«option-rules.def», `«option-rules.proof», `«option-rules.test.def»]
 
 -- src/plans/outline-rules.ts and its tests
 lean_lib OutlineRules where
@@ -108,12 +123,28 @@ lean_lib ShellWords where
   srcDir := "src"
   roots := #[`«shell-words.types», `«shell-words.def», `«shell-words.spec», `«shell-words.proof», `«shell-words.test.def»]
 
+-- src/backends/source-rules.ts and its tests
+lean_lib SourceRules where
+  srcDir := "src/backends"
+  roots := #[`«source-rules.types», `«source-rules.def», `«source-rules.proof», `«source-rules.test.types», `«source-rules.test.def»,
+    `«source-rules.test.proof»]
+
 -- src/backends/tool-mark.ts and its tests
 lean_lib ToolMark where
   srcDir := "src/backends"
   roots := #[`«tool-mark.types», `«tool-mark.def», `«tool-mark.spec», `«tool-mark.proof», `«tool-mark.test.types», `«tool-mark.test.def», `«tool-mark.test.proof»]
 
+-- src/tree-digest-rules.ts and its tests
+lean_lib TreeDigestRules where
+  srcDir := "src"
+  roots := #[`«tree-digest-rules.types», `«tree-digest-rules.def», `«tree-digest-rules.spec», `«tree-digest-rules.proof», `«tree-digest-rules.test.def»]
+
 -- src/backends/unit-rules.ts and its tests
 lean_lib UnitRules where
   srcDir := "src/backends"
   roots := #[`«unit-rules.types», `«unit-rules.def», `«unit-rules.spec», `«unit-rules.proof», `«unit-rules.test.def»]
+
+-- src/backends/verus/verus-result-rules.ts and its tests
+lean_lib VerusResultRules where
+  srcDir := "src/backends/verus"
+  roots := #[`«verus-result-rules.types», `«verus-result-rules.def», `«verus-result-rules.proof», `«verus-result-rules.test.def»]
