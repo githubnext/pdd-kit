@@ -1995,6 +1995,8 @@ test("the bundler gives each module a scope of its own after the modules it impo
 test("the bundler refuses a name one scope of the body declares twice: a module's two functions, an import and a declaration, two modules under one name, or two Node imports", () => {
   const bundle = (files: Record<string, string>) => bundleEmitted(new Map(Object.entries(files)), "entry.js");
   assert.throws(() => bundle({ "entry.js": "export function f() { return 1; }\nfunction f() { return 2; }\n" }), /module_entry's scope declares f twice/);
+  assert.throws(() => bundle({ "entry.js": "export function f() { return 1; }\ntry { var f = 2; } catch { }\n" }), /module_entry's scope declares f twice/, "a var in a block belongs to the scope around it");
+  assert.doesNotThrow(() => bundle({ "entry.js": "export function f() { var f = 2; return f; }\nexport class C { m() { var f = 3; return f; } }\n" }), "but not one in a function or method of its own");
   assert.throws(() => bundle({ "a.js": "export const f = 1;\n", "entry.js": 'import { f } from "./a.js";\nfunction f() { return 2; }\nexport const g = f;\n' }), /module_entry's scope declares f twice/);
   assert.throws(() => bundle({ "a_b.js": "export const x = 1;\n", "a/b.js": "export const y = 2;\n", "entry.js": 'import { x } from "./a_b.js";\nimport { y } from "./a/b.js";\nexport const z = x + y;\n' }), /the gate's top level declares module_a_b twice/);
   assert.throws(() => bundle({ "a.js": 'import { join } from "node:path/posix";\nexport const p = join;\n', "entry.js": 'import { p } from "./a.js";\nimport { join } from "node:path";\nexport const q = [p, join];\n' }), /the gate's top level declares join twice/);

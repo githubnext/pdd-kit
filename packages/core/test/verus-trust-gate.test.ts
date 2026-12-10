@@ -87,6 +87,9 @@ test("the generator refuses a name one scope of the joined gate declares twice, 
     const account = (text: string) => joinEmitted(new Map([words, ["account.js", text]]), ["../../words", "account"]);
     assert.throws(() => account("export function line() { return 1; }\nfunction line() { return 2; }\n"), /module_backends_verus_account's scope declares line twice/);
     assert.throws(() => account('import { quote } from "../../words.js";\nfunction quote() { return "mine"; }\nexport const line = quote("x");\n'), /module_backends_verus_account's scope declares quote twice/);
+    // A var in a block belongs to the scope around the block; one in a function of its own doesn't.
+    assert.throws(() => account("export function line() { return 1; }\nfor (const step of [1]) { if (step) { var line = step; } }\n"), /module_backends_verus_account's scope declares line twice/);
+    assert.doesNotThrow(() => account("export function line() { var line = 2; return line; }\nexport const other = () => { var line = 3; return line; };\n"));
 });
 
 test("the generator refuses what it can't carry exactly: an import other than by name, a module listed after its importer, a name it doesn't export, a re-export, an export list, a default and a name of the gate's own", () => {
