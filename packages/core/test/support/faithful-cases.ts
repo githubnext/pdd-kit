@@ -36,8 +36,14 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
         refuses: [[lines("export function f(x: number): number {", "  type T = number;", "  const y: T = x;", "  return y;", "}"), "type-declaration"]],
     },
     "function-declaration": {
-        admits: [lines("function g(x: number): number {", "  return x + 1;", "}", "export function f(x: number): number {", "  return g(x);", "}")],
+        admits: [
+            lines("function g(x: number): number {", "  return x + 1;", "}", "export function f(x: number): number {", "  return g(x);", "}"),
+            // lsc writes a function with an //@ extern line of its own name as an opaque, translating none of its body.
+            lines("// TRUSTED: JavaScript's own parseInt and String.fromCodePoint read the digits as a character.", "//@ extern hexCharacter", "export function hexCharacter(digits: string): string {", "  return String.fromCodePoint(parseInt(digits, 16));", "}"),
+        ],
         refuses: [
+            [lines("// TRUSTED: the digits as a character.", "//@ extern other", "export function hexCharacter(digits: string): string {", "  return String.fromCodePoint(parseInt(digits, 16));", "}"), "function-declaration"],
+            [lines("export function hexCharacter(digits: string): string {", "  return digits;", "}", "export function f(digits: string): string {", "  //@ extern hexCharacter", "  return hexCharacter(digits);", "}"), "function-declaration"],
             [lines("export function f(x: number, n = x + 1): number {", "  return n;", "}"), "function-declaration"],
             [lines("export async function f(x: number): Promise<number> {", "  return x;", "}"), "function-declaration"],
             [lines("export function* f(x: number): Generator<number> {", "  yield x;", "}"), "function-declaration"],
@@ -352,6 +358,7 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
         refuses: [
             [lines("export function f(x: number): number {", "  let n = 1;", "  const g = (y: number): number => y + n;", "  n = 5;", "  return g(x);", "}"), "callback"],
             [lines("export function f(xs: number[]): number {", "  return xs.findIndex(x => x > 1);", "}"), "property"],
+            [lines("export function f(xs: number[]): boolean {", "  return xs.some(async x => x > 1);", "}"), "callback"],
         ],
     },
     "filter-map": {
@@ -366,6 +373,7 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             [lines("function pair(x: number, i: number): number {", "  return x + i;", "}", "export function f(xs: number[]): number[] {", "  return xs.map(pair);", "}"), "filter-map"],
             [lines("function big(x: number) {", "  return x > 1;", "}", "export function f(xs: number[]): number[] {", "  return xs.filter(big);", "}"), "filter-map"],
             [lines("export function f(xs: number[], keep: (x: number) => boolean): number[] {", "  return xs.filter(keep);", "}"), "filter-map"],
+            [lines("export function f(xs: number[]): Promise<number>[] {", "  return xs.map(async x => x * 2);", "}"), "filter-map"],
         ],
     },
     "math-trunc": {
@@ -374,7 +382,11 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             lines("export function f(xs: number[], k: number): number {", "  //@ requires 0 <= k && k < xs.length", "  return Math.trunc(xs[k]!);", "}"),
         ],
         // A trunc of a division isn't one: the subset has no `/`, and lsc's Lean divides integers rounding otherwise than JavaScript.
-        refuses: [[lines("export function f(x: number): number {", "  return Math.trunc(x / 2);", "}"), "BinaryExpression"]],
+        refuses: [
+            [lines("export function f(x: number): number {", "  return Math.trunc(x / 2);", "}"), "BinaryExpression"],
+            // Only the standard library's Math: a parameter of that name is some other object.
+            [lines("export function f(Math: { trunc(x: number): number }, x: number): number {", "  return Math.trunc(x);", "}"), "property"],
+        ],
     },
 };
 

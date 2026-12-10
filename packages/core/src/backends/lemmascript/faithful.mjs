@@ -672,6 +672,12 @@ const rules = {
       const named = new RegExp(`^\\s*//@\\s*extern\\s+${node.name.text}\\b`, "m");
       return named.test(node.getFullText(source)) ? { walk: [] } : "is a declare function with no //@ extern contract";
     }
+    // lsc reads an `//@ extern` line anywhere in a function's own text, above it or in its body, and writes the function
+    // as an opaque of the name the line gives, translating none of its body; the trust gate asks a TRUSTED comment of it.
+    const externs = [...node.getFullText(source).matchAll(/^\s*\/\/@\s*extern\s+([\w$.]+)/gm)].map(match => match[1]);
+    const other = externs.find(name => name !== node.name.text);
+    if (other !== undefined) return `has an \`//@ extern ${other}\` line, which names another function: lsc writes an opaque \`${other}\` of this function's signature and leaves \`${node.name.text}\` undefined`;
+    if (externs.length) return { walk: [] };
     for (const parameter of node.parameters) {
       if (!ts.isIdentifier(parameter.name)) return `destructures parameter \`${parameter.name.getText(source)}\``;
       if (parameter.questionToken || parameter.dotDotDotToken || parameter.initializer) return `has an optional, rest or default parameter, \`${parameter.getText(source)}\``;
@@ -983,6 +989,7 @@ const rules = {
     const call = node.parent;
     if (ts.isCallExpression(call) && call.arguments[0] === node && filterOrMap(context, call) !== undefined) return false;
     if (!ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression) || !["some", "every"].includes(call.expression.name.text) || !context.is.array(call.expression.expression)) return "is an arrow function other than a callback of an array's some or every";
+    if (isAsync(ts, node)) return "is async, so it gives a promise, which JavaScript reads as true";
     if (node.parameters.length !== 1 || !ts.isIdentifier(node.parameters[0].name) || node.parameters[0].initializer || node.parameters[0].dotDotDotToken) return "takes other than one plain parameter";
     if (ts.isBlock(node.body)) return "has a block body";
     if (!context.is.boolean(node.body)) return "doesn't give a boolean";
@@ -994,6 +1001,7 @@ const rules = {
       const call = node.parent;
       const method = ts.isCallExpression(call) && call.arguments[0] === node ? filterOrMap(context, call) : undefined;
       if (method === undefined) return false;
+      if (isAsync(ts, node)) return `is async, so \`${method}\` gets a promise for each element, not the value lsc's Lean computes`;
       if (!onePlainParameter(ts, node)) return "takes other than one plain parameter: JavaScript hands a callback the element, its index and the array, and lsc's Lean the element alone";
       if (ts.isBlock(node.body)) return "has a block body";
       if (method === "filter" && !is.boolean(node.body)) return "doesn't give a boolean";
@@ -1007,6 +1015,7 @@ const rules = {
     if (ts.isArrowFunction(callback)) return { walk: [node.expression, callback] };
     const declaration = ts.isIdentifier(callback) ? context.declarationOf(callback) : undefined;
     if (!declaration || !ts.isFunctionDeclaration(declaration) || declaration.getSourceFile() !== context.source || !declaration.body) return `passes \`${method}\` something other than an arrow or a function the file declares`;
+    if (isAsync(ts, declaration)) return `passes \`${method}\` an async function, which gives a promise for each element`;
     if (!onePlainParameter(ts, declaration)) return `passes \`${method}\` a function that takes other than one plain parameter: JavaScript hands it the element, its index and the array, and lsc's Lean the element alone`;
     if (method === "filter" && declaration.type?.kind !== ts.SyntaxKind.BooleanKeyword) return "passes `filter` a function that isn't declared to give a boolean";
     return { walk: [node.expression] };
@@ -1036,10 +1045,14 @@ function mathCall(context, node) {
   if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return undefined;
   const owner = node.expression.expression;
   if (!ts.isIdentifier(owner) || owner.text !== "Math") return undefined;
-  const declaration = context.declarationOf(owner);
-  if (declaration !== undefined && declaration.getSourceFile() === context.source) return undefined;
+  // Only the standard library's own Math: every declaration of the name is in a default library file.
+  const declarations = context.checker.getSymbolAtLocation(owner)?.declarations ?? [];
+  if (!declarations.length || !declarations.every(declaration => declaration.getSourceFile().hasNoDefaultLib)) return undefined;
   return node.expression.name.text;
 }
+
+/** Whether the function `node` is declared async. */
+const isAsync = (ts, node) => (node.modifiers ?? []).some(modifier => modifier.kind === ts.SyntaxKind.AsyncKeyword);
 
 /** The other operand of the binary expression `node` is in. */
 const otherSide = (ts, node) => {
