@@ -2,7 +2,7 @@ import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { existsSync, realpathSync, rmSync } from "node:fs";
-import { chmod, cp, mkdir, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, readdir, readFile, rename, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -13,6 +13,7 @@ import { bundleEmitted, emittedTrustGateBody } from "../scripts/trust-gate.ts";
 import { lscPackage } from "../src/backends/lemmascript/lsc-package.ts";
 import { lscTypeScript, lemmascriptTrust, refuteCopy, refuteSpots, type Run } from "../src/backends/lemmascript/trust.ts";
 import { lscPin } from "../src/backends/lemmascript/lsc.ts";
+import { databaseLimit } from "../src/backends/pulse-c/build.ts";
 import { preprocessedTokens } from "../src/backends/pulse-c/preprocessed.ts";
 import { palTrust } from "../src/backends/pulse-c/trust.ts";
 import { palcsTrust } from "../src/backends/pulse-csharp/trust.ts";
@@ -546,6 +547,36 @@ async function emptyPalOut(root: string, out = "out") {
   await writeFile(join(dir, "TranslationErrors.fst.messages"), "");
   return dir;
 }
+
+// The trust account reads a compilation database as the check does: a regular file of at most databaseLimit bytes,
+// opened without waiting on a writer. Its reading runs in a process of its own here, which a wait would leave running.
+test("pulse-c: the trust account reads a compilation database only as a regular file of at most the size it reads, and never waits on one", { skip: process.platform === "win32" && "a FIFO is POSIX's" }, async t => {
+  const root = await project(t, { "src/a.c": "int a(void) { return 0; }\n" });
+  const database = join(root, "compile_commands.json");
+  const build = new URL("../src/backends/pulse-c/build.ts", import.meta.url).href;
+  const read = () => spawnSync(process.execPath, ["--input-type=module", "-e", `const { databaseCommand } = await import(${JSON.stringify(build)}); console.log(JSON.stringify(await databaseCommand(${JSON.stringify(join(root, "src", "a.c"))})));`], { encoding: "utf8", timeout: 60_000 });
+  assert.equal(spawnSync("mkfifo", [database]).status, 0);
+  const fifo = read();
+  assert.equal(fifo.signal, null, "the account never waits on a FIFO at a database's name");
+  assert.match(fifo.stdout, /compile_commands\.json isn't a regular file, so it can't be read as a compilation database/, `${fifo.stdout}${fifo.stderr}`);
+  // A folder at a database's name is refused for its file, never an error of the whole account.
+  await rm(database);
+  await mkdir(database);
+  assert.match(read().stdout, /compile_commands\.json isn't a regular file, so it can't be read as a compilation database/);
+  await rm(database, { recursive: true });
+  await writeFile(database, "");
+  await truncate(database, databaseLimit + 1);
+  const large = read();
+  assert.match(large.stdout, new RegExp(`compile_commands\\.json holds ${databaseLimit + 1} bytes, more than the ${databaseLimit} a compilation database may hold`), `${large.stdout}${large.stderr}`);
+  // A file whose bytes the system refuses to give: on Linux, a process's own memory file read at its start fails with
+  // EIO, a refusal for the file, never an error out of the account.
+  if (process.platform === "linux") {
+    await rm(database);
+    await symlink("/proc/self/mem", database);
+    const failing = read();
+    assert.match(failing.stdout, /compile_commands\.json can't be read: EIO/, `${failing.stdout}${failing.stderr}`);
+  }
+});
 
 /** The line the account prints for a function a run's C file defines with no module PAL proved for it. */
 const unproved = (file: string, line: number, name: string, emitted = name) => `UNPROVED   ${file}:${line} ${name}  pal-function ${emitted} at ${file}:${line} in run 1: the tools' output holds no evidence for it`;
@@ -1990,6 +2021,16 @@ test("the bundler gives each module a scope of its own after the modules it impo
   assert.match(bundle, /\nconst trustGateModule = module_entry;\n$/);
   assert.throws(() => bundleEmitted(new Map([["entry.js", "import ts from \"typescript\";\n"]]), "entry.js"), /entry\.js imports something trust-gate\.mjs can't carry: import ts from "typescript";/);
   assert.throws(() => bundleEmitted(new Map([["entry.js", "import { a } from \"./missing.js\";\n"]]), "entry.js"), /missing\.js wasn't emitted/);
+});
+
+test("the bundler refuses a name one scope of the body declares twice: a module's two functions, an import and a declaration, two modules under one name, or two Node imports", () => {
+  const bundle = (files: Record<string, string>) => bundleEmitted(new Map(Object.entries(files)), "entry.js");
+  assert.throws(() => bundle({ "entry.js": "export function f() { return 1; }\nfunction f() { return 2; }\n" }), /module_entry's scope declares f twice/);
+  assert.throws(() => bundle({ "entry.js": "export function f() { return 1; }\ntry { var f = 2; } catch { }\n" }), /module_entry's scope declares f twice/, "a var in a block belongs to the scope around it");
+  assert.doesNotThrow(() => bundle({ "entry.js": "export function f() { var f = 2; return f; }\nexport class C { m() { var f = 3; return f; } }\n" }), "but not one in a function or method of its own");
+  assert.throws(() => bundle({ "a.js": "export const f = 1;\n", "entry.js": 'import { f } from "./a.js";\nfunction f() { return 2; }\nexport const g = f;\n' }), /module_entry's scope declares f twice/);
+  assert.throws(() => bundle({ "a_b.js": "export const x = 1;\n", "a/b.js": "export const y = 2;\n", "entry.js": 'import { x } from "./a_b.js";\nimport { y } from "./a/b.js";\nexport const z = x + y;\n' }), /the gate's top level declares module_a_b twice/);
+  assert.throws(() => bundle({ "a.js": 'import { join } from "node:path/posix";\nexport const p = join;\n', "entry.js": 'import { p } from "./a.js";\nimport { join } from "node:path";\nexport const q = [p, join];\n' }), /the gate's top level declares join twice/);
 });
 
 test("the trust gate a project commits imports only Node's own modules, parses, and refuses arguments it can't read, or a backend it doesn't serve, with exit 2, saying first what is wrong and then how to call it", async t => {
