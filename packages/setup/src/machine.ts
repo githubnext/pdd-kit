@@ -11,16 +11,17 @@ export interface SetupState {
   /** A fingerprint of every file of the Kiro CLI power setup installed: Kiro CLI keeps no record of a power's source. */
   kiroPower?: string;
   /**
-   * The fingerprint of the folder setup was about to have Kiro CLI copy, saved before it runs `kiro-cli powers install`
-   * and dropped once it has recorded what that installed. After a run stopped in between, a power with exactly this
-   * fingerprint is the copy setup asked for; any other power stays as it is.
+   * Saved before setup or uninstall runs `kiro-cli powers install` or `kiro-cli powers uninstall`, and dropped once it
+   * returns: a run stopped in between leaves a power no one can tell is setup's, which setup and uninstall leave as it is.
    */
-  kiroPending?: string;
+  kiroPending?: boolean;
   /**
-   * Whether setup added Amp's pldb MCP server, rather than finding one there already; saved before it adds it. Uninstall
-   * removes only a server whose entry is exactly the one setup adds.
+   * Whether setup added Amp's pldb MCP server, rather than finding one there already: set only once `amp mcp add`
+   * succeeded. Uninstall removes only a server whose entry is exactly the one setup adds.
    */
   ampPldb?: boolean;
+  /** As kiroPending, around `amp mcp add pldb` and `amp mcp remove pldb`. */
+  ampPending?: boolean;
 }
 
 /** The machine setup works on: where things go, and whether it changes them or only says what it would change. */
@@ -38,6 +39,11 @@ export interface Machine {
   readonly dataHome: string;
   readonly dryRun: boolean;
   say(line: string): void;
+  /**
+   * Saves setup's record now, for a step that must be on disk before the next command runs. Uninstall sets it to save only
+   * while the record is the one it listed; unset, the record is written as writeState writes it.
+   */
+  save?: (state: SetupState) => void;
 }
 
 /** PDD Kit's folder: this package sits at packages/setup in it. */
@@ -73,6 +79,13 @@ export function readState(machine: Machine): SetupState {
   } catch {
     return {};
   }
+}
+
+/** Saves setup's record mid-run, the way the command that runs saves it (see Machine.save). */
+export function saveState(machine: Machine, state: SetupState): void {
+  if (machine.dryRun) return;
+  if (machine.save) machine.save(state);
+  else writeState(machine, state);
 }
 
 /** Saves setup's record, replacing the file in one step so a crash never leaves half of it. */

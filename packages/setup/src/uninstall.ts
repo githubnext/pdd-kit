@@ -286,6 +286,8 @@ export async function runUninstall(args: readonly string[], io: UninstallIo, env
       if (shownPurge.has(record)) shownPurge.set(record, purgedIdentity(record));
     }
   };
+  // An agent that saves the record before its command runs saves it the same way.
+  machine.save = save;
   for (const { agent, file } of found) {
     if (file === undefined) continue;
     io.out(`Removing PDD Kit from ${agent.label}\n`);
@@ -316,7 +318,9 @@ export async function runUninstall(args: readonly string[], io: UninstallIo, env
   try {
     for (const file of now.files) rmSync(file, { force: true });
   } catch (error) {
-    io.err(`\nUninstall couldn't remove the pdd-kit command: ${(error as Error).message}\nFix that, then run pdd-kit uninstall again.\n`);
+    // On Windows the command is two files, the launcher first: once it is gone, only the installer's command is left.
+    const next = present(machine.command) ? "Fix that, then run pdd-kit uninstall again." : "Run PDD Kit's installer again, then pdd-kit uninstall, to finish.";
+    io.err(`\nUninstall couldn't remove all of the pdd-kit command: ${(error as Error).message}\n${next}\n`);
     return 1;
   }
   // From here on the pdd-kit command is gone, so a run that stops can only be finished with the installer's command again.
