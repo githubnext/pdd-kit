@@ -508,6 +508,37 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
     if (typescript === undefined && !missingTypeScript) { missingTypeScript = true; fail(`PROBLEM    TypeScript's compiler, which the pinned lsc carries, can't be loaded, so ${why} can't be read`); }
     return typescript;
   };
+  /**
+   * The import that binds `head`, the first name of an extern in `file`'s Lean, with the file it is in and that file's
+   * text: `file`'s own, or else the nearest file `file` imports, however deep, that binds it. lsc's Lean for `file`
+   * declares the externs of the files it imports too (a test that imports a core gets the core's imported functions),
+   * though `file` has no import of its own for them. Undefined when no file binds it, or when the nearest files that do
+   * import it from different places or under different names.
+   */
+  const bindingOf = async (ts: Ts, file: string, head: string): Promise<{ file: string; binding: Binding; source: SourceText } | undefined> => {
+    const seen = new Set<string>([file]);
+    for (let level = [file]; level.length;) {
+      const found: { file: string; binding: Binding; source: SourceText }[] = [];
+      const next: string[] = [];
+      for (const at of level) {
+        const source = sources.get(at) ?? await readFile(at, "utf8").then(text => readSourceText(at, text, "typescript"), () => undefined);
+        if (source === undefined) continue;
+        const bindings = importBindings(ts, at, source.lines.join("\n"));
+        const binding = bindings.find(entry => entry.local === head);
+        if (binding !== undefined) { found.push({ file: at, binding, source }); continue; }
+        for (const entry of bindings) {
+          const target = resolveWith(ts, resolutions, entry.specifier, at);
+          if (target !== undefined && !target.split(sep).includes("node_modules") && !seen.has(target)) { seen.add(target); next.push(target); }
+        }
+      }
+      if (found.length) {
+        const where = (entry: { file: string; binding: Binding }) => `${resolveWith(ts, resolutions, entry.binding.specifier, entry.file) ?? entry.binding.specifier}\u0000${entry.binding.imported}`;
+        return found.every(entry => where(entry) === where(found[0]!)) ? found[0] : undefined;
+      }
+      level = next;
+    }
+    return undefined;
+  };
 
   for (const file of files) {
     const text = await readFile(file, "utf8").catch(() => undefined);
@@ -564,8 +595,10 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
       const ts = needTypeScript(`the import ${extern.qualified} comes from`);
       if (ts === undefined) continue;
       const head = extern.qualified.split(".")[0]!;
-      const binding = importBindings(ts, file, source.lines.join("\n")).find(entry => entry.local === head);
-      const from = binding === undefined ? undefined : resolveWith(ts, resolutions, binding.specifier, file);
+      const bound = await bindingOf(ts, file, head);
+      const binding = bound?.binding;
+      const from = bound === undefined ? undefined : resolveWith(ts, resolutions, bound.binding.specifier, bound.file);
+      const through = bound === undefined || bound.file === file ? "" : ` through ${show(bound.file)}`;
       const name = binding?.imported === "*" ? extern.qualified.split(".").slice(1).join(".") : binding?.imported;
       const checkedAs = from === undefined ? undefined : checked(from);
       // The import is proved by the file this gate checked only under the very name it imports: each name of one source
@@ -579,9 +612,9 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
       // over every value of them: a binder the definition gives another type, as a //@ type line does (nat for a
       // number), makes that axiom say what the proof never covered, which can prove anything (upstream LemmaScript#469).
       const mismatch = proved ? typedImport(extern, extracted.get(input!)!, report, name!) : { typed: false, differs: [] };
-      if (mismatch.differs.length) fail(`IMPORT     ${show(file)}${binding === undefined ? "" : `:${binding.line}`}  imports ${extern.qualified} from ${show(input!)}, ${mismatch.differs.join(", ")}: lsc's opaque ${extern.flat} here takes the types the call declares, and its axiom ${extern.flat}_spec holds for every value of them, so unless lsc shows they are the definition's, it can prove what the proof there never covered. ${mismatch.typed ? "Drop the //@ type line and state the bound as a //@ requires, or don't import the function" : "Declare the function's parameters and result alike in both files, with no destructured parameter and no alias lsc types otherwise, or don't import the function"}`);
-      else if (proved) lines.push(`proved     ${extern.qualified}  imported from ${show(input!)}, which this gate checks too`);
-      else sites.push({ label: `imported ${extern.qualified}, ${which} (lsc's opaque ${extern.flat}, assumed deterministic and pure, ${contract})`, ...binding === undefined ? {} : { source }, anchors: binding === undefined ? [] : [binding.line] });
+      if (mismatch.differs.length) fail(`IMPORT     ${show(bound?.file ?? file)}${binding === undefined ? "" : `:${binding.line}`}  imports ${extern.qualified} from ${show(input!)}${through}, ${mismatch.differs.join(", ")}: lsc's opaque ${extern.flat} here takes the types the call declares, and its axiom ${extern.flat}_spec holds for every value of them, so unless lsc shows they are the definition's, it can prove what the proof there never covered. ${mismatch.typed ? "Drop the //@ type line and state the bound as a //@ requires, or don't import the function" : "Declare the function's parameters and result alike in both files, with no destructured parameter and no alias lsc types otherwise, or don't import the function"}`);
+      else if (proved) lines.push(`proved     ${extern.qualified}  imported from ${show(input!)}${through}, which this gate checks too`);
+      else sites.push({ label: `imported ${extern.qualified}${through}, ${which} (lsc's opaque ${extern.flat}, assumed deterministic and pure, ${contract})`, ...bound === undefined ? {} : { source: bound.source }, anchors: binding === undefined ? [] : [binding.line] });
     }
   }
 

@@ -1360,6 +1360,37 @@ test("LemmaScript: every function has the theorem prove_correct states, an //@ e
   assert.match(untrusted.text, /^MISSING {4}\/\/@ extern roundUp .* {2}src\/price\.ts:6 {2}\(no "\/\/ TRUSTED: <why>"/m);
 });
 
+test("LemmaScript: an extern a test's Lean declares for a function the core it imports imports is read through the core's import, proved by a checked file or carried by that import", { skip: needsTypeScript }, async t => {
+  const root = await project(t, {
+    "package.json": "{}\n", "lakefile.lean": "",
+    "src/rules.ts": "import { inside } from \"./folder\";\n\n//@ ensures \\result >= 0\nexport function check(x: number): number {\n  return inside(x);\n}\n",
+    "src/rules.def.lean": "", "src/rules.proof.lean": "", "src/rules.types.lean": "",
+    "src/rules.test.ts": "import { check } from \"./rules\";\n\n//@ ensures \\result >= 0\nexport function twice(x: number): number {\n  return check(check(x));\n}\n",
+    "src/rules.test.def.lean": "", "src/rules.test.proof.lean": "", "src/rules.test.types.lean": "",
+    "src/folder.ts": "//@ ensures \\result >= 0\nexport function inside(x: number): number {\n  return x * x;\n}\n",
+    "src/folder.def.lean": "", "src/folder.proof.lean": "",
+  });
+  const axiom = (stem: string, name: string) => record(`${name}_spec`, `«${stem}.types»`, "axiom", { axioms: [`${name}_spec`] });
+  const answers = {
+    // lsc's Lean for the test declares the core's imported function too, though the test has no import of its own for it.
+    extract: { "rules.ts": { functions: [fn("check")], externs: [extern("inside")] }, "rules.test.ts": { functions: [fn("twice")], externs: [extern("check"), extern("inside")] }, "folder.ts": { functions: [fn("inside")], externs: [] } },
+    audit: {
+      rules: [...provedAudit("rules", "check", ["propext", "inside_spec"]), axiom("rules", "inside")],
+      "rules.test": [...provedAudit("rules.test", "twice", ["propext", "check_spec", "inside_spec"]), axiom("rules.test", "check"), axiom("rules.test", "inside")],
+      folder: provedAudit("folder", "inside"),
+    },
+  };
+  const gate = (files: string[]) => lemmascriptTrust({ files: files.map(file => join(root, file)), root, auditProgram: "PddKitAudit.lean", run: fakeRun(answers), typescript: typescript! });
+  const passed = await gate(["src/rules.ts", "src/rules.test.ts", "src/folder.ts"]);
+  assert.equal(passed.ok, true, passed.text);
+  assert.match(passed.text, /^proved {5}check {2}imported from src\/rules\.ts, which this gate checks too$/m);
+  assert.match(passed.text, /^proved {5}inside {2}imported from src\/folder\.ts through src\/rules\.ts, which this gate checks too$/m);
+
+  const unchecked = await gate(["src/rules.ts", "src/rules.test.ts"]);
+  assert.equal(unchecked.ok, false, unchecked.text);
+  assert.match(unchecked.text, /^MISSING {4}imported inside through src\/rules\.ts, which no file this gate checks proves \(lsc's opaque inside, assumed deterministic and pure, whose contract is the axiom inside_spec\) {2}src\/rules\.ts:1 /m, "the core's import is where the assumption is carried");
+});
+
 test("LemmaScript: the copy a //@ verify check reads goes in a new file of its own beside the file, never through a link a project put at a name it could guess", async t => {
   const root = await project(t, {
     "package.json": "{}\n", "lakefile.lean": "",
