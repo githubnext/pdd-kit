@@ -35,7 +35,7 @@ export function readSpan(text: string): RustSpan | undefined {
 /** The number of a local expansion as rustc prints its id (`crate0::{{expn12}}`), or none for another crate's. */
 const localExpansion = (text: string) => {
   const found = localExpansionOf(text.trim());
-  return found < 0 ? undefined : found;
+  return found === "" ? undefined : Number(found);
 };
 
 /** The leading spaces of a line. */
@@ -135,7 +135,7 @@ export function readHygiene(output: string): HygieneRecord | undefined {
  */
 export function derivingExpansion(attributes: string, record: HygieneRecord): Expansion | undefined {
   const context = derivedContext(attributes);
-  const made = context < 0 ? undefined : record.contexts[context];
+  const made = context === "" ? undefined : record.contexts[Number(context)];
   return made === undefined ? undefined : record.expansions[made];
 }
 

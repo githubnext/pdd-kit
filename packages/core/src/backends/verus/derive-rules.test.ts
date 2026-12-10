@@ -6,6 +6,7 @@ import {
   spotCommaBeforeParenKept,
   spotDeriveWithoutListOpensNone,
   spotDerivedContext,
+  spotEarliestOfEqualEnds,
   spotEntryPathAndName,
   spotListOpensAfterSpaces,
   spotLocalExpansion,
@@ -67,22 +68,22 @@ export function refuteNameAfterLastTwoColons(): EntryRead {
 
 // pdd_refute: context_is_first_number
 //@ skip
-//@ ensures \result === 442
-export function refuteContextIsFirstNumber(): number {
+//@ ensures \result === "442"
+export function refuteContextIsFirstNumber(): string {
   return spotDerivedContext();
 }
 
 // pdd_refute: prefixed_word_names_context
 //@ skip
-//@ ensures \result === 2
-export function refutePrefixedWordNamesContext(): number {
+//@ ensures \result === "2"
+export function refutePrefixedWordNamesContext(): string {
   return spotPrefixedWordNamesNone();
 }
 
 // pdd_refute: no_comment_names_context
 //@ skip
-//@ ensures \result === 0
-export function refuteNoCommentNamesContext(): number {
+//@ ensures \result === "0"
+export function refuteNoCommentNamesContext(): string {
   return spotNoCommentNamesNone();
 }
 
@@ -109,15 +110,15 @@ export function refuteTextWithoutNumbersIsASpan(): SpanRead {
 
 // pdd_refute: local_expansion_unread
 //@ skip
-//@ ensures \result === 0 - 1
-export function refuteLocalExpansionUnread(): number {
+//@ ensures \result === ""
+export function refuteLocalExpansionUnread(): string {
   return spotLocalExpansion();
 }
 
 // pdd_refute: other_crate_expansion_read
 //@ skip
-//@ ensures \result === 12
-export function refuteOtherCrateExpansionRead(): number {
+//@ ensures \result === "12"
+export function refuteOtherCrateExpansionRead(): string {
   return spotOtherCrateExpansion();
 }
 
@@ -133,6 +134,13 @@ export function refuteCommaBeforeBraceKept(): boolean {
 //@ ensures \result === false
 export function refuteCommaBeforeParenDropped(): boolean {
   return spotCommaBeforeParenKept();
+}
+
+// pdd_refute: later_of_equal_ends_kept
+//@ skip
+//@ ensures \result === 1
+export function refuteLaterOfEqualEndsKept(): number {
+  return spotEarliestOfEqualEnds();
 }
 
 // pdd_refute: place_that_doesnt_differ_found
@@ -168,16 +176,17 @@ test("spotLongerWordOpensNone", () => assert.equal(spotLongerWordOpensNone(), -1
 test("spotDeriveWithoutListOpensNone", () => assert.equal(spotDeriveWithoutListOpensNone(), -1));
 test("spotEntryPathAndName", () => assert.deepEqual(spotEntryPathAndName(), { path: "core::cmp::Eq", name: "Eq", start: 1, end: 18 }));
 test("spotTripleColonName", () => assert.deepEqual(spotTripleColonName(), { path: "a:::b", name: ":b", start: 0, end: 5 }));
-test("spotDerivedContext", () => assert.equal(spotDerivedContext(), 4));
-test("spotPrefixedWordNamesNone", () => assert.equal(spotPrefixedWordNamesNone(), -1));
-test("spotNoCommentNamesNone", () => assert.equal(spotNoCommentNamesNone(), -1));
+test("spotDerivedContext", () => assert.equal(spotDerivedContext(), "4"));
+test("spotPrefixedWordNamesNone", () => assert.equal(spotPrefixedWordNamesNone(), ""));
+test("spotNoCommentNamesNone", () => assert.equal(spotNoCommentNamesNone(), ""));
 test("spotSpanRead", () => assert.deepEqual(spotSpanRead(), { ok: true, file: "src/lib.rs", fromLine: "22", fromColumn: "42", toLine: "22", toColumn: "47", context: "9" }));
 test("spotSpanFileWithColons", () => assert.deepEqual(spotSpanFileWithColons(), { ok: true, file: "C:/w/a:b.rs", fromLine: "3", fromColumn: "14", toLine: "3", toColumn: "19", context: "0" }));
 test("spotNoSpan", () => assert.deepEqual(spotNoSpan(), { ok: false, file: "", fromLine: "", fromColumn: "", toLine: "", toColumn: "", context: "" }));
-test("spotLocalExpansion", () => assert.equal(spotLocalExpansion(), 12));
-test("spotOtherCrateExpansion", () => assert.equal(spotOtherCrateExpansion(), -1));
+test("spotLocalExpansion", () => assert.equal(spotLocalExpansion(), "12"));
+test("spotOtherCrateExpansion", () => assert.equal(spotOtherCrateExpansion(), ""));
 test("spotCommaBeforeBraceDropped", () => assert.equal(spotCommaBeforeBraceDropped(), false));
 test("spotCommaBeforeParenKept", () => assert.equal(spotCommaBeforeParenKept(), true));
+test("spotEarliestOfEqualEnds", () => assert.equal(spotEarliestOfEqualEnds(), 0));
 test("spotPlaceAround", () => assert.equal(spotPlaceAround(), 1));
 test("spotSamePlaceNotFound", () => assert.equal(spotSamePlaceNotFound(), -1));
 test("spotOffsetAfterMarks", () => assert.deepEqual(spotOffsetAfterMarks(), { inside: false, offset: 3 }));

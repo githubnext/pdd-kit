@@ -60,17 +60,10 @@ def digitsEnd (text : String) (i : Nat) : Int :=
       digitsEnd text (i + 1)
 termination_by text.length - i
 
-def digitsValue (text : String) («from» : Int) («to» : Nat) : Int :=
-  if «to» ≤ «from» then
-    0
-  else
-    digitsValue text «from» («to» - 1) * 10 + digitOf (JSString.slice text («to» - 1) «to»)
-termination_by «to»
-
 def deriveWordAt (text : String) (i : Nat) : Bool :=
   JSString.slice text i (i + 6) = "derive" ∧ (i = 0 ∨ ¬(isAsciiWordChar (JSString.slice text (i - 1) i))) ∧ ¬(isAsciiWordChar (JSString.slice text (i + 6) (i + 7)))
 
-def withoutSpaces (text : String) («from» : Int) («to» : Nat) : String :=
+def withoutSpaces (text : String) («from» : Nat) («to» : Nat) : String :=
   if «to» ≤ «from» then
     ""
   else
@@ -91,7 +84,7 @@ def firstNonSpace (text : String) (i : Nat) («to» : Nat) : Int :=
       firstNonSpace text (i + 1) «to»
 termination_by «to» - i
 
-def spacesStart (text : String) («from» : Int) («to» : Nat) : Int :=
+def spacesStart (text : String) («from» : Nat) («to» : Nat) : Int :=
   if «to» ≤ «from» then
     «to»
   else
@@ -114,55 +107,75 @@ termination_by path.length - i
 def derivedWordAt (text : String) (i : Nat) : Bool :=
   JSString.slice text i (i + 21) = "automatically_derived" ∧ (i = 0 ∨ ¬(isAsciiWordChar (JSString.slice text (i - 1) i)))
 
-def derivedContextAt (text : String) (i : Nat) : Int :=
-  if ¬(derivedWordAt text i) then
-    0 - 1
+def contextFrom (text : String) (i : Nat) (state : Int) (digits : String) : String :=
+  if i ≥ text.length then
+    ""
   else
-    let open := spacesEnd text (i + 21)
-    if JSString.slice text «open» («open» + 2) ≠ "/*" then
-      0 - 1
+    let c := JSString.slice text i (i + 1)
+    let digit := digitOf c
+    let space := isSpace c
+    if state = 0 ∧ space then
+      contextFrom text (i + 1) 0 digits
     else
-      let first := spacesEnd text («open» + 2)
-      let hash := digitsEnd text first
-      if hash = first ∨ JSString.slice text hash (hash + 1) ≠ "#" then
-        0 - 1
+      if state = 0 ∧ c = "/" then
+        contextFrom text (i + 1) 1 digits
       else
-        let last := digitsEnd text (hash + 1)
-        if last = hash + 1 then
-          0 - 1
+        if state = 1 ∧ c = "*" then
+          contextFrom text (i + 1) 2 digits
         else
-          let close := spacesEnd text last
-          if JSString.slice text close (close + 2) ≠ "*/" then
-            0 - 1
+          if state = 2 ∧ space then
+            contextFrom text (i + 1) 2 digits
           else
-            let bracket := spacesEnd text (close + 2)
-            if JSString.slice text bracket (bracket + 1) ≠ "]" then
-              0 - 1
+            if state = 2 ∧ digit ≥ 0 then
+              contextFrom text (i + 1) 3 digits
             else
-              digitsValue text (hash + 1) last
+              if state = 3 ∧ digit ≥ 0 then
+                contextFrom text (i + 1) 3 digits
+              else
+                if state = 3 ∧ c = "#" then
+                  contextFrom text (i + 1) 4 digits
+                else
+                  if state = 4 ∧ digit ≥ 0 then
+                    contextFrom text (i + 1) 5 c
+                  else
+                    if state = 5 ∧ digit ≥ 0 then
+                      contextFrom text (i + 1) 5 (digits ++ c)
+                    else
+                      if state = 5 ∧ space then
+                        contextFrom text (i + 1) 6 digits
+                      else
+                        if state = 5 ∧ c = "*" then
+                          contextFrom text (i + 1) 7 digits
+                        else
+                          if state = 6 ∧ space then
+                            contextFrom text (i + 1) 6 digits
+                          else
+                            if state = 6 ∧ c = "*" then
+                              contextFrom text (i + 1) 7 digits
+                            else
+                              if state = 7 ∧ c = "/" then
+                                contextFrom text (i + 1) 8 digits
+                              else
+                                if state = 8 ∧ space then
+                                  contextFrom text (i + 1) 8 digits
+                                else
+                                  if state = 8 ∧ c = "]" then
+                                    digits
+                                  else
+                                    ""
+termination_by text.length - i
+
+def derivedContextAt (text : String) (i : Nat) : String :=
+  if ¬(derivedWordAt text i) then
+    ""
+  else
+    contextFrom text (i + 21) 0 ""
 
 def allDigits (text : String) : Bool :=
   text.length > 0 ∧ digitsEnd text 0 = text.length
 
 def isLineEnd (c : String) : Bool :=
   c = "\n" ∨ c = "" ∨ c = " " ∨ c = " "
-
-def digitsStart (text : String) («to» : Nat) : Int :=
-  if «to» = 0 then
-    0
-  else
-    if digitOf (JSString.slice text («to» - 1) «to») < 0 then
-      «to»
-    else
-      digitsStart text («to» - 1)
-termination_by «to»
-
-def oneLine (text : String) (n : Nat) : Bool :=
-  if n = 0 then
-    true
-  else
-    oneLine text (n - 1) ∧ ¬(isLineEnd (JSString.slice text (n - 1) n))
-termination_by n
 
 def keptToken (tokens : Array String) (i : Nat) : Bool :=
   ¬(tokens[i]! = "," ∧ i + 1 < tokens.size ∧ tokens[i + 1]! = "}")

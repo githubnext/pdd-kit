@@ -115,10 +115,10 @@ test("the syntax context after automatically_derived reads as the expression it 
   for (let round = 0; round < 20_000; round++) {
     const attributes = Array.from({ length: 1 + next(10) }, () => pick(next, pieces)).join("");
     const old = oldContext(attributes);
-    assert.equal(derivedContext(attributes), old === undefined ? -1 : Number(old), JSON.stringify(attributes));
+    assert.equal(derivedContext(attributes), old ?? "", JSON.stringify(attributes));
   }
-  assert.equal(derivedContext("#[automatically_derived\u00a0/*\u2028 442#4 \ufeff*/ ]"), 4, "every \\s space is a space");
-  assert.equal(derivedContext("#[automatically_derived /* 442#4\u200b */]"), -1, "a zero-width space is none");
+  assert.equal(derivedContext("#[automatically_derived\u00a0/*\u2028 442#4 \ufeff*/ ]"), "4", "every \\s space is a space");
+  assert.equal(derivedContext("#[automatically_derived /* 442#4\u200b */]"), "", "a zero-width space is none");
 });
 
 test("rustc's spans and local expansions read as the expressions they replaced read them", () => {
@@ -133,10 +133,10 @@ test("rustc's spans and local expansions read as the expressions they replaced r
   for (const text of ["src/lib.rs:3:14: 3:19 (#0)", "C:\\w\\a:b.rs:3:14: 3:19 (#12)", "\u{1F600}:1:2: 3:4 (#5)", "\uD800:1:2: 3:4 (#5)", "a\nb:1:2: 3:4 (#5)", ":1:2: 3:4 (#5)", "  x:1:2: 3:4 (#0)  "]) {
     assert.deepEqual(readSpan(text), oldReadSpan(text), JSON.stringify(text));
   }
-  const ids = ["crate0::{{expn12}}", " crate0::{{expn0}} ", "crate0::{{expn}}", "crate1::{{expn12}}", "crate0::{{expn1a}}", "crate0::{{expn12}}}", "crate0::{{expn\u{1F600}}}", "crate0::{{expn007}}", "crate0::{{expn9007199254740991}}"];
+  const ids = ["crate0::{{expn12}}", " crate0::{{expn0}} ", "crate0::{{expn}}", "crate1::{{expn12}}", "crate0::{{expn1a}}", "crate0::{{expn12}}}", "crate0::{{expn\u{1F600}}}", "crate0::{{expn007}}", "crate0::{{expn9007199254740991}}", "crate0::{{expn9007199254740992513}}"];
   for (const id of ids) {
     const found = localExpansionOf(id.trim());
-    assert.equal(found < 0 ? undefined : found, oldLocalExpansion(id), JSON.stringify(id));
+    assert.equal(found === "" ? undefined : Number(found), oldLocalExpansion(id), JSON.stringify(id));
   }
 });
 
