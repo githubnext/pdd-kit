@@ -667,16 +667,24 @@ function settled(ledger: TrustLedger, { stdout, truncated, subject, ...account }
 }
 
 /**
+ * The atoms the pinned Verus's VIR printer stopped on in a run's output: its sise serializer's panic,
+ * `invalid atom "<atom>"`, with the atom as Rust's Debug writes a string.
+ */
+const invalidAtoms = (output: string): string[] => [...output.matchAll(/\binvalid atom "((?:[^"\\]|\\.)*)"/g)].map(match => match[1]!);
+
+/**
  * The same target's account from a copy of the project in which every non-ASCII identifier has an ASCII stand-in, since
  * Verus's VIR logger panics on such an identifier; every printed line names the source's own identifiers again. The copy
- * is of the crate's build (see buildFolders), so `#[path]` modules and path dependencies come along.
+ * is of the crate's build (see buildFolders), so `#[path]` modules and path dependencies come along. Only a first run
+ * whose `output` shows the printer stopping on an atom that holds one of those identifiers is set aside for it: any
+ * other failure stays the account's, and this gives back undefined.
  */
-async function renamedAccount(crate: string, packageName: string, crateName: string, flags: readonly string[], run: RunCommand, verusVersion: string, metadata: CargoMetadata): Promise<UnsettledAccount | undefined> {
+async function renamedAccount(crate: string, packageName: string, crateName: string, flags: readonly string[], run: RunCommand, verusVersion: string, metadata: CargoMetadata, output: string): Promise<UnsettledAccount | undefined> {
   const build = buildFolders(crate, metadata);
   const sources = (await Promise.all(build.folders.map(rustSources))).flat();
   const texts = await Promise.all(sources.map(path => readFile(path, "utf8")));
   const standIns = asciiStandIns(texts);
-  if (!standIns.size) return undefined;
+  if (!invalidAtoms(output).some(atom => [...standIns.keys()].some(name => atom.includes(name)))) return undefined;
   const copy = await copyBuild(build);
   try {
     for (const [index, path] of sources.entries()) await writeFile(copy.at(path), toStandIns(texts[index]!, standIns));
@@ -2767,7 +2775,7 @@ export async function trustAccount(opened: string, expectFile: string | undefine
       if (unknownTarget !== undefined) lines.push(unknownTarget);
       const first = await targetAccount(crate, entry.name, crateNameOf(target.name), flags, run, verusVersion, accountTarget(crate, found.metadata), [], projectRootOf(crate), found.metadata);
       // Only the run kept goes into the ledger: one set aside for a renamed copy's records nothing.
-      const account = settled(ledger, first.unreadable === undefined ? first : await renamedAccount(crate, entry.name, crateNameOf(target.name), flags, run, verusVersion, found.metadata) ?? first);
+      const account = settled(ledger, first.unreadable === undefined ? first : await renamedAccount(crate, entry.name, crateNameOf(target.name), flags, run, verusVersion, found.metadata, first.output) ?? first);
       lines.push(...account.lines);
       problems.push(...account.problems ?? []);
       // The crate must verify: a log Verus wrote before it failed is no account of verified code, and Verus writes none
