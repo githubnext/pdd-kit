@@ -20840,9 +20840,9 @@ function buildEnvironment(crate, verusVersion, env = process.env, platform = pro
     // Windows they don't agree: Rust's Command takes `<name>.exe` only, cmd and PowerShell take PATHEXT's extensions in its
     // order (PowerShell `.ps1` too), Node's child_process `.com` or `.exe`, and cmd and Node look in the current folder,
     // the crate's, before PATH. So on Windows every file any of them could take there is held to it, wherever on PATH.
-    const fix = (folder) => `install it under ${trusted.join(", ")}, or take ${folder} off PATH`;
+    const fix = (folder) => `install it under ${trusted.map(printedPath).join(", ")}, or take ${printedPath(folder)} off PATH`;
     // On Windows cmd and Node look in the current folder, the crate's, before PATH: what is there runs whatever PATH says.
-    const inCrate = (program, found, as) => `BUILD ENV PATH: ${program} is ${found}${as}, in the crate's own folder, which cmd and Node search before PATH on Windows, so the build that ships here may not be what Verus checked: remove it from the crate's folder`;
+    const inCrate = (program, found, as) => `BUILD ENV PATH: ${program} is ${printedPath(found)}${as}, in the crate's own folder, which cmd and Node search before PATH on Windows, so the build that ships here may not be what Verus checked: remove it from the crate's folder`;
     const seen = new Set();
     const kept = [];
     const reported = new Set();
@@ -20983,14 +20983,14 @@ function buildEnvironment(crate, verusVersion, env = process.env, platform = pro
     const bundled = beside !== undefined && isTrusted(beside) ? beside : undefined;
     const variable = (name) => env[name] === undefined || env[name] === "" ? undefined : env[name];
     if (variable("VERUS_Z3_PATH") !== undefined && realPath(variable("VERUS_Z3_PATH")) !== bundled)
-        problems.push(`BUILD ENV VERUS_Z3_PATH=${variable("VERUS_Z3_PATH")} isn't the Z3 of the Verus on PATH${bundled === undefined ? "" : `, ${printedPath(bundled)}`}: the account checks with that one, and anything else this environment runs Verus with may answer otherwise`);
+        problems.push(`BUILD ENV VERUS_Z3_PATH=${printedPath(variable("VERUS_Z3_PATH"))} isn't the Z3 of the Verus on PATH${bundled === undefined ? "" : `, ${printedPath(bundled)}`}: the account checks with that one, and anything else this environment runs Verus with may answer otherwise`);
     for (const name of ["CARGO_HOME", "RUSTUP_HOME"])
         if (variable(name) !== undefined && inside(realPath(variable(name))))
-            problems.push(`BUILD ENV ${name}=${variable(name)} is a folder of the project or the temporary folder, whose configuration, crates or toolchains a committed file can be`);
+            problems.push(`BUILD ENV ${name}=${printedPath(variable(name))} is a folder of the project or the temporary folder, whose configuration, crates or toolchains a committed file can be`);
     for (const [name, value] of Object.entries(env)) {
         if (value === undefined || value === "")
             continue;
-        const refuse = (why) => problems.push(`BUILD ENV ${name}=${value}: ${why}, so the build that ships here may not be what Verus checked`);
+        const refuse = (why) => problems.push(`BUILD ENV ${name}=${printedPath(value)}: ${why}, so the build that ships here may not be what Verus checked`);
         if (["RUSTC", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_RUSTC", "CARGO_BUILD_RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER"].includes(name))
             refuse("cargo runs it in place of rustc or around it");
         else if (name === "CARGO_ENCODED_RUSTFLAGS")
@@ -21002,7 +21002,7 @@ function buildEnvironment(crate, verusVersion, env = process.env, platform = pro
                 refuse("links with a program other than a standard linker");
         }
         else if (/^CARGO_TARGET_.+_RUNNER$/.test(name))
-            lines.push(`note: ${name}=${value} runs the built binaries; it changes nothing that is built`);
+            lines.push(`note: ${name}=${printedPath(value)} runs the built binaries; it changes nothing that is built`);
         else if (/^CARGO_PROFILE_[A-Z0-9_]+_(?:PANIC|RPATH|DEBUG_ASSERTIONS)$/.test(name) || (/^CARGO_PROFILE_[A-Z0-9_]+_OVERFLOW_CHECKS$/.test(name) && value !== "true"))
             refuse("changes how the code runs, beyond how it is generated");
         else if (name === "CARGO_BUILD_TARGET" && /\.json$|^\[/.test(value.trim()))
