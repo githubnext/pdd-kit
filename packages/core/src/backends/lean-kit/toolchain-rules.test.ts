@@ -31,8 +31,9 @@ import {
 
 // Most spot functions sit in toolchain-rules.ts, beside the helpers their rules' contracts name: lsc writes an imported
 // function's contract into this module with those helpers unqualified and without their module, so it can't build
-// here. Each refuted spot below claims a wrong answer from a spot function's proved contract, and must not prove. The
-// parts rule's contract names no helper, so its spots are here, and Lean proves them from that contract alone.
+// here. The parts rule's contract names no helper, so its spots are here, and Lean proves them from that contract
+// alone. Each refuted spot below claims a wrong answer and must not prove: the parts rule's call the rule itself, and
+// the others call a spot function and claim against its proved contract.
 
 // pdd_spot: a toolchain splits at its first colon, and the version keeps every later one.
 //@ ensures \result === "v4.34.0:x"
@@ -86,7 +87,7 @@ export function spotLeadingColonNoRepository(): boolean {
 //@ skip
 //@ ensures \result === true
 export function refuteLeadingColonNoRepository(): boolean {
-  return spotLeadingColonNoRepository();
+  return toolchainParts(":v4.34.0").ok;
 }
 
 // pdd_refute: other_variable_dropped
@@ -226,35 +227,35 @@ export function refuteDatedNightly(): boolean {
 //@ skip
 //@ ensures \result === "x"
 export function refuteSplitsAtFirstColon(): string {
-  return spotSplitsAtFirstColon();
+  return toolchainParts("leanprover/lean4:v4.34.0:x").version;
 }
 
 // pdd_refute: no_colon_names_no_owner
 //@ skip
 //@ ensures \result === ""
 export function refuteNoColonIsLean(): string {
-  return spotNoColonIsLean();
+  return toolchainParts("v4.34.0").owner;
 }
 
 // pdd_refute: fork_read_as_lean
 //@ skip
 //@ ensures \result === "leanprover"
 export function refuteForkOwner(): string {
-  return spotForkOwner();
+  return toolchainParts("myfork/lean4:v4.34.0").owner;
 }
 
 // pdd_refute: two_slashes_accepted
 //@ skip
 //@ ensures \result === true
 export function refuteTwoSlashes(): boolean {
-  return spotTwoSlashes();
+  return toolchainParts("a/b/c:v4.34.0").ok;
 }
 
 // pdd_refute: no_slash_accepted
 //@ skip
 //@ ensures \result === true
 export function refuteNoSlash(): boolean {
-  return spotNoSlash();
+  return toolchainParts("lean4:v4.34.0").ok;
 }
 
 // pdd_refute: toolchain_bin_after_posix_path
@@ -289,14 +290,14 @@ export function refuteLeanSysroot(): string {
 //@ skip
 //@ ensures \result === false
 export function refuteEmptyOwnerSplits(): boolean {
-  return spotEmptyOwnerSplits();
+  return toolchainParts("/:v4.34.0").ok;
 }
 
 // pdd_refute: leading_colon_kept_in_version
 //@ skip
 //@ ensures \result === ":v4.34.0"
 export function refuteVersionAfterLeadingColon(): string {
-  return spotVersionAfterLeadingColon();
+  return toolchainParts(":v4.34.0").version;
 }
 
 test("spotKeepsOtherVariable", () => assert.equal(spotKeepsOtherVariable(), true));

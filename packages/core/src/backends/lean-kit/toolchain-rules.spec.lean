@@ -328,4 +328,13 @@ theorem release_iff (t : String) : Pure.isReleaseNumber t = true ↔
         digitsEnd_eq t (r + 3) t.length (by omega) (le_refl _) h.2.2 (fun h' => by omega)
       simp [h.1, h.2.1, e4]
 
+/-- Each name the settings rule sets after PATH is one the kept-variable rule drops, so no variable the environment
+keeps is another spelling of one of them. -/
+theorem settings_names_replaced (pathName path bin home toolchain lean folder : String) (windows : Bool) (k : Nat)
+    (h1 : 1 ≤ k) (h7 : k < 7) :
+    Pure.replacedName (Pure.pinnedSettings pathName path bin home toolchain lean folder windows)[k]!.name = true := by
+  have : k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 := by omega
+  rcases this with rfl | rfl | rfl | rfl | rfl | rfl <;>
+    simp (config := { decide := true }) [Pure.pinnedSettings, Pure.replacedName, Pure.leanOverrides]
+
 end ToolchainRules

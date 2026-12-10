@@ -1948,8 +1948,6 @@ function pinnedSettings(pathName, path, bin, home, toolchain, lean, folder, wind
     //@ ensures \result[4].name === "LEAN" && \result[4].value === lean
     //@ ensures \result[5].name === "LEAN_SYSROOT" && \result[5].value === folder
     //@ ensures \result[6].name === "ELAN" && \result[6].value === ""
-    // Note: so no variable the environment keeps is a spelling of one these set.
-    //@ ensures replacedName(\result[1].name) && replacedName(\result[2].name) && replacedName(\result[3].name) && replacedName(\result[4].name) && replacedName(\result[5].name) && replacedName(\result[6].name)
     const separator = windows ? ";" : ":";
     const joined = path === "" ? bin : bin + separator + path;
     return [

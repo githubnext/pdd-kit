@@ -68,12 +68,6 @@ method pinnedSettings (pathName : String) (path : String) (bin : String) (home :
   ensures ensures_15: ((res[5]!).value = folder : Prop)
   ensures ensures_16: ((res[6]!).name = "ELAN" : Prop)
   ensures ensures_17: ((res[6]!).value = "" : Prop)
-  ensures ensures_18: (Pure.replacedName (res[1]!).name : Prop)
-  ensures ensures_19: (Pure.replacedName (res[2]!).name : Prop)
-  ensures ensures_20: (Pure.replacedName (res[3]!).name : Prop)
-  ensures ensures_21: (Pure.replacedName (res[4]!).name : Prop)
-  ensures ensures_22: (Pure.replacedName (res[5]!).name : Prop)
-  ensures ensures_23: (Pure.replacedName (res[6]!).name : Prop)
   do
     return Pure.pinnedSettings pathName path bin home toolchain lean folder windows
 

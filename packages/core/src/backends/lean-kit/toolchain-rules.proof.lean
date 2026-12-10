@@ -28,7 +28,7 @@ prove_correct pathIndex by
 prove_correct pinnedSettings by
   velvet_vcgen [pinnedSettings] with (expose_names; try finish)
   all_goals (try intros)
-  all_goals simp_all (config := { decide := true }) [Pure.pinnedSettings, Pure.replacedName, Pure.leanOverrides]
+  all_goals simp_all (config := { decide := true }) [Pure.pinnedSettings]
 
 prove_correct toolchainParts by
   velvet_vcgen [toolchainParts] with (expose_names; try finish)
