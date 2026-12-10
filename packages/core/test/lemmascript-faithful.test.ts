@@ -174,7 +174,7 @@ test("every differential family is inside the subset, and runs enough calls for 
  */
 const pending: Record<string, { count: number; rows: readonly string[] }> = {
     "packages/core/src/backends/lean-kit/marker-rules.ts": { count: 10, rows: ["LF-C1"] },
-    "packages/core/src/backends/lean-kit/toolchain-rules.ts": { count: 15, rows: ["LF-C1", "LF-C2"] },
+    "packages/core/src/backends/lean-kit/toolchain-rules.ts": { count: 4, rows: ["LF-C1", "LF-C2"] },
     "packages/core/src/backends/lemmascript/drift-rules.ts": { count: 1, rows: ["LF-C1", "LF-C3"] },
     "packages/core/src/backends/lemmascript/import-rules.ts": { count: 2, rows: ["LF-C1", "LF-C3"] },
     "packages/core/src/backends/lemmascript/ts-marker-rules.ts": { count: 2, rows: ["LF-C1", "LF-C3"] },
@@ -192,14 +192,10 @@ const pending: Record<string, { count: number; rows: readonly string[] }> = {
     "packages/core/src/plans/commit-link-rules.ts": { count: 1, rows: ["LF-C1", "LF-C3"] },
     "packages/core/src/plans/contract-name-rules.ts": { count: 8, rows: ["LF-C1", "LF-C3"] },
     "packages/core/src/plans/outline-rules.ts": { count: 3, rows: ["LF-C1", "LF-C3"] },
-    "packages/core/src/plans/plan-verdict-rules.test.ts": { count: 2, rows: ["LF-C2"] },
-    "packages/core/src/plans/promise-rules.test.ts": { count: 4, rows: ["LF-C2"] },
     "packages/core/src/plans/promise-rules.ts": { count: 4, rows: ["LF-C1", "LF-C2"] },
     "packages/core/src/plans/scenario-rules.ts": { count: 3, rows: ["LF-C1"] },
-    "packages/core/src/release-rules.ts": { count: 5, rows: ["LF-C1", "LF-C2"] },
-    "packages/core/src/workflows/lib/c-lex-rules.ts": { count: 10, rows: ["LF-C1", "LF-C2", "LF-C3"] },
-    "packages/core/src/workflows/lib/mask-rules.ts": { count: 21, rows: ["LF-C1", "LF-C2", "LF-C3", "LF-C5"] },
-    "packages/core/src/workflows/lib/mutant-rules.test.ts": { count: 3, rows: ["LF-C2"] },
+    "packages/core/src/release-rules.ts": { count: 2, rows: ["LF-C1", "LF-C2"] },
+    "packages/core/src/workflows/lib/mask-rules.ts": { count: 10, rows: ["LF-C1", "LF-C2", "LF-C3", "LF-C5"] },
     "packages/core/src/workflows/lib/mutant-rules.ts": { count: 1, rows: ["LF-C2"] },
 };
 

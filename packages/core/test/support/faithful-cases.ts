@@ -406,6 +406,13 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             lines("//@ type nat", "type Offset = number;", "export function f(units: string[], at: Offset): number {", "  let end: Offset = at;", "  while (end < units.length && units[end] !== \"x\") {", "    //@ decreases units.length - end", "    end = end + 1;", "  }", "  return end;", "}"),
             // `if (b)` just after `b = E` knows what E says.
             lines("export function f(lines: string[], start: number): number {", "  //@ type start nat", "  let k = start;", "  let more = k < lines.length;", "  if (more) more = lines[k]! !== \"[\";", "  while (more) {", "    //@ decreases lines.length - k", "    k = k + 1;", "    more = k < lines.length;", "    if (more) more = lines[k]!.length > 0;", "  }", "  return k;", "}"),
+            // A function that returns the element, whose ensures says it is a literal other than 0, \"\" and false: out of
+            // range, Lean's default isn't that literal, so no proof of it reads out of range.
+            lines("function g(): number[] {", "  return [1, 2, 3];", "}", "export function f(): number {", "  //@ ensures \\result === 3", "  return g()[2]!;", "}"),
+            // String literals joined with + are one literal.
+            lines("function g(): string[] {", "  return [\"ab\"];", "}", "export function f(): string {", "  //@ ensures \\result === \"a\" + \"b\"", "  return g()[0]!;", "}"),
+            // Or a field of it: a record's default in Lean holds its fields' defaults.
+            lines("type R = { name: string; size: number };", "function g(): R[] {", "  return [{ name: \"a\", size: 1 }];", "}", "export function f(): string {", "  //@ ensures \\result === \"a\"", "  return g()[0]!.name;", "}"),
         ],
         refuses: [
             // lsc reads a //@ type line only when it is two words: here k is an Int.
@@ -467,8 +474,21 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             // `if (b)` knows what `b = E` says only just after it.
             [lines("export function f(lines: string[], k: number): string {", "  //@ type k nat", "  let more = k < lines.length;", "  let at = k;", "  at = at + 1;", "  if (more) return lines[at]!;", "  return \"\";", "}"), "element-read"],
             [lines("export function f(lines: string[], k: number): string {", "  //@ type k nat", "  let at = k;", "  let more = at < lines.length;", "  at = at + 1;", "  if (more) return lines[at]!;", "  return \"\";", "}"), "element-read"],
+            // An ensures of 0, \"\" or false is what Lean's default gives out of range; and an ensures says nothing of a read
+            // the function doesn't return as it is.
+            [lines("function g(): number[] {", "  return [1, 2, 3];", "}", "export function f(): number {", "  //@ ensures \\result === 0", "  return g()[5]!;", "}"), "element-read"],
+            [lines("function g(): boolean[] {", "  return [true];", "}", "export function f(): boolean {", "  //@ ensures \\result === false", "  return g()[3]!;", "}"), "element-read"],
+            [lines("function g(): number[] {", "  return [1, 2, 3];", "}", "export function f(): number {", "  //@ ensures \\result === 4", "  return g()[5]! + 1;", "}"), "element-read"],
             // Lean's default of a string-literal union is its first member, which a comparison doesn't tell apart.
             [lines("type K = \"a\" | \"b\";", "export function f(ks: K[], i: number): boolean {", "  //@ type i nat", "  return ks[i] === \"a\";", "}"), "element-read"],
+            [lines("type K = \"a\" | \"b\";", "export function f(ks: K[]): K {", "  //@ ensures \\result === \"b\"", "  return ks[4]!;", "}"), "element-read"],
+            [lines("type R = { name: string; size: number };", "function g(): R[] {", "  return [];", "}", "export function f(): number {", "  //@ ensures \\result === 0", "  return g()[0]!.size;", "}"), "element-read"],
+            [lines("function g(): string[] {", "  return [];", "}", "export function f(): string {", "  //@ ensures \\result === \"\" + \"\"", "  return g()[0]!;", "}"), "element-read"],
+            [lines("function g(): string[] {", "  return [];", "}", "export function f(x: string): string {", "  //@ ensures \\result === \"a\" + x", "  return g()[0]!;", "}"), "element-read"],
+            // A //@ skip function's ensures is never proved: lsc leaves it out, and a refuted SPOT's must not prove.
+            [lines("function g(): number[] {", "  return [];", "}", "// pdd_refute: none", "//@ skip", "//@ ensures \\result === 3", "export function f(): number {", "  return g()[2]!;", "}"), "element-read"],
+            [lines("function g(): number[] {", "  return [];", "}", "//@ skip", "export function f(): number {", "  //@ ensures \\result === 3", "  return g()[2]!;", "}"), "element-read"],
+            [lines("type K = \"a\" | \"b\";", "type R = { kind: K };", "export function f(rs: R[]): K {", "  //@ ensures \\result === \"a\"", "  return rs[2]!.kind;", "}"), "element-read"],
         ],
     },
     "non-null": {
@@ -1050,9 +1070,16 @@ export const families: Record<string, Family> = {
             // `while (b)` with b given its value just before the loop and again last in the body.
             "function isSpace(c: string): boolean {", "  return c === \" \";", "}",
             "export function trimEnd(s: string, from: number, end: number): number {", "  //@ type from nat", "  //@ type end nat", "  //@ type e nat", "  let e = end;", "  let trailing = e > from && isSpace(s.slice(e - 1, e));", "  while (trailing) {", "    //@ decreases e", "    e = e - 1;", "    trailing = e > from && isSpace(s.slice(e - 1, e));", "  }", "  return e;", "}",
+            // A read returned as it is by a function whose ensures says it is a literal other than 0, "" and false.
+            "function digits(): number[] {", "  return [7, 8, 9];", "}",
+            "export function third(): number {", "  //@ ensures \\result === 9", "  return digits()[2]!;", "}",
             // A name a //@ type nat alias types.
             "//@ type nat", "type Offset = number;",
             "export function lineEndAt(units: string[], at: Offset): number {", "  let end: Offset = at;", "  while (end < units.length && units[end] !== \"x\") {", "    //@ decreases units.length - end", "    end = end + 1;", "  }", "  return end;", "}",
+            "type Entry = { name: string; size: number };",
+            "function entries(): Entry[] {", "  return [{ name: \"a\", size: 1 }, { name: \"b\", size: 2 }];", "}",
+            "export function secondName(): string {", "  //@ ensures \\result === \"b\"", "  return entries()[1]!.name;", "}",
+            "export function firstJoined(): string {", "  //@ ensures \\result === \"a\" + \"b\"", "  return [\"ab\", \"c\"][0]!;", "}",
         ),
         calls: [[], [4], [4, -2], [1, 2, 3], [9, 8, 7, 6]].flatMap((xs, i) => [
             ...(xs.length ? [["elementAt", [xs, xs.length - 1]] as Call] : []),
@@ -1065,6 +1092,7 @@ export const families: Record<string, Family> = {
             ["startsWord", [["a", "b"], ["b"], 1]], ["startsWord", [["b", "b"], ["b"], 1]], ["startsWord", [["a"], [], 0]], ["startsWord", [["a", "b"], ["a", "b", "c"], 0]], ["startsWord", [["x", "a"], ["a"], 1]], ["startsWord", [["a", "b"], ["b"], 0]],
             ["firstFilled", [["", "", "a"], 0]], ["firstFilled", [["a"], 0]], ["firstFilled", [[], 0]], ["firstFilled", [["", ""], 1]], ["firstFilled", [["", "b"], 5]],
             ["trimEnd", ["", 0, 0]], ["trimEnd", ["   ", 0, 3]], ["trimEnd", ["   ", 1, 3]], ["trimEnd", ["ab  ", 0, 4]], ["trimEnd", ["ab  ", 3, 4]], ["trimEnd", [" a ", 0, 3]], ["trimEnd", ["x", 0, 1]], ["trimEnd", ["  ", 0, 1]], ["trimEnd", ["abc", 0, 3]], ["trimEnd", [" ", 0, 1]],
+            ["third", []], ["secondName", []], ["firstJoined", []],
             ["lineEndAt", [["a", "x"], 0]], ["lineEndAt", [["a", "b"], 1]], ["lineEndAt", [[], 0]], ["lineEndAt", [["x"], 0]], ["lineEndAt", [["a", "b", "x"], 2]], ["lineEndAt", [["a"], 3]],
         ] as Call[]),
     },
