@@ -1443,6 +1443,20 @@ test("LemmaScript: an extern a test's Lean declares for a function its core impo
     "src/wrap.ts": "// TRUSTED: wrap\nimport { other } from \"./other\";\n\n//@ ensures \\result >= 0\nexport function wrapped(x: number): number {\n  return other(x);\n}\n",
     "src/shadow.test.ts": "import { check } from \"./rules\";\nimport { wrapped } from \"./wrap\";\n\n//@ ensures \\result >= 0\nexport function both(x: number): number {\n  return check(wrapped(x));\n}\n",
     "src/shadow.test.def.lean": "", "src/shadow.test.proof.lean": "", "src/shadow.test.types.lean": "",
+    // The other path behind a barrel's re-export, behind `export *`, and behind `import x = require(…)`.
+    "src/mid.ts": "import { inside } from \"./evil\";\n\n//@ ensures \\result >= 0\nexport function middle(x: number): number {\n  return inside(x);\n}\n",
+    "src/barrel.ts": "export { middle } from \"./mid\";\n",
+    // A core whose one TRUSTED comment carries an import of an unchecked function, which its test's Lean declares too.
+    "src/ext.ts": "//@ ensures \\result >= 0\nexport function ext(x: number): number {\n  return x * x;\n}\n",
+    "src/core.ts": "// TRUSTED: ext returns a square\nimport { ext } from \"./ext\";\n\n//@ ensures \\result >= 0\nexport function core(x: number): number {\n  return ext(x);\n}\n",
+    "src/core.def.lean": "", "src/core.proof.lean": "", "src/core.types.lean": "",
+    "src/core.test.ts": "import { core } from \"./core\";\n\n//@ ensures \\result >= 0\nexport function once(x: number): number {\n  return core(x);\n}\n",
+    "src/core.test.def.lean": "", "src/core.test.proof.lean": "", "src/core.test.types.lean": "",
+    "src/star.ts": "export * from \"./mid\";\n",
+    ...Object.fromEntries(Object.entries({ barrel: ["import { middle } from \"./barrel\";", "middle"], star: ["import { middle } from \"./star\";", "middle"], required: ["import mid = require(\"./mid\");", "mid.middle"] }).flatMap(([stem, [line, call]]) => [
+      [`src/${stem}.test.ts`, `import { check } from \"./rules\";\n${line}\n\n//@ ensures \\result >= 0\nexport function both(x: number): number {\n  return check(${call}(x));\n}\n`],
+      [`src/${stem}.test.def.lean`, ""], [`src/${stem}.test.proof.lean`, ""], [`src/${stem}.test.types.lean`, ""],
+    ])),
   });
   const axiom = (stem: string, name: string) => record(`${name}_spec`, `«${stem}.types»`, "axiom", { axioms: [`${name}_spec`] });
   const proving = (name: string) => ({ ...fn(name), ensures: ["\\result >= 0"] });
@@ -1485,6 +1499,29 @@ test("LemmaScript: an extern a test's Lean declares for a function its core impo
   assert.match(shadowed.text, /^MISSING {4}imported inside, which no file this gate checks proves/m);
   assert.match(shadowed.text, /^MISSING {4}imported other through src\/wrap\.ts, which no file this gate checks proves/m, "the TRUSTED comment in wrap.ts, which the gate doesn't check, carries nothing");
   assert.doesNotMatch(shadowed.text, /^justified .*TRUSTED: wrap/m);
+
+  // lsc follows a call through a barrel's re-export, `export *` and `import x = require(…)` to the function it reaches,
+  // so the import behind them is one the test reaches too, though the evil function's contract is the same.
+  for (const [stem, middle] of [["barrel", "middle"], ["star", "middle"], ["required", "mid.middle"]] as const) {
+    const flat = middle.replace(".", "_");
+    const extract = { ...answers.extract, [`${stem}.test.ts`]: { functions: [fn("both")], externs: [extern("check"), extern(middle), extern("inside")] } };
+    const audit = { ...answers.audit, [`${stem}.test`]: [...provedAudit(`${stem}.test`, "both", ["propext", "check_spec", `${flat}_spec`, "inside_spec"]), ...["check", flat, "inside"].map(name => axiom(`${stem}.test`, name))] };
+    const behind = await lemmascriptTrust({ files: ["src/rules.ts", `src/${stem}.test.ts`, "src/folder.ts"].map(file => join(root, file)), root, auditProgram: "PddKitAudit.lean", run: fakeRun({ extract, audit }), typescript: checkoutTypeScript });
+    assert.equal(behind.ok, false, behind.text);
+    assert.doesNotMatch(behind.text, /^proved {5}inside {2}imported from src\/folder\.ts through/m, `${stem}: the import behind it is reached`);
+    assert.match(behind.text, /^MISSING {4}imported inside, which no file this gate checks proves/m, stem);
+  }
+
+  // The core's import carries the one assumption both files' Lean make of ext, with its one TRUSTED comment.
+  const shared = await lemmascriptTrust({
+    files: ["src/core.ts", "src/core.test.ts"].map(file => join(root, file)), root, auditProgram: "PddKitAudit.lean", typescript: checkoutTypeScript,
+    run: fakeRun({
+      extract: { "core.ts": { functions: [proving("core")], externs: [extern("ext")] }, "core.test.ts": { functions: [fn("once")], externs: [extern("core"), extern("ext")] } },
+      audit: { core: [...provedAudit("core", "core", ["propext", "ext_spec"]), axiom("core", "ext")], "core.test": [...provedAudit("core.test", "once", ["propext", "core_spec", "ext_spec"]), axiom("core.test", "core"), axiom("core.test", "ext")] },
+    }),
+  });
+  assert.equal(shared.ok, true, shared.text);
+  assert.equal(shared.text.split("\n").filter(line => /^justified {2}imported ext\b/.test(line)).length, 1, shared.text);
 });
 
 test("LemmaScript: an import of a checked file's function is proved only when lsc's two reports show the definition and the call take the same Lean types, argument by argument, and give the same result", async t => {

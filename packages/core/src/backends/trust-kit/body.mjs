@@ -3275,12 +3275,23 @@ const scriptKind = (ts, file) => {
     const extension = extname(file).toLowerCase();
     return extension === ".tsx" ? ts.ScriptKind.TSX : extension === ".jsx" ? ts.ScriptKind.JSX : [".js", ".mjs", ".cjs"].includes(extension) ? ts.ScriptKind.JS : ts.ScriptKind.TS;
 };
-/** The value bindings a file's import declarations make, as TypeScript parses them: each local name, what it imports, from where, and the declaration's line. */
+/**
+ * The value bindings a file's import declarations make, as TypeScript parses them: each local name, what it imports, from
+ * where, and the declaration's line. An `import x = require("m")` binds the whole module, as `import * as x` does.
+ */
 function importBindings(ts, file, text) {
     const tree = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, scriptKind(ts, file));
     const found = [];
     const kind = ts.SyntaxKind;
     ts.forEachChild(tree, statement => {
+        if (statement.kind === kind.ImportEqualsDeclaration) {
+            const reference = statement.moduleReference;
+            const name = statement.name;
+            if (statement.isTypeOnly !== true && reference?.kind === kind.ExternalModuleReference && typeof reference.expression?.text === "string" && typeof name?.text === "string") {
+                found.push({ local: name.text, imported: "*", specifier: reference.expression.text, line: tree.getLineAndCharacterOfPosition(statement.getStart()).line + 1 });
+            }
+            return;
+        }
         if (statement.kind !== kind.ImportDeclaration)
             return;
         const specifier = statement.moduleSpecifier;
@@ -3490,6 +3501,8 @@ async function lemmascriptTrust(options) {
     const extracted = new Map();
     const sources = new Map();
     const sites = [];
+    /** The imports that carry an imported function's assumption already, by file, line, extern and contract. */
+    const carried = new Set();
     // The pinned lsc pdd-kit installed, run by this Node.js: never an lsc on PATH.
     let lsc;
     try {
@@ -3508,57 +3521,98 @@ async function lemmascriptTrust(options) {
         }
         return typescript;
     };
-    /** Each value import of every file `file` imports, however deep, as TypeScript resolves them (`node_modules` left out), with the file it is in; `file`'s own first. */
-    const reachable = new Map();
-    const reachableBindings = (ts, file) => {
-        let found = reachable.get(file);
-        if (found === undefined) {
-            found = (async () => {
-                const all = [];
-                const seen = new Set([file]);
-                for (const queue = [file]; queue.length;) {
-                    const at = queue.shift();
-                    const text = sources.get(at)?.lines.join("\n") ?? await readFile(at, "utf8").catch(() => undefined);
-                    if (text === undefined)
-                        continue;
-                    for (const binding of importBindings(ts, at, text)) {
-                        all.push({ file: at, binding });
-                        const target = resolveWith(ts, resolutions, binding.specifier, at);
-                        if (target !== undefined && !target.split(sep).includes("node_modules") && !seen.has(target)) {
-                            seen.add(target);
-                            queue.push(target);
-                        }
-                    }
-                }
-                return all;
-            })();
-            reachable.set(file, found);
+    /** One TypeScript program over the checked files and their tsconfig.json's, per tsconfig.json, as lsc loads a project. */
+    const programs = new Map();
+    const programFor = (ts, file) => {
+        const config = ts.findConfigFile(dirname(file), path => ts.sys.fileExists(path)) ?? "";
+        let program = programs.get(config);
+        if (program === undefined) {
+            const read = config ? ts.readConfigFile(config, path => ts.sys.readFile(path)).config : undefined;
+            const parsed = read === undefined ? { options: {}, fileNames: [] } : ts.parseJsonConfigFileContent(read, ts.sys, dirname(config));
+            program = ts.createProgram({ rootNames: [...new Set([...parsed.fileNames ?? [], ...files])], options: { ...parsed.options, allowJs: true, noEmit: true } });
+            programs.set(config, program);
         }
+        return program;
+    };
+    /**
+     * The declarations lsc's Lean for `file` may take each extern from, keyed by the extern's name, as lsc's extract finds
+     * them: a call whose callee (a name, or `a.b`) TypeScript resolves, through any import, re-export or
+     * `import x = require(…)`, to a function declared in another file (not a declaration file) is an extern named by the
+     * callee's text, and the calls in that function's body are read the same way from its file, however deep. lsc keeps
+     * the first declaration it meets for a name, so a name two declarations reach can't be tied to one. Every call in
+     * `file` is read, not only those in its functions' bodies, so a name is refused rather than tied wrong. Each entry
+     * holds the declaration's file and name and the file of the call that reached it.
+     */
+    const externDeclarations = new Map();
+    const declarationsOf = (ts, file) => {
+        let found = externDeclarations.get(file);
+        if (found !== undefined)
+            return found;
+        found = new Map();
+        externDeclarations.set(file, found);
+        const program = programFor(ts, file);
+        const checker = program.getTypeChecker();
+        const kind = ts.SyntaxKind;
+        const read = new Set();
+        const calls = (node, site) => {
+            if (node.kind === kind.CallExpression) {
+                const callee = node.expression;
+                if (callee.kind === kind.Identifier || callee.kind === kind.PropertyAccessExpression)
+                    register(callee, site);
+            }
+            ts.forEachChild(node, child => calls(child, site));
+        };
+        const register = (callee, site) => {
+            const at = callee.kind === kind.PropertyAccessExpression ? callee.name : callee;
+            let symbol = checker.getSymbolAtLocation(at);
+            if (symbol !== undefined && (symbol.flags & ts.SymbolFlags.Alias) !== 0)
+                symbol = checker.getAliasedSymbol(symbol);
+            const declarations = symbol?.declarations ?? [];
+            if (declarations.length === 0 || declarations.some(declaration => resolve(declaration.getSourceFile().fileName) === site))
+                return;
+            const external = declarations[0];
+            const from = resolve(external.getSourceFile().fileName);
+            if (from.endsWith(".d.ts"))
+                return;
+            const text = (node) => String(node.getText());
+            const qualified = callee.kind === kind.PropertyAccessExpression ? `${text(callee.expression)}.${callee.name.text}` : text(callee);
+            const named = external.name;
+            const entries = found.get(qualified) ?? [];
+            if (!entries.some(entry => entry.file === from && entry.name === named?.text && entry.site === site))
+                entries.push({ file: from, name: named?.text ?? "", site });
+            found.set(qualified, entries);
+            if (read.has(external))
+                return;
+            read.add(external);
+            const body = (external.body ?? external.initializer?.body);
+            if (body !== undefined)
+                calls(body, from);
+        };
+        const own = program.getSourceFile(file);
+        if (own !== undefined)
+            calls(own, resolve(file));
         return found;
     };
     /**
-     * Where `head`, the first name of an extern in `file`'s Lean, comes from: lsc's Lean for `file` declares the externs of
-     * every file it imports, however deep (a test that imports a core gets the core's imported functions), though `file`
-     * may have no import of its own for them. Every import of that name in `file` and the files it reaches must name the
-     * same module and export, or none is taken: lsc may write the extern's contract from any of them. Its anchor, where a
-     * TRUSTED comment may carry the assumption, is such an import in `file` or in another file this gate checks, never in
-     * a file it doesn't, whose comments it doesn't read.
+     * Where the extern named `qualified` in `file`'s Lean comes from (`declarationsOf`): the one declaration every call
+     * of that name reaches, or undefined when none does or two do. Its anchor, where a TRUSTED comment may carry the
+     * assumption, is the import of the callee's first name in the file of a call that reaches it: `file` itself, or another
+     * file this gate checks, never a file it doesn't, whose comments it doesn't read.
      */
-    const bindingOf = async (ts, file, head) => {
-        const named = (await reachableBindings(ts, file)).filter(entry => entry.binding.local === head);
-        if (named.length === 0)
+    const provenanceOf = (ts, file, qualified) => {
+        const entries = declarationsOf(ts, file).get(qualified) ?? [];
+        if (entries.length === 0 || !entries.every(entry => entry.file === entries[0].file && entry.name === entries[0].name))
             return undefined;
-        const where = (entry) => `${resolveWith(ts, resolutions, entry.binding.specifier, entry.file) ?? `?${entry.file}\u0000${entry.binding.specifier}`}\u0000${entry.binding.imported}`;
-        if (!named.every(entry => where(entry) === where(named[0])))
-            return undefined;
-        const anchored = named.find(entry => entry.file === file) ?? named.find(entry => checked(entry.file) === entry.file);
-        const source = anchored === undefined ? undefined : sources.get(anchored.file);
-        return {
-            from: resolveWith(ts, resolutions, named[0].binding.specifier, named[0].file),
-            imported: named[0].binding.imported,
-            via: (anchored ?? named[0]).file,
-            ...anchored === undefined || source === undefined ? {} : { anchor: { binding: anchored.binding, source } },
-        };
+        const head = qualified.split(".")[0];
+        const sites = [...new Set(entries.map(entry => entry.site))].sort((a, b) => (a === resolve(file) ? -1 : b === resolve(file) ? 1 : 0));
+        for (const site of sites) {
+            const named = site === resolve(file) ? file : checked(site) === site ? site : undefined;
+            const source = named === undefined ? undefined : sources.get(named);
+            const binding = source === undefined ? undefined : importBindings(ts, named, source.lines.join("\n")).find(entry => entry.local === head);
+            if (binding !== undefined)
+                return { from: entries[0].file, name: entries[0].name, via: named, anchor: { binding, source: source } };
+        }
+        return { from: entries[0].file, name: entries[0].name, via: sites[0] };
     };
     for (const file of files) {
         const text = await readFile(file, "utf8").catch(() => undefined);
@@ -3632,12 +3686,11 @@ async function lemmascriptTrust(options) {
             const ts = needTypeScript(`the import ${extern.qualified} comes from`);
             if (ts === undefined)
                 continue;
-            const head = extern.qualified.split(".")[0];
-            const bound = await bindingOf(ts, file, head);
+            const bound = provenanceOf(ts, file, extern.qualified);
             const binding = bound?.anchor?.binding;
             const from = bound?.from;
-            const through = bound === undefined || bound.via === file ? "" : ` through ${show(bound.via)}`;
-            const name = bound?.imported === "*" ? extern.qualified.split(".").slice(1).join(".") : bound?.imported;
+            const through = bound === undefined || bound.via === file || bound.via === resolve(file) ? "" : ` through ${show(bound.via)}`;
+            const name = bound?.name;
             const checkedAs = from === undefined ? undefined : checked(from);
             // The import is proved by the file this gate checked only under the very name it imports: each name of one source
             // reads its own imports from where that name puts it, so another name of it is another module of that source.
@@ -3661,8 +3714,16 @@ async function lemmascriptTrust(options) {
                 fail(`IMPORT     ${show(bound?.via ?? file)}${binding === undefined ? "" : `:${binding.line}`}  imports ${extern.qualified} from ${show(input)}${through}, ${mismatch.differs.join(", ")}: lsc's opaque ${extern.flat} here takes the types the call declares, and its axiom ${extern.flat}_spec holds for every value of them, so unless lsc shows they are the definition's, it can prove what the proof there never covered. ${mismatch.typed ? "Drop the //@ type line and state the bound as a //@ requires, or don't import the function" : "Declare the function's parameters and result alike in both files, with no destructured parameter and no alias lsc types otherwise, or don't import the function"}`);
             else if (proved)
                 lines.push(`proved     ${extern.qualified}  imported from ${show(input)}${through}, which this gate checks too`);
-            else
+            else {
+                // One import carries one assumption: a core's import of an unproved function, which its test's Lean declares too,
+                // is counted once for both files, so its one TRUSTED comment carries it.
+                const carriedAt = bound?.anchor === undefined ? undefined : `${bound.via}\u0000${bound.anchor.binding.line}\u0000${extern.flat}\u0000${JSON.stringify([extern.requires, extern.ensures])}`;
+                if (carriedAt !== undefined && carried.has(carriedAt))
+                    continue;
+                if (carriedAt !== undefined)
+                    carried.add(carriedAt);
                 sites.push({ label: `imported ${extern.qualified}${through}, ${which} (lsc's opaque ${extern.flat}, assumed deterministic and pure, ${contract})`, ...bound?.anchor === undefined ? {} : { source: bound.anchor.source }, anchors: binding === undefined ? [] : [binding.line] });
+            }
         }
     }
     // A refuted SPOT is never code anything outside the tests uses: no other file may import its test file at all, as
