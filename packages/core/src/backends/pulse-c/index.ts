@@ -63,7 +63,8 @@ const palShellFunctions = [
     "}",
     'run_with() { with="$1"; shift; while IFS= read -r one; do set -- "$@" "$one"; done < "$with"; "$@"; }',
     // Git for Windows' sh, whose own tools spell a drive path /c/…; anywhere else a path is POSIX's.
-    'case "$(command -p uname -s)" in (MINGW* | MSYS* | CYGWIN*) pal_windows=1;; (*) pal_windows="";; esac',
+    `pal_os="$(command -p uname -s)" || fail "uname can't say which system this is, so pulse-c's check can't tell how it spells a path"`,
+    'case "$pal_os" in (MINGW* | MSYS* | CYGWIN*) pal_windows=1;; (*) pal_windows="";; esac',
     "windows_path() {",
     `    if [ -z "$pal_windows" ]; then printf '%s\\n' "$1"; return 0; fi`,
     `    command -p cygpath -u -- "$1" || fail "Git for Windows' cygpath can't spell $1 as its sh does, so pulse-c's check can't tell which file PAL reads"`,
@@ -450,7 +451,7 @@ const headersRead = (headers: readonly string[]) => [
     // PAL's -I folders come before the database's flags and its spec headers after them, each from the project's folder,
     // as cpp/impl.cpp's parse_file inserts them: a database's own -include then comes first. Every flag goes before a
     // command's --, as clang's argument adjusters insert one, and the file after it.
-    `        { printf '%s\\n' "$cc" $mode; for x in -I "$d/test" "$@"; do [ "$prev" = -I ] && printf -- '-I\\n%s\\n' "$(absolute "$x")"; prev="$x"; done; printf '%s\\n' -DC2PULSE -fno-builtin -D_FORTIFY_SOURCE=0; sed '1,2d; /^--$/,$d' "$lists/database"; printf '%s\\n' -E -H; prev=""; for x in "$@"; do [ "$prev" = --include ] && printf -- '-include\\n%s\\n' "$(absolute "$x")"; prev="$x"; done; sed '1,2d' "$lists/database" | sed -n '/^--$/,$p'; printf '%s\\n' "$a"; } > "$lists/probe"`,
+    `        { printf '%s\\n' "$cc" $mode; for x in -I "$d/test" "$@"; do if [ "$prev" = -I ]; then abs_x="$(absolute "$x")" || exit 1; printf -- '-I\\n%s\\n' "$abs_x"; fi; prev="$x"; done; printf '%s\\n' -DC2PULSE -fno-builtin -D_FORTIFY_SOURCE=0; sed '1,2d; /^--$/,$d' "$lists/database"; printf '%s\\n' -E -H; prev=""; for x in "$@"; do if [ "$prev" = --include ]; then abs_x="$(absolute "$x")" || exit 1; printf -- '-include\\n%s\\n' "$abs_x"; fi; prev="$x"; done; sed '1,2d' "$lists/database" | sed -n '/^--$/,$p'; printf '%s\\n' "$a"; } > "$lists/probe"`,
     `        (cd "$dir" && run_with "$lists/probe") < /dev/null > /dev/null 2> "$lists/heard" || { cat "$lists/heard" >&2; fail "PAL's preprocessor fails on $f, so pulse-c's check can't tell that PAL reads the unit's headers"; }`,
     `        sed -n 's/^\\.\\{1,\\} //p' "$lists/heard" | while IFS= read -r x; do case "$x" in (/*) printf '%s\\n' "$x";; (*) printf '%s/%s\\n' "$dir" "$x";; esac; done >> "$lists/opened"`,
     "    else",
