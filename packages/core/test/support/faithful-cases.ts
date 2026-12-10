@@ -169,6 +169,11 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             [lines("//@ type nat", "type Index = number;", "export function g(s: string): Index {", "  //@ type \\result Index", "  return s.length;", "}", "export function f(s: string): number {", "  const d = g(s) - 5;", "  return d;", "}"), "arithmetic"],
             [lines("//@ type nat", "type Index = number;", "export function f(): Index {", "  //@ type \\result Index", "  return 0 - 1;", "}"), "arithmetic"],
             [lines("//@ type nat", "type Index = number;", "function g(x: Index): number {", "  //@ type x Index", "  return x;", "}", "export function f(): number {", "  return g(0 - 1);", "}"), "arithmetic"],
+            // An alias's //@ type annotation replaces its TypeScript type: a literal union typed nat is a Nat, and so is an
+            // alias typed by a nat alias's name, or a field so typed.
+            [lines("//@ type nat", "type A = 1 | 2;", "export function f(a: A): boolean {", "  return a - 2 < 0;", "}"), "arithmetic"],
+            [lines("//@ type nat", "type Index = number;", "//@ type Index", "type B = number;", "export function f(b: B): boolean {", "  return b - 2 < 0;", "}"), "arithmetic"],
+            [lines("//@ type nat", "type Index = number;", "export interface R {", "  n: number; //@ type Index", "}", "export function f(r: R): boolean {", "  return r.n - 2 < 0;", "}"), "arithmetic"],
             // lsc reads `//@ type` only after exactly one space: `//@  type \result int` overrides nothing.
             [lines("//@ type nat", "type Index = number;", "export function g(s: string): Index {", "  //@  type \\result int", "  return s.length;", "}", "export function f(s: string): number {", "  const d = g(s) - 5;", "  return d;", "}"), "arithmetic"],
             [lines("export function f(x: number, y: number): number {", "  return x / y;", "}"), "BinaryExpression"],
@@ -543,6 +548,18 @@ export const regressionRows: Record<string, Row> = {
     "a //@ type line with two spaces after //@, which lsc doesn't read, over an int name read as an index": {
         source: lines("export function f(start: number, xs: number[]): number {", "  //@ type start int", "  //@  type start nat", "  if (start < xs.length) return xs[start]!;", "  return 0;", "}"),
         call: ["f", [-1, [7]]], atPin: "diverges", refusedBy: "element-read",
+    },
+    "a subtraction from a literal union that //@ type nat makes a Nat": {
+        source: lines("//@ type nat", "type A = 1 | 2;", "export function f(a: A): boolean {", "  return a - 2 < 0;", "}"),
+        call: ["f", [1]], atPin: "diverges", refusedBy: "arithmetic",
+    },
+    "a subtraction from an alias typed by a nat alias's name": {
+        source: lines("//@ type nat", "type Index = number;", "//@ type Index", "type B = number;", "export function f(b: B): boolean {", "  return b - 2 < 0;", "}"),
+        call: ["f", [1]], atPin: "diverges", refusedBy: "arithmetic",
+    },
+    "a subtraction from an interface field typed by a nat alias's name": {
+        source: lines("//@ type nat", "type Index = number;", "export interface R {", "  n: number; //@ type Index", "}", "export function f(r: R): boolean {", "  return r.n - 2 < 0;", "}"),
+        call: ["f", [{ n: 1 }]], atPin: "diverges", refusedBy: "arithmetic",
     },
     "an element read out of range": {
         source: lines("export function f(xs: number[]): number {", "  return xs[3]!;", "}"),

@@ -1285,8 +1285,8 @@ function aliasNames(context, fn) {
 }
 
 /**
- * The type alias `type` names, through an import of it, when a `//@ type nat` line above it types it, as lsc reads one:
- * `type Offset = number`, which lsc's Lean declares `abbrev Offset := Nat`.
+ * The type alias `type` names, through an import of it, when lsc's Lean declares it a Nat (natAliasDeclaration):
+ * `//@ type nat` above `type Offset = number` makes `abbrev Offset := Nat`.
  */
 function natAliasOf(context, type) {
   const { ts } = context;
@@ -1294,34 +1294,36 @@ function natAliasOf(context, type) {
   let symbol = context.checker.getSymbolAtLocation(type.typeName);
   if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = context.checker.getAliasedSymbol(symbol);
   const declaration = symbol?.declarations?.length === 1 ? symbol.declarations[0] : undefined;
-  if (!declaration || !ts.isTypeAliasDeclaration(declaration) || declaration.type.kind !== ts.SyntaxKind.NumberKeyword) return undefined;
-  const text = declaration.getSourceFile().text;
-  return natAliasDeclaration(ts, declaration) ? declaration : undefined;
+  return declaration && natAliasDeclaration(context, declaration) ? declaration : undefined;
 }
 
 /**
- * Whether lsc's Lean declares the alias `declaration` a Nat: the first `//@ type` annotation leading it, read as
- * extract.ts's parseAnnotation and firstAnnotExpr read it, is `nat`.
+ * Whether lsc's Lean declares the alias `declaration` a Nat. Its first `//@ type` annotation, read as extract.ts's
+ * parseAnnotation and firstAnnotExpr read it, replaces whatever TypeScript type it has (`type A = 1 | 2` included): the
+ * alias is a Nat when that annotation is `nat`, or names an alias that is one (`//@ type Index`). With no annotation
+ * lsc's Lean makes no alias a Nat.
  */
-function natAliasDeclaration(ts, declaration) {
-  if (!ts.isTypeAliasDeclaration(declaration) || declaration.type.kind !== ts.SyntaxKind.NumberKeyword) return false;
+function natAliasDeclaration(context, declaration, seen = new Set()) {
+  const { ts } = context;
+  if (!ts.isTypeAliasDeclaration(declaration) || seen.has(declaration)) return false;
   const text = declaration.getSourceFile().text;
   const first = (ts.getLeadingCommentRanges(text, declaration.getFullStart()) ?? []).map(range => /^\/\/@ type (.*)$/.exec(text.slice(range.pos, range.end).trim())).find(match => match);
-  return !!first && first[1].trim() === "nat";
+  const type = first?.[1].trim();
+  return type === "nat" || (type !== undefined && natAliasNamed(context, declaration, type, new Set([...seen, declaration])));
 }
 
-/** Whether `name` names, where `fn` is, a `//@ type nat` alias: the file's own, or one it imports. */
-function natAliasNamed(context, fn, name) {
+/** Whether `name` names, in the file of `node`, a `//@ type nat` alias: the file's own, or one it imports. */
+function natAliasNamed(context, node, name, seen = new Set()) {
   const { ts } = context;
-  for (const statement of fn.getSourceFile().statements) {
-    if (ts.isTypeAliasDeclaration(statement) && statement.name.text === name) return natAliasDeclaration(ts, statement);
+  for (const statement of node.getSourceFile().statements) {
+    if (ts.isTypeAliasDeclaration(statement) && statement.name.text === name) return natAliasDeclaration(context, statement, seen);
     const bindings = ts.isImportDeclaration(statement) ? statement.importClause?.namedBindings : undefined;
     const specifier = bindings && ts.isNamedImports(bindings) ? bindings.elements.find(element => element.name.text === name) : undefined;
     if (specifier) {
       let symbol = context.checker.getSymbolAtLocation(specifier.name);
       if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = context.checker.getAliasedSymbol(symbol);
       const declaration = symbol?.declarations?.length === 1 ? symbol.declarations[0] : undefined;
-      return !!declaration && natAliasDeclaration(ts, declaration);
+      return !!declaration && natAliasDeclaration(context, declaration, seen);
     }
   }
   return false;
@@ -1339,7 +1341,8 @@ function natField(context, read) {
   const text = declarations[0].getSourceFile().text;
   // As extract.ts's fieldTypeOverride reads it: the first `//@ type <word>` in the trailing comments, joined.
   const trailing = (ts.getTrailingCommentRanges(text, declarations[0].end) ?? []).map(range => text.slice(range.pos, range.end)).join(" ");
-  return /\/\/@ type (\w+)/.exec(trailing)?.[1] === "nat";
+  const type = /\/\/@ type (\w+)/.exec(trailing)?.[1];
+  return type === "nat" || (type !== undefined && natAliasNamed(context, declarations[0], type));
 }
 
 const arithmetic = ts => new Set([ts.SyntaxKind.PlusToken, ts.SyntaxKind.MinusToken, ts.SyntaxKind.AsteriskToken, ts.SyntaxKind.SlashToken, ts.SyntaxKind.PercentToken]);
