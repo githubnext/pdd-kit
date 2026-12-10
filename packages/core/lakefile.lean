@@ -215,6 +215,11 @@ lean_lib ScaffoldRules where
   srcDir := "src/backends/verus"
   roots := #[`«scaffold-rules.types», `«scaffold-rules.def», `«scaffold-rules.spec», `«scaffold-rules.proof», `«scaffold-rules.test.def»]
 
+-- src/plans/scenario-rules.ts and its tests
+lean_lib ScenarioRules where
+  srcDir := "src/plans"
+  roots := #[`«scenario-rules.types», `«scenario-rules.def», `«scenario-rules.spec», `«scenario-rules.proof», `«scenario-rules.test.def»]
+
 -- src/workflows/lib/score-rules.ts and its tests
 lean_lib ScoreRules where
   srcDir := "src/workflows/lib"
@@ -240,6 +245,11 @@ lean_lib SourceRules where
 lean_lib SubsectionRules where
   srcDir := "src/plans"
   roots := #[`«subsection-rules.types», `«subsection-rules.def», `«subsection-rules.spec», `«subsection-rules.proof», `«subsection-rules.test.def»]
+
+-- src/backends/tla/tla-backend-rules.ts and its tests
+lean_lib TlaBackendRules where
+  srcDir := "src/backends/tla"
+  roots := #[`«tla-backend-rules.types», `«tla-backend-rules.def», `«tla-backend-rules.spec», `«tla-backend-rules.proof», `«tla-backend-rules.test.def»]
 
 -- src/backends/tla/tlc-config-rules.ts and its tests
 lean_lib TlcConfigRules where
