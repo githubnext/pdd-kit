@@ -383,6 +383,16 @@ test("real palcs: in each of pal-csharp's own test programs palcs translates, th
     assert.match(String(exempt("MyEx.MyEx(int, bool)")), /^an exception class's constructor that only stores its parameters/);
     for (const asked of ["MyEx.MyEx(string, int)", "MyEx.MyEx(short)", "MyEx.Bad(int)", "Wallet.Wallet(int)", "Hooked.Hooked(int)", "Node.Node(int, int)", "Noisy.Noisy()", "Quiet.Quiet(int)", "Child.Child(int)", "Late.Late(dynamic)", "Pair.Pair((int, int))"]) assert.equal(exempt(asked), null, asked);
     assert.match(String(exempt("Calm.Calm(int)")), /^an exception class's constructor that only stores its parameters/);
+    // A System.Exception the code declares isn't the framework's: a class deriving from it isn't an exception class.
+    const shadow = temporary("pdd-kit-palcs-shadow-");
+    await writeFile(join(shadow, "Fake.cs"), [
+        "namespace System { public class Exception { public static int Count; public Exception(int c) { Count = c; } } }",
+        "public class Fake : System.Exception { private int _f; public Fake(int f) : base(f) { _f = f; } }",
+        "",
+    ].join("\n"));
+    const shadowed = await boundMarkers(home, [join(shadow, "Fake.cs")], shadow);
+    assert.ok(typeof shadowed !== "string", String(shadowed));
+    assert.deepEqual(shadowed.filter(marker => marker.kind === "member" && marker.name === "Fake.Fake(int)").map(marker => marker.message), [null]);
     assert.match(String(exempt("Node.Node(int)")), /^a \[Region\] class's constructor that only stores its parameters/);
 });
 

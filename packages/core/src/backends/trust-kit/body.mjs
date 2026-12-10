@@ -5796,9 +5796,12 @@ bool ModelChain(ISymbol? s) => s switch
     IMethodSymbol m => PalNamed(m, "ModelAttribute") || ModelChain(m.OverriddenMethod),
     _ => false,
 };
+// The framework's System.Exception, from the assembly that declares System.Object, so a type the code declares with
+// the same name is never taken for it.
+var frameworkException = compilation.GetSpecialType(SpecialType.System_Object).ContainingAssembly.GetTypeByMetadataName("System.Exception");
 bool ExceptionClass(INamedTypeSymbol? t)
 {
-    for (var at = t; at is not null; at = at.BaseType) if (at.ToDisplayString() == "System.Exception") return true;
+    for (var at = t; at is not null; at = at.BaseType) if (frameworkException is not null && SymbolEqualityComparer.Default.Equals(at, frameworkException)) return true;
     return false;
 }
 // Whether converting a value to the target type runs no code: an identity conversion, or an implicit numeric, constant,
@@ -5820,7 +5823,7 @@ bool PlainConversion(ExpressionSyntax value, ITypeSymbol? target, SemanticModel 
 // to, written or not, one that does the same, or System.Object's or System.Exception's own, given only parameters and
 // constants.
 bool ChainsToStores(IMethodSymbol target, int depth) => target.ContainingType.SpecialType == SpecialType.System_Object
-    || target.ContainingType.ToDisplayString() == "System.Exception"
+    || frameworkException is not null && SymbolEqualityComparer.Default.Equals(target.ContainingType, frameworkException)
     || target.DeclaringSyntaxReferences.Length > 0 && target.DeclaringSyntaxReferences.All(r => r.GetSyntax() is ConstructorDeclarationSyntax next && OnlyStores(next, compilation.GetSemanticModel(next.SyntaxTree), target.ContainingType, depth + 1));
 bool OnlyStores(ConstructorDeclarationSyntax c, SemanticModel model, INamedTypeSymbol type, int depth = 0)
 {
