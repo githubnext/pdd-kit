@@ -42,6 +42,17 @@ def configFolder (path : String) (root : String) : String :=
     else
       head ++ JSString.slice rest 0 slash
 
+def foldersFrom (paths : Array String) (root : String) (legacyRoot : String) (k : Nat) (acc : Array String) : Array String :=
+  if k ≥ paths.size then
+    acc
+  else
+    let inRoot := configFolder paths[k]! root
+    let withRoot := if inRoot ≠ "" ∧ ¬(acc.contains inRoot) then acc ++ #[inRoot] else acc
+    let inLegacy := configFolder paths[k]! legacyRoot
+    let withLegacy := if inLegacy ≠ "" ∧ ¬(withRoot.contains inLegacy) then withRoot ++ #[inLegacy] else withRoot
+    foldersFrom paths root legacyRoot (k + 1) withLegacy
+termination_by paths.size - k
+
 def configFileOf (specPath : String) : String :=
   if isTlaName specPath then
     JSString.slice specPath 0 (specPath.length - 4) ++ ".cfg"

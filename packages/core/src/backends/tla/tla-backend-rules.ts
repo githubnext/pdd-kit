@@ -50,9 +50,10 @@ export function optionsFrom(args: string[], name: string, spec: string, i: numbe
 }
 
 /**
- * The folder under `root` that holds `path`: `root`, a slash and the name of the folder right below `root`, or empty
- * when `path` lies in no folder below `root`. A path is written with slashes; the caller turns a Windows path's
- * backslashes into slashes first.
+ * The folder right below `root` that `path` names: `root`, a slash and `path`'s first slash-delimited name after
+ * `root` and a slash, or empty when `path` doesn't start with `root` and a slash or has no slash after that name. It
+ * reads the text alone: it doesn't check that the folder exists, or that it holds a file at `path`. A path is written
+ * with slashes; the caller turns a Windows path's backslashes into slashes first.
  */
 //@ pure
 export function configFolder(path: string, root: string): string {
@@ -70,27 +71,54 @@ export function configFolder(path: string, root: string): string {
 }
 
 /**
- * The folders whose configurations a unit's TLC check runs: each folder under `root` or `legacyRoot` that holds one of
- * the unit's `paths`, each once, in the order the paths name them; when none does, the unit's own folders, `unitFolder`
- * and `legacyFolder`.
+ * The folders `acc` grows to from the path at `k` on: for each path, in order, its folder under `root` and then its
+ * folder under `legacyRoot`, each added when it isn't empty and `acc` doesn't hold it yet.
+ */
+//@ pure
+export function foldersFrom(paths: string[], root: string, legacyRoot: string, k: number, acc: string[]): string[] {
+  //@ type k nat
+  //@ decreases paths.length - k
+  if (k >= paths.length) return acc;
+  const inRoot = configFolder(paths[k]!, root);
+  const withRoot = inRoot !== "" && !acc.includes(inRoot) ? acc.concat([inRoot]) : acc;
+  const inLegacy = configFolder(paths[k]!, legacyRoot);
+  const withLegacy = inLegacy !== "" && !withRoot.includes(inLegacy) ? withRoot.concat([inLegacy]) : withRoot;
+  return foldersFrom(paths, root, legacyRoot, k + 1, withLegacy);
+}
+
+/**
+ * The folders whose configurations a unit's TLC check runs: each folder right below `root` or `legacyRoot` that one of
+ * the unit's `paths` names, each once, in the order the paths first name them, a path's `root` folder before its
+ * `legacyRoot` one; when no path names one, the unit's own folders, `unitFolder` and `legacyFolder`. A set keeps the
+ * check of whether a folder is in the list to one lookup.
  */
 export function configFolders(paths: string[], root: string, legacyRoot: string, unitFolder: string, legacyFolder: string): string[] {
   //@ type k nat
-  // The TLC check runs the configurations of each folder under models/tla or verified/tla that holds one of the unit's files, each folder once, and of the unit's own folders when none does
+  // The TLC check runs the configurations of each folder right below models/tla or verified/tla that a unit's file path names, once each in the paths' order, and of the unit's own folders when none does
+  //@ ensures exists(k: nat, k < paths.length && (configFolder(paths[k], root) !== "" || configFolder(paths[k], legacyRoot) !== "")) ==> \result === foldersFrom(paths, root, legacyRoot, 0, [])
   //@ ensures exists(k: nat, k < paths.length && (configFolder(paths[k], root) !== "" || configFolder(paths[k], legacyRoot) !== "")) ==> forall(f: string, (f in \result) <==> exists(k: nat, k < paths.length && f !== "" && (f === configFolder(paths[k], root) || f === configFolder(paths[k], legacyRoot))))
   //@ ensures exists(k: nat, k < paths.length && (configFolder(paths[k], root) !== "" || configFolder(paths[k], legacyRoot) !== "")) ==> forall(i: nat, forall(j: nat, i < j && j < \result.length ==> \result[i] !== \result[j]))
   //@ ensures !exists(k: nat, k < paths.length && (configFolder(paths[k], root) !== "" || configFolder(paths[k], legacyRoot) !== "")) ==> \result.length === 2 && \result[0] === unitFolder && \result[1] === legacyFolder
   const folders: string[] = [];
+  const seen = new Set<string>();
   let k = 0;
   while (k < paths.length) {
     //@ invariant k <= paths.length
+    //@ invariant forall(f: string, seen.has(f) <==> (f in folders))
+    //@ invariant foldersFrom(paths, root, legacyRoot, k, folders) === foldersFrom(paths, root, legacyRoot, 0, [])
     //@ invariant forall(f: string, (f in folders) <==> exists(m: nat, m < k && f !== "" && (f === configFolder(paths[m], root) || f === configFolder(paths[m], legacyRoot))))
     //@ invariant forall(i: nat, forall(j: nat, i < j && j < folders.length ==> folders[i] !== folders[j]))
     //@ decreases paths.length - k
     const inRoot = configFolder(paths[k]!, root);
-    if (inRoot !== "" && !folders.includes(inRoot)) folders.push(inRoot);
+    if (inRoot !== "" && !seen.has(inRoot)) {
+      seen.add(inRoot);
+      folders.push(inRoot);
+    }
     const inLegacy = configFolder(paths[k]!, legacyRoot);
-    if (inLegacy !== "" && !folders.includes(inLegacy)) folders.push(inLegacy);
+    if (inLegacy !== "" && !seen.has(inLegacy)) {
+      seen.add(inLegacy);
+      folders.push(inLegacy);
+    }
     k = k + 1;
   }
   if (folders.length === 0) return [unitFolder, legacyFolder];
@@ -189,6 +217,17 @@ export function modelIndex(args: string[], name: string): number {
 //@ ensures !("models/tla/Handshake/MCHandshake.cfg" in \result)
 export function spotFoldersOfUnitFiles(): string[] {
   const paths = ["models/tla/Handshake/Handshake.tla", "models/tla/Handshake/MCHandshake.cfg", "verified/tla/Old/Old.tla", "README.md"];
+  let folders = configFolders(paths, "models/tla", "verified/tla", "models/tla/Unit", "verified/tla/Unit");
+  return folders;
+}
+
+// pdd_spot: folders come once each, in the order the paths first name them, a path's models/tla folder before its verified/tla one.
+//@ ensures \result.length === 3
+//@ ensures \result[0] === "verified/tla/Old"
+//@ ensures \result[1] === "models/tla/B"
+//@ ensures \result[2] === "models/tla/A"
+export function spotFoldersInOrder(): string[] {
+  const paths = ["verified/tla/Old/Old.tla", "models/tla/B/B.tla", "verified/tla/Old/MC.cfg", "models/tla/A/A.tla", "models/tla/B/MC.cfg"];
   let folders = configFolders(paths, "models/tla", "verified/tla", "models/tla/Unit", "verified/tla/Unit");
   return folders;
 }

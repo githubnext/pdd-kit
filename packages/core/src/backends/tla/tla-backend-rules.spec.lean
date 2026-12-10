@@ -66,4 +66,34 @@ theorem folders_succ (paths : Array String) (root legacyRoot : String) (k : Nat)
     · exact ⟨k, by omega, hne, Or.inl h⟩
     · exact ⟨k, by omega, hne, Or.inr h⟩
 
+/-- One step of `Pure.foldersFrom`: a folder joins the list when it isn't empty and the list doesn't hold it yet. -/
+def addFolder (acc : Array String) (x : String) : Array String :=
+  if x ≠ "" ∧ ¬(acc.contains x) then acc ++ #[x] else acc
+
+theorem foldersFrom_step (paths : Array String) (root legacyRoot : String) (k : Nat) (acc : Array String)
+    (hk : k < paths.size) :
+    Pure.foldersFrom paths root legacyRoot k acc =
+      Pure.foldersFrom paths root legacyRoot (k + 1)
+        (addFolder (addFolder acc (Pure.configFolder paths[k]! root)) (Pure.configFolder paths[k]! legacyRoot)) := by
+  conv_lhs => rw [Pure.foldersFrom]
+  simp only [show ¬ (k ≥ paths.size) by omega, ite_false, addFolder]
+  rfl
+
+theorem foldersFrom_end (paths : Array String) (root legacyRoot : String) (k : Nat) (acc : Array String)
+    (hk : paths.size ≤ k) : Pure.foldersFrom paths root legacyRoot k acc = acc := by
+  rw [Pure.foldersFrom]
+  simp [show k ≥ paths.size by omega]
+
+theorem addFolder_add (acc : Array String) (x : String) (h : x ≠ "") (h' : x ∉ acc) : addFolder acc x = acc.push x := by
+  have hc : ¬(acc.contains x = true) := by rw [Array.contains_iff_mem]; exact h'
+  unfold addFolder
+  rw [if_pos ⟨h, hc⟩, Array.push_eq_append]
+
+theorem addFolder_keep (acc : Array String) (x : String) (h : x = "" ∨ x ∈ acc) : addFolder acc x = acc := by
+  unfold addFolder
+  rcases h with h | h
+  · simp [h]
+  · have hc : acc.contains x = true := by rw [Array.contains_iff_mem]; exact h
+    rw [if_neg (fun hx => hx.2 hc)]
+
 end TlaBackendRules

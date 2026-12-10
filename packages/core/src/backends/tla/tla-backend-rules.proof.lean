@@ -17,6 +17,9 @@ prove_correct isOptionOrValue by
 prove_correct optionsFrom by
   velvet_vcgen [optionsFrom] with finish
 
+prove_correct foldersFrom by
+  velvet_vcgen [foldersFrom] with finish
+
 prove_correct configFolder by
   velvet_vcgen [configFolder] with finish [Pure.configFolder, String.length_append, slash_length]
 
@@ -79,28 +82,48 @@ prove_correct tlcOptions by
 prove_correct configFolders by
   velvet_vcgen [configFolders] with (expose_names)
   all_goals (try simp only [Array.contains_iff_mem] at *)
+  all_goals (try simp only [Std.HashSet.contains_insert, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq,
+    Bool.not_eq_true', Bool.not_eq_true, ne_eq, not_and, Decidable.not_not, Bool.or_eq_false_iff] at if_cond)
+  all_goals (try simp only [Std.HashSet.contains_insert, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq,
+    Bool.not_eq_true', Bool.not_eq_true, ne_eq, not_and, Decidable.not_not, Bool.or_eq_false_iff] at if_cond_1)
   all_goals first
     | omega
+    | rfl
     | (intro f; simp; done)
     | (intro i j hij hj; simp at hj; done)
     | (intro f
-       rw [folders_succ]
+       simp only [Std.HashSet.contains_insert, Array.mem_push, Bool.or_eq_true, beq_iff_eq]
        have hf := invariant_2 f
+       grind)
+    | (rw [← invariant_3, foldersFrom_step paths root legacyRoot k folders h_loop, ← ensures_1, ← ensures_1_1]
+       congr 1
+       have hseen : ∀ f, seen.contains f = true ↔ f ∈ folders := invariant_2
+       unfold addFolder
+       simp only [Array.contains_iff_mem, Array.mem_append, List.mem_toArray, List.mem_singleton, Array.push_eq_append]
+       grind)
+    | (intro f
+       rw [folders_succ]
+       have hf := invariant_4 f
        subst_vars
        simp only [Array.mem_push, Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true', Bool.not_eq_true,
          Bool.not_and, Bool.or_eq_true, ne_eq, not_and, Decidable.not_not, Array.contains_iff_mem] at *
        grind)
     | grind
     | (intro hex
+       have hk : k = paths.size := by omega
+       subst hk
+       rw [← invariant_3, foldersFrom_end paths root legacyRoot paths.size folders (by omega)]
+       done)
+    | (intro hex
        exfalso
        have hk : k = paths.size := by omega
        subst hk
        obtain ⟨m, hm, h⟩ := hex
        rcases h with h | h
-       · have hmem := (invariant_2 (Pure.configFolder paths[m]! root)).mpr ⟨m, hm, h, Or.inl rfl⟩
+       · have hmem := (invariant_4 (Pure.configFolder paths[m]! root)).mpr ⟨m, hm, h, Or.inl rfl⟩
          have := Array.size_pos_of_mem hmem
          omega
-       · have hmem := (invariant_2 (Pure.configFolder paths[m]! legacyRoot)).mpr ⟨m, hm, h, Or.inr rfl⟩
+       · have hmem := (invariant_4 (Pure.configFolder paths[m]! legacyRoot)).mpr ⟨m, hm, h, Or.inr rfl⟩
          have := Array.size_pos_of_mem hmem
          omega)
     | (intro hnex
@@ -110,7 +133,7 @@ prove_correct configFolders by
        have hmem : folders[0]! ∈ folders := by
          rw [getElem!_pos folders 0 (by omega)]
          exact Array.getElem_mem (by omega)
-       obtain ⟨m, hm, hne, h⟩ := (invariant_2 _).mp hmem
+       obtain ⟨m, hm, hne, h⟩ := (invariant_4 _).mp hmem
        apply hnex
        rcases h with h | h
        · exact ⟨m, hm, Or.inl (h ▸ hne)⟩
@@ -118,23 +141,30 @@ prove_correct configFolders by
     | (intro _
        have hk : k = paths.size := by omega
        subst hk
-       first | exact invariant_2 | exact invariant_3)
+       first | exact invariant_4 | exact invariant_5)
     | (intro _; simp; done)
 
 prove_correct spotFoldersOfUnitFiles by
   velvet_vcgen [spotFoldersOfUnitFiles] with (expose_names)
   all_goals (try simp (config := { decide := true }) [Pure.configFolder] at *)
   all_goals first
-    | exact (ensures_1 _).mpr (by decide)
-    | (intro h; have hk := (ensures_1 _).mp h; revert hk; decide)
+    | exact (ensures_2 _).mpr (by decide)
+    | (intro h; have hk := (ensures_2 _).mp h; revert hk; decide)
+
+prove_correct spotFoldersInOrder by
+  velvet_vcgen [spotFoldersInOrder] with (expose_names)
+  all_goals
+    have h := ensures_1 ⟨1, by decide, Or.inl (by decide)⟩
+    subst h
+    simp (config := { decide := true }) [Pure.foldersFrom, Pure.configFolder]
 
 prove_correct spotOwnFolders by
   velvet_vcgen [spotOwnFolders] with (expose_names)
   all_goals (try simp (config := { decide := true }) [Pure.configFolder] at *)
   all_goals first
-    | exact ensures_3.1
-    | exact ensures_3.2.1
-    | exact ensures_3.2.2
+    | exact ensures_4.1
+    | exact ensures_4.2.1
+    | exact ensures_4.2.2
 
 prove_correct spotConfigValue by
   velvet_vcgen [spotConfigValue] with (expose_names)

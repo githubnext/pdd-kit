@@ -6,6 +6,7 @@ import {
   spotConfigLast,
   spotConfigValue,
   spotFirstConfig,
+  spotFoldersInOrder,
   spotFoldersOfUnitFiles,
   spotModelAfterOut,
   spotNoModel,
@@ -22,6 +23,7 @@ import type { OptionValue } from "./tla-backend-rules.ts";
 // and each refuted spot below claims a wrong answer from a spot function's proved contract, and must not prove.
 
 test("spotFoldersOfUnitFiles", () => assert.deepEqual(spotFoldersOfUnitFiles(), ["models/tla/Handshake", "verified/tla/Old"]));
+test("spotFoldersInOrder", () => assert.deepEqual(spotFoldersInOrder(), ["verified/tla/Old", "models/tla/B", "models/tla/A"]));
 test("spotOwnFolders", () => assert.deepEqual(spotOwnFolders(), ["models/tla/Unit", "verified/tla/Unit"]));
 test("spotConfigValue", () => assert.deepEqual(spotConfigValue(), { given: true, value: "MC.cfg" }));
 test("spotFirstConfig", () => assert.deepEqual(spotFirstConfig(), { given: true, value: "a.cfg" }));
@@ -47,6 +49,20 @@ export function refuteFileTakenForAFolder(): string[] {
 //@ ensures !("verified/tla/Old" in \result)
 export function refuteLegacyFolderLeftOut(): string[] {
   return spotFoldersOfUnitFiles();
+}
+
+// pdd_refute: folders_reordered
+//@ skip
+//@ ensures \result[0] === "models/tla/B"
+export function refuteFoldersReordered(): string[] {
+  return spotFoldersInOrder();
+}
+
+// pdd_refute: repeated_folder_kept_twice
+//@ skip
+//@ ensures \result.length === 4
+export function refuteRepeatedFolderKeptTwice(): string[] {
+  return spotFoldersInOrder();
 }
 
 // pdd_refute: own_folders_dropped

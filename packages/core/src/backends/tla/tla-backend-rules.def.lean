@@ -33,26 +33,36 @@ method configFolder (path : String) (root : String) returns (res : String)
   do
     return Pure.configFolder path root
 
+method foldersFrom (paths : Array String) (root : String) (legacyRoot : String) (k : Nat) (acc : Array String) returns (res : Array String)
+  do
+    return Pure.foldersFrom paths root legacyRoot k acc
+
 method configFolders (paths : Array String) (root : String) (legacyRoot : String) (unitFolder : String) (legacyFolder : String) returns (res : Array String)
-  ensures ensures_1: ((∃ k : Nat, k < paths.size ∧ (Pure.configFolder paths[k]! root ≠ "" ∨ Pure.configFolder paths[k]! legacyRoot ≠ "")) → ∀ f : String, res.contains f ↔ (∃ k : Nat, k < paths.size ∧ f ≠ "" ∧ (f = Pure.configFolder paths[k]! root ∨ f = Pure.configFolder paths[k]! legacyRoot)) : Prop)
-  ensures ensures_2: ((∃ k : Nat, k < paths.size ∧ (Pure.configFolder paths[k]! root ≠ "" ∨ Pure.configFolder paths[k]! legacyRoot ≠ "")) → ∀ i : Nat, ∀ j : Nat, i < j → j < res.size → res[i]! ≠ res[j]! : Prop)
-  ensures ensures_3: (¬(∃ k : Nat, k < paths.size ∧ (Pure.configFolder paths[k]! root ≠ "" ∨ Pure.configFolder paths[k]! legacyRoot ≠ "")) → res.size = 2 ∧ res[0]! = unitFolder ∧ res[1]! = legacyFolder : Prop)
+  ensures ensures_1: ((∃ k : Nat, k < paths.size ∧ (Pure.configFolder paths[k]! root ≠ "" ∨ Pure.configFolder paths[k]! legacyRoot ≠ "")) → res = Pure.foldersFrom paths root legacyRoot 0 #[] : Prop)
+  ensures ensures_2: ((∃ k : Nat, k < paths.size ∧ (Pure.configFolder paths[k]! root ≠ "" ∨ Pure.configFolder paths[k]! legacyRoot ≠ "")) → ∀ f : String, res.contains f ↔ (∃ k : Nat, k < paths.size ∧ f ≠ "" ∧ (f = Pure.configFolder paths[k]! root ∨ f = Pure.configFolder paths[k]! legacyRoot)) : Prop)
+  ensures ensures_3: ((∃ k : Nat, k < paths.size ∧ (Pure.configFolder paths[k]! root ≠ "" ∨ Pure.configFolder paths[k]! legacyRoot ≠ "")) → ∀ i : Nat, ∀ j : Nat, i < j → j < res.size → res[i]! ≠ res[j]! : Prop)
+  ensures ensures_4: (¬(∃ k : Nat, k < paths.size ∧ (Pure.configFolder paths[k]! root ≠ "" ∨ Pure.configFolder paths[k]! legacyRoot ≠ "")) → res.size = 2 ∧ res[0]! = unitFolder ∧ res[1]! = legacyFolder : Prop)
   do
     let mut folders : Array String := #[]
+    let mut seen : Std.HashSet String := ∅
     let mut k : Nat := 0
     while k < paths.size
       invariant invariant_1: (k ≤ paths.size : Prop)
-      invariant invariant_2: (∀ f : String, folders.contains f ↔ (∃ m : Nat, m < k ∧ f ≠ "" ∧ (f = Pure.configFolder paths[m]! root ∨ f = Pure.configFolder paths[m]! legacyRoot)) : Prop)
-      invariant invariant_3: (∀ i : Nat, ∀ j : Nat, i < j → j < folders.size → folders[i]! ≠ folders[j]! : Prop)
+      invariant invariant_2: (∀ f : String, seen.contains f ↔ folders.contains f : Prop)
+      invariant invariant_3: (Pure.foldersFrom paths root legacyRoot k folders = Pure.foldersFrom paths root legacyRoot 0 #[] : Prop)
+      invariant invariant_4: (∀ f : String, folders.contains f ↔ (∃ m : Nat, m < k ∧ f ≠ "" ∧ (f = Pure.configFolder paths[m]! root ∨ f = Pure.configFolder paths[m]! legacyRoot)) : Prop)
+      invariant invariant_5: (∀ i : Nat, ∀ j : Nat, i < j → j < folders.size → folders[i]! ≠ folders[j]! : Prop)
       decreasing paths.size - k
     do
       let _t0 ← configFolder paths[k]! root
       let inRoot := _t0
-      if inRoot ≠ "" && !(folders.contains inRoot) then
+      if inRoot ≠ "" && !(seen.contains inRoot) then
+        seen := seen.insert inRoot
         folders := Array.push folders inRoot
       let _t1 ← configFolder paths[k]! legacyRoot
       let inLegacy := _t1
-      if inLegacy ≠ "" && !(folders.contains inLegacy) then
+      if inLegacy ≠ "" && !(seen.contains inLegacy) then
+        seen := seen.insert inLegacy
         folders := Array.push folders inLegacy
       k := k + 1
     if folders.size = 0 then
@@ -142,14 +152,25 @@ method spotFoldersOfUnitFiles  returns (res : Array String)
     let mut folders : Array String := _t3
     return folders
 
+method spotFoldersInOrder  returns (res : Array String)
+  ensures ensures_1: (res.size = 3 : Prop)
+  ensures ensures_2: (res[0]! = "verified/tla/Old" : Prop)
+  ensures ensures_3: (res[1]! = "models/tla/B" : Prop)
+  ensures ensures_4: (res[2]! = "models/tla/A" : Prop)
+  do
+    let mut paths : Array String := #["verified/tla/Old/Old.tla", "models/tla/B/B.tla", "verified/tla/Old/MC.cfg", "models/tla/A/A.tla", "models/tla/B/MC.cfg"]
+    let _t4 ← configFolders paths "models/tla" "verified/tla" "models/tla/Unit" "verified/tla/Unit"
+    let mut folders : Array String := _t4
+    return folders
+
 method spotOwnFolders  returns (res : Array String)
   ensures ensures_1: (res.size = 2 : Prop)
   ensures ensures_2: (res[0]! = "models/tla/Unit" : Prop)
   ensures ensures_3: (res[1]! = "verified/tla/Unit" : Prop)
   do
     let mut paths : Array String := #["models/tla/Spec.tla", "specs/Unit/Unit.tla", "models/tlax/Unit/Unit.tla"]
-    let _t4 ← configFolders paths "models/tla" "verified/tla" "models/tla/Unit" "verified/tla/Unit"
-    let mut folders : Array String := _t4
+    let _t5 ← configFolders paths "models/tla" "verified/tla" "models/tla/Unit" "verified/tla/Unit"
+    let mut folders : Array String := _t5
     return folders
 
 method spotConfigValue  returns (res : OptionValue)
@@ -157,8 +178,8 @@ method spotConfigValue  returns (res : OptionValue)
   ensures ensures_2: (res.value = "MC.cfg" : Prop)
   do
     let mut args : Array String := #["Spec.tla", "--config", "MC.cfg", "-workers", "4"]
-    let _t5 ← optionValue args "--config"
-    let mut value : OptionValue := _t5
+    let _t6 ← optionValue args "--config"
+    let mut value : OptionValue := _t6
     return value
 
 method spotFirstConfig  returns (res : OptionValue)
@@ -166,8 +187,8 @@ method spotFirstConfig  returns (res : OptionValue)
   ensures ensures_2: (res.value = "a.cfg" : Prop)
   do
     let mut args : Array String := #["--config", "a.cfg", "--config", "b.cfg"]
-    let _t6 ← optionValue args "--config"
-    let mut value : OptionValue := _t6
+    let _t7 ← optionValue args "--config"
+    let mut value : OptionValue := _t7
     return value
 
 method spotConfigLast  returns (res : OptionValue)
@@ -175,24 +196,24 @@ method spotConfigLast  returns (res : OptionValue)
   ensures ensures_2: (res.value = "" : Prop)
   do
     let mut args : Array String := #["Spec.tla", "--config"]
-    let _t7 ← optionValue args "--config"
-    let mut value : OptionValue := _t7
+    let _t8 ← optionValue args "--config"
+    let mut value : OptionValue := _t8
     return value
 
 method spotSpecAfterConfig  returns (res : Int)
   ensures ensures_1: (res = 2 : Prop)
   do
     let mut args : Array String := #["--config", "Model.tla", "Spec.tla", "Other.tla"]
-    let _t8 ← specIndex args "--config"
-    let mut «at» : Int := _t8
+    let _t9 ← specIndex args "--config"
+    let mut «at» : Int := _t9
     return «at»
 
 method spotNoSpec  returns (res : Int)
   ensures ensures_1: (res = 0 - 1 : Prop)
   do
     let mut args : Array String := #["-workers", "4", "Spec.tlax", ".tl"]
-    let _t9 ← specIndex args "--config"
-    let mut «at» : Int := _t9
+    let _t10 ← specIndex args "--config"
+    let mut «at» : Int := _t10
     return «at»
 
 method spotOptionsKept  returns (res : Array String)
@@ -202,8 +223,8 @@ method spotOptionsKept  returns (res : Array String)
   ensures ensures_4: (res[2]! = "-deadlock" : Prop)
   do
     let mut args : Array String := #["-workers", "4", "--config", "MC.cfg", "Spec.tla", "-deadlock"]
-    let _t10 ← tlcOptions args "--config" "Spec.tla"
-    let mut options : Array String := _t10
+    let _t11 ← tlcOptions args "--config" "Spec.tla"
+    let mut options : Array String := _t11
     return options
 
 method spotSpecRepeated  returns (res : Array String)
@@ -211,36 +232,36 @@ method spotSpecRepeated  returns (res : Array String)
   ensures ensures_2: (res[0]! = "-deadlock" : Prop)
   do
     let mut args : Array String := #["Spec.tla", "-deadlock", "Spec.tla"]
-    let _t11 ← tlcOptions args "--config" "Spec.tla"
-    let mut options : Array String := _t11
+    let _t12 ← tlcOptions args "--config" "Spec.tla"
+    let mut options : Array String := _t12
     return options
 
 method spotConfigBeside  returns (res : String)
   ensures ensures_1: (res = "/w/models/tla/A/MCA.cfg" : Prop)
   do
-    let _t12 ← configFileOf "/w/models/tla/A/MCA.tla"
-    let mut path : String := _t12
+    let _t13 ← configFileOf "/w/models/tla/A/MCA.tla"
+    let mut path : String := _t13
     return path
 
 method spotOtherPathKept  returns (res : String)
   ensures ensures_1: (res = "/w/MCA.tla.bak" : Prop)
   do
-    let _t13 ← configFileOf "/w/MCA.tla.bak"
-    let mut path : String := _t13
+    let _t14 ← configFileOf "/w/MCA.tla.bak"
+    let mut path : String := _t14
     return path
 
 method spotModelAfterOut  returns (res : Int)
   ensures ensures_1: (res = 2 : Prop)
   do
     let mut args : Array String := #["--out", "MC.cfg", "model.json", "other.json"]
-    let _t14 ← modelIndex args "--out"
-    let mut «at» : Int := _t14
+    let _t15 ← modelIndex args "--out"
+    let mut «at» : Int := _t15
     return «at»
 
 method spotNoModel  returns (res : Int)
   ensures ensures_1: (res = 0 - 1 : Prop)
   do
     let mut args : Array String := #["--verbose", "--out", "model.json"]
-    let _t15 ← modelIndex args "--out"
-    let mut «at» : Int := _t15
+    let _t16 ← modelIndex args "--out"
+    let mut «at» : Int := _t16
     return «at»
