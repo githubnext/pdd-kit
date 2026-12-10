@@ -101,7 +101,7 @@ method markedTexts (lines : Array String) (marker : String) returns (res : Array
 
 method reasonOf (errors : Array String) (fallback : String) returns (res : String)
   ensures ensures_1: (errors.size = 0 → res = fallback : Prop)
-  ensures ensures_2: (errors.size > 0 → res = (String.intercalate "; " errors.toList) : Prop)
+  ensures ensures_2: (errors.size ≠ 0 → res = (String.intercalate "; " errors.toList) : Prop)
   do
     return Pure.reasonOf errors fallback
 

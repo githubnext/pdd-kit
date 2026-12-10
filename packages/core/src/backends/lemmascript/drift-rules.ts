@@ -105,7 +105,7 @@ export function markedTexts(lines: string[], marker: string): string[] {
 export function reasonOf(errors: string[], fallback: string): string {
   // A failed run's reason is what its error lines say, joined with semicolons, or how the process ended when it printed none
   //@ ensures errors.length === 0 ==> \result === fallback
-  //@ ensures errors.length > 0 ==> \result === errors.join("; ")
+  //@ ensures errors.length !== 0 ==> \result === errors.join("; ")
   return errors.length === 0 ? fallback : errors.join("; ");
 }
 
