@@ -1,5 +1,5 @@
 import type { SourceMarker } from "../types.ts";
-import { blankLean, hasHiddenCharacter, usesLocalInstance, usesSetOption, watchedWords } from "./marker-rules.ts";
+import { blankLean, hasDotRaw, hasHiddenCharacter, usesLocalInstance, usesSetOption, watchedWords } from "./marker-rules.ts";
 
 /** The Lean words whose use a reader should look at: a proof left open, a trust declaration, a construct that changes what other text means, or one that runs code while the file elaborates. */
 const watched: Readonly<Record<string, string>> = {
@@ -34,6 +34,7 @@ export function leanMarkers(source: string): SourceMarker[] {
     for (const word of watchedWords(line, names)) note(`${word}: ${watched[word]}`);
     if (usesLocalInstance(line, spaces)) note("local instance: can change which instance a statement means");
     if (usesSetOption(line, spaces)) note("set_option: an option that changes what is checked or how a statement is read");
+    if (hasDotRaw(line)) note("a dot before r and a quote: Lean reads a name or a raw string there by the syntax around it, so the scan can't tell where the string after it ends");
     if (hasHiddenCharacter(original[index]!, hidden)) note("hidden or non-ASCII whitespace character");
   }
   return found;

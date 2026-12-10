@@ -157,6 +157,28 @@ prove_correct usesSetOption by
 prove_correct hasHiddenCharacter by
   velvet_vcgen [hasHiddenCharacter] with finish
 
+prove_correct dotRawAt by
+  velvet_vcgen [dotRawAt] with finish
+
+prove_correct hasDotRaw by
+  velvet_vcgen [hasDotRaw] with finish
+
+prove_correct spotDotRawMarked by
+  velvet_vcgen [spotDotRawMarked] with (expose_names; try finish)
+  have h := ensures_1
+  refine h.mpr ⟨5, by decide, ?_⟩
+  simp (config := {decide := true}) [Pure.dotRawAt, Pure.isNameRest, Pure.isNameStart, Pure.isLetterLike, JSString.slice, JSString.indexOf, JSString.indexOf.go]
+
+prove_correct spotDotRawAfterNameIsNone by
+  velvet_vcgen [spotDotRawAfterNameIsNone] with (expose_names; try finish)
+  have h := ensures_1
+  rw [Bool.eq_false_iff]
+  intro ht
+  obtain ⟨p, hp, hw⟩ := h.mp ht
+  have hn : ("Foo.r\"a\" 0.r\"b\"" : String).length = 15 := by decide
+  have hp' : p = 0 ∨ p = 1 ∨ p = 2 ∨ p = 3 ∨ p = 4 ∨ p = 5 ∨ p = 6 ∨ p = 7 ∨ p = 8 ∨ p = 9 ∨ p = 10 ∨ p = 11 ∨ p = 12 ∨ p = 13 ∨ p = 14 := by omega
+  rcases hp' with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp (config := {decide := true}) [Pure.dotRawAt, Pure.isNameRest, Pure.isNameStart, Pure.isLetterLike, JSString.slice, JSString.indexOf, JSString.indexOf.go] at hw
+
 prove_correct spotLineCommentBlanked by
   velvet_vcgen [spotLineCommentBlanked] with (expose_names; try finish)
   apply MarkerRules.eq_of_slices _ _ (by rw [ensures_1]; decide)
@@ -478,6 +500,28 @@ prove_correct spotDotNameThenString by
   have hn : ("(x).r\"\\\"\" sorry" : String).length = 15 := by decide
   have hk' : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 ∨ k = 8 ∨ k = 9 ∨ k = 10 ∨ k = 11 ∨ k = 12 ∨ k = 13 ∨ k = 14 := by omega
   rcases hk' with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+    simp (config := {decide := true}) [Pure.blankCharacter, Pure.lexStateAt, Pure.lexStep, Pure.codeStep, Pure.numberWord, Pure.isHalf, Pure.isNameStart, Pure.isNameRest, Pure.isLetterLike, Pure.isDigit, Pure.isBaseDigit, JSString.slice, JSString.indexOf, JSString.indexOf.go]
+
+prove_correct spotFieldIndexThenName by
+  velvet_vcgen [spotFieldIndexThenName] with (expose_names; try finish)
+  apply MarkerRules.eq_of_slices _ _ (by rw [ensures_1]; decide)
+  intro k hk
+  rw [ensures_1] at hk
+  rw [ensures_3 k hk]
+  have hn : ("s.1.r\"\\\"\" x" : String).length = 11 := by decide
+  have hk' : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 ∨ k = 8 ∨ k = 9 ∨ k = 10 := by omega
+  rcases hk' with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+    simp (config := {decide := true}) [Pure.blankCharacter, Pure.lexStateAt, Pure.lexStep, Pure.codeStep, Pure.numberWord, Pure.isHalf, Pure.isNameStart, Pure.isNameRest, Pure.isLetterLike, Pure.isDigit, Pure.isBaseDigit, JSString.slice, JSString.indexOf, JSString.indexOf.go]
+
+prove_correct spotDotDotThenRawString by
+  velvet_vcgen [spotDotDotThenRawString] with (expose_names; try finish)
+  apply MarkerRules.eq_of_slices _ _ (by rw [ensures_1]; decide)
+  intro k hk
+  rw [ensures_1] at hk
+  rw [ensures_3 k hk]
+  have hn : ("..r#\"\\\"# x" : String).length = 10 := by decide
+  have hk' : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 ∨ k = 8 ∨ k = 9 := by omega
+  rcases hk' with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
     simp (config := {decide := true}) [Pure.blankCharacter, Pure.lexStateAt, Pure.lexStep, Pure.codeStep, Pure.numberWord, Pure.isHalf, Pure.isNameStart, Pure.isNameRest, Pure.isLetterLike, Pure.isDigit, Pure.isBaseDigit, JSString.slice, JSString.indexOf, JSString.indexOf.go]
 
 prove_correct spotWordAtLineStart by

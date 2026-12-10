@@ -84,6 +84,10 @@ test("a character literal holding a quote, a raw string ending in a backslash an
   assert.deepEqual(reported("def s := Foo.r\"\\\"\"\ntheorem t : False := sorry\n"), ["2 sorry theorem t : False := sorry"]);
   assert.deepEqual(reported("def s := «a».r\"\\\"\"\naxiom h : False\n"), ["2 axiom axiom h : False"]);
   assert.deepEqual(reported("#check `r\"\\\"\"\naxiom h : False\n"), ["2 axiom axiom h : False"]);
-  assert.deepEqual(reported("def f : String := .r\"\\\"\"\naxiom h : False\n"), ["2 axiom axiom h : False"]);
-  assert.deepEqual(reported("def f := (x).r\"\\\"\"\naxiom h : False\n"), ["2 axiom axiom h : False"]);
+  const kinds = (source: string) => leanMarkers(source).map(marker => [marker.line, marker.marker.split(":")[0]]);
+  assert.deepEqual(kinds("def f : String := .r\"\\\"\"\naxiom h : False\n"), [[1, "a dot before r and a quote"], [2, "axiom"]]);
+  assert.deepEqual(kinds("#showRaw .r\"\\\"\nexample : True := by sorry\n"), [[1, "a dot before r and a quote"]], "where Lean's grammar reads a raw string after the dot, the line that hides the sorry is marked");
+  assert.deepEqual(kinds("def f := (x).r\"\\\"\"\naxiom h : False\n"), [[1, "a dot before r and a quote"], [2, "axiom"]]);
+  assert.deepEqual(kinds("def f := s.1.r\"\\\"\"\naxiom h : False\n"), [[2, "axiom"]]);
+  assert.deepEqual(kinds("#show ..r#\"\\\"#\naxiom h : False\n"), [[2, "axiom"]]);
 });

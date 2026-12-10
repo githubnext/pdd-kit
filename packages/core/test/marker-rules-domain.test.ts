@@ -4,6 +4,8 @@ import { test } from "node:test";
 import {
   blankCharacter,
   blankLean,
+  dotRawAt,
+  hasDotRaw,
   hasHiddenCharacter,
   instanceAfterAt,
   lexStateAt,
@@ -23,7 +25,7 @@ test("each rule answers as its contract reads in Node, on source with characters
     "sorry", "axiom", "x", " ", "\t", "\n", "\r", "-", "/", "--", "/-", "-/", "\"", "\\", "'", ".", "«", "_", "0", "x'",
     "local", "scoped", "instance", "set_option", "maxRecDepth", "pp.", "linter.x", "\u00a0", "\u2028", "\u200e",
     "\u{1F600}", "\uD800", "\uDC00", "r", "#", "r\"", "r#\"", "\"#", "\u00bb", "'a'", "'\\n'", "\\x41", "1", "0x", "e", "\u03bb",
-    "\u03b1", "\u{1D538}", "\u1d62", "\u2081", "!",
+    "\u03b1", "\u{1D538}", "\u1d62", "\u2081", "!", ".r\"", ".r#", "(x).r\"", "\u00bb.r\"",
   ];
   let seed = 20261209;
   const next = (n: number) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
@@ -47,6 +49,7 @@ test("each rule answers as its contract reads in Node, on source with characters
       assert.equal(usesLocalInstance(line, spaces), positions.some(p => instanceAfterAt(line, p, "local", spaces) || instanceAfterAt(line, p, "scoped", spaces)), JSON.stringify(line));
       assert.equal(usesSetOption(line, spaces), positions.some(p => setOptionAt(line, p, spaces)), JSON.stringify(line));
       assert.equal(hasHiddenCharacter(line, hidden), positions.some(k => hidden.indexOf(line.slice(k, k + 1)) >= 0), JSON.stringify(line));
+      assert.equal(hasDotRaw(line), positions.some(p => dotRawAt(line, p)), JSON.stringify(line));
     }
   }
 });

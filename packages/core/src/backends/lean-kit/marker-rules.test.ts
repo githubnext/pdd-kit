@@ -4,10 +4,14 @@ import assert from "node:assert/strict";
 import {
   spotCharLiteralHoldsQuote,
   spotDigitStartsNoWord,
+  spotDotDotThenRawString,
   spotDotNameThenString,
+  spotDotRawAfterNameIsNone,
+  spotDotRawMarked,
   spotEmptyStringThenCode,
   spotEscapeLiteralThenName,
   spotEscapedQuoteStaysInString,
+  spotFieldIndexThenName,
   spotGuillemetNameHoldsQuote,
   spotGuillemetQualifiedThenString,
   spotHexEscapeLiteral,
@@ -18,8 +22,8 @@ import {
   spotLocalInstanceAtLineEnd,
   spotLocalInstancesIsNone,
   spotLongerNamesNotReported,
-  spotNameLiteralThenString,
   spotMinusIsCode,
+  spotNameLiteralThenString,
   spotNestedBlockBlanked,
   spotNoHiddenCharacter,
   spotNonlocalIsNone,
@@ -169,6 +173,13 @@ export function refuteQualifiedROpensRawString(): string {
   return spotQualifiedNameThenString();
 }
 
+// pdd_refute: dot_raw_after_name_marked
+//@ skip
+//@ ensures \result === true
+export function refuteDotRawAfterNameMarked(): boolean {
+  return spotDotRawAfterNameIsNone();
+}
+
 test("spotLineCommentBlanked", () => assert.equal(spotLineCommentBlanked(), "x         \ny"));
 test("spotNestedBlockBlanked", () => assert.equal(spotNestedBlockBlanked(), " ".repeat(21) + "x"));
 test("spotStringBlanked", () => assert.equal(spotStringBlanked(), "s := \"     \""));
@@ -209,3 +220,7 @@ test("spotQualifiedNameThenString", () => assert.equal(spotQualifiedNameThenStri
 test("spotGuillemetQualifiedThenString", () => assert.equal(spotGuillemetQualifiedThenString(), "«a».r\"  \" sorry"));
 test("spotNameLiteralThenString", () => assert.equal(spotNameLiteralThenString(), "`r\"  \" sorry"));
 test("spotDotNameThenString", () => assert.equal(spotDotNameThenString(), "(x).r\"  \" sorry"));
+test("spotDotRawMarked", () => assert.equal(spotDotRawMarked(), true));
+test("spotDotRawAfterNameIsNone", () => assert.equal(spotDotRawAfterNameIsNone(), false));
+test("spotFieldIndexThenName", () => assert.equal(spotFieldIndexThenName(), "s.1.r\"  \" x"));
+test("spotDotDotThenRawString", () => assert.equal(spotDotDotThenRawString(), "..r#\" \"# x"));

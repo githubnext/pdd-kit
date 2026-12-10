@@ -124,27 +124,36 @@ def codeStep (state : LexState) (c : String) (next : String) : LexState :=
                 if number ≥ 0 then
                   { depth := state.depth, mode := 0, word := number, count := 0, seen := 0 }
                 else
-                  if c = "." ∧ (isNameStart next ∨ isHalf next ∨ next = "«") then
-                    { depth := state.depth, mode := 0, word := 1, count := 0, seen := 0 }
+                  if isDigit c ∧ (state.word = 12 ∨ state.word = 13) then
+                    { depth := state.depth, mode := 0, word := 12, count := 0, seen := 0 }
                   else
-                    let unit := if isHalf c ∧ isHalf next then c ++ next else c
-                    let seen := if isHalf c ∧ isHalf next then 1 else 0
-                    if state.word = 1 ∧ isNameRest unit then
-                      { depth := state.depth, mode := 0, word := 1, count := 0, seen := seen }
+                    if c = "." ∧ next = "." then
+                      { depth := state.depth, mode := 0, word := 11, count := 0, seen := 0 }
                     else
-                      if c = "r" ∧ (next = "\"" ∨ next = "#") then
-                        { depth := state.depth, mode := 10, word := 0, count := 0, seen := 0 }
+                      if c = "." ∧ state.word ≠ 11 ∧ (isNameStart next ∨ isHalf next ∨ next = "«") then
+                        { depth := state.depth, mode := 0, word := 1, count := 0, seen := 0 }
                       else
-                        if isNameStart unit then
-                          { depth := state.depth, mode := 0, word := 1, count := 0, seen := seen }
+                        if c = "." ∧ state.word ≠ 11 then
+                          { depth := state.depth, mode := 0, word := 13, count := 0, seen := 0 }
                         else
-                          if c = "0" ∧ (next = "x" ∨ next = "X" ∨ next = "o" ∨ next = "O" ∨ next = "b" ∨ next = "B") then
-                            { depth := state.depth, mode := 0, word := 7, count := 0, seen := 0 }
+                          let unit := if isHalf c ∧ isHalf next then c ++ next else c
+                          let seen := if isHalf c ∧ isHalf next then 1 else 0
+                          if state.word = 1 ∧ isNameRest unit then
+                            { depth := state.depth, mode := 0, word := 1, count := 0, seen := seen }
                           else
-                            if isDigit c then
-                              { depth := state.depth, mode := 0, word := 2, count := 0, seen := 0 }
+                            if c = "r" ∧ (next = "\"" ∨ next = "#") then
+                              { depth := state.depth, mode := 10, word := 0, count := 0, seen := 0 }
                             else
-                              { depth := state.depth, mode := 0, word := 0, count := 0, seen := seen }
+                              if isNameStart unit then
+                                { depth := state.depth, mode := 0, word := 1, count := 0, seen := seen }
+                              else
+                                if c = "0" ∧ (next = "x" ∨ next = "X" ∨ next = "o" ∨ next = "O" ∨ next = "b" ∨ next = "B") then
+                                  { depth := state.depth, mode := 0, word := 7, count := 0, seen := 0 }
+                                else
+                                  if isDigit c then
+                                    { depth := state.depth, mode := 0, word := 2, count := 0, seen := 0 }
+                                  else
+                                    { depth := state.depth, mode := 0, word := 0, count := 0, seen := seen }
 
 def lexStep (state : LexState) (c : String) (next : String) : LexState :=
   if state.mode = 4 then
@@ -254,5 +263,10 @@ def watchedOptionAt (line : String) (p : Int) : Bool :=
 
 def setOptionAt (line : String) (p : Nat) (spaces : String) : Bool :=
   keywordAt line p "set_option" spaces ∧ watchedOptionAt line (spaceEnd line (p + 10) spaces)
+
+def dotRawAt (line : String) (p : Nat) : Bool :=
+  let before := if p = 0 then "" else JSString.slice line (p - 1) p
+  let third := JSString.slice line (p + 2) (p + 3)
+  JSString.slice line p (p + 2) = ".r" ∧ (third = "\"" ∨ third = "#") ∧ ¬(isNameRest before) ∧ before ≠ "»" ∧ before ≠ "."
 
 end Pure
