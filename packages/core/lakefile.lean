@@ -25,6 +25,11 @@ lean_lib AttributeRules where
   srcDir := "src/backends/verus"
   roots := #[`«attribute-rules.types», `«attribute-rules.def», `«attribute-rules.spec», `«attribute-rules.proof», `«attribute-rules.test.def»]
 
+-- src/backends/lean-kit/audit-rules.ts and its tests
+lean_lib AuditRules where
+  srcDir := "src/backends/lean-kit"
+  roots := #[`«audit-rules.types», `«audit-rules.def», `«audit-rules.proof», `«audit-rules.test.types», `«audit-rules.test.def», `«audit-rules.test.proof»]
+
 -- src/tools/byte-rules.ts and its tests
 lean_lib ByteRules where
   srcDir := "src/tools"
@@ -45,6 +50,11 @@ lean_lib ImportRules where
 lean_lib InstallLockRules where
   srcDir := "src/backends"
   roots := #[`«install-lock-rules.types», `«install-lock-rules.def», `«install-lock-rules.spec», `«install-lock-rules.proof», `«install-lock-rules.test.def»]
+
+-- src/backends/lemmascript/jsonc-rules.ts and its tests
+lean_lib JsoncRules where
+  srcDir := "src/backends/lemmascript"
+  roots := #[`«jsonc-rules.types», `«jsonc-rules.def», `«jsonc-rules.spec», `«jsonc-rules.proof», `«jsonc-rules.test.def»]
 
 -- src/backends/lean-kit/marker-rules.ts and its tests
 lean_lib LeanMarkerRules where

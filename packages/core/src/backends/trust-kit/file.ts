@@ -1,14 +1,13 @@
-import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { randomBytes } from "node:crypto";
-import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, readFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 
 import { shellQuote } from "../../workflows/lib/processes.ts";
 import { linkOnTheWay } from "../contained.ts";
+import { containedWrites, NativeModuleMissing } from "../contained-writes.ts";
 import { leanAuditProgram } from "../lean-kit/audit.ts";
+import { resolveProgram, spawnProgramSync } from "../../program-launch.ts";
 import { readNulList } from "../../readers/git-list.ts";
-import { programOnPath } from "../path-program.ts";
 import { verusGateCall } from "../verus/account.ts";
 import { verusRelease } from "../verus/release.ts";
 import { trustGateUsages } from "./main.ts";
@@ -65,16 +64,19 @@ function servedBackends(text: string): Set<GateBackend> {
   return new Set(gateBackends.filter(backend => named.includes(backend)));
 }
 
-/** A bundled body as its Node imports, by module, and the code after them. */
-function splitBody(body: string): { imports: Map<string, Set<string>>; code: string } {
+/** A bundled body as its Node imports, by name and as namespaces, each by module, and the code after them. */
+function splitBody(body: string): { imports: Map<string, Set<string>>; namespaces: Map<string, Set<string>>; code: string } {
   const imports = new Map<string, Set<string>>();
+  const namespaces = new Map<string, Set<string>>();
   const code: string[] = [];
   for (const line of body.replace(/\r\n/g, "\n").split("\n")) {
     const found = /^import \{ (.+) \} from "(node:[a-z_/]+)";$/.exec(line);
+    const namespace = /^import \* as ([A-Za-z_$][\w$]*) from "(node:[a-z_/]+)";$/.exec(line);
     if (found) for (const binding of found[1]!.split(", ")) imports.set(found[2]!, (imports.get(found[2]!) ?? new Set()).add(binding));
+    else if (namespace) namespaces.set(namespace[2]!, (namespaces.get(namespace[2]!) ?? new Set()).add(namespace[1]!));
     else code.push(line);
   }
-  return { imports, code: code.join("\n").trim() };
+  return { imports, namespaces, code: code.join("\n").trim() };
 }
 
 /** How the gate is called for each backend it serves: the usage each backend's own code prints. */
@@ -125,6 +127,8 @@ export async function trustGateScript(backends: ReadonlySet<GateBackend>): Promi
   const verus = served.includes("verus") ? splitBody(await readFile(verusGateBody, "utf8")) : undefined;
   const imports = new Map<string, Set<string>>();
   for (const part of [kit, verus]) for (const [module, bindings] of part?.imports ?? []) imports.set(module, new Set([...imports.get(module) ?? [], ...bindings]));
+  const namespaces = new Map<string, Set<string>>();
+  for (const part of [kit, verus]) for (const [module, names] of part?.namespaces ?? []) namespaces.set(module, new Set([...namespaces.get(module) ?? [], ...names]));
   const needs = [
     ...verus ? [`for Verus, cargo and Verus ${verusRelease.version}, the verus on PATH or, when PATH has none, the release in pdd-kit's tools folder, which it finds itself (it stops when that Verus is another release)`] : [],
     ...served.includes("lemmascript") ? [`for LemmaScript, lsc and lake on PATH and ${auditProgramFile} beside it`] : [],
@@ -149,10 +153,13 @@ export async function trustGateScript(backends: ReadonlySet<GateBackend>): Promi
     `${servesPrefix}${served.join(", ")}`,
     "",
   ].join("\n");
-  const head = [...imports].map(([module, bindings]) => `import { ${[...bindings].sort().join(", ")} } from "${module}";`).join("\n");
+  const head = [
+    ...[...imports].map(([module, bindings]) => `import { ${[...bindings].sort().join(", ")} } from "${module}";`),
+    ...[...namespaces].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).flatMap(([module, names]) => [...names].sort().map(name => `import * as ${name} from "${module}";`)),
+  ].join("\n");
   const scopes = [
     ...kit ? [`const kitGate = await (async () => {\n${kit.code}\nreturn trustGateModule;\n})();`] : [],
-    ...verus ? [`const verusGate = await (async () => {\n${verus.code}\nreturn { checkTrust };\n})();`] : [],
+    ...verus ? [`const verusGate = await (async () => {\n${verus.code}\nreturn verusGateModule;\n})();`] : [],
   ];
   const run = [
     `const served = ${JSON.stringify(served)};`,
@@ -257,10 +264,10 @@ function retiredAdvice(folder: string, servesVerus: boolean): string {
  */
 function verusCrates(folder: string): string[] {
   const top = folder.split(sep).join("/").endsWith(trustGateFolder) ? resolve(folder, "..", "..") : resolve(folder);
-  const git = programOnPath("git");
+  const git = resolveProgram("git");
   if (git === undefined) return [];
   // Read as the bytes git printed, so a name that isn't UTF-8 is unread rather than changed in the decoding.
-  const listed = spawnSync(git, ["-C", top, "ls-files", "-z", "--", "Cargo.toml", "*/Cargo.toml"], { env: { ...process.env, LC_ALL: "C" } });
+  const listed = spawnProgramSync(git, ["-C", top, "ls-files", "-z", "--", "Cargo.toml", "*/Cargo.toml"], { env: { ...process.env, LC_ALL: "C" } });
   const read = listed.status === 0 ? readNulList(listed.stdout) : undefined;
   if (read === undefined || read.unread.length) return [];
   return read.records
@@ -303,17 +310,18 @@ export async function writeTrustGate(folder: string, backend: GateBackend, check
   if (gate.state === "linked") throw new Error(trustGateAdvice(folder, backend, gate));
   if (check) return { text: trustGateAdvice(folder, backend, gate), exitCode: 1 };
   if (gate.state === "leftover") return { text: `${path} is the current trust gate for ${serving}. ${retiredAdvice(folder, gate.wanted.has("verus"))}`, exitCode: 0 };
-  await mkdir(folder, { recursive: true });
   const files = await committed(gate.wanted);
-  // Each file goes to a new file of its own beside it, then is renamed into place: nothing half written is left, and a
-  // rename replaces whatever is at the name rather than writing into it.
-  for (const [name, text] of files) {
-    const temporary = join(folder, `.${name}.${randomBytes(6).toString("hex")}.tmp`);
-    await writeFile(temporary, text, { flag: "wx" });
-    await rename(temporary, join(folder, name)).catch(async error => {
-      await rm(temporary, { force: true });
-      throw error;
-    });
+  // Each file is replaced whole through folder handles bound once, from the repository's top, making the folders on the
+  // way: no link committed there, or swapped in while this writes, is followed, and a reader sees the old file or the new
+  // one, never part of either.
+  const writes = await containedWrites(folder).catch((error: unknown) => {
+    if (!(error instanceof NativeModuleMissing)) throw error;
+    throw new Error(`writing the trust gate needs PDD Kit's native module, which writes a project's files through folder handles, so nothing was written.\n${error.message}`);
+  });
+  try {
+    for (const [name, text] of files) await writes.replace(join(folder, name), Buffer.from(text));
+  } finally {
+    writes.close();
   }
   const ciFolder = folder.split(sep).join("/").endsWith(trustGateFolder) ? "" : ` in ${trustGateFolder}/, where CI reads ${files.size > 1 ? "them" : "it"}`;
   return {

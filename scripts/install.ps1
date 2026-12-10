@@ -120,11 +120,15 @@ function Assert-Node {
 }
 
 # Whether gh is signed in; it sets $Programs.Gh, the gh this installer signs in with: a signed-in gh looks up and
-# downloads releases with that sign-in.
+# downloads releases with that sign-in. gh auth token looks the sign-in up where gh keeps it and asks GitHub nothing, so
+# a moment's trouble reaching GitHub never sends the installer down the path without it, where a private repository's
+# releases can't be found. A gh before 2.17 has no gh auth token, so gh auth status, which asks GitHub, decides for it.
 function Test-GhSignedIn {
   $ErrorActionPreference = 'Continue'
   $Programs.Gh = Find-AbsoluteCommand 'gh'
   if (-not $Programs.Gh) { return $false }
+  $null | & $Programs.Gh auth token --hostname github.com *> $null
+  if ($LASTEXITCODE -eq 0) { return $true }
   $null | & $Programs.Gh auth status --hostname github.com *> $null
   return $LASTEXITCODE -eq 0
 }
@@ -179,11 +183,22 @@ function New-Staging {
   }
 }
 
-# This machine's name in release file names, or nothing when no release is built for it.
-function Get-PlatformName {
-  $arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
-  if ($arch -eq 'AMD64') { return 'win32-x64' }
-  if ($arch -eq 'ARM64') { return 'win32-arm64' }
+# The processor of the node.exe that runs PDD Kit, as Node names it: x64, arm64 or another. The native module a release
+# carries loads into that node.exe, so it, not the environment, picks the build: Windows on ARM64 runs an x64 PowerShell
+# emulated, and that PowerShell, and .NET within it, read the machine as x64.
+function Get-NodeArch {
+  $ErrorActionPreference = 'Continue'
+  $arch = (($null | & $Programs.Node -p 'process.arch' 2>$null) | Out-String).Trim()
+  # A probe that fails is never read as an answer, even if it printed one first.
+  if ($LASTEXITCODE -ne 0) { Fail "Could not ask $($Programs.Node) which processor it runs on (node -p process.arch failed), so nothing was installed." }
+  return $arch
+}
+
+# The name in release file names of the build for a node.exe on processor $Arch, or nothing when no release is built for
+# it.
+function Get-PlatformName([string] $Arch) {
+  if ($Arch -eq 'x64') { return 'win32-x64' }
+  if ($Arch -eq 'arm64') { return 'win32-arm64' }
   return $null
 }
 
@@ -587,9 +602,10 @@ function Install-PddKit {
     Build-Checkout $checkout
   } else {
     $app = $ManagedApp
-    $platform = Get-PlatformName
+    $arch = Get-NodeArch
+    $platform = Get-PlatformName $arch
     if (-not $platform) {
-      Fail "No release of PDD Kit is built for this machine (Windows $env:PROCESSOR_ARCHITECTURE), so nothing was installed. Releases are built for $Platforms. To build PDD Kit from source here, see $ContributingUrl."
+      Fail "No release of PDD Kit is built for this machine (Windows, with a node.exe for $arch), so nothing was installed. Releases are built for $Platforms. To build PDD Kit from source here, see $ContributingUrl."
     }
     Install-Release (Get-ReleaseTag) $platform
   }
