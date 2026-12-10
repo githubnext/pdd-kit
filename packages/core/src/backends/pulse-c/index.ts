@@ -182,11 +182,12 @@ const fstarInstall = fstarInstallCommand();
 /**
  * Installs Clang 23 and the LLVM and libclang development packages PAL links ({@link palLlvmPackages}), unless they are
  * there and work ({@link palLlvmReady}). They come from the distribution's own apt packages when it has them, after an
- * apt-get update when apt has no candidate for them yet. Only when the distribution has none does apt.llvm.org's llvm.sh
- * add apt.llvm.org's archive for this release (Ubuntu 26.04 among them), as PAL's own CI installs Clang 23. The packages
- * are pinned by their major version only: apt.llvm.org replaces each build in place, and apt checks what it installs
- * against the signing key llvm.sh adds. When that fails, the apt sources and key it added are removed, and the command
- * stops naming Clang 23, what failed and apt.llvm.org.
+ * apt-get update when apt has no candidate for them yet. Only when the distribution has none does it add apt.llvm.org's
+ * archive for this release, as PAL's own CI installs Clang 23, and leave the install to apt: LLVM's signing key must have
+ * the SHA-256 pdd-kit pins (palLlvmAptKey, llvm.ts) before anything runs as root, the archive's entry names that key
+ * alone (`Signed-By`, so no other archive is trusted with it), and apt checks every package it installs from there
+ * against it. The packages are pinned by their major version only: apt.llvm.org replaces each build in place. When that
+ * fails, the source and key it added are removed, and the command stops naming Clang 23, what failed and apt.llvm.org.
  */
 export const llvmInstall: Command = {
     argv: ["sh", "-c", [
@@ -195,18 +196,19 @@ export const llvmInstall: Command = {
         'candidate() { apt-get install --simulate $p >/dev/null 2>&1; }',
         "if candidate || { sudo apt-get update; candidate; }; then exec sudo apt-get install -y $p; fi",
         `fail() { echo "Clang 23 isn't installed: apt has no $p here, and $1. That install downloads from apt.llvm.org: allow it, or install those packages, then run this again." >&2; exit 1; }`,
-        `eval "$(apt-config shell parts Dir::Etc::sourceparts/d list Dir::Etc::sourcelist/f keys Dir::Etc::trustedparts/d)" && [ -d "\${parts:-}" ] || fail "apt-config can't say where apt's sources are, so apt.llvm.org's llvm.sh can't add its own"`,
-        'w="$(mktemp -d)"',
+        `eval "$(apt-config shell parts Dir::Etc::sourceparts/d etc Dir::Etc/d)" && [ -d "\${parts:-}" ] && [ -d "\${etc:-}" ] || fail "apt-config can't say where apt's sources are, so apt.llvm.org's archive can't be added"`,
+        `codename="$(. /etc/os-release && printf %s "\${VERSION_CODENAME:-}")" && [ -n "$codename" ] || fail "/etc/os-release names no release codename, so no apt.llvm.org archive can be named for this system"`,
+        'w="$(mktemp -d)" && [ -d "$w" ] || fail "mktemp couldn\'t make a scratch folder for apt.llvm.org\'s key, so nothing was added"',
         "trap 'rm -rf \"$w\"' EXIT",
-        'ls -A "$parts" >"$w/sources"',
-        '[ ! -e "$list" ] || cp "$list" "$w/list"',
-        'key="${keys}apt.llvm.org.asc"; [ ! -e "$key" ] || key=',
-        'curl -fsSL https://apt.llvm.org/llvm.sh -o "$w/llvm.sh" && sudo bash "$w/llvm.sh" 23 && sudo apt-get install -y $p && exit 0',
+        `curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key -o "$w/key.asc" || fail "apt.llvm.org's signing key couldn't be downloaded"`,
+        `[ "$(sha256sum "$w/key.asc" | cut -d " " -f 1)" = 8b2a587ffd672c4687e7581dad4b2f6c1bb2ad6b480cd9771ba2ff48e0b8c75d ] || fail "apt.llvm.org's signing key isn't the one pdd-kit pins (sha256 8b2a587ffd672c4687e7581dad4b2f6c1bb2ad6b480cd9771ba2ff48e0b8c75d), so nothing was added"`,
+        'ring="${etc}keyrings/apt.llvm.org.asc"; src="${parts}apt.llvm.org-23.sources"',
+        '[ ! -e "$ring" ] && [ ! -e "$src" ] || fail "$src or $ring is there already, so nothing was added"',
+        'printf "Types: deb\\nURIs: https://apt.llvm.org/%s/\\nSuites: llvm-toolchain-%s-23\\nComponents: main\\nSigned-By: %s\\n" "$codename" "$codename" "$ring" > "$w/src"',
+        'sudo install -d -m 755 "${etc}keyrings" && sudo install -m 644 "$w/key.asc" "$ring" && sudo install -m 644 "$w/src" "$src" && sudo apt-get update && sudo apt-get install -y $p && exit 0',
         "s=$?",
-        'for f in "$parts"*; do ! grep -qs apt.llvm.org "$f" || grep -qxF "${f##*/}" "$w/sources" || sudo rm -f "$f"; done',
-        '[ ! -e "$w/list" ] || cmp -s "$list" "$w/list" || sudo cp "$w/list" "$list"',
-        '[ -z "$key" ] || sudo rm -f "$key"',
-        `fail "installing them with apt.llvm.org's llvm.sh 23 failed (exit $s), so the apt sources and key it added are removed"`,
+        'sudo rm -f "$src" "$ring"',
+        `fail "installing them from apt.llvm.org's archive failed (exit $s), so the source and key it added are removed"`,
     ].join("\n")],
 };
 const rustup: Command = rustupInstall("cargo", "stable");

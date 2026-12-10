@@ -19,3 +19,11 @@ export const palLlvmReady = [
     `l=$(llvm-config-${palLlvmMajor} --libdir) && clang++-${palLlvmMajor} $(llvm-config-${palLlvmMajor} --cxxflags) "$w/p.cpp" -o "$w/p" $(llvm-config-${palLlvmMajor} --ldflags) -lclang-cpp $(llvm-config-${palLlvmMajor} --libs) -Wl,-rpath,"$l"`,
     `"$w/p" | grep -q "clang version ${palLlvmMajor}\\." )`,
 ].join(" && ");
+
+/**
+ * LLVM's apt signing key, which pulse-c's install adds apt.llvm.org's archive of Clang 23 with when the distribution has
+ * none: the install refuses a key without this SHA-256 before anything runs as root, and apt then checks every package
+ * from that archive against it. The key is apt.llvm.org's since 2013, fingerprint 6084F3CF814B57C1CF12EFD515CF4D18AF4F7421.
+ * The install's shell line names both values, and a test holds it to these.
+ */
+export const palLlvmAptKey = { url: "https://apt.llvm.org/llvm-snapshot.gpg.key", sha256: "8b2a587ffd672c4687e7581dad4b2f6c1bb2ad6b480cd9771ba2ff48e0b8c75d" } as const;
