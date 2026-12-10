@@ -1,6 +1,5 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { isBuiltin } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
 
 import { lscTypeScript, moduleSpecifiers } from "../../packages/core/src/backends/lemmascript/trust.ts";
@@ -9,10 +8,9 @@ import { lscTypeScript, moduleSpecifiers } from "../../packages/core/src/backend
 export type Repository = { files: readonly string[]; read(path: string): string };
 
 /**
- * The tracked files a tracked file's imports, re-exports and loads lead to; with `unresolved`, the modules it names
- * that lead to no tracked file.
+ * The tracked files a tracked file's imports, re-exports and loads lead to.
  */
-export type Targets = ((file: string) => string[]) & { unresolved?: (file: string) => string[] };
+export type Targets = (file: string) => string[];
 
 type Ts = NonNullable<ReturnType<typeof lscTypeScript>>;
 
@@ -33,17 +31,19 @@ export function gateTargets(ts: Ts, repository: Repository, top: string = proces
     const manifest = JSON.parse(repository.read(path)) as { name?: string; exports?: unknown; main?: string };
     return manifest.name ? [{ name: manifest.name, dir: dirname(path), exports: manifest.exports ?? manifest.main ?? "./index.js" }] : [];
   });
-  const workspaceFile = (specifier: string): string | undefined => {
+  // Every file a subpath's exports name, under any condition however nested, since Node and TypeScript each pick their own.
+  const named = (target: unknown): string[] => typeof target === "string" ? [target] : target !== null && typeof target === "object" ? Object.values(target).flatMap(named) : [];
+  const workspaceFiles = (specifier: string): string[] => {
     const workspace = packages.find(entry => specifier === entry.name || specifier.startsWith(`${entry.name}/`));
-    if (workspace === undefined) return undefined;
+    if (workspace === undefined) return [];
     const subpath = specifier === workspace.name ? "." : `.${specifier.slice(workspace.name.length)}`;
-    let target: unknown = typeof workspace.exports === "string" ? (subpath === "." ? workspace.exports : undefined) : (workspace.exports as Record<string, unknown> | null)?.[subpath];
-    if (target !== null && typeof target === "object") target = ["node", "import", "default", "types"].map(condition => (target as Record<string, unknown>)[condition]).find(value => typeof value === "string");
-    return typeof target === "string" ? inRepository(join(workspace.dir, target)) : undefined;
+    const exports = workspace.exports;
+    const conditional = exports !== null && typeof exports === "object" && !Array.isArray(exports) && Object.keys(exports).every(key => !key.startsWith("."));
+    const target = typeof exports === "string" || Array.isArray(exports) || conditional ? (subpath === "." ? exports : undefined) : (exports as Record<string, unknown> | null)?.[subpath];
+    return named(target).map(path => inRepository(join(workspace.dir, path)));
   };
   const options = new Map<string, object>();
-  const unresolved = new Map<string, string[]>();
-  const targets = (file: string) => {
+  return (file: string) => {
     const at = resolve(top, file);
     const config = ts.findConfigFile(dirname(at), host.fileExists) ?? "";
     let chosen = options.get(config);
@@ -52,37 +52,11 @@ export function gateTargets(ts: Ts, repository: Repository, top: string = proces
       chosen = { ...read === undefined ? {} : ts.parseJsonConfigFileContent(read, ts.sys, dirname(config)).options, allowJs: true };
       options.set(config, chosen);
     }
-    const found: string[] = [];
-    const missed: string[] = [];
-    if (computedLoads(ts, at, repository.read(file)) > 0) missed.push("a module named at run time");
-    for (const specifier of moduleSpecifiers(ts, at, repository.read(file))) {
+    return moduleSpecifiers(ts, at, repository.read(file)).flatMap(specifier => {
       const resolved = ts.resolveModuleName(specifier, at, chosen, host).resolvedModule?.resolvedFileName;
-      const path = resolved === undefined ? workspaceFile(specifier) : inRepository(resolved);
-      if (path !== undefined && tracked.has(path)) found.push(path);
-      else missed.push(specifier);
-    }
-    unresolved.set(file, missed);
-    return found;
+      return [...resolved === undefined ? [] : [inRepository(resolved)], ...workspaceFiles(specifier)].filter(path => tracked.has(path));
+    });
   };
-  return Object.assign(targets, { unresolved: (file: string) => { if (!unresolved.has(file)) targets(file); return unresolved.get(file)!; } });
-}
-
-/** How many `import(…)` and `require(…)` calls in a file name their module by anything but a literal. */
-function computedLoads(ts: Ts, file: string, text: string): number {
-  const tree = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
-  const kind = ts.SyntaxKind;
-  let count = 0;
-  const visit = (node: { kind: number; [key: string]: unknown }) => {
-    if (node.kind === kind.CallExpression) {
-      const callee = node.expression as { kind: number; text?: string };
-      const first = (node.arguments as { kind: number }[] | undefined)?.[0];
-      const loads = callee.kind === kind.ImportKeyword || (callee.kind === kind.Identifier && callee.text === "require");
-      if (loads && first !== undefined && first.kind !== kind.StringLiteral && first.kind !== kind.NoSubstitutionTemplateLiteral) count++;
-    }
-    ts.forEachChild(node as never, visit as never);
-  };
-  visit(tree as never);
-  return count;
 }
 
 /** Each tracked TypeScript or JavaScript file's import targets. */
@@ -135,11 +109,10 @@ function unitOf(tracked: ReadonlySet<string>, file: string): string {
  * The units runner `shard` of `total` proves, as the generated files that name them: each tracked `.def.lean` names the
  * unit of the TypeScript file beside it, and one with no TypeScript file beside it stands alone. With `changed`, a
  * pull request's change, the runners share only the groups that hold a unit it touches (see `touchedUnits`), unless
- * it needs every unit proved; without, they share every group. `checkers` are the entry points of any other check the
- * runners make of each chosen unit: a change to a file they read, however deep, proves every unit. Either way the
- * runners' parts together hold each chosen `.def.lean` just once.
+ * it needs every unit proved; without, they share every group. Either way the runners' parts together hold each chosen
+ * `.def.lean` just once.
  */
-export function runnerUnits(repository: Repository, shard: number, total: number, targets: Targets, changed?: readonly Change[], checkers: readonly string[] = []): { generated: string[]; mine: Set<string>; why: string } {
+export function runnerUnits(repository: Repository, shard: number, total: number, targets: Targets, changed?: readonly Change[]): { generated: string[]; mine: Set<string>; why: string } {
   const tracked = new Set(repository.files);
   const generated = repository.files.filter(file => file.endsWith(".def.lean"));
   const units = generated.map(file => unitOf(tracked, file));
@@ -147,7 +120,7 @@ export function runnerUnits(repository: Repository, shard: number, total: number
   let why = "every unit";
   if (changed !== undefined) {
     const orphan = units.find(unit => unit.endsWith(".def.lean"));
-    const everything = provesEverything(changed) ?? checkerChange(repository, targets, changed, checkers) ?? (orphan === undefined ? undefined : `${orphan} has no TypeScript file beside it, which the steps below check its source by, so the change can't be read against it`);
+    const everything = provesEverything(changed) ?? (orphan === undefined ? undefined : `${orphan} has no TypeScript file beside it, which the steps below check its source by, so the change can't be read against it`);
     if (everything !== undefined) why = `every unit: ${everything}`;
     else {
       const touched = touchedUnits(repository, units, changed.map(change => change.path), targets);
@@ -160,34 +133,6 @@ export function runnerUnits(repository: Repository, shard: number, total: number
   }
   const part = new Set(runnerParts(groups, total)[shard - 1]);
   return { generated, mine: new Set(generated.filter(file => part.has(unitOf(tracked, file)))), why };
-}
-
-/**
- * Why a change needs every unit proved because a check the runners make of each unit reads a file it changes: each
- * entry point in `checkers`, and every file its imports reach, however deep. A missing entry point counts as changed.
- */
-export function checkerChange(repository: Repository, targets: Targets, changed: readonly Change[], checkers: readonly string[]): string | undefined {
-  if (checkers.length === 0) return undefined;
-  const tracked = new Set(repository.files);
-  const missing = checkers.find(entry => !tracked.has(entry));
-  if (missing !== undefined) return `${missing}, a check the runners make, isn't there to read`;
-  const edges = imports(repository, targets);
-  const read = new Set(checkers);
-  const next = [...checkers];
-  while (next.length > 0) for (const target of edges.get(next.pop()!) ?? []) if (!read.has(target)) { read.add(target); next.push(target); }
-  // A module a checker's files name that leads to no tracked file is Node's own or a dependency package.json declares,
-  // whose change proves every unit already; anything else, such as a computed path, means what they read can't be told.
-  const declared = new Set(repository.files.filter(path => path.endsWith("package.json")).flatMap(path => {
-    const manifest = JSON.parse(repository.read(path)) as Record<string, Record<string, string> | undefined>;
-    return ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"].flatMap(field => Object.keys(manifest[field] ?? {}));
-  }));
-  const packageOf = (specifier: string) => specifier.split("/").slice(0, specifier.startsWith("@") ? 2 : 1).join("/");
-  for (const file of read) {
-    const unknown = (targets.unresolved?.(file) ?? []).find(specifier => !isBuiltin(specifier) && !declared.has(packageOf(specifier)));
-    if (unknown !== undefined) return `${file}, which ${checkers.join(" and ")} read, names ${unknown}, and where it leads can't be told`;
-  }
-  const hit = changed.find(change => read.has(change.path));
-  return hit === undefined ? undefined : `${hit.path} is read by ${checkers.join(" and ")}, which the runners run on each unit`;
 }
 
 /** A file a pull request changed, and whether it deleted it. */
@@ -246,51 +191,110 @@ export function touchedUnits(repository: Repository, units: readonly string[], c
   // file that holds a refuted SPOT, among everything else it reads of each unit.
   const unitSet = new Set(units);
   for (const path of changed) for (const target of edges.get(path) ?? []) if (unitSet.has(target)) touched.add(target);
-  // A unit whose Lean files import a touched unit's Lean modules is touched too, and so on, since its proofs build on them.
-  const modules = new Map<string, string>();
-  for (const [file, { unit }] of owner) modules.set(file.slice(file.lastIndexOf("/") + 1, -".lean".length), unit);
-  const leanImporters = new Map<string, Set<string>>();
-  for (const [file, { unit }] of owner) {
+  // A unit whose Lean files import a touched unit's Lean files, directly or through other Lean files, is touched too, and
+  // so on, since its proofs build on them. Lean finds module `A.«b.c»` at A/b.c.lean under a library's source folder, so
+  // an import leads to each tracked Lean file whose path ends so. Only files the units' own Lean files reach count.
+  const leanFiles = repository.files.filter(file => file.endsWith(".lean"));
+  const importers = new Map<string, Set<string>>();
+  const reached = new Set(owner.keys());
+  const pending = [...owner.keys()];
+  while (pending.length > 0) {
+    const file = pending.pop()!;
     const header = leanHeaderImports(repository.read(file));
     if (header === undefined) return `${file}'s header can't be read for its imports`;
-    for (const name of header) {
-      const imported = modules.get(name);
-      if (imported !== undefined && imported !== unit) leanImporters.set(imported, (leanImporters.get(imported) ?? new Set()).add(unit));
+    for (const parts of header) {
+      const tail = `${parts.join("/")}.lean`;
+      for (const imported of leanFiles.filter(other => other === tail || other.endsWith(`/${tail}`))) {
+        importers.set(imported, (importers.get(imported) ?? new Set()).add(file));
+        if (!reached.has(imported)) { reached.add(imported); pending.push(imported); }
+      }
     }
   }
-  const next = [...touched];
-  while (next.length > 0) for (const importer of leanImporters.get(next.pop()!) ?? []) if (!touched.has(importer)) { touched.add(importer); next.push(importer); }
+  const filesOf = (unit: string) => [...owner].filter(([, entry]) => entry.unit === unit).map(([file]) => file);
+  const next = [...touched].flatMap(filesOf);
+  const seen = new Set(next);
+  while (next.length > 0) {
+    for (const importer of importers.get(next.pop()!) ?? []) {
+      if (seen.has(importer)) continue;
+      seen.add(importer);
+      next.push(importer);
+      const unit = owner.get(importer)?.unit;
+      if (unit !== undefined && !touched.has(unit)) { touched.add(unit); for (const file of filesOf(unit)) if (!seen.has(file)) { seen.add(file); next.push(file); } }
+    }
+  }
   return touched;
 }
 
 /**
- * The modules a Lean file's header imports, as Lean reads one: after any blank lines, comments, `module` and `prelude`,
- * each `import`, indented or not, with any of `public`, `private` and `meta` before it and `all` after it, until the
- * first other command. Undefined when a line of the file that reads as an import falls outside that, so what it imports
- * can't be told.
+ * The modules a Lean file's header imports, each as its name's parts, read as the pinned Lean reads a header
+ * (Lean/Parser/Module.lean, and `whitespace` in Lean/Parser/Basic.lean): past spaces, newlines, `--` comments and nested
+ * `/- -/` comments, an optional `module`, an optional `prelude`, then each `import`, with `public`, then `meta`, before it
+ * and `all` after it, and one name, whose parts are plain identifiers or «escaped» ones joined by dots. Undefined when
+ * the header holds anything this reader can't account for: a tab or a lone carriage return, a comment or escape that
+ * never ends, a name with any other character; or when, after the header, a line starts as an import does, commented out
+ * or not.
  */
-export function leanHeaderImports(text: string): string[] | undefined {
-  // Block comments nest in Lean; each becomes a space, so what follows stays on its line.
-  let plain = "";
-  let depth = 0;
-  for (let at = 0; at < text.length; at++) {
-    if (text.startsWith("/-", at)) { depth++; at++; plain += " "; continue; }
-    if (depth > 0 && text.startsWith("-/", at)) { depth--; at++; continue; }
-    plain += depth > 0 ? (text[at] === "\n" ? "\n" : "") : text[at];
+export function leanHeaderImports(text: string): string[][] | undefined {
+  const source = text.replaceAll("\r\n", "\n");
+  let at = 0;
+  // Lean's whitespace and comments; false where Lean refuses them, at a tab or a lone carriage return, or when a block
+  // comment never ends. `/--` and `/-!` start doc comments, which are tokens, not whitespace; after any other `/-`, Lean
+  // steps over one character unread, then counts `/-` and `-/`.
+  const blank = (): boolean => {
+    for (;;) {
+      if (source[at] === "\t" || source[at] === "\r") return false;
+      if (source[at] === " " || source[at] === "\n") at++;
+      else if (source.startsWith("--", at)) at = source.includes("\n", at) ? source.indexOf("\n", at) : source.length;
+      else if (source.startsWith("/-", at) && source[at + 2] !== "-" && source[at + 2] !== "!") {
+        at += 3;
+        for (let depth = 1; depth > 0;) {
+          if (at >= source.length) return false;
+          if (source.startsWith("-/", at)) { depth--; at += 2; } else if (source.startsWith("/-", at)) { depth++; at += 2; } else at++;
+        }
+      } else return true;
+    }
+  };
+  const plain = /[A-Za-z_][A-Za-z0-9_'!?]*/y;
+  // Whether `word` stands here as a whole token, which it then passes: no dot or other identifier character goes on.
+  const keyword = (word: string): boolean => {
+    plain.lastIndex = at;
+    const after = source[at + word.length] ?? " ";
+    if (plain.exec(source)?.[0] !== word || after === "." || after === "«" || after > "\x7f") return false;
+    at += word.length;
+    return true;
+  };
+  const name = (): string[] | undefined => {
+    const parts: string[] = [];
+    for (;;) {
+      if (source[at] === "«") {
+        const end = source.indexOf("»", at + 1);
+        if (end === -1) return undefined;
+        parts.push(source.slice(at + 1, end));
+        at = end + 1;
+      } else {
+        plain.lastIndex = at;
+        const part = plain.exec(source)?.[0];
+        if (part === undefined) return undefined;
+        parts.push(part);
+        at += part.length;
+      }
+      if (source[at] !== ".") break;
+      at++;
+    }
+    return (source[at] ?? " ") > "\x7f" ? undefined : parts;
+  };
+  const names: string[][] = [];
+  if (!blank() || (keyword("module") && !blank()) || (keyword("prelude") && !blank())) return undefined;
+  for (;;) {
+    const start = at;
+    if ((keyword("public") && !blank()) || (keyword("meta") && !blank())) return undefined;
+    if (!keyword("import")) { at = start; break; }
+    if (!blank() || (keyword("all") && !blank())) return undefined;
+    const imported = name();
+    if (imported === undefined || !blank()) return undefined;
+    names.push(imported);
   }
-  const names: string[] = [];
-  const lines = plain.split("\n").map(line => line.replace(/--.*$/, "").trim());
-  const statement = /^(?:(?:public|private|meta)\s+)*import\s+(?:all\s+)?([^\s]+(?:\s+[^\s]+)*)$/;
-  let index = 0;
-  for (; index < lines.length; index++) {
-    const line = lines[index]!;
-    if (line === "" || line === "module" || line === "prelude") continue;
-    const match = statement.exec(line);
-    if (match === null) break;
-    names.push(...match[1]!.split(/\s+/).map(word => word.replace(/^«|»$/g, "")));
-  }
-  if (lines.slice(index).some(line => /^(?:(?:public|private|meta)\s+)*import\b/.test(line))) return undefined;
-  return names;
+  return /^[ \t]*(?:(?:public|private|meta)[ \t]+)*import\b/m.test(source.slice(at)) ? undefined : names;
 }
 
 /**
@@ -319,8 +323,9 @@ export function runnerPlace(text: string): { shard: number; total: number } | un
 
 function main(argv: readonly string[]): number {
   const place = runnerPlace(argv[0] ?? "");
-  if (!place) {
-    console.error("usage: unit-shards.ts SHARD/TOTAL, two whole numbers from 1 with SHARD at most TOTAL");
+  const touched = argv[1] === "--touched";
+  if (!place || argv.length > (touched ? 2 : 1)) {
+    console.error("usage: unit-shards.ts SHARD/TOTAL [--touched], two whole numbers from 1 with SHARD at most TOTAL");
     return 2;
   }
   const files = execFileSync("git", ["ls-files", "-z"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).split("\0").filter(Boolean);
@@ -330,10 +335,10 @@ function main(argv: readonly string[]): number {
     return 1;
   }
   const repository: Repository = { files, read: path => readFileSync(path, "utf8") };
-  // A pull request proves the units its change touches; anything else, or a change that can't be read, proves them all.
-  const changed = process.env.GITHUB_EVENT_NAME === "pull_request" ? pullRequestChange() : undefined;
-  // unit-backends.ts runs pdd-kit's own backend checks on each unit, through bin/pdd-kit.mjs.
-  const { generated, mine, why } = runnerUnits(repository, place.shard, place.total, gateTargets(ts, repository), changed, [".github/scripts/unit-backends.ts", "bin/pdd-kit.mjs"]);
+  // With --touched, a pull request proves the units its change touches; anything else, or a change that can't be read,
+  // proves them all.
+  const changed = touched && process.env.GITHUB_EVENT_NAME === "pull_request" ? pullRequestChange() : undefined;
+  const { generated, mine, why } = runnerUnits(repository, place.shard, place.total, gateTargets(ts, repository), changed);
   console.log(`The runners prove ${why}.`);
   console.log(`Runner ${place.shard} of ${place.total} proves ${mine.size} of the ${generated.length} units' generated files:`);
   for (const file of mine) console.log(`  ${file}`);

@@ -5,7 +5,7 @@ import { test } from "node:test";
 
 import { load } from "js-yaml";
 
-import { checkerChange, gateTargets, leanHeaderImports, provesEverything, runnerParts, runnerPlace, runnerUnits, touchedUnits, unitGroups, type Repository, type Targets } from "../.github/scripts/unit-shards.ts";
+import { gateTargets, leanHeaderImports, provesEverything, runnerParts, runnerPlace, runnerUnits, touchedUnits, unitGroups, type Repository, type Targets } from "../.github/scripts/unit-shards.ts";
 import { toolsHome } from "../packages/core/src/backends/install.ts";
 import { lscPin } from "../packages/core/src/backends/lemmascript/lsc.ts";
 import { lscTypeScript } from "../packages/core/src/backends/lemmascript/trust.ts";
@@ -89,13 +89,14 @@ test("units group by their imports as the trust gate resolves them, with the pin
     "packages/core/src/loose.ts": `import { inside } from "../elsewhere/folder-rules.js";\nexport const loose = inside;\n`,
     "packages/lib/package.json": JSON.stringify({ name: "@example/lib", exports: { "./shared.ts": "./src/shared.ts" } }),
     "packages/lib/src/shared.ts": `export const shared = 1;\n`,
-    "packages/core/src/uses-lib.ts": `import { shared } from "@example/lib/shared.ts";\nimport { readFileSync } from "node:fs";\nimport { gone } from "./computed-elsewhere.ts";\nconst later = await import(process.env.WHICH!);\nexport const both = [shared, readFileSync, gone, later];\n`,
+    "packages/deep/package.json": JSON.stringify({ name: "@example/deep", exports: { "./sub": { node: { import: "./src/sub.ts" }, types: "./src/sub.d.ts" } } }),
+    "packages/deep/src/sub.ts": `export const sub = 1;\n`,
+    "packages/core/src/uses-lib.ts": `import { shared } from "@example/lib/shared.ts";\nimport { sub } from "@example/deep/sub";\nimport { readFileSync } from "node:fs";\nimport { gone } from "./computed-elsewhere.ts";\nexport const both = [shared, sub, readFileSync, gone];\n`,
   };
   const repository = { files: Object.keys(tree), read: (path: string) => tree[path] ?? "" };
   const units = ["packages/core/src/folder-rules.ts", "packages/core/src/path-rules.ts", "packages/core/src/slug-rules.ts", "packages/core/src/slug-rules.test.ts", "packages/core/src/loose.ts"];
   const targets = gateTargets(ts!, repository, "/repository");
-  assert.deepEqual(targets("packages/core/src/uses-lib.ts"), ["packages/lib/src/shared.ts"], "a workspace package's name leads to the file its package.json exports");
-  assert.deepEqual(targets.unresolved!("packages/core/src/uses-lib.ts"), ["a module named at run time", "node:fs", "./computed-elsewhere.ts"], "a module that leads to no tracked file is named, and so is one named at run time");
+  assert.deepEqual(targets("packages/core/src/uses-lib.ts"), ["packages/lib/src/shared.ts", "packages/deep/src/sub.ts"], "a workspace package's name leads to each tracked file its package.json exports under that subpath, under any condition however nested");
 
   const groups = unitGroups(repository, units, gateTargets(ts!, repository, "/repository")).map(group => [...group].sort()).sort((left, right) => left[0]!.localeCompare(right[0]!));
   assert.deepEqual(groups, [
@@ -159,39 +160,6 @@ test("a pull request's runners share only the groups its change touches, each ch
   assert.match(runnerUnits(repository, 1, 5, relativeTargets(repository), [{ path: "tsconfig.json", deleted: false }]).why, /^every unit: tsconfig\.json changes how TypeScript/);
 });
 
-test("a change to a file a check the runners make of each unit reads, however deep, proves every unit; a missing check proves every unit too", () => {
-  const tree: Record<string, string> = {
-    ...files,
-    "packages/core/src/helper.ts": `export const helper = 1;\n`,
-    "bin/check.mjs": `import { helper } from "../packages/core/src/helper.ts";\n`,
-    "packages/core/src/folder-rules.def.lean": "", "packages/core/src/name-rules.def.lean": "",
-  };
-  const repository = { files: Object.keys(tree), read: (path: string) => tree[path] ?? "" };
-  const change = (path: string) => [{ path, deleted: false }];
-  assert.match(checkerChange(repository, relativeTargets(repository), change("packages/core/src/helper.ts"), ["bin/check.mjs"])!, /packages\/core\/src\/helper\.ts is read by bin\/check\.mjs/);
-  assert.match(checkerChange(repository, relativeTargets(repository), change("bin/check.mjs"), ["bin/check.mjs"])!, /bin\/check\.mjs is read/);
-  assert.equal(checkerChange(repository, relativeTargets(repository), change("README.md"), ["bin/check.mjs"]), undefined);
-  assert.equal(checkerChange(repository, relativeTargets(repository), change("packages/core/src/helper.ts"), []), undefined, "no check, nothing to read");
-  assert.match(checkerChange(repository, relativeTargets(repository), change("README.md"), ["bin/gone.mjs"])!, /bin\/gone\.mjs, a check the runners make, isn't there/);
-  const proved = (path: string) => Array.from({ length: 5 }, (_, index) => [...runnerUnits(repository, index + 1, 5, relativeTargets(repository), change(path), ["bin/check.mjs"]).mine]).flat().sort();
-  assert.deepEqual(proved("packages/core/src/helper.ts"), ["packages/core/src/folder-rules.def.lean", "packages/core/src/name-rules.def.lean"], "every unit");
-  assert.deepEqual(proved("README.md"), []);
-});
-
-test("a check whose files name a module that leads to no tracked file, Node's own or a declared dependency aside, proves every unit", () => {
-  const tree: Record<string, string> = {
-    "package.json": JSON.stringify({ dependencies: { "js-yaml": "1.0.0" } }),
-    "bin/check.mjs": "",
-    "packages/core/src/name-rules.ts": "", "packages/core/src/name-rules.def.lean": "",
-  };
-  const repository = { files: Object.keys(tree), read: (path: string) => tree[path] ?? "" };
-  const names = (unresolved: string[]): Targets => Object.assign((_file: string) => [], { unresolved: () => unresolved });
-  const change = [{ path: "README.md", deleted: false }];
-  assert.equal(checkerChange(repository, names(["node:fs", "fs", "js-yaml", "js-yaml/dist/js-yaml.mjs"]), change, ["bin/check.mjs"]), undefined);
-  assert.match(checkerChange(repository, names(["./made-at-run-time.ts"]), change, ["bin/check.mjs"])!, /bin\/check\.mjs, which bin\/check\.mjs read, names \.\/made-at-run-time\.ts, and where it leads can't be told/);
-  assert.match(checkerChange(repository, names(["left-pad"]), change, ["bin/check.mjs"])!, /names left-pad/);
-});
-
 test("a generated file with no TypeScript file beside it, such as one a //@ lean-module names, stands alone, and on a pull request proves every unit", () => {
   const tree: Record<string, string> = {
     "packages/core/src/clamp.ts": `export const clamp = 1;\n`, "packages/core/src/clamp.def.lean": "",
@@ -225,8 +193,9 @@ test("a change touches a unit a changed file imports, as the trust gate checks w
   assert.deepEqual(touched("packages/core/src/name-rules.def.lean"), ["packages/core/src/name-rules.ts", "packages/core/src/path-rules.ts"]);
 });
 
-test("a Lean file's header imports are read as Lean reads them, indented or with public, private, meta or all, past comments; an import after the header can't be told", () => {
-  assert.deepEqual(leanHeaderImports("module\n\n/- a comment\n  /- nested -/ still -/\n-- a line\nimport «a.def»\n  public import «b.spec»\nmeta import c.proof\nprivate meta import all d\nimport e f\n\ntheorem t : True := trivial\n"), ["a.def", "b.spec", "c.proof", "d", "e", "f"]);
-  assert.deepEqual(leanHeaderImports("theorem t : True := trivial\n"), []);
-  assert.equal(leanHeaderImports("import a\ntheorem t : True := trivial\n  public import b\n"), undefined);
+test("a Lean file's header imports are read as the pinned Lean reads them: past -- and nested /- -/ comments, a /- in a -- comment included, module and prelude, public then meta before import and all after it, «escaped» parts whole; what it can't account for can't be told", () => {
+  assert.deepEqual(leanHeaderImports("module\n\n/- a comment\n  /- nested -/ still -/\n-- a /- in a line comment\nimport «a.def»\n  public import «b c.spec»\nmeta import c.proof\npublic meta import all d\n\ntheorem t : True := trivial\n"), [["a.def"], ["b c.spec"], ["c", "proof"], ["d"]]);
+  assert.deepEqual(leanHeaderImports("-- /-\nimport A\ntheorem b_ok : val = 1 := rfl\n"), [["A"]]);
+  assert.deepEqual(leanHeaderImports("def tab := \"\t\"\n"), [], "a tab past the header is Lean's to read");
+  for (const unreadable of ["import a\ntheorem t : True := trivial\n  public import b\n", "/-! doc -/\nimport A\n", "import\tA\n", "/- never ends\nimport A\n", "import «a\n", "import α\n"]) assert.equal(leanHeaderImports(unreadable), undefined, unreadable);
 });
