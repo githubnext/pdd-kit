@@ -81,22 +81,27 @@ export function markedText(line: string, marker: string): string {
   return trimmed(trimmed(line).slice(marker.length));
 }
 
+/** What each of `lines` from the one at `from` on says, in order, one text per line `marker` marks: the list markedTexts returns. */
+export function markedFrom(lines: string[], marker: string, from: number): string[] {
+  //@ type from nat
+  //@ decreases lines.length - from
+  return from < lines.length
+    ? (isMarked(lines[from]!, marker) ? [markedText(lines[from]!, marker)] : []).concat(markedFrom(lines, marker, from + 1))
+    : [];
+}
+
 /** What each of `lines` that `marker` marks says, in order. */
 export function markedTexts(lines: string[], marker: string): string[] {
-  // Every line of lsc's output that begins with the marker once trimmed is reported with the trimmed text after the marker, and no other line is
-  //@ ensures forall(i: nat, i < lines.length && isMarked(lines[i], marker) ==> exists(k: nat, k < \result.length && \result[k] === markedText(lines[i], marker)))
-  //@ ensures forall(k: nat, k < \result.length ==> exists(i: nat, i < lines.length && isMarked(lines[i], marker) && \result[k] === markedText(lines[i], marker)))
-  //@ ensures \result.length === 0 <==> forall(i: nat, i < lines.length ==> !isMarked(lines[i], marker))
+  // Each line of lsc's output that begins with the marker once trimmed is reported once, in order, with the trimmed text after the marker, and no other line is
+  //@ ensures \result === markedFrom(lines, marker, 0)
   //@ type i nat
-  const texts: string[] = [];
+  let texts: string[] = [];
   for (let i = 0; i < lines.length; i++) {
     //@ invariant i <= lines.length
-    //@ invariant forall(j: nat, j < i && isMarked(lines[j], marker) ==> exists(k: nat, k < texts.length && texts[k] === markedText(lines[j], marker)))
-    //@ invariant forall(k: nat, k < texts.length ==> exists(j: nat, j < i && isMarked(lines[j], marker) && texts[k] === markedText(lines[j], marker)))
-    //@ invariant texts.length === 0 <==> forall(j: nat, j < i ==> !isMarked(lines[j], marker))
+    //@ invariant texts.concat(markedFrom(lines, marker, i)) === markedFrom(lines, marker, 0)
     //@ decreases lines.length - i
     const line = trimText(lines[i]!);
-    if (beginsWith(line, marker)) texts.push(trimText(line.slice(marker.length)));
+    if (beginsWith(line, marker)) texts = texts.concat([trimText(line.slice(marker.length))]);
   }
   return texts;
 }
@@ -109,39 +114,46 @@ export function reasonOf(errors: string[], fallback: string): string {
   return errors.length === 0 ? fallback : errors.join("; ");
 }
 
+/** Whether the project lacks `file` or holds it with other text. */
+export function drifts(file: GeneratedFile): boolean {
+  return !file.committed || file.committedText !== file.text;
+}
+
+/** The names of `files` from the one at `from` on that drift, in order, one per file: the list driftedNames returns. */
+export function driftedFrom(files: GeneratedFile[], from: number): string[] {
+  //@ type from nat
+  //@ decreases files.length - from
+  return from < files.length ? (drifts(files[from]!) ? [files[from]!.name] : []).concat(driftedFrom(files, from + 1)) : [];
+}
+
 /** The names of `files` that the project lacks or holds with other text, in order. */
 export function driftedNames(files: GeneratedFile[]): string[] {
-  // Drift is reported for every generated Lean file the project lacks or holds with other text, and for no other file
-  //@ ensures forall(i: nat, i < files.length && (!files[i].committed || files[i].committedText !== files[i].text) ==> exists(k: nat, k < \result.length && \result[k] === files[i].name))
-  //@ ensures forall(k: nat, k < \result.length ==> exists(i: nat, i < files.length && (!files[i].committed || files[i].committedText !== files[i].text) && \result[k] === files[i].name))
+  // Drift is reported once, in order, for each generated Lean file the project lacks or holds with other text, and for no other file
+  //@ ensures \result === driftedFrom(files, 0)
   //@ type i nat
-  const names: string[] = [];
+  let names: string[] = [];
   for (let i = 0; i < files.length; i++) {
     //@ invariant i <= files.length
-    //@ invariant forall(j: nat, j < i && (!files[j].committed || files[j].committedText !== files[j].text) ==> exists(k: nat, k < names.length && names[k] === files[j].name))
-    //@ invariant forall(k: nat, k < names.length ==> exists(j: nat, j < i && (!files[j].committed || files[j].committedText !== files[j].text) && names[k] === files[j].name))
+    //@ invariant names.concat(driftedFrom(files, i)) === driftedFrom(files, 0)
     //@ decreases files.length - i
     const file = files[i]!;
-    if (!file.committed || file.committedText !== file.text) names.push(file.name);
+    if (drifts(file)) names = names.concat([file.name]);
   }
   return names;
 }
 
-// pdd_spot: each of the 25 characters trim removes is one isTrimmed takes: tab, the line terminators, every space and the byte order mark.
-//@ ensures \result === true
-export function spotTrimmedCharacters(): boolean {
-  return isTrimmed("\t") && isTrimmed("\n") && isTrimmed("\v") && isTrimmed("\f") && isTrimmed("\r") && isTrimmed(" ")
-    && isTrimmed("\u00a0") && isTrimmed("\u1680") && isTrimmed("\u2000") && isTrimmed("\u2001") && isTrimmed("\u2002")
-    && isTrimmed("\u2003") && isTrimmed("\u2004") && isTrimmed("\u2005") && isTrimmed("\u2006") && isTrimmed("\u2007")
-    && isTrimmed("\u2008") && isTrimmed("\u2009") && isTrimmed("\u200a") && isTrimmed("\u2028") && isTrimmed("\u2029")
-    && isTrimmed("\u202f") && isTrimmed("\u205f") && isTrimmed("\u3000") && isTrimmed("\ufeff");
+// pdd_spot: trim removes each of its 25 characters from both ends: tab, the line terminators, every space and the byte order mark.
+//@ ensures \result === "x"
+export function spotTrimmedCharacters(): string {
+  return trimText("\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+    + "x" + "\ufeff\u3000\u205f\u202f\u2029\u2028\u200a\u2009\u2008\u2007\u2006\u2005\u2004\u2003\u2002\u2001\u2000\u1680\u00a0 \r\f\v\n\t");
 }
 
-// pdd_spot: a letter, the next line character, the zero width space, the word joiner, the Mongolian vowel separator, nothing and two spaces are not one character trim removes.
-//@ ensures \result === false
-export function spotKeptCharacters(): boolean {
-  return isTrimmed("a") || isTrimmed("\u0085") || isTrimmed("\u200b") || isTrimmed("\u2060") || isTrimmed("\u180e")
-    || isTrimmed("") || isTrimmed("  ");
+// pdd_spot: trim keeps the next line character, the zero width space, the word joiner and the Mongolian vowel separator.
+//@ ensures \result === 9
+export function spotKeptCharacters(): number {
+  const kept = trimText("\u0085\u200b\u2060\u180ea\u0085\u200b\u2060\u180e");
+  return kept.length;
 }
 
 // pdd_spot: trim removes tabs, spaces and a carriage return from both ends and keeps the spaces inside.
@@ -156,12 +168,16 @@ export function spotTrimmedBlank(): string {
   return trimText(" \t\u3000\r ");
 }
 
-// pdd_spot: an indented warning and one after a byte order mark are both reported, with the text after the marker trimmed.
-//@ ensures exists(k: nat, k < \result.length && \result[k] === "=== on objects")
-//@ ensures exists(k: nat, k < \result.length && \result[k] === "x")
-//@ ensures forall(k: nat, k < \result.length ==> \result[k] === "=== on objects" || \result[k] === "x")
+// pdd_spot: an indented warning and one after a byte order mark are reported, in order, with the text after the marker trimmed.
+//@ ensures \result.length === 2 && \result[0] === "=== on objects" && \result[1] === "x"
 export function spotWarningsReported(): string[] {
   return markedTexts(["note: fine", "  WARNING:   === on objects  ", "\ufeffWARNING:x"], "WARNING:");
+}
+
+// pdd_spot: two warnings that say the same, with another between them, are each reported, in the order they came.
+//@ ensures \result.length === 3 && \result[0] === "a" && \result[1] === "b" && \result[2] === "a"
+export function spotWarningsInOrder(): string[] {
+  return markedTexts(["WARNING: a", "note", "WARNING: b", "  WARNING:a "], "WARNING:");
 }
 
 // pdd_spot: a lower-case warning, a marker after other text, and a marker without its colon are not warnings.
@@ -171,7 +187,7 @@ export function spotNotWarnings(): string[] {
 }
 
 // pdd_spot: a warning with nothing after the marker is still reported, as an empty text.
-//@ ensures exists(k: nat, k < \result.length && \result[k] === "")
+//@ ensures \result.length === 1 && \result[0] === ""
 export function spotEmptyWarning(): string[] {
   return markedTexts(["WARNING:   "], "WARNING:");
 }
@@ -182,23 +198,30 @@ export function spotErrorsJoined(): string {
   return reasonOf(["a", "b"], "exited 1");
 }
 
+// pdd_spot: a failed run with one error line is explained by that line alone.
+//@ ensures \result === "a"
+export function spotOneError(): string {
+  return reasonOf(["a"], "exited 1");
+}
+
 // pdd_spot: a failed run that printed no error line is explained by how it ended.
 //@ ensures \result === "exited 1"
 export function spotReasonFallback(): string {
   return reasonOf([], "exited 1");
 }
 
-// pdd_spot: a generated file the project lacks drifts, and so does one the project holds with a space more.
-//@ ensures exists(k: nat, k < \result.length && \result[k] === "a.def.lean")
-//@ ensures exists(k: nat, k < \result.length && \result[k] === "a.types.lean")
+// pdd_spot: files the project lacks drift though their text is what was generated, an edited file drifts, a file held as generated doesn't, and two files with one name are both reported, in order.
+//@ ensures \result.length === 3 && \result[0] === "a.def.lean" && \result[1] === "a.types.lean" && \result[2] === "a.def.lean"
 export function spotDrifted(): string[] {
   return driftedNames([
-    { name: "a.def.lean", text: "x", committed: false, committedText: "" },
+    { name: "a.def.lean", text: "x", committed: false, committedText: "x" },
+    { name: "b.def.lean", text: "x", committed: true, committedText: "x" },
     { name: "a.types.lean", text: "x", committed: true, committedText: "x " },
+    { name: "a.def.lean", text: "", committed: false, committedText: "" },
   ]);
 }
 
-// pdd_spot: a generated file the project holds with the same text doesn't drift, even when that text is empty.
+// pdd_spot: generated files the project holds with the same text don't drift, even when that text is empty.
 //@ ensures \result.length === 0
 export function spotNotDrifted(): string[] {
   return driftedNames([

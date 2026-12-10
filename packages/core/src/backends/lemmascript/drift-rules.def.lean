@@ -76,18 +76,18 @@ method markedText (line : String) (marker : String) returns (res : String)
   do
     return Pure.markedText line marker
 
+method markedFrom (lines : Array String) (marker : String) («from» : Nat) returns (res : Array String)
+  do
+    return Pure.markedFrom lines marker «from»
+
 method markedTexts (lines : Array String) (marker : String) returns (res : Array String)
-  ensures ensures_1: (∀ i : Nat, i < lines.size → Pure.isMarked lines[i]! marker → ∃ k : Nat, k < res.size ∧ res[k]! = Pure.markedText lines[i]! marker : Prop)
-  ensures ensures_2: (∀ k : Nat, k < res.size → ∃ i : Nat, i < lines.size ∧ Pure.isMarked lines[i]! marker ∧ res[k]! = Pure.markedText lines[i]! marker : Prop)
-  ensures ensures_3: (res.size = 0 ↔ (∀ i : Nat, i < lines.size → ¬(Pure.isMarked lines[i]! marker)) : Prop)
+  ensures ensures_1: (res = Pure.markedFrom lines marker 0 : Prop)
   do
     let mut texts : Array String := #[]
     let mut i : Nat := 0
     while i < lines.size
       invariant invariant_1: (i ≤ lines.size : Prop)
-      invariant invariant_2: (∀ j : Nat, j < i → Pure.isMarked lines[j]! marker → ∃ k : Nat, k < texts.size ∧ texts[k]! = Pure.markedText lines[j]! marker : Prop)
-      invariant invariant_3: (∀ k : Nat, k < texts.size → ∃ j : Nat, j < i ∧ Pure.isMarked lines[j]! marker ∧ texts[k]! = Pure.markedText lines[j]! marker : Prop)
-      invariant invariant_4: (texts.size = 0 ↔ (∀ j : Nat, j < i → ¬(Pure.isMarked lines[j]! marker)) : Prop)
+      invariant invariant_2: (texts ++ Pure.markedFrom lines marker i = Pure.markedFrom lines marker 0 : Prop)
       decreasing lines.size - i
     do
       let _t4 ← trimText lines[i]!
@@ -95,7 +95,7 @@ method markedTexts (lines : Array String) (marker : String) returns (res : Array
       let _t5 ← beginsWith line marker
       if _t5 then
         let _t6 ← trimText (JSString.slice line marker.length (line.length : Int))
-        texts := Array.push texts _t6
+        texts := texts ++ #[_t6]
       i := i + 1
     return texts
 
@@ -105,70 +105,95 @@ method reasonOf (errors : Array String) (fallback : String) returns (res : Strin
   do
     return Pure.reasonOf errors fallback
 
+method drifts (file : GeneratedFile) returns (res : Bool)
+  do
+    return Pure.drifts file
+
+method driftedFrom (files : Array GeneratedFile) («from» : Nat) returns (res : Array String)
+  do
+    return Pure.driftedFrom files «from»
+
 method driftedNames (files : Array GeneratedFile) returns (res : Array String)
-  ensures ensures_1: (∀ i : Nat, i < files.size → ¬((files[i]!).committed) ∨ (files[i]!).committedText ≠ (files[i]!).text → ∃ k : Nat, k < res.size ∧ res[k]! = (files[i]!).name : Prop)
-  ensures ensures_2: (∀ k : Nat, k < res.size → ∃ i : Nat, i < files.size ∧ (¬((files[i]!).committed) ∨ (files[i]!).committedText ≠ (files[i]!).text) ∧ res[k]! = (files[i]!).name : Prop)
+  ensures ensures_1: (res = Pure.driftedFrom files 0 : Prop)
   do
     let mut names : Array String := #[]
     let mut i : Nat := 0
     while i < files.size
       invariant invariant_1: (i ≤ files.size : Prop)
-      invariant invariant_2: (∀ j : Nat, j < i → ¬((files[j]!).committed) ∨ (files[j]!).committedText ≠ (files[j]!).text → ∃ k : Nat, k < names.size ∧ names[k]! = (files[j]!).name : Prop)
-      invariant invariant_3: (∀ k : Nat, k < names.size → ∃ j : Nat, j < i ∧ (¬((files[j]!).committed) ∨ (files[j]!).committedText ≠ (files[j]!).text) ∧ names[k]! = (files[j]!).name : Prop)
+      invariant invariant_2: (names ++ Pure.driftedFrom files i = Pure.driftedFrom files 0 : Prop)
       decreasing files.size - i
     do
       let file := files[i]!
-      if !(file.committed) || file.committedText ≠ file.text then
-        names := Array.push names file.name
+      let _t7 ← drifts file
+      if _t7 then
+        names := names ++ #[file.name]
       i := i + 1
     return names
 
-method spotTrimmedCharacters  returns (res : Bool)
-  ensures ensures_1: (res = true : Prop)
+method spotTrimmedCharacters  returns (res : String)
+  ensures ensures_1: (res = "x" : Prop)
   do
-    return Pure.spotTrimmedCharacters
+    let _t8 ← trimText ("	\n                  　﻿" ++ "x" ++ "﻿　                  \n	")
+    return _t8
 
-method spotKeptCharacters  returns (res : Bool)
-  ensures ensures_1: (res = false : Prop)
+method spotKeptCharacters  returns (res : Int)
+  ensures ensures_1: (res = 9 : Prop)
   do
-    return Pure.spotKeptCharacters
+    let _t9 ← trimText "​⁠᠎a​⁠᠎"
+    let kept := _t9
+    return kept.length
 
 method spotTrimmedLine  returns (res : String)
   ensures ensures_1: (res = "WARNING: x y" : Prop)
   do
-    let _t7 ← trimText "	 WARNING: x y "
-    return _t7
+    let _t10 ← trimText "	 WARNING: x y "
+    return _t10
 
 method spotTrimmedBlank  returns (res : String)
   ensures ensures_1: (res = "" : Prop)
   do
-    let _t8 ← trimText " 	　 "
-    return _t8
+    let _t11 ← trimText " 	　 "
+    return _t11
 
 method spotWarningsReported  returns (res : Array String)
-  ensures ensures_1: (∃ k : Nat, k < res.size ∧ res[k]! = "=== on objects" : Prop)
-  ensures ensures_2: (∃ k : Nat, k < res.size ∧ res[k]! = "x" : Prop)
-  ensures ensures_3: (∀ k : Nat, k < res.size → res[k]! = "=== on objects" ∨ res[k]! = "x" : Prop)
+  ensures ensures_1: (res.size = 2 : Prop)
+  ensures ensures_2: (res[0]! = "=== on objects" : Prop)
+  ensures ensures_3: (res[1]! = "x" : Prop)
   do
-    let _t9 ← markedTexts #["note: fine", "  WARNING:   === on objects  ", "﻿WARNING:x"] "WARNING:"
-    return _t9
+    let _t12 ← markedTexts #["note: fine", "  WARNING:   === on objects  ", "﻿WARNING:x"] "WARNING:"
+    return _t12
+
+method spotWarningsInOrder  returns (res : Array String)
+  ensures ensures_1: (res.size = 3 : Prop)
+  ensures ensures_2: (res[0]! = "a" : Prop)
+  ensures ensures_3: (res[1]! = "b" : Prop)
+  ensures ensures_4: (res[2]! = "a" : Prop)
+  do
+    let _t13 ← markedTexts #["WARNING: a", "note", "WARNING: b", "  WARNING:a "] "WARNING:"
+    return _t13
 
 method spotNotWarnings  returns (res : Array String)
   ensures ensures_1: (res.size = 0 : Prop)
   do
-    let _t10 ← markedTexts #["warning: lower case", "a WARNING: later", "WARNING"] "WARNING:"
-    return _t10
+    let _t14 ← markedTexts #["warning: lower case", "a WARNING: later", "WARNING"] "WARNING:"
+    return _t14
 
 method spotEmptyWarning  returns (res : Array String)
-  ensures ensures_1: (∃ k : Nat, k < res.size ∧ res[k]! = "" : Prop)
+  ensures ensures_1: (res.size = 1 : Prop)
+  ensures ensures_2: (res[0]! = "" : Prop)
   do
-    let _t11 ← markedTexts #["WARNING:   "] "WARNING:"
-    return _t11
+    let _t15 ← markedTexts #["WARNING:   "] "WARNING:"
+    return _t15
 
 method spotErrorsJoined  returns (res : String)
   ensures ensures_1: (res = "a; b" : Prop)
   do
     return Pure.spotErrorsJoined
+
+method spotOneError  returns (res : String)
+  ensures ensures_1: (res = "a" : Prop)
+  do
+    return Pure.spotOneError
 
 method spotReasonFallback  returns (res : String)
   ensures ensures_1: (res = "exited 1" : Prop)
@@ -176,14 +201,16 @@ method spotReasonFallback  returns (res : String)
     return Pure.spotReasonFallback
 
 method spotDrifted  returns (res : Array String)
-  ensures ensures_1: (∃ k : Nat, k < res.size ∧ res[k]! = "a.def.lean" : Prop)
-  ensures ensures_2: (∃ k : Nat, k < res.size ∧ res[k]! = "a.types.lean" : Prop)
+  ensures ensures_1: (res.size = 3 : Prop)
+  ensures ensures_2: (res[0]! = "a.def.lean" : Prop)
+  ensures ensures_3: (res[1]! = "a.types.lean" : Prop)
+  ensures ensures_4: (res[2]! = "a.def.lean" : Prop)
   do
-    let _t12 ← driftedNames #[{ name := "a.def.lean", text := "x", committed := false, committedText := "" }, { name := "a.types.lean", text := "x", committed := true, committedText := "x " }]
-    return _t12
+    let _t16 ← driftedNames #[{ name := "a.def.lean", text := "x", committed := false, committedText := "x" }, { name := "b.def.lean", text := "x", committed := true, committedText := "x" }, { name := "a.types.lean", text := "x", committed := true, committedText := "x " }, { name := "a.def.lean", text := "", committed := false, committedText := "" }]
+    return _t16
 
 method spotNotDrifted  returns (res : Array String)
   ensures ensures_1: (res.size = 0 : Prop)
   do
-    let _t13 ← driftedNames #[{ name := "a.def.lean", text := "x", committed := true, committedText := "x" }, { name := "a.types.lean", text := "", committed := true, committedText := "" }]
-    return _t13
+    let _t17 ← driftedNames #[{ name := "a.def.lean", text := "x", committed := true, committedText := "x" }, { name := "a.types.lean", text := "", committed := true, committedText := "" }]
+    return _t17

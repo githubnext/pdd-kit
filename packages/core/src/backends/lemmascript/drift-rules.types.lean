@@ -42,20 +42,34 @@ def isMarked (line : String) (marker : String) : Bool :=
 def markedText (line : String) (marker : String) : String :=
   trimmed (JSString.slice (trimmed line) marker.length ((trimmed line).length : Int))
 
+def markedFrom (lines : Array String) (marker : String) («from» : Nat) : Array String :=
+  if «from» < lines.size then
+    (if isMarked lines[«from»]! marker then #[markedText lines[«from»]! marker] else #[]) ++ markedFrom lines marker («from» + 1)
+  else
+    #[]
+termination_by lines.size - «from»
+
 def reasonOf (errors : Array String) (fallback : String) : String :=
   if errors.size = 0 then
     fallback
   else
     (String.intercalate "; " errors.toList)
 
-def spotTrimmedCharacters  : Bool :=
-  isTrimmed "	" ∧ isTrimmed "\n" ∧ isTrimmed "" ∧ isTrimmed "" ∧ isTrimmed "" ∧ isTrimmed " " ∧ isTrimmed " " ∧ isTrimmed " " ∧ isTrimmed " " ∧ isTrimmed " " ∧ isTrimmed " " ∧ isTrimmed " " ∧ isTrimmed " " ∧ isTrimmed " " ∧ isTrimmed " " ∧ isTrimmed " " ∧ isTrimmed " " ∧ isTrimmed " " ∧ isTrimmed " " ∧ isTrimmed " " ∧ isTrimmed " " ∧ isTrimmed " " ∧ isTrimmed " " ∧ isTrimmed "　" ∧ isTrimmed "﻿"
+def drifts (file : GeneratedFile) : Bool :=
+  ¬(file.committed) ∨ file.committedText ≠ file.text
 
-def spotKeptCharacters  : Bool :=
-  isTrimmed "a" ∨ isTrimmed "" ∨ isTrimmed "​" ∨ isTrimmed "⁠" ∨ isTrimmed "᠎" ∨ isTrimmed "" ∨ isTrimmed "  "
+def driftedFrom (files : Array GeneratedFile) («from» : Nat) : Array String :=
+  if «from» < files.size then
+    (if drifts files[«from»]! then #[(files[«from»]!).name] else #[]) ++ driftedFrom files («from» + 1)
+  else
+    #[]
+termination_by files.size - «from»
 
 def spotErrorsJoined  : String :=
   reasonOf #["a", "b"] "exited 1"
+
+def spotOneError  : String :=
+  reasonOf #["a"] "exited 1"
 
 def spotReasonFallback  : String :=
   reasonOf #[] "exited 1"
