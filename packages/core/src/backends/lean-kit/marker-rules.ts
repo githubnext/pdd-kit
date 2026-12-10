@@ -96,9 +96,9 @@ function numberWord(word: number, c: string, next: string): number {
  * name, a dot before a letter or `«` goes on the name, as Lean's lexer reads `Foo.r` and `«a».r`, so that `r` starts no
  * raw string. A number takes a dot first, as Lean's does (`0.` is a number), but a field's index after a dot is digits
  * only (`s.1.r`), and `..` is one token, after which `r"` starts a raw string. Anywhere else, Lean's grammar decides
- * what a dot before `r"` starts: a name where it takes one there (`.r`, `(x).r`), and a raw string where it takes a
- * string after a dot. The scan reads a name there, and {@link hasDotRaw} marks the line, since it can't tell. Nothing but a
- * dot goes on a name after its `»`, so a prime there starts a character literal. A backtick before a letter or `«`
+ * what a dot before `r"` starts: a name where it takes one there (`.r`, `(x).r`, `s.1.r`, `?.r`), and a raw string
+ * where it takes a string after a dot. The scan reads a name there, and {@link dotRaws} marks the dot, since it can't
+ * tell. Nothing but a dot goes on a name after its `»`, so a prime there starts a character literal. A backtick before a letter or `«`
  * starts a name literal, so the `r` of `` `r"…" `` starts no raw string either.
  */
 //@ pure
@@ -402,35 +402,45 @@ export function usesSetOption(line: string, spaces: string): boolean {
 }
 
 /**
- * Whether a dot right before a raw string's `r"` or `r#` stands at `p` in `line`, a blanked line, with no name, number
- * or other dot just before it, where Lean's grammar, not its lexer, decides whether that `r` starts a name or a raw
- * string.
+ * What the dot scan reads in place of the character `c`, whose next two characters are `next` and `after`, in `state`:
+ * a newline for a newline; a `.` for a dot in code right before `r"` or `r#` that {@link lexStep} reads as starting a
+ * name without going on a name before it, where Lean's grammar, not its lexer, decides whether that `r` starts a name
+ * or a raw string; and a space for every other character.
  */
 //@ pure
-export function dotRawAt(line: string, p: number): boolean {
-  //@ type p nat
+export function dotRawCharacter(state: LexState, c: string, next: string, after: string): string {
   // Note: the call is the function itself, which the proofs of the loops that call it rely on.
-  //@ ensures \result === dotRawAt(line, p)
-  const before = p === 0 ? "" : line.slice(p - 1, p);
-  const third = line.slice(p + 2, p + 3);
-  return line.slice(p, p + 2) === ".r" && (third === "\"" || third === "#") && !isNameRest(before) && before !== "\u00bb" && before !== ".";
+  //@ ensures \result === dotRawCharacter(state, c, next, after)
+  if (c === "\n") return "\n";
+  const word = state.mode === 0 ? state.word : 0;
+  const read = lexStep(state, c, next);
+  if (c === "." && next === "r" && (after === "\"" || after === "#") && read.mode === 0 && read.depth === 0 && read.word === 1 && word !== 1 && word !== 10) return ".";
+  return " ";
 }
 
-/** Whether `line`, a blanked line, holds a dot before a raw string's `r` that {@link dotRawAt} finds. */
-export function hasDotRaw(line: string): boolean {
+/** `source` with a `.` for each dot {@link dotRawCharacter} marks, a newline for each newline, and a space for every other character. */
+export function dotRaws(source: string): string {
   //@ type i nat
-  // The Lean marker scan flags each line with a dot right before r and a quote that no name ends at, where Lean's grammar decides whether a string starts
-  //@ ensures \result <==> exists(p: nat, p < line.length && dotRawAt(line, p))
-  let found = false;
+  // The Lean marker scan flags each line with a dot right before r and a quote that goes on no name, where Lean's grammar decides whether a raw string starts
+  //@ ensures \result.length === source.length
+  //@ ensures forall(k: nat, k < source.length ==> (\result.slice(k, k + 1) === "\n" <==> source.slice(k, k + 1) === "\n"))
+  //@ ensures forall(k: nat, k < source.length ==> \result.slice(k, k + 1) === dotRawCharacter(lexStateAt(source, k), source.slice(k, k + 1), source.slice(k + 1, k + 2), source.slice(k + 2, k + 3)))
+  let state: LexState = { depth: 0, mode: 0, word: 0, count: 0, seen: 0 };
+  let out = "";
   let i = 0;
-  while (i < line.length) {
-    //@ invariant i <= line.length
-    //@ invariant found <==> exists(p: nat, p < i && dotRawAt(line, p))
-    //@ decreases line.length - i
-    if (dotRawAt(line, i)) found = true;
+  while (i < source.length) {
+    //@ invariant i <= source.length
+    //@ invariant out.length === i
+    //@ invariant state === lexStateAt(source, i)
+    //@ invariant forall(k: nat, k < i ==> out.slice(k, k + 1) === dotRawCharacter(lexStateAt(source, k), source.slice(k, k + 1), source.slice(k + 1, k + 2), source.slice(k + 2, k + 3)))
+    //@ decreases source.length - i
+    const c = source.slice(i, i + 1);
+    const next = source.slice(i + 1, i + 2);
+    out = out + dotRawCharacter(state, c, next, source.slice(i + 2, i + 3));
+    state = lexStep(state, c, next);
     i = i + 1;
   }
-  return found;
+  return out;
 }
 
 /** Whether `line` holds a character of `hidden`, the characters that make a file read differently from how it renders. */
@@ -646,16 +656,16 @@ export function spotDotNameThenString(): string {
   return blankLean("(x).r\"\\\"\" sorry");
 }
 
-// pdd_spot: a dot before r and a quote after a bracket or a space is marked, since Lean's grammar decides what it starts.
-//@ ensures \result === true
-export function spotDotRawMarked(): boolean {
-  return hasDotRaw("f (x).r\"a\"");
+// pdd_spot: a dot before r and a quote after a bracket, a field's index or a token such as ? is marked, since Lean's grammar decides what it starts.
+//@ ensures \result === "     .       .     .     "
+export function spotDotRawMarked(): string {
+  return dotRaws("f (x).r\"\" s.1.r\"\" ?.r#\"\"#");
 }
 
-// pdd_spot: a dot before r and a quote right after a name or a number isn't marked, since Lean's lexer decides it.
-//@ ensures \result === false
-export function spotDotRawAfterNameIsNone(): boolean {
-  return hasDotRaw("Foo.r\"a\" 0.r\"b\"");
+// pdd_spot: a dot before r and a quote right after a name, a name in guillemets or a number isn't marked, since Lean's lexer decides it.
+//@ ensures \result === "                         "
+export function spotDotRawAfterNameIsNone(): string {
+  return dotRaws("Foo.r\"a\" x?.r\"b\" \u00aba\u00bb.r\"c\"");
 }
 
 // pdd_spot: a field's index after a dot is digits only, so the dot after it starts a name, and that r opens no raw string.

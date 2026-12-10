@@ -175,8 +175,8 @@ export function refuteQualifiedROpensRawString(): string {
 
 // pdd_refute: dot_raw_after_name_marked
 //@ skip
-//@ ensures \result === true
-export function refuteDotRawAfterNameMarked(): boolean {
+//@ ensures \result === "   .                     "
+export function refuteDotRawAfterNameMarked(): string {
   return spotDotRawAfterNameIsNone();
 }
 
@@ -220,7 +220,7 @@ test("spotQualifiedNameThenString", () => assert.equal(spotQualifiedNameThenStri
 test("spotGuillemetQualifiedThenString", () => assert.equal(spotGuillemetQualifiedThenString(), "« ».r\"  \" sorry"));
 test("spotNameLiteralThenString", () => assert.equal(spotNameLiteralThenString(), "`r\"  \" sorry"));
 test("spotDotNameThenString", () => assert.equal(spotDotNameThenString(), "(x).r\"  \" sorry"));
-test("spotDotRawMarked", () => assert.equal(spotDotRawMarked(), true));
-test("spotDotRawAfterNameIsNone", () => assert.equal(spotDotRawAfterNameIsNone(), false));
+test("spotDotRawMarked", () => assert.equal(spotDotRawMarked(), "     .       .     .     "));
+test("spotDotRawAfterNameIsNone", () => assert.equal(spotDotRawAfterNameIsNone(), " ".repeat(25)));
 test("spotFieldIndexThenName", () => assert.equal(spotFieldIndexThenName(), "s.1.r\"  \" x"));
 test("spotDotDotThenRawString", () => assert.equal(spotDotDotThenRawString(), "..r#\" \"# x"));

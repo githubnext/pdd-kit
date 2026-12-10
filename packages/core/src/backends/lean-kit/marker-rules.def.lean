@@ -252,26 +252,33 @@ method usesSetOption (line : String) (spaces : String) returns (res : Bool)
       i := i + 1
     return found
 
-method dotRawAt (line : String) (p : Nat) returns (res : Bool)
-  ensures ensures_1: (res = Pure.dotRawAt line p : Prop)
+method dotRawCharacter (state : LexState) (c : String) (next : String) (after : String) returns (res : String)
+  ensures ensures_1: (res = Pure.dotRawCharacter state c next after : Prop)
   do
-    return Pure.dotRawAt line p
+    return Pure.dotRawCharacter state c next after
 
-method hasDotRaw (line : String) returns (res : Bool)
-  ensures ensures_1: (res ↔ (∃ p : Nat, p < line.length ∧ Pure.dotRawAt line p) : Prop)
+method dotRaws (source : String) returns (res : String)
+  ensures ensures_1: (res.length = source.length : Prop)
+  ensures ensures_2: (∀ k : Nat, k < source.length → (JSString.slice res k (k + 1) = "\n" ↔ JSString.slice source k (k + 1) = "\n") : Prop)
+  ensures ensures_3: (∀ k : Nat, k < source.length → JSString.slice res k (k + 1) = Pure.dotRawCharacter (Pure.lexStateAt source k) (JSString.slice source k (k + 1)) (JSString.slice source (k + 1) (k + 2)) (JSString.slice source (k + 2) (k + 3)) : Prop)
   do
-    let mut found : Bool := false
+    let mut state : LexState := { depth := 0, mode := 0, word := 0, count := 0, seen := 0 }
+    let mut out : String := ""
     let mut i : Nat := 0
-    while i < line.length
-      invariant invariant_1: (i ≤ line.length : Prop)
-      invariant invariant_2: (found ↔ (∃ p : Nat, p < i ∧ Pure.dotRawAt line p) : Prop)
-      decreasing line.length - i
+    while i < source.length
+      invariant invariant_1: (i ≤ source.length : Prop)
+      invariant invariant_2: (out.length = i : Prop)
+      invariant invariant_3: (state = Pure.lexStateAt source i : Prop)
+      invariant invariant_4: (∀ k : Nat, k < i → JSString.slice out k (k + 1) = Pure.dotRawCharacter (Pure.lexStateAt source k) (JSString.slice source k (k + 1)) (JSString.slice source (k + 1) (k + 2)) (JSString.slice source (k + 2) (k + 3)) : Prop)
+      decreasing source.length - i
     do
-      let _t14 ← dotRawAt line i
-      if _t14 then
-        found := true
+      let c := JSString.slice source i (i + 1)
+      let next := JSString.slice source (i + 1) (i + 2)
+      let _t14 ← dotRawCharacter state c next (JSString.slice source (i + 2) (i + 3))
+      out := out ++ _t14
+      state ← lexStep state c next
       i := i + 1
-    return found
+    return out
 
 method hasHiddenCharacter (line : String) (hidden : String) returns (res : Bool)
   ensures ensures_1: (res ↔ (∃ k : Nat, k < line.length ∧ JSString.indexOf hidden (JSString.slice line k (k + 1)) ≥ 0) : Prop)
@@ -480,16 +487,16 @@ method spotDotNameThenString  returns (res : String)
     let _t46 ← blankLean "(x).r\"\\\"\" sorry"
     return _t46
 
-method spotDotRawMarked  returns (res : Bool)
-  ensures ensures_1: (res = true : Prop)
+method spotDotRawMarked  returns (res : String)
+  ensures ensures_1: (res = "     .       .     .     " : Prop)
   do
-    let _t47 ← hasDotRaw "f (x).r\"a\""
+    let _t47 ← dotRaws "f (x).r\"\" s.1.r\"\" ?.r#\"\"#"
     return _t47
 
-method spotDotRawAfterNameIsNone  returns (res : Bool)
-  ensures ensures_1: (res = false : Prop)
+method spotDotRawAfterNameIsNone  returns (res : String)
+  ensures ensures_1: (res = "                         " : Prop)
   do
-    let _t48 ← hasDotRaw "Foo.r\"a\" 0.r\"b\""
+    let _t48 ← dotRaws "Foo.r\"a\" x?.r\"b\" «a».r\"c\""
     return _t48
 
 method spotFieldIndexThenName  returns (res : String)

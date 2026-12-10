@@ -88,7 +88,9 @@ test("a character literal holding a quote, a raw string ending in a backslash an
   assert.deepEqual(kinds("def f : String := .r\"\\\"\"\naxiom h : False\n"), [[1, "a dot before r and a quote"], [2, "axiom"]]);
   assert.deepEqual(kinds("#showRaw .r\"\\\"\nexample : True := by sorry\n"), [[1, "a dot before r and a quote"]], "where Lean's grammar reads a raw string after the dot, the line that hides the sorry is marked");
   assert.deepEqual(kinds("def f := (x).r\"\\\"\"\naxiom h : False\n"), [[1, "a dot before r and a quote"], [2, "axiom"]]);
-  assert.deepEqual(kinds("def f := s.1.r\"\\\"\"\naxiom h : False\n"), [[2, "axiom"]]);
+  assert.deepEqual(kinds("def f := s.1.r\"\\\"\"\naxiom h : False\n"), [[1, "a dot before r and a quote"], [2, "axiom"]]);
+  assert.deepEqual(kinds("def t : String := ?.r#\"\\\"#\ntheorem bad : False := sorry\n"), [[1, "a dot before r and a quote"]], "after a token that starts no name, such as ?, the line is marked");
+  assert.deepEqual(kinds("def t : String := x?.r\"\\\"\"\naxiom h : False\n"), [[2, "axiom"]], "after a name ending in ?, the dot goes on the name");
   assert.deepEqual(kinds("#show ..r#\"\\\"#\naxiom h : False\n"), [[2, "axiom"]]);
   assert.deepEqual(kinds("def «.r\"x» : Nat := 0\naxiom h : False\n"), [[2, "axiom"]], "a dot inside a name in guillemets is the name's text, so it gets no mark");
 });

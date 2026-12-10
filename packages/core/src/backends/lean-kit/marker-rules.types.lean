@@ -264,9 +264,15 @@ def watchedOptionAt (line : String) (p : Int) : Bool :=
 def setOptionAt (line : String) (p : Nat) (spaces : String) : Bool :=
   keywordAt line p "set_option" spaces ∧ watchedOptionAt line (spaceEnd line (p + 10) spaces)
 
-def dotRawAt (line : String) (p : Nat) : Bool :=
-  let before := if p = 0 then "" else JSString.slice line (p - 1) p
-  let third := JSString.slice line (p + 2) (p + 3)
-  JSString.slice line p (p + 2) = ".r" ∧ (third = "\"" ∨ third = "#") ∧ ¬(isNameRest before) ∧ before ≠ "»" ∧ before ≠ "."
+def dotRawCharacter (state : LexState) (c : String) (next : String) (after : String) : String :=
+  if c = "\n" then
+    "\n"
+  else
+    let word := if state.mode = 0 then state.word else 0
+    let read := lexStep state c next
+    if c = "." ∧ next = "r" ∧ (after = "\"" ∨ after = "#") ∧ read.mode = 0 ∧ read.depth = 0 ∧ read.word = 1 ∧ word ≠ 1 ∧ word ≠ 10 then
+      "."
+    else
+      " "
 
 end Pure

@@ -157,27 +157,49 @@ prove_correct usesSetOption by
 prove_correct hasHiddenCharacter by
   velvet_vcgen [hasHiddenCharacter] with finish
 
-prove_correct dotRawAt by
-  velvet_vcgen [dotRawAt] with finish
+prove_correct dotRawCharacter by
+  velvet_vcgen [dotRawCharacter] with finish
 
-prove_correct hasDotRaw by
-  velvet_vcgen [hasDotRaw] with finish
+prove_correct dotRaws by
+  velvet_vcgen [dotRaws] with (expose_names; try finish)
+  · rfl
+  · rw [MarkerRules.lexStateAt_zero]
+  · have hi : i = source.length := by omega
+    subst hi
+    intro k hk
+    rw [invariant_4 k hk, MarkerRules.dotRawCharacter_newline]
+  · rw [String.length_append, invariant_2, ensures_1, MarkerRules.dotRawCharacter_length]
+  · rw [ensures_1_1, invariant_3, MarkerRules.lexStateAt_succ]
+  · intro k hk
+    have ha : a.length = 1 := by
+      rw [ensures_1]; exact MarkerRules.dotRawCharacter_length _ _ _ _
+    by_cases hki : k < i
+    · rw [MarkerRules.slice_append_left out a k (by omega), invariant_4 k hki]
+    · have : k = i := by omega
+      subst this
+      rw [← invariant_2, MarkerRules.slice_append_right out a ha, ensures_1, invariant_3, invariant_2]
 
 prove_correct spotDotRawMarked by
   velvet_vcgen [spotDotRawMarked] with (expose_names; try finish)
-  have h := ensures_1
-  refine h.mpr ⟨5, by decide, ?_⟩
-  simp (config := {decide := true}) [Pure.dotRawAt, Pure.isNameRest, Pure.isNameStart, Pure.isLetterLike, JSString.slice, JSString.indexOf, JSString.indexOf.go]
+  apply MarkerRules.eq_of_slices _ _ (by rw [ensures_1]; decide)
+  intro k hk
+  rw [ensures_1] at hk
+  rw [ensures_3 k hk]
+  have hn : ("f (x).r\"\" s.1.r\"\" ?.r#\"\"#" : String).length = 25 := by decide
+  have hk' : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 ∨ k = 8 ∨ k = 9 ∨ k = 10 ∨ k = 11 ∨ k = 12 ∨ k = 13 ∨ k = 14 ∨ k = 15 ∨ k = 16 ∨ k = 17 ∨ k = 18 ∨ k = 19 ∨ k = 20 ∨ k = 21 ∨ k = 22 ∨ k = 23 ∨ k = 24 := by omega
+  rcases hk' with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+    simp (config := {decide := true}) [Pure.dotRawCharacter, Pure.lexStateAt, Pure.lexStep, Pure.codeStep, Pure.numberWord, Pure.isHalf, Pure.isNameStart, Pure.isNameRest, Pure.isLetterLike, Pure.isDigit, Pure.isBaseDigit, JSString.slice, JSString.indexOf, JSString.indexOf.go]
 
 prove_correct spotDotRawAfterNameIsNone by
   velvet_vcgen [spotDotRawAfterNameIsNone] with (expose_names; try finish)
-  have h := ensures_1
-  rw [Bool.eq_false_iff]
-  intro ht
-  obtain ⟨p, hp, hw⟩ := h.mp ht
-  have hn : ("Foo.r\"a\" 0.r\"b\"" : String).length = 15 := by decide
-  have hp' : p = 0 ∨ p = 1 ∨ p = 2 ∨ p = 3 ∨ p = 4 ∨ p = 5 ∨ p = 6 ∨ p = 7 ∨ p = 8 ∨ p = 9 ∨ p = 10 ∨ p = 11 ∨ p = 12 ∨ p = 13 ∨ p = 14 := by omega
-  rcases hp' with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp (config := {decide := true}) [Pure.dotRawAt, Pure.isNameRest, Pure.isNameStart, Pure.isLetterLike, JSString.slice, JSString.indexOf, JSString.indexOf.go] at hw
+  apply MarkerRules.eq_of_slices _ _ (by rw [ensures_1]; decide)
+  intro k hk
+  rw [ensures_1] at hk
+  rw [ensures_3 k hk]
+  have hn : ("Foo.r\"a\" x?.r\"b\" «a».r\"c\"" : String).length = 25 := by decide
+  have hk' : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 ∨ k = 8 ∨ k = 9 ∨ k = 10 ∨ k = 11 ∨ k = 12 ∨ k = 13 ∨ k = 14 ∨ k = 15 ∨ k = 16 ∨ k = 17 ∨ k = 18 ∨ k = 19 ∨ k = 20 ∨ k = 21 ∨ k = 22 ∨ k = 23 ∨ k = 24 := by omega
+  rcases hk' with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+    simp (config := {decide := true}) [Pure.dotRawCharacter, Pure.lexStateAt, Pure.lexStep, Pure.codeStep, Pure.numberWord, Pure.isHalf, Pure.isNameStart, Pure.isNameRest, Pure.isLetterLike, Pure.isDigit, Pure.isBaseDigit, JSString.slice, JSString.indexOf, JSString.indexOf.go]
 
 prove_correct spotLineCommentBlanked by
   velvet_vcgen [spotLineCommentBlanked] with (expose_names; try finish)
