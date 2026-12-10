@@ -13,6 +13,7 @@ import { promisify } from "node:util";
 import { loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
 
 import { installRemedy, isBuiltCheckout, onPath, pinnedCheckout, pinnedToolHome, platformOf, ToolInstallStop, toolsHome, type PinnedTool } from "../src/backends/install.ts";
+import { shProgram } from "../src/backends/sh.ts";
 import { lscPin, lscTool } from "../src/backends/lemmascript/lsc.ts";
 import { eventually } from "./support/eventually.ts";
 import { temporary } from "./support/hermetic.ts";
@@ -65,7 +66,7 @@ test("a tool that isn't in pdd-kit's tools folder is installed into <tools>/<too
 
 // On Windows each command starts behind a gate that waits for the install's job. Git for Windows' sh as that gate globbed
 // an argument such as git's sparse pattern /*, and rewrote one that looks like a POSIX path.
-test("an install's command gets its arguments as written, also on Windows, where it starts behind a gate; a shell and npm by their bare names start there too", async t => {
+test("an install's command gets its arguments as written, also on Windows, where it starts behind a gate; a shell by its bare name or its full path, and npm by its bare name, start there too", async t => {
     await online(t);
     const args = ["/*", "--pattern=/a/b", "-I/usr/include", "!/skip/"];
     const record = "require('node:fs').writeFileSync('args.json', JSON.stringify(process.argv.slice(1)))";
@@ -75,9 +76,11 @@ test("an install's command gets its arguments as written, also on Windows, where
         installed: async dir => (await readFile(join(dir, "tool"), "utf8").catch(() => "")).trim() === "1.2.3",
         install: () => [
             { argv: [process.execPath, "-e", record, ...args] },
-            // A shell and npm by their bare names, which on Windows only Git for Windows' sh and its search find.
+            // A shell and npm by their bare names, which on Windows only Git for Windows' sh and its search find, and a shell
+            // by its full path, which starts as that file.
             { argv: ["npm", "--version"] },
             { argv: ["sh", "-c", "echo 1.2.3 > tool"] },
+            { argv: [process.platform === "win32" ? shProgram()! : "/bin/sh", "-c", "echo 1.2.3 > tool"] },
         ],
         hosts: ["widgets.example.org"],
         relocatable: true,

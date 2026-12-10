@@ -460,16 +460,21 @@ const jobGate = [
   "process.exit(run.status ?? 1);",
 ].join("\n");
 
-/** The gate of a command whose program is found only by a shell's search, such as npm's `npm.cmd`: Git for Windows' sh. */
+/**
+ * The gate of a command whose program only a shell's search finds, such as npm's `npm.cmd` and shell shim: Git for
+ * Windows' sh, with every argument excluded from its rewriting of paths (`MSYS2_ARG_CONV_EXCL`).
+ */
 const shGate = 'IFS= read -r _gate || exit 97; exec "$@"';
 
 /**
- * The file `jobGate` starts for `program` on Windows: Git for Windows' sh by its full path (`shProgram`) for a shell,
- * which PATH may not name when it holds only Git's `cmd` folder; else the `.exe` that `launchFile` finds. Undefined
- * when there is none, such as for npm, whose `npm.cmd` and shell shim only a shell's search finds.
+ * The file `jobGate` starts for `program` on Windows. A shell by its bare name or by a POSIX path such as `/bin/sh` is
+ * Git for Windows' sh by its full path (`shProgram`), which PATH may not name when it holds only Git's `cmd` folder; a
+ * program named by a Windows path is that file; any other is the `.exe` that `launchFile` finds. Undefined when there
+ * is none, such as for npm, whose `npm.cmd` and shell shim only a shell's search finds.
  */
 function gateFile(program: string, sh: string | undefined, env: NodeJS.ProcessEnv): string | undefined {
-  return /^(?:ba|da)?sh(?:\.exe)?$/i.test(win32.basename(program)) ? sh : launchFile(program, env);
+  const shell = /^(?:ba|da)?sh(?:\.exe)?$/i.test(win32.basename(program)) && !/[\\:]/.test(program);
+  return shell ? sh : launchFile(program, env);
 }
 
 /**
@@ -744,12 +749,17 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
       // Until the wait after it says otherwise, what the command starts may write the folder.
       quiet = false;
       try {
-        // On Windows the gate starts the command's program by its file; one only a shell finds starts behind sh, as before.
+        // On Windows a command always starts behind a gate that waits for the job: Node starting the command's program by
+        // its file, or, for one only a shell finds, sh; with neither, it doesn't start at all.
         const file = windows ? gateFile(argv[0]!, sh, childEnv(options.env ?? process.env)) : undefined;
+        if (windows && file === undefined && sh === undefined) {
+          throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed: its command ${argv[0]} is no program file PATH names, and Git for Windows' sh, whose search would look for it, isn't here, so it didn't start. Install Git for Windows, or put ${argv[0]} on PATH, then run this again.`);
+        }
         const gated = !windows ? argv
           : file !== undefined ? [process.execPath, "-e", jobGate, "--", options.verbatim ? "1" : "0", file, ...argv.slice(1)]
-          : sh !== undefined ? [sh, "-c", shGate, "sh", ...argv] : argv;
-        result = await runProcess(gated, { ...options, ...windows ? { gate, verbatim: false } : { inherit: [writers] } });
+          : [sh!, "-c", shGate, "sh", ...argv];
+        const env = windows && file === undefined ? { ...options.env ?? process.env, MSYS2_ARG_CONV_EXCL: "*" } : options.env;
+        result = await runProcess(gated, { ...options, env, ...windows ? { gate, verbatim: false } : { inherit: [writers] } });
       } finally {
         settled = await settle(options.timeoutMs === undefined ? Number.POSITIVE_INFINITY : start + options.timeoutMs, options.signal);
         quiet = settled !== "running";
