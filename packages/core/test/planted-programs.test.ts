@@ -10,6 +10,7 @@ import { fstarBuilds } from "../src/backends/pulse-c/toolchain.ts";
 import { hostPlatform } from "../src/backends/system.ts";
 import { repositoryRoot } from "../src/plans/plan-tests.ts";
 import { temporary } from "./support/hermetic.ts";
+import { fakeLscPackage } from "./support/lemmascript-project.ts";
 
 const posixOnly = { skip: process.platform === "win32" && "plants POSIX shell scripts" };
 
@@ -90,6 +91,9 @@ test("no pdd-kit command, run in a project that holds a program of every name pd
   const { planted, standIns, ran, started, env: marking } = await programsEverywhere(t, startedNames);
   const home = await realpath(temporary("pdd-kit-planted-home-"));
   t.after(() => rm(home, { recursive: true, force: true }));
+  // The pinned lsc in the run's tools folder, as pdd-kit installs it: its stand-in adds lsc to the stand-ins' list, so a
+  // command that reaches lsc shows it reached that package, never an lsc the project holds.
+  await fakeLscPackage(join(home, "tools"), `require("node:fs").appendFileSync(${JSON.stringify(join(standIns, "started"))}, "lsc\\n"); process.exit(1);`);
   await writeFile(join(planted, "a.ts"), "export function f(x: number): number {\n  //@ ensures \\result === x\n  return x;\n}\n");
   await writeFile(join(planted, "a.c"), "int f(int x) { return x; }\n");
   await writeFile(join(planted, "Cargo.toml"), '[package]\nname = "a"\nversion = "0.1.0"\nedition = "2021"\n');
@@ -110,10 +114,14 @@ test("no pdd-kit command, run in a project that holds a program of every name pd
     PATH: ["", ".", join("..", basename(planted)), standIns].join(delimiter),
   };
   const pddKit = join(repository, "packages", "core", "bin", "pdd-kit.mjs");
-  // Each run, and what shows it reached a lookup on Linux and macOS: the stand-ins it started, or the refusal of one it
-  // found nowhere. On Windows, where the backends' steps differ, a stand-in or that refusal, whichever it was.
-  const runs: [string[], string[] | RegExp][] = [
-    [[pddKit, "tool", "backend", "a.ts::f"], ["npm"]],
+  // Each run, and what shows it reached a lookup on Linux and macOS: the stand-ins it started, the pinned lsc among them,
+  // or the refusal of one it found nowhere. On Windows, where the backends' steps differ, a stand-in or that refusal,
+  // whichever it was.
+  // A run whose tools folder lacks the pinned lsc installs it, so it looks npm up; the others reach the pinned lsc.
+  const noLsc = { PDD_KIT_TOOLS_HOME: join(home, "tools-without-lsc") };
+  const runs: [string[], string[] | RegExp, NodeJS.ProcessEnv?][] = [
+    [[pddKit, "tool", "backend", "a.ts::f"], ["lsc"]],
+    [[pddKit, "tool", "backend", "a.ts::f"], ["npm"], noLsc],
     // Where PAL's F* has no build, pdd-kit refuses the C unit before it looks anything up.
     ...hostPlatform() in fstarBuilds ? [[[pddKit, "tool", "backend", "a.c::f"], ["sh"]] as [string[], string[]]] : [],
     [[pddKit, "tool", "backend", "src/lib.rs::f"], ["node"]],
@@ -123,10 +131,10 @@ test("no pdd-kit command, run in a project that holds a program of every name pd
     [[pddKit, "tool", "tla", "tlc", "Spec.tla"], ["java"]],
     [[join(planted, ".github", "pdd-kit", "trust-gate.mjs"), "lemmascript", "a.ts"], ["git", "lsc"]],
   ];
-  for (const [args, reached] of runs) {
+  for (const [args, reached, changed] of runs) {
     await rm(join(standIns, "started"), { force: true });
-    const run = spawnSync(process.execPath, args, { cwd: planted, env, encoding: "utf8", timeout: 120_000, windowsHide: true });
-    const what = `${relative(repository, args[0]!)} ${args.slice(1).join(" ")}`;
+    const run = spawnSync(process.execPath, args, { cwd: planted, env: { ...env, ...changed }, encoding: "utf8", timeout: 120_000, windowsHide: true });
+    const what = `${relative(repository, args[0]!)} ${args.slice(1).join(" ")}${changed ? " with no pinned lsc installed" : ""}`;
     const output = `${run.stdout}${run.stderr}`;
     assert.equal(run.error, undefined, `${what}: ${run.error?.message}`);
     assert.deepEqual(startedNames.filter(ran), [], `${what} ran a program the project holds:\n${output}`);
