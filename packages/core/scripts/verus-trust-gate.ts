@@ -31,7 +31,8 @@ export const verusGateModules = ["platform-rules", "system", "unzip", "rusttext"
  * The modules are joined into one scope, so each is read with TypeScript's parser and joined only in the forms that scope
  * carries exactly: imports of Node's own modules by name, which become the gate's imports; plain named imports of
  * another module listed before it, which are dropped; and declarations, from which only the `export` keyword is cut.
- * Anything else stops the join, as does a name two modules bind.
+ * Anything else stops the join, as does a name two modules bind, or a declaration named like one of Node's globals
+ * that another module names.
  */
 export function joinEmitted(emitted: ReadonlyMap<string, string>, modules: readonly string[] = verusGateModules): string {
   const expected = modules.map(name => `${name}.js`);
@@ -86,6 +87,39 @@ export function joinEmitted(emitted: ReadonlyMap<string, string>, modules: reado
         }
       } else if (ts.isExportDeclaration(statement) || ts.isExportAssignment(statement)) refuse(file, statement, "exports by a list, a default or a re-export");
       else nestedVar(statement);
+    }
+  }
+
+  // Each module was compiled with Node's globals in reach. A declaration named like one of them, such as escape, would
+  // hide that global from every other module in the one scope, so no other module may name it, unless it imports that
+  // declaration by name.
+  const names = (source: ts.SourceFile, name: string): boolean => {
+    let found = false;
+    const visit = (node: ts.Node): void => {
+      if (found) return;
+      if (ts.isIdentifier(node) && node.text === name) {
+        const parent = node.parent;
+        const key = (ts.isPropertyAccessExpression(parent) || ts.isPropertyAssignment(parent) || ts.isMethodDeclaration(parent) || ts.isPropertyDeclaration(parent)
+          || ts.isGetAccessorDeclaration(parent) || ts.isSetAccessorDeclaration(parent)) && parent.name === node;
+        const imported = ts.isImportSpecifier(parent);
+        if (!key && !imported) found = true;
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+    return found;
+  };
+  const importsFrom = (source: ts.SourceFile, file: string, name: string, supplier: string) => source.statements.some(statement =>
+    ts.isImportDeclaration(statement) && /^\.\.?\//.test((statement.moduleSpecifier as ts.StringLiteral).text)
+    && posix.normalize(posix.join(posix.dirname(file), (statement.moduleSpecifier as ts.StringLiteral).text)) === supplier
+    && !!statement.importClause?.namedBindings && ts.isNamedImports(statement.importClause.namedBindings)
+    && statement.importClause.namedBindings.elements.some(element => element.name.text === name));
+  for (const [name, supplier] of declaredBy) {
+    if (!(name in globalThis)) continue;
+    for (const [file, source] of sources) {
+      if (file !== supplier && names(source, name) && !importsFrom(source, file, name, supplier)) {
+        throw new Error(`${supplier} declares ${name}, one of Node's globals, and ${file} names ${name} too: in the gate's one scope, the declaration would hide the global from it`);
+      }
     }
   }
 

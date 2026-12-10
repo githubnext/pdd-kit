@@ -93,6 +93,14 @@ test("the generator cuts only an export keyword and an import, never text inside
     ] as const) assert.throws(() => one(text), why, text);
 });
 
+test("the generator refuses a declaration named like one of Node's globals that another module names, unless that module imports the declaration", () => {
+    const join = (words: string, account: string) => joinEmitted(new Map([["../../words.js", words], ["account.js", account]]), ["../../words", "account"]);
+    assert.throws(() => join("export const process = { env: {} };\n", "export const home = process.env.HOME;\n"), /\.\.\/\.\.\/words\.js declares process, one of Node's globals, and account\.js names process too/);
+    assert.equal(join("export function escape(text) { return text; }\n", 'import { escape } from "../../words.js";\nexport const line = escape("x");\n'),
+        "\n\n// words.ts\nfunction escape(text) { return text; }\n\n// account.ts\nconst line = escape(\"x\");\n", "an import of the declaration reads it by name");
+    assert.equal(join("export const own = 1;\n", "export const home = process.env.HOME;\n"), "\n\n// words.ts\nconst own = 1;\n\n// account.ts\nconst home = process.env.HOME;\n", "a global no module declares stays the global");
+});
+
 test("the trust gate a Verus-only project commits imports only Node's own modules, parses, carries only Verus's code, and names the Verus release it was written for", async t => {
     const script = await verusGate();
     const imports = [...script.matchAll(/^import .* from "([^"]+)";$/gm)].map(found => found[1]);
