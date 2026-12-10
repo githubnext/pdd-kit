@@ -605,6 +605,8 @@ test("a lookup the native module answers in another shape, as one built from old
     ["containedRead", "read", "() => \"private text\\n\"", "a string, where this PDD Kit takes a file's text and which file it is"],
     ["containedKind", "kind", "() => 1", "a number, where this PDD Kit takes one of missing, file, folder, other"],
     ["containedList", "list", "() => [{ name: \"notes.txt\" }]", "a list of another shape, where this PDD Kit takes a list of names, each with its kind"],
+    // A module built before the open checked the folder it binds answers at once, with the folder's number.
+    ["containedOpen", "read", "() => 1", "a number, where this PDD Kit takes a promise of a folder bound, checked to be the one found"],
   ] as const;
   for (const [name, lookup, answer, said] of cases) {
     const older = join(root, `${name}.mjs`);
@@ -618,8 +620,8 @@ test("a lookup the native module answers in another shape, as one built from old
       "",
     ].join("\n"));
     const probe = `const { containedWrites } = await import(${JSON.stringify(new URL("../src/backends/contained-writes.ts", import.meta.url).href)});
-const files = await containedWrites(${JSON.stringify(join(root, "new"))});
-try { await files.${lookup}(${JSON.stringify(lookup === "list" ? root : join(root, "notes.txt"))}); } catch (error) { console.log(error.constructor.name + "\\n" + error.message); } finally { files.close(); }`;
+let files;
+try { files = await containedWrites(${JSON.stringify(join(root, "new"))}); await files.${lookup}(${JSON.stringify(lookup === "list" ? root : join(root, "notes.txt"))}); } catch (error) { console.log(error.constructor.name + "\\n" + error.message); } finally { files?.close(); }`;
     const run = spawnSync(process.execPath, ["--import", pathToFileURL(older).href, "--input-type=module", "-e", probe], { encoding: "utf8", timeout: 60_000 });
     assert.equal(run.status, 0, `${name}: ${run.stderr}`);
     assert.match(run.stdout, new RegExp(`^NativeModuleMismatch\\nPDD Kit's native module doesn't match this PDD Kit, as one built from older sources doesn't: its ${name} gave ${said}\\.\\nRebuild it: in the PDD Kit checkout, .+, run npm run build:native \\(it needs Rust, from https://rustup\\.rs, and a C compiler\\)\\.\\n$`), name);
