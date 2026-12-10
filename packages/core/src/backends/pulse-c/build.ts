@@ -17,6 +17,7 @@ import { dirname, join, resolve } from "node:path";
 import { commandProgram, notOnPath, spawnProgram } from "../../program-launch.ts";
 import { coffSymbols, machOSymbols, objectFormat, posixSymbols, probePrefix, type ObjectSymbol } from "../../readers/nm.ts";
 import { palLlvmLinks, palLlvmMajor } from "./llvm.ts";
+import { shellQuote } from "../../shell-lines.ts";
 
 /** The file PAL's command line is kept in, beside the modules PAL wrote: one argument a line, PAL's own path first, then every argument before `--outdir`. */
 export const palArgvFile = "pal.argv";
@@ -24,15 +25,18 @@ export const palArgvFile = "pal.argv";
 export type Ran = { code: number | null; stdout: string; stderr: string };
 
 /** Runs `argv` in `cwd` with `env`, giving back its exit code and output. */
-export function runCommand(argv: readonly string[], cwd: string, env: NodeJS.ProcessEnv = process.env): Promise<Ran> {
+export function runCommand(argv: readonly string[], cwd: string, env: NodeJS.ProcessEnv = process.env, input?: Buffer): Promise<Ran> {
   return new Promise(done => {
     const file = commandProgram(argv[0]!, cwd, env);
     if (file === undefined) return done({ code: null, stdout: "", stderr: notOnPath(argv[0]!) });
-    const child = spawnProgram(file, argv.slice(1), { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawnProgram(file, argv.slice(1), { cwd, env, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
+    // A program that exits before it reads all of `input` closes the pipe: its exit code says how it ended.
+    child.stdin?.on("error", () => undefined);
+    child.stdin?.end(input);
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
-    child.stdout.on("data", chunk => stdout.push(chunk));
-    child.stderr.on("data", chunk => stderr.push(chunk));
+    child.stdout!.on("data", chunk => stdout.push(chunk));
+    child.stderr!.on("data", chunk => stderr.push(chunk));
     child.on("error", error => done({ code: null, stdout: "", stderr: error.message }));
     child.on("close", code => done({ code, stdout: Buffer.concat(stdout).toString("utf8"), stderr: Buffer.concat(stderr).toString("utf8") }));
   });
@@ -341,6 +345,22 @@ export function palPreprocessor(command: PalCommand, database: DatabaseCommand |
   };
 }
 
+/**
+ * clang's AST, as JSON, of C that `palPreprocessor` printed, read from the standard input: the clang PAL is built with, in
+ * the database's driver mode, with the command's flags and `-fno-builtin` as PAL has them, reading the input as C already
+ * preprocessed, so the AST is of exactly the text given. The preprocessor's own flags (`-I`, `-D`, `-include`) have
+ * nothing left to do.
+ */
+export function palAst(command: PalCommand, database: DatabaseCommand | undefined, cwd: string): FileCommand {
+  return {
+    argv: [
+      palClang(command), ...database?.mode === undefined ? [] : [database.mode], "-fno-builtin", ...database?.flags ?? [],
+      "-x", "cpp-output", "-fsyntax-only", "-Wno-unused-command-line-argument", "-Xclang", "-ast-dump=json", "-",
+    ],
+    cwd: database?.directory ?? cwd,
+  };
+}
+
 /** Splits a flags variable such as `$CFLAGS` into words, the way a shell does unquoted. */
 const envWords = (name: string) => (process.env[name] ?? "").split(/\s+/).filter(Boolean);
 
@@ -351,7 +371,7 @@ export function buildCommand(database: DatabaseCommand | undefined, includes: re
 }
 
 /** `argv` as one line to print, each word quoted when it needs it. */
-export const showCommand = (argv: readonly string[]) => argv.map(word => /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, "'\\''")}'`).join(" ");
+export const showCommand = (argv: readonly string[]) => argv.map(shellQuote).join(" ");
 
 /** The last lines of a command's error output, on one line. */
 export const errorTail = (ran: Ran) => (ran.stderr || ran.stdout).trim().split("\n").slice(-3).join(" ");
