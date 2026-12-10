@@ -286,8 +286,18 @@ const downloaders = new Set(["curl", "wget"]);
 const processLaunches = /(^|\.)(execFile|execFileSync|spawn|spawnSync)$|^promisify\(\s*execFile\s*\)$/;
 const loopbackHost = /^(127\.0\.0\.1|localhost|\[::1\])$/i;
 
-/** The hosts outside this machine that a URL written in `node` names: the whole host, a bracketed IPv6 address included. */
-const remoteHosts = (node: Node) => [...node.getText().matchAll(/\b(?:https?|ftp):\/\/(\[[^\]\s]*\]|[^/\s"'`:$?#\[]+)/gi)].map(match => match[1]!).filter(host => !loopbackHost.test(host));
+/**
+ * The hosts outside this machine that a URL written in `node` names, as the URL parser reads each: credentials, port and
+ * path aside, a bracketed IPv6 address whole. A part a template fills in reads as "1", so a host the guard can't know
+ * counts as outside, and a URL the parser refuses counts as outside too.
+ */
+const remoteHosts = (node: Node) => [...node.getText().matchAll(/\b(?:https?|ftp):\/\/[^\s"'`]+/gi)].map(match => {
+  try {
+    return new URL(match[0].replace(/\$\{[^}]*\}/g, "1")).hostname;
+  } catch {
+    return match[0];
+  }
+}).filter(host => !loopbackHost.test(host));
 
 /** HT-5: a test that starts curl or wget on a URL outside this machine, so a slow or failing server can fail it. */
 const networkDownloads: GuardRule = {
@@ -413,9 +423,12 @@ test("HT-5 finds curl or wget a test starts on a URL outside this machine, and n
       'execFileSync("curl", ["--max-time", "5", "http://localhost:8080/health"]);',
       'execFileSync("curl", ["-g", "http://[::1]:8080/health"]);',
       'execFileSync("curl", ["-g", "http://[2001:db8::1]:8080/x"]);',
+      'execFileSync("curl", ["http://localhost@evil.example/x"]);',
+      'execFileSync("curl", ["http://localhost:80@evil.example/x"]);',
+      'spawn("curl", [`http://127.0.0.1:${9}/x`]);',
       'execFileSync("git", ["clone", "https://github.com/o/r"]);',
       'const stage = { fake: (name: string, script: string) => [name, script] };',
       'stage.fake("curl", "#!/bin/sh\\necho https://pddkit.com/api");',
     ].join("\n"),
-  }, 3);
+  }, 5);
 });
