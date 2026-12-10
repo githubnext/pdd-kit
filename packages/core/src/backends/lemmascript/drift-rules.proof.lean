@@ -52,6 +52,22 @@ prove_correct keptTo by
 prove_correct trimmed by
   velvet_vcgen [trimmed]
 
+prove_correct trimText by
+  velvet_vcgen [trimText, isTrimmed] with (expose_names; try finish)
+  -- A character trim removes at the start moves where the kept text starts, and one at the end where it ends, without
+  -- changing either; when the loops stop, they stand where keptFrom and keptTo say the kept text starts and ends.
+  all_goals first
+    | (obtain ⟨hlt, ht⟩ := invariant_3.mp h_loop
+       rw [← keptFrom_skip hlt ht]
+       exact invariant_2)
+    | (obtain ⟨hpos, ht⟩ := invariant_6.mp h_loop
+       rw [← keptTo_skip hpos ht]
+       exact invariant_5)
+    | (have hs := keptFrom_stop (fun h => h_done_with (invariant_3.mpr h))
+       have he := keptTo_stop (fun h => h_done_with_1 (invariant_6.mpr h))
+       unfold Pure.trimmed
+       rw [← invariant_2, ← invariant_5, hs, he])
+
 prove_correct beginsWith by
   velvet_vcgen [beginsWith]
 
@@ -62,15 +78,50 @@ prove_correct markedText by
   velvet_vcgen [markedText]
 
 prove_correct markedTexts by
-  velvet_vcgen [markedTexts, isMarked, markedText] with (expose_names; try finish)
-  -- A line marked earlier keeps its text's index after the push, and the line just read has its text pushed last.
-  intro j hj hm
-  by_cases hji : j < i
-  · obtain ⟨k, hk, hk'⟩ := invariant_2 j hji hm
-    exact ⟨k, by simp; omega, by rw [push_getElem!_lt _ _ hk]; exact hk'⟩
-  · have e : j = i := by omega
-    subst e
-    exact ⟨texts.size, by simp, by rw [push_getElem!_size]⟩
+  velvet_vcgen [markedTexts, beginsWith] with (expose_names; try finish)
+  -- The line just read, trimmed, begins with the marker: it is marked, and the text pushed is what it says.
+  · have hm : Pure.isMarked lines[i]! marker = true := by unfold Pure.isMarked; rw [← ensures_1]; exact if_cond
+    have ht : a_1 = Pure.markedText lines[i]! marker := by unfold Pure.markedText; rw [← ensures_1]; exact ensures_1_1
+    subst ht
+    intro j hj hmj
+    by_cases hji : j < i
+    · obtain ⟨k, hk, hk'⟩ := invariant_2 j hji hmj
+      exact ⟨k, by simp; omega, by rw [push_getElem!_lt _ _ hk]; exact hk'⟩
+    · have e : j = i := by omega
+      subst e
+      exact ⟨texts.size, by simp, by rw [push_getElem!_size]⟩
+  · have hm : Pure.isMarked lines[i]! marker = true := by unfold Pure.isMarked; rw [← ensures_1]; exact if_cond
+    have ht : a_1 = Pure.markedText lines[i]! marker := by unfold Pure.markedText; rw [← ensures_1]; exact ensures_1_1
+    subst ht
+    intro k hk
+    by_cases hks : k < texts.size
+    · obtain ⟨j, hj, hmj, hk'⟩ := invariant_3 k hks
+      exact ⟨j, by omega, hmj, by rw [push_getElem!_lt _ _ hks]; exact hk'⟩
+    · have e : k = texts.size := by simp at hk; omega
+      subst e
+      exact ⟨i, by omega, hm, by rw [push_getElem!_size]⟩
+  · have hm : Pure.isMarked lines[i]! marker = true := by unfold Pure.isMarked; rw [← ensures_1]; exact if_cond
+    simp only [Array.size_push, Nat.add_one_ne_zero, false_iff, not_forall, not_not]
+    exact ⟨i, by omega, hm⟩
+  -- The line just read isn't marked: nothing is pushed, and it adds nothing to either clause.
+  · have hm : ¬Pure.isMarked lines[i]! marker = true := by unfold Pure.isMarked; rw [← ensures_1]; exact if_cond
+    intro j hj hmj
+    by_cases hji : j < i
+    · exact invariant_2 j hji hmj
+    · have e : j = i := by omega
+      subst e
+      exact absurd hmj hm
+  · have hm : ¬Pure.isMarked lines[i]! marker = true := by unfold Pure.isMarked; rw [← ensures_1]; exact if_cond
+    rw [invariant_4]
+    constructor
+    · intro h j hj
+      by_cases hji : j < i
+      · exact h j hji
+      · have e : j = i := by omega
+        subst e
+        exact hm
+    · intro h j hj
+      exact h j (by omega)
 
 prove_correct reasonOf by
   velvet_vcgen [reasonOf] with (expose_names; try finish [Pure.reasonOf])
@@ -96,13 +147,13 @@ prove_correct spotKeptCharacters by
   decide
 
 prove_correct spotTrimmedLine by
-  velvet_vcgen [spotTrimmedLine]
-  simp only [Pure.spotTrimmedLine]
+  velvet_vcgen [spotTrimmedLine] with (expose_names)
+  rw [ensures_1]
   trim_eval
 
 prove_correct spotTrimmedBlank by
-  velvet_vcgen [spotTrimmedBlank]
-  simp only [Pure.spotTrimmedBlank]
+  velvet_vcgen [spotTrimmedBlank] with (expose_names)
+  rw [ensures_1]
   trim_eval
 
 prove_correct spotErrorsJoined by

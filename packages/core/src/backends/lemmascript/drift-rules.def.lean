@@ -3,6 +3,7 @@
   Do not edit — re-run `lsc gen` to regenerate.
 -/
 import «drift-rules.types»
+import LemmaScript.JSString
 
 set_option velvet.semantics.termination "total"
 
@@ -21,6 +22,47 @@ method keptTo (text : String) («at» : Nat) returns (res : Int)
 method trimmed (text : String) returns (res : String)
   do
     return Pure.trimmed text
+
+method trimText (text : String) returns (res : String)
+  ensures ensures_1: (res = Pure.trimmed text : Prop)
+  do
+    let mut start : Nat := 0
+    let mut _branch0 : Bool := start < text.length
+    if _branch0 then
+      let _t0 ← isTrimmed (JSString.slice text start (start + 1))
+      _branch0 := _t0
+    let mut skip : Bool := _branch0
+    while skip
+      invariant invariant_1: (start ≤ text.length : Prop)
+      invariant invariant_2: (Pure.keptFrom text start = Pure.keptFrom text 0 : Prop)
+      invariant invariant_3: (skip ↔ start < text.length ∧ Pure.isTrimmed (JSString.slice text start (start + 1)) : Prop)
+      decreasing text.length - start
+    do
+      start := start + 1
+      let mut _branch1 : Bool := start < text.length
+      if _branch1 then
+        let _t1 ← isTrimmed (JSString.slice text start (start + 1))
+        _branch1 := _t1
+      skip := _branch1
+    let mut «end» : Nat := text.length
+    let mut _branch2 : Bool := «end» > 0
+    if _branch2 then
+      let _t2 ← isTrimmed (JSString.slice text («end» - 1) «end»)
+      _branch2 := _t2
+    let mut drop : Bool := _branch2
+    while drop
+      invariant invariant_4: («end» ≤ text.length : Prop)
+      invariant invariant_5: (Pure.keptTo text «end» = Pure.keptTo text text.length : Prop)
+      invariant invariant_6: (drop ↔ «end» > 0 ∧ Pure.isTrimmed (JSString.slice text («end» - 1) «end») : Prop)
+      decreasing «end»
+    do
+      «end» := «end» - 1
+      let mut _branch3 : Bool := «end» > 0
+      if _branch3 then
+        let _t3 ← isTrimmed (JSString.slice text («end» - 1) «end»)
+        _branch3 := _t3
+      drop := _branch3
+    return JSString.slice text start «end»
 
 method beginsWith (text : String) (start : String) returns (res : Bool)
   do
@@ -48,11 +90,12 @@ method markedTexts (lines : Array String) (marker : String) returns (res : Array
       invariant invariant_4: (texts.size = 0 ↔ (∀ j : Nat, j < i → ¬(Pure.isMarked lines[j]! marker)) : Prop)
       decreasing lines.size - i
     do
-      let line := lines[i]!
-      let _t0 ← isMarked line marker
-      if _t0 then
-        let _t1 ← markedText line marker
-        texts := Array.push texts _t1
+      let _t4 ← trimText lines[i]!
+      let line := _t4
+      let _t5 ← beginsWith line marker
+      if _t5 then
+        let _t6 ← trimText (JSString.slice line marker.length (line.length : Int))
+        texts := Array.push texts _t6
       i := i + 1
     return texts
 
@@ -93,32 +136,34 @@ method spotKeptCharacters  returns (res : Bool)
 method spotTrimmedLine  returns (res : String)
   ensures ensures_1: (res = "WARNING: x y" : Prop)
   do
-    return Pure.spotTrimmedLine
+    let _t7 ← trimText "	 WARNING: x y "
+    return _t7
 
 method spotTrimmedBlank  returns (res : String)
   ensures ensures_1: (res = "" : Prop)
   do
-    return Pure.spotTrimmedBlank
+    let _t8 ← trimText " 	　 "
+    return _t8
 
 method spotWarningsReported  returns (res : Array String)
   ensures ensures_1: (∃ k : Nat, k < res.size ∧ res[k]! = "=== on objects" : Prop)
   ensures ensures_2: (∃ k : Nat, k < res.size ∧ res[k]! = "x" : Prop)
   ensures ensures_3: (∀ k : Nat, k < res.size → res[k]! = "=== on objects" ∨ res[k]! = "x" : Prop)
   do
-    let _t2 ← markedTexts #["note: fine", "  WARNING:   === on objects  ", "﻿WARNING:x"] "WARNING:"
-    return _t2
+    let _t9 ← markedTexts #["note: fine", "  WARNING:   === on objects  ", "﻿WARNING:x"] "WARNING:"
+    return _t9
 
 method spotNotWarnings  returns (res : Array String)
   ensures ensures_1: (res.size = 0 : Prop)
   do
-    let _t3 ← markedTexts #["warning: lower case", "a WARNING: later", "WARNING"] "WARNING:"
-    return _t3
+    let _t10 ← markedTexts #["warning: lower case", "a WARNING: later", "WARNING"] "WARNING:"
+    return _t10
 
 method spotEmptyWarning  returns (res : Array String)
   ensures ensures_1: (∃ k : Nat, k < res.size ∧ res[k]! = "" : Prop)
   do
-    let _t4 ← markedTexts #["WARNING:   "] "WARNING:"
-    return _t4
+    let _t11 ← markedTexts #["WARNING:   "] "WARNING:"
+    return _t11
 
 method spotErrorsJoined  returns (res : String)
   ensures ensures_1: (res = "a; b" : Prop)
@@ -134,11 +179,11 @@ method spotDrifted  returns (res : Array String)
   ensures ensures_1: (∃ k : Nat, k < res.size ∧ res[k]! = "a.def.lean" : Prop)
   ensures ensures_2: (∃ k : Nat, k < res.size ∧ res[k]! = "a.types.lean" : Prop)
   do
-    let _t5 ← driftedNames #[{ name := "a.def.lean", text := "x", committed := false, committedText := "" }, { name := "a.types.lean", text := "x", committed := true, committedText := "x " }]
-    return _t5
+    let _t12 ← driftedNames #[{ name := "a.def.lean", text := "x", committed := false, committedText := "" }, { name := "a.types.lean", text := "x", committed := true, committedText := "x " }]
+    return _t12
 
 method spotNotDrifted  returns (res : Array String)
   ensures ensures_1: (res.size = 0 : Prop)
   do
-    let _t6 ← driftedNames #[{ name := "a.def.lean", text := "x", committed := true, committedText := "x" }, { name := "a.types.lean", text := "", committed := true, committedText := "" }]
-    return _t6
+    let _t13 ← driftedNames #[{ name := "a.def.lean", text := "x", committed := true, committedText := "x" }, { name := "a.types.lean", text := "", committed := true, committedText := "" }]
+    return _t13

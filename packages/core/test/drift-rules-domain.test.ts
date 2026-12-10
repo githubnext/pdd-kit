@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { driftedNames, type GeneratedFile, isTrimmed, markedTexts, reasonOf, trimmed } from "../src/backends/lemmascript/drift-rules.ts";
+import { driftedNames, type GeneratedFile, isTrimmed, markedTexts, reasonOf, trimmed, trimText } from "../src/backends/lemmascript/drift-rules.ts";
+import { lscWarnings } from "../src/backends/lemmascript/lsc.ts";
 
 // The proofs of drift-rules.ts read strings as Unicode characters, and Node reads them as UTF-16 code units. The rule
 // compares strings for equality, joins them, slices them at a marker's length, and trims them. Every character trim
@@ -35,9 +36,10 @@ test("isTrimmed takes exactly the code units String.prototype.trim removes", () 
   assert.equal(isTrimmed("\u{1D518}"), false);
 });
 
-test("trimmed is String.prototype.trim on every string, and on well-formed strings the character trim the proof reads", () => {
+test("trimText and trimmed are String.prototype.trim on every string, and on well-formed strings the character trim the proof reads", () => {
   let checked = 0;
   for (const text of texts) {
+    assert.equal(trimText(text), text.trim(), JSON.stringify(text));
     assert.equal(trimmed(text), text.trim(), JSON.stringify(text));
     if (text.isWellFormed()) assert.equal(trimmed(text), characterTrim(text), JSON.stringify(text));
     checked++;
@@ -77,4 +79,12 @@ test("driftedNames reports a file the project lacks or holds with other text, co
     }
   }
   assert.equal(checked, 128);
+});
+
+test("padding of any length is trimmed: lsc's readers loop rather than recurse", () => {
+  const pad = " ".repeat(1_000_000);
+  assert.equal(trimText(`${pad}\t x \u3000${pad}`), "x");
+  assert.equal(trimText(pad), "");
+  assert.deepEqual(lscWarnings(`${" ".repeat(20_000)}WARNING: x${" ".repeat(20_000)}\n${pad}`, `WARNING:${pad}`), ["x", ""]);
+  assert.deepEqual(markedTexts([`${pad}ERROR:${pad}y${pad}`, pad], "ERROR:"), ["y"]);
 });

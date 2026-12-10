@@ -54,12 +54,6 @@ def spotTrimmedCharacters  : Bool :=
 def spotKeptCharacters  : Bool :=
   isTrimmed "a" ∨ isTrimmed "" ∨ isTrimmed "​" ∨ isTrimmed "⁠" ∨ isTrimmed "᠎" ∨ isTrimmed "" ∨ isTrimmed "  "
 
-def spotTrimmedLine  : String :=
-  trimmed "	 WARNING: x y "
-
-def spotTrimmedBlank  : String :=
-  trimmed " 	　 "
-
 def spotErrorsJoined  : String :=
   reasonOf #["a", "b"] "exited 1"
 

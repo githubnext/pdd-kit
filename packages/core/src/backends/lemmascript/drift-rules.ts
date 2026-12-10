@@ -2,7 +2,8 @@
 // errors, the text each carries, and which generated Lean files differ from the project's copies. lsc.ts runs lsc,
 // splits its output into lines and reads the files; this file only decides, so LemmaScript proves it
 // (drift-rules.proof.lean). Its trim is String.prototype.trim's: the 25 UTF-16 code units in `isTrimmed`, every one in
-// the Basic Multilingual Plane.
+// the Basic Multilingual Plane. `trimmed` defines it by recursion, for the contracts to read; `trimText`, which the
+// readers run, finds the same text with loops, so no length of padding exhausts the stack.
 
 /** A file `lsc gen` wrote: its name, the text it generated, and whether the project held the file before and with what text. */
 export interface GeneratedFile {
@@ -32,9 +33,37 @@ export function keptTo(text: string, at: number): number {
   return at > 0 && isTrimmed(text.slice(at - 1, at)) ? keptTo(text, at - 1) : at;
 }
 
-/** `text` without the characters trim removes from its start and its end. */
+/** `text` without the characters trim removes from its start and its end: the definition the contracts read. */
 export function trimmed(text: string): string {
   return text.slice(keptFrom(text, 0), keptTo(text, text.length));
+}
+
+/** `text` trimmed as `trimmed` defines it, found with two loops rather than recursion, so padding of any length is trimmed. */
+export function trimText(text: string): string {
+  //@ ensures \result === trimmed(text)
+  //@ type start nat
+  //@ type end nat
+  let start = 0;
+  let skip = start < text.length && isTrimmed(text.slice(start, start + 1));
+  while (skip) {
+    //@ invariant start <= text.length
+    //@ invariant keptFrom(text, start) === keptFrom(text, 0)
+    //@ invariant skip <==> start < text.length && isTrimmed(text.slice(start, start + 1))
+    //@ decreases text.length - start
+    start = start + 1;
+    skip = start < text.length && isTrimmed(text.slice(start, start + 1));
+  }
+  let end = text.length;
+  let drop = end > 0 && isTrimmed(text.slice(end - 1, end));
+  while (drop) {
+    //@ invariant end <= text.length
+    //@ invariant keptTo(text, end) === keptTo(text, text.length)
+    //@ invariant drop <==> end > 0 && isTrimmed(text.slice(end - 1, end))
+    //@ decreases end
+    end = end - 1;
+    drop = end > 0 && isTrimmed(text.slice(end - 1, end));
+  }
+  return text.slice(start, end);
 }
 
 /** Whether `text` begins with `start`. */
@@ -66,8 +95,8 @@ export function markedTexts(lines: string[], marker: string): string[] {
     //@ invariant forall(k: nat, k < texts.length ==> exists(j: nat, j < i && isMarked(lines[j], marker) && texts[k] === markedText(lines[j], marker)))
     //@ invariant texts.length === 0 <==> forall(j: nat, j < i ==> !isMarked(lines[j], marker))
     //@ decreases lines.length - i
-    const line = lines[i]!;
-    if (isMarked(line, marker)) texts.push(markedText(line, marker));
+    const line = trimText(lines[i]!);
+    if (beginsWith(line, marker)) texts.push(trimText(line.slice(marker.length)));
   }
   return texts;
 }
@@ -118,13 +147,13 @@ export function spotKeptCharacters(): boolean {
 // pdd_spot: trim removes tabs, spaces and a carriage return from both ends and keeps the spaces inside.
 //@ ensures \result === "WARNING: x y"
 export function spotTrimmedLine(): string {
-  return trimmed("\t WARNING: x y \r");
+  return trimText("\t WARNING: x y \r");
 }
 
 // pdd_spot: a line of nothing but characters trim removes trims to nothing.
 //@ ensures \result === ""
 export function spotTrimmedBlank(): string {
-  return trimmed(" \t\u3000\r ");
+  return trimText(" \t\u3000\r ");
 }
 
 // pdd_spot: an indented warning and one after a byte order mark are both reported, with the text after the marker trimmed.
