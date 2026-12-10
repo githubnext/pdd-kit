@@ -17,6 +17,7 @@ import {
   spotLocalInstanceAtLineEnd,
   spotLocalInstancesIsNone,
   spotLongerNamesNotReported,
+  spotNameLiteralThenString,
   spotMinusIsCode,
   spotNestedBlockBlanked,
   spotNoHiddenCharacter,
@@ -205,3 +206,4 @@ test("spotGuillemetNameHoldsQuote", () => assert.equal(spotGuillemetNameHoldsQuo
 test("spotHexEscapeLiteral", () => assert.equal(spotHexEscapeLiteral(), "      sorry"));
 test("spotQualifiedNameThenString", () => assert.equal(spotQualifiedNameThenString(), "Foo.r\"  \" sorry"));
 test("spotGuillemetQualifiedThenString", () => assert.equal(spotGuillemetQualifiedThenString(), "«a».r\"  \" sorry"));
+test("spotNameLiteralThenString", () => assert.equal(spotNameLiteralThenString(), "`r\"  \" sorry"));
