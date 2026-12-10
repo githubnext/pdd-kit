@@ -328,6 +328,7 @@ const ready: Command = {
  */
 function generateAndBuild(unit: Pick<Unit, "source" | "files">, strict: boolean): Command {
   const files = unitFiles(unit);
+  const eachFile = `for f in ${files.map(shellQuote).join(" ")}; do`;
   return {
     argv: [posixSh, "-c", [
       "set -eu",
@@ -341,10 +342,12 @@ function generateAndBuild(unit: Pick<Unit, "source" | "files">, strict: boolean)
       'mods=""',
       "set --",
       'lean_cr="$(printf \'\\r\')"',
-      `for f in ${files.map(shellQuote).join(" ")}; do`,
       // A line break in a file's name would split its module's Lake target, and its test file's, in two: no contract is
-      // checked for it, so nothing is generated.
+      // checked for the unit, so every file is checked before lsc generates anything.
+      eachFile,
       '  case "$f" in *"$lean_nl"* | *"$lean_cr"*) printf \'%s\\n\' "$f: its path holds a line break, which can\'t be kept whole in the Lake target of its module, so nothing was generated or built: rename it" >&2; exit 125 ;; esac',
+      "done",
+      eachFile,
       '  t="${f%.*}.test.ts"',
       '  for g in "$f" "$t"; do',
       '    [ "$g" = "$f" ] || { [ -e "$g" ] && grep -q pdd_spot "$g"; } || continue',
