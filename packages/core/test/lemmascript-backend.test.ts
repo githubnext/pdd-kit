@@ -1604,6 +1604,25 @@ test("the build and gate CI steps find every committed unit, in a folder whose n
     }
 });
 
+test("check and prove refuse a unit file whose path holds a line break before lsc generates anything, since lake can't be given its module as one target", { skip: skipWithoutShell }, async () => {
+    for (const name of ["src/a\nb.ts", "src/c\rd.ts"]) {
+        const base = name.slice(0, -".ts".length);
+        const cwd = await lemmascriptProject({ files: { [name]: clampSource, [`${base}.def.lean`]: "" }, units: { [name]: { report: clampReport, gen: { [`${base}.def.lean`]: "" } } } });
+        try {
+            await withTools(() => inProject(cwd, async () => {
+                for (const mode of ["check", "prove"] as const) {
+                    const command = ls.commands[mode](unit({ source: `${name}::clamp`, files: [name] }));
+                    const ran = await execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env }).then(result => ({ code: 0, out: `${result.stdout}${result.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
+                    assert.equal(ran.code, 125, `${mode} of ${JSON.stringify(name)} is no contract checked:\n${ran.out}`);
+                    assert.match(ran.out, /holds a line break/, ran.out);
+                    assert.doesNotMatch(ran.out, /Built /, "lake builds nothing");
+                    assert.deepEqual((await calls(cwd)).filter(line => line.startsWith("gen")), [], "lsc generates nothing");
+                }
+            }));
+        } finally { await rm(cwd, { recursive: true, force: true }); }
+    }
+});
+
 const checkout = process.env.PDD_KIT_LEMMASCRIPT_CHECKOUT;
 /** The pinned lsc the trust gate runs, where the person's tools folder holds it. */
 const pinnedLscFolder = join(personalHomes.tools, "lemmascript", lscPin.version);

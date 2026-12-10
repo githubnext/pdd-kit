@@ -316,7 +316,8 @@ const ready: Command = {
  * lsc over each TypeScript file of a unit, wherever in the project it lives, and over its `<file>.test.ts` when that
  * holds proof-oriented tests (`pdd_spot`), then a build of the Lean modules beside each file in the unit's Lake package
  * (see `lake_package`). lsc failing to generate a file (its own failure, 1 to 125) ends the run with exit status 125, as
- * a check does that can't test what it was given: no contract was checked. Strict also fails on `declaration uses
+ * a check does that can't test what it was given: no contract was checked. So does a file whose path holds a line break,
+ * before anything runs, since its module's Lake target can't be kept whole. Strict also fails on `declaration uses
  * sorry`: lsc and a plain build exit 0 with one in the proof, and `lake build --wfail` fails on a warning a dependency
  * such as LemmaScript itself logs, so the build's output is read instead. Then strict runs the trust gate over the same
  * files (`pdd-kit tool lemmascript trust`, see trust.ts), and under CI (the CI variable set to anything but empty, 0 or
@@ -336,7 +337,11 @@ function generateAndBuild(unit: Pick<Unit, "source" | "files">, strict: boolean)
       `pkg="$(lake_package ${shellQuote(files[0] ?? ".")})"`,
       'mods=""',
       "set --",
+      'lean_cr="$(printf \'\\r\')"',
       `for f in ${files.map(shellQuote).join(" ")}; do`,
+      // A line break in a file's name would split its module's Lake target, and its test file's, in two: no contract is
+      // checked for it, so nothing is generated.
+      '  case "$f" in *"$lean_nl"* | *"$lean_cr"*) printf \'%s\\n\' "$f: its path holds a line break, which can\'t be kept whole in the Lake target of its module, so nothing was generated or built: rename it" >&2; exit 125 ;; esac',
       '  t="${f%.*}.test.ts"',
       '  for g in "$f" "$t"; do',
       '    [ "$g" = "$f" ] || { [ -e "$g" ] && grep -q pdd_spot "$g"; } || continue',
