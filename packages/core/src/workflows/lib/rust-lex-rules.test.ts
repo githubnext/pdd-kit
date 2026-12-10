@@ -19,6 +19,7 @@ import {
   spotNoLiteralAfterAName,
   spotOpenBlockCommentRunsToTheEnd,
   spotRawLifetime,
+  spotRawQuoteWithin260,
   spotRawStringClosesAtItsHashes,
   spotRawStringNeedsAllItsHashes,
   spotSlashOpensNoComment,
@@ -46,6 +47,7 @@ test("spotWideCharIsOneCharacter", () => assert.deepEqual(spotWideCharIsOneChara
 test("spotNewlineIsNoChar", () => assert.equal(spotNewlineIsNoChar(), 0));
 test("spotNoLiteralAfterAName", () => assert.deepEqual(spotNoLiteralAfterAName(), [1, 2, 5]));
 test("spotLifetime", () => assert.equal(spotLifetime(), 3));
+test("spotRawQuoteWithin260", () => assert.deepEqual(spotRawQuoteWithin260(), [260, 0]));
 test("spotRawLifetime", () => assert.deepEqual(spotRawLifetime(), [4, 2, 0]));
 test("spotDecimalDigits", () => assert.equal(spotDecimalDigits(), 11));
 test("spotHexDigits", () => assert.equal(spotHexDigits(), 25));
@@ -214,4 +216,18 @@ export function refuteSuffixIsASeparateToken(): number[] {
 //@ ensures \result === [0, 2]
 export function refuteDotStartsANumber(): number[] {
   return spotNoDigitNoNumber();
+}
+
+// pdd_refute: raw_quote_window_takes_260
+//@ skip
+//@ ensures \result === [260, 261]
+export function refuteRawQuoteWindowTakes260(): number[] {
+  return spotRawQuoteWithin260();
+}
+
+// pdd_refute: raw_quote_window_stops_at_259
+//@ skip
+//@ ensures \result === [0, 0]
+export function refuteRawQuoteWindowStopsAt259(): number[] {
+  return spotRawQuoteWithin260();
 }

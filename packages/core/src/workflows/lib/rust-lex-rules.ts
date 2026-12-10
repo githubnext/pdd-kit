@@ -1,5 +1,7 @@
-// Where a comment, a literal, a lifetime or a label, and a number end in Rust source, as mutants.ts's Rust lexer reads
-// them. mutants.ts hands in the text's UTF-16 code units, one string each, and three tables over the same offsets that it
+// Where a comment, a literal, a lifetime or a label, and a number end in Rust source, as mutants.ts's scanner groups the
+// text into tokens to keep its mutants out of comments and literals. These are token boundaries, not Rust's rules of what
+// is valid: a raw string with more than the 255 `#`s rustc takes is still one literal here, and `'1` is still a lifetime.
+// mutants.ts hands in the text's UTF-16 code units, one string each, and three tables over the same offsets that it
 // reads from Unicode: `nameAt`, whether a name's character (`XID_Continue`) starts at an offset; `startAt`, whether a name
 // can start there (`_` or `XID_Start`); and `wide`, whether the character there takes two units. The proof reads the units
 // as strings it compares only with ASCII literals, and the tables as booleans: what Unicode puts in them is trusted. This
@@ -354,14 +356,16 @@ export function rustCommentEnd(units: string[], at: number): Offset {
 
 /**
  * The end of the literal that starts at `at`, or `at` when none does, and none does just after a name's character. A
- * string, byte string or C string runs on over escapes and lines; a raw string (`r"…"`, `br#"…"#`, `cr##"…"##`, its quote
- * within 260 units of `at`) ends only at a quote and as many `#`s as opened it. A `'`, or `b'`, opens a char or byte literal
- * only before an escape, which runs to its quote or its line's end, or before one character, of one unit or two, and a `'`.
+ * string, byte string or C string runs on over escapes and lines to its unescaped quote. A raw string (`r"…"`, `br#"…"#`,
+ * `cr##"…"##`) takes any number of `#`s, as long as its opening quote is at most 259 units past `at`, and ends only at a
+ * quote and as many `#`s as opened it. Either, left open, runs to the end. A `'`, or `b'`, opens a char or byte literal
+ * only before an escape or before one character, of one unit or two, and a `'`. An escaped one runs to its quote, a
+ * backslash taking the next unit with it, a newline too; an unescaped newline ends it, taken with it; or it runs to the end.
  */
 export function rustLiteralEnd(units: string[], nameAt: boolean[], wide: boolean[], at: number): Offset {
   //@ type at nat
   //@ type hashes nat
-  // A raw string ends at its own quote and hashes, a string at its unescaped quote, and a quote opens a char literal only before an escape or one character and a quote
+  // A raw string ends at its quote and hashes, a string at its unescaped quote, either at the end if left open; a quote opens a char only before an escape or one character and a quote
   //@ ensures \result === literalRule(units, nameAt, wide, at)
   if (nameEndsBefore(nameAt, wide, at)) return at;
   const start = rawHashStart(units, at);
@@ -381,13 +385,13 @@ export function rustLiteralEnd(units: string[], nameAt: boolean[], wide: boolean
 }
 
 /**
- * The end of the lifetime or label that starts at `at`, or `at` when none does: a `'` and a name, as in `&'a T` or
- * `'outer: loop`, the name raw (`'r#a`) when a name's character follows the `r#`. mutants.ts reads a literal first, so a
- * char literal is never one.
+ * The end of the lifetime or label that starts at `at`, or `at` when none does: a `'` and a run of name's characters, as
+ * in `&'a T` or `'outer: loop`, the run raw (`'r#a`) when a name's character follows the `r#`. The run's first character
+ * needn't be one that can start a name, so `'1` is one too. mutants.ts reads a literal first, so a char literal is never one.
  */
 export function rustLifetimeEnd(units: string[], nameAt: boolean[], wide: boolean[], at: number): Offset {
   //@ type at nat
-  // A quote begins a lifetime or a label only before a name's character, or before r# and a name's character for a raw name
+  // A quote and a run of name's characters is a lifetime or a label, raw after r#, whether or not its first can start a name
   //@ ensures \result === lifetimeRule(units, nameAt, wide, at)
   if (unitAt(units, at) !== "'") return at;
   const name = unitAt(units, at + 1) === "r" && unitAt(units, at + 2) === "#" && flagAt(nameAt, at + 3) ? at + 3 : at + 1;
@@ -396,15 +400,16 @@ export function rustLifetimeEnd(units: string[], nameAt: boolean[], wide: boolea
 }
 
 /**
- * The end of the number that starts at `at`, or `at` when no digit is there, by the rules of rustc's lexer: its digits,
- * with a base prefix (`0x`, `0o`, `0b`); a fraction when a `.` follows that starts neither a range nor a name, so `1.5`,
- * `2.` and the `0.1` of `x.0.1` are each one number, while `1..3` and `1.max(2)` aren't; an exponent (`1e-3`); and a
- * suffix that is a name (`1u32`, `1.5f64`, `0.5real`).
+ * The end of the number that starts at `at`, or `at` when no digit is there, grouped as rustc's lexer groups one: its run
+ * of digits and `_`s, after a base prefix (`0x`, `0o`, `0b`), hex digits only after `0x`; a fraction when a `.` follows
+ * that starts neither a range nor a name, so `1.5`, `2.` and the `0.1` of `x.0.1` are each one number, while `1..3` and
+ * `1.max(2)` aren't; an exponent (`1e-3`); and, when a name can start where that ends, the name as its suffix (`1u32`,
+ * `1.5f64`, `0.5real`). So the run of `1ab.5` stops at `a`, and the number is `1ab`, its suffix `ab`.
  */
 export function rustNumberEnd(units: string[], nameAt: boolean[], startAt: boolean[], wide: boolean[], at: number): Offset {
   //@ type at nat
   //@ type stop nat
-  // A number runs over its base prefix, digits, fraction, exponent and name suffix, and never takes a range's dots or a method's name
+  // A number runs over its base prefix, digit run, fraction, exponent and any name after them as its suffix, never a range's dots or a method's name
   //@ ensures \result === numberRule(units, nameAt, startAt, wide, at)
   if (!isDigit(unitAt(units, at))) return at;
   let stop = at;
@@ -462,6 +467,19 @@ export function spotRawStringClosesAtItsHashes(): Offset {
 //@ ensures \result === 11
 export function spotRawStringNeedsAllItsHashes(): Offset {
   return rustLiteralEnd(["r", "#", "#", "\"", "a", "\"", "#", "b", "\"", "#", "#", "x"], [], [], 0);
+}
+
+// pdd_spot: a raw string's opening quote may be 259 units past its `r`, so `r`, 258 `#`s and an open quote run to the end,
+// unit 260; with 259 `#`s the quote is 260 units past it and no literal starts.
+//@ ensures \result === [260, 0]
+export function spotRawQuoteWithin260(): Offset[] {
+  const h16 = ["#", "#", "#", "#", "#", "#", "#", "#", "#", "#", "#", "#", "#", "#", "#", "#"];
+  const h64 = [...h16, ...h16, ...h16, ...h16];
+  const h256 = [...h64, ...h64, ...h64, ...h64];
+  return [
+    rustLiteralEnd(["r", ...h256, "#", "#", "\""], [], [], 0),
+    rustLiteralEnd(["r", ...h256, "#", "#", "#", "\""], [], [], 0),
+  ];
 }
 
 // pdd_spot: `br"a"x` and `cr#""#x` are raw strings, ending at units 5 and 6; `rb"a"` is none, as rb is no prefix.
