@@ -518,7 +518,7 @@ test("a write is refused for a part that isn't one name before any folder on its
   const addon = await loadNativeBinding();
   const bound = addon.containedOpen(root);
   try {
-    assert.throws(() => addon.containedWriteNew(bound, ["made", "..", "lib.rs"], "text\n"), /"\.\." isn't one name in a folder/);
+    await assert.rejects(addon.containedWriteNew(bound, ["made", "..", "lib.rs"], "text\n"), /"\.\." isn't one name in a folder/);
   } finally {
     addon.containedClose(bound);
   }

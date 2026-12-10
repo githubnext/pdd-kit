@@ -145,9 +145,9 @@ async function bound(top: () => Promise<string>): Promise<ContainedWrites> {
     replace: async (path, bytes) => native.containedReplace(folder, parts(path), bytes),
     // The lookups decide what is written, so an answer in another shape, as a module built from older sources gives,
     // stops the caller rather than reading as no file.
-    read: async path => taken("containedRead", "a file's text and which file it is", native.containedRead(folder, parts(path)), isText) ?? undefined,
-    kind: async path => taken("containedKind", `one of ${kinds.join(", ")}`, native.containedKind(folder, parts(path)), isKind),
-    list: async path => taken("containedList", "a list of names, each with its kind", native.containedList(folder, parts(path)), isEntries) ?? undefined,
+    read: async path => taken("containedRead", "a file's text and which file it is", await native.containedRead(folder, parts(path)), isText) ?? undefined,
+    kind: async path => taken("containedKind", `one of ${kinds.join(", ")}`, await native.containedKind(folder, parts(path)), isKind),
+    list: async path => taken("containedList", "a list of names, each with its kind", await native.containedList(folder, parts(path)), isEntries) ?? undefined,
     remove: async path => native.containedRemove(folder, parts(path)),
     identity: () => native.containedIdentity(folder),
     close: () => native.containedClose(folder),
