@@ -179,9 +179,13 @@ async function keptFolder(folder: string): Promise<string> {
     return folder;
 }
 
-/** A fresh copy of the snapshot at `tree`, so what one check leaves there never reaches the next. */
+/**
+ * A fresh copy of the snapshot at `tree`, so what one check leaves there never reaches the next. On Windows a folder
+ * can't go while a handle on it is open, as one a check just ended may hold for a moment more: its removal is tried
+ * again, up to about two seconds, before mutate stops.
+ */
 async function freshTree(snapshot: string, tree: string): Promise<void> {
-    await rm(tree, { recursive: true, force: true });
+    await rm(tree, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
     await cp(snapshot, tree, { recursive: true, verbatimSymlinks: true });
     await ownFolder(tree);
 }
