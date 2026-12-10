@@ -2,8 +2,8 @@
  * The rules of the Lean marker scan, as functions of plain values. `blankLean` blanks Lean's comments and strings, and
  * keeps every other character and every newline where it was, so the lines it gives are the file's lines. The other
  * rules read one blanked line: the watched words it uses, and whether it uses a local or scoped instance or a
- * set_option that changes what is checked. The last reads the file's own line, for a hidden character. markers.ts
- * splits the lines and reports what these find.
+ * set_option of a watched option. The last reads the file's own line, for a hidden character. markers.ts splits the
+ * lines and reports what these find.
  */
 
 /** Where the scan is in Lean source: inside `depth` block comments, in a `mode` of {@link lexStep}'s. */
@@ -78,7 +78,7 @@ export function blankCharacter(state: LexState, c: string, next: string): string
  */
 export function blankLean(source: string): string {
   //@ type i nat
-  // The Lean marker scan reports every watched word outside comments and strings, on the line where it appears
+  // The Lean marker scan reports every watched word outside the comments and strings it reads, on the line where it appears
   //@ ensures \result.length === source.length
   //@ ensures forall(k: nat, k < source.length ==> (\result.slice(k, k + 1) === "\n" <==> source.slice(k, k + 1) === "\n"))
   //@ ensures forall(k: nat, k < source.length ==> \result.slice(k, k + 1) === blankCharacter(lexStateAt(source, k), source.slice(k, k + 1), source.slice(k + 1, k + 2)))
@@ -144,8 +144,9 @@ function wordEnd(line: string, p: number): number {
  */
 export function watchedWords(line: string, watched: string[]): string[] {
   //@ type i nat
-  // The Lean marker scan reports every watched word outside comments and strings, on the line where it appears
+  // The Lean marker scan reports every watched word outside the comments and strings it reads, on the line where it appears
   //@ ensures forall(j: nat, j < watched.length ==> (\result.includes(watched[j]) <==> exists(p: nat, p < line.length && wordStartsAt(line, p) && line.slice(p, nameEnd(line, p)) === watched[j])))
+  // Note: only watched words, each once, so markers.ts reports a word once on a line however often the line uses it.
   //@ ensures forall(j: nat, j < \result.length ==> watched.includes(\result[j]))
   //@ ensures forall(j: nat, j < \result.length ==> forall(m: nat, m < j ==> \result[m] !== \result[j]))
   let found: string[] = [];
@@ -220,7 +221,7 @@ function instanceFollows(line: string, p: number, keyword: string, spaces: strin
  */
 export function usesLocalInstance(line: string, spaces: string): boolean {
   //@ type i nat
-  // The Lean marker scan reports each local or scoped instance and each set_option that changes what is checked or how a statement reads, outside comments and strings
+  // The Lean marker scan reports each local or scoped instance and each set_option of a watched option, outside the comments and strings it reads
   //@ ensures \result <==> exists(p: nat, p < line.length && (instanceAfterAt(line, p, "local", spaces) || instanceAfterAt(line, p, "scoped", spaces)))
   let found = false;
   let i = 0;
@@ -234,7 +235,10 @@ export function usesLocalInstance(line: string, spaces: string): boolean {
   return found;
 }
 
-/** Whether an option that changes what is checked or how a statement reads starts at `p` in `line`. */
+/**
+ * Whether a watched option starts at `p` in `line`: `debug.skipKernelTC`, `maxRecDepth`, `autoImplicit`, or any option
+ * whose name starts with `pp.` or `linter.`. Each changes what Lean checks or how it shows a statement.
+ */
 //@ pure
 function watchedOptionAt(line: string, p: number): boolean {
   // Note: the call is the function itself, which the proofs of the loops that call it rely on.
@@ -242,7 +246,7 @@ function watchedOptionAt(line: string, p: number): boolean {
   return line.slice(p, p + 18) === "debug.skipKernelTC" || line.slice(p, p + 11) === "maxRecDepth" || line.slice(p, p + 12) === "autoImplicit" || line.slice(p, p + 3) === "pp." || line.slice(p, p + 7) === "linter.";
 }
 
-/** Whether `set_option`, then spaces, then an option that changes what is checked or how a statement reads start at `p` in `line`. */
+/** Whether `set_option`, then spaces, then a watched option start at `p` in `line`. */
 //@ pure
 export function setOptionAt(line: string, p: number, spaces: string): boolean {
   //@ type p nat
@@ -259,13 +263,12 @@ function setOptionFollows(line: string, p: number, spaces: string): boolean {
 }
 
 /**
- * Whether `line` uses a set_option that changes what is checked or how a statement reads: `set_option`, then spaces,
- * then an option {@link watchedOptionAt} names, all on this one line, with `spaces` the characters that `\s` reads as
- * spaces.
+ * Whether `line` uses a set_option of a watched option: `set_option`, then spaces, then an option {@link watchedOptionAt}
+ * names, all on this one line, with `spaces` the characters that `\s` reads as spaces.
  */
 export function usesSetOption(line: string, spaces: string): boolean {
   //@ type i nat
-  // The Lean marker scan reports each local or scoped instance and each set_option that changes what is checked or how a statement reads, outside comments and strings
+  // The Lean marker scan reports each local or scoped instance and each set_option of a watched option, outside the comments and strings it reads
   //@ ensures \result <==> exists(p: nat, p < line.length && setOptionAt(line, p, spaces))
   let found = false;
   let i = 0;
