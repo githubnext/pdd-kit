@@ -71,6 +71,7 @@ return { platformName, buildFor, rowFor, platformLabel };
 
 // system.ts
 const module_backends_verus_system = (() => {
+const { buildFor, platformLabel, platformName, rowFor } = module_backends_verus_platform_rules;
 /**
  * The machine a tool's install runs on, as pdd-kit names it to choose the tool's build: Node's `<platform>-<arch>`
  * (`linux-x64`, `darwin-arm64`, `win32-x64`, ...), with `-musl` after it on a Linux whose C library is musl, such as
@@ -80,7 +81,6 @@ const module_backends_verus_system = (() => {
  * change. This module is ../system.ts as it is, kept here because trust-gate.mjs's Verus body is built from this
  * folder's modules alone; verus-environment.test.ts holds the two the same.
  */
-const { buildFor, platformLabel, platformName, rowFor } = module_backends_verus_platform_rules;
 let muslHost;
 /** Whether this process runs on a Linux whose C library is musl: Node's own report of the process names no glibc. */
 function onMusl() {
@@ -346,6 +346,7 @@ return { maskRust, closingBracket, lineOf, verusBlocks, attributes, wordEndingAt
 
 // derives.ts
 const module_backends_verus_derives = (() => {
+const { closingBracket, maskRust } = module_backends_verus_rusttext;
 /**
  * Which macro rustc ran for each derive, read from rustc's own record of its macro expansions: the hygiene data that
  * `-Zunpretty=expanded,hygiene -Zverbose-internals` prints after the expanded crate. For each expansion it records the
@@ -355,7 +356,6 @@ const module_backends_verus_derives = (() => {
  * The record is rustc's debug output, read line by line by its indentation: anything else in it reads as no record, and
  * no derive is credited.
  */
-const { closingBracket, maskRust } = module_backends_verus_rusttext;
 /** `probe/src/lib.rs:6:14: 6:19 (#0)`, as rustc prints a span. */
 function readSpan(text) {
     const found = /^(.+):(\d+):(\d+): (\d+):(\d+) \(#(\d+)\)$/.exec(text.trim());
@@ -639,6 +639,7 @@ return { readSpan, readHygiene, derivingExpansion, deriveEntries, aroundLookup, 
 
 // ascii.ts
 const module_backends_verus_ascii = (() => {
+const { maskRust } = module_backends_verus_rusttext;
 /**
  * Verus's `--log vir` panics on an identifier that isn't ASCII, such as `fn 未验证`, and leaves a partial log. The vir tool
  * then reads a renamed copy of the crate instead: each non-ASCII identifier becomes an ASCII stand-in in the copy, and every
@@ -646,7 +647,6 @@ const module_backends_verus_ascii = (() => {
  * renamed: a word in a char or string literal or a comment (`'é'`, `"café"`, `// café`) is text, not an identifier, and
  * the copy keeps it as the source writes it.
  */
-const { maskRust } = module_backends_verus_rusttext;
 const identifier = /[\p{ID_Start}_][\p{ID_Continue}]*/gu;
 const nonAscii = /[^\x00-\x7F]/;
 /** Each distinct identifier in the code of `texts` (see maskRust) that has a non-ASCII character, mapped to a stand-in no source uses. */
@@ -1323,6 +1323,11 @@ return { trustItems, describeTrustItems, trustMatches, compareTrust };
 
 // justify.ts
 const module_backends_verus_justify = (() => {
+const { existsSync, realpathSync } = node_fs;
+const { readFile } = node_fs_promises;
+const { basename, dirname, isAbsolute, join, relative, resolve, sep } = node_path;
+const { attributes, closingBracket, lineOf, maskRust, verusBlocks, wordEndingAt } = module_backends_verus_rusttext;
+const { friendlyName } = module_backends_verus_vir;
 /**
  * Whether every assumption a crate's proofs rest on carries its reason where it is written: a `// TRUSTED: <why>` comment
  * in the comments and attributes directly above it, the way Rust's `// SAFETY:` comment sits above an `unsafe` block.
@@ -1332,11 +1337,6 @@ const module_backends_verus_justify = (() => {
  * `external_trait_specification`, each attribute the build alone applies, and each build script is read from the source.
  * Each trusted item has a TRUSTED line of its own, and a TRUSTED comment that sits on none of them is a mistake too.
  */
-const { existsSync, realpathSync } = node_fs;
-const { readFile } = node_fs_promises;
-const { basename, dirname, isAbsolute, join, relative, resolve, sep } = node_path;
-const { attributes, closingBracket, lineOf, maskRust, verusBlocks, wordEndingAt } = module_backends_verus_rusttext;
-const { friendlyName } = module_backends_verus_vir;
 async function readSource(path) {
     const text = await readFile(path, "utf8");
     const { code, comments } = maskRust(text);
@@ -2037,6 +2037,9 @@ return { readSource, blockTop, itemLine, traitImpls, pastAttributes, buildOnlyAt
 
 // expand.ts
 const module_backends_verus_expand = (() => {
+const { readFile } = node_fs_promises;
+const { attributes, closingBracket, maskRust, wordEndingAt } = module_backends_verus_rusttext;
+const { rustName } = module_backends_verus_vir;
 /**
  * Whether the verifier compiles what the build compiles. The crate is expanded twice with rustc's own
  * `-Zunpretty=expanded`: once as a plain build (`cargo rustc`), and once by Verus itself (`cargo verus verify -- -Zunpretty=expanded`),
@@ -2047,9 +2050,6 @@ const module_backends_verus_expand = (() => {
  * proof functions, specs of outside code), the `use` items of the spec module or of vstd, and the spec module itself,
  * which must hold nothing that runs.
  */
-const { readFile } = node_fs_promises;
-const { attributes, closingBracket, maskRust, wordEndingAt } = module_backends_verus_rusttext;
-const { rustName } = module_backends_verus_vir;
 /** The attributes Verus writes or reads on an item, which a plain build doesn't have or ignores: `#[verus::…]`, `#[verifier::…]`, `#[verifier(…)]`. */
 const verusAttribute = /^#\s*\[\s*(?:verus\s*::|verifier\s*(?:::|\())/;
 /**
@@ -2883,6 +2883,21 @@ return { expandedItems, ghostNames, firstPass, withoutGenerics, erasedPass, useT
 
 // account.ts
 const module_backends_verus_account = (() => {
+const { spawn } = node_child_process;
+const { createHash, randomBytes } = node_crypto;
+const { accessSync, constants, existsSync, lstatSync, readdirSync, readlinkSync, statSync } = node_fs;
+const { cp, mkdtemp, readdir, readFile, rm, stat, writeFile } = node_fs_promises;
+const { homedir, tmpdir } = node_os;
+const { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } = node_path;
+const { asciiStandIns, fromStandIns, toStandIns } = module_backends_verus_ascii;
+const { hostPlatform, patternsOf, platformsText, systemLine } = module_backends_verus_system;
+const { findUnzipLines, unzipLine } = module_backends_verus_unzip;
+const { aroundIndex, deriveEntries, derivingExpansion, readHygiene, recordFreeTokens, unmarkedOffset } = module_backends_verus_derives;
+const { buildScriptProblem, erasedPass, expandedItems, expansionDifferences, firstPass, functionCount, ghostNames, implSelfWritten, implsIn, implTrait, implTraitWritten, itemHeads, macroDefinitions, placesOf, withoutGenerics } = module_backends_verus_expand;
+const { justify, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttributes, readSource, realPathAsStored, resolveFile, traitImpls, unmatchedLinking } = module_backends_verus_justify;
+const { attributes, closingBracket, lineOf, maskRust, wordEndingAt } = module_backends_verus_rusttext;
+const { compareTrust, describeTrustItems, trustItems, trustMatches } = module_backends_verus_trust;
+const { eachVirForm, fieldsOf, friendlyName, ghostPaths, ghostTraitPaths, isVstdPath, lastRustSegment, parentPath, pathText, printNode, readImplNames, readVirLog, rustName, VirLogError } = module_backends_verus_vir;
 /**
  * Verus's trust account of a crate compared with the plan's list of trusted pieces, as `pdd-kit tool verus trust` prints
  * it and as `node .github/pdd-kit/trust-gate.mjs verus`, the trust gate a project commits, runs it in CI. Both run this code: the
@@ -2905,21 +2920,6 @@ const module_backends_verus_account = (() => {
  * `P.exe` in the current folder and then on PATH, cmd the same with PATHEXT's extensions, and PowerShell `P.ps1` too:
  * so every `P.<extension>` any of them may add, in the crate's folder or anywhere on PATH, is one such file.
  */
-const { spawn } = node_child_process;
-const { createHash, randomBytes } = node_crypto;
-const { accessSync, constants, existsSync, lstatSync, readdirSync, readlinkSync, statSync } = node_fs;
-const { cp, mkdtemp, readdir, readFile, rm, stat, writeFile } = node_fs_promises;
-const { homedir, tmpdir } = node_os;
-const { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } = node_path;
-const { asciiStandIns, fromStandIns, toStandIns } = module_backends_verus_ascii;
-const { hostPlatform, patternsOf, platformsText, systemLine } = module_backends_verus_system;
-const { findUnzipLines, unzipLine } = module_backends_verus_unzip;
-const { aroundIndex, deriveEntries, derivingExpansion, readHygiene, recordFreeTokens, unmarkedOffset } = module_backends_verus_derives;
-const { buildScriptProblem, erasedPass, expandedItems, expansionDifferences, firstPass, functionCount, ghostNames, implSelfWritten, implsIn, implTrait, implTraitWritten, itemHeads, macroDefinitions, placesOf, withoutGenerics } = module_backends_verus_expand;
-const { justify, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttributes, readSource, realPathAsStored, resolveFile, traitImpls, unmatchedLinking } = module_backends_verus_justify;
-const { attributes, closingBracket, lineOf, maskRust, wordEndingAt } = module_backends_verus_rusttext;
-const { compareTrust, describeTrustItems, trustItems, trustMatches } = module_backends_verus_trust;
-const { eachVirForm, fieldsOf, friendlyName, ghostPaths, ghostTraitPaths, isVstdPath, lastRustSegment, parentPath, pathText, printNode, readImplNames, readVirLog, rustName, VirLogError } = module_backends_verus_vir;
 const quickTimeoutMs = 120_000;
 const builtKinds = ["lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"];
 const lastChars = (text, length) => text.length > length ? text.slice(-length) : text;

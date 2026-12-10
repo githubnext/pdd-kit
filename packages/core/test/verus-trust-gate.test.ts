@@ -96,6 +96,16 @@ test("the generator refuses what it can't carry exactly: an import other than by
     ] as const) assert.throws(() => account(text), why, text);
 });
 
+test("the generator binds a module's imports before its code, as an ES module does, and refuses what a function scope can't carry: an export that can change, a top-level await and two modules that would share a name", async () => {
+    const words = ["../../words.js", "export const three = 3;\n"] as const;
+    const join = (account: string, modules = ["../../words", "account"]) => joinEmitted(new Map([words, ["account.js", account]]), modules);
+    assert.equal(await run(`${join('export const result = three;\nimport { three } from "../../words.js";\n')}\nexport { result };`), 3, "a read before a later import");
+    assert.throws(() => join("export let count = 0;\n"), /exports a binding it can change/);
+    assert.throws(() => join("export function count() {}\nexport function bump() { count = 1; }\n"), /assigns count again/);
+    assert.throws(() => join("export const ready = await Promise.resolve(1);\n"), /awaits at its top level/);
+    assert.throws(() => joinEmitted(new Map([["a_b.js", "export const x = 1;\n"], ["a/b.js", "export const y = 2;\n"]]), ["a_b", "a/b"]), /would share the name module_backends_verus_a_b/);
+});
+
 test("the trust gate a Verus-only project commits imports only Node's own modules, parses, carries only Verus's code, and names the Verus release it was written for", async t => {
     const script = await verusGate();
     const imports = [...script.matchAll(/^import .* from "([^"]+)";$/gm)].map(found => found[1]);

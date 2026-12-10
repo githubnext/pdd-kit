@@ -47,6 +47,13 @@ export function joinEmitted(emitted: ReadonlyMap<string, string>, modules: reado
   const nodeModules = new Set<string>();
   const exportsOf = new Map<string, string[]>();
   const bodies: string[] = [];
+  // Each module's scope and each Node namespace gets a name of its own: two paths such as a_b.js and a/b.js would map to
+  // one name, so the second stops the join.
+  const scopeOf = new Map<string, string>();
+  for (const name of [...modules.map(moduleVariable), ...[...new Set([...emitted.values()].flatMap(text => [...text.matchAll(/from "(node:[a-z_/]+)"/g)].map(found => found[1]!)))].map(nodeVariable)]) {
+    if (scopeOf.has(name)) throw new Error(`two of the gate's modules would share the name ${name}: rename one`);
+    scopeOf.set(name, name);
+  }
   for (const name of modules) {
     const file = `${name}.js`;
     const source = ts.createSourceFile(file, emitted.get(file)!.replace(/\r\n/g, "\n"), ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
@@ -58,12 +65,20 @@ export function joinEmitted(emitted: ReadonlyMap<string, string>, modules: reado
       ts.forEachChild(node, own);
     };
     own(source);
+    // The module's code runs in a synchronous function: an await outside any function of its own can't run there.
+    const topAwait = (node: ts.Node): void => {
+      if (ts.isFunctionLike(node) || ts.isClassStaticBlockDeclaration(node)) return;
+      if (ts.isAwaitExpression(node) || (ts.isForOfStatement(node) && node.awaitModifier)) refuse(node, "awaits at its top level");
+      ts.forEachChild(node, topAwait);
+    };
+    topAwait(source);
     const exported: string[] = [];
     const bind = (binding: ts.BindingName): void => {
       if (ts.isIdentifier(binding)) exported.push(binding.text);
       else for (const element of binding.elements) if (!ts.isOmittedExpression(element)) bind(element.name);
     };
     const edits: [number, number, string][] = [];
+    const hoisted: string[] = [];
     const lineEnd = (statement: ts.Node) => source.text[statement.getEnd()] === "\n" ? statement.getEnd() + 1 : statement.getEnd();
     for (const statement of source.statements) {
       if (ts.isImportDeclaration(statement)) {
@@ -85,21 +100,36 @@ export function joinEmitted(emitted: ReadonlyMap<string, string>, modules: reado
           if (missing.length) throw new Error(`${file} imports something trust-gate.mjs can't carry: ${statement.getText()} (${supplier} exports no ${missing.join(", ")})`);
           target = moduleVariable(supplier.replace(/\.js$/, ""));
         }
-        edits.push([statement.getStart(), lineEnd(statement), `const { ${bindings} } = ${target};\n`]);
+        // An ES module's imports are bound before any of its code runs, wherever the import is written, so the gate binds
+        // them first.
+        hoisted.push(`const { ${bindings} } = ${target};`);
+        edits.push([statement.getStart(), lineEnd(statement), ""]);
       } else if (ts.isExportDeclaration(statement) || ts.isExportAssignment(statement)) refuse(statement, "exports by a list, a default or a re-export");
       else if (ts.canHaveModifiers(statement)) {
         const modifiers = ts.getModifiers(statement) ?? [];
         const exportKeyword = modifiers.find(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword);
         if (!exportKeyword) continue;
         if (modifiers.some(modifier => modifier.kind === ts.SyntaxKind.DefaultKeyword)) refuse(statement, "exports a default");
+        // An ES module's export is a live binding, while the gate hands over each export's value once. So an export must
+        // never change: a const, a function or a class that nothing assigns again.
+        if (ts.isVariableStatement(statement) && !(statement.declarationList.flags & ts.NodeFlags.Const)) refuse(statement, "exports a binding it can change");
         if (ts.isVariableStatement(statement)) for (const declaration of statement.declarationList.declarations) bind(declaration.name);
         else if ((ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) && statement.name) exported.push(statement.name.text);
         else refuse(statement, "exports a declaration the join can't name");
         edits.push([exportKeyword.getStart(), exportKeyword.getEnd() + /^ */.exec(source.text.slice(exportKeyword.getEnd()))![0].length, ""]);
       }
     }
+    const assigned = (node: ts.Node): void => {
+      const target = ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment ? node.left
+        : (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) && (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken) ? node.operand
+          : undefined;
+      if (target && ts.isIdentifier(target) && exported.includes(target.text)) refuse(node, `assigns ${target.text} again, an export the gate hands over once`);
+      ts.forEachChild(node, assigned);
+    };
+    assigned(source);
     let text = source.text;
     for (const [start, end, insert] of edits.sort((a, b) => b[0] - a[0])) text = text.slice(0, start) + insert + text.slice(end);
+    text = [...hoisted, text.trim()].join("\n");
     exportsOf.set(file, exported);
     bodies.push(`// ${posix.basename(name)}.ts\nconst ${moduleVariable(name)} = (() => {\n${text.trim()}\nreturn { ${exported.join(", ")} };\n})();\n`);
   }
