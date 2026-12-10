@@ -80,6 +80,19 @@ test("the generator refuses what the gate's one scope can't carry exactly: a ren
     assert.throws(() => joinEmitted(nodeNames, ["../../words", "account"]), /account\.js binds join, which node:path's join binds too/);
 });
 
+test("the generator cuts only an export keyword and an import, never text inside a string, and refuses an export list, a re-export, a default and a var in top-level control flow", () => {
+    const one = (text: string) => joinEmitted(new Map([["account.js", text]]), ["account"]);
+    assert.equal(one("export const help = `usage:\nexport this\n`;\n"), "\n\n// account.ts\nconst help = `usage:\nexport this\n`;\n", "a line of a template that starts with export stays");
+    assert.equal(one("export function f() { for (var i = 0; i < 1; i++); return i; }\n"), "\n\n// account.ts\nfunction f() { for (var i = 0; i < 1; i++); return i; }\n", "a var inside a function is that function's own");
+    for (const [text, why] of [
+        ["const a = 1;\nexport { a };\n", /exports by a list/],
+        ['export { a } from "./other.js";\n', /exports by a list, a default or a re-export/],
+        ["export default function f() {}\n", /exports a default/],
+        ["if (true) { var leaked = 1; }\n", /declares a var inside top-level control flow/],
+        ["for (var i = 0; i < 1; i++);\n", /declares a var inside top-level control flow/],
+    ] as const) assert.throws(() => one(text), why, text);
+});
+
 test("the trust gate a Verus-only project commits imports only Node's own modules, parses, carries only Verus's code, and names the Verus release it was written for", async t => {
     const script = await verusGate();
     const imports = [...script.matchAll(/^import .* from "([^"]+)";$/gm)].map(found => found[1]);
