@@ -1,7 +1,7 @@
 import { loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
 
 import { commandProgram, notOnPath, spawnProgram, type ResolvedProgram } from "../../program-launch.ts";
-import { stopChildProcessGroup } from "../../process-group.ts";
+import { signalProcessGroup, stopChildProcessGroup } from "../../process-group.ts";
 
 export { shellQuote } from "../../shell-lines.ts";
 
@@ -37,9 +37,11 @@ export type ProcessOptions = {
   /** Told the command's process id once it has started, for a caller that measures what it uses. */
   onSpawn?: (pid: number) => void;
   /**
-   * Told, as the call settles, whether it resolves or rejects, that a timeout or abort couldn't be seen to end every
-   * process the command's job held (on Windows, why its job didn't): what they hold, such as the command's folder, may
-   * still be in use. When it throws, the call rejects with what it threw.
+   * Told, as the call settles, whether it resolves or rejects, that what the command started may still run, so what
+   * they hold, such as the command's folder, may still be in use: a timeout or abort couldn't be seen to end every
+   * process its job held (on Windows, why its job didn't), or the command ended by itself while its process group or
+   * job still held processes, or with no job on Windows to tell. A process that left both isn't seen ({@link runProcess}).
+   * When it throws, the call rejects with what it threw.
    */
   onLeftRunning?: (why: string) => void;
   /** File descriptors of this process the command gets as well, as its descriptors 3, 4 and on. */
@@ -213,6 +215,25 @@ function started(file: ResolvedProgram, args: readonly string[], options: Proces
         return;
       }
       settled = true;
+      // What a command that ended by itself left in its process group or job runs on, and the caller is told. A group's
+      // id may be another's once its leader has exited, which can only make one seem to remain.
+      let outlived: string | undefined;
+      const remains = (count?: number) => `${count === undefined ? "processes" : `${count} processes`} it started still ran in its ${ownGroup ? "process group" : "job"} when it ended`;
+      if (!killing && job !== undefined && live !== undefined) {
+        try {
+          const active = live.processJobActive(job);
+          if (active > 0) outlived = remains(active);
+        } catch (error) {
+          outlived = `Windows couldn't tell whether what it started still runs: ${(error as Error).message}`;
+        }
+      } else if (!killing && exitCode !== undefined && ownGroup) {
+        try {
+          signalProcessGroup(child.pid, 0);
+          outlived = remains();
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "EPERM") outlived = remains();
+        }
+      } else if (!killing && exitCode !== undefined && noJob !== undefined) outlived = `whether what it started still runs can't be told: ${noJob}`;
       // The job lets go of what a command that ended by itself started, as POSIX leaves it running; one ended for a
       // timeout or an abort ends anything still in it.
       if (job !== undefined && live !== undefined) {
@@ -226,10 +247,10 @@ function started(file: ResolvedProgram, args: readonly string[], options: Proces
       clearTimeout(graceTimer);
       options.signal.removeEventListener("abort", onAbort);
       stopReading();
-      if (leftRunning !== undefined) {
+      if (leftRunning !== undefined || outlived !== undefined) {
         // Thrown from here, a caller's error would escape the event that settles the call and leave it unsettled.
         try {
-          options.onLeftRunning?.(leftRunning);
+          options.onLeftRunning?.(leftRunning ?? outlived!);
         } catch (error) {
           return reject(error);
         }

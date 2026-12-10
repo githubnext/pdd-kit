@@ -31,8 +31,9 @@ test("an abort once a command has exited, while its output is still read, signal
     const signalled: number[] = [];
     const kill = process.kill;
     t.after(() => { process.kill = kill; });
+    // Signal 0 only asks whether the group still has a process, and sends nothing.
     process.kill = ((pid: number, signal?: string | number) => {
-        if (pid < 0) signalled.push(pid);
+        if (pid < 0 && signal !== 0) signalled.push(pid);
         return kill.call(process, pid, signal);
     }) as typeof process.kill;
     // The command exits at once; what it left behind keeps its stdout open, so its output is read a while longer.
@@ -118,6 +119,29 @@ test("a command that ends by itself leaves what it started running, as a process
     process.kill(started);
     await eventually(() => !alive(started), { signal: t.signal });
     running = [];
+});
+
+// What a command leaves running when it ends by itself may still use its folder: a caller that reuses the folder is
+// told. The started Node stays in the command's process group on POSIX and, started detached, in its job on Windows,
+// where a Node ends the processes it starts otherwise with it.
+test("a command that ends by itself while its process group or job still holds what it started tells onLeftRunning, though its result is its own; one that leaves nothing tells it nothing", async t => {
+    const dir = temporary("pdd-kit-outlived-");
+    const pidFile = join(dir, "started.pid");
+    let running: number[] = [];
+    t.after(() => { for (const pid of running) if (isValidPositivePid(pid)) try { process.kill(pid); } catch {} });
+    const told: string[] = [];
+    const options = process.platform === "win32" ? "{ detached: true, stdio: 'ignore' }" : "{ stdio: 'ignore' }";
+    const ended = await runProcess([process.execPath, "-e", startsANode(pidFile, options, "process.exit(0);")], { cwd: dir, timeoutMs: 30_000, signal: t.signal, onLeftRunning: why => told.push(why) });
+    const started = Number(await readFile(pidFile, "utf8"));
+    assert.ok(isValidPositivePid(started), `the started Node wrote its pid: ${started}`);
+    running = [started];
+    assert.deepEqual([ended.exit_code, ended.timed_out, ended.left_running, told.length], [0, false, undefined, 1], told.join("\n"));
+    process.kill(started);
+    await eventually(() => !alive(started), { signal: t.signal });
+    running = [];
+    const quiet: string[] = [];
+    const alone = await runProcess([process.execPath, "-e", "process.exit(0)"], { cwd: dir, timeoutMs: 30_000, signal: t.signal, onLeftRunning: why => quiet.push(why) });
+    assert.deepEqual([alone.exit_code, quiet], [0, []]);
 });
 
 test("a command held at its start runs only once its gate opens, with its input after the gate's line; a gate that fails kills it before it runs anything", { skip: shProgram() === undefined ? "there is no sh" : false }, async () => {

@@ -103,7 +103,7 @@ export interface BackendCommands {
  */
 export interface CheckStep {
   describe: string;
-  /** `onLeftRunning` is told when an abort couldn't be seen to end what a program the step started started in turn. */
+  /** `onLeftRunning` is told what runProcess tells it of each program the step starts: what that started may still run. */
   run(root: string, env: Readonly<Record<string, string>>, signal: AbortSignal, onLeftRunning?: (why: string) => void): Promise<{ exitCode: number | null; output: string }>;
 }
 

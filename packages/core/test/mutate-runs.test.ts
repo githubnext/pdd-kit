@@ -410,6 +410,23 @@ test("a check runs while an in-use file in --work holds its worker's folders, re
     assert.deepEqual((await readdir(work)).filter(name => name.startsWith("in-use-")), ["in-use-1-1"]);
 });
 
+// A check that ends by itself is judged by its exit, but what it left running in its process group may still write in
+// its worker's folders: the worker goes on in new ones, and the in-use file of the ones left stays for later runs.
+test("a check that ends by itself leaving a process in its group keeps its outcome, and its worker goes on in new folders", posix, async t => {
+    const { root, scratch } = await project("");
+    const work = join(scratch, "work");
+    const log = join(scratch, "folders.log");
+    await writeFile(join(root, "check.mjs"), `import { spawn } from "node:child_process";\nimport { appendFileSync } from "node:fs";\nimport { basename } from "node:path";\nconst left = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });\nappendFileSync(${JSON.stringify(log)}, basename(process.cwd()) + " " + left.pid + "\\n");\nleft.unref();\n`);
+    t.after(async () => {
+        for (const line of (await readFile(log, "utf8").catch(() => "")).trim().split("\n")) try { process.kill(Number(line.split(" ")[1])); } catch {}
+    });
+    const { outcomes } = await run(root, scratch, "work", ["--jobs", "1", "--max", "2"]);
+    const folders = (await readFile(log, "utf8")).trim().split("\n").map(line => line.split(" ")[0]);
+    assert.deepEqual(folders, ["tree-1", "tree-1-1", "tree-1-2"]);
+    assert.ok(outcomes.length === 2 && outcomes.every(outcome => outcome.endsWith(" survived")), outcomes.join("\n"));
+    assert.deepEqual((await readdir(work)).filter(name => name.startsWith("in-use-")).sort(), ["in-use-1-0", "in-use-1-1", "in-use-1-2"]);
+});
+
 test("a mutated script keeps its mode, so a check that runs it directly can still run it", posix, async () => {
     const { root, scratch } = await project("");
     await writeFile(join(root, "prog.mjs"), `#!${process.execPath}\nconst x = 2;\nif (x < 0) process.exit(3);\nprocess.exit(x + 1 === 3 ? 0 : 1);\n`, { mode: 0o755 });

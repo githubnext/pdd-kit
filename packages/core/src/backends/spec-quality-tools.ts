@@ -722,9 +722,10 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
          * fresh copy of the project's git.
          */
         const heldCheck = async (worker: number, command: OwnCheck | undefined, options: Omit<Parameters<typeof runProcess>[1], "cwd">) => {
-            // Made before the check starts anything, and removed only once it is known to have ended all it started: a check
-            // that left processes running, or a run that ends before it can tell, leaves it, and the worker goes on in new
-            // folders, in this run and every later one in --work.
+            // Made before the check starts anything, and removed only once nothing it started is known to run on in its
+            // process group or job: a check that left processes running, stopped or ending by itself, or a run that ends
+            // before it can tell, leaves it, and the worker goes on in new folders, in this run and every later one in
+            // --work. A process that left both, which runProcess can't see, isn't counted.
             const inUse = join(scratch, `in-use-${worker}-${generation.get(worker) ?? 0}`);
             await writeFile(inUse, "", { flag: "wx" });
             let leftRunning = false;
@@ -922,11 +923,11 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
                 await mutated.close();
             }
             try {
-                // A check, or its backend's step, that left processes running says nothing of the mutant, as outcomeOf's
-                // left_running does, whatever else it says.
+                // A check, or its backend's step, whose time ran out while what it started may still run says nothing of the
+                // mutant, as outcomeOf's left_running does. One that ended by itself is judged by its exit all the same.
                 let leftRunning = false;
                 const result = await heldCheck(worker, own.get(mutant.file), { timeoutMs: perMutant, signal: AbortSignal.any([signal, stop]), env: await workerEnv(worker, mutant.id, own.get(mutant.file)), onLeftRunning: () => { leftRunning = true; } });
-                return { outcome: leftRunning ? "error" : outcomeOf(result), cached: false };
+                return { outcome: leftRunning && result.timed_out ? "error" : outcomeOf(result), cached: false };
             } catch (error) {
                 if (signal.aborted || !stop.aborted) throw error;
                 return undefined;
