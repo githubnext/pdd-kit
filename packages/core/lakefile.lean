@@ -20,6 +20,11 @@ lean_lib CliRoute where
   srcDir := "src"
   roots := #[`«cli-route.types», `«cli-route.def», `«cli-route.spec», `«cli-route.proof», `«cli-route.test.types», `«cli-route.test.def», `«cli-route.test.proof»]
 
+-- src/backends/lean-kit/marker-rules.ts and its tests
+lean_lib LeanMarkerRules where
+  srcDir := "src/backends/lean-kit"
+  roots := #[`«marker-rules.types», `«marker-rules.def», `«marker-rules.spec», `«marker-rules.proof», `«marker-rules.test.def»]
+
 -- src/backends/trust-kit/ledger-rules.ts and its tests
 lean_lib LedgerRules where
   srcDir := "src/backends/trust-kit"
@@ -29,6 +34,11 @@ lean_lib LedgerRules where
 lean_lib McpProtocolRules where
   srcDir := "src/mcp"
   roots := #[`«protocol-rules.types», `«protocol-rules.def», `«protocol-rules.spec», `«protocol-rules.proof», `«protocol-rules.test.types», `«protocol-rules.test.def», `«protocol-rules.test.proof»]
+
+-- src/workflows/lib/mutant-rules.ts and its tests
+lean_lib MutantRules where
+  srcDir := "src/workflows/lib"
+  roots := #[`«mutant-rules.types», `«mutant-rules.def», `«mutant-rules.proof», `«mutant-rules.test.types», `«mutant-rules.test.def», `«mutant-rules.test.proof»]
 
 -- src/null-file.ts and its tests
 lean_lib NullFile where
