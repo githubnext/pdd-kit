@@ -10,6 +10,11 @@ package «pdd-kit-core» where
   -- A name a theorem's statement doesn't declare is an error, never a silent variable that weakens the statement.
   leanOptions := #[⟨`autoImplicit, false⟩, ⟨`relaxedAutoImplicit, false⟩]
 
+-- src/backends/unit-rules.ts and its tests
+lean_lib UnitRules where
+  srcDir := "src/backends"
+  roots := #[`«unit-rules.types», `«unit-rules.def», `«unit-rules.spec», `«unit-rules.proof», `«unit-rules.test.def»]
+
 -- src/shell-words.ts and its tests
 lean_lib ShellWords where
   srcDir := "src"
@@ -25,6 +30,12 @@ lean_lib ProcessGroupRules where
 lean_lib CliRoute where
   srcDir := "src"
   roots := #[`«cli-route.types», `«cli-route.def», `«cli-route.spec», `«cli-route.proof», `«cli-route.test.types», `«cli-route.test.def», `«cli-route.test.proof»]
+
+-- src/plans/promise-rules.ts and its tests
+lean_lib PromiseRules where
+  srcDir := "src/plans"
+  roots := #[`«promise-rules.types», `«promise-rules.def», `«promise-rules.spec», `«promise-rules.proof», `«promise-rules.test.types»,
+    `«promise-rules.test.def», `«promise-rules.test.proof»]
 
 -- src/backends/tool-mark.ts and its tests
 lean_lib ToolMark where
@@ -81,3 +92,8 @@ lean_lib PlanVerdictRules where
   srcDir := "src/plans"
   roots := #[`«plan-verdict-rules.types», `«plan-verdict-rules.def», `«plan-verdict-rules.proof»,
     `«plan-verdict-rules.test.types», `«plan-verdict-rules.test.def», `«plan-verdict-rules.test.proof»]
+
+-- src/backends/trust-kit/ledger-rules.ts and its tests
+lean_lib LedgerRules where
+  srcDir := "src/backends/trust-kit"
+  roots := #[`«ledger-rules.types», `«ledger-rules.def», `«ledger-rules.proof», `«ledger-rules.test.types», `«ledger-rules.test.def», `«ledger-rules.test.proof»]
