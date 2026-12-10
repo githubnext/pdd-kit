@@ -178,13 +178,13 @@ const pending: Record<string, { count: number; rows: readonly string[] }> = {
     "packages/core/src/backends/lemmascript/drift-rules.ts": { count: 1, rows: ["LF-C1", "LF-C3"] },
     "packages/core/src/backends/lemmascript/import-rules.ts": { count: 2, rows: ["LF-C1", "LF-C3"] },
     "packages/core/src/backends/lemmascript/ts-marker-rules.ts": { count: 2, rows: ["LF-C1", "LF-C3"] },
-    "packages/core/src/backends/option-rules.ts": { count: 2, rows: ["LF-C1", "LF-C2", "LF-C3"] },
+    "packages/core/src/backends/option-rules.ts": { count: 1, rows: ["LF-C1", "LF-C2", "LF-C3"] },
     "packages/core/src/backends/path-folders.ts": { count: 1, rows: ["LF-C1"] },
     "packages/core/src/backends/tla/tla-backend-rules.ts": { count: 4, rows: ["LF-C1", "LF-C2"] },
     "packages/core/src/backends/trust-kit/gate-file-rules.ts": { count: 1, rows: ["LF-C1", "LF-C3"] },
     "packages/core/src/backends/trust-kit/site-rules.ts": { count: 2, rows: ["LF-C1", "LF-C3"] },
     "packages/core/src/backends/unit-rules.ts": { count: 6, rows: ["LF-C1", "LF-C2", "LF-C3"] },
-    "packages/core/src/backends/verus/ascii-rules.ts": { count: 5, rows: ["LF-C2", "LF-C3"] },
+    "packages/core/src/backends/verus/ascii-rules.ts": { count: 3, rows: ["LF-C2", "LF-C3"] },
     "packages/core/src/backends/verus/attribute-rules.ts": { count: 10, rows: ["LF-C1", "LF-C3"] },
     "packages/core/src/backends/verus/derive-rules.ts": { count: 14, rows: ["LF-C1", "LF-C2", "LF-C3"] },
     "packages/core/src/backends/verus/expand-rules.ts": { count: 13, rows: ["LF-C1", "LF-C2", "LF-C3", "LF-C5", "LF-C8"] },
@@ -200,7 +200,7 @@ const pending: Record<string, { count: number; rows: readonly string[] }> = {
     "packages/core/src/workflows/lib/c-lex-rules.ts": { count: 10, rows: ["LF-C1", "LF-C2", "LF-C3"] },
     "packages/core/src/workflows/lib/mask-rules.ts": { count: 21, rows: ["LF-C1", "LF-C2", "LF-C3", "LF-C5"] },
     "packages/core/src/workflows/lib/mutant-rules.test.ts": { count: 3, rows: ["LF-C2"] },
-    "packages/core/src/workflows/lib/mutant-rules.ts": { count: 4, rows: ["LF-C2"] },
+    "packages/core/src/workflows/lib/mutant-rules.ts": { count: 1, rows: ["LF-C2"] },
 };
 
 test("every pending unit names the open subset rows its refusals wait on", () => {
