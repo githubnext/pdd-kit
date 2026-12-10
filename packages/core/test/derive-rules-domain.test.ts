@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { closingBracket } from "../src/backends/verus/rusttext.ts";
+import { closingBracket } from "../src/backends/verus/rust-text-rules.ts";
 import { deriveEntries, readSpan, recordFreeTokens, rustTokens, unmarkedOffset } from "../src/backends/verus/derives.ts";
 import { derivedContext, entryAt, keptToken, localExpansionOf, readSpanText } from "../src/backends/verus/derive-rules.ts";
 

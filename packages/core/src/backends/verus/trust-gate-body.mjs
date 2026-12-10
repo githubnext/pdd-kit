@@ -1400,6 +1400,7 @@ return { maskRust, attributes, wordEndingAt };
 })();
 
 // derive-rules.ts
+const module_backends_verus_derive_rules = (() => {
 /**
  * The rules the derive account reads rustc's record and a source's derives by, apart from the I/O and maps around them
  * so that they are proved with LemmaScript: where a derive's list opens and what each of its entries says, which
@@ -2131,9 +2132,12 @@ function spotOffsetInsideMark() {
     const lengths = [2, 3, 1, 2];
     return unmarkedAt(ats, lengths, markedStarts(ats, lengths), 6);
 }
+return { isSpace, isAsciiWordChar, digitOf, spacesEnd, digitsEnd, skipSpaces, skipDigits, deriveWordAt, deriveListOpen, withoutSpaces, firstNonSpace, spacesStart, lastPieceFrom, entryAt, derivedWordAt, contextFrom, derivedContextAt, readDerivedContextAt, derivedContext, allDigits, isLineEnd, digitRunStart, oneLineUpTo, readSpanText, localExpansionOf, keptToken, countAtOrBefore, countStartsUpTo, furthestDiffering, aroundOf, lengthsBefore, markedStarts, unmarkedAt, spotListOpensAfterSpaces, spotLongerWordOpensNone, spotDeriveWithoutListOpensNone, spotEntryPathAndName, spotTripleColonName, spotDerivedContext, spotPrefixedWordNamesNone, spotNoCommentNamesNone, spotSpanRead, spotSpanFileWithColons, spotNoSpan, spotLocalExpansion, spotOtherCrateExpansion, spotCommaBeforeBraceDropped, spotCommaBeforeParenKept, spotPlaceAround, spotEarliestOfEqualEnds, spotSamePlaceNotFound, spotOffsetAfterMarks, spotOffsetInsideMark };
+})();
 
 // derives.ts
 const module_backends_verus_derives = (() => {
+const { aroundOf, deriveListOpen, derivedContext, entryAt, furthestDiffering, keptToken, localExpansionOf, markedStarts, readSpanText, unmarkedAt } = module_backends_verus_derive_rules;
 const { closingBracket } = module_backends_verus_rust_text_rules;
 const { maskRust } = module_backends_verus_rusttext;
 /**
