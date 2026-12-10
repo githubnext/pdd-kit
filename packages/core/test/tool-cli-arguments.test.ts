@@ -1041,6 +1041,12 @@ test("pulse-c's own check reads a header found only through a compilation databa
   assert.notEqual(flagsFile.status, 0, "an argument file in compile_flags.txt stops the check");
   assert.match(flagsFile.stderr, /can't be read as PAL reads it: it reads words from the argument file @flags\.rsp/);
   assert.equal(existsSync(clangLog), false, "no clang runs on a compile_flags.txt the check refuses");
+  // And so with no header to probe: the check reads the database of every source before PAL runs.
+  const headerless = registry.find(backend => backend.id === "pulse-c")!.commands.check({ name: "Ring", language: "c", source: "src/ring.c::inc", files: ["src/ring.c"] }).argv;
+  const noHeader = spawnSync(headerless[0]!, headerless.slice(1), { cwd: project, encoding: "utf8", env: { ...process.env, PDD_KIT_PAL_HOME: "" } });
+  assert.notEqual(noHeader.status, 0, "an argument file in compile_flags.txt stops a check with no header to probe");
+  assert.match(noHeader.stderr, /can't be read as PAL reads it: it reads words from the argument file @flags\.rsp/);
+  assert.equal(existsSync(clangLog), false, "no clang runs on it");
 });
 
 // PAL inserts its -I folders before a database's flags and its spec headers after them (cpp/impl.cpp's parse_file), so

@@ -348,8 +348,10 @@ function palAndFStar(unit: Pick<Unit, "files" | "spots">, strict: boolean): Comm
  * than as the absolute path PAL is given, `pal_absolute`'s. The driver of the clang PAL is built with says which file
  * the command compiles, as PAL's ClangTool runs that driver in the command's folder, so an option's operand that names
  * the same file never counts. PAL keeps nothing of a file clang names otherwise (src/vfs.rs, src/main.rs and
- * src/pass/prune.rs, at the pinned commit), so the check stops for it, as the trust account does. Node.js reads the
- * database and asks the driver, with build.ts's own code.
+ * src/pass/prune.rs, at the pinned commit), so the check stops for it, as the trust account does. A database of either
+ * form whose command the reader can't rebuild as clang reads it stops the check too, before PAL or any clang runs on
+ * it, whether or not the unit has a header to probe. Node.js reads the database and asks the driver, with build.ts's
+ * own code, and the header probe reads the command through the same check.
  */
 const namedAsGiven = [
     // The script Node.js reads a database with, build.ts's own code, as a file of the check's own.
@@ -375,13 +377,13 @@ const namedAsGiven = [
     '    a="$(pal_absolute "$1")"',
     '    q="${a%/*}"',
     "    while :; do",
-    '        if [ -e "$q/compile_commands.json" ]; then',
+    '        if [ -e "$q/compile_commands.json" ] || [ -e "$q/compile_flags.txt" ]; then',
     `            pal_node "$1 has a compilation database above it, whose command PAL compiles it with"`,
     "            pal_clang",
     `            "$nodejs" "$lists/database.cjs" "$a" "$a" "$cc" > /dev/null || fail "PAL translates none of $1 with the command its compilation database gives, so pulse-c's check stops"`,
     "            return 0",
     "        fi",
-    '        [ ! -e "$q/compile_flags.txt" ] && [ -n "$q" ] || return 0',
+    '        [ -n "$q" ] || return 0',
     '        q="${q%/*}"',
     "    done",
     "}",
@@ -414,7 +416,7 @@ const headersRead = (headers: readonly string[]) => [
     '    : > "$lists/database"',
     '    if [ -n "$database" ]; then',
     `        pal_node "$f has a compilation database above it, whose flags PAL compiles it with"`,
-    `        "$nodejs" "$lists/database.cjs" "$a" > "$lists/database" || fail "pulse-c's check can't read the compilation database PAL reads for $f, so it can't tell which headers PAL reads"`,
+    `        "$nodejs" "$lists/database.cjs" "$a" "$a" "$cc" > "$lists/database" || fail "pulse-c's check can't read the compilation database PAL reads for $f, so it can't tell which headers PAL reads"`,
     "    fi",
     '    if [ -s "$lists/database" ]; then',
     // As PAL runs it: in the database's folder, with PAL's own arguments, from the project's folder, before the
