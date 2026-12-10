@@ -9,8 +9,8 @@
 //                                                    the release test's stand-in for gh
 //   node scripts/release-archive.mjs compare <sibling> <folder>
 //                                                    exits 1, naming each difference, unless two unpacked pdd-kit
-//                                                    folders hold the same files with the same bytes, but each its own
-//                                                    native module
+//                                                    folders hold the same files with the same bytes and, as unpacked,
+//                                                    the same permission bits, but each its own native module
 import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readlinkSync, rmdirSync, rmSync } from "node:fs";
 import { basename, join, sep } from "node:path";
@@ -75,6 +75,9 @@ function filesUnder(folder, at = "") {
  * link target is bytes: two that read alike as UTF-8 stay two. Each entry's kind is the folder listing's, and a file is
  * read through the handle it is opened with, never through a link, and only when that handle is a file; an entry that
  * changed between the listing and its read is "changed". A folder lists each name once, so no two entries share a name.
+ * A file's permission bits are its read, write and run bits as unpacked, never the mode its archive entry records:
+ * unpacking can change them, as `tar -x` without `-p` clears the bits of the user's umask. So two archives whose
+ * entries record modes that unpacking makes alike compare alike.
  */
 function entriesUnder(folder, at = Buffer.alloc(0)) {
   const top = Buffer.from(`${folder}${sep}`);
