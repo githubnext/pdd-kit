@@ -143,12 +143,6 @@ prove_correct trimText by
 prove_correct readBuildOnly by
   velvet_vcgen [readBuildOnly] with (expose_names; try finish)
   all_goals (rw [Pure.buildOnlyOf]; simp_all)
-  all_goals
-    intro h1 h2
-    rcases if_cond with (h | h) | h
-    · omega
-    · omega
-    · exact h
 
 prove_correct readPath by
   velvet_vcgen [readPath] with (expose_names; try finish)
@@ -185,6 +179,7 @@ prove_correct isBuiltinAttribute by
 prove_correct depthAfter by
   velvet_vcgen [depthAfter] with (expose_names; try finish)
 
+set_option maxHeartbeats 2000000 in
 prove_correct hasTopLevelComma by
   velvet_vcgen [hasTopLevelComma] with (expose_names; try finish)
   · rw [depthAfter_zero]
@@ -249,11 +244,18 @@ prove_correct mentionsAll by
 
 prove_correct takenOnTrust by
   velvet_vcgen [takenOnTrust] with (expose_names; try finish)
-  · have hk : k = comments.size := by omega
-    subst hk
-    rw [invariant_2]
-    simp only [Classical.not_not] at if_cond
-    simp [if_cond]
+  · simp only [Classical.not_not] at if_cond
+    constructor
+    · intro ha
+      obtain ⟨c, hc, h⟩ := invariant_2.mp ha
+      exact ⟨if_cond, c, by omega, h⟩
+    · rintro ⟨_, c, hc, h⟩
+      by_contra ha
+      have hk : comments.size ≤ k := by
+        simp only [Bool.not_eq_true] at ha
+        simp only [ha, Bool.not_false, Bool.and_true, decide_eq_true_eq] at h_done_with
+        omega
+      exact ha (invariant_2.mpr ⟨c, by omega, h⟩)
   · simp only [true_iff]
     exact ⟨k, by omega, ensures_1.mp if_cond_1⟩
   · rw [invariant_2, exists_lt_succ_iff k (fun c => ∀ j < names.size, ∃ i ≤ comments[c]!.length, Pure.wordAt comments[c]! i names[j]! = true)]

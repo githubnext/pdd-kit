@@ -1403,13 +1403,12 @@ function firstLinkingName(text) {
     //@ ensures \result !== "" ==> exists(j: nat, j < text.length && linkingNameAt(text, j) === \result && forall(k: nat, k < j ==> linkingNameAt(text, k) === ""))
     let found = "";
     let i = 0;
-    while (i < text.length) {
+    while (i < text.length && found === "") {
         //@ invariant i <= text.length
         //@ invariant found === "" ==> forall(j: nat, j < i ==> linkingNameAt(text, j) === "")
         //@ invariant found !== "" ==> exists(j: nat, j < i && linkingNameAt(text, j) === found && forall(k: nat, k < j ==> linkingNameAt(text, k) === ""))
         //@ decreases text.length - i
-        if (found === "")
-            found = linkingNameAt(text, i);
+        found = linkingNameAt(text, i);
         i = i + 1;
     }
     return found;
@@ -1851,8 +1850,10 @@ function readBuildOnly(text) {
     // Note: the reading that runs.
     //@ ensures \result === buildOnlyOf(text)
     const head = cfgAttrHeadEnd(text);
+    if (head < 0)
+        return { listed: false, payload: "" };
     const close = trailingEndOf(text, text.length);
-    if (head < 0 || close - 1 < head || text.slice(close - 1, close) !== ")")
+    if (close - 1 < head || text.slice(close - 1, close) !== ")")
         return { listed: false, payload: "" };
     const payload = trimText(text.slice(head, close - 1));
     return { listed: true, payload };
@@ -2024,7 +2025,7 @@ function hasTopLevelComma(payload) {
     let depth = 0;
     let comma = false;
     let i = 0;
-    while (i < payload.length) {
+    while (i < payload.length && !comma) {
         //@ invariant i <= payload.length
         //@ invariant depth === depthAfter(payload, i)
         //@ invariant comma <==> exists(j: nat, j < i && payload.slice(j, j + 1) === "," && depthAfter(payload, j) === 0)
@@ -2196,7 +2197,7 @@ function mentions(text, name) {
     //@ ensures \result <==> exists(j: nat, j <= text.length && wordAt(text, j, name))
     let found = false;
     let i = 0;
-    while (i <= text.length) {
+    while (i <= text.length && !found) {
         //@ invariant i <= text.length + 1
         //@ invariant found <==> exists(j: nat, j < i && wordAt(text, j, name))
         //@ decreases text.length + 1 - i
@@ -2212,7 +2213,7 @@ function mentionsAll(comment, names) {
     //@ ensures \result <==> forall(j: nat, j < names.length ==> exists(i: nat, i <= comment.length && wordAt(comment, i, names[j])))
     let all = true;
     let k = 0;
-    while (k < names.length) {
+    while (k < names.length && all) {
         //@ invariant k <= names.length
         //@ invariant all <==> forall(j: nat, j < k ==> exists(i: nat, i <= comment.length && wordAt(comment, i, names[j])))
         //@ decreases names.length - k
@@ -2234,7 +2235,7 @@ function takenOnTrust(refusal, comments, names) {
         return false;
     let any = false;
     let k = 0;
-    while (k < comments.length) {
+    while (k < comments.length && !any) {
         //@ invariant k <= comments.length
         //@ invariant any <==> exists(c: nat, c < k && forall(j: nat, j < names.length ==> exists(i: nat, i <= comments[c].length && wordAt(comments[c], i, names[j]))))
         //@ decreases comments.length - k
@@ -2598,7 +2599,7 @@ function buildOnlyAttributes(source) {
 /** The build-only attributes of `sources` that aren't refused and whose item carries a TRUSTED comment naming the attribute: the ones the account takes on trust, and the expansions may differ by. */
 function listedBuildOnlyAttributes(sources) {
     return sources.flatMap(source => buildOnlyAttributes(source)
-        .filter(found => takenOnTrust(found.refused === undefined ? "" : "refused", trustedBetween(source, blockTop(source, found.line), found.line).map(comment => comment.text), found.names))
+        .filter(found => found.refused === undefined && takenOnTrust("", trustedBetween(source, blockTop(source, found.line), found.line).map(comment => comment.text), found.names))
         .map(found => ({ source, ...found })));
 }
 /**

@@ -68,14 +68,13 @@ method firstLinkingName (text : String) returns (res : String)
   do
     let mut found : String := ""
     let mut i : Nat := 0
-    while i < text.length
+    while i < text.length && found = ""
       invariant invariant_1: (i ≤ text.length : Prop)
       invariant invariant_2: (found = "" → ∀ j : Nat, j < i → Pure.linkingNameAt text j = "" : Prop)
       invariant invariant_3: (found ≠ "" → ∃ j : Nat, j < i ∧ Pure.linkingNameAt text j = found ∧ (∀ k : Nat, k < j → Pure.linkingNameAt text k = "") : Prop)
       decreasing text.length - i
     do
-      if found = "" then
-        found ← linkingNameAt text i
+      found ← linkingNameAt text i
       i := i + 1
     return found
 
@@ -114,8 +113,11 @@ method readsAsPath (text : String) returns (res : Bool)
             done := true
             i := text.length
       else
-        let _t3 ← isWordChar c
-        if state = 2 && _t3 then
+        let mut _branch0 : Bool := state = 2
+        if _branch0 then
+          let _t3 ← isWordChar c
+          _branch0 := _t3
+        if _branch0 then
           i := i + 1
         else
           let _t4 ← isSpaceChar c
@@ -349,9 +351,11 @@ method readBuildOnly (text : String) returns (res : BuildOnly)
   do
     let _t16 ← cfgAttrHeadEnd text
     let head := _t16
+    if head < 0 then
+      return { listed := false, payload := "" }
     let _t17 ← trailingEndOf text text.length
     let close := _t17
-    if head < 0 || close - 1 < head || JSString.slice text (close - 1) close ≠ ")" then
+    if close - 1 < head || JSString.slice text (close - 1) close ≠ ")" then
       return { listed := false, payload := "" }
     let _t18 ← trimText (JSString.slice text head (close - 1))
     let payload := _t18
@@ -386,8 +390,11 @@ method readPath (text : String) returns (res : String)
           done := true
           i := text.length
       else
-        let _t20 ← isWordChar c
-        if state = 2 && _t20 then
+        let mut _branch1 : Bool := state = 2
+        if _branch1 then
+          let _t20 ← isWordChar c
+          _branch1 := _t20
+        if _branch1 then
           acc := acc ++ c
           i := i + 1
         else if state = 4 then
@@ -447,13 +454,19 @@ method preludeEnd (path : String) returns (res : Int)
           done := true
           i := path.length
         else
-          let _t24 ← isDigit (JSString.slice path (i + 5) (i + 6))
-          if state = 2 && JSString.slice path i (i + 5) = "rust_" && _t24 then
+          let mut _branch2 : Bool := state = 2 && JSString.slice path i (i + 5) = "rust_"
+          if _branch2 then
+            let _t24 ← isDigit (JSString.slice path (i + 5) (i + 6))
+            _branch2 := _t24
+          if _branch2 then
             state := 3
             i := i + 6
           else
-            let _t25 ← isDigit (JSString.slice path i (i + 1))
-            if state = 3 && _t25 then
+            let mut _branch3 : Bool := state = 3
+            if _branch3 then
+              let _t25 ← isDigit (JSString.slice path i (i + 1))
+              _branch3 := _t25
+            if _branch3 then
               i := i + 1
             else if state = 3 && JSString.slice path i (i + 2) = "::" then
               answer := i + 2
@@ -492,7 +505,7 @@ method hasTopLevelComma (payload : String) returns (res : Bool)
     let mut depth : Int := 0
     let mut comma : Bool := false
     let mut i : Nat := 0
-    while i < payload.length
+    while i < payload.length && !(comma)
       invariant invariant_1: (i ≤ payload.length : Prop)
       invariant invariant_2: (depth = Pure.depthAfter payload i : Prop)
       invariant invariant_3: (comma ↔ (∃ j : Nat, j < i ∧ JSString.slice payload j (j + 1) = "," ∧ Pure.depthAfter payload j = 0) : Prop)
@@ -616,7 +629,7 @@ method mentions (text : String) (name : String) returns (res : Bool)
   do
     let mut found : Bool := false
     let mut i : Nat := 0
-    while i ≤ text.length
+    while i ≤ text.length && !(found)
       invariant invariant_1: (i ≤ text.length + 1 : Prop)
       invariant invariant_2: (found ↔ (∃ j : Nat, j < i ∧ Pure.wordAt text j name) : Prop)
       decreasing text.length + 1 - i
@@ -632,7 +645,7 @@ method mentionsAll (comment : String) (names : Array String) returns (res : Bool
   do
     let mut all : Bool := true
     let mut k : Nat := 0
-    while k < names.size
+    while k < names.size && all
       invariant invariant_1: (k ≤ names.size : Prop)
       invariant invariant_2: (all ↔ (∀ j : Nat, j < k → ∃ i : Nat, i ≤ comment.length ∧ Pure.wordAt comment i names[j]!) : Prop)
       decreasing names.size - k
@@ -650,7 +663,7 @@ method takenOnTrust (refusal : String) (comments : Array String) (names : Array 
       return false
     let mut any : Bool := false
     let mut k : Nat := 0
-    while k < comments.size
+    while k < comments.size && !(any)
       invariant invariant_1: (k ≤ comments.size : Prop)
       invariant invariant_2: (any ↔ (∃ c : Nat, c < k ∧ (∀ j : Nat, j < names.size → ∃ i : Nat, i ≤ (comments[c]!).length ∧ Pure.wordAt comments[c]! i names[j]!)) : Prop)
       decreasing comments.size - k
@@ -768,17 +781,17 @@ method spotRefusedNotTaken  returns (res : Bool)
 method spotEveryBuiltin  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotEveryBuiltin 
+    return Pure.spotEveryBuiltin
 
 method spotEveryLinkingName  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotEveryLinkingName 
+    return Pure.spotEveryLinkingName
 
 method spotCharacterClasses  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotCharacterClasses 
+    return Pure.spotCharacterClasses
 
 method spotRawAfterBracket  returns (res : String)
   ensures ensures_1: (res = "x(cfg)" : Prop)

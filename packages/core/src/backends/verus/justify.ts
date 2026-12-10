@@ -218,7 +218,7 @@ export function buildOnlyAttributes(source: Source): BuildOnlyAttribute[] {
 /** The build-only attributes of `sources` that aren't refused and whose item carries a TRUSTED comment naming the attribute: the ones the account takes on trust, and the expansions may differ by. */
 export function listedBuildOnlyAttributes(sources: readonly Source[]): ({ source: Source } & BuildOnlyAttribute)[] {
   return sources.flatMap(source => buildOnlyAttributes(source)
-    .filter(found => takenOnTrust(found.refused === undefined ? "" : "refused", trustedBetween(source, blockTop(source, found.line), found.line).map(comment => comment.text), found.names))
+    .filter(found => found.refused === undefined && takenOnTrust("", trustedBetween(source, blockTop(source, found.line), found.line).map(comment => comment.text), found.names))
     .map(found => ({ source, ...found })));
 }
 
