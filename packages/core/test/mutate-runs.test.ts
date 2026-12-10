@@ -173,21 +173,32 @@ test("each mutant may run as long as --timeout gives, however quick the unmutate
 });
 
 // mutate checks the caller's abort before it writes a mutant, whether it is the next mutant or one it runs again alone,
-// so a run cancelled as it turns to a mutant writes no mutant there. The abort lands through the file system's own calls:
-// as the first mutant's tree is removed to be copied afresh, and as mutate reads the mode of the file it is about to
-// mutate, after the tree is fresh, just before it replaces the copy.
+// so a run cancelled as it turns to a mutant writes no mutant there. The abort lands through the file system's own calls,
+// at each wait on the way: as the first mutant's tree is removed to be copied afresh, as mutate reads the mode of the
+// file it mutates, as it removes the copy, and as it opens the mutant's new file.
 test("a run cancelled as mutate turns to a mutant writes no mutant into its tree, and ends with the caller's reason", posix, async () => {
-    for (const boundary of ["refreshing the tree", "reading the file's mode"] as const) {
+    // What the mutant's file holds when the run stops at each boundary: the copy as it is, until mutate removes it; then
+    // nothing, until it opens the new file; then that file, empty. Never the mutant.
+    const left = { "refreshing the tree": increment, "reading the file's mode": increment, "removing the copy": undefined, "opening the mutant's file": "" };
+    for (const boundary of ["refreshing the tree", "reading the file's mode", "removing the copy", "opening the mutant's file"] as const) {
         const { root, scratch } = await project(strongCheck);
         const controller = new AbortController();
         const reason = new Error(`cancelled as mutate is ${boundary}`);
-        const real = { rm: files.rm, lstat: files.lstat };
+        const real = { rm: files.rm, lstat: files.lstat, open: files.open };
         let refreshed = 0;
+        const mutantFile = join("tree-1", "inc.js");
         // The unmutated check's tree is the first refreshed, the first mutant's the second.
         files.rm = async (path, options) => {
             if (/tree-\d+$/.test(String(path)) && ++refreshed === 2 && boundary === "refreshing the tree") controller.abort(reason);
-            return await real.rm(path, options);
+            const removed = await real.rm(path, options);
+            if (boundary === "removing the copy" && refreshed >= 2 && String(path).endsWith(mutantFile)) controller.abort(reason);
+            return removed;
         };
+        files.open = (async (path: Parameters<typeof files.open>[0], ...rest: unknown[]) => {
+            const opened = await (real.open as (...args: unknown[]) => ReturnType<typeof files.open>)(path, ...rest);
+            if (boundary === "opening the mutant's file" && refreshed >= 2 && String(path).endsWith(mutantFile)) controller.abort(reason);
+            return opened;
+        }) as typeof files.open;
         files.lstat = (async (path: Parameters<typeof files.lstat>[0], options?: Parameters<typeof files.lstat>[1]) => {
             const found = await real.lstat(path, options);
             if (boundary === "reading the file's mode" && refreshed >= 2 && String(path).endsWith(join("snapshot", "inc.js"))) controller.abort(reason);
@@ -205,7 +216,7 @@ test("a run cancelled as mutate turns to a mutant writes no mutant into its tree
             syncBuiltinESMExports();
         }
         assert.equal(refreshed, 2, `${boundary}: the run stopped at the first mutant's tree`);
-        assert.equal(await readFile(join(scratch, "cancelled", "tree-1", "inc.js"), "utf8"), increment, `${boundary}: the tree holds the file as it is, no mutant`);
+        assert.equal(await readFile(join(scratch, "cancelled", "tree-1", "inc.js"), "utf8").catch(() => undefined), left[boundary], `${boundary}: the tree holds no mutant`);
     }
 });
 

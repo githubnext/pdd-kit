@@ -874,9 +874,9 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
          * when `stop` ended it: a mutant after an iteration run's first survivor, or one running when its budget ran out.
          */
         const runMutant = async (worker: number, position: number, stop: AbortSignal): Promise<Result | undefined> => {
-            // A caller's abort stops a mutant before mutate touches its tree, and again after the last wait before it
-            // replaces the copy with the mutant, so a run cancelled as it turns to the next mutant, or to one it runs again
-            // alone, writes no mutant.
+            // A caller's abort stops a mutant before mutate touches its tree, and after each wait on the way to writing it
+            // (the copy's mode, its removal, the new file's opening), so a run cancelled as it turns to the next mutant, or
+            // to one it runs again alone, writes no mutant, whenever those file system calls finish.
             signal.throwIfAborted();
             const mutant = all[tried[position]!]!;
             const tree = treeOf(worker);
@@ -886,8 +886,10 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             const { mode } = await lstat(join(snapshot, mutant.file));
             signal.throwIfAborted();
             await rm(path, { force: true });
+            signal.throwIfAborted();
             const mutated = await open(path, "wx");
             try {
+                signal.throwIfAborted();
                 await mutated.writeFile(applyMutant(texts.get(mutant.file)!, mutant));
                 await mutated.chmod(mode & 0o777);
             } finally {
