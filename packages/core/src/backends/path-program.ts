@@ -14,12 +14,13 @@ export function pathName(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): str
 
 /**
  * The folders of `env`'s PATH that a program may come from, in their order: on Windows those that name their drive or
- * share (see `qualified`; `\folder` names neither), with PATH's name in any case, elsewhere those that start with `/`.
- * Never a relative or empty entry, which names a folder the command runs in.
+ * share (see `qualified`; `\folder` names neither), of the PATH spelling a program started with `env` gets
+ * (`pathName`), elsewhere those that start with `/`. Never a relative or empty entry, which names a folder the command
+ * runs in.
  */
 export function absolutePathFolders(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string[] {
   if (platform !== "win32") return posixAbsoluteFolders(env.PATH ?? "");
-  const key = Object.keys(env).find(name => name.toUpperCase() === "PATH");
+  const key = pathName(env, platform);
   return windowsAbsoluteFolders(key === undefined ? "" : env[key] ?? "");
 }
 

@@ -2590,13 +2590,14 @@ function pathName(env, platform) {
 }
 /**
  * The folders of `env`'s PATH that a program may come from, in their order: on Windows those that name their drive or
- * share (see `qualified`; `\folder` names neither), with PATH's name in any case, elsewhere those that start with `/`.
- * Never a relative or empty entry, which names a folder the command runs in.
+ * share (see `qualified`; `\folder` names neither), of the PATH spelling a program started with `env` gets
+ * (`pathName`), elsewhere those that start with `/`. Never a relative or empty entry, which names a folder the command
+ * runs in.
  */
 function absolutePathFolders(env = process.env, platform = process.platform) {
     if (platform !== "win32")
         return posixAbsoluteFolders(env.PATH ?? "");
-    const key = Object.keys(env).find(name => name.toUpperCase() === "PATH");
+    const key = pathName(env, platform);
     return windowsAbsoluteFolders(key === undefined ? "" : env[key] ?? "");
 }
 /**
@@ -2647,7 +2648,7 @@ return { qualified, windowsPathFolders, pathName, absolutePathFolders, programOn
 
 // backends/sh.ts
 const module_backends_sh = (() => {
-const { pathName, qualified, windowsPathFolders } = module_backends_path_program;
+const { absolutePathFolders, qualified } = module_backends_path_program;
 /**
  * The sh every POSIX system has, Git for Windows' shell included, by the path that no PATH lookup can change: a command
  * names it so, never `sh` alone, which a relative or empty PATH entry could find in the folder the command runs in.
@@ -2657,16 +2658,15 @@ const posixSh = "/bin/sh";
  * The sh that runs a backend's own command line, which is an sh script on every system: `posixSh` on Linux and macOS. On
  * Windows, Git for Windows' sh.exe by its absolute path, never cmd: the one in the Git folder of the git.exe on PATH
  * (Git's `cmd`, `bin` or `mingw64\bin` folder), else in Git's usual install folders. PATH is the spelling a program
- * started with `env` gets (`pathName`), so the sh is the same one `launchArgs` finds in that program's environment.
- * Only a path that names its drive or its share counts, so a relative one is never found again in the folder the check
- * runs in. Undefined on Windows with none.
+ * started with `env` gets (`absolutePathFolders`), so the sh is the same one `launchArgs` finds in that program's
+ * environment. Only a path that names its drive or its share counts, so a relative one is never found again in the
+ * folder the check runs in. Undefined on Windows with none.
  */
 function shProgram(platform = process.platform, env = process.env, exists = existsSync) {
     if (platform !== "win32")
         return posixSh;
     const roots = [];
-    const path = pathName(env, platform);
-    for (const folder of windowsPathFolders(path === undefined ? "" : env[path] ?? "").filter(qualified)) {
+    for (const folder of absolutePathFolders(env, platform)) {
         if (!exists(win32.join(folder, "git.exe")))
             continue;
         const parent = win32.dirname(folder);
