@@ -24,6 +24,9 @@ SpotGuaranteesCountOne == ~Two!OneInstallWrites /\ ~Two!OneHolder /\ One!OneInst
 \* Every install that returns the tool, returns it finished.
 SpotReturnedIsFinished == \A p \in Procs : pc[p] = "done" /\ alive[p] => folder = "finished"
 
+\* An install that gave the lock back, or stopped, holds nothing: not the lock, a descriptor of W or a job.
+SpotReleasedHoldsNothing == \A p \in Procs : pc[p] \in {"done", "stopped"} => ~holdsM[p] /\ ~ownW[p] /\ ~handle[p]
+
 \* An install holds the lock from the drain until it gives the lock back.
 SpotRunningHoldsLock == \A p \in Procs : alive[p] /\ pc[p] \in {"acquired", "run", "child", "drain", "publish", "release", "abandon"} => holdsM[p]
 
@@ -47,11 +50,11 @@ AcquiredNoDrain(p) ==
   /\ handle' = [handle EXCEPT ![p] = Windows]
   /\ recorded' = (recorded \/ Windows)
   /\ pc' = [pc EXCEPT ![p] = IF folder = "finished" THEN "release" ELSE "run"]
-  /\ UNCHANGED <<alive, holdsM, cmd, stopping, lost, folder, ran>>
+  /\ UNCHANGED <<alive, holdsM, cmd, lost, folder, ran>>
 AfterCommandNoDrain(p) ==
   /\ pc[p] = "drain"
   /\ pc' = [pc EXCEPT ![p] = "publish"]
-  /\ UNCHANGED <<alive, holdsM, ownW, cmd, stopping, lost, handle, recorded, folder, ran>>
+  /\ UNCHANGED <<alive, holdsM, ownW, cmd, lost, handle, recorded, folder, ran>>
 NoDrainStep(p) == alive[p] /\ (Open(p) \/ FindJob(p) \/ Try(p) \/ EndJob(p) \/ AcquiredNoDrain(p) \/ Run(p) \/ ChildExit(p) \/ AfterCommandNoDrain(p) \/ GiveUp(p) \/ Publish(p) \/ Release(p) \/ Abandon(p))
 NoDrainSpec == Init /\ [][\E p \in Procs : NoDrainStep(p) \/ Crash(p) \/ Write(p) \/ Die(p)]_vars
 

@@ -55,9 +55,9 @@ EXTENDS Naturals, FiniteSets
 
 CONSTANTS Procs, Windows, KillOnClose
 
-VARIABLES pc, alive, holdsM, ownW, cmd, stopping, lost, handle, recorded, folder, ran
+VARIABLES pc, alive, holdsM, ownW, cmd, lost, handle, recorded, folder, ran
 
-vars == <<pc, alive, holdsM, ownW, cmd, stopping, lost, handle, recorded, folder, ran>>
+vars == <<pc, alive, holdsM, ownW, cmd, lost, handle, recorded, folder, ran>>
 
 Init ==
   /\ pc = [p \in Procs |-> "open"]
@@ -65,7 +65,6 @@ Init ==
   /\ holdsM = [p \in Procs |-> FALSE]     \* p's process holds the lock of `<version>.lock`
   /\ ownW = [p \in Procs |-> FALSE]       \* POSIX: p's own descriptor of W, locked
   /\ cmd = [p \in Procs |-> FALSE]        \* processes p's command started still run, and may write
-  /\ stopping = [p \in Procs |-> FALSE]   \* Windows: their end has been asked for
   /\ lost = [p \in Procs |-> FALSE]       \* Windows: their job lost its name; no install can see them
   /\ handle = [p \in Procs |-> FALSE]     \* Windows: p holds the recorded job open
   /\ recorded = FALSE                      \* Windows: `<version>.job` names a job
@@ -88,24 +87,23 @@ CloseHandle(p) ==
   /\ IF Windows /\ handle[p] /\ ~\E q \in Procs \ {p} : alive[q] /\ handle[q]
        THEN IF KillOnClose
               THEN /\ cmd' = [q \in Procs |-> cmd[q] /\ lost[q]]
-                   /\ UNCHANGED <<stopping, lost>>
-              ELSE /\ stopping' = [q \in Procs |-> stopping[q] \/ (cmd[q] /\ ~lost[q])]
-                   /\ lost' = [q \in Procs |-> lost[q] \/ cmd[q]]
+                   /\ UNCHANGED lost
+              ELSE /\ lost' = [q \in Procs |-> lost[q] \/ cmd[q]]
                    /\ UNCHANGED cmd
-       ELSE UNCHANGED <<stopping, lost, cmd>>
+       ELSE UNCHANGED <<lost, cmd>>
 
 \* takeInstallLock opens the lock file.
 Open(p) ==
   /\ pc[p] = "open"
   /\ pc' = [pc EXCEPT ![p] = "try"]
-  /\ UNCHANGED <<alive, holdsM, ownW, cmd, stopping, lost, handle, recorded, folder, ran>>
+  /\ UNCHANGED <<alive, holdsM, ownW, cmd, lost, handle, recorded, folder, ran>>
 
 \* Windows: a waiting install reads `<version>.job` and holds the job it names, while the job is there.
 FindJob(p) ==
   /\ Windows /\ pc[p] = "try" /\ ~handle[p]
   /\ recorded /\ JobThere
   /\ handle' = [handle EXCEPT ![p] = TRUE]
-  /\ UNCHANGED <<pc, alive, holdsM, ownW, cmd, stopping, lost, recorded, folder, ran>>
+  /\ UNCHANGED <<pc, alive, holdsM, ownW, cmd, lost, recorded, folder, ran>>
 
 \* installLockTry takes the lock, or, while another holds it, `installed` finds the tool finished and it is used.
 Try(p) ==
@@ -113,17 +111,17 @@ Try(p) ==
   /\ \/ /\ ~\E q \in Procs : holdsM[q]
         /\ holdsM' = [holdsM EXCEPT ![p] = TRUE]
         /\ pc' = [pc EXCEPT ![p] = "end"]
-        /\ UNCHANGED <<handle, stopping, lost, cmd>>
+        /\ UNCHANGED <<handle, lost, cmd>>
      \/ /\ folder = "finished"
         /\ pc' = [pc EXCEPT ![p] = "done"]
         /\ CloseHandle(p)
         /\ UNCHANGED holdsM
   /\ UNCHANGED <<alive, ownW, recorded, folder, ran>>
 
-\* Windows: endHeld ends every process in the recorded job this install holds, what a killed holder left running.
+\* Windows: endHeld ends every process in the recorded job this install holds, what a killed holder left running. A
+\* process ends (Die) at any step, whether asked to or not, so this step only moves the install on to the drain.
 EndJob(p) ==
   /\ pc[p] = "end"
-  /\ stopping' = IF Windows /\ handle[p] THEN [q \in Procs |-> stopping[q] \/ q \in InNamedJob] ELSE stopping
   /\ pc' = [pc EXCEPT ![p] = "acquired"]
   /\ UNCHANGED <<alive, holdsM, ownW, cmd, lost, handle, recorded, folder, ran>>
 
@@ -136,7 +134,7 @@ Acquired(p) ==
   /\ handle' = [handle EXCEPT ![p] = Windows]
   /\ recorded' = (recorded \/ Windows)
   /\ pc' = [pc EXCEPT ![p] = IF folder = "finished" THEN "release" ELSE "run"]
-  /\ UNCHANGED <<alive, holdsM, cmd, stopping, lost, folder, ran>>
+  /\ UNCHANGED <<alive, holdsM, cmd, lost, folder, ran>>
 
 \* lock.run starts the command.
 Run(p) ==
@@ -144,27 +142,26 @@ Run(p) ==
   /\ cmd' = [cmd EXCEPT ![p] = TRUE]
   /\ ran' = [ran EXCEPT ![p] = TRUE]
   /\ pc' = [pc EXCEPT ![p] = "child"]
-  /\ UNCHANGED <<alive, holdsM, ownW, stopping, lost, handle, recorded, folder>>
+  /\ UNCHANGED <<alive, holdsM, ownW, lost, handle, recorded, folder>>
 
 \* runProcess returns: the command's own process exited; what it started may run on.
 ChildExit(p) ==
   /\ pc[p] = "child"
   /\ pc' = [pc EXCEPT ![p] = "drain"]
-  /\ UNCHANGED <<alive, holdsM, ownW, cmd, stopping, lost, handle, recorded, folder, ran>>
+  /\ UNCHANGED <<alive, holdsM, ownW, cmd, lost, handle, recorded, folder, ran>>
 
 \* settle after the command: POSIX, close the own descriptor of W and take W on a new one; Windows, no process in the job.
 AfterCommand(p) ==
   /\ pc[p] = "drain"
   /\ IF Windows THEN InNamedJob = {} ELSE ~(cmd[p] \/ \E q \in Procs \ {p} : ownW[q] \/ cmd[q])
   /\ pc' = [pc EXCEPT ![p] = "publish"]
-  /\ UNCHANGED <<alive, holdsM, ownW, cmd, stopping, lost, handle, recorded, folder, ran>>
+  /\ UNCHANGED <<alive, holdsM, ownW, cmd, lost, handle, recorded, folder, ran>>
 
-\* settle's wait ran out, or the signal ended it, while the command's processes still ran: on Windows they are ended
-\* (end), and the install stops; it gives the lock back with `<version>.job` still naming its job.
+\* settle's wait ran out, or the signal ended it, while the command's processes still ran: on Windows they are asked to
+\* end (end), which Die covers, and the install stops; it gives the lock back with `<version>.job` still naming its job.
 GiveUp(p) ==
   /\ pc[p] = "drain"
   /\ cmd[p]
-  /\ stopping' = IF Windows THEN [q \in Procs |-> stopping[q] \/ q \in InNamedJob] ELSE stopping
   /\ pc' = [pc EXCEPT ![p] = "abandon"]
   /\ UNCHANGED <<alive, holdsM, ownW, cmd, lost, handle, recorded, folder, ran>>
 
@@ -173,7 +170,7 @@ Publish(p) ==
   /\ pc[p] = "publish"
   /\ folder' = "finished"
   /\ pc' = [pc EXCEPT ![p] = "release"]
-  /\ UNCHANGED <<alive, holdsM, ownW, cmd, stopping, lost, handle, recorded, ran>>
+  /\ UNCHANGED <<alive, holdsM, ownW, cmd, lost, handle, recorded, ran>>
 
 \* release gives the lock back, closes its descriptor of W and, on Windows, its job, which it no longer records.
 Release(p) ==
@@ -208,13 +205,12 @@ Crash(p) ==
 Write(q) ==
   /\ cmd[q]
   /\ folder' = "written"
-  /\ UNCHANGED <<pc, alive, holdsM, ownW, cmd, stopping, lost, handle, recorded, ran>>
+  /\ UNCHANGED <<pc, alive, holdsM, ownW, cmd, lost, handle, recorded, ran>>
 
 \* What a command started ends: by itself, or once its end was asked for.
 Die(q) ==
   /\ cmd[q]
   /\ cmd' = [cmd EXCEPT ![q] = FALSE]
-  /\ stopping' = [stopping EXCEPT ![q] = FALSE]
   /\ lost' = [lost EXCEPT ![q] = FALSE]
   /\ UNCHANGED <<pc, alive, holdsM, ownW, handle, recorded, folder, ran>>
 
