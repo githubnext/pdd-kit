@@ -1,0 +1,228 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  spotBareRelease,
+  spotChannel,
+  spotDatedNightly,
+  spotDropsOverride,
+  spotDropsPath,
+  spotDropsToolchainVariable,
+  spotElanEmpty,
+  spotFirstPath,
+  spotForkOwner,
+  spotKeepsLongerName,
+  spotKeepsOtherVariable,
+  spotNamesPinnedToolchain,
+  spotNoColonIsLean,
+  spotNoPath,
+  spotNoSlash,
+  spotOverrideLeanOff,
+  spotPathAloneWhenEmpty,
+  spotPathFirstOnWindows,
+  spotPathKeepsSpelling,
+  spotRcWithoutNumber,
+  spotReleaseCandidate,
+  spotSplitsAtFirstColon,
+  spotTaggedRelease,
+  spotTwoParts,
+  spotTwoSlashes,
+} from "./toolchain-rules.ts";
+
+// The spot functions sit in toolchain-rules.ts, beside the helpers the rules' contracts name: lsc writes an imported
+// function's contract into this module with those helpers unqualified and without their module, so it can't build
+// here. Each refuted spot below claims a wrong answer from a spot function's proved contract, and must not prove.
+
+// pdd_refute: other_variable_dropped
+//@ skip
+//@ ensures \result === false
+export function refuteKeepsOtherVariable(): boolean {
+  return spotKeepsOtherVariable();
+}
+
+// pdd_refute: override_kept
+//@ skip
+//@ ensures \result === true
+export function refuteDropsOverride(): boolean {
+  return spotDropsOverride();
+}
+
+// pdd_refute: inherited_toolchain_kept
+//@ skip
+//@ ensures \result === true
+export function refuteDropsToolchainVariable(): boolean {
+  return spotDropsToolchainVariable();
+}
+
+// pdd_refute: inherited_path_kept_beside_the_new_one
+//@ skip
+//@ ensures \result === true
+export function refuteDropsPath(): boolean {
+  return spotDropsPath();
+}
+
+// pdd_refute: longer_name_dropped
+//@ skip
+//@ ensures \result === false
+export function refuteKeepsLongerName(): boolean {
+  return spotKeepsLongerName();
+}
+
+// pdd_refute: toolchain_bin_after_path
+//@ skip
+//@ ensures \result === "C:\\Windows;C:\\lean\\bin"
+export function refutePathFirstOnWindows(): string {
+  return spotPathFirstOnWindows();
+}
+
+// pdd_refute: empty_path_joined
+//@ skip
+//@ ensures \result === "/lean/bin:"
+export function refutePathAloneWhenEmpty(): string {
+  return spotPathAloneWhenEmpty();
+}
+
+// pdd_refute: path_spelling_changed
+//@ skip
+//@ ensures \result === "PATH"
+export function refutePathKeepsSpelling(): string {
+  return spotPathKeepsSpelling();
+}
+
+// pdd_refute: default_toolchain_named
+//@ skip
+//@ ensures \result === "stable"
+export function refuteNamesPinnedToolchain(): string {
+  return spotNamesPinnedToolchain();
+}
+
+// pdd_refute: lake_picks_its_own_lean
+//@ skip
+//@ ensures \result === "true"
+export function refuteOverrideLeanOff(): string {
+  return spotOverrideLeanOff();
+}
+
+// pdd_refute: last_path_taken
+//@ skip
+//@ ensures \result === 2
+export function refuteFirstPath(): number {
+  return spotFirstPath();
+}
+
+// pdd_refute: missing_path_found_first
+//@ skip
+//@ ensures \result === 0
+export function refuteNoPath(): number {
+  return spotNoPath();
+}
+
+// pdd_refute: bare_release_kept_bare
+//@ skip
+//@ ensures \result === "4.20.0"
+export function refuteBareRelease(): string {
+  return spotBareRelease();
+}
+
+// pdd_refute: release_candidate_kept_bare
+//@ skip
+//@ ensures \result === "4.20.0-rc2"
+export function refuteReleaseCandidate(): string {
+  return spotReleaseCandidate();
+}
+
+// pdd_refute: tagged_release_tagged_twice
+//@ skip
+//@ ensures \result === "vv4.34.0"
+export function refuteTaggedRelease(): string {
+  return spotTaggedRelease();
+}
+
+// pdd_refute: two_parts_read_as_release
+//@ skip
+//@ ensures \result === "v4.20"
+export function refuteTwoParts(): string {
+  return spotTwoParts();
+}
+
+// pdd_refute: rc_without_number_read_as_release
+//@ skip
+//@ ensures \result === "v4.20.0-rc"
+export function refuteRcWithoutNumber(): string {
+  return spotRcWithoutNumber();
+}
+
+// pdd_refute: channel_read_as_toolchain
+//@ skip
+//@ ensures \result === true
+export function refuteChannel(): boolean {
+  return spotChannel();
+}
+
+// pdd_refute: dated_nightly_read_as_channel
+//@ skip
+//@ ensures \result === false
+export function refuteDatedNightly(): boolean {
+  return spotDatedNightly();
+}
+
+// pdd_refute: split_at_last_colon
+//@ skip
+//@ ensures \result === "x"
+export function refuteSplitsAtFirstColon(): string {
+  return spotSplitsAtFirstColon();
+}
+
+// pdd_refute: no_colon_names_no_owner
+//@ skip
+//@ ensures \result === ""
+export function refuteNoColonIsLean(): string {
+  return spotNoColonIsLean();
+}
+
+// pdd_refute: fork_read_as_lean
+//@ skip
+//@ ensures \result === "leanprover"
+export function refuteForkOwner(): string {
+  return spotForkOwner();
+}
+
+// pdd_refute: two_slashes_accepted
+//@ skip
+//@ ensures \result === true
+export function refuteTwoSlashes(): boolean {
+  return spotTwoSlashes();
+}
+
+// pdd_refute: no_slash_accepted
+//@ skip
+//@ ensures \result === true
+export function refuteNoSlash(): boolean {
+  return spotNoSlash();
+}
+
+test("spotKeepsOtherVariable", () => assert.equal(spotKeepsOtherVariable(), true));
+test("spotDropsOverride", () => assert.equal(spotDropsOverride(), false));
+test("spotDropsToolchainVariable", () => assert.equal(spotDropsToolchainVariable(), false));
+test("spotDropsPath", () => assert.equal(spotDropsPath(), false));
+test("spotKeepsLongerName", () => assert.equal(spotKeepsLongerName(), true));
+test("spotPathFirstOnWindows", () => assert.equal(spotPathFirstOnWindows(), "C:\\lean\\bin;C:\\Windows"));
+test("spotPathAloneWhenEmpty", () => assert.equal(spotPathAloneWhenEmpty(), "/lean/bin"));
+test("spotPathKeepsSpelling", () => assert.equal(spotPathKeepsSpelling(), "Path"));
+test("spotNamesPinnedToolchain", () => assert.equal(spotNamesPinnedToolchain(), "leanprover/lean4:v4.34.0"));
+test("spotOverrideLeanOff", () => assert.equal(spotOverrideLeanOff(), "false"));
+test("spotElanEmpty", () => assert.equal(spotElanEmpty(), ""));
+test("spotFirstPath", () => assert.equal(spotFirstPath(), 1));
+test("spotNoPath", () => assert.equal(spotNoPath(), 2));
+test("spotBareRelease", () => assert.equal(spotBareRelease(), "v4.20.0"));
+test("spotReleaseCandidate", () => assert.equal(spotReleaseCandidate(), "v4.20.0-rc2"));
+test("spotTaggedRelease", () => assert.equal(spotTaggedRelease(), "v4.34.0"));
+test("spotTwoParts", () => assert.equal(spotTwoParts(), "4.20"));
+test("spotRcWithoutNumber", () => assert.equal(spotRcWithoutNumber(), "4.20.0-rc"));
+test("spotChannel", () => assert.equal(spotChannel(), false));
+test("spotDatedNightly", () => assert.equal(spotDatedNightly(), true));
+test("spotSplitsAtFirstColon", () => assert.equal(spotSplitsAtFirstColon(), "v4.34.0:x"));
+test("spotNoColonIsLean", () => assert.equal(spotNoColonIsLean(), "leanprover"));
+test("spotForkOwner", () => assert.equal(spotForkOwner(), "myfork"));
+test("spotTwoSlashes", () => assert.equal(spotTwoSlashes(), false));
+test("spotNoSlash", () => assert.equal(spotNoSlash(), false));
