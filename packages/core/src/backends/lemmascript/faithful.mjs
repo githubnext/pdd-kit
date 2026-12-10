@@ -412,7 +412,8 @@ function sequencePath(context, fn, path) {
   let declaration;
   const named = at => (ts.isParameter(at) || ts.isVariableDeclaration(at)) && ts.isIdentifier(at.name) && at.name.text === root;
   const walk = at => {
-    if (declaration) return;
+    // A type's parameter names (`(input: number) => number`) bind nothing at run time, as declaredNames reads them.
+    if (declaration || ts.isTypeNode(at)) return;
     if (named(at)) declaration = at;
     else ts.forEachChild(at, walk);
   };
