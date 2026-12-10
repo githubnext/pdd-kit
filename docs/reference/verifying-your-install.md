@@ -46,15 +46,15 @@ pdd-kit setup --dry-run
 ast_grep: PDD Kit's native module loads.
 ```
 
-If the module does not load, the output ends with the platform, the load error and what to do. For a release on Linux, it is similar to this:
+If the module does not load, the output ends with the platform, the error codes and what to do. For a release on Linux, it is similar to this:
 
 ```text
 ast_grep is unavailable: PDD Kit can't load its native module for linux-x64-gnu.
-  Load errors: …
+  Load errors: ERR_DLOPEN_FAILED; module pdd-kit-natives.linux-x64-gnu.node; platform linux-x64-gnu; PDD Kit 0.1.0-alpha.3
   Run PDD Kit's installer again. If the module still doesn't load, report it at https://github.com/githubnext/pdd-kit/issues with this message and the output of pdd-kit setup --dry-run, after you remove any private path or secret they show.
 ```
 
-PDD Kit shortens the errors on the `Load errors` line as well as it can. It replaces your home folder with `~` and each other full path with its last name. It shortens each web address to its scheme and host, and replaces `name=value` with `name=***`. It shows at most 500 characters of the errors. Before you share the message, check it for private paths and secrets.
+The `Load errors` line holds only error codes, the module's file name, the platform and the PDD Kit version. It never holds the loader's own text, which can name private paths.
 
 In that case, do these steps:
 
