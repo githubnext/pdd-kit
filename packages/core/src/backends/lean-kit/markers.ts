@@ -34,7 +34,7 @@ export function leanMarkers(source: string): SourceMarker[] {
     for (const word of watchedWords(line, names)) note(`${word}: ${watched[word]}`);
     if (usesLocalInstance(line, spaces)) note("local instance: can change which instance a statement means");
     if (usesSetOption(line, spaces)) note("set_option: an option that changes what is checked or how a statement is read");
-    if (hasDotRaw(line)) note("a dot before r and a quote: Lean reads a name or a raw string there by the syntax around it, so the scan can't tell where the string after it ends");
+    if (hasDotRaw(line)) note("a dot before r and a quote: a hint from the text alone, since Lean reads a name or a raw string there by the syntax around it; the scan reads a name, so a marker after it, on this line or later, may be missed");
     if (hasHiddenCharacter(original[index]!, hidden)) note("hidden or non-ASCII whitespace character");
   }
   return found;

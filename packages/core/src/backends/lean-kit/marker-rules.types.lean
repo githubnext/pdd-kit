@@ -224,10 +224,10 @@ def blankCharacter (state : LexState) (c : String) (next : String) : String :=
   if c = "\n" then
     "\n"
   else
-    if state.mode = 0 ∧ state.depth = 0 ∧ ¬(c = "/" ∧ next = "-") ∧ ¬(c = "-" ∧ next = "-") ∧ ¬(c = "'" ∧ state.word ≠ 1 ∧ next ≠ "'" ∧ state.seen ≠ 1) ∨ state.mode = 5 ∨ state.mode = 10 then
+    if state.mode = 0 ∧ state.depth = 0 ∧ ¬(c = "/" ∧ next = "-") ∧ ¬(c = "-" ∧ next = "-") ∧ ¬(c = "'" ∧ state.word ≠ 1 ∧ next ≠ "'" ∧ state.seen ≠ 1) ∨ state.mode = 10 then
       c
     else
-      if state.mode = 2 ∧ c = "\"" ∨ (state.mode = 11 ∨ state.mode = 12) ∧ (c = "\"" ∨ c = "#") then
+      if state.mode = 2 ∧ c = "\"" ∨ state.mode = 5 ∧ c = "»" ∨ (state.mode = 11 ∨ state.mode = 12) ∧ (c = "\"" ∨ c = "#") then
         c
       else
         " "

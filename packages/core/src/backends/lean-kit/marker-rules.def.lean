@@ -445,7 +445,7 @@ method spotNumberThenCharLiteral  returns (res : String)
     return _t40
 
 method spotGuillemetNameHoldsQuote  returns (res : String)
-  ensures ensures_1: (res = "«a\"b» sorry" : Prop)
+  ensures ensures_1: (res = "«   » sorry" : Prop)
   do
     let _t41 ← blankLean "«a\"b» sorry"
     return _t41
@@ -463,7 +463,7 @@ method spotQualifiedNameThenString  returns (res : String)
     return _t43
 
 method spotGuillemetQualifiedThenString  returns (res : String)
-  ensures ensures_1: (res = "«a».r\"  \" sorry" : Prop)
+  ensures ensures_1: (res = "« ».r\"  \" sorry" : Prop)
   do
     let _t44 ← blankLean "«a».r\"\\\"\" sorry"
     return _t44

@@ -174,17 +174,17 @@ export function lexStateAt(source: string, k: number): LexState {
 
 /**
  * What the scan reads in place of the character `c`, whose next character is `next`, in `state`: a newline for a
- * newline; `c` itself in code, in a name in `«` `»` and in a raw string's `r#"`, where a string's quotes are code too;
- * a raw string's closing `"` and `#`s; and a space for every other character of a comment, a string or a character
- * literal, its quotes included.
+ * newline; `c` itself in code and in a raw string's `r#"`, where a string's quotes are code too; a name's `«` and `»`,
+ * and a raw string's closing `"` and `#`s; and a space for every other character of a comment, a string, a character
+ * literal, its quotes included, or a name in `«` `»`, whose text is the name's, not code.
  */
 //@ pure
 export function blankCharacter(state: LexState, c: string, next: string): string {
   // Note: the call is the function itself, which the proofs of the loops that call it rely on.
   //@ ensures \result === blankCharacter(state, c, next)
   if (c === "\n") return "\n";
-  if ((state.mode === 0 && state.depth === 0 && !(c === "/" && next === "-") && !(c === "-" && next === "-") && !(c === "'" && state.word !== 1 && next !== "'" && state.seen !== 1)) || state.mode === 5 || state.mode === 10) return c;
-  if ((state.mode === 2 && c === "\"") || ((state.mode === 11 || state.mode === 12) && (c === "\"" || c === "#"))) return c;
+  if ((state.mode === 0 && state.depth === 0 && !(c === "/" && next === "-") && !(c === "-" && next === "-") && !(c === "'" && state.word !== 1 && next !== "'" && state.seen !== 1)) || state.mode === 10) return c;
+  if ((state.mode === 2 && c === "\"") || (state.mode === 5 && c === "\u00bb") || ((state.mode === 11 || state.mode === 12) && (c === "\"" || c === "#"))) return c;
   return " ";
 }
 
@@ -610,8 +610,8 @@ export function spotNumberThenCharLiteral(): string {
   return blankLean("1'\"' sorry");
 }
 
-// pdd_spot: a quote inside a name in guillemets opens no string.
-//@ ensures \result === "«a\"b» sorry"
+// pdd_spot: a quote inside a name in guillemets opens no string, and the name's text is blanked with it.
+//@ ensures \result === "«   » sorry"
 export function spotGuillemetNameHoldsQuote(): string {
   return blankLean("«a\"b» sorry");
 }
@@ -629,7 +629,7 @@ export function spotQualifiedNameThenString(): string {
 }
 
 // pdd_spot: a dot after a name in guillemets goes on the name too, so the quote after its r opens an ordinary string.
-//@ ensures \result === "«a».r\"  \" sorry"
+//@ ensures \result === "« ».r\"  \" sorry"
 export function spotGuillemetQualifiedThenString(): string {
   return blankLean("«a».r\"\\\"\" sorry");
 }

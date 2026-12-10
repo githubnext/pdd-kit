@@ -438,7 +438,7 @@ prove_correct spotNumberThenCharLiteral by
 
 prove_correct spotGuillemetNameHoldsQuote by
   velvet_vcgen [spotGuillemetNameHoldsQuote] with (expose_names; try finish)
-  apply MarkerRules.eq_of_slices _ _ (by rw [ensures_1])
+  apply MarkerRules.eq_of_slices _ _ (by rw [ensures_1]; decide)
   intro k hk
   rw [ensures_1] at hk
   rw [ensures_3 k hk]

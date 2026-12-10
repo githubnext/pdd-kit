@@ -90,4 +90,5 @@ test("a character literal holding a quote, a raw string ending in a backslash an
   assert.deepEqual(kinds("def f := (x).r\"\\\"\"\naxiom h : False\n"), [[1, "a dot before r and a quote"], [2, "axiom"]]);
   assert.deepEqual(kinds("def f := s.1.r\"\\\"\"\naxiom h : False\n"), [[2, "axiom"]]);
   assert.deepEqual(kinds("#show ..r#\"\\\"#\naxiom h : False\n"), [[2, "axiom"]]);
+  assert.deepEqual(kinds("def «.r\"x» : Nat := 0\naxiom h : False\n"), [[2, "axiom"]], "a dot inside a name in guillemets is the name's text, so it gets no mark");
 });
