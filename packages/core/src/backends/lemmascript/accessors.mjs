@@ -153,7 +153,10 @@ const runtimeNumbers = (ts, program, unit) => {
       if ((node.parent.flags & ts.NodeFlags.Const) !== 0 && value && (ts.isArrowFunction(value) || (ts.isFunctionExpression(value) && !value.name))) track(symbol, value);
     }
     if (ts.isFunctionDeclaration(node) && node.name && node.body) track(symbolOf(node.name), node);
-    if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(node.expression) && node.expression.text === "require"))) dynamicImport = true;
+    // A dynamic import, or `require` in any form a value can take (called, cast, renamed, `module.require`), can load a
+    // module's namespace and call its functions by no name the check counts.
+    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) dynamicImport = true;
+    if (ts.isIdentifier(node) && node.text === "require" && !inType(ts, node)) dynamicImport = true;
     ts.forEachChild(node, declare);
   };
   for (const file of files) declare(file);
@@ -212,9 +215,11 @@ const runtimeNumbers = (ts, program, unit) => {
     ts.forEachChild(node, mention);
   };
   for (const file of files) mention(file);
-  // Math is one object for the whole program: a file outside the unit that writes one of its members, or hands Math on
-  // as a value, can replace what the unit calls without calling the unit at all, so Math is read over every file.
+  // Math is one object for the whole program: a file that writes one of its members, hands Math on as a value, or reaches
+  // it as a member of another object (`globalThis.Math`, `g["Math"]`), can replace what the unit calls without calling
+  // the unit at all, so Math is read over every file of the program.
   const mathMention = node => {
+    if ((ts.isPropertyAccessExpression(node) && node.name.text === "Math") || (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) && node.argumentExpression.text === "Math")) mathKept = false;
     if (ts.isIdentifier(node) && node.text === "Math" && !declarationName(node) && !inType(ts, node)) {
       const symbol = symbolOf(node);
       if ((symbol?.declarations ?? []).length > 0 && symbol.declarations.every(library)) {
@@ -224,7 +229,7 @@ const runtimeNumbers = (ts, program, unit) => {
     }
     ts.forEachChild(node, mathMention);
   };
-  for (const file of unitFiles(ts, program, undefined)) if (!files.includes(file)) mathMention(file);
+  for (const file of unitFiles(ts, program, undefined)) mathMention(file);
   for (const [, entry] of functions) {
     for (const { index, binding } of entry.parameters) {
       if (dynamicImport || entry.escapes.length) binding.broken = true;

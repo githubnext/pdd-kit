@@ -251,6 +251,10 @@ test("a unit's keys are read over its own files and those they import: a dynamic
     const floor = ["export function pick(xs: number[], i: number): number {", "  return xs[Math.floor(i)]!;", "}"];
     assert.deepEqual(problemsIn({ "/unit.ts": floor, "/elsewhere.ts": elsewhere }, "/unit.ts", ["/unit.ts"]), [], "Math kept everywhere");
     assert.notDeepEqual(problemsIn({ "/unit.ts": floor, "/elsewhere.ts": ["Math.floor = (() => \"constructor\") as unknown as (x: number) => number;"] }, "/unit.ts", ["/unit.ts"]), [], "Math replaced outside the unit");
+    // Math reached as a member of another object, outside the unit, and require in a form other than a direct call.
+    assert.notDeepEqual(problemsIn({ "/unit.ts": floor, "/elsewhere.ts": ["(globalThis as any).Math.floor = () => \"constructor\";"] }, "/unit.ts", ["/unit.ts"]), [], "globalThis.Math replaced outside the unit");
+    assert.notDeepEqual(problemsIn({ "/unit.ts": floor, "/elsewhere.ts": ["const g: any = globalThis;", "g[\"Math\"].floor = () => \"constructor\";"] }, "/unit.ts", ["/unit.ts"]), [], "g[\"Math\"] replaced outside the unit");
+    assert.notDeepEqual(problemsIn({ "/unit.ts": [...unit, "export const later = (require as any)(\"./unit\");"] }, "/unit.ts", ["/unit.ts"]), [], "require behind a cast");
 });
 
 test("supports() refuses a unit that defines a getter, naming the line, and the report prints it with the plain-data assumption", { skip: process.platform === "win32" ? "the fake lsc and lake are shell scripts" : needsNativeAddon }, async () => {
