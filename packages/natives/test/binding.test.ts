@@ -3,7 +3,6 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
-import { pathToFileURL } from "node:url";
 
 import { needsNativeAddon } from "../../../tests/support/native-addon.ts";
 import { bindingLoads, ensureNativeModule, loadNativeBinding, missingModuleMessage, platformName } from "../binding.mjs";
@@ -20,6 +19,21 @@ function nativesFolder({ loads, crate = false, build }: { loads: boolean; crate?
   if (crate) writeFileSync(join(directory, "Cargo.toml"), "[package]\nname = \"stand-in\"\n");
   if (build !== undefined) writeFileSync(join(directory, "package.json"), JSON.stringify({ name: "stand-in", private: true, scripts: { build } }));
   return directory;
+}
+
+/** The `Load errors:` line of a release's message for `errors`, with the home folder `home`. */
+function loadErrorsLine(home: string, errors: string): string | undefined {
+  const variable = process.platform === "win32" ? "USERPROFILE" : "HOME";
+  const before = process.env[variable];
+  process.env[variable] = home;
+  try {
+    const directory = nativesFolder({ loads: false });
+    writeFileSync(join(directory, "pdd-kit-natives.linux-x64-gnu.node"), "");
+    return missingModuleMessage({ platform: "linux-x64-gnu", directory, failure: new Error(errors) }).split("\n").find(line => line.startsWith("Load errors: "));
+  } finally {
+    if (before === undefined) delete process.env[variable];
+    else process.env[variable] = before;
+  }
 }
 
 function ensure(directory: string, env: NodeJS.ProcessEnv = {}) {
@@ -76,20 +90,32 @@ describe("missingModuleMessage", () => {
     );
   });
 
-  test("shows the load errors as one bounded line, with the home folder as ~ and a URL's secrets hidden", () => {
-    const home = homedir();
-    const failure = new Error(
-      `Cannot find module '${join(home, "work", "pdd-kit", "x.node")}' (${pathToFileURL(join(home, "a.node")).href})\n\u001b[31mfrom https://someone:ghp_secret@npm.example.com/x.tgz\u001b[0m` +
-        ` or https://cdn.example.com/x.node?X-Amz-Signature=sig_secret&token=tok_secret#frag_secret\u0085then\u2028more\u202e ${"padding ".repeat(200)}`,
+  test("shortens what can be private in the load errors: each path to its last name, the home folder in any spelling, each web address to its host, and each name=value", () => {
+    const windows = process.platform === "win32";
+    // A home with a space, which splits a path into two words, written as Windows may also spell it.
+    const home = windows ? "C:\\Users\\Pat Doe" : "/home/pat doe";
+    const other = windows ? "c:/users/pat doe" : home;
+    const line = loadErrorsLine(
+      home,
+      `Cannot find module '${join(home, "work", "x.node")}' or ${other}/y.node\n` +
+        "from https://someone:ghp_secret@npm.example.com/a/b.tgz?X-Amz-Signature=sig_secret#frag_secret" +
+        " and https://cdn.example.com/x.node\u0085?token=tok_secret and TOKEN=env_secret \u001b[31mred\u001b[0m\u2028more\u202e GLIBC_2.38",
     );
-    const directory = nativesFolder({ loads: false });
-    writeFileSync(join(directory, "pdd-kit-natives.linux-x64-gnu.node"), "");
-    const line = missingModuleMessage({ platform: "linux-x64-gnu", directory, failure }).split("\n").find(each => each.startsWith("Load errors: "));
-    assert.ok(line !== undefined);
-    assert.ok(line.includes(`Cannot find module '${join("~", "work", "pdd-kit", "x.node")}' (file://~/a.node) from https://***@npm.example.com/x.tgz or https://cdn.example.com/x.node?*** then more padding`), line);
-    assert.ok(!line.includes(home) && !/ghp_secret|someone|sig_secret|tok_secret|frag_secret/.test(line), line);
-    assert.doesNotMatch(line, /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u, "no control, format or line-separator character is left");
-    assert.ok(line.length <= "Load errors: ".length + 500 && line.endsWith("…"), `${line.length}`);
+    assert.equal(line, "Load errors: Cannot find module '…/x.node' or …/y.node from https://npm.example.com/… and https://cdn.example.com/… ?token=*** and TOKEN=*** red more GLIBC_2.38");
+  });
+
+  test("writes a short home folder ~ too, never a folder whose name only starts with it", () => {
+    const home = process.platform === "win32" ? "C:\\u" : "/u";
+    assert.equal(loadErrorsLine(home, `in ${home}2 and ${home}`), "Load errors: in …/u2 and ~");
+  });
+
+  test("shows at most 500 characters of the load errors, cut between two characters", () => {
+    const line = loadErrorsLine(homedir(), `${"a".repeat(498)}\u{1F600} ${"tail ".repeat(20)}`) ?? "";
+    const shown = Array.from(line.slice("Load errors: ".length));
+    assert.equal(shown.length, 500);
+    assert.equal(shown.at(-2), "\u{1F600}");
+    assert.equal(shown.at(-1), "…");
+    assert.ok(line.isWellFormed());
   });
 
   test("points a host no release covers at a checkout build, as CONTRIBUTING.md describes", () => {

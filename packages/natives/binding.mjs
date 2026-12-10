@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, parse, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 /**
@@ -161,27 +161,55 @@ export function missingModuleMessage({ platform = platformName(), directory = na
 	return [what, ...(loadErrors ? [`Load errors: ${shownLoadErrors(loadErrors)}`] : []), ...fix].join("\n");
 }
 
-/** The most of the load errors a message shows. */
+/** The most characters of the load errors a message shows. */
 const LOAD_ERRORS_LIMIT = 500;
 
 /**
- * The load errors as a message shows them, which a person may paste into an issue: one line, with no Unicode control,
- * format or line-separator character (so no line break, terminal escape or reordering mark), the home folder written
- * `~`, as a path and as a file URL, the user and password and the query and fragment of any URL hidden, and at most
- * LOAD_ERRORS_LIMIT characters.
+ * The load errors as a message shows them, for a person who may paste the message into an issue. It shortens what can
+ * be private, as best it can: the home folder to `~`, then each path to its last name, each web address to its scheme
+ * and host, and each name=value to name=***. It is one line: each terminal escape, and each Unicode control, format and
+ * line-separator character, is a space. It shows at most LOAD_ERRORS_LIMIT characters, cut between two characters.
  */
 function shownLoadErrors(text) {
-	let shown = text.replace(/(?:\u001b\[|\u009b)[0-9;?]*[ -\/]*[@-~]/g, "").replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ");
-	// A home that is a root folder, such as "/", names no one, and writing it ~ would change every path.
-	const home = homedir().replace(/[\\/]+$/, "");
-	if (home.length > 2) shown = shown.replaceAll(pathToFileURL(home).href, "file://~").replaceAll(home, "~");
-	// A signed URL carries its secret in the query or the fragment, so those go whole, as the user and password do.
-	shown = shown
-		.replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, "$1***@")
-		.replace(/\b([a-z][a-z0-9+.-]*:\/\/[^\s?#]*)[?#]\S*/gi, "$1?***")
-		.replace(/\s+/g, " ")
-		.trim();
-	return shown.length > LOAD_ERRORS_LIMIT ? `${shown.slice(0, LOAD_ERRORS_LIMIT - 1)}…` : shown;
+	const shown = withoutHome(text)
+		.replace(/(?:\u001b\[|\u009b)[0-9;?]*[ -\/]*[@-~]/g, " ")
+		.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ")
+		.split(/\s+/)
+		.filter(Boolean)
+		.map(shownWord)
+		.join(" ");
+	const characters = Array.from(shown);
+	return characters.length > LOAD_ERRORS_LIMIT ? `${characters.slice(0, LOAD_ERRORS_LIMIT - 1).join("")}…` : shown;
+}
+
+/**
+ * `text` with the home folder written `~`, matched by the host's rules: either separator and any case on Windows, any
+ * case on macOS, and only as whole names, so a folder whose name only starts with the home's last name stays. A home
+ * that is a root, such as `/`, names no one and stays.
+ */
+function withoutHome(text) {
+	const home = homedir();
+	if (home === "" || parse(home).root === home) return text;
+	const escaped = home.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+	const separators = process.platform === "win32" ? escaped.replace(/\\\\|\//g, "[\\\\/]+") : escaped;
+	const caseless = process.platform === "win32" || process.platform === "darwin";
+	return text.replace(new RegExp(`${separators}(?![^\\s\\\\/'"\`),;:\\]])`, caseless ? "gi" : "g"), "~");
+}
+
+/**
+ * One word of the load errors as shown: a web address as its scheme and host, a name=value as name=***, and a path as
+ * its last name, unless it starts with ./ or ../, as the loader names its own files.
+ */
+function shownWord(word) {
+	const url = /([a-z][a-z0-9+.-]*):\/\/(?:[^@/?#]*@)?([^/?#@]*)/i.exec(word);
+	if (url) return `${word.slice(0, url.index)}${url[1]}://${url[2]}/…`;
+	const equals = word.indexOf("=");
+	if (equals >= 0) return `${word.slice(0, equals)}=***`;
+	const last = Math.max(word.lastIndexOf("/"), word.lastIndexOf("\\"));
+	if (last < 0) return word;
+	const lead = /^[^\w.~\\/]*/.exec(word)[0];
+	if (/^\.\.?[\\/]/.test(word.slice(lead.length))) return word;
+	return `${lead}…/${word.slice(last + 1)}`;
 }
 
 /** What `failure` and its causes say, in one line, without napi-rs's reinstall advice or Node's require stacks. */
@@ -202,8 +230,8 @@ export async function loadNativeBinding() {
  *
  * A load attempt rather than a filename scan, since a folder can hold another platform's or libc's build. The import
  * runs in a child process: loading an addon only to exit runs its destructors on a path nothing else exercises. The child
- * writes the loader's errors, and the message shows what it wrote as they are, whatever it is, so a child that crashes or
- * prints something else still gets the platform and what to do.
+ * writes the loader's errors, and the message shows them shortened as {@link missingModuleMessage} shows load errors,
+ * whatever the child wrote, so a child that crashes or prints something else still gets the platform and what to do.
  */
 function probeLoader(directory) {
 	const entry = join(directory, "index.js");
