@@ -372,7 +372,7 @@ export async function readReport(path: string): Promise<{ mutation: MutationRepo
  * stale. A file the report names twice, mutated and as an input, is read once and both records are compared with that
  * one text. The texts read come back with the problems, so the gate reads those files no more.
  */
-async function stale(contained: ContainedFiles, cwd: string, files: readonly { path: string; sha256: string; held?: boolean }[], allowed: { planned: ReadonlySet<string>; scratch?: string }): Promise<{ changed: string[]; read: Map<string, string> }> {
+async function stale(contained: ContainedFiles, cwd: string, files: readonly { path: string; sha256: string; held: boolean }[], allowed: { planned: ReadonlySet<string>; scratch?: string }): Promise<{ changed: string[]; read: Map<string, string> }> {
     const changed: string[] = [];
     const read = new Map<string, string>();
     const folders: Awaited<ReturnType<ContainedFiles>>[] = [];
@@ -390,7 +390,7 @@ async function stale(contained: ContainedFiles, cwd: string, files: readonly { p
             const inside = !isAbsolute(file.path) && !win32.isAbsolute(file.path) && pathFrom(cwd, path) === file.path;
             const outside = !inside && leavesFolder(relative(cwd, path));
             const planned = outside && allowed.planned.has(path);
-            const held = outside && !planned && file.held === true && allowed.scratch !== undefined && !leavesFolder(relative(allowed.scratch, path));
+            const held = outside && !planned && file.held && allowed.scratch !== undefined && !leavesFolder(relative(allowed.scratch, path));
             if (!inside && !planned && !held) {
                 changed.push(`it names ${file.path}, which isn't a path inside the project as the repository writes it, a file the plan names, or a check's input in the scratch folder (--scratch)`);
                 continue;
@@ -502,7 +502,7 @@ export async function judgeSpecQuality(input: JudgeInput): Promise<SpecQualityJu
             let counted = 0;
             for (const { report, path, claims } of ofKind) {
                 reports.push(path);
-                const { changed, read } = await stale(input.contained, input.cwd, [...report.files, ...report.inputs.map(file => ({ ...file, held: true }))], allowed);
+                const { changed, read } = await stale(input.contained, input.cwd, [...report.files.map(({ path, sha256 }) => ({ path, sha256, held: false })), ...report.inputs.map(({ path, sha256 }) => ({ path, sha256, held: true }))], allowed);
                 // A report counts only whole: none of a stale report's files is read again, by any name.
                 if (changed.length) {
                     problems.push(`${unit.name}: the ${kind} mutation report ${path} is stale: ${changed.join("; ")}.`);
@@ -605,7 +605,7 @@ export async function judgeSpecQuality(input: JudgeInput): Promise<SpecQualityJu
                     const unhashed = (unit.files ?? []).filter(file => !hashedPaths.has(inProject(input.cwd, file)));
                     if (unhashed.length) problems.push(`${unit.name}: the differential report ${run.report} doesn't hash ${unhashed.join(", ")}, the unit's real code, so an edit to it would go unseen; name it in the manifest's files.`);
                 }
-                const { changed } = await stale(input.contained, input.cwd, [report.manifest, ...report.files], allowed);
+                const { changed } = await stale(input.contained, input.cwd, [report.manifest, ...report.files].map(({ path, sha256 }) => ({ path, sha256, held: false })), allowed);
                 if (changed.length) problems.push(`${unit.name}: the differential report ${run.report} is stale: ${changed.join("; ")}.`);
                 const minimum = report.mode === "replay" ? thresholds.replayCases : thresholds.differentialCases;
                 if (report.errors.length) problems.push(`${unit.name}: the differential run didn't finish cleanly: ${report.errors.slice(0, 3).join("; ")}.`);
