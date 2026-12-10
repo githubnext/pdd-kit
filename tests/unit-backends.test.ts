@@ -33,6 +33,9 @@ test("each committed unit is checked apart: its source, its test, and the units 
     // A name of dots is a file name once .def.lean is on it: lsc writes src/...def.lean, not a file in another folder.
     "packages/core/src/dots.ts": `//@ lean-module ..\nexport const dots = 1;\n`,
     "packages/core/src/...def.lean": "",
+    // The backend reads a declaration file as TypeScript, as the CI steps' lean_unit lists it, so lsc's name pairs it.
+    "packages/core/src/shapes.d.ts": `export type Shape = number;\n`,
+    "packages/core/src/shapes.d.def.lean": "",
   };
   const found = committedUnits({ files: Object.keys(files), read: path => files[path] ?? "" });
   assert.deepEqual(found.units.map(unit => ({ name: unit.name, files: [...unit.files].sort() })).sort((a, b) => a.name.localeCompare(b.name)), [
@@ -42,6 +45,7 @@ test("each committed unit is checked apart: its source, its test, and the units 
     { name: "name-rules", files: ["packages/core/src/name-rules.ts"] },
     { name: "path-rules", files: ["packages/core/src/folder-rules.ts", "packages/core/src/path-rules.test.ts", "packages/core/src/path-rules.ts"] },
     { name: "renamed", files: ["packages/core/src/renamed.ts", "packages/core/src/slug-rules.ts"] },
+    { name: "shapes.d", files: ["packages/core/src/shapes.d.ts"] },
     { name: "slug-rules", files: ["packages/core/src/slug-rules.ts"] },
   ]);
   assert.deepEqual(found.unmatched, []);
@@ -57,9 +61,12 @@ test("a generated file no one tracked source is named by is unmatched, so the ch
     "packages/core/src/twice.ts": `export const one = 1;\n`,
     "packages/core/src/other.ts": `//@ lean-module twice\nexport const two = 2;\n`,
     "packages/core/src/twice.def.lean": "",
+    // TSX, which the backend refuses and the CI steps never list, is no unit's source.
+    "packages/core/src/view.tsx": `export const view = 1;\n`,
+    "packages/core/src/view.tsx.def.lean": "",
   };
   const found = committedUnits({ files: Object.keys(files), read: path => files[path] ?? "" });
-  assert.deepEqual(found.unmatched.sort(), ["models/orphan.def.lean", "packages/core/src/moved.def.lean", "packages/core/src/twice.def.lean"]);
+  assert.deepEqual(found.unmatched.sort(), ["models/orphan.def.lean", "packages/core/src/moved.def.lean", "packages/core/src/twice.def.lean", "packages/core/src/view.tsx.def.lean"]);
   assert.deepEqual(found.units, []);
 });
 

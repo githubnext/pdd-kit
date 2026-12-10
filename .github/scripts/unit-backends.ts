@@ -5,13 +5,11 @@ import { availableParallelism } from "node:os";
 import { join, posix } from "node:path";
 
 import { leanModuleDirective } from "../../packages/core/src/backends/lemmascript/lean-modules.ts";
+import { isTypeScript } from "../../packages/core/src/backends/lemmascript/unit.ts";
 import { imports, type Repository } from "./test-plan.ts";
 
-/** A TypeScript source lsc gen reads, other than a declaration file. */
-const isSource = (file: string) => /\.(?:[cm]?ts|tsx)$/.test(file) && !/\.d\.[cm]?ts$/.test(file);
-
 /** A test's source: its name ends in `.test` before the extension. */
-const isTest = (file: string) => /\.test\.(?:[cm]?ts|tsx)$/.test(file);
+const isTest = (file: string) => /\.test\.[cm]?ts$/.test(file);
 
 /**
  * The `.def.lean` file `lsc gen --backend=lean` writes for a source, as it names it (`leanBase`, with git's `/` paths):
@@ -28,14 +26,16 @@ export function generatedDefinition(source: string, text: string): string {
  * Each committed LemmaScript unit, as `pdd-kit tool backend` takes one: its name, and its files, which are its
  * TypeScript source, its test file when that is committed too, and the source of every unit those import, and so on
  * through those units' own imports, since the backend refuses a helper's contract unless the helper's file is in the
- * unit. A tracked `.def.lean` is matched to the one tracked source lsc gen writes it for (`generatedDefinition`);
+ * unit. A tracked `.def.lean` is matched to the one tracked source lsc gen writes it for (`generatedDefinition`), of
+ * the files the backend reads as TypeScript (`isTypeScript`: `.ts`, `.mts` and `.cts`, as the CI steps' `lean_unit`
+ * lists them, never TSX, which the backend refuses);
  * one that matches none, or more than one, is `unmatched`, which the check fails on rather than leaving it out. A unit
  * is a matched source that isn't a test, and its test is the source beside it named like it with `.test` before the
  * extension. Units are checked apart, so one unit's code never counts in another's checks.
  */
 export function committedUnits(repository: Repository): { units: { name: string; files: string[] }[]; unmatched: string[] } {
   const writers = new Map<string, string[]>();
-  for (const file of repository.files.filter(isSource)) {
+  for (const file of repository.files.filter(isTypeScript)) {
     const generated = generatedDefinition(file, repository.read(file));
     writers.set(generated, [...writers.get(generated) ?? [], file]);
   }
@@ -48,7 +48,7 @@ export function committedUnits(repository: Repository): { units: { name: string;
   }
   const edges = imports(repository);
   const units = [...sources].filter(source => !isTest(source)).map(source => {
-    const extension = /\.(?:[cm]?ts|tsx)$/.exec(source)![0];
+    const extension = /\.[cm]?ts$/.exec(source)![0];
     const test = `${source.slice(0, -extension.length)}.test${extension}`;
     const own = sources.has(test) ? [source, test] : [source];
     const files = new Set(own);
