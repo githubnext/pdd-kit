@@ -22,8 +22,26 @@ const uncoveredLine = (fact: TrustFact) => `UNPROVED   ${fact.where}  ${fact.kin
  * when cut, so a line a tool printed can neither drive the terminal nor flood the account.
  */
 function displayed(entry: string): string {
-  const clean = [...entry.replace(/(?:\u001b\[|\u009b)[0-?]*[ -/]*[@-~]/g, "").replace(/[\u0000-\u001f\u007f-\u009f]/g, "")];
-  return clean.length > 300 ? `${clean.slice(0, 300).join("")}…` : clean.join("");
+  // One pass that keeps at most 300 code points and stops at the 301st, so an entry's size never sets what it allocates.
+  const csi = /(?:\u001b\[|\u009b)[0-?]*[ -/]*[@-~]/y;
+  let shown = "";
+  let kept = 0;
+  for (let at = 0; at < entry.length;) {
+    csi.lastIndex = at;
+    if (csi.test(entry)) {
+      at = csi.lastIndex;
+      continue;
+    }
+    const point = entry.codePointAt(at)!;
+    const width = point > 0xffff ? 2 : 1;
+    if (point > 0x1f && (point < 0x7f || point > 0x9f)) {
+      if (kept === 300) return `${shown}…`;
+      shown += entry.slice(at, at + width);
+      kept++;
+    }
+    at += width;
+  }
+  return shown;
 }
 
 /** The line for evidence that covers no obligation. */
