@@ -233,14 +233,12 @@ prove_correct tripleEnd by
     · omega
   · intro p hp1 hp2
     apply invariant_3 p hp1
-    split_ifs at hp2 with hs
-    · omega
-    · omega
+    all_goals split_ifs at hp2 with hs <;> omega
   · omega
   · omega
-  · intro p hp1 hp2
+  · intro p hp1 hp2 hp3
     by_cases hps : p < scan
-    · exact invariant_3 p hp1 hps
+    · exact invariant_3 p hp1 hps hp3
     · obtain rfl : p = scan := by omega
       intro hm
       simp [hm.1, hm.2.1, hm.2.2] at h_loop
@@ -364,6 +362,20 @@ theorem bounds_push {a b : Array Int} {x y : Int} (hab : a.size = b.size)
   rcases Nat.lt_or_ge k a.size with h1 | h1
   · rw [push_lt x h1, push_lt y (by omega)]; exact h k h1
   · rw [push_at x (by omega), push_at y (by omega)]; exact ⟨hx, hxy⟩
+
+/-- Every span's end stays at or before the scan: a pushed span ends there, and the scan only moves on. -/
+theorem ends_push {a b : Array Int} {x y c d : Int} (hab : a.size = b.size)
+    (h : ∀ k < a.size, b[k]! ≤ c) (hcd : c ≤ d) (hy : y ≤ d) :
+    ∀ k < (a.push x).size, (b.push y)[k]! ≤ d := by
+  intro k hk
+  rw [Array.size_push] at hk
+  rcases Nat.lt_or_ge k a.size with h1 | h1
+  · rw [push_lt y (by omega)]; exact le_trans (h k h1) hcd
+  · rw [push_at y (by omega)]; exact hy
+
+theorem ends_mono {a b : Array Int} {c d : Int} (h : ∀ k < a.size, b[k]! ≤ c) (hcd : c ≤ d) :
+    ∀ k < a.size, b[k]! ≤ d :=
+  fun k hk => le_trans (h k hk) hcd
 
 theorem sorted_push {a b : Array Int} {x y : Int} (hab : a.size = b.size)
     (h : ∀ k : Nat, k + 1 < a.size → b[k]! ≤ a[k + 1]!) (hlast : ∀ k < a.size, b[k]! ≤ x) :
@@ -694,6 +706,10 @@ prove_correct maskSpans by
          · have : ((«at» : Nat) : Int) < ↑e := by rw [he]; new_end_gt
            omega)
       | (refine kse_mono invariant_5 (fun s e h => ⟨h.1, ?_⟩); omega))
+  repeat (case invariant_26 =>
+    first
+      | exact ends_push invariant_2 invariant_26 (by omega) (by omega)
+      | (exact ends_mono invariant_26 (by omega)))
   repeat (case invariant_6 =>
     refine sorted_push invariant_2 invariant_6 (fun k hk => ?_)
     have h1 := kse_at invariant_4 invariant_5 k hk
@@ -1149,6 +1165,26 @@ prove_correct spotSpecLineIsSpecToItsEnd by
 
 prove_correct spotSingleQuotedStringRunsToItsQuote by
   velvet_vcgen [spotSingleQuotedStringRunsToItsQuote] with expose_names
+  obtain ⟨hsz, h0⟩ := first_start ensures_3 ensures_4 ensures_5 ensures_6 ensures_14 ensures_15 0 (by decide) (by decide)
+    (by decide)
+  have hb := ensures_3 0 hsz
+  obtain ⟨hq1, hq2⟩ := ensures_13 0 0 (a.hiddenEnds[0]!.toNat) hsz h0.symm (Int.toNat_of_nonneg (by omega))
+    (by decide) (by decide) (by decide) (by decide) (by decide)
+    (fun ⟨⟨j, hj, h1, _⟩, _⟩ => by have := (ensures_14 j hj).1; simp only [nc] at h1; omega) (fun h => absurd h.1 (by decide))
+  have key : a.hiddenEnds[0]!.toNat = 5 := by
+    generalize hE : a.hiddenEnds[0]!.toNat = e at hq1 hq2
+    have hlo : 0 < e := by omega
+    have hhi : e ≤ 6 := by simp at hb; omega
+    interval_cases e
+    all_goals first
+      | rfl
+      | (have h := (hq2 (by decide)).1; omega)
+      | (have h := (hq2 (by decide)).2.1; revert h; ev; done)
+      | (have h := hq1 4 (by omega) (by omega) (by ev); revert h; ev; done)
+  omega
+
+prove_correct spotJavaScriptSingleQuotedStringRunsToItsQuote by
+  velvet_vcgen [spotJavaScriptSingleQuotedStringRunsToItsQuote] with expose_names
   obtain ⟨hsz, h0⟩ := first_start ensures_3 ensures_4 ensures_5 ensures_6 ensures_14 ensures_15 0 (by decide) (by decide)
     (by decide)
   have hb := ensures_3 0 hsz
