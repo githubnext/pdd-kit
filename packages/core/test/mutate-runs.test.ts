@@ -10,7 +10,7 @@ import { mutantJobs, specQualityTools } from "../src/backends/spec-quality-tools
 import { registry } from "../src/backends/registry.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import { UsageError } from "../src/backends/tool-help.ts";
-import { isSafeProcessGroupId } from "../src/process-group.ts";
+import { isSafeProcessGroupId, isValidPositivePid } from "../src/process-group.ts";
 import { mutantLanguage, mutantsOf } from "../src/workflows/lib/mutants.ts";
 import type { MutationReport } from "../src/workflows/lib/spec-quality.ts";
 
@@ -418,7 +418,10 @@ test("a check that ends by itself leaving a process in its group keeps its outco
     const log = join(scratch, "folders.log");
     await writeFile(join(root, "check.mjs"), `import { spawn } from "node:child_process";\nimport { appendFileSync } from "node:fs";\nimport { basename } from "node:path";\nconst left = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });\nappendFileSync(${JSON.stringify(log)}, basename(process.cwd()) + " " + left.pid + "\\n");\nleft.unref();\n`);
     t.after(async () => {
-        for (const line of (await readFile(log, "utf8").catch(() => "")).trim().split("\n")) try { process.kill(Number(line.split(" ")[1])); } catch {}
+        for (const line of (await readFile(log, "utf8").catch(() => "")).trim().split("\n")) {
+            const pid = Number(line.split(" ")[1]);
+            if (isValidPositivePid(pid)) try { process.kill(pid); } catch {}
+        }
     });
     const { outcomes } = await run(root, scratch, "work", ["--jobs", "1", "--max", "2"]);
     const folders = (await readFile(log, "utf8")).trim().split("\n").map(line => line.split(" ")[0]);
