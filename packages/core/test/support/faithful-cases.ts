@@ -341,6 +341,8 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             [lines("export function f(xs: number[], i: number): number {", "  //@ type i nat", "  let s = 0;", "  let at = i;", "  if (at < xs.length) {", "    let k = 0;", "    while (k < 3) {", "      //@ decreases 3 - k", "      if (k === 1) {", "        at = at + 5;", "      } else {", "        s = s + xs[at]!;", "      }", "      k = k + 1;", "    }", "  }", "  return s;", "}"), "element-read"],
             // A let that grows from a name is at least that name only while the name doesn't change.
             [lines("export function f(xs: number[], n: number): number {", "  let lo = n;", "  let b = lo;", "  lo = 0;", "  b = b + 1;", "  if (lo >= 0 && b < xs.length) return xs[b]!;", "  return 0;", "}"), "element-read"],
+            // A callback's parameter takes the elements it is handed, signed, whatever alias it is annotated with.
+            [lines("//@ type nat", "type Offset = number;", "export function f(values: number[], picks: number[]): boolean {", "  return picks.some((i: Offset) => i < values.length && values[i]! > 0);", "}"), "element-read"],
             // An alias of number with no //@ type nat line types an integer.
             [lines("type Offset = number;", "export function f(units: string[], at: Offset): string {", "  return at < units.length ? units[at]! : \"\";", "}"), "element-read"],
             // A let that may shrink isn't at least where it started.
