@@ -144,18 +144,29 @@ const runtimeNumbers = (ts, program, unit) => {
   };
   let dynamicImport = false;
   /**
+   * The types a value of `type` may be: each arm of a union, through a type parameter's constraint and an alias, which
+   * may be a union in turn. TypeScript's own lookup on a union answers only for a member every arm has.
+   */
+  const arms = type => {
+    const apparent = checker.getApparentType(type);
+    if (apparent.isUnion()) return apparent.types.flatMap(arms);
+    return type.isUnion() ? type.types.flatMap(arms) : [apparent];
+  };
+  /** Whether a value of `type` may hold a member called `name`: whether any type it may be has one. */
+  const mayHold = (type, name) => arms(type).some(arm => checker.getPropertyOfType(arm, name) !== undefined);
+  /**
    * Whether `node` may read the member called `name` of an object: a member access (`x.name`, `x["name"]`,
    * `x[("name")]`), or a destructuring's key (`{ name: v }`, `{ ["name"]: v }`, as a binding or as an assignment's
    * target), by that name; a member access by a key the check can't read, on an object whose type has a member of that
    * name (the global object's type has every global); and a destructuring by such a key, which may read any member of
-   * anything. An object literal that builds an object reads nothing. A key the check can't read on any other object,
-   * one typed `any` included, is taken to reach no built-in: code outside the unit is taken to use what TypeScript
-   * says of its values, and lsc's own Lean takes `Math`'s members to be the built-ins, so a write through a computed key
-   * on an untyped value outside the unit is assumed not to replace a Math built-in.
+   * anything. An object literal that builds an object reads nothing. In the unit's files (`inUnit`), a key the check
+   * can't read on an object typed `any` or `unknown` may reach anything too, since nothing there says what it is. A key
+   * the check can't read on any other object, and on an untyped one outside the unit, is taken to reach no built-in:
+   * code outside the unit is taken to use what TypeScript says of its values, and lsc's own Lean takes `Math`'s members
+   * to be the built-ins, so a write through a computed key on an untyped value outside the unit is assumed not to
+   * replace a Math built-in.
    */
-  /** Whether a value of `type` may hold a member called `name`: whether any type it may be (each arm of a union, a type parameter's constraint) has one. */
-  const mayHold = (type, name) => (type.isUnion() ? type.types : [type]).some(arm => checker.getPropertyOfType(checker.getApparentType(arm), name) !== undefined);
-  const reaches = (node, name) => {
+  const reaches = (node, name, inUnit) => {
     /** A key's spelling: an identifier's, or a literal's (behind parentheses and casts); undefined for any other key. */
     const keyOf = (key, identifierIsName) => {
       const at = key && ts.isComputedPropertyName(key) ? unwrapped(ts, key.expression) : unwrapped(ts, key);
@@ -167,7 +178,8 @@ const runtimeNumbers = (ts, program, unit) => {
     if (ts.isElementAccessExpression(node)) {
       const key = keyOf(node.argumentExpression, false);
       if (key !== undefined) return key === name;
-      return mayHold(checker.getTypeAtLocation(node.expression), name);
+      const type = checker.getTypeAtLocation(node.expression);
+      return (inUnit && arms(type).some(arm => (arm.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0)) || mayHold(type, name);
     }
     const destructured = ts.isBindingElement(node) && node.parent && ts.isObjectBindingPattern(node.parent) ? node.propertyName ?? node.name
       : (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) && node.parent && assignedTo(node.parent) ? node.name : undefined;
@@ -210,7 +222,7 @@ const runtimeNumbers = (ts, program, unit) => {
     // A dynamic import, or `require` in any form a value can take (called, cast, renamed, `module.require`), can load a
     // module's namespace and call its functions by no name the check counts.
     if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) dynamicImport = true;
-    if ((ts.isIdentifier(node) && node.text === "require" && !inType(ts, node)) || reaches(node, "require") || (ts.isCallExpression(node) || ts.isNewExpression(node)) && handsOn(node, "require")) dynamicImport = true;
+    if ((ts.isIdentifier(node) && node.text === "require" && !inType(ts, node)) || reaches(node, "require", true) || (ts.isCallExpression(node) || ts.isNewExpression(node)) && handsOn(node, "require")) dynamicImport = true;
     ts.forEachChild(node, declare);
   };
   for (const file of files) declare(file);
@@ -272,8 +284,9 @@ const runtimeNumbers = (ts, program, unit) => {
   // Math is one object for the whole program: a file that writes one of its members, hands Math on as a value, or may
   // reach it as a member of another object (`globalThis.Math`, `g[("Math")]`, `g[key]` on the global object or `any`),
   // can replace what the unit calls without calling the unit at all, so Math is read over every file of the program.
+  let inUnit = false;
   const mathMention = node => {
-    if (reaches(node, "Math") || handsOn(node, "Math")) mathKept = false;
+    if (reaches(node, "Math", inUnit) || handsOn(node, "Math")) mathKept = false;
     if (ts.isIdentifier(node) && node.text === "Math" && !declarationName(node) && !inType(ts, node)) {
       const symbol = symbolOf(node);
       if ((symbol?.declarations ?? []).length > 0 && symbol.declarations.every(library)) {
@@ -283,7 +296,10 @@ const runtimeNumbers = (ts, program, unit) => {
     }
     ts.forEachChild(node, mathMention);
   };
-  for (const file of unitFiles(ts, program, undefined)) mathMention(file);
+  for (const file of unitFiles(ts, program, undefined)) {
+    inUnit = files.includes(file);
+    mathMention(file);
+  }
   for (const [, entry] of functions) {
     for (const { index, binding } of entry.parameters) {
       if (dynamicImport || entry.escapes.length) binding.broken = true;

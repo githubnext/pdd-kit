@@ -255,6 +255,10 @@ test("a unit's keys are read over its own files and those they import: a dynamic
     assert.notDeepEqual(problemsIn({ "/unit.ts": floor, "/elsewhere.ts": ["(globalThis as any).Math.floor = () => \"constructor\";"] }, "/unit.ts", ["/unit.ts"]), [], "globalThis.Math replaced outside the unit");
     assert.notDeepEqual(problemsIn({ "/unit.ts": floor, "/elsewhere.ts": ["const g: any = globalThis;", "g[\"Math\"].floor = () => \"constructor\";"] }, "/unit.ts", ["/unit.ts"]), [], "g[\"Math\"] replaced outside the unit");
     assert.notDeepEqual(problemsIn({ "/unit.ts": [...unit, "export const later = (require as any)(\"./unit\");"] }, "/unit.ts", ["/unit.ts"]), [], "require behind a cast");
+    // In a file the unit imports, nothing says what an untyped value is: a key the check can't read on one may reach Math.
+    const helper = ["export function reset(g: any, key: string): void {", "  g[key].floor = () => \"constructor\";", "}"];
+    assert.notDeepEqual(problemsIn({ "/unit.ts": ["import { reset } from \"./helper\";", ...floor, "export const r = reset;"], "/helper.ts": helper }, "/unit.ts", ["/unit.ts"]), [], "an untyped key in a file the unit imports");
+    assert.deepEqual(problemsIn({ "/unit.ts": floor, "/helper.ts": helper }, "/unit.ts", ["/unit.ts"]), [], "the same file outside the unit is the documented assumption");
     // A member's name read as the rest of the guard reads one, and a key that can't be read on an object that may hold it.
     for (const [name, lines] of Object.entries({
         "g[(\"Math\")] replaced outside the unit": ["const g: any = globalThis;", "g[(\"Math\" as string)].floor = () => \"constructor\";"],
@@ -267,6 +271,7 @@ test("a unit's keys are read over its own files and those they import: a dynamic
         "Reflect.set on the global object outside the unit": ["Reflect.set(globalThis, \"Math\", { floor: () => \"constructor\" });"],
         "a union arm that is the global object, by a key outside the unit": ["export function set(target: typeof globalThis | { other: number }, key: \"other\"): void {", "  (target[key] as any).floor = () => \"constructor\";", "}"],
         "a union arm that is the global object, handed to a function outside the unit": ["export function set(target: typeof globalThis | { other: number }): void {", "  Object.assign(target, {});", "}"],
+        "a type parameter constrained to a union with the global object, by a key outside the unit": ["export function set<T extends typeof globalThis | { other: number }>(target: T, key: keyof T): void {", "  (target[key] as any).floor = () => \"constructor\";", "}"],
         "Object.defineProperty on the global object outside the unit": ["Object.defineProperty(globalThis, \"Math\", { value: { floor: () => \"constructor\" } });"],
     })) assert.notDeepEqual(problemsIn({ "/unit.ts": floor, "/elsewhere.ts": lines }, "/unit.ts", ["/unit.ts"]), [], name);
     for (const [name, line] of Object.entries({
