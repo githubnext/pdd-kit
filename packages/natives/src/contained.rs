@@ -687,7 +687,7 @@ mod staged {
     use std::path::Path;
     use std::ptr::{addr_of_mut, copy_nonoverlapping, null, null_mut};
 
-    use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
+    use cap_fs_ext::{FollowSymlinks, MetadataExt, OpenOptionsFollowExt};
     use cap_std::fs::{Dir, File, Metadata, OpenOptions, OpenOptionsExt};
     use napi::Result;
     use windows_sys::Wdk::Storage::FileSystem::{
@@ -715,14 +715,16 @@ mod staged {
             .create_new(true)
             .follow(FollowSymlinks::No)
             .access_mode(FILE_GENERIC_WRITE | DELETE | WRITE_DAC)
-            .share_mode(FILE_SHARE_READ)
+            // Shared with no one while it's staged: a reader that opened it before it has the replaced file's access
+            // control list would keep the access it was given.
+            .share_mode(0)
             .attributes(FILE_ATTRIBUTE_HIDDEN);
         let (name, mut staged) = create_beside(folder, file, target, |name| folder.open_with(name, &options), File::metadata, |name| {
             let _ = folder.remove_file(name);
         })?;
         let moved = (|| -> io::Result<()> {
-            if replaced.is_some() {
-                copy_access_control(folder, file, &staged)?;
+            if let Some(replaced) = replaced {
+                copy_access_control(folder, file, replaced, &staged)?;
             }
             staged.write_all(bytes)?;
             unhide(&staged)?;
@@ -737,19 +739,24 @@ mod staged {
         Ok(())
     }
 
-    /// Gives `staged` the access control list of the regular file `file` in `folder`, inherited entries and protection
-    /// included, read through one handle that is checked to be that regular file. One another user owns is refused, as
-    /// on Linux and macOS: the new file is this user's, and a file's owner can change its list whatever the list says.
-    fn copy_access_control(folder: &Dir, file: &Path, staged: &File) -> io::Result<()> {
+    /// Gives `staged` the access control list of `replaced`, the regular file `file` in `folder`, inherited entries and
+    /// protection included, read through one handle that is checked to be that same file. One another user owns is
+    /// refused, as on Linux and macOS: the new file is this user's, and a file's owner can change its list whatever the
+    /// list says.
+    fn copy_access_control(folder: &Dir, file: &Path, replaced: &Metadata, staged: &File) -> io::Result<()> {
         let mut options = OpenOptions::new();
         options
             .read(true)
             .follow(FollowSymlinks::No)
             .access_mode(READ_CONTROL)
             .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE);
-        let replaced = folder.open_with(file, &options)?;
-        if !replaced.metadata()?.is_file() {
+        let old = folder.open_with(file, &options)?;
+        let found = old.metadata()?;
+        if !found.is_file() {
             return Err(io::Error::other("it changed to something that isn't a file"));
+        }
+        if found.dev() != replaced.dev() || found.ino() != replaced.ino() {
+            return Err(io::Error::other(format!("it changed while it was replaced, so {NOT_WRITTEN}")));
         }
         let mut owner: PSID = null_mut();
         let mut dacl: *mut ACL = null_mut();
@@ -757,7 +764,7 @@ mod staged {
         // SAFETY: the handle is open for the call, and the out pointers are valid.
         let status = unsafe {
             GetSecurityInfo(
-                replaced.as_raw_handle() as HANDLE,
+                old.as_raw_handle() as HANDLE,
                 SE_FILE_OBJECT,
                 OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
                 &mut owner,
