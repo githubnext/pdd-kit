@@ -286,7 +286,7 @@ test("real palcs and F*: setup's readiness check passes, the check command verif
     assert.match(report, /C# src\/Assumed\.cs:9: Assume/);
 });
 
-test("real palcs: in each of pal-csharp's own test programs palcs translates, the trust account asks to verify exactly the members palcs emits a function for, at the C# start palcs records; pal-csharp skips one annotated struct method without a word, which the account refuses", { skip: realPalcs, timeout: 3_600_000 }, async t => {
+test("real palcs: in each of pal-csharp's own test programs palcs translates, the trust account asks to verify exactly the members, getters and setters apart, that palcs emits a function for, at the C# start palcs records, and finds no code it can't classify; pal-csharp skips one annotated struct method without a word, which the account refuses", { skip: realPalcs, timeout: 3_600_000 }, async t => {
     const home = process.env.PDD_KIT_PALCS_HOME!;
     const differences: string[] = [];
     for (const name of (await readdir(join(home, "test"))).sort()) {
@@ -299,16 +299,30 @@ test("real palcs: in each of pal-csharp's own test programs palcs translates, th
         if (await execFileAsync(palcsPaths(home).palcs, ["-o", out, ...files], { cwd: dir }).then(() => false, () => true)) continue;
         const markers = await boundMarkers(home, files, dir);
         assert.ok(typeof markers !== "string", `${name}: ${markers}`);
-        const asked = new Set(markers.filter(marker => marker.kind === "member" && !marker.message).map(marker => `${basename(marker.file)}:${marker.line - 1}:${marker.character}`));
+        assert.deepEqual(markers.filter(marker => marker.kind === "unclassified"), [], name);
+        const asked = new Set(markers.filter(marker => marker.kind === "member" && !marker.message).map(marker => `${basename(marker.file)}:${marker.line - 1}:${marker.character}${marker.role === "set" ? ":set" : ""}`));
         const read = readSourceRanges(await readFile(join(out, "source_range_info.json"), "utf8"));
         assert.deepEqual(read.unread, [], name);
-        const emitted = new Set(read.records.filter(entry => entry.construct.startsWith("func_") && entry.module === `Func_${entry.construct.slice(5)}`).map(entry => `${basename(entry.file)}:${entry.line}:${entry.character}`));
+        const emitted = new Set(read.records.filter(entry => entry.construct.startsWith("func_") && entry.module === `Func_${entry.construct.slice(5)}`).map(entry => `${basename(entry.file)}:${entry.line}:${entry.character}${/_set_/.test(entry.construct) ? ":set" : ""}`));
         for (const member of asked) if (!emitted.has(member)) differences.push(`${name} ${member}: asked, and palcs emits no function for it`);
         for (const member of emitted) if (!asked.has(member)) differences.push(`${name} ${member}: palcs emits a function the account doesn't ask for`);
     }
     // At the pinned pal-csharp, ordereddict's Bag<T>.Cell.Count(), a struct method with [Ensures] under
     // [assembly: TranslateAnnotatedOnly], is neither translated nor refused. The account asks for it and refuses.
     assert.deepEqual(differences, ["ordereddict Ordered.cs:613:28: asked, and palcs emits no function for it"]);
+
+    // Executable code in a shape the account doesn't classify is printed as such, never passed over or exempt.
+    const odd = await mkdtemp(join(tmpdir(), "pdd-kit-palcs-unclassified-"));
+    t.after(() => rm(odd, { recursive: true, force: true }));
+    const file = join(odd, "Odd.cs");
+    await writeFile(file, "using System;\n\npublic class Odd\n{\n    ~Odd() { }\n    public event Action? Changed { add { } remove { } }\n    public int F() { int G() => 1; return G(); }\n}\n");
+    const read = await boundMarkers(home, [file], odd);
+    assert.ok(typeof read !== "string", String(read));
+    assert.deepEqual(read.filter(marker => marker.kind === "unclassified").map(marker => [marker.line, marker.message]), [
+        [5, "a destructor, a member shape the trust account doesn't classify"],
+        [6, "an event with accessors, a member shape the trust account doesn't classify"],
+        [7, "a local function, a member shape the trust account doesn't classify"],
+    ]);
 });
 
 /** A project that compiles every C# file beside it against pal-csharp's annotations, its Release build checking overflow when `checked`. */

@@ -128,45 +128,90 @@ string? Exempt(ISymbol symbol)
     if (annotatedOnly && !annotated) return "unannotated, outside [assembly: TranslateAnnotatedOnly]'s scope (R20.1, R22.3)";
     return null;
 }
-void PrintMember(Location location, string name, string? exempt)
+void PrintMember(SyntaxToken token, string name, string role, string? exempt, string kind = "member")
 {
-    var span = location.GetLineSpan();
-    Console.WriteLine(JsonSerializer.Serialize(new { kind = "member", file = span.Path, line = span.StartLinePosition.Line + 1, character = span.StartLinePosition.Character, name, message = exempt }));
+    var span = token.GetLocation().GetLineSpan();
+    Console.WriteLine(JsonSerializer.Serialize(new { kind, file = span.Path, line = span.StartLinePosition.Line + 1, character = span.StartLinePosition.Character, name, role, message = exempt }));
 }
+bool HasBody(SyntaxNode? body) => body is not null;
 var given = new HashSet<string>(args.Select(Path.GetFullPath));
 foreach (var tree in compilation.SyntaxTrees.Where(t => given.Contains(Path.GetFullPath(t.FilePath))))
 {
     var model = compilation.GetSemanticModel(tree);
-    foreach (var node in tree.GetRoot().DescendantNodes())
+    // The lambdas palcs lifts into functions of their own in a member it verifies: each passed, with each lambda around
+    // it, to a method the compilation declares. One passed to PalLang (Pal.Forall) is specification, and one passed to
+    // a method from another assembly (LINQ) is read through that method's image, so neither is a function of its own.
+    void Lambdas(SyntaxNode member, ISymbol symbol)
     {
-        bool Bodied(AccessorListSyntax? list) => list?.Accessors.Any(a => a.Body is not null || a.ExpressionBody is not null) ?? false;
-        SyntaxToken? token = node switch
-        {
-            MethodDeclarationSyntax m when m.Body is not null || m.ExpressionBody is not null => m.Identifier,
-            ConstructorDeclarationSyntax c when c.Body is not null || c.ExpressionBody is not null => c.Identifier,
-            OperatorDeclarationSyntax o when o.Body is not null || o.ExpressionBody is not null => o.OperatorToken,
-            ConversionOperatorDeclarationSyntax o when o.Body is not null || o.ExpressionBody is not null => o.Type.GetFirstToken(),
-            PropertyDeclarationSyntax p when p.ExpressionBody is not null || Bodied(p.AccessorList) => p.Identifier,
-            IndexerDeclarationSyntax ix when ix.ExpressionBody is not null || Bodied(ix.AccessorList) => ix.ThisKeyword,
-            _ => null,
-        };
-        if (token is null || model.GetDeclaredSymbol(node) is not { } symbol) continue;
-        var exempt = Exempt(symbol);
-        PrintMember(token.Value.GetLocation(), symbol.ToDisplayString(), exempt);
-        if (exempt is not null) continue;
-        // A lambda palcs lifts into a function of its own: one passed, with each lambda around it, to a method the
-        // compilation declares. One passed to PalLang (Pal.Forall) is specification, and one passed to a method from
-        // another assembly (LINQ) is read through that method's image, so neither is a function of its own.
-        foreach (var lambda in node.DescendantNodes().OfType<AnonymousFunctionExpressionSyntax>())
+        foreach (var lambda in member.DescendantNodes().OfType<AnonymousFunctionExpressionSyntax>())
         {
             var lifted = true;
-            for (SyntaxNode? at = lambda; at is not null && at != node; at = at.Parent)
+            for (SyntaxNode? at = lambda; at is not null && at != member; at = at.Parent)
             {
                 if (at is not AnonymousFunctionExpressionSyntax || at.Parent is not ArgumentSyntax { Parent.Parent: InvocationExpressionSyntax call }) continue;
                 var target = model.GetSymbolInfo(call).Symbol as IMethodSymbol;
                 if (target is null || target.ContainingNamespace?.ToDisplayString() == "PalLang" || target.OriginalDefinition.DeclaringSyntaxReferences.IsEmpty) lifted = false;
             }
-            PrintMember(lambda.GetLocation(), $"a lambda in {symbol.ToDisplayString()}", lifted ? null : "passed to PalLang or to a method another assembly declares, so no function of its own");
+            PrintMember(lambda.GetFirstToken(), $"a lambda in {symbol.ToDisplayString()}", "", lifted ? null : "passed to PalLang or to a method another assembly declares, so no function of its own");
+        }
+    }
+    foreach (var node in tree.GetRoot().DescendantNodes())
+    {
+        switch (node)
+        {
+            // A method or a constructor, at its name as palcs's provenance records it; an operator, a conversion and any
+            // other method declaration at its first token, as palcs takes it (Pal.Compiler's Candidate.Identifier).
+            case BaseMethodDeclarationSyntax method when method.Body is not null || method.ExpressionBody is not null:
+            {
+                if (model.GetDeclaredSymbol(method) is not IMethodSymbol symbol) continue;
+                if (method is DestructorDeclarationSyntax) { PrintMember(method.GetFirstToken(), symbol.ToDisplayString(), "", "a destructor, a member shape the trust account doesn't classify", "unclassified"); continue; }
+                var token = method switch { MethodDeclarationSyntax m => m.Identifier, ConstructorDeclarationSyntax c => c.Identifier, _ => method.GetFirstToken() };
+                var exempt = Exempt(symbol);
+                PrintMember(token, symbol.ToDisplayString(), "", exempt);
+                if (exempt is null) Lambdas(method, symbol);
+                continue;
+            }
+            // A property or an indexer: each accessor with a body is a function of its own (R9.20, R22.13), all at the
+            // property's name or the indexer's this, a setter apart from the getter by its role.
+            case BasePropertyDeclarationSyntax property when property is PropertyDeclarationSyntax or IndexerDeclarationSyntax:
+            {
+                if (model.GetDeclaredSymbol(property) is not IPropertySymbol symbol) continue;
+                var token = property is PropertyDeclarationSyntax named ? named.Identifier : ((IndexerDeclarationSyntax)property).ThisKeyword;
+                var arrow = property is PropertyDeclarationSyntax p ? p.ExpressionBody : ((IndexerDeclarationSyntax)property).ExpressionBody;
+                if (arrow is not null)
+                {
+                    var exempt = Exempt(symbol);
+                    PrintMember(token, symbol.ToDisplayString(), "get", exempt);
+                    if (exempt is null) Lambdas(property, symbol);
+                    continue;
+                }
+                foreach (var accessor in property.AccessorList is null ? Enumerable.Empty<AccessorDeclarationSyntax>() : property.AccessorList.Accessors)
+                {
+                    if (accessor.Body is null && accessor.ExpressionBody is null) continue;
+                    var role = accessor.Keyword.ValueText;
+                    if (role is not ("get" or "set" or "init")) { PrintMember(accessor.Keyword, $"{symbol.ToDisplayString()}.{role}", role, "an accessor the trust account doesn't classify", "unclassified"); continue; }
+                    var exempt = Exempt(symbol) ?? (model.GetDeclaredSymbol(accessor) is { } method ? Exempt(method) : null);
+                    PrintMember(token, $"{symbol.ToDisplayString()}.{role}", role == "get" ? "get" : "set", exempt);
+                    if (exempt is null) Lambdas(accessor, symbol);
+                }
+                continue;
+            }
+            // Executable code in a shape the account doesn't classify: never passed over, never exempt.
+            case EventDeclarationSyntax e when e.AccessorList?.Accessors.Any(a => a.Body is not null || a.ExpressionBody is not null) == true:
+                PrintMember(e.Identifier, model.GetDeclaredSymbol(e)?.ToDisplayString() ?? e.Identifier.ValueText, "", "an event with accessors, a member shape the trust account doesn't classify", "unclassified");
+                continue;
+            case LocalFunctionStatementSyntax local when local.Body is not null || local.ExpressionBody is not null:
+                PrintMember(local.Identifier, local.Identifier.ValueText, "", "a local function, a member shape the trust account doesn't classify", "unclassified");
+                continue;
+            case GlobalStatementSyntax global:
+                PrintMember(global.GetFirstToken(), "a top-level statement", "", "a top-level statement, which the trust account doesn't classify", "unclassified");
+                continue;
+            case TypeDeclarationSyntax type when type.ParameterList is not null:
+                // A primary constructor has no body of its own: its parameters are captured, or for a record are its
+                // properties, which the compiler writes. Arguments it passes to a base constructor are code it runs.
+                if (type.BaseList?.Types.OfType<PrimaryConstructorBaseTypeSyntax>().Any(b => b.ArgumentList.Arguments.Count > 0) == true)
+                    PrintMember(type.Identifier, model.GetDeclaredSymbol(type)?.ToDisplayString() ?? type.Identifier.ValueText, "", "a primary constructor's arguments to its base, which the trust account doesn't classify", "unclassified");
+                continue;
         }
     }
 }
@@ -334,9 +379,10 @@ const runIn = (argv: readonly string[], cwd: string, env: Record<string, string>
 /**
  * What the markers program prints: an attribute, an error or an unbound attribute palcs's compilation has, a drift from
  * the build, with what it says, or a member pal-csharp must verify, at the token palcs's provenance records for it (its
- * 0-based character), with why pal-csharp's rules exempt it when they do.
+ * 0-based character), a setter apart from a getter by its role, with why pal-csharp's rules exempt it when they do; or
+ * executable code in a shape the account doesn't classify.
  */
-export type Marker = { kind: "attribute" | "error" | "unbound" | "drift" | "member"; file: string; line: number; name: string; message?: string | null; character?: number };
+export type Marker = { kind: "attribute" | "error" | "unbound" | "drift" | "member" | "unclassified"; file: string; line: number; name: string; message?: string | null; character?: number; role?: string };
 
 /**
  * What the build that ships compiles, as MSBuild evaluates the project's Release configuration: what to call it, its
@@ -480,10 +526,14 @@ export type PalcsTrustOptions = {
   build?: ReleaseBuild | string;
 };
 
+/** The key a member is matched by: its file, the 0-based line and character palcs records, and whether it is a setter. */
+const memberKey = (file: string, line: number, character: number, setter: boolean) => `${file}:${line}:${character}${setter ? ":set" : ""}`;
+
 /**
  * The obligation source of a palcs run: each member the markers program reads that pal-csharp's rules don't exempt, an
- * obligation of kind `verified` keyed by its file and the 0-based line and character palcs's provenance records for it,
- * from the file it is in. An exempt member gets a line saying why. A file the markers were read for whole with nothing
+ * obligation of kind `verified` keyed by its file, the 0-based line and character palcs's provenance records for it, and
+ * whether it is a setter, from the file it is in; and each piece of executable code the markers program can't classify,
+ * unread. An exempt member gets a line saying why. A file the markers were read for whole with nothing
  * to verify is declared to hold nothing to check; when the markers couldn't be read, no file is.
  */
 export function palcsObligations(ledger: TrustLedger, members: readonly Marker[] | undefined, files: readonly string[], show: (path: string) => string, key: (path: string) => string): string[] {
@@ -491,12 +541,17 @@ export function palcsObligations(ledger: TrustLedger, members: readonly Marker[]
   const asked = new Set<string>();
   for (const member of members ?? []) {
     const from = show(member.file);
+    if (member.kind === "unclassified") {
+      lines.push(ledger.unread(`UNREAD     ${from}:${member.line}  ${member.name}: ${member.message ?? "a member shape the trust account doesn't classify"}`));
+      asked.add(key(member.file));
+      continue;
+    }
     if (member.message) {
       lines.push(`EXEMPT     ${from}:${member.line}  ${member.name}: ${member.message}`);
       continue;
     }
     asked.add(key(member.file));
-    const unknown = ledger.obligation(from, "verified", `${key(member.file)}:${member.line - 1}:${member.character ?? -1}`, `${from}:${member.line} ${member.name}`);
+    const unknown = ledger.obligation(from, "verified", memberKey(key(member.file), member.line - 1, member.character ?? -1, member.role === "set"), `${from}:${member.line} ${member.name}`);
     if (unknown !== undefined) lines.push(unknown);
   }
   if (members !== undefined) for (const file of files) if (!asked.has(key(file))) ledger.nothingToCheck(show(file));
@@ -565,7 +620,8 @@ export async function palcsTrust(options: PalcsTrustOptions): Promise<{ text: st
   else {
     for (const construct of ledger.records(readSourceRanges(ranges), "source_range_info.json", lines)) {
       if (!construct.construct.startsWith("func_") || construct.module !== `Func_${construct.construct.slice(5)}` || !verified.has(construct.module)) continue;
-      ledger.evidence("verified", `${key(resolve(root, construct.file))}:${construct.line}:${construct.character}`, construct.module);
+      // A setter's function is named for set_<name>, a getter's for get_<name> or the property's own name (R9.20, R22.13).
+      ledger.evidence("verified", memberKey(key(resolve(root, construct.file)), construct.line, construct.character, /_set_/.test(construct.construct)), construct.module);
     }
   }
 
@@ -593,7 +649,7 @@ export async function palcsTrust(options: PalcsTrustOptions): Promise<{ text: st
   if (typeof markers === "string") lines.push(ledger.incomplete(`PROBLEM    ${markers}`));
   else {
     for (const marker of markers) {
-      if (marker.kind === "member") continue;
+      if (marker.kind === "member" || marker.kind === "unclassified") continue;
       if (marker.kind === "error") fail(`C#         ${show(marker.file)}:${marker.line}  the compiler can't compile it as palcs does: ${marker.name}`);
       else if (marker.kind === "unbound") fail(`C#         ${show(marker.file)}:${marker.line}  the compiler binds the attribute [${marker.name}] to nothing, so what it is can't be read`);
       else if (marker.kind === "drift") fail(`DRIFT      ${show(marker.file)}:${marker.line}  ${marker.name ? `${marker.name}: ` : ""}${marker.message ?? ""}`);
@@ -604,7 +660,7 @@ export async function palcsTrust(options: PalcsTrustOptions): Promise<{ text: st
       }
     }
   }
-  lines.push(...palcsObligations(ledger, typeof markers === "string" ? undefined : markers.filter(marker => marker.kind === "member"), files, show, key));
+  lines.push(...palcsObligations(ledger, typeof markers === "string" ? undefined : markers.filter(marker => marker.kind === "member" || marker.kind === "unclassified"), files, show, key));
   const ir = await readFile(join(out, palcsIrFile), "utf8").catch(() => undefined);
   if (ir === undefined) lines.push(ledger.incomplete(`PALCS      ${show(out)}/${palcsIrFile} is missing: the IR \`palcs --print-ir\` prints, which shows each Pal.InlinePulse, wasn't kept`));
   else for (const inline of irInlinePulses(ir, root)) sites.push(place("Pal.InlinePulse, raw Pulse pal-csharp takes as written", inline.file, inline.line));
