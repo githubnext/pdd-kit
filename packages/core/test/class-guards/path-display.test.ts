@@ -198,11 +198,56 @@ function joinedMap(node: Node): Node | undefined {
   return call !== undefined && Node.isCallExpression(call) && call.getExpression() === join ? call : undefined;
 }
 
+/** How many functions a returned message is followed out of, to where it is printed. */
+const returnsFollowed = 2;
+
+/** The node that names the function `body` is the body or a return of: a declared function's name, or a const's. */
+function functionName(fn: Node): Node | undefined {
+  if (Node.isFunctionDeclaration(fn) || Node.isMethodDeclaration(fn)) return fn.getNameNode();
+  if (Node.isArrowFunction(fn) || Node.isFunctionExpression(fn)) {
+    const declaration = fn.getParent();
+    if (declaration !== undefined && Node.isVariableDeclaration(declaration) && declaration.getInitializer() === fn) return declaration.getNameNode();
+  }
+  return undefined;
+}
+
+const callsPrinted = new Map<Node, boolean>();
+
 /**
- * Whether a template is a message a person reads. It is when it, or a template it sits in, is an account's line by its
- * tag, or by where it ends up, through any parentheses, condition, concatenation, or list a map makes and a join joins.
+ * Whether what the function `fn` returns is printed: it is called, wherever the function is used, and every call of it
+ * is itself a message, such as `throw new Error(trustGateAdvice(…))` or `lines.push(`note: ${advice(…)}`)`. A function
+ * whose result also goes elsewhere, such as into code it writes or a key, is printed at those messages, not inside it.
  */
-function message(template: Node): boolean {
+function returnPrinted(fn: Node, depth: number): boolean {
+  if (depth >= returnsFollowed) return false;
+  const known = callsPrinted.get(fn);
+  if (known !== undefined) return known;
+  callsPrinted.set(fn, false);
+  const name = functionName(fn);
+  let printed = false;
+  if (name !== undefined && Node.isIdentifier(name)) {
+    for (const reference of name.findReferencesAsNodes()) {
+      const access = reference.getParent();
+      const callee = access !== undefined && Node.isPropertyAccessExpression(access) && access.getNameNode() === reference ? access : reference;
+      const call = callee.getParent();
+      if (call === undefined || !Node.isCallExpression(call) || call.getExpression() !== callee) continue;
+      if (!message(call, depth + 1)) {
+        printed = false;
+        break;
+      }
+      printed = true;
+    }
+  }
+  callsPrinted.set(fn, printed);
+  return printed;
+}
+
+/**
+ * Whether a template, or what holds it, is a message a person reads. It is when it, or a template it sits in, is an
+ * account's line by its tag, or by where it ends up, through any parentheses, condition, concatenation, list a map
+ * makes and a join joins, or function that returns it to a place that prints it.
+ */
+function message(template: Node, depth = 0): boolean {
   let at: Node = template;
   for (;;) {
     if (Node.isTemplateExpression(at) && accountTag.test(at.getHead().getLiteralText())) return true;
@@ -227,6 +272,12 @@ function message(template: Node): boolean {
     if (Node.isPropertyAccessExpression(callee)) return messageFunction.test(callee.getName());
     return Node.isIdentifier(callee) && messageFunction.test(callee.getText());
   }
+  // `return `${path} is stale``, or an arrow's body: a message when what the function returns is printed.
+  if (Node.isReturnStatement(parent)) {
+    const fn = parent.getFirstAncestor(node => Node.isFunctionDeclaration(node) || Node.isArrowFunction(node) || Node.isFunctionExpression(node) || Node.isMethodDeclaration(node));
+    return fn !== undefined && returnPrinted(fn, depth);
+  }
+  if ((Node.isArrowFunction(parent)) && parent.getBody() === at) return returnPrinted(parent, depth);
   return Node.isPropertyAssignment(parent) && messageProperty.test(parent.getName());
 }
 
@@ -234,17 +285,19 @@ function message(template: Node): boolean {
 function unprinted(file: SourceFile, pathCalls: ReadonlySet<Node>): Hit[] {
   const hits: Hit[] = [];
   for (const template of file.getDescendants().filter(Node.isTemplateExpression)) {
-    if (!message(template)) continue;
+    // The paths a template interpolates raw are found first, so only a template with one is followed to where it ends up.
+    const found: Hit[] = [];
     for (const span of template.getTemplateSpans()) {
       const value = span.getExpression();
       if (callsDeclared(value, printers)) continue;
-      if (pathValue(value, pathCalls)) hits.push(hit(value));
+      if (pathValue(value, pathCalls)) found.push(hit(value));
       else if (Node.isCallExpression(value)) {
         // `outside.join(", ")`: a list of paths, which a person reads only through `.map(printedPath)`.
         const callee = value.getExpression();
-        if (Node.isPropertyAccessExpression(callee) && callee.getName() === "join" && pathList(callee.getExpression(), pathCalls)) hits.push(hit(value, "a list of paths"));
+        if (Node.isPropertyAccessExpression(callee) && callee.getName() === "join" && pathList(callee.getExpression(), pathCalls)) found.push(hit(value, "a list of paths"));
       }
     }
+    if (found.length && message(template)) hits.push(...found);
   }
   return hits;
 }
@@ -312,6 +365,11 @@ test("PI-5 finds a path a message prints raw, and not one printedPath or shownPa
       'import { repositoryPath, shownPath } from "./workflows/lib/repository-paths.ts";',
       "const gateFolder = \".github/pdd-kit\";",
       "const realPathOf = (path: string) => path;",
+      "function describeGate(root: string): string {",
+      "  const gate: string = join(root, \".github\");",
+      "  return `the gate at ${gate} is missing`;",
+      "}",
+      "const keyOf = (root: string) => `${join(root, \"key\")}\\0`;",
       "export function report(root: string, file: string, lines: string[], problems: string[], source: { path: string }) {",
       // Seven hits: an error, a console line, two lines pushed onto lists a person reads, a refusal's and an error's property, and an account line found by its tag.
       "  if (!file) throw new Error(`can't read ${file}`);",
@@ -342,12 +400,20 @@ test("PI-5 finds a path a message prints raw, and not one printedPath or shownPa
       "  if (outside.length) problems.push(`DRIFT ${outside[0]} first, then ${strays.join(\", \")}`);",
       "  const resolved: string | undefined = outside[1];",
       "  if (named) problems.push(`BUILD at ${resolved ?? \"no build\"}`);",
+      // Two hits: a path in a message a function returns, which a throw prints, and one an arrow returns, which a list a
+      // person reads holds.
+      "  const advice = (file: string) => `${file} is stale: write it again`;",
+      "  if (!file) throw new Error(advice(join(root, file)));",
+      "  lines.push(`note: ${describeGate(root)}`);",
+      // None: a path in what a function returns that nothing prints, or that a message prints and a key also takes.
+      "  const key = keyOf(root);",
+      "  problems.push(`DRIFT at ${keyOf(file)}`);",
       // None: a list a person reads through printedPath.
       "  if (outside.length) throw new Error(`${outside.map(printedPath).join(\", \")} are outside`);",
       "  return [refusal, repo, target, unsupported];",
       "}",
     ].join("\n"),
-  }, 14);
+  }, 16);
 });
 
 test("PI-6 finds a comparison that reads what printedPath prints, and not one of the path itself", () => {

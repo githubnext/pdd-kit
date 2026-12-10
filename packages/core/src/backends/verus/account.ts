@@ -1547,7 +1547,7 @@ function writtenByBuiltin(record: HygieneRecord | undefined, copyCrate: string, 
   return (site, name, writer, producer) => {
     if (!sourceLines.has(site.source)) sourceLines.set(site.source, lineIndex(site.source.text));
     const lines = sourceLines.get(site.source)!;
-    const where = (entry: DeriveEntry) => `#[derive(${entry.path})] at ${printedPath(relative(packageDir, site.source.path).split(sep).join("/"))}:${lines.lineOf(entry.start)}`;
+    const where = (entry: DeriveEntry) => `#[derive(${printedPath(entry.path)})] at ${printedPath(relative(packageDir, site.source.path).split(sep).join("/"))}:${lines.lineOf(entry.start)}`;
     const named = deriveEntriesOf(site, name).filter(entry => entry.name === writer.name);
     // Another attribute macro around a derive of that name could hand rustc's built-in derive tokens placed where the
     // code wrote the derive, and so pass for it.
@@ -2060,7 +2060,7 @@ export function buildEnvironment(crate: string, verusVersion: string, env: Reado
   // Windows they don't agree: Rust's Command takes `<name>.exe` only, cmd and PowerShell take PATHEXT's extensions in its
   // order (PowerShell `.ps1` too), Node's child_process `.com` or `.exe`, and cmd and Node look in the current folder,
   // the crate's, before PATH. So on Windows every file any of them could take there is held to it, wherever on PATH.
-  const fix = (folder: string) => `install it under ${trusted.join(", ")}, or take ${folder} off PATH`;
+  const fix = (folder: string) => `install it under ${trusted.join(", ")}, or take ${printedPath(folder)} off PATH`;
   // On Windows cmd and Node look in the current folder, the crate's, before PATH: what is there runs whatever PATH says.
   const inCrate = (program: string, found: string, as: string) => `BUILD ENV PATH: ${program} is ${found}${as}, in the crate's own folder, which cmd and Node search before PATH on Windows, so the build that ships here may not be what Verus checked: remove it from the crate's folder`;
   const seen = new Set<string>();

@@ -203,7 +203,7 @@ async function freshTree(snapshot: string, tree: string): Promise<void> {
 }
 
 /** Why mutate refuses a backend's own check whose folder, `cwd`, isn't one of the copy it checks. */
-const outsideCopy = (cwd: string) => `the backend's own check runs in ${cwd}, which isn't a folder inside the project's copy, so it would check files mutate never changed: pass --check with a command of your own.`;
+const outsideCopy = (cwd: string) => `the backend's own check runs in ${printedPath(cwd)}, which isn't a folder inside the project's copy, so it would check files mutate never changed: pass --check with a command of your own.`;
 
 /** What mutate makes in --work, each removed and made again: the project must never be among them. */
 const madeInWork = /^(snapshot|tree-\d+(-\d+)?|tmp-\d+(-\d+)?|cargo-\d+(-\d+)?(-[0-9a-f]{12})?|git|git-\d+(-\d+)?|bin|cache|in-use-\d+-\d+)$/;

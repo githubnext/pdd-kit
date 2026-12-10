@@ -3403,10 +3403,11 @@ const { leavesFolder } = module_leaves_folder;
 const { realPathAsStored } = module_workflows_lib_repository_paths;
 const { toolsHome } = module_backends_tools_home;
 const { lscPin } = module_backends_lemmascript_pins;
+const { printedPath } = module_workflows_lib_printed_path;
 /** The folder pdd-kit installs the pinned lemmascript package in, as it lays out each tool: `lemmascript/<version>` in its tools folder. */
 const lscHome = (env = process.env) => join(toolsHome(env), "lemmascript", lscPin.version);
 /** Why lemmascript `version` in `folder` can't be run, as `lscPackage` and `lscPackageScript` both say it. */
-const lscMissing = (version, folder, why) => `lemmascript ${version} isn't installed as PDD Kit installs it in ${folder}: ${why}. Install it there with the command PDD Kit's LemmaScript knowledge prints`;
+const lscMissing = (version, folder, why) => `lemmascript ${version} isn't installed as PDD Kit installs it in ${printedPath(folder)}: ${why}. Install it there with the command PDD Kit's LemmaScript knowledge prints`;
 /** Whether `path` is below `folder`, both real paths, by the folder rule (`leavesFolder`): never the folder itself. */
 function inside(folder, path) {
     const rel = relative(folder, path);
