@@ -60,6 +60,6 @@ KeepsOthers ==
 \* Setup and uninstall never take, change or remove a marketplace, power or pldb server that another source put there, also one exactly like setup's
 OthersKept == [][KeepsOthers]_vars
 
-\* Only an uninstall stopped after it removed the pdd-kit command leaves PDD Kit where neither setup nor uninstall can run
+\* Whenever no run runs and the installer's copy isn't whole, the pdd-kit command is gone too: uninstall removes the command before the copy, so no command is left that runs a copy it removed part of
 CommandGoesFirst == run = "idle" /\ copy # "ours" => cmd = "none"
 =============================================================================

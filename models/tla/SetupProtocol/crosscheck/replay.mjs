@@ -92,10 +92,23 @@ function world(name) {
   return { home, state, env, power: join(home, ".kiro", "powers", "installed", "pdd-kit"), settings: join(home, ".config", "amp", "settings.json") };
 }
 
-/** Runs setup or uninstall in a process of its own, which a fake agent may kill. */
-function run(w, command, args) {
+/**
+ * Runs setup or uninstall in a process of its own, which the fake agent kills at `kill` when the run gets there: the
+ * step it was killed at, or "none", with its exit status, 0 or 1, when it ran to its end. A run that couldn't start,
+ * ended another way, or was killed without the fake agent's kill firing, is an error, never a log entry.
+ */
+function run(w, command, args, kill) {
   const ran = spawnSync(process.execPath, [driver, command, ...args], { env: { ...process.env, PDD_KIT_TEST_ENV: JSON.stringify(w.env) }, encoding: "utf8" });
-  return { signal: ran.signal, out: `${ran.stdout}${ran.stderr}` };
+  if (ran.error) throw new Error(`${command} couldn't run: ${ran.error.message}`);
+  const out = `${ran.stdout}${ran.stderr}`;
+  const fired = kill !== undefined && !existsSync(join(w.state, `kill-${kill}`));
+  if (ran.signal !== null) {
+    if (ran.signal !== "SIGKILL" || !fired) throw new Error(`${command} ended by ${ran.signal}, not by the kill at ${kill ?? "no step"}: ${out}`);
+    return { killed: kill, status: "none", out };
+  }
+  if (fired) throw new Error(`the fake agent killed ${command} at ${kill}, but it ran on and exited ${ran.status}: ${out}`);
+  if (ran.status !== 0 && ran.status !== 1) throw new Error(`${command} exited ${ran.status}: ${out}`);
+  return { killed: "none", status: ran.status, out };
 }
 
 /**
@@ -145,7 +158,8 @@ let calibrated;
 /** The fingerprint setup records for the power PDD Kit's version installs: read from a setup that installed it. */
 function calibrate() {
   const w = world("calibration");
-  run(w, "setup", ["--agents", "kiro"]);
+  const ran = run(w, "setup", ["--agents", "kiro"]);
+  if (ran.status !== 0) throw new Error(`the calibration setup exited ${ran.status}: ${ran.out}`);
   calibrated = readJson(join(w.home, ".pdd-kit", "setup.json"))?.kiroPower;
   if (typeof calibrated !== "string") throw new Error("a clean setup recorded no Kiro CLI power to calibrate with");
 }
@@ -184,7 +198,7 @@ function record(script) {
   if (start.market) writeFileSync(join(w.state, "claude.json"), JSON.stringify([{ name: "pdd-kit", source: "directory", path: elsewhere }]));
   if (start.power) handPower(w, false);
   if (start.pldb) handPldb(w, start.pldb);
-  const log = [{ k: "start", ...observe(w), killed: "none", purge: false, named: [] }];
+  const log = [{ k: "start", ...observe(w), killed: "none", status: "none", purge: false, named: [] }];
   let lastNamed = [];
   for (const step of script.steps) {
     const now = log[log.length - 1];
@@ -196,11 +210,11 @@ function record(script) {
     if (step.k === "setup" || step.k === "uninstall") {
       if (step.kill) writeFileSync(join(w.state, `kill-${step.kill}`), "");
       if (step.fail) writeFileSync(join(w.state, `fail-${step.fail}`), "");
-      const ran = run(w, step.k, step.k === "setup" ? [] : ["--yes", ...(step.purge ? ["--purge"] : [])]);
+      const ran = run(w, step.k, step.k === "setup" ? [] : ["--yes", ...(step.purge ? ["--purge"] : [])], step.kill);
       for (const point of [...kills.setup, ...kills.uninstall]) rmSync(join(w.state, `kill-${point}`), { force: true });
       for (const point of fails) rmSync(join(w.state, `fail-${point}`), { force: true });
       lastNamed = named(ran.out);
-      log.push({ k: step.k, ...observe(w), killed: ran.signal === "SIGKILL" ? step.kill : "none", purge: step.purge === true, named: lastNamed });
+      log.push({ k: step.k, ...observe(w), killed: ran.killed, status: ran.status, purge: step.purge === true, named: lastNamed });
       continue;
     }
     if (step.k === "powerByHand") handPower(w, step.exact);
@@ -208,7 +222,7 @@ function record(script) {
     else if (step.item === "kiro") rmSync(w.power, { recursive: true, force: true });
     else writeFileSync(w.settings, "{}\n");
     lastNamed = [];
-    log.push({ k: step.k, ...observe(w), killed: "none", purge: false, named: [] });
+    log.push({ k: step.k, ...observe(w), killed: "none", status: "none", purge: false, named: [] });
   }
   return log;
 }
