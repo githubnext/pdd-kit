@@ -1,5 +1,6 @@
 import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
+import { personalHomes } from "./support/setup.ts";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
@@ -1450,7 +1451,8 @@ const real = (() => {
     try {
         const version = execFileSync("lsc", ["version"], { encoding: "utf8", timeout: 60_000 }).trim();
         execFileSync("lake", ["--version"], { stdio: "ignore", timeout: 60_000 });
-        return version === lscPin.version ? false : `lsc ${version} is on PATH, not ${lscPin.version}`;
+        if (version !== lscPin.version) return `lsc ${version} is on PATH, not ${lscPin.version}`;
+        return existsSync(join(personalHomes.tools, "lemmascript", lscPin.version)) ? false : `the pinned lsc ${lscPin.version} isn't installed in ${join(personalHomes.tools, "lemmascript", lscPin.version)}, where the trust gate runs it from`;
     } catch {
         return "lsc and lake aren't both on PATH";
     }
@@ -1459,13 +1461,12 @@ const real = (() => {
 // The real tests' prove commands end with `pdd-kit tool lemmascript trust`, which this checkout answers.
 if (real === false) process.env.PATH = `${await pddKitShim()}${delimiter}${process.env.PATH ?? ""}`;
 
-// The shared setup gives this file a tools folder of its own, empty, and the trust gate runs the pinned lsc from there,
-// never one on PATH: the folder gets a link to the installed package the lsc on PATH comes from.
+// The shared setup gives this file a home and a tools folder of its own, empty. The real tests run the person's own
+// Lean, from their Elan home, and the trust gate runs the pinned lsc from their tools folder, linked into this file's.
 if (real === false) {
-    let installed = dirname(realpathSync(execFileSync("sh", ["-c", "command -v lsc"], { encoding: "utf8" }).trim()));
-    while (!existsSync(join(installed, "node_modules", "lemmascript", "package.json")) && dirname(installed) !== installed) installed = dirname(installed);
+    process.env.ELAN_HOME = personalHomes.elan;
     await mkdir(join(process.env.PDD_KIT_TOOLS_HOME!, "lemmascript"), { recursive: true });
-    await symlink(installed, join(process.env.PDD_KIT_TOOLS_HOME!, "lemmascript", lscPin.version));
+    await symlink(join(personalHomes.tools, "lemmascript", lscPin.version), join(process.env.PDD_KIT_TOOLS_HOME!, "lemmascript", lscPin.version));
 }
 
 /** A TypeScript package with its Lake package at its root, for the files under `src/`, verified in place, building `modules`, that requires the LemmaScript checkout by path and shares its built packages, so only the fixture's own modules are built. */
