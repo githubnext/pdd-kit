@@ -57,10 +57,10 @@ const reflectedNames = (call: CallExpression, how: Reflective): string[] | undef
  */
 const reflectiveCall = (call: Node): Reflective | undefined => {
   if (!Node.isCallExpression(call)) return undefined;
-  // The declaration the call's signature resolves to, and the callee's own through any cast, which retypes the signature.
+  // The declaration the call's signature resolves to, and the declarations of the callee's own signatures under any cast,
+  // which retypes the call: a member named by a constant key, such as Object[name], is the method it names.
   const callee = unwrapped(call.getExpression());
-  const named = resolvedSymbol(Node.isPropertyAccessExpression(callee) ? callee.getNameNode() : Node.isElementAccessExpression(callee) ? callee.getArgumentExpression() : callee);
-  const declarations = [call.getProject().getTypeChecker().getResolvedSignature(call)?.getDeclaration(), ...named?.getDeclarations() ?? []];
+  const declarations = [call.getProject().getTypeChecker().getResolvedSignature(call)?.getDeclaration(), ...callee.getType().getCallSignatures().map(signature => signature.getDeclaration())];
   for (const declaration of declarations) {
     if (!declaration || !fromNode(declaration)) continue;
     const name = (declaration as Node & { getName?: () => string }).getName?.();
@@ -439,6 +439,7 @@ test("SC-2 finds a credential variable read or written as text, or a variable na
       "export const everyDescriptor = () => Object.getOwnPropertyDescriptors(process.env);",
       'export const everyDescriptorNamed = () => Object.getOwnPropertyDescriptors(process.env, "PATH");',
       'export const castDescriptor = () => (Object.getOwnPropertyDescriptor as (o: object, key: string) => unknown)(process.env, "GH_TOKEN");',
+      'export const castComputed = () => { const name = "getOwnPropertyDescriptor"; return (Object[name] as (o: object, key: string) => unknown)(process.env, "NPM_TOKEN"); };',
       "export const fromCopy = () => ({ ...process.env }).GITHUB_TOKEN;",
       'export const aliased = () => { const read = Reflect.get; return read(process.env, "GH_TOKEN"); };',
       'export const pulled = () => { const { get } = Reflect; return get(process.env, "NPM_TOKEN"); };',
@@ -461,7 +462,7 @@ test("SC-2 finds a credential variable read or written as text, or a variable na
       "export const { ...everything } = process.env;",
     ].join("\n"),
     "src/secret.d.mts": secretTypes,
-  }, 24);
+  }, 25);
   assert.deepEqual(places(hits), [
     "src/reads.ts:2 reads GITHUB_TOKEN",
     "src/reads.ts:3 reads GH_TOKEN",
@@ -480,13 +481,14 @@ test("SC-2 finds a credential variable read or written as text, or a variable na
     "src/reads.ts:16 reads a variable it can't name, so maybe a credential",
     "src/reads.ts:17 reads a variable it can't name, so maybe a credential",
     "src/reads.ts:18 reads GH_TOKEN",
-    "src/reads.ts:19 reads GITHUB_TOKEN",
-    "src/reads.ts:20 reads GH_TOKEN",
-    "src/reads.ts:21 reads NPM_TOKEN",
-    "src/reads.ts:22 reads GITHUB_TOKEN",
-    "src/reads.ts:23 reads GH_TOKEN",
-    "src/reads.ts:24 reads GITHUB_TOKEN",
+    "src/reads.ts:19 reads NPM_TOKEN",
+    "src/reads.ts:20 reads GITHUB_TOKEN",
+    "src/reads.ts:21 reads GH_TOKEN",
+    "src/reads.ts:22 reads NPM_TOKEN",
+    "src/reads.ts:23 reads GITHUB_TOKEN",
+    "src/reads.ts:24 reads GH_TOKEN",
     "src/reads.ts:25 reads GITHUB_TOKEN",
+    "src/reads.ts:26 reads GITHUB_TOKEN",
   ]);
 });
 
