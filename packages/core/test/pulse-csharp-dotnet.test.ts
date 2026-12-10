@@ -862,6 +862,8 @@ test("with pal-csharp's F* at the pin already in the checkout's folder, as CI re
   assert.equal(existsSync(join(root, "planted-git-ran")), false, "the git opam's environment put first on PATH never ran");
 
   await notBuilt(() => writeFile(join(fstar, "version.txt"), "an older build\n"));
+  // The pinned commit with more after it isn't the pinned build either: install-fstar.sh compares the whole file.
+  await notBuilt(() => writeFile(join(fstar, "version.txt"), `${palcsFStar.commit}\nanother line\n`));
   await notBuilt(async () => {
     await writeFile(join(fstar, "version.txt"), `${palcsFStar.commit}\n`);
     await rm(join(fstar, "bin", "fstar.exe"));

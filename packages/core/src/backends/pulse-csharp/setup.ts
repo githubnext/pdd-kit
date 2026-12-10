@@ -342,8 +342,9 @@ const opamLines = [
  */
 const fstarBuiltLines = [
     // version.txt is read with the shell's own read, so no program is looked up on PATH: ocamlInstall calls this before
-    // it keeps only PATH's absolute folders.
-    sh`fstar_built() { v=""; [ -f "$d/tools/fstar/bin/fstar.exe" ] && [ -x "$d/tools/fstar/bin/fstar.exe" ] && [ -f "$d/tools/fstar/version.txt" ] && { IFS= read -r v < "$d/tools/fstar/version.txt" || :; } && [ "$v" = ${palcsFStar.commit} ]; }`.text,
+    // it keeps only PATH's absolute folders. It's read whole, as install-fstar.sh compares it (`$(cat …)`, trailing
+    // newlines dropped): its first line is the pinned commit and every line after it is empty.
+    sh`fstar_built() { [ -f "$d/tools/fstar/bin/fstar.exe" ] && [ -x "$d/tools/fstar/bin/fstar.exe" ] && [ -f "$d/tools/fstar/version.txt" ] || return 1; first=1; same=1; while IFS= read -r line || [ -n "$line" ]; do if [ "$first" = 1 ]; then [ "$line" = ${palcsFStar.commit} ] || same=0; first=0; else [ -z "$line" ] || same=0; fi; done < "$d/tools/fstar/version.txt"; [ "$first" = 0 ] && [ "$same" = 1 ]; }`.text,
 ];
 
 /**
