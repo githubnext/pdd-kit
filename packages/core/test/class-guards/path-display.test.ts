@@ -279,6 +279,12 @@ function comparedPrints(file: SourceFile): Hit[] {
       parent = at.getParent();
     }
     if (parent === undefined) continue;
+    // `printedPath(file).startsWith(root)`: the printed path is the comparison's receiver.
+    if (Node.isPropertyAccessExpression(parent) && parent.getExpression() === at && comparing.test(parent.getName())) {
+      const call = parent.getParent();
+      if (call !== undefined && Node.isCallExpression(call) && call.getExpression() === parent) hits.push(hit(call));
+      continue;
+    }
     const compared = Node.isBinaryExpression(parent) && ["===", "!==", "==", "!=", "<", ">", "<=", ">="].includes(parent.getOperatorToken().getText())
       || Node.isCallExpression(parent) && Node.isPropertyAccessExpression(parent.getExpression()) && (comparing.test((parent.getExpression() as import("ts-morph").PropertyAccessExpression).getName()) || parent.getArguments().includes(at) && comparing.test((parent.getExpression() as import("ts-morph").PropertyAccessExpression).getName()));
     if (compared) hits.push(hit(call));
@@ -350,13 +356,14 @@ test("PI-6 finds a comparison that reads what printedPath prints, and not one of
     "src/compare.ts": [
       'import { printedPath } from "./workflows/lib/printed-path.ts";',
       "export function inside(z3: string, install: string, seen: Set<string>, lines: string[]) {",
-      // Three hits: a prefix, an equality and a set's lookup, each of a printed path.
+      // Four hits: a prefix, an equality, a set's lookup and a prefix check whose receiver is a printed path.
       "  if (!z3.startsWith(`${printedPath(install)}/`)) lines.push(`outside ${printedPath(install)}`);",
       "  if (printedPath(z3) === install) lines.push(\"same\");",
       "  if (seen.has(printedPath(z3))) lines.push(\"seen\");",
+      "  if (printedPath(z3).startsWith(install)) lines.push(\"inside\");",
       // None: the path itself is compared, and printed only in the message.
       "  if (!z3.startsWith(`${install}/`)) lines.push(`NOTE ${printedPath(z3)} is outside ${printedPath(install)}`);",
       "}",
     ].join("\n"),
-  }, 3);
+  }, 4);
 });
