@@ -741,17 +741,20 @@ jobs:
 
       # A speed-up, not a check: Mathlib's own prebuilt files for the pinned commit, only the modules the units import
       # through LemmaScript and Velvet and what those import, so the build below compiles only LemmaScript, Velvet and
-      # PDD Kit's proofs; after a restore it fetches only what the restore lacks. A fetch that stalls is stopped after
-      # 12 minutes and tried again, the last time for every file of Mathlib's cache.
+      # PDD Kit's proofs; after a restore it fetches only what the restore lacks. Each module name, which
+      # mathlib-modules.ts prints only when it is plain parts, goes to the cache CLI as one argument, never split or
+      # globbed; with none, the fetch takes every file. A fetch that stalls is stopped after 12 minutes and tried again,
+      # the last time for every file of Mathlib's cache.
       - name: Fetch Mathlib's prebuilt files
         id: fetch
         if: steps.touched.outputs.units != '0'
         working-directory: .pdd-kit/vendor/LemmaScript
         timeout-minutes: 40
         run: |
-          modules="$(node ../../../.github/scripts/mathlib-modules.ts)" || modules=
+          node ../../../.github/scripts/mathlib-modules.ts > "$RUNNER_TEMP/mathlib-modules" || : > "$RUNNER_TEMP/mathlib-modules"
+          mapfile -t modules < "$RUNNER_TEMP/mathlib-modules"
           for attempt in 1 2 3; do
-            case "$attempt" in 1) set -- get $modules ;; 2) set -- get! $modules ;; *) set -- get! ;; esac
+            case "$attempt" in 1) set -- get "${modules[@]}" ;; 2) set -- get! "${modules[@]}" ;; *) set -- get! ;; esac
             timeout --kill-after=30s 12m lake exe cache "$@" && exit 0
             echo "::warning::lake exe cache $1 failed or ran past 12 minutes (attempt $attempt of 3)"
             sleep $((attempt * 20))

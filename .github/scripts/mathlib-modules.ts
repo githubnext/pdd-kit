@@ -11,10 +11,17 @@ const cachePackages = new Set(["Mathlib", "Batteries", "BatteriesRecycling", "Ae
 const toolchainPackages = new Set(["Init", "Lean", "Std", "Lake"]);
 
 /**
+ * A part of a module name the cache CLI reads as the module it names, and nothing else: a plain ASCII identifier. An
+ * escaped part can hold spaces, dots, slashes or a glob's `*`, and a name whose last part is `lean` reads as a file.
+ */
+const plainPart = /^[A-Za-z_][A-Za-z0-9_']*$/;
+
+/**
  * The modules of Mathlib's cache the `roots` need, by name, for `lake exe cache get` to fetch with everything they
  * import: each import of a cached package, from the roots and from every file of `files` their other imports lead to,
  * however deep. A module `A.«b.c»` leads to each file whose path ends `A/b.c.lean`, as touchedUnits finds them. A
- * string, why every file of the cache must be fetched instead, when a header can't be read or an import leads nowhere.
+ * string, why every file of the cache must be fetched instead, when a header can't be read, an import leads nowhere, or
+ * a cached module's name isn't plain parts that the cache CLI can only read as that module.
  */
 export function cacheModules(files: readonly string[], read: (path: string) => string, roots: readonly string[]): string[] | string {
   const modules = new Set<string>();
@@ -25,7 +32,11 @@ export function cacheModules(files: readonly string[], read: (path: string) => s
     const header = leanHeaderImports(read(file));
     if (header === undefined) return `${file}'s header can't be read for its imports`;
     for (const parts of header) {
-      if (cachePackages.has(parts[0]!)) { modules.add(parts.join(".")); continue; }
+      if (cachePackages.has(parts[0]!)) {
+        if (!parts.every(part => plainPart.test(part)) || parts.at(-1) === "lean") return `${file} imports ${JSON.stringify(parts.join("."))}, which the cache CLI can't be given as one module name`;
+        modules.add(parts.join("."));
+        continue;
+      }
       if (toolchainPackages.has(parts[0]!)) continue;
       const tail = `${parts.join("/")}.lean`;
       const found = files.filter(other => other === tail || other.endsWith(`/${tail}`));
