@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { runProcess, shellQuote } from "../../workflows/lib/processes.ts";
 import { lakeBuildWithoutSorry } from "../lean-kit/build.ts";
@@ -324,7 +324,18 @@ function refutedSpotsStep(unit: Pick<Unit, "source" | "files">): CheckStep {
           return { code: null, stdout: "", stderr: error instanceof Error ? error.message : String(error) };
         }
       };
-      const tests = [...new Set(files.flatMap(file => [file, file.replace(/\.[^./\\]*$/, ".test.ts")]).map(file => resolve(root, file)))].filter(file => existsSync(file));
+      // The files the check line built: each unit file, and the .test.ts beside it when that holds a SPOT (pdd_spot), as
+      // the line admits one.
+      const listed = files.map(file => resolve(root, file));
+      const beside = listed.map(file => file.replace(/\.[^./\\]*$/, ".test.ts")).filter(file => {
+        if (listed.includes(file)) return false;
+        try {
+          return readFileSync(file, "utf8").includes("pdd_spot");
+        } catch {
+          return false;
+        }
+      });
+      const tests = [...new Set([...listed.filter(file => existsSync(file)), ...beside])];
       const checked = await refuteSpots({ files: tests, root, run, env });
       return { exitCode: { refuted: 0, verified: 1, unattributed: 125 }[checked.outcome], output: checked.lines.map(line => `${line}\n`).join("") };
     },
