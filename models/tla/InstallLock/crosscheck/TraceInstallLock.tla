@@ -1,7 +1,7 @@
 ------------------------- MODULE TraceInstallLock -------------------------
 (***************************************************************************)
 (* Trace replay: Log is what a recorded run of real installs did, in       *)
-(* order: each install's command starting (run), what it started writing  *)
+(* order: each install's command starting (run), what it started writing   *)
 (* the tool's folder (write) and ending (die), and each install returning  *)
 (* the tool (done). TraceSpec keeps the behaviors of InstallLock that do   *)
 (* the same in that order, with the installs' unobserved steps (opening    *)
@@ -27,7 +27,7 @@ Logged(e) ==
 
 Silent ==
     \E p \in Procs :
-        \/ alive[p] /\ (Open(p) \/ (Try(p) /\ pc'[p] = "end") \/ EndJob(p) \/ Acquired(p) \/ ChildExit(p) \/ AfterCommand(p) \/ Publish(p))
+        \/ alive[p] /\ (Open(p) \/ FindJob(p) \/ (Try(p) /\ pc'[p] = "end") \/ EndJob(p) \/ Acquired(p) \/ ChildExit(p) \/ AfterCommand(p) \/ Publish(p))
         \/ p \in Killed /\ Crash(p)
 
 TraceInit == Init /\ i = 0

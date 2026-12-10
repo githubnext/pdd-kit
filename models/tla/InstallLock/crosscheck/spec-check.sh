@@ -1,14 +1,19 @@
 #!/bin/sh
 # The InstallLock spec's check, for spec mutation testing and for reviewers: TLC passes every configuration in
-# models/tla/InstallLock, and gives a counterexample for every refuted claim in InstallLockSpots.tla (Refuted*: stories
-# the model must allow; RefutedNoDrain*: the guarantees, which the lock without its drains breaks), on POSIX and on
-# Windows. Exits 0 only when all hold. Needs java on PATH. Runs pdd-kit's own TLC wrapper, which installs the pinned TLA+
-# tools. At most 8 TLC runs go at once, each with a 2 GB heap and its own Java temporary folder.
+# models/tla/InstallLock, and gives a counterexample for every refuted claim in InstallLockSpots.tla, on POSIX and on
+# Windows: Refuted* are stories the model must allow; RefutedNoDrain* are the guarantees, which the lock without its
+# drains breaks; RefutedNoKillOnClose* is OneInstallWrites on Windows when a job's processes may still write after its
+# last handle closed. Exits 0 only when all hold. Needs java on PATH and the network for the first TLC run: TLC runs
+# through pdd-kit's own wrapper, which installs the pinned TLA+ tools into this check's own scratch home, never the
+# caller's. At most 8 TLC runs go at once, each with a 2 GB heap and its own Java temporary folder.
 set -u
 here=$(cd "$(dirname "$0")/.." && pwd)
 root=$(cd "$here/../../.." && pwd)
 work=$(mktemp -d) || exit 1
 trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/home" "$work/tools" "$work/config" "$work/cache"
+HOME="$work/home" PDD_KIT_TOOLS_HOME="$work/tools" XDG_CONFIG_HOME="$work/config" XDG_CACHE_HOME="$work/cache"
+export HOME PDD_KIT_TOOLS_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
 cp "$here"/*.tla "$work"/
 run() {
   expected=$1 cfg=$2 spec=$3 name=$4
@@ -23,21 +28,24 @@ throttle() {
   if [ "$running" -ge 8 ]; then wait; running=0; fi
 }
 : > "$work/expected"
+# The committed configurations one at a time, so the first installs the TLA+ tools before any other TLC run starts.
 for cfg in "$here"/*.cfg; do
   base=$(basename "$cfg" .cfg)
   echo "$base" >> "$work/expected"
   cp "$cfg" "$work/"
-  run PASS "$work/$base.cfg" "$base.tla" "$base" &
-  throttle
+  run PASS "$work/$base.cfg" "$base.tla" "$base"
 done
 for windows in FALSE TRUE; do
-  # LateOpen FALSE on Windows, as MCInstallLockWindows.cfg says why.
-  late=$([ "$windows" = TRUE ] && echo FALSE || echo TRUE)
   for name in $(grep -o '^Refuted[A-Za-z]*' "$here/InstallLockSpots.tla"); do
-    case "$name" in RefutedNoDrain*) spec=NoDrainSpec ;; *) spec=Spec ;; esac
+    kill=TRUE
+    case "$name" in
+      RefutedNoKillOnClose*) [ "$windows" = TRUE ] || continue; kill=FALSE; spec=Spec ;;
+      RefutedNoDrain*) spec=NoDrainSpec ;;
+      *) spec=Spec ;;
+    esac
     run_name="$name-windows-$windows"
     echo "$run_name" >> "$work/expected"
-    printf 'CONSTANTS\n    Procs = {p1, p2, p3}\n    Windows = %s\n    LateOpen = %s\nSPECIFICATION %s\nINVARIANT %s\nCHECK_DEADLOCK FALSE\n' "$windows" "$late" "$spec" "$name" > "$work/$run_name.cfg"
+    printf 'CONSTANTS\n    Procs = {p1, p2, p3}\n    Windows = %s\n    KillOnClose = %s\nSPECIFICATION %s\nINVARIANT %s\nCHECK_DEADLOCK FALSE\n' "$windows" "$kill" "$spec" "$name" > "$work/$run_name.cfg"
     run COUNTEREXAMPLE "$work/$run_name.cfg" InstallLockSpots.tla "$run_name" &
     throttle
   done

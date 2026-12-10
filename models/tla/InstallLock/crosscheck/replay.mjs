@@ -1,8 +1,13 @@
 // Trace replay for models/tla/InstallLock: runs real installs of one tool at one version through pinnedToolHome, each in
 // a Node process of its own, kills some of them, records what each install's command and what it left running did, and
-// asks TLC whether InstallLock can do the same in the same order (TraceInstallLock.tla). POSIX only: the Windows drain
-// is a job object, which these runs don't reach.
-// Prints one line per trace, then the summary {"cases", "edge_cases", "disagreements", "examples"}.
+// asks TLC whether InstallLock can do the same in the same order (TraceInstallLock.tla). It covers installs of one
+// command into the tool's own folder (relocatable: false), on POSIX only: the Windows drain is a job object, which these
+// runs don't reach, and installs of more commands, or into a staging folder, aren't run.
+// Every process it starts, the installs and TLC alike, gets a home, tools home and configuration folders in its scratch
+// folder, never the caller's: TLC's wrapper installs the pinned TLA+ tools there, which needs the network.
+// Prints one line per trace, then the summary {"cases", "edge_cases", "disagreements", "errors", "examples"}: the
+// generated and edge traces TLC gave a verdict on, how many of those the model can't do, and the traces that got no
+// verdict. It exits 1 when any trace disagrees or got no verdict, and 2 when its settings are wrong.
 import { execFile, spawn } from "node:child_process";
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,14 +19,29 @@ const root = resolve(here, "../../../..");
 const pddKit = join(root, "bin", "pdd-kit.mjs");
 const installTs = pathToFileURL(join(root, "packages", "core", "src", "backends", "install.ts")).href;
 const seed = process.env.PDD_SEED ?? "1";
-const cases = Number(process.env.PDD_CASES ?? "40");
-const parallel = Number(process.env.PDD_PARALLEL ?? "4");
-// PDD_RECORDED names a file of logs an earlier run saved with PDD_SAVE, so a model mutant replays the same runs.
-const replaying = Boolean(process.env.PDD_RECORDED && existsSync(process.env.PDD_RECORDED));
-const saved = replaying ? JSON.parse(readFileSync(process.env.PDD_RECORDED, "utf8")) : undefined;
+
+/** Stops the replay before it runs anything, with exit status 2: its settings are wrong. */
+function refuse(message) {
+  console.error(message);
+  process.exit(2);
+}
+
+/** The whole number in the environment variable `name`, at least `least`; `fallback` when it isn't set. */
+function count(name, fallback, least) {
+  const text = process.env[name] ?? String(fallback);
+  if (!/^[0-9]+$/.test(text) || Number(text) < least) refuse(`${name} must be a whole number of at least ${least}, not ${JSON.stringify(text)}.`);
+  return Number(text);
+}
+const cases = count("PDD_CASES", 40, 0);
+const parallel = count("PDD_PARALLEL", 4, 1);
+// PDD_RECORDED names a file of logs an earlier run saved with PDD_SAVE, so a model mutant replays the same runs; a trace
+// it has no log of gets no verdict, rather than a new run.
+const recordedFile = process.env.PDD_RECORDED || undefined;
+if (recordedFile !== undefined && !existsSync(recordedFile)) refuse(`PDD_RECORDED names ${recordedFile}, which isn't there.`);
+const saved = recordedFile === undefined ? undefined : JSON.parse(readFileSync(recordedFile, "utf8"));
 
 if (process.platform === "win32") {
-  console.log(JSON.stringify({ cases: 0, edge_cases: 0, disagreements: 0, examples: [], skipped: "the replay drives the POSIX drain; Windows' is a job object" }));
+  console.log(JSON.stringify({ cases: 0, edge_cases: 0, disagreements: 0, errors: 0, examples: [], skipped: "the replay drives the POSIX drain; Windows' is a job object" }));
   process.exit(0);
 }
 
@@ -40,6 +60,9 @@ function random(text) {
 const sleep = ms => new Promise(done => setTimeout(done, ms));
 const scratch = mkdtempSync(join(tmpdir(), "install-lock-replay-"));
 const scratchReal = realpathSync(scratch);
+for (const dir of ["home", "config", "cache", "tla-tools"]) mkdirSync(join(scratch, dir));
+/** The scratch home and configuration folders, which every process the replay starts gets in place of the caller's. */
+const sandbox = { HOME: join(scratch, "home"), USERPROFILE: join(scratch, "home"), XDG_CONFIG_HOME: join(scratch, "config"), XDG_CACHE_HOME: join(scratch, "cache") };
 
 /**
  * The command each install runs, as `sh -c`, with the log ($1), its install's name ($2) and how long what it leaves
@@ -108,7 +131,7 @@ async function record(script) {
   const results = await Promise.all(script.installs.map(async (install, k) => {
     await sleep(install.start);
     const name = `p${k + 1}`;
-    const env = { ...process.env, PDD_KIT_TOOLS_HOME: tools, LOCK_INSTALL_TS: installTs, LOCK_COMMAND: command, LOCK_LOG: log, LOCK_NAME: name, LOCK_DELAY: String(install.delay) };
+    const env = { ...process.env, ...sandbox, PDD_KIT_TOOLS_HOME: tools, LOCK_INSTALL_TS: installTs, LOCK_COMMAND: command, LOCK_LOG: log, LOCK_NAME: name, LOCK_DELAY: String(install.delay) };
     delete env.ATOMIC_OFFLINE;
     delete env.PI_OFFLINE;
     const child = execFile(process.execPath, ["--input-type=module", "-e", installer], { env, timeout: 90_000 });
@@ -119,10 +142,14 @@ async function record(script) {
     await ended;
     return { name, out, killed: child.signalCode === "SIGKILL" };
   }));
-  // What a killed install's command left running ends on its own: wait for every `write` to have its `die`.
-  for (let waited = 0; waited < 10_000; waited += 100) {
-    const text = readFileSync(log, "utf8");
-    if (text.split("\n").filter(line => line.startsWith("run ")).length === text.split("\n").filter(line => line.startsWith("die ")).length) break;
+  // What a killed install's command left running ends on its own: wait for every `run` to have its `die`, and give no
+  // log, so no verdict, when one hasn't within 10 s.
+  const unended = () => {
+    const lines = readFileSync(log, "utf8").split("\n");
+    return lines.filter(line => line.startsWith("run ")).length - lines.filter(line => line.startsWith("die ")).length;
+  };
+  for (let waited = 0; unended() !== 0; waited += 100) {
+    if (waited >= 10_000) throw new Error(`what ${unended()} of its commands started hadn't ended 10 s after every install did`);
     await sleep(100);
   }
   const events = readFileSync(log, "utf8").split("\n").filter(Boolean).map(line => {
@@ -146,10 +173,10 @@ async function replay(name, recorded) {
   copyFileSync(join(here, "..", "InstallLock.tla"), join(dir, "InstallLock.tla"));
   copyFileSync(join(here, "TraceInstallLock.tla"), join(dir, "TraceInstallLock.tla"));
   writeFileSync(join(dir, "MCTrace.tla"), `---- MODULE MCTrace ----\nEXTENDS TraceInstallLock\nTheLog == <<\n  ${recorded.log.map(tla).join(",\n  ")}\n>>\n====\n`);
-  writeFileSync(join(dir, "MCTrace.cfg"), `CONSTANTS\n    Procs = {${recorded.procs.map(tla).join(", ")}}\n    Killed = {${recorded.killed.map(tla).join(", ")}}\n    Windows = FALSE\n    LateOpen = TRUE\n    Log <- TheLog\nINIT TraceInit\nNEXT TraceNext\nINVARIANT TraceUnfinished\nCHECK_DEADLOCK FALSE\n`);
+  writeFileSync(join(dir, "MCTrace.cfg"), `CONSTANTS\n    Procs = {${recorded.procs.map(tla).join(", ")}}\n    Killed = {${recorded.killed.map(tla).join(", ")}}\n    Windows = FALSE\n    KillOnClose = FALSE\n    Log <- TheLog\nINIT TraceInit\nNEXT TraceNext\nINVARIANT TraceUnfinished\nCHECK_DEADLOCK FALSE\n`);
   const output = await new Promise(done => {
     mkdirSync(join(dir, "tmp"));
-    const env = { ...process.env, JAVA_TOOL_OPTIONS: `-Djava.io.tmpdir=${join(dir, "tmp")}` };
+    const env = { ...process.env, ...sandbox, PDD_KIT_TOOLS_HOME: join(scratch, "tla-tools"), JAVA_TOOL_OPTIONS: `-Djava.io.tmpdir=${join(dir, "tmp")}` };
     const child = spawn(process.execPath, [pddKit, "tool", "tla", "tlc", "--config", join(dir, "MCTrace.cfg"), join(dir, "MCTrace.tla"), "-workers", "1"], { cwd: dir, env, stdio: ["ignore", "pipe", "pipe"] });
     let text = "";
     child.stdout.on("data", chunk => (text += chunk));
@@ -176,14 +203,17 @@ const generated = Array.from({ length: cases }, (_, n) => ({ name: `generated-${
 const all = [...edges, ...generated];
 const logs = {};
 let disagreements = 0;
+const verdicts = { edge: 0, generated: 0 };
 const examples = [];
 const errors = [];
 try {
   await pool(all, parallel, async script => {
     try {
-      const recorded = saved?.[script.name] ?? await record(script);
+      const recorded = saved === undefined ? await record(script) : saved[script.name];
+      if (recorded === undefined) throw new Error(`${recordedFile} has no log of it`);
       logs[script.name] = recorded;
       const verdict = await replay(script.name, recorded);
+      if (verdict === "agrees" || verdict === "disagrees") verdicts[script.name.startsWith("edge-") ? "edge" : "generated"]++;
       console.log(`${script.name}: ${verdict} (${recorded.log.length} events, ${recorded.procs.length} installs, killed ${recorded.killed.join(" ") || "none"})`);
       if (verdict !== "agrees") {
         if (verdict === "disagrees") disagreements++;
@@ -205,4 +235,5 @@ try {
   else console.log(`kept ${scratch}`);
 }
 if (errors.length) console.log(`errors: ${errors.join("; ")}`);
-console.log(JSON.stringify({ cases: generated.length, edge_cases: edges.length, disagreements: disagreements + errors.length, examples }));
+console.log(JSON.stringify({ cases: verdicts.generated, edge_cases: verdicts.edge, disagreements, errors: errors.length, examples }));
+process.exitCode = disagreements > 0 || errors.length > 0 ? 1 : 0;
