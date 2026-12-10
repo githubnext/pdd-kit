@@ -10,6 +10,11 @@ package «pdd-kit-core» where
   -- A name a theorem's statement doesn't declare is an error, never a silent variable that weakens the statement.
   leanOptions := #[⟨`autoImplicit, false⟩, ⟨`relaxedAutoImplicit, false⟩]
 
+-- src/agent-variable-rules.ts and its tests
+lean_lib AgentVariableRules where
+  srcDir := "src"
+  roots := #[`«agent-variable-rules.types», `«agent-variable-rules.def», `«agent-variable-rules.spec», `«agent-variable-rules.proof», `«agent-variable-rules.test.def»]
+
 -- src/backends/lemmascript/annotation-rules.ts and its tests
 lean_lib AnnotationRules where
   srcDir := "src/backends/lemmascript"
@@ -41,10 +46,20 @@ lean_lib CliRoute where
   srcDir := "src"
   roots := #[`«cli-route.types», `«cli-route.def», `«cli-route.spec», `«cli-route.proof», `«cli-route.test.types», `«cli-route.test.def», `«cli-route.test.proof»]
 
+-- src/plans/contract-name-rules.ts and its tests
+lean_lib ContractNameRules where
+  srcDir := "src/plans"
+  roots := #[`«contract-name-rules.types», `«contract-name-rules.def», `«contract-name-rules.proof», `«contract-name-rules.test.def»]
+
 -- src/readers/depfile-names.ts and its tests
 lean_lib DepfileNames where
   srcDir := "src/readers"
   roots := #[`«depfile-names.types», `«depfile-names.def», `«depfile-names.spec», `«depfile-names.proof», `«depfile-names.test.def»]
+
+-- src/backends/trust-kit/gate-file-rules.ts and its tests
+lean_lib GateFileRules where
+  srcDir := "src/backends/trust-kit"
+  roots := #[`«gate-file-rules.types», `«gate-file-rules.def», `«gate-file-rules.proof», `«gate-file-rules.test.def»]
 
 -- src/backends/lemmascript/import-rules.ts and its tests
 lean_lib ImportRules where
