@@ -1,8 +1,8 @@
 /**
- * The decisions the trust gates' site matching makes, as functions of plain values: which lines form the block of
- * comments above a site, which of a site's anchors it sits at, how the sites sharing one block are ordered and stand,
- * which comment counts as a TRUSTED one, where a quoted literal ends, and the gate's last line. `sites.ts` reads the
- * source text and passes in what it found.
+ * The decisions the trust gates' site matching makes within one group of sites, as functions of plain values: which
+ * lines form the block of comments above a site, which of a site's anchors it sits at, how the sites sharing one block
+ * are ordered and stand, which comment counts as a TRUSTED one, and where a quoted literal ends. `sites.ts` reads the
+ * source text, groups the sites, attaches the comments and writes the gate's last line, and passes in what it found.
  */
 
 /** The characters JavaScript's `\s` and `trim` count as white space, each one UTF-16 code unit. */
@@ -128,7 +128,7 @@ export function siteStanding(index: number, optional: boolean, comments: number)
 
 /** How many of the `comments` TRUSTED comments in the block of a group of `sites` sites sit past one for each site. */
 export function strayComments(sites: number, comments: number): number {
-  // Every TRUSTED comment in a group's block past one for each of its sites is a STRAY problem, so one comment never covers two assumptions
+  // Every TRUSTED comment in a group's block past one for each of its sites is a STRAY problem, so within a group one comment never covers two of its sites
   //@ ensures comments <= sites ==> \result === 0
   //@ ensures comments > sites ==> \result === comments - sites
   return comments > sites ? comments - sites : 0;
@@ -146,7 +146,8 @@ export function strayInSource(owned: boolean, trusted: boolean, claimed: boolean
  * character; a literal on a quote other than a backtick also ends at the end of its line, and any literal at the end
  * of the text. A quote or newline is escaped exactly when an odd number of backslashes run directly before it, after
  * the opening quote. `quote` is one of the three quotes the masking opens a literal on: `"`, `'` or a backtick, each one
- * UTF-16 code unit, so JavaScript and the proof read it alike.
+ * UTF-16 code unit, so JavaScript and the proof read it alike. Positions count the host string's units: UTF-16 code
+ * units in JavaScript and characters in the proof, which number alike only on text with no astral character.
  */
 export function quotedEnd(text: string, at: number, quote: string): number {
   //@ type at nat
