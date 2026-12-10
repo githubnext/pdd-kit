@@ -258,6 +258,15 @@ async function run(programs: readonly Program[]): Promise<{ answers: Map<string,
                 }
             }
         }
+        // Every error is a program's that left a call unanswered: one anywhere else, or in a program whose calls all
+        // answered, is the harness or the generated file going wrong, which answered calls never excuse.
+        for (const error of errors) {
+            const index = [...ranges].find(([, [from, to]]) => error.line >= from && error.line <= to)?.[0];
+            const program = index === undefined ? undefined : programs[index];
+            if (program === undefined || !answers.get(program.name)!.some(answer => answer.leanError !== undefined && answer.leanError !== "<none>")) {
+                throw new Error(`Lean reported an error no unanswered call accounts for, so the harness failed: line ${error.line}: ${error.text}`);
+            }
+        }
         return { answers, generation };
     } finally {
         if (process.env.PDD_KIT_FAITHFUL_KEEP === undefined) await rm(root, { recursive: true, force: true });
