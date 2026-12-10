@@ -131,3 +131,75 @@ prove_correct spotLineStatedTwice by
   have : statedTheorem #["theorem", "def"] #["P.f.spec", "P.f.spec_triple"] = "P.f.spec" := by
     rw [statedTheorem_spec]; decide
   grind
+
+prove_correct spotStandardAll by
+  velvet_vcgen [spotStandardAll]
+  unfold Pure.spotStandardAll
+  simp (config := { decide := true }) [isStandardAxiom_spec]
+
+prove_correct spotNativeAll by
+  velvet_vcgen [spotNativeAll]
+  unfold Pure.spotNativeAll
+  simp (config := { decide := true }) [isNativeAxiom_spec]
+
+prove_correct spotUnmarkedMarks by
+  velvet_vcgen [spotUnmarkedMarks]
+  unfold Pure.spotUnmarkedMarks
+  simp (config := { decide := true }) [isUnmarked_spec, isStandardAxiom_spec]
+
+prove_correct spotAuditKinds by
+  velvet_vcgen [spotAuditKinds]
+  unfold Pure.spotAuditKinds
+  simp (config := { decide := true }) [isAuditKind_spec]
+
+prove_correct spotFieldShapes by
+  velvet_vcgen [spotFieldShapes]
+  unfold Pure.spotFieldShapes
+  simp (config := { decide := true }) [fieldFits_spec]
+
+prove_correct spotStatesPairRejects by
+  velvet_vcgen [spotStatesPairRejects]
+  unfold Pure.spotStatesPairRejects
+  simp only [decide_eq_true_eq]
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> (intro h; have := (isStatesPair_spec _ _ _ (by simp)).mp h; simp at this)
+
+prove_correct spotLineFirstCount by
+  velvet_vcgen [spotLineFirstCount]
+  unfold Pure.spotLineFirstCount
+  grind
+
+prove_correct spotLineStates by
+  velvet_vcgen [spotLineStates]
+  unfold Pure.spotLineStates
+  have ht : statedTheorem #["theorem", "def"] #["P.f.spec", "P.f.spec_triple"] = "P.f.spec" := by
+    rw [statedTheorem_spec]; decide
+  have hp : isStatesPair #["theorem", "def"] #["string", "string"] #["P.f.spec", "P.f.spec_triple"] = true :=
+    (isStatesPair_spec _ _ _ (by simp)).mpr (by simp (config := { decide := true }))
+  grind
+
+prove_correct spotLineConstant by
+  velvet_vcgen [spotLineConstant]
+  unfold Pure.spotLineConstant
+  have spec := auditLineKind_spec
+    #["name", "user_name", "module", "kind", "declared", "levels", "type", "value", "type_uses", "value_uses", "extern", "implemented_by", "axioms"]
+    #["string", "string", "string", "string", "boolean", "strings", "string", "null", "strings", "strings", "boolean", "null", "strings"]
+    #["P.f.spec", "P.f.spec", "P", "theorem", "", "", "", "", "", "", "", "", ""] #[] #[] #[] true #[] (by simp)
+  exact spec.2.2.2.1.mpr (by simp (config := { decide := true }) [fieldFits_spec, isAuditKind_spec])
+
+prove_correct spotRecordEachField by
+  velvet_vcgen [spotRecordEachField]
+  unfold Pure.spotRecordEachField
+  simp only [decide_eq_true_eq]
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> (intro h; have := (isAuditRecord_spec _ _ _ (by simp)).mp h; simp at this)
+
+prove_correct spotStatedTheoremLengths by
+  velvet_vcgen [spotStatedTheoremLengths]
+  unfold Pure.spotStatedTheoremLengths
+  rw [statedTheorem_spec, statedTheorem_spec]
+  decide
+
+prove_correct spotLineShapes by
+  velvet_vcgen [spotLineShapes]
+  unfold Pure.spotLineShapes
+  simp only [decide_eq_true_eq]
+  constructor <;> grind

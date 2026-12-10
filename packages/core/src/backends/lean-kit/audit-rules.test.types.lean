@@ -45,6 +45,12 @@ def spotStandardPropext  : Bool :=
 def spotNativeReduceBool  : Bool :=
   isNativeAxiom "Lean.ofReduceBool"
 
+def spotStandardAll  : Bool :=
+  isStandardAxiom "Classical.choice" ∧ isStandardAxiom "Quot.sound" ∧ ¬(isStandardAxiom "sorryAx")
+
+def spotNativeAll  : Bool :=
+  isNativeAxiom "Lean.ofReduceNat" ∧ isNativeAxiom "Lean.trustCompiler" ∧ isNativeAxiom "big._native.native_decide.ax_1_1" ∧ ¬(isNativeAxiom "propext")
+
 def spotAllowedExtern  : Bool :=
   isAllowedAxiom "clamp_spec" #["clamp_spec"]
 
@@ -81,11 +87,23 @@ def spotUnmarkedOpaque  : Bool :=
 def spotUnmarkedExternAxiom  : Bool :=
   isUnmarked #["clamp_spec"] "theorem" true false false
 
+def spotUnmarkedMarks  : Bool :=
+  ¬(isUnmarked #[] "axiom" true false false) ∧ isUnmarked #[] "axiom" false false false ∧ ¬(isUnmarked #["propext"] "def" true true false) ∧ ¬(isUnmarked #["propext"] "def" true false true)
+
 def spotFieldKind  : Bool :=
   isAuditKind "quot" ∧ fieldFits "kind" "string" "recursor" ∧ ¬(fieldFits "kind" "string" "lemma")
 
+def spotAuditKinds  : Bool :=
+  isAuditKind "theorem" ∧ isAuditKind "def" ∧ isAuditKind "axiom" ∧ isAuditKind "opaque" ∧ isAuditKind "inductive" ∧ isAuditKind "constructor" ∧ isAuditKind "recursor" ∧ isAuditKind "quot" ∧ ¬(isAuditKind "lemma")
+
+def spotFieldShapes  : Bool :=
+  fieldFits "implemented_by" "string" "P.f.impl" ∧ fieldFits "value" "string" "" ∧ fieldFits "type" "string" "" ∧ fieldFits "levels" "strings" "" ∧ fieldFits "user_name" "string" "f" ∧ fieldFits "module" "string" "P" ∧ fieldFits "extern" "boolean" "" ∧ ¬(fieldFits "name" "string" "") ∧ ¬(fieldFits "declared" "string" "true") ∧ ¬(fieldFits "axioms" "array" "") ∧ ¬(fieldFits "why" "string" "x")
+
 def spotRecordWhole  : Bool :=
   isAuditRecord #["name", "user_name", "module", "kind", "declared", "levels", "type", "value", "type_uses", "value_uses", "extern", "implemented_by", "axioms"] #["string", "string", "string", "string", "boolean", "strings", "string", "null", "strings", "strings", "boolean", "null", "strings"] #["P.f.spec", "P.f.spec", "P", "theorem", "", "", "", "", "", "", "", "", ""]
+
+def spotRecordEachField  : Bool :=
+  ¬(isAuditRecord #["type", "user_name", "module", "kind", "declared", "levels", "type", "value", "type_uses", "value_uses", "extern", "implemented_by", "axioms"] #["string", "string", "string", "string", "boolean", "strings", "string", "null", "strings", "strings", "boolean", "null", "strings"] #["", "P.f.spec", "P", "theorem", "", "", "", "", "", "", "", "", ""]) ∧ ¬(isAuditRecord #["name", "type", "module", "kind", "declared", "levels", "type", "value", "type_uses", "value_uses", "extern", "implemented_by", "axioms"] #["string", "string", "string", "string", "boolean", "strings", "string", "null", "strings", "strings", "boolean", "null", "strings"] #["P.f.spec", "", "P", "theorem", "", "", "", "", "", "", "", "", ""]) ∧ ¬(isAuditRecord #["name", "user_name", "type", "kind", "declared", "levels", "type", "value", "type_uses", "value_uses", "extern", "implemented_by", "axioms"] #["string", "string", "string", "string", "boolean", "strings", "string", "null", "strings", "strings", "boolean", "null", "strings"] #["P.f.spec", "P.f.spec", "", "theorem", "", "", "", "", "", "", "", "", ""]) ∧ ¬(isAuditRecord #["name", "user_name", "module", "type", "declared", "levels", "type", "value", "type_uses", "value_uses", "extern", "implemented_by", "axioms"] #["string", "string", "string", "string", "boolean", "strings", "string", "null", "strings", "strings", "boolean", "null", "strings"] #["P.f.spec", "P.f.spec", "P", "", "", "", "", "", "", "", "", "", ""]) ∧ ¬(isAuditRecord #["name", "user_name", "module", "kind", "type", "levels", "type", "value", "type_uses", "value_uses", "extern", "implemented_by", "axioms"] #["string", "string", "string", "string", "string", "strings", "string", "null", "strings", "strings", "boolean", "null", "strings"] #["P.f.spec", "P.f.spec", "P", "theorem", "", "", "", "", "", "", "", "", ""]) ∧ ¬(isAuditRecord #["name", "user_name", "module", "kind", "declared", "type", "type", "value", "type_uses", "value_uses", "extern", "implemented_by", "axioms"] #["string", "string", "string", "string", "boolean", "string", "string", "null", "strings", "strings", "boolean", "null", "strings"] #["P.f.spec", "P.f.spec", "P", "theorem", "", "", "", "", "", "", "", "", ""]) ∧ ¬(isAuditRecord #["name", "user_name", "module", "kind", "declared", "levels", "value", "value", "type_uses", "value_uses", "extern", "implemented_by", "axioms"] #["string", "string", "string", "string", "boolean", "strings", "null", "null", "strings", "strings", "boolean", "null", "strings"] #["P.f.spec", "P.f.spec", "P", "theorem", "", "", "", "", "", "", "", "", ""]) ∧ ¬(isAuditRecord #["name", "user_name", "module", "kind", "declared", "levels", "type", "type", "type_uses", "value_uses", "extern", "implemented_by", "axioms"] #["string", "string", "string", "string", "boolean", "strings", "string", "string", "strings", "strings", "boolean", "null", "strings"] #["P.f.spec", "P.f.spec", "P", "theorem", "", "", "", "", "", "", "", "", ""]) ∧ ¬(isAuditRecord #["name", "user_name", "module", "kind", "declared", "levels", "type", "value", "type", "value_uses", "extern", "implemented_by", "axioms"] #["string", "string", "string", "string", "boolean", "strings", "string", "null", "string", "strings", "boolean", "null", "strings"] #["P.f.spec", "P.f.spec", "P", "theorem", "", "", "", "", "", "", "", "", ""]) ∧ ¬(isAuditRecord #["name", "user_name", "module", "kind", "declared", "levels", "type", "value", "type_uses", "type", "extern", "implemented_by", "axioms"] #["string", "string", "string", "string", "boolean", "strings", "string", "null", "strings", "string", "boolean", "null", "strings"] #["P.f.spec", "P.f.spec", "P", "theorem", "", "", "", "", "", "", "", "", ""]) ∧ ¬(isAuditRecord #["name", "user_name", "module", "kind", "declared", "levels", "type", "value", "type_uses", "value_uses", "type", "implemented_by", "axioms"] #["string", "string", "string", "string", "boolean", "strings", "string", "null", "strings", "strings", "string", "null", "strings"] #["P.f.spec", "P.f.spec", "P", "theorem", "", "", "", "", "", "", "", "", ""]) ∧ ¬(isAuditRecord #["name", "user_name", "module", "kind", "declared", "levels", "type", "value", "type_uses", "value_uses", "extern", "type", "axioms"] #["string", "string", "string", "string", "boolean", "strings", "string", "null", "strings", "strings", "boolean", "string", "strings"] #["P.f.spec", "P.f.spec", "P", "theorem", "", "", "", "", "", "", "", "", ""]) ∧ ¬(isAuditRecord #["name", "user_name", "module", "kind", "declared", "levels", "type", "value", "type_uses", "value_uses", "extern", "implemented_by", "type"] #["string", "string", "string", "string", "boolean", "strings", "string", "null", "strings", "strings", "boolean", "null", "string"] #["P.f.spec", "P.f.spec", "P", "theorem", "", "", "", "", "", "", "", "", ""])
 
 def spotRecordMissingAxioms  : Bool :=
   isAuditRecord #["name", "user_name", "module", "kind", "declared", "levels", "type", "value", "type_uses", "value_uses", "extern", "implemented_by"] #["string", "string", "string", "string", "boolean", "strings", "string", "null", "strings", "strings", "boolean", "null"] #["P.f.spec", "P.f.spec", "P", "theorem", "", "", "", "", "", "", "", ""]
@@ -96,11 +114,29 @@ def spotRecordAxiomsNotStrings  : Bool :=
 def spotStatesPairOrder  : Bool :=
   isStatesPair #["def", "theorem"] #["string", "string"] #["P.f.spec_triple", "P.f.spec"] ∧ statedTheorem #["def", "theorem"] #["P.f.spec_triple", "P.f.spec"] = "P.f.spec"
 
+def spotStatesPairRejects  : Bool :=
+  ¬(isStatesPair #["theorem", "def"] #["string", "string"] #["", "P.f.spec_triple"]) ∧ ¬(isStatesPair #["theorem", "def"] #["string", "string"] #["P.f.spec", ""]) ∧ ¬(isStatesPair #["theorem", "def"] #["null", "string"] #["", "P.f.spec_triple"]) ∧ ¬(isStatesPair #["theorem", "def"] #["string", "null"] #["P.f.spec", ""]) ∧ ¬(isStatesPair #["theorem", "why"] #["string", "string"] #["P.f.spec", "x"]) ∧ ¬(isStatesPair #["why", "def"] #["string", "string"] #["x", "P.f.spec_triple"])
+
 def spotStatedTheoremNoPair  : String :=
   statedTheorem #["theorem"] #["P.f.spec"]
 
+def spotStatedTheoremLengths  : Bool :=
+  statedTheorem #["theorem", "def"] #["P.f.spec"] = "" ∧ statedTheorem #["theorem"] #["P.f.spec", "P.f.spec_triple"] = ""
+
 def spotLineModule  : String :=
   auditLineKind #["module"] #["string"] #["P"] #[] #[] #[] false #[]
+
+def spotLineFirstCount  : String :=
+  auditLineKind #["constants"] #["integer"] #[""] #[] #[] #[] false #[]
+
+def spotLineStates  : String :=
+  auditLineKind #["states"] #["object"] #[""] #["theorem", "def"] #["string", "string"] #["P.f.spec", "P.f.spec_triple"] true #["P.g.spec"]
+
+def spotLineConstant  : String :=
+  auditLineKind #["name", "user_name", "module", "kind", "declared", "levels", "type", "value", "type_uses", "value_uses", "extern", "implemented_by", "axioms"] #["string", "string", "string", "string", "boolean", "strings", "string", "null", "strings", "strings", "boolean", "null", "strings"] #["P.f.spec", "P.f.spec", "P", "theorem", "", "", "", "", "", "", "", "", ""] #[] #[] #[] true #[]
+
+def spotLineShapes  : Bool :=
+  auditLineKind #["module"] #["integer"] #[""] #[] #[] #[] false #[] = "problem" ∧ auditLineKind #["constants"] #["number"] #[""] #[] #[] #[] false #[] = "problem"
 
 def spotLineSecondCount  : String :=
   auditLineKind #["constants"] #["integer"] #[""] #[] #[] #[] true #[]

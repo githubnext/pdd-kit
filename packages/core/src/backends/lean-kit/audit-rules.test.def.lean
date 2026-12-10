@@ -9,114 +9,174 @@ set_option velvet.semantics.termination "total"
 method spotStandardPropext  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotStandardPropext 
+    return Pure.spotStandardPropext
 
 method spotNativeReduceBool  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotNativeReduceBool 
+    return Pure.spotNativeReduceBool
+
+method spotStandardAll  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotStandardAll
+
+method spotNativeAll  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotNativeAll
 
 method spotAllowedExtern  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotAllowedExtern 
+    return Pure.spotAllowedExtern
 
 method spotAllowedSorry  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotAllowedSorry 
+    return Pure.spotAllowedSorry
 
 method spotAllowedNative  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotAllowedNative 
+    return Pure.spotAllowedNative
 
 method spotGateStandard  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotGateStandard 
+    return Pure.spotGateStandard
 
 method spotGateNative  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotGateNative 
+    return Pure.spotGateNative
 
 method spotGateExternAxiom  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotGateExternAxiom 
+    return Pure.spotGateExternAxiom
 
 method spotGateOtherAxiom  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotGateOtherAxiom 
+    return Pure.spotGateOtherAxiom
 
 method spotGateExtern  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotGateExtern 
+    return Pure.spotGateExtern
 
 method spotGateImplementedBy  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotGateImplementedBy 
+    return Pure.spotGateImplementedBy
 
 method spotUnmarkedStandard  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotUnmarkedStandard 
+    return Pure.spotUnmarkedStandard
 
 method spotUnmarkedOpaque  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotUnmarkedOpaque 
+    return Pure.spotUnmarkedOpaque
 
 method spotUnmarkedExternAxiom  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotUnmarkedExternAxiom 
+    return Pure.spotUnmarkedExternAxiom
+
+method spotUnmarkedMarks  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotUnmarkedMarks
 
 method spotFieldKind  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotFieldKind 
+    return Pure.spotFieldKind
+
+method spotAuditKinds  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotAuditKinds
+
+method spotFieldShapes  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotFieldShapes
 
 method spotRecordWhole  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotRecordWhole 
+    return Pure.spotRecordWhole
+
+method spotRecordEachField  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotRecordEachField
 
 method spotRecordMissingAxioms  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotRecordMissingAxioms 
+    return Pure.spotRecordMissingAxioms
 
 method spotRecordAxiomsNotStrings  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotRecordAxiomsNotStrings 
+    return Pure.spotRecordAxiomsNotStrings
 
 method spotStatesPairOrder  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotStatesPairOrder 
+    return Pure.spotStatesPairOrder
+
+method spotStatesPairRejects  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotStatesPairRejects
 
 method spotStatedTheoremNoPair  returns (res : String)
   ensures ensures_1: (res = "" : Prop)
   do
-    return Pure.spotStatedTheoremNoPair 
+    return Pure.spotStatedTheoremNoPair
+
+method spotStatedTheoremLengths  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotStatedTheoremLengths
 
 method spotLineModule  returns (res : String)
   ensures ensures_1: (res = "module" : Prop)
   do
-    return Pure.spotLineModule 
+    return Pure.spotLineModule
+
+method spotLineFirstCount  returns (res : String)
+  ensures ensures_1: (res = "count" : Prop)
+  do
+    return Pure.spotLineFirstCount
+
+method spotLineStates  returns (res : String)
+  ensures ensures_1: (res = "states" : Prop)
+  do
+    return Pure.spotLineStates
+
+method spotLineConstant  returns (res : String)
+  ensures ensures_1: (res = "constant" : Prop)
+  do
+    return Pure.spotLineConstant
+
+method spotLineShapes  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotLineShapes
 
 method spotLineSecondCount  returns (res : String)
   ensures ensures_1: (res = "problem" : Prop)
   do
-    return Pure.spotLineSecondCount 
+    return Pure.spotLineSecondCount
 
 method spotLineStatedTwice  returns (res : String)
   ensures ensures_1: (res = "problem" : Prop)
   do
-    return Pure.spotLineStatedTwice 
+    return Pure.spotLineStatedTwice

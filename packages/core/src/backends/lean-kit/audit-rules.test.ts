@@ -28,6 +28,32 @@ export function refuteNativeReduceBool(): boolean {
   return isNativeAxiom("Lean.ofReduceBool");
 }
 
+// pdd_spot: Classical.choice and Quot.sound are standard too, and sorryAx is not.
+//@ ensures \result === true
+export function spotStandardAll(): boolean {
+  return isStandardAxiom("Classical.choice") && isStandardAxiom("Quot.sound") && !isStandardAxiom("sorryAx");
+}
+
+// pdd_refute: choice_or_quot_not_standard
+//@ skip
+//@ ensures \result === false
+export function refuteStandardAll(): boolean {
+  return isStandardAxiom("Classical.choice") && isStandardAxiom("Quot.sound") && !isStandardAxiom("sorryAx");
+}
+
+// pdd_spot: Lean.ofReduceNat, Lean.trustCompiler and any name holding native_decide trust compiled code, and propext does not.
+//@ ensures \result === true
+export function spotNativeAll(): boolean {
+  return isNativeAxiom("Lean.ofReduceNat") && isNativeAxiom("Lean.trustCompiler") && isNativeAxiom("big._native.native_decide.ax_1_1") && !isNativeAxiom("propext");
+}
+
+// pdd_refute: other_native_names_trusted
+//@ skip
+//@ ensures \result === false
+export function refuteNativeAll(): boolean {
+  return isNativeAxiom("Lean.ofReduceNat") && isNativeAxiom("Lean.trustCompiler") && isNativeAxiom("big._native.native_decide.ax_1_1") && !isNativeAxiom("propext");
+}
+
 // pdd_spot: the axiom lsc wrote for an extern is one a proof may rest on.
 //@ ensures \result === true
 export function spotAllowedExtern(): boolean {
@@ -184,6 +210,19 @@ export function refuteUnmarkedExternAxiom(): boolean {
   return isUnmarked(["clamp_spec"], "theorem", true, false, false);
 }
 
+// pdd_spot: the report marks a declared axiom, an @[extern] and an @[implemented_by], and not an axiom it didn't declare.
+//@ ensures \result === true
+export function spotUnmarkedMarks(): boolean {
+  return !isUnmarked([], "axiom", true, false, false) && isUnmarked([], "axiom", false, false, false) && !isUnmarked(["propext"], "def", true, true, false) && !isUnmarked(["propext"], "def", true, false, true);
+}
+
+// pdd_refute: extern_or_axiom_unmarked
+//@ skip
+//@ ensures \result === false
+export function refuteUnmarkedMarks(): boolean {
+  return !isUnmarked([], "axiom", true, false, false) && isUnmarked([], "axiom", false, false, false) && !isUnmarked(["propext"], "def", true, true, false) && !isUnmarked(["propext"], "def", true, false, true);
+}
+
 // pdd_spot: a kind the audit prints fits the kind field, and one it doesn't print doesn't.
 //@ ensures \result === true
 export function spotFieldKind(): boolean {
@@ -195,6 +234,32 @@ export function spotFieldKind(): boolean {
 //@ ensures \result === true
 export function refuteFieldKind(): boolean {
   return fieldFits("kind", "string", "lemma");
+}
+
+// pdd_spot: each of the eight kinds the audit prints is a kind, and lemma is not.
+//@ ensures \result === true
+export function spotAuditKinds(): boolean {
+  return isAuditKind("theorem") && isAuditKind("def") && isAuditKind("axiom") && isAuditKind("opaque") && isAuditKind("inductive") && isAuditKind("constructor") && isAuditKind("recursor") && isAuditKind("quot") && !isAuditKind("lemma");
+}
+
+// pdd_refute: a_printed_kind_refused
+//@ skip
+//@ ensures \result === false
+export function refuteAuditKinds(): boolean {
+  return isAuditKind("theorem") && isAuditKind("def") && isAuditKind("axiom") && isAuditKind("opaque") && isAuditKind("inductive") && isAuditKind("constructor") && isAuditKind("recursor") && isAuditKind("quot") && !isAuditKind("lemma");
+}
+
+// pdd_spot: each field takes the shapes the audit prints it in: a value or implemented_by as text, an empty type, and never an empty name, a declared flag as text, axioms of other values, or an unknown field.
+//@ ensures \result === true
+export function spotFieldShapes(): boolean {
+  return fieldFits("implemented_by", "string", "P.f.impl") && fieldFits("value", "string", "") && fieldFits("type", "string", "") && fieldFits("levels", "strings", "") && fieldFits("user_name", "string", "f") && fieldFits("module", "string", "P") && fieldFits("extern", "boolean", "") && !fieldFits("name", "string", "") && !fieldFits("declared", "string", "true") && !fieldFits("axioms", "array", "") && !fieldFits("why", "string", "x");
+}
+
+// pdd_refute: implemented_by_text_refused
+//@ skip
+//@ ensures \result === false
+export function refuteFieldShapes(): boolean {
+  return fieldFits("implemented_by", "string", "P.f.impl") && fieldFits("value", "string", "") && fieldFits("type", "string", "") && fieldFits("levels", "strings", "") && fieldFits("user_name", "string", "f") && fieldFits("module", "string", "P") && fieldFits("extern", "boolean", "") && !fieldFits("name", "string", "") && !fieldFits("declared", "string", "true") && !fieldFits("axioms", "array", "") && !fieldFits("why", "string", "x");
 }
 
 // pdd_spot: a record with the audit's thirteen fields, each in the audit's shape, is an audit record.
@@ -214,6 +279,31 @@ export function refuteRecordWhole(): boolean {
     ["name", "user_name", "module", "kind", "declared", "levels", "type", "value", "type_uses", "value_uses", "extern", "implemented_by", "axioms"],
     ["string", "string", "string", "string", "boolean", "strings", "string", "null", "strings", "strings", "boolean", "null", "strings"],
     ["P.f.spec", "P.f.spec", "P", "theorem", "", "", "", "", "", "", "", "", ""]);
+}
+
+// pdd_spot: a record of thirteen fields that names one field twice, and so lacks another, isn't an audit record, whichever field it lacks.
+//@ ensures \result === true
+export function spotRecordEachField(): boolean {
+  return !isAuditRecord(["type", "user_name", "module", "kind", "declared", "levels", "type", "value", "type_uses", "value_uses", "extern", "implemented_by", "axioms"], ["string", "string", "string", "string", "boolean", "strings", "string", "null", "strings", "strings", "boolean", "null", "strings"], ["", "P.f.spec", "P", "theorem", "", "", "", "", "", "", "", "", ""]) &&
+    !isAuditRecord(["name", "type", "module", "kind", "declared", "levels", "type", "value", "type_uses", "value_uses", "extern", "implemented_by", "axioms"], ["string", "string", "string", "string", "boolean", "strings", "string", "null", "strings", "strings", "boolean", "null", "strings"], ["P.f.spec", "", "P", "theorem", "", "", "", "", "", "", "", "", ""]) &&
+    !isAuditRecord(["name", "user_name", "type", "kind", "declared", "levels", "type", "value", "type_uses", "value_uses", "extern", "implemented_by", "axioms"], ["string", "string", "string", "string", "boolean", "strings", "string", "null", "strings", "strings", "boolean", "null", "strings"], ["P.f.spec", "P.f.spec", "", "theorem", "", "", "", "", "", "", "", "", ""]) &&
+    !isAuditRecord(["name", "user_name", "module", "type", "declared", "levels", "type", "value", "type_uses", "value_uses", "extern", "implemented_by", "axioms"], ["string", "string", "string", "string", "boolean", "strings", "string", "null", "strings", "strings", "boolean", "null", "strings"], ["P.f.spec", "P.f.spec", "P", "", "", "", "", "", "", "", "", "", ""]) &&
+    !isAuditRecord(["name", "user_name", "module", "kind", "type", "levels", "type", "value", "type_uses", "value_uses", "extern", "implemented_by", "axioms"], ["string", "string", "string", "string", "string", "strings", "string", "null", "strings", "strings", "boolean", "null", "strings"], ["P.f.spec", "P.f.spec", "P", "theorem", "", "", "", "", "", "", "", "", ""]) &&
+    !isAuditRecord(["name", "user_name", "module", "kind", "declared", "type", "type", "value", "type_uses", "value_uses", "extern", "implemented_by", "axioms"], ["string", "string", "string", "string", "boolean", "string", "string", "null", "strings", "strings", "boolean", "null", "strings"], ["P.f.spec", "P.f.spec", "P", "theorem", "", "", "", "", "", "", "", "", ""]) &&
+    !isAuditRecord(["name", "user_name", "module", "kind", "declared", "levels", "value", "value", "type_uses", "value_uses", "extern", "implemented_by", "axioms"], ["string", "string", "string", "string", "boolean", "strings", "null", "null", "strings", "strings", "boolean", "null", "strings"], ["P.f.spec", "P.f.spec", "P", "theorem", "", "", "", "", "", "", "", "", ""]) &&
+    !isAuditRecord(["name", "user_name", "module", "kind", "declared", "levels", "type", "type", "type_uses", "value_uses", "extern", "implemented_by", "axioms"], ["string", "string", "string", "string", "boolean", "strings", "string", "string", "strings", "strings", "boolean", "null", "strings"], ["P.f.spec", "P.f.spec", "P", "theorem", "", "", "", "", "", "", "", "", ""]) &&
+    !isAuditRecord(["name", "user_name", "module", "kind", "declared", "levels", "type", "value", "type", "value_uses", "extern", "implemented_by", "axioms"], ["string", "string", "string", "string", "boolean", "strings", "string", "null", "string", "strings", "boolean", "null", "strings"], ["P.f.spec", "P.f.spec", "P", "theorem", "", "", "", "", "", "", "", "", ""]) &&
+    !isAuditRecord(["name", "user_name", "module", "kind", "declared", "levels", "type", "value", "type_uses", "type", "extern", "implemented_by", "axioms"], ["string", "string", "string", "string", "boolean", "strings", "string", "null", "strings", "string", "boolean", "null", "strings"], ["P.f.spec", "P.f.spec", "P", "theorem", "", "", "", "", "", "", "", "", ""]) &&
+    !isAuditRecord(["name", "user_name", "module", "kind", "declared", "levels", "type", "value", "type_uses", "value_uses", "type", "implemented_by", "axioms"], ["string", "string", "string", "string", "boolean", "strings", "string", "null", "strings", "strings", "string", "null", "strings"], ["P.f.spec", "P.f.spec", "P", "theorem", "", "", "", "", "", "", "", "", ""]) &&
+    !isAuditRecord(["name", "user_name", "module", "kind", "declared", "levels", "type", "value", "type_uses", "value_uses", "extern", "type", "axioms"], ["string", "string", "string", "string", "boolean", "strings", "string", "null", "strings", "strings", "boolean", "string", "strings"], ["P.f.spec", "P.f.spec", "P", "theorem", "", "", "", "", "", "", "", "", ""]) &&
+    !isAuditRecord(["name", "user_name", "module", "kind", "declared", "levels", "type", "value", "type_uses", "value_uses", "extern", "implemented_by", "type"], ["string", "string", "string", "string", "boolean", "strings", "string", "null", "strings", "strings", "boolean", "null", "string"], ["P.f.spec", "P.f.spec", "P", "theorem", "", "", "", "", "", "", "", "", ""]);
+}
+
+// pdd_refute: record_lacking_axioms_taken
+//@ skip
+//@ ensures \result === true
+export function refuteRecordEachField(): boolean {
+  return isAuditRecord(["name", "user_name", "module", "kind", "declared", "levels", "type", "value", "type_uses", "value_uses", "extern", "implemented_by", "type"], ["string", "string", "string", "string", "boolean", "strings", "string", "null", "strings", "strings", "boolean", "null", "string"], ["P.f.spec", "P.f.spec", "P", "theorem", "", "", "", "", "", "", "", "", ""]);
 }
 
 // pdd_spot: a record whose axioms field is missing is not an audit record.
@@ -267,6 +357,23 @@ export function refuteStatesPairOrder(): string {
   return statedTheorem(["def", "theorem"], ["P.f.spec_triple", "P.f.spec"]);
 }
 
+// pdd_spot: a states object with either text empty, either value not text, or either key another is no pair.
+//@ ensures \result === true
+export function spotStatesPairRejects(): boolean {
+  return !isStatesPair(["theorem", "def"], ["string", "string"], ["", "P.f.spec_triple"]) && !isStatesPair(["theorem", "def"], ["string", "string"], ["P.f.spec", ""]) &&
+    !isStatesPair(["theorem", "def"], ["null", "string"], ["", "P.f.spec_triple"]) && !isStatesPair(["theorem", "def"], ["string", "null"], ["P.f.spec", ""]) &&
+    !isStatesPair(["theorem", "why"], ["string", "string"], ["P.f.spec", "x"]) && !isStatesPair(["why", "def"], ["string", "string"], ["x", "P.f.spec_triple"]);
+}
+
+// pdd_refute: empty_theorem_a_pair
+//@ skip
+//@ ensures \result === false
+export function refuteStatesPairRejects(): boolean {
+  return !isStatesPair(["theorem", "def"], ["string", "string"], ["", "P.f.spec_triple"]) && !isStatesPair(["theorem", "def"], ["string", "string"], ["P.f.spec", ""]) &&
+    !isStatesPair(["theorem", "def"], ["null", "string"], ["", "P.f.spec_triple"]) && !isStatesPair(["theorem", "def"], ["string", "null"], ["P.f.spec", ""]) &&
+    !isStatesPair(["theorem", "why"], ["string", "string"], ["P.f.spec", "x"]) && !isStatesPair(["why", "def"], ["string", "string"], ["x", "P.f.spec_triple"]);
+}
+
 // pdd_spot: an object that isn't a pair names no theorem: the empty text.
 //@ ensures \result === ""
 export function spotStatedTheoremNoPair(): string {
@@ -280,6 +387,19 @@ export function refuteStatedTheoremNoPair(): string {
   return statedTheorem(["theorem"], ["P.f.spec"]);
 }
 
+// pdd_spot: two keys with one text, or one key with two texts, name no theorem.
+//@ ensures \result === true
+export function spotStatedTheoremLengths(): boolean {
+  return statedTheorem(["theorem", "def"], ["P.f.spec"]) === "" && statedTheorem(["theorem"], ["P.f.spec", "P.f.spec_triple"]) === "";
+}
+
+// pdd_refute: mismatched_lengths_name_a_theorem
+//@ skip
+//@ ensures \result === false
+export function refuteStatedTheoremLengths(): boolean {
+  return statedTheorem(["theorem", "def"], ["P.f.spec"]) === "" && statedTheorem(["theorem"], ["P.f.spec", "P.f.spec_triple"]) === "";
+}
+
 // pdd_spot: a line naming one module is a module line.
 //@ ensures \result === "module"
 export function spotLineModule(): string {
@@ -291,6 +411,64 @@ export function spotLineModule(): string {
 //@ ensures \result === "problem"
 export function refuteLineModule(): string {
   return auditLineKind(["module"], ["string"], ["P"], [], [], [], false, []);
+}
+
+// pdd_spot: the first closing count is the count.
+//@ ensures \result === "count"
+export function spotLineFirstCount(): string {
+  return auditLineKind(["constants"], ["integer"], [""], [], [], [], false, []);
+}
+
+// pdd_refute: first_count_a_problem
+//@ skip
+//@ ensures \result === "problem"
+export function refuteLineFirstCount(): string {
+  return auditLineKind(["constants"], ["integer"], [""], [], [], [], false, []);
+}
+
+// pdd_spot: a states line for a theorem not stated before is a states line.
+//@ ensures \result === "states"
+export function spotLineStates(): string {
+  return auditLineKind(["states"], ["object"], [""], ["theorem", "def"], ["string", "string"], ["P.f.spec", "P.f.spec_triple"], true, ["P.g.spec"]);
+}
+
+// pdd_refute: new_states_a_problem
+//@ skip
+//@ ensures \result === "problem"
+export function refuteLineStates(): string {
+  return auditLineKind(["states"], ["object"], [""], ["theorem", "def"], ["string", "string"], ["P.f.spec", "P.f.spec_triple"], true, ["P.g.spec"]);
+}
+
+// pdd_spot: a line with the thirteen fields in the audit's shapes is a constant.
+//@ ensures \result === "constant"
+export function spotLineConstant(): string {
+  return auditLineKind(
+    ["name", "user_name", "module", "kind", "declared", "levels", "type", "value", "type_uses", "value_uses", "extern", "implemented_by", "axioms"],
+    ["string", "string", "string", "string", "boolean", "strings", "string", "null", "strings", "strings", "boolean", "null", "strings"],
+    ["P.f.spec", "P.f.spec", "P", "theorem", "", "", "", "", "", "", "", "", ""], [], [], [], true, []);
+}
+
+// pdd_refute: whole_record_a_problem
+//@ skip
+//@ ensures \result === "problem"
+export function refuteLineConstant(): string {
+  return auditLineKind(
+    ["name", "user_name", "module", "kind", "declared", "levels", "type", "value", "type_uses", "value_uses", "extern", "implemented_by", "axioms"],
+    ["string", "string", "string", "string", "boolean", "strings", "string", "null", "strings", "strings", "boolean", "null", "strings"],
+    ["P.f.spec", "P.f.spec", "P", "theorem", "", "", "", "", "", "", "", "", ""], [], [], [], true, []);
+}
+
+// pdd_spot: a module that isn't text, or a count that isn't a whole number, is a problem.
+//@ ensures \result === true
+export function spotLineShapes(): boolean {
+  return auditLineKind(["module"], ["integer"], [""], [], [], [], false, []) === "problem" && auditLineKind(["constants"], ["number"], [""], [], [], [], false, []) === "problem";
+}
+
+// pdd_refute: fraction_read_as_count
+//@ skip
+//@ ensures \result === false
+export function refuteLineShapes(): boolean {
+  return auditLineKind(["module"], ["integer"], [""], [], [], [], false, []) === "problem" && auditLineKind(["constants"], ["number"], [""], [], [], [], false, []) === "problem";
 }
 
 // pdd_spot: a second closing count is a problem.
@@ -365,3 +543,27 @@ test("refuteLineModule is module in node", () => assert.equal(refuteLineModule()
 test("refuteLineSecondCount is problem in node", () => assert.equal(refuteLineSecondCount(), "problem"));
 test("refuteLineStatedTwice is problem in node", () => assert.equal(refuteLineStatedTwice(), "problem"));
 test("refuteStatedTheoremNoPair is empty in node", () => assert.equal(refuteStatedTheoremNoPair(), ""));
+test("spotStandardAll", () => assert.equal(spotStandardAll(), true));
+test("spotNativeAll", () => assert.equal(spotNativeAll(), true));
+test("spotUnmarkedMarks", () => assert.equal(spotUnmarkedMarks(), true));
+test("spotAuditKinds", () => assert.equal(spotAuditKinds(), true));
+test("spotFieldShapes", () => assert.equal(spotFieldShapes(), true));
+test("spotStatesPairRejects", () => assert.equal(spotStatesPairRejects(), true));
+test("spotLineFirstCount", () => assert.equal(spotLineFirstCount(), "count"));
+test("spotLineStates", () => assert.equal(spotLineStates(), "states"));
+test("spotLineConstant", () => assert.equal(spotLineConstant(), "constant"));
+test("refuteStandardAll is true in node", () => assert.equal(refuteStandardAll(), true));
+test("refuteNativeAll is true in node", () => assert.equal(refuteNativeAll(), true));
+test("refuteUnmarkedMarks is true in node", () => assert.equal(refuteUnmarkedMarks(), true));
+test("refuteAuditKinds is true in node", () => assert.equal(refuteAuditKinds(), true));
+test("refuteFieldShapes is true in node", () => assert.equal(refuteFieldShapes(), true));
+test("refuteStatesPairRejects is true in node", () => assert.equal(refuteStatesPairRejects(), true));
+test("refuteLineFirstCount is count in node", () => assert.equal(refuteLineFirstCount(), "count"));
+test("refuteLineStates is states in node", () => assert.equal(refuteLineStates(), "states"));
+test("refuteLineConstant is constant in node", () => assert.equal(refuteLineConstant(), "constant"));
+test("spotRecordEachField", () => assert.equal(spotRecordEachField(), true));
+test("spotStatedTheoremLengths", () => assert.equal(spotStatedTheoremLengths(), true));
+test("spotLineShapes", () => assert.equal(spotLineShapes(), true));
+test("refuteRecordEachField is false in node", () => assert.equal(refuteRecordEachField(), false));
+test("refuteStatedTheoremLengths is true in node", () => assert.equal(refuteStatedTheoremLengths(), true));
+test("refuteLineShapes is true in node", () => assert.equal(refuteLineShapes(), true));
