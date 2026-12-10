@@ -1343,6 +1343,13 @@ function irNames(e, names = new Set()) {
   return names;
 }
 
+/** Whether a quantifier in `e` binds `name`. */
+function irBinds(e, name) {
+  if (!e || typeof e !== "object") return false;
+  if ((e.kind === "forall" || e.kind === "exists") && e.var === name) return true;
+  return Object.entries(e).some(([key, value]) => key !== "ty" && key !== "varTy" && (Array.isArray(value) ? value : [value]).some(child => irBinds(child, name)));
+}
+
 /** `e` with each free `name` read as `to`, a name: under a quantifier that binds `name` again, nothing changes. */
 function irRename(e, name, to) {
   if (!e || typeof e !== "object") return e;
@@ -1402,6 +1409,9 @@ function instances(names, facts) {
   const found = [];
   for (const name of names) {
     for (const { schema } of schemas) {
+      // Read at a name the schema binds itself, the renamed name would be that binder's. irFacts reads nothing inside a
+      // quantifier, so no fact holds such a name today: this keeps instances sound if it ever does.
+      if ([schema.guard, schema.body, schema.outer].some(part => irBinds(part, name))) continue;
       const inner = irGuard(irRename(schema.guard, schema.name, name));
       const guard = inner && (schema.outer ? [...irGuard(schema.outer), ...inner] : inner);
       const terms = [...new Set([...(guard ?? []).flatMap(fact => [fact.a, fact.b]), `v:${name}`])].filter(term => term !== "0");
