@@ -5334,10 +5334,12 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
                     problems.push(`UNEXPANDED ${entry.name} ${flags.join(" ")}: the crate as it ships doesn't expand, so it doesn't build: ${lastChars(shipped.stderr.trim(), 600)}`);
                 else {
                     // Each linking attribute it builds is matched with its own TRUSTED site, never a total: a TRUSTED attribute on
-                    // an item the build leaves out must not stand for another one.
-                    const roots = target.src_path === undefined ? [join(dir, "src", "main.rs"), join(dir, "src", "lib.rs")] : [resolve(target.src_path)];
-                    for (const reason of unmatchedLinking(shipped.stdout, packageSources, roots))
-                        problems.push(`LINKING ATTRIBUTES IN GLUE ${entry.name} ${flags.join(" ")}: what it builds holds ${reason}`);
+                    // an item the build leaves out, or in another target's files, must not stand for another one.
+                    if (target.src_path === undefined)
+                        problems.push(`UNREAD ${entry.name} ${flags.join(" ")}: cargo metadata names no root file for the binary, so which of the sources it builds, and so which TRUSTED attribute stands for each linking attribute it holds, can't be told`);
+                    else
+                        for (const reason of unmatchedLinking(shipped.stdout, packageSources, [resolve(target.src_path)]))
+                            problems.push(`LINKING ATTRIBUTES IN GLUE ${entry.name} ${flags.join(" ")}: what it builds holds ${reason}`);
                 }
                 continue;
             }
