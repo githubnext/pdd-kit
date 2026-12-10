@@ -9,7 +9,7 @@ import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 
 import { disagreementCount, replayPasses } from "../../../../packages/core/src/backends/tla/replay-rules.ts";
-import { verdictOf } from "./verdict.mjs";
+import { exitCodeOf, runVerdict } from "./verdict.mjs";
 
 const here = import.meta.dirname;
 const root = resolve(here, "../../../..");
@@ -297,17 +297,19 @@ async function replay(name, recorded) {
   const calls = Array.from({ length: Math.max(1, recorded.calls) }, (_, k) => `"c${k + 1}"`).join(", ");
   writeFileSync(join(dir, "MCTrace.tla"), `---- MODULE MCTrace ----\nEXTENDS TraceMcpRoots\nTheLog == <<\n  ${recorded.log.map(tla).join(",\n  ")}\n>>\n====\n`);
   writeFileSync(join(dir, "MCTrace.cfg"), `CONSTANTS\n    Calls = {${calls}}\n    Folders = {"f1", "f2"}\n    Outside = "out"\n    MaxAsks = ${Math.max(1, recorded.requests)}\n    Log <- TheLog\nINIT TraceInit\nNEXT TraceNext\nINVARIANT TraceUnfinished\nCHECK_DEADLOCK FALSE\n`);
-  const output = await new Promise(done => {
+  const run = await new Promise(done => {
     mkdirSync(join(dir, "tmp"));
     const env = { ...process.env, JAVA_TOOL_OPTIONS: `-Djava.io.tmpdir=${join(dir, "tmp")}` };
     const child = spawn(process.execPath, [pddKit, "tool", "tla", "tlc", "--config", join(dir, "MCTrace.cfg"), join(dir, "MCTrace.tla"), "-workers", "1"], { cwd: dir, env, stdio: ["ignore", "pipe", "pipe"] });
-    let text = "";
-    child.stdout.on("data", chunk => (text += chunk));
-    child.stderr.on("data", chunk => (text += chunk));
-    child.on("close", () => done(text));
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", chunk => (stdout += chunk));
+    child.stderr.on("data", chunk => (stderr += chunk));
+    child.on("error", error => done({ stdout, stderr: `${stderr}${error.message}`, code: null, signal: null }));
+    child.on("close", (code, signal) => done({ stdout, stderr, code, signal }));
   });
-  const verdict = verdictOf(output);
-  return verdict === "error" ? `error: ${output.split("\n").slice(0, 3).join(" ")}` : verdict;
+  const { verdict, detail } = runVerdict(run);
+  return verdict === "error" ? `error: ${detail}` : verdict;
 }
 
 async function pool(items, limit, work) {
@@ -362,4 +364,4 @@ try {
 if (errors.length) console.log(`errors: ${errors.join("; ")}`);
 if (!recordOnly) console.log(`replay: ${replayPasses(verdicts) ? "passes" : "fails"}, ${disagreementCount(verdicts)} of ${verdicts.length} traces not taken`);
 console.log(JSON.stringify({ cases: generated.length, edge_cases: edges.length, disagreements: disagreementCount(verdicts), examples }));
-if (recordOnly && errors.length) process.exitCode = 1;
+process.exitCode = exitCodeOf(errors.length);

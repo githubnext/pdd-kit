@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { disagreementCount, disagreementsFrom, replayPasses, traceVerdict } from "../src/backends/tla/replay-rules.ts";
-import { tlcResult, verdictOf } from "../../../models/tla/McpRoots/crosscheck/verdict.mjs";
+import { exitCodeOf, runVerdict, tlcResult, verdictOf } from "../../../models/tla/McpRoots/crosscheck/verdict.mjs";
 
 // The proofs of replay-rules.ts read strings as Unicode characters, and Node reads them as UTF-16 code units. The rules
 // only compare whole strings for equality and count array elements, never a length or a position in a string, so the
@@ -66,4 +66,15 @@ test("the McpRoots harness reads each outcome TLC printed for a trace spec as it
     assert.equal(verdictOf(output), traceVerdict(kind, violated, "TraceUnfinished"), name);
     assert.equal(previousVerdict(output), verdict, name);
   }
+});
+
+test("the McpRoots harness judges a trace only from a run of pdd-kit tool tla tlc that exited 0 by itself, by the outcome on its first line, and fails when any trace ended in an error", () => {
+  const agrees = readFileSync(join(fixtures, "agrees.txt"), "utf8");
+  assert.deepEqual(runVerdict({ stdout: agrees, stderr: "a warning", code: 0, signal: null }), { verdict: "agrees", detail: "" }, "standard error is diagnostics, never the outcome");
+  assert.equal(runVerdict({ stdout: agrees, stderr: "", code: 1, signal: null }).verdict, "error", "a command that failed judged nothing, whatever it printed");
+  assert.match(runVerdict({ stdout: "", stderr: "Java wasn't found", code: 1, signal: null }).detail, /exited 1: Java wasn't found/);
+  assert.equal(runVerdict({ stdout: agrees, stderr: "", code: null, signal: "SIGTERM" }).verdict, "error", "a stopped command judged nothing");
+  assert.equal(runVerdict({ stdout: `Installing tla2tools.jar\n${agrees}`, stderr: "", code: 0, signal: null }).verdict, "error", "the outcome must be the first line");
+  assert.equal(runVerdict({ stdout: "", stderr: "COUNTEREXAMPLE: invariant TraceUnfinished is violated, by this trace:", code: 0, signal: null }).verdict, "error", "an outcome on standard error isn't the command's");
+  assert.deepEqual([exitCodeOf(0), exitCodeOf(1), exitCodeOf(3)], [0, 1, 1]);
 });
