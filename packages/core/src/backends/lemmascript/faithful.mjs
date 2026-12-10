@@ -44,16 +44,18 @@ function check(ts, program, source, subset, pin) {
   const problems = [];
   const assumptions = [];
   const admits = verdict => verdict === undefined || typeof verdict === "object";
-  // The annotations `entry` admits `node` only with: none when it admits it without any, else each one without which it
-  // refuses (all of them when no single one is needed alone).
+  // The annotations `entry` admits `node` only with, together: none when it admits it without any. Otherwise each is
+  // left out in turn when the node is still admitted without it and the ones left out before, so what remains is enough
+  // together (of two interchangeable bounds, one stays).
   const restsOn = (entry, node, seen) => {
     const without = keys => {
       context.excluded = new Set(keys);
       try { return admits(rules[entry.id](node, context)); } finally { context.excluded = undefined; }
     };
     if (without(seen.keys())) return [];
-    const needed = [...seen].filter(([key]) => !without([key])).map(([, from]) => from);
-    return needed.length ? needed : [...seen.values()];
+    const excluded = [];
+    for (const key of seen.keys()) if (without([...excluded, key])) excluded.push(key);
+    return [...seen].filter(([key]) => !excluded.includes(key)).map(([, from]) => from);
   };
   const visit = node => {
     const kind = names.get(node.kind);
@@ -69,12 +71,11 @@ function check(ts, program, source, subset, pin) {
       if (admits(verdict)) {
         walk = verdict?.walk ?? children(ts, node);
         reasons.length = 0;
-        if (seen.size) {
+        const rests = seen.size ? restsOn(entry, node, seen) : [];
+        if (rests.length) {
           const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
-          for (const from of restsOn(entry, node, seen)) {
-            const owner = from.callee === undefined ? "" : ` of ${from.callee}`;
-            assumptions.push({ line, construct: entry.id, kind: from.kind, text: from.text, detail: `\`${shown(node.getText(source))}\` is faithful if the //@ ${from.kind} \`${from.text}\`${owner} holds` });
-          }
+          const named = rests.map(from => `the //@ ${from.kind} \`${from.text}\`${from.callee === undefined ? "" : ` of ${from.callee}`}`);
+          assumptions.push({ line, construct: entry.id, annotations: rests.map(from => ({ kind: from.kind, text: from.text, ...from.callee === undefined ? {} : { callee: from.callee } })), detail: `\`${shown(node.getText(source))}\` is faithful if ${named.join(" and ")} ${rests.length === 1 ? "holds" : "hold"}` });
         }
         break;
       }

@@ -74,10 +74,10 @@ const assumptions = (source: string) => {
     const project = new Project({ useInMemoryFileSystem: true, compilerOptions: { strict: true, target: ts.ScriptTarget.ESNext, lib: ["lib.esnext.d.ts"], allowImportingTsExtensions: true, noEmit: true } });
     project.createSourceFile("/case.ts", source);
     const program = project.getProgram().compilerObject;
-    return faithfulAssumptions(ts, program, program.getSourceFile("/case.ts"), faithfulSubset, faithfulSubset.lsc).map(assumption => `${assumption.line} ${assumption.kind} ${assumption.text}`);
+    return faithfulAssumptions(ts, program, program.getSourceFile("/case.ts"), faithfulSubset, faithfulSubset.lsc).map(assumption => `${assumption.line} ${assumption.annotations.map(annotation => `${annotation.kind} ${annotation.text}`).join(" & ")}`);
 };
 
-test("an admission that rests on a //@ requires or a callee's //@ ensures is an assumption that names it; one a guard shows is none", () => {
+test("an admission that rests on //@ requires or a callee's //@ ensures is an assumption naming annotations that are enough together; one a guard shows is none", () => {
     const viaRequires = "export function f(xs: number[], i: number): number {\n  //@ requires 0 <= i && i < xs.length\n  return xs[i]!;\n}\n";
     assert.deepEqual(problems(viaRequires), []);
     assert.deepEqual(assumptions(viaRequires), ["3 requires 0 <= i && i < xs.length"]);
@@ -86,7 +86,12 @@ test("an admission that rests on a //@ requires or a callee's //@ ensures is an 
         "export function f(xs: number[]): number {", "  if (xs.length === 0) return 0;", "  const k = last(xs);", "  return xs[k]!;", "}", "",
     ].join("\n");
     assert.deepEqual(problems(viaEnsures), []);
-    assert.deepEqual(assumptions(viaEnsures), ["9 ensures \\result < xs.length", "9 ensures \\result >= 0"]);
+    assert.deepEqual(assumptions(viaEnsures), ["9 ensures \\result < xs.length & ensures \\result >= 0"]);
+    // Of two interchangeable bounds, one is named, beside the bound that is needed: together they are enough.
+    const interchangeable = "export function f(xs: number[], i: number): number {\n  //@ requires 0 <= i\n  //@ requires i < xs.length\n  //@ requires xs.length > i\n  return xs[i]!;\n}\n";
+    assert.deepEqual(problems(interchangeable), []);
+    assert.deepEqual(assumptions(interchangeable), ["5 requires 0 <= i & requires xs.length > i"]);
+    assert.deepEqual(problems("export function f(xs: number[], i: number): number {\n  //@ requires 0 <= i\n  //@ requires xs.length > i\n  return xs[i]!;\n}\n"), []);
     const viaGuard = "export function f(xs: number[], i: number): number {\n  //@ requires 0 <= i\n  if (i < xs.length) return xs[i]!;\n  return 0;\n}\n";
     assert.deepEqual(problems(viaGuard), []);
     assert.deepEqual(assumptions(viaGuard), ["3 requires 0 <= i"]);

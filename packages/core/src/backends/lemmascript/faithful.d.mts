@@ -30,14 +30,19 @@ export interface FaithfulProblem {
   readonly detail: string;
 }
 
-/** A node the subset admits only because a `//@` annotation holds: its line, the entry, the annotation, and why. */
-export interface FaithfulAssumption {
-  readonly line: number;
-  readonly construct: string;
-  /** `requires`, or `ensures` for a callee's. */
+/** A `//@` annotation a faithful verdict rests on: `requires`, or `ensures` with the callee whose it is, and its text. */
+export interface FaithfulAnnotation {
   readonly kind: string;
   /** The annotation's text, as written after `//@ <kind>`. */
   readonly text: string;
+  readonly callee?: string;
+}
+
+/** A node the subset admits only because `//@` annotations hold: its line, the entry, the annotations that together are enough, and why. */
+export interface FaithfulAssumption {
+  readonly line: number;
+  readonly construct: string;
+  readonly annotations: readonly FaithfulAnnotation[];
   readonly detail: string;
 }
 
