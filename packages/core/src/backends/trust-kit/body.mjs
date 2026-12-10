@@ -1989,9 +1989,14 @@ function toolchainParts(text) {
 /** Whether `c` is one ASCII digit. */
 //@ pure
 function isDigit(c) {
+    // Note: the rule itself, so a proof that calls it reads its answer.
+    //@ ensures \result <==> (c.length === 1 && c >= "0" && c <= "9")
     return c.length === 1 && c >= "0" && c <= "9";
 }
-/** Where the run of ASCII digits in `s` that starts at `p` ends: `p` itself when none starts there. */
+/**
+ * Where the run of ASCII digits in `s` that starts at `p` ends: `p` itself when none starts there. A specification,
+ * recursive one character at a time: {@link digitsEndOf} reads the run with a loop.
+ */
 //@ pure
 function digitsEnd(s, p) {
     // Note: the end of the longest run of digits from `p`, which each part of a release number is.
@@ -2008,7 +2013,8 @@ function digitsEnd(s, p) {
 }
 /**
  * Whether `t` is a release number as elan reads one: three runs of ASCII digits joined by dots, and then, for a release
- * candidate, `-rc` and a fourth run, with nothing after them.
+ * candidate, `-rc` and a fourth run, with nothing after them. A specification, built on {@link digitsEnd}:
+ * {@link releaseNumberOf} decides it with loops.
  */
 //@ pure
 function isReleaseNumber(t) {
@@ -2027,12 +2033,52 @@ function isReleaseNumber(t) {
         return true;
     return t.slice(patch, patch + 3) === "-rc" && patch + 3 < t.length && digitsEnd(t, patch + 3) === t.length;
 }
+/** Where the run of ASCII digits in `s` that starts at `p` ends, as {@link digitsEnd} says, read with a loop. */
+function digitsEndOf(s, p) {
+    // Note: the loop that reads what digitsEnd specifies, so a long run of digits takes no stack.
+    //@ type p nat
+    //@ type \result nat
+    //@ ensures \result === digitsEnd(s, p)
+    //@ type at nat
+    let at = p;
+    while (at < s.length) {
+        //@ invariant p <= at
+        //@ invariant digitsEnd(s, at) === digitsEnd(s, p)
+        //@ decreases s.length - at
+        //@ done_with at < s.length ==> !isDigit(s.slice(at, at + 1))
+        if (!isDigit(s.slice(at, at + 1)))
+            break;
+        at = at + 1;
+    }
+    return at;
+}
+/** Whether `t` is a release number, as {@link isReleaseNumber} says, decided with {@link digitsEndOf}'s loops. */
+function releaseNumberOf(t) {
+    // The tag rule writes a bare release number with a v before it, keeps every other version as written, and refuses a channel, which names no version
+    //@ ensures \result === isReleaseNumber(t)
+    const major = digitsEndOf(t, 0);
+    if (major === 0 || t.slice(major, major + 1) !== ".")
+        return false;
+    const minor = digitsEndOf(t, major + 1);
+    if (minor === major + 1 || t.slice(minor, minor + 1) !== ".")
+        return false;
+    const patch = digitsEndOf(t, minor + 1);
+    if (patch === minor + 1)
+        return false;
+    if (patch === t.length)
+        return true;
+    if (t.slice(patch, patch + 3) !== "-rc" || patch + 3 >= t.length)
+        return false;
+    const candidate = digitsEndOf(t, patch + 3);
+    return candidate === t.length;
+}
 function toolchainTag(version) {
     // The tag rule writes a bare release number with a v before it, keeps every other version as written, and refuses a channel, which names no version
     //@ ensures isReleaseNumber(version) ==> \result.tag === "v" + version
     //@ ensures !isReleaseNumber(version) ==> \result.tag === version
     //@ ensures \result.ok <==> (\result.tag !== "stable" && \result.tag !== "nightly" && \result.tag !== "beta")
-    const tag = isReleaseNumber(version) ? "v" + version : version;
+    const release = releaseNumberOf(version);
+    const tag = release ? "v" + version : version;
     return { ok: tag !== "stable" && tag !== "nightly" && tag !== "beta", tag: tag };
 }
 // The spot functions of the rules whose contracts name a helper (replacedName, leanOverrides and isReleaseNumber) sit
@@ -2112,37 +2158,44 @@ function spotNoPath() {
 // pdd_spot: a bare release number reads as its v tag.
 //@ ensures \result === "v4.20.0"
 function spotBareRelease() {
-    return toolchainTag("4.20.0").tag;
+    const read = toolchainTag("4.20.0");
+    return read.tag;
 }
 // pdd_spot: a bare release candidate reads as its v tag.
 //@ ensures \result === "v4.20.0-rc2"
 function spotReleaseCandidate() {
-    return toolchainTag("4.20.0-rc2").tag;
+    const read = toolchainTag("4.20.0-rc2");
+    return read.tag;
 }
 // pdd_spot: a release written with its v stays as written.
 //@ ensures \result === "v4.34.0"
 function spotTaggedRelease() {
-    return toolchainTag("v4.34.0").tag;
+    const read = toolchainTag("v4.34.0");
+    return read.tag;
 }
 // pdd_spot: two parts are no release number, and stay as written.
 //@ ensures \result === "4.20"
 function spotTwoParts() {
-    return toolchainTag("4.20").tag;
+    const read = toolchainTag("4.20");
+    return read.tag;
 }
 // pdd_spot: -rc with no number after it is no release number.
 //@ ensures \result === "4.20.0-rc"
 function spotRcWithoutNumber() {
-    return toolchainTag("4.20.0-rc").tag;
+    const read = toolchainTag("4.20.0-rc");
+    return read.tag;
 }
 // pdd_spot: a channel names no toolchain.
 //@ ensures \result === false
 function spotChannel() {
-    return toolchainTag("stable").ok;
+    const read = toolchainTag("stable");
+    return read.ok;
 }
 // pdd_spot: a dated nightly is a tag, not a channel.
 //@ ensures \result === true
 function spotDatedNightly() {
-    return toolchainTag("nightly-2026-11-01").ok;
+    const read = toolchainTag("nightly-2026-11-01");
+    return read.ok;
 }
 // pdd_spot: on Linux and macOS the toolchain's bin comes first on a nonempty PATH, before it, after a colon.
 //@ ensures \result === "/lean/bin:/usr/bin:/bin"
@@ -2164,7 +2217,7 @@ function spotLeanProgram() {
 function spotLeanSysroot() {
     return pinnedSettings("PATH", "/usr/bin", "/lean/bin", "/elan", "leanprover/lean4:v4.34.0", "/lean/bin/lean", "/lean", false)[5].value;
 }
-return { leanOverrides, replacedName, keptVariables, pathIndex, pinnedSettings, toolchainParts, isDigit, digitsEnd, isReleaseNumber, toolchainTag, spotKeepsOtherVariable, spotDropsOverride, spotDropsToolchainVariable, spotDropsPath, spotKeepsLongerName, spotPathFirstOnWindows, spotPathAloneWhenEmpty, spotPathKeepsSpelling, spotNamesPinnedToolchain, spotOverrideLeanOff, spotElanEmpty, spotFirstPath, spotNoPath, spotBareRelease, spotReleaseCandidate, spotTaggedRelease, spotTwoParts, spotRcWithoutNumber, spotChannel, spotDatedNightly, spotPathFirstOnPosix, spotElanHome, spotLeanProgram, spotLeanSysroot };
+return { leanOverrides, replacedName, keptVariables, pathIndex, pinnedSettings, toolchainParts, isDigit, digitsEndOf, releaseNumberOf, toolchainTag, spotKeepsOtherVariable, spotDropsOverride, spotDropsToolchainVariable, spotDropsPath, spotKeepsLongerName, spotPathFirstOnWindows, spotPathAloneWhenEmpty, spotPathKeepsSpelling, spotNamesPinnedToolchain, spotOverrideLeanOff, spotElanEmpty, spotFirstPath, spotNoPath, spotBareRelease, spotReleaseCandidate, spotTaggedRelease, spotTwoParts, spotRcWithoutNumber, spotChannel, spotDatedNightly, spotPathFirstOnPosix, spotElanHome, spotLeanProgram, spotLeanSysroot };
 })();
 
 // backends/lean-kit/elan.ts

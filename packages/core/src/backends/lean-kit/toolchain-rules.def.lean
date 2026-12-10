@@ -81,6 +81,7 @@ method toolchainParts (text : String) returns (res : ToolchainParts)
     return Pure.toolchainParts text
 
 method isDigit (c : String) returns (res : Bool)
+  ensures ensures_1: (res ↔ c.length = 1 ∧ c ≥ "0" ∧ c ≤ "9" : Prop)
   do
     return Pure.isDigit c
 
@@ -97,46 +98,88 @@ method isReleaseNumber (t : String) returns (res : Bool)
   do
     return Pure.isReleaseNumber t
 
+method digitsEndOf (s : String) (p : Nat) returns (res : Nat)
+  ensures ensures_1: (res = Pure.digitsEnd s p : Prop)
+  do
+    let mut «at» : Nat := p
+    while «at» < s.length
+      invariant invariant_1: (p ≤ «at» : Prop)
+      invariant invariant_2: (Pure.digitsEnd s «at» = Pure.digitsEnd s p : Prop)
+      decreasing s.length - «at»
+      done_with («at» < s.length → ¬(Pure.isDigit (JSString.slice s «at» («at» + 1))) : Prop)
+    do
+      let _t1 ← isDigit (JSString.slice s «at» («at» + 1))
+      if !(_t1) then
+        break
+      «at» := «at» + 1
+    return «at»
+
+method releaseNumberOf (t : String) returns (res : Bool)
+  ensures ensures_1: (res = Pure.isReleaseNumber t : Prop)
+  do
+    let _t2 ← digitsEndOf t 0
+    let major := _t2
+    if major = 0 || JSString.slice t major (major + 1) ≠ "." then
+      return false
+    let _t3 ← digitsEndOf t (major + 1)
+    let minor := _t3
+    if minor = major + 1 || JSString.slice t minor (minor + 1) ≠ "." then
+      return false
+    let _t4 ← digitsEndOf t (minor + 1)
+    let patch := _t4
+    if patch = minor + 1 then
+      return false
+    if patch = t.length then
+      return true
+    if JSString.slice t patch (patch + 3) ≠ "-rc" || patch + 3 ≥ t.length then
+      return false
+    let _t5 ← digitsEndOf t (patch + 3)
+    let candidate := _t5
+    return candidate = t.length
+
 method toolchainTag (version : String) returns (res : ToolchainTag)
   ensures ensures_1: (Pure.isReleaseNumber version → res.tag = "v" ++ version : Prop)
   ensures ensures_2: (¬(Pure.isReleaseNumber version) → res.tag = version : Prop)
   ensures ensures_3: (res.ok ↔ res.tag ≠ "stable" ∧ res.tag ≠ "nightly" ∧ res.tag ≠ "beta" : Prop)
   do
-    return Pure.toolchainTag version
+    let _t6 ← releaseNumberOf version
+    let release := _t6
+    let tag := if release then "v" ++ version else version
+    return { ok := tag ≠ "stable" && tag ≠ "nightly" && tag ≠ "beta", tag := tag }
 
 method spotKeepsOtherVariable  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    let _t1 ← keptVariables #["HOME", "LEAN_CC"]
-    let mut kept : Array Bool := _t1
+    let _t7 ← keptVariables #["HOME", "LEAN_CC"]
+    let mut kept : Array Bool := _t7
     return kept[0]!
 
 method spotDropsOverride  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    let _t2 ← keptVariables #["HOME", "LEAN_CC"]
-    let mut kept : Array Bool := _t2
+    let _t8 ← keptVariables #["HOME", "LEAN_CC"]
+    let mut kept : Array Bool := _t8
     return kept[1]!
 
 method spotDropsToolchainVariable  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    let _t3 ← keptVariables #["ELAN_TOOLCHAIN"]
-    let mut kept : Array Bool := _t3
+    let _t9 ← keptVariables #["ELAN_TOOLCHAIN"]
+    let mut kept : Array Bool := _t9
     return kept[0]!
 
 method spotDropsPath  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    let _t4 ← keptVariables #["PATH"]
-    let mut kept : Array Bool := _t4
+    let _t10 ← keptVariables #["PATH"]
+    let mut kept : Array Bool := _t10
     return kept[0]!
 
 method spotKeepsLongerName  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    let _t5 ← keptVariables #["LEAN_CCX"]
-    let mut kept : Array Bool := _t5
+    let _t11 ← keptVariables #["LEAN_CCX"]
+    let mut kept : Array Bool := _t11
     return kept[0]!
 
 method spotPathFirstOnWindows  returns (res : String)
@@ -172,49 +215,63 @@ method spotElanEmpty  returns (res : String)
 method spotFirstPath  returns (res : Int)
   ensures ensures_1: (res = 1 : Prop)
   do
-    let _t6 ← pathIndex #["HOME", "PATH", "PATH"]
-    return _t6
+    let _t12 ← pathIndex #["HOME", "PATH", "PATH"]
+    return _t12
 
 method spotNoPath  returns (res : Int)
   ensures ensures_1: (res = 2 : Prop)
   do
-    let _t7 ← pathIndex #["HOME", "LANG"]
-    return _t7
+    let _t13 ← pathIndex #["HOME", "LANG"]
+    return _t13
 
 method spotBareRelease  returns (res : String)
   ensures ensures_1: (res = "v4.20.0" : Prop)
   do
-    return Pure.spotBareRelease
+    let _t14 ← toolchainTag "4.20.0"
+    let read := _t14
+    return read.tag
 
 method spotReleaseCandidate  returns (res : String)
   ensures ensures_1: (res = "v4.20.0-rc2" : Prop)
   do
-    return Pure.spotReleaseCandidate
+    let _t15 ← toolchainTag "4.20.0-rc2"
+    let read := _t15
+    return read.tag
 
 method spotTaggedRelease  returns (res : String)
   ensures ensures_1: (res = "v4.34.0" : Prop)
   do
-    return Pure.spotTaggedRelease
+    let _t16 ← toolchainTag "v4.34.0"
+    let read := _t16
+    return read.tag
 
 method spotTwoParts  returns (res : String)
   ensures ensures_1: (res = "4.20" : Prop)
   do
-    return Pure.spotTwoParts
+    let _t17 ← toolchainTag "4.20"
+    let read := _t17
+    return read.tag
 
 method spotRcWithoutNumber  returns (res : String)
   ensures ensures_1: (res = "4.20.0-rc" : Prop)
   do
-    return Pure.spotRcWithoutNumber
+    let _t18 ← toolchainTag "4.20.0-rc"
+    let read := _t18
+    return read.tag
 
 method spotChannel  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotChannel
+    let _t19 ← toolchainTag "stable"
+    let read := _t19
+    return read.ok
 
 method spotDatedNightly  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotDatedNightly
+    let _t20 ← toolchainTag "nightly-2026-11-01"
+    let read := _t20
+    return read.ok
 
 method spotPathFirstOnPosix  returns (res : String)
   ensures ensures_1: (res = "/lean/bin:/usr/bin:/bin" : Prop)

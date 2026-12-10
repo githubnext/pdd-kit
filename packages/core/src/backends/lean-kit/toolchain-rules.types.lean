@@ -79,10 +79,6 @@ def isReleaseNumber (t : String) : Bool :=
         else
           JSString.slice t patch (patch + 3) = "-rc" ∧ patch + 3 < t.length ∧ digitsEnd t (patch + 3) = t.length
 
-def toolchainTag (version : String) : ToolchainTag :=
-  let tag := if isReleaseNumber version then "v" ++ version else version
-  { ok := tag ≠ "stable" ∧ tag ≠ "nightly" ∧ tag ≠ "beta", tag := tag }
-
 def spotPathFirstOnWindows  : String :=
   ((pinnedSettings "Path" "C:\\Windows" "C:\\lean\\bin" "C:\\elan" "leanprover/lean4:v4.34.0" "C:\\lean\\bin\\lean.exe" "C:\\lean" true)[0]!).value
 
@@ -100,27 +96,6 @@ def spotOverrideLeanOff  : String :=
 
 def spotElanEmpty  : String :=
   ((pinnedSettings "PATH" "/usr/bin" "/lean/bin" "/elan" "leanprover/lean4:v4.34.0" "/lean/bin/lean" "/lean" false)[6]!).value
-
-def spotBareRelease  : String :=
-  (toolchainTag "4.20.0").tag
-
-def spotReleaseCandidate  : String :=
-  (toolchainTag "4.20.0-rc2").tag
-
-def spotTaggedRelease  : String :=
-  (toolchainTag "v4.34.0").tag
-
-def spotTwoParts  : String :=
-  (toolchainTag "4.20").tag
-
-def spotRcWithoutNumber  : String :=
-  (toolchainTag "4.20.0-rc").tag
-
-def spotChannel  : Bool :=
-  (toolchainTag "stable").ok
-
-def spotDatedNightly  : Bool :=
-  (toolchainTag "nightly-2026-11-01").ok
 
 def spotPathFirstOnPosix  : String :=
   ((pinnedSettings "PATH" "/usr/bin:/bin" "/lean/bin" "/elan" "leanprover/lean4:v4.34.0" "/lean/bin/lean" "/lean" false)[0]!).value

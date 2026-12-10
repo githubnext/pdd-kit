@@ -46,6 +46,7 @@ prove_correct toolchainParts by
 
 prove_correct isDigit by
   velvet_vcgen [isDigit] with (expose_names; try finish)
+  simp [Pure.isDigit]
 
 prove_correct digitsEnd by
   velvet_vcgen [digitsEnd] with (expose_names; try finish)
@@ -58,10 +59,25 @@ prove_correct isReleaseNumber by
   velvet_vcgen [isReleaseNumber] with (expose_names; try finish)
   exact release_iff t
 
+prove_correct digitsEndOf by
+  velvet_vcgen [digitsEndOf] with (expose_names; try finish)
+  · rw [← invariant_2]
+    exact (digitsEnd_self s «at» h_done_with).symm
+  · intro _ hd
+    simp_all [Pure.isDigit]
+  · rw [← invariant_2]
+    exact digitsEnd_succ s «at» h_loop (by simp_all [Pure.isDigit])
+
+prove_correct releaseNumberOf by
+  velvet_vcgen [releaseNumberOf] with (expose_names; try finish)
+  all_goals (subst_vars; unfold Pure.isReleaseNumber; simp_all)
+  intro h1 h2
+  rcases if_cond_4 with h | h
+  · exact absurd h1 h
+  · omega
+
 prove_correct toolchainTag by
   velvet_vcgen [toolchainTag] with (expose_names; try finish)
-  all_goals (try intro h)
-  all_goals simp_all [Pure.toolchainTag]
 
 prove_correct spotKeepsOtherVariable by
   velvet_vcgen [spotKeepsOtherVariable] with (expose_names; try finish)
@@ -125,31 +141,31 @@ prove_correct spotNoPath by
 
 prove_correct spotBareRelease by
   velvet_vcgen [spotBareRelease] with (expose_names; try finish)
-  simp (config := { decide := true }) [Pure.spotBareRelease, Pure.toolchainTag, Pure.isReleaseNumber, Pure.digitsEnd, JSString.slice]
+  all_goals simp_all (config := { decide := true }) [Pure.isReleaseNumber, Pure.digitsEnd, JSString.slice]
 
 prove_correct spotReleaseCandidate by
   velvet_vcgen [spotReleaseCandidate] with (expose_names; try finish)
-  simp (config := { decide := true }) [Pure.spotReleaseCandidate, Pure.toolchainTag, Pure.isReleaseNumber, Pure.digitsEnd, JSString.slice]
+  all_goals simp_all (config := { decide := true }) [Pure.isReleaseNumber, Pure.digitsEnd, JSString.slice]
 
 prove_correct spotTaggedRelease by
   velvet_vcgen [spotTaggedRelease] with (expose_names; try finish)
-  simp (config := { decide := true }) [Pure.spotTaggedRelease, Pure.toolchainTag, Pure.isReleaseNumber, Pure.digitsEnd, JSString.slice]
+  all_goals simp_all (config := { decide := true }) [Pure.isReleaseNumber, Pure.digitsEnd, JSString.slice]
 
 prove_correct spotTwoParts by
   velvet_vcgen [spotTwoParts] with (expose_names; try finish)
-  simp (config := { decide := true }) [Pure.spotTwoParts, Pure.toolchainTag, Pure.isReleaseNumber, Pure.digitsEnd, JSString.slice]
+  all_goals simp_all (config := { decide := true }) [Pure.isReleaseNumber, Pure.digitsEnd, JSString.slice]
 
 prove_correct spotRcWithoutNumber by
   velvet_vcgen [spotRcWithoutNumber] with (expose_names; try finish)
-  simp (config := { decide := true }) [Pure.spotRcWithoutNumber, Pure.toolchainTag, Pure.isReleaseNumber, Pure.digitsEnd, JSString.slice]
+  all_goals simp_all (config := { decide := true }) [Pure.isReleaseNumber, Pure.digitsEnd, JSString.slice]
 
 prove_correct spotChannel by
   velvet_vcgen [spotChannel] with (expose_names; try finish)
-  simp (config := { decide := true }) [Pure.spotChannel, Pure.toolchainTag, Pure.isReleaseNumber, Pure.digitsEnd, JSString.slice]
+  all_goals simp_all (config := { decide := true }) [Pure.isReleaseNumber, Pure.digitsEnd, JSString.slice]
 
 prove_correct spotDatedNightly by
   velvet_vcgen [spotDatedNightly] with (expose_names; try finish)
-  simp (config := { decide := true }) [Pure.spotDatedNightly, Pure.toolchainTag, Pure.isReleaseNumber, Pure.digitsEnd, JSString.slice]
+  all_goals simp_all (config := { decide := true }) [Pure.isReleaseNumber, Pure.digitsEnd, JSString.slice]
 
 prove_correct spotPathFirstOnPosix by
   velvet_vcgen [spotPathFirstOnPosix] with (expose_names; try finish)
@@ -166,4 +182,3 @@ prove_correct spotLeanProgram by
 prove_correct spotLeanSysroot by
   velvet_vcgen [spotLeanSysroot] with (expose_names; try finish)
   decide
-

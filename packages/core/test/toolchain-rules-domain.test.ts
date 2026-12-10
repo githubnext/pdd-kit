@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { pinnedLeanChildEnvironment } from "../src/backends/lean-kit/elan.ts";
 import { leanToolchainPin } from "../src/backends/lean-kit/pins.ts";
 import { parseToolchain } from "../src/backends/lean-kit/toolchain.ts";
-import { digitsEnd, isReleaseNumber, keptVariables, pathIndex, pinnedSettings, replacedName, toolchainParts, toolchainTag } from "../src/backends/lean-kit/toolchain-rules.ts";
+import { digitsEndOf, keptVariables, pathIndex, pinnedSettings, releaseNumberOf, replacedName, toolchainParts, toolchainTag } from "../src/backends/lean-kit/toolchain-rules.ts";
 import { isFolderName } from "../src/backends/source.ts";
 
 // The toolchain rules are proved on strings Lean can hold, which are well-formed text. These run them in Node, as
@@ -83,7 +83,7 @@ test("pinnedLeanChildEnvironment gives what the code it replaced gave, on every 
   }
 });
 
-test("digitsEnd and isReleaseNumber hold their contracts in Node, and isReleaseNumber reads what the regular expression it replaced read", () => {
+test("digitsEndOf holds digitsEnd's contract in Node, and releaseNumberOf reads what the regular expression it replaced read", () => {
   const pieces = ["", "0", "4", "20", "007", ".", "-rc", "-rc2", "-RC2", "v", "a", "😀", "\uD83D", "\uDE00", "٣", "４", " ", "\n", ":", "/"];
   const texts = new Set<string>();
   for (const a of pieces) for (const b of pieces) for (const c of ["", ".", "4.", "4.20.", ".0"]) texts.add(a + c + b);
@@ -91,14 +91,14 @@ test("digitsEnd and isReleaseNumber hold their contracts in Node, and isReleaseN
   const isDigitCode = (c: string) => c.length === 1 && c >= "0" && c <= "9";
   for (const t of texts) {
     for (let p = 0; p <= t.length + 1; p++) {
-      const end = digitsEnd(t, p);
+      const end = digitsEndOf(t, p);
       assert.ok(p <= end && (p > t.length || end <= t.length), JSON.stringify([t, p]));
       for (let k = p; k < end; k++) assert.ok(isDigitCode(t.slice(k, k + 1)), JSON.stringify([t, p]));
       if (end < t.length) assert.ok(!isDigitCode(t.slice(end, end + 1)), JSON.stringify([t, p]));
     }
-    assert.equal(isReleaseNumber(t), /^\d+\.\d+\.\d+(?:-rc\d+)?$/.test(t), JSON.stringify(t));
+    assert.equal(releaseNumberOf(t), /^\d+\.\d+\.\d+(?:-rc\d+)?$/.test(t), JSON.stringify(t));
     const tag = toolchainTag(t);
-    assert.equal(tag.tag, isReleaseNumber(t) ? `v${t}` : t, JSON.stringify(t));
+    assert.equal(tag.tag, releaseNumberOf(t) ? `v${t}` : t, JSON.stringify(t));
     assert.equal(tag.ok, tag.tag !== "stable" && tag.tag !== "nightly" && tag.tag !== "beta", JSON.stringify(t));
   }
 });
@@ -120,4 +120,14 @@ test("toolchainParts holds its contract in Node, and parseToolchain reads every 
     if (!parts.ok) assert.ok(parts.owner === "" && parts.name === "", JSON.stringify(text));
     assert.deepEqual(parseToolchain(text), parseToolchainBefore(text), JSON.stringify(text));
   }
+});
+
+test("a long run of digits reads in a loop, as the regular expression did, with no stack to run out of", () => {
+  const run = (n: number, digit = "7") => digit.repeat(n);
+  for (const text of [run(50_000, "0"), `1.2.${run(50_000)}`, `1.2.3-rc${run(50_000)}`, `${run(50_000)}.${run(50_000)}.${run(50_000)}`, `leanprover/lean4:${run(50_000, "9")}`, `leanprover/lean4:${run(200_000)}.0.0`, `${run(200_000)}x`]) {
+    assert.deepEqual(parseToolchain(text), parseToolchainBefore(text), `${text.length} characters`);
+    const version = text.slice(text.indexOf(":") + 1);
+    assert.equal(releaseNumberOf(version), /^\d+\.\d+\.\d+(?:-rc\d+)?$/.test(version), `${version.length} characters`);
+  }
+  assert.equal(digitsEndOf(run(200_000), 0), 200_000);
 });

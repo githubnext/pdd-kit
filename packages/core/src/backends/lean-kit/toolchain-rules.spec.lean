@@ -195,6 +195,21 @@ theorem parts_facts (text : String) (hc : 0 ≤ JSString.indexOf text ":") :
       exact ⟨⟨fun _ => ⟨_, _, (indexOf_neg_iff _).mpr hsplit.2, by omega, hsplit.1.symm⟩, fun _ => trivial⟩,
         fun _ => ⟨hsplit.1.symm, (indexOf_neg_iff _).mpr hsplit.2, by omega⟩⟩
 
+/-- One step of the run of digits: a digit at `p` moves its end on to `p + 1`'s. -/
+theorem digitsEnd_succ (s : String) (p : Nat) (h1 : p < s.length) (h2 : Pure.isDigit (JSString.slice s p (p + 1)) = true) :
+    Pure.digitsEnd s (p + 1) = Pure.digitsEnd s p := by
+  conv_rhs => rw [Pure.digitsEnd]
+  simp [show ¬ (p ≥ s.length) by omega, h2]
+
+/-- The run of digits ends at `p` when no digit is there. -/
+theorem digitsEnd_self (s : String) (p : Nat) (h : p < s.length → ¬ Pure.isDigit (JSString.slice s p (p + 1)) = true) :
+    Pure.digitsEnd s p = p := by
+  rw [Pure.digitsEnd]
+  by_cases hl : p ≥ s.length
+  · simp [hl]
+  · have hd := h (by omega)
+    simp [hl, hd]
+
 /-- The end of the run of digits from `p`: never before `p`, never past the text when `p` isn't, every character before
 it from `p` a digit, and the character at it, if any, not one. -/
 theorem digitsEnd_facts (s : String) : ∀ (n p : Nat), s.length - p ≤ n →
