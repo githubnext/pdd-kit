@@ -6,7 +6,10 @@ import { inspect } from "node:util";
 export const shownSecret: "***";
 
 export type SecretOptions = {
-  /** The only origin `headerFor` sends the credential to, such as `https://api.github.com`. */
+  /**
+   * The only origin `headerFor` sends the credential to, such as `https://api.github.com`: an origin alone, https or plain
+   * http to this machine's loopback, as {@link Secret.boundTo} takes it. Any other origin throws.
+   */
   origin?: string;
 };
 
@@ -44,10 +47,11 @@ export class Secret {
   /** The credential, for writing to a child process's standard input. */
   stdin(): string;
   /**
-   * `Bearer <credential>`, the `authorization` header value that carries the credential to `url`: only to the origin it
-   * is bound to, with its host's trailing dots dropped and ws(s) taken as http(s), and in plain http only straight to
-   * this machine's loopback, with neither HTTP_PROXY nor http_proxy set in `env`; never for a credential holding a
-   * control character such as CR or LF. A refusal names neither origin, the URL nor the credential.
+   * `Bearer <credential>`, the `authorization` header value that carries the credential to `url`: only when `url`'s
+   * origin, with ws(s) taken as http(s), is exactly the one it is bound to, so a host spelled with a trailing dot is
+   * another origin; in plain http only straight to this machine's loopback, with neither HTTP_PROXY nor http_proxy set in
+   * `env`; never for a credential holding a control character such as CR or LF. A refusal names neither origin, the URL
+   * nor the credential.
    */
   headerFor(url: string, env?: NodeJS.ProcessEnv): string;
   /** Stops redactSecrets from looking for this credential, once nothing will print it again. */

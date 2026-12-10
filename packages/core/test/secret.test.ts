@@ -33,7 +33,7 @@ test("a credential leaves only through a child's environment, its standard input
   assert.deepEqual(secret.envFor("GITHUB_TOKEN"), { GITHUB_TOKEN: raw });
   assert.equal(secret.stdin(), raw);
   assert.equal(secret.headerFor("https://packages.example.com/-/tools/t/f.tgz"), `Bearer ${raw}`);
-  assert.equal(secret.headerFor("https://packages.example.com./-/tools/t/f.tgz"), `Bearer ${raw}`);
+  assert.throws(() => secret.headerFor("https://packages.example.com./-/tools/t/f.tgz"), /other than its own/, "a trailing dot is another origin");
 });
 
 test("an authorization header goes only to the credential's own origin, and in plain http only to this machine's loopback", () => {
@@ -55,8 +55,7 @@ test("an authorization header goes only to the credential's own origin, and in p
   assert.throws(() => local.headerFor("http://127.0.0.1:4101/mcp", {}));
   assert.throws(() => local.headerFor("http://127.0.0.1:4100/mcp", { http_proxy: "http://proxy.lan:3128" }), /HTTP proxy/);
 
-  const lan = Secret.of(raw, { origin: "http://planner.lan:4100" })!;
-  assert.throws(() => lan.headerFor("http://planner.lan:4100/mcp"), /unencrypted/);
+  assert.throws(() => Secret.of(raw, { origin: "http://planner.lan:4100" }), /unencrypted/);
 
   assert.throws(() => Secret.of(raw)!.headerFor("https://service.example.com/mcp"), /no origin/);
   for (const value of [`${raw}\r\nx-injected: 1`, `${raw}\nx`, `${raw}\u0000`, `${raw}\u007f`]) {
@@ -88,6 +87,16 @@ test("a refusal never holds the credential, even when the URL it was refused for
   secret.dispose();
   assert.throws(() => secret.headerFor(`https://${canary}.example/x`), (error: unknown) => !shows(error), "after dispose");
   loopback.dispose();
+});
+
+test("a credential made with an origin takes it as boundTo does: an origin alone, encrypted unless on loopback, written once as the parser writes it", () => {
+  const made = Secret.of(raw, { origin: "https://Packages.Example:443/" })!;
+  assert.equal(made.headerFor("https://packages.example/x", {}), `Bearer ${raw}`);
+  for (const origin of ["https://packages.example/x", "https://user:p4ssw0rd@packages.example", "http://packages.example", "wss://packages.example", "not a URL"]) {
+    assert.throws(() => Secret.of(raw, { origin }), (error: Error) => /^Refused to bind a credential/.test(error.message) && !error.message.includes(raw) && !error.message.includes("p4ssw0rd"), origin);
+  }
+  assert.throws(() => Secret.of(raw, { origin: { toString: () => "https://packages.example" } as unknown as string }), /^Error: Refused to bind a credential to anything but an origin alone/);
+  made.dispose();
 });
 
 test("boundTo binds a credential that has no origin to one origin alone, encrypted unless on loopback, and a bound one never again", () => {
@@ -189,4 +198,14 @@ test("redactSecrets masks every credential family it knows, and a shape added la
   assert.equal(redactSecrets(`saw ${minted} and ghp_${"abcdefghijklmnopqrstuvwxyz0123"}`), "saw *** and ***");
   assert.throws(() => addCredentialShapes([{ pattern: /acme/g, group: 0 }]), /d and g flags/);
   live.dispose();
+});
+
+test("a shape added later masks only a capture that matched, and the caller's pattern can't change it after", () => {
+  const optional = /\bacme_note(?:=(acme_[A-Za-z0-9]{12,}))?/dg;
+  const minted = /\bacme_token_[A-Za-z0-9]{20,}/dg;
+  addCredentialShapes([{ pattern: optional, group: 1 }, { pattern: minted, group: 0 }]);
+  const token = `acme_token_${"k".repeat(24)}`;
+  minted.lastIndex = 1_000;
+  optional.exec(`acme_note=acme_${"n".repeat(12)}`);
+  assert.equal(redactSecrets(`${token} then acme_note alone, then acme_note=acme_${"n".repeat(12)}`), "*** then acme_note alone, then acme_note=***");
 });

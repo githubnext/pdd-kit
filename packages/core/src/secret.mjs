@@ -20,16 +20,39 @@ const uriEncoded = value => {
 };
 
 const webScheme = protocol => protocol === "ws:" ? "http:" : protocol === "wss:" ? "https:" : protocol;
-const withoutTrailingDots = host => host.replace(/\.+$/, "");
-/** Whether `hostname`, as a URL gives it, is this machine's loopback as the plaintext bearer rule takes it: localhost, 127.0.0.0/8 or [::1]. */
 /** Text that names an origin and nothing more: a scheme, `//`, an authority with no user, space or control character, and at most a `/` after it. */
 const originAlone = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^/?#\\@\s\0-\x1f\x7f]+\/?$/;
+/** Whether `hostname`, as a URL gives it, is this machine's loopback as the plaintext bearer rule takes it: localhost, 127.0.0.0/8 or [::1]. */
 const onLoopback = hostname => hostname === "localhost" || hostname === "[::1]" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname);
 
-const parsed = url => {
+/**
+ * `origin` as the URL parser writes it, such as `https://api.github.com`, when it is an origin alone, https or plain http
+ * to this machine's loopback; it throws otherwise. Every bound credential's origin is made here, once, as a string.
+ */
+function boundOrigin(origin) {
+  if (typeof origin !== "string" || !originAlone.test(origin)) {
+    throw new Error("Refused to bind a credential to anything but an origin alone: a scheme and a host, with no user, password, path, query or fragment.");
+  }
+  let target;
+  try {
+    target = new URL(origin);
+  } catch {
+    throw new Error("Refused to bind a credential to a destination that isn't a URL.");
+  }
+  if (target.username || target.password || target.pathname !== "/" || target.search || target.hash) {
+    throw new Error("Refused to bind a credential to anything but an origin alone: a scheme and a host, with no user, password, path, query or fragment.");
+  }
+  if (target.protocol !== "https:" && !(target.protocol === "http:" && onLoopback(target.hostname))) {
+    throw new Error("Refused to bind a credential to an origin it would reach unencrypted: only https, or plain http to this machine's loopback.");
+  }
+  return target.origin;
+}
+
+/** The origin a request to `url` goes to, with ws(s) taken as http(s), and its host as given; undefined when `url` isn't a URL. */
+const requestOrigin = url => {
   try {
     const target = new URL(url);
-    return { protocol: webScheme(target.protocol), hostname: target.hostname, port: target.port, origin: target.origin };
+    return { protocol: webScheme(target.protocol), hostname: target.hostname, origin: `${webScheme(target.protocol)}//${target.host}` };
   } catch {
     return undefined;
   }
@@ -50,8 +73,9 @@ export class Secret {
   }
 
   static of(value, options = {}) {
+    const origin = options.origin === undefined ? undefined : boundOrigin(options.origin);
     const trimmed = value?.trim();
-    return trimmed ? new Secret(trimmed, options.origin, constructing) : undefined;
+    return trimmed ? new Secret(trimmed, origin, constructing) : undefined;
   }
 
   static fromEnv(env, name, options = {}) {
@@ -82,22 +106,7 @@ export class Secret {
 
   boundTo(origin) {
     if (this.#origin !== undefined) throw new Error("Refused to bind a credential that already has an origin of its own.");
-    if (typeof origin !== "string" || !originAlone.test(origin)) {
-      throw new Error("Refused to bind a credential to anything but an origin alone: a scheme and a host, with no user, password, path, query or fragment.");
-    }
-    let target;
-    try {
-      target = new URL(origin);
-    } catch {
-      throw new Error("Refused to bind a credential to a destination that isn't a URL.");
-    }
-    if (target.username || target.password || target.pathname !== "/" || target.search || target.hash) {
-      throw new Error("Refused to bind a credential to anything but an origin alone: a scheme and a host, with no user, password, path, query or fragment.");
-    }
-    if (target.protocol !== "https:" && !(target.protocol === "http:" && onLoopback(target.hostname))) {
-      throw new Error("Refused to bind a credential to an origin it would reach unencrypted: only https, or plain http to this machine's loopback.");
-    }
-    return new Secret(this.#value, target.origin, constructing);
+    return new Secret(this.#value, boundOrigin(origin), constructing);
   }
 
   envFor(name) {
@@ -109,14 +118,10 @@ export class Secret {
   }
 
   headerFor(url, env = process.env) {
-    const bound = this.#origin === undefined ? undefined : parsed(this.#origin);
-    if (!bound) throw new Error("Refused to send a credential that has no origin of its own.");
-    const target = parsed(url);
+    if (this.#origin === undefined) throw new Error("Refused to send a credential that has no origin of its own.");
+    const target = requestOrigin(url);
     if (!target) throw new Error("Refused to send a credential to a destination that isn't a URL.");
-    const sameOrigin = target.protocol === bound.protocol
-      && withoutTrailingDots(target.hostname) === withoutTrailingDots(bound.hostname)
-      && target.port === bound.port;
-    if (!sameOrigin) throw new Error("Refused to send a credential to an origin other than its own.");
+    if (target.origin !== this.#origin) throw new Error("Refused to send a credential to an origin other than its own.");
     if (target.protocol !== "https:" && !(target.protocol === "http:" && onLoopback(target.hostname))) {
       throw new Error("Refused to send a credential unencrypted: only https, or plain http straight to this machine's loopback.");
     }
@@ -172,9 +177,9 @@ const shapes = [
  * added, so what redactSecrets masks only grows.
  */
 export function addCredentialShapes(more) {
-  for (const shape of more) {
-    if (!shape.pattern.global || !shape.pattern.hasIndices) throw new TypeError("A credential shape's pattern needs the d and g flags.");
-    shapes.push(shape);
+  for (const { pattern, group, none } of more) {
+    if (!pattern.global || !pattern.hasIndices) throw new TypeError("A credential shape's pattern needs the d and g flags.");
+    shapes.push({ pattern: new RegExp(pattern.source, pattern.flags), group, none });
   }
 }
 
@@ -191,7 +196,10 @@ function credentialSpans(text, values) {
     }
   }
   for (const { pattern, group, none } of shapes) {
-    for (const match of text.matchAll(pattern)) if (!none?.(match)) spans.push(match.indices[group]);
+    for (const match of text.matchAll(pattern)) {
+      const span = match.indices[group];
+      if (span && !none?.(match)) spans.push(span);
+    }
   }
   return spans;
 }
