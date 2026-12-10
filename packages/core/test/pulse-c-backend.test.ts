@@ -62,6 +62,12 @@ async function extractRewrite(project: string, target: Unit, text: string, run: 
     return { c, text: await readFile(c, "utf8") };
 }
 
+/**
+ * The top-level assumptions F* says it admits in `output`. F* prints its warnings plainly, or, with GITHUB_ACTIONS set, as
+ * GitHub Actions annotations, which write a carriage return and a line feed as %0D and %0A.
+ */
+const admittedAssumptions = (output: string) => [...output.replace(/%0D/g, "\r").replace(/%0A/g, "\n").matchAll(/Admitting a top-level assumption (\S+)/g)].map(match => match[1]);
+
 interface Fakes { root: string; project: string; pal: string; fstarRoot: string; palLog: string }
 
 /** A fake toolchain for one test: fstar.exe and krml first on PATH, a PAL checkout whose `pal` is the fake, and PDD_KIT_PAL_HOME naming it. PATH, PDD_KIT_PAL_HOME and the working directory are restored after the test. */
@@ -178,9 +184,10 @@ test("a PAL that isn't built at the pinned commit is installed with pdd-setup's 
     await writeFile(join(pal, ".git", "HEAD"), "0123456789abcdef0123456789abcdef01234567\n");
     await assert.rejects(resolveBackend(unit("Inc", clean), {}, undefined, signal()), (error: unknown) =>
         error instanceof ToolInstallStop && error.message.startsWith(`pal ${palPin.version} isn't installed in `) && /this session is offline/.test(error.message), "a checkout at another commit is not the pinned PAL");
-    // Where the pinned F* has a build, the install is pdd-setup's; elsewhere it stops before any command runs.
-    if (Object.hasOwn(fstarBuilds, platformOf())) assert.deepEqual(palTool.install("x").map(command => command.argv.join(" ")), [...pulseC.setup.install].map(command => command.argv.join(" ")), "the install is pdd-setup's");
-    else assert.throws(() => palTool.install("x"), (error: unknown) => error instanceof ToolInstallStop && error.message.includes(`it needs F* ${fstarPin.version}, which has no build for this platform, ${platformOf()}`));
+    // pulse-c installs on linux-x64 with glibc, where the pinned F* has a build and Clang comes from apt. There the install
+    // is pdd-setup's; anywhere else, macOS and Windows among them, it stops before any command runs, naming the toolchain.
+    if (platformOf() === "linux-x64") assert.deepEqual(palTool.install("x").map(command => command.argv.join(" ")), [...pulseC.setup.install].map(command => command.argv.join(" ")), "the install is pdd-setup's");
+    else assert.throws(() => palTool.install("x"), (error: unknown) => error instanceof ToolInstallStop && error.message === `pal ${palPin.version} isn't installed: it needs pulse-c's toolchain (F* 2026.10.25, and Clang 23 from apt), which has no build for this platform, ${platformOf()}, so nothing was installed. pdd-kit installs pulse-c's toolchain (F* 2026.10.25, and Clang 23 from apt) on linux-x64 with glibc: check this unit on one of those platforms.`);
     assert.deepEqual(palTool.env?.("/tools/pal"), { PDD_KIT_PAL_HOME: "/tools/pal" }, "and it installs where the commands then look");
     const none = await pulseC.supports({ name: "Header", language: "c", source: "h.h", files: ["h.h"] }, signal());
     assert.ok(!none.ok && none.fallback === undefined, "a unit with no C needs no PAL");
@@ -476,6 +483,15 @@ test("F*'s JSON output reads as lines: verified modules, errors, the escape hatc
     ]);
 });
 
+test("F*'s admitted assumptions read the same whether F* prints its warnings plainly or, with GITHUB_ACTIONS set, as GitHub Actions annotations", () => {
+    // What the pinned F* prints for an assumed fact with --report_assumes warn, without and with GITHUB_ACTIONS=true.
+    const plain = "* Warning 335 at Probe.fst(3,0-3,31):\n  - Admitting a top-level assumption Probe.Ax\n\nVerified module: Probe\n";
+    const annotated = "::warning file=Probe.fst,line=3,endLine=3::(335) * Warning 335 at Probe.fst(3,0-3,31):%0A  - Admitting a top-level assumption Probe.Ax%0A\nVerified module: Probe\n";
+    assert.deepEqual(admittedAssumptions(plain), ["Probe.Ax"]);
+    assert.deepEqual(admittedAssumptions(annotated), ["Probe.Ax"], "the annotation's %0A is a line break, not part of the name");
+    assert.deepEqual(admittedAssumptions(annotated.replaceAll("%0A", "%0D%0A")), ["Probe.Ax"], "a carriage return before it too");
+});
+
 test("the C scan names raw Pulse, escape names, compiler conditionals, redefined pal.h macros, C2PULSE defined by a line that starts #define or by -DC2PULSE anywhere, weak symbols, assembly, main's precondition and hidden characters, and ignores comments", () => {
     const source = [
         "#include \"pal.h\"",
@@ -579,7 +595,7 @@ test("real PAL and F*: setup's readiness check passes, the check command verifie
     assert.match(failed.out, /Failed to prove/);
     const admitted = await check(cheat);
     assert.equal(admitted.code, 0, "F* verifies a false contract behind _ghost_stmt(admit()) and says nothing");
-    assert.deepEqual([...admitted.out.matchAll(/Admitting a top-level assumption (\S+)/g)].map(match => match[1]), ["Func_inc.Palow_little_endian", "Func_inc.Palow_ptr_64", "Func_inc.Palow_max_align"], "F* reports PAL's three target facts and nothing for the admit()");
+    assert.deepEqual(admittedAssumptions(admitted.out), ["Func_inc.Palow_little_endian", "Func_inc.Palow_ptr_64", "Func_inc.Palow_max_align"], "F* reports PAL's three target facts and nothing for the admit()");
 
     const cwd = process.cwd();
     process.chdir(project);

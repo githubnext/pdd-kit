@@ -17,7 +17,8 @@ const fileEnding = (project: Project, suffix: string): SourceFile | undefined =>
 /** The functions that admit a LemmaScript unit or vouch for one, each by its file and how to find it there. */
 const admitters: { file: string; name: string; find: (file: SourceFile) => Node | undefined }[] = [
   { file: `${lemmascript}support.ts`, name: "lemmascriptSupports", find: file => file.getFunction("lemmascriptSupports") },
-  { file: `${lemmascript}tools.ts`, name: "report", find: file => file.getVariableDeclaration("report") },
+  // report reads each file of a unit in reportFile, where the tool has one.
+  { file: `${lemmascript}tools.ts`, name: "report", find: file => file.getFunction("reportFile") ?? file.getVariableDeclaration("report") },
   { file: `${lemmascript}trust.ts`, name: "lemmascriptTrust", find: file => file.getFunction("lemmascriptTrust") },
 ];
 

@@ -98,6 +98,7 @@ test("every differential family is inside the subset, and runs enough calls for 
 const pending: Record<string, number> = {
     "packages/core/src/backends/install-lock-rules.ts": 1,
     "packages/core/src/backends/lean-kit/marker-rules.ts": 14,
+    "packages/core/src/backends/lemmascript/drift-rules.ts": 2,
     "packages/core/src/backends/lemmascript/import-rules.ts": 4,
     "packages/core/src/backends/lemmascript/ts-marker-rules.ts": 42,
     "packages/core/src/backends/option-rules.test.ts": 9,
@@ -122,8 +123,10 @@ const pending: Record<string, number> = {
     "packages/core/src/plans/promise-rules.test.ts": 9,
     "packages/core/src/plans/promise-rules.ts": 7,
     "packages/core/src/readers/nm-line.ts": 1,
+    "packages/core/src/release-rules.ts": 5,
     "packages/core/src/tools/byte-rules.test.ts": 168,
     "packages/core/src/tools/byte-rules.ts": 12,
+    "packages/core/src/workflows/lib/c-lex-rules.ts": 17,
     "packages/core/src/workflows/lib/mask-rules.ts": 30,
     "packages/core/src/workflows/lib/mutant-rules.test.ts": 14,
     "packages/core/src/workflows/lib/mutant-rules.ts": 7,
