@@ -1491,6 +1491,7 @@ test("LemmaScript: the gate refuses an --audit that isn't the audit program it c
     "src/a.test.ts": "import { a } from \"./a\";\n",
     "PddKitAudit.lean": "def main : IO Unit := pure ()\n",
     "copy/PddKitAudit.lean": "def main : IO Unit := pure ()\n",
+    "crlf/PddKitAudit.lean": "def main : IO Unit := pure ()\r\n",
   });
   const program = join(root, "PddKitAudit.lean");
   // The form some runs used: the unit's files after --audit, which takes the first as the audit program.
@@ -1502,6 +1503,9 @@ test("LemmaScript: the gate refuses an --audit that isn't the audit program it c
   // A copy of the program, byte for byte, is the program: the gate goes on to check the files.
   const same = await trustGate(["lemmascript", "--root", root, "--audit", join(root, "copy/PddKitAudit.lean"), join(root, "src/a.ts")], program);
   assert.notEqual(same.exitCode, 2, same.text);
+  // So is one a checkout on Windows wrote with \r\n line ends, as trust-gate --check reads it.
+  const crlf = await trustGate(["lemmascript", "--root", root, "--audit", join(root, "crlf/PddKitAudit.lean"), join(root, "src/a.ts")], program);
+  assert.notEqual(crlf.exitCode, 2, crlf.text);
 });
 
 test("LemmaScript: Lean's audit doesn't run in a Lake package whose lean-toolchain names another toolchain, or without the pinned one installed, so elan downloads nothing", async t => {

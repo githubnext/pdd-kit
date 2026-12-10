@@ -9051,16 +9051,20 @@ function repositoryRoot() {
     const top = git === undefined ? undefined : spawnProgramSync(git, ["rev-parse", "--show-toplevel"], { encoding: "utf8" });
     return top?.status === 0 && top.stdout.trim() ? top.stdout.trim() : process.cwd();
 }
-/** Whether the files at `a` and `b` both read, with the same bytes. */
-function sameBytes(a, b) {
+/**
+ * Whether the files at `a` and `b` both read, with the same bytes once each `\r\n` is read as `\n`, as trust-gate
+ * --check reads the files it wrote: a checkout on Windows can write either line end.
+ */
+function sameText(a, b) {
     try {
-        return readFileSync(a).equals(readFileSync(b));
+        const text = (path) => readFileSync(path, "latin1").replaceAll("\r\n", "\n");
+        return text(a) === text(b);
     }
     catch {
         return false;
     }
 }
-/** Runs the gate `args` name, `auditProgram` being PddKitAudit.lean unless `--audit` names another, and gives back what to print and the exit code. */
+/** Runs the gate `args` name, Lean's audit running `auditProgram`, PddKitAudit.lean, which an `--audit` must name, and gives back what to print and the exit code. */
 async function trustGate(args, auditProgram) {
     const [backend, ...rest] = args;
     // Help is a call of its own: alone, or right after the backend. A gate's 0 means it checked, so a help word anywhere
@@ -9091,16 +9095,17 @@ async function trustGate(args, auditProgram) {
             words.splice(audit, 2);
         if (program === undefined)
             return refused(backend, "--audit needs the audit program, PddKitAudit.lean.");
-        // --audit names the program Lean's audit runs, so it must be the one this gate carries, byte for byte: a file of the
-        // unit given there, as when the program is left out before the files, would be run as the audit and checked as nothing.
-        if (audit >= 0 && !sameBytes(resolve(program), auditProgram))
+        // --audit names the program Lean's audit runs, so it must be the one this gate carries, byte for byte but for line
+        // ends: a file of the unit given there, as when the program is left out before the files, would be run as the audit
+        // and checked as nothing. The audit then runs the program this gate carries, never the file named, read again.
+        if (audit >= 0 && !sameText(resolve(program), auditProgram))
             return refused(backend, `--audit ${program} isn't the audit program this gate carries, PddKitAudit.lean, so Lean's audit would run something else: give .github/pdd-kit/PddKitAudit.lean there, or leave --audit out.`);
         const option = words.find(word => word.startsWith("--"));
         if (option !== undefined)
             return refused(backend, `trust-gate lemmascript has no option ${option}.`);
         if (!words.length)
             return refused(backend, "trust-gate lemmascript needs the .ts files to check.");
-        const result = await lemmascriptTrust({ files: words.map(file => resolve(file)), root: top, auditProgram: resolve(program) });
+        const result = await lemmascriptTrust({ files: words.map(file => resolve(file)), root: top, auditProgram: resolve(auditProgram) });
         return { text: result.text, exitCode: result.ok ? 0 : 1 };
     }
     if (backend === "pulse-c") {
