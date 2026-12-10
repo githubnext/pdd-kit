@@ -198,7 +198,9 @@ shows the gap:
   the helper an `//@ extern` contract. It refuses a helper with a `//@ type` line on a parameter or its result
   (`//@ type count nat`), even in the unit: the importing file's `.types.lean` declares the opaque helper over the
   TypeScript types, so the axiom of its contract holds for values the proof never covered (a negative `count`), and can
-  prove anything. State the bound as a `//@ requires count >= 0` instead, which the axiom keeps as a hypothesis.
+  prove anything. State the bound as a `//@ requires count >= 0` instead, which the axiom keeps as a hypothesis. The
+  trust gate proves an import only when `lsc extract` shows the same Lean types for each argument and the result in
+  both files, so give an imported helper no `//@ type` alias and no destructured parameter: take the object whole.
 - A `//@` line holds its clause and nothing after it; check what the installed `lsc` makes of a trailing `// comment` on
   one before you write it. A file with `//@ verify` verifies only the functions that have it (`lsc extract` lists them).
 
