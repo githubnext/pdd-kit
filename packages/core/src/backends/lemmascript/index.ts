@@ -195,25 +195,29 @@ const smoke = "//@ ensures \\result === x + 1\nexport function smoke(x: number):
 /**
  * The script `lean_unit` runs under Node to list the sources beside a `.def.lean`: git's own NUL-separated list of the
  * files it tracks in the folder named by its one argument, matched literally, kept to the folder's own `.ts`, `.mts` and
- * `.cts` files, one a line. It exits 2, listing nothing, when git fails, when its list doesn't end each name with a NUL,
+ * `.cts` files, one a line, a file of the repository's root as `./<name>` so no name reads as an option. A name's own
+ * leading U+FEFF is kept. It exits 2, listing nothing, when git fails, when its list doesn't end each name with a NUL,
  * when a name isn't UTF-8, or when a source's name holds a line break, since the shell reads one path a line.
  */
-const listSources = String.raw`const cp = require("node:child_process"); const dir = process.argv[1]; const r = cp.spawnSync("git", ["ls-files", "-z", "--", ":(literal)" + dir], { maxBuffer: 1 << 30 }); if (r.error || r.status !== 0) { process.stderr.write("git ls-files failed in " + dir + "\n"); process.exit(2); } const out = r.stdout; const prefix = dir === "." ? "" : dir + "/"; const utf8 = new TextDecoder("utf-8", { fatal: true }); const found = []; for (let at = 0; at < out.length;) { const end = out.indexOf(0, at); if (end < 0) { process.stderr.write("git ls-files ended a name without a NUL in " + dir + "\n"); process.exit(2); } let name; try { name = utf8.decode(out.subarray(at, end)); } catch { process.stderr.write("a name git tracks in " + dir + " is not UTF-8\n"); process.exit(2); } at = end + 1; if (!name.startsWith(prefix)) continue; const rest = name.slice(prefix.length); if (rest.includes("/") || !/[.](ts|mts|cts)$/.test(rest)) continue; if (/[\n]/.test(name)) { process.stderr.write("a source git tracks in " + dir + " has a line break in its name, which the step cannot keep whole\n"); process.exit(2); } found.push(name); } process.stdout.write(found.map(name => name + "\n").join(""));`;
+const listSources = String.raw`const cp = require("node:child_process"); const dir = process.argv[1]; const r = cp.spawnSync("git", ["ls-files", "-z", "--", ":(literal)" + dir], { maxBuffer: 1 << 30 }); if (r.error || r.status !== 0) { process.stderr.write("git ls-files failed in " + dir + "\n"); process.exit(2); } const out = r.stdout; const prefix = dir === "." ? "" : dir + "/"; const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }); const found = []; for (let at = 0; at < out.length;) { const end = out.indexOf(0, at); if (end < 0) { process.stderr.write("git ls-files ended a name without a NUL in " + dir + "\n"); process.exit(2); } let name; try { name = utf8.decode(out.subarray(at, end)); } catch { process.stderr.write("a name git tracks in " + dir + " is not UTF-8\n"); process.exit(2); } at = end + 1; if (!name.startsWith(prefix)) continue; const rest = name.slice(prefix.length); if (rest.includes("/") || !/[.](ts|mts|cts)$/.test(rest)) continue; if (/[\n]/.test(name)) { process.stderr.write("a source git tracks in " + dir + " has a line break in its name, which the step cannot keep whole\n"); process.exit(2); } found.push((dir === "." ? "./" : "") + name); } process.stdout.write(found.map(name => name + "\n").join(""));`;
 
 /**
  * Shell functions that name a unit's Lean files as lsc does, the twin of `leanBase` (lean-modules.ts):
  * `lean_base <file>` prints `<folder>/<name>`, where name is the first `//@ lean-module <name>` anywhere in the file's
  * text, or else the file's name without a final `.ts` (so `x.mts` keeps its extension, as lsc names it);
  * `lean_unit <x.def.lean>` prints the one `.ts`, `.mts` or `.cts` file git tracks in its folder (a dot-prefixed one
- * included) whose `lean_base` is `x`, nothing when none is, and fails, naming both, when two are. It lists them with
+ * included) whose `lean_base` is `x`, nothing when none is, and fails, naming both, when two are. Each reads a path
+ * that starts with `-` as `./<path>`, so no command takes it for an option. It lists them with
  * `listSources`, so each path stays whole and the folder matches literally, and fails when that list can't be read whole.
  */
 export const leanBaseFunctions = [
   "lean_base() {",
-  `  lean_name="$(grep -o -e '//@ lean-module [A-Za-z0-9_.-][A-Za-z0-9_.-]*' "$1" 2>/dev/null | head -n 1)"`,
+  `  case "$1" in -*) set -- "./$1" ;; esac`,
+  `  lean_name="$(grep -o -e '//@ lean-module [A-Za-z0-9_.-][A-Za-z0-9_.-]*' -- "$1" 2>/dev/null | head -n 1)"`,
   `  if [ -n "$lean_name" ]; then printf '%s/%s\\n' "$(dirname "$1")" "\${lean_name#//@ lean-module }"; else printf '%s\\n' "\${1%.ts}"; fi`,
   "}",
   "lean_unit() {",
+  `  case "$1" in -*) set -- "./$1" ;; esac`,
   '  lean_want="$(basename "$1" .def.lean)"',
   `  lean_list="$(node -e '${listSources}' "$(dirname "$1")")" || { printf '%s\\n' "the sources beside $1 can not be listed whole, so which one it is named for is unknown" >&2; return 1; }`,
   `  printf '%s\\n' "$lean_list" | {`,

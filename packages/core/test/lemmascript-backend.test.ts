@@ -1525,6 +1525,11 @@ test("a unit's Lean files are named as lsc names them, after the first //@ lean-
         await writeFile(join(dir, "src", "nl", "a\nb.ts"), "export const a = 1;\n");
         const fails = (call: string, why: RegExp, message: string) => assert.throws(() => execFileSync("sh", ["-c", [...leanBaseFunctions, "set -e", `f="$(${call})"`, "echo reached"].join("\n")], { cwd: dir, encoding: "utf8", stdio: "pipe" }), (error: { status: number; stdout: string; stderr: string }) => error.status !== 0 && error.stdout === "" && why.test(error.stderr), message);
         fails("lean_unit src/plain.def.lean", /git ls-files failed in src/, "outside a git repository the sources can't be listed: a failure, not no unit");
+        // Files of the repository's root: one whose name starts with -, which no command may take for an option, and one
+        // whose name starts with U+FEFF, which is the name's own and is kept.
+        await writeFile(join(dir, "-dash.ts"), "//@ lean-module dashed\n");
+        await writeFile(join(dir, "-x.ts"), "export const x = 1;\n");
+        await writeFile(join(dir, "\uFEFFbom.ts"), "export const b = 1;\n");
         // lean_unit reads the sources git tracks: an untracked stand-in named like plain.ts would otherwise make it ambiguous.
         execFileSync("git", ["init", "-q"], { cwd: dir });
         execFileSync("git", ["add", "-A"], { cwd: dir });
@@ -1532,6 +1537,10 @@ test("a unit's Lean files are named as lsc names them, after the first //@ lean-
         assert.equal(shell("lean_unit src/plain.def.lean"), "src/plain.ts", "an untracked file is no unit's source");
         assert.equal(shell("lean_unit src/.hidden.def.lean"), "src/.hidden.ts", "a dot-prefixed source");
         assert.equal(shell("lean_unit src/spaced.def.lean"), "src/my named.ts", "a source whose name holds a space, whole");
+        assert.equal(shell("lean_unit dashed.def.lean"), "./-dash.ts", "a root file whose name starts with -, as ./ so it reads as no option");
+        assert.equal(shell("lean_unit -x.def.lean"), "./-x.ts", "a root .def.lean whose name starts with -");
+        assert.equal(shell("lean_base -x.ts"), "./-x");
+        assert.equal(shell("lean_unit '\uFEFFbom.def.lean'"), "./\uFEFFbom.ts", "a root name's own leading U+FEFF is kept");
         assert.equal(shell("lean_unit 'src/[x]/a.def.lean'"), "src/[x]/a.ts", "the folder matched literally, not as a glob that src/x matches too");
         assert.equal(shell("lean_unit src/renamed.def.lean"), "src/named.ts", "the file whose //@ lean-module names the .def.lean");
         assert.equal(shell("lean_unit src/...def.lean"), "src/dots.ts");
