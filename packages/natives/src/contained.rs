@@ -54,7 +54,7 @@ pub struct ContainedEdit {
 
 /// What a name in a folder is, looked up as itself.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Kind {
+pub(crate) enum Kind {
     File,
     Folder,
     /// A symbolic link, or on Windows a reparse point whose tag is a name surrogate, such as a junction; never followed.
@@ -177,7 +177,7 @@ mod posix {
 /// compares them, and NT takes a short 8.3 alias for the long name it stands for; a name here is one a caller made or a
 /// listing gave, and the one-name rule refuses a separator, a colon (so no alternate stream) and a trailing dot or space.
 #[cfg(windows)]
-mod nt {
+pub(crate) mod nt {
     use std::ffi::OsString;
     use std::fs;
     use std::io;
@@ -197,6 +197,7 @@ mod nt {
         RtlNtStatusToDosError, ERROR_INVALID_FUNCTION, ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED, ERROR_NO_MORE_FILES, HANDLE,
         OBJ_CASE_INSENSITIVE, UNICODE_STRING,
     };
+    use windows_sys::Win32::Security::SECURITY_DESCRIPTOR;
     use windows_sys::Win32::Storage::FileSystem::{
         FileAttributeTagInfo, FileBasicInfo, FileDispositionInfo, FileDispositionInfoEx, FileFullDirectoryInfo, FileFullDirectoryRestartInfo,
         FileIdExtdDirectoryInfo, FileIdExtdDirectoryRestartInfo, FileStandardInfo, GetFileInformationByHandle, GetFileInformationByHandleEx,
@@ -212,26 +213,36 @@ mod nt {
     use super::{Access, Kind};
 
     /// Every kind of sharing, for a handle that must never stop another process using the file.
-    pub(super) const SHARE_ALL: u32 = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    pub(crate) const SHARE_ALL: u32 = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
 
     /// Opens `name`, one name, in the folder `parent` holds, as itself and with a synchronous handle. `attributes` are a
     /// file's own when the open creates it. NT's status is given as the Win32 error it stands for, so `NotFound`,
     /// `AlreadyExists` and the rest read as they do for a path.
-    pub(super) fn open_child(parent: &impl AsRawHandle, name: &Path, access: u32, share: u32, disposition: u32, options: u32, attributes: u32) -> io::Result<fs::File> {
+    pub(crate) fn open_child(parent: &impl AsRawHandle, name: &Path, access: u32, share: u32, disposition: u32, options: u32, attributes: u32) -> io::Result<fs::File> {
         let wide: Vec<u16> = name.as_os_str().encode_wide().collect();
         if wide.is_empty() || wide.contains(&0) {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("\"{}\" isn't one name", name.display())));
         }
-        create(parent, &wide, access, share, disposition, options, attributes)
+        // SAFETY: a null security descriptor gives what's created the one it inherits.
+        unsafe { create(parent, &wide, access, share, disposition, options, attributes, null()) }
     }
 
     /// Opens the file `opened` holds once more, with `access`: by an empty name relative to its handle, so the two name
     /// the same file whatever happens at its name.
     fn reopen(opened: &impl AsRawHandle, access: u32, options: u32) -> io::Result<fs::File> {
-        create(opened, &[], access, SHARE_ALL, FILE_OPEN, options, 0)
+        // SAFETY: as in `open_child`.
+        unsafe { create(opened, &[], access, SHARE_ALL, FILE_OPEN, options, 0, null()) }
     }
 
-    fn create(parent: &impl AsRawHandle, name: &[u16], access: u32, share: u32, disposition: u32, options: u32, attributes: u32) -> io::Result<fs::File> {
+    /// Opens `name`, one name as UTF-16, or none to open `parent`'s own file again, relative to `parent`'s handle, as
+    /// [`open_child`] does. What it creates gets the security descriptor `security`, or the one it inherits when that's
+    /// null.
+    ///
+    /// # Safety
+    ///
+    /// `security` is null or points to a valid security descriptor.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) unsafe fn create(parent: &impl AsRawHandle, name: &[u16], access: u32, share: u32, disposition: u32, options: u32, attributes: u32, security: *const SECURITY_DESCRIPTOR) -> io::Result<fs::File> {
         let length = u16::try_from(name.len() * 2).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "the name is too long"))?;
         let object_name = UNICODE_STRING { Length: length, MaximumLength: length, Buffer: if name.is_empty() { null_mut() } else { name.as_ptr().cast_mut() } };
         let object = OBJECT_ATTRIBUTES {
@@ -239,13 +250,14 @@ mod nt {
             RootDirectory: parent.as_raw_handle() as HANDLE,
             ObjectName: &object_name,
             Attributes: OBJ_CASE_INSENSITIVE,
-            SecurityDescriptor: null(),
+            SecurityDescriptor: security,
             SecurityQualityOfService: null(),
         };
         // SAFETY: an all-zero IO_STATUS_BLOCK is valid.
         let mut status_block: IO_STATUS_BLOCK = unsafe { std::mem::zeroed() };
         let mut handle: HANDLE = null_mut();
-        // SAFETY: every pointer is valid for the call, `name` outlives it, and NtCreateFile only reads the name.
+        // SAFETY: every pointer is valid for the call, `security` by the caller's promise, `name` outlives it, and NtCreateFile
+        // only reads the name.
         let status = unsafe {
             NtCreateFile(
                 &mut handle,
@@ -309,7 +321,7 @@ mod nt {
     }
 
     /// What `opened` holds, opened with `FILE_READ_ATTRIBUTES`.
-    pub(super) fn classify(opened: &impl AsRawHandle) -> io::Result<Kind> {
+    pub(crate) fn classify(opened: &impl AsRawHandle) -> io::Result<Kind> {
         // SAFETY: FileAttributeTagInfo reads into a FILE_ATTRIBUTE_TAG_INFO.
         let info: FILE_ATTRIBUTE_TAG_INFO = unsafe { query(opened, FileAttributeTagInfo)? };
         Ok(kind_of(info.FileAttributes, info.ReparseTag))
