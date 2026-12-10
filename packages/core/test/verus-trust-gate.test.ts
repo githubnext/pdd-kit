@@ -964,6 +964,15 @@ test("a crate scaffold hasn't set up is reported as not set up, with the scaffol
     assert.deepEqual((await calls()).filter(call => call.startsWith("cargo verus")), [], "Verus never ran");
 });
 
+test("an account of a crate in a folder whose name holds a control character prints that folder quoted, in each command it ran too", { skip: process.platform === "win32" ? "a name with a control character is a POSIX name" : false }, async t => {
+    const { crate, env } = await fakeProject(t, [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }] }]);
+    const ringing = join(dirname(crate), "ring\u0007ing");
+    await cp(crate, ringing, { recursive: true });
+    const run = await tool(env, "trust", ["--crate", ringing]);
+    assert.match(run.out, /^\$ cargo verus verify --target-dir "[^"]*ring\\u0007ing[^"]*" /m, run.out);
+    assert.doesNotMatch(run.out, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
+});
+
 test("trust-gate.mjs verus --help or -h alone prints how to call it on stdout and exits 0; with anything else it is a mistake that exits 2, never a pass; neither runs anything", async t => {
     const { crate, env, calls } = await fakeProject(t, [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }] }]);
     await commitGate(crate);
