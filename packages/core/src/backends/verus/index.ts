@@ -5,13 +5,14 @@ import { runProcess, shellQuote } from "../../workflows/lib/processes.ts";
 import { pathFrom } from "../../workflows/lib/repository-paths.ts";
 import { unitSource } from "../layout.ts";
 import { rustupInstall } from "../rustup.ts";
-import { buildGuardLine, systemLine } from "../system.ts";
+import { buildGuardLine, systemLine, systemProgramLine } from "../system.ts";
 import type { CheckStep, Command, ProjectLayout, ProofBackend, ToolPin, Unit } from "../types.ts";
 import { verusBundle, verusBundleHere } from "./bundle.ts";
 import { verusPlatforms, verusToolsBundle } from "./account.ts";
 import { verusRelease, verusRustPin } from "./release.ts";
 import { commandCrate, inProject, pinnedVerus, verusSupports } from "./support.ts";
 import { verusTerms } from "./terms.ts";
+import { channelOf, entryStep, linkStep, rustFiles, stepVerdict, trustLine, type EntryKind, type StepVerdict } from "./backend-rules.ts";
 import { verusTools } from "./tools.ts";
 import { cargoPackages, refutedItems, refuteNameProblem, refuteRuns, specModulePaths, type RefutedPlace, type RunCommand } from "./account.ts";
 import { trustGateFile, trustGateFolder } from "../trust-kit/file.ts";
@@ -38,7 +39,7 @@ export const verusLayout = {
 } as const satisfies ProjectLayout;
 
 /** The Rust channel the pinned Verus runs on, as rustup names it: `1.100.0` from `1.100.0-x86_64-unknown-linux-gnu`. */
-const verusChannel = verusRustPin.toolchain.split("-")[0]!;
+const verusChannel = channelOf(verusRustPin.toolchain);
 
 /** A command run in the crate a unit's Rust is in. */
 const inCrate = (command: Command, unit: Pick<Unit, "files">, project?: string): Command => ({ ...command, cwd: commandCrate(unit, project) });
@@ -84,12 +85,11 @@ function crateRefutes(crate: string): { items: RefutedPlace[]; problems: string[
       return;
     }
     for (const entry of entries) {
-      if ([".git", "target", "node_modules", ".lake"].includes(entry.name)) continue;
       const path = join(dir, entry.name);
-      const rust = entry.name.endsWith(".rs");
-      if (entry.isDirectory()) walk(path);
-      else if (entry.isFile()) {
-        if (!rust) continue;
+      const kind: EntryKind = entry.isDirectory() ? "folder" : entry.isFile() ? "file" : entry.isSymbolicLink() ? "link" : "other";
+      const step = entryStep(entry.name, kind);
+      if (step === "walk") walk(path);
+      else if (step === "read") {
         let text: string;
         try {
           text = readFileSync(path, "utf8");
@@ -100,16 +100,19 @@ function crateRefutes(crate: string): { items: RefutedPlace[]; problems: string[
         const read = refutedItems(text);
         for (const line of read.unsupported) problems.push(`REFUTE FORM ${shown(path)} ${line}`);
         for (const item of read.items) items.push({ ...item, file: path });
-      } else if (entry.isSymbolicLink()) {
+      } else if (step === "statLink") {
         let folder = false;
         try { folder = statSync(path).isDirectory(); } catch { folder = false; }
-        if (rust || folder) unread(path, "it is a link, which the check doesn't follow: put the file or folder itself in the crate");
-      } else if (rust) unread(path, "it is no regular file");
+        if (linkStep(entry.name, folder) === "refuseLink") unread(path, "it is a link, which the check doesn't follow: put the file or folder itself in the crate");
+      } else if (step === "refuseOther") unread(path, "it is no regular file");
     }
   };
   walk(crate);
   return { items, problems };
 }
+
+/** The exit status of the refuted-test step's verdict: as a check's, 125 for one that can't judge what it was given, and none when it was stopped. */
+const exitOf = (verdict: StepVerdict): number | null => ({ pass: 0, fail: 1, unjudged: 125, interrupted: null } as const)[verdict];
 
 /**
  * The step of Verus's check that pdd-kit runs after its line, in the unit's crate: each refuted test the crate's Rust
@@ -125,26 +128,26 @@ function verusCheckStep(unit: Pick<Unit, "files">, project?: string): CheckStep 
   const crate = commandCrate(unit, project);
   return {
     describe: "each refuted test (#[cfg(pdd_refute = \"<name>\")]) enabled alone, which Verus must reject inside the test",
-    run: async (root, env, signal) => {
+    run: async (root, env, signal, onLeftRunning) => {
       const folder = resolve(root, crate);
       const { items, problems } = crateRefutes(folder);
       const unusable = [...problems, ...[...new Set(items.map(item => item.name))].sort().map(refuteNameProblem).filter(problem => problem !== undefined)];
-      if (unusable.length) return { exitCode: 1, output: `${unusable.join("\n")}\n` };
-      if (!items.length) return { exitCode: 0, output: "" };
+      if (unusable.length) return { exitCode: exitOf(stepVerdict(unusable.length, items.length, false, false, "interrupted")), output: `${unusable.join("\n")}\n` };
+      if (!items.length) return { exitCode: exitOf(stepVerdict(0, 0, false, false, "interrupted")), output: "" };
       const run: RunCommand = async (argv, options) => {
-        const result = await runProcess(argv, { cwd: options.cwd, signal, env: { ...env, ...options.env } });
+        const result = await runProcess(argv, { cwd: options.cwd, signal, env: { ...env, ...options.env }, onLeftRunning });
         return {
           exit_code: result.exit_code, stdout: result.stdout, stderr: result.stderr, timed_out: result.timed_out, ...result.error === undefined ? {} : { error: result.error },
           ...result.stdout_truncated ? { stdout_truncated: true as const } : {}, ...result.stderr_truncated ? { stderr_truncated: true as const } : {},
         };
       };
       const packages = await cargoPackages(folder, run, false);
-      if (packages.error !== undefined) return { exitCode: 125, output: `${packages.error}\n` };
+      if (packages.error !== undefined) return { exitCode: exitOf(stepVerdict(0, items.length, false, false, "interrupted")), output: `${packages.error}\n` };
       const entry = packages.packages.find(candidate => candidate.manifest_path !== undefined && resolve(candidate.manifest_path) === resolve(folder, "Cargo.toml"));
-      if (entry === undefined) return { exitCode: 125, output: `cargo metadata names no package at ${crate}, so its refuted tests can't be run\n` };
+      if (entry === undefined) return { exitCode: exitOf(stepVerdict(0, items.length, true, false, "interrupted")), output: `cargo metadata names no package at ${crate}, so its refuted tests can't be run\n` };
       const refuted = await refuteRuns(folder, entry, items, run, packages.workspaceRoot ?? folder);
       const output = [...refuted.lines, ...refuted.problems].map(line => `${line}\n`).join("");
-      return { exitCode: { refuted: 0, verified: 1, unattributed: 125, interrupted: null }[refuted.outcome], output };
+      return { exitCode: exitOf(stepVerdict(0, items.length, true, true, refuted.outcome)), output };
     },
   };
 }
@@ -165,6 +168,7 @@ export function verusProveFor(files: readonly string[] = []): Command {
   // .rs file the account reads, found as its rustSources finds them (a link to a folder is never walked), or both: the
   // account refuses a name that holds no source it read, and a build may add the module after the line was printed.
   const scope = files.length ? [
+    systemProgramLine,
     `files=${shellQuote(files.join(","))}`,
     `for m in ${specModulePaths.map(shellQuote).join(" ")}; do`,
     // The account walks the crate from its root and never through a link to a folder, so a form under one is none.
@@ -172,9 +176,9 @@ export function verusProveFor(files: readonly string[] = []): Command {
     '  if [ "${m%/}" = "$m" ]; then [ -f "$m" ] || continue',
     '  else',
     '    [ -d "$m" ] && [ ! -L "${m%/}" ] || continue',
-    // The system's own find (`command -p`), never one PATH names first; a folder it can't list stops prove, which would
+    // The system's own find (system.ts's `system_run`), never one PATH names first; a folder it can't list stops prove, which would
     // otherwise check the spec module's comments nowhere.
-    `    rs="$(command -p find "\${m%/}" \\( -name .git -o -name target -o -name node_modules -o -name .lake \\) -prune -o -name '*.rs' ! -type d -print)" || { echo "find can't list $m, the crate's spec module, so prove stops rather than skip its TRUSTED comments" >&2; exit 1; }`,
+    `    rs="$(system_run find "\${m%/}" \\( -name .git -o -name target -o -name node_modules -o -name .lake \\) -prune -o -name '*.rs' ! -type d -print)" || { echo "find can't list $m, the crate's spec module, so prove stops rather than skip its TRUSTED comments" >&2; exit 1; }`,
     '    [ -n "$rs" ] || continue',
     "  fi",
     '  files="$files,$m"',
@@ -184,7 +188,7 @@ export function verusProveFor(files: readonly string[] = []): Command {
     "set -eu",
     "top=\"$(git rev-parse --show-toplevel 2>/dev/null || pwd)\"",
     ...scope,
-    `if [ -s trusted.txt ]; then pdd-kit tool verus trust --crate . --expect trusted.txt; else pdd-kit tool verus trust --crate .${files.length ? ' --files "$files"' : ""}; fi`,
+    trustLine(files.length > 0),
     `case "\${CI:-}" in "" | 0 | false) ;; *) pdd-kit tool verus trust-gate --check --dir "$top/${trustGateFolder}" ;; esac`,
   ].join("\n")] };
 }
@@ -276,21 +280,22 @@ export const verusCiProve: Command = { argv: ["sh", "-c", [
  * Ready when the pinned Verus release is in pdd-kit's tools folder, where the install step puts it and the trust account
  * finds it, and a crate is set up for it; none set up yet is not ready, since scaffold comes first. It runs no program of
  * the release or the project: it reads the release's files and its version.json, with the system's own git and grep
- * (`command -p`; on Windows, the git of the Git for Windows whose sh runs it). The verifying is prove's, which the trust
+ * (system.ts's `system_program`; on Windows, the git of the Git for Windows whose sh runs it). The verifying is prove's, which the trust
  * account does through its own environment.
  */
 const verusReady: Command = { argv: ["sh", "-c", [
   "set -eu",
+  systemProgramLine,
   `v="${verusToolsBundle(verusRelease.version)}"`,
   `{ [ -f "$v/verus" ] && [ -x "$v/verus" ]; } || { echo "Verus ${verusRelease.version} isn't in pdd-kit's tools folder ($v): install it with the Verus install step that pdd-kit tool verus knowledge prints" >&2; exit 1; }`,
-  `command -p grep -q '"commit": *"${verusRelease.commit}"' "$v/version.json" || { echo "$v isn't the Verus ${verusRelease.version} pdd-kit pins (its version.json names another commit than ${verusRelease.commit}): install it again with the Verus install step" >&2; exit 1; }`,
-  // Git for Windows' default PATH, which command -p searches, holds no git: its own git is in the folder of the system it
+  `system_run grep -q '"commit": *"${verusRelease.commit}"' "$v/version.json" || { echo "$v isn't the Verus ${verusRelease.version} pdd-kit pins (its version.json names another commit than ${verusRelease.commit}): install it again with the Verus install step" >&2; exit 1; }`,
+  // Git for Windows' default PATH, which system_program searches, holds no git: its own git is in the folder of the system it
   // runs as (UCRT64 on x64, CLANGARM64 on ARM64, MINGW64 or MINGW32 before), and its launcher in its cmd folder.
-  'case "$(command -p uname -s)" in MINGW* | MSYS*) git=; for program in /ucrt64/bin/git /clangarm64/bin/git /mingw64/bin/git /mingw32/bin/git /cmd/git; do if [ -x "$program" ]; then git="$program"; break; fi; done ;; *) git="$(command -p -v git)" || git= ;; esac',
+  'case "$(system_run uname -s)" in MINGW* | MSYS*) git=; for program in /ucrt64/bin/git /clangarm64/bin/git /mingw64/bin/git /mingw32/bin/git /cmd/git; do if [ -x "$program" ]; then git="$program"; break; fi; done ;; *) git="$(system_program git)" || git= ;; esac',
   `[ -n "$git" ] || { echo "there is no git in the system's folders, so no crate set up for Verus could be listed" >&2; exit 1; }`,
   "found=0",
   "for manifest in $(\"$git\" ls-files 'Cargo.toml' '*/Cargo.toml' 2>/dev/null); do",
-  "  command -p grep -q '^\\[package\\.metadata\\.verus\\]' \"$manifest\" || continue",
+  "  system_run grep -q '^\\[package\\.metadata\\.verus\\]' \"$manifest\" || continue",
   "  found=1",
   "done",
   "[ \"$found\" = 1 ] || { echo \"no crate sets [package.metadata.verus] yet: run pdd-kit tool verus scaffold --crate <dir>\" >&2; exit 1; }",
@@ -301,7 +306,7 @@ const verusReady: Command = { argv: ["sh", "-c", [
  * bundle for, such as a Linux whose C library is musl, it stops before it downloads anything, rather than install
  * rustup and Rust for a Verus that can't be installed. The machines it stops on come from the release's pin alone.
  */
-const rustup: Command = rustupInstall("rustup", "none", [systemLine, buildGuardLine(`Verus ${verusRelease.version}`, verusPlatforms(verusRelease))]);
+const rustup: Command = rustupInstall("rustup", "none", [systemProgramLine, systemLine, buildGuardLine(`Verus ${verusRelease.version}`, verusPlatforms(verusRelease))]);
 /**
  * The Rust channel the installed Verus runs on, installed with rustup (and made the default only where there is none),
  * with its rust-src, from which the trust account reads the traits rustc uses on its own: an install, so it keeps a
@@ -327,7 +332,7 @@ const unitFiles = (unit: Pick<Unit, "files">, project = process.cwd()) => {
   const folder = commandCrate(unit, project);
   // Each file from the crate, with the project's folder spelled as the file is placed in it: as named, or with links
   // resolved when only that puts it inside (see inProject).
-  return [...new Set(unit.files.filter(file => file.endsWith(".rs")).map(file => {
+  return [...new Set(rustFiles([...unit.files]).map(file => {
     const placed = inProject(project, file) ?? { top: resolve(project), path: resolve(project, file) };
     return relative(resolve(placed.top, folder), placed.path).split(sep).join("/");
   }))];

@@ -10,10 +10,20 @@ package «pdd-kit-core» where
   -- A name a theorem's statement doesn't declare is an error, never a silent variable that weakens the statement.
   leanOptions := #[⟨`autoImplicit, false⟩, ⟨`relaxedAutoImplicit, false⟩]
 
+-- src/agent-variable-rules.ts and its tests
+lean_lib AgentVariableRules where
+  srcDir := "src"
+  roots := #[`«agent-variable-rules.types», `«agent-variable-rules.def», `«agent-variable-rules.spec», `«agent-variable-rules.proof», `«agent-variable-rules.test.def»]
+
 -- src/backends/lemmascript/annotation-rules.ts and its tests
 lean_lib AnnotationRules where
   srcDir := "src/backends/lemmascript"
   roots := #[`«annotation-rules.types», `«annotation-rules.def», `«annotation-rules.spec», `«annotation-rules.proof», `«annotation-rules.test.def»]
+
+-- src/backends/verus/ascii-rules.ts and its tests
+lean_lib AsciiRules where
+  srcDir := "src/backends/verus"
+  roots := #[`«ascii-rules.types», `«ascii-rules.def», `«ascii-rules.spec», `«ascii-rules.proof», `«ascii-rules.test.def»]
 
 -- src/tools/ast-grep-paging.ts and its tests
 lean_lib AstGrepPaging where
@@ -36,15 +46,41 @@ lean_lib ByteRules where
   roots := #[`«byte-rules.types», `«byte-rules.def», `«byte-rules.proof», `«byte-rules.test.types», `«byte-rules.test.def»,
     `«byte-rules.test.proof»]
 
+-- src/workflows/lib/c-lex-rules.ts and its tests
+lean_lib CLexRules where
+  srcDir := "src/workflows/lib"
+  roots := #[`«c-lex-rules.types», `«c-lex-rules.def», `«c-lex-rules.proof», `«c-lex-rules.test.def»]
+
 -- src/cli-route.ts and its tests
 lean_lib CliRoute where
   srcDir := "src"
   roots := #[`«cli-route.types», `«cli-route.def», `«cli-route.spec», `«cli-route.proof», `«cli-route.test.types», `«cli-route.test.def», `«cli-route.test.proof»]
 
+-- src/plans/commit-link-rules.ts and its tests
+lean_lib CommitLinkRules where
+  srcDir := "src/plans"
+  roots := #[`«commit-link-rules.types», `«commit-link-rules.def», `«commit-link-rules.spec», `«commit-link-rules.proof»,
+    `«commit-link-rules.test.def»]
+
+-- src/plans/contract-name-rules.ts and its tests
+lean_lib ContractNameRules where
+  srcDir := "src/plans"
+  roots := #[`«contract-name-rules.types», `«contract-name-rules.def», `«contract-name-rules.proof», `«contract-name-rules.test.def»]
+
 -- src/readers/depfile-names.ts and its tests
 lean_lib DepfileNames where
   srcDir := "src/readers"
   roots := #[`«depfile-names.types», `«depfile-names.def», `«depfile-names.spec», `«depfile-names.proof», `«depfile-names.test.def»]
+
+-- src/backends/lemmascript/drift-rules.ts and its tests
+lean_lib DriftRules where
+  srcDir := "src/backends/lemmascript"
+  roots := #[`«drift-rules.types», `«drift-rules.def», `«drift-rules.proof», `«drift-rules.test.def»]
+
+-- src/backends/trust-kit/gate-file-rules.ts and its tests
+lean_lib GateFileRules where
+  srcDir := "src/backends/trust-kit"
+  roots := #[`«gate-file-rules.types», `«gate-file-rules.def», `«gate-file-rules.proof», `«gate-file-rules.test.def»]
 
 -- src/backends/lemmascript/import-rules.ts and its tests
 lean_lib ImportRules where
@@ -70,6 +106,11 @@ lean_lib LeanMarkerRules where
 lean_lib LedgerRules where
   srcDir := "src/trust"
   roots := #[`«ledger-rules.types», `«ledger-rules.def», `«ledger-rules.proof», `«ledger-rules.test.types», `«ledger-rules.test.def», `«ledger-rules.test.proof»]
+
+-- src/workflows/lib/mask-rules.ts and its tests
+lean_lib MaskRules where
+  srcDir := "src/workflows/lib"
+  roots := #[`«mask-rules.types», `«mask-rules.def», `«mask-rules.proof», `«mask-rules.test.def»]
 
 -- src/mcp/protocol-rules.ts and its tests
 lean_lib McpProtocolRules where
@@ -144,10 +185,40 @@ lean_lib RegistryCheckRules where
   srcDir := "src/backends"
   roots := #[`«registry-check-rules.types», `«registry-check-rules.def», `«registry-check-rules.proof», `«registry-check-rules.test.types», `«registry-check-rules.test.def», `«registry-check-rules.test.proof»]
 
+-- src/release-rules.ts and its tests
+lean_lib ReleaseRules where
+  srcDir := "src"
+  roots := #[`«release-rules.types», `«release-rules.def», `«release-rules.spec», `«release-rules.proof», `«release-rules.test.def»]
+
+-- src/backends/tla/replay-rules.ts and its tests
+lean_lib ReplayRules where
+  srcDir := "src/backends/tla"
+  roots := #[`«replay-rules.types», `«replay-rules.def», `«replay-rules.proof», `«replay-rules.test.types», `«replay-rules.test.def», `«replay-rules.test.proof»]
+
 -- src/backends/route-rules.ts and its tests
 lean_lib RouteRules where
   srcDir := "src/backends"
   roots := #[`«route-rules.types», `«route-rules.def», `«route-rules.proof», `«route-rules.test.types», `«route-rules.test.def», `«route-rules.test.proof»]
+
+-- src/workflows/lib/rust-lex-rules.ts and its tests
+lean_lib RustLexRules where
+  srcDir := "src/workflows/lib"
+  roots := #[`«rust-lex-rules.types», `«rust-lex-rules.def», `«rust-lex-rules.spec», `«rust-lex-rules.proof», `«rust-lex-rules.test.def»]
+
+-- src/backends/verus/rust-text-rules.ts and its tests
+lean_lib RustTextRules where
+  srcDir := "src/backends/verus"
+  roots := #[`«rust-text-rules.types», `«rust-text-rules.def», `«rust-text-rules.spec», `«rust-text-rules.proof», `«rust-text-rules.test.def»]
+
+-- src/backends/verus/scaffold-rules.ts and its tests
+lean_lib ScaffoldRules where
+  srcDir := "src/backends/verus"
+  roots := #[`«scaffold-rules.types», `«scaffold-rules.def», `«scaffold-rules.spec», `«scaffold-rules.proof», `«scaffold-rules.test.def»]
+
+-- src/plans/scenario-rules.ts and its tests
+lean_lib ScenarioRules where
+  srcDir := "src/plans"
+  roots := #[`«scenario-rules.types», `«scenario-rules.def», `«scenario-rules.spec», `«scenario-rules.proof», `«scenario-rules.test.def»]
 
 -- src/workflows/lib/score-rules.ts and its tests
 lean_lib ScoreRules where
@@ -169,6 +240,16 @@ lean_lib SourceRules where
   srcDir := "src/backends"
   roots := #[`«source-rules.types», `«source-rules.def», `«source-rules.proof», `«source-rules.test.types», `«source-rules.test.def»,
     `«source-rules.test.proof»]
+
+-- src/plans/subsection-rules.ts and its tests
+lean_lib SubsectionRules where
+  srcDir := "src/plans"
+  roots := #[`«subsection-rules.types», `«subsection-rules.def», `«subsection-rules.spec», `«subsection-rules.proof», `«subsection-rules.test.def»]
+
+-- src/backends/tla/tla-backend-rules.ts and its tests
+lean_lib TlaBackendRules where
+  srcDir := "src/backends/tla"
+  roots := #[`«tla-backend-rules.types», `«tla-backend-rules.def», `«tla-backend-rules.spec», `«tla-backend-rules.proof», `«tla-backend-rules.test.def»]
 
 -- src/backends/tla/tlc-config-rules.ts and its tests
 lean_lib TlcConfigRules where
@@ -195,6 +276,21 @@ lean_lib TsMarkerRules where
 lean_lib UnitRules where
   srcDir := "src/backends"
   roots := #[`«unit-rules.types», `«unit-rules.def», `«unit-rules.spec», `«unit-rules.proof», `«unit-rules.test.def»]
+
+-- src/unpack-rules.ts and its tests
+lean_lib UnpackRules where
+  srcDir := "src"
+  roots := #[`«unpack-rules.types», `«unpack-rules.def», `«unpack-rules.spec», `«unpack-rules.proof», `«unpack-rules.test.def»]
+
+-- src/backends/unzip-rules.ts and its tests
+lean_lib UnzipRules where
+  srcDir := "src/backends"
+  roots := #[`«unzip-rules.types», `«unzip-rules.def», `«unzip-rules.proof», `«unzip-rules.test.types», `«unzip-rules.test.def», `«unzip-rules.test.proof»]
+
+-- src/backends/verus/backend-rules.ts and its tests
+lean_lib VerusBackendRules where
+  srcDir := "src/backends/verus"
+  roots := #[`«backend-rules.types», `«backend-rules.def», `«backend-rules.spec», `«backend-rules.proof», `«backend-rules.test.def»]
 
 -- src/backends/verus/verus-result-rules.ts and its tests
 lean_lib VerusResultRules where

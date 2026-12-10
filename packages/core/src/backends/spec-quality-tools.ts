@@ -51,10 +51,21 @@ const shell = (command: string) => {
     if (cmd === undefined) throw new Error("--check runs in cmd.exe, and no folder that PATH names by its drive or share holds one.");
     return [cmd, "/d", "/s", "/c", command];
 };
-/** `--timeout <seconds>` in milliseconds; undefined when absent or not a positive number, for a run with no wall-clock limit. */
+/** The longest delay Node's timers keep: a longer one fires after 1 ms, so a limit or budget can't be longer. */
+const longestTimer = 2_147_483_647;
+/** The most seconds a `--timeout` or `--budget` can give, whole: about 24.8 days. */
+const mostSeconds = Math.floor(longestTimer / 1000);
+/**
+ * `--timeout <seconds>` in milliseconds; undefined when absent, not a positive number, or longer than Node's timers keep
+ * (`mostSeconds`), for a run with no wall-clock limit.
+ */
 const seconds = (value: string | undefined) => {
     const parsed = value === undefined ? Number.NaN : Number(value);
-    return Number.isFinite(parsed) && parsed > 0 ? parsed * 1000 : undefined;
+    return Number.isFinite(parsed) && parsed > 0 && parsed <= mostSeconds ? parsed * 1000 : undefined;
+};
+/** Refuses a `--timeout` or `--budget` that isn't a number of seconds in the range a timer can keep. */
+const secondsArgument = (name: string, value: string | undefined, usage: string) => {
+    if (value !== undefined && seconds(value) === undefined) throw new UsageError(`${name} is a number of seconds above 0 and at most ${mostSeconds} (the longest Node's timers keep), not ${value}.\n${usage}`);
 };
 
 /** Directories never copied into a mutation tree: version control, and Rust's build output, which a check in the tree rebuilds. */
@@ -179,7 +190,20 @@ async function freshTree(snapshot: string, tree: string): Promise<void> {
 const outsideCopy = (cwd: string) => `the backend's own check runs in ${cwd}, which isn't a folder inside the project's copy, so it would check files mutate never changed: pass --check with a command of your own.`;
 
 /** What mutate makes in --work, each removed and made again: the project must never be among them. */
-const madeInWork = /^(snapshot|tree-\d+|tmp-\d+|cargo-\d+(-[0-9a-f]{12})?|git|git-\d+|bin|cache)$/;
+const madeInWork = /^(snapshot|tree-\d+(-\d+)?|tmp-\d+(-\d+)?|cargo-\d+(-\d+)?(-[0-9a-f]{12})?|git|git-\d+(-\d+)?|bin|cache|in-use-\d+-\d+)$/;
+
+/**
+ * The folders each worker goes on in, as a run in --work `scratch` starts: for each in-use-<worker>-<k> file an earlier
+ * run left there, the worker's folders numbered k may still be in use, so it goes on in those after the last such k.
+ */
+async function workerFolders(scratch: string): Promise<Map<number, number>> {
+    const next = new Map<number, number>();
+    for (const name of await readdir(scratch)) {
+        const match = /^in-use-(\d+)-(\d+)$/.exec(name);
+        if (match !== null) next.set(Number(match[1]), Math.max(next.get(Number(match[1])) ?? 0, Number(match[2]) + 1));
+    }
+    return next;
+}
 
 /** Whether `path` is `directory` or inside it; a name that merely starts with two dots, such as `..dep.js`, is inside. */
 const inside = (directory: string, path: string) => {
@@ -435,10 +459,12 @@ const gib = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
  * version they can't test (the backend's own check does when its tool refuses to read the mutated files, so no contract
  * judged the mutant), killed when it exited with any other failure status of its own (1 to 127), timeout when the
  * per-mutant limit ended it, and error when it ended any other way (a signal, an exit status of 128 or more, or a command
- * that couldn't start), which says nothing about the mutant.
+ * that couldn't start), which says nothing about the mutant. A check whose timeout couldn't be seen to end what it
+ * started is an error too: what it left running may have read the next mutant's files.
  */
 const outcomeOf = (result: ProcessResult): ReportedMutant["outcome"] =>
-    result.timed_out ? "timeout"
+    result.left_running !== undefined ? "error"
+        : result.timed_out ? "timeout"
         : result.error !== undefined || result.exit_code === null || result.exit_code >= 128 ? "error"
             : result.exit_code === 0 ? "survived" : result.exit_code === 125 ? "unviable" : "killed";
 
@@ -486,10 +512,10 @@ const mutateHelp = (backend: string): ToolHelp => {
             { term: "--cwd <dir>", description: "With --check: the working directory inside --root where it runs. Default: ." },
             { term: "--max <count>", description: "Maximum number of mutants to run in seed order (whole number >= 1). Default: 3x the kind's threshold (30 for spec, 60 for model or code)." },
             { term: "--seed <seed>", description: "Seed controlling mutant selection order. Default: pdd-kit." },
-            { term: "--timeout <seconds>", description: "Per-mutant wall-clock timeout in seconds (> 0). Default: max(60, 10x the baseline duration)." },
+            { term: "--timeout <seconds>", description: "Per-mutant wall-clock timeout in seconds (> 0, at most 2147483), used as given. Default: 10x the unmutated check's duration, at least 60; the unmutated check may reuse a build cache a mutant can't, so give one for a slow rebuild." },
             { term: "--jobs <count>", description: "Parallel mutant workers (whole number >= 1). Default: sized from idle CPU cores and free memory. Use 1 when the check writes a fixed external path." },
             { term: "--sample <count>", description: "Fast-iteration limit: test at most <count> mutants, reuse --work cache, and stop at the first survivor." },
-            { term: "--budget <seconds>", description: "Fast-iteration time budget in seconds (> 0): reuse --work cache and stop at the first survivor." },
+            { term: "--budget <seconds>", description: "Fast-iteration time budget in seconds (> 0, at most 2147483): reuse --work cache and stop at the first survivor." },
         ],
         exitCodes: [
             { term: "0", description: "Ran and printed the mutation summary." },
@@ -540,9 +566,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         for (const [name, value] of [["--max", maxArgument], ["--jobs", jobsArgument], ["--sample", sampleArgument]] as const) {
             if (value !== undefined && wholeNumber(value) === undefined) throw new UsageError(`${name} is a whole number of at least 1, not ${value}.\n${usage}`);
         }
-        for (const [name, value] of [["--budget", budgetArgument], ["--timeout", optionValue(args, "--timeout")]] as const) {
-            if (value !== undefined && seconds(value) === undefined) throw new UsageError(`${name} is a number of seconds above 0, not ${value}.\n${usage}`);
-        }
+        for (const [name, value] of [["--budget", budgetArgument], ["--timeout", optionValue(args, "--timeout")]] as const) secondsArgument(name, value, usage);
         // The project and --work as the file system has them, every link on the way followed, before mutate writes or
         // removes anything: through a link, a copy could be the project itself, or --work a folder inside it.
         const named = resolve(optionValue(args, "--root") ?? process.cwd());
@@ -697,6 +721,21 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
          * very tree, since a link that stays inside the snapshot can lead out of a tree copied from it; and the tree gets a
          * fresh copy of the project's git.
          */
+        const heldCheck = async (worker: number, command: OwnCheck | undefined, options: Omit<Parameters<typeof runProcess>[1], "cwd">) => {
+            // Made before the check starts anything, and removed only once nothing it started is known to run on in its
+            // process group or job: a check that left processes running, stopped or ending by itself, or a run that ends
+            // before it can tell, leaves it, and the worker goes on in new folders, in this run and every later one in
+            // --work. A process that left both, which runProcess can't see, isn't counted.
+            const inUse = join(scratch, `in-use-${worker}-${generation.get(worker) ?? 0}`);
+            await writeFile(inUse, "", { flag: "wx" });
+            let leftRunning = false;
+            try {
+                return await runCheck(worker, command, { ...options, onLeftRunning: why => { leftRunning = true; options.onLeftRunning?.(why); } });
+            } finally {
+                if (leftRunning) generation.set(worker, (generation.get(worker) ?? 0) + 1);
+                else await rm(inUse, { force: true });
+            }
+        };
         const runCheck = async (worker: number, command: OwnCheck | undefined, options: Omit<Parameters<typeof runProcess>[1], "cwd">) => {
             const tree = treeOf(worker);
             if (command === undefined) return await runProcess(shell(given!), { ...options, cwd: join(tree, within) });
@@ -711,7 +750,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
                 if (target !== null && !inside(real, target) && !shared.some(folder => inside(folder, target))) throw new Error(linkOutOfCopy(pathFrom(tree, join(tree, link))));
             }
             if (projectRepository !== undefined) {
-                const folder = join(scratch, `git-${worker}`);
+                const folder = folderOf("git", worker);
                 await rm(folder, { recursive: true, force: true });
                 await cp(projectRepository, folder, { recursive: true });
                 await writeFile(join(tree, ".git"), `gitdir: ${folder.split(sep).join("/")}\n`);
@@ -732,7 +771,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             const stop = limit === undefined ? options.signal : options.signal === undefined ? limit : AbortSignal.any([options.signal, limit]);
             let stepped;
             try {
-                stepped = await command.step.run(tree, Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined)), stop ?? new AbortController().signal);
+                stepped = await command.step.run(tree, Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined)), stop ?? new AbortController().signal, options.onLeftRunning);
             } catch (error) {
                 // A caller's abort, whenever it came, cancels the run, as runMutant handles a rejection. A step whose time ran
                 // out rejects with the timeout's own reason, as runProcess rejects with its signal's: the mutant timed out,
@@ -795,17 +834,21 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         if (bin !== undefined) await ownPddKit(bin);
         const within = optionValue(args, "--cwd") ?? ".";
         const started = new Date().toISOString();
-        const treeOf = (worker: number) => join(scratch, `tree-${worker}`);
+        // A worker whose check left processes running, which may still hold or write its tree, temporary folder, git folder
+        // and Cargo build folder, goes on in new ones, never in what they hold (heldCheck's in-use file).
+        const generation = await workerFolders(scratch);
+        const folderOf = (kind: string, worker: number) => join(scratch, `${kind}-${worker}${generation.get(worker) ? `-${generation.get(worker)}` : ""}`);
+        const treeOf = (worker: number) => folderOf("tree", worker);
         /**
          * The environment worker `worker`'s check `command` runs in: a TMPDIR emptied for each check, and a CARGO_TARGET_DIR
          * that keeps Rust's builds between that worker's runs of that check, in this run and later ones in --work, and no
          * other check's, which could leave there what this one reads: its name holds the check's own digest.
          */
         const workerEnv = async (worker: number, mutant: string, command: OwnCheck | undefined) => {
-            const temporary = join(scratch, `tmp-${worker}`);
+            const temporary = folderOf("tmp", worker);
             await rm(temporary, { recursive: true, force: true });
             await mkdir(temporary, { recursive: true });
-            const builds = `cargo-${worker}-${sha256(JSON.stringify(command === undefined ? ["given", within, given] : ["own", command.line])).slice(0, 12)}`;
+            const builds = `cargo-${worker}${generation.get(worker) ? `-${generation.get(worker)}` : ""}-${sha256(JSON.stringify(command === undefined ? ["given", within, given] : ["own", command.line])).slice(0, 12)}`;
             return { ...process.env, TMPDIR: temporary, TEMP: temporary, TMP: temporary, CARGO_TARGET_DIR: await keptFolder(join(scratch, builds)), PDD_KIT_MUTANT: mutant };
         };
         // Each distinct check once on the unmutated files, each in a fresh tree as a mutant's is, so none reads what another
@@ -815,7 +858,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         const loads: CheckLoad[] = [];
         for (const command of given === undefined ? checks : [undefined]) {
             await freshTree(snapshot, treeOf(1));
-            const measure = await measured(async onSpawn => runCheck(1, command, { signal, env: await workerEnv(1, "", command), onSpawn }));
+            const measure = await measured(async onSpawn => heldCheck(1, command, { signal, env: await workerEnv(1, "", command), onSpawn }));
             const { result } = measure;
             if (result.exit_code !== 0) {
                 throw new Error([`the check fails on the unmutated files (exit ${result.exit_code ?? "by signal"}), so no mutant can be judged. Fix the check first.`, `$ ${command?.line ?? given!}`, tail(`${result.stdout}${result.stderr}`, 4_000)].join("\n"));
@@ -827,7 +870,10 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             cores: Math.max(...loads.map(each => each.cores)), memory: Math.max(...loads.map(each => each.memory)),
             idleCores: Math.min(...loads.map(each => each.idleCores)), freeMemory: Math.min(...loads.map(each => each.freeMemory)),
         };
-        const perMutant = Math.min(limit ?? Number.POSITIVE_INFINITY, Math.max(60_000, baselineMs * 10));
+        // An explicit --timeout is each mutant's time as given. Without one, ten times the unmutated check's, and at least a
+        // minute: the unmutated check may reuse a build cache (Lean's .olean files, cargo's target) that a mutated rebuild
+        // can't, so the report says how the limit was set, and a slow rebuild needs --timeout.
+        const perMutant = limit ?? Math.max(60_000, baselineMs * 10);
         const jobs = wholeNumber(jobsArgument) ?? mutantJobs(load, tried.length);
         // Only an iteration run reads the cache, under a key of everything the check reads and runs with, and how many ran beside it.
         const cacheDirectory = await keptFolder(join(scratch, "cache"));
@@ -862,23 +908,33 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
          * when `stop` ended it: a mutant after an iteration run's first survivor, or one running when its budget ran out.
          */
         const runMutant = async (worker: number, position: number, stop: AbortSignal): Promise<Result | undefined> => {
+            // A caller's abort stops a mutant before mutate touches its tree, and after each wait on the way to writing it
+            // (the copy's mode, its removal, the new file's opening), so a run cancelled as it turns to the next mutant, or
+            // to one it runs again alone, writes no mutant, whenever those file system calls finish.
+            signal.throwIfAborted();
             const mutant = all[tried[position]!]!;
             const tree = treeOf(worker);
             await freshTree(snapshot, tree);
             const path = join(tree, mutant.file);
             // The snapshot's mode, which the tree's copy has, so a mutated script stays as executable as the file it mutates.
             const { mode } = await lstat(join(snapshot, mutant.file));
+            signal.throwIfAborted();
             await rm(path, { force: true });
+            signal.throwIfAborted();
             const mutated = await open(path, "wx");
             try {
+                signal.throwIfAborted();
                 await mutated.writeFile(applyMutant(texts.get(mutant.file)!, mutant));
                 await mutated.chmod(mode & 0o777);
             } finally {
                 await mutated.close();
             }
             try {
-                const result = await runCheck(worker, own.get(mutant.file), { timeoutMs: perMutant, signal: AbortSignal.any([signal, stop]), env: await workerEnv(worker, mutant.id, own.get(mutant.file)) });
-                return { outcome: outcomeOf(result), cached: false };
+                // A check, or its backend's step, whose time ran out while what it started may still run says nothing of the
+                // mutant, as outcomeOf's left_running does. One that ended by itself is judged by its exit all the same.
+                let leftRunning = false;
+                const result = await heldCheck(worker, own.get(mutant.file), { timeoutMs: perMutant, signal: AbortSignal.any([signal, stop]), env: await workerEnv(worker, mutant.id, own.get(mutant.file)), onLeftRunning: () => { leftRunning = true; } });
+                return { outcome: leftRunning && result.timed_out ? "error" : outcomeOf(result), cached: false };
             } catch (error) {
                 if (signal.aborted || !stop.aborted) throw error;
                 return undefined;
@@ -981,6 +1037,9 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             ...stopped === undefined && survivors.length ? ["While you fix them, rerun with --sample <n> or --budget <seconds>, which stop at the first survivor; then run the full set once more before the gate."] : [],
             `Check: ${given ?? (checks.length === 1 ? `the backend's own ${kind === "code" ? "prove command" : "check"} for the files, the one knowledge names` : `the backend's own ${kind === "code" ? "prove command" : "check"} for each file, the one knowledge names for it: ${checks.length} commands`)} (in ${within}, ${baselineMs} ms unmutated, ${perMutant / 1000} s per mutant at most). Seed ${seed}.`,
             ...toldHow === undefined ? [] : [`Sources: ${toldHow}.`],
+            limit === undefined
+                ? `Time limit: ${Math.round(perMutant / 100) / 10} s per mutant, ten times the unmutated check's ${(baselineMs / 1000).toFixed(1)} s and at least 60 s; a mutant that rebuilds what the unmutated check found already built may need --timeout.`
+                : `Time limit: ${Math.round(perMutant / 100) / 10} s per mutant (--timeout).`,
             `Ran ${workers} at a time${jobsArgument !== undefined ? " (--jobs)" : `: the unmutated check kept ${load.cores.toFixed(1)} cores busy and took ${gib(load.memory)}, with ${load.idleCores.toFixed(1)} cores idle and ${gib(load.freeMemory)} available`}${rerun ? `; ${rerun} that timed out or ended abnormally beside others ran again alone` : ""}.${iterating ? ` ${cached} of ${reported.length} outcomes reused from --work's cache.` : ""}`,
             `Report: ${resolve(out)}`,
         ].join("\n");
@@ -1043,7 +1102,7 @@ const differentialHelp = (backend: string): ToolHelp => {
             { term: "--out <report.json>", description: "Required. Output path for the JSON differential report read by spec-quality." },
             { term: "--seed <seed>", description: "Seed passed to the harness in PDD_SEED. Default: random 12-character hex string." },
             { term: "--cases <count>", description: `Number of generated inputs or traces passed in PDD_CASES. Default: ${specQualityThresholds.differentialCases} for pairwise, ${specQualityThresholds.replayCases} for replay.` },
-            { term: "--timeout <seconds>", description: "Per-command timeout in seconds (> 0). Default: no limit." },
+            { term: "--timeout <seconds>", description: "Per-command timeout in seconds (> 0, at most 2147483). Default: no limit." },
             { term: "--root <dir>", description: "The project root used to resolve relative paths. Default: the current directory." },
         ],
         exitCodes: [
@@ -1071,6 +1130,7 @@ const differential: BackendTool = {
         const target = positionals(args, options)[0];
         const out = optionValue(args, "--out");
         if (target === undefined || !out) throw new UsageError(`${target === undefined ? "Name the harness" : "--out is required"}.\n${differentialUsage}`);
+        secondsArgument("--timeout", optionValue(args, "--timeout"), differentialUsage);
         const root = resolve(optionValue(args, "--root") ?? process.cwd());
         const manifestPath = resolve(root, target.endsWith(".json") ? target : join(target, "manifest.json"));
         const manifestText = await readFile(manifestPath, "utf8").catch(() => undefined);
