@@ -311,11 +311,14 @@ export function leanHeaderImports(text: string): string[][] | undefined {
  */
 export function declaresGlobally(ts: Ts, file: string, text: string): boolean {
   const compiler = ts as Ts & { isExternalModule(file: unknown): boolean; NodeFlags: Record<string, number> };
-  const tree = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true) as unknown as { parseDiagnostics?: readonly unknown[]; hasNoDefaultLib?: boolean };
-  const errors = tree.parseDiagnostics;
+  const tree = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true) as unknown as Record<string, unknown>;
+  const errors = tree.parseDiagnostics as readonly unknown[] | undefined;
   if (errors === undefined || errors.length > 0 || !compiler.isExternalModule(tree)) return true;
-  // Any triple-slash directive: a reference to a file, a types package or a lib, no-default-lib, or an AMD one.
-  if (tree.hasNoDefaultLib !== false || /^[ \t]*\/\/\/[ \t]*</m.test(text)) return true;
+  // Any triple-slash directive, as the parser records it (a reference to a file, a types package or a lib, an AMD
+  // dependency or module name, no-default-lib; a missing record counts), or anywhere in the text as `///` then `<`.
+  const records = ["referencedFiles", "typeReferenceDirectives", "libReferenceDirectives", "amdDependencies"].map(field => tree[field]);
+  if (records.some(record => !Array.isArray(record) || record.length > 0) || tree.moduleName !== undefined || tree.hasNoDefaultLib !== false) return true;
+  if (/\/\/\/\s*</.test(text)) return true;
   const kind = ts.SyntaxKind;
   const declares = (node: { kind: number; flags: number; name?: { kind: number } }): boolean =>
     (node.kind === kind.ModuleDeclaration && ((node.flags & compiler.NodeFlags.GlobalAugmentation!) !== 0 || node.name?.kind === kind.StringLiteral)) ||
