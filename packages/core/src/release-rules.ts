@@ -369,7 +369,6 @@ export function isReleaseVersion(version: string): boolean {
   const dash = version.indexOf("-");
   const core = dash < 0 ? version : version.slice(0, dash);
   const firstDot = core.indexOf(".");
-  if (firstDot < 0) return false;
   const rest = core.slice(firstDot + 1, core.length);
   const secondDot = rest.indexOf(".");
   if (secondDot < 0) return false;
@@ -560,20 +559,44 @@ export function spotOtherFileShips(): boolean {
   return shippedPath("packages/core/src/cli.ts");
 }
 
-// pdd_spot: a text that names the stand-in for gh mentions that marker alone.
-//@ ensures \result === true
-export function spotMarkerFound(): boolean {
+// pdd_spot: a text that names the stand-in for gh mentions one marker.
+//@ ensures \result === 1
+export function spotOneMarkerCount(): number {
   let found: string[] = [];
   found = mentionedMarkersIn("run gh-release-" + "shim first");
-  return found.length === 1 && found[0] === "gh-release-" + "shim";
+  return found.length;
 }
 
-// pdd_spot: a text that names both markers mentions each once, the stand-in for gh first.
-//@ ensures \result === true
-export function spotBothMarkers(): boolean {
+// pdd_spot: the one marker a text that names the stand-in for gh mentions is that stand-in.
+//@ ensures \result === "gh-release-" + "shim"
+export function spotOneMarkerName(): string {
+  let found: string[] = [];
+  found = mentionedMarkersIn("run gh-release-" + "shim first");
+  return found[0]!;
+}
+
+// pdd_spot: a text that names both markers, one twice, mentions two.
+//@ ensures \result === 2
+export function spotBothMarkersCount(): number {
   let found: string[] = [];
   found = mentionedMarkersIn("PDD_KIT_RELEASE_" + "TEST=1 gh-release-" + "shim PDD_KIT_RELEASE_" + "TEST");
-  return found.length === 2 && found[0] === "gh-release-" + "shim" && found[1] === "PDD_KIT_RELEASE_" + "TEST";
+  return found.length;
+}
+
+// pdd_spot: of both markers, the stand-in for gh comes first, though the text names the other first.
+//@ ensures \result === "gh-release-" + "shim"
+export function spotBothMarkersFirst(): string {
+  let found: string[] = [];
+  found = mentionedMarkersIn("PDD_KIT_RELEASE_" + "TEST=1 gh-release-" + "shim PDD_KIT_RELEASE_" + "TEST");
+  return found[0]!;
+}
+
+// pdd_spot: of both markers, the variable comes second.
+//@ ensures \result === "PDD_KIT_RELEASE_" + "TEST"
+export function spotBothMarkersSecond(): string {
+  let found: string[] = [];
+  found = mentionedMarkersIn("PDD_KIT_RELEASE_" + "TEST=1 gh-release-" + "shim PDD_KIT_RELEASE_" + "TEST");
+  return found[1]!;
 }
 
 // pdd_spot: a stable release's tag.
@@ -624,8 +647,20 @@ export function spotBuildMetadata(): boolean {
   return isReleaseTag("v0.2.0+build.1");
 }
 
-// pdd_spot: the tag of 0.2.0-rc.1 is v0.2.0-rc.1, and it is a prerelease.
+// pdd_spot: the tag of 0.2.0-rc.1 is v0.2.0-rc.1.
+//@ ensures \result === "v0.2.0-rc.1"
+export function spotPrereleaseTagOf(): string {
+  return releaseTagOf("0.2.0-rc.1");
+}
+
+// pdd_spot: 0.2.0-rc.1 is a prerelease.
 //@ ensures \result === true
-export function spotPrereleaseVersion(): boolean {
-  return releaseTagOf("0.2.0-rc.1") === "v0.2.0-rc.1" && isPrerelease("0.2.0-rc.1") && !isPrerelease("0.2.0");
+export function spotPrereleaseFlag(): boolean {
+  return isPrerelease("0.2.0-rc.1");
+}
+
+// pdd_spot: 0.2.0 is no prerelease.
+//@ ensures \result === false
+export function spotStableFlag(): boolean {
+  return isPrerelease("0.2.0");
 }

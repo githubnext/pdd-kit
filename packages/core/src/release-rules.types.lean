@@ -102,16 +102,13 @@ def isReleaseVersion (version : String) : Bool :=
   let dash := JSString.indexOf version "-"
   let core := if dash < 0 then version else JSString.slice version 0 dash
   let firstDot := JSString.indexOf core "."
-  if firstDot < 0 then
+  let rest := JSString.slice core (firstDot + 1) core.length
+  let secondDot := JSString.indexOf rest "."
+  if secondDot < 0 then
     false
   else
-    let rest := JSString.slice core (firstDot + 1) core.length
-    let secondDot := JSString.indexOf rest "."
-    if secondDot < 0 then
-      false
-    else
-      let patch := JSString.slice rest (secondDot + 1) rest.length
-      isVersionNumber (JSString.slice core 0 firstDot) ∧ isVersionNumber (JSString.slice rest 0 secondDot) ∧ JSString.indexOf patch "." < 0 ∧ isVersionNumber patch ∧ (dash < 0 ∨ identifiersFrom (JSString.slice version (dash + 1) version.length) 0 0)
+    let patch := JSString.slice rest (secondDot + 1) rest.length
+    isVersionNumber (JSString.slice core 0 firstDot) ∧ isVersionNumber (JSString.slice rest 0 secondDot) ∧ JSString.indexOf patch "." < 0 ∧ isVersionNumber patch ∧ (dash < 0 ∨ identifiersFrom (JSString.slice version (dash + 1) version.length) 0 0)
 
 def isReleaseTag (tag : String) : Bool :=
   JSString.slice tag 0 1 = "v" ∧ isReleaseVersion (JSString.slice tag 1 tag.length)
@@ -158,7 +155,13 @@ def spotEmptyIdentifier  : Bool :=
 def spotBuildMetadata  : Bool :=
   isReleaseTag "v0.2.0+build.1"
 
-def spotPrereleaseVersion  : Bool :=
-  releaseTagOf "0.2.0-rc.1" = "v0.2.0-rc.1" ∧ isPrerelease "0.2.0-rc.1" ∧ ¬(isPrerelease "0.2.0")
+def spotPrereleaseTagOf  : String :=
+  releaseTagOf "0.2.0-rc.1"
+
+def spotPrereleaseFlag  : Bool :=
+  isPrerelease "0.2.0-rc.1"
+
+def spotStableFlag  : Bool :=
+  isPrerelease "0.2.0"
 
 end Pure

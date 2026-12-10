@@ -262,8 +262,16 @@ prove_correct spotOtherFileShips by
   velvet_vcgen [spotOtherFileShips] with (expose_names; try finish)
   all_goals simp (config := { decide := true })
 
-prove_correct spotMarkerFound by
-  velvet_vcgen [spotMarkerFound] with (expose_names; try finish)
+prove_correct spotOneMarkerCount by
+  velvet_vcgen [spotOneMarkerCount] with (expose_names; try finish)
+  all_goals
+    have h1 : JSString.indexOf ("run gh-release-" ++ "shim first") ("gh-release-" ++ "shim") ≥ 0 := by decide
+    have h2 : ¬ JSString.indexOf ("run gh-release-" ++ "shim first") ("PDD_KIT_RELEASE_" ++ "TEST") ≥ 0 := by decide
+    simp only [h1, h2, ↓reduceIte] at ensures_1
+    simp_all
+
+prove_correct spotOneMarkerName by
+  velvet_vcgen [spotOneMarkerName] with (expose_names; try finish)
   all_goals
     have h1 : JSString.indexOf ("run gh-release-" ++ "shim first") ("gh-release-" ++ "shim") ≥ 0 := by decide
     have h2 : ¬ JSString.indexOf ("run gh-release-" ++ "shim first") ("PDD_KIT_RELEASE_" ++ "TEST") ≥ 0 := by decide
@@ -271,12 +279,28 @@ prove_correct spotMarkerFound by
     simp only [h1, h2, ↓reduceIte] at ensures_1
     simp_all
 
-prove_correct spotBothMarkers by
-  velvet_vcgen [spotBothMarkers] with (expose_names; try finish)
+prove_correct spotBothMarkersCount by
+  velvet_vcgen [spotBothMarkersCount] with (expose_names; try finish)
+  all_goals
+    have h1 : JSString.indexOf ("PDD_KIT_RELEASE_" ++ "TEST=1 gh-release-" ++ "shim PDD_KIT_RELEASE_" ++ "TEST") ("gh-release-" ++ "shim") ≥ 0 := by decide
+    have h2 : JSString.indexOf ("PDD_KIT_RELEASE_" ++ "TEST=1 gh-release-" ++ "shim PDD_KIT_RELEASE_" ++ "TEST") ("PDD_KIT_RELEASE_" ++ "TEST") ≥ 0 := by decide
+    simp only [h1, h2, ↓reduceIte] at ensures_1
+    simp_all
+
+prove_correct spotBothMarkersFirst by
+  velvet_vcgen [spotBothMarkersFirst] with (expose_names; try finish)
   all_goals
     have h1 : JSString.indexOf ("PDD_KIT_RELEASE_" ++ "TEST=1 gh-release-" ++ "shim PDD_KIT_RELEASE_" ++ "TEST") ("gh-release-" ++ "shim") ≥ 0 := by decide
     have h2 : JSString.indexOf ("PDD_KIT_RELEASE_" ++ "TEST=1 gh-release-" ++ "shim PDD_KIT_RELEASE_" ++ "TEST") ("PDD_KIT_RELEASE_" ++ "TEST") ≥ 0 := by decide
     have e0 := ensures_2 h1
+    simp only [h1, h2, ↓reduceIte] at ensures_1
+    simp_all
+
+prove_correct spotBothMarkersSecond by
+  velvet_vcgen [spotBothMarkersSecond] with (expose_names; try finish)
+  all_goals
+    have h1 : JSString.indexOf ("PDD_KIT_RELEASE_" ++ "TEST=1 gh-release-" ++ "shim PDD_KIT_RELEASE_" ++ "TEST") ("gh-release-" ++ "shim") ≥ 0 := by decide
+    have h2 : JSString.indexOf ("PDD_KIT_RELEASE_" ++ "TEST=1 gh-release-" ++ "shim PDD_KIT_RELEASE_" ++ "TEST") ("PDD_KIT_RELEASE_" ++ "TEST") ≥ 0 := by decide
     have e1 := ensures_3 h2
     simp only [h1, h2, ↓reduceIte] at ensures_1
     simp_all
@@ -313,6 +337,14 @@ prove_correct spotBuildMetadata by
   velvet_vcgen [spotBuildMetadata] with (expose_names; try finish)
   all_goals simp (config := { decide := true }) [Pure.spotBuildMetadata, Pure.isReleaseTag, Pure.isReleaseVersion, Pure.isVersionNumber, Pure.allDigitsTo]
 
-prove_correct spotPrereleaseVersion by
-  velvet_vcgen [spotPrereleaseVersion] with (expose_names; try finish)
+prove_correct spotPrereleaseTagOf by
+  velvet_vcgen [spotPrereleaseTagOf] with (expose_names; try finish)
+  all_goals simp (config := { decide := true })
+
+prove_correct spotPrereleaseFlag by
+  velvet_vcgen [spotPrereleaseFlag] with (expose_names; try finish)
+  all_goals simp (config := { decide := true })
+
+prove_correct spotStableFlag by
+  velvet_vcgen [spotStableFlag] with (expose_names; try finish)
   all_goals simp (config := { decide := true })

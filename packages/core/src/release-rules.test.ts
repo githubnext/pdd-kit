@@ -2,7 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  spotBothMarkers,
+  spotBothMarkersCount,
+  spotBothMarkersFirst,
+  spotBothMarkersSecond,
   spotBuildMetadata,
   spotBytesDiffer,
   spotCopiedModule,
@@ -15,13 +17,16 @@ import {
   spotLicenseFolderLeftOut,
   spotLinkForFile,
   spotLinkedModule,
-  spotMarkerFound,
+  spotOneMarkerCount,
+  spotOneMarkerName,
   spotOtherFileShips,
   spotOwnModulesEqual,
   spotPipeInBoth,
   spotPrereleaseTag,
-  spotPrereleaseVersion,
+  spotPrereleaseFlag,
+  spotPrereleaseTagOf,
   spotSameModule,
+  spotStableFlag,
   spotStableTag,
   spotTagWithoutV,
   spotTwoModules,
@@ -123,20 +128,6 @@ export function refuteOtherFileShips(): boolean {
   return spotOtherFileShips();
 }
 
-// pdd_refute: markers_repeated_or_reordered
-//@ skip
-//@ ensures \result === false
-export function refuteBothMarkers(): boolean {
-  return spotBothMarkers();
-}
-
-// pdd_refute: marker_missed
-//@ skip
-//@ ensures \result === false
-export function refuteMarkerFound(): boolean {
-  return spotMarkerFound();
-}
-
 // pdd_refute: stable_tag_refused
 //@ skip
 //@ ensures \result === false
@@ -193,11 +184,60 @@ export function refuteBuildMetadata(): boolean {
   return spotBuildMetadata();
 }
 
-// pdd_refute: prerelease_tag_or_flag_wrong
+// pdd_refute: marker_counted_twice
+//@ skip
+//@ ensures \result === 2
+export function refuteOneMarkerCount(): number {
+  return spotOneMarkerCount();
+}
+
+// pdd_refute: variable_found_in_text_without_it
+//@ skip
+//@ ensures \result === "PDD_KIT_RELEASE_" + "TEST"
+export function refuteOneMarkerName(): string {
+  return spotOneMarkerName();
+}
+
+// pdd_refute: repeated_marker_counted_twice
+//@ skip
+//@ ensures \result === 3
+export function refuteBothMarkersCount(): number {
+  return spotBothMarkersCount();
+}
+
+// pdd_refute: markers_in_text_order
+//@ skip
+//@ ensures \result === "PDD_KIT_RELEASE_" + "TEST"
+export function refuteBothMarkersFirst(): string {
+  return spotBothMarkersFirst();
+}
+
+// pdd_refute: variable_not_second
+//@ skip
+//@ ensures \result === "gh-release-" + "shim"
+export function refuteBothMarkersSecond(): string {
+  return spotBothMarkersSecond();
+}
+
+// pdd_refute: tag_without_v
+//@ skip
+//@ ensures \result === "0.2.0-rc.1"
+export function refutePrereleaseTagOf(): string {
+  return spotPrereleaseTagOf();
+}
+
+// pdd_refute: prerelease_taken_as_stable
 //@ skip
 //@ ensures \result === false
-export function refutePrereleaseVersion(): boolean {
-  return spotPrereleaseVersion();
+export function refutePrereleaseFlag(): boolean {
+  return spotPrereleaseFlag();
+}
+
+// pdd_refute: stable_taken_as_prerelease
+//@ skip
+//@ ensures \result === true
+export function refuteStableFlag(): boolean {
+  return spotStableFlag();
 }
 
 test("spotOwnModulesEqual", () => assert.equal(spotOwnModulesEqual(), true));
@@ -213,8 +253,11 @@ test("spotGrammarSourceLeftOut", () => assert.equal(spotGrammarSourceLeftOut(), 
 test("spotGrammarLicenseShips", () => assert.equal(spotGrammarLicenseShips(), true));
 test("spotLicenseFolderLeftOut", () => assert.equal(spotLicenseFolderLeftOut(), false));
 test("spotOtherFileShips", () => assert.equal(spotOtherFileShips(), true));
-test("spotMarkerFound", () => assert.equal(spotMarkerFound(), true));
-test("spotBothMarkers", () => assert.equal(spotBothMarkers(), true));
+test("spotOneMarkerCount", () => assert.equal(spotOneMarkerCount(), 1));
+test("spotOneMarkerName", () => assert.equal(spotOneMarkerName(), "gh-release-" + "shim"));
+test("spotBothMarkersCount", () => assert.equal(spotBothMarkersCount(), 2));
+test("spotBothMarkersFirst", () => assert.equal(spotBothMarkersFirst(), "gh-release-" + "shim"));
+test("spotBothMarkersSecond", () => assert.equal(spotBothMarkersSecond(), "PDD_KIT_RELEASE_" + "TEST"));
 test("spotStableTag", () => assert.equal(spotStableTag(), true));
 test("spotPrereleaseTag", () => assert.equal(spotPrereleaseTag(), true));
 test("spotTagWithoutV", () => assert.equal(spotTagWithoutV(), false));
@@ -223,4 +266,6 @@ test("spotTwoParts", () => assert.equal(spotTwoParts(), false));
 test("spotDashInPrerelease", () => assert.equal(spotDashInPrerelease(), false));
 test("spotEmptyIdentifier", () => assert.equal(spotEmptyIdentifier(), false));
 test("spotBuildMetadata", () => assert.equal(spotBuildMetadata(), false));
-test("spotPrereleaseVersion", () => assert.equal(spotPrereleaseVersion(), true));
+test("spotPrereleaseTagOf", () => assert.equal(spotPrereleaseTagOf(), "v0.2.0-rc.1"));
+test("spotPrereleaseFlag", () => assert.equal(spotPrereleaseFlag(), true));
+test("spotStableFlag", () => assert.equal(spotStableFlag(), false));

@@ -66,7 +66,7 @@ function earlierDifferences(a: ArchiveEntry[], b: ArchiveEntry[]): string[] {
 
 /** The proved comparison's differences, written as the release script writes them, with the archives named A and B. */
 function written(differences: ArchiveDifference[]): string[] {
-  const at = (side: number) => (side === 0 ? "A" : "B");
+  const at = (side: number) => (side === 0 ? "A" : side === 1 ? "B" : `side ${side}`);
   return differences.map(difference => {
     switch (difference.what) {
       case "moduleCount": return `${at(difference.side)} holds ${difference.count} native modules, not one`;
@@ -168,4 +168,19 @@ test("the archive comparison names what the earlier one named, on thousands of b
   const readme: ArchiveEntry = { name: "README.md", kind: "file", content: "aa" };
   assert.deepEqual(archiveDifferences([readme, module("linux-x64-gnu", "11")], [module("linux-x64-musl", "22"), { ...readme }]), []);
   assert.deepEqual(written(archiveDifferences([readme, module("linux-x64-gnu", "11")], [{ ...readme, content: "ab" }, module("linux-x64-musl", "22")])), ["README.md differs"]);
+});
+
+test("each difference names its kind, the archive it is in, its entry, and a native module count only where one is meant", () => {
+  const module = (platform: string, content: string): ArchiveEntry => ({ name: `packages/natives/pdd-kit-natives.${platform}.node`, kind: "file", content });
+  const a: ArchiveEntry[] = [{ name: "README.md", kind: "file", content: "aa" }, { name: "pipe", kind: "other", content: "" }, module("linux-x64-gnu", "11")];
+  const b: ArchiveEntry[] = [{ name: "extra.md", kind: "file", content: "bb" }, { name: "README.md", kind: "link", content: "aa" }, module("linux-x64-musl", "11"), module("linux-arm64-musl", "33")];
+  const none = { other: "", count: 0 };
+  assert.deepEqual(archiveDifferences(a, b), [
+    { what: "other", side: 0, name: "pipe", ...none },
+    { what: "moduleCount", side: 1, name: "", other: "", count: 2 },
+    { what: "sameModuleBytes", side: 0, name: "packages/natives/pdd-kit-natives.linux-x64-gnu.node", other: "packages/natives/pdd-kit-natives.linux-x64-musl.node", count: 0 },
+    { what: "differs", side: 0, name: "README.md", ...none },
+    { what: "onlyIn", side: 0, name: "pipe", ...none },
+    { what: "onlyIn", side: 1, name: "extra.md", ...none },
+  ]);
 });

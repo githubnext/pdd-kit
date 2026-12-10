@@ -381,19 +381,40 @@ method spotOtherFileShips  returns (res : Bool)
   do
     return Pure.spotOtherFileShips
 
-method spotMarkerFound  returns (res : Bool)
-  ensures ensures_1: (res = true : Prop)
+method spotOneMarkerCount  returns (res : Int)
+  ensures ensures_1: (res = 1 : Prop)
   do
     let mut found : Array String := #[]
     found ← mentionedMarkersIn ("run gh-release-" ++ "shim first")
-    return found.size = 1 && found[0]! = "gh-release-" ++ "shim"
+    return found.size
 
-method spotBothMarkers  returns (res : Bool)
-  ensures ensures_1: (res = true : Prop)
+method spotOneMarkerName  returns (res : String)
+  ensures ensures_1: (res = "gh-release-" ++ "shim" : Prop)
+  do
+    let mut found : Array String := #[]
+    found ← mentionedMarkersIn ("run gh-release-" ++ "shim first")
+    return found[0]!
+
+method spotBothMarkersCount  returns (res : Int)
+  ensures ensures_1: (res = 2 : Prop)
   do
     let mut found : Array String := #[]
     found ← mentionedMarkersIn ("PDD_KIT_RELEASE_" ++ "TEST=1 gh-release-" ++ "shim PDD_KIT_RELEASE_" ++ "TEST")
-    return found.size = 2 && found[0]! = "gh-release-" ++ "shim" && found[1]! = "PDD_KIT_RELEASE_" ++ "TEST"
+    return found.size
+
+method spotBothMarkersFirst  returns (res : String)
+  ensures ensures_1: (res = "gh-release-" ++ "shim" : Prop)
+  do
+    let mut found : Array String := #[]
+    found ← mentionedMarkersIn ("PDD_KIT_RELEASE_" ++ "TEST=1 gh-release-" ++ "shim PDD_KIT_RELEASE_" ++ "TEST")
+    return found[0]!
+
+method spotBothMarkersSecond  returns (res : String)
+  ensures ensures_1: (res = "PDD_KIT_RELEASE_" ++ "TEST" : Prop)
+  do
+    let mut found : Array String := #[]
+    found ← mentionedMarkersIn ("PDD_KIT_RELEASE_" ++ "TEST=1 gh-release-" ++ "shim PDD_KIT_RELEASE_" ++ "TEST")
+    return found[1]!
 
 method spotStableTag  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
@@ -435,7 +456,17 @@ method spotBuildMetadata  returns (res : Bool)
   do
     return Pure.spotBuildMetadata
 
-method spotPrereleaseVersion  returns (res : Bool)
+method spotPrereleaseTagOf  returns (res : String)
+  ensures ensures_1: (res = "v0.2.0-rc.1" : Prop)
+  do
+    return Pure.spotPrereleaseTagOf
+
+method spotPrereleaseFlag  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotPrereleaseVersion
+    return Pure.spotPrereleaseFlag
+
+method spotStableFlag  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    return Pure.spotStableFlag
