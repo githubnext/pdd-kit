@@ -47,10 +47,13 @@ type Morph = {
   ts: { ScriptTarget: { ESNext: number }; findConfigFile(from: string, exists: (path: string) => boolean): string | undefined; sys: { fileExists(path: string): boolean } };
   Project: new (options: object) => {
     addSourceFileAtPath(path: string): unknown;
+    getSourceFile(path: string): unknown;
     resolveSourceFileDependencies(): unknown;
-    getProgram(): { compilerObject: { getSourceFile(name: string): { fileName: string } | undefined } };
+    getProgram(): { compilerObject: LscProgram };
   };
 };
+/** The slice of a TypeScript program this file and accessors.ts touch; the .mjs checks read the rest. */
+type LscProgram = { getSourceFile(name: string): { fileName: string } | undefined; getTypeChecker(): unknown };
 
 /**
  * The ts-morph of the lemmascript package behind the `lsc` that `runLsc` runs, the one in PATH's absolute folders
@@ -131,16 +134,26 @@ export function changeProblems(file: string, unit: ReadonlyMap<string, readonly 
   }
 }
 
-function problemsIn(morph: Morph, path: string, unit: ReadonlyMap<string, readonly ExtractedFunction[] | undefined>, externs: ReadonlySet<string>): { line?: number; detail: string }[] {
-  // lsc's own project, as its runFile makes it (tools/src/lsc.ts): the nearest tsconfig.json with the files it names, or
-  // strict ESNext with the ESNext library, then the file and what it imports.
+/**
+ * lsc's own program for `path`, as its runFile loads it (tools/src/source-projects.ts): the nearest tsconfig.json with
+ * the files it names, and the file with what it imports only when that project leaves it out; or strict ESNext with the
+ * ESNext library, then the file and what it imports. `also`'s files and what they import join it, when a check needs
+ * the unit's other files beside it.
+ */
+export function lscProgram(morph: Morph, path: string, also: readonly string[] = []): LscProgram {
   const tsConfigFilePath = morph.ts.findConfigFile(dirname(path), other => morph.ts.sys.fileExists(other));
   const project = tsConfigFilePath === undefined
     ? new morph.Project({ compilerOptions: { strict: true, target: morph.ts.ScriptTarget.ESNext, lib: ["lib.esnext.d.ts"] } })
     : new morph.Project({ tsConfigFilePath });
-  project.addSourceFileAtPath(path);
-  project.resolveSourceFileDependencies();
-  const program = project.getProgram().compilerObject;
+  // A file the configured project leaves out comes in with what it imports, as SourceProjects adds it.
+  const left = [path, ...also].filter(file => tsConfigFilePath === undefined || project.getSourceFile(file) === undefined);
+  for (const file of left) project.addSourceFileAtPath(file);
+  if (left.length) project.resolveSourceFileDependencies();
+  return project.getProgram().compilerObject;
+}
+
+function problemsIn(morph: Morph, path: string, unit: ReadonlyMap<string, readonly ExtractedFunction[] | undefined>, externs: ReadonlySet<string>): { line?: number; detail: string }[] {
+  const program = lscProgram(morph, path);
   const source = program.getSourceFile(path);
   if (source === undefined) return [{ detail: "can't be read for changes lsc's Lean doesn't follow" }];
   const names = new Set<string>();
