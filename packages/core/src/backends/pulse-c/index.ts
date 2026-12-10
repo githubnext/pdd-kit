@@ -39,7 +39,8 @@ export const specHeader = "pal_specs.h";
  * - `absolute <path>` prints the path from the folder the command runs in, when it isn't absolute already.
  * - `windows_path <path>` prints the path as the shell's own tools spell it: under Git for Windows' sh, a Windows path
  *   (`C:\…`, `C:/…`, any `\`) as `cygpath -u` gives it, `/c/…`; elsewhere the path as it is, so `C:/x` stays relative.
- *   A path cygpath can't spell stops the run.
+ *   A path cygpath can't spell stops the run. `uname` and `cygpath` run through {@link systemProgramLine}'s `system_run`,
+ *   so each is the system's own, never one PATH names.
  * - `pal_dirs <list>` prints, one a line, the folders PAL needs on its include path for the C files in the list: each
  *   file's own folder, and the folder each header a quoted `#include "…"` names is found from, followed through the
  *   headers it finds: `include/` for `#include "ringbuf.h"` when the project tracks `include/ringbuf.h`, as a Makefile's
@@ -64,11 +65,12 @@ const palShellFunctions = [
     "}",
     'run_with() { with="$1"; shift; while IFS= read -r one; do set -- "$@" "$one"; done < "$with"; "$@"; }',
     // Git for Windows' sh, whose own tools spell a drive path /c/…; anywhere else a path is POSIX's.
-    `pal_os="$(command -p uname -s)" || fail "uname can't say which system this is, so pulse-c's check can't tell how it spells a path"`,
+    systemProgramLine,
+    `pal_os="$(system_run uname -s)" || fail "uname can't say which system this is, so pulse-c's check can't tell how it spells a path"`,
     'case "$pal_os" in (MINGW* | MSYS* | CYGWIN*) pal_windows=1;; (*) pal_windows="";; esac',
     "windows_path() {",
     `    if [ -z "$pal_windows" ]; then printf '%s\\n' "$1"; return 0; fi`,
-    `    command -p cygpath -u -- "$1" || fail "Git for Windows' cygpath can't spell $1 as its sh does, so pulse-c's check can't tell which file PAL reads"`,
+    `    system_run cygpath -u -- "$1" || fail "Git for Windows' cygpath can't spell $1 as its sh does, so pulse-c's check can't tell which file PAL reads"`,
     "}",
     // A file as PAL makes its input absolute, by Rust's std::path::absolute on POSIX: the real folder the check runs in
     // before a relative path, no empty or `.` part, each `..` kept, and a leading `//`, but not `///`, kept as it is.
