@@ -227,10 +227,12 @@ A value a caller outside the unit passes in stays the assumption, and `report` s
 only while no file of the program names `Math` other than to read one of its members, as a member (`x.Math`,
 `x["Math"]`, a destructuring's `Math` key) or through the global object's type, and none takes hold of the global
 object: `globalThis`, `global`, `window` or `self` other than to read or write one other member by its name
-(`globalThis.fetch = …`), `eval`, `Function`, a `constructor` member, `node:vm`, `node:inspector` or `node:repl`, or
-`this` in sloppy-mode code. A write through a computed key on an untyped value outside the unit, or a module loaded by a
-computed name, is assumed not to replace a `Math` built-in. A `require` or `import()` in the unit's files, or in a file
-they import, makes no parameter a number.
+(`globalThis.fetch = …`), `eval`, `Function`, `Reflect` or `Object` other than to call one of their members directly, a
+read of `constructor` by any key whose type may name it, other than to read its `name`, `node:vm`, `node:inspector` or
+`node:repl`, or `this` in sloppy-mode code. Outside the unit, a key that may be any string, on an untyped value or a record, is assumed not to
+reach a built-in such as a `Math` member or `constructor`, and a module loaded by a computed name is assumed not to
+replace one. A `require` or `import()` in the unit's files, or in a file they import, or `Reflect` or `Object` taken
+other than to call one of their members, makes no parameter a number.
 Record `number-is-int` wherever the unit does arithmetic, `Unknown` for an `any` or `unknown` value, each `//@ extern` function with its
 contract, `skip:<function>` for a `//@ skip`, and `verify:<file>` for a file with `//@ verify`. Each entrypoint in scope (a route handler,
 an exported function, a component) is annotated and proved as itself, its contract stating everything it does for its caller; each call
