@@ -206,6 +206,27 @@ function started(file: ResolvedProgram, args: readonly string[], options: Proces
       }
     });
     stdin.on("error", () => {});
+    /** Why what a command that ended by itself started may still run, or undefined when its process group or job holds none. */
+    const stillRunning = (): string | undefined => {
+      const remains = (count?: number) => `${count === undefined ? "processes" : `${count} processes`} it started still ran in its ${ownGroup ? "process group" : "job"} when it ended`;
+      if (job !== undefined && live !== undefined) {
+        try {
+          const active = live.processJobActive(job);
+          return active > 0 ? remains(active) : undefined;
+        } catch (error) {
+          return `Windows couldn't tell whether what it started still runs: ${(error as Error).message}`;
+        }
+      }
+      if (exitCode === undefined) return undefined;
+      if (noJob !== undefined) return `whether what it started still runs can't be told: ${noJob}`;
+      if (!ownGroup) return undefined;
+      try {
+        signalProcessGroup(child.pid, 0);
+        return remains();
+      } catch (error) {
+        return (error as NodeJS.ErrnoException).code === "EPERM" ? remains() : undefined;
+      }
+    };
     let settled = false;
     let gateFailure: { error: unknown } | undefined;
     function finish() {
@@ -215,25 +236,10 @@ function started(file: ResolvedProgram, args: readonly string[], options: Proces
         return;
       }
       settled = true;
-      // What a command that ended by itself left in its process group or job runs on, and the caller is told. A group's
-      // id may be another's once its leader has exited, which can only make one seem to remain.
-      let outlived: string | undefined;
-      const remains = (count?: number) => `${count === undefined ? "processes" : `${count} processes`} it started still ran in its ${ownGroup ? "process group" : "job"} when it ended`;
-      if (!killing && job !== undefined && live !== undefined) {
-        try {
-          const active = live.processJobActive(job);
-          if (active > 0) outlived = remains(active);
-        } catch (error) {
-          outlived = `Windows couldn't tell whether what it started still runs: ${(error as Error).message}`;
-        }
-      } else if (!killing && exitCode !== undefined && ownGroup) {
-        try {
-          signalProcessGroup(child.pid, 0);
-          outlived = remains();
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code === "EPERM") outlived = remains();
-        }
-      } else if (!killing && exitCode !== undefined && noJob !== undefined) outlived = `whether what it started still runs can't be told: ${noJob}`;
+      // What a command that ended by itself left in its process group or job runs on, and a caller that asks is told. A
+      // group's id may be another's once its leader has exited, which can only make one seem to remain; the group of a
+      // caller that doesn't ask is left alone.
+      const outlived = options.onLeftRunning === undefined || killing ? undefined : stillRunning();
       // The job lets go of what a command that ended by itself started, as POSIX leaves it running; one ended for a
       // timeout or an abort ends anything still in it.
       if (job !== undefined && live !== undefined) {

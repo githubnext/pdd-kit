@@ -31,9 +31,8 @@ test("an abort once a command has exited, while its output is still read, signal
     const signalled: number[] = [];
     const kill = process.kill;
     t.after(() => { process.kill = kill; });
-    // Signal 0 only asks whether the group still has a process, and sends nothing.
     process.kill = ((pid: number, signal?: string | number) => {
-        if (pid < 0 && signal !== 0) signalled.push(pid);
+        if (pid < 0) signalled.push(pid);
         return kill.call(process, pid, signal);
     }) as typeof process.kill;
     // The command exits at once; what it left behind keeps its stdout open, so its output is read a while longer.

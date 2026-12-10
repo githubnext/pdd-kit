@@ -397,7 +397,7 @@ test("mutate takes a file and an --input in a folder whose name starts with `..`
 // A check holds its worker's folders from before it starts until it is known to have ended everything it started: an
 // in-use-<worker>-<k> file in --work says so. A run that finds one left behind, by a check whose processes may still
 // run or by a run that ended first, goes on in that worker's next folders.
-test("a check runs while an in-use file in --work holds its worker's folders, removed once the check has ended all it started; a run that finds one left goes on in that worker's next folders", async () => {
+test("a check runs while an in-use file in --work holds its worker's folders, removed once the check has ended all it started; a run that finds one left goes on in that worker's next folders", posix, async () => {
     const { root, scratch } = await project("");
     const work = join(scratch, "work");
     const log = join(scratch, "folders.log");
