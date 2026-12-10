@@ -763,8 +763,20 @@ function ensuredLiteral(context, read) {
     let literal = unwrap(ts, statement.expression);
     if (ts.isPrefixUnaryExpression(literal) && literal.operator === ts.SyntaxKind.MinusToken) literal = unwrap(ts, literal.operand);
     if (ts.isNumericLiteral(literal) || ts.isStringLiteral(literal) || ts.isNoSubstitutionTemplateLiteral(literal) || literal.kind === ts.SyntaxKind.TrueKeyword || literal.kind === ts.SyntaxKind.FalseKeyword) return literal;
+    // String literals joined with +, `"gh-release-" + "shim"`: as a string literal of their text, for isLeanDefault.
+    const joined = joinedText(ts, literal);
+    if (joined !== undefined) return ts.factory.createStringLiteral(joined);
   }
   return undefined;
+}
+
+/** The text of string literals joined with `+`, or nothing for any other expression. */
+function joinedText(ts, node) {
+  node = unwrap(ts, node);
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
+  if (!ts.isBinaryExpression(node) || node.operatorToken.kind !== ts.SyntaxKind.PlusToken) return undefined;
+  const [left, right] = [joinedText(ts, node.left), joinedText(ts, node.right)];
+  return left === undefined || right === undefined ? undefined : left + right;
 }
 
 /**
