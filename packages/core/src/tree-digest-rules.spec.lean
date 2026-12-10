@@ -11,9 +11,15 @@ namespace TreeDigestRules
 
 theorem slice_one (s : String) (j : Nat) (h : j < s.toList.length) :
     JSString.slice s (↑j) (↑j + 1) = String.ofList [s.toList[j]] := by
+  have hl : s.toList.length = s.length := String.length_toList
+  -- Both bounds are within the string, so slice takes them as they are: one character, the one at j.
+  have lo : (if (↑j : Int) < 0 then max 0 ((↑s.length : Int) + ↑j) else min (↑s.length : Int) ↑j).toNat = j := by
+    split <;> omega
+  have hi : (if (↑j : Int) + 1 < 0 then max 0 ((↑s.length : Int) + (↑j + 1)) else min (↑s.length : Int) (↑j + 1)).toNat =
+      j + 1 := by
+    split <;> omega
   unfold JSString.slice
-  have h1 : ((↑j : Int) + 1).toNat - (↑j : Int).toNat = 1 := by omega
-  rw [h1, Int.toNat_natCast, List.drop_eq_getElem_cons h]
+  simp only [lo, hi, show j + 1 - j = 1 by omega, List.drop_eq_getElem_cons h]
   rfl
 
 theorem noLineBreakFrom (s : String) (k : Nat) :

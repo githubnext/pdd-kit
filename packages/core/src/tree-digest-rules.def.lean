@@ -87,12 +87,12 @@ method treeText (entries : Array TreeEntry) returns (res : TreeText)
 method spotFileLine  returns (res : String)
   ensures ensures_1: (res = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  ./a\n" : Prop)
   do
-    return Pure.spotFileLine 
+    return Pure.spotFileLine
 
 method spotOtherLine  returns (res : String)
   ensures ensures_1: (res = "not a file  ./l\n" : Prop)
   do
-    return Pure.spotOtherLine 
+    return Pure.spotOtherLine
 
 method spotInOrder  returns (res : TreeText)
   ensures ensures_1: (res.ok : Prop)
