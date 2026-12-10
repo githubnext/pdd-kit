@@ -133,8 +133,11 @@ test("the trust gate a Verus-only project commits imports only Node's own module
     await execFileAsync(process.execPath, ["--check", join(dir, trustGateFile)]);
 });
 
-/** A target of a stand-in crate: the log real Verus wrote that its `cargo verus verify` hands over, or none, as when Verus stops before writing one. */
-type FakeTarget = { kind: "lib" | "bin"; name: string; log?: string; src?: string };
+/**
+ * A target of a stand-in crate: the log real Verus wrote that its `cargo verus verify` hands over, or none, as when Verus
+ * stops before writing one; `quiet` when its run hands over the log and exits 0 but prints no verification results.
+ */
+type FakeTarget = { kind: "lib" | "bin"; name: string; log?: string; src?: string; quiet?: boolean };
 /** A package as `cargo metadata` lists it; `metadata` is its [package.metadata] table, null when it has none. */
 type FakePackage = { name: string; targets: FakeTarget[]; metadata?: unknown };
 
@@ -193,7 +196,7 @@ async function fakeProject(t: TestContext, packages: readonly FakePackage[], ver
         // A target with no log is one rustc refused, after Verus verified vstd, as it does first in a fresh target folder.
         "  if (!target?.log) { console.error('verification results:: 2357 verified, 0 errors'); console.error(`error: could not compile \\`${name}\\``); process.exit(101); }",
         "  copyFileSync(target.log, require('node:path').join(args[args.indexOf('--log-dir') + 1], 'crate.vir'));",
-        "  console.error('verification results:: 1 verified, 0 errors');",
+        "  if (!target.quiet) console.error('verification results:: 1 verified, 0 errors');",
         "} else if (args[0] === 'verus') console.error('verification results:: 1 verified, 0 errors');",
     ].join("\n"));
     writeStandIn(join(bin, "cargo"), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(join(bin, "cargo.cjs"))} "$@"\n`);
@@ -261,6 +264,8 @@ const scriptAccount = async (crate: string, list: string, env: Record<string, st
 /** The log folder each run makes for itself is the only thing two runs print differently. */
 const sameRun = (text: string) => text.replace(/pdd-kit-verus-vir-[A-Za-z0-9]{6}/g, "pdd-kit-verus-vir-<run>").trimEnd();
 const verdict = (text: string) => text.trimEnd().split("\n").at(-1);
+/** The last line of an account that isn't justified, which counts its problems. */
+const notJustified = /^trust account: \d+ problem\(s\): read the lines above$/;
 
 test("differential, on logs Verus wrote: the committed gate prints exactly what `pdd-kit tool verus trust --expect` prints, and exits 0 only when the tool's last line says the account matches", async t => {
     const lemmas = "external_body increment::io::lemmas::read_input\nexternal_body increment::io::read_input\n";
@@ -578,7 +583,7 @@ test("in place, with no trust list: the tool and the committed script decide ali
     let run = await both([]);
     assert.match(run.out, /^MISSING {4}external_body increment::io::lemmas::read_input {2}src\/io\.rs:15 {2}\(no "\/\/ TRUSTED: <why>" in the comments directly above it\)/m);
     assert.match(run.out, /^justified {2}external_body increment::io::read_input {2}src\/io\.rs:7 {2}\/\/ TRUSTED: reads standard input/m);
-    assert.equal(verdict(run.out), "trust account: NOT JUSTIFIED");
+    assert.match(verdict(run.out) ?? "", notJustified);
     assert.equal(run.code, 1);
     run = await both(["--files", "src/lib.rs"]);
     assert.match(run.out, /^note: no TRUSTED comment on external_body increment::io::lemmas::read_input {2}src\/io\.rs:15, in a file this plan doesn't own$/m);
@@ -593,8 +598,22 @@ test("in place, with no trust list: the tool and the committed script decide ali
     await writeFile(join(crate, "src", "lib.rs"), "// TRUSTED: nothing here is trusted.\npub fn increment(x: u64) -> u64 { x + 1 }\n");
     run = await both([]);
     assert.match(run.out, /^STRAY {6}src\/lib\.rs:1 {2}"\/\/ TRUSTED: nothing here is trusted\." sits on nothing the verifier takes on trust/m);
-    assert.equal(verdict(run.out), "trust account: NOT JUSTIFIED");
+    assert.match(verdict(run.out) ?? "", notJustified);
     assert.equal(run.code, 1);
+});
+
+test("in place: Verus's own count of what it verified is the evidence that a target was verified, so a run that writes its log and exits 0 but prints no verification results leaves the target unproved, where the account was justified", async t => {
+    const { crate, env } = await fakeProject(t, [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir"), quiet: true }] }]);
+    // The log's two assumptions, at src/io.rs:7 and src/io.rs:15, each with its TRUSTED comment.
+    await writeFile(join(crate, "src", "io.rs"), [
+        "use vstd::prelude::*;", "", "verus! {", "", "// TRUSTED: reads standard input, which no proof models.", "#[verifier::external_body]", "pub fn read_input() -> u64 { 0 }", "",
+        "pub mod lemmas {", "    use vstd::prelude::*;", "", "", "    // TRUSTED: the lemma the input's bound rests on, stated by the reader's documentation.", "    #[verifier::external_body]", "    pub proof fn read_input() {}", "}", "", "} // verus!", "",
+    ].join("\n"));
+    const run = await tool(env, "trust", ["--crate", crate]);
+    assert.match(run.out, /^justified {2}external_body increment::io::read_input {2}src\/io\.rs:7 /m, run.out);
+    assert.match(run.out, /^UNPROVED {3}increment --lib {2}verified increment --lib: the tools' output holds no evidence for it$/m, run.out);
+    assert.notEqual(verdict(run.out), "trust account: justified", run.out);
+    assert.equal(run.code, 1, run.out);
 });
 
 // The tool exits 125 where the gate exits 1 when cargo refused the crate before Verus verified anything: mutate counts
@@ -637,11 +656,11 @@ test("a --files list must name sources the account reads: a typo, a folder the f
     const committed = async (files: string) => await script(crate, ["--crate", crate, "--files", files], env);
     const owned = await limited("src/io.rs");
     assert.match(owned.out, /^MISSING {4}external_body increment::io::lemmas::read_input {2}src\/io\.rs:15 /m, "the file that is named is held to its comments");
-    assert.equal(verdict(owned.out), "trust account: NOT JUSTIFIED");
+    assert.match(verdict(owned.out) ?? "", notJustified);
     for (const [files, names] of [["src/oi.rs", "src/oi.rs"], ["io.rs", "io.rs"], ["lib/", "lib/"], ["src/io.rs,src/oi.rs", "src/oi.rs"]] as const) {
         const run = await limited(files);
         assert.ok(run.out.includes(`FILES      ${names} names no source the account read, so no TRUSTED comment was checked for it. The crate's sources: src/io.rs, src/lib.rs`), `${files}: ${run.out}`);
-        assert.equal(verdict(run.out), "trust account: NOT JUSTIFIED", files);
+        assert.match(verdict(run.out) ?? "", notJustified, files);
         const scriptRun = await committed(files);
         assert.equal(scriptRun.code, 1, `${files}: the committed script fails too`);
         assert.ok(scriptRun.out.includes(`FILES      ${names} names no source`), `${files}: ${scriptRun.out}`);
@@ -804,17 +823,17 @@ test("a binary whose own crate Verus's log shows nothing of is unverified glue, 
     const alone = await glueOutput(vir("lemmas-and-io.vir"), plain, false);
     assert.match(alone, /^unverified glue {2}increment --bin tool/m);
     assert.match(alone, /^NOTHING VERIFIED .*: no target of it holds a function or a type of its own that Verus verifies/m, "glue beside nothing verified is a crate with nothing to account for");
-    assert.equal(verdict(alone), "trust account: NOT JUSTIFIED");
+    assert.match(verdict(alone) ?? "", notJustified);
 
     const unlisted = await glueOutput(vir("lemmas-and-io.vir"), `${plain}#[no_mangle]\npub extern "C" fn hook() {}\n`);
     assert.match(unlisted, /^MISSING {4}#\[no_mangle\] on the item here, which links or installs it outside Rust's names/m);
     assert.match(unlisted, /^LINKING ATTRIBUTES IN GLUE increment --bin tool: what it builds holds #\[no_mangle\] on hook, which no TRUSTED attribute of the sources is on/m);
-    assert.equal(verdict(unlisted), "trust account: NOT JUSTIFIED");
+    assert.match(verdict(unlisted) ?? "", notJustified);
     const listed = await glueOutput(vir("lemmas-and-io.vir"), `${plain}// TRUSTED: the C runtime calls hook at start-up, and it does nothing.\n#[no_mangle]\npub extern "C" fn hook() {}\n`);
     assert.equal(verdict(listed), "trust account: justified", listed);
     const rootless = await glueOutput(vir("lemmas-and-io.vir"), `${plain}// TRUSTED: the C runtime calls hook at start-up, and it does nothing.\n#[no_mangle]\npub extern "C" fn hook() {}\n`, true, false);
     assert.match(rootless, /^UNREAD increment --bin tool: cargo metadata names no root file for the binary/m, "with no root file, no TRUSTED attribute can be told to stand for a linking attribute it builds");
-    assert.equal(verdict(rootless), "trust account: NOT JUSTIFIED");
+    assert.match(verdict(rootless) ?? "", notJustified);
 
     const toolCrate = join(temporary("pdd-kit-glue-"), "tool-crate.vir");
     t.after(() => rm(dirname(toolCrate), { recursive: true, force: true }));
@@ -822,12 +841,13 @@ test("a binary whose own crate Verus's log shows nothing of is unverified glue, 
     const verified = await glueOutput(toolCrate, plain);
     assert.doesNotMatch(verified, /^unverified glue/m, "one function of its own makes it verified code");
     assert.match(verified, /^COMPILED ONLY FOR THE VERIFIER increment: pub fn verifier_only\(\) -> u64 \{0\}/m, "and its expansions are compared again");
-    assert.equal(verdict(verified), "trust account: NOT JUSTIFIED");
+    assert.match(verdict(verified) ?? "", notJustified);
 
     const missing = await glueOutput(undefined, plain);
     assert.doesNotMatch(missing, /^unverified glue/m);
     assert.match(missing, /Verus wrote no VIR log, so nothing was read/);
-    assert.equal(verdict(missing), "trust account: NOT JUSTIFIED (a VIR log couldn't be read)");
+    assert.match(missing, /^INCOMPLETE a VIR log above couldn't be read/m);
+    assert.match(verdict(missing) ?? "", notJustified);
 });
 
 test("pdd-kit tool verus trust with no cargo says cargo couldn't start, why, and to install Rust with rustup", async t => {
@@ -911,7 +931,8 @@ test("with no VIR log read, a TRUSTED comment can't be judged: it is UNJUDGED, n
     assert.match(run.out, /Verus wrote no VIR log, so nothing was read/);
     assert.match(run.out, /^UNJUDGED {3}src\/lib\.rs:1 {2}"\/\/ TRUSTED: reads standard input, which no proof models\.": a VIR log wasn't read, so what the verifier takes on trust here is unknown$/m);
     assert.doesNotMatch(run.out, /^STRAY/m);
-    assert.equal(verdict(run.out), "trust account: NOT JUSTIFIED (a VIR log couldn't be read)");
+    assert.match(run.out, /^INCOMPLETE a VIR log above couldn't be read/m);
+    assert.match(verdict(run.out) ?? "", notJustified);
 });
 
 test("a crate scaffold hasn't set up is reported as not set up, with the scaffold command, and Verus never runs on it", async t => {
@@ -922,7 +943,7 @@ test("a crate scaffold hasn't set up is reported as not set up, with the scaffol
     // The folder as a shell word, always quoted, as the proved quoter writes it.
     const realWord = `'${real}'`;
     assert.ok(run.out.includes(`NOT SET UP ${real}: package increment doesn't set verify = true under [package.metadata.verus], so Verus would check nothing in it. Run pdd-kit tool verus scaffold --crate ${realWord}, which sets it up, then run this again.\n`), run.out);
-    assert.ok(run.out.trimEnd().endsWith("\ntrust account: NOT JUSTIFIED (no VIR log was read)"), run.out);
+    assert.match(verdict(run.out) ?? "", notJustified, run.out);
     await commitGate(crate);
     const committed = await script(crate, ["--crate", crate], env);
     assert.equal(committed.code, 1, `${committed.out}${committed.err}`);

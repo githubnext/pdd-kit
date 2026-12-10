@@ -1034,7 +1034,7 @@ test("a trusted folder with a program in it that leads into the project or the t
         const account = await trustAccount(crate, undefined, (argv, options) => { ran.push(argv.join(" ")); return spawnCommand(argv, options); }, verusRelease);
         assert.deepEqual(ran, [], "nothing ran");
         assert.match(account.lines[0]!, /^VERUS: the verus on PATH, \S+crate\/verus, is in a folder of the project or the temporary folder, where the account never runs a program, so no VIR log was read\. Take \S+cargo-home\/bin off PATH, and install Verus /);
-        assert.equal(account.lines.at(-1), "trust account: NOT JUSTIFIED (no VIR log was read)");
+        assert.match(account.lines.at(-1) ?? "", /^trust account: \d+ problem\(s\): read the lines above$/);
     } finally {
         for (const [key, value] of Object.entries(saved)) {
             if (value === undefined) delete process.env[key];

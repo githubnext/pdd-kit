@@ -38,6 +38,7 @@ import { closingBracket, lineOf } from "./rust-text-rules.ts";
 import { attributes, maskRust, wordEndingAt } from "./rusttext.ts";
 import { readVerusRun, type VerusRun } from "../../readers/verus-run.ts";
 import { compareTrust, describeTrustItems, trustItems, trustMatches, type TrustItem } from "./trust.ts";
+import { TrustLedger } from "../../trust/ledger.ts";
 import { eachVirForm, fieldsOf, friendlyName, ghostPaths, ghostTraitPaths, isVstdPath, lastRustSegment, parentPath, pathText, printNode, readImplNames, readVirLog, rustName, VirLogError, type ImplName, type RustName, type VirFunction, type VirLog, type VirNode, type VirPathText } from "./vir.ts";
 
 /** What running a command gives back: its exit code (null when a signal ended it), its output, and whether it ran out of time. */
@@ -2583,9 +2584,6 @@ export function configEntries(text: string): string[] {
   return entries;
 }
 
-/** The line `trust` ends with when every assumption carries its TRUSTED comment and nothing is compiled differently for the verifier. */
-export const trustJustified = "trust account: justified";
-
 /**
  * The trusted items of one target's log (`items`) that are methods of an impl that target's build compiles and the
  * account trusts as the compiler's (`compilers`, each with its type, its trait and the place rustc's record gives the
@@ -2617,6 +2615,16 @@ function compilersItemsOf(items: readonly TrustItem[], implNames: ReadonlyMap<Vi
 }
 
 /**
+ * The obligation of one library or binary target the account runs Verus on, its source: `verified`, which only Verus's
+ * own count of what it verified, with no error, from a run that exits 0 with its log read, is evidence of. A run that
+ * prints no count proves nothing, whatever its exit status.
+ */
+function targetObligation(ledger: TrustLedger, target: string): string | undefined {
+  ledger.source(target);
+  return ledger.obligation(target, "verified", target, target);
+}
+
+/**
  * A trust account, and whether it fails only because cargo or rustc refused the crate: `refused` when some target's Verus
  * run failed (1 to 125) with no verification result counting an error, and no target's verification failed. A
  * dependency Verus verified first, such as vstd in a fresh target folder, prints its own result with no error.
@@ -2643,19 +2651,25 @@ export async function trustAccount(opened: string, expectFile: string | undefine
   const crate = realPath(opened);
   const { run, environment } = accountRunner(crate, spawner, verusVersion);
   // Without a verus it trusts, the account reads no log: say where the verus is, or that there is none, and the install.
+  // Without a trust list, the account's last line is its ledger's verdict: justified only on Verus's own evidence for
+  // every target it runs, with nothing refused, unread or incomplete.
+  const ledger = new TrustLedger();
+  /** The account of a crate whose VIR logs weren't read at all, for the reason `line` gives. */
+  const differs = `trust account: DIFFERS from ${expectFile}`;
+  const unread = (line: string): TrustAccount => expectFile === undefined ? { lines: [ledger.incomplete(line), ...ledger.verdict().lines], matches: false } : { lines: [line, differs], matches: false };
   const noVerus = missingVerus(environment, release);
-  if (noVerus !== undefined) return { lines: [`VERUS: ${noVerus.why}, so no VIR log was read. ${noVerus.fix}`, expectFile === undefined ? "trust account: NOT JUSTIFIED (no VIR log was read)" : `trust account: DIFFERS from ${expectFile}`], matches: false };
+  if (noVerus !== undefined) return unread(`VERUS: ${noVerus.why}, so no VIR log was read. ${noVerus.fix}`);
   // Cargo's metadata of the build graph, read once: the workspace's packages, and the folders every copy of it holds.
   const found = await cargoMetadata(crate, run, true);
   if (found.error !== undefined) return { lines: [found.error], matches: false };
   // The folder the account builds and cleans in must be one it may use, before anything builds there.
   const placement = accountTargetProblem(crate, found.metadata);
-  if (placement !== undefined) return { lines: [placement, expectFile === undefined ? "trust account: NOT JUSTIFIED (no VIR log was read)" : `trust account: DIFFERS from ${expectFile}`], matches: false };
+  if (placement !== undefined) return unread(placement);
   const members = new Set(found.metadata.workspace_members ?? found.metadata.packages.map(entry => entry.id));
   const workspace = found.metadata.packages.filter(entry => entry.id === undefined || members.has(entry.id));
   const here = workspace.filter(entry => entry.manifest_path === undefined || resolve(dirname(entry.manifest_path)) === resolve(crate));
   // A crate scaffold hasn't set up: Verus would check nothing in it, so say how to set it up instead of checking it.
-  if (here.length && !here.some(verifies)) return { lines: [`NOT SET UP ${crate}: package ${here.map(entry => entry.name).join(", ")} doesn't set verify = true under [package.metadata.verus], so Verus would check nothing in it. Run pdd-kit tool verus scaffold --crate ${shQuote(crate)}, which sets it up, then run this again.`, expectFile === undefined ? "trust account: NOT JUSTIFIED (no VIR log was read)" : `trust account: DIFFERS from ${expectFile}`], matches: false };
+  if (here.length && !here.some(verifies)) return unread(`NOT SET UP ${crate}: package ${here.map(entry => entry.name).join(", ")} doesn't set verify = true under [package.metadata.verus], so Verus would check nothing in it. Run pdd-kit tool verus scaffold --crate ${shQuote(crate)}, which sets it up, then run this again.`);
   const lines: string[] = [];
   const packages = here.length ? here : workspace.filter(entry => {
     if (verifies(entry)) return true;
@@ -2698,6 +2712,9 @@ export async function trustAccount(opened: string, expectFile: string | undefine
         if (problem !== undefined) problems.push(problem);
       }
       if (flags === undefined) continue;
+      const label = `${entry.name} ${flags.join(" ")}`;
+      const unknownTarget = targetObligation(ledger, label);
+      if (unknownTarget !== undefined) lines.push(unknownTarget);
       let account = await targetAccount(crate, entry.name, crateNameOf(target.name), flags, run, verusVersion, accountTarget(crate, found.metadata), [], projectRootOf(crate), found.metadata);
       if (account.unreadable !== undefined) account = await renamedAccount(crate, entry.name, crateNameOf(target.name), flags, run, verusVersion, found.metadata) ?? account;
       lines.push(...account.lines);
@@ -2706,6 +2723,7 @@ export async function trustAccount(opened: string, expectFile: string | undefine
       // for a crate it refuses before its solver runs.
       if ((account.errors ?? 0) === 0 && account.exit !== null && account.exit > 0 && account.exit < 126) refusedTargets++;
       if ((account.errors ?? 0) > 0) failedTargets++;
+      if (account.exit === 0 && account.errors === 0 && account.items !== undefined) ledger.evidence("verified", label, `Verus's run of ${label}`);
       if (account.exit !== 0 || (account.errors ?? 0) > 0) problems.push(`NOT VERIFIED ${entry.name} ${flags.join(" ")}: cargo verus verify exits ${account.exit ?? "with no code"}${account.errors === undefined ? "" : ` with ${account.errors} verification error(s)`}${account.items === undefined ? "" : ", so its log accounts for code Verus didn't verify"}: ${lastChars(account.output.trim(), 600)}`);
       if (account.items === undefined) complete = false;
       else own.push(...account.items);
@@ -2891,7 +2909,7 @@ export async function trustAccount(opened: string, expectFile: string | undefine
   const declared = all.filter(item => outsideSpecs.has(item.id));
   if (declared.length) lines.push("--- outside specs the crate declares (a plan reuses these and never declares one again)", ...declared.map(item => `declared   ${item.id} ${friendlyName(item.path)}`));
   if (glue.length) lines.push(`--- ${glue.length} target(s) of unverified glue, trusted as a whole`, ...glue);
-  if (problems.length) lines.push(`--- ${problems.length} place(s) that make the account fail whatever its comments or list say`, ...problems);
+  if (problems.length) lines.push(`--- ${problems.length} place(s) that make the account fail whatever its comments or list say`, ...expectFile === undefined ? problems.map(problem => ledger.refusal(problem)) : problems);
   const ignored = all.filter(item => item.ignored);
   if (ignored.length) lines.push(`--- ${ignored.length} item(s) Verus ignores, which verified code can't call without a contract and so need no TRUSTED comment`);
   const refusal = refusedTargets > 0 && failedTargets === 0 ? { refused: true as const } : {};
@@ -2920,17 +2938,20 @@ export async function trustAccount(opened: string, expectFile: string | undefine
   // A listed file or folder that holds no source read here would leave nothing to hold to its comments: a typo, or a
   // file a plan names that moved, fails, as justify decides what a file owns.
   const read = sources.map(source => source.path);
-  const unread = (files ?? []).filter(file => {
+  const unlisted = (files ?? []).filter(file => {
     const path = [...absoluteFiles(crate, [file])][0]!;
     return !read.some(source => source === path || (path.endsWith(sep) && source.startsWith(path)));
   });
   const listed = read.filter(path => path.startsWith(`${resolve(crate)}${sep}`)).map(path => relative(crate, path).split(sep).join("/")).sort();
-  for (const file of unread) lines.push(`FILES      ${file} names no source the account read, so no TRUSTED comment was checked for it. The crate's sources: ${listed.slice(0, 20).join(", ")}${listed.length > 20 ? `, and ${listed.length - 20} more` : ""}`);
+  for (const file of unlisted) lines.push(ledger.refusal(`FILES      ${file} names no source the account read, so no TRUSTED comment was checked for it. The crate's sources: ${listed.slice(0, 20).join(", ")}${listed.length > 20 ? `, and ${listed.length - 20} more` : ""}`));
   const justified = justify(all, sources, resolve(crate), root, files === undefined ? undefined : absoluteFiles(crate, files), buildScripts, resolved, complete);
-  lines.push(`--- every assumption and where its reason is written${files === undefined ? "" : `, for the files ${files.join(", ")}`}`, ...justified.lines);
-  const ok = complete && !problems.length && !unread.length && justified.missing === 0 && justified.stray === 0;
-  lines.push(ok ? trustJustified : `trust account: NOT JUSTIFIED${complete ? "" : " (a VIR log couldn't be read)"}`);
-  return { lines, matches: ok, ...ok ? {} : refusal };
+  // Each assumption with no TRUSTED comment of its own, and each TRUSTED comment that sits on nothing, is refused.
+  const refused = new Set(justified.refused);
+  lines.push(`--- every assumption and where its reason is written${files === undefined ? "" : `, for the files ${files.join(", ")}`}`, ...justified.lines.map((line, index) => refused.has(index) ? ledger.refusal(line) : line));
+  if (!complete) lines.push(ledger.incomplete("INCOMPLETE a VIR log above couldn't be read, so what Verus verified and takes on trust there is unknown"));
+  const verdict = ledger.verdict();
+  lines.push(...verdict.lines);
+  return { lines, matches: verdict.justified, ...verdict.justified ? {} : refusal };
 }
 
 /** Runs a command the way the committed script does, with Node's own `spawn`. */
