@@ -124,3 +124,27 @@ prove_correct spotOfWithoutName by
 prove_correct spotCapitalSpecFold by
   velvet_vcgen [spotCapitalSpecFold] with (expose_names; try finish)
   all_goals (subst_vars; simp_all (config := { decide := true }))
+
+prove_correct spotNameOnTwoLines by
+  velvet_vcgen [spotNameOnTwoLines] with (expose_names; try finish)
+  all_goals (simp_all (config := { decide := true }) [Pure.numbered, Pure.runEndFrom, JSString.slice])
+
+prove_correct spotLetterInDigits by
+  velvet_vcgen [spotLetterInDigits] with (expose_names; try finish)
+  all_goals (simp_all (config := { decide := true }))
+
+prove_correct spotSubsectionPlaces by
+  velvet_vcgen [spotSubsectionPlaces] with (expose_names; try finish)
+  all_goals (simp_all (config := { decide := true }))
+
+prove_correct spotSpecAfterModel by
+  velvet_vcgen [spotSpecAfterModel] with (expose_names; try finish)
+  all_goals (simp_all (config := { decide := true }))
+
+prove_correct spotSpecOfFold by
+  velvet_vcgen [spotSpecOfFold] with (expose_names; try finish)
+  all_goals (simp_all (config := { decide := true }) [Pure.runEndFrom, Pure.kindEnds, Pure.titleEnds, JSString.slice])
+
+prove_correct spotSpecOtherWord by
+  velvet_vcgen [spotSpecOtherWord] with (expose_names; try finish)
+  all_goals (simp_all (config := { decide := true }) [Pure.runEndFrom, Pure.kindEnds, Pure.titleEnds, JSString.slice])

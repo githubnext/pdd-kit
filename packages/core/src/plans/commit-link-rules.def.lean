@@ -197,20 +197,6 @@ method dashFrom (parts : Array String) (i : Nat) returns (res : Nat)
   do
     return Pure.dashFrom parts i
 
-method firstDash (parts : Array String) returns (res : Nat)
-  ensures ensures_1: (res = Pure.dashFrom parts 0 : Prop)
-  do
-    let mut i : Nat := 0
-    let mut going : Bool := i < parts.size && parts[i]! ≠ "-"
-    while going
-      invariant invariant_1: (Pure.dashFrom parts 0 = Pure.dashFrom parts i : Prop)
-      invariant invariant_2: (going = (i < parts.size ∧ parts[i]! ≠ "-") : Prop)
-      decreasing parts.size - i
-    do
-      i := i + 1
-      going := i < parts.size && parts[i]! ≠ "-"
-    return i
-
 method commitPart (host : String) (parts : Array String) returns (res : Int)
   ensures ensures_1: (host = "github.com" → res = (if parts.size > 5 ∧ Pure.treeWord parts[3]! then 4 else -1) : Prop)
   ensures ensures_2: (host = "bitbucket.org" → res = (if parts.size > 5 ∧ Pure.isWord parts[3]! "src" then 4 else -1) : Prop)
@@ -229,120 +215,157 @@ method commitPart (host : String) (parts : Array String) returns (res : Int)
         let _t19 ← isWord parts[3]! "src"
         _branch11 := _t19
       return if _branch11 then 4 else -1
-    let _t20 ← firstDash parts
-    let g := _t20
+    let mut g : Nat := 0
+    let mut going : Bool := g < parts.size && parts[g]! ≠ "-"
+    while going
+      invariant invariant_1: (Pure.dashFrom parts 0 = Pure.dashFrom parts g : Prop)
+      invariant invariant_2: (going = (g < parts.size ∧ parts[g]! ≠ "-") : Prop)
+      decreasing parts.size - g
+    do
+      g := g + 1
+      going := g < parts.size && parts[g]! ≠ "-"
     let mut _branch12 : Bool := g > 2 && parts.size > g + 3
     if _branch12 then
-      let _t21 ← treeWord parts[g + 1]!
-      _branch12 := _t21
+      let _t20 ← treeWord parts[g + 1]!
+      _branch12 := _t20
     return if _branch12 then g + 2 else -1
 
 method spotPermalink  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    let _t22 ← linkPinsCommit "https://github.com/o/r/blob/6b4e8c6/a.rs#L1" true "github.com" "/o/r/blob/6b4e8c6/a.rs" false ""
-    return _t22
+    let _t21 ← linkPinsCommit "https://github.com/o/r/blob/6b4e8c6/a.rs#L1" true "github.com" "/o/r/blob/6b4e8c6/a.rs" false ""
+    return _t21
 
 method spotBranchLink  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    let _t23 ← linkPinsCommit "https://github.com/o/r/blob/main/a.rs#L1" true "github.com" "/o/r/blob/main/a.rs" false ""
-    return _t23
+    let _t22 ← linkPinsCommit "https://github.com/o/r/blob/main/a.rs#L1" true "github.com" "/o/r/blob/main/a.rs" false ""
+    return _t22
 
 method spotRelativePath  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    let _t24 ← linkPinsCommit "src/a.rs#L1-L2" false "" "" false ""
-    return _t24
+    let _t23 ← linkPinsCommit "src/a.rs#L1-L2" false "" "" false ""
+    return _t23
 
 method spotProtocolRelative  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    let _t25 ← linkPinsCommit "//github.com/o/r/blob/main/a.rs" false "" "" false ""
-    return _t25
+    let _t24 ← linkPinsCommit "//github.com/o/r/blob/main/a.rs" false "" "" false ""
+    return _t24
 
 method spotNoCodeLinks  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    let _t26 ← linkPinsCommit "/docs/a.md" false "" "" false ""
-    let mut _branch13 : Bool := _t26
+    let _t25 ← linkPinsCommit "/docs/a.md" false "" "" false ""
+    let mut _branch13 : Bool := _t25
     if _branch13 then
-      let _t27 ← linkPinsCommit "#glossary" false "" "" false ""
-      _branch13 := _t27
+      let _t26 ← linkPinsCommit "#glossary" false "" "" false ""
+      _branch13 := _t26
     let mut _branch14 : Bool := _branch13
     if _branch14 then
-      let _t28 ← linkPinsCommit "MAILTO:a@b.c" true "" "" false ""
-      _branch14 := _t28
+      let _t27 ← linkPinsCommit "MAILTO:a@b.c" true "" "" false ""
+      _branch14 := _t27
     return _branch14
 
 method spotPageLink  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    let _t29 ← linkPinsCommit "https://example.org/paper.pdf" true "example.org" "/paper.pdf" false ""
-    return _t29
+    let _t28 ← linkPinsCommit "https://example.org/paper.pdf" true "example.org" "/paper.pdf" false ""
+    return _t28
 
 method spotGitLabPermalink  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    let _t30 ← linkPinsCommit "https://gitlab.com/g/p/-/blob/0123ABCD/a.rs" true "gitlab.com" "/g/p/-/blob/0123ABCD/a.rs" false ""
-    return _t30
+    let _t29 ← linkPinsCommit "https://gitlab.com/g/p/-/blob/0123ABCD/a.rs" true "gitlab.com" "/g/p/-/blob/0123ABCD/a.rs" false ""
+    return _t29
 
 method spotLaterRef  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    let _t31 ← linkPinsCommit "https://h/blob/abc1234/x/blob/main/y" true "h" "/blob/abc1234/x/blob/main/y" false ""
-    return _t31
+    let _t30 ← linkPinsCommit "https://h/blob/abc1234/x/blob/main/y" true "h" "/blob/abc1234/x/blob/main/y" false ""
+    return _t30
 
 method spotShortHex  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    let _t32 ← linkPinsCommit "https://github.com/o/r/blob/abc123/a.rs" true "github.com" "/o/r/blob/abc123/a.rs" false ""
-    return _t32
+    let _t31 ← linkPinsCommit "https://github.com/o/r/blob/abc123/a.rs" true "github.com" "/o/r/blob/abc123/a.rs" false ""
+    return _t31
 
 method spotAzureCommit  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    let _t33 ← linkPinsCommit "https://dev.azure.com/o/p/_git/r?version=GC0123abc" true "dev.azure.com" "/o/p/_git/r" true "GC0123abc"
-    return _t33
+    let _t32 ← linkPinsCommit "https://dev.azure.com/o/p/_git/r?version=GC0123abc" true "dev.azure.com" "/o/p/_git/r" true "GC0123abc"
+    return _t32
 
 method spotAzureBranch  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    let _t34 ← linkPinsCommit "https://dev.azure.com/o/p/_git/r?version=GBmain" true "dev.azure.com" "/o/p/_git/r" true "GBmain"
-    return _t34
+    let _t33 ← linkPinsCommit "https://dev.azure.com/o/p/_git/r?version=GBmain" true "dev.azure.com" "/o/p/_git/r" true "GBmain"
+    return _t33
 
 method spotAzureNoVersion  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    let _t35 ← linkPinsCommit "https://o.visualstudio.com/p/_git/r?path=/a.rs" true "o.visualstudio.com" "/p/_git/r" false ""
-    return _t35
+    let _t34 ← linkPinsCommit "https://o.visualstudio.com/p/_git/r?path=/a.rs" true "o.visualstudio.com" "/p/_git/r" false ""
+    return _t34
 
 method spotGitHubRefPart  returns (res : Int)
   ensures ensures_1: (res = 4 : Prop)
   do
-    let _t36 ← commitPart "github.com" #["", "o", "r", "blob", "main", "a.rs"]
-    return _t36
+    let _t35 ← commitPart "github.com" #["", "o", "r", "blob", "main", "a.rs"]
+    return _t35
 
 method spotGitHubTreeRoot  returns (res : Int)
   ensures ensures_1: (res = -1 : Prop)
   do
-    let _t37 ← commitPart "github.com" #["", "o", "r", "tree", "main"]
-    return _t37
+    let _t36 ← commitPart "github.com" #["", "o", "r", "tree", "main"]
+    return _t36
 
 method spotBitbucketRefPart  returns (res : Int)
   ensures ensures_1: (res = 4 : Prop)
   do
-    let _t38 ← commitPart "bitbucket.org" #["", "o", "r", "src", "main", "a.rs"]
-    return _t38
+    let _t37 ← commitPart "bitbucket.org" #["", "o", "r", "src", "main", "a.rs"]
+    return _t37
 
 method spotGitLabRefPart  returns (res : Int)
   ensures ensures_1: (res = 5 : Prop)
   do
-    let _t39 ← commitPart "git.example.com" #["", "g", "p", "-", "Blob", "main", "a.rs"]
-    return _t39
+    let _t38 ← commitPart "git.example.com" #["", "g", "p", "-", "Blob", "main", "a.rs"]
+    return _t38
 
 method spotOtherHostRefPart  returns (res : Int)
   ensures ensures_1: (res = -1 : Prop)
   do
-    let _t40 ← commitPart "example.org" #["", "o", "r", "blob", "main", "a.rs"]
+    let _t39 ← commitPart "example.org" #["", "o", "r", "blob", "main", "a.rs"]
+    return _t39
+
+method spotLongBranchLink  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    let _t40 ← linkPinsCommit "https://github.com/o/r/blob/release/a.rs" true "github.com" "/o/r/blob/release/a.rs" false ""
     return _t40
+
+method spotLongHex  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    let _t41 ← linkPinsCommit "https://github.com/o/r/blob/0123456789abcdef0123456789abcdef012345678/a.rs" true "github.com" "/o/r/blob/0123456789abcdef0123456789abcdef012345678/a.rs" false ""
+    return _t41
+
+method spotAzureGcBranch  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    let _t42 ← linkPinsCommit "https://dev.azure.com/o/p/_git/r?version=GCrelease" true "dev.azure.com" "/o/p/_git/r" true "GCrelease"
+    return _t42
+
+method spotEarlyDashRefPart  returns (res : Int)
+  ensures ensures_1: (res = -1 : Prop)
+  do
+    let _t43 ← commitPart "git.example.com" #["", "-", "blob", "main", "a.rs"]
+    return _t43
+
+method spotBitbucketBlobRefPart  returns (res : Int)
+  ensures ensures_1: (res = -1 : Prop)
+  do
+    let _t44 ← commitPart "bitbucket.org" #["", "o", "r", "blob", "main", "a.rs"]
+    return _t44

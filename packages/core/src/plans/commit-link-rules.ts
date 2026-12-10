@@ -270,7 +270,7 @@ export function treeWord(part: string): boolean {
   return isWord(part, "blob") || isWord(part, "tree") || isWord(part, "raw");
 }
 
-/** The first position from `i` of a part that is `-`, or the number of parts when none from there is. */
+/** The first position from `i` of a part that is `-`, or the number of parts when none from there is; commitPart finds it with a loop. */
 //@ pure
 export function dashFrom(parts: string[], i: number): number {
   //@ type i nat
@@ -279,24 +279,6 @@ export function dashFrom(parts: string[], i: number): number {
   if (i >= parts.length) return i;
   if (parts[i] === "-") return i;
   return dashFrom(parts, i + 1);
-}
-
-/** The same position from the first part, as a loop. */
-export function firstDash(parts: string[]): number {
-  //@ type i nat
-  //@ type \result nat
-  // Note: the position is the reader's, which the commit's place relies on.
-  //@ ensures \result === dashFrom(parts, 0)
-  let i = 0;
-  let going = i < parts.length && parts[i] !== "-";
-  while (going) {
-    //@ invariant dashFrom(parts, 0) === dashFrom(parts, i)
-    //@ invariant going === (i < parts.length && parts[i] !== "-")
-    //@ decreases parts.length - i
-    i = i + 1;
-    going = i < parts.length && parts[i] !== "-";
-  }
-  return i;
 }
 
 /**
@@ -314,7 +296,15 @@ export function commitPart(host: string, parts: string[]): number {
   //@ type g nat
   if (host === "github.com") return parts.length > 5 && treeWord(parts[3]!) ? 4 : -1;
   if (host === "bitbucket.org") return parts.length > 5 && isWord(parts[3]!, "src") ? 4 : -1;
-  const g = firstDash(parts);
+  let g = 0;
+  let going = g < parts.length && parts[g] !== "-";
+  while (going) {
+    //@ invariant dashFrom(parts, 0) === dashFrom(parts, g)
+    //@ invariant going === (g < parts.length && parts[g] !== "-")
+    //@ decreases parts.length - g
+    g = g + 1;
+    going = g < parts.length && parts[g] !== "-";
+  }
   return g > 2 && parts.length > g + 3 && treeWord(parts[g + 1]!) ? g + 2 : -1;
 }
 
@@ -422,4 +412,35 @@ export function spotGitLabRefPart(): number {
 //@ ensures \result === -1
 export function spotOtherHostRefPart(): number {
   return commitPart("example.org", ["", "o", "r", "blob", "main", "a.rs"]);
+}
+
+// pdd_spot: a branch of seven letters or more is still no commit's hex name.
+//@ ensures \result === false
+export function spotLongBranchLink(): boolean {
+  return linkPinsCommit("https://github.com/o/r/blob/release/a.rs", true, "github.com", "/o/r/blob/release/a.rs", false, "");
+}
+
+// pdd_spot: 41 hex digits are too many for a commit's name.
+//@ ensures \result === false
+export function spotLongHex(): boolean {
+  return linkPinsCommit("https://github.com/o/r/blob/0123456789abcdef0123456789abcdef012345678/a.rs", true, "github.com",
+    "/o/r/blob/0123456789abcdef0123456789abcdef012345678/a.rs", false, "");
+}
+
+// pdd_spot: an Azure DevOps version of GC and a branch's name names no commit.
+//@ ensures \result === false
+export function spotAzureGcBranch(): boolean {
+  return linkPinsCommit("https://dev.azure.com/o/p/_git/r?version=GCrelease", true, "dev.azure.com", "/o/p/_git/r", true, "GCrelease");
+}
+
+// pdd_spot: a GitLab - part right after the path's start, before any owner or project, marks no ref.
+//@ ensures \result === -1
+export function spotEarlyDashRefPart(): number {
+  return commitPart("git.example.com", ["", "-", "blob", "main", "a.rs"]);
+}
+
+// pdd_spot: on Bitbucket the ref follows src, never blob.
+//@ ensures \result === -1
+export function spotBitbucketBlobRefPart(): number {
+  return commitPart("bitbucket.org", ["", "o", "r", "blob", "main", "a.rs"]);
 }

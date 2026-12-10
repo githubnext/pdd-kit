@@ -249,3 +249,43 @@ method spotCapitalSpecFold  returns (res : String)
   do
     let _t32 ← foldKind "Formal Spec"
     return _t32
+
+method spotNameOnTwoLines  returns (res : String)
+  ensures ensures_1: (res = "|2. Pay\nnext" : Prop)
+  do
+    let _t33 ← numberedTitle "2. Pay\nnext"
+    let heading := _t33
+    return heading.digits ++ "|" ++ heading.name
+
+method spotLetterInDigits  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    let _t34 ← numberIs "1a" 9
+    return _t34
+
+method spotSubsectionPlaces  returns (res : String)
+  ensures ensures_1: (res = "0,1,2" : Prop)
+  do
+    return Pure.spotSubsectionPlaces
+
+method spotSpecAfterModel  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    let _t36 ← subsectionOrder "Formal Model"
+    let _t37 ← subsectionOrder "Formal Spec"
+    let _t35 ← outOfOrder #[_t36] _t37
+    return _t35
+
+method spotSpecOfFold  returns (res : String)
+  ensures ensures_1: (res = "spec|0" : Prop)
+  do
+    let _t38 ← foldKind "Formal spec of Cart"
+    let kind := _t38
+    let _t39 ← homeOf kind
+    return kind ++ "|" ++ toString _t39
+
+method spotSpecOtherWord  returns (res : String)
+  ensures ensures_1: (res = "" : Prop)
+  do
+    let _t40 ← foldKind "Formal spec x"
+    return _t40

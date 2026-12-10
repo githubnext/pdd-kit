@@ -4,14 +4,20 @@ import assert from "node:assert/strict";
 import {
   spotCapitalSpecFold,
   spotLeadingZero,
+  spotLetterInDigits,
   spotModelsOfFold,
+  spotNameOnTwoLines,
   spotNoDigits,
   spotNoSpaceAfterPeriod,
   spotNumberedHeading,
   spotOfWithoutName,
   spotOtherHeading,
+  spotSpecAfterModel,
   spotSpecFold,
+  spotSpecOfFold,
+  spotSpecOtherWord,
   spotSubsectionBackwards,
+  spotSubsectionPlaces,
   spotSubsectionRepeated,
   spotSubsectionsInOrder,
   spotUnnumberedHeading,
@@ -91,3 +97,9 @@ test("spotSpecFold", () => assert.equal(spotSpecFold(), "spec|0"));
 test("spotModelsOfFold", () => assert.equal(spotModelsOfFold(), "model|1"));
 test("spotOfWithoutName", () => assert.equal(spotOfWithoutName(), "|2"));
 test("spotCapitalSpecFold", () => assert.equal(spotCapitalSpecFold(), ""));
+test("spotNameOnTwoLines", () => assert.equal(spotNameOnTwoLines(), "|2. Pay\nnext"));
+test("spotLetterInDigits", () => assert.equal(spotLetterInDigits(), false));
+test("spotSubsectionPlaces", () => assert.equal(spotSubsectionPlaces(), "0,1,2"));
+test("spotSpecAfterModel", () => assert.equal(spotSpecAfterModel(), true));
+test("spotSpecOfFold", () => assert.equal(spotSpecOfFold(), "spec|0"));
+test("spotSpecOtherWord", () => assert.equal(spotSpecOtherWord(), ""));

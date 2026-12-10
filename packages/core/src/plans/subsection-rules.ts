@@ -302,3 +302,41 @@ export function spotOfWithoutName(): string {
 export function spotCapitalSpecFold(): string {
   return foldKind("Formal Spec");
 }
+
+// pdd_spot: a heading whose name runs onto a second line doesn't read as numbered.
+//@ ensures \result === "|2. Pay\nnext"
+export function spotNameOnTwoLines(): string {
+  const heading = numberedTitle("2. Pay\nnext");
+  return heading.digits + "|" + heading.name;
+}
+
+// pdd_spot: digits with a letter among them number no entrypoint.
+//@ ensures \result === false
+export function spotLetterInDigits(): boolean {
+  return numberIs("1a", 9);
+}
+
+// pdd_spot: Formal Spec, Formal Model and Invariants come first, second and third.
+//@ ensures \result === "0,1,2"
+export function spotSubsectionPlaces(): string {
+  return subsectionOrder("Formal Spec") + "," + subsectionOrder("Formal Model") + "," + subsectionOrder("Invariants");
+}
+
+// pdd_spot: Formal Spec after Formal Model is out of order.
+//@ ensures \result === true
+export function spotSpecAfterModel(): boolean {
+  return outOfOrder([subsectionOrder("Formal Model")], subsectionOrder("Formal Spec"));
+}
+
+// pdd_spot: a fold titled Formal spec of a name is the entrypoint's formal spec.
+//@ ensures \result === "spec|0"
+export function spotSpecOfFold(): string {
+  const kind = foldKind("Formal spec of Cart");
+  return kind + "|" + homeOf(kind);
+}
+
+// pdd_spot: a fold titled Formal spec and a word other than of is an invariant's.
+//@ ensures \result === ""
+export function spotSpecOtherWord(): string {
+  return foldKind("Formal spec x");
+}

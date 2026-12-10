@@ -4,14 +4,19 @@ import assert from "node:assert/strict";
 import {
   spotAzureBranch,
   spotAzureCommit,
+  spotAzureGcBranch,
   spotAzureNoVersion,
+  spotBitbucketBlobRefPart,
   spotBitbucketRefPart,
   spotBranchLink,
+  spotEarlyDashRefPart,
   spotGitHubRefPart,
   spotGitHubTreeRoot,
   spotGitLabPermalink,
   spotGitLabRefPart,
   spotLaterRef,
+  spotLongBranchLink,
+  spotLongHex,
   spotNoCodeLinks,
   spotOtherHostRefPart,
   spotPageLink,
@@ -97,3 +102,8 @@ test("spotGitHubTreeRoot", () => assert.equal(spotGitHubTreeRoot(), -1));
 test("spotBitbucketRefPart", () => assert.equal(spotBitbucketRefPart(), 4));
 test("spotGitLabRefPart", () => assert.equal(spotGitLabRefPart(), 5));
 test("spotOtherHostRefPart", () => assert.equal(spotOtherHostRefPart(), -1));
+test("spotLongBranchLink", () => assert.equal(spotLongBranchLink(), false));
+test("spotLongHex", () => assert.equal(spotLongHex(), false));
+test("spotAzureGcBranch", () => assert.equal(spotAzureGcBranch(), false));
+test("spotEarlyDashRefPart", () => assert.equal(spotEarlyDashRefPart(), -1));
+test("spotBitbucketBlobRefPart", () => assert.equal(spotBitbucketBlobRefPart(), -1));

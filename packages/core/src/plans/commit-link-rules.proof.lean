@@ -121,16 +121,18 @@ prove_correct treeWord by
 prove_correct dashFrom by
   velvet_vcgen [dashFrom] with finish
 
-prove_correct firstDash by
-  velvet_vcgen [firstDash] with (expose_names; try finish)
-  all_goals first
-    | (have hs : ¬ (i < parts.size ∧ parts[i]! ≠ "-") := by rw [← invariant_2]; exact h_done_with
-       rw [invariant_1, dashFrom_stop parts i hs])
-    | (have hg : i < parts.size ∧ parts[i]! ≠ "-" := by rw [← invariant_2]; exact h_loop
-       rw [invariant_1, dashFrom_step parts i hg.1 hg.2])
-
 prove_correct commitPart by
-  velvet_vcgen [commitPart] with finish
+  velvet_vcgen [commitPart] with (expose_names; try finish)
+  all_goals first
+    | (have hg : g < parts.size ∧ parts[g]! ≠ "-" := by rw [← invariant_2]; exact h_loop
+       rw [invariant_1, dashFrom_step parts g hg.1 hg.2])
+    | (have hs : ¬ (g < parts.size ∧ parts[g]! ≠ "-") := by rw [← invariant_2]; exact h_done_with
+       have hd : Pure.dashFrom parts 0 = g := by rw [invariant_1, dashFrom_stop parts g hs]
+       rw [hd]
+       clear hd invariant_1 invariant_2
+       subst_vars
+       intros
+       simp_all)
 
 prove_correct spotPermalink by
   velvet_vcgen [spotPermalink] with (expose_names; try finish)
@@ -197,3 +199,22 @@ prove_correct spotGitLabRefPart by
 
 prove_correct spotOtherHostRefPart by
   velvet_vcgen [spotOtherHostRefPart] with finish
+
+prove_correct spotLongBranchLink by
+  velvet_vcgen [spotLongBranchLink] with (expose_names; try finish)
+  all_goals (simp_all (config := { decide := true }) [Pure.linkRef, Pure.urlStartEnd, Pure.runEndFrom, Pure.refAfterSlash, Pure.refFrom, Pure.refKindEnd, Pure.sameIgnoringCase, Pure.isCommitName, Pure.startsWithScheme, JSString.slice])
+
+prove_correct spotLongHex by
+  velvet_vcgen [spotLongHex] with (expose_names; try finish)
+  all_goals (simp_all (config := { decide := true }) [Pure.linkRef, Pure.urlStartEnd, Pure.runEndFrom, Pure.refAfterSlash, Pure.refFrom, Pure.refKindEnd, Pure.sameIgnoringCase, Pure.isCommitName, Pure.startsWithScheme, JSString.slice])
+
+prove_correct spotAzureGcBranch by
+  velvet_vcgen [spotAzureGcBranch] with (expose_names; try finish)
+  all_goals (simp_all (config := { decide := true }) [Pure.linkRef, Pure.urlStartEnd, Pure.runEndFrom, Pure.sameIgnoringCase, Pure.isCommitName, Pure.startsWithScheme, Pure.azureGitLink, JSString.slice])
+
+prove_correct spotEarlyDashRefPart by
+  velvet_vcgen [spotEarlyDashRefPart] with finish
+
+prove_correct spotBitbucketBlobRefPart by
+  velvet_vcgen [spotBitbucketBlobRefPart] with (expose_names; try finish)
+  all_goals (simp_all (config := { decide := true }) [Pure.sameIgnoringCase, Pure.isWord, Pure.treeWord, Pure.dashFrom])

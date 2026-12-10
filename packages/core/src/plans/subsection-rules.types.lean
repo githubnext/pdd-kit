@@ -80,4 +80,7 @@ def homeOf (kind : String) : Int :=
 def spotOtherHeading  : Int :=
   subsectionOrder "Formal spec"
 
+def spotSubsectionPlaces  : String :=
+  toString (subsectionOrder "Formal Spec") ++ "," ++ toString (subsectionOrder "Formal Model") ++ "," ++ toString (subsectionOrder "Invariants")
+
 end Pure
