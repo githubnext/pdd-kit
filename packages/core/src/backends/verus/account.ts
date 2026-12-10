@@ -36,7 +36,7 @@ import { buildScriptProblem, erasedPass, expandedItems, expansionDifferences, fi
 import { justify, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttributes, readSource, realPathAsStored, resolveFile, traitImpls, unmatchedLinking, type ResolvedPlaces, type Source } from "./justify.ts";
 import { closingBracket, lineOf } from "./rust-text-rules.ts";
 import { attributes, maskRust, wordEndingAt } from "./rusttext.ts";
-import { readVerusDocuments, readVerusRun, type VerusDocument, type VerusRun } from "../../readers/verus-run.ts";
+import { readPrinterStops, readVerusDocuments, readVerusRun, type VerusDocument, type VerusRun } from "../../readers/verus-run.ts";
 import { compareTrust, describeTrustItems, trustItems, trustMatches, type TrustItem } from "./trust.ts";
 import { TrustLedger } from "../../trust/ledger.ts";
 import { eachVirForm, fieldsOf, friendlyName, ghostPaths, ghostTraitPaths, isVstdPath, lastRustSegment, parentPath, pathText, printNode, readImplNames, readVirLog, rustName, VirLogError, type ImplName, type RustName, type VirFunction, type VirLog, type VirNode, type VirPathText } from "./vir.ts";
@@ -100,7 +100,7 @@ export async function cargoPackages(crate: string, run: RunCommand, graph: boole
  * A target's account before its run's standard output is read into the ledger (see settled): that output, whether the
  * runner cut it short, and the target it is of, `<package> <flags>`.
  */
-type UnsettledAccount = Omit<TargetAccount, "documents" | "errors"> & { stdout: string; truncated: boolean; subject: string };
+type UnsettledAccount = Omit<TargetAccount, "documents" | "errors"> & { stdout: string; truncated: boolean; subject: string; printerStops: string[] };
 type TargetAccount = { lines: string[]; documents?: VerusDocument[]; items?: TrustItem[]; implNames?: ReadonlyMap<VirPathText, ImplName>; ghost?: Set<RustName>; ghostTraits?: Set<RustName>; verified?: Set<string>; vir?: VirFacts; problems?: string[]; unreadable?: string; exit: number | null; errors?: number; output: string };
 
 /**
@@ -264,7 +264,10 @@ async function targetAccount(crate: string, packageName: string, crateName: stri
     const output = `${result.stdout}${result.stderr}`;
     const lines = [`$ ${command.join(" ")}   (in ${crate})`, `exit ${result.exit_code ?? "none"}${result.timed_out ? ", timed out" : ""}`];
     // Its standard output is read into the ledger only for the account the caller keeps (see settled).
-    const outcome = { exit: result.exit_code, output, stdout: result.stdout, truncated: result.stdout_truncated === true, subject: `${packageName} ${flags.join(" ")}` };
+    // The atoms Verus's VIR printer stopped on (see renamedAccount): only from a run that exited 101, as cargo does when a
+    // panic stops the compiler, with its standard error kept whole.
+    const printerStops = result.exit_code === 101 && result.stderr_truncated !== true ? readPrinterStops(result.stderr) : [];
+    const outcome = { exit: result.exit_code, output, stdout: result.stdout, truncated: result.stdout_truncated === true, subject: `${packageName} ${flags.join(" ")}`, printerStops };
     const text = await readFile(join(logs, "crate.vir"), "utf8").catch(() => undefined);
     if (text === undefined) return { ...outcome, lines: [...lines, "Verus wrote no VIR log, so nothing was read. Last output:", lastChars(output, 1_500)], unreadable: "no log" };
     try {
@@ -655,7 +658,7 @@ async function rustSources(dir: string): Promise<string[]> {
  * it read as a document. The errors Verus counted are in the plain lines of the crates of other packages and in the
  * documents of the package's.
  */
-function settled(ledger: TrustLedger, { stdout, truncated, subject, ...account }: UnsettledAccount): TargetAccount {
+function settled(ledger: TrustLedger, { stdout, truncated, subject, printerStops: _, ...account }: UnsettledAccount): TargetAccount {
   const lines = [...account.lines];
   const documents = ledger.records(readVerusDocuments(stdout), `${subject}'s output`, lines);
   if (truncated) {
@@ -667,24 +670,20 @@ function settled(ledger: TrustLedger, { stdout, truncated, subject, ...account }
 }
 
 /**
- * The atoms the pinned Verus's VIR printer stopped on in a run's output: its sise serializer's panic,
- * `invalid atom "<atom>"`, with the atom as Rust's Debug writes a string.
- */
-const invalidAtoms = (output: string): string[] => [...output.matchAll(/\binvalid atom "((?:[^"\\]|\\.)*)"/g)].map(match => match[1]!);
-
-/**
  * The same target's account from a copy of the project in which every non-ASCII identifier has an ASCII stand-in, since
  * Verus's VIR logger panics on such an identifier; every printed line names the source's own identifiers again. The copy
  * is of the crate's build (see buildFolders), so `#[path]` modules and path dependencies come along. Only a first run
- * whose `output` shows the printer stopping on an atom that holds one of those identifiers is set aside for it: any
- * other failure stays the account's, and this gives back undefined.
+ * the printer stopped on an atom that holds one of those identifiers (its `printerStops`, see readPrinterStops) is set
+ * aside for it: any other failure stays the account's, and this gives back undefined.
  */
-async function renamedAccount(crate: string, packageName: string, crateName: string, flags: readonly string[], run: RunCommand, verusVersion: string, metadata: CargoMetadata, output: string): Promise<UnsettledAccount | undefined> {
+async function renamedAccount(crate: string, packageName: string, crateName: string, flags: readonly string[], run: RunCommand, verusVersion: string, metadata: CargoMetadata, printerStops: readonly string[]): Promise<UnsettledAccount | undefined> {
   const build = buildFolders(crate, metadata);
   const sources = (await Promise.all(build.folders.map(rustSources))).flat();
   const texts = await Promise.all(sources.map(path => readFile(path, "utf8")));
   const standIns = asciiStandIns(texts);
-  if (!invalidAtoms(output).some(atom => [...standIns.keys()].some(name => atom.includes(name)))) return undefined;
+  // The identifier the printer stopped on, whole: never one that is only part of a longer name in the atom.
+  const names = (atom: string, name: string) => new RegExp(`(?<![\\p{L}\\p{N}_])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_])`, "u").test(atom);
+  if (!printerStops.some(atom => [...standIns.keys()].some(name => names(atom, name)))) return undefined;
   const copy = await copyBuild(build);
   try {
     for (const [index, path] of sources.entries()) await writeFile(copy.at(path), toStandIns(texts[index]!, standIns));
@@ -692,7 +691,7 @@ async function renamedAccount(crate: string, packageName: string, crateName: str
     const account = await targetAccount(copy.at(crate), packageName, crateName, flags, run, verusVersion, `${accountTarget(crate, metadata)}-ascii`, [], copy.at(projectRootOf(crate)));
     const back = <Text extends string>(text: Text): Text => fromStandIns(copy.original(text), standIns) as Text;
     return {
-      exit: account.exit, output: account.output, stdout: back(account.stdout), truncated: account.truncated, subject: account.subject,
+      exit: account.exit, output: account.output, stdout: back(account.stdout), truncated: account.truncated, subject: account.subject, printerStops: account.printerStops.map(back),
       lines: [`Verus's VIR log could not be read for ${packageName}, and its sources have ${standIns.size} non-ASCII identifier(s) (${[...standIns.keys()].join(", ")}), which this Verus's --log vir didn't get past. Read instead from a copy in which each has an ASCII stand-in; every name below is mapped back:`, ...account.lines.map(back)],
       ...account.items === undefined ? {} : { items: account.items.map(item => ({ ...item, path: back(item.path), file: back(item.file), detail: back(item.detail) })) },
       ...account.ghost === undefined ? {} : { ghost: new Set([...account.ghost].map(back)) },
@@ -2775,7 +2774,7 @@ export async function trustAccount(opened: string, expectFile: string | undefine
       if (unknownTarget !== undefined) lines.push(unknownTarget);
       const first = await targetAccount(crate, entry.name, crateNameOf(target.name), flags, run, verusVersion, accountTarget(crate, found.metadata), [], projectRootOf(crate), found.metadata);
       // Only the run kept goes into the ledger: one set aside for a renamed copy's records nothing.
-      const account = settled(ledger, first.unreadable === undefined ? first : await renamedAccount(crate, entry.name, crateNameOf(target.name), flags, run, verusVersion, found.metadata, first.output) ?? first);
+      const account = settled(ledger, first.unreadable === undefined ? first : await renamedAccount(crate, entry.name, crateNameOf(target.name), flags, run, verusVersion, found.metadata, first.printerStops) ?? first);
       lines.push(...account.lines);
       problems.push(...account.problems ?? []);
       // The crate must verify: a log Verus wrote before it failed is no account of verified code, and Verus writes none

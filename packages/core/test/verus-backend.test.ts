@@ -24,7 +24,7 @@ import { fakeVerus } from "./support/fake-verus.ts";
 import { shArgv } from "./support/stand-in.ts";
 import { describeResults, jsonObjects } from "../src/backends/verus/tools.ts";
 import { accountRunner, accountTarget, accountTargetProblem, buildConfigProblems, buildEnvironment, configEntries, cutShort, judgeRefute, logDrift, missingVerus, refuteRuns, refuteTargets, spawnCommand, trustAccount, verusBundleName, type RunCommand } from "../src/backends/verus/account.ts";
-import { readVerusDocuments, readVerusRun } from "../src/readers/verus-run.ts";
+import { readPrinterStops, readVerusDocuments, readVerusRun } from "../src/readers/verus-run.ts";
 import { compareTrust, describeTrustItems, trustItems, trustMatches, type TrustItem } from "../src/backends/verus/trust.ts";
 import { asciiStandIns, fromStandIns, toStandIns } from "../src/backends/verus/ascii.ts";
 import { friendlyName, parseVir, printNode, readImplNames, readVirLog, readVirPath, VirLogError, type VirPathText } from "../src/backends/verus/vir.ts";
@@ -147,6 +147,15 @@ test("a refuted test with a run whose output the runner cut short isn't refuted,
 // what the reader knows it to hold.
 test("a plain Verus run's output read for its documents leaves each cargo record in it unread, a build-finished one too", () => {
     assert.deepEqual(readVerusDocuments('{"reason":"build-finished","success":true}\nverification results:: 1 verified, 0 errors\n'), { records: [], unread: ['a cargo record of reason "build-finished"'] });
+});
+
+// The pinned Verus's VIR printer stops on an atom it can't print with its sise serializer's panic: the panic's line at
+// sise 0.8.0's serializer.rs:146:9, then `invalid atom "<atom>"`, as a run on `pub fn café()` prints it.
+test("the atoms Verus's VIR printer stopped on are read only from its serializer's panic, never from the words alone", () => {
+    const panic = "thread 'rustc' (3843340) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/sise-0.8.0/src/serializer.rs:146:9:";
+    assert.deepEqual(readPrinterStops(["   Compiling probe v0.1.0", panic, 'invalid atom "probe::café"', "note: run with `RUST_BACKTRACE=1`", ""].join("\n")), ["probe::café"]);
+    assert.deepEqual(readPrinterStops(['error: invalid atom "probe::café"', 'invalid atom "probe::café"'].join("\n")), []);
+    assert.deepEqual(readPrinterStops([panic.replace("serializer.rs:146:9", "parser.rs:147:9"), 'invalid atom "probe::café"'].join("\n")), []);
 });
 
 // The runner keeps only so much of a run's output; what it cut short may have held anything, so it is no evidence.

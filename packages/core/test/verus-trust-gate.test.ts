@@ -139,10 +139,10 @@ test("the trust gate a Verus-only project commits imports only Node's own module
  * when its results are of part of the crate, as under a `--verify-*` flag, `lone` when a binary's run writes its
  * library's results alone, and `held` when its run leaves a process holding its standard output open for a while
  * after it exits; `discarded` when its run, except in a renamed copy, prints a line that isn't Verus's, writes no log and
- * fails: `printer` as when Verus's VIR printer stops on increment::café (sise's `invalid atom` panic), `other` for any
- * other failure. A library's `crateTypes` are its `[lib] crate-type`, `lib` when not given.
+ * fails: `printer` as when Verus's VIR printer stops on increment::café (sise's `invalid atom` panic), `quoted` when
+ * a diagnostic only quotes that panic's words, `other` for any other failure. A library's `crateTypes` are its `[lib] crate-type`, `lib` when not given.
  */
-type FakeTarget = { kind: "lib" | "bin"; name: string; log?: string; src?: string; quiet?: boolean; partial?: boolean; lone?: boolean; held?: boolean; discarded?: "printer" | "other"; crateTypes?: string[] };
+type FakeTarget = { kind: "lib" | "bin"; name: string; log?: string; src?: string; quiet?: boolean; partial?: boolean; lone?: boolean; held?: boolean; discarded?: "printer" | "quoted" | "other"; crateTypes?: string[] };
 /** A package as `cargo metadata` lists it; `metadata` is its [package.metadata] table, null when it has none. */
 type FakePackage = { name: string; targets: FakeTarget[]; metadata?: unknown };
 
@@ -199,7 +199,7 @@ async function fakeProject(t: TestContext, packages: readonly FakePackage[], ver
         "  const lib = args.includes('--lib');",
         "  const target = packages.find(p => p.name === name)?.targets.find(t => lib ? t.kind === 'lib' : t.kind === 'bin' && t.name === args[args.indexOf('--bin') + 1]);",
         // A renamed copy's run is in a target folder of its own, whose name ends -ascii.
-        "  if (target?.discarded && !args[args.indexOf('--target-dir') + 1].endsWith('-ascii')) { console.log('not a document'); if (target.discarded === 'printer') console.error('invalid atom \"increment::caf\\u00e9\"'); process.exit(101); }",
+        "  if (target?.discarded && !args[args.indexOf('--target-dir') + 1].endsWith('-ascii')) { console.log('not a document'); if (target.discarded !== 'other') console.error((target.discarded === 'printer' ? \"thread 'rustc' (7) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/sise-0.8.0/src/serializer.rs:146:9:\\n\" : 'error: a diagnostic that quotes it\\n') + 'invalid atom \"increment::caf\\u00e9\"'); process.exit(101); }",
         // A target with no log is one rustc refused, after Verus verified vstd, as it does first in a fresh target folder.
         "  if (!target?.log) { console.error('verification results:: 2357 verified, 0 errors'); console.error(`error: could not compile \\`${name}\\``); process.exit(101); }",
         "  copyFileSync(target.log, require('node:path').join(args[args.indexOf('--log-dir') + 1], 'crate.vir'));",
@@ -688,12 +688,15 @@ test("in place: a run the account sets aside for a renamed copy's, as Verus's VI
     assert.match(run.out, /its sources have 1 non-ASCII identifier\(s\) \(caf\u00e9\)/, run.out);
     assert.doesNotMatch(run.out, /^UNREAD/m, run.out);
     assert.equal(verdict(run.out), "trust account: justified", run.out);
-    // With no printer stop on that identifier, the first run is the account's: its line that can't be read, and its failure.
-    await writeFile(join(crate, "..", "..", "packages.json"), JSON.stringify([{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir"), discarded: "other" }] }]));
-    const other = await tool(env, "trust", ["--crate", crate]);
-    assert.doesNotMatch(other.out, /non-ASCII identifier/, other.out);
-    assert.match(other.out, /^UNREAD {5}increment --lib's output: "not a document"$/m, other.out);
-    assert.match(verdict(other.out) ?? "", notJustified, other.out);
+    // With no printer stop on that identifier, the first run is the account's: its line that can't be read, and its
+    // failure, though a diagnostic quotes the panic's words.
+    for (const discarded of ["other", "quoted"] as const) {
+        await writeFile(join(crate, "..", "..", "packages.json"), JSON.stringify([{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir"), discarded }] }]));
+        const other = await tool(env, "trust", ["--crate", crate]);
+        assert.doesNotMatch(other.out, /non-ASCII identifier/, other.out);
+        assert.match(other.out, /^UNREAD {5}increment --lib's output: "not a document"$/m, other.out);
+        assert.match(verdict(other.out) ?? "", notJustified, other.out);
+    }
 });
 
 // The committed gate's runner reads a command's output for a short grace once the command has exited, as the tool's does: a
