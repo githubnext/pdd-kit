@@ -39,7 +39,7 @@ import { closingBracket, lineOf } from "./rust-text-rules.ts";
 import { attributes, maskRust, wordEndingAt } from "./rusttext.ts";
 import { readVerusRun, type VerusRun } from "../../readers/verus-run.ts";
 import { printedPath } from "../../workflows/lib/printed-path.ts";
-import { compareTrust, describeTrustItems, trustItems, trustMatches, type TrustItem } from "./trust.ts";
+import { compareTrust, describeTrustItems, trustDiffers, trustItems, trustMatches, type TrustItem } from "./trust.ts";
 import { eachVirForm, fieldsOf, friendlyName, ghostPaths, ghostTraitPaths, isVstdPath, lastRustSegment, parentPath, pathText, printNode, readImplNames, readVirLog, rustName, VirLogError, type ImplName, type RustName, type VirFunction, type VirLog, type VirNode, type VirPathText } from "./vir.ts";
 
 /** What running a command gives back: its exit code (null when a signal ended it), its output, and whether it ran out of time. */
@@ -74,8 +74,8 @@ async function cargoMetadata(crate: string, run: RunCommand, graph: boolean): Pr
     const said = lastChars(`${result.stderr}${result.error === undefined || result.stderr.includes(result.error) ? "" : result.error}`.trim(), 600);
     // A cargo that didn't start says nothing on stderr: the reason is the error starting it, and the fix is Rust's install.
     // One that started and was stopped by a signal has no exit code either, and no error starting it.
-    if (result.error !== undefined) return { error: `cargo couldn't start in ${crate} (${said}): install Rust with rustup (the pdd-setup skill installs the toolchain Verus pins), then run this again` };
-    return { error: `cargo metadata failed in ${crate}${result.timed_out ? ", timed out" : result.exit_code === null ? ", stopped by a signal" : ""}: ${said || `${result.exit_code === null ? "no exit code" : `exit ${result.exit_code}`}, with nothing on stderr`}` };
+    if (result.error !== undefined) return { error: `cargo couldn't start in ${printedPath(crate)} (${said}): install Rust with rustup (the pdd-setup skill installs the toolchain Verus pins), then run this again` };
+    return { error: `cargo metadata failed in ${printedPath(crate)}${result.timed_out ? ", timed out" : result.exit_code === null ? ", stopped by a signal" : ""}: ${said || `${result.exit_code === null ? "no exit code" : `exit ${result.exit_code}`}, with nothing on stderr`}` };
   }
   return { metadata: JSON.parse(result.stdout) as CargoMetadata };
 }
@@ -249,7 +249,7 @@ async function targetAccount(crate: string, packageName: string, crateName: stri
     const result = await run(command, { cwd: crate });
     const output = `${result.stdout}${result.stderr}`;
     const outcome = { exit: result.exit_code, output, ...verificationErrors(output) === undefined ? {} : { errors: verificationErrors(output)! } };
-    const lines = [`$ ${command.join(" ")}   (in ${crate})`, `exit ${result.exit_code ?? "none"}${result.timed_out ? ", timed out" : ""}`];
+    const lines = [`$ ${command.join(" ")}   (in ${printedPath(crate)})`, `exit ${result.exit_code ?? "none"}${result.timed_out ? ", timed out" : ""}`];
     const text = await readFile(join(logs, "crate.vir"), "utf8").catch(() => undefined);
     if (text === undefined) return { ...outcome, lines: [...lines, "Verus wrote no VIR log, so nothing was read. Last output:", lastChars(output, 1_500)], unreadable: "no log" };
     try {
@@ -318,7 +318,7 @@ async function checkResolutions(text: string, log: VirLog, functions: readonly V
       await rm(logs, { recursive: true, force: true });
     }
   };
-  let pass = await noCheating(crate, `in ${crate}`);
+  let pass = await noCheating(crate, `in ${printedPath(crate)}`);
   let unchecked: string | undefined;
   // A run counts only when it ran to its end: Verus writes its log before the diagnostics it defers, so a run stopped
   // after the log can have left refusals unprinted. And its log counts only when it reads whole and is the crate's.
@@ -2455,7 +2455,7 @@ export async function buildConfigProblems(crate: string, run: RunCommand, enviro
   const inside = (file: string) => under(file, environment.untrusted);
   const ask = async (format: string[]) => run(["cargo", "config", "get", "-Zunstable-options", ...format], { cwd: crate, timeoutMs: quickTimeoutMs, env: { RUSTC_BOOTSTRAP: "1" } });
   const [json, shown] = [await ask(["--format", "json"]), await ask(["--show-origin"])];
-  if (json.exit_code !== 0) return { lines, problems: [`UNREAD build configuration: \`cargo config get\` failed in ${crate}, so whether it hands rustc other code or flags than cargo metadata shows is unknown: ${lastChars(json.stderr.trim(), 400)}`] };
+  if (json.exit_code !== 0) return { lines, problems: [`UNREAD build configuration: \`cargo config get\` failed in ${printedPath(crate)}, so whether it hands rustc other code or flags than cargo metadata shows is unknown: ${lastChars(json.stderr.trim(), 400)}`] };
   // Where each key was set: the file `--show-origin` names on its line; for an array, which cargo merges from every file
   // that sets it, the file of each element.
   const origins = new Map<string, string>();
@@ -2470,7 +2470,7 @@ export async function buildConfigProblems(crate: string, run: RunCommand, enviro
   try {
     parsed = JSON.parse(json.stdout);
   } catch {
-    return { lines, problems: [`UNREAD build configuration: \`cargo config get\` in ${crate} printed no configuration, so whether it hands rustc other code or flags than cargo metadata shows is unknown: ${lastChars(json.stdout.trim(), 200)}`] };
+    return { lines, problems: [`UNREAD build configuration: \`cargo config get\` in ${printedPath(crate)} printed no configuration, so whether it hands rustc other code or flags than cargo metadata shows is unknown: ${lastChars(json.stdout.trim(), 200)}`] };
   }
   const keys: [string[], unknown][] = [];
   const flatten = (value: unknown, path: string[]) => {
@@ -2646,18 +2646,18 @@ export async function trustAccount(opened: string, expectFile: string | undefine
   const { run, environment } = accountRunner(crate, spawner, verusVersion);
   // Without a verus it trusts, the account reads no log: say where the verus is, or that there is none, and the install.
   const noVerus = missingVerus(environment, release);
-  if (noVerus !== undefined) return { lines: [`VERUS: ${noVerus.why}, so no VIR log was read. ${noVerus.fix}`, expectFile === undefined ? "trust account: NOT JUSTIFIED (no VIR log was read)" : `trust account: DIFFERS from ${expectFile}`], matches: false };
+  if (noVerus !== undefined) return { lines: [`VERUS: ${noVerus.why}, so no VIR log was read. ${noVerus.fix}`, expectFile === undefined ? "trust account: NOT JUSTIFIED (no VIR log was read)" : trustDiffers(expectFile)], matches: false };
   // Cargo's metadata of the build graph, read once: the workspace's packages, and the folders every copy of it holds.
   const found = await cargoMetadata(crate, run, true);
   if (found.error !== undefined) return { lines: [found.error], matches: false };
   // The folder the account builds and cleans in must be one it may use, before anything builds there.
   const placement = accountTargetProblem(crate, found.metadata);
-  if (placement !== undefined) return { lines: [placement, expectFile === undefined ? "trust account: NOT JUSTIFIED (no VIR log was read)" : `trust account: DIFFERS from ${expectFile}`], matches: false };
+  if (placement !== undefined) return { lines: [placement, expectFile === undefined ? "trust account: NOT JUSTIFIED (no VIR log was read)" : trustDiffers(expectFile)], matches: false };
   const members = new Set(found.metadata.workspace_members ?? found.metadata.packages.map(entry => entry.id));
   const workspace = found.metadata.packages.filter(entry => entry.id === undefined || members.has(entry.id));
   const here = workspace.filter(entry => entry.manifest_path === undefined || resolve(dirname(entry.manifest_path)) === resolve(crate));
   // A crate scaffold hasn't set up: Verus would check nothing in it, so say how to set it up instead of checking it.
-  if (here.length && !here.some(verifies)) return { lines: [`NOT SET UP ${printedPath(crate)}: package ${here.map(entry => entry.name).join(", ")} doesn't set verify = true under [package.metadata.verus], so Verus would check nothing in it. Run pdd-kit tool verus scaffold --crate ${shQuote(crate)}, which sets it up, then run this again.`, expectFile === undefined ? "trust account: NOT JUSTIFIED (no VIR log was read)" : `trust account: DIFFERS from ${expectFile}`], matches: false };
+  if (here.length && !here.some(verifies)) return { lines: [`NOT SET UP ${printedPath(crate)}: package ${here.map(entry => entry.name).join(", ")} doesn't set verify = true under [package.metadata.verus], so Verus would check nothing in it. Run pdd-kit tool verus scaffold --crate ${printedPath(shQuote(crate))}, which sets it up, then run this again.`, expectFile === undefined ? "trust account: NOT JUSTIFIED (no VIR log was read)" : trustDiffers(expectFile)], matches: false };
   const lines: string[] = [];
   const packages = here.length ? here : workspace.filter(entry => {
     if (verifies(entry)) return true;
@@ -2887,7 +2887,7 @@ export async function trustAccount(opened: string, expectFile: string | undefine
     const seen = new Set(all.filter(item => !compilersItems.has(item)).map(item => `${item.id} ${item.path}`));
     for (const item of tests.items) if (!seen.has(`${item.id} ${item.path}`)) { seen.add(`${item.id} ${item.path}`); all.push(item); }
   }
-  if (!lines.length) return { lines: [`${crate} builds no library or binary crate.`], matches: false };
+  if (!lines.length) return { lines: [`${printedPath(crate)} builds no library or binary crate.`], matches: false };
   // An account with nothing verified holds no assumption only because there is nothing to check: it fails, never passes.
   if (verifiedTargets === 0 && complete) problems.push(`NOTHING VERIFIED ${printedPath(crate)}: no target of it holds a function or a type of its own that Verus verifies, so its account has nothing to hold`);
   const declared = all.filter(item => outsideSpecs.has(item.id));
@@ -2899,11 +2899,11 @@ export async function trustAccount(opened: string, expectFile: string | undefine
   const refusal = refusedTargets > 0 && failedTargets === 0 ? { refused: true as const } : {};
   if (expectFile !== undefined) {
     const expected = await readFile(resolve(expectFile), "utf8").catch(() => undefined);
-    if (expected === undefined) lines.push(`--- ${printedPath(expectFile)} can't be read, so nothing was compared`, `trust account: DIFFERS from ${printedPath(expectFile)}`);
-    else if (!complete) lines.push(`--- a VIR log above couldn't be read, so the trust account is incomplete`, `trust account: DIFFERS from ${printedPath(expectFile)}`);
+    if (expected === undefined) lines.push(`--- ${printedPath(expectFile)} can't be read, so nothing was compared`, trustDiffers(expectFile));
+    else if (!complete) lines.push(`--- a VIR log above couldn't be read, so the trust account is incomplete`, trustDiffers(expectFile));
     else {
       const compared = compareTrust(all.filter(item => !compilersItems.has(item)), expected, expectFile);
-      if (problems.length && compared.at(-1) === trustMatches(expectFile)) compared[compared.length - 1] = `trust account: DIFFERS from ${expectFile}`;
+      if (problems.length && compared.at(-1) === trustMatches(expectFile)) compared[compared.length - 1] = trustDiffers(expectFile);
       lines.push(...compared);
     }
     const matches = lines.at(-1) === trustMatches(expectFile);
